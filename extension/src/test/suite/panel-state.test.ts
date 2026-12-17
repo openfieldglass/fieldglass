@@ -149,6 +149,9 @@ suite("A render panel keeps its controls across a rebuild (#1027)", function () 
         // A GRIB panel has no slice, so no line plot to pick an axis for, and
         // its message picker is filled only when its message is gone (#959).
         ["line-axis", "message-pick"],
+        // A GRIB pair states its frame, so a frame picked for it goes again
+        // once its arrows say so (#2199).
+        ["vector-frame"],
       );
       for (const id of ["overlay-vectors", "vector-field-u", "vector-field-v", "vector-spacing", "color-vectors", "width-vectors", "zonal-toggle"]) {
         assert.ok(moved.includes(id), `the test moved ${id}`);

@@ -8,11 +8,11 @@
 //! as the addon does, so it asks the same questions in the same order without
 //! decoding twice.
 
-use super::{Error, Session, SliceRequest, wrong_addressing};
-use crate::ComponentFrame;
+use super::{Error, Session, SliceRequest};
 use crate::api::Addressing;
 use crate::api::{Dtype, Georef, VectorPairing};
 use crate::render::Source;
+use crate::{ComponentFrame, FrameBasis};
 
 /// One field of a container, as a vector operation names it: a message of a
 /// GRIB file, or one slice of a variable of a NetCDF file, a Zarr store or a
@@ -179,21 +179,40 @@ impl VectorPair {
 }
 
 /// What [`Session::resolve_vector_pair`] answers for a pair that passed its
-/// checks: the frame its components are read in, and whether the two are a
-/// u/v pair.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// checks: the frame its components are read in, what that frame rests on,
+/// and whether the two are a u/v pair.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ResolvedVectorPair {
     component_frame: ComponentFrame,
+    frame_basis: FrameBasis,
+    frame_note: Option<String>,
     pairing: VectorPairing,
 }
 
 impl ResolvedVectorPair {
     /// The frame the components are read in: the one asked for, or else the
-    /// one the pair states, or else east and north.
+    /// one the pair states or its model's convention gives, or else east and
+    /// north ([`Session::vector_frame`]).
     #[must_use]
     pub fn component_frame(&self) -> ComponentFrame {
         self.component_frame
+    }
+
+    /// What the pair's own frame rests on, whatever was asked for (#2199):
+    /// [`VectorFrame::basis`](crate::VectorFrame::basis).
+    #[must_use]
+    pub fn frame_basis(&self) -> FrameBasis {
+        self.frame_basis
+    }
+
+    /// What a host says beside the arrows about their frame, when the file
+    /// does not plainly state it and it changes them on `u`'s grid (#2199):
+    /// [`VectorFrame::note_on`](crate::VectorFrame::note_on). Worded for a
+    /// reader, not for a caller to parse.
+    #[must_use]
+    pub fn frame_note(&self) -> Option<&str> {
+        self.frame_note.as_deref()
     }
 
     /// Whether the two are the components of one vector,
@@ -221,6 +240,16 @@ pub struct LonLatVectors {
     /// The frame the components were read in. A grid-relative pair's arrows
     /// have been turned to east and north, and a host may say so.
     component_frame: ComponentFrame,
+    /// What the pair's own frame rests on, whatever was asked for (#2199):
+    /// stated by the file, given by its model's convention, stated after a
+    /// repair, or not stated at all. A host offers a choice of frame where
+    /// it is not `stated`.
+    frame_basis: FrameBasis,
+    /// What a host says beside the arrows about their frame, or none: set
+    /// when the file does not plainly state it and the two frames draw
+    /// different arrows on `u`'s grid (#2199). Worded for a reader, not for
+    /// a caller to parse.
+    frame_note: Option<String>,
     /// Whether the two are the components of one vector. The arrows are drawn
     /// whichever it is.
     pairing: VectorPairing,
@@ -237,6 +266,19 @@ impl LonLatVectors {
     #[must_use]
     pub fn component_frame(&self) -> ComponentFrame {
         self.component_frame
+    }
+
+    /// What the pair's own frame rests on, whatever was asked for (#2199).
+    #[must_use]
+    pub fn frame_basis(&self) -> FrameBasis {
+        self.frame_basis
+    }
+
+    /// What a host says beside the arrows about their frame, or none
+    /// (#2199). Worded for a reader, not for a caller to parse.
+    #[must_use]
+    pub fn frame_note(&self) -> Option<&str> {
+        self.frame_note.as_deref()
     }
 
     /// Whether the two are the components of one vector.
@@ -312,6 +354,8 @@ impl Session {
         Ok(LonLatVectors {
             arrows,
             component_frame: resolved.component_frame,
+            frame_basis: resolved.frame_basis,
+            frame_note: resolved.frame_note,
             pairing: resolved.pairing,
         })
     }
@@ -327,11 +371,12 @@ impl Session {
     /// 2. `over`, when given, is placed, and `u` must line up with it, with
     ///    `over` as `A` and `u` as `B` in the refusal: the arrows land on the
     ///    map's raster only if their grid is its grid.
-    /// 3. The component frame: each field's own, a message by its resolution
-    ///    and component flags and a variable by its CF `standard_name`, and
-    ///    then [`component_frame`](crate::component_frame) of the two with
-    ///    the pair's `component_frame`. Two fields that state different
-    ///    frames are refused whatever was asked for.
+    /// 3. The component frame, [`vector_frame`](Self::vector_frame) of the
+    ///    two with the pair's `component_frame`: a message's by its
+    ///    resolution and component flags, a variable's by its CF
+    ///    `standard_name` or its `GRIB_uvRelativeToGrid`, a WRF variable's
+    ///    by WRF's convention where it states neither. Two fields that state
+    ///    different frames are refused whatever was asked for.
     /// 4. The pairing, [`vector_pairing`](Self::vector_pairing) of the two,
     ///    which refuses nothing that got this far.
     ///
@@ -392,68 +437,27 @@ impl Session {
         if let Some(over) = &pair.over {
             crate::aligned(&self.placed(over)?.source(), &placed_u.source())?;
         }
-        let component_frame = crate::component_frame(
-            self.stated_component_frame(&pair.u)?,
-            self.stated_component_frame(&pair.v)?,
-            pair.component_frame,
-        )?;
+        let frame =
+            self.vector_frame(index_of(&pair.u), index_of(&pair.v), pair.component_frame)?;
+        // The note is said of the grid the arrows are drawn on, `u`'s: on one
+        // whose axes run east and north the two frames draw the same arrows.
+        let frame_note = placed_u
+            .source()
+            .geometry
+            .ok()
+            .and_then(|geometry| frame.note_on(geometry))
+            .map(str::to_string);
         let pairing = self.vector_pairing(index_of(&pair.u), index_of(&pair.v))?;
         Ok((
             ResolvedVectorPair {
-                component_frame,
+                component_frame: frame.frame(),
+                frame_basis: frame.basis(),
+                frame_note,
                 pairing,
             },
             placed_u,
             placed_v,
         ))
-    }
-
-    /// The frame field `at` states its components in, or `None` where it
-    /// states none (#1048).
-    ///
-    /// The one place a frame is read from a file. A message states it in its
-    /// resolution and component flags (GRIB1 GDS octet 17, GRIB2 Flag Table
-    /// 3.3, bit 5), and a variable by its CF `standard_name`:
-    /// [`ComponentFrame::of_standard_name`]. A convention read later is added
-    /// here, and every host reads it.
-    fn stated_component_frame(&self, at: &GridField) -> Result<Option<ComponentFrame>, Error> {
-        match at {
-            GridField::Message(index) => Ok(self.message(*index)?.component_frame()),
-            GridField::Slice(slice) => Ok(self
-                .standard_name(slice.variable)?
-                .as_deref()
-                .and_then(ComponentFrame::of_standard_name)),
-        }
-    }
-
-    /// Variable `variable`'s CF `standard_name`, trimmed, as
-    /// [`variables`](Self::variables) lists it; `None` when it has none.
-    fn standard_name(&self, variable: u32) -> Result<Option<String>, Error> {
-        match &self.reader {
-            #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
-            super::Reader::Arrays(a) => {
-                let source = a.source.as_ref();
-                let vars = super::renderable_arrays(source.group());
-                let var = vars.get(variable as usize).ok_or(Error::NoSuchMessage {
-                    index: variable,
-                    count: u32::try_from(vars.len()).unwrap_or(u32::MAX),
-                })?;
-                Ok(super::array_text(source, &var.name, "standard_name")
-                    .map(|s| s.trim().to_string()))
-            }
-            // The addressing check refused these already; this says so again
-            // rather than reading no frame. Unreachable in a build that reads
-            // arrays and nothing else.
-            #[allow(unreachable_patterns)]
-            _ => {
-                let _ = variable;
-                Err(wrong_addressing(
-                    self.addressing(),
-                    "resolve_vector_pair",
-                    "message",
-                ))
-            }
-        }
     }
 
     /// Where field `at` is, as [`place_message`](Self::place_message) or

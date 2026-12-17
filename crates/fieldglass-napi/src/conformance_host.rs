@@ -34,7 +34,7 @@
 //! | `decode_display` | `decodeDisplay(i, { reduction })` | raster shape, reduction, the derived `Georef`, value count, mask sum, the sampled cells (#1082) |
 //! | `decode_display` with `truncate` | `decodeDisplayPrefix(bytes, { reduction })` | as `decode_display` (#1785) |
 //! | `render_display` | `renderDisplayGrid(display, stats, …)` with `projection: "source"`, the stats `decode` returns | as `render` |
-//! | `vectors` | `projectVectors(pair, …)` with `projection: "source"` | the frame the arrows were drawn in and their pairing, or the refusal of the pair (#2201); not the arrows, which this host draws in raster pixels and the suite records in degrees |
+//! | `vectors` | `projectVectors(pair, …)` with `projection: "source"` | the frame the arrows were drawn in, what it rests on and the note on it, and their pairing, or the refusal of the pair (#2201); not the arrows, which this host draws in raster pixels and the suite records in degrees |
 //! | the error cases | the same calls | that the call fails, and on the same input |
 //!
 //! The ops in `UNPROJECTED` are compared with no projection, as each answer
@@ -149,7 +149,7 @@ const COMPARED: &[Op] = &[
     Op::ValidateGrib2,
     Op::Rules,
     // Arrows from two fields (#2201): `projectVectors`, compared on the frame,
-    // the pairing and every refusal.
+    // its basis and note (#2199), the pairing and every refusal.
     Op::Vectors,
 ];
 
@@ -496,7 +496,7 @@ fn observe(case: &Case) -> Option<Value> {
         Op::FeatureTypes => handle.feature_types(),
         Op::Points => handle.points(args.points.clone().unwrap_or(Value::Null)),
         // The pair as JavaScript sends it, drawn on the source projection;
-        // the observation is the two keys this host and the suite share.
+        // the observation is the keys this host and the suite share.
         Op::Vectors => {
             let pair = args
                 .vector_pair
@@ -522,6 +522,8 @@ fn observe(case: &Case) -> Option<Value> {
                 .map(|arrows| {
                     json!({
                         "componentFrame": arrows.component_frame,
+                        "frameBasis": arrows.frame_basis,
+                        "frameNote": arrows.frame_note,
                         "pairing": arrows.pairing,
                     })
                 })

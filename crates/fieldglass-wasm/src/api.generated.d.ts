@@ -1122,6 +1122,39 @@ export interface Finding {
 }
 
 /**
+ * What a u/v pair's frame rests on (#2199): `VectorFrame::basis`.
+ *
+ * The file's own answer, whatever a caller asked for, so a host can offer a
+ * choice of frame wherever the file does not settle it.
+ */
+export type FrameBasis =
+  /**
+   * The file states it: a GRIB message by its resolution flag (GRIB1 GDS
+   * octet 17, GRIB2 Flag Table 3.3, bit 5), a variable by its CF
+   * `standard_name` or by the `GRIB_uvRelativeToGrid` attribute that
+   * cfgrib copies from the GRIB flag.
+   */
+  | "stated"
+  /**
+   * The file states none, and the convention of the model that wrote it
+   * gives one: WRF output, whose winds run along the model grid.
+   */
+  | "convention"
+  /**
+   * The file states it, but one of u and v states it in a way that
+   * needed a repair: a `standard_name` of `eastward_wind` beside a
+   * `GRIB_uvRelativeToGrid = 1`, as cfgrib writes a converted HRRR or NAM
+   * file, where the GRIB attribute is followed; or a
+   * `GRIB_uvRelativeToGrid` that is not `0` or `1`, which is not read,
+   * beside a `standard_name` that states a frame.
+   */
+  | "repaired"
+  /**
+   * Nothing states one, and east and north are assumed.
+   */
+  | "unstated";
+
+/**
  * A spectral message's full-detail value at a probed cell (#637): the sum
  * over every wavenumber the file holds, where the map shows the field
  * band-limited to what its grid carries.
@@ -2039,6 +2072,20 @@ export interface LonLatVectors {
    * have been turned to east and north, and a host may say so.
    */
   componentFrame: ComponentFrame;
+  /**
+   * What the pair's own frame rests on, whatever was asked for (#2199):
+   * stated by the file, given by its model's convention, stated after a
+   * repair, or not stated at all. A host offers a choice of frame where
+   * it is not `stated`.
+   */
+  frameBasis: FrameBasis;
+  /**
+   * What a host says beside the arrows about their frame, or none: set
+   * when the file does not plainly state it and the two frames draw
+   * different arrows on `u`'s grid (#2199). Worded for a reader, not for
+   * a caller to parse.
+   */
+  frameNote: string | null;
   /**
    * Whether the two are the components of one vector. The arrows are drawn
    * whichever it is.

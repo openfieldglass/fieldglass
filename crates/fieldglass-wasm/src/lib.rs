@@ -1441,13 +1441,18 @@ impl Handle {
     /// variable, yDim, xDim, selection }` as `decodeSlice` takes it, and
     /// `over` the field the map colors, addressed the same way.
     ///
-    /// Returns `{ arrows, componentFrame, pairing }`. Each arrow is `[lon,
-    /// lat, eastward, northward]`: **longitude first**, as `contoursLonLat`
-    /// gives a vertex, its longitude in `[-180, 180]`, and the flow there as
-    /// east and north components in the field's units. A grid-relative pair
-    /// (a GRIB message's flag, or a CF `x_wind`) has already been turned to
-    /// east and north, so draw every arrow along its own bearing with your
-    /// map's camera; `componentFrame` says which frame the pair was read in.
+    /// Returns `{ arrows, componentFrame, frameBasis, frameNote, pairing }`.
+    /// Each arrow is `[lon, lat, eastward, northward]`: **longitude first**,
+    /// as `contoursLonLat` gives a vertex, its longitude in `[-180, 180]`,
+    /// and the flow there as east and north components in the field's
+    /// units. A grid-relative pair (a GRIB message's flag, a CF `x_wind`, a
+    /// cfgrib `GRIB_uvRelativeToGrid` of 1, or WRF's winds) has already been
+    /// turned to east and north, so draw every arrow along its own bearing
+    /// with your map's camera; `componentFrame` says which frame the pair
+    /// was read in. `frameBasis` says what that frame rests on (`stated`,
+    /// `convention`, `repaired` or `unstated`), so a page can offer a choice
+    /// where the file does not settle it, and `frameNote`, when not `null`,
+    /// is a sentence to show beside the arrows saying how it was read.
     /// `pairing` is `vectorPairing`'s answer: the arrows are drawn whichever
     /// it is, and a page says so beside them. One arrow every `spacing`
     /// cells, about 24 across the grid when it is left out or `0`, less a

@@ -399,6 +399,13 @@ ${options}
       <label id="vector-spacing-label" hidden>every
         <input type="number" id="vector-spacing" class="layer-width" min="1" max="64" step="1" placeholder="auto" title="Draw an arrow every N grid cells; blank fits about 24 across">
         cells</label>
+      <label id="vector-frame-label" hidden title="The file does not plainly say which way u and v run">Components
+        <select id="vector-frame">
+          <option value="">as read</option>
+          <option value="earth_relative">east and north</option>
+          <option value="grid_relative">along the grid</option>
+        </select>
+      </label>
       <input type="color" id="color-vectors" class="layer-color" aria-label="Arrow color">
       <input type="number" id="width-vectors" class="layer-width" value="1" min="0.2" max="5" step="0.1" aria-label="Arrow line weight">
       <span class="slice-len" id="vector-scale" aria-live="polite"></span>

@@ -167,6 +167,11 @@ export interface ViewRecord {
       v?: string;
       vKey?: SavedFingerprint;
       spacing?: string;
+      /** The frame picked for a pair whose file does not plainly state one,
+       *  `earth_relative` or `grid_relative` (#2199); none for the pair's
+       *  own. Kept by the panel across a rebuild and a reload, and not yet
+       *  part of a shared view. */
+      frame?: string;
       color?: string;
       colorUserSet?: boolean;
       width?: string;

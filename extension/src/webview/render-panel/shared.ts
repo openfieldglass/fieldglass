@@ -211,6 +211,10 @@ export interface ControlFacts {
   /** The GRIB message drawn has no other message on its grid to be its V
    *  component (#1856), which an editor moving between messages meets (#1055). */
   noVComponent?: boolean;
+  /** The arrows on screen are of a pair whose file does not plainly state
+   *  which way u and v run, on a grid where that changes the arrows, or the
+   *  user has picked a frame for them (#2199): the row offers the choice. */
+  frameUnsettled?: boolean;
   /** Compare has an operation picked. */
   compare: boolean;
   /** The variable drawn has an axis to plot a line along (#1037). */
@@ -348,6 +352,7 @@ export function controlStates(f: ControlFacts): Record<string, ControlState> {
   put("vector-field-u-label", !f.arrows);
   put("vector-field-v-label", !f.arrows);
   put("vector-spacing-label", !f.arrows);
+  put("vector-frame-label", !f.arrows || f.frameUnsettled !== true);
   put("vector-note", !f.arrows);
   put("vector-search-note", !f.arrows);
 

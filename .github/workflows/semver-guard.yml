@@ -38,13 +38,21 @@ on:
 
 permissions: {}
 
-# One run per PR at a time, and the newest wins: a run for an earlier
-# `labeled` event cannot finish after a later `unlabeled` one and leave a pass.
-# A merge group has no PR number, so its group is its own queue branch;
-# without that, every merge group would share one group and cancel the last.
+# One run per PR at a time, in order, so a run for an earlier `labeled` event
+# cannot finish after a later `unlabeled` one and leave a pass. A merge group
+# has no PR number, so its group is its own queue branch; without that, every
+# merge group would share one group.
+#
+# A running run is never cancelled (#2234). Creating a PR with `--label` sends
+# `opened` and `labeled` within a second, and GitHub can give the cancelled
+# run the newer check suite; its CANCELLED result then blocks the PR until
+# someone re-runs it. A later event waits for the running run instead. GitHub
+# keeps one waiting run per group and cancels an older waiting one when a newer
+# event arrives; a waiting run has no jobs yet, so that leaves no check result,
+# and the newest event's run still runs last.
 concurrency:
   group: semver-guard-${{ github.event.pull_request.number }}${{ github.event.merge_group.head_ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   guard:

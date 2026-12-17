@@ -594,6 +594,56 @@ suite("Arrows from any u/v pair over any colored field (#1048)", function () {
     }
   });
 
+  test("a WRF wind is drawn along the model grid, says so, and the row can set the frame (#2199)", async () => {
+    // WRF writes U10 and V10 along its grid with no standard_name. Before
+    // #2199 they were drawn as east and north, about 20 degrees off at this
+    // domain's western edge, with nothing said and no way to correct it.
+    const bytes = fixture("fieldglass-netcdf", "wrf_lambert_winds.nc");
+    const nc = file("wrf_winds.nc", bytes);
+    const names = new Map(loadNative()!.open(bytes).variables().map((v) => [v.name, v.index] as [string, number]));
+    const p = await provider();
+    const editor = await openEditor(p, nc);
+    const panel = await openReal(p, () => editor.send({ type: "renderVariable", variableIndex: names.get("T2") }));
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "T2");
+      const own = await driveArrows(
+        panel,
+        [
+          { id: "overlay-vectors", checked: true },
+          { id: "vector-field-u", value: String(names.get("U10")) },
+          { id: "vector-field-v", value: String(names.get("V10")) },
+        ],
+        "U10 and V10",
+      );
+      assert.strictEqual(own.request.componentFrame, undefined, "the pair's own frame is asked for");
+      assert.strictEqual(own.result.componentFrame, "grid_relative");
+      assert.strictEqual(own.result.frameBasis, "convention");
+      assert.match(String(own.result.frameNote), /WRF writes its winds along the model grid/);
+      let state = await panel.drive([]);
+      assert.strictEqual(state.vectorNote, own.result.frameNote, "the row says how the frame was read");
+      assert.strictEqual(state.vectorNoteShown, true);
+      assert.strictEqual(state.vectorFrameShown, true, "and offers the choice");
+
+      const east = await driveArrows(panel, [{ id: "vector-frame", value: "earth_relative" }], "east and north, picked");
+      assert.strictEqual(east.request.componentFrame, "earth_relative");
+      assert.strictEqual(east.result.componentFrame, "earth_relative");
+      assert.strictEqual(east.result.frameBasis, "convention", "the file's own, whatever was picked");
+      assert.notDeepStrictEqual(Array.from(east.result.xy as Float64Array), Array.from(own.result.xy as Float64Array));
+      state = await panel.drive([]);
+      assert.strictEqual(state.vectorNote, "", "the picker says the frame now");
+      assert.strictEqual(state.vectorFrameShown, true, "and stays to be picked back");
+
+      // Another pair starts on its own frame again.
+      const again = await driveArrows(panel, [{ id: "vector-field-v", value: String(names.get("T2")) }], "another pair");
+      assert.strictEqual(again.request.componentFrame, undefined);
+      assert.strictEqual(again.result.componentFrame, "grid_relative");
+    } finally {
+      panel.dispose();
+      editor.close();
+      fs.rmSync(path.dirname(nc), { recursive: true, force: true });
+    }
+  });
+
   test("a u with no units gives the key no units, not the map's, and two units are said", async () => {
     const cells = 12;
     const values = (k: number) => Array.from({ length: cells }, (_, i) => k + i);

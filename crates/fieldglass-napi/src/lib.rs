@@ -1387,24 +1387,39 @@ pub struct ProjectedVectors {
     pub pairing: String,
     /// The frame the components were drawn in (#1048): the one the pair
     /// states, a GRIB message by its flag and a variable by its
-    /// `standard_name`, or the one asked for. What a host says beside arrows
-    /// it rotated to true north.
+    /// `standard_name` or `GRIB_uvRelativeToGrid`, the one WRF writes its
+    /// winds in, east and north when nothing states one, or the one asked
+    /// for (#2199). What a host says beside arrows it rotated to true north.
     #[napi(ts_type = "ComponentFrame")]
     pub component_frame: String,
+    /// What the pair's own frame rests on, whatever was asked for (#2199),
+    /// `fieldglass::FrameBasis`: `"stated"` when the file states it,
+    /// `"convention"` when WRF's convention gives it, `"repaired"` when an
+    /// attribute that states it disagrees with another or can't be read, and
+    /// `"unstated"` when nothing does. A host offers a choice of frame for
+    /// anything but `"stated"`.
+    #[napi(ts_type = "\"stated\" | \"convention\" | \"repaired\" | \"unstated\"")]
+    pub frame_basis: String,
+    /// What to say beside the arrows about their frame, when the file does
+    /// not plainly state it and the two frames draw different arrows on this
+    /// grid: `fieldglass::VectorFrame::note_on`. `null` otherwise.
+    pub frame_note: Option<String>,
 }
 
 impl ProjectedVectors {
     fn from_arrows(
         a: fieldglass::render::VectorArrows,
-        pairing: fieldglass::VectorPairing,
+        resolved: &fieldglass::ResolvedVectorPair,
     ) -> Self {
         Self {
             xy: a.runs.xy.into(),
             seg_lengths: a.runs.seg_lengths.into(),
             reference_speed: a.reference_speed,
             reference_length: a.reference_length,
-            pairing: pairing.as_str().to_string(),
+            pairing: resolved.pairing().as_str().to_string(),
             component_frame: a.component_frame.as_str().to_string(),
+            frame_basis: resolved.frame_basis().as_str().to_string(),
+            frame_note: resolved.frame_note().map(str::to_string),
         }
     }
 }
@@ -2290,7 +2305,7 @@ impl<B> GribFile<B> {
             spacing,
             resolved.component_frame(),
         )
-        .map(|arrows| ProjectedVectors::from_arrows(arrows, resolved.pairing()))
+        .map(|arrows| ProjectedVectors::from_arrows(arrows, &resolved))
     }
 
     /// Read the field under a rendered pixel (#172): the point-probe readout.
@@ -3208,11 +3223,13 @@ impl ZarrStore {
     /// (#793), and so is one whose `u` does not line up with `over`, the
     /// slice the map colors, when it is given.
     ///
-    /// The frame the components are in comes from each variable's
-    /// `standard_name`: `x_wind` and `y_wind` are along the grid's axes, and
-    /// `eastward_wind` and `northward_wind` are east and north. A pair that
-    /// states two frames is refused. `component_frame`, when given, replaces
-    /// the stated frame, and a pair that states none is east and north.
+    /// The frame the components are in is `Session::vector_frame`'s (#2199):
+    /// each variable's `GRIB_uvRelativeToGrid` or `standard_name` (`x_wind`
+    /// and `y_wind` along the grid's axes, `eastward_wind` and
+    /// `northward_wind` east and north), the model grid for a WRF file that
+    /// states neither, and east and north otherwise. A pair that states two
+    /// frames is refused. `component_frame`, when given, replaces the frame,
+    /// and `frameBasis` and `frameNote` say what the pair's own rests on.
     /// Whether the two are a u/v pair is read from their `standard_name`s and
     /// reported in `pairing`, as `Session::vector_pairing` reads it; a pair
     /// that is not one is still drawn.
@@ -3252,7 +3269,7 @@ impl ZarrStore {
             spacing,
             resolved.component_frame(),
         )
-        .map(|arrows| ProjectedVectors::from_arrows(arrows, resolved.pairing()))
+        .map(|arrows| ProjectedVectors::from_arrows(arrows, &resolved))
     }
 
     /// Sample the field under one output pixel.
@@ -4719,7 +4736,8 @@ fn vector_pair(
 /// run along the grid's own axes rather than east and north, which is what GRIB's resolution
 /// flag reports and what HRRR and NAM set: the handles resolve it, and refuse a
 /// pair that states two different frames, in
-/// `fieldglass::Session::resolve_vector_pair` (#805, #2201).
+/// `fieldglass::Session::resolve_vector_pair`, which reads each frame through
+/// `Session::vector_frame` (#805, #2199, #2201).
 fn project_vectors_impl(
     warps: &fieldglass::WarpMemo,
     (placed_u, u): (&Placed, &[Option<f64>]),

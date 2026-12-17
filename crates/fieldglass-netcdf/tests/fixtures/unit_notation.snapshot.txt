@@ -29,6 +29,8 @@
 "kelvin"	"kelvin"
 "km"	"km"
 "m"	"m"
+"m s**-1"	"m s⁻¹"
+"m s-1"	"m s⁻¹"
 "m/s"	"m s⁻¹"
 "meters"	"meters"
 "minutes since 1870-01-01 00:00"	"minutes since 1870-01-01 00:00"

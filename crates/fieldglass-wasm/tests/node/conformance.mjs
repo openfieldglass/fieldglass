@@ -1312,6 +1312,26 @@ let combinedCount = 0;
         lines.push(`vectorsLonLat's wrong_addressing names ${e?.called}, not vectorsLonLat`);
       }
     }
+    // A pair whose file states its frame in another way than a CF
+    // standard_name (#2199): WRF's U10 and V10 run along the model grid by
+    // WRF's convention, and cfgrib's u10 and v10 by the GRIB flag it copies
+    // beside a standard_name of eastward_wind. Both come out grid-relative,
+    // with a note that says how the frame was read.
+    for (const [fixture, u, v, yDim, xDim, basis, said] of [
+      ['wrf_lambert_winds.nc', 3, 4, 1, 2, 'convention', 'WRF writes its winds along the model grid'],
+      ['cfgrib_lambert_winds.nc', 0, 4, 0, 1, 'repaired', 'the GRIB flag is followed'],
+    ]) {
+      const file = wasm.open(read(`crates/fieldglass-netcdf/tests/fixtures/${fixture}`));
+      try {
+        const at = (variable) => ({ variable, yDim, xDim, selection: {} });
+        const got = file.vectorsLonLat({ u: at(u), v: at(v), spacing: 1 });
+        if (got.componentFrame !== 'grid_relative') lines.push(`${fixture}: read ${got.componentFrame}, not grid_relative`);
+        if (got.frameBasis !== basis) lines.push(`${fixture}: its frame rests on ${got.frameBasis}, not ${basis}`);
+        if (!String(got.frameNote).includes(said)) lines.push(`${fixture}: its note is ${JSON.stringify(got.frameNote)}`);
+      } finally {
+        file.free();
+      }
+    }
     for (const bad of [7, { signal: 3 }, { signal: {} }, { sinal: new AbortController().signal }]) {
       const { err } = await settled(grib.decodeAsync(0, null, bad));
       if (err?.code !== 'invalid_option') lines.push(`asyncOptions ${JSON.stringify(bad)}: ${err?.code ?? 'answered'}`);

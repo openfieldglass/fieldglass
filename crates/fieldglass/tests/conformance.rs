@@ -339,6 +339,9 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     "bufr/error/report/no_such_message",
     "bufr/error/report/no_such_subset",
     "bufr/error/report_messages_on_messages",
+    // A pair refused because its frames differ, which says that one
+    // component's GRIB_uvRelativeToGrid was not read (#2199).
+    "cfgrib_lambert_winds/vectors/two_frames_flag_not_read",
     // A call on a closed handle (#1203).
     "closed/decode",
     "closed/variables",

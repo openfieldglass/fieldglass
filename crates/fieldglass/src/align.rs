@@ -275,6 +275,267 @@ pub fn component_frame(
     Ok(requested.or(u).or(v).unwrap_or_default())
 }
 
+/// What a u/v pair's frame rests on (#2199): [`VectorFrame::basis`].
+///
+/// The file's own answer, whatever a caller asked for, so a host can offer a
+/// choice of frame wherever the file does not settle it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum FrameBasis {
+    /// The file states it: a GRIB message by its resolution flag (GRIB1 GDS
+    /// octet 17, GRIB2 Flag Table 3.3, bit 5), a variable by its CF
+    /// `standard_name` or by the `GRIB_uvRelativeToGrid` attribute that
+    /// cfgrib copies from the GRIB flag.
+    Stated,
+    /// The file states none, and the convention of the model that wrote it
+    /// gives one: WRF output, whose winds run along the model grid.
+    Convention,
+    /// The file states it, but one of u and v states it in a way that
+    /// needed a repair: a `standard_name` of `eastward_wind` beside a
+    /// `GRIB_uvRelativeToGrid = 1`, as cfgrib writes a converted HRRR or NAM
+    /// file, where the GRIB attribute is followed; or a
+    /// `GRIB_uvRelativeToGrid` that is not `0` or `1`, which is not read,
+    /// beside a `standard_name` that states a frame.
+    Repaired,
+    /// Nothing states one, and east and north are assumed.
+    Unstated,
+}
+
+impl FrameBasis {
+    /// Every value, in declaration order: the vocabulary a host that declares
+    /// the field by hand (the napi binding's TypeScript union) is held to.
+    pub const ALL: &'static [Self] = &[
+        Self::Stated,
+        Self::Convention,
+        Self::Repaired,
+        Self::Unstated,
+    ];
+
+    /// The wire spelling, for a host that declares the field as a string:
+    /// `"stated"`, `"convention"`, `"repaired"` or `"unstated"`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stated => "stated",
+            Self::Convention => "convention",
+            Self::Repaired => "repaired",
+            Self::Unstated => "unstated",
+        }
+    }
+}
+
+/// What one field says about its components' frame, as
+/// [`VectorFrame::resolve`] reads it.
+// A build with BUFR alone reads no frame from any field.
+#[cfg_attr(
+    not(any(
+        feature = "grib1",
+        feature = "grib2",
+        feature = "netcdf",
+        feature = "zarr",
+        feature = "geotiff"
+    )),
+    allow(dead_code)
+)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct FrameStatement {
+    /// The frame the field states, or the one followed where it states two.
+    pub(crate) stated: Option<ComponentFrame>,
+    /// Where it states none, the frame the convention of the model that
+    /// wrote it gives, and which convention that is, worded for a note.
+    pub(crate) convention: Option<(ComponentFrame, &'static str)>,
+    /// What was wrong with the statement and how it was read, worded for a
+    /// note: two attributes that disagree, or one that cannot be read.
+    pub(crate) repair: Option<String>,
+}
+
+// A build with BUFR alone reads no frame from any field.
+#[cfg_attr(
+    not(any(
+        feature = "grib1",
+        feature = "grib2",
+        feature = "netcdf",
+        feature = "zarr",
+        feature = "geotiff"
+    )),
+    allow(dead_code)
+)]
+impl FrameStatement {
+    /// A field that states `frame`, or nothing.
+    pub(crate) fn stated(frame: Option<ComponentFrame>) -> Self {
+        Self {
+            stated: frame,
+            ..Self::default()
+        }
+    }
+}
+
+/// The frame a u/v pair's arrows are drawn in, and what it rests on (#2199):
+/// [`Session::vector_frame`](crate::Session::vector_frame)'s answer.
+///
+/// [`frame`](Self::frame) is what goes into
+/// `render::VectorOptions::component_frame`. [`basis`](Self::basis) is the
+/// file's own answer, so a host knows when to offer the user a choice, and
+/// [`note_on`](Self::note_on) is what a host says beside arrows whose frame
+/// the file does not plainly state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct VectorFrame {
+    frame: ComponentFrame,
+    basis: FrameBasis,
+    requested: bool,
+    note: Option<String>,
+}
+
+impl VectorFrame {
+    /// The frame a pair is drawn in, from what each field states and what a
+    /// caller asked for.
+    ///
+    /// A stated frame comes first: when both fields state one and the two
+    /// differ, the pair is refused, as [`component_frame`] refuses it, and
+    /// otherwise the one stated is used for both. With neither stating one,
+    /// a model convention is used where one applies, and east and north
+    /// otherwise. `requested` replaces the frame, never the basis.
+    ///
+    /// `names` are how the note names u and v.
+    #[cfg_attr(
+        not(any(
+            feature = "grib1",
+            feature = "grib2",
+            feature = "netcdf",
+            feature = "zarr",
+            feature = "geotiff"
+        )),
+        allow(dead_code)
+    )]
+    pub(crate) fn resolve(
+        (u, v): (&FrameStatement, &FrameStatement),
+        names: (&str, &str),
+        requested: Option<ComponentFrame>,
+    ) -> Result<Self, Error> {
+        let mut parts: Vec<String> = Vec::new();
+        for (statement, name) in [(u, names.0), (v, names.1)] {
+            if let Some(repair) = &statement.repair {
+                parts.push(format!("{name}: {repair}"));
+            }
+        }
+        // A refusal names what was not read, so a reader can tell a frame
+        // that differs from one an unreadable attribute left to another.
+        let stated = component_frame(u.stated, v.stated, None).map_err(|mut refused| {
+            if let Error::Unsupported { detail, .. } = &mut refused
+                && !parts.is_empty()
+            {
+                detail.push_str(". ");
+                detail.push_str(&parts.join(" "));
+            }
+            refused
+        })?;
+        let repaired = !parts.is_empty();
+        let (frame, basis) = if u.stated.is_some() || v.stated.is_some() {
+            let basis = if repaired {
+                FrameBasis::Repaired
+            } else {
+                FrameBasis::Stated
+            };
+            (stated, basis)
+        } else if let Some((frame, detail)) = u.convention.or(v.convention) {
+            if requested.is_none() {
+                parts.push(format!(
+                    "The file does not say which way u and v run. {detail}, so that is \
+                     how they are read."
+                ));
+            }
+            (frame, FrameBasis::Convention)
+        } else {
+            if requested.is_none() {
+                parts.push(
+                    "The file does not say whether u and v run east and north or along \
+                     the grid's axes."
+                        .to_string(),
+                );
+            }
+            (ComponentFrame::EarthRelative, FrameBasis::Unstated)
+        };
+        let frame = requested.unwrap_or(frame);
+        if !parts.is_empty() {
+            parts.push(drawn(frame, requested.is_some()).to_string());
+        }
+        Ok(Self {
+            frame,
+            basis,
+            requested: requested.is_some(),
+            note: (!parts.is_empty()).then(|| parts.join(" ")),
+        })
+    }
+
+    /// The frame to draw the components in: the one the file states or its
+    /// model's convention gives, east and north where neither does, or the
+    /// one the caller asked for.
+    #[must_use]
+    pub fn frame(&self) -> ComponentFrame {
+        self.frame
+    }
+
+    /// What the pair's own frame rests on, whatever the caller asked for.
+    #[must_use]
+    pub fn basis(&self) -> FrameBasis {
+        self.basis
+    }
+
+    /// Whether [`frame`](Self::frame) is the one the caller asked for.
+    #[must_use]
+    pub fn is_requested(&self) -> bool {
+        self.requested
+    }
+
+    /// What a host says beside the arrows when they are drawn on `geometry`:
+    /// which frame was taken and why, when the file does not plainly state
+    /// it.
+    ///
+    /// `Some` when u or v needed a repair (an attribute that disagrees with
+    /// another or cannot be read), and, unless the caller asked for a frame,
+    /// when the basis is [`FrameBasis::Convention`] or
+    /// [`FrameBasis::Unstated`]. `None` when the file states the frame
+    /// plainly, and on a grid whose axes run east and north (a
+    /// latitude/longitude, Gaussian or Mercator grid), where the two frames
+    /// draw the same arrows and nothing was guessed. Worded for a reader,
+    /// not for a caller to parse.
+    #[must_use]
+    pub fn note_on(&self, geometry: &GridGeometry) -> Option<&str> {
+        if axes_run_east_and_north(geometry) {
+            return None;
+        }
+        self.note.as_deref()
+    }
+}
+
+/// How a note says which frame the arrows are drawn in.
+fn drawn(frame: ComponentFrame, requested: bool) -> &'static str {
+    match (frame, requested) {
+        (ComponentFrame::EarthRelative, false) => "The arrows are drawn as east and north.",
+        (ComponentFrame::GridRelative, false) => {
+            "u and v are read along the grid's axes and turned to true north."
+        }
+        (ComponentFrame::EarthRelative, true) => {
+            "The arrows are drawn as east and north, as asked."
+        }
+        (ComponentFrame::GridRelative, true) => {
+            "u and v are read along the grid's axes, as asked, and turned to true north."
+        }
+    }
+}
+
+/// Whether a grid's `x` runs east and its `y` north at every cell, so that a
+/// grid-relative pair and an earth-relative one draw the same arrows.
+fn axes_run_east_and_north(geometry: &GridGeometry) -> bool {
+    matches!(
+        geometry,
+        GridGeometry::LatLon(_) | GridGeometry::Gaussian(_) | GridGeometry::Mercator(_)
+    )
+}
+
 /// How a grid that would not resolve is named in a refusal.
 fn unplaceable(e: &Error) -> String {
     format!("a grid that states no usable geometry ({})", e.message())

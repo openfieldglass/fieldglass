@@ -317,10 +317,10 @@ fn a_slice_over_another_grid_is_refused() {
     assert!(e.to_string().contains("(A: 2x2, B: 4x3)"), "{e}");
 }
 
-/// The answer serializes as the wire documents it: three keys, every arrow
+/// The answer serializes as the wire documents it: its keys, every arrow
 /// four numbers, longitude first.
 #[test]
-fn the_answer_is_three_keys_on_the_wire() {
+fn the_answer_is_its_keys_on_the_wire() {
     let nc = lambert();
     let arrows: LonLatVectors = nc
         .vectors_lonlat(&VectorPair::new(slice(&nc, "ue"), slice(&nc, "vn")).with_spacing(3))
@@ -332,8 +332,20 @@ fn the_answer_is_three_keys_on_the_wire() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(keys, ["arrows", "componentFrame", "pairing"]);
+    assert_eq!(
+        keys,
+        [
+            "arrows",
+            "componentFrame",
+            "frameBasis",
+            "frameNote",
+            "pairing"
+        ]
+    );
     assert_eq!(wire["componentFrame"], "earth_relative");
+    // `eastward_wind` states its frame, so nothing is said of it (#2199).
+    assert_eq!(wire["frameBasis"], "stated");
+    assert_eq!(wire["frameNote"], serde_json::Value::Null);
     assert_eq!(wire["pairing"], "recognized");
     // A spacing of 3 on 4 x 3 cells samples columns 0 and 3 of row 0.
     assert_eq!(wire["arrows"].as_array().expect("an array").len(), 2);

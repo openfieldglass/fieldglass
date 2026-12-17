@@ -78,6 +78,7 @@ const TOGGLED = [
   "range-manual-fields",
   "vector-field-u-label",
   "vector-field-v-label",
+  "vector-frame-label",
   "vector-note",
   "vector-search-note",
   "vector-spacing-label",
@@ -107,6 +108,13 @@ suite("controlStates: one function decides which controls show (#1054)", () => {
     for (const [over, shows] of cases) {
       assert.deepStrictEqual(delta(facts(), facts(over)), { hides: [], shows }, JSON.stringify(over));
     }
+  });
+
+  test("the frame picker shows with arrows whose frame the file does not plainly state (#2199)", () => {
+    const arrows = facts({ arrows: true });
+    assert.deepStrictEqual(delta(arrows, facts({ arrows: true, frameUnsettled: true })), { hides: [], shows: ["vector-frame-label"] });
+    // Without arrows on screen there is nothing to pick a frame for.
+    assert.deepStrictEqual(delta(facts(), facts({ frameUnsettled: true })), { hides: [], shows: [] });
   });
 
   test("the projection picks its own preset, and Bounds and Resampling follow it", () => {

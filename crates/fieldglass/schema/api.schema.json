@@ -1455,6 +1455,31 @@
       ],
       "type": "object"
     },
+    "FrameBasis": {
+      "description": "What a u/v pair's frame rests on (#2199): [`VectorFrame::basis`].\n\nThe file's own answer, whatever a caller asked for, so a host can offer a\nchoice of frame wherever the file does not settle it.",
+      "oneOf": [
+        {
+          "const": "stated",
+          "description": "The file states it: a GRIB message by its resolution flag (GRIB1 GDS\noctet 17, GRIB2 Flag Table 3.3, bit 5), a variable by its CF\n`standard_name` or by the `GRIB_uvRelativeToGrid` attribute that\ncfgrib copies from the GRIB flag.",
+          "type": "string"
+        },
+        {
+          "const": "convention",
+          "description": "The file states none, and the convention of the model that wrote it\ngives one: WRF output, whose winds run along the model grid.",
+          "type": "string"
+        },
+        {
+          "const": "repaired",
+          "description": "The file states it, but one of u and v states it in a way that\nneeded a repair: a `standard_name` of `eastward_wind` beside a\n`GRIB_uvRelativeToGrid = 1`, as cfgrib writes a converted HRRR or NAM\nfile, where the GRIB attribute is followed; or a\n`GRIB_uvRelativeToGrid` that is not `0` or `1`, which is not read,\nbeside a `standard_name` that states a frame.",
+          "type": "string"
+        },
+        {
+          "const": "unstated",
+          "description": "Nothing states one, and east and north are assumed.",
+          "type": "string"
+        }
+      ]
+    },
     "FullDetail": {
       "description": "A spectral message's full-detail value at a probed cell (#637): the sum\nover every wavenumber the file holds, where the map shows the field\nband-limited to what its grid carries.\n\nCarried beside the displayed value rather than instead of it, so a\nreadout can show both — \"325.6 K at T359 (shown) · 318.4 K at T7999\n(full detail)\" — and neither disagrees with the color under the cursor\nwithout saying why.",
       "properties": {
@@ -2489,6 +2514,17 @@
           "$ref": "#/$defs/ComponentFrame",
           "description": "The frame the components were read in. A grid-relative pair's arrows\nhave been turned to east and north, and a host may say so."
         },
+        "frameBasis": {
+          "$ref": "#/$defs/FrameBasis",
+          "description": "What the pair's own frame rests on, whatever was asked for (#2199):\nstated by the file, given by its model's convention, stated after a\nrepair, or not stated at all. A host offers a choice of frame where\nit is not `stated`."
+        },
+        "frameNote": {
+          "description": "What a host says beside the arrows about their frame, or none: set\nwhen the file does not plainly state it and the two frames draw\ndifferent arrows on `u`'s grid (#2199). Worded for a reader, not for\na caller to parse.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pairing": {
           "$ref": "#/$defs/VectorPairing",
           "description": "Whether the two are the components of one vector. The arrows are drawn\nwhichever it is."
@@ -2497,6 +2533,8 @@
       "required": [
         "arrows",
         "componentFrame",
+        "frameBasis",
+        "frameNote",
         "pairing"
       ],
       "type": "object"
@@ -7459,6 +7497,7 @@
       "ErrorLocation",
       "Field",
       "Finding",
+      "FrameBasis",
       "FullDetail",
       "Georef",
       "GridField",
