@@ -425,8 +425,8 @@ impl Handle {
     ) -> Result<Promise, JsValue> {
         let (handle, field) = (self.share(), field.share());
         later(|| {
-            let levels = array_args::f64_array(levels, "levels")?;
             let signal = Signal::read(async_options)?.unless_aborted()?;
+            let levels = array_args::levels(&levels)?;
             let options: ContourOptions = strict_options(options)?;
             Ok((signal, move || {
                 handle.contours_with(&field, &levels, &options)
@@ -450,8 +450,8 @@ impl Handle {
     ) -> Result<Promise, JsValue> {
         let (handle, field) = (self.share(), field.share());
         later(|| {
-            let levels = array_args::f64_array(levels, "levels")?;
             let signal = Signal::read(async_options)?.unless_aborted()?;
+            let levels = array_args::levels(&levels)?;
             let options: ContourOptions = strict_options(options)?;
             Ok((signal, move || {
                 handle.contours_lon_lat_with(&field, &levels, &options)

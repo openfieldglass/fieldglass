@@ -61,6 +61,19 @@ for (const [path, how] of [
   }
 }
 
+// The module's linear memory, which the bundle does not export: caught as
+// the glue instantiates it, so a test can see memory that a refused call
+// kept (#2276).
+let moduleMemory = null;
+{
+  const Instance = WebAssembly.Instance;
+  WebAssembly.Instance = function (module, imports) {
+    const instance = new Instance(module, imports);
+    moduleMemory ??= instance.exports.memory;
+    return instance;
+  };
+  WebAssembly.Instance.prototype = Instance.prototype;
+}
 const wasm = require(WASM);
 const suite = JSON.parse(readFileSync(SUITE, 'utf8'));
 
@@ -1400,9 +1413,10 @@ let combinedCount = 0;
 // `{ length: -1 }` or `{ length: 1e12 }`. A length that is no whole number of
 // elements, one linear memory cannot hold, or a value that is no array, is
 // refused with `invalid_option`: thrown by the synchronous call, rejected by
-// its twin with the same error. An exception raised while the value is read
-// (its own getter, or `set` on a BigInt array) is the caller's, and is thrown
-// unchanged by both (#2280). The module answers as before afterwards, and
+// its twin with the same error. So is a BigInt or Symbol element, and, for
+// `levels`, more than `MAX_CONTOUR_LEVELS` (2^20). An exception the caller's
+// own getter throws while the value is read is thrown unchanged by both
+// (#2280). The module answers as before afterwards, and
 // every array the glue read (a plain array, another typed array, an
 // array-like, a typed array from another realm) still reads the same.
 {
@@ -1434,13 +1448,16 @@ let combinedCount = 0;
     ['undefined', undefined],
     ['a Set', new Set([280])],
     ['a DataView', new DataView(new ArrayBuffer(8))],
+    ['a BigInt64Array', new BigInt64Array(1)],
+    ['an array holding a BigInt', [280, 1n]],
+    ['an array holding a Symbol', [Symbol('x')]],
   ];
   const noLength = new Error('no length');
   const noElement = new Error('no element');
   const throwing = [
     ['a length that throws', { get length() { throw noLength; } }, (e) => e === noLength],
     ['an element that throws', { length: 1, get 0() { throw noElement; } }, (e) => e === noElement],
-    ['a BigInt64Array', new BigInt64Array(1), (e) => e instanceof TypeError],
+    ['a valueOf that throws', [{ valueOf() { throw noElement; } }], (e) => e === noElement],
   ];
   const refusedLike = (e) => e?.name === 'FieldglassError' && e.code === 'invalid_option';
   try {
@@ -1496,10 +1513,12 @@ let combinedCount = 0;
     }
     // The refusal says what was wrong with the value.
     {
+      const big = thrownBy(() => grib.contours(field, new BigInt64Array(1)));
+      if (!/holds BigInts/.test(big?.message)) lines.push(`contours(field, a BigInt64Array) said: ${big?.message}`);
       const e = thrownBy(() => grib.contours(field, 5));
       if (!/must be an array or a typed array, not number/.test(e?.message)) lines.push(`contours(field, 5) said: ${e?.message}`);
     }
-    // `levels` is read first, as the glue read it: before the signal.
+    // An aborted signal rejects with its reason before `levels` is refused.
     {
       let err;
       try {
@@ -1507,7 +1526,48 @@ let combinedCount = 0;
       } catch (e) {
         err = e;
       }
-      if (!refusedLike(err)) lines.push(`contoursAsync({ length: -1 }) on an aborted signal: ${err?.code ?? String(err)}`);
+      if (err !== 'stop') lines.push(`contoursAsync({ length: -1 }) on an aborted signal: ${err?.code ?? String(err)}`);
+    }
+    // More levels than `MAX_CONTOUR_LEVELS` is refused before any memory is
+    // reserved for them, a real typed array too, and the field frees after.
+    for (const [label, many] of [
+      ['{ length: 2 ** 20 + 1 }', { length: 2 ** 20 + 1 }],
+      ['{ length: 2 ** 27 }', { length: 2 ** 27 }],
+      ['a Float64Array(2 ** 20 + 1)', new Float64Array(2 ** 20 + 1)],
+      ['a Float64Array(2 ** 27)', new Float64Array(2 ** 27)],
+    ]) {
+      const own = grib.decode(0);
+      const before = moduleMemory.buffer.byteLength;
+      for (const name of ['contours', 'contoursLonLat']) {
+        const e = thrownBy(() => grib[name](own, many));
+        if (!refusedLike(e) || !/contour levels asked for/.test(e.message)) {
+          lines.push(`${name}(${label}) threw ${e?.name} ${e?.message}, not the level cap`);
+        }
+      }
+      let err;
+      try {
+        await grib.contoursAsync(own, many);
+      } catch (e) {
+        err = e;
+      }
+      if (!refusedLike(err)) lines.push(`contoursAsync(${label}) rejected with ${err?.message ?? err}`);
+      if (moduleMemory.buffer.byteLength !== before) lines.push(`contours(${label}) grew memory`);
+      const freed = thrownBy(() => own.free());
+      if (freed !== undefined) lines.push(`free() after contours(${label}): ${freed.message}`);
+    }
+    // A read that throws partway keeps none of the memory reserved for it:
+    // repeated, it grows linear memory at most once. 100 reads of 8 MB each
+    // are more than any free space earlier tests left.
+    {
+      const partway = { length: 1e6, get 0() { throw noElement; } };
+      thrownBy(() => grib.contours(field, partway));
+      const after = moduleMemory.buffer.byteLength;
+      for (let k = 0; k < 100; k++) {
+        if (thrownBy(() => grib.contours(field, partway)) !== noElement) lines.push('a throwing element was not thrown');
+      }
+      if (moduleMemory.buffer.byteLength !== after) {
+        lines.push(`100 throwing reads grew memory from ${after} to ${moduleMemory.buffer.byteLength} bytes`);
+      }
     }
     // Still answering, and every array the glue took still reads the same.
     const other = vm.runInNewContext('Float64Array.of(270, 280, 290)');

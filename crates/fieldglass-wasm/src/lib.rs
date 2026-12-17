@@ -500,7 +500,7 @@ fn closed(what: &str) -> JsValue {
 pub fn validate_grib2(
     #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
 ) -> Result<JsValue, JsValue> {
-    let bytes = array_args::byte_array(bytes, "bytes")?;
+    let bytes = array_args::byte_array(&bytes, "bytes")?;
     to_js(&fieldglass::validate_grib2(bytes).map_err(throw)?)
 }
 
@@ -726,7 +726,7 @@ impl Handle {
 pub fn open(
     #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
 ) -> Result<Handle, JsValue> {
-    let session = Session::open(array_args::byte_array(bytes, "bytes")?).map_err(throw)?;
+    let session = Session::open(array_args::byte_array(&bytes, "bytes")?).map_err(throw)?;
     Ok(Handle::new(session))
 }
 
@@ -760,7 +760,7 @@ pub fn decode_display_prefix(
     #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
     #[wasm_bindgen(unchecked_optional_param_type = "DisplayDecodeOptions | null")] options: JsValue,
 ) -> Result<WasmDisplayField, JsValue> {
-    let bytes = array_args::byte_array(bytes, "bytes")?;
+    let bytes = array_args::byte_array(&bytes, "bytes")?;
     let options: DisplayDecodeOptions = strict_options(options)?;
     let field = Session::decode_display_prefix(bytes, &options).map_err(throw)?;
     Ok(WasmDisplayField::new(field))
@@ -978,7 +978,7 @@ impl Handle {
         #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
     ) -> Result<(), JsValue> {
         // Read before the borrow: reading it runs the caller's JavaScript.
-        let bytes = array_args::byte_array(bytes, "bytes")?;
+        let bytes = array_args::byte_array(&bytes, "bytes")?;
         let mut session = self.session.borrow_mut();
         let session = session.as_mut().ok_or_else(|| closed("handle"))?;
         session.attach_grid(bytes).map_err(throw)
@@ -1384,8 +1384,9 @@ impl Handle {
     /// pass the same values and the isolines follow the colors (#1155). A
     /// range `render` would refuse throws the same `invalid_option`, with
     /// `e.rangeRefusal`. `invalid_option` too for a `levels` with no `length`
-    /// that is a whole number, such as a number or `null`, or with a `length`
-    /// memory can't hold (#2276).
+    /// that is a whole number, such as a number or `null`, for one holding a
+    /// BigInt or a Symbol, and for more than 1,048,576 (2^20) levels, the
+    /// `fieldglass::MAX_CONTOUR_LEVELS` cap (#2276).
     #[wasm_bindgen(unchecked_return_type = "Isoline[]")]
     pub fn contours(
         &self,
@@ -1393,7 +1394,7 @@ impl Handle {
         #[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "ContourOptions | null")] options: JsValue,
     ) -> Result<JsValue, JsValue> {
-        let levels = array_args::f64_array(levels, "levels")?;
+        let levels = array_args::levels(&levels)?;
         self.contours_with(field, &levels, &strict_options(options)?)
     }
 
@@ -1423,7 +1424,7 @@ impl Handle {
         #[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "ContourOptions | null")] options: JsValue,
     ) -> Result<JsValue, JsValue> {
-        let levels = array_args::f64_array(levels, "levels")?;
+        let levels = array_args::levels(&levels)?;
         self.contours_lon_lat_with(field, &levels, &strict_options(options)?)
     }
 

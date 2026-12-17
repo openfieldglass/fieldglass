@@ -188,7 +188,7 @@ pub fn verify_envelope(
     #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
 ) -> Result<f64, JsValue> {
     let item: PlanItem = required(item, "plan item")?;
-    let bytes = crate::array_args::byte_array(bytes, "bytes")?;
+    let bytes = crate::array_args::byte_array(&bytes, "bytes")?;
     let declared = fieldglass::fetchplan::verify_envelope(&item, &bytes).map_err(throw)?;
     // A GRIB2 message can declare up to 2^64 bytes, and a JS number holds an
     // integer exactly only to 2^53. A declared length is returned only when it
