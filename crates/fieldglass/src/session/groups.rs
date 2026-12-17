@@ -36,7 +36,9 @@
 //!   0–27 h and 0–30 h form one group along the forecast. Any other is a
 //!   window, kept apart by its length in seconds, so 18–24 h and 24–30 h
 //!   form a `6h` group. A window that starts at the reference time (0–6 h)
-//!   is a running total by this rule.
+//!   joins the windows of its length when it is the only running total of
+//!   its kind, so 0–6, 6–12 and 12–18 h are one series; beside longer
+//!   running totals (0–12, 0–18 h) it stays with them.
 //!
 //! **The forecast coordinate** is the seconds from the reference time to
 //! where the message ends (an instant's lead, a statistic's end), whatever
@@ -366,6 +368,10 @@ mod rule {
     /// One message, keyed, or why it has no key.
     struct Placed {
         key: Result<Key, &'static str>,
+        /// For a running total, the key it would have as a window of its own
+        /// length: the group it joins when it is the first window of a
+        /// series of windows and no other running total shares its key.
+        window: Option<Key>,
         coords: Coords,
     }
 
@@ -391,6 +397,8 @@ mod rule {
         taken: HashMap<Coords, u32>,
         not_grouped: Option<String>,
         describe: Describe,
+        /// [`Placed::window`] of the group's first message.
+        window: Option<Key>,
     }
 
     pub(super) fn groups(session: &Session) -> Vec<MessageGroup> {
@@ -413,6 +421,7 @@ mod rule {
                 taken: HashMap::new(),
                 not_grouped: Some(reason),
                 describe,
+                window: None,
             };
             match placed.key {
                 Err(why) => building.push(alone(format!("not grouped: {why}"), None, describe)),
@@ -443,11 +452,13 @@ mod rule {
                             taken,
                             not_grouped: None,
                             describe,
+                            window: placed.window,
                         });
                     }
                 },
             }
         }
+        fold_first_windows(&mut building, &by_key);
         let mut infos = Infos {
             session,
             cache: HashMap::new(),
@@ -481,6 +492,38 @@ mod rule {
             }
         }
         groups
+    }
+
+    /// A running total that is alone in its group, and whose key as a
+    /// window of its own length is a group of windows with its cell free,
+    /// is that series' first window (0–6 h of 6 h windows): it moves into
+    /// that group, and its own group of one is gone. A running total that
+    /// shares its group with longer ones (0–6, 0–12, 0–18 h) stays.
+    fn fold_first_windows(building: &mut Vec<Building>, by_key: &HashMap<Key, usize>) {
+        let mut gone = vec![false; building.len()];
+        for at in 0..building.len() {
+            let group = &building[at];
+            if group.not_grouped.is_some() || group.members.len() != 1 {
+                continue;
+            }
+            let Some(&target) = group.window.as_ref().and_then(|w| by_key.get(w)) else {
+                continue;
+            };
+            let (message, coords) = group.members[0].clone();
+            if target == at || gone[target] || building[target].taken.contains_key(&coords) {
+                continue;
+            }
+            let target = &mut building[target];
+            target.taken.insert(coords.clone(), message);
+            target.members.push((message, coords));
+            target.members.sort_by_key(|(m, _)| *m);
+            gone[at] = true;
+        }
+        let mut at = 0;
+        building.retain(|_| {
+            at += 1;
+            !gone[at - 1]
+        });
     }
 
     /// What a value's label is read from, of one message: what its
@@ -1000,6 +1043,7 @@ mod rule {
             return (
                 Placed {
                     key: Err("its product template is not one this build reads"),
+                    window: None,
                     coords: coords(ForecastId::Written(255, 0), None),
                 },
                 describe,
@@ -1069,18 +1113,19 @@ mod rule {
         let from_start = statistics.len() == 1
             && common.forecast_time == 0
             && statistics[0].increment_type != Some(1);
-        let lengths: Vec<Length> = statistics
+        let windows: Vec<Length> = statistics
             .iter()
             .map(|s| {
-                if from_start {
-                    Length::FromStart
-                } else {
-                    fieldglass_grib2::time_range_unit_seconds(s.length_unit)
-                        .and_then(|unit| i64::from(s.length).checked_mul(unit))
-                        .map_or(Length::Written(s.length_unit, s.length), Length::Seconds)
-                }
+                fieldglass_grib2::time_range_unit_seconds(s.length_unit)
+                    .and_then(|unit| i64::from(s.length).checked_mul(unit))
+                    .map_or(Length::Written(s.length_unit, s.length), Length::Seconds)
             })
             .collect();
+        let lengths: Vec<Length> = if from_start {
+            vec![Length::FromStart; statistics.len()]
+        } else {
+            windows.clone()
+        };
         if !statistics.is_empty() {
             describe.statistic = Some(
                 statistics
@@ -1195,48 +1240,53 @@ mod rule {
             describe.fields.push(("statistic", statistic.clone()));
         }
 
-        let key = match unknown {
-            Some(why) => Err(why),
-            None => {
-                let mut key = Key::new(2);
-                key.u16(ids.centre)
-                    .u16(ids.sub_centre)
-                    .u8(common.generating_process_type)
-                    .u8(common.forecast_process_id)
-                    .u8(ids.production_status)
-                    .u8(ids.data_type)
-                    .u8(ids.reference_time_significance)
-                    .u8(msg.is().discipline)
-                    .u8(common.parameter_category)
-                    .u8(common.parameter_number)
-                    .opt(local_tables.map(|v| [v]).as_ref().map(|v| &v[..]))
-                    .u16(msg.pds().template_number)
-                    .opt(product_octets.as_deref().map(str::as_bytes))
-                    .u8(first.surface_type)
-                    .u8(second.surface_type)
-                    .opt(
-                        screen_height_grib2(&first, &second)
-                            .map(|h| [h])
-                            .as_ref()
-                            .map(|v| &v[..]),
-                    )
-                    .opt(ensemble_type.map(|v| [v]).as_ref().map(|v| &v[..]))
-                    .opt(derived_forecast.map(|v| [v]).as_ref().map(|v| &v[..]));
-                key.u32(u32::try_from(statistics.len()).unwrap_or(u32::MAX));
-                for (s, length) in statistics.iter().zip(&lengths) {
-                    key.u8(s.process);
-                    length.write(&mut key);
-                    key.opt(s.increment_type.map(|v| [v]).as_ref().map(|v| &v[..]))
-                        .opt(s.increment_unit.map(|v| [v]).as_ref().map(|v| &v[..]))
-                        .opt(s.increment.map(u32::to_be_bytes).as_ref().map(|v| &v[..]));
-                }
-                key.field(&msg.gds().fingerprint.value().to_be_bytes());
-                Ok(key)
+        let key_with = |lengths: &[Length]| {
+            let mut key = Key::new(2);
+            key.u16(ids.centre)
+                .u16(ids.sub_centre)
+                .u8(common.generating_process_type)
+                .u8(common.forecast_process_id)
+                .u8(ids.production_status)
+                .u8(ids.data_type)
+                .u8(ids.reference_time_significance)
+                .u8(msg.is().discipline)
+                .u8(common.parameter_category)
+                .u8(common.parameter_number)
+                .opt(local_tables.map(|v| [v]).as_ref().map(|v| &v[..]))
+                .u16(msg.pds().template_number)
+                .opt(product_octets.as_deref().map(str::as_bytes))
+                .u8(first.surface_type)
+                .u8(second.surface_type)
+                .opt(
+                    screen_height_grib2(&first, &second)
+                        .map(|h| [h])
+                        .as_ref()
+                        .map(|v| &v[..]),
+                )
+                .opt(ensemble_type.map(|v| [v]).as_ref().map(|v| &v[..]))
+                .opt(derived_forecast.map(|v| [v]).as_ref().map(|v| &v[..]));
+            key.u32(u32::try_from(statistics.len()).unwrap_or(u32::MAX));
+            for (s, length) in statistics.iter().zip(lengths) {
+                key.u8(s.process);
+                length.write(&mut key);
+                key.opt(s.increment_type.map(|v| [v]).as_ref().map(|v| &v[..]))
+                    .opt(s.increment_unit.map(|v| [v]).as_ref().map(|v| &v[..]))
+                    .opt(s.increment.map(u32::to_be_bytes).as_ref().map(|v| &v[..]));
             }
+            key.field(&msg.gds().fingerprint.value().to_be_bytes());
+            key
+        };
+        let (key, window) = match unknown {
+            Some(why) => (Err(why), None),
+            None => (
+                Ok(key_with(&lengths)),
+                from_start.then(|| key_with(&windows)),
+            ),
         };
         (
             Placed {
                 key,
+                window,
                 coords: placed_coords,
             },
             describe,
@@ -1439,6 +1489,8 @@ mod rule {
             describe.fields.push(("statistic", statistic.clone()));
         }
 
+        // A running total's key as a window of its own length, P1 to P2.
+        let as_window = matches!(held, Some(Length::FromStart)).then(|| length(pds.p1, pds.p2));
         let key = if pds.parameter_id == 255 {
             Err("its parameter is coded missing")
         } else if pds.level_type == 255 {
@@ -1457,29 +1509,43 @@ mod rule {
                     let level = u16::from_be_bytes([pds.level_value_1, pds.level_value_2]);
                     let screen = (pds.level_type == 105 && matches!(level, 2 | 10))
                         .then(|| u8::try_from(level).unwrap_or(0));
-                    let mut key = Key::new(1);
-                    key.u8(pds.originating_centre)
-                        .u8(pds.sub_centre)
-                        .u8(pds.generating_process)
-                        .u8(pds.table_version)
-                        .u8(pds.parameter_id)
-                        .u8(pds.level_type)
-                        .opt(screen.map(|h| [h]).as_ref().map(|v| &v[..]))
-                        .u8(time_range);
-                    match held {
-                        None => key.field(&[]),
-                        Some(length) => {
-                            length.write(&mut key);
-                            &mut key
-                        }
+                    let key_with = |held: Option<Length>| {
+                        let mut key = Key::new(1);
+                        key.u8(pds.originating_centre)
+                            .u8(pds.sub_centre)
+                            .u8(pds.generating_process)
+                            .u8(pds.table_version)
+                            .u8(pds.parameter_id)
+                            .u8(pds.level_type)
+                            .opt(screen.map(|h| [h]).as_ref().map(|v| &v[..]))
+                            .u8(time_range);
+                        match held {
+                            None => key.field(&[]),
+                            Some(length) => {
+                                length.write(&mut key);
+                                &mut key
+                            }
+                        };
+                        key.u16(n)
+                            .field(&extension)
+                            .field(&grid.value().to_be_bytes());
+                        key
                     };
-                    key.u16(n)
-                        .field(&extension)
-                        .field(&grid.value().to_be_bytes());
-                    Ok(key)
+                    Ok((key_with(held), as_window.map(|w| key_with(Some(w)))))
                 }
             }
         };
-        (Placed { key, coords }, describe)
+        let (key, window) = match key {
+            Ok((key, window)) => (Ok(key), window),
+            Err(why) => (Err(why), None),
+        };
+        (
+            Placed {
+                key,
+                window,
+                coords,
+            },
+            describe,
+        )
     }
 }

@@ -23,6 +23,7 @@ const NBM_ACCUMULATION: &[u8] = include_bytes!("fixtures/nbm_core_co_apcp.grib2"
 const GEFS_MEMBER: &[u8] = include_bytes!("fixtures/gefs_p01_0p50_icetk.grib2");
 const ECMWF_MEAN: &[u8] = include_bytes!("fixtures/ecmwf_ifs_0p25_em_ws250.grib2");
 const ECMWF_SPREAD: &[u8] = include_bytes!("fixtures/ecmwf_ifs_0p25_es_ws250.grib2");
+const ECMWF_MX2T3: &[u8] = include_bytes!("fixtures/ecmwf_ifs_0p25_mx2t3.grib2");
 const ECMWF_MEMBERS: &[u8] =
     include_bytes!("../../fieldglass-grib1/tests/fixtures/ensemble_member_ecmwf.grib1");
 const NCEP_MEMBERS: &[u8] =
@@ -359,6 +360,56 @@ fn a_running_total_is_one_group_along_the_forecast() {
     assert!(groups[0].label.ends_with("accumulation since the start"));
 }
 
+/// A series of windows whose first starts at the reference time is one
+/// group: ECMWF's `mx2t3` over 0–3, 3–6, 6–9 and 9–12 h, whose first window
+/// alone would read as a running total. A running total that shares its key
+/// with a longer one stays with it: GFS's 0–6 h beside 0–12 h, with 6–12 and
+/// 12–18 h windows apart.
+#[test]
+fn a_first_window_joins_its_series() {
+    use GroupDimensionKind::Forecast;
+    let window = |message: &[u8], start: u64, length: u64| {
+        let mut message = message.to_vec();
+        // Template 4.8 octets 19-22: the forecast time; 50-53: the length.
+        set2(&mut message, 4, 19, 4, start);
+        set2(&mut message, 4, 50, 4, length);
+        message
+    };
+    let series: Vec<Vec<u8>> = [9, 0, 3, 6]
+        .into_iter()
+        .map(|start| window(ECMWF_MX2T3, start, 3))
+        .collect();
+    let groups = grouped(file(&series));
+    assert_partition(&groups, 4);
+    assert_eq!(members(&groups), [vec![1, 2, 3, 0]]);
+    assert_eq!(dimension_kinds(&groups[0]), [Forecast]);
+    assert_eq!(
+        numbers(&groups[0], Forecast),
+        [Some(3.0), Some(6.0), Some(9.0), Some(12.0)]
+    );
+    assert!(
+        groups[0].label.ends_with("maximum over 3h"),
+        "{}",
+        groups[0].label
+    );
+    // The group's id is the windows' own: the first window adds none.
+    let rest = grouped(file(&series[2..]));
+    assert_eq!(groups[0].id, rest[0].id);
+
+    // GFS's APCP 18-24 h, a 6 h window in hours, moved.
+    let apcp = split(GFS)[10].clone();
+    let groups = grouped(file(&[
+        window(&apcp, 0, 6),
+        window(&apcp, 0, 12),
+        window(&apcp, 6, 6),
+        window(&apcp, 12, 6),
+    ]));
+    assert_partition(&groups, 4);
+    assert_eq!(members(&groups), [vec![0, 1], vec![2, 3]]);
+    assert!(groups[0].label.ends_with("accumulation since the start"));
+    assert!(groups[1].label.ends_with("accumulation over 6h"));
+}
+
 /// The same for GRIB1: time-range indicator 4 from P1 = 0 is a running
 /// total; from any other P1, a window of its length.
 #[test]
@@ -373,6 +424,22 @@ fn a_grib1_running_total_is_one_group() {
     let groups = grouped(file(&[statistic(0, 6), statistic(0, 12), statistic(6, 12)]));
     assert_partition(&groups, 3);
     assert_eq!(members(&groups), [vec![0, 1], vec![2]]);
+
+    // Windows alone, 0-6 to 18-24 h, are one series, averages (code 3) too.
+    for code in [4, 3] {
+        let window = |p1: u64| {
+            let mut message = statistic(p1, p1 + 6);
+            set1(&mut message, 21, 1, code);
+            message
+        };
+        let groups = grouped(file(&[window(12), window(0), window(6), window(18)]));
+        assert_partition(&groups, 4);
+        assert_eq!(members(&groups), [vec![1, 2, 0, 3]], "code {code}");
+        assert_eq!(
+            numbers(&groups[0], GroupDimensionKind::Forecast),
+            [Some(6.0), Some(12.0), Some(18.0), Some(24.0)]
+        );
+    }
     assert!(
         groups[0].label.ends_with("accumulation since the start"),
         "{}",
@@ -592,6 +659,9 @@ fn grib1_ecmwf_members_are_a_dimension() {
     use GroupDimensionKind::Member;
     let all = grouped(ECMWF_MEMBERS.to_vec());
     assert_partition(&all, 31);
+    // As the GRIB2 pin in the GFS test: a change to the GRIB1 key's
+    // encoding changes this, and must bump its version.
+    assert_eq!(all[0].id, "8ada3b2586144b04");
     assert_eq!(
         all.len(),
         31,
