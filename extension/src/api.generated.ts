@@ -1812,6 +1812,100 @@ export interface GridSupport {
 }
 
 /**
+ * One message of a `MessageGroup`, and where it sits.
+ */
+export interface GroupCell {
+  /**
+   * The message's index, which every message call takes.
+   */
+  message: number;
+  /**
+   * Its position along each of the group's
+   * `dimensions`, in their order, as an
+   * index into that dimension's values. Empty when the group has no
+   * dimension.
+   */
+  at: number[];
+  /**
+   * When what the message describes is valid, as RFC 3339: the
+   * reference time plus the forecast value's `number` of hours, so the
+   * end of a statistic's period. `None` when that value has no number,
+   * or the reference time is not a date.
+   */
+  validTime: string | null;
+}
+
+/**
+ * The values a `MessageGroup` holds along one dimension, in order.
+ */
+export interface GroupDimension {
+  /**
+   * Which dimension.
+   */
+  kind: GroupDimensionKind;
+  /**
+   * Its values, in order: members by number, reference times from the
+   * earliest, forecasts by where they end, and levels by value, from
+   * the highest pressure on a pressure level (as cfgrib orders them)
+   * and from the lowest value on any other.
+   */
+  values: GroupValue[];
+}
+
+/**
+ * One of the four ways the messages of a `MessageGroup` can differ.
+ *
+ * A host should keep a fallback, since a later release may add a kind.
+ */
+export type GroupDimensionKind =
+  /**
+   * The ensemble member (the perturbation number).
+   */
+  | "member"
+  /**
+   * The reference time (the analysis time of the run).
+   */
+  | "reference_time"
+  /**
+   * The forecast step, or the period of a statistic.
+   */
+  | "forecast"
+  /**
+   * The level, or the layer.
+   */
+  | "level";
+
+/**
+ * One value along a `GroupDimension`.
+ */
+export interface GroupValue {
+  /**
+   * The value as a slider shows it: `member 7`, `2026-12-16 00:00
+   * UTC`, `+24h` or `18–24h accum` as
+   * `MessageInfo::forecast` words it, `850 hPa`. Worded for
+   * display; it may be reworded.
+   */
+  label: string;
+  /**
+   * The value as a number, where it has one: the member's number; the
+   * hours from the reference time to where the forecast ends (an
+   * instant's lead, a statistic's end); for a level, GRIB2's first
+   * surface in the unit its label states (hectopascals on a pressure
+   * level), and GRIB1's level as eccodes' `level` reads it, a layer's
+   * first octet. `None` for a reference time, a forecast
+   * whose end is not a whole number of seconds from the reference time
+   * (a step in months), and a level with no value.
+   */
+  number: number | null;
+  /**
+   * For a reference time, the time as RFC 3339, as
+   * `MessageInfo::reference_time` gives it. `None` for the
+   * other kinds.
+   */
+  time: string | null;
+}
+
+/**
  * The identification fields that belong to one GRIB edition, tagged with
  * it: `{"edition": "grib1", ...}` or `{"edition": "grib2", ...}` on the
  * wire (#773).
@@ -2749,6 +2843,88 @@ export type MessageFingerprint =
      */
     dataPoints: number;
   };
+
+/**
+ * Messages of one GRIB file that differ only in their level, forecast
+ * step, ensemble member or reference time: one parameter at one level
+ * type, which a host lists as one row and steps through with sliders
+ * (#2292). `Session::message_groups` lists them.
+ *
+ * The messages are `cells`, each a message index a host
+ * decodes as it does any other. A message that cannot be grouped is a
+ * group of one, with `not_grouped` saying why.
+ */
+export interface MessageGroup {
+  /**
+   * Names the group among the file's groups, for a host to keep in a
+   * saved view: 16 hex digits, a hash of the codes its messages share
+   * in a versioned byte encoding, followed for a group of one that is
+   * not grouped by `-` and its message's index. Two groups of one
+   * listing never share it (on a hash collision the later gains `-`
+   * and its first message's index). The same build and the same
+   * content give the same id, whatever the order of the messages or
+   * of the grids in the file. Another version may give other ids, so
+   * a host that finds no group by a saved id falls back to the
+   * message it saved.
+   */
+  id: string;
+  /**
+   * The group as a list shows it: the parameter, then the level (its
+   * type when the level is a dimension, else the one level), then
+   * whatever else keeps it apart from a group with the same two, such
+   * as `Positively perturbed forecast`, `probability above 0.254`,
+   * the one member, `0–24h accum` or `accumulation since the start`.
+   * Where groups would still read alike, each gains in words the
+   * first code that keeps them apart: `grid 2`, `process 81`,
+   * `analysis`. A group that is not grouped ends with its message.
+   * Joined by ` · `. Worded for display; it may be reworded.
+   */
+  label: string;
+  /**
+   * The parameter's name, as `MessageInfo::parameter` gives
+   * it for every message of the group.
+   */
+  parameter: string | null;
+  /**
+   * The parameter's short name, as
+   * `MessageInfo::abbreviation` gives it.
+   */
+  abbreviation: string | null;
+  /**
+   * The parameter's units, as `MessageInfo::units` gives them.
+   */
+  units: string | null;
+  /**
+   * The level type, as `MessageInfo::level_type` gives it for
+   * every message of the group.
+   */
+  levelType: string | null;
+  /**
+   * What varies across the group, each with two or more values, in
+   * the order member, reference time, forecast, level, leaving out any
+   * that does not vary. Empty for a group of one message.
+   */
+  dimensions: GroupDimension[];
+  /**
+   * What every message of the group shares, among the four: each with
+   * its one value, in the same order. A message that states no level
+   * (a surface, or the whole atmosphere) or names no ensemble member
+   * has no level or member here or in `dimensions`.
+   */
+  fixed: GroupDimension[];
+  /**
+   * One per message of the group, in the order of their positions:
+   * along the first dimension, then the second, and so on. Only the
+   * cells a message fills are listed.
+   */
+  cells: GroupCell[];
+  /**
+   * Why the group's one message was not grouped with others, or `None`
+   * for a group the rule formed, of any size. Worded for display; it
+   * may be reworded.
+   */
+  notGrouped: string | null;
+}
 
 /**
  * A GRIB message's identity as a view saves it: the fields of its

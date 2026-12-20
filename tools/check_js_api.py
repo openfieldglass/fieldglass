@@ -73,6 +73,7 @@ SHARED: dict[str, str] = {
     "decodeLine": "line: LineRequest, options?: DecodeOptions | null",
     "decodeDisplay": "index: number, options?: DisplayDecodeOptions | null",
     "findMessages": "filter: MessageFilter",
+    "messageGroups": "",
     "variable": "name: string",
     "findings": "",
 }

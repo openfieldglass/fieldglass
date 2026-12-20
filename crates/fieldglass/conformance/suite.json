@@ -43938,6 +43938,1546 @@
       }
     },
     {
+      "id": "gfs_1p00_groups/message_groups",
+      "fixture": "fieldglass/tests/fixtures/gfs_1p00_groups.grib2",
+      "op": "messageGroups",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "abbreviation": "TMP",
+          "cells": [
+            {
+              "at": [
+                0
+              ],
+              "message": 0,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                1
+              ],
+              "message": 1,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                2
+              ],
+              "message": 2,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                3
+              ],
+              "message": 3,
+              "validTime": "2026-12-17T00:00:00Z"
+            }
+          ],
+          "dimensions": [
+            {
+              "kind": "level",
+              "values": [
+                {
+                  "label": "1000 hPa",
+                  "number": 1000.0,
+                  "time": null
+                },
+                {
+                  "label": "850 hPa",
+                  "number": 850.0,
+                  "time": null
+                },
+                {
+                  "label": "500 hPa",
+                  "number": 500.0,
+                  "time": null
+                },
+                {
+                  "label": "250 hPa",
+                  "number": 250.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+24h",
+                  "number": 24.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "7e1bc8bdd1dacbcc",
+          "label": "Temperature · Isobaric surface (hPa)",
+          "levelType": "Isobaric surface (Pa)",
+          "notGrouped": null,
+          "parameter": "Temperature",
+          "units": "K"
+        },
+        {
+          "abbreviation": "TMP",
+          "cells": [
+            {
+              "at": [],
+              "message": 4,
+              "validTime": "2026-12-17T00:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+24h",
+                  "number": 24.0,
+                  "time": null
+                }
+              ]
+            },
+            {
+              "kind": "level",
+              "values": [
+                {
+                  "label": "2 m above ground",
+                  "number": 2.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "da5fc2962bf8b352",
+          "label": "Temperature · 2 m above ground",
+          "levelType": "Specified height above ground (m)",
+          "notGrouped": null,
+          "parameter": "Temperature",
+          "units": "K"
+        },
+        {
+          "abbreviation": "TMP",
+          "cells": [
+            {
+              "at": [
+                0
+              ],
+              "message": 5,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                1
+              ],
+              "message": 6,
+              "validTime": "2026-12-17T00:00:00Z"
+            }
+          ],
+          "dimensions": [
+            {
+              "kind": "level",
+              "values": [
+                {
+                  "label": "80 m above ground",
+                  "number": 80.0,
+                  "time": null
+                },
+                {
+                  "label": "100 m above ground",
+                  "number": 100.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+24h",
+                  "number": 24.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "c78f292afb539723",
+          "label": "Temperature · Specified height above ground (m)",
+          "levelType": "Specified height above ground (m)",
+          "notGrouped": null,
+          "parameter": "Temperature",
+          "units": "K"
+        },
+        {
+          "abbreviation": "TMP",
+          "cells": [
+            {
+              "at": [],
+              "message": 7,
+              "validTime": "2026-12-17T00:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+24h",
+                  "number": 24.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "303a8d5a2e3ecb15",
+          "label": "Temperature · Ground or water surface",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Temperature",
+          "units": "K"
+        },
+        {
+          "abbreviation": "UGRD",
+          "cells": [
+            {
+              "at": [],
+              "message": 8,
+              "validTime": "2026-12-17T00:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+24h",
+                  "number": 24.0,
+                  "time": null
+                }
+              ]
+            },
+            {
+              "kind": "level",
+              "values": [
+                {
+                  "label": "10 m above ground",
+                  "number": 10.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "1c2ab32d6f62c5e2",
+          "label": "U-component of wind · 10 m above ground",
+          "levelType": "Specified height above ground (m)",
+          "notGrouped": null,
+          "parameter": "U-component of wind",
+          "units": "m s⁻¹"
+        },
+        {
+          "abbreviation": "VGRD",
+          "cells": [
+            {
+              "at": [],
+              "message": 9,
+              "validTime": "2026-12-17T00:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+24h",
+                  "number": 24.0,
+                  "time": null
+                }
+              ]
+            },
+            {
+              "kind": "level",
+              "values": [
+                {
+                  "label": "10 m above ground",
+                  "number": 10.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "1fd3829e95a56d09",
+          "label": "V-component of wind · 10 m above ground",
+          "levelType": "Specified height above ground (m)",
+          "notGrouped": null,
+          "parameter": "V-component of wind",
+          "units": "m s⁻¹"
+        },
+        {
+          "abbreviation": "APCP",
+          "cells": [
+            {
+              "at": [
+                0
+              ],
+              "message": 10,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                1
+              ],
+              "message": 30,
+              "validTime": "2026-12-17T06:00:00Z"
+            }
+          ],
+          "dimensions": [
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "18–24h accum",
+                  "number": 24.0,
+                  "time": null
+                },
+                {
+                  "label": "24–30h accum",
+                  "number": 30.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "id": "0869448cfda91526",
+          "label": "Total precipitation · Ground or water surface · accumulation over 6h",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Total precipitation",
+          "units": "kg m⁻²"
+        },
+        {
+          "abbreviation": "APCP",
+          "cells": [
+            {
+              "at": [
+                0
+              ],
+              "message": 11,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                1
+              ],
+              "message": 35,
+              "validTime": "2026-12-17T03:00:00Z"
+            },
+            {
+              "at": [
+                2
+              ],
+              "message": 36,
+              "validTime": "2026-12-17T06:00:00Z"
+            }
+          ],
+          "dimensions": [
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "0–24h accum",
+                  "number": 24.0,
+                  "time": null
+                },
+                {
+                  "label": "0–27h accum",
+                  "number": 27.0,
+                  "time": null
+                },
+                {
+                  "label": "0–30h accum",
+                  "number": 30.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                }
+              ]
+            }
+          ],
+          "id": "265dc2869749ad1b",
+          "label": "Total precipitation · Ground or water surface · accumulation since the start",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Total precipitation",
+          "units": "kg m⁻²"
+        },
+        {
+          "abbreviation": "RH",
+          "cells": [
+            {
+              "at": [
+                0,
+                1,
+                0
+              ],
+              "message": 18,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                1,
+                1
+              ],
+              "message": 17,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                1,
+                2
+              ],
+              "message": 16,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                1,
+                3
+              ],
+              "message": 15,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                1,
+                4
+              ],
+              "message": 14,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                1,
+                5
+              ],
+              "message": 13,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                1,
+                6
+              ],
+              "message": 12,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                2,
+                3
+              ],
+              "message": 23,
+              "validTime": "2026-12-17T03:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                2,
+                4
+              ],
+              "message": 22,
+              "validTime": "2026-12-17T03:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                2,
+                5
+              ],
+              "message": 21,
+              "validTime": "2026-12-17T03:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                3,
+                4
+              ],
+              "message": 27,
+              "validTime": "2026-12-17T06:00:00Z"
+            },
+            {
+              "at": [
+                1,
+                0,
+                3
+              ],
+              "message": 32,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                1,
+                0,
+                4
+              ],
+              "message": 31,
+              "validTime": "2026-12-17T00:00:00Z"
+            }
+          ],
+          "dimensions": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                },
+                {
+                  "label": "2026-12-16 06:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T06:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+18h",
+                  "number": 18.0,
+                  "time": null
+                },
+                {
+                  "label": "+24h",
+                  "number": 24.0,
+                  "time": null
+                },
+                {
+                  "label": "+27h",
+                  "number": 27.0,
+                  "time": null
+                },
+                {
+                  "label": "+30h",
+                  "number": 30.0,
+                  "time": null
+                }
+              ]
+            },
+            {
+              "kind": "level",
+              "values": [
+                {
+                  "label": "1 hPa",
+                  "number": 1.0,
+                  "time": null
+                },
+                {
+                  "label": "0.7 hPa",
+                  "number": 0.7,
+                  "time": null
+                },
+                {
+                  "label": "0.4 hPa",
+                  "number": 0.4,
+                  "time": null
+                },
+                {
+                  "label": "0.2 hPa",
+                  "number": 0.2,
+                  "time": null
+                },
+                {
+                  "label": "0.1 hPa",
+                  "number": 0.1,
+                  "time": null
+                },
+                {
+                  "label": "0.07 hPa",
+                  "number": 0.07,
+                  "time": null
+                },
+                {
+                  "label": "0.04 hPa",
+                  "number": 0.04,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "fixed": [],
+          "id": "0e9e8233ab06ccee",
+          "label": "Relative humidity · Isobaric surface (hPa)",
+          "levelType": "Isobaric surface (Pa)",
+          "notGrouped": null,
+          "parameter": "Relative humidity",
+          "units": "%"
+        },
+        {
+          "abbreviation": "CICEP",
+          "cells": [
+            {
+              "at": [
+                0,
+                1
+              ],
+              "message": 19,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                2
+              ],
+              "message": 24,
+              "validTime": "2026-12-17T03:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                3
+              ],
+              "message": 28,
+              "validTime": "2026-12-17T06:00:00Z"
+            },
+            {
+              "at": [
+                1,
+                0
+              ],
+              "message": 33,
+              "validTime": "2026-12-17T00:00:00Z"
+            }
+          ],
+          "dimensions": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                },
+                {
+                  "label": "2026-12-16 06:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T06:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+18h",
+                  "number": 18.0,
+                  "time": null
+                },
+                {
+                  "label": "+24h",
+                  "number": 24.0,
+                  "time": null
+                },
+                {
+                  "label": "+27h",
+                  "number": 27.0,
+                  "time": null
+                },
+                {
+                  "label": "+30h",
+                  "number": 30.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "fixed": [],
+          "id": "8b5e5b5b352cd5f6",
+          "label": "Categorical Ice Pellets · Ground or water surface",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Categorical Ice Pellets",
+          "units": null
+        },
+        {
+          "abbreviation": "CICEP",
+          "cells": [
+            {
+              "at": [
+                0,
+                1
+              ],
+              "message": 20,
+              "validTime": "2026-12-17T00:00:00Z"
+            },
+            {
+              "at": [
+                0,
+                2
+              ],
+              "message": 29,
+              "validTime": "2026-12-17T06:00:00Z"
+            },
+            {
+              "at": [
+                1,
+                0
+              ],
+              "message": 34,
+              "validTime": "2026-12-17T00:00:00Z"
+            }
+          ],
+          "dimensions": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                },
+                {
+                  "label": "2026-12-16 06:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T06:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "12–18h average",
+                  "number": 18.0,
+                  "time": null
+                },
+                {
+                  "label": "18–24h average",
+                  "number": 24.0,
+                  "time": null
+                },
+                {
+                  "label": "24–30h average",
+                  "number": 30.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "fixed": [],
+          "id": "db19ab9f679c805b",
+          "label": "Categorical Ice Pellets · Ground or water surface · average over 6h",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Categorical Ice Pellets",
+          "units": null
+        },
+        {
+          "abbreviation": "CICEP",
+          "cells": [
+            {
+              "at": [],
+              "message": 25,
+              "validTime": "2026-12-17T03:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "24–27h average",
+                  "number": 27.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "f7da61b0045e51f1",
+          "label": "Categorical Ice Pellets · Ground or water surface · 24–27h average",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Categorical Ice Pellets",
+          "units": null
+        },
+        {
+          "abbreviation": "APCP",
+          "cells": [
+            {
+              "at": [],
+              "message": 26,
+              "validTime": "2026-12-17T03:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2026-12-16 00:00 UTC",
+                  "number": null,
+                  "time": "2026-12-16T00:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "24–27h accum",
+                  "number": 27.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "6ce90c4f3101ba38",
+          "label": "Total precipitation · Ground or water surface · 24–27h accum",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Total precipitation",
+          "units": "kg m⁻²"
+        }
+      ]
+    },
+    {
+      "id": "uv_members_grib2/message_groups",
+      "fixture": "fieldglass/tests/fixtures/uv_members.grib2",
+      "op": "messageGroups",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "abbreviation": "UGRD",
+          "cells": [
+            {
+              "at": [],
+              "message": 0,
+              "validTime": "2008-02-06T12:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "member",
+              "values": [
+                {
+                  "label": "member 1",
+                  "number": 1.0,
+                  "time": null
+                }
+              ]
+            },
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2008-02-06 12:00 UTC",
+                  "number": null,
+                  "time": "2008-02-06T12:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+0h",
+                  "number": 0.0,
+                  "time": null
+                }
+              ]
+            },
+            {
+              "kind": "level",
+              "values": [
+                {
+                  "label": "2 m above ground",
+                  "number": 2.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "e7a455ccf3028fe4",
+          "label": "U-component of wind · 2 m above ground · Positively perturbed forecast · member 1",
+          "levelType": "Specified height above ground (m)",
+          "notGrouped": null,
+          "parameter": "U-component of wind",
+          "units": "m s⁻¹"
+        },
+        {
+          "abbreviation": "VGRD",
+          "cells": [
+            {
+              "at": [
+                0
+              ],
+              "message": 1,
+              "validTime": "2008-02-06T12:00:00Z"
+            },
+            {
+              "at": [
+                1
+              ],
+              "message": 2,
+              "validTime": "2008-02-06T12:00:00Z"
+            }
+          ],
+          "dimensions": [
+            {
+              "kind": "member",
+              "values": [
+                {
+                  "label": "member 1",
+                  "number": 1.0,
+                  "time": null
+                },
+                {
+                  "label": "member 7",
+                  "number": 7.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2008-02-06 12:00 UTC",
+                  "number": null,
+                  "time": "2008-02-06T12:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+0h",
+                  "number": 0.0,
+                  "time": null
+                }
+              ]
+            },
+            {
+              "kind": "level",
+              "values": [
+                {
+                  "label": "2 m above ground",
+                  "number": 2.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "9c0b8a0e268c6183",
+          "label": "V-component of wind · 2 m above ground · Positively perturbed forecast",
+          "levelType": "Specified height above ground (m)",
+          "notGrouped": null,
+          "parameter": "V-component of wind",
+          "units": "m s⁻¹"
+        }
+      ]
+    },
+    {
+      "id": "ensemble_member_ncep/message_groups",
+      "fixture": "fieldglass-grib1/tests/fixtures/ensemble_member_ncep.grib1",
+      "op": "messageGroups",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "abbreviation": "TMP",
+          "cells": [
+            {
+              "at": [],
+              "message": 0,
+              "validTime": "2007-03-23T12:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "member",
+              "values": [
+                {
+                  "label": "member 0",
+                  "number": 0.0,
+                  "time": null
+                }
+              ]
+            },
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2007-03-23 12:00 UTC",
+                  "number": null,
+                  "time": "2007-03-23T12:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+0h",
+                  "number": 0.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "eb9c38a5a380cb82",
+          "label": "Temperature · Ground or water surface · member 0 · extension d8a0eddda5fa6102",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Temperature",
+          "units": "K"
+        },
+        {
+          "abbreviation": "TMP",
+          "cells": [
+            {
+              "at": [],
+              "message": 1,
+              "validTime": "2007-03-23T12:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "member",
+              "values": [
+                {
+                  "label": "member 0",
+                  "number": 0.0,
+                  "time": null
+                }
+              ]
+            },
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2007-03-23 12:00 UTC",
+                  "number": null,
+                  "time": "2007-03-23T12:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+0h",
+                  "number": 0.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "9f58342bc1db8513",
+          "label": "Temperature · Ground or water surface · member 0 · extension cfefc4dda10b1bff",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Temperature",
+          "units": "K"
+        },
+        {
+          "abbreviation": "TMP",
+          "cells": [
+            {
+              "at": [],
+              "message": 2,
+              "validTime": "2007-03-23T12:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "member",
+              "values": [
+                {
+                  "label": "member 1",
+                  "number": 1.0,
+                  "time": null
+                }
+              ]
+            },
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2007-03-23 12:00 UTC",
+                  "number": null,
+                  "time": "2007-03-23T12:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+0h",
+                  "number": 0.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "40e22eda374547ba",
+          "label": "Temperature · Ground or water surface · member 1",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Temperature",
+          "units": "K"
+        },
+        {
+          "abbreviation": "TMP",
+          "cells": [
+            {
+              "at": [
+                0
+              ],
+              "message": 3,
+              "validTime": "2007-03-23T12:00:00Z"
+            },
+            {
+              "at": [
+                1
+              ],
+              "message": 4,
+              "validTime": "2007-03-23T12:00:00Z"
+            }
+          ],
+          "dimensions": [
+            {
+              "kind": "member",
+              "values": [
+                {
+                  "label": "member 1",
+                  "number": 1.0,
+                  "time": null
+                },
+                {
+                  "label": "member 5",
+                  "number": 5.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2007-03-23 12:00 UTC",
+                  "number": null,
+                  "time": "2007-03-23T12:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+0h",
+                  "number": 0.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "338b851f1aed5f77",
+          "label": "Temperature · Ground or water surface · us national weather service - national centres for environmental prediction (ncep) · extension 2138c2ee5747bd87",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Temperature",
+          "units": "K"
+        },
+        {
+          "abbreviation": "TMP",
+          "cells": [
+            {
+              "at": [],
+              "message": 5,
+              "validTime": "2007-03-23T12:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2007-03-23 12:00 UTC",
+                  "number": null,
+                  "time": "2007-03-23T12:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+0h",
+                  "number": 0.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "5a55d0794dddcc56",
+          "label": "Temperature · Ground or water surface · us national weather service - national centres for environmental prediction (ncep) · extension 6162bebc520dad72",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Temperature",
+          "units": "K"
+        },
+        {
+          "abbreviation": "TMP",
+          "cells": [
+            {
+              "at": [],
+              "message": 6,
+              "validTime": "2007-03-23T12:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2007-03-23 12:00 UTC",
+                  "number": null,
+                  "time": "2007-03-23T12:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+0h",
+                  "number": 0.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "ce9058510e2534f7",
+          "label": "Temperature · Ground or water surface · us national weather service - national centres for environmental prediction (ncep) · extension ca0691b400b5eed3",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Temperature",
+          "units": "K"
+        },
+        {
+          "abbreviation": "TMP",
+          "cells": [
+            {
+              "at": [],
+              "message": 7,
+              "validTime": "2007-03-23T12:00:00Z"
+            }
+          ],
+          "dimensions": [],
+          "fixed": [
+            {
+              "kind": "reference_time",
+              "values": [
+                {
+                  "label": "2007-03-23 12:00 UTC",
+                  "number": null,
+                  "time": "2007-03-23T12:00:00Z"
+                }
+              ]
+            },
+            {
+              "kind": "forecast",
+              "values": [
+                {
+                  "label": "+0h",
+                  "number": 0.0,
+                  "time": null
+                }
+              ]
+            }
+          ],
+          "id": "bc2ed574f6427cb9",
+          "label": "Temperature · Ground or water surface · uk meteorological office exeter (rsmc) · extension f5eef5ee3ec3828c",
+          "levelType": "Ground or water surface",
+          "notGrouped": null,
+          "parameter": "Temperature",
+          "units": "K"
+        }
+      ]
+    },
+    {
+      "id": "error/message_groups/wrong_addressing",
+      "fixture": "fieldglass-netcdf/tests/fixtures/ersst_v5_187001_cdf1.nc",
+      "op": "messageGroups",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "error": {
+          "called": "messageGroups",
+          "code": "wrong_addressing",
+          "expected": "variables",
+          "hasHelp": false,
+          "hasMessage": true,
+          "instead": "variables",
+          "rangeRefusal": null
+        }
+      }
+    },
+    {
       "id": "spectral_truncated/message",
       "fixture": "fieldglass-grib2/tests/fixtures/spectral_simple_t383.grib2",
       "op": "message",

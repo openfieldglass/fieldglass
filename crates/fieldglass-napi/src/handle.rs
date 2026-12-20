@@ -6,7 +6,7 @@
 //! questions. Now it ships one, and a method that both hosts have is spelt the
 //! same and takes the same arguments in both: `count`, `message`, `variables`,
 //! `dimensions`, `vectorPairing`, `vectorMismatch`, `leftOut`, `undrawable`, `decode`,
-//! `decodeSlice`, `decodeLine`, `decodeDisplay`, `findMessages`, `variable`,
+//! `decodeSlice`, `decodeLine`, `decodeDisplay`, `findMessages`, `messageGroups`, `variable`,
 //! `format`, `addressing` and `close`.
 //!
 //! The rest of this handle is the extension's map pipeline, which the browser
@@ -1439,6 +1439,20 @@ impl Handle {
         self.find_messages(filter).map_err(|e| e.throw(&env))
     }
 
+    /// The file's messages grouped into hypercubes, the API's
+    /// `MessageGroup` list, as the browser module's `messageGroups()` returns
+    /// it (#2292): one group per parameter and level type, with the levels,
+    /// forecast steps, ensemble members and reference times it holds as its
+    /// dimensions, and each message as a cell a host decodes by its index.
+    ///
+    /// Every message is in exactly one group. A message the rule cannot
+    /// place is a group of its own whose `notGrouped` says why. Nothing is
+    /// decoded. A variable container throws `wrong_addressing`.
+    #[napi(js_name = "messageGroups", ts_return_type = "Array<MessageGroup>")]
+    pub fn message_groups_for_js(&self, env: Env) -> napi::Result<serde_json::Value> {
+        self.message_groups().map_err(|e| e.throw(&env))
+    }
+
     /// The variable called `name`, the API's `VariableInfo` as `variables()`
     /// lists it, as the browser module's `variable(name)` returns it (#1071).
     /// `name` is a variable's whole path-qualified name or the end of one.
@@ -2129,6 +2143,17 @@ impl Handle {
             Inner::Zarr(h) => h.session.vector_mismatch(u, v)?,
         };
         to_js(serde_json::to_value(mismatch))
+    }
+
+    /// See `message_groups_for_js`.
+    pub(crate) fn message_groups(&self) -> Result<serde_json::Value, RenderError> {
+        let groups = match &*self.inner()?.read() {
+            Inner::Grib1(h) => h.stream.session.message_groups()?,
+            Inner::Grib2(h) => h.stream.session.message_groups()?,
+            Inner::Netcdf(f) => f.store()?.session.message_groups()?,
+            Inner::Zarr(h) => h.session.message_groups()?,
+        };
+        to_js(serde_json::to_value(groups))
     }
 
     /// See `find_messages_for_js`.

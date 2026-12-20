@@ -384,6 +384,7 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     // A colormap table sent beside a colormap name (#236): refused rather than
     // choosing one, by every host.
     "error/invalid_option_table_and_name",
+    "error/message_groups/wrong_addressing",
     // A listing's two refusals (#811): an index past the end, and a file
     // addressed by variable.
     "error/message_listing/no_such_message",

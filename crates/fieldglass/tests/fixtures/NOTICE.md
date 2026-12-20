@@ -1134,3 +1134,30 @@ data are free and open under the Copernicus data policy (Commission Delegated
 Regulation (EU) No 1159/2013), which allows redistribution with that
 attribution. Both are redistributed in the eccodes test data, as the other
 eccodes test files in this repository are.
+
+## GFS messages for grouping into hypercubes (#2292)
+
+Real NCEP GFS 1-degree output, cut out of the `pgrb2` files of the
+2026-12-16 run on the NOAA Open Data Dissemination bucket
+(<https://noaa-gfs-bdp-pds.s3.amazonaws.com/>) by HTTP range, with the
+`.idx` NCEP publishes beside each file giving where each message starts.
+Each message is kept byte for byte. `tools/build_message_groups_fixtures.py`
+fetches and writes both files and lists the messages in order. NOAA's GFS
+output is a work of the U.S. Government and in the public domain
+(17 U.S.C. § 105).
+
+| File | Bytes | SHA-256 | What it holds |
+|---|---|---|---|
+| `gfs_1p00_groups.grib2` | 936733 | `7339dce6e1248e1abf5536ee6e7648fbfdb5841a643f16b113f76750da1c717a` | 37 messages of the 00Z run at +24, +27 and +30 hours and the 06Z run at +18 hours: TMP at four pressure levels, at 2, 80 and 100 m and at the surface; UGRD and VGRD at 10 m; APCP over 18-24, 0-24, 24-27 and 24-30 hours; RH from 1 hPa up to 0.04 hPa (written in pascals below 1 hPa); CICEP at the surface, instant and averaged; then APCP 0-27 and 0-30 hours, two running totals. |
+| `two_grids_groups.grib2` | 840 | `b6c9f8491442faee0c71ce1d7d156d71bfe1c2110c4a28c0861d899bfc74ce9f` | The +24 hour RH at 0.2 and 0.1 hPa from the file above, then the same two with their §3 grid moved one degree east (`Lo1` and `Lo2`, octets 51-54 and 60-63, each plus 1,000,000 micro-degrees). Only those octets differ. |
+
+cfgrib 0.9.15.1 over eccodes 2.50.2 (the PyPI wheels) is the oracle for how
+the first file splits. `Session::message_groups` agrees with it except in
+three places, where it follows the WMO codes rather than eccodes' names:
+cfgrib splits the RH levels written in pascals (`isobaricInPa`) from those in
+hectopascals (`isobaricInhPa`), which are one surface type (100) in Code
+Table 4.5; it splits `t2m`, `u10` and `v10` from `t`, `u` and `v` at other
+heights above ground, which eccodes names by its `paramId` concepts while the
+codes are the same; and it keeps one of the two APCP accumulations that end
+at +24 hours (18-24 and 0-24) and drops the other, which the codes keep as
+two groups of different lengths.

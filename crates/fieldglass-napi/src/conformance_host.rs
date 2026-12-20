@@ -30,6 +30,7 @@
 //! | `vector_mismatch` | `vectorMismatch(u, v)` | the whole `VectorMismatch`, key for key, with no projection (#1140) |
 //! | `find_messages` | `findMessages(filter)` | the indices it keeps, in order (#1071) |
 //! | `variable` | `variable(name)` | the whole `VariableInfo`, key for key, with no projection, or the refusal's code (#1071) |
+//! | `message_groups` | `messageGroups()` | every `MessageGroup`, key for key, with no projection (#2292) |
 //! | `decode_display` | `decodeDisplay(i, { reduction })` | raster shape, reduction, the derived `Georef`, value count, mask sum, the sampled cells (#1082) |
 //! | `decode_display` with `truncate` | `decodeDisplayPrefix(bytes, { reduction })` | as `decode_display` (#1785) |
 //! | `render_display` | `renderDisplayGrid(display, stats, …)` with `projection: "source"`, the stats `decode` returns | as `render` |
@@ -124,6 +125,8 @@ const COMPARED: &[Op] = &[
     // Messages and variables found by name (#1071).
     Op::FindMessages,
     Op::Variable,
+    // A GRIB file's messages grouped into hypercubes (#2292).
+    Op::MessageGroups,
     // A field decoded to draw (#1082): `decodeDisplay`, and its render through
     // `renderDisplayGrid` in the source projection.
     Op::DecodeDisplay,
@@ -158,6 +161,7 @@ const UNPROJECTED: &[Op] = &[
     Op::VectorMismatch,
     Op::FindMessages,
     Op::Variable,
+    Op::MessageGroups,
     Op::ReadView,
     Op::ViewInPng,
     Op::PngWithView,
@@ -479,6 +483,8 @@ fn observe(case: &Case) -> Option<Value> {
             .find_messages(serde_json::to_value(&args.filter).expect("a filter serializes"))
             .map(|kept| json!(kept)),
         Op::Variable => handle.variable(args.name.as_deref().expect("a variable case names it")),
+        // Exactly as the addon hands it to JavaScript (#2292).
+        Op::MessageGroups => handle.message_groups(),
         // A BUFR file's (#1997), each exactly as the addon hands it to
         // JavaScript, and the points request as JavaScript sends it.
         Op::ReportMessages => handle.report_messages(),
@@ -743,10 +749,11 @@ fn every_call_a_wrong_addressing_refusal_names_is_a_handle_method() {
         checked.push(case.id.clone());
     }
     // Four of them BUFR's (#1997): a message and a decode call on a file of
-    // reports, and a report and a points call on a message stream.
+    // reports, and a report and a points call on a message stream. One is
+    // `messageGroups` on a NetCDF file (#2292).
     assert_eq!(
         checked.len(),
-        12,
+        13,
         "the wrong_addressing cases reached: {checked:?}"
     );
 }
@@ -877,6 +884,18 @@ fn every_refusal_this_handle_raises_names_its_methods() {
             zarr.find_messages(json!({})).unwrap_err(),
             "findMessages",
             Some("variable"),
+        ),
+        (
+            "messageGroups (NetCDF)",
+            netcdf.message_groups().unwrap_err(),
+            "messageGroups",
+            Some("variables"),
+        ),
+        (
+            "messageGroups (Zarr)",
+            zarr.message_groups().unwrap_err(),
+            "messageGroups",
+            Some("variables"),
         ),
         (
             "variable (GRIB)",
@@ -1065,6 +1084,7 @@ fn this_host_agrees_with_the_conformance_suite() {
         ("VectorMismatch", 41),
         ("FindMessages", 29),
         ("Variable", 10),
+        ("MessageGroups", 4),
     ] {
         assert_eq!(
             reached.get(op).copied().unwrap_or(0),

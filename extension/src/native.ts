@@ -26,7 +26,7 @@ import { nativeNotLoaded, reportProblem } from "./problems";
 
 export { nativeBinaryName } from "./native-path";
 
-import type { Addressing, AxisValues, ColorRange, ComponentFrame, DecodeOptions, DimensionInfo, DisplayDecodeOptions, FeatureType, Finding, Georef, GridSupport, LeftOutArray, LineRequest, MessageFilter, MessageInfo, MessageListing, PaletteDefault, PaletteSubject, Placement, PointFeatures, PointsRequest, ProbeProvenance, Report, ReportElements, ReportMessage, Rule, SliceRequest, SourceFormat, Stats, Unreadable, VariableInfo, VectorMismatch, VectorPairing, Vertical, ViewSpec } from "./api.generated";
+import type { Addressing, AxisValues, ColorRange, ComponentFrame, DecodeOptions, DimensionInfo, DisplayDecodeOptions, FeatureType, Finding, Georef, GridSupport, LeftOutArray, LineRequest, MessageFilter, MessageGroup, MessageInfo, MessageListing, PaletteDefault, PaletteSubject, Placement, PointFeatures, PointsRequest, ProbeProvenance, Report, ReportElements, ReportMessage, Rule, SliceRequest, SourceFormat, Stats, Unreadable, VariableInfo, VectorMismatch, VectorPairing, Vertical, ViewSpec } from "./api.generated";
 
 export type {
   Addressing,
@@ -41,7 +41,12 @@ export type {
   LeftOutCause,
   KeyCondition,
   LineRequest,
+  GroupCell,
+  GroupDimension,
+  GroupDimensionKind,
+  GroupValue,
   MessageFilter,
+  MessageGroup,
   MessageInfo,
   MessageListing,
   ListedGrid,
@@ -582,7 +587,7 @@ export interface SliceAxes {
  *  The browser package's `Handle` has the same shape for opening, listing and
  *  decoding: `count`, `message`, `variables`, `dimensions`, `vectorPairing`,
  *  `vectorMismatch`, `leftOut`, `undrawable`, `undecodable`, `decode`, `decodeSlice`, `decodeLine`, `decodeDisplay`,
- *  `findMessages`, `variable`, `format`,
+ *  `findMessages`, `messageGroups`, `variable`, `format`,
  *  `addressing` and `close` are spelt and called the same in both. The rest is
  *  the panel's map pipeline, which draws a {@link GridTarget}. A message
  *  question asked of a variable container, or the reverse, throws with
@@ -665,6 +670,14 @@ export interface Handle {
    *  do any other `step`, a `level` that is not a number and a `typeOfLevel`
    *  eccodes never gives; `missing` never does. */
   findMessages(filter: MessageFilter): number[];
+  /** The file's messages grouped into hypercubes (#2292): one group per
+   *  parameter and level type, with the levels, forecast steps, ensemble
+   *  members and reference times it holds as its dimensions, and each message
+   *  as a cell decoded by its index. Every message is in exactly one group; a
+   *  message the rule cannot place is a group of its own whose `notGrouped`
+   *  says why. Nothing is decoded. A variable container throws
+   *  `wrong_addressing`. */
+  messageGroups(): MessageGroup[];
   /** The variable called `name`, by its whole path-qualified name or the end of
    *  one (#1071). A name that starts with `/` is a path from the root, so `/t2m`
    *  is only a `t2m` at the root. An end that could mean several variables throws

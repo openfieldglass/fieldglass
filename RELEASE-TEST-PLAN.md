@@ -2455,6 +2455,13 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   them on committed fixtures against what `grib_ls -w` keeps, and the
   conformance suite's `find_messages` and `variable` cases replay them through
   the napi addon and the browser package.
+- **#2292, `messageGroups`.** API only: the extension does not call it
+  until its list and sliders (#2293), and nothing in its UI changes.
+  `tests/message_groups.rs` checks the groups of a committed GFS cut against
+  the WMO codes and cfgrib's split, and changes each code the rule compares
+  in a real message to show it keeps two messages apart; the conformance
+  suite's `message_groups` cases replay it through the napi addon and the
+  browser package.
 - **#2003, `Session::findings` and `fieldglass::rules()`.** API only: neither
   host binds them yet and the extension shows nothing new. `tests/findings.rs`
   holds each GeoTIFF finding to the problem `fieldglass-geotiff` reports on its

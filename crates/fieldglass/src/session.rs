@@ -7104,7 +7104,17 @@ type Surface = (u8, Option<(i64, i32)>);
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 impl LevelCodes {
     fn of(info: &MessageInfo) -> Option<Self> {
-        match &info.fingerprint {
+        Self::of_codes(&info.fingerprint, info.level.is_some())
+    }
+
+    /// [`of`](Self::of) from the message's identity, and whether it states a
+    /// level value ([`MessageInfo::level`] is set), which a GRIB1 level type
+    /// that takes none does not.
+    fn of_codes(fingerprint: &MessageFingerprint, states_level: bool) -> Option<Self> {
+        // Only GRIB1 reads whether a level is stated.
+        #[cfg(not(feature = "grib1"))]
+        let _ = states_level;
+        match fingerprint {
             // Level type 255 is coded missing (GRIB1 Table 3): nothing to
             // compare. The reader states no level value for a level type that
             // takes none, so its octets are not compared.
@@ -7119,7 +7129,7 @@ impl LevelCodes {
                 ..
             } => Some(Self::Grib1(
                 *level_type,
-                info.level.is_some().then_some(*level_octets),
+                states_level.then_some(*level_octets),
             )),
             #[cfg(not(feature = "grib1"))]
             MessageFingerprint::Grib1 { .. } => None,
@@ -7181,9 +7191,17 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 /// is its first surface `to` its second.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
+    level_label_of(codes, info.level.as_deref(), info.level_type.as_deref())
+}
+
+/// [`level_label`] from the [`MessageInfo::level`] and
+/// [`MessageInfo::level_type`] a GRIB1 level that is not pressure or height
+/// falls back to.
+#[cfg(any(feature = "grib1", feature = "grib2"))]
+fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&str>) -> String {
     // Only GRIB1's fallback reads the panel's strings.
     #[cfg(not(feature = "grib1"))]
-    let _ = info;
+    let _ = (level, level_type);
     match codes {
         #[cfg(feature = "grib1")]
         LevelCodes::Grib1(kind, octets) => {
@@ -7192,10 +7210,10 @@ fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
                 (100, Some(v)) => format!("{v} hPa"),
                 (105, Some(v)) => format!("{v} m above ground"),
                 (103, Some(v)) => format!("{v} m above sea level"),
-                _ => match (&info.level, &info.level_type) {
+                _ => match (level, level_type) {
                     (Some(level), Some(kind)) => format!("{level} {kind}"),
-                    (Some(level), None) => level.clone(),
-                    (None, Some(kind)) => kind.clone(),
+                    (Some(level), None) => level.to_string(),
+                    (None, Some(kind)) => kind.to_string(),
                     (None, None) => format!("Level type {kind}"),
                 },
             }
@@ -8468,6 +8486,11 @@ pub use selection::{Pick, Selection};
 // is, so the rest of this file is unchanged by it.
 mod lookup;
 pub use lookup::{KeyCondition, MessageFilter, variable_named};
+
+// A GRIB file's messages grouped into hypercubes (#2292). A child module, as
+// `lookup` is, so the rest of this file is unchanged by it.
+mod groups;
+pub use groups::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, MessageGroup};
 
 // A lat/lon box planned into the chunks of a Zarr store it touches, and decoded
 // from them (#1083). A child module so it reaches the arrays arm without

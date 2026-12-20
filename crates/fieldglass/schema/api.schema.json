@@ -1711,6 +1711,115 @@
       ],
       "type": "object"
     },
+    "GroupCell": {
+      "description": "One message of a [`MessageGroup`], and where it sits.",
+      "properties": {
+        "at": {
+          "description": "Its position along each of the group's\n[`dimensions`](MessageGroup::dimensions), in their order, as an\nindex into that dimension's values. Empty when the group has no\ndimension.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "message": {
+          "description": "The message's index, which every message call takes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "validTime": {
+          "description": "When what the message describes is valid, as RFC 3339: the\nreference time plus the forecast value's `number` of hours, so the\nend of a statistic's period. `None` when that value has no number,\nor the reference time is not a date.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "message",
+        "at",
+        "validTime"
+      ],
+      "type": "object"
+    },
+    "GroupDimension": {
+      "description": "The values a [`MessageGroup`] holds along one dimension, in order.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/GroupDimensionKind",
+          "description": "Which dimension."
+        },
+        "values": {
+          "description": "Its values, in order: members by number, reference times from the\nearliest, forecasts by where they end, and levels by value, from\nthe highest pressure on a pressure level (as cfgrib orders them)\nand from the lowest value on any other.",
+          "items": {
+            "$ref": "#/$defs/GroupValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "values"
+      ],
+      "type": "object"
+    },
+    "GroupDimensionKind": {
+      "description": "One of the four ways the messages of a [`MessageGroup`] can differ.\n\nA host should keep a fallback, since a later release may add a kind.",
+      "oneOf": [
+        {
+          "const": "member",
+          "description": "The ensemble member (the perturbation number).",
+          "type": "string"
+        },
+        {
+          "const": "reference_time",
+          "description": "The reference time (the analysis time of the run).",
+          "type": "string"
+        },
+        {
+          "const": "forecast",
+          "description": "The forecast step, or the period of a statistic.",
+          "type": "string"
+        },
+        {
+          "const": "level",
+          "description": "The level, or the layer.",
+          "type": "string"
+        }
+      ]
+    },
+    "GroupValue": {
+      "description": "One value along a [`GroupDimension`].",
+      "properties": {
+        "label": {
+          "description": "The value as a slider shows it: `member 7`, `2026-12-16 00:00\nUTC`, `+24h` or `18–24h accum` as\n[`crate::MessageInfo::forecast`] words it, `850 hPa`. Worded for\ndisplay; it may be reworded.",
+          "type": "string"
+        },
+        "number": {
+          "description": "The value as a number, where it has one: the member's number; the\nhours from the reference time to where the forecast ends (an\ninstant's lead, a statistic's end); for a level, GRIB2's first\nsurface in the unit its label states (hectopascals on a pressure\nlevel), and GRIB1's level as eccodes' `level` reads it, a layer's\nfirst octet. `None` for a reference time, a forecast\nwhose end is not a whole number of seconds from the reference time\n(a step in months), and a level with no value.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "time": {
+          "description": "For a reference time, the time as RFC 3339, as\n[`crate::MessageInfo::reference_time`] gives it. `None` for the\nother kinds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "number",
+        "time"
+      ],
+      "type": "object"
+    },
     "Identification": {
       "description": "The identification fields that belong to one GRIB edition, tagged with\nit: `{\"edition\": \"grib1\", ...}` or `{\"edition\": \"grib2\", ...}` on the\nwire (#773).\n\nA field exists only on the edition that has it. GRIB1 has no\ndiscipline, production status or data type (they are §0 and §1 fields\nedition 2 introduced), and GRIB2 has no one-octet `P1`.",
       "oneOf": [
@@ -2830,6 +2939,88 @@
           "type": "object"
         }
       ]
+    },
+    "MessageGroup": {
+      "description": "Messages of one GRIB file that differ only in their level, forecast\nstep, ensemble member or reference time: one parameter at one level\ntype, which a host lists as one row and steps through with sliders\n(#2292). [`crate::Session::message_groups`] lists them.\n\nThe messages are [`cells`](Self::cells), each a message index a host\ndecodes as it does any other. A message that cannot be grouped is a\ngroup of one, with [`not_grouped`](Self::not_grouped) saying why.",
+      "properties": {
+        "abbreviation": {
+          "description": "The parameter's short name, as\n[`crate::MessageInfo::abbreviation`] gives it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cells": {
+          "description": "One per message of the group, in the order of their positions:\nalong the first dimension, then the second, and so on. Only the\ncells a message fills are listed.",
+          "items": {
+            "$ref": "#/$defs/GroupCell"
+          },
+          "type": "array"
+        },
+        "dimensions": {
+          "description": "What varies across the group, each with two or more values, in\nthe order member, reference time, forecast, level, leaving out any\nthat does not vary. Empty for a group of one message.",
+          "items": {
+            "$ref": "#/$defs/GroupDimension"
+          },
+          "type": "array"
+        },
+        "fixed": {
+          "description": "What every message of the group shares, among the four: each with\nits one value, in the same order. A message that states no level\n(a surface, or the whole atmosphere) or names no ensemble member\nhas no level or member here or in `dimensions`.",
+          "items": {
+            "$ref": "#/$defs/GroupDimension"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Names the group among the file's groups, for a host to keep in a\nsaved view: 16 hex digits, a hash of the codes its messages share\nin a versioned byte encoding, followed for a group of one that is\nnot grouped by `-` and its message's index. Two groups of one\nlisting never share it (on a hash collision the later gains `-`\nand its first message's index). The same build and the same\ncontent give the same id, whatever the order of the messages or\nof the grids in the file. Another version may give other ids, so\na host that finds no group by a saved id falls back to the\nmessage it saved.",
+          "type": "string"
+        },
+        "label": {
+          "description": "The group as a list shows it: the parameter, then the level (its\ntype when the level is a dimension, else the one level), then\nwhatever else keeps it apart from a group with the same two, such\nas `Positively perturbed forecast`, `probability above 0.254`,\nthe one member, `0–24h accum` or `accumulation since the start`.\nWhere groups would still read alike, each gains in words the\nfirst code that keeps them apart: `grid 2`, `process 81`,\n`analysis`. A group that is not grouped ends with its message.\nJoined by ` · `. Worded for display; it may be reworded.",
+          "type": "string"
+        },
+        "levelType": {
+          "description": "The level type, as [`crate::MessageInfo::level_type`] gives it for\nevery message of the group.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notGrouped": {
+          "description": "Why the group's one message was not grouped with others, or `None`\nfor a group the rule formed, of any size. Worded for display; it\nmay be reworded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parameter": {
+          "description": "The parameter's name, as [`crate::MessageInfo::parameter`] gives\nit for every message of the group.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "units": {
+          "description": "The parameter's units, as [`crate::MessageInfo::units`] gives them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "parameter",
+        "abbreviation",
+        "units",
+        "levelType",
+        "dimensions",
+        "fixed",
+        "cells",
+        "notGrouped"
+      ],
+      "type": "object"
     },
     "MessageIdentity": {
       "additionalProperties": true,
@@ -7311,6 +7502,10 @@
       "Georef",
       "GridField",
       "GridSupport",
+      "GroupCell",
+      "GroupDimension",
+      "GroupDimensionKind",
+      "GroupValue",
       "Identification",
       "Isoline",
       "KeyCondition",
@@ -7323,6 +7518,7 @@
       "LonLatVectors",
       "MessageFilter",
       "MessageFingerprint",
+      "MessageGroup",
       "MessageIdentity",
       "MessageInfo",
       "MessageListing",

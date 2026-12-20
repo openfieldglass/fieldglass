@@ -391,6 +391,9 @@ pub use session::{
     ReportElements, ReportEntry, ReportMessage, ReportRefusal, ReportTime, ReportValue,
     SkippedReports,
 };
+/// A GRIB file's messages grouped into hypercubes, from
+/// [`Session::message_groups`] (#2292).
+pub use session::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, MessageGroup};
 /// A where-clause over messages, for [`Session::find_messages`] (#1071).
 pub use session::{KeyCondition, MessageFilter};
 // Not advertised API: the napi host lists a NetCDF file's variables itself
