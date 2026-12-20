@@ -1654,6 +1654,77 @@ pub fn vector_pairing_of(source: &dyn ArraySource, u: u32, v: u32) -> Result<Vec
     Ok(fieldglass_core::vector_pair::pairing_of_standard_names(u.as_deref(), v.as_deref()).into())
 }
 
+/// What variable `name` of `source` states about its components' frame, for
+/// [`Session::vector_frame`] (#2199).
+///
+/// Two attributes can state it. A CF `standard_name` does by its name
+/// (`x_wind` along the grid, `eastward_wind` east and north), and a
+/// `GRIB_uvRelativeToGrid` of `0` or `1` does as the GRIB flag it was copied
+/// from: cfgrib writes it on every variable it converts, and names a u
+/// component `eastward_wind` from the parameter alone, whichever way the
+/// components run. So the GRIB attribute is the more specific of the two and
+/// is followed where they disagree, with both named in the note. A
+/// `GRIB_uvRelativeToGrid` that is not a single `0` or `1` states nothing,
+/// and the note says it was not read.
+///
+/// With neither, a variable of a WRF file (one whose global `MAP_PROJ` names a
+/// projection Fieldglass places) runs along the model grid: WRF writes `U`,
+/// `V`, `U10` and `V10` that way, with no `standard_name`, and gives
+/// `COSALPHA` and `SINALPHA` for turning them to east and north.
+#[cfg(all(
+    any(feature = "render", feature = "analysis"),
+    any(feature = "netcdf", feature = "zarr", feature = "geotiff")
+))]
+fn variable_frame(source: &dyn ArraySource, name: &str) -> crate::align::FrameStatement {
+    use crate::ComponentFrame;
+    use crate::align::FrameStatement;
+    let array = source.array(name);
+    let read = |key: &str| array.and_then(|d| attribute(&d.attributes, key));
+    let by_name = read("standard_name")
+        .and_then(AttributeValue::text)
+        .and_then(|s| ComponentFrame::of_standard_name(s.trim()));
+    let flag = read(GRIB_UV_RELATIVE_TO_GRID);
+    let by_flag = flag.and_then(|value| match value.numbers() {
+        [f] if *f == 0.0 => Some(ComponentFrame::EarthRelative),
+        [f] if *f == 1.0 => Some(ComponentFrame::GridRelative),
+        _ => None,
+    });
+    let frame_words = |f: ComponentFrame| match f {
+        ComponentFrame::EarthRelative => "east and north",
+        ComponentFrame::GridRelative => "along the grid's axes",
+    };
+    let mut statement = FrameStatement::stated(by_flag.or(by_name));
+    statement.repair = match (flag, by_flag, by_name) {
+        (_, Some(f), Some(n)) if f != n => Some(format!(
+            "its standard_name says {}, and its {GRIB_UV_RELATIVE_TO_GRID} says {}; \
+             the GRIB flag is followed.",
+            frame_words(n),
+            frame_words(f)
+        )),
+        (Some(_), None, _) => Some(format!(
+            "its {GRIB_UV_RELATIVE_TO_GRID} is not 0 or 1, and is not read."
+        )),
+        _ => None,
+    };
+    if statement.stated.is_none()
+        && fieldglass_core::cf::resolvers::wrf_map_proj(&source.group().attributes).is_some()
+    {
+        statement.convention = Some((
+            ComponentFrame::GridRelative,
+            "WRF writes its winds along the model grid",
+        ));
+    }
+    statement
+}
+
+/// The attribute cfgrib copies the GRIB flag for grid-relative components
+/// to: GRIB1 GDS octet 17 and GRIB2 Flag Table 3.3, bit 5.
+#[cfg(all(
+    any(feature = "render", feature = "analysis"),
+    any(feature = "netcdf", feature = "zarr", feature = "geotiff")
+))]
+const GRIB_UV_RELATIVE_TO_GRID: &str = "GRIB_uvRelativeToGrid";
+
 /// Whether variables `u` and `v` of `source` are held at one level and time,
 /// and at one ensemble member (`run` and `derived_forecast` are `None` there today) — the implementation behind [`Session::vector_mismatch`] for a
 /// variable container, for a host that holds an [`ArraySource`] rather than a
@@ -4517,6 +4588,107 @@ impl Session {
                 "report_elements",
             )),
         }
+    }
+
+    /// The frame arrows from fields `u` and `v` are drawn in, and what it
+    /// rests on (#2199): what `render::VectorOptions::component_frame` takes,
+    /// and what a host says beside the arrows.
+    ///
+    /// `u` and `v` are addressed as [`Self::vector_pairing`]'s are. Each
+    /// field's own frame is read from what the file states:
+    ///
+    /// * a GRIB message, from its resolution flag (GRIB1 GDS octet 17, GRIB2
+    ///   Flag Table 3.3, bit 5), [`MessageInfo::component_frame`];
+    /// * a NetCDF or Zarr variable, from a `GRIB_uvRelativeToGrid` attribute
+    ///   of `0` or `1`, which cfgrib copies from the GRIB flag, and from its
+    ///   CF `standard_name` (`x_wind` along the grid, `eastward_wind` east and
+    ///   north). cfgrib names a u component `eastward_wind` from its parameter
+    ///   alone, so where the two disagree the GRIB attribute is followed and
+    ///   [`VectorFrame::note_on`](crate::VectorFrame::note_on) says so
+    ///   ([`FrameBasis::Repaired`](crate::FrameBasis::Repaired)).
+    ///
+    /// A pair that states two different frames is refused, as
+    /// [`component_frame`](crate::component_frame) refuses it, and a field
+    /// that states none takes its partner's. Where neither states one, a
+    /// variable of a WRF file (one whose global `MAP_PROJ` names a projection
+    /// Fieldglass places) is read along the model grid, which is how WRF
+    /// writes its winds ([`FrameBasis::Convention`](crate::FrameBasis::Convention)),
+    /// and anything else as east and north
+    /// ([`FrameBasis::Unstated`](crate::FrameBasis::Unstated)). Unless a
+    /// frame is requested, both say so in
+    /// [`VectorFrame::note_on`](crate::VectorFrame::note_on) on a grid where
+    /// the two frames draw different arrows. `requested`, when given,
+    /// replaces the frame and leaves the basis as the file has it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoSuchMessage`] when either index is past the end of the
+    /// messages or the variables, and [`Error::Unsupported`] when the two
+    /// state different frames.
+    #[cfg(any(feature = "render", feature = "analysis"))]
+    #[cfg_attr(
+        not(any(
+            feature = "grib1",
+            feature = "grib2",
+            feature = "netcdf",
+            feature = "zarr",
+            feature = "geotiff"
+        )),
+        allow(unused_variables)
+    )]
+    pub fn vector_frame(
+        &self,
+        u: u32,
+        v: u32,
+        requested: Option<crate::ComponentFrame>,
+    ) -> Result<crate::VectorFrame, Error> {
+        match &self.reader {
+            #[cfg(feature = "grib1")]
+            Reader::Grib1(_) => self.message_vector_frame(u, v, requested),
+            #[cfg(feature = "grib2")]
+            Reader::Grib2(_) => self.message_vector_frame(u, v, requested),
+            #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+            Reader::Arrays(a) => {
+                let source = a.source.as_ref();
+                let vars = renderable_arrays(source.group());
+                let read = |index: u32| -> Result<(String, crate::align::FrameStatement), Error> {
+                    let var = vars.get(index as usize).ok_or(Error::NoSuchMessage {
+                        index,
+                        count: u32::try_from(vars.len()).unwrap_or(u32::MAX),
+                    })?;
+                    Ok((var.name.clone(), variable_frame(source, &var.name)))
+                };
+                let (u, v) = (read(u)?, read(v)?);
+                crate::VectorFrame::resolve((&u.1, &v.1), (&u.0, &v.0), requested)
+            }
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "vector_frame",
+                "report_elements",
+            )),
+        }
+    }
+
+    /// [`Self::vector_frame`] for a message container, whose messages each
+    /// state their frame or none.
+    #[cfg(all(
+        any(feature = "render", feature = "analysis"),
+        any(feature = "grib1", feature = "grib2")
+    ))]
+    fn message_vector_frame(
+        &self,
+        u: u32,
+        v: u32,
+        requested: Option<crate::ComponentFrame>,
+    ) -> Result<crate::VectorFrame, Error> {
+        use crate::align::FrameStatement;
+        let read = |index: u32| -> Result<(String, FrameStatement), Error> {
+            let stated = self.message(index)?.component_frame();
+            Ok((format!("message {index}"), FrameStatement::stated(stated)))
+        };
+        let (u, v) = (read(u)?, read(v)?);
+        crate::VectorFrame::resolve((&u.1, &v.1), (&u.0, &v.0), requested)
     }
 
     /// [`Self::vector_pairing`] for a message container.

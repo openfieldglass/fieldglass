@@ -50,7 +50,7 @@ use fieldglass::{
 };
 // Arrows from two fields (#2201).
 use fieldglass::{Finding, Reference, Rule};
-use fieldglass::{GridField, LonLatVectors, ResolvedVectorPair, VectorPair};
+use fieldglass::{FrameBasis, GridField, LonLatVectors, ResolvedVectorPair, VectorPair};
 // A view as a document (#1528), behind `view`, a default feature.
 use fieldglass::{
     MessageIdentity, ViewAnimation, ViewArrows, ViewCamera, ViewColormap, ViewCompare,
@@ -329,6 +329,14 @@ const CLASSIFICATION: &[(&str, Class, &str)] = &[
     ),
     // --- align.rs: which way a vector's components run, sent by name (#1075).
     ("ComponentFrame", Class::Wire, ""),
+    // What a pair's frame rests on, `LonLatVectors::frame_basis` (#2199).
+    ("FrameBasis", Class::Wire, ""),
+    (
+        "VectorFrame",
+        Class::Engine,
+        "`Session::vector_frame`'s answer, read in Rust through its methods; \
+         a host takes the frame, basis and note out of it (#2199)",
+    ),
     (
         "ColormapChoice",
         Class::Engine,
@@ -816,6 +824,7 @@ fn every_wire_type_is_owned_and_round_trips() {
     is_wire_shaped::<ProjectionPreset>();
     is_wire_shaped::<Orientation>();
     is_wire_shaped::<ComponentFrame>();
+    is_wire_shaped::<FrameBasis>();
     is_wire_shaped::<CandidateOptions>();
     is_wire_shaped::<WindowRequest>();
     is_wire_shaped::<WindowPlan>();
@@ -1320,7 +1329,7 @@ fn every_wire_type_round_trips_through_json() {
     );
     round_trip::<LonLatVectors>(
         "LonLatVectors",
-        r#"{"arrows":[[-97.0,40.0,3.0,-4.0]],"componentFrame":"grid_relative","pairing":"recognized"}"#,
+        r#"{"arrows":[[-97.0,40.0,3.0,-4.0]],"componentFrame":"grid_relative","frameBasis":"convention","frameNote":"WRF writes its winds along the model grid.","pairing":"recognized"}"#,
     );
     round_trip::<VectorMismatch>(
         "VectorMismatch",
@@ -1357,6 +1366,7 @@ fn every_wire_type_round_trips_through_json() {
     round_trip::<ProjectionPreset>("ProjectionPreset", r#""south_pole""#);
     round_trip::<Orientation>("Orientation", r#""flipped""#);
     round_trip::<ComponentFrame>("ComponentFrame", r#""grid_relative""#);
+    round_trip::<FrameBasis>("FrameBasis", r#""convention""#);
     round_trip::<CandidateOptions>(
         "CandidateOptions",
         r#"{"nowUnixSecs":1788500000,"stepHours":6}"#,
@@ -1620,6 +1630,7 @@ const ROUND_TRIPPED: &[&str] = &[
     "ProjectionPreset",
     "Orientation",
     "ComponentFrame",
+    "FrameBasis",
     "Georef",
     "Field",
     "DisplayField",
@@ -2929,6 +2940,7 @@ fn no_wire_schema_hides_an_optional_element_array() {
     check_schema::<ProjectionPreset>("ProjectionPreset");
     check_schema::<Orientation>("Orientation");
     check_schema::<ComponentFrame>("ComponentFrame");
+    check_schema::<FrameBasis>("FrameBasis");
     check_schema::<SourceFormat>("SourceFormat");
     check_schema::<Dtype>("Dtype");
     check_schema::<AxisUnits>("AxisUnits");
@@ -3063,6 +3075,7 @@ const SCHEMA_CHECKED: &[&str] = &[
     "ProjectionPreset",
     "Orientation",
     "ComponentFrame",
+    "FrameBasis",
     "SourceFormat",
     "Dtype",
     "AxisUnits",
@@ -3446,7 +3459,7 @@ fn api_schema() -> (serde_json::Value, Vec<&'static str>, BTreeSet<String>) {
     register!(returned ["always"]:
         SourceFormat, Dtype, AxisUnits, Affine, Placement, GridSupport, Georef, Values, Stats, Field, DisplayField, Line,
         MessageInfo, MessageListing, ListedGrid, UnstructuredGridInfo, Identification, MessageFingerprint, SurfaceCodes, StatisticalStep, Addressing, DimensionInfo, VariableInfo, AxisValues, Vertical, Positive, VectorPairing, VectorMismatch, LeftOutArray, LeftOutCause, Unreadable,
-        LonLatVectors,
+        LonLatVectors, FrameBasis,
         CombineOpInfo, Warped, Probe, MessageProbe, FullDetail, SpectralTruncation, Isoline, LonLatIsoline,
         ValueOrigin, ProbeMethod, ProbeSource, ProbeProvenance,
         Error, ErrorLocation, Finding, Rule, Reference, Raster, ColorRange, RangeSource, OutOfRange, RangeRefusal, RangeRefusalReason, RangeEnd,

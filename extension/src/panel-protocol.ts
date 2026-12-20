@@ -36,7 +36,7 @@
 
 import type * as vscode from "vscode";
 
-import type { AxisValues, ComponentFrame, GridField, GridTarget, Handle, LineResult, PaletteSubject, ProbeResult, RenderOptions, VectorMismatch, VectorPairing } from "./native";
+import type { AxisValues, ComponentFrame, FrameBasis, GridField, GridTarget, Handle, LineResult, PaletteSubject, ProbeResult, RenderOptions, VectorMismatch, VectorPairing } from "./native";
 import type { GridErrorMessage, GridReadyMessage, OverlayLayerPayload, PngExportOutcome, ViewOutcome } from "./provider";
 import type { SliceSpec } from "./render-panel";
 
@@ -95,13 +95,16 @@ export interface OverlayRequest extends FromPage {
  *  the map colors (#1048); `slice` is the slice the map draws, which a slice
  *  panel holds the two variables at. A request with no u, as a page from
  *  before #1048 sends, takes the field the map draws as u. The frame the
- *  components are in is the pair's own, which the file states. */
+ *  components are in is the pair's own, which the file states, unless
+ *  `componentFrame` names one: the row offers that only for a pair whose
+ *  file does not plainly state its frame (#2199). */
 export interface VectorRequest extends FromPage {
   type: "vectorRequest";
   seq?: number;
   messageIndexU?: unknown;
   messageIndexV?: unknown;
   spacing?: unknown;
+  componentFrame?: unknown;
   options?: Partial<RenderOptions>;
   slice?: SliceSpec;
 }
@@ -310,8 +313,11 @@ export interface ContourErrorReply extends MaybeHandleGone, MaybeCanceled {
  *  the arrows are drawn over; `pair` is the arrows' own u and v (#1048), and
  *  `units` u's, which the arrow key's speed is in (`null` when u states
  *  none), with `unitsV` v's beside them so a pair in two units can say so.
- *  `componentFrame` is the frame the arrows were drawn in, the pair's own,
- *  which the row's note about rotating to true north follows. */
+ *  `componentFrame` is the frame the arrows were drawn in, the pair's own or
+ *  the one the row asked for, which the row's note about rotating to true
+ *  north follows. `frameBasis` is what the pair's own frame rests on, and
+ *  `frameNote` what the row says when the file does not plainly state it
+ *  (#2199). */
 export type VectorResultReply =
   | {
     type: "vectorResult";
@@ -327,6 +333,8 @@ export type VectorResultReply =
     units: string | null;
     unitsV: string | null;
     componentFrame: ComponentFrame;
+    frameBasis: FrameBasis;
+    frameNote: string | null;
     mismatch: VectorMismatch | null;
     /** The arrows' u against the map's message (#2198): u's labels, then the
      *  map's, for what differs, the level too (#2251). `null` when it was

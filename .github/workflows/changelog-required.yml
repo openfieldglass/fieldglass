@@ -18,13 +18,20 @@ on:
 
 permissions: {}
 
-# One run per PR at a time, and the newest wins, so quick label flips don't
-# pile up runs and an earlier run cannot finish after a later one. A merge
-# group has no PR number, so its group is its own queue branch; without that,
-# every merge group would share one group and cancel the last.
+# One run per PR at a time, in order, so an earlier run cannot finish after a
+# later one. A merge group has no PR number, so its group is its own queue
+# branch; without that, every merge group would share one group.
+#
+# A running run is never cancelled (#2234). Creating a PR with `--label` sends
+# `opened` and `labeled` within a second, and GitHub can give the cancelled
+# run the newer check suite; its CANCELLED result then blocks the PR until
+# someone re-runs it. The job takes about 10 seconds, so a later event waits
+# for it instead. GitHub keeps one waiting run per group and cancels an older
+# waiting one when a newer event arrives; a waiting run has no jobs yet, so
+# that leaves no check result, and the newest event's run still runs last.
 concurrency:
   group: changelog-required-${{ github.event.pull_request.number }}${{ github.event.merge_group.head_ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # A pull request that touches a shipped file must change CHANGELOG.md's

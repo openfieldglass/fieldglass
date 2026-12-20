@@ -265,6 +265,8 @@ MIRRORS: dict[str, dict] = {
             "xy": "`runs.xy`",
             "seg_lengths": "`runs.seg_lengths`",
             "pairing": "the caller's `VectorPairing`, passed to `from_arrows` beside the arrows",
+            "frame_basis": "the caller's `VectorFrame::basis`, passed to `from_arrows` beside the arrows",
+            "frame_note": "the caller's `VectorFrame::note_on` the arrows' grid, passed to `from_arrows`",
         },
     },
 }

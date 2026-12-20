@@ -287,12 +287,12 @@ pub enum Op {
     /// `points(request)`.
     Points,
     /// [`Session::vectors_lonlat`] of [`Args::vector_pair`]: arrows from two
-    /// fields over an optional third, with the frame they were read in and
-    /// their pairing, or the refusal of a pair on two grids, a `u` off the
-    /// map's grid, or a pair in two frames (#2201). Bound as
-    /// `vectorsLonLat(pair)` in the browser; the Node addon draws the same
-    /// pair with `projectVectors`, and is compared on its frame, pairing and
-    /// refusals.
+    /// fields over an optional third, with the frame they were read in, what
+    /// it rests on and the note on it (#2199), and their pairing, or the
+    /// refusal of a pair on two grids, a `u` off the map's grid, or a pair in
+    /// two frames (#2201). Bound as `vectorsLonLat(pair)` in the browser; the
+    /// Node addon draws the same pair with `projectVectors`, and is compared
+    /// on its frame, its basis and note, pairing and refusals.
     Vectors,
 }
 
@@ -2030,12 +2030,26 @@ pub fn cases() -> Vec<Case> {
     // (`northward_wind`) and `far`, on axes of its own. A field of the other
     // addressing is not a case: each host names its own call in the refusal
     // (`vectorsLonLat`, `projectVectors`), so the two cannot agree on it.
+    //
+    // Then the frames a file states in other ways (#2199), on two Lambert
+    // fixtures (`tools/build_netcdf_vector_frame_fixtures.py`). In
+    // `wrf_lambert_winds.nc`, 3 and 4 are WRF's `U10` and `V10`, which state
+    // no frame and run along the model grid by WRF's convention. In
+    // `cfgrib_lambert_winds.nc`, 0 and 4 are `u10` and `v10`, named
+    // `eastward_wind` with a `GRIB_uvRelativeToGrid` of 1, which is followed;
+    // 1 is `u10_bad`, whose flag is no flag value, and 3 and 7 state nothing.
     {
         use crate::{ComponentFrame, GridField, SliceRequest, VectorPair};
         let frames = "fieldglass/tests/fixtures/uv_frames.grib2".to_string();
         let lambert = "fieldglass/tests/fixtures/uv_lambert.nc".to_string();
+        let wrf = "fieldglass-netcdf/tests/fixtures/wrf_lambert_winds.nc".to_string();
+        let cfgrib = "fieldglass-netcdf/tests/fixtures/cfgrib_lambert_winds.nc".to_string();
         let m = GridField::message;
         let var = |i: u32| GridField::slice(SliceRequest::new(i, 0, 1, crate::Selection::new()));
+        // WRF's are `(Time, south_north, west_east)`, with one time.
+        let wrf_var =
+            |i: u32| GridField::slice(SliceRequest::new(i, 1, 2, crate::Selection::new()));
+        let wrf_pair = VectorPair::new(wrf_var(3), wrf_var(4)).with_spacing(1);
         let grid = VectorPair::new(m(0), m(1)).with_spacing(16);
         let x_wind = VectorPair::new(var(0), var(1)).with_spacing(1);
         let pairs = [
@@ -2103,6 +2117,31 @@ pub fn cases() -> Vec<Case> {
                 "uv_lambert",
                 "over_refused",
                 x_wind.with_over(var(4)),
+            ),
+            (&wrf, "wrf_lambert_winds", "convention", wrf_pair.clone()),
+            (
+                &wrf,
+                "wrf_lambert_winds",
+                "convention_asked_earth_relative",
+                wrf_pair.with_component_frame(ComponentFrame::EarthRelative),
+            ),
+            (
+                &cfgrib,
+                "cfgrib_lambert_winds",
+                "flag_over_standard_name",
+                VectorPair::new(var(0), var(4)).with_spacing(1),
+            ),
+            (
+                &cfgrib,
+                "cfgrib_lambert_winds",
+                "unstated",
+                VectorPair::new(var(3), var(7)).with_spacing(1),
+            ),
+            (
+                &cfgrib,
+                "cfgrib_lambert_winds",
+                "two_frames_flag_not_read",
+                VectorPair::new(var(1), var(4)),
             ),
         ];
         for (fixture, tag, name, pair) in pairs {
@@ -4125,6 +4164,8 @@ fn run(bytes: &[u8], attached: &[Vec<u8>], case: &Case) -> Result<Value, Error> 
                     .map(|a| a.iter().map(|&x| real(Some(x))).collect::<Vec<_>>())
                     .collect::<Vec<_>>(),
                 "componentFrame": value_of(&arrows.component_frame()),
+                "frameBasis": value_of(&arrows.frame_basis()),
+                "frameNote": arrows.frame_note(),
                 "pairing": value_of(&arrows.pairing()),
             })
         }

@@ -4267,7 +4267,8 @@ async function answerField(
  *  page knows them by, which `vectorMismatch` reads too. `names` and `units`
  *  (u's and v's) are asked only once the arrows are drawn: a field Rust
  *  refuses has no name to read. The frame the components are in is the
- *  pair's own, which the file states (#805), and the reply says which. */
+ *  pair's own, which the file states (#805), or the one the request picked
+ *  (#2199), and the reply says which, and what the pair's own rests on. */
 async function projectPair(
   run: OffThread<Handle>,
   reader: Handle,
@@ -4288,8 +4289,13 @@ async function projectPair(
   const { messageIndex } = at;
   const options = resolveRerenderOptions(req.options ?? {});
   const spacing = isNonNegativeInt(req.spacing) && req.spacing > 0 ? req.spacing : undefined;
+  // The frame the row picked for a pair whose file does not plainly state
+  // one (#2199); anything else is the pair's own.
+  const componentFrame = req.componentFrame === "earth_relative" || req.componentFrame === "grid_relative"
+    ? req.componentFrame
+    : undefined;
   try {
-    const arrows = await run.run(reader, "projectVectors", [{ ...at.fields, spacing }, options], signal);
+    const arrows = await run.run(reader, "projectVectors", [{ ...at.fields, spacing, componentFrame }, options], signal);
     const [units, unitsV] = at.units();
     // Whether the two are at one level and one time (#1140). The arrows are
     // drawn either way, so a failure to ask leaves the note off.
@@ -4324,6 +4330,8 @@ async function projectPair(
       units,
       unitsV,
       componentFrame: arrows.componentFrame,
+      frameBasis: arrows.frameBasis,
+      frameNote: arrows.frameNote,
       mismatch,
       mapMismatch,
     };

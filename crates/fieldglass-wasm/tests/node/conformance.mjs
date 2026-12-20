@@ -1166,10 +1166,12 @@ let combinedCount = 0;
 // The `*Async` twins (#1085). Not suite cases: the suite records what one
 // synchronous `Session` call observes, and a promise, a signal and the turn of
 // the event loop between them are this binding's own. So each twin is held to
-// its synchronous call here, on the same fixtures, and to the signal rules:
-// a signal already aborted rejects at once with `signal.reason`; an abort
-// before the work starts rejects with the reason and the work never runs; a
-// refusal rejects rather than throws, with what the synchronous call throws.
+// its synchronous call here, on the same fixtures, and to the contract
+// `AsyncOptions` states, which the Node addon's twins keep too: a signal
+// already aborted rejects at once with `signal.reason`; an abort after the
+// call returns, before it settles, rejects with the reason and work not yet
+// started never runs; a refusal rejects rather than throws, with what the
+// synchronous call throws. When the promise settles is not part of it.
 {
   current = 'the *Async twins (#1085)';
   const lines = [];
@@ -1305,6 +1307,26 @@ let combinedCount = 0;
         lines.push(`vectorsLonLat's wrong_addressing names ${e?.called}, not vectorsLonLat`);
       }
     }
+    // A pair whose file states its frame in another way than a CF
+    // standard_name (#2199): WRF's U10 and V10 run along the model grid by
+    // WRF's convention, and cfgrib's u10 and v10 by the GRIB flag it copies
+    // beside a standard_name of eastward_wind. Both come out grid-relative,
+    // with a note that says how the frame was read.
+    for (const [fixture, u, v, yDim, xDim, basis, said] of [
+      ['wrf_lambert_winds.nc', 3, 4, 1, 2, 'convention', 'WRF writes its winds along the model grid'],
+      ['cfgrib_lambert_winds.nc', 0, 4, 0, 1, 'repaired', 'the GRIB flag is followed'],
+    ]) {
+      const file = wasm.open(read(`crates/fieldglass-netcdf/tests/fixtures/${fixture}`));
+      try {
+        const at = (variable) => ({ variable, yDim, xDim, selection: {} });
+        const got = file.vectorsLonLat({ u: at(u), v: at(v), spacing: 1 });
+        if (got.componentFrame !== 'grid_relative') lines.push(`${fixture}: read ${got.componentFrame}, not grid_relative`);
+        if (got.frameBasis !== basis) lines.push(`${fixture}: its frame rests on ${got.frameBasis}, not ${basis}`);
+        if (!String(got.frameNote).includes(said)) lines.push(`${fixture}: its note is ${JSON.stringify(got.frameNote)}`);
+      } finally {
+        file.free();
+      }
+    }
     for (const bad of [7, { signal: 3 }, { signal: {} }, { sinal: new AbortController().signal }]) {
       const { err } = await settled(grib.decodeAsync(0, null, bad));
       if (err?.code !== 'invalid_option') lines.push(`asyncOptions ${JSON.stringify(bad)}: ${err?.code ?? 'answered'}`);
@@ -1341,6 +1363,21 @@ let combinedCount = 0;
       const { err } = await settled(running);
       if (err !== reason) lines.push(`an abort before the work rejected with ${err?.code ?? String(err)}, not its reason`);
       if (getEventListeners(controller.signal, 'abort').length) lines.push('an aborted call kept its listener');
+    }
+    // An abort in the same turn as the call, before any microtask: the call
+    // has returned but does not listen yet, so it asks the signal before it
+    // waits, and rejects with the reason without running the work.
+    {
+      const controller = new AbortController();
+      const reason = new Error('canceled at once');
+      const own = grib.decode(0);
+      const running = grib.warpAsync(own, null, { signal: controller.signal });
+      controller.abort(reason);
+      own.close();
+      const { err } = await settled(running);
+      if (err !== reason) lines.push(`an abort right after the call rejected with ${err?.code ?? String(err)}, not its reason`);
+      if (getEventListeners(controller.signal, 'abort').length) lines.push('a call aborted at once kept a listener');
+      own.free();
     }
     // One signal over many calls, then aborted: no call left a listener, and
     // the caller's `onabort` is its own.
@@ -1398,8 +1435,21 @@ let combinedCount = 0;
         value?.free();
       }
     }
+    // An exception the caller's own getter throws while the arguments are
+    // read is thrown, not turned into a rejection.
+    // On a handle of its own, never freed: the throw unwinds through wasm
+    // with the handle still borrowed, and `free()` then refuses it, as it
+    // does after the synchronous call (a separate defect).
+    {
+      const mine = new Error('my getter');
+      const own = wasm.open(read('crates/fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2'));
+      const threw = thrownBy(() => own.decodeAsync(0, { get dtype() { throw mine; } }));
+      if (threw !== mine) lines.push(`a throwing getter: the twin threw ${String(threw)}`);
+      own.close();
+    }
     // A parameter wasm-bindgen converts itself comes before the signal: a
-    // freed field throws, synchronously, even with an aborted signal.
+    // freed field throws, synchronously, even with an aborted signal. The
+    // contract allows a throw here; that it throws today is what this pins.
     {
       const gone = grib.decode(0);
       gone.free();
@@ -1408,6 +1458,19 @@ let combinedCount = 0;
       if (threw === undefined) {
         const { err } = await settled(promise);
         lines.push(`warpAsync on a freed field did not throw; it settled with ${String(err)}`);
+      }
+      // The same for an object that is not a field, and a `levels` that
+      // cannot be copied: the twin throws what its synchronous call throws.
+      for (const [name, sync, twin] of [
+        ['warp({})', () => grib.warp({}), () => grib.warpAsync({}, null, { signal: AbortSignal.abort('stop') })],
+        ['contours(field, undefined)', () => grib.contours(field, undefined), () => grib.contoursAsync(field, undefined)],
+        ['decode(1n)', () => grib.decode(1n), () => grib.decodeAsync(1n, null, { signal: AbortSignal.abort('stop') })],
+      ]) {
+        const want = thrownBy(sync);
+        const got = thrownBy(twin);
+        if (want === undefined || got?.message !== want.message) {
+          lines.push(`${name}: the twin threw ${got?.message}, the synchronous call ${want?.message}`);
+        }
       }
     }
     field.free();

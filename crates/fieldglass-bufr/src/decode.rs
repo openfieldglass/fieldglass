@@ -9,7 +9,7 @@
 use crate::Descriptor;
 use crate::expand::{Expansion, Node, ReplicationCount};
 use crate::message::Refusal;
-use crate::operators::{Coding, Operators};
+use crate::operators::{self, Coding, Operators};
 use crate::tables::{self, Element, ElementRef, Lookup};
 
 /// How many descriptors one subset's decode may visit: each element,
@@ -754,10 +754,11 @@ impl<'a> Decoder<'a> {
             ))
             .naming(descriptor));
         };
-        let width = element.width();
+        let width = operators::factor_width(descriptor, &element)?;
         let raw = self.count(width, descriptor)?;
         let reference = element.reference();
-        // At most 16 bits of R0 and 63 of increment.
+        // At most 64 bits of R0 (16 in the WMO's tables; a file's tables
+        // may give more) and 63 of increment, which fits an i128.
         let count = raw as i128 + i128::from(reference);
         Ok(ElementEntry {
             descriptor,

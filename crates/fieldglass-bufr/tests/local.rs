@@ -1361,3 +1361,152 @@ fn the_empty_sequence_fuzz_seed_reads_bounded() {
     }
     assert!((number(&reader, 3) - 113.4).abs() < 1e-9);
 }
+
+// ---- a code, flag or class 31 element wider than 64 bits (#2246) -----------
+
+/// Checks the message refusal and the subset read's error for an element a
+/// file's tables make wider than the reader reads (#2246).
+fn refused_as_too_wide(reader: &BufrReader, index: usize, element: u32, width: u32) {
+    let wanted = format!("element {} is {width} bits wide", d(element));
+    // The read first: before the fix, a debug build panicked here and a
+    // release one read a wrong number.
+    let error = reader.subset(index, 0).unwrap_err();
+    assert!(error.to_string().contains(&wanted), "{error}");
+    let refusal = reader.message(index).unwrap().refusal().unwrap();
+    assert_eq!(
+        refusal.kind(),
+        RefusalKind::Unsupported,
+        "{}",
+        refusal.reason()
+    );
+    assert_eq!(refusal.descriptor(), Some(d(element)));
+    assert!(refusal.reason().contains(&wanted), "{}", refusal.reason());
+}
+
+/// A code or flag table element of a file's tables more than 64 bits wide
+/// is refused as unsupported, naming it, in a debug build (which panicked)
+/// and a release one (which read a wrong number). 64 bits reads.
+#[test]
+fn a_files_code_or_flag_element_wider_than_64_bits_is_refused() {
+    for unit in ["CODE TABLE", "FLAG TABLE"] {
+        let entry = |width| Entry0 {
+            unit,
+            width,
+            scale: ("+", "0"),
+            reference: ("+", "0"),
+            ..VALID
+        };
+        let bits = Bits::default().put(u64::MAX, 64).put(0, 36);
+        let reader = open(&[
+            tables_message(&[entry("100")], &[]),
+            message(7, 3, 0, 2, &[63000], 1, &bits),
+        ]);
+        refused_as_too_wide(&reader, 1, 63000, 100);
+        let reader = open(&[
+            tables_message(&[entry("64")], &[]),
+            message(7, 3, 0, 2, &[63000], 1, &Bits::default().put(5, 64)),
+        ]);
+        assert_eq!(reader.message(1).unwrap().refusal(), None);
+        assert_eq!(number(&reader, 1), 5.0);
+    }
+}
+
+/// A file may redefine a class 31 element, which operators don't widen.
+/// More than 64 bits wide, it is refused as unsupported when it is read
+/// as an element (0 31 031) and as a delayed replication factor (0 31 001).
+#[test]
+fn a_files_class_31_element_wider_than_64_bits_is_refused() {
+    let class_31 = |y, width| Entry0 {
+        x: "31",
+        y,
+        unit: "NUMERIC",
+        width,
+        scale: ("+", "0"),
+        reference: ("+", "0"),
+        ..VALID
+    };
+    let wide = Bits::default().put(1, 64).put(0, 36).put(1234, 16);
+    for (descriptors, y, element) in [
+        (&[31031, 63000][..], "031", 31031),
+        (&[101000, 31001, 63000], "001", 31001),
+    ] {
+        let reader = open(&[
+            tables_message(&[class_31(y, "100"), VALID], &[]),
+            message(7, 3, 0, 2, descriptors, 1, &wide),
+        ]);
+        refused_as_too_wide(&reader, 1, element, 100);
+    }
+    // At 64 bits each reads.
+    let reader = open(&[
+        tables_message(&[class_31("031", "64"), class_31("001", "64"), VALID], &[]),
+        message(
+            7,
+            3,
+            0,
+            2,
+            &[31031, 101000, 31001, 63000],
+            1,
+            &Bits::default().put(0, 64).put(1, 64).put(1234, 16),
+        ),
+    ]);
+    assert_eq!(reader.message(1).unwrap().refusal(), None);
+    let subset = reader.subset(1, 0).unwrap();
+    let mut values = Vec::new();
+    flatten(subset.entries(), &mut values);
+    let values: Vec<_> = values
+        .iter()
+        .map(|e| (e.descriptor(), e.width(), e.value().clone()))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            (d(31031), 64, Value::Number(0.0)),
+            (d(31001), 64, Value::Number(1.0)),
+            (d(63000), 16, Value::Number(113.4)),
+        ]
+    );
+}
+
+/// The bytes of the fuzz seed `wide_element.bufr` (#2246), under both
+/// `fuzz/corpus/scan` and `fuzz/corpus/decode`: a DX tables message
+/// defining a code table element 0 63 000 and the class 31 elements 0 31 001
+/// and 0 31 031 100 bits wide, then a message that reads each.
+fn wide_element_seed() -> Vec<u8> {
+    let wide = |x, y, unit| Entry0 {
+        x,
+        y,
+        unit,
+        width: "100",
+        scale: ("+", "0"),
+        reference: ("+", "0"),
+        ..VALID
+    };
+    let bits = Bits::default().put(u64::MAX, 64).put(0, 36);
+    [
+        tables_message(
+            &[
+                wide("63", "000", "CODE TABLE"),
+                wide("31", "001", "NUMERIC"),
+                wide("31", "031", "NUMERIC"),
+            ],
+            &[],
+        ),
+        message(7, 3, 0, 2, &[63000], 1, &bits),
+        message(7, 3, 0, 2, &[31031], 1, &bits),
+        message(7, 3, 0, 2, &[101000, 31001, 31031], 1, &bits),
+    ]
+    .concat()
+}
+
+/// Each data message of the fuzz seed is refused. The test builds the seed
+/// rather than reading the corpus copies, because `fuzz/` is not in the
+/// published crate.
+#[test]
+fn the_wide_element_fuzz_seed_is_refused() {
+    let seed = wide_element_seed();
+    let reader = BufrReader::from_bytes(seed).unwrap();
+    assert_eq!(reader.message_count(), 4);
+    for (index, element) in [(1, 63000), (2, 31031), (3, 31001)] {
+        refused_as_too_wide(&reader, index, element, 100);
+    }
+}

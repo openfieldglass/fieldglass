@@ -162,7 +162,8 @@ impl<S: ByteSource> BufrReader<S> {
     /// many as the scan could have spent on the message.
     ///
     /// A message whose list expands may still be refused: an element its
-    /// tables don't define, or an operator this reader doesn't apply. The
+    /// tables don't define, an element its tables or operators make wider
+    /// than this reader reads, or an operator this reader doesn't apply. The
     /// expansion is returned, and [`Message::refusal`] says why it can't be
     /// decoded.
     ///
@@ -207,10 +208,11 @@ impl<S: ByteSource> BufrReader<S> {
     /// An error when the message has a [`refusal`](Message::refusal), when
     /// `subset` is not below its subset count
     /// ([`FieldglassError::OutOfRange`]), and when its data can't be read:
-    /// section 4 ends inside a subset, an operator gives an element a width
-    /// the reader can't read, a compressed message's subsets disagree on a
-    /// delayed replication count (malformed), or the replications resolve
-    /// past [`MAX_SUBSET_DESCRIPTORS`](crate::MAX_SUBSET_DESCRIPTORS) or
+    /// section 4 ends inside a subset, an operator or a file's tables give
+    /// an element a width the reader can't read, a compressed message's
+    /// subsets disagree on a delayed replication count (malformed), or the
+    /// replications resolve past
+    /// [`MAX_SUBSET_DESCRIPTORS`](crate::MAX_SUBSET_DESCRIPTORS) or
     /// [`MAX_MESSAGE_DESCRIPTORS`](crate::MAX_MESSAGE_DESCRIPTORS). In an
     /// uncompressed message, a subset after one that can't be read can't be
     /// found, and fails with that subset's cause. In a compressed one, a

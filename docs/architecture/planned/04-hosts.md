@@ -77,11 +77,22 @@ The async layer (#1085) only adds to it:
 * `load(source, { signal })`, beside `open(bytes)`: the fetch done by the
   library, resolving to the same `Handle`. Still reserved, and not built.
 
-`{ signal }` follows the WHATWG standard: an already-aborted signal rejects
-with `signal.reason` before any argument is read, and an abort rejects with
-`signal.reason`. `tools/check_js_api.py` holds each twin's arguments to its
-synchronous call's, with `asyncOptions` last, and still fails `load` and any
-`*Async` name without a synchronous twin.
+Both hosts' twins keep one contract, stated on each host's `AsyncOptions`
+(#2261), and it promises nothing a browser host that moved the work into a
+Worker could not keep. A twin reads its arguments when it is called, and a
+refusal rejects rather than throws; an exception from the caller's own getter
+or proxy may be thrown rather than turned into a rejection. The contract
+covers arguments, not the object a method is called on. `{ signal }` follows
+the WHATWG standard: an already-aborted signal rejects at once with
+`signal.reason` before any other argument is refused, and an abort after the
+call returns, before it settles, rejects with `signal.reason`; work not yet
+started never runs, and work already started may stop early. When the promise
+settles is up to the host. The browser module's one exception: a value
+wasm-bindgen converts itself (a handle or field handle freed or not one, a
+number argument that can't be converted to a number, a `levels` that is not an
+array of numbers) may throw rather than reject. `tools/check_js_api.py` holds
+each twin's arguments to its synchronous call's, with `asyncOptions` last, and
+still fails `load` and any `*Async` name without a synchronous twin.
 
 The two hosts differ in what an abort can reach. In the addon a twin runs as
 a napi `AsyncTask` on a libuv pool thread, on the handle the host opened, so
@@ -118,8 +129,10 @@ freed field throws there, synchronously, whatever the signal), then
 `asyncOptions`, where an aborted signal rejects with `signal.reason`, then
 the option and request objects, as the synchronous method reads them. It
 then waits one turn of the event loop and runs the call; an abort before the
-work starts rejects with `signal.reason` and the work never runs, and an
-abort after it started changes nothing. Its twins are `decodeAsync`,
+work starts rejects with `signal.reason` and the work never runs. Once
+started the work runs to its end, since no abort can land while it runs on
+the page's thread; that is how this host keeps the contract today, not part
+of it. Its twins are `decodeAsync`,
 `decodeSliceAsync`, `decodeLineAsync`, `decodeDisplayAsync`, `warpAsync`,
 `warpDisplayAsync`, `renderAsync`, `renderDisplayAsync`, `contoursAsync`,
 `contoursLonLatAsync` and `vectorsLonLatAsync`, and in the full entry

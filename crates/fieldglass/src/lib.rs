@@ -265,7 +265,7 @@ pub use align::aligned;
 #[cfg(any(feature = "render", feature = "analysis"))]
 pub use align::same_grid;
 #[cfg(any(feature = "render", feature = "analysis"))]
-pub use align::{ComponentFrame, component_frame};
+pub use align::{ComponentFrame, FrameBasis, VectorFrame, component_frame};
 #[cfg(feature = "render")]
 pub use api::Warped;
 pub use api::{
