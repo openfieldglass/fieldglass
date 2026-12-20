@@ -420,7 +420,7 @@ impl Handle {
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> js_sys::Promise {
+    ) -> Result<js_sys::Promise, JsValue> {
         let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;

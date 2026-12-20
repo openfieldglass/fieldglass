@@ -43,6 +43,13 @@ use crate::api::{
 /// 8).
 pub const AUTO_CONTOUR_LEVELS: usize = 8;
 
+/// The most explicit levels `Session::contours` and `Session::contours_lonlat`
+/// trace, 2^20. More is refused as [`Error::InvalidOption`] before anything is
+/// copied or traced (#2276): each level is a pass over the whole grid, so a
+/// list this long is not a drawing, and a host that copied a far longer one
+/// ran out of memory.
+pub const MAX_CONTOUR_LEVELS: usize = 1 << 20;
+
 /// The present-cell range a **display** field is colored over: the full
 /// field's, from stats the caller supplies, checked (#1082).
 ///

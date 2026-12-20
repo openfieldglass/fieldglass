@@ -19,16 +19,17 @@
 //! A twin is an ordinary method that returns a promise, so everything it reads
 //! is read before it returns, in this order. First the parameters wasm-bindgen
 //! converts itself, before any of the twin's own code runs: the handle it is
-//! called on, a field handle, a message index, a `levels` array. A handle or
-//! field already freed, or not one, throws there, synchronously, with
-//! wasm-bindgen's own error, whatever the signal, and so does an index it
-//! cannot convert to a number (a BigInt, a Symbol) or a `levels` it cannot
-//! copy: the contract lets these throw rather than reject. Then `asyncOptions`,
-//! and a `signal` already aborted rejects with `signal.reason` before anything
-//! else is read. Then the option and request objects, as the synchronous method
-//! reads them; a refusal rejects, and an exception from the caller's own getter
-//! or proxy may be thrown. A change to one of those objects after the call is
-//! not seen. The synchronous bytes-in path stays the main one (ADR-0005).
+//! called on, a field handle, a message index. A handle or field already
+//! freed, or not one, throws there, synchronously, with wasm-bindgen's own
+//! error, whatever the signal, and so does an index it cannot convert to a
+//! number (a BigInt, a Symbol): the contract lets these throw rather than
+//! reject. Then `asyncOptions`, and a `signal` already aborted rejects with
+//! `signal.reason` before anything else is read. Then `levels` and the option
+//! and request objects, read by the twin's own code as the synchronous method
+//! reads them (#2276); a refusal rejects, and an exception from the caller's
+//! own getter or proxy is thrown, with every borrow released ([`guarded`],
+//! #2280). A change to one of those objects after the call is not seen. The
+//! synchronous bytes-in path stays the main one (ADR-0005).
 //!
 //! The call keeps its own reference to the handle, and to each field it is
 //! handed, until it settles. `close()` meanwhile empties them for every
@@ -46,8 +47,8 @@ use fieldglass::{
 };
 
 use crate::{
-    Handle, WasmDisplayField, WasmField, full_stats_from_js, read_orientation, read_vector_pair,
-    request, strict_options, throw,
+    Handle, ReadError, WasmDisplayField, WasmField, array_args, full_stats_from_js, guarded,
+    read_orientation, read_vector_pair, request, strict_options, throw,
 };
 
 /// The interface `asyncOptions` is declared as.
@@ -76,9 +77,10 @@ const ASYNC_OPTIONS: &str = r#"
  * the handle a method is called on and a field handle passed to it, when
  * freed or not one of this package's objects; a number argument, such as an
  * index, message or subset, that can't be converted to a number, such as a
- * BigInt or a Symbol; and a `levels` that is not an array of numbers. Today,
- * where the synchronous method throws for such a value, its twin throws the
- * same error, synchronously.
+ * BigInt or a Symbol. Today, where the synchronous method throws for such a
+ * value, its twin throws the same error, synchronously. `levels` is not one of
+ * these: the method reads it after `asyncOptions`, and a `levels` it can't
+ * read is a refusal, which rejects.
  *
  * In this package, `close()` on the handle, or on a field the call was
  * handed, before the work starts rejects the call with `code: "closed"`.
@@ -101,11 +103,21 @@ impl Signal {
     /// Read `asyncOptions`: `{ signal }`, where `signal` is an `AbortSignal`,
     /// `undefined` or `null`, or the whole object left out. Any other key, or
     /// a `signal` that is not one, throws `invalid_option`, as the other
-    /// option objects refuse a key they do not take (#1075).
-    pub(crate) fn read(options: JsValue) -> Result<Self, JsValue> {
+    /// option objects refuse a key they do not take (#1075). An exception
+    /// from a getter or proxy of the caller's is [`ReadError::Thrown`].
+    pub(crate) fn read(options: JsValue) -> Result<Self, ReadError> {
         if options.is_undefined() || options.is_null() {
             return Ok(Self(None));
         }
+        guarded(move || Self::read_object(&options))
+    }
+
+    fn read_object(options: &JsValue) -> Result<Self, JsValue> {
+        // A getter or proxy of the caller's that throws: rethrown, for
+        // `guarded` to hand back as thrown.
+        let get = |target: &JsValue, key: &str| {
+            Reflect::get(target, &key.into()).unwrap_or_else(|e| wasm_bindgen::throw_val(e))
+        };
         if !options.is_object() {
             return Err(throw(fieldglass::Error::invalid_option(
                 "`asyncOptions` is not an object",
@@ -117,16 +129,12 @@ impl Signal {
                 return Err(throw(fieldglass::Error::unknown_option(&key, &["signal"])));
             }
         }
-        let signal = Reflect::get(&options, &"signal".into())?;
+        let signal = get(options, "signal");
         if signal.is_undefined() || signal.is_null() {
             return Ok(Self(None));
         }
-        let is_function =
-            |name: &str| Reflect::get(&signal, &name.into()).is_ok_and(|f| f.is_function());
-        let aborted = signal
-            .is_object()
-            .then(|| Reflect::get(&signal, &"aborted".into()).ok())
-            .flatten();
+        let is_function = |name: &str| get(&signal, name).is_function();
+        let aborted = signal.is_object().then(|| get(&signal, "aborted"));
         if !aborted.is_some_and(|a| a.as_bool().is_some())
             || !is_function("addEventListener")
             || !is_function("removeEventListener")
@@ -206,17 +214,22 @@ fn listen(
 
 /// Start an `*Async` call: `read` reads `asyncOptions` and the arguments now
 /// and hands back the signal and the work, which runs a turn of the event loop
-/// later unless the signal aborts first. A refusal from `read` rejects.
-pub(crate) fn later<W>(read: impl FnOnce() -> Result<(Signal, W), JsValue>) -> Promise
+/// later unless the signal aborts first. A refusal from `read` rejects; an
+/// exception the caller's own getter or proxy threw while `read` ran is
+/// thrown, as the method's `Err` (#2280).
+pub(crate) fn later<W>(
+    read: impl FnOnce() -> Result<(Signal, W), ReadError>,
+) -> Result<Promise, JsValue>
 where
     W: FnOnce() -> Result<JsValue, JsValue> + 'static,
 {
     match read() {
-        Err(e) => Promise::reject(&e),
-        Ok((signal, work)) => future_to_promise(async move {
+        Err(ReadError::Thrown(e)) => Err(e),
+        Err(ReadError::Refused(e)) => Ok(Promise::reject(&e)),
+        Ok((signal, work)) => Ok(future_to_promise(async move {
             signal.turn().await?;
             work()
-        }),
+        })),
     }
 }
 
@@ -237,7 +250,7 @@ impl Handle {
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> Promise {
+    ) -> Result<Promise, JsValue> {
         let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
@@ -259,7 +272,7 @@ impl Handle {
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> Promise {
+    ) -> Result<Promise, JsValue> {
         let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
@@ -284,7 +297,7 @@ impl Handle {
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> Promise {
+    ) -> Result<Promise, JsValue> {
         let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
@@ -309,7 +322,7 @@ impl Handle {
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> Promise {
+    ) -> Result<Promise, JsValue> {
         let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
@@ -333,7 +346,7 @@ impl Handle {
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> Promise {
+    ) -> Result<Promise, JsValue> {
         let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
@@ -353,7 +366,7 @@ impl Handle {
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> Promise {
+    ) -> Result<Promise, JsValue> {
         let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
@@ -376,7 +389,7 @@ impl Handle {
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> Promise {
+    ) -> Result<Promise, JsValue> {
         let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
@@ -404,7 +417,7 @@ impl Handle {
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> Promise {
+    ) -> Result<Promise, JsValue> {
         let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
@@ -423,17 +436,18 @@ impl Handle {
     pub fn contours_async(
         &self,
         field: &WasmField,
-        #[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: Vec<f64>,
+        #[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "ContourOptions | null")] options: JsValue,
         #[wasm_bindgen(
             js_name = "asyncOptions",
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> Promise {
+    ) -> Result<Promise, JsValue> {
         let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
+            let levels = array_args::levels(&levels)?;
             let options: ContourOptions = strict_options(options)?;
             Ok((signal, move || {
                 handle.contours_with(&field, &levels, &options)
@@ -452,7 +466,7 @@ impl Handle {
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> Promise {
+    ) -> Result<Promise, JsValue> {
         let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
@@ -467,17 +481,18 @@ impl Handle {
     pub fn contours_lon_lat_async(
         &self,
         field: &WasmField,
-        #[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: Vec<f64>,
+        #[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "ContourOptions | null")] options: JsValue,
         #[wasm_bindgen(
             js_name = "asyncOptions",
             unchecked_optional_param_type = "AsyncOptions | null"
         )]
         async_options: JsValue,
-    ) -> Promise {
+    ) -> Result<Promise, JsValue> {
         let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
+            let levels = array_args::levels(&levels)?;
             let options: ContourOptions = strict_options(options)?;
             Ok((signal, move || {
                 handle.contours_lon_lat_with(&field, &levels, &options)

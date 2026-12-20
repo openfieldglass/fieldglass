@@ -37,9 +37,14 @@ fn resolver() -> &'static TableResolver {
 /// Read a required argument: unlike an options object, `null` is not "all
 /// defaults" but a mistake, and is refused as one. An array is refused too, as
 /// serde would read it by position (#1221).
-fn required<T: serde::de::DeserializeOwned>(value: JsValue, what: &str) -> Result<T, JsValue> {
-    crate::refuse_non_object(&value, what)?;
-    serde_wasm_bindgen::from_value(value).map_err(|e| unreadable(what, &e))
+fn required<T: serde::de::DeserializeOwned + 'static>(
+    value: JsValue,
+    what: &'static str,
+) -> Result<T, crate::ReadError> {
+    crate::guarded(move || {
+        crate::refuse_non_object(&value, what)?;
+        serde_wasm_bindgen::from_value(value).map_err(|e| unreadable(what, &e))
+    })
 }
 
 #[derive(Debug)]
@@ -180,10 +185,11 @@ pub fn http_range_header(
 #[wasm_bindgen(js_name = verifyEnvelope)]
 pub fn verify_envelope(
     #[wasm_bindgen(unchecked_param_type = "PlanItem")] item: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: &[u8],
+    #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
 ) -> Result<f64, JsValue> {
     let item: PlanItem = required(item, "plan item")?;
-    let declared = fieldglass::fetchplan::verify_envelope(&item, bytes).map_err(throw)?;
+    let bytes = crate::array_args::byte_array(&bytes, "bytes")?;
+    let declared = fieldglass::fetchplan::verify_envelope(&item, &bytes).map_err(throw)?;
     // A GRIB2 message can declare up to 2^64 bytes, and a JS number holds an
     // integer exactly only to 2^53. A declared length is returned only when it
     // is at most what arrived in the `Uint8Array`; anything longer has already
