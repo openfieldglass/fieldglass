@@ -2772,10 +2772,7 @@ function takePickedMessage(p: PickedMessage) {
       heldPair = base;
       u.value = base.u;
       v.value = base.v;
-      const missing = followed.map((m) => m === undefined || !onGrid.includes(m));
-      heldPairNote = missing[0] && missing[1]
-        ? NO_PAIR_AT_STEP
-        : missing[0] ? NO_U_AT_STEP : NO_V_AT_STEP;
+      heldPairNote = heldNote(followed.map((m) => m === undefined || !onGrid.includes(m)));
     } else {
       heldPair = null;
     }
@@ -4055,6 +4052,32 @@ let vectorPairChosen = false;
 // hidden, and the row says why, until a step it has a message at.
 let heldPair: { map: number; u: string; v: string } | null = null;
 let heldPairNote = '';
+
+// What the Vectors row says of a held pair, by which component is missing.
+function heldNote(missing: boolean[]): string {
+  if (missing[0] && missing[1]) return NO_PAIR_AT_STEP;
+  return missing[0] ? NO_U_AT_STEP : NO_V_AT_STEP;
+}
+
+// A pair a saved view held at map message `map` (#2293), restored over the
+// message this page draws: followed there if it has messages at its step,
+// else held, its arrows hidden and the row saying why, as before the
+// reload. A later step or move goes on from where it was last drawn.
+function restoreHeldPair(map: number) {
+  const u = document.getElementById('vector-field-u') as HTMLSelectElement | null;
+  const v = document.getElementById('vector-field-v') as HTMLSelectElement | null;
+  const at = DATA.messageIndex;
+  if (!u || !v || at === null || !GROUPS || !GROUP_PLACES) return;
+  const followed = [u.value, v.value].map((m) => (m === '' ? undefined : followStep(GROUPS, GROUP_PLACES, map, at, Number(m))));
+  if (followed.every((m) => m !== undefined)) {
+    u.value = String(followed[0]);
+    v.value = String(followed[1]);
+    heldPair = null;
+    return;
+  }
+  heldPair = { map, u: u.value, v: v.value };
+  heldPairNote = heldNote(followed.map((m) => m === undefined));
+}
 
 // The row's note that the components are rotated to true north, which is
 // said of the pair's frame, not the map's (#1048). Where the file does not
@@ -6591,6 +6614,7 @@ function snapshotState() {
         })(),
         // Whether the user picked the pair, which a step keeps (#1048).
         picked: vectorPairChosen,
+        heldAt: heldPair ? heldPair.map : undefined,
         v: val('vector-field-v'),
         vKey: (() => {
           const v = document.getElementById('vector-field-v');
@@ -6966,6 +6990,9 @@ function restoreState() {
     dropped = true;
   } else {
     vectorPairChosen = vectors.picked === true;
+    heldPair = null;
+    const heldAt = vectors.heldAt;
+    if (vectorPairChosen && typeof heldAt === 'number' && Number.isInteger(heldAt) && heldAt >= 0) restoreHeldPair(heldAt);
   }
   syncVectorFields();
   setVal('vector-spacing', vectors.spacing);

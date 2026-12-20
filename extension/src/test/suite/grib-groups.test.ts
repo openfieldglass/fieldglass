@@ -502,6 +502,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     const bytes = Buffer.concat([gfs[5], gfs[6], atHeight(gfs[8], 80), atHeight(gfs[8], 100), atHeight(gfs[9], 80)]);
     const opened = await openFile(p, "winds.grib2", bytes);
     const { panel } = opened;
+    let saved: unknown;
     try {
       await panel.waitSent(isType("gridReady"), 0, "TMP 80 m drawn");
       await panel.drive([{ id: "overlay-vectors", checked: true }, { id: "vector-field-u", value: "2" }, { id: "vector-field-v", value: "4" }]);
@@ -533,8 +534,70 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       assert.strictEqual(again.messageIndexV, 4);
       const back = await panel.drive([]);
       assert.strictEqual(back.vectorStatus, "");
+      // Held again at 100 m, then the window reloads: the pair is held as it
+      // was, and no arrows of 80 m are drawn over the map at 100 m.
+      from = panel.sent.length;
+      await slide(panel, 0, 1);
+      await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 1, from, "TMP 100 m drawn again");
+      await panel.pageTimer(300);
+      saved = await panel.saved();
     } finally {
       await opened.close();
+    }
+    const reopened = await openFile(p, "winds.grib2", bytes, saved);
+    try {
+      await reopened.panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 1, 0, "TMP 100 m drawn after the reload");
+      let after = await reopened.panel.drive([]);
+      for (let i = 0; i < 50 && after.vectorStatus === ""; i++) {
+        await reopened.panel.pageTimer(100);
+        after = await reopened.panel.drive([]);
+      }
+      assert.strictEqual(after.vectorStatus, "No V component at this step; arrows hidden.", "the row says so again");
+      const reloaded = await reopened.panel.controls();
+      assert.deepStrictEqual([reloaded["vector-field-u"], reloaded["vector-field-v"]], ["2", "4"], "the pair, held");
+      await reopened.panel.pageTimer(300);
+      assert.deepStrictEqual(reopened.panel.received.filter(isType("vectorRequest")), [], "no arrows asked for after the reload");
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  test("a pair held at the step an editor opens on stays held after a reload", async () => {
+    const p = await provider();
+    const gfs = gribMessages(fs.readFileSync(GFS));
+    // TMP and U at 80 and 100 m, V at 100 m only. The editor opens on TMP
+    // 80 m, so a reload draws it with no step that could hold the pair.
+    const bytes = Buffer.concat([gfs[5], gfs[6], atHeight(gfs[8], 80), atHeight(gfs[8], 100), atHeight(gfs[9], 100)]);
+    const opened = await openFile(p, "winds.grib2", bytes);
+    const { panel } = opened;
+    let saved: unknown;
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "TMP 80 m drawn");
+      let from = panel.sent.length;
+      await slide(panel, 0, 1);
+      await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 1, from, "TMP 100 m drawn");
+      await panel.drive([{ id: "overlay-vectors", checked: true }, { id: "vector-field-u", value: "3" }, { id: "vector-field-v", value: "4" }]);
+      await waitUntil(() => panel.sent.find(isType("vectorResult")), "the arrows at 100 m drawn");
+      from = panel.sent.length;
+      await slide(panel, 0, 0);
+      await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 0, from, "TMP 80 m drawn");
+      await panel.pageTimer(300);
+      assert.strictEqual((await panel.drive([])).vectorStatus, "No V component at this step; arrows hidden.");
+      saved = await panel.saved();
+    } finally {
+      await opened.close();
+    }
+    const reopened = await openFile(p, "winds.grib2", bytes, saved);
+    try {
+      await reopened.panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 0, 0, "TMP 80 m drawn after the reload");
+      await reopened.panel.pageTimer(500);
+      const after = await reopened.panel.drive([]);
+      assert.strictEqual(after.vectorStatus, "No V component at this step; arrows hidden.", "the row says so again");
+      const reloaded = await reopened.panel.controls();
+      assert.deepStrictEqual([reloaded["vector-field-u"], reloaded["vector-field-v"]], ["3", "4"], "the pair, held");
+      assert.deepStrictEqual(reopened.panel.received.filter(isType("vectorRequest")), [], "no arrows of 100 m over the map at 80 m");
+    } finally {
+      await reopened.close();
     }
   });
 
@@ -598,6 +661,32 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       assert.strictEqual(canceled, true, "and ended canceled");
       assert.ok(!waited, "the field clicked started without waiting for the first decode to stop");
       assert.deepStrictEqual(shown, [1], "the first field is never drawn");
+    } finally {
+      renders.restore();
+      await opened.close();
+    }
+  });
+
+  test("a click on the row being drawn on open lets that draw finish, and draws it once", async () => {
+    const p = await provider();
+    const hrrr = gribMessages(fs.readFileSync(HRRR))[0];
+    const bytes = Buffer.concat([hrrr, asParameter(hrrr, 6)]);
+    const renders = watchNativeRenders(p);
+    const opened = await openFile(p, "hrrr.grib2", bytes);
+    const { panel } = opened;
+    try {
+      await waitUntil(() => renders.calls[0], "the first field's decode to start in the addon");
+      await panel.drive([{ selector: `#inventory button.inv-draw[data-message-index="0"]`, click: true }]);
+      await waitUntil(() => panel.received.find((m) => isType("rerenderRequest")(m) && m.message === 0), "the click's request");
+      await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 0, 0, "the first field");
+      const first = renders.calls[0];
+      await waitUntil(() => (first.settled !== undefined ? true : undefined), "the first decode to settle");
+      assert.ok(!first.stopped(), "the first field's decode was not stopped");
+      assert.strictEqual(first.canceled, false, "it ran to its end");
+      await panel.pageTimer(300);
+      assert.deepStrictEqual(panel.sent.filter(isType("gridReady")).map((m) => m.messageIndex), [0], "drawn once");
+      const state = await panel.drive([]);
+      assert.strictEqual(state.inventory!.rows.find((r) => r.current)?.name, "#0 TMP", "the row clicked is the current one");
     } finally {
       renders.restore();
       await opened.close();

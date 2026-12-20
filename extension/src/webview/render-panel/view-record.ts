@@ -173,6 +173,10 @@ export interface ViewRecord {
        *  it: a picked pair is kept when the page moves to another message on
        *  its grid (#1048). */
       picked?: boolean;
+      /** A picked pair a group step left with no message at the map's step
+       *  (#2293): the map message it was last drawn at. Its arrows are
+       *  hidden until a step it has a message at, after a reload too. */
+      heldAt?: number;
       /** The V component, by index and identity, as `compare.fieldB`. */
       v?: string;
       vKey?: SavedFingerprint;
@@ -756,7 +760,8 @@ export function viewSpecOf(record: ViewRecord, fieldglass: string | null, variab
         : null,
       arrows: v
         ? {
-            on: v.on === true,
+            // A held pair draws no arrows (#2293), so a shared view has none.
+            on: v.on === true && v.heldAt === undefined,
             u: componentSelection(v.u, v.uKey, record.selection),
             v: componentSelection(v.v, v.vKey, record.selection),
             picked: v.picked === true,

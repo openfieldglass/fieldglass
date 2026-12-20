@@ -2867,6 +2867,7 @@ export class FieldglassEditorProvider
         ? { field: drawnMessage.index, label: gribFieldLabel(drawnMessage), units: drawnMessage.units ?? null }
         : null),
       mapName: () => source,
+      target: (req) => (req.message !== undefined ? req.message : shown.index),
       vectors: projectVectors,
       pick: (req) => pick(req.messageIndex),
       // Export CSV beside Export PNG (#1039): the message the panel draws,
@@ -3930,6 +3931,7 @@ export class FieldglassEditorProvider
       // The slice on screen, which another map compares with (#1070).
       drawn: () => drawnSlice,
       mapName: () => subject.source,
+      target: (req) => req.slice?.variableIndex ?? initialVar.index,
       vectors: sliceVectors,
       line,
       axis,
@@ -4023,7 +4025,7 @@ export class FieldglassEditorProvider
     // once, so the field clicked does not wait for one nobody will see.
     // Any other newer render lets it run on, as the value memo it fills is
     // the newer one's too.
-    let opening: { asked: AbortController; message: unknown; variable: unknown } | null = null;
+    let opening: { asked: AbortController; target: unknown } | null = null;
     // A page written again, or one whose file changed under it, supersedes
     // everything asked of it before: those answers would be dropped or wrong,
     // and the work must not name the panel, or move what it shows, after the
@@ -4061,13 +4063,16 @@ export class FieldglassEditorProvider
         case "rerenderRequest": {
           const first = opening;
           opening = null;
+          // A pick of the field being drawn lets the draw finish: the
+          // newer render waits for it, and reads its values from the memo.
           if (first && inFlight.get("render") === first.asked && m.type === "rerenderRequest" &&
-            ((m.message !== undefined && m.message !== first.message) ||
-              (m.slice !== undefined && m.slice.variableIndex !== first.variable))) {
+            subject.target !== undefined && subject.target(m) !== first.target) {
             first.asked.abort(new CanceledError(true, true));
           }
           const asked = serve("render", (signal) => subject.render(m, signal));
-          if (m.type === "ready") opening = { asked, message: m.message, variable: m.slice?.variableIndex };
+          // Read once `render` has taken the request in: an editor's
+          // `ready` may move to the message its saved view names.
+          if (m.type === "ready") opening = { asked, target: subject.target?.(m) };
           return;
         }
         case "pickMessage": {
