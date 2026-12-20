@@ -63,8 +63,18 @@ export type SavedFingerprint = Record<string, unknown>;
  *  ({@link dimensionKeys}): the map's two axes (`y`, `x`) and the index on
  *  every dimension, the map's own included. */
 export type ViewSelection =
-  | { kind: "message"; index: number; key: SavedFingerprint | null }
+  | { kind: "message"; index: number; key: SavedFingerprint | null; group?: SavedGroup }
   | { kind: "variable"; variable: string; y: string; x: string; indices: Record<string, number> };
+
+/** The GRIB group a message was drawn from in the editor (#2293), and where
+ *  its sliders stood: Rust's `MessageGroup.id` and, by dimension kind
+ *  (`level`, `forecast`, `member`, `reference_time`), the position along it.
+ *  The message is found by its identity (`key`), never by these: a group's
+ *  id may differ in another build, and its positions in a changed file. */
+export interface SavedGroup {
+  id: string;
+  at: Record<string, number>;
+}
 
 /** A layer's toggle and style. */
 export interface SavedLayer {
@@ -398,7 +408,8 @@ export function readSelection(v: unknown): ViewSelection | undefined {
   if (!isObj(v)) return undefined;
   if (v.kind === "message") {
     if (!isIndex(v.index)) return undefined;
-    return { kind: "message", index: v.index, key: readFingerprint(v.key) ?? null };
+    const group = readGroup(v.group);
+    return { kind: "message", index: v.index, key: readFingerprint(v.key) ?? null, ...(group ? { group } : {}) };
   }
   if (v.kind === "variable") {
     if (typeof v.variable !== "string" || typeof v.y !== "string" || typeof v.x !== "string") return undefined;
@@ -411,6 +422,18 @@ export function readSelection(v: unknown): ViewSelection | undefined {
     return { kind: "variable", variable: v.variable, y: v.y, x: v.x, indices };
   }
   return undefined;
+}
+
+/** A saved group, or nothing when it is not a well-formed one: a position
+ *  that is not an index is a group left out, not read as 0. */
+function readGroup(v: unknown): SavedGroup | undefined {
+  if (!isObj(v) || typeof v.id !== "string" || v.id === "" || !isObj(v.at)) return undefined;
+  const at: Record<string, number> = {};
+  for (const [k, n] of Object.entries(v.at)) {
+    if (!isIndex(n)) return undefined;
+    setKey(at, k, n);
+  }
+  return { id: v.id, at };
 }
 
 /** Read a saved state as a record of this version.

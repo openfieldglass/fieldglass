@@ -1,0 +1,130 @@
+// A GRIB group's sliders (#2293): the page logic that reads a group, tested
+// in plain mocha (`npm run test:unit` runs it without Electron). The
+// Electron suite holds the page to the same through the editor.
+
+import * as assert from "assert";
+
+import {
+  cellAt,
+  followStep,
+  groupDimensionName,
+  groupPlaces,
+  groupPresence,
+  groupStepText,
+  type PageGroup,
+  validTimeText,
+} from "../../webview/render-panel/shared";
+import { readViewRecord } from "../../webview/render-panel/view-record";
+
+const level = (n: number) => ({ label: `${n} hPa`, number: n, time: null });
+const forecast = (h: number) => ({ label: `+${h}h`, number: h, time: null });
+
+/** A parameter at three levels by two forecasts, its cell at 500 hPa +6h
+ *  missing. Messages start at `first`. */
+function cube(id: string, first: number, fixed: PageGroup["fixed"] = []): PageGroup {
+  const cells: PageGroup["cells"] = [];
+  let m = first;
+  for (let f = 0; f < 2; f++) {
+    for (let l = 0; l < 3; l++) {
+      if (f === 1 && l === 2) continue;
+      cells.push({ message: m++, at: [f, l], validTime: f === 0 ? "2026-12-18T00:00:00Z" : "2026-12-18T06:00:00Z" });
+    }
+  }
+  return {
+    id,
+    label: id,
+    dimensions: [
+      { kind: "forecast", values: [forecast(0), forecast(6)] },
+      { kind: "level", values: [level(1000), level(850), level(500)] },
+    ],
+    fixed,
+    cells,
+  };
+}
+
+suite("A GRIB group's sliders (#2293)", () => {
+  test("a cell is found by its positions, and a position no message fills finds none", () => {
+    const g = cube("t", 0);
+    assert.strictEqual(cellAt(g, [1, 1])?.message, 4);
+    assert.strictEqual(cellAt(g, [1, 2]), undefined);
+    assert.strictEqual(cellAt(g, [1]), undefined, "a position of the wrong length is not a cell");
+  });
+
+  test("a slider says its value, a forecast with its valid time, and missing where nothing is", () => {
+    const g = cube("t", 0);
+    assert.deepStrictEqual(groupStepText(g, 1, 1, [0, 0]), { text: "850 hPa", missing: false });
+    assert.deepStrictEqual(groupStepText(g, 0, 1, [0, 0]), { text: "+6h · 2026-12-18 06:00 UTC", missing: false });
+    assert.deepStrictEqual(groupStepText(g, 1, 2, [1, 0]), { text: "500 hPa · missing", missing: true });
+    assert.deepStrictEqual(groupStepText(g, 0, 1, [0, 2]), { text: "+6h · missing", missing: true });
+    assert.deepStrictEqual(groupPresence(g, 1, [1, 0]), [true, true, false]);
+    assert.deepStrictEqual(groupPresence(g, 1, [0, 0]), [true, true, true]);
+    assert.deepStrictEqual(groupPresence(g, 5, [0, 0]), [], "a dimension it does not have");
+  });
+
+  test("dimensions are named for the slider, and a kind a later release adds as it is", () => {
+    assert.deepStrictEqual(
+      ["level", "forecast", "member", "reference_time", "ensemble_kind"].map(groupDimensionName),
+      ["Level", "Forecast", "Member", "Run", "ensemble_kind"],
+    );
+    assert.strictEqual(validTimeText("2026-12-18T06:30:00Z"), "2026-12-18 06:30 UTC");
+    assert.strictEqual(validTimeText("not a time"), "not a time");
+  });
+
+  test("a picked u and v follow a step within the map's group, by value, not by position", () => {
+    const t = cube("t", 0);
+    // U lists its levels the other way round: positions differ, values agree.
+    const u: PageGroup = {
+      ...cube("u", 5),
+      dimensions: [
+        { kind: "forecast", values: [forecast(0), forecast(6)] },
+        { kind: "level", values: [level(500), level(850), level(1000)] },
+      ],
+    };
+    const groups = [t, u];
+    const places = groupPlaces(groups);
+    // T 1000 hPa +0h (message 0) to 850 hPa +0h (1); U at 1000 hPa +0h is
+    // its position 2, message 7, and goes to 850 hPa, message 6.
+    assert.strictEqual(u.cells.find((c) => c.message === 7)?.at.join(), "0,2");
+    assert.strictEqual(followStep(groups, places, 0, 1, 7), 6);
+    // T 1000 hPa +0h to +6h (message 3): U has no 1000 hPa +6h, so nothing.
+    assert.strictEqual(followStep(groups, places, 0, 3, 7), undefined);
+    // At 850 hPa it has: message 6 goes to 9.
+    assert.strictEqual(followStep(groups, places, 1, 4, 6), 9);
+    // A move to another group is not a step: nothing follows.
+    assert.strictEqual(followStep(groups, places, 0, 5, 7), undefined);
+  });
+
+  test("a component held at one level does not follow a step to another", () => {
+    const t = cube("t", 0);
+    const v: PageGroup = {
+      id: "v",
+      label: "v",
+      dimensions: [{ kind: "forecast", values: [forecast(0), forecast(6)] }],
+      fixed: [{ kind: "level", values: [level(1000)] }],
+      cells: [
+        { message: 10, at: [0], validTime: null },
+        { message: 11, at: [1], validTime: null },
+      ],
+    };
+    const groups = [t, v];
+    const places = groupPlaces(groups);
+    // T 1000 hPa +0h to +6h: V at 1000 hPa follows.
+    assert.strictEqual(followStep(groups, places, 0, 3, 10), 11);
+    // T 1000 to 850 hPa: V has no 850 hPa.
+    assert.strictEqual(followStep(groups, places, 0, 1, 10), undefined);
+  });
+
+  test("a saved view keeps a well-formed group, and leaves a malformed one out", () => {
+    const record = (group: unknown) => ({ version: 1, selection: { kind: "message", index: 2, key: null, group } });
+    const read = (group: unknown) => {
+      const r = readViewRecord(record(group));
+      assert.strictEqual(r.status, "read");
+      const sel = (r as { record: { selection?: { group?: unknown } } }).record.selection;
+      return sel?.group;
+    };
+    assert.deepStrictEqual(read({ id: "g1", at: { level: 2, forecast: 0 } }), { id: "g1", at: { level: 2, forecast: 0 } });
+    assert.strictEqual(read({ id: "g1", at: { level: -1 } }), undefined);
+    assert.strictEqual(read({ id: "", at: {} }), undefined);
+    assert.strictEqual(read("g1"), undefined);
+  });
+});

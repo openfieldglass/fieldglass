@@ -423,11 +423,10 @@ suite("Slice panel projection picker", () => {
     const picker = new Picker(panel.html());
     assert.strictEqual(picker.noteHidden, true);
 
-    // The store holds more than one variable, so its page opens on the list
-    // and draws nothing until one is picked (#1055).
+    // The store holds more than one variable, and its page opens drawing
+    // its first (#2293).
     const asked = await panel.ask({ type: "ready", projection: "source", resampling: "nearest", orientation: "north_up" });
-    assert.strictEqual(asked.type, "gridError");
-    assert.strictEqual(asked.choose, true, "asked for a pick");
+    assert.strictEqual(asked.type, "gridReady", `${asked.error ?? ""}`);
     const native = loadNative();
     assert.ok(native, "native binding required");
     const handle = native.openStore(store);

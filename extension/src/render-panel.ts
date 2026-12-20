@@ -38,6 +38,7 @@ import {
   NO_MESSAGE_HEADING,
   NO_VARIABLE_HEADING,
   type PanelPageData,
+  type PageGroup,
   GRID_RELATIVE_NOTE,
   VECTOR_SEARCH_NOTE,
   noteLine,
@@ -116,6 +117,9 @@ export interface SlicePanelData {
   /** Set when the search for that pair stopped before it had looked at
    *  every pair (#1048), which the row says. */
   vectorPairCapped?: boolean;
+  /** Set on the editor of a file with nothing to draw (#2293): the Variable
+   *  picker holds one disabled entry that says so. */
+  nothing?: boolean;
 }
 
 /** The Vectors row's choices on a slice panel (#1048): every variable with
@@ -158,6 +162,12 @@ export interface PanelExtra {
   /** The file's format as the header's badge names it (#1057): `GRIB2`,
    *  `NetCDF`, `Zarr`. No badge when absent. */
   badge?: string;
+  /** The editor's GRIB groups (#2293), which its Data section steps
+   *  through with a slider per dimension. */
+  groups?: PageGroup[];
+  /** The editor of a file of many fields, opening on its first (#2293):
+   *  the page's saved view names the field to draw instead. */
+  opening?: boolean;
 }
 
 /** This extension's version, as its manifest states it: the Fieldglass
@@ -1101,6 +1111,8 @@ export function renderImagePanelHtml(
     source: extra.source ?? null,
     vOffered: !slice && (compareFields ?? []).length >= 2 && !(compareFields ?? []).every((f) => f.notV),
     defaults: mapDefaults(),
+    groups: extra.groups ?? null,
+    opening: extra.opening === true,
   };
   const script = pageScriptTags(webview, cspNonce, "render-panel", data);
   const viewer = extra.inventory !== undefined;
@@ -1656,6 +1668,19 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
     .slice-index input[type="range"] { vertical-align: middle; width: 8rem; min-width: 3rem; flex: 0 1 8rem; max-width: 100%; }
     .slice-index input[type="number"] { width: 4.5rem; }
     .slice-len { color: var(--vscode-descriptionForeground); font-size: 0.8rem; }
+    /* A GRIB group's sliders (#2293): the NetCDF steppers' look, with a mark
+       per value under each slider, hollow where the group has no message,
+       so a gap is seen before it is stepped onto. */
+    .group-label { font-weight: 600; overflow-wrap: anywhere; flex-basis: 100%; }
+    .group-label:empty { display: none; }
+    .group-index { flex-direction: row; }
+    .group-slider { display: inline-flex; flex-direction: column; gap: 1px; flex: 0 1 8rem; min-width: 3rem; max-width: 100%; }
+    .group-slider input[type="range"] { width: 100%; margin: 0; }
+    .group-marks { display: flex; gap: 1px; height: 4px; }
+    .group-marks > i { flex: 1 1 0; background: var(--vscode-descriptionForeground); opacity: 0.6; border-radius: 1px; }
+    .group-marks > i.gone { background: transparent; box-shadow: inset 0 0 0 1px var(--vscode-descriptionForeground); opacity: 0.6; }
+    .group-marks > i.here { opacity: 1; background: var(--vscode-focusBorder, var(--vscode-foreground)); }
+    .slice-coord.missing { color: var(--vscode-errorForeground); }
     /* Cross-section axes (#171): two rails of absolutely-placed labels, one
        down the left of the image and one under it, so a label sits at the
        fraction of the image its index does. */
@@ -1882,7 +1907,12 @@ ${DRAWER_SECTION_CLOSE}`
     : `    <div class="toolbar-row" id="message-pick-row" hidden>
       <label>Message <select id="message-pick"></select></label>
     </div>
-${DRAWER_SECTION_CLOSE}`}
+${extra.groups ? `    <div class="toolbar-row" id="group-row" hidden>
+      <span id="group-label" class="group-label"></span>
+      <span id="group-dims" class="slice-steppers"></span>
+      <span id="group-note" class="slice-note" role="status"></span>
+    </div>
+` : ""}${DRAWER_SECTION_CLOSE}`}
 ${drawerSectionOpen("color")}
 ${colormapFieldsetHtml(colormaps)}
     <fieldset id="range-fieldset">

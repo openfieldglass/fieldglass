@@ -79,8 +79,14 @@ async function clickRow(panel: RealPanel, index: number): Promise<void> {
   await panel.drive([{ selector: `#inventory button.inv-draw[data-message-index="${index}"]`, click: true }]);
 }
 
-/** Click the list's row for message `index` and wait for it to be drawn. */
+/** Click the list's row for message `index` and wait for it to be drawn. The
+ *  editor opens drawing its first field (#2293), so a pick of the message
+ *  drawn is that picture. */
 async function pick(panel: RealPanel, index: number): Promise<Msg> {
+  const shown = panel.sent.filter(drawnOrRefused).pop();
+  if (shown && shown.type === "gridReady" && shown.messageIndex === index) {
+    return shown;
+  }
   const from = panel.sent.length;
   await clickRow(panel, index);
   const drawn = await panel.waitSent(drawnOrRefused, from, `message ${index} drawn`);
@@ -368,12 +374,13 @@ suite("A canceled message pick leaves the editor on the message drawn before (#2
     }
   });
 
-  test("a saved view's message restored on ready, canceled: the editor waits for a pick, as it opened", async () => {
+  test("a saved view's message restored on ready, canceled: the editor waits for a pick", async () => {
     const bytes = Buffer.concat([field(0, 250), field(2, 270), field(3, 290)]);
     const { panel, first, file, dir } = await editorOn("three.grib2", bytes);
     try {
-      assert.strictEqual(first.choose, true, "a file of many messages opens on its list");
-      const listTitle = panel.title();
+      // A file of many messages opens drawing its first (#2293).
+      assert.strictEqual(first.type, "gridReady");
+      assert.strictEqual(first.messageIndex, 0);
       await pick(panel, 2);
       const saved = await panel.saved();
       panel.dispose();
@@ -402,7 +409,10 @@ suite("A canceled message pick leaves the editor on the message drawn before (#2
         hold.release();
       }
       try {
-        assert.strictEqual(again.title(), listTitle, "the tab title is the one the list opened with");
+        // The draw restored was canceled before anything was drawn: the
+        // editor waits for a pick, as one restored on its list did, and draws
+        // no other message in its place, not its first either.
+        assert.deepStrictEqual(again.sent.filter(isType("gridReady")).map((m: Msg) => m.messageIndex), [], "nothing is drawn");
         // After this cancel the page draws nothing and sends no render on a
         // control change. A render it sent would name no message, as a
         // recolor does: sent here as one.
@@ -412,7 +422,7 @@ suite("A canceled message pick leaves the editor on the message drawn before (#2
         await again.sendAsPage({ ...options, type: "rerenderRequest", page, seq: 9001 });
         const answer = await again.waitSent((m: Msg) => drawnOrRefused(m) && m.seq === 9001, from, "the render without a message");
         assert.strictEqual(answer.type, "gridError", `the render draws nothing: message ${answer.messageIndex}`);
-        assert.strictEqual(answer.error, PICK_FROM_LIST, "it asks for a pick, as the editor opened");
+        assert.strictEqual(answer.error, PICK_FROM_LIST, "it asks for a pick");
         assert.strictEqual(answer.choose, true);
         // And a pick then draws.
         await pick(again, 1);

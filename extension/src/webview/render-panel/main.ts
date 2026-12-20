@@ -12,6 +12,15 @@
 import { readPageData } from "../page-data";
 import { Channels, firstId } from "./channels";
 import {
+  NO_VARIABLE_ENTRY,
+  NOTHING_DRAWABLE,
+  cellAt,
+  followStep,
+  groupDimensionName,
+  groupPlaces,
+  groupPresence,
+  groupStepText,
+  type PageGroup,
   axisDecimals,
   axisTickIndices,
   composeContourKey,
@@ -1799,7 +1808,16 @@ function setupSlice() {
     // A page written while a pick is awaited opens on a blank picker,
     // with nothing asked for, until the refusal or a render comes
     // (#1237).
-    if (SLICE!.picking === true) {
+    if (SLICE!.nothing === true) {
+      // A file with nothing to draw (#2293): the picker says so in a
+      // disabled entry, and is itself disabled with why (#1058), rather
+      // than showing a blank select. The list says why for each array.
+      varSel.insertAdjacentHTML('afterbegin', '<option value="" disabled>' + escapeAttr(NO_VARIABLE_ENTRY) + '</option>');
+      varSel.selectedIndex = 0;
+      (varSel as HTMLSelectElement).disabled = true;
+      showReason(varSel, NOTHING_DRAWABLE);
+      setAwaitingPick(true);
+    } else if (SLICE!.picking === true) {
       varSel.selectedIndex = -1;
       setAwaitingPick(true);
     }
@@ -2686,7 +2704,8 @@ function updateSubtitle() {
 // wait ends and the picker shows the slice held (#1237). The provider
 // answers nothing else while a pick is awaited.
 function endStaleWait() {
-  if (!SLICE || !awaitingPick) return;
+  // A file with nothing to draw (#2293) waits for good: no pick ends it.
+  if (!SLICE || !awaitingPick || SLICE.nothing === true) return;
   setAwaitingPick(false);
   const varSel = document.getElementById('slice-variable');
   if (varSel && sliceState) varSel.value = String(sliceState.variableIndex);
@@ -2701,6 +2720,7 @@ function endStaleWait() {
 // through its other renders.
 function takePickedMessage(p: PickedMessage) {
   const moved = p.index !== currentMessage;
+  const from = currentMessage;
   currentMessage = p.index;
   currentKey = p.key;
   if (askedMessage === p.index) askedMessage = null;
@@ -2727,7 +2747,21 @@ function takePickedMessage(p: PickedMessage) {
   const v = document.getElementById('vector-field-v');
   if (u && v && moved) {
     const onGrid = Array.isArray(p.onGrid) ? p.onGrid : [];
-    const kept = vectorPairChosen && [u, v].every((s) => s.value !== '' && onGrid.includes(Number(s.value)));
+    // A step within a group moves a picked pair with it (#2293): U and V
+    // each to their own group's message at the level, forecast, member
+    // and run stepped to, so the arrows stay at the map's step. A pair
+    // that has no message there starts afresh, as on any other move.
+    const followed = vectorPairChosen && GROUPS && GROUP_PLACES && from !== null
+      ? [u, v].map((s) => (s.value === '' ? undefined : followStep(GROUPS, GROUP_PLACES, from, p.index, Number(s.value))))
+      : null;
+    const inGroup = !!followed && !!GROUP_PLACES && from !== null &&
+      GROUP_PLACES.get(from)?.group === GROUP_PLACES.get(p.index)?.group;
+    const follows = !!followed && followed.every((m) => m !== undefined && onGrid.includes(m));
+    if (follows) {
+      u.value = String(followed![0]);
+      v.value = String(followed![1]);
+    }
+    const kept = follows || (!inGroup && vectorPairChosen && [u, v].every((s) => s.value !== '' && onGrid.includes(Number(s.value))));
     if (!kept) {
       vectorPairChosen = false;
       u.value = String(p.uPartner !== null ? p.uPartner : p.index);
@@ -2747,6 +2781,7 @@ function takePickedMessage(p: PickedMessage) {
   setVectorFrameNote();
   applySliceAnswer(p.grid, false);
   syncInventoryCurrent(p.index);
+  if (moved || !groupAt) syncGroupSteppers(p.index);
   // The saved view names the message drawn (#1065), which only now is
   // this one.
   if (moved) snapshotState();
@@ -2882,6 +2917,9 @@ function handleGridError(msg: GridErrorMessage): boolean {
   // A pick refused (a message that can't be drawn) moved nothing.
   if (latest) askedMessage = null;
   if (latest && msg.picked) takePickedMessage(msg.picked);
+  // A step refused or canceled moved nothing: the sliders go back to the
+  // message on screen (#2293).
+  if (latest && !SLICE && GROUPS) syncGroupSteppers(currentMessage);
   const askedKey = takeAskedKey(msg);
   mountAnswered = true;
   // A field with no cells, or no longer one, moves what is shown.
@@ -6040,12 +6078,142 @@ function inventoryRows() {
 // list, or a GRIB page's message.
 function syncInventoryCurrent(index: number | null) {
   const key = SLICE ? 'variableIndex' : 'messageIndex';
+  // A GRIB row is its group's (#2293): marked while any of its messages
+  // is drawn, not only the first, which it draws.
+  const place = !SLICE && index !== null && GROUP_PLACES ? GROUP_PLACES.get(index) : undefined;
   document.querySelectorAll<HTMLButtonElement>('#inventory button.inv-draw').forEach((b) => {
-    const on = index !== null && b.dataset[key] === String(index);
+    const on = place !== undefined && b.dataset.group !== undefined
+      ? b.dataset.group === String(place.group)
+      : index !== null && b.dataset[key] === String(index);
     if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
     const row = b.closest('.inv-row');
     if (row) row.classList.toggle('inv-current', on);
   });
+}
+
+// --- A GRIB group's sliders (#2293) -----------------------------------
+// The editor lists a GRIB file by group (#2292), and its Data section
+// steps through the group of the message drawn: one slider per dimension
+// (member, run, forecast, level), each labeled with its value, never an
+// index. A position no message fills is shown as missing, on the slider's
+// marks and beside it, and is not drawn: the map keeps the message it has,
+// and the note says so. A step that lands on a message asks for it as a
+// pick from the list does, so the view is kept (#1524).
+//
+// The positions are plain data (`groupAt`), set from the message drawn and
+// moved by the sliders, so a timeline (#1067) can drive them the same way.
+const GROUPS: PageGroup[] | null = DATA.groups;
+const GROUP_PLACES = GROUPS ? groupPlaces(GROUPS) : null;
+let groupAt: { group: number; at: number[] } | null = null;
+
+// The sliders follow the message drawn, or asked for from the list: its
+// group, at its cell.
+// Within the group they show, only their values move: the sliders are
+// not written again, so one the keyboard is on keeps the focus (#1059).
+function syncGroupSteppers(index: number | null) {
+  const place = GROUPS && GROUP_PLACES && index !== null ? GROUP_PLACES.get(index) : undefined;
+  const same = !!place && !!groupAt && groupAt.group === place.group &&
+    document.querySelectorAll('#group-dims input[data-gdim]').length === GROUPS![place.group].dimensions.length;
+  groupAt = place ? { group: place.group, at: GROUPS![place.group].cells[place.cell].at.slice() } : null;
+  if (same) fillGroupSteppers();
+  else buildGroupSteppers();
+}
+
+function buildGroupSteppers() {
+  const row = document.getElementById('group-row');
+  const wrap = document.getElementById('group-dims');
+  const label = document.getElementById('group-label');
+  if (!row || !wrap) return;
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  row.hidden = !g || g.dimensions.length === 0;
+  if (label) label.textContent = g && g.dimensions.length > 0 ? g.label : '';
+  if (!g || !groupAt) {
+    wrap.innerHTML = '';
+    setGroupNote('');
+    return;
+  }
+  const at = groupAt.at;
+  wrap.innerHTML = g.dimensions.map((d, i) => {
+    const max = Math.max(0, d.values.length - 1);
+    const name = escapeAttr(groupDimensionName(d.kind));
+    return '<label class="slice-index group-index"><span class="slice-name">' + name + '</span> ' +
+      '<span class="group-slider"><input type="range" class="slice-slider" data-gdim="' + i + '" min="0" max="' + max +
+      '" value="' + escapeAttr(String(at[i] || 0)) + '">' +
+      '<span class="group-marks" aria-hidden="true" data-gmarks="' + i + '"></span></span> ' +
+      '<span class="slice-coord" data-gcoord="' + i + '"></span> ' +
+      '<span class="slice-len" data-glen="' + i + '"></span></label>';
+  }).join('');
+  fillGroupSteppers();
+}
+
+// Each slider's value, its marks and its place, from `groupAt`: as a
+// slider is dragged, and after a step lands.
+function fillGroupSteppers() {
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  if (!g || !groupAt) return;
+  const at = groupAt.at;
+  g.dimensions.forEach((d, i) => {
+    const step = groupStepText(g, i, at[i] || 0, at);
+    const slider = document.querySelector<HTMLInputElement>('#group-dims input[data-gdim="' + i + '"]');
+    if (slider) {
+      if (slider.value !== String(at[i] || 0)) slider.value = String(at[i] || 0);
+      // A screen reader hears the value, not the index (#1059).
+      slider.setAttribute('aria-valuetext', step.text);
+      slider.setAttribute('aria-label', groupDimensionName(d.kind));
+    }
+    const coord = document.querySelector<HTMLElement>('#group-dims [data-gcoord="' + i + '"]');
+    if (coord) {
+      setWrappable(coord, step.text);
+      coord.classList.toggle('missing', step.missing);
+    }
+    const len = document.querySelector<HTMLElement>('#group-dims [data-glen="' + i + '"]');
+    if (len) len.textContent = '(' + ((at[i] || 0) + 1) + ' of ' + d.values.length + ')';
+    const marks = document.querySelector<HTMLElement>('#group-dims [data-gmarks="' + i + '"]');
+    if (marks) {
+      marks.innerHTML = groupPresence(g, i, at)
+        .map((here, pos) => '<i class="' + (here ? '' : 'gone') + (pos === (at[i] || 0) ? ' here' : '') + '"></i>')
+        .join('');
+    }
+  });
+  const cell = cellAt(g, at);
+  setGroupNote(cell ? '' : 'The file has no message here, so nothing new is drawn: the map still shows the last one.');
+}
+
+function setGroupNote(text: string) {
+  const note = document.getElementById('group-note');
+  if (note && note.textContent !== text) note.textContent = text;
+}
+
+// A slider let go, or stepped from the keyboard: the message there is
+// asked for, as a pick from the list is.
+function stepGroup() {
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  if (!g || !groupAt) return;
+  const cell = cellAt(g, groupAt.at);
+  if (!cell) return;
+  const drawnIndex = lastPayload && !namesNoField() ? currentMessage : null;
+  if (cell.message === (askedMessage ?? drawnIndex)) return;
+  postPickMessage(cell.message);
+}
+
+function setupGroupSteppers() {
+  const wrap = document.getElementById('group-dims');
+  if (!wrap || !GROUPS) return;
+  const moved = (ev: Event) => {
+    const t = ev.target as HTMLInputElement | null;
+    if (!t || !t.dataset || t.dataset.gdim == null || !groupAt) return false;
+    const dim = Number(t.dataset.gdim);
+    const g = GROUPS[groupAt.group];
+    const max = g && g.dimensions[dim] ? g.dimensions[dim].values.length - 1 : 0;
+    groupAt.at[dim] = Math.min(max, Math.max(0, Math.floor(Number(t.value) || 0)));
+    fillGroupSteppers();
+    return true;
+  };
+  wrap.addEventListener('input', moved);
+  wrap.addEventListener('change', (ev) => {
+    if (moved(ev)) stepGroup();
+  });
+  syncGroupSteppers(currentMessage);
 }
 
 function drawFromList(btn: HTMLButtonElement) {
@@ -6465,7 +6633,14 @@ function currentSelection(saved: ViewRecord | undefined): ViewSelection | undefi
     return (v && sliceSelection(v, sliceState)) || before;
   }
   if (currentMessage === null) return before;
-  return { kind: 'message', index: currentMessage, key: readFingerprint(currentKey) ?? null };
+  // The group the message is in, and its slider positions (#2293), for a
+  // timeline to start from; the message is still found by its identity.
+  const place = GROUPS && GROUP_PLACES ? GROUP_PLACES.get(currentMessage) : undefined;
+  const g = place && GROUPS ? GROUPS[place.group] : undefined;
+  const group = g && place
+    ? { id: g.id, at: Object.fromEntries(g.dimensions.map((d, i) => [d.kind, g.cells[place.cell].at[i]])) }
+    : undefined;
+  return { kind: 'message', index: currentMessage, key: readFingerprint(currentKey) ?? null, ...(group ? { group } : {}) };
 }
 
 // Field B of a GRIB panel. The page can have been written again for a
@@ -6568,11 +6743,16 @@ function afterKeptReady(msg: { seq?: number } | null) {
 // message is found by the host, by its identity. Nothing for any other
 // page: a page shown again after a pick is drawn from what the host holds.
 function restoringSelection(): ViewSelection | null {
-  if (!DATA.viewer || !DATA.picking) return null;
+  // Or opening on the first of its fields (#2293), which the saved view's
+  // field replaces.
+  if (!DATA.viewer || !(DATA.picking || DATA.opening)) return null;
   const s = vscode.getState();
   const sel = s ? s.selection : undefined;
   if (!sel) return null;
-  if (SLICE) return sel.kind === 'variable' && sliceRestored ? sel : null;
+  // An editor opening on its first variable sends the view's selection
+  // even when the page could not adopt it, so the host asks for a pick
+  // rather than draw the first in its place (#1065, #2293).
+  if (SLICE) return sel.kind === 'variable' && (sliceRestored || (DATA.opening && !DATA.picking)) ? sel : null;
   return sel.kind === 'message' ? sel : null;
 }
 
@@ -7549,6 +7729,7 @@ restoreState();
 attachControls();
 setupDrawer();
 setupInventory();
+setupGroupSteppers();
 // Picked from a drawer shown only for the pick, now put away again:
 // the focus goes to the drawer's button, not the page. With the
 // drawer open it goes back to the picker.
