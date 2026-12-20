@@ -463,6 +463,134 @@ fn an_undelimited_broken_message_is_searched_past() {
     );
 }
 
+/// A message whose §3 states a value this build does not read, the HEALPix
+/// ordering 200 that Code Table 3.12 reserves for local use, is stepped over
+/// with no finding, as a template the build does not decode is: the file
+/// breaks no rule, and eccodes 2.34.1 reads all three messages. The messages
+/// around it are still read and their fields decoded: the first's stale §5
+/// count is repaired, and the third's point count is refused at decode
+/// (#2266).
+#[test]
+fn a_message_this_build_does_not_read_is_stepped_over_and_the_rest_validated() {
+    let d = dump("unread_between");
+    assert!(d.starts_with("# grib_dump -O unread_between.grib2 (eccodes 2.34.1), exit 0"));
+    assert!(d.contains("ordering = 200"), "{d}");
+    // The normal open refuses the file as one it does not read, not as
+    // broken.
+    let err = Grib2Reader::from_bytes(fixture("unread_between")).expect_err("unread");
+    assert!(
+        matches!(
+            err.kind(),
+            fieldglass_grib2::FieldglassError::UnsupportedSection(_)
+        ),
+        "{err}"
+    );
+    let found = validate("unread_between");
+    assert_eq!(found.len(), 3, "{found:#?}");
+    // Each read message's §5 count disagrees with its §3: the first's §5 was
+    // edited, the third's §3.
+    let repaired: Vec<&Finding> = found
+        .iter()
+        .filter(|f| f.rule().id() == "grib2.data.count")
+        .collect();
+    let third = 191 + 725;
+    assert_eq!(
+        repaired
+            .iter()
+            .map(|f| (severity(f), f.location().message_index, range(f)))
+            .collect::<Vec<_>>(),
+        vec![
+            ("repaired", Some(0), dump_key(&d, 1, 0, 5, "numberOfValues")),
+            (
+                "repaired",
+                Some(1),
+                dump_key(&d, 3, third, 5, "numberOfValues")
+            ),
+        ]
+    );
+    let refused = one(&found, "grib2.grid.point-count");
+    assert_eq!(severity(refused), "fatal");
+    // The unread message is no entry, so the third message is entry 1.
+    assert_eq!(refused.location().message_index, Some(1));
+    assert_eq!(
+        range(refused),
+        dump_key(&d, 3, third, 3, "numberOfDataPoints")
+    );
+}
+
+/// §1 stating a length shorter than its own 5-octet header is refused at
+/// those four octets, in section 1, not at the message's `GRIB` (#2268).
+#[test]
+fn a_section_1_length_below_its_header_is_refused_at_its_length_octets() {
+    let d = dump("section_1_length_short");
+    let expected = dump_key(&d, 1, 0, 1, "section1Length");
+    assert_eq!(expected, (16, 4));
+    let found = validate("section_1_length_short");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = one(&found, "grib2.section.length");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(1));
+    assert_eq!(f.location().message_index, Some(0));
+    assert_eq!(range(f), expected);
+    // A length of 0 is the same refusal at the same octets.
+    let mut bytes = fixture("section_1_length_short");
+    bytes[16..20].copy_from_slice(&0u32.to_be_bytes());
+    let found = Grib2Reader::validate(bytes).expect("in memory");
+    let f = one(&found, "grib2.section.length");
+    assert_eq!(f.location().section, Some(1));
+    assert_eq!(range(f), expected);
+}
+
+/// A message whose §0 states 20 octets, §0 and §8 alone, has no room for
+/// §1: it is refused at its length, §0 octets 9-16, and not as a §1 header
+/// read from the `7777`.
+#[test]
+fn a_message_of_section_0_and_8_alone_is_refused_at_its_length() {
+    let mut bytes = fixture("section_1_length_short")[..16].to_vec();
+    bytes[8..16].copy_from_slice(&20u64.to_be_bytes());
+    bytes.extend_from_slice(b"7777");
+    let found = Grib2Reader::validate(bytes.clone()).expect("in memory");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = one(&found, "grib2.message.length");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(0));
+    assert_eq!(range(f), dump_key(&dump(R), 1, 0, 0, "totalLength"));
+    let err = Grib2Reader::from_bytes(bytes).expect_err("no section 1");
+    assert_eq!(err.rule().map(Rule::id), Some("grib2.message.length"));
+}
+
+/// A repeat that reaches §8 before its §6 is refused at §8, the four octets
+/// `7777`, and not at the byte after the message. Its `message_index` is
+/// the entry field 2 would have been, 1, as the normal open's error says
+/// (ADR-0022 decision 5: the two carry the same facts) (#2268).
+///
+/// eccodes 2.34.1 aborts on the cut message, so its dump does not place §8;
+/// the cut message ends where its §0 says, 258 bytes, and every §8 eccodes
+/// dumps is four octets.
+#[test]
+fn a_repeat_cut_short_is_refused_at_section_8() {
+    let bytes = fixture("repeat_cut_short");
+    let total = u64::from_be_bytes(bytes[8..16].try_into().expect("8"));
+    assert_eq!(total, 258);
+    assert!(dump("repeat_cut_short").contains("SECTION_8 ( length=4,"));
+    let found = validate("repeat_cut_short");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = one(&found, "grib2.section.repeat");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(8));
+    assert_eq!(f.location().field_in_message, Some(2));
+    assert_eq!(f.location().message_index, Some(1));
+    let err = Grib2Reader::from_bytes(bytes.clone()).expect_err("cut short");
+    let at = err.location().expect("located");
+    assert_eq!(at.message_index, f.location().message_index);
+    assert_eq!(at.field_in_message, f.location().field_in_message);
+    assert_eq!(range(f), (total - 4, 4));
+    assert_eq!(&bytes[254..258], b"7777");
+    // The message after it is read: it is entry 0.
+    let rest = Grib2Reader::from_bytes(bytes[258..].to_vec()).expect("R opens");
+    assert_eq!(rest.message_count(), 1);
+}
+
 /// The validator's findings are the reader's: the refusal a normal open
 /// returns names the same rule as the validator's fatal finding.
 #[test]
@@ -473,6 +601,8 @@ fn a_refusal_names_the_rule_its_fatal_finding_cites() {
         ("section_length_past_message", "grib2.section.length"),
         ("section_order", "grib2.section.order"),
         ("repeat_begins_at_5", "grib2.section.repeat"),
+        ("section_1_length_short", "grib2.section.length"),
+        ("repeat_cut_short", "grib2.section.repeat"),
     ] {
         let err = Grib2Reader::from_bytes(fixture(name)).expect_err(name);
         assert_eq!(err.rule().map(Rule::id), Some(rule), "{name}: {err}");
@@ -586,13 +716,16 @@ const REFUSED_FIXTURES: &[&str] = &[
     "tests/validator_fixtures/point_count.grib2",
     "tests/validator_fixtures/point_limit.grib2",
     "tests/validator_fixtures/repeat_begins_at_5.grib2",
+    "tests/validator_fixtures/repeat_cut_short.grib2",
     "tests/validator_fixtures/resume_after_delimited.grib2",
     "tests/validator_fixtures/resume_by_search.grib2",
+    "tests/validator_fixtures/section_1_length_short.grib2",
     "tests/validator_fixtures/section_length_past_message.grib2",
     "tests/validator_fixtures/section_order.grib2",
     "tests/validator_fixtures/template_value.grib2",
     "tests/validator_fixtures/total_length_past_end.grib2",
     "tests/validator_fixtures/total_length_too_small.grib2",
+    "tests/validator_fixtures/unread_between.grib2",
 ];
 
 /// Whether entry `i` decodes, or is refused only as a template this build

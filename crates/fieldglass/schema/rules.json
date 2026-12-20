@@ -313,6 +313,17 @@
       "title": "The template number of Section 3, 4 or 5 is one Code Table 3.1, 4.0 or 5.0 defines, or one in its range for local use, in the tables version Section 1 states"
     },
     {
+      "id": "gts.message.start",
+      "references": [
+        {
+          "edition": "WMO-No. 386, Manual on the Global Telecommunication System, 2023 edition",
+          "label": "Part II, 2.3.3.3.1: the text of a bulletin in binary representation is one message, and starts with the CR CR LF that ends the heading, then the code indicator",
+          "url": "https://library.wmo.int/idurl/4/35800"
+        }
+      ],
+      "title": "A GRIB or BUFR message in a file starts at its first byte, or right after the WMO bulletin framing in front of it"
+    },
+    {
       "id": "tiff.colormap",
       "references": [
         {

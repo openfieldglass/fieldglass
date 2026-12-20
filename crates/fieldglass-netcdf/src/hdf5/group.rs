@@ -477,7 +477,10 @@ fn local_heap_data_segment<S: ByteSource + ?Sized>(
 ) -> Result<HeapSegment, FieldglassError> {
     let mut cur = FileCursor::at(source, addr)?;
     cur.tag(SIG_LOCAL_HEAP)?;
-    cur.skip(4)?; // version (1) + reserved (3)
+    // HDF5 file format specification 3.0, III.D "Local Heaps": only version 0
+    // is defined.
+    cur.version("local heap", 0, 0)?;
+    cur.skip(3)?; // reserved
     let size = cur.uint(lsize as usize)?; // data segment size
     cur.uint(lsize as usize)?; // free-list head offset
     let address = cur.uint(osize as usize)?; // address of data segment
@@ -576,7 +579,10 @@ fn read_snod<S: ByteSource + ?Sized>(
     let l = lsize as usize;
     let mut cur = FileCursor::at(source, addr)?;
     cur.tag(SIG_SNOD)?;
-    cur.skip(2)?; // version (1) + reserved (1)
+    // HDF5 file format specification 3.0, III.B "Group Symbol Table Nodes":
+    // version 1 is the only one, and "there is no version '0'".
+    cur.version("symbol table node", 1, 1)?;
+    cur.skip(1)?; // reserved
     let count = cur.u16()? as usize;
     if count > max_entries {
         return Err(FieldglassError::Parse(format!(
@@ -690,6 +696,9 @@ fn link_info_links<S: ByteSource + ?Sized>(
     if body.len() < 2 {
         return Err(FieldglassError::Parse("link info message too small".into()));
     }
+    // HDF5 file format specification 3.0, IV.A.2.c "The Link Info Message":
+    // only version 0 is defined.
+    super::check_version("link info message", body[0], 0, 0)?;
     let flags = body[1];
     let mut pos = 2usize;
     if flags & 0x01 != 0 {
@@ -763,7 +772,9 @@ fn link_info_links<S: ByteSource + ?Sized>(
 /// skipped by returning `None`.
 fn parse_link_message(body: &[u8], osize: u8) -> Result<Option<(String, u64)>, FieldglassError> {
     let mut cur = Cursor::over(body);
-    cur.skip(1)?; // version
+    // HDF5 file format specification 3.0, IV.A.2.g "The Link Message": only
+    // version 1 is defined.
+    cur.version("link message", 1, 1)?;
     let flags = cur.byte()?;
     let link_type = if flags & 0x08 != 0 { cur.byte()? } else { 0 };
     if flags & 0x04 != 0 {

@@ -1560,7 +1560,10 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
     // data-block addresses, then the secondary-block addresses.
     let mut ib = FileCursor::at(source, index_block_addr)?;
     ib.tag(SIG_EXT_ARRAY_INDEX)?;
-    ib.skip(2)?; // version + client id
+    // HDF5 file format specification 3.0, VII.D "The Extensible Array
+    // Index": the index, secondary and data blocks each define only version 0.
+    ib.version("Extensible Array index block", 0, 0)?;
+    ib.skip(1)?; // client id
     ib.skip(o)?; // header back-pointer
     let mut direct_elems = Vec::with_capacity(idx_blk_elmts);
     for _ in 0..idx_blk_elmts {
@@ -1663,7 +1666,8 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
             // elements (chunk addresses).
             let mut db = FileCursor::at(source, dblk_addr)?;
             db.tag(SIG_EXT_ARRAY_DATA)?;
-            db.skip(2 + o + arr_off_size)?; // version + client + header addr + block offset
+            db.version("Extensible Array data block", 0, 0)?;
+            db.skip(1 + o + arr_off_size)?; // client + header addr + block offset
             for _ in 0..dblk_nelmts_s {
                 if chunk >= grid_count {
                     break;
@@ -1905,7 +1909,8 @@ fn read_ea_secondary_dblk_addrs<S: ByteSource + ?Sized>(
 ) -> Result<Vec<u64>, FieldglassError> {
     let mut c = FileCursor::at(source, addr)?;
     c.tag(SIG_EXT_ARRAY_SECONDARY)?;
-    c.skip(2 + o + arr_off_size)?; // version + client + header addr + block offset
+    c.version("Extensible Array secondary block", 0, 0)?;
+    c.skip(1 + o + arr_off_size)?; // client + header addr + block offset
     let mut out = Vec::with_capacity(ndblks);
     for _ in 0..ndblks {
         out.push(c.uint(o)?);

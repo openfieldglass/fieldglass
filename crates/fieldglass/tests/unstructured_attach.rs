@@ -559,22 +559,28 @@ fn a_same_file_pair_on_another_point_set_places_nothing() {
     );
 }
 
-/// D3: the only CLAT and CLON read in this release are DWD's.
+/// The key decides every pairing, not the center (owner decision on
+/// #2256): a CLAT and CLON that say they are from ECMWF place DWD's field
+/// when all four numbers agree, attached or in the same file.
 #[test]
-fn coordinates_from_another_center_are_refused() {
-    let mut bytes = clat();
-    let s1 = section(&bytes, 1);
-    // §1 octets 6-7, the originating center: ECMWF.
-    bytes[s1 + 5..s1 + 7].copy_from_slice(&98u16.to_be_bytes());
+fn coordinates_from_another_center_place_a_field_whose_key_they_match() {
+    let from_ecmwf = |mut bytes: Vec<u8>| {
+        let s1 = section(&bytes, 1);
+        // §1 octets 6-7, the originating center: ECMWF.
+        bytes[s1 + 5..s1 + 7].copy_from_slice(&98u16.to_be_bytes());
+        bytes
+    };
     let mut session = Session::open(t_2m()).expect("opens");
-    let e = session.attach_grid(bytes.clone()).expect_err("refused");
-    assert_eq!(e.code(), "unsupported", "{e}");
-    // Nor do they pair in the same file.
-    let session = Session::open(concat(&[bytes, clon(), t_2m()])).expect("opens");
-    assert_eq!(
-        session.message(2).expect("message").placement,
-        Placement::GridUnresolved
-    );
+    session
+        .attach_grid(from_ecmwf(clat()))
+        .expect("another center's CLAT attaches");
+    session
+        .attach_grid(from_ecmwf(clon()))
+        .expect("and its CLON");
+    assert_placed(&session, 0);
+    let session =
+        Session::open(concat(&[from_ecmwf(clat()), from_ecmwf(clon()), t_2m()])).expect("opens");
+    assert_placed(&session, 2);
 }
 
 /// What else `attach_grid` refuses, each keeping nothing.
@@ -1152,10 +1158,43 @@ fn each_icon_grid_dwd_publishes_is_named_by_its_number_and_cell_count() {
     }
     // A number DWD publishes no grid on, and a named one from another center.
     assert_eq!(model_of(on_grid(t, 40, 1, 1_310_720)), None);
-    let mut ecmwf = on_grid(t, 47, 1, D2_CELLS);
-    let s1 = section(&ecmwf, 1);
-    ecmwf[s1 + 5..s1 + 7].copy_from_slice(&98u16.to_be_bytes());
-    assert_eq!(model_of(ecmwf), None);
+    assert_eq!(model_of(from_centre(on_grid(t, 47, 1, D2_CELLS), 98)), None);
+}
+
+/// `bytes` with §1's originating center set to `centre`.
+fn from_centre(mut bytes: Vec<u8>, centre: u16) -> Vec<u8> {
+    let s1 = section(&bytes, 1);
+    bytes[s1 + 5..s1 + 7].copy_from_slice(&centre.to_be_bytes());
+    bytes
+}
+
+/// #2256: MeteoSwiss's two ICON grids, each named by its grid number and the
+/// cell count read from section 3 of the CLAT in its horizontal constants on
+/// 2026-12-17. The same numbers from DWD name nothing, and DWD's numbers
+/// from MeteoSwiss name nothing.
+#[test]
+fn each_icon_grid_meteoswiss_publishes_is_named_by_its_number_and_cell_count() {
+    let t = "icon_d2_t_2m.grib2";
+    for (number, cells, model) in [(1, 1_147_980, "ICON-CH1"), (2, 283_876, "ICON-CH2")] {
+        let named =
+            |reference, points| model_of(from_centre(on_grid(t, number, reference, points), 215));
+        assert_eq!(named(1, cells).as_deref(), Some(model), "grid {number}");
+        assert_eq!(named(1, cells + 1), None, "grid {number}");
+        assert_eq!(
+            named(3, cells * 3 / 2).as_deref(),
+            Some(model),
+            "grid {number}'s edges"
+        );
+        assert_eq!(
+            model_of(on_grid(t, number, 1, cells)),
+            None,
+            "grid {number} from DWD"
+        );
+    }
+    assert_eq!(
+        model_of(from_centre(on_grid(t, 47, 1, D2_CELLS), 215)),
+        None
+    );
 }
 
 /// #2211: a longitude a full turn from the prime meridian either way is a

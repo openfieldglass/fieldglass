@@ -3,7 +3,7 @@
 
 use crate::Descriptor;
 use crate::message::{Refusal, RefusalKind};
-use crate::operators::Operators;
+use crate::operators::{self, Operators};
 use crate::tables::{Lookup, Source};
 
 /// How deep Table D sequences and replications may nest inside each other,
@@ -414,6 +414,13 @@ fn step<'s, 't: 's, B: Build>(
                 match stream.next_here() {
                     Some(factor) if is_delayed_factor(factor) => {
                         walk.add(times)?;
+                        // A factor wider than the reader reads, which every
+                        // subset meets here.
+                        if let Some(element) = walk.lookup.element(factor)
+                            && let Err(refusal) = operators::factor_width(factor, &element)
+                        {
+                            walk.note(refusal);
+                        }
                         Some(factor)
                     }
                     _ => {

@@ -25,7 +25,7 @@ pub mod real;
 use std::hint::black_box;
 use std::sync::Arc;
 
-use fieldglass::{DecodeOptions, Field, PaletteOptions, Session, WarpOptions};
+use fieldglass::{DecodeOptions, Field, PaletteOptions, Selection, Session, WarpOptions};
 use fieldglass_core::bytes::{FIRST_WINDOW_BYTES, MemoryObjects};
 use fieldglass_core::testing::Recording;
 
@@ -211,6 +211,10 @@ enum State {
     Session {
         session: Session,
         variable: u32,
+        /// The selection holding the variable's first axis at each step a
+        /// slice or a scrub reads, built here so the operation costs only
+        /// the decode. Empty for a GRIB message, which takes none.
+        planes: Vec<Selection>,
     },
     // Boxed: a decoded field's metadata makes this variant ten times the
     // others, and the enum is moved into and out of `execute`.
@@ -247,10 +251,17 @@ impl Prepared {
             }
             op => {
                 let session = open(corpus, name, via, &mut recorder);
-                let variable = if format.starts_with("grib") {
-                    0
+                let (variable, planes) = if format.starts_with("grib") {
+                    (0, Vec::new())
                 } else {
-                    variable_index(&session, corpus.variable(name))
+                    let variable = variable_index(&session, corpus.variable(name));
+                    let planes = (0..SCRUB_FRAMES.max(SLICE_PLANE + 1))
+                        .map(|step| {
+                            plane_selection(&session, variable, step)
+                                .unwrap_or_else(|e| panic!("generated input {name}: {e}"))
+                        })
+                        .collect();
+                    (variable, planes)
                 };
                 if matches!(op, Op::Warp | Op::Palette | Op::Render | Op::Contours) {
                     let field = if format.starts_with("grib") {
@@ -260,14 +271,18 @@ impl Prepared {
                             variable,
                             1,
                             2,
-                            &[SLICE_PLANE, 0, 0],
+                            &planes[SLICE_PLANE as usize],
                             &DecodeOptions::default(),
                         )
                     }
                     .expect("a generated input decodes");
                     State::Field(Box::new((session, field)))
                 } else {
-                    State::Session { session, variable }
+                    State::Session {
+                        session,
+                        variable,
+                        planes,
+                    }
                 }
             }
         };
@@ -366,20 +381,34 @@ impl Prepared {
                 let listed = (session.variables(), session.dimensions());
                 done!(0, (session, listed))
             }
-            (Op::Slice, State::Session { session, variable }) => {
+            (
+                Op::Slice,
+                State::Session {
+                    session,
+                    variable,
+                    planes,
+                },
+            ) => {
                 let field = session
-                    .decode_slice(variable, 1, 2, &[SLICE_PLANE, 0, 0], &options)
+                    .decode_slice(variable, 1, 2, &planes[SLICE_PLANE as usize], &options)
                     .expect("a generated plane decodes");
                 self.value_width = Some(width(&field));
                 done!(field.values.len() as u64, (session, field))
             }
-            (Op::Scrub, State::Session { session, variable }) => {
+            (
+                Op::Scrub,
+                State::Session {
+                    session,
+                    variable,
+                    planes,
+                },
+            ) => {
                 let mut cells = 0;
-                for frame in 0..SCRUB_FRAMES {
+                for selection in &planes[..SCRUB_FRAMES as usize] {
                     // Each frame is dropped before the next is decoded, as a
                     // slider that shows one frame at a time does.
                     let field = session
-                        .decode_slice(variable, 1, 2, &[frame, 0, 0], &options)
+                        .decode_slice(variable, 1, 2, selection, &options)
                         .expect("a generated plane decodes");
                     cells = field.values.len() as u64;
                     self.value_width = Some(width(&field));
@@ -387,7 +416,12 @@ impl Prepared {
                 }
                 done!(cells, session)
             }
-            (Op::PlaceSlice, State::Session { session, variable }) => {
+            (
+                Op::PlaceSlice,
+                State::Session {
+                    session, variable, ..
+                },
+            ) => {
                 let placed = session
                     .place_slice(variable, 1, 2)
                     .expect("a generated plane places");
@@ -497,6 +531,26 @@ fn variable_index(session: &Session, name: &str) -> u32 {
         .find(|v| v.name == name)
         .map(|v| v.index)
         .unwrap_or_else(|| panic!("no variable {name:?} in a generated input"))
+}
+
+/// The selection that holds a `(time, y, x)` variable's first axis at `step`
+/// and draws the other two, as the index list `[step, 0, 0]` did before
+/// slices named their held axes (#1075).
+///
+/// # Errors
+///
+/// When `variable` is not in the session, or its axes cannot be keyed.
+pub fn plane_selection(session: &Session, variable: u32, step: u32) -> Result<Selection, String> {
+    let variables = session.variables();
+    let info = variables
+        .iter()
+        .find(|v| v.index == variable)
+        .ok_or_else(|| format!("no variable {variable}"))?;
+    let mut indices = vec![0; info.dims.len()];
+    if let Some(first) = indices.first_mut() {
+        *first = step;
+    }
+    Selection::from_indices(&info.dims, &[1, 2], &indices).map_err(|e| e.to_string())
 }
 
 fn codec_input(corpus: &Corpus, name: &str, codec: Codec) -> State {

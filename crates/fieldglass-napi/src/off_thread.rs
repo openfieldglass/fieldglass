@@ -23,7 +23,9 @@
 //! too. The promise settles only once the work on the pool thread has
 //! stopped, at its next row or chunk, so a caller that awaits it knows the
 //! thread and the handle are free again. A refusal of the arguments, or of a
-//! closed handle, rejects rather than throws.
+//! closed handle, rejects rather than throws. The contract the browser
+//! package's twins share is the one `AsyncOptions` states in
+//! `dts-header.d.ts`; what this paragraph adds is how the addon keeps it.
 //!
 //! `runOffThread` stays as it was, for its nine methods: the internal entry
 //! point the extension used before the `*Async` methods existed.

@@ -1455,6 +1455,31 @@
       ],
       "type": "object"
     },
+    "FrameBasis": {
+      "description": "What a u/v pair's frame rests on (#2199): [`VectorFrame::basis`].\n\nThe file's own answer, whatever a caller asked for, so a host can offer a\nchoice of frame wherever the file does not settle it.",
+      "oneOf": [
+        {
+          "const": "stated",
+          "description": "The file states it: a GRIB message by its resolution flag (GRIB1 GDS\noctet 17, GRIB2 Flag Table 3.3, bit 5), a variable by its CF\n`standard_name` or by the `GRIB_uvRelativeToGrid` attribute that\ncfgrib copies from the GRIB flag.",
+          "type": "string"
+        },
+        {
+          "const": "convention",
+          "description": "The file states none, and the convention of the model that wrote it\ngives one: WRF output, whose winds run along the model grid.",
+          "type": "string"
+        },
+        {
+          "const": "repaired",
+          "description": "The file states it, but one of u and v states it in a way that\nneeded a repair: a `standard_name` of `eastward_wind` beside a\n`GRIB_uvRelativeToGrid = 1`, as cfgrib writes a converted HRRR or NAM\nfile, where the GRIB attribute is followed; or a\n`GRIB_uvRelativeToGrid` that is not `0` or `1`, which is not read,\nbeside a `standard_name` that states a frame.",
+          "type": "string"
+        },
+        {
+          "const": "unstated",
+          "description": "Nothing states one, and east and north are assumed.",
+          "type": "string"
+        }
+      ]
+    },
     "FullDetail": {
       "description": "A spectral message's full-detail value at a probed cell (#637): the sum\nover every wavenumber the file holds, where the map shows the field\nband-limited to what its grid carries.\n\nCarried beside the displayed value rather than instead of it, so a\nreadout can show both — \"325.6 K at T359 (shown) · 318.4 K at T7999\n(full detail)\" — and neither disagrees with the color under the cursor\nwithout saying why.",
       "properties": {
@@ -1628,6 +1653,21 @@
         "scan"
       ],
       "type": "object"
+    },
+    "GridField": {
+      "anyOf": [
+        {
+          "description": "A message, by its index.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "$ref": "#/$defs/SliceRequest",
+          "description": "A slice of a variable."
+        }
+      ],
+      "description": "One field of a container, as a vector operation names it: a message of a\nGRIB file, or one slice of a variable of a NetCDF file, a Zarr store or a\nGeoTIFF (#2201).\n\nOn the wire it is what each holds: a message index, or a slice object\n`{ variable, yDim, xDim, selection }`. Anything else is refused. The\ntwo JavaScript hosts read it themselves, so their refusals name the\nfield; serde's, for a Rust caller reading JSON, says only that neither\nform matched."
     },
     "GridSupport": {
       "description": "Which of the operations that need a position for each grid point this\ngrid takes (#945), whether its warp can blend cells (#1225), and\nwhether its cells as stored are a picture of it (#2083).\n\nThe answers are the umbrella's own gates, asked ahead of time:\n`contours` is whether `render::contour_polylines` would draw this grid,\n`vectors` whether `render::vector_polylines` would, `long_csv` whether\n`render::field_csv` would write its `\"long\"` layout, and `zonal_mean`\nwhether `render::zonal_mean` would average it. `bilinear` is the\nwarp's own rule (`Resampling::from_grid` over the geometry's\n`resampling()`) for a geometry that places something, and\n`source_view` whether `Session::render` would paint it. So a host can\ndisable an offer with a reason instead of making the call and showing\nthe refusal, and it needs no list of grid families to do so.\n\n**Not derivable from [`Placement`] or\n[`Georef::reprojectable`].** A full-disc space view is placed and\nreprojects, and none of its point operations is taken, whatever its\nextent: a satellite sector wholly on the Earth is refused as well as a\nfull disc, because a space view has no forward map yet (the operations\nare not available for it), not because any of its points lacks a\nposition. A lat/lon grid\nscanned east to west does not reproject and takes all four point\noperations. A rotated\nor projected grid takes contours, arrows and the long CSV, and no\nzonal mean, because its rows are not circles of latitude.\n\n`contours` and `vectors` also need cells to join: a grid with a single\nrow or column (a NetCDF slice on an axis of length one, a one-row\nlat/lon message, a lookup grid that is a list of cells) has positions\nand no neighbors, so both are `false` and `long_csv` is not.\n\nEach answer is about the grid alone. A call can still be refused for\nits other inputs: a u and a v that do not line up, values of the wrong\nlength.",
@@ -2342,6 +2382,51 @@
       "required": [
         "value",
         "segments"
+      ],
+      "type": "object"
+    },
+    "LonLatVectors": {
+      "description": "Arrows placed on the Earth, for a host that draws them with its own map\n(#2201): what [`Session::vectors_lonlat`] returns.",
+      "properties": {
+        "arrows": {
+          "description": "One `[lon, lat, eastward, northward]` per arrow: where it starts, its\nlongitude in `[-180, 180]`, and the flow there as east and north\ncomponents in the field's own units, turned from the grid's axes for\na grid-relative pair. In row order of the cells sampled.",
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "componentFrame": {
+          "$ref": "#/$defs/ComponentFrame",
+          "description": "The frame the components were read in. A grid-relative pair's arrows\nhave been turned to east and north, and a host may say so."
+        },
+        "frameBasis": {
+          "$ref": "#/$defs/FrameBasis",
+          "description": "What the pair's own frame rests on, whatever was asked for (#2199):\nstated by the file, given by its model's convention, stated after a\nrepair, or not stated at all. A host offers a choice of frame where\nit is not `stated`."
+        },
+        "frameNote": {
+          "description": "What a host says beside the arrows about their frame, or none: set\nwhen the file does not plainly state it and the two frames draw\ndifferent arrows on `u`'s grid (#2199). Worded for a reader, not for\na caller to parse.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pairing": {
+          "$ref": "#/$defs/VectorPairing",
+          "description": "Whether the two are the components of one vector. The arrows are drawn\nwhichever it is."
+        }
+      },
+      "required": [
+        "arrows",
+        "componentFrame",
+        "frameBasis",
+        "frameNote",
+        "pairing"
       ],
       "type": "object"
     },
@@ -5708,14 +5793,14 @@
       "description": "The identity of a GRIB2 §3.101 general unstructured grid, as its\nmessage states it: what [`MessageInfo::unstructured_grid`] reports\n(ADR-0019 D3, D8).\n\nA field and its coordinates match when all four numbers agree.\n`model` is a name for display only and is never matched on.",
       "properties": {
         "model": {
-          "description": "The model the originating center runs on this grid, where this\nbuild knows it, and `None` where it does not. The grids a build\nknows may grow in any release, so a grid that is `None` today may\nbe named later. This one knows the six ICON grids DWD (center 78)\npublishes in its open data, each by one model: `ICON` for the\nglobal grid 26, `ICON-EPS` for 39, `ICON-D2` for 47,\n`ICON-ART-EU` for 61, `ICON-EU` for 62 and `ICON-EU-EPS` for 63.\nDWD's other runs on these grids, such as ICON-ART on 39 and\nICON-D2-EPS on 47, get the same name. The name a grid is given\nis worded for display and may also change in a later release. On\nthe cell centers (reference 1) it names a grid only when the\npoint count is that grid's cell count. A center can renumber its\ngrids, so nothing is matched on it.",
+          "description": "The model the originating center runs on this grid, where this\nbuild knows it, and `None` where it does not. The grids a build\nknows may grow in any release, so a grid that is `None` today may\nbe named later. This one knows the six ICON grids DWD (center 78)\npublishes in its open data, each by one model: `ICON` for the\nglobal grid 26, `ICON-EPS` for 39, `ICON-D2` for 47,\n`ICON-ART-EU` for 61, `ICON-EU` for 62 and `ICON-EU-EPS` for 63.\nDWD's other runs on these grids, such as ICON-ART on 39 and\nICON-D2-EPS on 47, get the same name. It also knows MeteoSwiss's\n(center 215) two: `ICON-CH1` for grid 1 and `ICON-CH2` for grid\n2, which its ensembles ICON-CH1-EPS and ICON-CH2-EPS run on. The\nname a grid is given is worded for display and may also change in\na later release. On the cell centers (reference 1) it names a grid\nonly when the point count is that grid's cell count. A center can\nrenumber its grids, so nothing is matched on it.",
           "type": [
             "string",
             "null"
           ]
         },
         "numberOfGridInReference": {
-          "description": "Which of the grid's point sets the values are on\n(`numberOfGridInReference`). DWD's cell centers are 1.",
+          "description": "Which of the grid's point sets the values are on\n(`numberOfGridInReference`). DWD's and MeteoSwiss's cell centers\nare 1, and DWD's edge midpoints 3.",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -5724,6 +5809,13 @@
         "numberOfGridUsed": {
           "description": "The number the originating center gives the grid\n(`numberOfGridUsed`).",
           "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "originatingCentreCode": {
+          "description": "The center that sent the message (§1 `centre`), whose numbering\nthe grid number and the reference number are in: what\n[`MessageInfo::originating_centre_code`] reports, here for a host\nthat reads only the message list. Never matched on: coordinates\nfrom one center place a field from another when the four numbers\nagree (#2256).",
+          "format": "uint16",
+          "maximum": 65535,
           "minimum": 0,
           "type": "integer"
         },
@@ -5743,7 +5835,8 @@
         "numberOfGridUsed",
         "numberOfGridInReference",
         "points",
-        "model"
+        "model",
+        "originatingCentreCode"
       ],
       "type": "object"
     },
@@ -6146,6 +6239,59 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "VectorPair": {
+      "additionalProperties": false,
+      "description": "Two fields drawn as arrows, and how (#2201): `u` and `v`, the two\ncomponents, optionally `over`, the field the map colors, the spacing\nbetween arrows and a component frame that overrides the one the pair\nstates.\n\nThe keys a JavaScript host sends are the Node addon's `projectVectors`\npair, `{ u, v, over?, spacing?, componentFrame? }`, and an unknown one is\nrefused. Build one in Rust with [`VectorPair::new`] and the `with_*`\nsetters.",
+      "properties": {
+        "componentFrame": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComponentFrame"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The frame the components are read in, in place of the one the pair\nstates. Left out, the pair's own. An unknown name is refused, with the\nnearest suggested."
+        },
+        "over": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GridField"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The field the map colors, which the arrows are drawn over. Given, `u`\nmust line up with it cell for cell."
+        },
+        "spacing": {
+          "default": null,
+          "description": "An arrow every this many cells, along a row and down a column. Left\nout or `0`, about 24 arrows across the grid's long edge.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "u": {
+          "$ref": "#/$defs/GridField",
+          "description": "The eastward component, or the one along the grid's `x` axis."
+        },
+        "v": {
+          "$ref": "#/$defs/GridField",
+          "description": "The northward component, or the one along the grid's `y` axis."
+        }
+      },
+      "required": [
+        "u",
+        "v"
+      ],
       "type": "object"
     },
     "VectorPairing": {
@@ -7160,8 +7306,10 @@
       "ErrorLocation",
       "Field",
       "Finding",
+      "FrameBasis",
       "FullDetail",
       "Georef",
+      "GridField",
       "GridSupport",
       "Identification",
       "Isoline",
@@ -7172,6 +7320,7 @@
       "LineRequest",
       "ListedGrid",
       "LonLatIsoline",
+      "LonLatVectors",
       "MessageFilter",
       "MessageFingerprint",
       "MessageIdentity",
@@ -7215,6 +7364,7 @@
       "VariableInfo",
       "VectorMismatch",
       "VectorOptions",
+      "VectorPair",
       "VectorPairing",
       "Vertical",
       "ViewAnimation",

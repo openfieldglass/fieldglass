@@ -190,10 +190,17 @@ that differs. On `attach_grid`, coordinates that match no field in the
 session return an error naming the field of the key that differs, and the
 messages stay `grid_unresolved`.
 
-CLAT and CLON are recognized only from center 78 in the first release.
-ECMWF's eccodes concepts give 0/191/1 and 0/191/2 on 3.101 the names
-"Latitude on T grid" and "Longitude on T grid", among others, for its ocean
-grids; reading those as coordinates is out of scope until someone asks.
+CLAT and CLON are recognized from any center (owner decision on #2256,
+2026-12-17). This replaces the first release's rule, which read them only
+from center 78 and so never placed MeteoSwiss's ICON-CH1 and ICON-CH2 (center
+215), whose horizontal constants carry their own CLAT and CLON. 0/191/1 and
+0/191/2 are WMO's geographical latitude and longitude, so they mean the same
+from every center, and the four numbers above decide every pairing. ECMWF's
+eccodes concepts name the same parameters on its ocean grids, on reference
+points 1 to 7, and the key pairs those correctly too. The grid NetCDF stays
+DWD-only, because `clat` and `clon` being reference 1 is DWD's convention, and
+so do the download hints of D6. Revisit if a center turns up whose 0/191/1 on
+3.101 is not positions.
 
 ### D4. Where the work is done (scoping proposal, accepted)
 
@@ -483,9 +490,10 @@ or the implementing issue:
 ## When to revisit
 
 A second center's convention already exists: ECMWF numbers its ocean grids'
-reference points 1 to 7 and names 0/191/1 and 0/191/2 on them. Revisit D3
-when someone asks for a non-DWD 3.101 file, or when a center publishes 3.101
-data with coordinates in a different form. If DWD starts putting coordinates
+reference points 1 to 7 and names 0/191/1 and 0/191/2 on them, and since
+#2256 D3 reads those from any center. Revisit D3 when a center publishes 3.101
+data with coordinates in a different form, or a 0/191/1 on 3.101 that is not
+positions. If DWD starts putting coordinates
 in the data files, step 1 of D2 already covers it. When #1990 is taken up, D6
 is the starting point, not a constraint to work around. If memory across many
 open steps of one run becomes a complaint, the shared attached grid of D5 is

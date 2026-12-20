@@ -705,6 +705,100 @@ impl Handle {
             .map_err(throw)?;
         to_js(&out)
     }
+
+    fn vectors_lon_lat_with(&self, pair: &fieldglass::VectorPair) -> Result<JsValue, JsValue> {
+        let out = self.session()?.vectors_lonlat(pair).map_err(throw)?;
+        to_js(&out)
+    }
+}
+
+/// Read the pair `vectorsLonLat` takes, `{ u, v, over?, spacing?,
+/// componentFrame? }`, refusing a key it does not take, at the top or in a
+/// slice (#2201). Each field is a message index or a slice, a slice read as
+/// `decodeSlice` reads one, its `selection` included. Read [`guarded`]: an
+/// exception from the caller's own getter or proxy is [`ReadError::Thrown`]
+/// (#2280).
+pub(crate) fn read_vector_pair(value: JsValue) -> Result<fieldglass::VectorPair, ReadError> {
+    guarded(move || read_vector_pair_object(&value))
+}
+
+/// [`read_vector_pair`]'s reading, run inside [`guarded`]: a caller's
+/// exception is rethrown rather than returned.
+fn read_vector_pair_object(value: &JsValue) -> Result<fieldglass::VectorPair, JsValue> {
+    const KEYS: &[&str] = &["u", "v", "over", "spacing", "componentFrame"];
+    const WHAT: &str = "vector pair";
+    refuse_non_object(value, WHAT)?;
+    let object: &js_sys::Object = value.unchecked_ref();
+    for key in js_sys::Object::keys(object).iter() {
+        let key = key.as_string().unwrap_or_default();
+        if !KEYS.contains(&key.as_str()) {
+            return Err(throw(fieldglass::Error::unknown_option(&key, KEYS)));
+        }
+    }
+    let get = |key: &str| {
+        js_sys::Reflect::get(object, &JsValue::from_str(key))
+            .unwrap_or_else(|e| wasm_bindgen::throw_val(e))
+    };
+    let absent = |v: &JsValue| v.is_undefined() || v.is_null();
+    let field = |key: &str, v: JsValue| -> Result<fieldglass::GridField, JsValue> {
+        if let Some(n) = v.as_f64() {
+            return if n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&n) {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                Ok(fieldglass::GridField::message(n as u32))
+            } else {
+                Err(unreadable(
+                    WHAT,
+                    &format!("`{key}`: {n} is not a message index"),
+                ))
+            };
+        }
+        if v.is_object() {
+            // Its own guard's answer, passed on: a caller's exception is
+            // rethrown to this one's.
+            return match request::<SliceRequest>(v, "slice") {
+                Ok(slice) => Ok(fieldglass::GridField::slice(slice)),
+                Err(ReadError::Refused(e)) => Err(e),
+                Err(ReadError::Thrown(e)) => wasm_bindgen::throw_val(e),
+            };
+        }
+        Err(unreadable(
+            WHAT,
+            &format!(
+                "`{key}` is neither a message index nor a slice {{ variable, yDim, xDim, \
+                 selection }}"
+            ),
+        ))
+    };
+    let (u, v) = (get("u"), get("v"));
+    if absent(&u) || absent(&v) {
+        return Err(unreadable(WHAT, &"it needs both `u` and `v`"));
+    }
+    let mut pair = fieldglass::VectorPair::new(field("u", u)?, field("v", v)?);
+    let over = get("over");
+    if !absent(&over) {
+        pair = pair.with_over(field("over", over)?);
+    }
+    let spacing = get("spacing");
+    if !absent(&spacing) {
+        let spacing = spacing
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(n))
+            .ok_or_else(|| unreadable(WHAT, &"`spacing` is a whole number of cells"))?;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let spacing = spacing as u32;
+        pair = pair.with_spacing(spacing);
+    }
+    let frame = get("componentFrame");
+    if !absent(&frame) {
+        let name = frame
+            .as_string()
+            .ok_or_else(|| unreadable(WHAT, &"`componentFrame` is a name"))?;
+        let frame: fieldglass::ComponentFrame = name
+            .parse()
+            .map_err(|e: fieldglass::UnknownName| throw(e.into()))?;
+        pair = pair.with_component_frame(frame);
+    }
+    Ok(pair)
 }
 
 // Each numeric array parameter (`open`, `validateGrib2`, `decodeDisplayPrefix`,
@@ -954,9 +1048,10 @@ impl Handle {
     }
 
     /// Attach the cell coordinates of an unstructured grid from another file:
-    /// DWD's CLAT or CLON for an ICON grid, one file per call, in either order,
-    /// or the grid's NetCDF file, which holds both (ADR-0019, #1988). Once a
-    /// grid has both, every message on it is placed; list again and its
+    /// a CLAT or CLON for an ICON grid, from any center (#2256), one file per
+    /// call, in either order, or the grid's NetCDF file, which holds both
+    /// (ADR-0019, #1988). Once a grid has both, every message on it is
+    /// placed; list again and its
     /// `placement` reads `"placed"`. The same call as the Node addon's
     /// `attachGrid`.
     ///
@@ -966,7 +1061,7 @@ impl Handle {
     /// Throws `invalid_option` when one matches none (the detail names the
     /// parts that differ), when the bytes hold no CLAT or CLON and are no
     /// ICON grid file, or when this file already has that half of that grid
-    /// with other values; `unsupported` for coordinates from a center other
+    /// with other values; `unsupported` for a grid file from a center other
     /// than DWD; `unsupported_format` for bytes that are neither GRIB2 nor
     /// NetCDF; `decode` for coordinates that are no positions; and
     /// `wrong_addressing` on a NetCDF file or a store. A call that throws
@@ -1426,6 +1521,45 @@ impl Handle {
     ) -> Result<JsValue, JsValue> {
         let levels = array_args::levels(&levels)?;
         self.contours_lon_lat_with(field, &levels, &strict_options(options)?)
+    }
+
+    /// Arrows from two fields, placed on the Earth (#2201): the browser's
+    /// twin of the Node addon's `projectVectors`, which draws the same pair
+    /// in its own pixels. `pair` is `{ u, v, over?, spacing?, componentFrame?
+    /// }`, the addon's pair: `u` and `v` each a message index, or a slice `{
+    /// variable, yDim, xDim, selection }` as `decodeSlice` takes it, and
+    /// `over` the field the map colors, addressed the same way.
+    ///
+    /// Returns `{ arrows, componentFrame, frameBasis, frameNote, pairing }`.
+    /// Each arrow is `[lon, lat, eastward, northward]`: **longitude first**,
+    /// as `contoursLonLat` gives a vertex, its longitude in `[-180, 180]`,
+    /// and the flow there as east and north components in the field's
+    /// units. A grid-relative pair (a GRIB message's flag, a CF `x_wind`, a
+    /// cfgrib `GRIB_uvRelativeToGrid` of 1, or WRF's winds) has already been
+    /// turned to east and north, so draw every arrow along its own bearing
+    /// with your map's camera; `componentFrame` says which frame the pair
+    /// was read in. `frameBasis` says what that frame rests on (`stated`,
+    /// `convention`, `repaired` or `unstated`), so a page can offer a choice
+    /// where the file does not settle it, and `frameNote`, when not `null`,
+    /// is a sentence to show beside the arrows saying how it was read.
+    /// `pairing` is `vectorPairing`'s answer: the arrows are drawn whichever
+    /// it is, and a page says so beside them. One arrow every `spacing`
+    /// cells, about 24 across the grid when it is left out or `0`, less a
+    /// cell missing in either field, a still cell and a cell at a pole.
+    ///
+    /// Throws, in this order: a decode refusal of `u` or `v`; `unsupported`
+    /// when `u` and `v` are on different grids, when `u` is not on `over`'s
+    /// grid (with `over` as `A`), or when the two state different component
+    /// frames; then `unsupported` for a grid with no position on a map, or
+    /// with a single row or column. `invalid_option` for a key the pair does
+    /// not take and an unknown `componentFrame`, and `wrong_addressing` for a
+    /// message index on a variable container or a slice on a message stream.
+    #[wasm_bindgen(js_name = vectorsLonLat, unchecked_return_type = "LonLatVectors")]
+    pub fn vectors_lon_lat(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "VectorPair")] pair: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        self.vectors_lon_lat_with(&read_vector_pair(pair)?)
     }
 
     /// The field as an `R32F` texture wants it: transformed by the palette's

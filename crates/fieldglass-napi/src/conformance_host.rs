@@ -33,6 +33,7 @@
 //! | `decode_display` | `decodeDisplay(i, { reduction })` | raster shape, reduction, the derived `Georef`, value count, mask sum, the sampled cells (#1082) |
 //! | `decode_display` with `truncate` | `decodeDisplayPrefix(bytes, { reduction })` | as `decode_display` (#1785) |
 //! | `render_display` | `renderDisplayGrid(display, stats, …)` with `projection: "source"`, the stats `decode` returns | as `render` |
+//! | `vectors` | `projectVectors(pair, …)` with `projection: "source"` | the frame the arrows were drawn in, what it rests on and the note on it, and their pairing, or the refusal of the pair (#2201); not the arrows, which this host draws in raster pixels and the suite records in degrees |
 //! | the error cases | the same calls | that the call fails, and on the same input |
 //!
 //! The ops in `UNPROJECTED` are compared with no projection, as each answer
@@ -144,6 +145,9 @@ const COMPARED: &[Op] = &[
     Op::Findings,
     Op::ValidateGrib2,
     Op::Rules,
+    // Arrows from two fields (#2201): `projectVectors`, compared on the frame,
+    // its basis and note (#2199), the pairing and every refusal.
+    Op::Vectors,
 ];
 
 /// The ops this host answers with the API's own DTO, so the recording is
@@ -485,6 +489,39 @@ fn observe(case: &Case) -> Option<Value> {
         Op::ReportElements => handle.report_elements(),
         Op::FeatureTypes => handle.feature_types(),
         Op::Points => handle.points(args.points.clone().unwrap_or(Value::Null)),
+        // The pair as JavaScript sends it, drawn on the source projection;
+        // the observation is the keys this host and the suite share.
+        Op::Vectors => {
+            let pair = args
+                .vector_pair
+                .as_ref()
+                .expect("a vectors case names its pair");
+            let json = |v| serde_json::to_value(v).expect("a field serializes");
+            handle
+                .project_vectors(
+                    crate::handle::VectorPair {
+                        u: json(pair.u()),
+                        v: json(pair.v()),
+                        over: pair.over().map(json),
+                        spacing: pair.spacing(),
+                        component_frame: pair.component_frame().map(|f| {
+                            serde_json::to_value(f)
+                                .ok()
+                                .and_then(|v| v.as_str().map(str::to_string))
+                                .expect("a frame is a name")
+                        }),
+                    },
+                    render_options(args),
+                )
+                .map(|arrows| {
+                    json!({
+                        "componentFrame": arrows.component_frame,
+                        "frameBasis": arrows.frame_basis,
+                        "frameNote": arrows.frame_note,
+                        "pairing": arrows.pairing,
+                    })
+                })
+        }
         Op::DecodeDisplay => handle
             .decode_display(args.index, display_options(args))
             .and_then(|display| display_value(&display)),

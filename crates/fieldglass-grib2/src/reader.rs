@@ -532,7 +532,12 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// the next `GRIB`, and the finding says where that led: the letters
     /// `GRIB` inside packed data can be found that way. A field whose decode
     /// the reader refuses is one `fatal` finding. A template this build does
-    /// not decode is not a finding, since the file breaks no rule. With them
+    /// not decode is not a finding, since the file breaks no rule; nor is a
+    /// message whose sections state something this build does not read, such
+    /// as a HEALPix ordering Code Table 3.12 leaves to local use. That
+    /// message is stepped over to its end, as a refused message is, and
+    /// gives no entry, and the rest of it past the section that states the
+    /// value is not checked (#2266). With them
     /// come the repairs and oddities [`findings`](Self::findings) lists, from
     /// the scan and from the decode of every field.
     ///
@@ -548,16 +553,21 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// reported: a Gaussian band whose rows sit on no Gaussian latitude, and
     /// Earth axes that describe no body.
     ///
-    /// A finding's `message_index` counts the entries read, so a refused
-    /// message has the index the next entry read takes; its `byte_offset`
-    /// tells the two apart.
+    /// A finding's `message_index` counts the entries read. A refused
+    /// message's finding names the entry its failing field would have been,
+    /// as the error a normal open returns does: the index the next entry
+    /// read takes, plus one for each field of the message before the one
+    /// that failed, with
+    /// [`field_in_message`](fieldglass_core::FieldglassErrorLocation::field_in_message)
+    /// naming which. Its `byte_offset` tells it from the entry read there.
     ///
     /// # Errors
     ///
     /// A failure of the source rather than of the file:
     /// [`FieldglassError::ShortRead`], [`FieldglassError::Io`],
     /// [`FieldglassError::NotFetched`] or [`FieldglassError::Canceled`]. A
-    /// broken file is reported as findings, never as an error.
+    /// broken file is reported as findings, never as an error, and a message
+    /// or field this build does not read is never an error either.
     pub fn validate(source: S) -> Result<Vec<Finding>, FieldglassError> {
         let mut store = FindingStore::default();
         let messages = scan_messages(&source, &mut store, true)?;
@@ -2117,8 +2127,9 @@ fn is_transport(e: &FieldglassError) -> bool {
 /// a message that breaks a rule is recorded as a `fatal` finding instead and
 /// the scan goes on (ADR-0022 decision 6): at the message's end when its
 /// `7777` is where its length says, or else from its second byte, searching
-/// for the next `GRIB`. The checks are the same either way; only what follows
-/// a failure differs.
+/// for the next `GRIB`. A message this build does not read is stepped over
+/// the same way with no finding. Only a failure of the source stops it. The
+/// checks are the same either way; only what follows a failure differs.
 fn scan_messages<S: ByteSource + ?Sized>(
     source: &S,
     store: &mut FindingStore,
@@ -2188,6 +2199,16 @@ fn scan_messages<S: ByteSource + ?Sized>(
                     searching = Some(finding);
                     from = offset + 1;
                 }
+            }
+            // A message whose sections state something this build does not
+            // read, such as a HEALPix ordering a code table leaves to local
+            // use (#2266), breaks no rule: it is stepped over with no
+            // finding, and what follows that section is not checked. Every such
+            // statement is checked after the message's length and its
+            // `7777`, so its end is known; were it not, the search from its
+            // second byte names what it passes as not read.
+            Err(e) if validate && !is_transport(&e) => {
+                from = delimited_end(source, offset).unwrap_or(offset + 1);
             }
             Err(e) => return Err(e),
         }
@@ -2368,6 +2389,17 @@ fn read_sections<S: ByteSource + ?Sized>(
         .at(section_0)
         .citing(&rules::MESSAGE_LENGTH));
     }
+    // Exactly §0 and §8: no octet is left for §1, whose header would be read
+    // from the `7777`. The length is what is wrong, so it is refused there.
+    if is.total_length == INDICATOR_SECTION_LEN as u64 + END_SECTION_LEN as u64 {
+        return Err(FieldglassError::Parse(format!(
+            "message at offset {offset} declares length {}, Section 0 and Section 8 alone, \
+             which leaves no room for Section 1",
+            is.total_length
+        ))
+        .at(section_0)
+        .citing(&rules::MESSAGE_LENGTH));
+    }
 
     // `total_length` is an attacker-controlled u64; a value near u64::MAX
     // would overflow `offset + total_length`. checked_add turns that into
@@ -2427,7 +2459,13 @@ fn read_sections<S: ByteSource + ?Sized>(
     // are only recorded — so finding the bitmap and the data costs nothing.
     let ids_offset = offset + INDICATOR_SECTION_LEN as u64;
     let mut cursor = FileCursor::within(source, ids_offset, msg_end)?;
-    let ids_header = section_header(&mut cursor)?;
+    // A header that fails is §1's, at its first octet (#2268).
+    let ids_header = section_header(&mut cursor).map_err(|e| {
+        e.at(FieldglassErrorLocation::section(
+            IDS_SECTION_NUMBER,
+            ids_offset,
+        ))
+    })?;
     if ids_header.number != IDS_SECTION_NUMBER {
         return Err(FieldglassError::Parse(format!(
             "message at offset {offset}: expected IDS (section {IDS_SECTION_NUMBER}) \

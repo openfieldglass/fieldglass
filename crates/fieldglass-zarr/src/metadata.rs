@@ -82,6 +82,24 @@ pub struct ArrayMetadata {
     codecs: CodecSource,
 }
 
+/// The refusal of a document that states a `zarr_format` of `stated`, which
+/// is neither 2 nor 3 (#2260). Zarr's editions are numbered from 1, so 0 is
+/// no edition and the document is damaged. Version 1 is an edition this
+/// crate does not read, and one above 3 may be a newer edition: both valid,
+/// and not read. Only [`ArrayMetadata::parse`] reaches this with 1: version 1
+/// had no `.zarray` or `zarr.json`, so one of those stating it is damaged.
+fn unread_edition(stated: u64) -> FieldglassError {
+    if stated == 0 {
+        FieldglassError::Parse(
+            "Zarr metadata states zarr_format 0, which is no edition of the format".to_string(),
+        )
+    } else {
+        FieldglassError::UnsupportedSection(format!(
+            "Zarr metadata states zarr_format {stated}; only 2 and 3 are read"
+        ))
+    }
+}
+
 impl ArrayMetadata {
     /// Read either edition, deciding from the document's own `zarr_format`.
     ///
@@ -95,9 +113,7 @@ impl ArrayMetadata {
         match doc.get("zarr_format").and_then(Value::as_u64) {
             Some(2) => Self::from_value(&doc, 2),
             Some(3) => Self::from_value(&doc, 3),
-            Some(other) => Err(FieldglassError::UnsupportedSection(format!(
-                "Zarr metadata states zarr_format {other}; only 2 and 3 are read"
-            ))),
+            Some(other) => Err(unread_edition(other)),
             None => Err(FieldglassError::Parse(
                 "Zarr metadata states no `zarr_format`".to_string(),
             )),
@@ -125,9 +141,17 @@ impl ArrayMetadata {
         if let Some(stated) = doc.get("zarr_format").and_then(Value::as_u64)
             && stated != u64::from(edition)
         {
-            return Err(FieldglassError::Parse(format!(
-                "this document states zarr_format {stated}, not {edition}"
-            )));
+            // An edition this crate reads, in the other edition's document,
+            // is a document at odds with itself. So is version 1: it kept
+            // its metadata under the `meta` key, never in a `.zarray` or a
+            // `zarr.json`. Any other is refused as `parse` refuses it (#2260).
+            return Err(if matches!(stated, 1..=3) {
+                FieldglassError::Parse(format!(
+                    "this document states zarr_format {stated}, not {edition}"
+                ))
+            } else {
+                unread_edition(stated)
+            });
         }
         match edition {
             2 => Self::v2(doc),
@@ -515,6 +539,47 @@ mod tests {
         assert!(matches!(
             ArrayMetadata::parse(group),
             Err(FieldglassError::WrongLayout(_))
+        ));
+    }
+
+    /// A `zarr_format` of 0 names no edition, so the document is damaged; 1
+    /// and anything above 3 name an edition this crate does not read
+    /// (#2260). The same holds through each entry point, except that 1 in a
+    /// v2 or v3 document is damage: version 1 had no such document.
+    #[test]
+    fn zarr_format_follows_the_edition_rule() {
+        let doc =
+            |format: u64| format!(r#"{{"zarr_format": {format}, "shape": [4], "chunks": [2]}}"#);
+        for (format, damaged) in [(0, true), (1, false), (4, false), (255, false)] {
+            let json = doc(format);
+            for (entry, got) in [
+                ("parse", ArrayMetadata::parse(&json)),
+                ("from_v2", ArrayMetadata::from_v2(&json)),
+                ("from_v3", ArrayMetadata::from_v3(&json)),
+            ] {
+                let err = got.expect_err("refused");
+                if damaged || (format == 1 && entry != "parse") {
+                    assert!(
+                        matches!(err, FieldglassError::Parse(_)),
+                        "{entry} {format}: {err:?}"
+                    );
+                } else {
+                    assert!(
+                        matches!(err, FieldglassError::UnsupportedSection(_)),
+                        "{entry} {format}: {err:?}"
+                    );
+                }
+            }
+        }
+        // The other edition's number, through its reader, is a document at
+        // odds with itself.
+        assert!(matches!(
+            ArrayMetadata::from_v2(&doc(3)),
+            Err(FieldglassError::Parse(_))
+        ));
+        assert!(matches!(
+            ArrayMetadata::from_v3(&doc(2)),
+            Err(FieldglassError::Parse(_))
         ));
     }
 

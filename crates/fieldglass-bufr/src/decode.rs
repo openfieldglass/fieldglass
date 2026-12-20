@@ -9,13 +9,17 @@
 use crate::Descriptor;
 use crate::expand::{Expansion, Node, ReplicationCount};
 use crate::message::Refusal;
-use crate::operators::{Coding, Operators};
+use crate::operators::{self, Coding, Operators};
 use crate::tables::{self, Element, ElementRef, Lookup};
 
 /// How many descriptors one subset's decode may visit: each element,
-/// operator and replication counted each time it is read, and each repetition
+/// operator and replication counted each time it is read, each repetition
 /// of data a delayed repetition (0 31 011, 0 31 012) repeats counted as if it
-/// were read again. A larger subset is refused as unsupported.
+/// were read again, and each repetition of no descriptors at all (a
+/// replication of an empty Table D sequence, which a file's own tables may
+/// define) counted as one. A larger subset is refused as unsupported, and a
+/// replication count that alone would take the subset past the limit is
+/// refused before its first repetition.
 ///
 /// Nested delayed replications multiply: two factors of 0 31 002 can ask
 /// for 65535 x 65535 repetitions from four octets, and a repetition of
@@ -406,6 +410,7 @@ const NBINC_WIDTH: u32 = 6;
 
 /// A count of descriptors visited, against one subset's bound and the
 /// message's.
+#[derive(Clone, Copy)]
 struct Budget {
     subset: u64,
     message: u64,
@@ -433,6 +438,13 @@ impl Budget {
             )));
         }
         Ok(())
+    }
+
+    /// Refuse, as [`spend`](Self::spend) would, when `n` more visits don't
+    /// fit, without spending them.
+    fn afford(&self, n: u64) -> Result<(), Refusal> {
+        let mut probe = *self;
+        probe.spend(n)
     }
 }
 
@@ -678,15 +690,31 @@ impl<'a> Decoder<'a> {
                             )
                         }
                     };
+                    let members = replication.members();
+                    // Each repetition visits every member at least once (a
+                    // delayed repetition counts its copies as visits), so a
+                    // count the budget can't pay is refused before the
+                    // first. A repetition of no members counts as one.
+                    self.budget
+                        .afford(count.saturating_mul((members.len() as u64).max(1)))?;
                     let mut repetitions = Vec::new();
-                    if data_repeats {
+                    if members.is_empty() {
+                        // A replication of an empty Table D sequence repeats
+                        // nothing, and each repetition still counts as one
+                        // visit, so a count from the data can't loop or
+                        // allocate without bound.
+                        self.budget.spend(count)?;
+                        if BUILD {
+                            repetitions = vec![Vec::new(); count as usize];
+                        }
+                    } else if data_repeats {
                         // Table B note 127: the data is read once, and
                         // repeated. The note speaks of a single element;
                         // several descriptors are read the same way.
                         if count > 0 {
                             let before = self.budget.subset;
                             let mut once = Vec::new();
-                            self.nodes::<BUILD>(replication.members(), &mut once)?;
+                            self.nodes::<BUILD>(members, &mut once)?;
                             let each = self.budget.subset - before;
                             self.budget.spend(each.saturating_mul(count - 1))?;
                             if BUILD {
@@ -696,7 +724,7 @@ impl<'a> Decoder<'a> {
                     } else {
                         for _ in 0..count {
                             let mut once = Vec::new();
-                            self.nodes::<BUILD>(replication.members(), &mut once)?;
+                            self.nodes::<BUILD>(members, &mut once)?;
                             if BUILD {
                                 repetitions.push(once);
                             }
@@ -726,10 +754,11 @@ impl<'a> Decoder<'a> {
             ))
             .naming(descriptor));
         };
-        let width = element.width();
+        let width = operators::factor_width(descriptor, &element)?;
         let raw = self.count(width, descriptor)?;
         let reference = element.reference();
-        // At most 16 bits of R0 and 63 of increment.
+        // At most 64 bits of R0 (16 in the WMO's tables; a file's tables
+        // may give more) and 63 of increment, which fits an i128.
         let count = raw as i128 + i128::from(reference);
         Ok(ElementEntry {
             descriptor,

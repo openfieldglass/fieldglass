@@ -65,10 +65,10 @@ impl Handle {
 /// The `*Async` twins of the calls above (#1085). Each reads its arguments
 /// and `asyncOptions` when it is called, waits a turn of the event loop, and
 /// then reads the file; see `AsyncOptions`. A read runs on the page's thread,
-/// so an abort while it runs is heard only when it ends.
+/// so no abort can land while it runs.
 #[wasm_bindgen]
 impl Handle {
-    /// `reportMessages`, a turn of the event loop later, as a promise.
+    /// `reportMessages` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(js_name = reportMessagesAsync, unchecked_return_type = "Promise<ReportMessage[]>")]
     pub fn report_messages_async(
         &self,
@@ -85,7 +85,7 @@ impl Handle {
         })
     }
 
-    /// `report`, a turn of the event loop later, as a promise.
+    /// `report` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(js_name = reportAsync, unchecked_return_type = "Promise<Report>")]
     pub fn report_async(
         &self,
@@ -104,7 +104,7 @@ impl Handle {
         })
     }
 
-    /// `reportElements`, a turn of the event loop later, as a promise.
+    /// `reportElements` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(js_name = reportElementsAsync, unchecked_return_type = "Promise<ReportElements>")]
     pub fn report_elements_async(
         &self,
@@ -121,7 +121,7 @@ impl Handle {
         })
     }
 
-    /// `featureTypes`, a turn of the event loop later, as a promise.
+    /// `featureTypes` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(js_name = featureTypesAsync, unchecked_return_type = "Promise<FeatureType[]>")]
     pub fn feature_types_async(
         &self,
@@ -138,8 +138,8 @@ impl Handle {
         })
     }
 
-    /// `points`, a turn of the event loop later, as a promise. The request
-    /// is read when it is called.
+    /// `points` as a promise; see `AsyncOptions`. The request is read when
+    /// it is called.
     #[wasm_bindgen(js_name = pointsAsync, unchecked_return_type = "Promise<PointFeatures>")]
     pub fn points_async(
         &self,

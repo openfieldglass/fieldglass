@@ -1,29 +1,35 @@
-//! The `*Async` methods (#1085): each long call, a turn of the event loop
-//! later, as a promise, with `{ signal }` to cancel it.
+//! The `*Async` methods (#1085): each long call as a promise, with
+//! `{ signal }` to cancel it.
 //!
-//! A decode in this module is CPU-bound and runs on the page's one thread, so
-//! a promise makes nothing faster, and a decode that has started cannot be
-//! interrupted: nothing else runs until it ends. What a twin adds is a place
-//! between the call and the work where an abort can land. It then waits one
-//! turn of the event loop (a `setTimeout(0)`), so a page that queues several
-//! calls can still cancel the ones that have not started, from a click or a
-//! Worker message.
+//! What a twin promises is the contract on `AsyncOptions`, the same one the
+//! Node addon's twins keep: what is read when, which refusals reject, and
+//! what an abort does. It promises nothing a host that ran the work in a
+//! Worker could not keep. In particular it does not say when the promise
+//! settles, or that work already started runs to its end.
 //!
-//! A twin is an ordinary method that returns a promise, so everything it
-//! reads is read before it returns, in this order. First the parameters
-//! wasm-bindgen converts itself, before any of the twin's own code runs: a
-//! field handle, a message index, a `levels` array. A field already freed
-//! throws there, synchronously, with wasm-bindgen's own error, whatever the
-//! signal. Then `asyncOptions`, and a `signal` already aborted rejects with
-//! `signal.reason` before anything else is read. Then the option and request
-//! objects, as the synchronous method reads them; a refusal rejects. A
-//! change to one of those objects after the call is not seen.
+//! How this host keeps it. A decode here is CPU-bound and runs on the page's
+//! one thread, so a promise makes nothing faster, and a decode that has
+//! started cannot be interrupted: nothing else runs until it ends, so no
+//! abort can land while it runs. What a twin adds is a place between the
+//! call and the work where an abort can land. Today it waits one turn of the
+//! event loop (a `setTimeout(0)`), so a page that queues several calls can
+//! still cancel the ones that have not started, from a click or a Worker
+//! message.
 //!
-//! `signal` follows the WHATWG rules for a promise-returning API: an abort
-//! before the work starts rejects with `signal.reason` as soon as it fires,
-//! and the work never runs. An abort after the work started changes nothing:
-//! the call resolves as the synchronous method returns. The synchronous
-//! bytes-in path stays the main one (ADR-0005).
+//! A twin is an ordinary method that returns a promise, so everything it reads
+//! is read before it returns, in this order. First the parameters wasm-bindgen
+//! converts itself, before any of the twin's own code runs: the handle it is
+//! called on, a field handle, a message index. A handle or field already
+//! freed, or not one, throws there, synchronously, with wasm-bindgen's own
+//! error, whatever the signal, and so does an index it cannot convert to a
+//! number (a BigInt, a Symbol): the contract lets these throw rather than
+//! reject. Then `asyncOptions`, and a `signal` already aborted rejects with
+//! `signal.reason` before anything else is read. Then `levels` and the option
+//! and request objects, read by the twin's own code as the synchronous method
+//! reads them (#2276); a refusal rejects, and an exception from the caller's
+//! own getter or proxy is thrown, with every borrow released ([`guarded`],
+//! #2280). A change to one of those objects after the call is not seen. The
+//! synchronous bytes-in path stays the main one (ADR-0005).
 //!
 //! The call keeps its own reference to the handle, and to each field it is
 //! handed, until it settles. `close()` meanwhile empties them for every
@@ -42,25 +48,48 @@ use fieldglass::{
 
 use crate::{
     Handle, ReadError, WasmDisplayField, WasmField, array_args, full_stats_from_js, guarded,
-    read_orientation, request, strict_options, throw,
+    read_orientation, read_vector_pair, request, strict_options, throw,
 };
 
 /// The interface `asyncOptions` is declared as.
 #[wasm_bindgen(typescript_custom_section)]
 const ASYNC_OPTIONS: &str = r#"
 /**
- * The last argument of every `*Async` method (#1085). A `signal` already
- * aborted rejects with `signal.reason`, and nothing runs. An abort before the
- * work starts, a turn of the event loop after the call, rejects with
- * `signal.reason` as soon as it fires, and the work never runs. A decode that
- * has started can't be interrupted: an abort then changes nothing. Any other
- * key, or a `signal` that is not an `AbortSignal`, rejects with
- * `code: "invalid_option"`. Everything a call reads is read before it
- * returns: a field handle, index or `levels` first (a freed field throws),
- * then `asyncOptions`, then the option and request objects. `close()` on the
- * handle, or on a field the call was handed, before the work starts rejects
- * the call with `code: "closed"`; `free()` meanwhile lets go of your
- * reference only, and the call settles with its answer.
+ * The last argument of every `*Async` method (#1085). A call resolves to what
+ * the synchronous method returns, and rejects with what it throws. It reads
+ * its arguments when it is called: a change to an options or request object
+ * afterwards is not seen. A refusal of an argument rejects rather than throws,
+ * with one exception in this package, below. An exception your own getter or
+ * proxy throws while the arguments are read may be thrown rather than turned
+ * into a rejection. The contract covers a method's arguments, not the object
+ * it is called on: a method called on something that is not a handle throws.
+ * `signal` follows the WHATWG rules for a promise-returning API. A signal
+ * already aborted rejects at once with `signal.reason`, before any other
+ * argument is refused, and nothing runs. An abort after the call returns, and
+ * before it settles, rejects it with `signal.reason`: work that has not
+ * started never runs, and work that has started may stop early. When the
+ * promise settles is up to the host. An abort after it settles changes
+ * nothing. Any other key, or a `signal` that is not an `AbortSignal`, rejects
+ * with `code: "invalid_option"`.
+ *
+ * The exception: a value wasm-bindgen converts itself, before the method's
+ * own code runs, may throw rather than reject, whatever the signal. Those are
+ * the handle a method is called on and a field handle passed to it, when
+ * freed or not one of this package's objects; a number argument, such as an
+ * index, message or subset, that can't be converted to a number, such as a
+ * BigInt or a Symbol. Today, where the synchronous method throws for such a
+ * value, its twin throws the same error, synchronously. `levels` is not one of
+ * these: the method reads it after `asyncOptions`, and a `levels` it can't
+ * read is a refusal, which rejects.
+ *
+ * In this package, `close()` on the handle, or on a field the call was
+ * handed, before the work starts rejects the call with `code: "closed"`.
+ * `free()` meanwhile lets go of your reference only, and the call settles
+ * with its answer.
+ *
+ * Not part of the contract, and free to change: today the work runs on the
+ * page's thread a turn of the event loop after the call, so a call that has
+ * started runs to its end and no abort can land while it runs.
  */
 export interface AsyncOptions {
   signal?: AbortSignal;
@@ -210,8 +239,7 @@ where
 /// runs the call on its own reference to the handle.
 #[wasm_bindgen]
 impl Handle {
-    /// `decode`, a turn of the event loop later, as a promise; see
-    /// `AsyncOptions`.
+    /// `decode` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(js_name = decodeAsync, unchecked_return_type = "Promise<FieldHandle>")]
     pub fn decode_async(
         &self,
@@ -233,8 +261,7 @@ impl Handle {
         })
     }
 
-    /// `decodeSlice`, a turn of the event loop later, as a promise; see
-    /// `AsyncOptions`.
+    /// `decodeSlice` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(js_name = decodeSliceAsync, unchecked_return_type = "Promise<FieldHandle>")]
     pub fn decode_slice_async(
         &self,
@@ -259,8 +286,7 @@ impl Handle {
         })
     }
 
-    /// `decodeLine`, a turn of the event loop later, as a promise; see
-    /// `AsyncOptions`.
+    /// `decodeLine` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(js_name = decodeLineAsync, unchecked_return_type = "Promise<Line>")]
     pub fn decode_line_async(
         &self,
@@ -281,8 +307,7 @@ impl Handle {
         })
     }
 
-    /// `decodeDisplay`, a turn of the event loop later, as a promise; see
-    /// `AsyncOptions`.
+    /// `decodeDisplay` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(
         js_name = decodeDisplayAsync,
         unchecked_return_type = "Promise<DisplayFieldHandle>"
@@ -310,8 +335,7 @@ impl Handle {
         })
     }
 
-    /// `warp`, a turn of the event loop later, as a promise; see
-    /// `AsyncOptions`.
+    /// `warp` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(js_name = warpAsync, unchecked_return_type = "Promise<{ values: Float32Array; mask: Uint8Array; width: number; height: number; bounds: [number, number, number, number] }>")]
     pub fn warp_async(
         &self,
@@ -331,8 +355,7 @@ impl Handle {
         })
     }
 
-    /// `warpDisplay`, a turn of the event loop later, as a promise; see
-    /// `AsyncOptions`.
+    /// `warpDisplay` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(js_name = warpDisplayAsync, unchecked_return_type = "Promise<{ values: Float32Array; mask: Uint8Array; width: number; height: number; bounds: [number, number, number, number] }>")]
     pub fn warp_display_async(
         &self,
@@ -352,8 +375,7 @@ impl Handle {
         })
     }
 
-    /// `render`, a turn of the event loop later, as a promise; see
-    /// `AsyncOptions`.
+    /// `render` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(js_name = renderAsync, unchecked_return_type = "Promise<RenderedRaster>")]
     pub fn render_async(
         &self,
@@ -379,8 +401,7 @@ impl Handle {
         })
     }
 
-    /// `renderDisplay`, a turn of the event loop later, as a promise; see
-    /// `AsyncOptions`.
+    /// `renderDisplay` as a promise; see `AsyncOptions`.
     #[wasm_bindgen(js_name = renderDisplayAsync, unchecked_return_type = "Promise<RenderedRaster>")]
     pub fn render_display_async(
         &self,
@@ -409,8 +430,8 @@ impl Handle {
         })
     }
 
-    /// `contours`, a turn of the event loop later, as a promise; see
-    /// `AsyncOptions`. `levels` is copied when it is called.
+    /// `contours` as a promise; see `AsyncOptions`. `levels` is copied when it is
+    /// called.
     #[wasm_bindgen(js_name = contoursAsync, unchecked_return_type = "Promise<Isoline[]>")]
     pub fn contours_async(
         &self,
@@ -434,8 +455,28 @@ impl Handle {
         })
     }
 
-    /// `contoursLonLat`, a turn of the event loop later, as a promise; see
-    /// `AsyncOptions`. `levels` is copied when it is called.
+    /// `vectorsLonLat` as a promise; see `AsyncOptions`. `pair` is read when
+    /// it is called.
+    #[wasm_bindgen(js_name = vectorsLonLatAsync, unchecked_return_type = "Promise<LonLatVectors>")]
+    pub fn vectors_lon_lat_async(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "VectorPair")] pair: JsValue,
+        #[wasm_bindgen(
+            js_name = "asyncOptions",
+            unchecked_optional_param_type = "AsyncOptions | null"
+        )]
+        async_options: JsValue,
+    ) -> Result<Promise, JsValue> {
+        let handle = self.share();
+        later(|| {
+            let signal = Signal::read(async_options)?.unless_aborted()?;
+            let pair = read_vector_pair(pair)?;
+            Ok((signal, move || handle.vectors_lon_lat_with(&pair)))
+        })
+    }
+
+    /// `contoursLonLat` as a promise; see `AsyncOptions`. `levels` is copied
+    /// when it is called.
     #[wasm_bindgen(js_name = contoursLonLatAsync, unchecked_return_type = "Promise<LonLatIsoline[]>")]
     pub fn contours_lon_lat_async(
         &self,

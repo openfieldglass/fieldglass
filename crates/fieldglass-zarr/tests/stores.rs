@@ -649,6 +649,77 @@ fn every_kind_of_refused_document_gets_its_own_code() {
     }
 }
 
+/// An array document whose `zarr_format` names no edition is damaged, and one
+/// that names an edition above 3 is valid and not read (#2260). Version 1 had
+/// no `.zarray` or `zarr.json`, so 1 in one is damage, and so is v3's number
+/// in a `.zarray` or v2's in a `zarr.json`: a document at odds with itself.
+#[test]
+fn an_array_documents_zarr_format_follows_the_edition_rule() {
+    let v2 = |format: u64| {
+        format!(
+            r#"{{"zarr_format": {format}, "shape": [4], "chunks": [4], "dtype": "<f4",
+                "fill_value": 0, "compressor": null, "filters": null, "order": "C"}}"#
+        )
+        .into_bytes()
+    };
+    let v3 = |format: u64| {
+        format!(
+            r#"{{"zarr_format": {format}, "node_type": "array", "shape": [4],
+                "data_type": "float32",
+                "chunk_grid": {{"name": "regular", "configuration": {{"chunk_shape": [4]}}}},
+                "chunk_key_encoding": {{"name": "default"}}, "fill_value": 0,
+                "codecs": [{{"name": "bytes", "configuration": {{"endian": "little"}}}}]}}"#
+        )
+        .into_bytes()
+    };
+    for (format, want) in [
+        (0, LeftOutCause::UnreadableMetadata),
+        (1, LeftOutCause::UnreadableMetadata),
+        (4, LeftOutCause::Unsupported),
+        (255, LeftOutCause::Unsupported),
+    ] {
+        for edition in [2u8, 3] {
+            let (root, key, document) = if edition == 3 {
+                (
+                    (
+                        "zarr.json".to_string(),
+                        br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+                    ),
+                    "a/zarr.json",
+                    v3(format),
+                )
+            } else {
+                (
+                    (".zgroup".to_string(), br#"{"zarr_format": 2}"#.to_vec()),
+                    "a/.zarray",
+                    v2(format),
+                )
+            };
+            let objects = MemoryObjects::from_iter([root, (key.to_string(), document)]);
+            let store = ZarrStore::open(&objects).expect("one array does not fail the store");
+            let left = store.left_out();
+            assert_eq!(left.len(), 1, "{key} {format}: {left:?}");
+            assert_eq!(left[0].cause, want, "{key} {format}: {}", left[0].reason);
+        }
+    }
+    // The other edition's number stays damage.
+    for (key, document) in [("a/zarr.json", v3(2)), ("a/.zarray", v2(3))] {
+        let root = if key.ends_with("zarr.json") {
+            (
+                "zarr.json".to_string(),
+                br#"{"zarr_format": 3, "node_type": "group"}"#.to_vec(),
+            )
+        } else {
+            (".zgroup".to_string(), br#"{"zarr_format": 2}"#.to_vec())
+        };
+        let objects = MemoryObjects::from_iter([root, (key.to_string(), document)]);
+        let store = ZarrStore::open(&objects).expect("opens");
+        let left = store.left_out();
+        assert_eq!(left.len(), 1, "{key}: {left:?}");
+        assert_eq!(left[0].cause, LeftOutCause::UnreadableMetadata, "{key}");
+    }
+}
+
 /// Opening a consolidated store reads its root documents and nothing else, in
 /// one prefetch batch; a region read prefetches exactly the chunk keys it
 /// covers, once, and reads each of them — absent ones included, since asking is

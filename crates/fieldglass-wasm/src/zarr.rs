@@ -409,8 +409,7 @@ impl Handle {
         )
     }
 
-    /// `decodeWindow`, a turn of the event loop later, as a promise; see
-    /// `AsyncOptions` (#1085).
+    /// `decodeWindow` as a promise; see `AsyncOptions` (#1085).
     #[wasm_bindgen(js_name = decodeWindowAsync, unchecked_return_type = "Promise<FieldHandle>")]
     pub fn decode_window_async(
         &self,

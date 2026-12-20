@@ -157,6 +157,13 @@ pub(crate) trait Fields {
     fn byte(&mut self) -> Result<u8, FieldglassError> {
         Ok(self.uint(1)? as u8)
     }
+
+    /// Read a structure's one-byte version and hold it to `lowest` to
+    /// `highest`, the versions the format specification defines for the
+    /// structure `what` ([`super::check_version`]).
+    fn version(&mut self, what: &str, lowest: u8, highest: u8) -> Result<u8, FieldglassError> {
+        super::check_version(what, self.byte()?, lowest, highest)
+    }
 }
 
 /// A tiny forward cursor over a byte slice, reading little-endian fields with

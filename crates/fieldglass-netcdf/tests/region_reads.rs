@@ -35,6 +35,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/cf_projected_mappings.nc"),
     ),
     (
+        "cfgrib_lambert_winds.nc",
+        include_bytes!("fixtures/cfgrib_lambert_winds.nc"),
+    ),
+    (
         "ersst_v5_187001_cdf1.nc",
         include_bytes!("fixtures/ersst_v5_187001_cdf1.nc"),
     ),
@@ -461,6 +465,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/rtofs_tripolar_fold.nc"),
     ),
     ("wrf_lambert.nc", include_bytes!("fixtures/wrf_lambert.nc")),
+    (
+        "wrf_lambert_winds.nc",
+        include_bytes!("fixtures/wrf_lambert_winds.nc"),
+    ),
     ("wrf_latlon.nc", include_bytes!("fixtures/wrf_latlon.nc")),
     (
         "wrf_mercator.nc",

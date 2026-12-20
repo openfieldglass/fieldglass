@@ -201,7 +201,9 @@ pub(crate) fn btree_v2_records_in<S: ByteSource + ?Sized>(
     let header_len = 22 + u64::from(osize) + u64::from(lsize);
     let mut hdr = FileCursor::at(source, addr)?;
     hdr.tag(SIG_BTREE_V2_HDR)?;
-    hdr.skip(1)?; // version
+    // HDF5 file format specification 3.0, III.A.2 "Version 2 B-trees": the
+    // header, internal and leaf nodes each define only version 0.
+    hdr.version("version 2 B-tree header", 0, 0)?;
     let btree_type = hdr.byte()?;
     let node_size = hdr.usize(4)?;
     let record_size = hdr.u16()? as usize;
@@ -374,7 +376,8 @@ fn walk_btree_v2_node<S: ByteSource + ?Sized>(
 
     if level == 0 {
         cur.tag(SIG_BTREE_V2_LEAF)?;
-        cur.skip(2)?; // version + type
+        cur.version("version 2 B-tree leaf node", 0, 0)?;
+        cur.skip(1)?; // type
         for _ in 0..nrec {
             out.push(cur.take(record_size)?.to_vec());
         }
@@ -382,7 +385,8 @@ fn walk_btree_v2_node<S: ByteSource + ?Sized>(
     }
 
     cur.tag(SIG_BTREE_V2_INTERNAL)?;
-    cur.skip(2)?; // version + type
+    cur.version("version 2 B-tree internal node", 0, 0)?;
+    cur.skip(1)?; // type
     let mut records = Vec::with_capacity(nrec);
     for _ in 0..nrec {
         records.push(cur.take(record_size)?.to_vec());
@@ -555,7 +559,9 @@ impl FractalHeap {
         let l = lsize as usize;
         let mut cur = FileCursor::at(source, addr)?;
         cur.tag(SIG_FRACTAL_HEAP)?;
-        cur.skip(1)?; // version
+        // HDF5 file format specification 3.0, III.G "Fractal Heap": the
+        // header, direct and indirect blocks each define only version 0.
+        cur.version("fractal heap header", 0, 0)?;
         let heap_id_len = cur.u16()? as usize;
         let io_filter_len = cur.u16()? as usize;
         cur.skip(1)?; // flags
@@ -1045,7 +1051,7 @@ fn validate_direct_block<S: ByteSource + ?Sized>(
 ) -> Result<(), FieldglassError> {
     let mut block = FileCursor::at(source, block_addr)?;
     block.tag(SIG_FRACTAL_DIRECT)?;
-    block.skip(1)?; // version
+    block.version("fractal heap direct block", 0, 0)?;
     if block.uint(osize)? != heap_addr {
         return Err(FieldglassError::Parse(
             "fractal-heap direct block back-pointer mismatch".into(),
@@ -1236,7 +1242,7 @@ fn walk_indirect<S: ByteSource + ?Sized>(
     let osize = dtable.osize;
     let mut cur = FileCursor::at(source, indirect_addr)?;
     cur.tag(SIG_FRACTAL_INDIRECT)?;
-    cur.skip(1)?; // version
+    cur.version("fractal heap indirect block", 0, 0)?;
     if cur.uint(osize)? != heap_addr {
         return Err(FieldglassError::Parse(
             "fractal-heap indirect block back-pointer mismatch".into(),

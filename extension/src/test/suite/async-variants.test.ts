@@ -388,6 +388,57 @@ suite("The *Async methods on the real addon (#1085)", function () {
     }
   });
 
+  test("an abort right after the call returns rejects with the reason, and the map is not drawn to the end", async () => {
+    const native = addon();
+    const handle = native.open(NBM());
+    try {
+      // The whole map, for the bound below: the same handle, so the abort
+      // below is not timed against a decode this one paid for.
+      const wholeStart = performance.now();
+      assert.ok((await handle.renderGridAsync(0, SLOW)).width > 0);
+      const wholeMs = performance.now() - wholeStart;
+      const controller = new AbortController();
+      const reason = new Error("canceled at once");
+      const start = performance.now();
+      const running = handle.renderGridAsync(0, SLOW, { signal: controller.signal });
+      controller.abort(reason);
+      const { value, err } = await outcome(running);
+      const took = performance.now() - start;
+      console.log(`[#2261] whole map ${wholeMs.toFixed(0)} ms; aborted at once, settled ${took.toFixed(0)} ms in`);
+      assert.strictEqual(value, undefined, "not answered");
+      assert.strictEqual(err, reason, "rejected with signal.reason itself");
+      assert.ok(took < wholeMs / 2, `stopped, not drawn to the end: ${took.toFixed(0)} ms of ${wholeMs.toFixed(0)}`);
+      assert.strictEqual(getEventListeners(controller.signal, "abort").length, 0, "the listener is removed");
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("the arguments are read when the call is made: a change afterwards is not seen, and a getter's throw is thrown", async () => {
+    const native = addon();
+    const grib = native.open(fixture("regular_latlon_surface.grib2"));
+    try {
+      const options: Record<string, unknown> = { ...QUICK };
+      const drawing = grib.renderGridAsync(0, options as unknown as RenderOptions);
+      options.projection = "nope";
+      options.bogus = 1;
+      assert.ok((await drawing).width > 0, "drawn with the options as they were");
+      const decodeOptions: Record<string, unknown> = {};
+      const decoding = grib.decodeAsync(0, decodeOptions as never);
+      decodeOptions.dType = "f32";
+      assert.ok((await decoding).values.length > 0, "decoded with the options as they were");
+      // An exception the caller's own getter throws while the arguments are
+      // read is thrown, not turned into a rejection.
+      const mine = new Error("my getter");
+      assert.throws(
+        () => grib.decodeAsync(0, { get dType() { throw mine; } } as never),
+        (e: unknown) => e === mine,
+      );
+    } finally {
+      grib.close();
+    }
+  });
+
   test("an abort after the call settled changes nothing, and the caller's onabort is left alone", async () => {
     const native = addon();
     const handle = native.open(fixture("regular_latlon_surface.grib2"));

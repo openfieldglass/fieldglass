@@ -1499,9 +1499,27 @@ these faults. `tools/build_grib2_validator_fixtures.py` builds them and lists
 each edit beside the rule it breaks. The bases are
 `rotated_latlon_surface.grib2`, `reduced_latlon_10deg.grib2`,
 `ieee32_regular_latlon.grib2`, `healpix_n4_ring.grib2`,
-`png_eta_lambert.grib2` and `multi_field_bitmap_254.grib2`;
-`first_field_base.grib2` is the first field of the last as a message of its
-own, unedited.
+`png_eta_lambert.grib2`, `multi_field_bitmap_254.grib2` and
+`multi_field_repeat_4_7.grib2`; `first_field_base.grib2` is the first field
+of `multi_field_bitmap_254.grib2` as a message of its own, unedited.
+
+Three of them test the validating scan rather than one rule (#2266, #2268):
+
+- `unread_between.grib2`: `healpix_n4_ring.grib2` with its ordering (§3
+  octet 41) 200, which Code Table 3.12 reserves for local use, between a
+  `rotated_latlon_surface.grib2` with §5 stating 495 values and one with §3
+  stating 495 points. eccodes reads all three messages (exit 0, the
+  ordering "Unknown code table entry"). The reader does not read the
+  HEALPix message and steps over it with no finding.
+- `section_1_length_short.grib2`: `rotated_latlon_surface.grib2` with §1's
+  length 3. eccodes dumps `section1Length = 3` at §1 octets 1-4 and then
+  aborts.
+- `repeat_cut_short.grib2`: `multi_field_repeat_4_7.grib2` cut after field
+  2's §5 at byte 254, then `7777`, with §0's length set to 258, followed by
+  `rotated_latlon_surface.grib2`. eccodes dumps field 1, then aborts on
+  field 2 ("No final 7777"), so it does not place the cut message's §8; the
+  test takes it from §0's length, and the four octets of every §8 eccodes
+  dumps.
 
 Beside each file the script writes `<name>.grib_dump_O.txt`, what the pinned
 `grib_dump -O` (eccodes 2.34.1) prints for it with its exit status, and

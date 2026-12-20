@@ -265,7 +265,7 @@ pub use align::aligned;
 #[cfg(any(feature = "render", feature = "analysis"))]
 pub use align::same_grid;
 #[cfg(any(feature = "render", feature = "analysis"))]
-pub use align::{ComponentFrame, component_frame};
+pub use align::{ComponentFrame, FrameBasis, VectorFrame, component_frame};
 #[cfg(feature = "render")]
 pub use api::Warped;
 pub use api::{
@@ -397,6 +397,10 @@ pub use session::{KeyCondition, MessageFilter};
 // and finds one by `Session::variable`'s rule over that list (#1071).
 #[doc(hidden)]
 pub use session::variable_named;
+/// Arrows from two fields over an optional third, checked, framed and paired
+/// in one order for every host (#2201).
+#[cfg(feature = "render")]
+pub use session::{GridField, LonLatVectors, ResolvedVectorPair, VectorPair};
 #[cfg(feature = "render")]
 pub use session::{PaletteOptions, Raster, WarpOptions};
 /// One line through a named array, and one axis of it with its coordinates, for

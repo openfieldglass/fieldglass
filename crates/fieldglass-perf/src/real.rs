@@ -184,8 +184,12 @@ fn zarr(cache: &Cache<'_>) -> Result<RealRow, String> {
     let session = Session::open_store(SharedObjects(recording)).map_err(|e| e.to_string())?;
     let open_ms = millis(start);
     let var = variable(&session, section["variable"].as_str().unwrap_or_default())?;
+    // Built before the clock starts, so a frame's time is the decode alone.
+    let planes = (0..frames)
+        .map(|k| crate::plane_selection(&session, var, k))
+        .collect::<Result<Vec<_>, _>>()?;
     let (cells, frame_ms) = scrub(frames, |k| {
-        session.decode_slice(var, 1, 2, &[k, 0, 0], &DecodeOptions::default())
+        session.decode_slice(var, 1, 2, &planes[k as usize], &DecodeOptions::default())
     })?;
     let io = recorder.tally();
     Ok(RealRow {
@@ -213,8 +217,12 @@ fn netcdf(cache: &Cache<'_>) -> Result<RealRow, String> {
         Session::open_source(SharedBytes(Arc::clone(&recording))).map_err(|e| e.to_string())?;
     let open_ms = millis(start);
     let var = variable(&session, section["variable"].as_str().unwrap_or_default())?;
+    // Built before the clock starts, so a frame's time is the decode alone.
+    let planes = (0..frames)
+        .map(|k| crate::plane_selection(&session, var, k))
+        .collect::<Result<Vec<_>, _>>()?;
     let (cells, frame_ms) = scrub(frames, |k| {
-        session.decode_slice(var, 1, 2, &[k, 0, 0], &DecodeOptions::default())
+        session.decode_slice(var, 1, 2, &planes[k as usize], &DecodeOptions::default())
     })?;
     // The day's file holds 24 frames after a small header; the twelve asked
     // for are half of its data. The element size is the manifest's, checked

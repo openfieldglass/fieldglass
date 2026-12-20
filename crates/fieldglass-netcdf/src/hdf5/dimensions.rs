@@ -468,6 +468,9 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // With the refusal, the id of the filter it names (#1136).
     let mut filter_refused: HashMap<u64, (String, u16)> = HashMap::new();
     let mut datasets: Vec<Option<DatasetInfo>> = Vec::new();
+    // The dimension scales, by address, and the datasets that may be scales
+    // whose `CLASS` was not read for its version (#2260).
+    let mut scales = Scales::default();
     let children = group::all_children(source, probe)?;
     // The global attributes first, so they are charged to the text budget
     // before any variable is. One the budget leaves out is dropped, named in
@@ -510,6 +513,15 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
             None => match describe(source, probe, child.clone(), (&mut file, &mut text)) {
                 Ok((info, cut, refused)) => {
                     seen.insert(child.object_header_address, Ok(decode_index));
+                    // A `CLASS` left out for a version this build does not
+                    // read may make the dataset a dimension scale (#2260).
+                    if info.scale.is_none()
+                        && cut
+                            .as_ref()
+                            .is_some_and(|cut| cut.may_lack_for_newer_version("CLASS"))
+                    {
+                        scales.unread_for_version.insert(info.address);
+                    }
                     // A pipeline a read cannot undo names the variable
                     // undecodable, with the read's own refusal, and leaves
                     // it listed (#1855).
@@ -532,6 +544,16 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                         dataset::unsupported_cause(source, child.object_header_address, probe, &e)
                             .unwrap_or(LeftOutCause::Unsupported);
                     seen.insert(child.object_header_address, Err(reason.clone()));
+                    // Left out for a version above the newest, it may be a
+                    // dimension scale, which a reference to it then cannot
+                    // be called damaged for (#2260). A dataset declined for
+                    // its type, or for anything but a newer version, is not
+                    // admitted: its refusal does not have that wording.
+                    if super::is_newer_version(&e) {
+                        scales
+                            .unread_for_version
+                            .insert(child.object_header_address);
+                    }
                     declined.insert(child.object_header_address, cause.clone());
                     unsupported.push(UnsupportedVariable {
                         name: child.name.clone(),
@@ -554,10 +576,9 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
 
     // Pass 1: a table from each scale's object-header address to its name, plus
     // the ordered dimension list.
-    let mut name_by_address: HashMap<u64, String> = HashMap::new();
     for d in datasets.iter().flatten() {
         if let Some(scale) = &d.scale {
-            name_by_address.insert(d.address, scale.name.clone());
+            scales.names.insert(d.address, scale.name.clone());
         }
     }
     // Pass 2: resolve every dataset's ordered dimension names, walking in *name*
@@ -593,7 +614,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
             source,
             probe,
             d,
-            &name_by_address,
+            &scales,
             (&mut phony, &mut collections),
         )? {
             Ok(names) => dimension_names[index] = names,
@@ -877,7 +898,7 @@ fn resolve_variable_dimensions<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
     d: &DatasetInfo,
-    name_by_address: &HashMap<u64, String>,
+    scales: &Scales,
     (phony, collections): (&mut PhonyDimensions, &mut global_heap::Collections),
 ) -> Result<Axes, FieldglassError> {
     if d.scale.is_some() {
@@ -886,13 +907,9 @@ fn resolve_variable_dimensions<S: ByteSource + ?Sized>(
         return Ok(Ok(vec![d.name.clone()]));
     }
     match &d.dimension_list {
-        Some(raw) => decode_dimension_list(
-            source,
-            probe,
-            raw,
-            (d.extents.len(), name_by_address),
-            collections,
-        ),
+        Some(raw) => {
+            decode_dimension_list(source, probe, raw, (d.extents.len(), scales), collections)
+        }
         None => Ok(Ok(phony.axes_for(&d.extents, &d.unlimited_axes))),
     }
 }
@@ -900,6 +917,19 @@ fn resolve_variable_dimensions<S: ByteSource + ?Sized>(
 /// A variable's ordered dimension names, or what its `DIMENSION_LIST` met
 /// that left it unread: the error the tests pin, which no note shows.
 type Axes = Result<Vec<String>, FieldglassError>;
+
+/// What a `DIMENSION_LIST` reference may name.
+#[derive(Default)]
+struct Scales {
+    /// Each dimension scale's name, by its object-header address.
+    names: HashMap<u64, String>,
+    /// The datasets that may be scales but were not read for a version above
+    /// the newest this build reads, by address (#2260): one whose `CLASS`
+    /// attribute was left out so, or one left out whole so. A reference to one
+    /// is a list in a newer version, not damage. A dataset left out for its
+    /// type is not here. Empty, and unallocated, for a file that has none.
+    unread_for_version: HashSet<u64>,
+}
 
 /// The note on a variable whose `DIMENSION_LIST` is damaged (#1695). Worded
 /// as the other attributes' notes are, so a host shows it the same way, and
@@ -934,16 +964,18 @@ enum ListFault {
 /// whose count of references differs from its object (#1557), a collection
 /// that overlaps another, and what 0.6.0 refused too, such as a count of
 /// axes other than the variable's rank or a reference to no known dimension
-/// scale. A failed read of the source and a listing cap are not the file's
+/// scale. A reference to a dataset left out, or whose `CLASS` was left out,
+/// for a newer version is not damage: that inner `Err` is `UnsupportedSection` (#2260).
+/// A failed read of the source and a listing cap are not the file's
 /// damage, and still fail it, as they fail an attribute listing.
 fn decode_dimension_list<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
     raw: &attribute::RawAttribute,
-    (rank, name_by_address): (usize, &HashMap<u64, String>),
+    (rank, scales): (usize, &Scales),
     collections: &mut global_heap::Collections,
 ) -> Result<Axes, FieldglassError> {
-    match read_dimension_list(source, probe, raw, (rank, name_by_address), collections) {
+    match read_dimension_list(source, probe, raw, (rank, scales), collections) {
         Err(
             e @ (FieldglassError::Io(_)
             | FieldglassError::ShortRead { .. }
@@ -970,7 +1002,7 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
     raw: &attribute::RawAttribute,
-    (rank, name_by_address): (usize, &HashMap<u64, String>),
+    (rank, scales): (usize, &Scales),
     collections: &mut global_heap::Collections,
 ) -> Result<Vec<String>, FieldglassError> {
     let vlen = datatype::decode_vlen(&raw.datatype_bytes)?;
@@ -1029,10 +1061,22 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
         // reference, and read only that: many variables may name one large
         // object, and each would read all of it (#1569).
         let referenced = read_uint_le(&object.read_prefix(source, o)?, 0, o)?;
-        let name = name_by_address.get(&referenced).ok_or_else(|| {
-            FieldglassError::Parse(
-                "DIMENSION_LIST references an object that is not a known dimension scale".into(),
-            )
+        let name = scales.names.get(&referenced).ok_or_else(|| {
+            if scales.unread_for_version.contains(&referenced) {
+                // It, or its `CLASS`, is valid and in a version this build
+                // does not read, so whether it is a scale is not known; the
+                // file is not called damaged for it (#2260).
+                FieldglassError::UnsupportedSection(
+                    "DIMENSION_LIST references an object that is, or whose CLASS attribute \
+                     is, in a version this build does not read"
+                        .into(),
+                )
+            } else {
+                FieldglassError::Parse(
+                    "DIMENSION_LIST references an object that is not a known dimension scale"
+                        .into(),
+                )
+            }
         })?;
         names.push(name.clone());
     }
@@ -1156,12 +1200,15 @@ mod tests {
             },
             data,
         };
-        let names = HashMap::from([(SCALE, "x".to_string())]);
+        let scales = Scales {
+            names: HashMap::from([(SCALE, "x".to_string())]),
+            ..Scales::default()
+        };
         decode_dimension_list(
             source,
             &Hdf5Probe::new(0, 4, 8),
             &raw,
-            (1, &names),
+            (1, &scales),
             &mut global_heap::Collections::per_collection(),
         )
         .and_then(std::convert::identity)

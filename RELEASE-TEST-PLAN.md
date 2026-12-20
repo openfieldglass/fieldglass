@@ -2294,6 +2294,66 @@ last row 33.1° N); **`cf_projected_mappings.nc`** (see section 7).
 
 ---
 
+## 41. A BUFR file with other bytes before its message opens (#2245)
+
+`crates/fieldglass/tests/bulletin_leading_bytes.rs` opens both files below,
+a FORTRAN-blocked NCEP file and GRIB files with the same leading bytes
+through `Session::open` and `Session::open_source`, and holds the finding
+that names the bytes skipped. The extension doesn't show findings yet, so
+the only thing to see is that the file opens.
+
+**`F: crates/fieldglass/tests/fixtures/goes16_nm.bufr`**, NESDIS GOES-16
+winds with four octets between the heading and the message;
+**`srals3_eumetsat.bufr`**, EUMETSAT altimetry under a heading whose day is
+55.
+
+- [ ] **GOES-16 opens.** Open `goes16_nm.bufr` from the Explorer. It opens
+      on the `BUFR` page with *Message 0* of 461 subsets, and subset 0's
+      report shows in the table. Failure looks like an `Unknown` page or VS
+      Code's binary-file warning.
+- [ ] **EUMETSAT opens, and says what it lacks.** Open
+      `srals3_eumetsat.bufr`. It opens on the `BUFR` page with one message,
+      refused for a local table Fieldglass doesn't have (center 254, local
+      version 1). Failure looks like an `Unknown` page.
+
+---
+
+## 42. MeteoSwiss's ICON files are drawn, and DWD's edge fields name their own files (#2256, #2258)
+
+`crates/fieldglass/tests/unstructured_centers.rs` places MeteoSwiss's ICON-CH2
+constants through `Session`, probes the terrain height against eccodes at
+Zurich, Lugano and Jungfraujoch, and pins the refusals on DWD's edge
+midpoints (reference 3). `extension/src/test/suite/icon-placed.test.ts` and
+`unrenderable.test.ts` hold the extension's listing, row reasons and page
+note for both. What no test sees is the terrain drawn on a map and the note
+read in a theme.
+
+**`F: crates/fieldglass/tests/fixtures/icon_ch2_constants.grib2`**, four of
+the 17 messages of MeteoSwiss's ICON-CH2 horizontal constants: the terrain
+height, a field of zeros, CLON and CLAT, all on grid 2 (283,876 cells over
+the Alps and around them). For the edge check, make **`F: ~/edges.grib2`**,
+the ICON-D2 temperature with its reference number set to 3. From
+`crates/fieldglass-grib2/tests/fixtures/`, run
+`cp icon_d2_t_2m.grib2 ~/edges.grib2 && printf '\x03' | dd of=$HOME/edges.grib2 bs=1 seek=$((16+21+$(od -An -tu4 --endian=big -j37 -N4 icon_d2_t_2m.grib2)+18)) conv=notrunc`
+(§3 starts after §0's 16 bytes, §1's 21 and §2's length; its octet 19 is the
+reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
+
+- [ ] **priority** **The Alps are where they should be.** Open
+      `icon_ch2_constants.grib2`. Every row has a Render button and nothing
+      above the table asks for a grid. Render the terrain height (message 0):
+      the Alps run across southern Switzerland, the Po valley is low to
+      their south, and the field covers about 42° to 50.5° N and 1° W to
+      18° E. Probe Zurich: about 419 m. Failure looks like a "which aren't
+      open" note, or the terrain shifted or mirrored against the coastlines.
+- [ ] **An edge field names its ELAT and ELON.** Open `edges.grib2`. Above
+      the table: "A field in this file is on the edges of grid 47 (ICON-D2),
+      whose positions are in two other files, its ELAT and ELON.", then DWD's
+      `…/icon-d2/p/ELAT/` and `…/ELON/` folders as text. The row names ELAT
+      and ELON too. Failure looks like CLAT, CLON or "NetCDF" anywhere in the
+      note or the row.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
@@ -2317,6 +2377,21 @@ last row 33.1° N); **`cf_projected_mappings.nc`** (see section 7).
   `a_limit_past_four_gib_is_applied_as_given` and
   `a_limit_that_is_no_byte_count_is_refused` (`file_source.rs`) check the
   read limit, the decoded-size limit and every refused value.
+
+- **#2260, more HDF5, Zarr, classic NetCDF and GeoTIFF version fields follow
+  #1061's rule.** A change to the code an error carries, on files no sample
+  has: each needs one version byte changed by hand. The one thing a screen
+  shows is the note on a variable whose dimension scale has a `CLASS` in a
+  newer datatype version, or is itself left out for a newer version, which
+  now says "written in a version Fieldglass doesn't read" where it said
+  "damaged". The `version_tests` module in
+  `crates/fieldglass-netcdf/src/hdf5.rs` patches each HDF5 structure's
+  version in a committed fixture, and `a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged`
+  (`crates/fieldglass/tests/damaged_dimension_list.rs`) checks the note
+  through `Session`. The Zarr, classic NetCDF and GeoTIFF cases are
+  `an_array_documents_zarr_format_follows_the_edition_rule`,
+  `a_version_byte_follows_the_specification` and
+  `a_directory_version_of_0_is_damaged`.
 
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass
@@ -2355,6 +2430,15 @@ last row 33.1° N); **`cf_projected_mappings.nc`** (see section 7).
   `tests/node/conformance.mjs` and by `tests/node/zarr.mjs`. The BUFR page
   reads and draws through the twins too, and section 39 runs it by eye;
   `bufr-page-async.test.ts` covers a page closed while it reads.
+
+- **#2201, one `Session` operation for arrows, and `vectorsLonLat` in the
+  browser module.** The extension's arrows go through the new checks but
+  draw as before, and section 29 runs them by eye. The browser module has no
+  page that draws arrows. The checks, the frame and the pairing are tested by
+  `crates/fieldglass/tests/vectors_lonlat.rs` (an `x_wind` pair turned by the
+  Lambert convergence angle, refusals, the override) and by the suite's
+  `vectors` cases, which the Node addon's runner and
+  `tests/node/conformance.mjs` both replay.
 
 - **#2144, `wrong_addressing` errors name the JavaScript call.** API only: the
   extension never shows this error's text, since it asks `addressing` first.
@@ -2682,6 +2766,23 @@ last row 33.1° N); **`cf_projected_mappings.nc`** (see section 7).
   definitions. The manual check arrives with the extension's BUFR page
   (#1998).
 
+- **#2243, a BUFR file whose own tables define an empty sequence.** Only a
+  crafted file replicates an empty sequence by a huge count, and no sample
+  in this plan has one; a real file reads as before.
+  `crates/fieldglass-bufr/tests/local.rs` builds each case, a compressed
+  count of 2^63 for every delayed factor, nested delayed repetitions and
+  replications, fixed replications, and `expanded_descriptors` on a sequence
+  tree, and checks each is refused within a second. The fuzz seed
+  `empty_sequence.bufr` keeps the inputs.
+
+- **#2246, a BUFR element a file's tables make more than 64 bits wide.**
+  Only a hand-built DX tables message has one, and no fixture of a manual
+  pass does. `crates/fieldglass-bufr/tests/local.rs` builds a code table, a
+  flag table, 0 31 031 and the replication factor 0 31 001 at 100 bits, each
+  refused as unsupported naming the element in the listing and the subset
+  read, and reads each at 64 bits. The fuzz seed `wide_element.bufr` keeps
+  the inputs.
+
 - **A chunk B-tree read once per node** (#2126). Only a damaged or
   hand-built index has a node named twice or at the wrong level, and no
   fixture of a manual pass has one; a valid file reads as before.
@@ -2789,6 +2890,11 @@ last row 33.1° N); **`cf_projected_mappings.nc`** (see section 7).
   each `*Async` twin too, with a throwing proxy and a throwing getter, checks
   the exception is the caller's own, thrown, and then frees the handle and
   its fields; `zarr.mjs` and `fetchplan.mjs` do the Zarr and planner calls.
+
+- **#2244, the BUFR and EPSG notices in the extension's and the npm package's
+  NOTICE files.** The files are text, and
+  `crates/fieldglass/tests/third_party_notices.rs` holds each to its credits
+  and license texts and holds the list to the features each host builds.
 
 ## Recording the outcome
 

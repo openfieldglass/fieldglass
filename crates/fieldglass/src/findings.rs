@@ -306,7 +306,11 @@ impl Finding {
 /// its `7777` is there, and otherwise at the next `GRIB` found after its
 /// start, which the finding says. A field the build does not decode, such
 /// as a packing it has no decoder for, gives no finding: the file broke no
-/// rule. Bytes before, between or after the messages are a finding each.
+/// rule. Nor does a message whose sections state something the build does
+/// not read, such as a HEALPix ordering left to local use: it is stepped
+/// over to its end, the rest of it past that section is not checked, and
+/// the messages after it are read. Bytes before,
+/// between or after the messages are a finding each.
 ///
 /// The same checks as the session's, and the same caps: no message or field
 /// is read here that a session would not read.
@@ -325,8 +329,8 @@ pub fn validate_grib2(bytes: Vec<u8>) -> Result<Vec<Finding>, Error> {
         .collect())
 }
 
-/// Every rule this build's readers can cite in a [`Finding`], by
-/// [`id`](Rule::id), each once.
+/// Every rule this build's readers, and format detection, can cite in a
+/// [`Finding`], by [`id`](Rule::id), each once.
 ///
 /// The rule table ADR-0022 calls for: where a host looks up a finding's
 /// rule, and what `crates/fieldglass/schema/rules.json` records so the
@@ -339,7 +343,7 @@ pub fn rules() -> Vec<Rule> {
     out
 }
 
-/// Every rule this build's readers can cite, as the readers' statics.
+/// Every rule this build's readers and detection can cite, as their statics.
 fn statics() -> impl Iterator<Item = &'static fieldglass_core::Rule> {
     // Each reader's list, or none when its feature is off.
     #[cfg(feature = "geotiff")]
@@ -350,5 +354,10 @@ fn statics() -> impl Iterator<Item = &'static fieldglass_core::Rule> {
     let grib2 = fieldglass_grib2::RULES;
     #[cfg(not(feature = "grib2"))]
     let grib2: &[&fieldglass_core::Rule] = &[];
-    geotiff.iter().chain(grib2).copied()
+    // Detection's, in every build: it is core's, and opens every format.
+    fieldglass_core::DETECT_RULES
+        .iter()
+        .chain(geotiff)
+        .chain(grib2)
+        .copied()
 }

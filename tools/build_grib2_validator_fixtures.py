@@ -17,6 +17,8 @@ in `FIXTURES` below, each with the rule it breaks. The bases:
 - `png_eta_lambert.grib2`: PNG packing (template 5.41).
 - `multi_field_bitmap_254.grib2`: one message of three fields (FM 92 code form
   Note 4). Field 2 begins with §4 at 195.
+- `multi_field_repeat_4_7.grib2`: one message of two fields, the second a
+  repeat of §4 to §7. Field 2's §4 at 199, §5 at 233, §6 at 254.
 
 `first_field_base.grib2` is no fault: it is `bitmap_previous_missing.grib2`
 before the edit, which eccodes refuses, kept so its sections can be read off
@@ -26,7 +28,7 @@ Next to each fixture the script writes what the pinned eccodes CLI
 (`/usr/bin/grib_dump`, 2.34.1) makes of it: `<name>.grib_dump_O.txt`, the
 `grib_dump -O` output (octet offsets per key) with its exit status, which the
 tests read for where each section and key sits, and the same for the unedited
-bases R, P, I, H and G as `base_<name>.grib_dump_O.txt`.
+bases R, P, I, H, G and F as `base_<name>.grib_dump_O.txt`.
 
 Usage:  python3 tools/build_grib2_validator_fixtures.py
 """
@@ -87,6 +89,7 @@ P = "reduced_latlon_10deg.grib2"
 I = "ieee32_regular_latlon.grib2"
 M = "multi_field_bitmap_254.grib2"
 H = "healpix_n4_ring.grib2"
+F = "multi_field_repeat_4_7.grib2"
 G = "png_eta_lambert.grib2"
 
 
@@ -181,6 +184,26 @@ def fixtures() -> dict[str, bytes]:
     # with the PNG signature.
     g = base(G)
     out["data_packing"] = put(g, section_at(g, 7) + 5, b"XPNG")
+    # A message this build does not read, between two it does (#2266): H with
+    # its ordering (§3 octet 41, Code Table 3.12) 200, which the table
+    # reserves for local use, so the file may be valid. Around it, a message
+    # with a stale §5 count (repaired on open) and one whose point count is
+    # not Ni x Nj (refused at decode), so the test sees both were read.
+    h = base(H)
+    out["unread_between"] = (
+        put(r(), 155 + 5, u32(495))
+        + put(h, section_at(h, 3) + 40, bytes([200]))
+        + put(r(), 37 + 6, u32(495))
+    )
+    # grib2.section.length: §1 states 3 octets, fewer than its 5-octet
+    # header (#2268).
+    out["section_1_length_short"] = put(r(), 16, u32(3))
+    # grib2.section.repeat: F cut after field 2's §5, then `7777`, with §0's
+    # length set to the 258 bytes left, so field 2 reaches §8 where its §6
+    # belongs; then R, the next message read (#2268).
+    f = base(F)
+    cut = bytearray(f[:254]) + b"7777"
+    out["repeat_cut_short"] = put(cut, 8, u64(len(cut))) + r()
     # Not a faulty file: the first field of M as a message of its own, before
     # its bitmap indicator is changed, so eccodes can say where its sections
     # are.
@@ -218,7 +241,7 @@ def main() -> int:
         print(f"wrote {path.relative_to(ROOT)} ({len(data)} bytes)")
     # The unedited bases' dumps, for where the sections of a fixture eccodes
     # refuses sit: an edit changes no section's place.
-    for name in (R, P, I, H, G):
+    for name in (R, P, I, H, G, F):
         stem = name.removesuffix(".grib2")
         (OUT / f"base_{stem}.grib_dump_O.txt").write_text(
             dump(FIXTURES / name), encoding="utf-8"

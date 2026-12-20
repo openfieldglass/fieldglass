@@ -18,6 +18,22 @@ function grib2(name: string): Buffer {
   return Buffer.from(fs.readFileSync(path.join(CRATES, "fieldglass-grib2", "tests", "fixtures", name)));
 }
 
+/** DWD's ICON-D2 2 m temperature moved to reference 3, the edge midpoints
+ *  DWD's ELAT and ELON give the positions of (#2258). */
+function onEdges(): Buffer {
+  const b = grib2("icon_d2_t_2m.grib2");
+  // §3.101 octet 19: numberOfGridInReference.
+  b[gridSection(b) + 18] = 3;
+  return b;
+}
+
+/** The terrain height from MeteoSwiss's ICON-CH2 horizontal constants
+ *  (center 215), without the CLAT and CLON beside it in that file (#2256). */
+function meteoSwissHeight(): Buffer {
+  const b = Buffer.from(fs.readFileSync(path.join(CRATES, "fieldglass", "tests", "fixtures", "icon_ch2_constants.grib2")));
+  return b.subarray(0, Number(b.readBigUInt64BE(8)));
+}
+
 /** The §3 grid definition section of a one-message GRIB2 file. */
 function gridSection(b: Buffer): number {
   let at = 16;
@@ -49,6 +65,9 @@ interface Case {
   /** The one button the page offers for it, where it offers one: an ICON
    *  field's grid can be chosen (#1987). */
   button?: RegExp;
+  /** What the page's note on an ICON grid says (#2256, #2258), and the text
+   *  of each `<code>` in it: the folders where DWD publishes the files. */
+  page?: { says: RegExp; quoted: string[] };
 }
 
 const CASES: Case[] = [
@@ -121,6 +140,28 @@ const CASES: Case[] = [
     reason: /^the cell positions of grid 47 \(ICON-D2\) are in its CLAT and CLON files, which aren't open\. Run Fieldglass: Choose Grid File… to choose them, or the grid's NetCDF file, which holds them too\.$/,
     button: /<button type="button" class="choose-grid">/,
   },
+  {
+    name: "DWD's edge midpoints, whose positions are its ELAT and ELON (#2258)",
+    bytes: onEdges,
+    placement: "grid_unresolved",
+    reason: /^the positions of the edges of grid 47 \(ICON-D2\) are in its ELAT and ELON files, which aren't open\. Run Fieldglass: Choose Grid File… to choose them\.$/,
+    button: /<button type="button" class="choose-grid">/,
+    page: {
+      says: /^A field in this file is on the edges of grid 47 \(ICON-D2\), whose positions are in two other files, its ELAT and ELON\. DWD publishes them at https:\S+ and https:\S+\.$/,
+      quoted: ["https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/ELAT/", "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/ELON/"],
+    },
+  },
+  {
+    name: "another center's unstructured grid, with no DWD file names (#2256)",
+    bytes: meteoSwissHeight,
+    placement: "grid_unresolved",
+    reason: /^the positions of grid 2 \(ICON-CH2\) are in other files, which aren't open: its latitudes and longitudes \(GRIB2 parameters 0\/191\/1 and 0\/191\/2\)\. Run Fieldglass: Choose Grid File… to choose them\.$/,
+    button: /<button type="button" class="choose-grid">/,
+    page: {
+      says: /^A field in this file is on grid 2 \(ICON-CH2\), whose positions are in other files, its latitudes and longitudes \(GRIB2 parameters 0\/191\/1 and 0\/191\/2\)\.$/,
+      quoted: [],
+    },
+  },
 ];
 
 /** The note in the message's row, as text. */
@@ -143,6 +184,14 @@ suite("an unrenderable message names its reason (#1465)", () => {
         const reason = note.slice("Render not available: ".length);
         assert.match(reason, c.reason, `${c.name}: ${note}`);
         const buttons = editor.html().match(/<button[^>]*>/g) ?? [];
+        if (c.page) {
+          const html = editor.html();
+          const note = /<div class="grid-needed" role="note">\s*<p>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? "";
+          const said = note.replace(/<[^>]+>/g, "").replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+          assert.match(said, c.page.says, `${c.name}: ${said}`);
+          assert.deepStrictEqual([...note.matchAll(/<code>([^<]*)<\/code>/g)].map((m) => m[1]), c.page.quoted);
+          assert.ok(!said.includes("NetCDF"), "no grid file holds these");
+        }
         if (c.button) {
           assert.strictEqual(buttons.length, 1, buttons.join(" "));
           assert.match(buttons[0], c.button);

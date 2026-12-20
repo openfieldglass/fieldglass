@@ -432,6 +432,22 @@ impl Unread {
         self.notes(false).to_string()
     }
 
+    /// Whether the attribute `name` may have been left out for a message or
+    /// datatype version above the newest this build reads: valid, and not
+    /// read (#2260). So it is when `name` is named under that refusal, or
+    /// when the refusal left out an attribute whose own message version kept
+    /// its name unread. A version no edition defines is damage, and not this.
+    pub(crate) fn may_lack_for_newer_version(&self, name: &str) -> bool {
+        self.cuts.iter().any(|cut| {
+            !cut.partial
+                && matches!(
+                    cut.refusal,
+                    Refusal::Version(FieldglassError::UnsupportedSection(_))
+                )
+                && (cut.unnamed > 0 || cut.names.iter().any(|n| n == name))
+        })
+    }
+
     /// The names alone, for a caller that decides from them (#1687): those
     /// left out, those kept in part, and the count of unnamed ones, without
     /// the refusals.
@@ -1057,6 +1073,9 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
             "attribute info message too small".into(),
         ));
     }
+    // HDF5 file format specification 3.0, IV.A.2.v "The Attribute Info
+    // Message": only version 0 is defined.
+    super::check_version("attribute info message", body[0], 0, 0)?;
     let flags = body[1];
     let mut pos = 2usize;
     if flags & 0x01 != 0 {

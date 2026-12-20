@@ -826,8 +826,12 @@ fn addressing_detail(mode: &crate::Addressing, called: &str, instead: Option<&st
 }
 
 /// A `Session` method's name as JavaScript spells it: `decode_slice` is
-/// `decodeSlice` (ADR-0006).
+/// `decodeSlice` (ADR-0006). `lonlat` is two words in JavaScript:
+/// `vectors_lonlat` is `vectorsLonLat` (#2201).
 fn javascript_name(rust: &str) -> String {
+    if let Some(stem) = rust.strip_suffix("_lonlat") {
+        return javascript_name(stem) + "LonLat";
+    }
     let mut out = String::with_capacity(rust.len());
     let mut upper = false;
     for c in rust.chars() {

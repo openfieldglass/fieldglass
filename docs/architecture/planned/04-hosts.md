@@ -54,7 +54,11 @@ decision 1). Beyond the table, the browser module has the GPU path (`warp`,
 `palette`, `shaderValues`, …) over fields the page holds. The addon has the
 extension's map pipeline (`renderGrid`, `probePixel`, `projectContours`, …)
 over a memo, addressed by a target: a message index, a slice, or
-`{ a, b, op }`. No name means two operations. The browser's `probe` reads a
+`{ a, b, op }`. Arrows are the one drawing both hosts take the same request
+for: a `VectorPair` `{ u, v, over?, spacing?, componentFrame? }`, which the
+browser's `vectorsLonLat` answers in degrees and the addon's `projectVectors`
+in raster pixels, both through `Session::resolve_vector_pair`'s checks
+(#2201). No name means two operations. The browser's `probe` reads a
 point of a field, so the addon's pixel read is `probePixel`. Arguments are
 objects rather than positional runs, parameters are camelCase, bytes cross as
 `Uint8Array`, and no Rust doc link reaches either `.d.ts`.
@@ -73,11 +77,23 @@ The async layer (#1085) only adds to it:
 * `load(source, { signal })`, beside `open(bytes)`: the fetch done by the
   library, resolving to the same `Handle`. Still reserved, and not built.
 
-`{ signal }` follows the WHATWG standard: an already-aborted signal rejects
-with `signal.reason` before any argument is read, and an abort rejects with
-`signal.reason`. `tools/check_js_api.py` holds each twin's arguments to its
-synchronous call's, with `asyncOptions` last, and still fails `load` and any
-`*Async` name without a synchronous twin.
+Both hosts' twins keep one contract, stated on each host's `AsyncOptions`
+(#2261), and it promises nothing a browser host that moved the work into a
+Worker could not keep. A twin reads its arguments when it is called, and a
+refusal rejects rather than throws; an exception from the caller's own getter
+or proxy may be thrown rather than turned into a rejection. The contract
+covers arguments, not the object a method is called on. `{ signal }` follows
+the WHATWG standard: an already-aborted signal rejects at once with
+`signal.reason` before any other argument is refused, and an abort after the
+call returns, before it settles, rejects with `signal.reason`; work not yet
+started never runs, and work already started may stop early. When the promise
+settles is up to the host. The browser module's one exception: a value
+wasm-bindgen converts itself (a handle or field handle freed or not one, a
+number argument that can't be converted to a number) may throw rather than
+reject. `levels` is the method's own to read, after `asyncOptions`, so one it
+can't read rejects (#2276). `tools/check_js_api.py` holds
+each twin's arguments to its synchronous call's, with `asyncOptions` last, and
+still fails `load` and any `*Async` name without a synchronous twin.
 
 The two hosts differ in what an abort can reach. In the addon a twin runs as
 a napi `AsyncTask` on a libuv pool thread, on the handle the host opened, so
@@ -109,21 +125,23 @@ that has not started, which is why the flag is needed. The addon uses its own
 In the browser module the work runs on the page's one thread and can't be
 interrupted once started. A twin is an ordinary method that returns a
 promise, so it reads everything before it returns: first the parameters
-wasm-bindgen converts itself (a field handle, an index, a `levels` array; a
-freed field throws there, synchronously, whatever the signal), then
-`asyncOptions`, where an aborted signal rejects with `signal.reason`, then
-the option and request objects, as the synchronous method reads them. It
+wasm-bindgen converts itself (a field handle, an index; a freed field throws
+there, synchronously, whatever the signal), then `asyncOptions`, where an
+aborted signal rejects with `signal.reason`, then `levels` and the option and
+request objects, as the synchronous method reads them. It
 then waits one turn of the event loop and runs the call; an abort before the
-work starts rejects with `signal.reason` and the work never runs, and an
-abort after it started changes nothing. Its twins are `decodeAsync`,
+work starts rejects with `signal.reason` and the work never runs. Once
+started the work runs to its end, since no abort can land while it runs on
+the page's thread; that is how this host keeps the contract today, not part
+of it. Its twins are `decodeAsync`,
 `decodeSliceAsync`, `decodeLineAsync`, `decodeDisplayAsync`, `warpAsync`,
-`warpDisplayAsync`, `renderAsync`, `renderDisplayAsync`, `contoursAsync` and
-`contoursLonLatAsync`, and in the full entry `decodeWindowAsync` and the
-five BUFR reads' twins. The handle and each field hold their value behind a
-shared cell, and the call keeps its own reference: a `close()` while a twin
-waits empties the cell, so the call rejects with `closed`, and `free()`
-meanwhile lets go of the caller's reference only, so the call settles with
-its answer.
+`warpDisplayAsync`, `renderAsync`, `renderDisplayAsync`, `contoursAsync`,
+`contoursLonLatAsync` and `vectorsLonLatAsync`, and in the full entry
+`decodeWindowAsync` and the five BUFR reads' twins. The handle and each
+field hold their value behind a shared cell, and the call keeps its own
+reference: a `close()` while a twin waits empties the cell, so the call
+rejects with `closed`, and `free()` meanwhile lets go of the caller's
+reference only, so the call settles with its answer.
 
 The provider reaches the addon through one interface,
 `OffThread.run(handle, method, args, signal)` (`AsyncOffThread`), which

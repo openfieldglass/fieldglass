@@ -80,6 +80,28 @@ the source's grid at its reference time:
     5  v, the unweighted mean over 0-6h (4.12, code 0, as committed)
     6  u, member 1 (4.1)
 
+`uv_frames.grib2` is for the arrows operation (#2201), which reads the frame
+each message states its components in (Flag Table 3.3 bit 5, `0x08` in §3
+template 3.30 octet 47) and refuses a u on another grid than the map's. The
+source is the Lambert message `eta_lambert_msg0.grib2`, which states
+grid-relative components:
+
+    0  u, grid-relative (as committed)
+    1  v, grid-relative (as committed)
+    2  v, earth-relative (the bit cleared)
+    3  `regular_latlon_surface.grib2` as committed, on another grid
+
+`uv_lambert.nc` is the same for CF variables: a classic NetCDF file on a CF
+Lambert conformal grid, 3 x 4 cells of 1000 km, with one wind given twice,
+as `x_wind` / `y_wind` (`gx`, `gy`) along the grid's axes and as
+`eastward_wind` / `northward_wind` (`ue`, `vn`), and `far`, a 2 x 2 variable
+on axes of its own. `gx` and `ue` are 10 everywhere, `gy` and `vn` 0.
+`ut` and `vt` are `eastward_wind` / `northward_wind` at two time steps on
+the same grid: 10 and 0 at the first, 20 and 5 at the second, so a slice
+that reads the wrong step is seen. `up` and `vp` are `eastward_wind` /
+`northward_wind` of 1 on a latitude and longitude grid whose rows are 90, 0
+and -90, so two of its three rows are poles.
+
 `uv_steps.grib2` is for the pair the extension's Vectors row starts on
 (#2251): a GFS-shaped file of two forecast steps, +0h and +24h, in the order
 NCEP writes them (each step's planetary-boundary-layer winds before its 2 m
@@ -111,6 +133,7 @@ from __future__ import annotations
 
 import datetime
 import pathlib
+import struct
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GFS = ROOT / "crates/fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2"
@@ -119,6 +142,9 @@ MEMBER = ROOT / "crates/fieldglass-grib2/tests/fixtures/ensemble_member_4_1.grib
 DERIVED = ROOT / "crates/fieldglass-grib2/tests/fixtures/derived_max_4_12.grib2"
 ECMWF_MEMBERS = ROOT / "crates/fieldglass-grib1/tests/fixtures/ensemble_member_ecmwf.grib1"
 NCEP_MEMBERS = ROOT / "crates/fieldglass-grib1/tests/fixtures/ensemble_member_ncep.grib1"
+
+ETA = ROOT / "crates/fieldglass-grib2/tests/fixtures/eta_lambert_msg0.grib2"
+LATLON = ROOT / "crates/fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2"
 
 # A missing surface: the type, scale factor and value octets all ones.
 MISSING = (255, None, None)
@@ -302,6 +328,106 @@ def grib2_derived(source: bytes, number: int, code: int) -> bytes:
     return bytes(out)
 
 
+def grib2_frame(source: bytes, number: int, grid_relative: bool) -> bytes:
+    """The template 3.30 `source` as discipline-0 category-2 parameter
+    `number`, its resolution and component flags (§3 octet 47) stating
+    grid-relative components (Flag Table 3.3 bit 5, `0x08`) or not."""
+    msg = bytearray(grib2_as(source, 2, number))
+    s3 = grib2_section(msg, 3)
+    assert int.from_bytes(msg[s3 + 12 : s3 + 14], "big") == 30, "template 3.30"
+    msg[s3 + 46] = (msg[s3 + 46] | 0x08) if grid_relative else (msg[s3 + 46] & ~0x08)
+    return bytes(msg)
+
+
+def netcdf_classic(dims: list[tuple[str, int]], variables: list[tuple]) -> bytes:
+    """A classic (CDF-1) NetCDF file: `dims` as (name, length), and each
+    variable as (name, dimension ids, attributes, values), every value an
+    `NC_DOUBLE`, every attribute text or doubles. No global attributes."""
+
+    def name(out: bytearray, text: str) -> None:
+        raw = text.encode()
+        out += len(raw).to_bytes(4, "big") + raw
+        out += bytes(-len(out) % 4)
+
+    def attributes(out: bytearray, attrs: list[tuple[str, object]]) -> None:
+        out += (0x0C).to_bytes(4, "big") + len(attrs).to_bytes(4, "big")
+        for key, value in attrs:
+            name(out, key)
+            if isinstance(value, str):
+                out += (2).to_bytes(4, "big")  # NC_CHAR
+                name(out, value)
+            else:
+                out += (6).to_bytes(4, "big") + len(value).to_bytes(4, "big")  # NC_DOUBLE
+                for x in value:
+                    out += struct.pack(">d", x)
+
+    head = bytearray(b"CDF\x01") + bytes(4)
+    head += (0x0A).to_bytes(4, "big") + len(dims).to_bytes(4, "big")
+    for dim, length in dims:
+        name(head, dim)
+        head += length.to_bytes(4, "big")
+    head += bytes(8)  # no global attributes
+    head += (0x0B).to_bytes(4, "big") + len(variables).to_bytes(4, "big")
+    begins = []
+    for var, ids, attrs, values in variables:
+        name(head, var)
+        head += len(ids).to_bytes(4, "big")
+        for d in ids:
+            head += d.to_bytes(4, "big")
+        attributes(head, attrs)
+        head += (6).to_bytes(4, "big") + (len(values) * 8).to_bytes(4, "big")
+        begins.append(len(head))
+        head += bytes(4)
+    data, at = bytearray(), len(head)
+    for (_, _, _, values), slot in zip(variables, begins):
+        head[slot : slot + 4] = at.to_bytes(4, "big")
+        for x in values:
+            data += struct.pack(">d", x)
+        at += len(values) * 8
+    return bytes(head + data)
+
+
+def uv_lambert() -> bytes:
+    """`uv_lambert.nc`: see the module docstring."""
+
+    def wind(standard: str) -> list[tuple[str, object]]:
+        return [("standard_name", standard), ("units", "m s-1"), ("grid_mapping", "crs")]
+
+    along_x, zero = [10.0] * 12, [0.0] * 12
+    return netcdf_classic(
+        [("y", 3), ("x", 4), ("y2", 2), ("x2", 2), ("t", 2), ("lat", 3), ("lon", 4)],
+        [
+            ("x", [1], [("standard_name", "projection_x_coordinate"), ("units", "m")], [0.0, 1.0e6, 2.0e6, 3.0e6]),
+            ("y", [0], [("standard_name", "projection_y_coordinate"), ("units", "m")], [0.0, 1.0e6, 2.0e6]),
+            (
+                "crs",
+                [],
+                [
+                    ("grid_mapping_name", "lambert_conformal_conic"),
+                    ("standard_parallel", [33.0, 45.0]),
+                    ("longitude_of_central_meridian", [-97.0]),
+                    ("latitude_of_projection_origin", [40.0]),
+                    ("false_easting", [500_000.0]),
+                    ("false_northing", [300_000.0]),
+                    ("earth_radius", [6_371_229.0]),
+                ],
+                [0.0],
+            ),
+            ("gx", [0, 1], wind("x_wind"), along_x),
+            ("gy", [0, 1], wind("y_wind"), zero),
+            ("ue", [0, 1], wind("eastward_wind"), along_x),
+            ("vn", [0, 1], wind("northward_wind"), zero),
+            ("far", [2, 3], [("units", "m s-1")], [0.0, 1.0, 2.0, 3.0]),
+            ("ut", [4, 0, 1], wind("eastward_wind"), along_x + [20.0] * 12),
+            ("vt", [4, 0, 1], wind("northward_wind"), zero + [5.0] * 12),
+            ("lat", [5], [("standard_name", "latitude"), ("units", "degrees_north")], [90.0, 0.0, -90.0]),
+            ("lon", [6], [("standard_name", "longitude"), ("units", "degrees_east")], [0.0, 90.0, 180.0, 270.0]),
+            ("up", [5, 6], [("standard_name", "eastward_wind"), ("units", "m s-1")], [1.0] * 12),
+            ("vp", [5, 6], [("standard_name", "northward_wind"), ("units", "m s-1")], [1.0] * 12),
+        ],
+    )
+
+
 def main() -> None:
     gfs = GFS.read_bytes()
     (OUT / "uv_pairs.grib2").write_bytes(
@@ -404,6 +530,17 @@ def main() -> None:
         + grib1_at(ecmwf, 166, (1, 5), 0)
         + grib1_at(ecmwf, 166, (255, 0), 0)
     )
+    # The Lambert source states grid-relative components; the latitude and
+    # longitude one is on another grid.
+    eta = ETA.read_bytes()
+    assert eta[grib2_section(eta, 3) + 46] & 0x08, "grid-relative as committed"
+    (OUT / "uv_frames.grib2").write_bytes(
+        grib2_frame(eta, 2, True)
+        + grib2_frame(eta, 3, True)
+        + grib2_frame(eta, 3, False)
+        + LATLON.read_bytes()
+    )
+    (OUT / "uv_lambert.nc").write_bytes(uv_lambert())
 
 
 if __name__ == "__main__":

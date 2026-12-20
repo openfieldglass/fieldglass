@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use fieldglass_core::cf::SlicePlacement;
-use fieldglass_core::{Format as CoreFormat, GridGeometry, GridIndex, detect_from_bytes};
+use fieldglass_core::{Format as CoreFormat, GridGeometry, GridIndex};
 #[cfg(feature = "render")]
 use fieldglass_core::{LonLatBox, Resampling, SourceGrid, TargetRaster, colormap::Palette, warp};
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
@@ -513,6 +513,10 @@ pub struct Session {
     /// placement built over each (ADR-0019, #420).
     #[cfg(feature = "grib2")]
     grids: unstructured::UnstructuredGrids,
+    /// What detection read past to find the container (#2245): a GRIB or
+    /// BUFR message after bytes that are not bulletin framing. Listed first
+    /// in [`Session::findings`].
+    detected: Vec<fieldglass_core::Finding>,
 }
 
 /// The nearest-point index of one reduced grid, kept between probes (#1796).
@@ -1111,20 +1115,21 @@ fn build_field(
     }
 }
 
-/// Enough for [`detect_from_bytes`] to tell a GRIB edition (`"GRIB"` plus
-/// the edition octet): what [`Session::open_message_at`] reads at its offset,
+/// Enough for [`detect_from_bytes`](fieldglass_core::detect_from_bytes) to
+/// tell a GRIB edition (`"GRIB"` plus the edition octet): what [`Session::open_message_at`] reads at its offset,
 /// and not the file (#709).
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 const DETECT_PREFIX: usize = 8;
 
-/// The container `source` holds, from its first bytes: what
-/// [`Session::open_source`] and `Session::attach_grid_source` open by.
+/// The container `source` holds, from its first bytes, and what detection
+/// read past to find it: what [`Session::open_source`] and
+/// `Session::attach_grid_source` open by.
 ///
-/// `fieldglass_core::detect_from_source`: the answer `detect_from_bytes`
-/// gives on the first `DETECT_WINDOW` bytes, read as eight bytes, the HDF5
-/// signature's few offsets (#936), and the whole window only when those eight
-/// bytes may start WMO bulletin framing (#1998). A source shorter than eight
-/// bytes says "no container" instead of "short read".
+/// `fieldglass_core::detection_from_source`: the answer `detect_from_bytes`
+/// gives on the whole source, read as eight bytes, the HDF5 signature's few
+/// offsets (#936), and then the window when neither matched (#1998, #2245).
+/// A source shorter than eight bytes says "no container" instead of "short
+/// read".
 #[cfg(any(
     feature = "grib1",
     feature = "grib2",
@@ -1132,8 +1137,8 @@ const DETECT_PREFIX: usize = 8;
     feature = "geotiff",
     feature = "bufr"
 ))]
-fn detect_source(source: &Bytes) -> Result<CoreFormat, Error> {
-    Ok(fieldglass_core::detect_from_source(source)?)
+fn detect_source(source: &Bytes) -> Result<fieldglass_core::Detection, Error> {
+    Ok(fieldglass_core::detection_from_source(source)?)
 }
 
 /// One slice's placement: the grid, its storage order, and its raster shape.
@@ -1648,6 +1653,77 @@ pub fn vector_pairing_of(source: &dyn ArraySource, u: u32, v: u32) -> Result<Vec
     let (u, v) = (standard_name(u)?, standard_name(v)?);
     Ok(fieldglass_core::vector_pair::pairing_of_standard_names(u.as_deref(), v.as_deref()).into())
 }
+
+/// What variable `name` of `source` states about its components' frame, for
+/// [`Session::vector_frame`] (#2199).
+///
+/// Two attributes can state it. A CF `standard_name` does by its name
+/// (`x_wind` along the grid, `eastward_wind` east and north), and a
+/// `GRIB_uvRelativeToGrid` of `0` or `1` does as the GRIB flag it was copied
+/// from: cfgrib writes it on every variable it converts, and names a u
+/// component `eastward_wind` from the parameter alone, whichever way the
+/// components run. So the GRIB attribute is the more specific of the two and
+/// is followed where they disagree, with both named in the note. A
+/// `GRIB_uvRelativeToGrid` that is not a single `0` or `1` states nothing,
+/// and the note says it was not read.
+///
+/// With neither, a variable of a WRF file (one whose global `MAP_PROJ` names a
+/// projection Fieldglass places) runs along the model grid: WRF writes `U`,
+/// `V`, `U10` and `V10` that way, with no `standard_name`, and gives
+/// `COSALPHA` and `SINALPHA` for turning them to east and north.
+#[cfg(all(
+    any(feature = "render", feature = "analysis"),
+    any(feature = "netcdf", feature = "zarr", feature = "geotiff")
+))]
+fn variable_frame(source: &dyn ArraySource, name: &str) -> crate::align::FrameStatement {
+    use crate::ComponentFrame;
+    use crate::align::FrameStatement;
+    let array = source.array(name);
+    let read = |key: &str| array.and_then(|d| attribute(&d.attributes, key));
+    let by_name = read("standard_name")
+        .and_then(AttributeValue::text)
+        .and_then(|s| ComponentFrame::of_standard_name(s.trim()));
+    let flag = read(GRIB_UV_RELATIVE_TO_GRID);
+    let by_flag = flag.and_then(|value| match value.numbers() {
+        [f] if *f == 0.0 => Some(ComponentFrame::EarthRelative),
+        [f] if *f == 1.0 => Some(ComponentFrame::GridRelative),
+        _ => None,
+    });
+    let frame_words = |f: ComponentFrame| match f {
+        ComponentFrame::EarthRelative => "east and north",
+        ComponentFrame::GridRelative => "along the grid's axes",
+    };
+    let mut statement = FrameStatement::stated(by_flag.or(by_name));
+    statement.repair = match (flag, by_flag, by_name) {
+        (_, Some(f), Some(n)) if f != n => Some(format!(
+            "its standard_name says {}, and its {GRIB_UV_RELATIVE_TO_GRID} says {}; \
+             the GRIB flag is followed.",
+            frame_words(n),
+            frame_words(f)
+        )),
+        (Some(_), None, _) => Some(format!(
+            "its {GRIB_UV_RELATIVE_TO_GRID} is not 0 or 1, and is not read."
+        )),
+        _ => None,
+    };
+    if statement.stated.is_none()
+        && fieldglass_core::cf::resolvers::wrf_map_proj(&source.group().attributes).is_some()
+    {
+        statement.convention = Some((
+            ComponentFrame::GridRelative,
+            "WRF writes its winds along the model grid",
+        ));
+    }
+    statement
+}
+
+/// The attribute cfgrib copies the GRIB flag for grid-relative components
+/// to: GRIB1 GDS octet 17 and GRIB2 Flag Table 3.3, bit 5.
+#[cfg(all(
+    any(feature = "render", feature = "analysis"),
+    any(feature = "netcdf", feature = "zarr", feature = "geotiff")
+))]
+const GRIB_UV_RELATIVE_TO_GRID: &str = "GRIB_uvRelativeToGrid";
 
 /// Whether variables `u` and `v` of `source` are held at one level and time,
 /// and at one ensemble member (`run` and `derived_forecast` are `None` there today) — the implementation behind [`Session::vector_mismatch`] for a
@@ -3195,8 +3271,17 @@ impl Session {
     /// [`SourceFormat::Zarr`], addressed by variables. The store may sit at
     /// the archive's root, as zarr-python's `ZipStore` writes it, or in one
     /// folder, as zipping a `.zarr` folder leaves it.
+    ///
+    /// A GRIB or BUFR message found after bytes that are not bulletin
+    /// framing names the format, as a repair, and [`Session::findings`]
+    /// names the bytes read past (#2245). The reader then reads the file as
+    /// any other of that format, so a broken section 0 in front of the
+    /// message can still make it refuse.
     pub fn open(bytes: Vec<u8>) -> Result<Self, Error> {
-        Self::from_detected(detect_from_bytes(&bytes), Box::new(bytes))
+        let detection = fieldglass_core::detection_from_bytes(&bytes);
+        let mut session = Self::from_detected(detection.format(), Box::new(bytes))?;
+        session.detected = detection.into_findings();
+        Ok(session)
     }
 
     /// The reader a detected format asks for, over a source.
@@ -3323,6 +3408,7 @@ impl Session {
             reduced_hover: ReducedHover::default(),
             #[cfg(feature = "grib2")]
             grids: unstructured::UnstructuredGrids::default(),
+            detected: Vec::new(),
         })
     }
 
@@ -3338,13 +3424,15 @@ impl Session {
     /// [ADR-0006] exists to prevent.
     ///
     /// The format is detected from the first eight bytes, which is all
-    /// [`detect_from_bytes`] needs to tell a GRIB edition or a classic NetCDF
-    /// file; an HDF5 signature after a userblock is looked for at the few
-    /// offsets it may sit at. Only when none of those match, and the eight
-    /// bytes may start WMO bulletin framing, are the first
+    /// [`detect_from_bytes`](fieldglass_core::detect_from_bytes) needs to
+    /// tell a GRIB edition or a classic NetCDF file; an HDF5 signature after a userblock is looked for at the few
+    /// offsets it may sit at. Only when none of those match are the first
     /// [`DETECT_WINDOW`](fieldglass_core::DETECT_WINDOW) bytes read, for a
-    /// GRIB or BUFR message behind a bulletin heading. Opening costs those
-    /// small reads and not the file.
+    /// GRIB or BUFR message behind a bulletin heading or other bytes, and then
+    /// four bytes where each section 0 after other bytes says its message ends. The
+    /// first that ends on `7777` names the format, as a repair, which
+    /// [`Session::findings`] names (#2245). Opening costs those small reads
+    /// and not the file.
     ///
     /// # Files, not stores
     ///
@@ -3388,8 +3476,10 @@ impl Session {
     ))]
     pub fn open_source<S: ByteSource + Send + Sync + 'static>(source: S) -> Result<Self, Error> {
         let source: Bytes = Box::new(source);
-        let format = detect_source(&source)?;
-        Self::from_detected(format, source)
+        let detection = detect_source(&source)?;
+        let mut session = Self::from_detected(detection.format(), source)?;
+        session.detected = detection.into_findings();
+        Ok(session)
     }
 
     /// Open the single message at `offset` in `source`, without scanning for it.
@@ -3421,7 +3511,7 @@ impl Session {
         // index points into an archive whose first bytes may be another
         // message, another edition, or not a message at all.
         let head = read_head(&source, offset, DETECT_PREFIX)?;
-        let format = detect_from_bytes(&head);
+        let format = fieldglass_core::detect_from_bytes(&head);
         drop(head);
         let reader = match format {
             #[cfg(feature = "grib1")]
@@ -3439,6 +3529,7 @@ impl Session {
             reduced_hover: ReducedHover::default(),
             #[cfg(feature = "grib2")]
             grids: unstructured::UnstructuredGrids::default(),
+            detected: Vec::new(),
         })
     }
 
@@ -3483,6 +3574,7 @@ impl Session {
             reduced_hover: ReducedHover::default(),
             #[cfg(feature = "grib2")]
             grids: unstructured::UnstructuredGrids::default(),
+            detected: Vec::new(),
         })
     }
 
@@ -4376,15 +4468,18 @@ impl Session {
     /// [`Finding`](crate::Finding) with the rule it broke, where, and what the
     /// reader did (ADR-0022, #2003).
     ///
-    /// Today that is a GeoTIFF's problems (`fieldglass_geotiff::Problem`):
-    /// a tag ignored or repaired, an IFD chain ended, byte counts computed,
-    /// entries or GeoKeys out of order; and a GRIB2 file's repairs: bytes
-    /// outside any message, a stale count of values, a template number its
-    /// code table reserves (#2004), including those met decoding a field so
-    /// far. Every other format returns an empty list until its reader reports
-    /// findings, which ADR-0022 schedules format by format; an empty list
-    /// does not yet mean the file broke no rule. A GRIB2 file's refusals are
-    /// `validate_grib2`'s (not linked: it is behind the `grib2` feature).
+    /// Today that is, first, what detection read past to find the
+    /// container: a GRIB or BUFR message after bytes that are not bulletin
+    /// framing, opened as a repair (`gts.message.start`, #2245). Then a
+    /// GeoTIFF's problems (`fieldglass_geotiff::Problem`): a tag ignored or
+    /// repaired, an IFD chain ended, byte counts computed, entries or
+    /// GeoKeys out of order; and a GRIB2 file's repairs: bytes outside any
+    /// message, a stale count of values, a template number its code table
+    /// reserves (#2004), including those met decoding a field so far. Every
+    /// other reader adds nothing until it reports findings, which ADR-0022
+    /// schedules format by format; an empty list does not yet mean the file
+    /// broke no rule. A GRIB2 file's refusals are `validate_grib2`'s (not
+    /// linked: it is behind the `grib2` feature).
     ///
     /// In the order the reader met them, and at most
     /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of one rule's
@@ -4393,7 +4488,7 @@ impl Session {
     /// [`Finding::unlisted`](crate::Finding::unlisted). Built when asked,
     /// from what the reader kept on open. **Never an error.**
     pub fn findings(&self) -> Vec<crate::Finding> {
-        match &self.reader {
+        let read: Vec<crate::Finding> = match &self.reader {
             #[cfg(feature = "grib1")]
             Reader::Grib1(_) => Vec::new(),
             #[cfg(feature = "grib2")]
@@ -4405,7 +4500,12 @@ impl Session {
             Reader::Arrays(a) => findings_of(a.source.as_ref()),
             #[cfg(feature = "bufr")]
             Reader::Bufr(_) => Vec::new(),
-        }
+        };
+        self.detected
+            .iter()
+            .map(crate::Finding::from)
+            .chain(read)
+            .collect()
     }
 
     /// The variables a caller can decode a slice of.
@@ -4488,6 +4588,107 @@ impl Session {
                 "report_elements",
             )),
         }
+    }
+
+    /// The frame arrows from fields `u` and `v` are drawn in, and what it
+    /// rests on (#2199): what `render::VectorOptions::component_frame` takes,
+    /// and what a host says beside the arrows.
+    ///
+    /// `u` and `v` are addressed as [`Self::vector_pairing`]'s are. Each
+    /// field's own frame is read from what the file states:
+    ///
+    /// * a GRIB message, from its resolution flag (GRIB1 GDS octet 17, GRIB2
+    ///   Flag Table 3.3, bit 5), [`MessageInfo::component_frame`];
+    /// * a NetCDF or Zarr variable, from a `GRIB_uvRelativeToGrid` attribute
+    ///   of `0` or `1`, which cfgrib copies from the GRIB flag, and from its
+    ///   CF `standard_name` (`x_wind` along the grid, `eastward_wind` east and
+    ///   north). cfgrib names a u component `eastward_wind` from its parameter
+    ///   alone, so where the two disagree the GRIB attribute is followed and
+    ///   [`VectorFrame::note_on`](crate::VectorFrame::note_on) says so
+    ///   ([`FrameBasis::Repaired`](crate::FrameBasis::Repaired)).
+    ///
+    /// A pair that states two different frames is refused, as
+    /// [`component_frame`](crate::component_frame) refuses it, and a field
+    /// that states none takes its partner's. Where neither states one, a
+    /// variable of a WRF file (one whose global `MAP_PROJ` names a projection
+    /// Fieldglass places) is read along the model grid, which is how WRF
+    /// writes its winds ([`FrameBasis::Convention`](crate::FrameBasis::Convention)),
+    /// and anything else as east and north
+    /// ([`FrameBasis::Unstated`](crate::FrameBasis::Unstated)). Unless a
+    /// frame is requested, both say so in
+    /// [`VectorFrame::note_on`](crate::VectorFrame::note_on) on a grid where
+    /// the two frames draw different arrows. `requested`, when given,
+    /// replaces the frame and leaves the basis as the file has it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoSuchMessage`] when either index is past the end of the
+    /// messages or the variables, and [`Error::Unsupported`] when the two
+    /// state different frames.
+    #[cfg(any(feature = "render", feature = "analysis"))]
+    #[cfg_attr(
+        not(any(
+            feature = "grib1",
+            feature = "grib2",
+            feature = "netcdf",
+            feature = "zarr",
+            feature = "geotiff"
+        )),
+        allow(unused_variables)
+    )]
+    pub fn vector_frame(
+        &self,
+        u: u32,
+        v: u32,
+        requested: Option<crate::ComponentFrame>,
+    ) -> Result<crate::VectorFrame, Error> {
+        match &self.reader {
+            #[cfg(feature = "grib1")]
+            Reader::Grib1(_) => self.message_vector_frame(u, v, requested),
+            #[cfg(feature = "grib2")]
+            Reader::Grib2(_) => self.message_vector_frame(u, v, requested),
+            #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+            Reader::Arrays(a) => {
+                let source = a.source.as_ref();
+                let vars = renderable_arrays(source.group());
+                let read = |index: u32| -> Result<(String, crate::align::FrameStatement), Error> {
+                    let var = vars.get(index as usize).ok_or(Error::NoSuchMessage {
+                        index,
+                        count: u32::try_from(vars.len()).unwrap_or(u32::MAX),
+                    })?;
+                    Ok((var.name.clone(), variable_frame(source, &var.name)))
+                };
+                let (u, v) = (read(u)?, read(v)?);
+                crate::VectorFrame::resolve((&u.1, &v.1), (&u.0, &v.0), requested)
+            }
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "vector_frame",
+                "report_elements",
+            )),
+        }
+    }
+
+    /// [`Self::vector_frame`] for a message container, whose messages each
+    /// state their frame or none.
+    #[cfg(all(
+        any(feature = "render", feature = "analysis"),
+        any(feature = "grib1", feature = "grib2")
+    ))]
+    fn message_vector_frame(
+        &self,
+        u: u32,
+        v: u32,
+        requested: Option<crate::ComponentFrame>,
+    ) -> Result<crate::VectorFrame, Error> {
+        use crate::align::FrameStatement;
+        let read = |index: u32| -> Result<(String, FrameStatement), Error> {
+            let stated = self.message(index)?.component_frame();
+            Ok((format!("message {index}"), FrameStatement::stated(stated)))
+        };
+        let (u, v) = (read(u)?, read(v)?);
+        crate::VectorFrame::resolve((&u.1, &v.1), (&u.0, &v.0), requested)
     }
 
     /// [`Self::vector_pairing`] for a message container.
@@ -6095,7 +6296,7 @@ pub(crate) fn nearest_cell(
 /// The field as `core`'s own `Option`-per-cell shape, which the contour and
 /// warp kernels consume. One allocation, at the boundary, rather than a branch
 /// per element inside them.
-#[cfg(feature = "analysis")]
+#[cfg(any(feature = "analysis", feature = "render"))]
 fn optional_values(field: &Field) -> Vec<Option<f64>> {
     (0..field.mask.len())
         .map(|k| (field.mask[k] == 1).then(|| field.values.get(k)).flatten())
@@ -7555,6 +7756,7 @@ mod tests {
             reduced_hover: ReducedHover::default(),
             #[cfg(feature = "grib2")]
             grids: unstructured::UnstructuredGrids::default(),
+            detected: Vec::new(),
         }
     }
 
@@ -8316,6 +8518,13 @@ pub use features::{
     ReportElements, ReportEntry, ReportMessage, ReportRefusal, ReportTime, ReportValue,
     SkippedReports,
 };
+
+// Arrows from two fields over an optional third (#2201): the checks, the
+// component frame and the pairing every host asks in one order.
+#[cfg(feature = "render")]
+mod vectors;
+#[cfg(feature = "render")]
+pub use vectors::{GridField, LonLatVectors, ResolvedVectorPair, VectorPair};
 
 // Coordinates for GRIB2 §3.101 grids, which carry none (ADR-0019, #420).
 #[cfg(feature = "grib2")]

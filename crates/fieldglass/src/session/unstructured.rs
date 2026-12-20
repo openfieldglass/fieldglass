@@ -4,8 +4,9 @@
 //!
 //! A §3.101 message names its grid by four numbers and states no position.
 //! DWD publishes each grid's cell centers as two more messages on the same
-//! grid, CLAT and CLON (parameters 0/191/1 and 0/191/2). This module finds
-//! them, in the order ADR-0019 D2 gives:
+//! grid, CLAT and CLON (parameters 0/191/1 and 0/191/2), and MeteoSwiss puts
+//! them in the file of its grid's other constants. This module finds them, in
+//! the order ADR-0019 D2 gives:
 //!
 //! 1. CLAT and CLON messages in the session's own file;
 //! 2. CLAT and CLON a host hands to [`Session::attach_grid`], or the cell
@@ -16,9 +17,12 @@
 //! `uuidOfHGrid`, `numberOfGridUsed`, `numberOfGridInReference` and the point
 //! count. DWD's edge midpoints (`ELAT`) share the first two with the cell
 //! centers and differ in the other two, so a key on fewer would place a field
-//! on the wrong points without an error. Coordinates are read only from DWD
-//! (center 78) in this release: ECMWF names the same parameters on its ocean
-//! grids, with a numbering of its own.
+//! on the wrong points without an error. The key decides every pairing, so a
+//! latitude and longitude message on §3.101 is read from any center (owner
+//! decision on #2256): WMO defines 0/191/1 and 0/191/2, and ECMWF's ocean
+//! grids, which number their point sets their own way, pair by the same key.
+//! A grid NetCDF file is read only for DWD's grids, whose numbering of a
+//! grid's point sets it assumes.
 //!
 //! Once a grid has both halves, its cell centers become a
 //! [`SpatialIndex`](fieldglass_core::SpatialIndex), and the placement over it
@@ -42,9 +46,12 @@ use crate::api::{
 };
 use crate::error::Error;
 
-/// DWD's center number, the one center whose 0/191/1 and 0/191/2 are read as
-/// coordinates in this release (ADR-0019 D3).
+/// DWD's center number: a grid NetCDF file is read only for its grids
+/// (ADR-0019 D3).
 const CENTRE_DWD: u16 = 78;
+
+/// MeteoSwiss's center number, for the names of its ICON grids.
+const CENTRE_METEOSWISS: u16 = 215;
 
 /// How far past a pole a latitude may read and still be taken as the pole's
 /// side of it: more than the packing error of a 16-bit CLAT (under a
@@ -133,24 +140,36 @@ pub(super) fn info(centre: u16, gds: &GridDefinitionSection) -> Option<Unstructu
         number_of_grid_in_reference: grid.number_of_grid_in_reference(),
         points: grid.points(),
         model: model(centre, &grid).map(str::to_string),
+        originating_centre_code: centre,
     })
 }
 
-/// The ICON grids DWD's open data publishes on template 3.101: the grid
-/// number, its cell count, and one model DWD runs on it, named as that
-/// model's folder under `https://opendata.dwd.de/weather/nwp/v1/m/` is,
-/// uppercased. Read from section 3 of one CLAT in each model's folder on
-/// 2026-12-17 (#2209): every one is center 78, reference 1. Other runs share
-/// these grids and the name of the one listed: ICON-ART and ICON-ART-EPS
-/// run on 39 (the same UUID as ICON-EPS), ICON-ART-EU-EPS on 61, ICON-D2-EPS,
-/// ICON-D2-RUC and ICON-D2-RUC-EPS on 47, and AICON on 26.
-const DWD_GRIDS: [(u32, u32, &str); 6] = [
-    (26, 2_949_120, "ICON"),
-    (39, 1_310_720, "ICON-EPS"),
-    (47, 542_040, "ICON-D2"),
-    (61, 1_013_404, "ICON-ART-EU"),
-    (62, 768_608, "ICON-EU"),
-    (63, 342_428, "ICON-EU-EPS"),
+/// The ICON grids the open data of DWD and MeteoSwiss publish on template
+/// 3.101: the center, the grid number, its cell count, and one model the
+/// center runs on it.
+///
+/// DWD's are named as that model's folder under
+/// `https://opendata.dwd.de/weather/nwp/v1/m/` is, uppercased, and were read
+/// from section 3 of one CLAT in each model's folder on 2026-12-17 (#2209):
+/// every one is reference 1. Other runs share these grids and the name of the
+/// one listed: ICON-ART and ICON-ART-EPS run on 39 (the same UUID as
+/// ICON-EPS), ICON-ART-EU-EPS on 61, ICON-D2-EPS, ICON-D2-RUC and
+/// ICON-D2-RUC-EPS on 47, and AICON on 26.
+///
+/// MeteoSwiss's were read from section 3 of the CLAT in each model's
+/// horizontal constants, in the STAC collections
+/// `ch.meteoschweiz.ogd-forecasting-icon-ch1` and `-icon-ch2`, on 2026-12-17
+/// (#2256): reference 1, and named as the owner chose, without the `-EPS` of
+/// the collection's title.
+const NAMED_GRIDS: [(u16, u32, u32, &str); 8] = [
+    (CENTRE_DWD, 26, 2_949_120, "ICON"),
+    (CENTRE_DWD, 39, 1_310_720, "ICON-EPS"),
+    (CENTRE_DWD, 47, 542_040, "ICON-D2"),
+    (CENTRE_DWD, 61, 1_013_404, "ICON-ART-EU"),
+    (CENTRE_DWD, 62, 768_608, "ICON-EU"),
+    (CENTRE_DWD, 63, 342_428, "ICON-EU-EPS"),
+    (CENTRE_METEOSWISS, 1, 1_147_980, "ICON-CH1"),
+    (CENTRE_METEOSWISS, 2, 283_876, "ICON-CH2"),
 ];
 
 /// The model the originating center runs on `grid`, where this build knows
@@ -161,27 +180,23 @@ const DWD_GRIDS: [(u32, u32, &str); 6] = [
 /// another of a grid's point sets, such as its edges, has a count of its own
 /// and is named by the number.
 fn model(centre: u16, grid: &UnstructuredGrid) -> Option<&'static str> {
-    if centre != CENTRE_DWD {
-        return None;
-    }
-    DWD_GRIDS
+    NAMED_GRIDS
         .iter()
-        .find(|(number, cells, _)| {
-            *number == grid.number_of_grid_used()
+        .find(|(of, number, cells, _)| {
+            *of == centre
+                && *number == grid.number_of_grid_used()
                 && (grid.number_of_grid_in_reference() != 1 || *cells == grid.points())
         })
-        .map(|(_, _, name)| *name)
+        .map(|(_, _, _, name)| *name)
 }
 
-/// The coordinate message `msg` is, when it is one this release reads: a
-/// §3.101 CLAT or CLON from DWD.
+/// The coordinate message `msg` is, when it is one: a §3.101 latitude
+/// (0/191/1) or longitude (0/191/2), from any center. The grid key decides
+/// which fields it places (owner decision on #2256).
 fn coordinate_of(
     msg: &fieldglass_grib2::Grib2Message,
 ) -> Option<(UnstructuredAxis, UnstructuredGrid)> {
     let c = msg.unstructured_coordinate()?;
-    if msg.ids().centre != CENTRE_DWD {
-        return None;
-    }
     let axis = match c.axis {
         UnstructuredAxis::Latitude => UnstructuredAxis::Latitude,
         UnstructuredAxis::Longitude => UnstructuredAxis::Longitude,
@@ -218,33 +233,32 @@ fn coordinate_values(
     let present = present_points(reader, msg, grid.points())?;
     if present == 0 {
         return Err(Error::decode(format!(
-            "the {} message's bitmap marks none of its {} points present, so it gives no \
-             position",
-            axis_name(axis),
+            "{}'s bitmap marks none of its {} points present, so it gives no position",
+            message_name(axis, grid),
             grid.points()
         )));
     }
     if present > 1 && constant_packing(&msg.drs().template) {
         return Err(Error::decode(format!(
-            "the {} message packs its {present} points at zero bits a value, one constant for \
-             all of them, so it does not list a position for each cell",
-            axis_name(axis)
+            "{} packs its {present} points at zero bits a value, one constant for all of \
+             them, so it does not list a position for each cell",
+            message_name(axis, grid)
         )));
     }
     // The bytes after §7's own five-byte header.
     let stored_bits = msg.ds_range().len.saturating_sub(5).saturating_mul(8);
     if stored_bits < present {
         return Err(Error::decode(format!(
-            "the {} message stores {stored_bits} bits for {present} points, less than one a \
-             point, so it does not list a position for each cell",
-            axis_name(axis)
+            "{} stores {stored_bits} bits for {present} points, less than one a point, \
+             so it does not list a position for each cell",
+            message_name(axis, grid)
         )));
     }
     let raw = reader.decode_message_values(j)?;
     if raw.len() != grid.points() as usize {
         return Err(Error::decode(format!(
-            "the {} message decodes {} values for a grid of {} points",
-            axis_name(axis),
+            "{} decodes {} values for a grid of {} points",
+            message_name(axis, grid),
             raw.len(),
             grid.points()
         )));
@@ -253,11 +267,7 @@ fn coordinate_values(
     let coordinate = Coordinate::of(raw, packed_bits(template));
     let step = packing_step(template, coordinate.largest());
     let coordinate = coordinate.packed_to(step);
-    checked(
-        coordinate,
-        axis,
-        &format!("the {} message", axis_name(axis)),
-    )
+    checked(coordinate, axis, &message_name(axis, grid))
 }
 
 /// `coordinate`, the `axis` half of a grid, when each of its values is a
@@ -416,7 +426,10 @@ impl Coordinate {
 /// whose 2.08 km is the square root of its mean cell area, has centers about
 /// 1.8 km, 0.016°, apart. A packing coarser than that can't tell DWD's cells
 /// apart, and a crafted binary or decimal scale factor can't make every
-/// position agree.
+/// position agree. MeteoSwiss's ICON-CH1 is finer: its nearest centers are
+/// 0.65 km, 0.006°, apart (#2256), so there the limit is more than the
+/// spacing. Its own 16-bit CLAT and CLON step by under 0.0003°, and two of
+/// them agree only to within their two steps.
 const AGREEMENT_LIMIT_DEG: f64 = 0.01;
 
 /// Longitudes past this many degrees either way are no position on the
@@ -480,7 +493,8 @@ fn crowded_before_decoding(
         places(packed_bits(&lon.drs().template)?),
     );
     let both = both_present(reader, lat, lon, grid.points()).ok()?;
-    (both > 1 && a.saturating_mul(b) < both).then(|| crowded_reason(MESSAGE_PAIR, grid, both, a, b))
+    (both > 1 && a.saturating_mul(b) < both)
+        .then(|| crowded_reason(&message_pair(grid), grid, both, a, b))
 }
 
 /// How many of `points` the bitmaps of both `a` and `b` mark present: a
@@ -526,17 +540,15 @@ fn crowded_reason(pair: &str, grid: &UnstructuredGrid, both: u64, lat: u64, lon:
     )
 }
 
-/// How a refusal names a pair of messages: "the CLAT and CLON".
-const MESSAGE_PAIR: &str = "the CLAT and CLON";
-
-/// How a refusal names `lat` and `lon`: each as the message or the grid
-/// file's variable it came from (#2206).
-fn pair_name(lat: &Coordinate, lon: &Coordinate) -> &'static str {
+/// How a refusal names `lat` and `lon`, the halves of `grid`: each as the
+/// message or the grid file's variable it came from (#2206). A grid file
+/// gives only the cell centers, reference 1.
+fn pair_name(lat: &Coordinate, lon: &Coordinate, grid: &UnstructuredGrid) -> String {
     match (lat.from_grid_file, lon.from_grid_file) {
-        (false, false) => MESSAGE_PAIR,
-        (true, true) => "the grid file's `clat` and `clon`",
-        (false, true) => "the CLAT and the grid file's `clon`",
-        (true, false) => "the grid file's `clat` and the CLON",
+        (false, false) => message_pair(grid),
+        (true, true) => "the grid file's `clat` and `clon`".to_string(),
+        (false, true) => "the CLAT and the grid file's `clon`".to_string(),
+        (true, false) => "the grid file's `clat` and the CLON".to_string(),
     }
 }
 
@@ -625,7 +637,7 @@ fn build_index(
     lat: &Coordinate,
     lon: &Coordinate,
 ) -> Result<SpatialIndex, String> {
-    let pair = pair_name(lat, lon);
+    let pair = pair_name(lat, lon, grid);
     let nothing = || {
         format!(
             "no point of {} has both a latitude and a longitude, so {pair} place nothing",
@@ -636,7 +648,7 @@ fn build_index(
         let places = (lat.distinct as u64).saturating_mul(lon.distinct as u64);
         (both > 1 && places < both as u64).then(|| {
             crowded_reason(
-                pair,
+                &pair,
                 grid,
                 both as u64,
                 lat.distinct as u64,
@@ -706,10 +718,56 @@ fn both_values(lat: &Coordinate, lon: &Coordinate) -> (Vec<u32>, Vec<f64>, Vec<f
     (cells, lats, lons)
 }
 
-fn axis_name(axis: UnstructuredAxis) -> &'static str {
-    match axis {
-        UnstructuredAxis::Latitude => "CLAT",
-        _ => "CLON",
+/// Whether `grid` is reference 1, a grid's cell centers for DWD and
+/// MeteoSwiss, which both publish them as CLAT and CLON; a refusal names
+/// reference 1 that way from any center. Another reference is not: DWD's
+/// edge midpoints, reference 3, are its ELAT and ELON, and another center
+/// numbers its point sets its own way (#2258).
+fn on_cell_centers(grid: &UnstructuredGrid) -> bool {
+    grid.number_of_grid_in_reference() == 1
+}
+
+/// How a refusal names the `axis` half of `grid`'s coordinates, before "of"
+/// and the grid: CLAT or CLON for the cell centers, and otherwise the
+/// latitudes or the longitudes, with the grid's reference beside them.
+fn half_name(axis: UnstructuredAxis, grid: &UnstructuredGrid) -> &'static str {
+    match (axis, on_cell_centers(grid)) {
+        (UnstructuredAxis::Latitude, true) => "CLAT",
+        (_, true) => "CLON",
+        (UnstructuredAxis::Latitude, false) => "latitudes",
+        (_, false) => "longitudes",
+    }
+}
+
+/// How a refusal names the message holding the `axis` half of `grid`'s
+/// coordinates: the CLAT or CLON message for the cell centers, and
+/// otherwise by the axis and the grid's reference, "the reference-3
+/// latitude message".
+fn message_name(axis: UnstructuredAxis, grid: &UnstructuredGrid) -> String {
+    match (axis, on_cell_centers(grid)) {
+        (UnstructuredAxis::Latitude, true) => "the CLAT message".to_string(),
+        (_, true) => "the CLON message".to_string(),
+        (UnstructuredAxis::Latitude, false) => format!(
+            "the reference-{} latitude message",
+            grid.number_of_grid_in_reference()
+        ),
+        (_, false) => format!(
+            "the reference-{} longitude message",
+            grid.number_of_grid_in_reference()
+        ),
+    }
+}
+
+/// How a refusal names a pair of messages of `grid`, as [`message_name`]
+/// names each one.
+fn message_pair(grid: &UnstructuredGrid) -> String {
+    if on_cell_centers(grid) {
+        "the CLAT and CLON".to_string()
+    } else {
+        format!(
+            "the reference-{} latitude and longitude messages",
+            grid.number_of_grid_in_reference()
+        )
     }
 }
 
@@ -770,10 +828,10 @@ impl Session {
     ///
     /// `bytes` are one of the two files ADR-0019 D1 takes coordinates from:
     ///
-    /// - a GRIB2 file holding DWD's CLAT or CLON messages, or both: the
-    ///   latitude (0/191/1) and longitude (0/191/2) of the points of a
-    ///   §3.101 grid, from center 78. DWD publishes each as its own file, so
-    ///   a host attaches them one call at a time, in either order. Its other
+    /// - a GRIB2 file holding CLAT or CLON messages, or both: the latitude
+    ///   (0/191/1) and longitude (0/191/2) of the points of a §3.101 grid,
+    ///   from any center (#2256). DWD publishes each as its own file, so a
+    ///   host attaches them one call at a time, in either order. Its other
     ///   messages are not coordinates, and nothing is read from them.
     /// - an ICON grid NetCDF file (#1988), as [`Session::attach_grid_source`]
     ///   reads one. That method reads such a file by range, and a host with a
@@ -820,9 +878,8 @@ impl Session {
     /// other values: values that differ by more than the two packings store
     /// them to, one step of each one's stored integers or 32-bit floats, or
     /// by more than 0.01° at any point (#2208).
-    /// [`Error::Unsupported`] when the only coordinates in them are from a
-    /// center other than DWD's, which for a grid file is its `centre`
-    /// attribute, missing or not 78. [`Error::Decode`] when a coordinate
+    /// [`Error::Unsupported`] for a grid file whose `centre` attribute is
+    /// missing or not DWD's (78). [`Error::Decode`] when a coordinate
     /// message marks no point present, stores less than one bit a present
     /// point or one constant for many; when a grid file's `uuidOfHGrid` is no
     /// UUID, its `number_of_grid_used` no grid number, its `clat` and `clon`
@@ -933,7 +990,18 @@ impl Session {
             );
         }
         let source: Bytes = Box::new(source);
-        let staged = match detect_source(&source)? {
+        let detection = detect_source(&source)?;
+        // A coordinate file has no findings of its own to show a repair in,
+        // so one found only after bytes that are not bulletin framing is
+        // refused, in the words of that repair (#2245).
+        if let Some(repair) = detection.findings().first() {
+            return Err(Error::unsupported(format!(
+                "grid coordinates are read only from a file that starts with its message or with \
+                 bulletin framing, and in these bytes {}",
+                repair.message()
+            )));
+        }
+        let staged = match detection.format() {
             CoreFormat::Grib2 => {
                 let theirs = fieldglass_grib2::Grib2Reader::from_source(source)?;
                 self.stage_messages(&theirs, decoded_limit)?
@@ -956,27 +1024,18 @@ impl Session {
         theirs: &fieldglass_grib2::Grib2Reader<Bytes>,
         decoded_limit: Option<u64>,
     ) -> Result<Staged, Error> {
-        let mut found = Vec::new();
-        let mut foreign = false;
-        for (j, msg) in theirs.messages().iter().enumerate() {
-            match coordinate_of(msg) {
-                Some((axis, grid)) => found.push((j, axis, grid)),
-                None => foreign |= msg.unstructured_coordinate().is_some(),
-            }
-        }
+        let found: Vec<_> = theirs
+            .messages()
+            .iter()
+            .enumerate()
+            .filter_map(|(j, msg)| coordinate_of(msg).map(|(axis, grid)| (j, axis, grid)))
+            .collect();
         if found.is_empty() {
-            return Err(if foreign {
-                Error::unsupported(
-                    "these bytes hold the coordinates of an unstructured grid from a center \
-                     other than DWD (78), whose CLAT and CLON are the only ones this build reads",
-                )
-            } else {
-                Error::InvalidOption {
-                    detail: "these bytes hold no CLAT or CLON message: no latitude (0/191/1) or \
-                             longitude (0/191/2) on a §3.101 unstructured grid"
-                        .to_string(),
-                    range_refusal: None,
-                }
+            return Err(Error::InvalidOption {
+                detail: "these bytes hold no CLAT or CLON message: no latitude (0/191/1) or \
+                         longitude (0/191/2) on a §3.101 unstructured grid"
+                    .to_string(),
+                range_refusal: None,
             });
         }
         let fields = self.unstructured_fields();
@@ -1103,7 +1162,7 @@ impl Session {
                         detail: format!(
                             "this session already has other values for the {} of {}, and \
                              keeps the first it was given",
-                            axis_name(*axis),
+                            half_name(*axis, grid),
                             describe(grid)
                         ),
                         range_refusal: None,
@@ -1359,7 +1418,7 @@ fn twice(source: &str, axis: UnstructuredAxis, grid: &UnstructuredGrid) -> Error
     Error::InvalidOption {
         detail: format!(
             "{source} the {} of {} twice, and which to keep would be a guess",
-            axis_name(axis),
+            half_name(axis, grid),
             describe(grid)
         ),
         range_refusal: None,
@@ -1787,8 +1846,9 @@ mod packing_steps {
 #[cfg(test)]
 mod refusal_words {
     use fieldglass_core::UnstructuredGrid;
+    use fieldglass_grib2::UnstructuredAxis;
 
-    use super::{Coordinate, pair_name, past_decoded_limit};
+    use super::{Coordinate, half_name, message_name, pair_name, past_decoded_limit};
 
     /// The limit is on 16 bytes a point, and a grid that fits it exactly is
     /// read.
@@ -1817,18 +1877,51 @@ mod refusal_words {
             from_grid_file: true,
             ..message()
         };
-        assert_eq!(pair_name(&message(), &message()), "the CLAT and CLON");
+        let centers = UnstructuredGrid::new([7; 16], 47, 1, 1000);
         assert_eq!(
-            pair_name(&file(), &file()),
+            pair_name(&message(), &message(), &centers),
+            "the CLAT and CLON"
+        );
+        assert_eq!(
+            pair_name(&file(), &file(), &centers),
             "the grid file's `clat` and `clon`"
         );
         assert_eq!(
-            pair_name(&message(), &file()),
+            pair_name(&message(), &file(), &centers),
             "the CLAT and the grid file's `clon`"
         );
         assert_eq!(
-            pair_name(&file(), &message()),
+            pair_name(&file(), &message(), &centers),
             "the grid file's `clat` and the CLON"
         );
+    }
+
+    /// CLAT and CLON are the cell centers, reference 1. Messages on another
+    /// point set, such as DWD's edge midpoints (ELAT and ELON, reference 3),
+    /// are named by their axis and their reference instead (#2258).
+    #[test]
+    fn coordinates_off_the_cell_centers_are_not_named_clat_and_clon() {
+        let message = || Coordinate::of(vec![Some(1.0)], None);
+        let edges = UnstructuredGrid::new([7; 16], 47, 3, 1000);
+        assert_eq!(
+            pair_name(&message(), &message(), &edges),
+            "the reference-3 latitude and longitude messages"
+        );
+        assert_eq!(
+            message_name(UnstructuredAxis::Latitude, &edges),
+            "the reference-3 latitude message"
+        );
+        assert_eq!(
+            message_name(UnstructuredAxis::Longitude, &edges),
+            "the reference-3 longitude message"
+        );
+        assert_eq!(half_name(UnstructuredAxis::Latitude, &edges), "latitudes");
+        assert_eq!(half_name(UnstructuredAxis::Longitude, &edges), "longitudes");
+        let centers = UnstructuredGrid::new([7; 16], 47, 1, 1000);
+        assert_eq!(
+            message_name(UnstructuredAxis::Longitude, &centers),
+            "the CLON message"
+        );
+        assert_eq!(half_name(UnstructuredAxis::Latitude, &centers), "CLAT");
     }
 }

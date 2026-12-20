@@ -164,13 +164,26 @@ fn noaaport_framing_opens_grib_and_bufr() {
         );
     }
 
-    // Two spaces, and a space after a five-digit number, stay Unknown.
+    // Two spaces, and a space after a five-digit number, are not framing.
+    // The whole GRIB2 message after them is still found, as a repair that
+    // names the bytes skipped (#2245), where the one space has none.
+    let repairs = |session: &Session| -> usize {
+        session
+            .findings()
+            .iter()
+            .filter(|f| f.rule() == "gts.message.start")
+            .count()
+    };
+    assert_eq!(repairs(&Session::open(grib.clone()).unwrap()), 0);
     for number in ["123  ", "00123 "] {
         let mut bytes = grib.clone();
         let at = bytes.windows(5).position(|w| w == b"123 \r").unwrap();
         bytes.splice(at..at + 4, number.bytes());
-        assert_eq!(detect_from_bytes(&bytes), Format::Unknown, "{number:?}");
-        assert!(Session::open(bytes).is_err(), "{number:?}");
+        let session = Session::open(bytes).unwrap();
+        assert_eq!(repairs(&session), 1, "{number:?}");
+        let repair = &session.findings()[0];
+        assert_eq!(repair.rule(), "gts.message.start", "{number:?}");
+        assert_eq!(repair.location().byte_offset, Some(0), "{number:?}");
     }
     // A text bulletin with this framing and a GRIB message in its text.
     let text = noaaport(

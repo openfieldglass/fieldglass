@@ -1252,9 +1252,10 @@ impl Handle {
     }
 
     /// Attach the cell coordinates of an unstructured grid from another file:
-    /// DWD's CLAT or CLON for an ICON grid, one file per call, in either order,
-    /// or the grid's NetCDF file, which holds both (ADR-0019, #1988). Once a
-    /// grid has both, every message on it is placed; list again and its
+    /// a CLAT or CLON for an ICON grid, from any center (#2256), one file per
+    /// call, in either order, or the grid's NetCDF file, which holds both
+    /// (ADR-0019, #1988). Once a grid has both, every message on it is
+    /// placed; list again and its
     /// `placement` reads `"placed"`. The same call as the browser module's
     /// `attachGrid`.
     ///
@@ -1264,7 +1265,7 @@ impl Handle {
     /// matches none (the detail names the parts that differ), when the bytes
     /// hold no CLAT or CLON and are no ICON grid file, or when this file
     /// already has that half of that grid with other values; with
-    /// `"unsupported"` for coordinates from a center other than DWD; with
+    /// `"unsupported"` for a grid file from a center other than DWD; with
     /// `"unsupported_format"` for bytes that are neither GRIB2 nor NetCDF;
     /// with `"decode"` for coordinates that are no positions; and with
     /// `"wrong_addressing"` on a NetCDF file or a store. A call that throws
@@ -4727,6 +4728,179 @@ mod tests {
                 )
                 .is_ok()
         );
+    }
+
+    /// The frame of a pair no `standard_name` plainly states (#2199): WRF's
+    /// `U10` and `V10` are drawn along the model grid, and a cfgrib file's
+    /// `GRIB_uvRelativeToGrid = 1` is followed over its `eastward_wind`. Each
+    /// says so in `frameNote`, and `frameBasis` stays the file's when a frame
+    /// is asked for. Before #2199 both were drawn as east and north.
+    #[test]
+    fn a_frame_no_standard_name_states_is_read_and_said() {
+        const WRF: &[u8] =
+            include_bytes!("../../fieldglass-netcdf/tests/fixtures/wrf_lambert_winds.nc");
+        const CFGRIB: &[u8] =
+            include_bytes!("../../fieldglass-netcdf/tests/fixtures/cfgrib_lambert_winds.nc");
+        for (bytes, (u, v), axes, basis, said) in [
+            (
+                WRF,
+                ("U10", "V10"),
+                (1, 2),
+                "convention",
+                "WRF writes its winds",
+            ),
+            (
+                CFGRIB,
+                ("u10", "v10"),
+                (0, 1),
+                "repaired",
+                "GRIB_uvRelativeToGrid says along the grid's axes",
+            ),
+        ] {
+            let handle = Handle::from_vec(bytes.to_vec()).expect("opens");
+            let listed = handle.variables().expect("lists");
+            let at = |name: &str| {
+                listed
+                    .iter()
+                    .find(|var| var.name == name)
+                    .map(|var| var.index)
+                    .expect("listed")
+            };
+            let slice = |name: &str| json!({ "variable": at(name), "yDim": axes.0, "xDim": axes.1, "selection": {} });
+            let draw = |frame: Option<&str>| {
+                handle
+                    .project_vectors(
+                        VectorPair {
+                            u: slice(u),
+                            v: slice(v),
+                            over: Some(slice(u)),
+                            spacing: Some(1),
+                            component_frame: frame.map(str::to_string),
+                        },
+                        opts("source"),
+                    )
+                    .expect("arrows")
+            };
+            let own = draw(None);
+            assert_eq!(own.component_frame, "grid_relative", "{u}");
+            assert_eq!(own.frame_basis, basis, "{u}");
+            let note = own.frame_note.clone().expect("a note");
+            assert!(note.contains(said), "{note}");
+            assert!(
+                note.ends_with("u and v are read along the grid's axes and turned to true north."),
+                "{note}"
+            );
+            let grid = draw(Some("grid_relative"));
+            assert_eq!(
+                own.xy.to_vec(),
+                grid.xy.to_vec(),
+                "{u}: drawn along the grid"
+            );
+            let earth = draw(Some("earth_relative"));
+            assert_ne!(
+                own.xy.to_vec(),
+                earth.xy.to_vec(),
+                "{u}: not east and north"
+            );
+            assert_eq!(earth.component_frame, "earth_relative");
+            assert_eq!(earth.frame_basis, basis, "the file's, whatever was asked");
+            // Asked for, a frame the file only infers needs no note; a repair
+            // is still said.
+            match basis {
+                "convention" => assert_eq!(earth.frame_note, None),
+                _ => assert!(
+                    earth
+                        .frame_note
+                        .as_deref()
+                        .is_some_and(|n| n.ends_with("drawn as east and north, as asked.")),
+                    "{:?}",
+                    earth.frame_note
+                ),
+            }
+        }
+    }
+
+    /// A Zarr store's `GRIB_uvRelativeToGrid`, a JSON number in `.zattrs`, is
+    /// read as a NetCDF file's is (#2199). The grid is latitude/longitude, so
+    /// the two frames draw alike and nothing is said.
+    #[test]
+    fn a_stores_grib_flag_is_read_and_a_lat_lon_grid_says_nothing() {
+        let store = UvStore::new(
+            "frame_flag",
+            &[
+                ("u10", Some("eastward_wind")),
+                ("v10", Some("northward_wind")),
+                ("up", None),
+                ("vp", None),
+            ],
+        );
+        for name in ["u10", "v10"] {
+            let path = store.0.join(name).join(".zattrs");
+            let mut attrs: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("JSON");
+            attrs["GRIB_uvRelativeToGrid"] = 1.into();
+            std::fs::write(&path, attrs.to_string()).expect("written");
+        }
+        let handle = store.open();
+        let listed = handle.variables().expect("lists");
+        let at = |name: &str| {
+            listed
+                .iter()
+                .find(|var| var.name == name)
+                .map(|var| var.index)
+                .expect("listed")
+        };
+        let slice =
+            |name: &str| json!({ "variable": at(name), "yDim": 0, "xDim": 1, "selection": {} });
+        let draw = |u: &str, v: &str| {
+            handle
+                .project_vectors(
+                    VectorPair {
+                        u: slice(u),
+                        v: slice(v),
+                        over: None,
+                        spacing: Some(1),
+                        component_frame: None,
+                    },
+                    opts("source"),
+                )
+                .expect("arrows")
+        };
+        let flagged = draw("u10", "v10");
+        assert_eq!(flagged.component_frame, "grid_relative");
+        assert_eq!(flagged.frame_basis, "repaired");
+        assert_eq!(
+            flagged.frame_note, None,
+            "a lat/lon grid's frames draw alike"
+        );
+        let plain = draw("up", "vp");
+        assert_eq!(plain.component_frame, "earth_relative");
+        assert_eq!(plain.frame_basis, "unstated");
+        assert_eq!(plain.frame_note, None);
+    }
+
+    /// `frameBasis` is declared as a union of `fieldglass::FrameBasis`'s
+    /// wire spellings, each of them.
+    #[test]
+    fn frame_basis_is_declared_with_every_spelling() {
+        let source = include_str!("lib.rs");
+        let start = source
+            .find("pub frame_basis: String")
+            .expect("ProjectedVectors::frame_basis");
+        let declared = source[..start]
+            .rfind("#[napi(ts_type = ")
+            .map(|at| &source[at..start])
+            .expect("a ts_type");
+        let spellings: Vec<&str> = fieldglass::FrameBasis::ALL
+            .iter()
+            .map(|b| b.as_str())
+            .collect();
+        let union = spellings
+            .iter()
+            .map(|s| format!(r#"\"{s}\""#))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        assert!(declared.contains(&union), "{declared} declares {union}");
     }
 
     #[test]

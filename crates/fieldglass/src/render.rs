@@ -4195,31 +4195,9 @@ fn vectors_through(
     options: &RenderOptions,
     vectors: &VectorOptions,
 ) -> Result<VectorArrows, Error> {
-    // Before anything is projected: a u and a v that do not share cells give a
-    // vector that exists at no point, which no later check would notice.
-    crate::align::aligned(u_source, v_source)?;
+    let forward = arrow_refusals((u_source, u), (v_source, v))?;
     let source = u_source;
-    let forward = require_forward_geolocation(
-        source,
-        |gt| {
-            format!(
-                "vector arrows are not supported for grid type {gt:?} (only {} for now)",
-                geolocatable_families()
-            )
-        },
-        "its vectors have no position on a map",
-    )?;
-    require_cell_neighbors(source, "vector arrows")?;
     let (ni, nj) = (source.ni, source.nj);
-    let cells = (ni as usize).saturating_mul(nj as usize);
-    if u.len() != cells || v.len() != cells {
-        return Err(Error::invalid_option(format!(
-            "the two components must cover the same {ni} × {nj} grid; \
-                 got {} and {} values",
-            u.len(),
-            v.len()
-        )));
-    }
     // Nothing drawn, in the frame the components were read in: a host says
     // that frame beside the row whether or not an arrow lands (#2200).
     let nothing = || VectorArrows {
@@ -4233,10 +4211,7 @@ fn vectors_through(
     // One arrow every `step` cells. The automatic choice keeps the count the
     // same whatever the grid's resolution, which is what makes a 0.25° global
     // field and a 3 km regional one both readable.
-    let step = match vectors.spacing {
-        Some(s) if s > 0 => s,
-        _ => (ni.max(nj) / ARROWS_ACROSS).max(1),
-    } as usize;
+    let step = arrow_step(ni, nj, vectors.spacing);
 
     // The scale: the fastest sampled cell sets the longest arrow, unless the
     // caller pinned a reference speed so two renders compare.
@@ -4345,17 +4320,14 @@ fn vectors_through(
             cell: (i, j),
             at: at_cell,
         };
-        // Which way the flow points, as a bearing. Earth-relative components
-        // give it outright; grid-relative ones are measured from the grid's own
-        // north, the way its `+y` runs at the cell.
-        let from_north = u.atan2(v);
-        let bearing = if vectors.component_frame.is_grid_relative() {
-            let Some(grid_north) = grid_north_at(&at, (i, j), nj as usize, y_with_rows) else {
-                continue;
-            };
-            grid_north + from_north
-        } else {
-            from_north
+        let Some(bearing) = flow_bearing(
+            &at,
+            (i, j),
+            nj as usize,
+            (y_with_rows, vectors.component_frame),
+            (u, v),
+        ) else {
+            continue;
         };
         let share = (speed / fastest).clamp(0.0, 1.0);
         if share <= 0.0 {
@@ -4460,6 +4432,142 @@ fn vectors_through(
         reference_length: drawn.then_some(full),
         component_frame: vectors.component_frame,
     })
+}
+
+/// The refusals every way of drawing arrows from `u` and `v` makes, in one
+/// order (#2201), and the forward map of `u`'s grid when they pass: the two
+/// must line up cell for cell, the grid must have a position on a map and
+/// cells to join, and each value array must be the size its source states.
+#[cfg(feature = "render")]
+fn arrow_refusals<'a>(
+    (u_source, u): (&'a Source<'_>, &[Option<f64>]),
+    (v_source, v): (&Source<'_>, &[Option<f64>]),
+) -> Result<ForwardAt<'a>, Error> {
+    // Before anything is projected: a u and a v that do not share cells give a
+    // vector that exists at no point, which no later check would notice.
+    crate::align::aligned(u_source, v_source)?;
+    let forward = require_forward_geolocation(
+        u_source,
+        |gt| {
+            format!(
+                "vector arrows are not supported for grid type {gt:?} (only {} for now)",
+                geolocatable_families()
+            )
+        },
+        "its vectors have no position on a map",
+    )?;
+    require_cell_neighbors(u_source, "vector arrows")?;
+    let (ni, nj) = (u_source.ni, u_source.nj);
+    let cells = (ni as usize).saturating_mul(nj as usize);
+    if u.len() != cells || v.len() != cells {
+        return Err(Error::invalid_option(format!(
+            "the two components must cover the same {ni} × {nj} grid; \
+                 got {} and {} values",
+            u.len(),
+            v.len()
+        )));
+    }
+    Ok(forward)
+}
+
+/// One arrow every this many cells, along a row and down a column: `spacing`
+/// when it is above zero, and otherwise the automatic choice, which keeps the
+/// count the same whatever the grid's resolution. That is what makes a 0.25°
+/// global field and a 3 km regional one both readable.
+#[cfg(feature = "render")]
+fn arrow_step(ni: u32, nj: u32, spacing: Option<u32>) -> usize {
+    (match spacing {
+        Some(s) if s > 0 => s,
+        _ => (ni.max(nj) / ARROWS_ACROSS).max(1),
+    }) as usize
+}
+
+/// Which way the flow of components `(u, v)` points at cell `(i, j)`, as a
+/// bearing in radians clockwise from true north. Earth-relative components
+/// give it outright; grid-relative ones are measured from the grid's own
+/// north, the way its `+y` runs at the cell ([`grid_north_at`]), and are
+/// `None` where that has no bearing.
+#[cfg(feature = "render")]
+fn flow_bearing(
+    at: &impl Fn(usize, usize) -> Option<(f64, f64)>,
+    cell: (usize, usize),
+    nj: usize,
+    (y_with_rows, frame): (bool, crate::ComponentFrame),
+    (u, v): (f64, f64),
+) -> Option<f64> {
+    let from_north = u.atan2(v);
+    if frame.is_grid_relative() {
+        Some(grid_north_at(at, cell, nj, y_with_rows)? + from_north)
+    } else {
+        Some(from_north)
+    }
+}
+
+/// Arrows for a vector field, placed on the Earth rather than on a raster
+/// (#2201): what [`Session::vectors_lonlat`](crate::Session::vectors_lonlat)
+/// returns, for a host that draws them with its own map.
+///
+/// One `[lon, lat, eastward, northward]` per arrow: the cell's position, its
+/// longitude in `[-180, 180]`, and the flow there as east and north
+/// components in the field's own units. A grid-relative pair is turned to east
+/// and north through the grid's own north at the cell, as
+/// [`vector_polylines`] turns it. The cells are those [`vector_polylines`]
+/// samples at `spacing`, in row order, less a cell missing in either field,
+/// a value that is not finite, a still cell (no direction to draw) and a cell
+/// at a pole. The refusals are [`vector_polylines`]' own, in its order; the
+/// reprojection ones do not arise, since nothing is projected.
+#[cfg(feature = "render")]
+pub(crate) fn lonlat_arrows(
+    (u_source, u): (&Source<'_>, &[Option<f64>]),
+    (v_source, v): (&Source<'_>, &[Option<f64>]),
+    frame: crate::ComponentFrame,
+    spacing: Option<u32>,
+) -> Result<Vec<[f64; 4]>, Error> {
+    let forward = arrow_refusals((u_source, u), (v_source, v))?;
+    let (ni, nj) = (u_source.ni as usize, u_source.nj as usize);
+    if ni < 2 || nj < 2 {
+        return Ok(Vec::new());
+    }
+    let at = |i: usize, j: usize| forward(i as u32, j as u32);
+    let y_with_rows = u_source
+        .placed()
+        .map_or(u_source.scan.j_positive, |geometry| {
+            y_ascends_with_row(geometry, u_source.scan)
+        });
+    let step = arrow_step(u_source.ni, u_source.nj, spacing);
+    let mut arrows = Vec::new();
+    for j in (0..nj).step_by(step) {
+        for i in (0..ni).step_by(step) {
+            // Once an arrow, as the raster path checks (#1527).
+            fieldglass_core::cancel::check()?;
+            if no_direction_at(at, (i, j), ni, frame) {
+                continue;
+            }
+            let index = j * ni + i;
+            let (Some(cu), Some(cv)) = (u[index], v[index]) else {
+                continue;
+            };
+            let speed = cu.hypot(cv);
+            if !speed.is_finite() || speed <= 0.0 {
+                continue;
+            }
+            let Some((lat, lon)) = at(i, j) else { continue };
+            // Earth-relative components are east and north already, and pass
+            // through as the file holds them.
+            let (east, north) = if frame.is_grid_relative() {
+                let Some(bearing) = flow_bearing(&at, (i, j), nj, (y_with_rows, frame), (cu, cv))
+                else {
+                    continue;
+                };
+                let (east, north) = bearing.sin_cos();
+                (speed * east, speed * north)
+            } else {
+                (cu, cv)
+            };
+            arrows.push([normalize_lon(lon), lat, east, north]);
+        }
+    }
+    Ok(arrows)
 }
 
 /// How far along its bearing, as a share of the spacing between arrows, the

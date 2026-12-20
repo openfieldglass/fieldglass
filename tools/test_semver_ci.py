@@ -922,8 +922,8 @@ check(
 )
 guard_yml = (WORKFLOWS / "semver-guard.yml").read_text(encoding="utf-8")
 check(
-    "the guard cancels an older run for the same PR",
-    "cancel-in-progress: true" in guard_yml
+    "the guard never cancels a running check for the same PR",
+    "cancel-in-progress: false" in guard_yml
     and "group: semver-guard-${{ github.event.pull_request.number }}" in guard_yml,
 )
 

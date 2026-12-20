@@ -169,6 +169,10 @@ WASM_ONLY: dict[str, str] = {
     "combine": "two fields the page holds, combined into a third",
     "contours": "isolines in grid space, for the page to draw",
     "contoursLonLat": "isolines in longitude and latitude, for a map library (#1750)",
+    "vectorsLonLat": (
+        "arrows in longitude and latitude, for a map library (#2201); the "
+        "addon's are `projectVectors`, drawn in raster pixels"
+    ),
     "shaderValues": "the values texture a shader reads",
     "shaderMask": "the mask texture a shader reads",
     "coordinateChunks": "the Zarr window plan's first round (#1083)",

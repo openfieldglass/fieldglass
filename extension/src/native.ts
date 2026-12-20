@@ -270,7 +270,11 @@ export interface ParsedColorTable {
  *  the parameter each names (#1049), or `"unknown"` when a parameter has no
  *  name to read (#1142); the arrows are drawn either way. `componentFrame`
  *  is the frame they were drawn in: the one the pair states, a message by its
- *  flag and a variable by its `standard_name`, or the one asked for (#1048). */
+ *  flag and a variable by its `standard_name` or `GRIB_uvRelativeToGrid`,
+ *  the one WRF writes its winds in, or the one asked for (#1048, #2199).
+ *  `frameBasis` is what the pair's own frame rests on, whatever was asked
+ *  for, and `frameNote` what to say beside arrows whose frame the file does
+ *  not plainly state, `null` when there is nothing to say (#2199). */
 export interface ProjectedVectors {
   xy: Float64Array;
   segLengths: Uint32Array;
@@ -278,7 +282,15 @@ export interface ProjectedVectors {
   referenceLength: number | null;
   pairing: VectorPairing;
   componentFrame: ComponentFrame;
+  frameBasis: "stated" | "convention" | "repaired" | "unstated";
+  frameNote: string | null;
 }
+
+/** What a u/v pair's own frame rests on (#2199): the file states it, WRF's
+ *  convention gives it, an attribute stating it needed a repair, or nothing
+ *  states it. The panel offers a choice of frame for anything but
+ *  `"stated"`. */
+export type FrameBasis = ProjectedVectors["frameBasis"];
 
 export interface RenderedGrid {
   rgba: Uint8Array;
@@ -543,7 +555,8 @@ export interface ContourSpacing {
 /** Two fields drawn as arrows (#241): two messages, or two slices of a NetCDF
  *  or Zarr file (#1048). `u` eastward and `v` northward, or along the grid's
  *  own axes, as each message's `MessageInfo.uvRelativeToGrid` reports (a
- *  variable states neither, so east and north); `componentFrame` overrides
+ *  variable by its `standard_name` or `GRIB_uvRelativeToGrid`, a WRF
+ *  variable along the model grid, #2199); `componentFrame` overrides
  *  the frame the pair states, and left out the pair's own is used. Any other
  *  name, and the `gridRelative` boolean it replaced, throws `invalid_option`
  *  (#1075). `over` is the field the map colors, `a` for a combined map:
@@ -599,8 +612,8 @@ export interface Handle {
    *  reduced grid's `pointsPerRow` is one number per row, 2,560 of them on an
    *  O1280 grid. */
   messageListing(index: number): MessageListing;
-  /** Give the session a GRIB2 file of grid coordinates, DWD's CLAT or CLON
-   *  for an ICON grid (#420). Each must match a field's grid by UUID, number,
+  /** Give the session a GRIB2 file of grid coordinates, a CLAT or CLON for
+   *  an ICON grid from any center (#420, #2256). Each must match a field's grid by UUID, number,
    *  reference and point count; once both halves are there the field is
    *  placed. Throws, keeping nothing, when they match no field, are not GRIB2,
    *  or the session already has other values for them. The same file again
@@ -812,10 +825,29 @@ export interface Handle {
   pointsAsync(request: PointsRequest, asyncOptions?: AsyncOptions | null): Promise<PointFeatures>;
 }
 
-/** The last argument of every `*Async` method (#1085). A `signal` already
- *  aborted rejects at once with `signal.reason`, and nothing starts. An
- *  abort while the call waits or runs stops the work at its next row or
- *  chunk, and the call rejects with `signal.reason` once it has stopped. */
+/** The last argument of every `*Async` method (#1085). A call resolves to
+ *  what the synchronous method returns, and rejects with what it throws. It
+ *  reads its arguments when it is called: a change to an options or request
+ *  object afterwards is not seen. A refusal of an argument rejects rather
+ *  than throws. An exception your own getter or proxy throws while the
+ *  arguments are read may be thrown rather than turned into a rejection. The
+ *  contract covers a method's arguments, not the object it is called on: a
+ *  method called on something that is not a handle throws. `signal` follows
+ *  the WHATWG rules for a promise-returning API. A signal already aborted
+ *  rejects at once with `signal.reason`, before any other argument is
+ *  refused, and nothing runs. An abort after the call returns, and before it
+ *  settles, rejects it with `signal.reason`: work that has not started never
+ *  runs, and work that has started may stop early. When the promise settles
+ *  is up to the host. An abort after it settles changes nothing. Any other
+ *  key, or a `signal` that is not an `AbortSignal`, rejects with
+ *  `code: "invalid_option"`.
+ *
+ *  In the Node addon the work runs on a libuv pool thread. An abort while it
+ *  waits or runs sets a flag that most of the work checks as it goes, a row,
+ *  chunk or message at a time. The call rejects once the work has stopped, so
+ *  a caller that awaits it knows the thread and the handle are free again. A
+ *  `close()` of the handle after the call lets go of your reference only, and
+ *  the call settles with its answer. */
 export interface AsyncOptions {
   signal?: AbortSignal;
 }

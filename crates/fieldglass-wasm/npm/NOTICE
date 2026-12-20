@@ -374,9 +374,9 @@ Bundled third-party data
 --------------------------------------------------------------------------------
 
 The colormaps the renderer offers, the color names an imported color table may
-use, and the code tables that name parameters and centers are third-party data
-in the Fieldglass crates the module is built from. They are redistributed under
-their own terms:
+use, the code tables that name parameters and centers, the BUFR tables and the
+coordinate reference system table are third-party data in the Fieldglass crates
+the module is built from. They are redistributed under their own terms:
 
   * This product includes color specifications and designs developed by Cynthia
     Brewer (https://colorbrewer.org/). The red–blue and brown–teal diverging
@@ -415,6 +415,29 @@ their own terms:
     generated from ecCodes' definitions (https://github.com/ecmwf/eccodes),
     © ECMWF, licensed under the Apache License, Version 2.0. ecCodes' NOTICE is
     below.
+  * The coordinate reference system table is a subset of the EPSG Geodetic
+    Parameter Dataset, version v12.029, which is owned by IOGP, the
+    International Association of Oil and Gas Producers, and published at
+    https://epsg.org. It is used under the EPSG terms of use below. Angles are
+    converted to degrees and lengths to metres with the dataset's own unit
+    factors, as the terms permit; no other value is changed.
+  * The BUFR Tables B, C and D and the code and flag tables, for master table
+    version 47, and the older Table B and Table D definitions of versions 31 to
+    46, are generated from the World Meteorological Organization's BUFR tables
+    (https://github.com/wmo-im/BUFR4), published under the MIT License. Their
+    LICENSE.md is below.
+  * The older BUFR Table B and Table D definitions of master table versions 2 to
+    30 are generated from the copies of those tables in ecCodes' definitions
+    (https://github.com/ecmwf/eccodes), © ECMWF, licensed under the Apache
+    License, Version 2.0.
+  * The local BUFR Table B and Table D of DWD (center 78) and ECMWF (center 98)
+    are generated from ecCodes' definitions (`definitions/bufr/tables/0/local`),
+    © ECMWF, licensed under the Apache License, Version 2.0.
+
+For the two ecCodes BUFR tables above, ecCodes' NOTICE is below.
+
+The BUFR tables above are in the `full/` entry only. The coordinate
+reference system table is in both entries.
 
 The grayscale colormap is a plain black-to-white ramp made here. The NCEP local
 GRIB2 parameter names, and the short names of the WMO parameters, come from
@@ -520,7 +543,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-The `LICENSE.md` of `wmo-im/GRIB2` (v37) and `wmo-im/CCT` (v2026-06-01):
+The `LICENSE.md` of `wmo-im/GRIB2` (v37), `wmo-im/CCT` (v2026-06-01) and
+`wmo-im/BUFR4` (v47):
 
 # The MIT License (MIT)
 
@@ -546,7 +570,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-ecCodes' `NOTICE`, at 2.34.1:
+ecCodes' `NOTICE`, at 2.34.1 (the same at 2.48.0):
 
 ECMWF ecCodes
 (C) Copyright 2005- ECMWF.
@@ -572,6 +596,56 @@ OpenMP API Support provided by Eric Millin.
 Fortran source code for grib_typeSizes.f90 from Robert Pincus
 Cooperative Institue for Meteorological Satellite Studies
 University of Wisconsin
+
+EPSG Dataset Terms of Use, revised 8 April 2016 (https://epsg.org/terms-of-use.html),
+the parts that concern the data:
+
+The EPSG Facilities are published by IOGP at no charge. Distribution for profit
+is forbidden.
+
+The EPSG Facilities are owned by IOGP. They are compiled by the Geodetic
+Subcommittee of the IOGP from publicly available and member-supplied
+information.
+
+The data may be used, copied and distributed subject to the following
+conditions:
+
+Whilst every effort has been made to ensure the accuracy of the information
+contained in the EPSG Facilities, neither the IOGP nor any of its members past
+present or future warrants their accuracy or will, regardless of its or their
+negligence, assume liability for any foreseeable or unforeseeable use made
+thereof, which liability is hereby excluded. Consequently, such use is at your
+own risk. You are obliged to inform anyone to whom you provide the EPSG
+Facilities of these Terms of Use.
+
+DATA AND INFORMATION PROVIDED IN THE EPSG FACILITIES ARE PROVIDED "AS IS"
+WITHOUT WARRANTY OF ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE IMPLIED WARRANTIES OF MERCHANTABILITY AND/OR FITNESS FOR A
+PARTICULAR PURPOSE.
+
+The data may be included in any commercial package provided that any
+commerciality is based on value added by the provider and not on a value
+ascribed to the EPSG Dataset which is made available at no charge.
+
+Ownership of the EPSG Dataset by IOGP must be acknowledged in any publication or
+transmission (by whatever means) thereof (including permitted modifications).
+
+Subsets of information may be extracted from the dataset. Users are advised that
+coordinate reference system and coordinate transformation descriptions are
+incomplete unless all elements detailed as essential in IOGP Surveying and
+Positioning Guidance Note 7-1 Annex A are included.
+
+Essential elements should preferably be reproduced as described in the dataset.
+Modification of parameter values is permitted as described in the table below to
+allow change to the content of the information provided that numeric equivalence
+is achieved. Numeric equivalence refers to the results of geodetic calculations
+in which the parameters are used, for example (i) conversion of ellipsoid
+defining parameters, or (ii) conversion of parameters between one and two
+standard parallel projection methods, or (iii) conversion of parameters between
+7-parameter geocentric transformation methods.
+
+No data that has been modified other than as permitted in these Terms of Use
+shall be attributed to the EPSG Dataset.
 
 --------------------------------------------------------------------------------
 libaec

@@ -505,6 +505,19 @@ fn a_directory_version_other_than_1_is_valid_and_not_read() {
     assert!(message.contains("version 2"), "{message}");
 }
 
+/// Version 0 is no version of the directory, so the file is damaged
+/// (#2260).
+#[test]
+fn a_directory_version_of_0_is_damaged() {
+    let bytes = build_file(
+        &[],
+        LATLON,
+        Some(&[0, 1, 0, 2, 1024, 0, 1, 2, 2048, 0, 1, 4326]),
+    );
+    let message = refusal(&bytes, true);
+    assert!(message.contains("version 0"), "{message}");
+}
+
 #[test]
 fn the_keys_are_read_with_their_values() {
     let bytes = build_file(

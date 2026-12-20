@@ -446,6 +446,47 @@ of every message are the sources' (270.467, 311.099, 291.585), so the
 shortened §4 leaves the data sections where they were. 8,356 bytes, SHA-256
 `d205cb1b383692f4a569ef741d44b98e61c2f0e98a88ac800c7d67836098e3f5`.
 
+### `uv_frames.grib2`, `uv_lambert.nc`
+
+Not real products. Built by the same script, for `Session::vectors_lonlat`,
+`tests/vectors_lonlat.rs` and the `vectors` cases in `conformance/suite.json`
+(#2201): a pair whose two halves state different component frames, a pair
+over a map on another grid, and CF's `x_wind` and `y_wind` on a Lambert grid.
+
+`uv_frames.grib2` is four messages. 0, 1 and 2 are `eta_lambert_msg0.grib2`
+(NOAA Eta, public domain; see the GRIB2 `NOTICE.md`), a GDS template 3.30
+Lambert conformal grid of 93 × 65, with the parameter rewritten and the
+resolution and component flags (§3 octet 47 of template 3.30) set or cleared
+at bit 0x08, which says whether u and v run along the grid's axes. 3 is
+`regular_latlon_surface.grib2` as committed, on a 16 × 31 grid.
+
+| Message | Parameter | Components |
+|---|---|---|
+| 0 | UGRD (0-2-2) | grid-relative (flag 0x08 set) |
+| 1 | VGRD (0-2-3) | grid-relative (flag 0x08 set) |
+| 2 | VGRD (0-2-3) | earth-relative (flag 0x08 clear) |
+| 3 | as committed (0-0-0) | earth-relative |
+
+eccodes 2.34.1 (`grib_get -p parameterCategory,parameterNumber,gridType,Ni,Nj,uvRelativeToGrid`)
+agrees: `uvRelativeToGrid` 1, 1, 0 and 0, on `lambert` 93 × 65 for the first
+three and `regular_ll` 16 × 31 for the last. 31,224 bytes, SHA-256
+`d3b28fdbf7af123a2ee1d2040167bb8c860a23d533251bbafa4d1061bcb662e1`.
+
+`uv_lambert.nc` is a NetCDF classic (CDF-1) file the script writes from
+nothing: a CF `lambert_conformal_conic` grid mapping (standard parallels 33
+and 45, central meridian -97, origin latitude 40, sphere of radius 6,371,229 m)
+over projected `x` (4 points) and `y` (3 points) 1,000 km apart, and nine
+variables. `gx` (`x_wind`) and `ue` (`eastward_wind`) are 10 everywhere, `gy`
+(`y_wind`) and `vn` (`northward_wind`) 0, all on (`y`, `x`); `far` has no
+`standard_name` and is 2 × 2 on axes of its own. `ut` (`eastward_wind`) and
+`vt` (`northward_wind`) are on (`t`, `y`, `x`) with two time steps: 10 and 0
+at the first, 20 and 5 at the second. `up` (`eastward_wind`) and `vp`
+(`northward_wind`) are 1 everywhere on `lat` (90, 0, -90) and `lon` (0, 90,
+180, 270), a latitude and longitude grid two of whose rows are poles.
+netCDF4-python reads it as `NETCDF3_CLASSIC` with these dimensions,
+attributes and values. 3,136 bytes, SHA-256
+`babb45c7235bbaa540140f3bc86d75ec26c23efc1f4b3747555a0b3d51e559da`.
+
 ### `uv_steps.grib2`
 
 Not a real product. Built by the same script, for the pair the extension's
@@ -767,7 +808,6 @@ conformance suite's `attach_grid/*` cases attach them to
 |---|---|---|---|---|
 | `icon_d2_clat_other_grid.grib2` | CLAT, last byte of `uuidOfHGrid` inverted | `invalid_option`, no field on its grid | 169 | `6cebf980c05fafdcc9fa0d37264d5b750065e85ed41534e86740325c4be9b332` |
 | `icon_d2_clat_twice.grib2` | CLAT, twice | `invalid_option`, one half twice | 338 | `089cd5a6d6fe36771ef5b1617440aa848006046023b79df993fbc27f1c622282` |
-| `icon_d2_clat_ecmwf.grib2` | CLAT, originating center 98 (ECMWF) | `unsupported`, not DWD's | 169 | `225f9e97354bde0998d63e81a487095683aea0f5b723026059cbd39f49124cfc` |
 | `icon_d2_coordinates_constant.grib2` | CLAT and CLON | `decode`, one place for every point | 338 | `dde6cc3e0887310a9b453683a62ecc8f2eda6112f7d8432aeed029e2c9c44eeb` |
 | `icon_d2_clat_other_values.grib2` | CLAT, 10° N at one bit a value, every bit zero | `invalid_option`, after the real CLAT: other values for it (#1987) | 67,924 | `8abbbd65efbc657331e6d58e4a6557464ecb9d599538a47975868ce1cbabac8c` |
 
@@ -999,6 +1039,47 @@ field reads coordinates for (64 MiB at 16 bytes a cell).
 The positions and values are synthetic. The GRIB2 headers kept are DWD's
 data: CC BY 4.0, "Source: Deutscher Wetterdienst". Modified as described.
 
+## MeteoSwiss ICON-CH2 horizontal constants (#2256)
+
+`icon_ch2_constants.grib2` is four of the 17 messages of MeteoSwiss's
+`horizontal_constants_icon-ch2-eps.grib2`, unchanged and in the file's
+order, cut by `tools/build_icon_ch2_fixture.py`. The source is an asset of
+the STAC collection `ch.meteoschweiz.ogd-forecasting-icon-ch2`
+(<https://data.geo.admin.ch/api/stac/v1/collections/ch.meteoschweiz.ogd-forecasting-icon-ch2>),
+fetched on 2026-12-17: 9,087,007 bytes, SHA-256
+`dbca672db13c8253755281dc775fa48f2ada2ee228462de4acfd5356e7461d02`. Its
+download link is signed and expires, so the builder reads a copy rather than
+a URL, and checks that digest.
+
+Every message is from center 215 (MeteoSwiss) on GRIB2 grid template 3.101,
+grid 2, reference 1, 283,876 points, `uuidOfHGrid`
+`bbbd5a09855499243c7a4aa4c8762920`, simple packing (template 5.0). eccodes
+2.34.1 `grib_ls -p shortName,min,max,average` reads them as:
+
+| Message | Parameter | eccodes reads | Bits | min | max |
+|---|---|---|---|---|---|
+| 0 | 0/3/6, terrain height | `h` | 16 | -5.13558 | 4205.36 |
+| 1 | 2/0/30 | `unknown` | 0 | 0 | 0 |
+| 2 | 0/191/2, CLON | `tlon` | 16 | -0.769138 | 17.6776 |
+| 3 | 0/191/1, CLAT | `tlat` | 16 | 42.0786 | 50.4792 |
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `icon_ch2_constants.grib2` | 1,703,956 | `63293a691c0c9b98263ccf9642c613e0cd132493b72a3d706abbf268fa3d065d` |
+
+The test's probe oracle is the eccodes PyPI wheel 2.48.0 decoding the three
+messages (its minima and maxima agree with 2.34.1's above): for each place,
+the cell whose center is nearest by great-circle distance, and the height
+there. Zurich (47.3769° N, 8.5417° E) is cell 196,564 at 418.989 m, Lugano
+(46.0037° N, 8.9511° E) cell 189,725 at 333.989 m, and Jungfraujoch
+(46.5475° N, 7.9853° E) cell 192,836 at 3413.989 m.
+
+License: MeteoSwiss Open Government Data, CC BY 4.0, "Source: MeteoSwiss".
+The terms of use (<https://opendatadocs.meteoswiss.ch/general/terms-of-use>)
+allow copying, redistributing and changing the data for any purpose when the
+source is acknowledged, without implying that MeteoSwiss endorses the use.
+Cut as described; the messages kept are unchanged.
+
 ## Saved views and PNGs that carry one (#1528)
 
 `views/` holds view documents and PNGs, written by
@@ -1032,3 +1113,24 @@ names a real message. The PNGs are a 2×2 RGB image; `with_view.png` carries
 
 Written for this project; no third-party data beyond the identities above,
 which are numbers read from the two GRIB files.
+
+## BUFR files with bytes before their message (#2245)
+
+Two files of the ECMWF eccodes test data, kept byte for byte, for detection's
+repair of the bytes in front of a message. Fetched on 2026-12-17 from
+<https://sites.ecmwf.int/repository/eccodes/test-data/data/bufr/>, where
+eccodes' own tests read them. eccodes 2.48.0 lists each as one edition 4
+message.
+
+| File | Bytes | SHA-256 | What is before `BUFR` |
+|---|---|---|---|
+| `goes16_nm.bufr` | 17339 | `c059beb463a8cb5bd27da06a5e9167b777fec5c51a829b5cb829ce58915e3490` | A starting line, the heading `INRX17 KNES 090846`, then the octets `00 00 43 90`. The message, at byte 35, is 17,295 bytes: NESDIS (center 160) satellite winds of 2018-05-09, 461 subsets. |
+| `srals3_eumetsat.bufr` | 5312 | `04174f0b3c5036a92cce09a67aede19511162833a926cf5e61b3057963a1dc7c` | An FTP length field, a starting line and the heading `ISZX02 EUMS 552121`, whose day 55 is out of range. The message, at byte 41, is 5,257 bytes: EUMETSAT (center 254) Sentinel-3 SRAL altimetry of 2017-04-14, 5 subsets, under local table version 1. |
+
+`goes16_nm.bufr` is NOAA NESDIS data, a work of the U.S. Government and in
+the public domain (17 U.S.C. § 105). `srals3_eumetsat.bufr` contains
+Copernicus Sentinel data 2017, processed by EUMETSAT; Copernicus Sentinel
+data are free and open under the Copernicus data policy (Commission Delegated
+Regulation (EU) No 1159/2013), which allows redistribution with that
+attribution. Both are redistributed in the eccodes test data, as the other
+eccodes test files in this repository are.

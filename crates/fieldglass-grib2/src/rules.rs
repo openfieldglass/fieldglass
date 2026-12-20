@@ -288,14 +288,20 @@ enum Span {
     Section,
 }
 
-/// The bytes a refusal of `rule` covers.
-fn span_of(rule: &'static Rule) -> Span {
+/// The bytes a refusal of `rule` in section `section` covers.
+///
+/// Section 8 is the four octets `7777` and nothing else (regulation
+/// 92.10.1), so a refusal placed there, a missing end marker or a repeat
+/// that reaches it early, covers those four whatever its rule (#2268).
+fn span_of(rule: &'static Rule, section: Option<u8>) -> Span {
     let is = |r: &'static Rule| std::ptr::eq(rule, r);
-    if is(&MESSAGE_LENGTH) {
+    if section == Some(8) {
+        Span::Octets(1, 4)
+    } else if is(&MESSAGE_LENGTH) {
         Span::Octets(9, 8)
     } else if is(&MESSAGE_EDITION) {
         Span::Octets(8, 1)
-    } else if is(&END_MARKER) || is(&SECTION_LENGTH) {
+    } else if is(&SECTION_LENGTH) {
         Span::Octets(1, 4)
     } else if is(&SECTION_ORDER) || is(&SECTION_REPEAT) {
         Span::Octets(5, 1)
@@ -353,7 +359,9 @@ pub(crate) fn refused<S: fieldglass_core::bytes::ByteSource + ?Sized>(
         .rule()
         .unwrap_or_else(|| section_default(location.section.unwrap_or(0)));
     let message = e.kind().to_string();
-    let length = location.byte_offset.and_then(|at| span(rule, at, source));
+    let length = location
+        .byte_offset
+        .and_then(|at| span(rule, location.section, at, source));
     let mut place = location;
     let mut finding = match length {
         Some((start, len)) => {
@@ -380,14 +388,15 @@ fn expected_of(rule: &'static Rule) -> Option<&'static str> {
     }
 }
 
-/// The first byte and length of what a refusal of `rule` in the section at
-/// `at` covers.
+/// The first byte and length of what a refusal of `rule` in section
+/// `section`, which starts at `at`, covers.
 fn span<S: fieldglass_core::bytes::ByteSource + ?Sized>(
     rule: &'static Rule,
+    section: Option<u8>,
     at: u64,
     source: &S,
 ) -> Option<(u64, u64)> {
-    match span_of(rule) {
+    match span_of(rule, section) {
         Span::Octets(first, count) => Some((at + first - 1, count)),
         Span::Section => {
             let head = fieldglass_core::bytes::read_at(source, at, 4).ok()?;

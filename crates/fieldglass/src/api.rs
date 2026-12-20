@@ -1949,7 +1949,8 @@ api_type! {
         /// (`numberOfGridUsed`).
         pub number_of_grid_used: u32,
         /// Which of the grid's point sets the values are on
-        /// (`numberOfGridInReference`). DWD's cell centers are 1.
+        /// (`numberOfGridInReference`). DWD's and MeteoSwiss's cell centers
+        /// are 1, and DWD's edge midpoints 3.
         pub number_of_grid_in_reference: u8,
         /// How many points the values are on (`numberOfDataPoints`).
         pub points: u32,
@@ -1961,12 +1962,21 @@ api_type! {
         /// global grid 26, `ICON-EPS` for 39, `ICON-D2` for 47,
         /// `ICON-ART-EU` for 61, `ICON-EU` for 62 and `ICON-EU-EPS` for 63.
         /// DWD's other runs on these grids, such as ICON-ART on 39 and
-        /// ICON-D2-EPS on 47, get the same name. The name a grid is given
-        /// is worded for display and may also change in a later release. On
-        /// the cell centers (reference 1) it names a grid only when the
-        /// point count is that grid's cell count. A center can renumber its
-        /// grids, so nothing is matched on it.
+        /// ICON-D2-EPS on 47, get the same name. It also knows MeteoSwiss's
+        /// (center 215) two: `ICON-CH1` for grid 1 and `ICON-CH2` for grid
+        /// 2, which its ensembles ICON-CH1-EPS and ICON-CH2-EPS run on. The
+        /// name a grid is given is worded for display and may also change in
+        /// a later release. On the cell centers (reference 1) it names a grid
+        /// only when the point count is that grid's cell count. A center can
+        /// renumber its grids, so nothing is matched on it.
         pub model: Option<String>,
+        /// The center that sent the message (§1 `centre`), whose numbering
+        /// the grid number and the reference number are in: what
+        /// [`MessageInfo::originating_centre_code`] reports, here for a host
+        /// that reads only the message list. Never matched on: coordinates
+        /// from one center place a field from another when the four numbers
+        /// agree (#2256).
+        pub originating_centre_code: u16,
     }
 
     /// A declared grid as a message list shows it: the flattened view of a

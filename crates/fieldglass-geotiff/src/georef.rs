@@ -677,12 +677,12 @@ impl Ifd {
     ///
     /// # Errors
     ///
-    /// [`FieldglassError::Parse`] for a damaged directory: shorter than it
-    /// says, a key stored twice (keys out of ascending order are read, as
-    /// libgeotiff reads them), or a value that runs past the tag it is in
-    /// or is in a tag the IFD does not have.
+    /// [`FieldglassError::Parse`] for a damaged directory: of version 0,
+    /// shorter than it says, a key stored twice (keys out of ascending order
+    /// are read, as libgeotiff reads them), or a value that runs past the tag
+    /// it is in or is in a tag the IFD does not have.
     /// [`FieldglassError::UnsupportedSection`] for a directory version
-    /// other than 1. Each is located at this IFD.
+    /// above 1. Each is located at this IFD.
     pub fn geo_keys(&self) -> Result<Option<GeoKeys>, FieldglassError> {
         geokeys::read(self.geo()).map_err(|e| self.locate(e))
     }
