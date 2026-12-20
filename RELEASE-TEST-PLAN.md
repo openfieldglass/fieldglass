@@ -2887,6 +2887,14 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   NOTICE files.** The files are text, and
   `crates/fieldglass/tests/third_party_notices.rs` holds each to its credits
   and license texts and holds the list to the features each host builds.
+- **#2295, Compare With… and Copy Image to Clipboard keep the focus.** The
+  defect is a race between a command and the focus VS Code gives the map,
+  which by hand almost always lands in the order that already worked. In
+  `extension/src/test/suite/commands.test.ts`, "Compare With… keeps the
+  focus on Compare when the page gets the focus after it moved it" makes the
+  late focus happen on purpose, through VS Code, and checks that a press on
+  the map or a control put away ends it; "Copy Image to Clipboard leaves the
+  focus on the control that had it" covers the copy.
 
 ## Recording the outcome
 

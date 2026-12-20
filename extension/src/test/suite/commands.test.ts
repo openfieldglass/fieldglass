@@ -19,7 +19,7 @@ import { csvSizeText, FieldglassEditorProvider, openWithViewType, LatestSearch, 
 import type { RenderOptions } from "../../native";
 import { csvWarnBytes, forgetReportedSettings, mapDefaults, PROJECTION_SETTING_VALUES, SETTING } from "../../settings";
 import { EXPORT_BACKGROUNDS, MAP_PROJECTIONS, NO_ANIMATION } from "../../webview/render-panel/shared";
-import { decodePng, extensionPath, isType, type Msg, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
+import { decodePng, extensionPath, isType, type Msg, openReal, type PageState, provider, type RealPanel, waitUntil } from "./real-panel";
 
 const EXT_ID = "fieldglass.fieldglass";
 
@@ -585,13 +585,92 @@ suite("Commands, menus, keybindings and settings (#1062)", function () {
       () => vscode.commands.executeCommand("fieldglass.compareWith"),
     );
     assert.strictEqual(own.result, true);
-    const state = await pollAsync(async () => {
-      const s = await panel.drive([]);
-      return s.focused && s.focused.startsWith("select#compare-op") ? s : undefined;
-    }, "the focus on Compare");
-    assert.ok(state.focused);
+    await focusOnCompare(panel);
     const saved = (await panel.saved()) as { page?: { drawer?: { open?: boolean } } };
     assert.strictEqual(saved.page?.drawer?.open, true, "the drawer is open again");
+    panel.dispose();
+  });
+
+  test("Compare With… keeps the focus on Compare when the page gets the focus after it moved it (#2295)", async () => {
+    const panel = await openMap(fixture("ersst_v5_187001_cdf1.nc"));
+    const from = panel.sent.length;
+    await pickingWith(
+      (items) => items.find((i) => i.label === "sst"),
+      () => vscode.commands.executeCommand<boolean>("fieldglass.renderVariable"),
+    );
+    await panel.waitSent(isType("gridReady"), from, "sst drawn");
+    const compare = () =>
+      pickingWith(
+        (items) => items.find((i) => i.label === OWN_FIELDS),
+        () => vscode.commands.executeCommand("fieldglass.compareWith"),
+      );
+    // The Panel this opens is closed again after, as the suites that
+    // measure the panel's layout need the editor's full height.
+    try {
+      assert.strictEqual((await compare()).result, true);
+      await focusOnCompare(panel);
+      // The reveal the command makes to give the page the focus can land
+      // after the page has moved it, and VS Code can then drop the page's
+      // focus to its body. Here the focus comes back from the Panel late
+      // on purpose, through VS Code.
+      await focusAway(panel);
+      await focusOnCompare(panel, "once VS Code gives the page the focus back");
+      // And when the page takes it back itself.
+      await focusAway(panel);
+      let state = await pageTakesFocus(panel);
+      assert.ok(state.focused?.startsWith("select#compare-op"), `the page taking the focus back: ${state.focused}`);
+      // The focus the user moves is the one that comes back.
+      await panel.drive([{ id: "drawer-toggle", focus: true }]);
+      await focusAway(panel);
+      state = await pageTakesFocus(panel);
+      assert.ok(state.focused?.startsWith("button#drawer-toggle"), `focused after the user moved it: ${state.focused}`);
+      // A press on the map leaves nothing to come back to.
+      assert.strictEqual((await compare()).result, true);
+      await focusOnCompare(panel, "after the command again");
+      await panel.probe();
+      await focusAway(panel);
+      state = await pageTakesFocus(panel);
+      assert.ok(!state.focused?.startsWith("select#compare-op"), `focused after a press on the map: ${state.focused}`);
+      // Nor does a control put away since: the drawer closed and opened
+      // again by Toggle Controls.
+      assert.strictEqual((await compare()).result, true);
+      await focusOnCompare(panel, "after the command a third time");
+      assert.strictEqual(await vscode.commands.executeCommand("fieldglass.toggleControls"), true);
+      assert.strictEqual(await vscode.commands.executeCommand("fieldglass.toggleControls"), true);
+      await focusAway(panel);
+      state = await pageTakesFocus(panel);
+      assert.ok(!state.focused?.startsWith("select#compare-op"), `focused after the drawer was put away: ${state.focused}`);
+      // Or put away while the page was without the focus, and back before
+      // the next time it has gone: the page's own button, pressed by a
+      // script, moves no focus.
+      assert.strictEqual((await compare()).result, true);
+      await focusOnCompare(panel, "after the command a fourth time");
+      assert.strictEqual(await vscode.commands.executeCommand("fieldglass.toggleControls"), true);
+      await focusAway(panel);
+      await pageTakesFocus(panel);
+      await panel.drive([{ id: "drawer-toggle", click: true }]);
+      await focusAway(panel);
+      state = await pageTakesFocus(panel);
+      assert.ok(!state.focused?.startsWith("select#compare-op"), `focused after the drawer came back: ${state.focused}`);
+    } finally {
+      await vscode.commands.executeCommand("workbench.action.closePanel");
+      panel.dispose();
+    }
+  });
+
+  test("Copy Image to Clipboard leaves the focus on the control that had it (#2295)", async () => {
+    // The command reveals the map to give its page the focus, and VS Code
+    // can drop the page's focus to its body as that lands, though the page
+    // had the focus already.
+    const panel = await openMap(fixture("regular_latlon_surface.grib2"));
+    await panel.drive([{ id: "drawer-toggle", focus: true }]);
+    assert.strictEqual(await vscode.commands.executeCommand("fieldglass.copyImage"), true);
+    const copied = await pollAsync(async () => {
+      const s = await panel.drive([]);
+      return /^(Copied|Image not copied)/.test(s.exportStatus) ? s : undefined;
+    }, "the copy's outcome");
+    assert.strictEqual(copied.exportStatus, "Copied the image.");
+    await focusOn(panel, "button#drawer-toggle", "the focus on the drawer's button after the copy");
     panel.dispose();
   });
 
@@ -747,6 +826,56 @@ suite("Commands, menus, keybindings and settings (#1062)", function () {
     assert.ok(!importedColorTables().some((t) => /-1062$/.test(t.label)));
   });
 });
+
+/** Give the map the focus back from elsewhere in the window, as the
+ *  keyboard does (View: Focus Active Editor Group), and again each second
+ *  the page is still without it: asked again sooner, VS Code can drop the
+ *  focus it is giving. The suite closes every editor after each test, so
+ *  the active group holds only the map. */
+const focusMap = (() => {
+  let last = 0;
+  return async (): Promise<void> => {
+    if (Date.now() - last < 1000) return;
+    last = Date.now();
+    await vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup");
+  };
+})();
+
+/** Wait until `panel`'s page has the focus on the element `want` (its
+ *  `tag#id` at the start of the driver's description), giving the page the
+ *  focus back whenever something else in the window has taken it. */
+async function focusOn(panel: RealPanel, want: string, what: string): Promise<void> {
+  let seen = "";
+  await pollAsync(async () => {
+    const s = await panel.drive([]);
+    seen = `${s.focused} (page focused: ${s.docHasFocus}; window focused: ${vscode.window.state.focused}; active tab: ${vscode.window.tabGroups.activeTabGroup.activeTab?.label})`;
+    if (!s.docHasFocus) await focusMap();
+    return s.docHasFocus && s.focused?.startsWith(want) ? true : undefined;
+  }, what).catch((e: Error) => {
+    throw new Error(`${e.message}; the focus was last on ${seen}`);
+  });
+}
+
+/** `focusOn` Compare's first control. */
+async function focusOnCompare(panel: RealPanel, when = "after the command"): Promise<void> {
+  await focusOn(panel, "select#compare-op", `the focus on Compare ${when}`);
+}
+
+/** Take the focus out of `panel`'s page, to the Panel, and wait until the
+ *  page has lost it. */
+async function focusAway(panel: RealPanel): Promise<void> {
+  await vscode.commands.executeCommand("workbench.action.focusPanel");
+  await pollAsync(async () => ((await panel.drive([])).docHasFocus ? undefined : true), "the page to lose the focus");
+}
+
+/** The page taking the focus back itself (`window.focus()`), with nothing
+ *  else focused by it. Its state once it has the focus. */
+async function pageTakesFocus(panel: RealPanel): Promise<PageState> {
+  return pollAsync(async () => {
+    const s = await panel.drive([{ id: "body", focus: true }]);
+    return s.docHasFocus ? s : undefined;
+  }, "the page to have the focus");
+}
 
 /** `waitUntil` for a getter that awaits. */
 async function pollAsync<T>(get: () => Promise<T | undefined>, what: string, ms = 15_000): Promise<T> {

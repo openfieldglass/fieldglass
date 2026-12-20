@@ -7510,9 +7510,44 @@ function openCompare(): string | null {
     if (toggle) toggle.click();
   }
   section.open = true;
-  first.focus();
+  focusForCommand(first);
   return null;
 }
+
+// The element last focused in the page, as VS Code's own webview host
+// keeps it (lastFocusedElements). VS Code can drop a page's focus to its
+// body as it gives the webview the focus, and the reveal a command makes
+// to give it (ask, in panel-commands.ts) can land after the page has
+// focused something, or while it already has the focus (#2295). So when
+// the page gets the focus with nothing in it focused, the focus goes
+// back to that element. A press in the page ends it, and so does the
+// element going from the page or from the screen.
+let lastFocused: HTMLElement | null = null;
+
+// Put the focus on `el` as a command does, and keep it there.
+function focusForCommand(el: HTMLElement) {
+  lastFocused = el;
+  el.focus();
+}
+
+// Forget the element last focused once it is gone from the page or
+// from the screen (a drawer put away, a control hidden), so it is not
+// given the focus when it comes back.
+function forgetLastFocusedIfGone() {
+  if (lastFocused && (!lastFocused.isConnected || lastFocused.getClientRects().length === 0)) lastFocused = null;
+}
+
+window.addEventListener('focus', () => {
+  forgetLastFocusedIfGone();
+  const now = document.activeElement;
+  if (lastFocused && (!now || now === document.body)) lastFocused.focus({ preventScroll: true });
+});
+document.addEventListener('focusin', (e) => {
+  if (e.target instanceof HTMLElement && e.target !== document.body) lastFocused = e.target;
+});
+document.addEventListener('mousedown', () => {
+  lastFocused = null;
+}, true);
 
 // The reading under the last click, as the readout's first line shows it.
 // Plain spaces, not the no-break ones the readout keeps its dots with
@@ -7587,6 +7622,9 @@ interface RunCommandMessage {
 }
 
 function runCommand(msg: RunCommandMessage) {
+  // A command run after the element last focused went from the screen
+  // does not bring the focus back to it.
+  forgetLastFocusedIfGone();
   const done = (answer: { refused?: string; text?: string; fields?: FieldChoice[] }) =>
     vscode.postMessage(Object.assign({ type: 'commandDone', id: msg.id, page: DATA.page }, answer));
   if (!PANEL_ACTIONS.includes(msg.action)) {
