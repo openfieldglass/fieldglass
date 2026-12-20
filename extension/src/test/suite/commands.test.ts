@@ -593,12 +593,8 @@ suite("Commands, menus, keybindings and settings (#1062)", function () {
 
   test("Compare With… keeps the focus on Compare when the page gets the focus after it moved it (#2295)", async () => {
     const panel = await openMap(fixture("ersst_v5_187001_cdf1.nc"));
-    const from = panel.sent.length;
-    await pickingWith(
-      (items) => items.find((i) => i.label === "sst"),
-      () => vscode.commands.executeCommand<boolean>("fieldglass.renderVariable"),
-    );
-    await panel.waitSent(isType("gridReady"), from, "sst drawn");
+    // sst is the file's first variable, so the editor draws it on open (#2293).
+    await panel.waitSent(isType("gridReady"), 0, "sst drawn");
     const compare = () =>
       pickingWith(
         (items) => items.find((i) => i.label === OWN_FIELDS),
