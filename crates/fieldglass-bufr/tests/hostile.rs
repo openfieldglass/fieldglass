@@ -1120,6 +1120,38 @@ fn class_31_elements_keep_their_table_b_width() {
     );
 }
 
+/// Table C, 2 01: the width it adds is to elements "other than CCITT IA5,
+/// code or flag tables", so a code table (0 20 003) and a flag table
+/// (0 02 002) keep their Table B width under 2 01 140. The 0 12 101 after
+/// them is widened by 12 bits.
+#[test]
+fn code_and_flag_tables_keep_their_table_b_width_under_201() {
+    let data = Bits::default()
+        .put(5, 9)
+        .put(0b1010, 4)
+        .put(28712, 16 + 12)
+        .octets();
+    let reader = with_data(&[201140, 20003, 2002, 12101, 201000], 1, data);
+    assert_eq!(reader.messages()[0].refusal(), None);
+    let subset = reader.subset(0, 0).unwrap();
+    let values: Vec<_> = subset
+        .entries()
+        .iter()
+        .map(|e| match e {
+            Entry::Element(e) => (e.descriptor().fxxyyy(), e.width(), e.value().clone()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        values,
+        [
+            (20003, 9, Value::Number(5.0)),
+            (2002, 4, Value::Number(10.0)),
+            (12101, 28, Value::Number(287.12)),
+        ]
+    );
+}
+
 /// A flag table element 2 06 describes at fewer bits than its table counts:
 /// its meanings name the bits set, counted from the most significant of the
 /// width read, and asking for them doesn't panic. 0 08 042 is 18 bits and

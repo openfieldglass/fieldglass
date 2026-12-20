@@ -172,9 +172,12 @@ impl Operators {
             return Err(undefined(descriptor));
         };
         let table_width = i64::from(element.width());
+        // Neither class 31 nor a code or flag table is widened by an
+        // operator (Table C note 10, and 2 01's own wording), but a file's
+        // tables may make one wider than the reader reads.
         if class_31 {
             return Ok(number(
-                element.width(),
+                checked_width(descriptor, table_width, None)?,
                 element.scale(),
                 element.reference(),
             ));
@@ -185,7 +188,11 @@ impl Operators {
             },
             ValueKind::CodeTable | ValueKind::FlagTable => {
                 let reference = self.reference(descriptor, element.reference());
-                number(element.width(), element.scale(), reference)
+                number(
+                    checked_width(descriptor, table_width, None)?,
+                    element.scale(),
+                    reference,
+                )
             }
             ValueKind::Numeric => {
                 let increase = self.increase.map_or(0, |d| u32::from(d.y()));
@@ -238,6 +245,14 @@ fn number(width: u32, scale: i32, reference: i64) -> Coding {
 /// names 0 31 031 as well: it is 1 bit, and operators don't widen class 31).
 fn can_be_missing(width: u32) -> bool {
     width > 1
+}
+
+/// The width a delayed replication factor `descriptor`, whose Table B
+/// entry is `element`, is read at: Table B's, whatever operators are in
+/// force (Table C note 10), refused as for any number when the reader can't
+/// read it.
+pub(crate) fn factor_width(descriptor: Descriptor, element: &Element) -> Result<u32, Refusal> {
+    checked_width(descriptor, i64::from(element.width()), None)
 }
 
 /// A numeric width, refused when it is 0 or less (malformed) or more than

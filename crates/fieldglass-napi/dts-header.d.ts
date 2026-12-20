@@ -40,12 +40,29 @@ export interface CombinedLines {
   readB: "along" | "held"
 }
 
-/** The last argument of every `*Async` method (#1085). An `AbortSignal`
- *  already aborted rejects at once with `signal.reason`, and nothing starts.
- *  An abort while the call waits or runs stops the work at its next row or
- *  chunk, and the call rejects with `signal.reason`; it settles once the work
- *  has stopped. Any other key, or a `signal` that is not an `AbortSignal`,
- *  rejects with `code: "invalid_option"`. */
+/** The last argument of every `*Async` method (#1085). A call resolves to
+ *  what the synchronous method returns, and rejects with what it throws. It
+ *  reads its arguments when it is called: a change to an options or request
+ *  object afterwards is not seen. A refusal of an argument rejects rather
+ *  than throws. An exception your own getter or proxy throws while the
+ *  arguments are read may be thrown rather than turned into a rejection. The
+ *  contract covers a method's arguments, not the object it is called on: a
+ *  method called on something that is not a handle throws. `signal` follows
+ *  the WHATWG rules for a promise-returning API. A signal already aborted
+ *  rejects at once with `signal.reason`, before any other argument is
+ *  refused, and nothing runs. An abort after the call returns, and before it
+ *  settles, rejects it with `signal.reason`: work that has not started never
+ *  runs, and work that has started may stop early. When the promise settles
+ *  is up to the host. An abort after it settles changes nothing. Any other
+ *  key, or a `signal` that is not an `AbortSignal`, rejects with
+ *  `code: "invalid_option"`.
+ *
+ *  In the Node addon the work runs on a libuv pool thread. An abort while it
+ *  waits or runs sets a flag that most of the work checks as it goes, a row,
+ *  chunk or message at a time. The call rejects once the work has stopped, so
+ *  a caller that awaits it knows the thread and the handle are free again. A
+ *  `close()` of the handle after the call lets go of your reference only, and
+ *  the call settles with its answer. */
 export interface AsyncOptions {
   signal?: AbortSignal
 }
