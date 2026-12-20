@@ -1965,6 +1965,32 @@ pub(crate) fn parse_grid_definition_with_header(
     })
 }
 
+/// Where a template's resolution and component flags (Flag Table 3.3) sit in
+/// its payload, which starts at §3 octet 15: for the templates
+/// [`GridDefinitionSection::resolution_flags`] reads them from.
+fn resolution_flags_offset(template_number: u16) -> Option<usize> {
+    match template_number {
+        0 | 1 | 40 | 140 => Some(40),
+        10 | 12 | 20 | 30 | 90 => Some(32),
+        _ => None,
+    }
+}
+
+/// [`GridDefinitionSection::fingerprint`] of `section`, every octet of a
+/// §3 from its length on, with the template's resolution and component
+/// flags folded in as 0. Folded in place, with no copy of the section.
+pub(crate) fn geometry_fingerprint(section: &[u8], template_number: u16) -> GridFingerprint {
+    let declared = section.get(5..).unwrap_or_default();
+    // `declared` starts at octet 6, the payload at octet 15.
+    match resolution_flags_offset(template_number).map(|k| k + 9) {
+        Some(at) if at < declared.len() => GridFingerprint::EMPTY
+            .with_bytes(&declared[..at])
+            .with_u64(0)
+            .with_bytes(&declared[at + 1..]),
+        _ => GridFingerprint::of(declared),
+    }
+}
+
 /// Radius of the sphere to project a planar grid on, in metres.
 ///
 /// Derived from [`resolve_earth_shape`], so it inherits that function's handling

@@ -81,6 +81,10 @@ export interface InventoryRow {
   /** A note under the details, such as the attributes the reader could not
    *  read (#1604); `null` for none. */
   note?: string | null;
+  /** For a GRIB row of several messages (#2293), the group's place in the
+   *  file's list of groups and the messages it holds. The row draws its
+   *  first message (`target`), and is marked as drawn while any of them is. */
+  group?: { ordinal: number; messages: readonly number[] };
 }
 
 /** One collapsible group of rows. */
@@ -305,7 +309,11 @@ export function reasonLine(row: InventoryRow): string {
 
 function rowHtml(row: InventoryRow, current: InventoryTarget | null, section: InventorySection["id"]): string {
   const t = row.target;
-  const isCurrent = !!t && !!current && t.kind === current.kind && t.index === current.index;
+  const isCurrent = !!t && !!current && t.kind === current.kind
+    && (t.index === current.index || (current.kind === "message" && !!row.group?.messages.includes(current.index)));
+  // A GRIB row names its group, which the page's sliders step through
+  // (#2293); a group of one is a group too.
+  const group = row.group ? ` data-group="${row.group.ordinal}"` : "";
   const name = `<span class="inv-name">${escapeHtml(row.name)}</span>`;
   // A row that draws is one button, so a click anywhere on it or Enter on
   // it draws the field (#1525). Nothing inside it opens or takes the focus:
@@ -314,7 +322,7 @@ function rowHtml(row: InventoryRow, current: InventoryTarget | null, section: In
   // it can't in its place.
   const cut = !!t && row.meta.length > PREVIEW_LIMIT;
   const head = t
-    ? `<button type="button" class="inv-draw" data-${t.kind}-index="${t.index}"${isCurrent ? ` aria-current="true"` : ""}>${name}`
+    ? `<button type="button" class="inv-draw" data-${t.kind}-index="${t.index}"${group}${isCurrent ? ` aria-current="true"` : ""}>${name}`
       + (row.meta ? `<span class="inv-meta">${escapeHtml(cut ? `${cutAtCharacter(row.meta, PREVIEW_LIMIT)}…` : row.meta)}</span>` : "")
       + `</button>`
     : (() => {

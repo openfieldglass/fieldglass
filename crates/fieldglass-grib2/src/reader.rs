@@ -648,6 +648,39 @@ impl<S: ByteSource> Grib2Reader<S> {
         Ok(Self::with_findings(source, messages, store))
     }
 
+    /// The [`fingerprint`](crate::GridDefinitionSection::fingerprint) of
+    /// entry `index`'s §3 with its resolution and component flags (Flag
+    /// Table 3.3) cleared, for the templates whose
+    /// [`resolution_flags`](crate::GridDefinitionSection::resolution_flags)
+    /// are read; for any other template, the fingerprint itself. Two
+    /// sections that differ only in those flags, such as a u/v frame, have
+    /// the same one: they place the same points.
+    ///
+    /// Read from the source when asked, so a reader that never asks keeps
+    /// nothing for it.
+    ///
+    /// # Errors
+    ///
+    /// An index out of range, or a failure of the source.
+    pub fn geometry_fingerprint(
+        &self,
+        index: usize,
+    ) -> Result<fieldglass_core::GridFingerprint, FieldglassError> {
+        let msg = self
+            .messages
+            .get(index)
+            .ok_or_else(|| FieldglassError::Parse(format!("no message at index {index}")))?;
+        let gds = &msg.gds;
+        let section = self.prefetch_then_read(&[ByteRange::new(
+            gds.section_offset,
+            u64::from(gds.section_length),
+        )])?;
+        Ok(crate::gds::geometry_fingerprint(
+            &section,
+            gds.template_number,
+        ))
+    }
+
     /// Where the reader's bytes come from.
     pub fn source(&self) -> &S {
         &self.source

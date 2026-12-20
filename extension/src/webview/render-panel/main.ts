@@ -12,6 +12,15 @@
 import { readPageData } from "../page-data";
 import { Channels, firstId } from "./channels";
 import {
+  NO_VARIABLE_ENTRY,
+  NOTHING_DRAWABLE,
+  cellAt,
+  followStep,
+  groupDimensionName,
+  groupPlaces,
+  groupPresence,
+  groupStepText,
+  type PageGroup,
   axisDecimals,
   axisTickIndices,
   composeContourKey,
@@ -95,6 +104,9 @@ import {
   isExportBackground,
   PANEL_ACTIONS,
   type PanelAction,
+  NO_PAIR_AT_STEP,
+  NO_U_AT_STEP,
+  NO_V_AT_STEP,
 } from "./shared";
 import {
   colorbarCaption,
@@ -1799,7 +1811,16 @@ function setupSlice() {
     // A page written while a pick is awaited opens on a blank picker,
     // with nothing asked for, until the refusal or a render comes
     // (#1237).
-    if (SLICE!.picking === true) {
+    if (SLICE!.nothing === true) {
+      // A file with nothing to draw (#2293): the picker says so in a
+      // disabled entry, and is itself disabled with why (#1058), rather
+      // than showing a blank select. The list says why for each array.
+      varSel.insertAdjacentHTML('afterbegin', '<option value="" disabled>' + escapeAttr(NO_VARIABLE_ENTRY) + '</option>');
+      varSel.selectedIndex = 0;
+      (varSel as HTMLSelectElement).disabled = true;
+      showReason(varSel, NOTHING_DRAWABLE);
+      setAwaitingPick(true);
+    } else if (SLICE!.picking === true) {
       varSel.selectedIndex = -1;
       setAwaitingPick(true);
     }
@@ -2686,7 +2707,8 @@ function updateSubtitle() {
 // wait ends and the picker shows the slice held (#1237). The provider
 // answers nothing else while a pick is awaited.
 function endStaleWait() {
-  if (!SLICE || !awaitingPick) return;
+  // A file with nothing to draw (#2293) waits for good: no pick ends it.
+  if (!SLICE || !awaitingPick || SLICE.nothing === true) return;
   setAwaitingPick(false);
   const varSel = document.getElementById('slice-variable');
   if (varSel && sliceState) varSel.value = String(sliceState.variableIndex);
@@ -2701,6 +2723,7 @@ function endStaleWait() {
 // through its other renders.
 function takePickedMessage(p: PickedMessage) {
   const moved = p.index !== currentMessage;
+  const from = currentMessage;
   currentMessage = p.index;
   currentKey = p.key;
   if (askedMessage === p.index) askedMessage = null;
@@ -2727,7 +2750,33 @@ function takePickedMessage(p: PickedMessage) {
   const v = document.getElementById('vector-field-v');
   if (u && v && moved) {
     const onGrid = Array.isArray(p.onGrid) ? p.onGrid : [];
-    const kept = vectorPairChosen && [u, v].every((s) => s.value !== '' && onGrid.includes(Number(s.value)));
+    // A step within a group moves a picked pair with it (#2293): U and V
+    // each to their own group's message at the level, forecast, member
+    // and run stepped to, so the arrows stay at the map's step. A pair
+    // held at an earlier step follows from where it was last drawn.
+    const base = heldPair ?? (from !== null ? { map: from, u: u.value, v: v.value } : null);
+    const inGroup = !!GROUP_PLACES && !!base && GROUP_PLACES.get(base.map) !== undefined &&
+      GROUP_PLACES.get(base.map)?.group === GROUP_PLACES.get(p.index)?.group;
+    const followed = vectorPairChosen && GROUPS && GROUP_PLACES && base && inGroup
+      ? [base.u, base.v].map((m) => (m === '' ? undefined : followStep(GROUPS, GROUP_PLACES, base.map, p.index, Number(m))))
+      : null;
+    const follows = !!followed && followed.every((m) => m !== undefined && onGrid.includes(m));
+    if (follows) {
+      u.value = String(followed![0]);
+      v.value = String(followed![1]);
+      heldPair = null;
+    } else if (followed && base) {
+      // The pair has no message at this step: it is not swapped for
+      // another at a different step (#2293). It is held where it was
+      // drawn, its arrows hidden until a step it has, and the row says so.
+      heldPair = base;
+      u.value = base.u;
+      v.value = base.v;
+      heldPairNote = heldNote(followed.map((m) => m === undefined || !onGrid.includes(m)));
+    } else {
+      heldPair = null;
+    }
+    const kept = follows || !!heldPair || (!inGroup && vectorPairChosen && [u, v].every((s) => s.value !== '' && onGrid.includes(Number(s.value))));
     if (!kept) {
       vectorPairChosen = false;
       u.value = String(p.uPartner !== null ? p.uPartner : p.index);
@@ -2747,6 +2796,7 @@ function takePickedMessage(p: PickedMessage) {
   setVectorFrameNote();
   applySliceAnswer(p.grid, false);
   syncInventoryCurrent(p.index);
+  if (moved || !groupAt) syncGroupSteppers(p.index);
   // The saved view names the message drawn (#1065), which only now is
   // this one.
   if (moved) snapshotState();
@@ -2882,6 +2932,9 @@ function handleGridError(msg: GridErrorMessage): boolean {
   // A pick refused (a message that can't be drawn) moved nothing.
   if (latest) askedMessage = null;
   if (latest && msg.picked) takePickedMessage(msg.picked);
+  // A step refused or canceled moved nothing: the sliders go back to the
+  // message on screen (#2293).
+  if (latest && !SLICE && GROUPS) syncGroupSteppers(currentMessage);
   const askedKey = takeAskedKey(msg);
   mountAnswered = true;
   // A field with no cells, or no longer one, moves what is shown.
@@ -3192,6 +3245,7 @@ function headNothingDrawn(heading: string) {
 // then is syncNothingDrawn's to say.
 function setNothingDrawn(on: boolean) {
   nothingDrawn = on;
+  syncGroupRow();
   syncNothingDrawn();
 }
 
@@ -3883,6 +3937,23 @@ function requestVectors() {
     drawOverlay();
     return;
   }
+  if (heldPair) {
+    // No arrows at this step for the pair the user picked (#2293).
+    lastVectors = null;
+    vectorsHeldPair = null;
+    vectorRowArmed = false;
+    channels.vector.cancel();
+    const scale = document.getElementById('vector-scale');
+    if (scale) scale.textContent = '';
+    const keyNote = document.getElementById('vector-key-note');
+    if (keyNote) keyNote.textContent = '';
+    const note = document.getElementById('vector-note');
+    if (note) note.textContent = '';
+    clearVectorPairNote();
+    setVectorStatus(heldPairNote);
+    drawOverlay();
+    return;
+  }
   const u = Number((document.getElementById('vector-field-u') || {}).value);
   const v = Number((document.getElementById('vector-field-v') || {}).value);
   if (!Number.isFinite(u) || !Number.isFinite(v)) {
@@ -3975,6 +4046,38 @@ function vectorUnits(): string {
 // Whether the user picked the arrows' pair (#1048): a pair the page started
 // on itself goes with the message, one the user picked stays with them.
 let vectorPairChosen = false;
+
+// A picked pair a group step left with no message at the step (#2293): the
+// map message it was last drawn at, and its U and V there. Its arrows are
+// hidden, and the row says why, until a step it has a message at.
+let heldPair: { map: number; u: string; v: string } | null = null;
+let heldPairNote = '';
+
+// What the Vectors row says of a held pair, by which component is missing.
+function heldNote(missing: boolean[]): string {
+  if (missing[0] && missing[1]) return NO_PAIR_AT_STEP;
+  return missing[0] ? NO_U_AT_STEP : NO_V_AT_STEP;
+}
+
+// A pair a saved view held at map message `map` (#2293), restored over the
+// message this page draws: followed there if it has messages at its step,
+// else held, its arrows hidden and the row saying why, as before the
+// reload. A later step or move goes on from where it was last drawn.
+function restoreHeldPair(map: number) {
+  const u = document.getElementById('vector-field-u') as HTMLSelectElement | null;
+  const v = document.getElementById('vector-field-v') as HTMLSelectElement | null;
+  const at = DATA.messageIndex;
+  if (!u || !v || at === null || !GROUPS || !GROUP_PLACES) return;
+  const followed = [u.value, v.value].map((m) => (m === '' ? undefined : followStep(GROUPS, GROUP_PLACES, map, at, Number(m))));
+  if (followed.every((m) => m !== undefined)) {
+    u.value = String(followed[0]);
+    v.value = String(followed[1]);
+    heldPair = null;
+    return;
+  }
+  heldPair = { map, u: u.value, v: v.value };
+  heldPairNote = heldNote(followed.map((m) => m === undefined));
+}
 
 // The row's note that the components are rotated to true north, which is
 // said of the pair's frame, not the map's (#1048). Where the file does not
@@ -6040,12 +6143,152 @@ function inventoryRows() {
 // list, or a GRIB page's message.
 function syncInventoryCurrent(index: number | null) {
   const key = SLICE ? 'variableIndex' : 'messageIndex';
+  // A GRIB row is its group's (#2293): marked while any of its messages
+  // is drawn, not only the first, which it draws.
+  const place = !SLICE && index !== null && GROUP_PLACES ? GROUP_PLACES.get(index) : undefined;
   document.querySelectorAll<HTMLButtonElement>('#inventory button.inv-draw').forEach((b) => {
-    const on = index !== null && b.dataset[key] === String(index);
+    const on = place !== undefined && b.dataset.group !== undefined
+      ? b.dataset.group === String(place.group)
+      : index !== null && b.dataset[key] === String(index);
     if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
     const row = b.closest('.inv-row');
     if (row) row.classList.toggle('inv-current', on);
   });
+}
+
+// --- A GRIB group's sliders (#2293) -----------------------------------
+// The editor lists a GRIB file by group (#2292), and its Data section
+// steps through the group of the message drawn: one slider per dimension
+// (member, run, forecast, level), each labeled with its value, never an
+// index. A position no message fills is shown as missing, on the slider's
+// marks and beside it, and is not drawn: the map keeps the message it has,
+// and the note says so. A step that lands on a message asks for it as a
+// pick from the list does, so the view is kept (#1524).
+//
+// The positions are plain data (`groupAt`), set from the message drawn and
+// moved by the sliders, so a timeline (#1067) can drive them the same way.
+const GROUPS: PageGroup[] | null = DATA.groups;
+const GROUP_PLACES = GROUPS ? groupPlaces(GROUPS) : null;
+let groupAt: { group: number; at: number[] } | null = null;
+
+// The sliders follow the message drawn, or asked for from the list: its
+// group, at its cell.
+// Within the group they show, only their values move: the sliders are
+// not written again, so one the keyboard is on keeps the focus (#1059).
+function syncGroupSteppers(index: number | null) {
+  const place = GROUPS && GROUP_PLACES && index !== null ? GROUP_PLACES.get(index) : undefined;
+  const same = !!place && !!groupAt && groupAt.group === place.group &&
+    document.querySelectorAll('#group-dims input[data-gdim]').length === GROUPS![place.group].dimensions.length;
+  groupAt = place ? { group: place.group, at: GROUPS![place.group].cells[place.cell].at.slice() } : null;
+  if (same) fillGroupSteppers();
+  else buildGroupSteppers();
+}
+
+// The sliders show while a group of more than one cell is drawn, and not
+// while the heading says nothing is (#2293): a view whose message is gone
+// leaves no step to move from.
+function syncGroupRow() {
+  const row = document.getElementById('group-row');
+  if (!row) return;
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  row.hidden = nothingDrawn || !g || g.dimensions.length === 0;
+}
+
+function buildGroupSteppers() {
+  const row = document.getElementById('group-row');
+  const wrap = document.getElementById('group-dims');
+  const label = document.getElementById('group-label');
+  if (!row || !wrap) return;
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  syncGroupRow();
+  if (label) label.textContent = g && g.dimensions.length > 0 ? g.label : '';
+  if (!g || !groupAt) {
+    wrap.innerHTML = '';
+    setGroupNote('');
+    return;
+  }
+  const at = groupAt.at;
+  wrap.innerHTML = g.dimensions.map((d, i) => {
+    const max = Math.max(0, d.values.length - 1);
+    const name = escapeAttr(groupDimensionName(d.kind));
+    return '<label class="slice-index group-index"><span class="slice-name">' + name + '</span> ' +
+      '<span class="group-slider"><input type="range" class="slice-slider" data-gdim="' + i + '" min="0" max="' + max +
+      '" value="' + escapeAttr(String(at[i] || 0)) + '">' +
+      '<span class="group-marks" aria-hidden="true" data-gmarks="' + i + '"></span></span> ' +
+      '<span class="slice-coord" data-gcoord="' + i + '"></span> ' +
+      '<span class="slice-len" data-glen="' + i + '"></span></label>';
+  }).join('');
+  fillGroupSteppers();
+}
+
+// Each slider's value, its marks and its place, from `groupAt`: as a
+// slider is dragged, and after a step lands.
+function fillGroupSteppers() {
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  if (!g || !groupAt) return;
+  const at = groupAt.at;
+  g.dimensions.forEach((d, i) => {
+    const step = groupStepText(g, i, at[i] || 0, at);
+    const slider = document.querySelector<HTMLInputElement>('#group-dims input[data-gdim="' + i + '"]');
+    if (slider) {
+      if (slider.value !== String(at[i] || 0)) slider.value = String(at[i] || 0);
+      // A screen reader hears the value, not the index (#1059).
+      slider.setAttribute('aria-valuetext', step.text);
+      slider.setAttribute('aria-label', groupDimensionName(d.kind));
+    }
+    const coord = document.querySelector<HTMLElement>('#group-dims [data-gcoord="' + i + '"]');
+    if (coord) {
+      setWrappable(coord, step.text);
+      coord.classList.toggle('missing', step.missing);
+    }
+    const len = document.querySelector<HTMLElement>('#group-dims [data-glen="' + i + '"]');
+    if (len) len.textContent = '(' + ((at[i] || 0) + 1) + ' of ' + d.values.length + ')';
+    const marks = document.querySelector<HTMLElement>('#group-dims [data-gmarks="' + i + '"]');
+    if (marks) {
+      marks.innerHTML = groupPresence(g, i, at)
+        .map((here, pos) => '<i class="' + (here ? '' : 'gone') + (pos === (at[i] || 0) ? ' here' : '') + '"></i>')
+        .join('');
+    }
+  });
+  const cell = cellAt(g, at);
+  setGroupNote(cell ? '' : 'The file has no message here, so nothing new is drawn: the map still shows the last one.');
+}
+
+function setGroupNote(text: string) {
+  const note = document.getElementById('group-note');
+  if (note && note.textContent !== text) note.textContent = text;
+}
+
+// A slider let go, or stepped from the keyboard: the message there is
+// asked for, as a pick from the list is.
+function stepGroup() {
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  if (!g || !groupAt) return;
+  const cell = cellAt(g, groupAt.at);
+  if (!cell) return;
+  const drawnIndex = lastPayload && !namesNoField() ? currentMessage : null;
+  if (cell.message === (askedMessage ?? drawnIndex)) return;
+  postPickMessage(cell.message);
+}
+
+function setupGroupSteppers() {
+  const wrap = document.getElementById('group-dims');
+  if (!wrap || !GROUPS) return;
+  const moved = (ev: Event) => {
+    const t = ev.target as HTMLInputElement | null;
+    if (!t || !t.dataset || t.dataset.gdim == null || !groupAt) return false;
+    const dim = Number(t.dataset.gdim);
+    const g = GROUPS[groupAt.group];
+    const max = g && g.dimensions[dim] ? g.dimensions[dim].values.length - 1 : 0;
+    groupAt.at[dim] = Math.min(max, Math.max(0, Math.floor(Number(t.value) || 0)));
+    fillGroupSteppers();
+    return true;
+  };
+  wrap.addEventListener('input', moved);
+  wrap.addEventListener('change', (ev) => {
+    if (moved(ev)) stepGroup();
+  });
+  syncGroupSteppers(currentMessage);
 }
 
 function drawFromList(btn: HTMLButtonElement) {
@@ -6371,6 +6614,7 @@ function snapshotState() {
         })(),
         // Whether the user picked the pair, which a step keeps (#1048).
         picked: vectorPairChosen,
+        heldAt: heldPair ? heldPair.map : undefined,
         v: val('vector-field-v'),
         vKey: (() => {
           const v = document.getElementById('vector-field-v');
@@ -6465,7 +6709,14 @@ function currentSelection(saved: ViewRecord | undefined): ViewSelection | undefi
     return (v && sliceSelection(v, sliceState)) || before;
   }
   if (currentMessage === null) return before;
-  return { kind: 'message', index: currentMessage, key: readFingerprint(currentKey) ?? null };
+  // The group the message is in, and its slider positions (#2293), for a
+  // timeline to start from; the message is still found by its identity.
+  const place = GROUPS && GROUP_PLACES ? GROUP_PLACES.get(currentMessage) : undefined;
+  const g = place && GROUPS ? GROUPS[place.group] : undefined;
+  const group = g && place
+    ? { id: g.id, at: Object.fromEntries(g.dimensions.map((d, i) => [d.kind, g.cells[place.cell].at[i]])) }
+    : undefined;
+  return { kind: 'message', index: currentMessage, key: readFingerprint(currentKey) ?? null, ...(group ? { group } : {}) };
 }
 
 // Field B of a GRIB panel. The page can have been written again for a
@@ -6568,11 +6819,16 @@ function afterKeptReady(msg: { seq?: number } | null) {
 // message is found by the host, by its identity. Nothing for any other
 // page: a page shown again after a pick is drawn from what the host holds.
 function restoringSelection(): ViewSelection | null {
-  if (!DATA.viewer || !DATA.picking) return null;
+  // Or opening on the first of its fields (#2293), which the saved view's
+  // field replaces.
+  if (!DATA.viewer || !(DATA.picking || DATA.opening)) return null;
   const s = vscode.getState();
   const sel = s ? s.selection : undefined;
   if (!sel) return null;
-  if (SLICE) return sel.kind === 'variable' && sliceRestored ? sel : null;
+  // An editor opening on its first variable sends the view's selection
+  // even when the page could not adopt it, so the host asks for a pick
+  // rather than draw the first in its place (#1065, #2293).
+  if (SLICE) return sel.kind === 'variable' && (sliceRestored || (DATA.opening && !DATA.picking)) ? sel : null;
   return sel.kind === 'message' ? sel : null;
 }
 
@@ -6734,6 +6990,9 @@ function restoreState() {
     dropped = true;
   } else {
     vectorPairChosen = vectors.picked === true;
+    heldPair = null;
+    const heldAt = vectors.heldAt;
+    if (vectorPairChosen && typeof heldAt === 'number' && Number.isInteger(heldAt) && heldAt >= 0) restoreHeldPair(heldAt);
   }
   syncVectorFields();
   setVal('vector-spacing', vectors.spacing);
@@ -7074,6 +7333,8 @@ function attachControls() {
     vectorField.addEventListener('change', () => {
       // The user's pair, kept through a step to another message (#1048).
       vectorPairChosen = true;
+      // A pair picked anew is drawn at the map's step, not held (#2293).
+      heldPair = null;
       // A frame picked for one pair is not said of another (#2199): the
       // new pair starts on its own, which its answer states or says.
       clearFramePick();
@@ -7587,6 +7848,7 @@ restoreState();
 attachControls();
 setupDrawer();
 setupInventory();
+setupGroupSteppers();
 // Picked from a drawer shown only for the pick, now put away again:
 // the focus goes to the drawer's button, not the page. With the
 // drawer open it goes back to the picker.

@@ -255,6 +255,27 @@ suite("Off-thread native calls (#1060, #1527)", () => {
     assert.strictEqual(await newer, "new picture");
   });
 
+  test("a call superseded by one that reads something else is stopped, and the newer starts without waiting for it (#2293)", async () => {
+    const client = new AsyncOffThread<AsyncHandle>();
+    const { h, started } = handle();
+    const asked = new AbortController();
+    const old = outcome(client.run(h, "renderGrid", [0, {}] as never, asked.signal));
+    await tick();
+    const newer = client.run(h, "renderGrid", [1, {}] as never);
+    asked.abort(new CanceledError(true, true));
+    assert.ok(isSuperseded((await old).err), "rejected at once as superseded");
+    assert.ok(started[0].signal.aborted, "the native work is stopped");
+    await tick();
+    assert.strictEqual(started.length, 2, "the newer call starts while the old one stops");
+    assert.ok(client.busy, "busy while the old work still runs");
+    started[1].answer("new picture");
+    assert.strictEqual(await newer, "new picture");
+    started[0].fail(Object.assign(new Error("canceled"), { code: "canceled" }));
+    await tick();
+    assert.ok(!client.busy, "and not once it has stopped");
+    assert.strictEqual(client.pending, 0);
+  });
+
   test("a cancel after a supersede ends the work still busy with the superseded call", async () => {
     const client = new AsyncOffThread<AsyncHandle>();
     const { h, started } = handle();

@@ -472,9 +472,10 @@ suite("Arrows from any u/v pair over any colored field (#1048)", function () {
       assert.deepStrictEqual(at500.result.pair, [2, 3], "the arrows are 500 hPa's");
       assert.deepStrictEqual(Array.from(at500.result.xy), Array.from(projected(bytes, null, { u: 2, v: 3 }, at500.request).xy));
 
-      // A pair the user picked stays theirs.
+      // A pair the user picked stays theirs on a move to another field on
+      // the grid: VGRD, whose row draws its 850 hPa message.
       await driveArrows(panel, [{ id: "vector-field-u", value: 0 }, { id: "vector-field-v", value: 1 }], "850 hPa picked");
-      await pickMessage(panel, 3);
+      await pickMessage(panel, 1);
       controls = await panel.controls();
       assert.deepStrictEqual([controls["vector-field-u"], controls["vector-field-v"]], ["0", "1"], "the picked pair is kept");
     } finally {
@@ -1536,8 +1537,13 @@ function relative(msg: Buffer, grid: boolean): Buffer {
 
 /** Click the editor list's row for message `index` and wait for its answer. */
 async function pickMessage(panel: RealPanel, index: number): Promise<Msg> {
+  // The editor opens drawing its first field (#2293): a pick of the message
+  // drawn is that picture. Any other is drawn from its row or, in the group
+  // drawn, its sliders.
+  const shown = panel.sent.filter((m: Msg) => m && (m.type === "gridReady" || m.type === "gridError")).pop();
+  if (shown && shown.type === "gridReady" && shown.messageIndex === index) return shown;
   const from = panel.sent.length;
-  await panel.drive([{ selector: `#inventory button.inv-draw[data-message-index="${index}"]`, click: true }]);
+  await panel.drive([{ message: index }]);
   return panel.waitSent((m: Msg) => m && (m.type === "gridReady" || m.type === "gridError") && m.messageIndex === index, from, `message ${index} drawn`);
 }
 

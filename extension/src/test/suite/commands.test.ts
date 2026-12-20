@@ -430,12 +430,16 @@ suite("Commands, menus, keybindings and settings (#1062)", function () {
   test("an animation command on a variable with one step says there is no animation", async () => {
     // ERSST holds one month at one level, so its Animate row is put away.
     const panel = await openMap(fixture("ersst_v5_187001_cdf1.nc"));
+    // The editor opens drawing its first variable (#2293). sst is picked
+    // from Render Variable…, which draws it unless it is drawn already.
     const from = panel.sent.length;
+    const asked = panel.received.length;
     await pickingWith(
       (items) => items.find((i) => i.label === "sst"),
       () => vscode.commands.executeCommand<boolean>("fieldglass.renderVariable"),
     );
-    await panel.waitSent(isType("gridReady"), from, "sst drawn");
+    if (panel.received.slice(asked).some(isType("rerenderRequest"))) await panel.waitSent(isType("gridReady"), from, "sst drawn");
+    assert.strictEqual((await panel.drive([])).sliceVariable, "sst");
     const { result, info } = await recordingToasts(() => vscode.commands.executeCommand<boolean>("fieldglass.animationForward"));
     assert.strictEqual(result, false);
     assert.deepStrictEqual(info, [`Fieldglass: ${NO_ANIMATION}`]);
@@ -564,17 +568,15 @@ suite("Commands, menus, keybindings and settings (#1062)", function () {
 
   test("Compare With… opens the drawer on Compare and puts the focus on its first control", async () => {
     const panel = await openMap(fixture("ersst_v5_187001_cdf1.nc"));
-    // A file of two variables opens on its list, with nothing drawn and
-    // nothing to compare until one is.
-    const refused = await recordingToasts(() => vscode.commands.executeCommand<boolean>("fieldglass.compareWith"));
-    assert.strictEqual(refused.result, false);
-    assert.deepStrictEqual(refused.info, ["Fieldglass: Pick a variable to draw first. Compare works on the field drawn."]);
+    // A file of two variables opens drawing its first (#2293); sst is drawn
+    // from Render Variable… unless it is that one.
     const from = panel.sent.length;
+    const asked = panel.received.length;
     await pickingWith(
       (items) => items.find((i) => i.label === "sst"),
       () => vscode.commands.executeCommand<boolean>("fieldglass.renderVariable"),
     );
-    await panel.waitSent(isType("gridReady"), from, "sst drawn");
+    if (panel.received.slice(asked).some(isType("rerenderRequest"))) await panel.waitSent(isType("gridReady"), from, "sst drawn");
     await vscode.commands.executeCommand("fieldglass.toggleControls");
     // Another map an earlier test left open is offered too (#1070); this
     // field's own Compare is the one asked for.
@@ -591,12 +593,8 @@ suite("Commands, menus, keybindings and settings (#1062)", function () {
 
   test("Compare With… keeps the focus on Compare when the page gets the focus after it moved it (#2295)", async () => {
     const panel = await openMap(fixture("ersst_v5_187001_cdf1.nc"));
-    const from = panel.sent.length;
-    await pickingWith(
-      (items) => items.find((i) => i.label === "sst"),
-      () => vscode.commands.executeCommand<boolean>("fieldglass.renderVariable"),
-    );
-    await panel.waitSent(isType("gridReady"), from, "sst drawn");
+    // sst is the file's first variable, so the editor draws it on open (#2293).
+    await panel.waitSent(isType("gridReady"), 0, "sst drawn");
     const compare = () =>
       pickingWith(
         (items) => items.find((i) => i.label === OWN_FIELDS),

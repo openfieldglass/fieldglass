@@ -31,6 +31,7 @@ const NCEP_MEMBERS: &[u8] =
     include_bytes!("../../fieldglass-grib1/tests/fixtures/ensemble_member_ncep.grib1");
 const GRIB1_BASE: &[u8] =
     include_bytes!("../../fieldglass-grib1/tests/fixtures/j_consecutive_latlon.grib1");
+const UV_FRAMES: &[u8] = include_bytes!("fixtures/uv_frames.grib2");
 const NETCDF: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/ersst_v5_187001_cdf1.nc");
 
@@ -641,6 +642,113 @@ fn two_grids_are_two_groups() {
     assert_eq!(
         groups[1].label,
         "Relative humidity · Isobaric surface (hPa) · grid 2"
+    );
+}
+
+/// Two V groups on one Lambert grid whose §3 differs only in the u/v frame
+/// flag (Flag Table 3.3, bit 0x08) are still two groups, since a cube can't
+/// mix frames, but their labels name the frame, not a grid number, and say
+/// the same whatever order the file holds them in (#2293).
+#[test]
+fn groups_on_one_grid_in_two_frames_are_named_by_frame() {
+    let label_of = |groups: &[MessageGroup], message: u32| {
+        groups
+            .iter()
+            .find(|g| g.cells.iter().any(|c| c.message == message))
+            .expect("the message is grouped")
+            .label
+            .clone()
+    };
+    let groups = grouped(UV_FRAMES.to_vec());
+    assert_partition(&groups, 4);
+    let labels: Vec<_> = groups.iter().map(|g| g.label.clone()).collect();
+    let distinct: BTreeSet<_> = labels.iter().collect();
+    assert_eq!(
+        distinct.len(),
+        labels.len(),
+        "no two labels alike: {labels:?}"
+    );
+    assert!(
+        labels
+            .iter()
+            .all(|l| !l.contains("grid 1") && !l.contains("grid 2")),
+        "{labels:?}"
+    );
+    let v1 = label_of(&groups, 1);
+    let v2 = label_of(&groups, 2);
+    let words = [v1.as_str(), v2.as_str()];
+    assert!(
+        words
+            .iter()
+            .any(|l| l.ends_with(" · components along the grid")),
+        "{words:?}"
+    );
+    assert!(
+        words
+            .iter()
+            .any(|l| l.ends_with(" · components east and north")),
+        "{words:?}"
+    );
+    assert_eq!(label_of(&groups, 0), "U-component of wind · Mean sea level");
+
+    // The file the other way round: each message keeps its words.
+    let mut messages = split(UV_FRAMES);
+    messages.reverse();
+    let reversed = grouped(file(&messages));
+    assert_eq!(label_of(&reversed, 2), v1, "message 1 is now message 2");
+    assert_eq!(label_of(&reversed, 1), v2, "message 2 is now message 1");
+    let ids: BTreeSet<_> = groups.iter().map(|g| g.id.clone()).collect();
+    let reversed_ids: BTreeSet<_> = reversed.iter().map(|g| g.id.clone()).collect();
+    assert_eq!(ids, reversed_ids, "the ids are unchanged");
+}
+
+/// Two copies of one grid that differ only in the earth's radius (template
+/// 3.0, shape 1, §3 octets 15-20) are two grids, numbered as such, not one
+/// geometry told apart by a number in file order (#2293).
+#[test]
+fn grids_that_differ_only_in_the_earths_radius_are_two_grids() {
+    let tmp = &split(GFS)[4];
+    let with_radius = |radius: u64| {
+        let mut m = tmp.clone();
+        set2(&mut m, 3, 15, 1, 1);
+        set2(&mut m, 3, 16, 1, 0);
+        set2(&mut m, 3, 17, 4, radius);
+        m
+    };
+    let groups = grouped(file(&[with_radius(6_371_229), with_radius(6_378_137)]));
+    assert_partition(&groups, 2);
+    let labels: Vec<_> = groups.iter().map(|g| g.label.clone()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Temperature · 2 m above ground · grid 1",
+            "Temperature · 2 m above ground · grid 2"
+        ]
+    );
+}
+
+/// The same in GRIB1: one grid whose GDS octet 17 says u and v run along it
+/// in one message and east and north in another.
+#[test]
+fn grib1_groups_in_two_frames_are_named_by_frame() {
+    let mut along = GRIB1_BASE.to_vec();
+    let octet17 = {
+        let pds = usize::from(along[8]) << 16 | usize::from(along[9]) << 8 | usize::from(along[10]);
+        along[8 + pds + 16]
+    };
+    set1_gds(&mut along, 17, octet17 | 0x08);
+    let mut east = GRIB1_BASE.to_vec();
+    set1_gds(&mut east, 17, octet17 & !0x08);
+    let groups = grouped(file(&[along, east]));
+    assert_partition(&groups, 2);
+    let labels: Vec<_> = groups.iter().map(|g| g.label.clone()).collect();
+    assert!(
+        labels[0].ends_with(" · components along the grid"),
+        "{labels:?}"
+    );
+    assert!(
+        labels[1].ends_with(" · components east and north"),
+        "{labels:?}"
     );
 }
 
