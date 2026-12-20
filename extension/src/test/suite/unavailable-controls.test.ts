@@ -331,6 +331,11 @@ suite("Controls a grid can't use are hidden, and the panel says why (#1036)", fu
     const panel = await openReal(p, () => editor.send({ type: "renderVariable", variableIndex: variableIndex(file, "temperature") }));
     try {
       await panel.waitSent(isType("gridReady"), 0, "the first render");
+      // The summary's ring (#1717) is read while the page has focus. The
+      // page is given it first: VS Code can drop a page's focus to its body
+      // as it gives the webview the focus (#2295), which would move it off
+      // the summary if it came after.
+      await pageHasFocus(async () => (await panel.drive([])).docHasFocus, () => panel.takeFocus(), "the panel");
       let state = await panel.drive([{ id: "zonal-toggle", focus: true }]);
       assert.strictEqual(state.focused, "input#zonal-toggle", "the toggle has the focus");
       const from = panel.sent.length;
@@ -341,14 +346,8 @@ suite("Controls a grid can't use are hidden, and the panel says why (#1036)", fu
       state = await panel.drive([]);
       assert.strictEqual(state.controlDisplay.zonal, "none");
       assert.strictEqual(state.focused, "summary in #unavailable", "the focus is not lost with the toggle");
-      // The summary draws the ring every button does (#1717), read while the
-      // page has focus.
-      await pageHasFocus(
-        async () => (state = await panel.drive([])).docHasFocus,
-        () => panel.takeFocus(),
-        "the panel",
-      );
-      assert.strictEqual(state.focused, "summary in #unavailable", "the summary keeps the focus");
+      // The summary draws the ring every button does.
+      assert.strictEqual(state.docHasFocus, true, "the page still has the focus");
       assert.deepStrictEqual(
         state.unavailable?.summaryRing,
         { style: "solid", width: "2px", offset: "1px" },
