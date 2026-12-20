@@ -139,6 +139,24 @@ suite("A GRIB group's sliders (#2293)", () => {
     assert.strictEqual(followStep(all, groupPlaces(all), 0, 1, 6), undefined);
   });
 
+  test("a level is matched by its label as well even where no number is shared inside either group", () => {
+    // The map steps to 0-1000 m; the component's group has 0-6000 m, which
+    // also reads number 0, and no number repeats inside either group.
+    const of = (id: string, first: number, labels: [string, number][]): PageGroup => ({
+      id,
+      label: id,
+      dimensions: [{ kind: "level", values: labels.map(([label, number]) => ({ label, number, time: null })) }],
+      fixed: [],
+      cells: labels.map((_, i) => ({ message: first + i, at: [i], validTime: null })),
+    });
+    const t = of("t", 0, [["0-1000 m above ground", 0], ["500 m above ground", 500]]);
+    const u = of("u", 2, [["0-6000 m above ground", 0], ["500 m above ground", 500]]);
+    const groups = [t, u];
+    const places = groupPlaces(groups);
+    assert.strictEqual(followStep(groups, places, 0, 1, 2), 3, "to 500 m, which both have");
+    assert.strictEqual(followStep(groups, places, 1, 0, 3), undefined, "0-1000 m is not 0-6000 m");
+  });
+
   test("a forecast number two values share is matched by its label as well, and found once or not at all", () => {
     const t: PageGroup = {
       id: "t",

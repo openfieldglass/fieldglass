@@ -1009,9 +1009,6 @@ pub struct GridDefinitionSection {
     /// What a declined grid carries in its geometry, so two that declare
     /// different grids do not align by their family name alone (#962).
     pub fingerprint: GridFingerprint,
-    /// [`Self::fingerprint`] with the resolution and component flags
-    /// cleared: see [`Self::geometry_fingerprint`].
-    geometry: GridFingerprint,
 }
 
 impl LambertTemplate {
@@ -1620,16 +1617,6 @@ impl GridDefinitionSection {
         self.resolution_flags().map(|f| f & 0x08 != 0)
     }
 
-    /// [`Self::fingerprint`] with the resolution and component flags (Flag
-    /// Table 3.3) cleared, for the templates [`Self::resolution_flags`]
-    /// reads them from; for any other template, the fingerprint itself. Two
-    /// sections that differ only in those flags, such as a u/v frame, have
-    /// the same one: they place the same points.
-    #[must_use]
-    pub fn geometry_fingerprint(&self) -> GridFingerprint {
-        self.geometry
-    }
-
     /// The resolution and component flags (§3 Flag Table 3.3), for the
     /// templates that carry them.
     pub fn resolution_flags(&self) -> Option<u8> {
@@ -1975,7 +1962,6 @@ pub(crate) fn parse_grid_definition_with_header(
         row_widths,
         section_offset: 0,
         fingerprint: GridFingerprint::of(&bytes[5..len]),
-        geometry: geometry_fingerprint(&bytes[5..len], template_number),
     })
 }
 
@@ -1990,16 +1976,17 @@ fn resolution_flags_offset(template_number: u16) -> Option<usize> {
     }
 }
 
-/// The fingerprint of §3 after its 5-octet header, `declared`, with the
-/// template's resolution and component flags cleared.
-fn geometry_fingerprint(declared: &[u8], template_number: u16) -> GridFingerprint {
+/// [`GridDefinitionSection::fingerprint`] of `section`, every octet of a
+/// §3 from its length on, with the template's resolution and component
+/// flags folded in as 0. Folded in place, with no copy of the section.
+pub(crate) fn geometry_fingerprint(section: &[u8], template_number: u16) -> GridFingerprint {
+    let declared = section.get(5..).unwrap_or_default();
     // `declared` starts at octet 6, the payload at octet 15.
     match resolution_flags_offset(template_number).map(|k| k + 9) {
-        Some(at) if at < declared.len() => {
-            let mut octets = declared.to_vec();
-            octets[at] = 0;
-            GridFingerprint::of(&octets)
-        }
+        Some(at) if at < declared.len() => GridFingerprint::EMPTY
+            .with_bytes(&declared[..at])
+            .with_u64(0)
+            .with_bytes(&declared[at + 1..]),
         _ => GridFingerprint::of(declared),
     }
 }
@@ -3499,7 +3486,6 @@ mod tests {
             row_widths: Vec::new(),
             section_offset: 0,
             fingerprint: GridFingerprint::EMPTY,
-            geometry: GridFingerprint::EMPTY,
         };
         assert_eq!(gds.points_per_row(), None, "no rows, no PL list");
         assert_eq!(gds.dimensions(), None, "and so no raster either");

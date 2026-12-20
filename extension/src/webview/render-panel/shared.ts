@@ -319,15 +319,16 @@ export const OPEN_IN_NEW_PANEL_TITLE =
  *  (#1055): a file of many fields opens with nothing drawn. */
 export const PICK_FROM_LIST = "Pick a field from the list to draw it.";
 
-/** What the editor of a file with nothing to draw says (#2293): only
- *  coordinates, or only variables this build can't read. The list says why
- *  for each. */
 /** The Vectors row's line for a picked pair a group step left with no
  *  message at the step (#2293): its arrows are hidden, not drawn from
  *  another step. */
 export const NO_U_AT_STEP = "No U component at this step; arrows hidden.";
 export const NO_V_AT_STEP = "No V component at this step; arrows hidden.";
 export const NO_PAIR_AT_STEP = "No U or V component at this step; arrows hidden.";
+
+/** What the editor of a file with nothing to draw says (#2293): only
+ *  coordinates, or only variables this build can't read. The list says why
+ *  for each. */
 export const NOTHING_DRAWABLE = "Nothing in this file can be drawn. The list says why for each array.";
 
 /** The Variable picker's one entry on such a file, disabled (#2293, #1058). */

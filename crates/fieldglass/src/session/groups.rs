@@ -420,7 +420,14 @@ mod rule {
                 #[cfg(feature = "grib1")]
                 Reader::Grib1(r) => grib1_placed(r, i),
                 #[cfg(feature = "grib2")]
-                Reader::Grib2(r) => grib2_placed(&r.messages()[i]),
+                Reader::Grib2(r) => {
+                    let (placed, mut describe) = grib2_placed(&r.messages()[i]);
+                    // Read from §3 only here, so an open pays nothing for it.
+                    if describe.flags.is_some() {
+                        describe.geometry = r.geometry_fingerprint(i).ok();
+                    }
+                    (placed, describe)
+                }
                 #[allow(unreachable_patterns)]
                 _ => return Vec::new(),
             };
@@ -1153,9 +1160,6 @@ mod rule {
         describe.hectopascals = describe.pressure;
         describe.grid = Some(msg.gds().fingerprint);
         describe.flags = msg.gds().resolution_flags();
-        if describe.flags.is_some() {
-            describe.geometry = Some(msg.gds().geometry_fingerprint());
-        }
         if let Some(kind) = ensemble_type {
             describe.qualifiers.push(
                 fieldglass_grib2::lookup_ensemble_type(kind)
