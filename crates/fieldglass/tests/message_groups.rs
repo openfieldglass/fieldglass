@@ -24,6 +24,7 @@ const GEFS_MEMBER: &[u8] = include_bytes!("fixtures/gefs_p01_0p50_icetk.grib2");
 const ECMWF_MEAN: &[u8] = include_bytes!("fixtures/ecmwf_ifs_0p25_em_ws250.grib2");
 const ECMWF_SPREAD: &[u8] = include_bytes!("fixtures/ecmwf_ifs_0p25_es_ws250.grib2");
 const ECMWF_MX2T3: &[u8] = include_bytes!("fixtures/ecmwf_ifs_0p25_mx2t3.grib2");
+const ECMWF_PF_RUNOFF: &[u8] = include_bytes!("fixtures/ecmwf_ifs_0p25_pf_ro_48.grib2");
 const ECMWF_MEMBERS: &[u8] =
     include_bytes!("../../fieldglass-grib1/tests/fixtures/ensemble_member_ecmwf.grib1");
 const NCEP_MEMBERS: &[u8] =
@@ -408,6 +409,78 @@ fn a_first_window_joins_its_series() {
     assert_eq!(members(&groups), [vec![0, 1], vec![2, 3]]);
     assert!(groups[0].label.ends_with("accumulation since the start"));
     assert!(groups[1].label.ends_with("accumulation over 6h"));
+
+    // Running totals that end at two times stay together even where no
+    // window holds their cells: 0-6 and 0-18 h beside a 6-12 h window.
+    let groups = grouped(file(&[
+        window(&apcp, 0, 6),
+        window(&apcp, 0, 18),
+        window(&apcp, 6, 6),
+    ]));
+    assert_eq!(members(&groups), [vec![0, 1], vec![2]]);
+}
+
+/// A first window joins its series for every run and every member: the
+/// whole running-total group moves when all of it ends at the window's
+/// length.
+#[test]
+fn a_first_window_joins_its_series_in_every_run_and_member() {
+    use GroupDimensionKind::{Forecast, Member, ReferenceTime};
+    // `mx2t3` at 0-3 and 3-6 h, from a run at 00 and one at 12 UTC (§1
+    // octet 17, the hour).
+    let window = |message: &[u8], start: u64, octet: usize, length: u64| {
+        let mut message = message.to_vec();
+        set2(&mut message, 4, 19, 4, start);
+        set2(&mut message, 4, octet, 4, length);
+        message
+    };
+    let run = |message: Vec<u8>, hour: u64| {
+        let mut message = message;
+        set2(&mut message, 1, 17, 1, hour);
+        message
+    };
+    let groups = grouped(file(&[
+        run(window(ECMWF_MX2T3, 0, 50, 3), 0),
+        run(window(ECMWF_MX2T3, 3, 50, 3), 0),
+        run(window(ECMWF_MX2T3, 0, 50, 3), 12),
+        run(window(ECMWF_MX2T3, 3, 50, 3), 12),
+    ]));
+    assert_partition(&groups, 4);
+    assert_eq!(members(&groups), [vec![0, 1, 2, 3]]);
+    assert_eq!(dimension_kinds(&groups[0]), [ReferenceTime, Forecast]);
+
+    // ECMWF ENS runoff (template 4.11; length at octets 53-56) for members
+    // 48 and 49 (octet 36), 0-6 and 6-12 h.
+    let member = |start: u64, number: u64| {
+        let mut message = window(ECMWF_PF_RUNOFF, start, 53, 6);
+        set2(&mut message, 4, 36, 1, number);
+        message
+    };
+    let groups = grouped(file(&[
+        member(0, 48),
+        member(0, 49),
+        member(6, 48),
+        member(6, 49),
+    ]));
+    assert_partition(&groups, 4);
+    assert_eq!(members(&groups), [vec![0, 2, 1, 3]]);
+    assert_eq!(dimension_kinds(&groups[0]), [Member, Forecast]);
+    assert_eq!(numbers(&groups[0], Forecast), [Some(6.0), Some(12.0)]);
+
+    // GRIB1: ECMWF members 7 and 8, an accumulation (code 4) over 0-6 and
+    // 6-12 h.
+    let grib1 = |p1: u64, number: u64| {
+        let mut message = split(ECMWF_MEMBERS)[0].clone();
+        set1(&mut message, 50, 1, number);
+        set1(&mut message, 19, 1, p1);
+        set1(&mut message, 20, 1, p1 + 6);
+        set1(&mut message, 21, 1, 4);
+        message
+    };
+    let groups = grouped(file(&[grib1(0, 7), grib1(0, 8), grib1(6, 7), grib1(6, 8)]));
+    assert_partition(&groups, 4);
+    assert_eq!(members(&groups), [vec![0, 2, 1, 3]]);
+    assert_eq!(dimension_kinds(&groups[0]), [Member, Forecast]);
 }
 
 /// The same for GRIB1: time-range indicator 4 from P1 = 0 is a running

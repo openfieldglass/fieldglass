@@ -36,9 +36,10 @@
 //!   0–27 h and 0–30 h form one group along the forecast. Any other is a
 //!   window, kept apart by its length in seconds, so 18–24 h and 24–30 h
 //!   form a `6h` group. A window that starts at the reference time (0–6 h)
-//!   joins the windows of its length when it is the only running total of
-//!   its kind, so 0–6, 6–12 and 12–18 h are one series; beside longer
-//!   running totals (0–12, 0–18 h) it stays with them.
+//!   joins the windows of its length when no running total of its kind
+//!   ends later, so 0–6, 6–12 and 12–18 h are one series, for every run and
+//!   member; beside longer running totals (0–12, 0–18 h) it stays with
+//!   them.
 //!
 //! **The forecast coordinate** is the seconds from the reference time to
 //! where the message ends (an instant's lead, a statistic's end), whatever
@@ -494,28 +495,44 @@ mod rule {
         groups
     }
 
-    /// A running total that is alone in its group, and whose key as a
-    /// window of its own length is a group of windows with its cell free,
-    /// is that series' first window (0–6 h of 6 h windows): it moves into
-    /// that group, and its own group of one is gone. A running total that
-    /// shares its group with longer ones (0–6, 0–12, 0–18 h) stays.
+    /// A running-total group whose messages all end at one time, whose key
+    /// as a window of that length is a group of windows, and whose every
+    /// cell is free there, is that series' first window (0–6 h of 6 h
+    /// windows, for each run or member): its messages move into the window
+    /// group, and their own group is gone. A running total that shares its
+    /// group with longer ones (0–6, 0–12, 0–18 h) stays, and so does one
+    /// whose cell a window already holds.
     fn fold_first_windows(building: &mut Vec<Building>, by_key: &HashMap<Key, usize>) {
         let mut gone = vec![false; building.len()];
         for at in 0..building.len() {
             let group = &building[at];
-            if group.not_grouped.is_some() || group.members.len() != 1 {
+            if group.not_grouped.is_some() {
                 continue;
             }
             let Some(&target) = group.window.as_ref().and_then(|w| by_key.get(w)) else {
                 continue;
             };
-            let (message, coords) = group.members[0].clone();
-            if target == at || gone[target] || building[target].taken.contains_key(&coords) {
+            // One end: the forecast axis is the single value the window's
+            // length is, so every message's window key is the first's.
+            let end = &group.members[0].1.forecast;
+            if group.members.iter().any(|(_, c)| c.forecast != *end) {
                 continue;
             }
+            if target == at
+                || gone[target]
+                || group
+                    .members
+                    .iter()
+                    .any(|(_, c)| building[target].taken.contains_key(c))
+            {
+                continue;
+            }
+            let moving = group.members.clone();
             let target = &mut building[target];
-            target.taken.insert(coords.clone(), message);
-            target.members.push((message, coords));
+            for (message, coords) in moving {
+                target.taken.insert(coords.clone(), message);
+                target.members.push((message, coords));
+            }
             target.members.sort_by_key(|(m, _)| *m);
             gone[at] = true;
         }
