@@ -386,6 +386,14 @@ mod rule {
         statistic: Option<String>,
         qualifiers: Vec<String>,
         grid: Option<GridFingerprint>,
+        /// The grid with its resolution and component flags (GRIB2 Flag
+        /// Table 3.3, GRIB1 Table 7) left out: two grids that differ only in
+        /// those flags are one geometry, which a label names by its frame
+        /// rather than as two grids.
+        geometry: Option<GridFingerprint>,
+        /// Those flags, as GRIB2 numbers its bits: 0x08 set when u and v run
+        /// along the grid's axes.
+        flags: Option<u8>,
         /// Each key field that a label can leave out, by name, in words.
         fields: Vec<(&'static str, String)>,
     }
@@ -465,15 +473,33 @@ mod rule {
             cache: HashMap::new(),
             clocks: HashMap::new(),
         };
-        // The file's grids, numbered in the order they first appear.
+        // The file's grids, numbered in the order they first appear. A grid
+        // is its geometry: two that differ only in their resolution and
+        // component flags have one number, and the groups on it are told
+        // apart by those flags in words, such as their frame, so the label
+        // does not change with the order of the file.
+        let geometry = |d: &Describe| d.geometry.or(d.grid);
+        let mut flags_on: HashMap<GridFingerprint, Vec<Option<u8>>> = HashMap::new();
+        for group in &building {
+            if let (Some(_), Some(g)) = (group.describe.grid, geometry(&group.describe)) {
+                let seen = flags_on.entry(g).or_default();
+                if !seen.contains(&group.describe.flags) {
+                    seen.push(group.describe.flags);
+                }
+            }
+        }
         let mut grid_numbers: HashMap<GridFingerprint, usize> = HashMap::new();
         let mut fields = Vec::with_capacity(building.len());
         for group in &mut building {
             let mut own = std::mem::take(&mut group.describe.fields);
-            if let Some(grid) = group.describe.grid {
+            if let (Some(_), Some(g)) = (group.describe.grid, geometry(&group.describe)) {
                 let next = grid_numbers.len();
-                let number = *grid_numbers.entry(grid).or_insert(next);
+                let number = *grid_numbers.entry(g).or_insert(next);
                 own.insert(0, ("grid", format!("grid {}", number + 1)));
+                let flags = flags_on.get(&g).map_or(&[][..], Vec::as_slice);
+                if flags.len() > 1 {
+                    own.insert(1, ("frame", flags_words(group.describe.flags, flags)));
+                }
             }
             fields.push(own);
         }
@@ -493,6 +519,24 @@ mod rule {
             }
         }
         groups
+    }
+
+    /// The resolution and component flags of a group, in words, among the
+    /// `others` its geometry has: the frame of its u and v where the frames
+    /// differ, else the flags as written.
+    fn flags_words(flags: Option<u8>, others: &[Option<u8>]) -> String {
+        let frame = |f: Option<u8>| f.map(|f| f & 0x08 != 0);
+        if others.iter().any(|&o| frame(o) != frame(flags)) {
+            return match frame(flags) {
+                Some(true) => "components along the grid".into(),
+                Some(false) => "components east and north".into(),
+                None => "no component frame".into(),
+            };
+        }
+        flags.map_or_else(
+            || "no resolution flags".into(),
+            |f| format!("resolution flags {f:#04x}"),
+        )
     }
 
     /// A running-total group whose messages all end at one time, whose key
@@ -1028,6 +1072,40 @@ mod rule {
 
     // ---- GRIB2 ------------------------------------------------------------
 
+    /// A GRIB2 grid with its resolution and component flags left out, for
+    /// the templates that have them: the template as parsed with the flags
+    /// cleared, and the rest of §3 this reads. Compared only within one
+    /// listing, so its text need not be stable.
+    #[cfg(feature = "grib2")]
+    fn grib2_geometry(gds: &fieldglass_grib2::GridDefinitionSection) -> Option<GridFingerprint> {
+        use fieldglass_grib2::GridTemplate as T;
+        gds.resolution_flags()?;
+        let mut t = gds.template;
+        match &mut t {
+            T::LatLon(x) => x.resolution_flags = 0,
+            T::RotatedLatLon(x) => x.resolution_flags = 0,
+            T::Mercator(x) => x.resolution_flags = 0,
+            T::TransverseMercator(x) => x.resolution_flags = 0,
+            T::PolarStereographic(x) => x.resolution_flags = 0,
+            T::Lambert(x) => x.resolution_flags = 0,
+            T::LambertAzimuthal(x) => x.resolution_flags = 0,
+            T::Gaussian(x) => x.resolution_flags = 0,
+            T::SpaceView(x) => x.resolution_flags = 0,
+            _ => return None,
+        }
+        let text = format!(
+            "{} {} {} {} {} {:?} {:?}",
+            gds.section_length,
+            gds.source,
+            gds.num_data_points,
+            gds.optional_list_octet_size,
+            gds.optional_list_interp,
+            t,
+            gds.row_widths,
+        );
+        Some(GridFingerprint::of(text.as_bytes()))
+    }
+
     #[cfg(feature = "grib2")]
     fn grib2_placed(msg: &fieldglass_grib2::Grib2Message) -> (Placed, Describe) {
         use super::super::{grib2_fingerprint, surface_codes};
@@ -1108,6 +1186,8 @@ mod rule {
         describe.pressure = first.surface_type == 100;
         describe.hectopascals = describe.pressure;
         describe.grid = Some(msg.gds().fingerprint);
+        describe.flags = msg.gds().resolution_flags();
+        describe.geometry = grib2_geometry(msg.gds());
         if let Some(kind) = ensemble_type {
             describe.qualifiers.push(
                 fieldglass_grib2::lookup_ensemble_type(kind)
@@ -1477,6 +1557,22 @@ mod rule {
             });
 
         describe.grid = grid.ok();
+        // GDS octet 17 holds the resolution and component flags of every
+        // family that has them (ON388 Table 7, bits as GRIB2's Table 3.3).
+        if let Some(f) = msg.gds().as_ref().and_then(|g| g.resolution_flags()) {
+            describe.flags = Some(
+                u8::from(f.increments_given) << 7
+                    | u8::from(f.earth_oblate) << 6
+                    | u8::from(f.uv_relative_to_grid) << 3,
+            );
+            if let Ok(Some(octets)) = reader.gds_octets(index) {
+                let mut octets = octets.into_owned();
+                if let Some(o) = octets.get_mut(16) {
+                    *o = 0;
+                }
+                describe.geometry = Some(GridFingerprint::of(&octets));
+            }
+        }
         let n = reader.number_included(index).unwrap_or(0);
         describe.fields = vec![
             (
