@@ -6137,7 +6137,8 @@ impl Session {
     /// then for a field with a single row or column, which has no cells to join
     /// (#2083), in the words [`contours_lonlat`](Self::contours_lonlat) uses.
     /// [`Error::InvalidOption`] for a range the render would refuse, with the
-    /// same `RangeRefusal`, whether or not `levels` is empty.
+    /// same `RangeRefusal`, whether or not `levels` is empty, and for more than
+    /// [`crate::MAX_CONTOUR_LEVELS`] levels.
     #[cfg(feature = "analysis")]
     pub fn contours(
         &self,
@@ -6183,7 +6184,7 @@ impl Session {
     /// single row or column to join (its `supports.contours` is `false` for
     /// either), in the words the Node addon's contours
     /// refuse it with, and asked before anything else. Then the range refusal
-    /// [`contours`](Self::contours) gives.
+    /// and the level cap [`contours`](Self::contours) gives.
     #[cfg(feature = "analysis")]
     pub fn contours_lonlat(
         &self,
@@ -6223,6 +6224,13 @@ fn trace_contours(
         options.center,
         options.scale,
     )?;
+    if levels.len() > crate::MAX_CONTOUR_LEVELS {
+        return Err(Error::invalid_option(format!(
+            "{} contour levels asked for, more than the {} allowed",
+            levels.len(),
+            crate::MAX_CONTOUR_LEVELS
+        )));
+    }
     let chosen: Vec<f64> = if levels.is_empty() {
         match range.used() {
             Some((min, max)) => nice_levels(min, max, crate::AUTO_CONTOUR_LEVELS),
