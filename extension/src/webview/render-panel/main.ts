@@ -7268,9 +7268,34 @@ function openCompare(): string | null {
     if (toggle) toggle.click();
   }
   section.open = true;
-  first.focus();
+  focusForCommand(first);
   return null;
 }
+
+// The control a command put the focus on, until the user acts in the
+// page. VS Code can drop a page's focus to its body as it gives the
+// webview the focus, and the reveal a command makes to give it (ask,
+// in panel-commands.ts) can land after the page has already moved the
+// focus (#2295). So each time the page gets the focus, the focus goes
+// back to that control.
+let commandFocus: HTMLElement | null = null;
+
+function focusForCommand(el: HTMLElement) {
+  commandFocus = el;
+  el.focus();
+}
+
+window.addEventListener('focus', () => {
+  if (commandFocus) commandFocus.focus();
+});
+// The user's own move ends it: the focus put on another element of the
+// page, or a press anywhere in it.
+document.addEventListener('focusin', (e) => {
+  if (e.target !== commandFocus) commandFocus = null;
+});
+document.addEventListener('mousedown', () => {
+  commandFocus = null;
+}, true);
 
 // The reading under the last click, as the readout's first line shows it.
 // Plain spaces, not the no-break ones the readout keeps its dots with

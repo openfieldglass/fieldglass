@@ -2872,6 +2872,13 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   NOTICE files.** The files are text, and
   `crates/fieldglass/tests/third_party_notices.rs` holds each to its credits
   and license texts and holds the list to the features each host builds.
+- **#2295, Compare With… keeps the focus on Compare.** The defect is a race
+  between the command and the focus VS Code gives the map, which by hand
+  almost always lands in the order that already worked. The Electron test
+  "Compare With… keeps the focus on Compare when the page gets the focus
+  after it moved it" in `extension/src/test/suite/commands.test.ts` makes the
+  late focus happen on purpose, through VS Code, and checks that the user's
+  own move ends the hold.
 
 ## Recording the outcome
 
