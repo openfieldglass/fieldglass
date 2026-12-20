@@ -702,6 +702,31 @@ fn groups_on_one_grid_in_two_frames_are_named_by_frame() {
     assert_eq!(ids, reversed_ids, "the ids are unchanged");
 }
 
+/// Two copies of one grid that differ only in the earth's radius (template
+/// 3.0, shape 1, §3 octets 15-20) are two grids, numbered as such, not one
+/// geometry told apart by a number in file order (#2293).
+#[test]
+fn grids_that_differ_only_in_the_earths_radius_are_two_grids() {
+    let tmp = &split(GFS)[4];
+    let with_radius = |radius: u64| {
+        let mut m = tmp.clone();
+        set2(&mut m, 3, 15, 1, 1);
+        set2(&mut m, 3, 16, 1, 0);
+        set2(&mut m, 3, 17, 4, radius);
+        m
+    };
+    let groups = grouped(file(&[with_radius(6_371_229), with_radius(6_378_137)]));
+    assert_partition(&groups, 2);
+    let labels: Vec<_> = groups.iter().map(|g| g.label.clone()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Temperature · 2 m above ground · grid 1",
+            "Temperature · 2 m above ground · grid 2"
+        ]
+    );
+}
+
 /// The same in GRIB1: one grid whose GDS octet 17 says u and v run along it
 /// in one message and east and north in another.
 #[test]

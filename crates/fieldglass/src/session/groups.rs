@@ -1072,40 +1072,6 @@ mod rule {
 
     // ---- GRIB2 ------------------------------------------------------------
 
-    /// A GRIB2 grid with its resolution and component flags left out, for
-    /// the templates that have them: the template as parsed with the flags
-    /// cleared, and the rest of §3 this reads. Compared only within one
-    /// listing, so its text need not be stable.
-    #[cfg(feature = "grib2")]
-    fn grib2_geometry(gds: &fieldglass_grib2::GridDefinitionSection) -> Option<GridFingerprint> {
-        use fieldglass_grib2::GridTemplate as T;
-        gds.resolution_flags()?;
-        let mut t = gds.template;
-        match &mut t {
-            T::LatLon(x) => x.resolution_flags = 0,
-            T::RotatedLatLon(x) => x.resolution_flags = 0,
-            T::Mercator(x) => x.resolution_flags = 0,
-            T::TransverseMercator(x) => x.resolution_flags = 0,
-            T::PolarStereographic(x) => x.resolution_flags = 0,
-            T::Lambert(x) => x.resolution_flags = 0,
-            T::LambertAzimuthal(x) => x.resolution_flags = 0,
-            T::Gaussian(x) => x.resolution_flags = 0,
-            T::SpaceView(x) => x.resolution_flags = 0,
-            _ => return None,
-        }
-        let text = format!(
-            "{} {} {} {} {} {:?} {:?}",
-            gds.section_length,
-            gds.source,
-            gds.num_data_points,
-            gds.optional_list_octet_size,
-            gds.optional_list_interp,
-            t,
-            gds.row_widths,
-        );
-        Some(GridFingerprint::of(text.as_bytes()))
-    }
-
     #[cfg(feature = "grib2")]
     fn grib2_placed(msg: &fieldglass_grib2::Grib2Message) -> (Placed, Describe) {
         use super::super::{grib2_fingerprint, surface_codes};
@@ -1187,7 +1153,9 @@ mod rule {
         describe.hectopascals = describe.pressure;
         describe.grid = Some(msg.gds().fingerprint);
         describe.flags = msg.gds().resolution_flags();
-        describe.geometry = grib2_geometry(msg.gds());
+        if describe.flags.is_some() {
+            describe.geometry = Some(msg.gds().geometry_fingerprint());
+        }
         if let Some(kind) = ensemble_type {
             describe.qualifiers.push(
                 fieldglass_grib2::lookup_ensemble_type(kind)
@@ -1559,17 +1527,17 @@ mod rule {
         describe.grid = grid.ok();
         // GDS octet 17 holds the resolution and component flags of every
         // family that has them (ON388 Table 7, bits as GRIB2's Table 3.3).
-        if let Some(f) = msg.gds().as_ref().and_then(|g| g.resolution_flags()) {
-            describe.flags = Some(
-                u8::from(f.increments_given) << 7
-                    | u8::from(f.earth_oblate) << 6
-                    | u8::from(f.uv_relative_to_grid) << 3,
-            );
-            if let Ok(Some(octets)) = reader.gds_octets(index) {
-                let mut octets = octets.into_owned();
-                if let Some(o) = octets.get_mut(16) {
-                    *o = 0;
-                }
+        if msg
+            .gds()
+            .as_ref()
+            .and_then(|g| g.resolution_flags())
+            .is_some()
+            && let Ok(Some(octets)) = reader.gds_octets(index)
+        {
+            let mut octets = octets.into_owned();
+            if let Some(o) = octets.get_mut(16) {
+                describe.flags = Some(*o);
+                *o = 0;
                 describe.geometry = Some(GridFingerprint::of(&octets));
             }
         }

@@ -794,8 +794,12 @@ export class FieldglassEditorProvider
     try {
       // Only a variable this build can read counts: one it cannot is listed
       // beside the map, but nothing is drawn from it (#1136).
-      const variables = listVariables(native, handle).filter(readable);
-      if (variables.length > 0) {
+      const listed = listVariables(native, handle);
+      const variables = listed.filter(readable);
+      // A store of only coordinates, or of only variables this build can't
+      // decode, is its map page, saying so, as a file's editor is (#2293).
+      const nothing = variables.length === 0 && opensNothingOnMap(handle, listed);
+      if (variables.length > 0 || nothing) {
         // Registered only once it is kept, so a store with nothing to draw,
         // closed below, leaves nothing behind (#1060).
         this.offThread.register(handle, { store: storeUri.fsPath });
@@ -803,7 +807,8 @@ export class FieldglassEditorProvider
         // The store's page, with its contents beside the map (#1055). Its
         // first variable is drawn once the list is up, as a file's is
         // (#2293, the owner's judgement of #1055).
-        this.openZarrRenderPanel(storeUri, variables[0].index, { viewer: true, opening: variables.length > 1 });
+        if (nothing) this.openZarrRenderPanel(storeUri, null, { viewer: true, nothing: true });
+        else this.openZarrRenderPanel(storeUri, variables[0].index, { viewer: true, opening: variables.length > 1 });
         return;
 
       }
@@ -2154,7 +2159,9 @@ export class FieldglassEditorProvider
         ? (readables.length === 1 ? readables[0].index : null)
         : at.index ?? readables[0]?.index ?? null;
       if (index !== null || viewer) {
-        this.openZarrRenderPanel(uri, index, { viewer, panel, lost: viewer ? undefined : at.lost, why: at.why, seed });
+        // A store with nothing to draw reopens on its page saying so (#2293).
+        const nothing = viewer && readables.length === 0 && opensNothingOnMap(handle, variables);
+        this.openZarrRenderPanel(uri, index, { viewer, panel, lost: viewer ? undefined : at.lost, why: at.why, seed, nothing });
       }
       if (!this._panelsByStore.get(key)?.has(panel)) {
         if (!this._panelsByStore.has(key)) this._zarrHandlesByStore.delete(key);
@@ -3257,7 +3264,16 @@ export class FieldglassEditorProvider
     // but not the steps the view held.
     // `opening`: the store's page, opened on the first of many variables,
     // which its saved view replaces (#2293).
-    opts: { viewer?: boolean; seed?: object; panel?: vscode.WebviewPanel; lost?: string; why?: string; opening?: boolean } = {},
+    // `nothing`: a store with nothing to draw, whose page says so (#2293).
+    opts: {
+      viewer?: boolean;
+      seed?: object;
+      panel?: vscode.WebviewPanel;
+      lost?: string;
+      why?: string;
+      opening?: boolean;
+      nothing?: boolean;
+    } = {},
   ): void {
     const key = storeUri.toString();
     const handle = this._zarrHandlesByStore.get(key);
@@ -3293,6 +3309,7 @@ export class FieldglassEditorProvider
           lost: opts.lost,
           why: opts.why,
           opening: opts.opening,
+          nothing: opts.nothing,
         },
       )?.panel;
     } catch (err) {
@@ -3972,7 +3989,7 @@ export class FieldglassEditorProvider
     // nobody waits for any more (the page counts its latest by `seq`).
     const inFlight = new Map<string, AbortController>();
     const hidden = new HiddenPanelProgress(panel);
-    const serve = (kind: string, answer: (signal: AbortSignal) => Promise<PanelReply>): void => {
+    const serve = (kind: string, answer: (signal: AbortSignal) => Promise<PanelReply>): AbortController => {
       inFlight.get(kind)?.abort(new CanceledError(true));
       const asked = new AbortController();
       inFlight.set(kind, asked);
@@ -3999,7 +4016,14 @@ export class FieldglassEditorProvider
           this.leases.release(reading, asked);
           hidden.end();
         });
+      return asked;
     };
+    // The render a page's `ready` asked for while it runs: the field an
+    // editor opens on (#2293). A pick of another field stops its work at
+    // once, so the field clicked does not wait for one nobody will see.
+    // Any other newer render lets it run on, as the value memo it fills is
+    // the newer one's too.
+    let opening: { asked: AbortController; message: unknown; variable: unknown } | null = null;
     // A page written again, or one whose file changed under it, supersedes
     // everything asked of it before: those answers would be dropped or wrong,
     // and the work must not name the panel, or move what it shows, after the
@@ -4034,9 +4058,18 @@ export class FieldglassEditorProvider
       this.compareViews.heard(panel, m as unknown as { type: string } & Record<string, unknown>);
       switch (m.type) {
         case "ready":
-        case "rerenderRequest":
-          serve("render", (signal) => subject.render(m, signal));
+        case "rerenderRequest": {
+          const first = opening;
+          opening = null;
+          if (first && inFlight.get("render") === first.asked && m.type === "rerenderRequest" &&
+            ((m.message !== undefined && m.message !== first.message) ||
+              (m.slice !== undefined && m.slice.variableIndex !== first.variable))) {
+            first.asked.abort(new CanceledError(true, true));
+          }
+          const asked = serve("render", (signal) => subject.render(m, signal));
+          if (m.type === "ready") opening = { asked, message: m.message, variable: m.slice?.variableIndex };
           return;
+        }
         case "pickMessage": {
           const refused = subject.pick?.(m);
           if (refused) post(refused);

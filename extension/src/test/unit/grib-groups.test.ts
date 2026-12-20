@@ -114,6 +114,51 @@ suite("A GRIB group's sliders (#2293)", () => {
     assert.strictEqual(followStep(groups, places, 0, 1, 10), undefined);
   });
 
+  test("a step between two layers that share a first surface moves the pair to the layer stepped to", () => {
+    // HRRR's 0–1000 m and 0–6000 m shear layers: both read number 0.
+    const layer = (top: number) => ({ label: `0-${top} m above ground`, number: 0, time: null });
+    const of = (id: string, first: number, tops: number[]): PageGroup => ({
+      id,
+      label: id,
+      dimensions: [{ kind: "level", values: tops.map(layer) }],
+      fixed: [],
+      cells: tops.map((_, i) => ({ message: first + i, at: [i], validTime: null })),
+    });
+    const t = of("t", 0, [1000, 6000]);
+    const u = of("u", 2, [1000, 6000]);
+    // V lists the same layers the other way round.
+    const v = of("v", 4, [6000, 1000]);
+    const groups = [t, u, v];
+    const places = groupPlaces(groups);
+    assert.strictEqual(followStep(groups, places, 0, 1, 2), 3, "U to 0-6000 m");
+    assert.strictEqual(followStep(groups, places, 0, 1, 5), 4, "V to 0-6000 m");
+    assert.strictEqual(followStep(groups, places, 1, 0, 4), 5, "and back");
+    // U held at a third layer, also number 0, has no 0-6000 m: nothing.
+    const held: PageGroup = { ...of("w", 6, [1000]), dimensions: [], fixed: [{ kind: "level", values: [layer(3000)] }], cells: [{ message: 6, at: [], validTime: null }] };
+    const all = [t, held];
+    assert.strictEqual(followStep(all, groupPlaces(all), 0, 1, 6), undefined);
+  });
+
+  test("a forecast number two values share is matched by its label as well, and found once or not at all", () => {
+    const t: PageGroup = {
+      id: "t",
+      label: "t",
+      dimensions: [{ kind: "forecast", values: [forecast(0), forecast(6)] }],
+      fixed: [],
+      cells: [{ message: 0, at: [0], validTime: null }, { message: 1, at: [1], validTime: null }],
+    };
+    // Two values numbered 6 that the labels do not tell from +6h.
+    const u: PageGroup = {
+      id: "u",
+      label: "u",
+      dimensions: [{ kind: "forecast", values: [forecast(0), { label: "0-6h avg", number: 6, time: null }, { label: "3-6h avg", number: 6, time: null }] }],
+      fixed: [],
+      cells: [0, 1, 2].map((i) => ({ message: 10 + i, at: [i], validTime: null })),
+    };
+    const groups = [t, u];
+    assert.strictEqual(followStep(groups, groupPlaces(groups), 0, 1, 10), undefined);
+  });
+
   test("a saved view keeps a well-formed group, and leaves a malformed one out", () => {
     const record = (group: unknown) => ({ version: 1, selection: { kind: "message", index: 2, key: null, group } });
     const read = (group: unknown) => {

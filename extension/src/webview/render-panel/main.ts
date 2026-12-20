@@ -104,6 +104,9 @@ import {
   isExportBackground,
   PANEL_ACTIONS,
   type PanelAction,
+  NO_PAIR_AT_STEP,
+  NO_U_AT_STEP,
+  NO_V_AT_STEP,
 } from "./shared";
 import {
   colorbarCaption,
@@ -2750,18 +2753,33 @@ function takePickedMessage(p: PickedMessage) {
     // A step within a group moves a picked pair with it (#2293): U and V
     // each to their own group's message at the level, forecast, member
     // and run stepped to, so the arrows stay at the map's step. A pair
-    // that has no message there starts afresh, as on any other move.
-    const followed = vectorPairChosen && GROUPS && GROUP_PLACES && from !== null
-      ? [u, v].map((s) => (s.value === '' ? undefined : followStep(GROUPS, GROUP_PLACES, from, p.index, Number(s.value))))
+    // held at an earlier step follows from where it was last drawn.
+    const base = heldPair ?? (from !== null ? { map: from, u: u.value, v: v.value } : null);
+    const inGroup = !!GROUP_PLACES && !!base && GROUP_PLACES.get(base.map) !== undefined &&
+      GROUP_PLACES.get(base.map)?.group === GROUP_PLACES.get(p.index)?.group;
+    const followed = vectorPairChosen && GROUPS && GROUP_PLACES && base && inGroup
+      ? [base.u, base.v].map((m) => (m === '' ? undefined : followStep(GROUPS, GROUP_PLACES, base.map, p.index, Number(m))))
       : null;
-    const inGroup = !!followed && !!GROUP_PLACES && from !== null &&
-      GROUP_PLACES.get(from)?.group === GROUP_PLACES.get(p.index)?.group;
     const follows = !!followed && followed.every((m) => m !== undefined && onGrid.includes(m));
     if (follows) {
       u.value = String(followed![0]);
       v.value = String(followed![1]);
+      heldPair = null;
+    } else if (followed && base) {
+      // The pair has no message at this step: it is not swapped for
+      // another at a different step (#2293). It is held where it was
+      // drawn, its arrows hidden until a step it has, and the row says so.
+      heldPair = base;
+      u.value = base.u;
+      v.value = base.v;
+      const missing = followed.map((m) => m === undefined || !onGrid.includes(m));
+      heldPairNote = missing[0] && missing[1]
+        ? NO_PAIR_AT_STEP
+        : missing[0] ? NO_U_AT_STEP : NO_V_AT_STEP;
+    } else {
+      heldPair = null;
     }
-    const kept = follows || (!inGroup && vectorPairChosen && [u, v].every((s) => s.value !== '' && onGrid.includes(Number(s.value))));
+    const kept = follows || !!heldPair || (!inGroup && vectorPairChosen && [u, v].every((s) => s.value !== '' && onGrid.includes(Number(s.value))));
     if (!kept) {
       vectorPairChosen = false;
       u.value = String(p.uPartner !== null ? p.uPartner : p.index);
@@ -3230,6 +3248,7 @@ function headNothingDrawn(heading: string) {
 // then is syncNothingDrawn's to say.
 function setNothingDrawn(on: boolean) {
   nothingDrawn = on;
+  syncGroupRow();
   syncNothingDrawn();
 }
 
@@ -3921,6 +3940,23 @@ function requestVectors() {
     drawOverlay();
     return;
   }
+  if (heldPair) {
+    // No arrows at this step for the pair the user picked (#2293).
+    lastVectors = null;
+    vectorsHeldPair = null;
+    vectorRowArmed = false;
+    channels.vector.cancel();
+    const scale = document.getElementById('vector-scale');
+    if (scale) scale.textContent = '';
+    const keyNote = document.getElementById('vector-key-note');
+    if (keyNote) keyNote.textContent = '';
+    const note = document.getElementById('vector-note');
+    if (note) note.textContent = '';
+    clearVectorPairNote();
+    setVectorStatus(heldPairNote);
+    drawOverlay();
+    return;
+  }
   const u = Number((document.getElementById('vector-field-u') || {}).value);
   const v = Number((document.getElementById('vector-field-v') || {}).value);
   if (!Number.isFinite(u) || !Number.isFinite(v)) {
@@ -4013,6 +4049,12 @@ function vectorUnits(): string {
 // Whether the user picked the arrows' pair (#1048): a pair the page started
 // on itself goes with the message, one the user picked stays with them.
 let vectorPairChosen = false;
+
+// A picked pair a group step left with no message at the step (#2293): the
+// map message it was last drawn at, and its U and V there. Its arrows are
+// hidden, and the row says why, until a step it has a message at.
+let heldPair: { map: number; u: string; v: string } | null = null;
+let heldPairNote = '';
 
 // The row's note that the components are rotated to true north, which is
 // said of the pair's frame, not the map's (#1048). Where the file does not
@@ -6119,13 +6161,23 @@ function syncGroupSteppers(index: number | null) {
   else buildGroupSteppers();
 }
 
+// The sliders show while a group of more than one cell is drawn, and not
+// while the heading says nothing is (#2293): a view whose message is gone
+// leaves no step to move from.
+function syncGroupRow() {
+  const row = document.getElementById('group-row');
+  if (!row) return;
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  row.hidden = nothingDrawn || !g || g.dimensions.length === 0;
+}
+
 function buildGroupSteppers() {
   const row = document.getElementById('group-row');
   const wrap = document.getElementById('group-dims');
   const label = document.getElementById('group-label');
   if (!row || !wrap) return;
   const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
-  row.hidden = !g || g.dimensions.length === 0;
+  syncGroupRow();
   if (label) label.textContent = g && g.dimensions.length > 0 ? g.label : '';
   if (!g || !groupAt) {
     wrap.innerHTML = '';
@@ -7254,6 +7306,8 @@ function attachControls() {
     vectorField.addEventListener('change', () => {
       // The user's pair, kept through a step to another message (#1048).
       vectorPairChosen = true;
+      // A pair picked anew is drawn at the map's step, not held (#2293).
+      heldPair = null;
       // A frame picked for one pair is not said of another (#2199): the
       // new pair starts on its own, which its answer states or says.
       clearFramePick();

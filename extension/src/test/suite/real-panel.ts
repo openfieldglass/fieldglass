@@ -393,6 +393,8 @@ export interface PageState {
       text: string;
       missing: boolean;
       place: string;
+      /** The `::after` content of its position: "none" for no separator. */
+      placeAfter: string;
       marks: Array<"here" | "gone">;
       focused: boolean;
     }>;
@@ -1490,6 +1492,7 @@ const DRIVER = `
             text: coord ? plain(coord.textContent) : '',
             missing: !!coord && coord.classList.contains('missing'),
             place: (l.querySelector('.slice-len') || {}).textContent || '',
+            placeAfter: l.querySelector('.slice-len') ? getComputedStyle(l.querySelector('.slice-len'), '::after').content : '',
             marks: Array.from(l.querySelectorAll('.group-marks > i')).map((i) => (i.classList.contains('gone') ? 'gone' : 'here')),
             focused: document.activeElement === input,
           };

@@ -1674,6 +1674,8 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
     .group-label { font-weight: 600; overflow-wrap: anywhere; flex-basis: 100%; }
     .group-label:empty { display: none; }
     .group-index { flex-direction: row; }
+    /* Each slider is a line of its own, so no separator ends its value line. */
+    .slice-index.group-index:not(:last-child) .slice-len::after { content: none; }
     .group-slider { display: inline-flex; flex-direction: column; gap: 1px; flex: 0 1 8rem; min-width: 3rem; max-width: 100%; }
     .group-slider input[type="range"] { width: 100%; margin: 0; }
     .group-marks { display: flex; gap: 1px; height: 4px; }

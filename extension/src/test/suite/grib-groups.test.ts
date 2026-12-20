@@ -35,6 +35,7 @@ import {
 
 const CRATES = path.join(extensionPath(), "..", "crates");
 const GFS = path.join(CRATES, "fieldglass", "tests", "fixtures", "gfs_1p00_groups.grib2");
+const HRRR = path.join(CRATES, "fieldglass-grib2", "tests", "fixtures", "hrrr_complex_spd_lambert.grib2");
 const NCEP_MEMBERS = path.join(CRATES, "fieldglass-grib1", "tests", "fixtures", "ensemble_member_ncep.grib1");
 const drawnOrRefused = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
 
@@ -149,6 +150,80 @@ function atHeight(message: Buffer, value: number): Buffer {
   return out;
 }
 
+/** A GRIB2 message moved to the layer from the ground to `top` metres above
+ *  it: both surfaces type 103 (§4 octets 23-34, template 4.0), so every
+ *  layer's first surface is 0, as HRRR's 0-1000 m and 0-6000 m shear are. */
+function atLayer(message: Buffer, top: number): Buffer {
+  const out = Buffer.from(message);
+  let at = 16;
+  while (at + 5 <= out.length && out.toString("latin1", at, at + 4) !== "7777") {
+    if (out[at + 4] === 4) {
+      out[at + 22] = 103;
+      out[at + 23] = 0;
+      out.writeUInt32BE(0, at + 24);
+      out[at + 28] = 103;
+      out[at + 29] = 0;
+      out.writeUInt32BE(top, at + 30);
+    }
+    at += out.readUInt32BE(at);
+  }
+  return out;
+}
+
+/** A GRIB2 message as parameter `number` of category 0 (§4 octet 11,
+ *  template 4.0): 0 is temperature, 6 dew point, 1 virtual temperature. */
+function asParameter(message: Buffer, number: number): Buffer {
+  const out = Buffer.from(message);
+  let at = 16;
+  while (at + 5 <= out.length && out.toString("latin1", at, at + 4) !== "7777") {
+    if (out[at + 4] === 4) out[at + 10] = number;
+    at += out.readUInt32BE(at);
+  }
+  return out;
+}
+
+/** Every `renderGrid` the addon runs for `p`, as the addon runs it: when it
+ *  started, when it settled, how, and whether its own stop signal fired. */
+function watchNativeRenders(p: FieldglassEditorProvider) {
+  const offThread = p.offThread;
+  const run = offThread.run;
+  const calls: { message: unknown; started: number; settled?: number; aborted?: number; canceled?: boolean; stopped: () => boolean }[] = [];
+  const patched = new WeakSet<object>();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (offThread as any).run = (...call: Parameters<typeof run>) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const handle = call[0] as any;
+    if (call[1] === "renderGrid" && !patched.has(handle)) {
+      patched.add(handle);
+      const native = handle.renderGridAsync;
+      handle.renderGridAsync = (...args: unknown[]) => {
+        const options = args[args.length - 1] as { signal?: AbortSignal };
+        const entry: (typeof calls)[number] = {
+          message: args[0],
+          started: performance.now(),
+          stopped: () => options.signal?.aborted === true,
+        };
+        calls.push(entry);
+        options.signal?.addEventListener("abort", () => { entry.aborted = performance.now(); }, { once: true });
+        const work = native.apply(handle, args) as Promise<unknown>;
+        work.then(
+          () => { entry.settled = performance.now(); entry.canceled = false; },
+          () => { entry.settled = performance.now(); entry.canceled = true; },
+        );
+        return work;
+      };
+    }
+    return run.apply(offThread, call);
+  };
+  return {
+    calls,
+    restore: () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      delete (offThread as any).run;
+    },
+  };
+}
+
 /** Move the group's slider `dim` to `value`, as a user lets go of it. */
 async function slide(panel: RealPanel, dim: number, value: number): Promise<PageState> {
   return panel.drive([{ selector: `#group-dims input[data-gdim="${dim}"]`, value }]);
@@ -259,6 +334,8 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       let state = await panel.drive([]);
       const names = state.groupSteppers!.sliders.map((s) => s.name);
       assert.deepStrictEqual(names, ["Run", "Forecast", "Level"]);
+      // Each slider's value line ends at its position, with no separator.
+      assert.deepStrictEqual(state.groupSteppers!.sliders.map((s) => s.placeAfter), ["none", "none", "none"]);
       // The forecast says its valid time, which depends on the run.
       const forecast = state.groupSteppers!.sliders[1];
       const at = g.cells[0].at;
@@ -385,6 +462,82 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     }
   });
 
+  test("a picked pair steps between two layers that share a first surface (0-1000 m and 0-6000 m)", async () => {
+    const p = await provider();
+    const gfs = gribMessages(fs.readFileSync(GFS));
+    const bytes = Buffer.concat([
+      atLayer(gfs[5], 1000), atLayer(gfs[5], 6000),
+      atLayer(gfs[8], 1000), atLayer(gfs[8], 6000),
+      atLayer(gfs[9], 1000), atLayer(gfs[9], 6000),
+    ]);
+    const groups = loadNative()!.open(bytes).messageGroups();
+    assert.deepStrictEqual(groups.map((g) => g.cells.map((c) => c.message)), [[0, 1], [2, 3], [4, 5]], "three groups of two layers");
+    assert.deepStrictEqual(groups[0].dimensions[0].values.map((v) => v.number), [0, 0], "both layers read number 0");
+    const opened = await openFile(p, "layers.grib2", bytes);
+    const { panel } = opened;
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "TMP 0-1000 m drawn");
+      await panel.drive([{ id: "overlay-vectors", checked: true }, { id: "vector-field-u", value: "2" }, { id: "vector-field-v", value: "4" }]);
+      await waitUntil(() => panel.received.find(isType("vectorRequest")), "the arrows asked for");
+      const from = panel.sent.length;
+      const asked = panel.received.length;
+      await slide(panel, 0, 1);
+      await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 1, from, "TMP 0-6000 m drawn");
+      const controls = await panel.controls();
+      assert.deepStrictEqual([controls["vector-field-u"], controls["vector-field-v"]], ["3", "5"], "U and V at 0-6000 m");
+      const request = await waitUntil(
+        () => panel.received.slice(asked).filter(isType("vectorRequest")).find((r) => r.messageIndexU === 3),
+        "the arrows asked for at 0-6000 m",
+      );
+      assert.strictEqual(request.messageIndexV, 5);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("a picked pair with no V at the step stepped to hides its arrows and says so, and comes back where it has one", async () => {
+    const p = await provider();
+    const gfs = gribMessages(fs.readFileSync(GFS));
+    // TMP and U at 80 and 100 m, V at 80 m only.
+    const bytes = Buffer.concat([gfs[5], gfs[6], atHeight(gfs[8], 80), atHeight(gfs[8], 100), atHeight(gfs[9], 80)]);
+    const opened = await openFile(p, "winds.grib2", bytes);
+    const { panel } = opened;
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "TMP 80 m drawn");
+      await panel.drive([{ id: "overlay-vectors", checked: true }, { id: "vector-field-u", value: "2" }, { id: "vector-field-v", value: "4" }]);
+      await waitUntil(() => panel.received.find(isType("vectorRequest")), "the arrows asked for");
+      await waitUntil(() => panel.sent.find(isType("vectorResult")), "the arrows drawn");
+      let from = panel.sent.length;
+      let asked = panel.received.length;
+      await slide(panel, 0, 1);
+      await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 1, from, "TMP 100 m drawn");
+      let state = await panel.drive([]);
+      for (let i = 0; i < 50 && state.vectorStatus === ""; i++) {
+        await panel.pageTimer(100);
+        state = await panel.drive([]);
+      }
+      assert.strictEqual(state.vectorStatus, "No V component at this step; arrows hidden.");
+      const controls = await panel.controls();
+      assert.deepStrictEqual([controls["vector-field-u"], controls["vector-field-v"]], ["2", "4"], "the pair is held, not swapped for another");
+      await panel.pageTimer(300);
+      assert.deepStrictEqual(panel.received.slice(asked).filter(isType("vectorRequest")), [], "no arrows asked for at 100 m");
+      // Back at 80 m the pair has its messages again.
+      from = panel.sent.length;
+      asked = panel.received.length;
+      await slide(panel, 0, 0);
+      await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 0, from, "TMP 80 m drawn again");
+      const again = await waitUntil(
+        () => panel.received.slice(asked).filter(isType("vectorRequest")).find((r) => r.messageIndexU === 2),
+        "the arrows asked for at 80 m",
+      );
+      assert.strictEqual(again.messageIndexV, 4);
+      const back = await panel.drive([]);
+      assert.strictEqual(back.vectorStatus, "");
+    } finally {
+      await opened.close();
+    }
+  });
+
   test("a click on the list before the first field is drawn cancels it and draws the row clicked", async () => {
     const p = await provider();
     const renders = watchRenders(p, true);
@@ -403,6 +556,48 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       const state = await panel.drive([]);
       assert.match(state.title, /^Message 4 /, "the heading names the row clicked");
       assert.strictEqual(state.inventory!.rows.find((r) => r.current)?.name, "#4 TMP");
+    } finally {
+      renders.restore();
+      await opened.close();
+    }
+  });
+
+  test("a click on another field while the addon decodes the first stops that decode (HRRR, 1.9 million points)", async () => {
+    const p = await provider();
+    const hrrr = gribMessages(fs.readFileSync(HRRR))[0];
+    const bytes = Buffer.concat([hrrr, asParameter(hrrr, 6), asParameter(hrrr, 1)]);
+    const renders = watchNativeRenders(p);
+    const opened = await openFile(p, "hrrr.grib2", bytes);
+    const { panel } = opened;
+    try {
+      await waitUntil(() => renders.calls[0], "the first field's decode to start in the addon");
+      const clicked = performance.now();
+      await panel.drive([{ selector: `#inventory button.inv-draw[data-message-index="1"]`, click: true }]);
+      const drawn = await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 1, 0, "the field clicked");
+      const clickToDraw = performance.now() - clicked;
+      const first = renders.calls[0];
+      await waitUntil(() => (first.settled !== undefined ? true : undefined), "the first decode to settle");
+      const stopped = first.stopped();
+      // The field clicked did not wait for the first decode to stop, which
+      // only shows where that decode took a while to stop.
+      const waited = renders.calls[1] !== undefined && first.aborted !== undefined &&
+        first.settled! - first.aborted > 20 && renders.calls[1].started >= first.settled!;
+      const canceled = first.canceled;
+      const shown = panel.sent.filter(isType("gridReady")).map((m) => m.messageIndex);
+      // Steady: a click on a third field once nothing else runs.
+      await panel.pageTimer(300);
+      const again = performance.now();
+      const from = panel.sent.length;
+      await panel.drive([{ selector: `#inventory button.inv-draw[data-message-index="2"]`, click: true }]);
+      await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 2, from, "the third field");
+      const steady = performance.now() - again;
+      // Measured for the PR body.
+      console.log(`[#2293] HRRR click-to-draw: ${clickToDraw.toFixed(0)} ms during the opening decode, ${steady.toFixed(0)} ms steady`);
+      assert.strictEqual(drawn.messageIndex, 1);
+      assert.ok(stopped, "the first field's decode was stopped, not left to run");
+      assert.strictEqual(canceled, true, "and ended canceled");
+      assert.ok(!waited, "the field clicked started without waiting for the first decode to stop");
+      assert.deepStrictEqual(shown, [1], "the first field is never drawn");
     } finally {
       renders.restore();
       await opened.close();
@@ -448,6 +643,20 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     } finally {
       await opened.close();
     }
+    // The same view on the file without that message: nothing is drawn, and
+    // no sliders stand under "No message drawn".
+    const without = Buffer.concat(gribMessages(bytes).filter((_, i) => i !== 25));
+    opened = await openFile(p, "gfs.grib2", without, saved);
+    try {
+      const first = await opened.panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(first.type, "gridError", "the view's message is gone, so nothing is drawn");
+      await opened.panel.pageTimer(300);
+      const state = await opened.panel.drive([]);
+      assert.match(state.title, /^No message drawn/);
+      assert.strictEqual(state.groupSteppers?.shown, false, "no sliders while no message is drawn");
+    } finally {
+      await opened.close();
+    }
   });
 
   test("Render Variable… lists the groups, and draws one", async () => {
@@ -470,6 +679,41 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       assert.strictEqual(drawn.messageIndex, rh.cells[0].message, "at its first cell");
     } finally {
       await opened.close();
+    }
+  });
+
+  test("a Zarr store of only coordinates opens its map page, its Variable picker saying no variable can be drawn", async () => {
+    const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2293-")), "coords.zarr");
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, ".zgroup"), JSON.stringify({ zarr_format: 2 }));
+    const array = (name: string, values: number[], units: string) => {
+      const dir = path.join(root, name);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(
+        path.join(dir, ".zarray"),
+        JSON.stringify({ zarr_format: 2, shape: [values.length], chunks: [values.length], dtype: "<f8", compressor: null, fill_value: null, order: "C", filters: null }),
+      );
+      fs.writeFileSync(path.join(dir, ".zattrs"), JSON.stringify({ _ARRAY_DIMENSIONS: [name], units }));
+      const bytes = Buffer.alloc(values.length * 8);
+      values.forEach((v, i) => bytes.writeDoubleLE(v, i * 8));
+      fs.writeFileSync(path.join(dir, "0"), bytes);
+    };
+    array("lat", [-10, 0, 10], "degrees_north");
+    array("lon", [0, 90, 180, 270], "degrees_east");
+    const p = await provider();
+    const panel = await openReal(p, () => p.openZarrStore(vscode.Uri.file(root)));
+    try {
+      const first = await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(first.type, "gridError");
+      assert.strictEqual(first.error, NOTHING_DRAWABLE);
+      const state = await panel.drive([]);
+      assert.deepStrictEqual(state.sliceVariables, [NO_VARIABLE_ENTRY]);
+      assert.deepStrictEqual(state.sliceVariablesDisabled, [`${NO_VARIABLE_ENTRY} | `], "its only entry, disabled");
+      assert.strictEqual(state.disabledControls.find((c) => c.id === "slice-variable")?.title, NOTHING_DRAWABLE);
+      assert.deepStrictEqual(state.inventory!.rows.map((r) => [r.name, r.button]), [["lat", null], ["lon", null]]);
+    } finally {
+      panel.dispose();
+      fs.rmSync(path.dirname(root), { recursive: true, force: true });
     }
   });
 

@@ -172,34 +172,42 @@ function moved(at: readonly number[], dim: number, pos: number): number[] {
 
 /** One value of a group's dimension, as two groups can share it: a level,
  *  forecast or member by its number, a run by its time. `null` for a value
- *  with neither, which matches nothing. Never the label, which is worded for
- *  display. */
+ *  with neither, which matches nothing. */
 function valueKey(kind: string, v: { number: number | null; time: string | null }): string | null {
   if (v.time !== null) return `${kind}:t:${v.time}`;
   if (v.number !== null) return `${kind}:n:${v.number}`;
   return null;
 }
 
-/** Where `message` sits, by kind: each value it has, along a dimension or
- *  fixed. */
-function coordinatesOf(g: PageGroup, cell: PageGroup["cells"][number]): Map<string, string | null> {
-  const out = new Map<string, string | null>();
-  g.fixed.forEach((d) => { if (d.values[0]) out.set(d.kind, valueKey(d.kind, d.values[0])); });
-  g.dimensions.forEach((d, i) => {
-    const pos = cell.at.find((_, j) => j === i);
-    const v = d.values.find((_, j) => j === pos);
-    out.set(d.kind, v ? valueKey(d.kind, v) : null);
-  });
-  return out;
+type GroupValueOf = PageGroup["dimensions"][number]["values"][number];
+
+/** Whether two groups' values are one value. By number or time; a level by
+ *  its label as well, since a layer's number is only its first surface
+ *  (0–1000 m and 0–6000 m above ground are both 0), and Rust words a level
+ *  the same in every group of a file. Any other kind by its label as well
+ *  only where the number alone is `ambiguous`: a forecast's label words a
+ *  statistic ("18–24h average"), which a map at +24h still steps with. */
+function sameValue(kind: string, a: GroupValueOf, b: GroupValueOf, ambiguous: boolean): boolean {
+  const key = valueKey(kind, a);
+  return key !== null && key === valueKey(kind, b) && (!(ambiguous || kind === "level") || a.label === b.label);
+}
+
+/** Whether more than one of `values` has `value`'s number or time. */
+function sharesKey(kind: string, values: readonly GroupValueOf[], value: GroupValueOf): boolean {
+  const key = valueKey(kind, value);
+  return values.filter((v) => valueKey(kind, v) === key).length > 1;
 }
 
 /** The message a picked u or v component moves to when the map steps from
  *  message `from` to `to` in one group (#2293): the message of the
- *  component's own group at the component's position, with every value the
- *  step changed set to the value stepped to, matched by number or time.
- *  `undefined` when the component is in no group, the step changed a value
- *  the component's group does not vary along, or its group has no message
- *  there. Then the caller says so rather than keep a pair at another level. */
+ *  component's own group at the component's position, with each dimension
+ *  the step moved set to the value stepped to. What moved is read from the
+ *  map's own positions, never from values, so two layers that share a first
+ *  surface are still a step. The value is found in the component's group by
+ *  `sameValue`, and must be found exactly once. `undefined` when the
+ *  component is in no group, the step moved a value the component's group
+ *  does not have, or its group has no message there. Then the caller hides
+ *  the arrows and says so, rather than keep a pair at another step. */
 export function followStep(
   groups: readonly PageGroup[],
   places: ReadonlyMap<number, GroupPlace>,
@@ -211,22 +219,33 @@ export function followStep(
   const b = places.get(to);
   const c = places.get(component);
   if (!a || !b || !c || a.group !== b.group) return undefined;
-  const g = groups[a.group];
-  const before = coordinatesOf(g, g.cells[a.cell]);
-  const after = coordinatesOf(g, g.cells[b.cell]);
-  const own = groups[c.group];
-  const wanted = coordinatesOf(own, own.cells[c.cell]);
-  for (const [kind, value] of after) {
-    if (before.get(kind) === value) continue;
-    if (!wanted.has(kind) || value === null) return undefined;
-    wanted.set(kind, value);
-  }
-  const at = own.dimensions.map((d) => d.values.findIndex((v) => valueKey(d.kind, v) === wanted.get(d.kind)));
-  if (at.some((i) => i < 0)) return undefined;
-  // A value the component's group holds fixed must still be the one
-  // wanted: a step to a level its group does not have finds nothing.
-  for (const d of own.fixed) {
-    if (d.values[0] && valueKey(d.kind, d.values[0]) !== wanted.get(d.kind)) return undefined;
+  const g = groups.find((_, i) => i === a.group);
+  const own = groups.find((_, i) => i === c.group);
+  const before = g?.cells.find((_, i) => i === a.cell);
+  const after = g?.cells.find((_, i) => i === b.cell);
+  const mine = own?.cells.find((_, i) => i === c.cell);
+  if (!g || !own || !before || !after || !mine) return undefined;
+  const at = [...mine.at];
+  for (const [i, d] of g.dimensions.entries()) {
+    const was = before.at.find((_, j) => j === i);
+    const now = after.at.find((_, j) => j === i);
+    if (was === now) continue;
+    const value = d.values.find((_, j) => j === now);
+    if (!value) return undefined;
+    const ambiguous = sharesKey(d.kind, d.values, value);
+    const dim = own.dimensions.findIndex((o) => o.kind === d.kind);
+    const theirs = own.dimensions.find((_, j) => j === dim);
+    if (theirs) {
+      const either = ambiguous || sharesKey(d.kind, theirs.values, value);
+      const hits = theirs.values.flatMap((v, j) => (sameValue(d.kind, v, value, either) ? [j] : []));
+      if (hits.length !== 1) return undefined;
+      at.splice(dim, 1, hits[0]);
+      continue;
+    }
+    // A value the component's group holds fixed must be the one stepped
+    // to: a step to a level its group does not have finds nothing.
+    const fixed = own.fixed.find((f) => f.kind === d.kind)?.values[0];
+    if (!fixed || !sameValue(d.kind, fixed, value, ambiguous)) return undefined;
   }
   return cellAt(own, at)?.message;
 }
@@ -303,6 +322,12 @@ export const PICK_FROM_LIST = "Pick a field from the list to draw it.";
 /** What the editor of a file with nothing to draw says (#2293): only
  *  coordinates, or only variables this build can't read. The list says why
  *  for each. */
+/** The Vectors row's line for a picked pair a group step left with no
+ *  message at the step (#2293): its arrows are hidden, not drawn from
+ *  another step. */
+export const NO_U_AT_STEP = "No U component at this step; arrows hidden.";
+export const NO_V_AT_STEP = "No V component at this step; arrows hidden.";
+export const NO_PAIR_AT_STEP = "No U or V component at this step; arrows hidden.";
 export const NOTHING_DRAWABLE = "Nothing in this file can be drawn. The list says why for each array.";
 
 /** The Variable picker's one entry on such a file, disabled (#2293, #1058). */
