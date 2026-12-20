@@ -459,6 +459,79 @@ impl<S: ByteSource> Grib1Reader<S> {
         Ok(msg.ensemble_member)
     }
 
+    /// The PDS octets [`ensemble_member`](Self::ensemble_member) read a
+    /// member from, numbered from 1 as FM 92 numbers PDS octets: the
+    /// member's number and, for an ECMWF local definition, the ensemble size
+    /// it states, each as an inclusive range of octet numbers (#2292). Every
+    /// one is at octet 29 or later, in [`pds_extension`](Self::pds_extension)'s
+    /// octets, the first of which is PDS octet 29.
+    ///
+    /// Empty when it read no member: the message names none, or it is NCEP's
+    /// control, whose member is 0 by its type and read from no octet.
+    ///
+    /// What a caller clears from the extension to tell two members of one
+    /// ensemble apart from two different products: with those octets
+    /// cleared, two members of one product have the same extension.
+    ///
+    /// Metadata only: it reads the extension, as `pds_extension` does.
+    ///
+    /// # Errors
+    ///
+    /// An index out of range, or a failure of the source.
+    pub fn ensemble_member_octets(
+        &self,
+        message_index: usize,
+    ) -> Result<Vec<std::ops::RangeInclusive<usize>>, FieldglassError> {
+        let msg = self.messages.get(message_index).ok_or_else(|| {
+            FieldglassError::Parse(format!("no message at index {message_index}"))
+        })?;
+        if msg.ensemble_member.is_none() {
+            return Ok(Vec::new());
+        }
+        let extension = self.pds_extension(message_index)?;
+        // The section as `ensemble_member_fields` reads it, from its first
+        // octet: the 28 octets every PDS has are read from `msg.pds`, so
+        // zeros stand in for them here.
+        let core = PDS_CORE_LEN as usize;
+        let mut section = vec![0u8; core];
+        section.extend_from_slice(&extension);
+        Ok(crate::pds::ensemble_member_fields(&msg.pds, &section)
+            .into_iter()
+            .filter(|&(octet, width)| octet > core && octet + width - 1 <= section.len())
+            .map(|(octet, width)| octet..=octet + width - 1)
+            .collect())
+    }
+
+    /// One message's Grid Description Section, every octet from its first
+    /// (the section's length) to its last, or `None` when the message has
+    /// none and names a predefined grid (#2292). Metadata only: it reads the
+    /// section's octets, which the scan parsed into [`Grib1Message::gds`](crate::Grib1Message::gds).
+    ///
+    /// # Errors
+    ///
+    /// An index out of range, or a failure of the source.
+    pub fn gds_octets(
+        &self,
+        message_index: usize,
+    ) -> Result<Option<Cow<'_, [u8]>>, FieldglassError> {
+        let msg = self.messages.get(message_index).ok_or_else(|| {
+            FieldglassError::Parse(format!("no message at index {message_index}"))
+        })?;
+        if msg.gds.is_none() {
+            return Ok(None);
+        }
+        // The GDS follows the PDS and runs to the BMS, or to the BDS.
+        let start = msg.byte_offset + (INDICATOR_LEN as u64) + u64::from(msg.pds.section_len);
+        let end = msg.bms_range.map_or(msg.bds_range.start, |bms| bms.start);
+        if end <= start {
+            return Err(FieldglassError::Parse(format!(
+                "message {message_index}: no room for its grid description"
+            )));
+        }
+        self.prefetch_then_read(&[ByteRange::new(start, end - start)])
+            .map(Some)
+    }
+
     /// One message's BDS header, from a bounded prefix of the section.
     ///
     /// Returns the prefix alongside the header because the matrix check needs

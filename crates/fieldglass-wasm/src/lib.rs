@@ -1133,6 +1133,19 @@ impl Handle {
         to_js(&self.session()?.find_messages(&filter).map_err(throw)?)
     }
 
+    /// The file's messages grouped into hypercubes (#2292): one group per
+    /// parameter and level type, with the levels, forecast steps, ensemble
+    /// members and reference times it holds as its dimensions, and each
+    /// message as a cell a page decodes by its index.
+    ///
+    /// Every message is in exactly one group. A message the rule cannot
+    /// place is a group of its own whose `notGrouped` says why. Nothing is
+    /// decoded. A variable container throws `wrong_addressing`.
+    #[wasm_bindgen(js_name = messageGroups, unchecked_return_type = "MessageGroup[]")]
+    pub fn message_groups(&self) -> Result<JsValue, JsValue> {
+        to_js(&self.session()?.message_groups().map_err(throw)?)
+    }
+
     /// The variable called `name`, as `variables()` lists it (#1071): a
     /// variable's whole path-qualified name, or the end of one. A name that
     /// starts with `/` is a path from the root, so `/t2m` is only a `t2m` at

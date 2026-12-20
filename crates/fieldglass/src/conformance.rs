@@ -247,6 +247,10 @@ pub enum Op {
     /// or the refusal naming its candidates (#1071). Both hosts bind it as
     /// `variable(name)`.
     Variable,
+    /// [`Session::message_groups`]: the file's messages grouped into
+    /// hypercubes, each group whole (#2292). Both hosts bind it as
+    /// `messageGroups()`.
+    MessageGroups,
     /// [`Session::findings`]: what the reader found wrong in the file and
     /// read anyway, each with its rule, place and what the reader did
     /// (ADR-0022, #2003). Bound as `findings()` on both hosts (#2004).
@@ -1317,6 +1321,14 @@ pub fn cases() -> Vec<Case> {
     // a root name that also ends a nested one, the end of a nested name, a
     // name no variable has, and a message stream.
     out.extend(find_cases());
+
+    // ---- A GRIB file's messages grouped into hypercubes (#2292) ------------
+    //
+    // The GFS cut, whose groups have level, forecast and reference-time
+    // dimensions and are sparse; GRIB2 members;
+    // GRIB1 members read from NCEP's extension; and a variable container's
+    // refusal.
+    out.extend(group_cases());
 
     // ---- A colormap sent as a table (#236) ---------------------------------
     //
@@ -3151,6 +3163,35 @@ fn attach_refusal_cases() -> Vec<Case> {
     .collect()
 }
 
+/// The cases of [`Op::MessageGroups`] (#2292).
+fn group_cases() -> Vec<Case> {
+    let case = |id: &str, fixture: String| Case {
+        id: id.to_string(),
+        fixture,
+        op: Op::MessageGroups,
+        args: Args::default(),
+    };
+    let here = "fieldglass/tests/fixtures/";
+    vec![
+        case(
+            "gfs_1p00_groups/message_groups",
+            format!("{here}gfs_1p00_groups.grib2"),
+        ),
+        case(
+            "uv_members_grib2/message_groups",
+            format!("{here}uv_members.grib2"),
+        ),
+        case(
+            "ensemble_member_ncep/message_groups",
+            format!("{G1}ensemble_member_ncep.grib1"),
+        ),
+        case(
+            "error/message_groups/wrong_addressing",
+            format!("{NC}ersst_v5_187001_cdf1.nc"),
+        ),
+    ]
+}
+
 /// The cases of [`Op::FindMessages`] and [`Op::Variable`] (#1071).
 fn find_cases() -> Vec<Case> {
     let uv1 = "fieldglass/tests/fixtures/uv_mismatch.grib1";
@@ -4144,6 +4185,7 @@ fn run(bytes: &[u8], attached: &[Vec<u8>], case: &Case) -> Result<Value, Error> 
             })?;
             value_of(&session.variable(name)?)
         }
+        Op::MessageGroups => value_of(&session.message_groups()?),
         Op::ReportMessages => value_of(&session.report_messages()?),
         Op::Report => {
             let subset = case.args.subset.ok_or_else(|| {

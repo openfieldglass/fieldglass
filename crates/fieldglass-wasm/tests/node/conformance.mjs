@@ -550,6 +550,8 @@ function withHandle(caseSpec, handle) {
     return wire(handle.findMessages(args.filter), `${current}: findMessages`);
   }
   if (op === 'variable') return wire(handle.variable(args.name), `${current}: variable`);
+  // A GRIB file's messages grouped into hypercubes (#2292), compared whole.
+  if (op === 'messageGroups') return wire(handle.messageGroups(), `${current}: messageGroups`);
   // A BUFR file's reports and points (#1997), on the full entry, each
   // compared whole.
   if (op === 'reportMessages') return wire(handle.reportMessages(), `${current}: reportMessages`);
@@ -841,8 +843,9 @@ for (const entry of suite.cases) {
 
 // Each of the suite's `wrong_addressing` cases was checked for its names: four
 // more on a build that reads BUFR, whose message and decode calls refuse a file
-// of reports, and whose report and points calls refuse a message stream.
-const wantWrongAddressing = READS_BUFR ? 12 : 8;
+// of reports, and whose report and points calls refuse a message stream. One
+// is `messageGroups` on a NetCDF file (#2292).
+const wantWrongAddressing = READS_BUFR ? 13 : 9;
 if (wrongAddressingCases !== wantWrongAddressing) {
   failures += 1;
   console.error(
@@ -866,6 +869,9 @@ if (typeof wasm.openStore === 'function' && !READS_BUFR) {
   }
 }
 
+// The suite's `messageGroups` cases (#2292).
+const MESSAGE_GROUPS_CASES = 4;
+
 // The ops that moved into the suite from files of their own (#1683), each with
 // its exact count, so a case that stops reaching this binding is noticed.
 for (const [op, want] of [
@@ -873,6 +879,7 @@ for (const [op, want] of [
   ['vectorMismatch', 41],
   ['findMessages', 29],
   ['variable', 10],
+  ['messageGroups', MESSAGE_GROUPS_CASES],
 ]) {
   if ((reached.get(op) ?? 0) !== want) {
     failures += 1;
