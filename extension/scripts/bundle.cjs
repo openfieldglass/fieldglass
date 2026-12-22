@@ -30,6 +30,7 @@ const options = {
   entryPoints: {
     "render-panel": path.join(root, "src", "webview", "render-panel", "main.ts"),
     editor: path.join(root, "src", "webview", "editor", "main.ts"),
+    bufr: path.join(root, "src", "webview", "bufr", "main.ts"),
   },
   bundle: true,
   format: "iife",

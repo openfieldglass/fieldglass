@@ -3,7 +3,9 @@ name: Semver guard
 # Fails a pull request that changes how the Public API check works unless it
 # carries the `semver-change` label (#1699). The guarded files are listed in
 # tools/semver_ci.py (`GUARDED`): semver.yml, this workflow, the script itself,
-# tools/semver-release-type and tools/semver-baseline.
+# tools/semver-release-type, tools/semver-baseline and the npm API checker with
+# its self-test (tools/check_release_api.py, tools/test_check_release_api.py,
+# #1913).
 #
 # semver.yml runs on `pull_request`, which runs the PR's own copy, so a PR
 # could edit the check and pass it. This guard runs on `pull_request_target`
@@ -16,20 +18,41 @@ name: Semver guard
 # The label makes a change visible in review; it does not make one
 # impossible, since anyone with write access can add it. The job always runs,
 # with no `paths` filter, so it can be a required check.
+#
+# The merge queue (#2077) needs every required check to report on its
+# `merge_group` run as well, or it waits forever. A merge group has no labels
+# and no pull request to list files from, and GitHub runs the workflow from
+# the merged commit, so the PR's own copy of this file, not the base branch's.
+# A check made there would prove nothing. So in a merge group the job only
+# reports a pass, on the grounds that GitHub lets a pull request join the
+# queue only once its required checks passed, and this check ran on the pull
+# request from the base branch's copy. Only a `merge_group` event takes that
+# path; every pull request event still runs the guard.
 
 on:
   # zizmor: ignore[dangerous-triggers] -- base-branch code only, read-only token, no PR checkout.
   pull_request_target:
     # `labeled` and `unlabeled` re-run the guard, so adding the label clears it.
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  merge_group:
 
 permissions: {}
 
-# One run per PR at a time, and the newest wins: a run for an earlier
-# `labeled` event cannot finish after a later `unlabeled` one and leave a pass.
+# One run per PR at a time, in order, so a run for an earlier `labeled` event
+# cannot finish after a later `unlabeled` one and leave a pass. A merge group
+# has no PR number, so its group is its own queue branch; without that, every
+# merge group would share one group.
+#
+# A running run is never cancelled (#2234). Creating a PR with `--label` sends
+# `opened` and `labeled` within a second, and GitHub can give the cancelled
+# run the newer check suite; its CANCELLED result then blocks the PR until
+# someone re-runs it. A later event waits for the running run instead. GitHub
+# keeps one waiting run per group and cancels an older waiting one when a newer
+# event arrives; a waiting run has no jobs yet, so that leaves no check result,
+# and the newest event's run still runs last.
 concurrency:
-  group: semver-guard-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: semver-guard-${{ github.event.pull_request.number }}${{ github.event.merge_group.head_ref }}
+  cancel-in-progress: false
 
 jobs:
   guard:
@@ -42,15 +65,23 @@ jobs:
       contents: read
       pull-requests: read
     steps:
+      # A merge group: the pull request passed this check before it could
+      # join the queue (see the top of this file). Nothing is checked out.
+      - name: Merge group, checked on the pull request
+        if: github.event_name == 'merge_group'
+        run: echo "Merge group; the pull request passed this check before it joined the queue."
+
       # Under pull_request_target the default ref is the base branch, not the
       # PR. Only the script is checked out.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: github.event_name == 'pull_request_target'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: tools/semver_ci.py
           sparse-checkout-cone-mode: false
 
       - name: Check the PR's changed files
+        if: github.event_name == 'pull_request_target'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

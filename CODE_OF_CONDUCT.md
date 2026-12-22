@@ -6,7 +6,7 @@ Fieldglass adopts the [Contributor Covenant, version 2.1](https://www.contributo
 
 If you see behavior that conflicts with the Covenant, please report it privately rather than in a public issue. Use GitHub's private vulnerability reporting form — it's the right channel for both security issues and conduct reports:
 
-<https://github.com/D0ubleD0uble/fieldglass/security/advisories/new>
+<https://github.com/openfieldglass/fieldglass/security/advisories/new>
 
 Only I, the maintainer, read reports, and I treat them confidentially. I aim to acknowledge each one within a few days.
 

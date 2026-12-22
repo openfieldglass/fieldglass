@@ -267,7 +267,7 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
             Err(Stop::Malformed(message)) => match ifds.last() {
                 None => return Err(parse_error(message).at(here)),
                 Some(last) => {
-                    problems.offer(rule, || Problem {
+                    problems.offer(rule, Action::ChainEnded, || Problem {
                         ifd: last.index,
                         offset: last.offset,
                         tag: None,
@@ -461,7 +461,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
     // Offered one at a time, so an entry past the cap costs no message.
     for (i, entry) in entries.iter().enumerate() {
         if let ValueLocation::PastEnd(range) = entry.location {
-            kept.offer(&problem::ENTRY_VALUE, || Problem {
+            kept.offer(&problem::ENTRY_VALUE, Action::TagIgnored, || Problem {
                 ifd: index,
                 offset: at,
                 tag: Some(entry.tag),
@@ -474,7 +474,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
         }
     }
     for (i, tag, n) in repeated_tags(&entries) {
-        kept.offer(&problem::DUPLICATE_TAG, || Problem {
+        kept.offer(&problem::DUPLICATE_TAG, Action::TagIgnored, || Problem {
             ifd: index,
             offset: at,
             tag: Some(tag),
@@ -495,7 +495,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
             .entry
             .or_else(|| f.tag.and_then(|t| entries.iter().position(|e| e.tag == t)))
             .map(place);
-        kept.offer(f.rule, || Problem {
+        kept.offer(f.rule, f.action, || Problem {
             ifd: index,
             offset: at,
             tag: f.tag,

@@ -5,7 +5,7 @@ chunks, so a program can read just the part of an array it needs.
 `fieldglass-zarr` reads Zarr [v2](https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html) and [v3](https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html) stores in pure Rust from the bytes you
 hand it, which can come from a local folder, objects fetched over HTTP, or a
 cloud bucket. This crate is usable on its own, and is part of
-[Fieldglass](https://github.com/D0ubleD0uble/fieldglass).
+[Fieldglass](https://github.com/openfieldglass/fieldglass).
 
 ## What it reads
 
@@ -56,12 +56,12 @@ crate.
 
 | Example | What it answers |
 |---|---|
-| [`what_is_in_this_store`](https://github.com/D0ubleD0uble/fieldglass/blob/master/crates/fieldglass-zarr/examples/what_is_in_this_store.rs) | What arrays are in this store, how big, over which axes, in which units? Start here. |
-| [`what_was_the_temperature`](https://github.com/D0ubleD0uble/fieldglass/blob/master/crates/fieldglass-zarr/examples/what_was_the_temperature.rs) | What is the value at one latitude and longitude, as stored and in real units? |
-| [`read_only_what_you_need`](https://github.com/D0ubleD0uble/fieldglass/blob/master/crates/fieldglass-zarr/examples/read_only_what_you_need.rs) | How little of a store does reading one corner touch, and which files would I fetch? |
-| [`why_wont_this_array_open`](https://github.com/D0ubleD0uble/fieldglass/blob/master/crates/fieldglass-zarr/examples/why_wont_this_array_open.rs) | Which arrays can't be read, and why? |
-| [`see_it`](https://github.com/D0ubleD0uble/fieldglass/blob/master/crates/fieldglass-zarr/examples/see_it.rs) | What does this array look like? Drawn in the terminal. |
-| [`decode`](https://github.com/D0ubleD0uble/fieldglass/blob/master/crates/fieldglass-zarr/examples/decode.rs) | How do I decode one chunk whose bytes I already have? |
+| [`what_is_in_this_store`](https://github.com/openfieldglass/fieldglass/blob/master/crates/fieldglass-zarr/examples/what_is_in_this_store.rs) | What arrays are in this store, how big, over which axes, in which units? Start here. |
+| [`what_was_the_temperature`](https://github.com/openfieldglass/fieldglass/blob/master/crates/fieldglass-zarr/examples/what_was_the_temperature.rs) | What is the value at one latitude and longitude, as stored and in real units? |
+| [`read_only_what_you_need`](https://github.com/openfieldglass/fieldglass/blob/master/crates/fieldglass-zarr/examples/read_only_what_you_need.rs) | How little of a store does reading one corner touch, and which files would I fetch? |
+| [`why_wont_this_array_open`](https://github.com/openfieldglass/fieldglass/blob/master/crates/fieldglass-zarr/examples/why_wont_this_array_open.rs) | Which arrays can't be read, and why? |
+| [`see_it`](https://github.com/openfieldglass/fieldglass/blob/master/crates/fieldglass-zarr/examples/see_it.rs) | What does this array look like? Drawn in the terminal. |
+| [`decode`](https://github.com/openfieldglass/fieldglass/blob/master/crates/fieldglass-zarr/examples/decode.rs) | How do I decode one chunk whose bytes I already have? |
 
 ## Feature flags
 

@@ -5,6 +5,7 @@
 //! same date. The dates here are cftime's (`tools/cf_calendar_oracle.py`,
 //! cftime 1.6.5); `fieldglass_core::cf::time` holds the full oracle table.
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
 const NETCDF: &str = "../fieldglass-netcdf/tests/fixtures";
@@ -59,7 +60,12 @@ fn time_dates(session: &Session) -> Option<Vec<String>> {
     let t = variable(session, "t");
     let axis = session.axis_values(t, 0).expect("time");
     let line = session
-        .decode_line(t, 0, &[0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            t,
+            0,
+            &first_steps(session, t, &[0]),
+            &DecodeOptions::default(),
+        )
         .expect("a line along time");
     assert_eq!(
         line.coordinate_dates, axis.dates,
@@ -133,7 +139,12 @@ fn a_time_is_dated_on_its_own_calendar() {
     let json = serde_json::to_value(&time).expect("serializes");
     assert_eq!(json["dates"][0], "1870-01-01T00:00:00", "{json}");
     let line = ersst
-        .decode_line(sst, 0, &[0, 0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            sst,
+            0,
+            &first_steps(&ersst, sst, &[0]),
+            &DecodeOptions::default(),
+        )
         .expect("a line along time");
     assert_eq!(line.coordinate_dates, time.dates);
     let json = serde_json::to_value(&line).expect("serializes");
@@ -217,7 +228,12 @@ fn a_calendar_defined_by_month_lengths_is_not_dated_and_says_so() {
         let axis = session.axis_values(t, 0).expect("time");
         assert_eq!(axis.not_dated, note, "{calendar}");
         let line = session
-            .decode_line(t, 0, &[0, 0, 0], &DecodeOptions::default())
+            .decode_line(
+                t,
+                0,
+                &first_steps(&session, t, &[0]),
+                &DecodeOptions::default(),
+            )
             .expect("a line");
         assert_eq!(line.coordinate_not_dated, note, "{calendar}");
     }
@@ -255,4 +271,10 @@ fn a_time_with_a_note_has_no_dates() {
         time.dates,
         midnights(&["2000-01-01", "2000-01-02", "2000-01-03"])
     );
+}
+
+/// Every axis of `variable` but the `drawn` ones held at its first step.
+fn first_steps(session: &Session, variable: u32, drawn: &[u32]) -> Selection {
+    let dims = &session.variables()[variable as usize].dims;
+    Selection::from_indices(dims, drawn, &vec![0; dims.len()]).expect("one index per axis")
 }

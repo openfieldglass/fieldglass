@@ -51,7 +51,7 @@
 //! walks every committed test file and compares its metadata and decoded
 //! values with a saved snapshot, so a packing bug fails the tests instead of
 //! turning up as a plausible-looking picture.
-
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 /// Section 4, the Binary Data Section: its header and the value decode.
 mod bds;

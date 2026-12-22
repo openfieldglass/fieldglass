@@ -392,6 +392,23 @@ export interface ColorbarStyle {
   muted: string;
   noData: string;
   hatch: string;
+  /** A ring drawn round each label in this color, so dark text reads on
+   *  whatever a transparent PNG is laid over (#1062). None on screen. */
+  halo?: string;
+}
+
+/** Write `text` at `(x, y)` in the context's fill, ringed in `halo` first
+ *  when one is given. */
+export function haloText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, halo: string | undefined): void {
+  if (halo) {
+    ctx.save();
+    ctx.strokeStyle = halo;
+    ctx.lineWidth = 3;
+    ctx.lineJoin = "round";
+    ctx.strokeText(text, x, y);
+    ctx.restore();
+  }
+  ctx.fillText(text, x, y);
 }
 
 /** Draw `layout` of `spec` onto `ctx` with its top left at `(x0, y0)`: the
@@ -466,7 +483,7 @@ export function paintColorbar(
     ctx.lineTo(x0 + layout.tickX[1], ty);
   }
   ctx.stroke();
-  for (const t of layout.ticks) ctx.fillText(t.text, x0 + layout.labelX, y0 + t.top + layout.lineH / 2);
+  for (const t of layout.ticks) haloText(ctx, t.text, x0 + layout.labelX, y0 + t.top + layout.lineH / 2, style.halo);
   // The no-data swatch: what a cell with no value shows, hatched, framed.
   const sw = layout.swatch;
   if (sw) {
@@ -490,7 +507,7 @@ export function paintColorbar(
     ctx.strokeStyle = style.text;
     ctx.strokeRect(Math.round(sx) + 0.5, Math.round(sy) + 0.5, Math.round(sw.w) - 1, Math.round(sw.h) - 1);
     ctx.fillStyle = style.text;
-    ctx.fillText(sw.text, x0 + layout.labelX, sy + sw.h / 2);
+    haloText(ctx, sw.text, x0 + layout.labelX, sy + sw.h / 2, style.halo);
   }
   // The caption, up the bar and centered on it.
   const cap = layout.caption;
@@ -504,11 +521,11 @@ export function paintColorbar(
     ctx.textBaseline = "middle";
     if (cap.units) {
       ctx.fillStyle = style.text;
-      ctx.fillText(cap.units + sep, -total / 2, 0);
+      haloText(ctx, cap.units + sep, -total / 2, 0, style.halo);
     }
     if (cap.name) {
       ctx.fillStyle = style.muted;
-      ctx.fillText(cap.name, -total / 2 + uw, 0);
+      haloText(ctx, cap.name, -total / 2 + uw, 0, style.halo);
     }
   }
   ctx.restore();

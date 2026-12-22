@@ -130,6 +130,7 @@ name = "fieldglass"
 version = "0.6.2"
 dependencies = [
  "fieldglass",
+ "fieldglass-bufr",
  "fieldglass-core",
  "fieldglass-fetchplan",
  "fieldglass-geotiff",

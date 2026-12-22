@@ -1,0 +1,4 @@
+# grib_dump -O bitmap_previous_missing.grib2 (eccodes 2.34.1), exit 1
+***** FILE: bitmap_previous_missing.grib2
+ECCODES ERROR   :  grib_handle_new_from_file_multi: Cannot create handle, missing bitmap
+grib_dump: No messages found in bitmap_previous_missing.grib2

@@ -153,10 +153,11 @@ export function codiconStyles(webview: vscode.Webview): string {
  *  `localResourceRoots` (#1809). */
 export const PAGE_SCRIPT_ROOT = path.join(__dirname, "webview");
 
-/** The pages' bundled scripts (`npm run bundle`): the render panel's and
- *  the file page's. */
+/** The pages' bundled scripts (`npm run bundle`): the render panel's, the
+ *  file page's and a BUFR file's page's (#1998). */
 const RENDER_PANEL_SCRIPT = path.join(PAGE_SCRIPT_ROOT, "render-panel.js");
 const EDITOR_SCRIPT = path.join(PAGE_SCRIPT_ROOT, "editor.js");
+const BUFR_SCRIPT = path.join(PAGE_SCRIPT_ROOT, "bufr.js");
 
 /** The tags that run page script `name` (`out/webview/<name>.js`) with
  *  `data`: the data in a JSON block, read by `readPageData` in
@@ -167,10 +168,11 @@ const EDITOR_SCRIPT = path.join(PAGE_SCRIPT_ROOT, "editor.js");
 export function pageScriptTags(
   webview: vscode.Webview,
   cspNonce: string,
-  name: "render-panel" | "editor",
+  name: "render-panel" | "editor" | "bufr",
   data: unknown,
 ): string {
-  const src = webview.asWebviewUri(vscode.Uri.file(name === "editor" ? EDITOR_SCRIPT : RENDER_PANEL_SCRIPT));
+  const file = name === "editor" ? EDITOR_SCRIPT : name === "bufr" ? BUFR_SCRIPT : RENDER_PANEL_SCRIPT;
+  const src = webview.asWebviewUri(vscode.Uri.file(file));
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
   return `<script type="application/json" id="${PAGE_DATA_ID}">${json}</script>
   <script nonce="${cspNonce}" src="${escapeHtml(src.toString())}"></script>`;

@@ -15,6 +15,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+use fieldglass::Selection;
 use fieldglass::netcdf::NetcdfReader;
 use fieldglass::{DecodeOptions, Session};
 
@@ -234,7 +235,7 @@ fn a_session_refuses_it_before_building_the_buffer() {
 
     let (peak, outcome) = peak_while(|| {
         session
-            .decode_slice(index, 0, 1, &[0, 0], &DecodeOptions::default())
+            .decode_slice(index, 0, 1, &Selection::new(), &DecodeOptions::default())
             .map(drop)
     });
     let err = outcome.expect_err("the data is not in the file");

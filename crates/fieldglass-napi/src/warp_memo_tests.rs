@@ -56,12 +56,11 @@ fn slice_targets(handle: &Handle) -> Vec<serde_json::Value> {
         .expect("lists")
         .iter()
         .filter_map(|v| {
-            Some(json!({
-                "variable": v.index,
-                "yDim": v.detected_y_dim?,
-                "xDim": v.detected_x_dim?,
-                "sliceIndices": vec![0; v.dims.len()],
-            }))
+            let (y, x) = (v.detected_y_dim?, v.detected_x_dim?);
+            let first =
+                fieldglass::Selection::from_indices(&v.dims, &[y, x], &vec![0; v.dims.len()])
+                    .expect("one index per axis");
+            Some(json!({ "variable": v.index, "yDim": y, "xDim": x, "selection": first }))
         })
         .collect()
 }
@@ -264,7 +263,13 @@ fn a_store_slice_is_served_with_the_same_placement_each_time() {
     // the same cells, placement, name and units.
     let whole = store
         .session
-        .decode_slice(variable, y, x, &idx, &fieldglass::DecodeOptions::default())
+        .decode_slice(
+            variable,
+            y,
+            x,
+            &store.selection_at(variable, y, x, &idx).expect("named"),
+            &fieldglass::DecodeOptions::default(),
+        )
         .expect("decodes");
     assert_eq!(first.values, field_values(&whole));
     assert_eq!(whole.georef.geometry, *first.placed.geometry);
@@ -355,8 +360,7 @@ fn a_plain_slice_releases_the_combined_pair_to_the_budget() {
     let dir = three_dimensional_store();
     let handle = crate::Handle::from_store(dir.to_string_lossy().into_owned()).expect("a store");
     handle.set_memo_cells(1);
-    let at =
-        |time: u32| json!({ "variable": 0, "yDim": 1, "xDim": 2, "sliceIndices": [time, 0, 0] });
+    let at = |time: u32| json!({ "variable": 0, "yDim": 1, "xDim": 2, "selection": { "time": { "index": time } } });
     let combined = json!({ "a": at(0), "b": at(1), "op": "a_minus_b" });
     handle
         .render_grid(combined.clone(), opts("source"))
@@ -404,7 +408,9 @@ fn the_plain_zonal_mean_reads_the_kept_slice() {
             variable,
             y_dim,
             x_dim,
-            &indices,
+            &store
+                .selection_at(variable, y_dim, x_dim, &indices)
+                .expect("named"),
             &fieldglass::DecodeOptions::default(),
         )
         .expect("the slice decodes");
@@ -426,8 +432,7 @@ fn the_plain_zonal_mean_reads_the_kept_slice() {
 fn the_pin_follows_the_combined_map_on_screen() {
     let dir = three_dimensional_store();
     let handle = crate::Handle::from_store(dir.to_string_lossy().into_owned()).expect("a store");
-    let at =
-        |time: u32| json!({ "variable": 0, "yDim": 1, "xDim": 2, "sliceIndices": [time, 0, 0] });
+    let at = |time: u32| json!({ "variable": 0, "yDim": 1, "xDim": 2, "selection": { "time": { "index": time } } });
     let combined = json!({ "a": at(0), "b": at(1), "op": "a_minus_b" });
     let pinned = || handle.memo_state().0;
 
@@ -448,7 +453,7 @@ fn the_pin_follows_the_combined_map_on_screen() {
     assert_eq!(pinned(), 0, "a slice outside the pair releases it");
 
     // A pair that is refused (B names no variable) is not on screen.
-    let refused = json!({ "a": at(0), "b": { "variable": 99, "yDim": 1, "xDim": 2, "sliceIndices": [0, 0, 0] }, "op": "a_minus_b" });
+    let refused = json!({ "a": at(0), "b": { "variable": 99, "yDim": 1, "xDim": 2, "selection": {} }, "op": "a_minus_b" });
     assert!(handle.render_grid(refused, opts("source")).is_err());
     assert_eq!(pinned(), 0, "a refused combine leaves no pin");
     drop(handle);
@@ -523,7 +528,7 @@ fn a_combined_pair_shares_a_geometry_and_matches_the_session_combine() {
         })
         .collect();
     let (a, b) = (&drawable[0], &drawable[1]);
-    let (first, values) = store
+    let (first, _, values) = store
         .combined(a.0, a.1, a.2, &a.3, b.0, &b.3, "a_minus_b")
         .expect("combines");
     let second = store.slice(b.0, a.1, a.2, &b.3).expect("kept");
@@ -534,7 +539,13 @@ fn a_combined_pair_shares_a_geometry_and_matches_the_session_combine() {
     let decoded = |(v, y, x, idx): &(u32, u32, u32, Vec<u32>)| {
         store
             .session
-            .decode_slice(*v, *y, *x, idx, &fieldglass::DecodeOptions::default())
+            .decode_slice(
+                *v,
+                *y,
+                *x,
+                &store.selection_at(*v, *y, *x, idx).expect("named"),
+                &fieldglass::DecodeOptions::default(),
+            )
             .expect("decodes")
     };
     let whole = store
@@ -701,29 +712,46 @@ fn three_dimensional_store() -> std::path::PathBuf {
             .collect();
         std::fs::write(dir.join(format!("v/c/{time}/0/0")), bytes).expect("writes");
     }
+    // The time coordinate, in hours, so a step can be picked by its value.
+    std::fs::create_dir_all(dir.join("time/c")).expect("a directory");
+    std::fs::write(
+        dir.join("time/zarr.json"),
+        r#"{"zarr_format":3,"node_type":"array","shape":[3],"data_type":"float64",
+"chunk_grid":{"name":"regular","configuration":{"chunk_shape":[3]}},
+"chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},
+"fill_value":0,"codecs":[{"name":"bytes","configuration":{"endian":"little"}}],
+"dimension_names":["time"],"attributes":{"units":"hours since 2000-01-01"}}"#,
+    )
+    .expect("writes");
+    let hours: Vec<u8> = [0.0f64, 6.0, 12.0]
+        .iter()
+        .flat_map(|h| h.to_le_bytes())
+        .collect();
+    std::fs::write(dir.join("time/c/0"), hours).expect("writes");
     dir
 }
 
-/// The memo's key: two fixed indices are two slices, and the drawn axes'
-/// indices are not part of it (#1273 review).
+/// The memo's key: two held steps are two slices, and one step is one slice
+/// however it was picked, by its index or by its coordinate value (#1273
+/// review, #1075).
 #[test]
-fn the_memo_key_tells_fixed_indices_apart_and_ignores_the_drawn_axes() {
+fn the_memo_key_tells_held_steps_apart_and_not_how_they_were_picked() {
     let dir = three_dimensional_store();
     let handle = crate::Handle::from_store(dir.to_string_lossy().into_owned()).expect("a store");
-    let at = |time: u32, y: u32, x: u32| json!({ "variable": 0, "yDim": 1, "xDim": 2, "sliceIndices": [time, y, x] });
-    let v0 = probe_value(&handle, &at(0, 0, 0));
+    let at = |pick: serde_json::Value| json!({ "variable": 0, "yDim": 1, "xDim": 2, "selection": { "time": pick } });
+    let v0 = probe_value(&handle, &at(json!({ "index": 0 })));
     assert_eq!(handle.zarr_decodes_made(), 1);
-    let v1 = probe_value(&handle, &at(1, 0, 0));
+    let v1 = probe_value(&handle, &at(json!({ "index": 1 })));
     assert_eq!(handle.zarr_decodes_made(), 2, "another time step decodes");
     assert_ne!(v0, v1);
     assert_eq!(v1.map(|v| v - v0.unwrap()), Some(100.0));
-    // The same time step with other indices on the drawn axes is the same slice.
-    assert_eq!(probe_value(&handle, &at(0, 1, 2)), v0);
-    assert_eq!(probe_value(&handle, &at(1, 1, 1)), v1);
+    // The same time steps, picked by their hours, are the same slices.
+    assert_eq!(probe_value(&handle, &at(json!({ "value": 0.0 }))), v0);
+    assert_eq!(probe_value(&handle, &at(json!({ "value": 6.0 }))), v1);
     assert_eq!(
         handle.zarr_decodes_made(),
         2,
-        "the drawn axes are not the key"
+        "how a step was picked is not the key"
     );
     drop(handle);
     let _ = std::fs::remove_dir_all(dir);

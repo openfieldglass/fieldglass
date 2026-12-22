@@ -36,7 +36,7 @@
 //! where each target's longitude seam lies. [`PIXEL_CENTER_OFFSET`] puts a
 //! point in the middle of its pixel.
 
-use crate::projection::{GridIndex, GridResampling, LonLatBox};
+use crate::projection::{GridIndex, GridResampling, Hemisphere, LonLatBox};
 use std::f64::consts::PI;
 
 const DEG2RAD: f64 = PI / 180.0;
@@ -1067,8 +1067,8 @@ impl PreparedTarget for OrthographicPrepared {
 pub struct PolarStereographic {
     width: u32,
     height: u32,
-    /// `true` ⇒ south-pole-centered; `false` ⇒ north-pole-centered.
-    south_pole: bool,
+    /// The pole the picture is centered on.
+    hemisphere: Hemisphere,
     /// Orientation longitude pointing toward the bottom edge, degrees.
     lon0: f64,
 }
@@ -1078,11 +1078,11 @@ impl PolarStereographic {
     /// `lon0` orients the meridian toward the bottom edge; any value is
     /// fine. Fields are private to keep construction symmetric with the
     /// other targets (validated, single entry point).
-    pub fn new(width: u32, height: u32, south_pole: bool, lon0: f64) -> Self {
+    pub fn new(width: u32, height: u32, hemisphere: Hemisphere, lon0: f64) -> Self {
         Self {
             width,
             height,
-            south_pole,
+            hemisphere,
             lon0,
         }
     }
@@ -1109,7 +1109,11 @@ impl TargetProjection for PolarStereographic {
         PolarStereographicPrepared {
             width: self.width,
             height: self.height,
-            sign: if self.south_pole { -1.0 } else { 1.0 },
+            sign: if self.hemisphere.is_south() {
+                -1.0
+            } else {
+                1.0
+            },
             lon0: self.lon0,
         }
     }
@@ -2502,17 +2506,17 @@ mod tests {
 
     #[test]
     fn polar_stereographic_center_is_the_pole() {
-        let north = PolarStereographic::new(5, 5, false, 0.0);
+        let north = PolarStereographic::new(5, 5, Hemisphere::North, 0.0);
         let (lat, _) = north.pixel_to_lonlat(2, 2).expect("pole");
         assert!(near(lat, 90.0, 1e-9), "north center lat {lat}");
-        let south = PolarStereographic::new(5, 5, true, 0.0);
+        let south = PolarStereographic::new(5, 5, Hemisphere::South, 0.0);
         let (lat, _) = south.pixel_to_lonlat(2, 2).expect("pole");
         assert!(near(lat, -90.0, 1e-9), "south center lat {lat}");
     }
 
     #[test]
     fn polar_stereographic_rim_is_the_equator_and_beyond_is_none() {
-        let t = PolarStereographic::new(101, 101, false, 0.0);
+        let t = PolarStereographic::new(101, 101, Hemisphere::North, 0.0);
         // Rightmost-center pixel sits on the disc rim → equator (lat ≈ 0).
         let (lat, _) = t.pixel_to_lonlat(100, 50).expect("rim on disc");
         assert!(near(lat, 0.0, 1e-6), "rim lat {lat}");
@@ -2526,15 +2530,15 @@ mod tests {
         // constant offset, leaving latitude untouched. Guards the otherwise
         // preset-pinned orientation parameter (presets only ever pass 0).
         const L: f64 = 30.0;
-        for south_pole in [false, true] {
-            let base = PolarStereographic::new(101, 101, south_pole, 0.0);
-            let rotated = PolarStereographic::new(101, 101, south_pole, L);
+        for hemisphere in [Hemisphere::North, Hemisphere::South] {
+            let base = PolarStereographic::new(101, 101, hemisphere, 0.0);
+            let rotated = PolarStereographic::new(101, 101, hemisphere, L);
             for (px, py) in [(50u32, 30u32), (70, 60), (40, 80)] {
                 let (lat0, lon0) = base.pixel_to_lonlat(px, py).expect("on disc");
                 let (lat1, lon1) = rotated.pixel_to_lonlat(px, py).expect("on disc");
                 assert!(near(lat0, lat1, 1e-9), "lat must be unaffected by lon0");
                 let delta = ((lon1 - lon0 + 180.0).rem_euclid(360.0)) - 180.0;
-                assert!(near(delta, L, 1e-6), "south_pole={south_pole} Δlon {delta}");
+                assert!(near(delta, L, 1e-6), "{hemisphere:?} Δlon {delta}");
             }
         }
     }
@@ -2552,7 +2556,7 @@ mod tests {
             lon_last: 180.0,
         });
         let source = make_source(&p, &cell);
-        let target = PolarStereographic::new(32, 32, false, 0.0);
+        let target = PolarStereographic::new(32, 32, Hemisphere::North, 0.0);
         let out = warp(&source, &target, Resampling::Nearest);
         let present = out.mask.iter().filter(|&&m| m == 1).count();
         assert!(
@@ -2616,14 +2620,14 @@ mod tests {
 
     #[test]
     fn polar_stereographic_forward_inverts_and_rejects_far_hemisphere() {
-        for south_pole in [false, true] {
-            let prep = PolarStereographic::new(21, 21, south_pole, 25.0).prepare();
+        for hemisphere in [Hemisphere::North, Hemisphere::South] {
+            let prep = PolarStereographic::new(21, 21, hemisphere, 25.0).prepare();
             assert_pixel_round_trip(&prep, 21, 21);
             // A point in the opposite hemisphere is past the equator rim.
-            let far_lat = if south_pole { 45.0 } else { -45.0 };
+            let far_lat = if hemisphere.is_south() { 45.0 } else { -45.0 };
             assert!(
                 prep.lonlat_to_pixel(far_lat, 0.0).is_none(),
-                "south_pole={south_pole}: opposite hemisphere must be None"
+                "{hemisphere:?}: opposite hemisphere must be None"
             );
         }
     }
@@ -3414,7 +3418,7 @@ mod tests {
                     (warp(&source, &t, m), WarpPlan::new(&source, &t, m))
                 }),
                 ("polar", &|m| {
-                    let t = PolarStereographic::new(33, 33, false, 10.0);
+                    let t = PolarStereographic::new(33, 33, Hemisphere::North, 10.0);
                     (warp(&source, &t, m), WarpPlan::new(&source, &t, m))
                 }),
                 ("mollweide", &|m| {

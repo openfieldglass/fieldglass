@@ -99,6 +99,7 @@
 //! The arithmetic underneath is [`fieldglass_core::array`], because a store
 //! walker and a kerchunk planner ask the same questions of the same shape and
 //! differ only in where they read it from.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod discovery;
 mod ecmwf;

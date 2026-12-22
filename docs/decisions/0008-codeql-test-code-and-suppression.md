@@ -328,10 +328,10 @@ code change that makes the finding not exist over any mechanism that hides it.
   query help — suite membership and the recommendations quoted above.
 - [napi-rs `struct.rs` codegen](https://github.com/napi-rs/napi-rs/blob/main/crates/backend/src/codegen/struct.rs)
   — the `null_mut` → `napi_unwrap` → deref sequence the three alerts describe.
-- [#521](https://github.com/D0ubleD0uble/fieldglass/pull/521),
-  [#524](https://github.com/D0ubleD0uble/fieldglass/pull/524),
-  [#526](https://github.com/D0ubleD0uble/fieldglass/pull/526),
-  [#528](https://github.com/D0ubleD0uble/fieldglass/pull/528) — the Semgrep
+- [#521](https://github.com/openfieldglass/fieldglass/pull/521),
+  [#524](https://github.com/openfieldglass/fieldglass/pull/524),
+  [#526](https://github.com/openfieldglass/fieldglass/pull/526),
+  [#528](https://github.com/openfieldglass/fieldglass/pull/528) — the Semgrep
   sequence this record follows: silence at source, then remove the trigger so
   there is nothing to silence.
 - [ADR-0005](0005-byte-access-and-the-remote-seam.md) — the remote seam that

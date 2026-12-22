@@ -70,6 +70,195 @@ fn every_package_notice_carries_its_credits_and_license_texts() {
     }
 }
 
+/// The text of one `[section]` of a manifest, comments dropped: from its
+/// header line to the next header at the start of a line.
+#[cfg(not(target_family = "wasm"))]
+fn section(manifest: &str, header: &str) -> String {
+    let mut body = String::new();
+    let mut inside = false;
+    for line in manifest.lines() {
+        if line.starts_with('[') {
+            inside = line.trim() == header;
+        } else if inside {
+            body.push_str(line.split('#').next().unwrap());
+            body.push('\n');
+        }
+    }
+    assert!(!body.is_empty(), "no {header} section");
+    body
+}
+
+/// Every `name = <value>` of a section, the value running to the line that
+/// balances its brackets and braces, so a list wrapped over lines is whole.
+#[cfg(not(target_family = "wasm"))]
+fn statements(body: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut lines = body.lines();
+    while let Some(line) = lines.next() {
+        let Some((name, rest)) = line.split_once('=') else {
+            continue;
+        };
+        let mut value = rest.to_owned();
+        let depth = |text: &str| {
+            text.matches(['[', '{']).count() as i64 - text.matches([']', '}']).count() as i64
+        };
+        while depth(&value) > 0 {
+            value.push(' ');
+            value.push_str(lines.next().expect("an unclosed list in a manifest"));
+        }
+        found.push((name.trim().to_owned(), value));
+    }
+    found
+}
+
+/// The double-quoted strings in `text`.
+#[cfg(not(target_family = "wasm"))]
+fn quoted(text: &str) -> Vec<String> {
+    text.split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The features of `fieldglass` a host's `[dependencies]` turn on. The line
+/// must say `default-features = false`, or the umbrella's defaults come with
+/// it and the list is not the whole story.
+#[cfg(not(target_family = "wasm"))]
+fn host_dependency_features(manifest: &str) -> Vec<String> {
+    let deps = section(manifest, "[dependencies]");
+    let (_, value) = statements(&deps)
+        .into_iter()
+        .find(|(name, _)| name == "fieldglass")
+        .expect("a `fieldglass` dependency");
+    assert!(
+        value.contains("default-features = false"),
+        "the host takes the umbrella's default features, which this test does not read: {value}"
+    );
+    let list = value
+        .split("features = [")
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .expect("a features list");
+    quoted(list)
+}
+
+/// Every feature the umbrella turns on once `start` are on, through its own
+/// `[features]` table, until nothing new appears. `dep:` names and
+/// `crate/feature` forwards are not umbrella features, so they are skipped.
+#[cfg(not(target_family = "wasm"))]
+fn expand_umbrella_features(start: Vec<String>) -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let manifest = std::fs::read_to_string(path).expect("the umbrella manifest");
+    let table = statements(&section(&manifest, "[features]"));
+    let mut on = start;
+    let mut next = 0;
+    while next < on.len() {
+        let feature = on[next].clone();
+        next += 1;
+        let (_, value) = table
+            .iter()
+            .find(|(name, _)| *name == feature)
+            .unwrap_or_else(|| panic!("`{feature}` is not a feature of the umbrella"));
+        for item in quoted(value) {
+            if !item.starts_with("dep:") && !item.contains('/') && !on.contains(&item) {
+                on.push(item);
+            }
+        }
+    }
+    on
+}
+
+/// The umbrella features the napi addon compiles in.
+#[cfg(not(target_family = "wasm"))]
+fn napi_features() -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fieldglass-napi/Cargo.toml");
+    let manifest = std::fs::read_to_string(path).expect("the napi manifest");
+    expand_umbrella_features(host_dependency_features(&manifest))
+}
+
+/// The umbrella features the npm package's widest build, its `full/` entry,
+/// compiles in: the dependency's own list plus what each of `pack.sh`'s
+/// `FULL_FEATURES` forwards as `"fieldglass/<feature>"`.
+#[cfg(not(target_family = "wasm"))]
+fn wasm_full_features() -> Vec<String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fieldglass-wasm");
+    let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).expect("the wasm manifest");
+    let pack = std::fs::read_to_string(dir.join("pack.sh")).expect("pack.sh");
+    let full = pack
+        .lines()
+        .find_map(|line| line.strip_prefix("FULL_FEATURES="))
+        .expect("pack.sh sets FULL_FEATURES");
+    let table = statements(&section(&manifest, "[features]"));
+    let mut start = host_dependency_features(&manifest);
+    for name in full.split(',') {
+        let (_, value) = table
+            .iter()
+            .find(|(feature, _)| feature == name)
+            .unwrap_or_else(|| panic!("pack.sh builds `{name}`, which is no wasm feature"));
+        start.extend(
+            quoted(value)
+                .iter()
+                .filter_map(|f| f.strip_prefix("fieldglass/").map(str::to_owned)),
+        );
+    }
+    expand_umbrella_features(start)
+}
+
+/// The umbrella feature that compiles a table in, or `None` for a table every
+/// build has. A table of a path this does not know panics, so a new table is
+/// classified here before it can ship unlisted.
+#[cfg(not(target_family = "wasm"))]
+fn feature_of(table: &str) -> Option<&'static str> {
+    const PREFIXES: &[(&str, Option<&str>)] = &[
+        ("fieldglass-grib1/", Some("grib1")),
+        ("fieldglass-grib2/", Some("grib2")),
+        ("fieldglass-geotiff/", Some("geotiff")),
+        ("fieldglass-bufr/", Some("bufr")),
+        ("fieldglass/src/fetchplan/", Some("fetchplan")),
+        ("fieldglass/src/session/", None),
+        ("fieldglass-core/", None),
+    ];
+    if !table.contains('/') {
+        return None; // a colormap wire name, or the X11 color names
+    }
+    PREFIXES
+        .iter()
+        .find(|(prefix, _)| table.starts_with(prefix))
+        .map(|(_, feature)| *feature)
+        .unwrap_or_else(|| panic!("`{table}` has no entry in feature_of; add its feature"))
+}
+
+/// A package that compiles a data set in lists it: the entry for each table
+/// names the npm package when the wasm build has the table's feature, and the
+/// extension when the addon does. #2244: the BUFR and EPSG tables were in both
+/// hosts and in neither NOTICE, because the list left the hosts out.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn every_host_that_compiles_a_table_in_lists_it() {
+    let wasm = wasm_full_features();
+    let napi = napi_features();
+    for notice in DATA_NOTICES.iter().filter(|n| n.credit.is_some()) {
+        for &table in notice.tables {
+            let feature = feature_of(table);
+            for (host, package, features) in [("wasm", NPM, &wasm), ("napi", EXTENSION, &napi)] {
+                let compiled = feature.is_none_or(|f| features.iter().any(|g| g == f));
+                assert_eq!(
+                    notice.packages.contains(&package),
+                    compiled,
+                    "{table}: the {host} build {} it, but its DATA_NOTICES entry {} {package}",
+                    if compiled {
+                        "compiles in"
+                    } else {
+                        "does not compile in"
+                    },
+                    if compiled { "omits" } else { "lists" },
+                );
+            }
+        }
+    }
+}
+
 /// Each crates.io crate in `NOTICES` has a `NOTICE` that its published package
 /// ships. With no `include` list in the manifest, every file at the crate's
 /// root goes in; a manifest that adds one must name the `NOTICE`, and one that
@@ -121,29 +310,55 @@ fn every_crate_notice_is_in_its_published_package() {
 #[cfg(not(target_family = "wasm"))]
 const NATURAL_EARTH_CREDIT: &str = "Natural Earth 1:110m coastline, border, lake and river layers";
 
-/// Files in `extension/media/` that are this project's own, not third-party
-/// data. Anything else there must be named in the extension's NOTICE.
+/// Files in `extension/media/`, by their path under it, that are this
+/// project's own, not third-party data. Anything else there, in any folder,
+/// must be named in the extension's NOTICE. The `walkthrough/` pictures were
+/// drawn for the Get Started walkthrough (#1069); each is listed, so a file
+/// added beside them is not exempt.
 #[cfg(not(target_family = "wasm"))]
-const OWN_MEDIA: &[&str] = &["screenshot.png"];
+const OWN_MEDIA: &[&str] = &[
+    "screenshot.png",
+    "walkthrough/export.svg",
+    "walkthrough/open.svg",
+    "walkthrough/probe.svg",
+];
 
-/// Every data file the extension bundles in `media/` is named in its NOTICE,
-/// so a new layer can't ship uncredited.
+/// Every file under `dir`, by its `/`-separated path relative to `dir`.
+#[cfg(not(target_family = "wasm"))]
+fn files_under(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let entries = std::fs::read_dir(&next)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", next.display()));
+        for entry in entries {
+            let path = entry.expect("directory entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let relative = path.strip_prefix(dir).expect("under the folder read");
+                let parts: Vec<String> = relative
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                found.push(parts.join("/"));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Every data file the extension bundles in `media/`, in any folder, is
+/// named in its NOTICE, so a new layer can't ship uncredited.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn the_extension_notice_names_every_bundled_media_file() {
     let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extension/media");
-    let mut files: Vec<String> = std::fs::read_dir(&media)
-        .unwrap_or_else(|e| panic!("cannot read {}: {e}", media.display()))
-        .map(|entry| {
-            entry
-                .expect("directory entry")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
+    let files: Vec<String> = files_under(&media)
+        .into_iter()
         .filter(|name| !OWN_MEDIA.contains(&name.as_str()))
         .collect();
-    files.sort();
     assert!(
         files.len() >= 4,
         "extension/media/ lost its Natural Earth layers? found {files:?}"
@@ -164,6 +379,30 @@ fn the_extension_notice_names_every_bundled_media_file() {
         assert!(
             media.join(own).is_file(),
             "OWN_MEDIA lists {own}, which is gone"
+        );
+    }
+}
+
+/// Every file the extension bundles in `samples/` is third-party data (the
+/// walkthrough's sample, #1069) and is named in its NOTICE. The folder's own
+/// `NOTICE.md`, which records how each sample was made, is the exception.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn the_extension_notice_names_every_bundled_sample() {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extension/samples");
+    let files: Vec<String> = files_under(&samples)
+        .into_iter()
+        .filter(|name| name != "NOTICE.md")
+        .collect();
+    assert!(
+        !files.is_empty(),
+        "extension/samples/ lost the walkthrough's sample? found {files:?}"
+    );
+    let notice = notice_of(EXTENSION);
+    for file in &files {
+        assert!(
+            notice.contains(&format!("samples/{file}")),
+            "extension/samples/{file} ships in the VSIX and is not named in extension/NOTICE",
         );
     }
 }
@@ -498,7 +737,7 @@ fn assert_same_crates(package: &str, listed: &Crates, graph: &Crates) {
 
 /// "Regenerated when that graph changes" is held by this test: the npm NOTICE
 /// lists exactly the crates in the wasm module's graph, across both entries
-/// (the default one, and `full/` with the fetch planner and Zarr).
+/// (the default one, and `full/` with the fetch planner, Zarr and BUFR).
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn the_npm_notice_lists_the_wasm_module_s_crates() {
@@ -510,7 +749,7 @@ fn the_npm_notice_lists_the_wasm_module_s_crates() {
     ];
     let default = tree_crates(&wasm);
     let mut full_args = wasm.to_vec();
-    full_args.extend(["--features", "fetchplan,zarr"]);
+    full_args.extend(["--features", "fetchplan,zarr,bufr"]);
     let full = tree_crates(&full_args);
     assert!(
         default.iter().any(|(name, _)| name == "wasm-bindgen"),
@@ -743,7 +982,7 @@ fn the_npm_notice_carries_the_mit_and_isc_crates_copyright() {
         "--target",
         "wasm32-unknown-unknown",
         "--features",
-        "fetchplan,zarr",
+        "fetchplan,zarr,bufr",
     ]));
     assert_license_blocks(NPM, notice_of(NPM), &graph);
 }

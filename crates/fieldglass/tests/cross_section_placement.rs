@@ -10,6 +10,7 @@
 //! nothing else is. An unplaced plane still decodes and still renders in its
 //! own source projection — it is a plot, not an error.
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
 const NETCDF: &str = "../fieldglass-netcdf/tests/fixtures";
@@ -63,7 +64,13 @@ fn an_unplaced_cross_section_still_decodes() {
     let session = session("ersst_v5_187001_cdf1.nc");
     let sst = variable(&session, "sst");
     let field = session
-        .decode_slice(sst, 0, 2, &[0, 0, 0, 0], &DecodeOptions::default())
+        .decode_slice(
+            sst,
+            0,
+            2,
+            &first_steps(&session, sst, &[0, 2]),
+            &DecodeOptions::default(),
+        )
         .expect("a time–latitude plane decodes");
     assert_eq!((field.ni, field.nj), (89, 1), "one time step, 89 latitudes");
     assert_ne!(field.georef.label, "latlon");
@@ -83,10 +90,22 @@ fn a_time_series_file_places_instead_of_failing_on_its_depth_axis() {
     let u = variable(&session, "u_1205"); // u_1205(time, z)
     assert_ne!(family(&session, u, 0, 1), "latlon");
     let err = session
-        .decode_slice(u, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(
+            u,
+            0,
+            1,
+            &first_steps(&session, u, &[0, 1]),
+            &DecodeOptions::default(),
+        )
         .expect_err("the plane has no cells");
     assert_eq!(
         err.to_string(),
         "nothing to draw: \"time\" (dimension 0 of \"u_1205\") has length 0"
     );
+}
+
+/// Every axis of `variable` but the `drawn` ones held at its first step.
+fn first_steps(session: &Session, variable: u32, drawn: &[u32]) -> Selection {
+    let dims = &session.variables()[variable as usize].dims;
+    Selection::from_indices(dims, drawn, &vec![0; dims.len()]).expect("one index per axis")
 }

@@ -4,6 +4,10 @@ on:
   push:
     branches: [master]
   pull_request:
+  # The merge queue (#2077) tests each pull request merged onto the one ahead
+  # of it, and every required check must report on that run too, or the queue
+  # waits forever.
+  merge_group:
 
 jobs:
   pre-commit:
@@ -11,6 +15,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -96,52 +102,13 @@ jobs:
           baseline=$(python3 -I tools/semver_ci.py baseline)
           python3 -I tools/check_release_api.py --baseline "$baseline"
 
-  # A pull request that touches a shipped file must change CHANGELOG.md's
-  # [Unreleased] section or carry the `no-changelog` label; Dependabot's are
-  # exempt (#1873). The script's docstring lists what counts as shipped.
-  #
-  # This workflow does not run on `labeled`: that would re-run every job here
-  # on each label change. So the labels are read from the API when the job
-  # runs, not from the event, and re-running this one job after adding the
-  # label picks it up.
-  changelog-required:
-    name: CHANGELOG entry for shipped changes
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      # Full history, for the merge base of the PR and its base branch.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Self-test tools/check_changelog_required.py
-        run: python3 -I tools/test_check_changelog_required.py
-
-      - name: Check for an [Unreleased] entry or the no-changelog label
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: |
-          set -euo pipefail
-          labels=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '[.labels[].name]')
-          python3 -I tools/check_changelog_required.py \
-            --base "$BASE_SHA" --head "$HEAD_SHA" \
-            --author "$PR_AUTHOR" --labels "$labels"
-
   packaged-crate-tests:
     name: Published crates' tests from the unpacked .crate
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -235,6 +202,8 @@ jobs:
       RUSTUP_TOOLCHAIN: 1.99.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # `rust-docs` holds the standard library's COPYRIGHT-library.html, which
       # `pack.sh` copies into the npm package the last step builds.
@@ -370,9 +339,9 @@ jobs:
       # and `nodejs` builds of one variant share their cargo artifact and differ
       # only in the wasm-bindgen glue.
       #
-      # `--features=fetchplan,zarr` is the package's second entry,
-      # `@fieldglass/wasm/full` (#1158); the planner and Zarr tests below run
-      # against its Node build. Each feature alone is no longer built here: no
+      # `--features=fetchplan,zarr,bufr` is the package's second entry,
+      # `@fieldglass/wasm/full` (#1158, #1997); the planner, Zarr and BUFR
+      # tests below run against its Node build. Each feature alone is no longer built here: no
       # entry ships it, and the `cargo-clippy-wasm-fetchplan` and
       # `cargo-clippy-wasm-zarr` hooks still compile each one by itself.
       #
@@ -385,8 +354,8 @@ jobs:
           crates/fieldglass-wasm/build.sh nodejs --simd
           crates/fieldglass-wasm/build.sh web
           crates/fieldglass-wasm/build.sh nodejs
-          crates/fieldglass-wasm/build.sh web --features=fetchplan,zarr
-          crates/fieldglass-wasm/build.sh nodejs --features=fetchplan,zarr
+          crates/fieldglass-wasm/build.sh web --features=fetchplan,zarr,bufr
+          crates/fieldglass-wasm/build.sh nodejs --features=fetchplan,zarr,bufr
 
       # Both browser entries' declarations against the JavaScript API the Node
       # addon shares (#1073); the extension job checks the addon's.
@@ -394,7 +363,7 @@ jobs:
         run: |
           python3 tools/check_js_api.py \
             --wasm crates/fieldglass-wasm/pkg/nodejs/fieldglass_wasm.d.ts \
-            --wasm-full crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr/fieldglass_wasm.d.ts
+            --wasm-full crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr-bufr/fieldglass_wasm.d.ts
 
       # Fails when any build drifts more than 5% from the figures in the
       # crate README, in either direction, so the documented size is the
@@ -405,7 +374,7 @@ jobs:
           python3 tools/check_wasm_bundle_size.py \
             --build baseline=crates/fieldglass-wasm/pkg/web/fieldglass_wasm_bg.wasm \
             --build '+simd128=crates/fieldglass-wasm/pkg/web-simd/fieldglass_wasm_bg.wasm' \
-            --build full=crates/fieldglass-wasm/pkg/web-fetchplan-zarr/fieldglass_wasm_bg.wasm
+            --build full=crates/fieldglass-wasm/pkg/web-fetchplan-zarr-bufr/fieldglass_wasm_bg.wasm
 
       # The third runner of the ADR-0006 conformance suite (#573): the same
       # `crates/fieldglass/conformance/suite.json` the umbrella's own tests and
@@ -424,6 +393,8 @@ jobs:
           node crates/fieldglass-wasm/tests/node/conformance.mjs
           node crates/fieldglass-wasm/tests/node/conformance.mjs \
             --pkg crates/fieldglass-wasm/pkg/nodejs-simd
+          node crates/fieldglass-wasm/tests/node/conformance.mjs \
+            --pkg crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr-bufr
 
       # The browser host decodes a NetCDF slice to the numbers netCDF4-python
       # reads from the same file (#662). The conformance run above has NetCDF
@@ -476,7 +447,7 @@ jobs:
       - name: Fetch planner through the browser host
         run: |
           node crates/fieldglass-wasm/tests/node/fetchplan.mjs \
-            --pkg crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr
+            --pkg crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr-bufr
 
       # Zarr stores in the browser module (#1083): the committed v2 and v3
       # window stores opened from their metadata, the coordinate chunks and then
@@ -486,7 +457,7 @@ jobs:
       - name: Zarr stores through the browser host
         run: |
           node crates/fieldglass-wasm/tests/node/zarr.mjs \
-            --pkg crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr
+            --pkg crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr-bufr
 
       - name: Native decode baseline
         run: |
@@ -539,6 +510,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master

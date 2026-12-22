@@ -1,11 +1,11 @@
 # 0005 — Byte access and the remote seam
 
-**Status:** Accepted (2026-08-24). Resolves the [#417](https://github.com/D0ubleD0uble/fieldglass/issues/417) research issue.
+**Status:** Accepted (2026-08-24). Resolves the [#417](https://github.com/openfieldglass/fieldglass/issues/417) research issue.
 
-Gates [#247](https://github.com/D0ubleD0uble/fieldglass/issues/247) (HTTP range /
-OPeNDAP), [#252](https://github.com/D0ubleD0uble/fieldglass/issues/252) (S3),
-[#246](https://github.com/D0ubleD0uble/fieldglass/issues/246) (Zarr) and
-[#114](https://github.com/D0ubleD0uble/fieldglass/issues/114) (multi-GB files).
+Gates [#247](https://github.com/openfieldglass/fieldglass/issues/247) (HTTP range /
+OPeNDAP), [#252](https://github.com/openfieldglass/fieldglass/issues/252) (S3),
+[#246](https://github.com/openfieldglass/fieldglass/issues/246) (Zarr) and
+[#114](https://github.com/openfieldglass/fieldglass/issues/114) (multi-GB files).
 The analysis behind it is
 [`docs/planning/byte-access-and-remote.md`](../planning/byte-access-and-remote.md).
 

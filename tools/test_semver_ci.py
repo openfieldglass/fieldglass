@@ -112,7 +112,7 @@ check(
 # Written out, so dropping a file from GUARDED fails here rather than
 # shrinking the loop below with it.
 check(
-    "GUARDED is exactly the files the Public API check depends on",
+    "GUARDED is exactly the files the Public API and npm API checks depend on",
     GUARDED
     == (
         ".github/workflows/semver.yml",
@@ -120,6 +120,8 @@ check(
         "tools/semver-release-type",
         "tools/semver-baseline",
         "tools/semver_ci.py",
+        "tools/check_release_api.py",
+        "tools/test_check_release_api.py",
     ),
     repr(GUARDED),
 )
@@ -146,6 +148,17 @@ for path in GUARDED:
     rc, out, _ = run_guard_main([entry(path)], ["breaking", LABEL])
     check(f"{path} with the label passes", rc == 0, out)
     check(f"{path}: a labeled pass is flagged for review", "::warning::" in out, out)
+
+# The npm API check (#1871, #1913) is a required check a PR could edit and pass.
+# Named here, not drawn from GUARDED, so dropping either file fails these.
+for path in ("tools/check_release_api.py", "tools/test_check_release_api.py"):
+    rc, out, _ = run_guard_main([entry("README.md"), entry(path)], [])
+    check(f"{path} without the label fails", rc == 1 and guarded_refusal(path, out), out)
+    rc, out, _ = run_guard_main([entry(path)], [LABEL])
+    check(f"{path} with the label passes", rc == 0 and "::warning::" in out, out)
+    renamed = {"filename": "tools/elsewhere.py", "previous_filename": path}
+    rc, out, _ = run_guard_main([renamed], [])
+    check(f"renaming {path} away without the label fails", rc == 1 and guarded_refusal(path, out), out)
 
 rc, _, _ = run_guard_main([entry("tools/semver-release-type")], ["breaking"])
 check("the 'breaking' label alone does not satisfy the guard", rc == 1)
@@ -909,8 +922,8 @@ check(
 )
 guard_yml = (WORKFLOWS / "semver-guard.yml").read_text(encoding="utf-8")
 check(
-    "the guard cancels an older run for the same PR",
-    "cancel-in-progress: true" in guard_yml
+    "the guard never cancels a running check for the same PR",
+    "cancel-in-progress: false" in guard_yml
     and "group: semver-guard-${{ github.event.pull_request.number }}" in guard_yml,
 )
 

@@ -15,7 +15,7 @@ template asks for the problem you're trying to solve and its scope. Please
 fill it in rather than describing only the implementation you have in mind.
 
 For a security issue, please don't file a public issue. Use GitHub's
-[private vulnerability reporting](https://github.com/D0ubleD0uble/fieldglass/security/advisories/new)
+[private vulnerability reporting](https://github.com/openfieldglass/fieldglass/security/advisories/new)
 instead.
 
 ## What you need
@@ -59,7 +59,7 @@ module and `./pack.sh` the npm package. Its own
 ## Setting up
 
 ```sh
-git clone git@github.com:D0ubleD0uble/fieldglass.git
+git clone git@github.com:openfieldglass/fieldglass.git
 cd fieldglass
 pipx install pre-commit              # or: pip install --user pre-commit
 npm install                          # installs @napi-rs/cli and activates git hooks
@@ -306,20 +306,35 @@ publishes anything; only pushing a `v*` tag does.
    refactor, a dependency or build change, or a performance change, still
    gets its line under `### Internal`. The `no-changelog` label is only for a
    change with nothing to record: tests only, doc comments only, or
-   formatting. A maintainer adds it, and re-running the check then passes.
+   formatting. A maintainer adds it, and adding or removing it re-runs the
+   check.
    Dependabot's pull requests are exempt. `tools/check_changelog_required.py`
    lists the shipped paths.
 4. Open the pull request against `master`:
    ```sh
    gh pr create --base master
    ```
-   The required checks are `Lint + test via pre-commit`, `Build extension`,
-   `Analyze (rust)`, `Analyze (javascript-typescript)`, `Semgrep SAST`,
-   `Public API vs last tag`, `Semver files need the semver-change label`,
-   `wasm32 build, bundle size, decode benchmark`,
-   `Published crates' tests from the unpacked .crate`,
-   `npm API and extension contributions vs last tag` and
-   `Published crates build on the declared minimum Rust`.
+   Master requires 13 checks, each named here by its job name, with the
+   workflow file and job that runs it:
+   - `Lint + test via pre-commit`: `ci.yml`, job `pre-commit`.
+   - `Build extension`: `ci.yml`, job `build-extension`.
+   - `Analyze (rust)` and `Analyze (javascript-typescript)`: `codeql.yml`,
+     job `analyze`, one run per language.
+   - `Semgrep SAST`: `semgrep.yml`, job `semgrep`.
+   - `Public API vs last tag`: `semver.yml`, job `semver-checks`.
+   - `Semver files need the semver-change label`: `semver-guard.yml`, job
+     `guard`.
+   - `wasm32 build, bundle size, decode benchmark`: `ci.yml`, job `wasm`.
+   - `Published crates' tests from the unpacked .crate`: `ci.yml`, job
+     `packaged-crate-tests`.
+   - `npm API and extension contributions vs last tag`: `ci.yml`, job
+     `release-api`.
+   - `Published crates build on the declared minimum Rust`: `ci.yml`, job
+     `msrv`.
+   - `Color range agrees across hosts`: `ci.yml`, job `range-hosts`.
+   - `CHANGELOG entry for shipped changes`: `changelog-required.yml`, job
+     `changelog-required`. It runs on pull requests only. In the merge queue
+     the job is skipped, which counts as passing.
 
 At release time, a short-lived `release-prep/X.Y.Z` branch off `master` bumps
 the versions and turns the `## [Unreleased]` heading into the release's. That
@@ -367,7 +382,7 @@ in differs.
    fill the same `MessageInfo` in `crates/fieldglass/src/session.rs`, so a new
    field usually goes into both paths.
 4. Re-record the schema and regenerate the TypeScript declarations:
-   `FIELDGLASS_UPDATE_SCHEMA=1 cargo test -p fieldglass --test api_rules`, then
+   `FIELDGLASS_UPDATE_SCHEMA=1 cargo test -p fieldglass --features bufr --test api_rules`, then
    `python3 tools/gen_api_declarations.py`. The extension then sees the field on
    `MessageInfo` in `extension/src/api.generated.ts`.
 5. Show it in the webview table in `extension/src/provider.ts`.

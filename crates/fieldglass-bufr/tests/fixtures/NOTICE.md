@@ -404,3 +404,45 @@ the master table's. Where the two read a value the same way (kind, scale,
 reference value and width), the master's is used, so the element keeps
 the WMO's name and code table. The local tables' code tables are not
 bundled, so a local element has no code meanings.
+
+## Code and flag meanings of the real fixtures (#1995)
+
+Written by `tools/build_bufr_meanings_oracle.py` and read by
+`tests/decode.rs` (`code_and_flag_meanings_match_eccodes_tables_on_the_real_reports`).
+`dwd_synop`, `dwd_temp`, `ecmwf_tc_tracks`, `ecmwf_tc_ensemble` and
+`synop_compressed` each have a `.meanings.json` beside them.
+
+`bufr_dump` prints a code or flag value as its figure, with no meaning,
+and the eccodes API has no key for one. So the oracle is eccodes' own code
+and flag tables, `definitions/bufr/tables/0/wmo/<version>/codetables`, from
+the same pinned archive as the tables: eccodes 2.48.0 (Apache-2.0), commit
+`19e71ddcc8f45862a3909b4dae690c3cc95bbc16`, archive SHA-256
+`1f003ceccbad6f3e921f66a09587b0aee9191d3b0c2f4d951fc443d60e7a6f1f`. The
+builder also needs the eccodes 2.48.0 wheel, to read each message's master
+table version, and refuses to run with another.
+
+For every entry of a fixture's `.values.json` whose element is a code or
+flag table and whose value isn't missing, the oracle gives the position,
+the descriptor, the value and the meanings: the table entry for a code
+figure, or the entry for each flag bit set, bit 1 being the most
+significant of the element's width. The text is from eccodes' table at
+master table version 46, the latest eccodes 2.48.0 has. The reader's code
+tables are the latest the WMO publishes (`tables::code_table`), version 47
+from BUFR4, so the two are a version apart; all 1909 entries the test
+checks match, so they agree on these fixtures. The test compares the words
+without case, since eccodes writes them in capitals, and checks that every
+coded entry the reader decodes has a row and every row has an entry.
+
+The messages name master table versions 13, 31 and 35. The builder checks
+that eccodes' table at the message's own version lists no figure that
+version 46 leaves out. Of the 1738 meanings, 1682 read the same at both
+versions, 55 are worded differently (capitals, spelling, "three hours" for
+"3 hours"), and one was added after the message's version: 0 02 011 = 123,
+the Vaisala RS41, is not in version 31's table.
+
+The reader agrees with eccodes on all of them but three elements, whose
+tables the WMO publishes outside the BUFR code tables and the crate does
+not bundle (`tables::code_table` gives `None`): 0 01 033, the originating
+center (Common Code Table C-1); 0 02 011, the radiosonde type (C-2); and
+0 02 014, the tracking technique (C-7). eccodes' tables carry them. The
+test holds that set, so a fourth fails it.

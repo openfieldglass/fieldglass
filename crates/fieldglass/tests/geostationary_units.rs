@@ -9,6 +9,7 @@
 //! Units that are neither decline the mapping, which `non_finite_geometry.rs`
 //! checks beside the other declined mappings.
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Field, GridGeometry, Placement, Session};
 
 const FIXTURES: &str = "../fieldglass-netcdf/tests/fixtures/";
@@ -27,7 +28,13 @@ fn rad_slice(fixture: &str) -> Field {
         var.detected_x_dim.expect("x"),
     );
     session
-        .decode_slice(var.index, y, x, &[0, 0], &DecodeOptions::default())
+        .decode_slice(
+            var.index,
+            y,
+            x,
+            &Selection::new(),
+            &DecodeOptions::default(),
+        )
         .expect("decodes")
 }
 
@@ -84,7 +91,13 @@ fn a_transposed_geostationary_pick_is_not_placed() {
             var.detected_x_dim.expect("x"),
         );
         let upright = session
-            .decode_slice(var.index, y, x, &[0, 0], &DecodeOptions::default())
+            .decode_slice(
+                var.index,
+                y,
+                x,
+                &Selection::new(),
+                &DecodeOptions::default(),
+            )
             .expect("decodes");
         assert_eq!(
             upright.georef.placement,
@@ -92,7 +105,13 @@ fn a_transposed_geostationary_pick_is_not_placed() {
             "{fixture}: the premise"
         );
         let transposed = session
-            .decode_slice(var.index, x, y, &[0, 0], &DecodeOptions::default())
+            .decode_slice(
+                var.index,
+                x,
+                y,
+                &Selection::new(),
+                &DecodeOptions::default(),
+            )
             .expect("decodes");
         assert_eq!(
             transposed.georef.placement,

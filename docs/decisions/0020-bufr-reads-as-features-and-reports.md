@@ -1,7 +1,13 @@
 # 0020 — BUFR reads as features and reports, not as fields
 
 **Status:** Decisions 1 to 4 accepted 2026-12-10 (the owner's four answers
-on #1992). Decisions 5 to 9, and every rule elsewhere tagged "this record's
+on #1992). Decision 7's element key accepted by the owner 2026-12-16 (on
+#1998), and decision 6's `count()` answering 0, the `snake_case` wire
+spelling of the feature types, decision 8's refusal of 2 21 and 2 41 to
+2 43, no century guessed for edition 3's year, how master table versions
+without tables and master table 10 are read, and `bufr` staying out of the
+umbrella's default features the same day (on #1991).
+Decisions 5 to 9, and every rule elsewhere tagged "this record's
 call", proposed and pending the owner. Written 2026-12-11. Governs the BUFR
 epic #1991: #1993, #1994, #1995, #1996, #1997 and #1998, with #1999, #2000
 and #2001 after them. Shares #1974
@@ -204,6 +210,26 @@ points over the existing map and overlays, with the full report on hover.
 That is the point feature type. A skew-T for soundings and track lines for
 trajectories stay in #2000, unplanned.
 
+As built in #1998, a BUFR file opens on a page of its own rather than the
+render panel, since there is no grid to warp. On the left, the file's
+messages, each with its category, subset count and time, and a button per
+subset; a message that can't be read is listed with its reason. Picking a
+subset shows its report as a table of descriptor, name, value, unit and
+meaning, with a replication and each repetition as nested rows. A coded
+element whose table isn't bundled (the WMO Common Code tables, a center's own
+table) shows its figure and "(no table bundled)". Above the table, an element
+picker lists each element's name, unit, key and how many reports have it,
+and the map draws the chosen element at every report with a position, on the
+render panel's projections and overlays. Rust places and colors the points
+(`fieldglass::render::points_map`), over a lat/lon backdrop around them, so
+the projection, the overlays and the colors are the ones a field's map uses.
+Hovering a station names its message and subset and its value, and clicking
+it opens that report. The map is not drawn from the full report on hover, as
+first written: the hover carries the value, and the click shows the report.
+Under the map, a line counts the reports with no position and any message
+not read. A screen reader gets the count and the minimum and maximum with
+their stations, as a field's map summary reads.
+
 ### 5. A new crate, `fieldglass-bufr`, that links only `core`
 
 The reader is our own, as for every other format, in a new crate that depends
@@ -245,7 +271,7 @@ The provisional shape, all built in the umbrella with `api_type!`:
   is too. `Addressing`'s doc describes "the two shapes", and #1997 rewords it
   for a third.
 - `Session::count()` answers 0 for a BUFR session, as it does for an array
-  dataset (this record's call, pending the owner). Its doc says "How many
+  dataset (accepted by the owner, 2026-12-16, on #1991). Its doc says "How many
   messages the container holds. Message indices run `0..count()`", and the
   browser module's says "How many messages the file holds. Zero for a variable
   container". A BUFR file does hold messages, so #1997 rewords both. Answering
@@ -283,7 +309,7 @@ this is no divergence (this record's call, pending the owner).
 ### 7. The point feature, and how a host asks for one element across reports
 
 A host picks an element by descriptor and occurrence: `ElementKey {
-descriptor, rank }` (this record's call, pending the owner). `rank` counts
+descriptor, rank }` (accepted by the owner, 2026-12-16, on #1998). `rank` counts
 from 1, within one subset, the element descriptors of that number that carry a
 value in section 4. It doesn't count an element descriptor that only defines a
 new reference value under 2 03, a class 31 replication factor, an element
@@ -318,8 +344,9 @@ A report has a position when it carries a latitude (0 05 001 or 0 05 002)
 and a longitude (0 06 001 or 0 06 002). A report without one is left out of
 the points and counted. Color stays decided in Rust: the point values go
 through the same `ColorRange` and `Palette` path as a field's (ADR-0006
-decision 3). Drawing the points over the map and overlays, and the hover, are
-the host's (#1998), over the same lon/lat projection the overlays use.
+decision 3). Where each point lands on the projected map is Rust's too
+(`points_map`, #1998), over the same projection the overlays use; drawing the
+dots and the hover are the host's.
 
 ### 8. A message that can't be decoded stays in the list, with its reason
 
@@ -333,7 +360,8 @@ The rest only show while section 4 is read, so they arrive as the error of
 Valid and out of scope, refused as `unsupported`:
 
 - an operator out of scope, named: 2 04 and 2 22 to 2 37 (decision 1), and 2
-  21 and 2 41 to 2 43 (this record's call, pending the owner);
+  21 and 2 41 to 2 43 (settled by the owner on 2026-12-16, on #1991: 0.7.0
+  keeps refusing them; decoding them is deferred to #2204 and #2205);
 - a descriptor the build's tables don't define, with no 2 06 before it. This
   replaces "a descriptor the message's table version doesn't define", which
   decision 2's generated data can't answer: it records how a defined entry
@@ -539,25 +567,34 @@ eccodes for each operator.
 These came up while writing this record, and none of the four decisions
 answers them. They are left for the owner or the implementing issue:
 
-- Every rule tagged "this record's call" above. The most consequential are
-  the element key and its rank (decision 7), `count()` answering 0
-  (decision 6), and the refusal list of decision 8, which also refuses 2 21
-  and 2 41 to 2 43 though the owner named only 2 04 and 2 22 to 2 37.
+- Every rule still tagged "this record's call" above. The owner settled the
+  most consequential ones on 2026-12-16: the element key and its rank
+  (decision 7), `count()` answering 0 (decision 6), and decision 8's
+  refusal of 2 21 and 2 41 to 2 43 beside the 2 04 and 2 22 to 2 37 the
+  owner first named, which 0.7.0 keeps (#2204 and #2205 hold the
+  deferred decoding).
 - What a master table version the build has no tables for does: those
   below 2, and 3, 4 and 5, which eccodes has no copy of either. Refuse, or
   decode with the nearest and say so. And whether master table number 10
-  (oceanography) is refused or read.
+  (oceanography) is refused or read. Settled by the owner on 2026-12-16 (on
+  #1991), as shipped: versions 0, 1, 3, 4 and 5 are read with the nearest
+  newer tables, with a note saying so, and master table 10 is refused.
 - Edition 3 stores only the year of the century, and eccodes assumes the
   21st (`typicalCentury=21` in `section.1.3.def`), so a v2 to v12 archive
-  from the 1990s reads as the 2090s. Which century, or both shown, is open.
+  from the 1990s reads as the 2090s. Settled by the owner on 2026-12-16 (on
+  #1991): no century is guessed. The year stays `yearOfCentury` and is shown
+  as `'26`, as shipped.
 - Where a report with several positions sits on the map. A cyclone track
   carries one per forecast step. This record takes the first latitude and
-  longitude in the subset until the trajectory view of #2000.
+  longitude in the subset until the trajectory view of #2000. #1998 built
+  the map that way.
 - Whether the point feature carries a time column in 0.7.0. CF's point type
-  requires one, and the station map doesn't need it.
+  requires one, and the station map doesn't need it. #1998 ships without
+  one.
 - The wire spelling of the feature types: CF's `timeSeries`, or the
-  `snake_case` every Fieldglass enum value uses (`time_series`). This record
-  leans `snake_case`, with the CF name in the documentation.
+  `snake_case` every Fieldglass enum value uses (`time_series`). Settled by
+  the owner on 2026-12-16 (on #1991): `snake_case` on the wire, with the CF
+  name in the documentation, as the code already has it.
 - Decision 3's "private fields" for the umbrella DTOs. Every DTO in
   `crates/fieldglass/src/api.rs` is built by `api_type!` with public fields
   and `#[non_exhaustive]`, which a caller can read and can't construct. This
@@ -569,11 +606,16 @@ answers them. They are left for the owner or the implementing issue:
   the npm package's default entry or only in `@fieldglass/wasm/full`, beside
   Zarr and the fetch planner (#1158); #1993's measurement says how much is
   at stake. And, if the BUFR DTOs are gated, how
-  `tools/gen_api_declarations.py` splits the declarations.
+  `tools/gen_api_declarations.py` splits the declarations. The first two are
+  settled by the owner, as shipped: `bufr` stays out of the umbrella's
+  default features in 0.7.0 (2026-12-16, on #1991), and BUFR ships in the
+  npm package's `@fieldglass/wasm/full` entry only (2026-12-15).
 - How a code-table element colors the map: as a category, or on the numeric
-  ramp. A text element can't be colored and isn't offered.
+  ramp. A text element can't be colored and isn't offered. #1998 draws a
+  code or flag figure on the numeric ramp, pending the owner.
 - Whether units from Table B are typeset like GRIB's (ADR-0007) or shown as
-  the table spells them.
+  the table spells them. #1998 shows them as the table spells them, pending
+  the owner.
 
 ## When to revisit
 

@@ -19,18 +19,17 @@ paths.
   and says so in the PR.
 - Don't run `gh issue create` without explicit per-issue approval — draft the
   title and body inline for review first.
-- Master does not require a branch to be up to date before merging, so two PRs
-  that each pass alone can merge into a red master when both change the public
-  API. The files generated from it (`crates/fieldglass/schema/api.schema.json`,
-  `crates/fieldglass-wasm/src/api*.generated.d.ts`,
-  `crates/fieldglass-napi/index.d.ts`, `crates/fieldglass/conformance/`) are
-  checked against the types by `crates/fieldglass/tests/api_rules.rs`. Before
-  merging a PR that touches `crates/fieldglass/src/` or any of those files,
-  check whether master changed any of them since the PR's last CI run
-  (`git diff --name-only <PR base>..origin/master`). If it did, merge master
-  into the branch, regenerate, and let CI pass on the new head first. This
-  applies to every merge, by hand or by the coordinator (owner decision on
-  #819, 2026-12-10; a merge queue is the fallback if master still goes red).
+- Master merges through GitHub's merge queue. Enqueue a reviewed PR with
+  `gh pr merge N --merge`: gh adds it to the queue once its required checks
+  pass, and arms auto-merge until then. The queue merges it onto master and
+  every PR ahead of it and runs the required checks on that commit, so two PRs
+  that each pass alone can't merge into a red master. Don't merge master into a
+  branch just to bring it up to date, and don't bypass the queue with
+  `--admin`. A PR the queue drops goes back to its author to merge master, fix
+  and enqueue again. Low-risk Dependabot PRs are approved by a workflow but
+  enqueued by hand, because a queue entry that GITHUB_TOKEN makes starts no
+  checks. This replaces the manual re-merge rule from #819 (owner decision on
+  #2077, 2026-12-15).
 
 ## Owner-dependent issues
 Two labels mark issues that cannot be finished by a worker alone.

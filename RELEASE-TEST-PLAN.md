@@ -296,6 +296,7 @@ Each file is opened once; this is where its checks are.
 | `B: samples/0.6.0/gfs_t_wind.grib2`, `mixed_1048.grib2`, `wind_1048.nc`, `wind_1048.zarr` | 29 |
 | `F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`, `crates/fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2`; `B: samples/0.6.0/ncep_air_daily_2024.nc` | 30 |
 | `B: samples/0.6.0/ncep_air_daily_2024.nc`; `F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`, `crates/fieldglass-netcdf/tests/fixtures/goes_geostationary.nc`, `crates/fieldglass-zarr/tests/fixtures/v3_crc32c_zstd`; `S: samples/gfs.grib2` | 32 |
+| `F: crates/fieldglass-bufr/tests/fixtures/synop_compressed.bufr`, `ecmwf_tc_tracks.bufr`, `dwd_temp.bufr` | 39 |
 
 ---
 
@@ -1744,8 +1745,8 @@ is below 0 °C, and `time` and `lev` hold one slice each.
       reach Log₁₀ while it is grayed out with the reader's own cursor: NVDA
       (Windows) browse mode, Orca (Linux) caret navigation, or VoiceOver
       (macOS) VO+arrow keys. The reader says the reason after the control's
-      name. Failure looks like the name alone. Reaching the reason with the
-      keyboard alone is #1059's.
+      name. Failure looks like the name alone. A disabled control is not a
+      Tab stop, so the keyboard alone does not reach the reason yet.
 
 **`F: crates/fieldglass/tests/fixtures/nbm_core_co_apcp.grib2`**, slow to draw in Mollweide.
 
@@ -1980,9 +1981,464 @@ first: **`F: icon_d2_t_2m.grib2`** alone in an empty folder `A`, and
 
 ---
 
+## 35. A command, menu entry and setting for every map action (#1062)
+
+`extension/src/test/suite/commands.test.ts` holds, through the real editor,
+every command against the panel's buttons, each refusal, the three PNG
+backgrounds read back from the file, the clipboard, the settings on a new map,
+and Manage Color Tables with the dialogs stubbed. What no test sees is the
+real Command Palette, the menus and icons as drawn, a keybinding pressed, the
+pasted image in another program, and how the white and transparent PNGs look.
+
+**`F: crates/fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2`.**
+
+- [ ] **The palette offers the map commands only on a map.** With the file
+      open in Fieldglass, type *Fieldglass* in the Command Palette: Render
+      Variable…, Export…, Export Image…, Reset View, Zoom In and the rest are
+      listed. With a text file active, they are not. Failure looks like a map
+      command listed on a text file, or missing on the map.
+- [ ] **Title bar, and no shortcut.** The editor's title bar shows an export
+      icon and a compare icon. The export icon opens one list of five
+      exports. Export… has no default shortcut: in Keyboard Shortcuts,
+      "Fieldglass: Export…" has no keybinding until you add one.
+- [ ] **priority** **Export Image… on each background.** Run it three times,
+      picking Theme, White and Transparent, in a dark theme. Open each PNG in
+      an image viewer that shows transparency. Theme looks as before. White is
+      white throughout, with the title, key and color bar labels readable.
+      Transparent shows the viewer's checkerboard round the map, and the text
+      reads on both a dark and a light checker. Failure looks like dark text
+      lost on a transparent dark background, or a theme-colored box on White.
+- [ ] **Copy Image to Clipboard.** Run it, then paste into an image editor or
+      a chat: the PNG Export Image would save appears.
+- [ ] **Copy Value at Probe.** Before clicking the map, it says to click a
+      point first. Click a point, run it, and paste into a text editor: the
+      readout line, with ordinary spaces.
+- [ ] **A control that isn't there says why.** Run *Play or Pause Animation*:
+      a notification says this panel has no animation, and the map is unchanged.
+
+**`F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`.**
+
+- [ ] **Render Variable… and Compare With….** Run *Compare With…* before a
+      variable is drawn: it asks to pick one first. Run *Render Variable…* and
+      pick `sst`: it draws. Run *Compare With…*: the drawer opens on Compare,
+      with the focus on its first control.
+
+**Settings.** Set `fieldglass.projection.default` to `robinson`,
+`fieldglass.overlays.coastlines` to on, and `fieldglass.colormap.default` to
+`plasma` in the Settings editor.
+
+- [ ] **A new map starts on them.** Open the GRIB file above again: Robinson,
+      coastlines on, Plasma in the Colormap menu. A map already open is
+      unchanged. Set them back afterwards.
+- [ ] **A value it doesn't take.** In `settings.json`, set
+      `"fieldglass.projection.default": "lambert"` and open a map: one warning
+      names the value and says Source is used. It does not repeat on the next map.
+
+**Explorer.** In a workspace holding the GRIB and NetCDF fixtures, an `.h5`
+file (`extension/src/test/fixtures/hdf5_scale_offset_listing.h5`), a GeoTIFF
+and a Zarr store folder whose name does not end in `.zarr`:
+
+- [ ] **Open in Fieldglass** shows on the right-click menu of each file, and
+      opens it. **Open Zarr Store** shows on the store folder, and on no other
+      folder: not on the groups and arrays inside the store. Double-clicking the `.h5` file opens your default HDF5 viewer, or
+      the text editor if you have none, not Fieldglass.
+- [ ] **Manage Color Tables….** Import a `.cpt` with *Import Color Table…*,
+      then run *Manage Color Tables…*, pick it and confirm Delete: it leaves the
+      Colormap menu of an open map.
+
+---
+
+## 36. Compare With… another open map, side by side or as a difference (#1070)
+
+`extension/src/test/suite/compare-maps.test.ts` holds, through the real
+command and pages, a difference across two files read at three cells against
+both files' own values, its Balance colors, a mismatched grid refused with its
+reason, and a projection, a zoom and a click passed between two maps side by
+side. What no test sees is the two maps laid out beside each other, how the
+quick picks read, and how it feels to pan one map and watch the other follow.
+
+**`F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`**, and a copy of
+it saved as `ersst-copy.nc` in the same folder, and
+**`F: crates/fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2`**.
+
+- [ ] **The list names each open map.** Open the ERSST file and draw `sst`.
+      Open the copy and draw `ssta`. Open the GRIB file. Back on the first
+      map, run *Compare With…*: the list offers *Another Field of This File…*,
+      then `ersst-copy.nc` with `ssta` and *On the same grid*, then the GRIB
+      file with a reason that starts *The two fields are on different grids*.
+      Failure looks like the GRIB map offered as on the same grid, or a map
+      missing from the list.
+- [ ] **A map on another grid is refused.** Pick the GRIB map, then
+      *Difference*: a notification says it can't be compared and why, and the
+      map is unchanged.
+- [ ] **priority** **Difference.** Run it again and pick `ersst-copy.nc`, then
+      *Difference (A − B)*: the map redraws in Balance, centered on 0, and the
+      status line names the copy. Click a point: the readout is the `sst` value
+      there minus the `ssta` value, which you can check by clicking the same
+      point on the copy. Draw `sst` on the copy: the first map redraws as
+      exactly 0 on every sea cell, and a click reads 0. Close the copy: the
+      first map shows `sst` alone again, with a notification saying why.
+- [ ] **priority** **Side by side.** Open the copy again and draw `ssta`. On
+      the first map run *Compare With…*, pick the copy, then *Side by Side*:
+      the copy opens beside it, and the focus stays on the first map. Pick
+      Equirectangular on one map, zoom with the wheel and drag to pan: the
+      other follows each time, to the same window. Click a point on either map:
+      both readouts show the same grid cell. Failure looks like the two windows
+      drifting apart, or one map redrawing over and over.
+- [ ] **Both at once.** Zoom both maps with the wheel at the same moment: they
+      settle on one window within a second or two, and stop redrawing. Failure
+      looks like either map redrawing again and again.
+- [ ] **Stop Comparing.** Run *Compare With…* and pick *Stop Comparing*: a
+      zoom on one map no longer moves the other.
+- [ ] **Hidden and shown.** Draw the difference again, click the copy's tab and
+      then the first map's: the first map still draws the difference.
+
+
+## 37. Keyboard only, and a screen reader (#1059)
+
+`extension/src/test/suite/keyboard.test.ts` walks the Tab order of the
+editor's map page, a slice panel and the file page, and holds that every stop
+takes the focus, has a name and shows the 2px ring in the theme's focus color,
+that nothing on screen answers only a pointer, that Enter on a row of the list
+is left to the browser to press the button, that the status and readout lines
+are announced, and the map's name and summary against a field whose extremes
+are known. A script can't press Tab, so the walk is worked out from the
+browser's rules. What no test sees is the real Tab key, the order feeling
+right, and a screen reader saying it. Put the mouse out of reach for this
+section. The probe, the wheel and drag zoom, and keys on the map are #1066's,
+not this section's.
+
+**`F: crates/fieldglass-grib1/tests/fixtures/ensemble_member_ecmwf.grib1`.**
+31 messages.
+
+- [ ] **Into the page.** Open the file with *Open With…*, *Fieldglass
+      Viewer*, from the keyboard (Ctrl+P and the file name). Press Tab: the
+      focus goes into the page, to *Contents*, with a ring around it. Keep
+      pressing Tab: each row of the list, then each row's *Details*, then the
+      controls on the right, each with a ring, never on nothing. Shift+Tab goes
+      back the same way. Failure looks like a stop with no ring, a stop on
+      something hidden, or the focus leaving the page.
+- [ ] **A row draws.** On a row, press Enter: the field draws and the focus
+      stays on the row. Space does the same on another row. Failure looks like
+      nothing drawn, or the focus jumping to the top.
+- [ ] **Every control, by keys.** In the drawer, open each section with Enter
+      on its heading. Change the colormap with the arrow keys, tick Coastlines
+      with Space, set Color Range to Manual with the arrow keys and type a
+      minimum, pick Equirectangular and press *Zoom in* with Enter, then *Reset
+      view*. Each takes effect. *Export PNG…* opens its save dialog from Enter.
+      Failure looks like a control the focus skips, or one that needs a click.
+- [ ] **Hide and show.** Enter on *Controls* hides the drawer and Enter again
+      shows it; the same for *Contents*. The focus stays on the button.
+
+**`F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`, `sst`.**
+
+- [ ] **The steppers.** Tab to the `time` slider and the number box after it:
+      both have a ring. The number box is read as `time index`.
+- [ ] **A table that scrolls.** Open `crates/fieldglass-grib2/tests/fixtures/bifourier_ellipse_ieee32.grib2`,
+      which opens on its file page. Make the editor narrow until the table
+      runs past its edge. Tab to the table: its box takes a ring, and the Left
+      and Right keys scroll it. Widen the editor: the box is no longer a stop.
+
+**Screen reader**: NVDA (Windows), Orca (Linux) or VoiceOver (macOS), on the
+ERSST `sst` map.
+
+- [ ] **priority** **The map is read.** Move the reader's cursor to the map
+      (NVDA browse mode, Orca caret navigation, VO+arrow keys). It says it is
+      an image, `Map of` and the field's heading, then `Minimum −1.8000
+      degree_C at 1,787 grid points, the first at 76.00°S, 156.00°W. Mean
+      13.547 degree_C, over 10,988 grid points weighted alike. Maximum 31.099
+      degree_C at 16.00°S, 142.00°E.` Zoom in: it says the same. Failure looks
+      like `canvas` or `graphic` with no name, or numbers that change with the
+      zoom.
+- [ ] **Status lines are spoken.** Pick Equirectangular: when the map is
+      drawn, the reader says the new status line (its size and range) without
+      being moved there, once. It never says *Rendering…*. Failure looks like
+      silence until you go and read it, or the line said twice.
+- [ ] **Not every frame.** Draw `air` from
+      `B: samples/0.6.0/ncep_air_daily_2024.nc`, which has a time axis, and
+      press Play: the reader says each frame's step, and not each frame's
+      status line as well. Pause: it says the status line of the frame it
+      stopped on, once. Failure looks like two announcements per frame.
+- [ ] **The probe is read.** Click a point on the map (the one mouse step in
+      this section): the reader says the readout, the value and its place,
+      without being moved there. Failure looks like silence.
+- [ ] **Names.** Tab through the drawer with the reader on: every control is
+      read with a name, none as `edit` or `button` alone. Failure looks like a
+      control read with no name.
+
+**known** The probe, zoom with the wheel or a drag, and keys on the map
+itself are mouse-only until #1066. A disabled control's reason is reached by
+the reader's own cursor, not by Tab (section 31).
+
+
+## 38. Get Started, the sample file, and a file Fieldglass can't read (#1069)
+
+`extension/src/test/suite/onboarding.test.ts` holds the walkthrough's three
+steps against the commands VS Code has registered, opens the sample with the
+walkthrough's command, probes it and steps it a month on, and writes the page
+for an unknown file, an empty file and a file opened while the reader fails.
+What no test sees is the Welcome page itself: the pictures in each theme, the
+buttons running beside the map, and the real Open With picker.
+
+**`F: extension/samples/ersst_v5_2023_sst.nc`** (opened by the walkthrough),
+and any text file renamed `notes.grib2`.
+
+- [ ] **priority** **The walkthrough opens on install, with no notification.**
+      Install the VSIX into a fresh profile with the window focused. VS Code
+      opens *Get Started with Fieldglass* by itself, because its
+      `workbench.welcomePage.walkthroughs.openOnInstall` setting is on by
+      default, and no notification asks you to take a tour. Close it, then
+      reopen it: run *Welcome: Open Walkthrough…* from the Command Palette and
+      pick *Get Started with Fieldglass*. Either way it has three steps, *Open the sample file*, *Probe a value and step through
+      time*, *Export the map*, each with one button.
+- [ ] **priority** **Open Sample File.** Press it: the sample opens beside the
+      walkthrough on its map, sea surface temperature for January 2023, with
+      `sst` listed beside it. The step is ticked.
+- [ ] **Step Forward.** Click the map: the readout gives a value in °C. Go
+      back to the walkthrough and press the second step's *Step Forward*: the
+      map comes to the front if it was hidden, moves to April, and the step is
+      ticked. Do it once more with the window narrowed until the walkthrough
+      and the map share one group. Failure looks like a notification that the
+      command works on a map Fieldglass draws.
+- [ ] **Export Map.** Press the third step's button: the Export list opens on
+      the sample's map, and the step is ticked. If you bound a key to
+      *Fieldglass: Export…*, the button's tip names it.
+- [ ] **The pictures follow the theme.** Look at each step's picture in Dark
+      Modern, Light Modern, and both high contrast themes: the frame, text and
+      lists are drawn in the theme's colors, and nothing is unreadable. The
+      map's own colors stay the same in every theme.
+- [ ] **A file Fieldglass can't read.** Open `notes.grib2`: the page says
+      Fieldglass doesn't recognize its format, gives *Detected format:
+      Unknown* and its size, lists the formats Fieldglass reads, and shows its
+      first bytes. Press *Open With…*: VS Code's own list of editors opens for
+      the file. Pick *Text Editor*: the file opens as text.
+
+---
+
+## 39. A BUFR file: its reports and its stations on the map (#1998)
+
+`extension/src/test/suite/bufr-page.test.ts` opens the DWD SYNOP and TEMP
+files, the compressed SYNOP, the cyclone tracks and a truncated file in the
+editor through the real addon. It reads back the list, a report's table, the
+drawn stations, their colors, the hover and the click, the line under the
+map and the keyboard paths. `src/test/unit/bufr-shared.test.ts` holds the
+page's wording. What no test sees is how the page looks, and a real screen
+reader.
+
+**`F: crates/fieldglass-bufr/tests/fixtures/synop_compressed.bufr`**, one
+compressed message of 13 SYNOP stations;
+**`ecmwf_tc_tracks.bufr`**, 11 cyclone tracks; **`dwd_temp.bufr`**, a DWD
+sounding; **`dwd_synop.bufr`**, DWD's SYNOP bulletin file, which starts with
+WMO bulletin headings before its first `BUFR`.
+
+- [ ] **priority** **It opens by double-click.** Open
+      `synop_compressed.bufr` from the Explorer. It opens without *Open
+      With*, on a page badged `BUFR` with *Message 0* and 13 subset buttons
+      on the left, subset 0's report below the map, and the map drawing an
+      element at 13 dots. Failure looks like VS Code's binary-file warning,
+      or an `Unknown` page.
+- [ ] **The table.** Press *Subset 5*. The table shows descriptor, name,
+      value, unit and meaning, and a code figure such as station type shows
+      its meaning. Open `dwd_temp.bufr`: the sounding's levels show as a
+      replication row with numbered repetitions under it, indented.
+- [ ] **A file with bulletin headings.** Open `dwd_synop.bufr` as it is,
+      without cutting the headings off (#1998). It opens on the `BUFR` page
+      with 7 messages, *Message 0* first, and no refusal. Failure looks like
+      an `Unknown` page or VS Code's binary-file warning.
+- [ ] **The map.** Pick *Temperature/air temperature (K) · 0 12 101 #1*.
+      The dots sit over Germany and its neighbors with coastlines and
+      borders drawn, colored over 269.85 K to 282.65 K on the color bar.
+      Hover a dot: a tip names its message, subset and value. Click it: its
+      report opens in the table. Switch to the Orthographic projection: the
+      globe is turned to the stations.
+- [ ] **Reports with no position.** Open `ecmwf_tc_tracks.bufr` and pick
+      *Pressure reduced to mean sea level · 0 10 051 #1*. Two dots are drawn,
+      and the line under the map says 9 reports have no position. A row
+      whose unit is a Common Code table shows its figure and *(no table
+      bundled)*.
+- [ ] **Keyboard and screen reader.** With the keyboard alone, Tab reaches
+      every control by name, the subset buttons walk with the arrow keys and
+      open with Enter, and the table's rows walk with the arrow keys from the
+      table's box. With a screen reader, the map reads as the count of
+      stations and the minimum and maximum with their stations.
+- [ ] **The themes.** Look at the page in Dark Modern, Light Modern and both
+      high contrast themes: the coastlines and dot outlines are visible, and
+      nothing is unreadable.
+
+---
+
+## 40. A WRF or projected grid stored south to north faces north up in the source view (#2222)
+
+`crates/fieldglass/tests/source_view_row_order.rs` probes the top row of the
+source view of every NetCDF, GeoTIFF and Zarr fixture, and checks that it
+lands on the northern end row and that overlays agree. `wrf_row_order.rs`
+places, draws and arrows a WRF domain stored with its rows turned over, which
+no committed file is, against its own `XLAT` and `XLONG`. What neither can see
+is the panel itself.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/wrf_lambert.nc`**, a 6 x 5 WRF
+Lambert domain over Texas whose first row is its southernmost (32.0° N, the
+last row 33.1° N); **`cf_projected_mappings.nc`** (see section 7).
+
+- [ ] **priority** **WRF faces north up.** Open `wrf_lambert.nc`, pick `T2`,
+      and stay on the source view. Probe the top row: its latitude is about
+      33.1° N, and the bottom row about 32.0° N. Switch to the
+      equirectangular map and back: the picture is the same way up on both.
+      Failure looks like the top row probing at 32.0° N, the field drawn
+      upside down as in 0.6.2.
+- [ ] **CF projected grids both ways round.** In `cf_projected_mappings.nc`,
+      `lcc` (stored south to north) and `lcc_1sp` (north to south) both show
+      their northern row at the top of the source view; probe the top and
+      bottom rows to compare latitudes. Failure looks like `lcc` with its
+      southern row on top.
+
+---
+
+## 41. A BUFR file with other bytes before its message opens (#2245)
+
+`crates/fieldglass/tests/bulletin_leading_bytes.rs` opens both files below,
+a FORTRAN-blocked NCEP file and GRIB files with the same leading bytes
+through `Session::open` and `Session::open_source`, and holds the finding
+that names the bytes skipped. The extension doesn't show findings yet, so
+the only thing to see is that the file opens.
+
+**`F: crates/fieldglass/tests/fixtures/goes16_nm.bufr`**, NESDIS GOES-16
+winds with four octets between the heading and the message;
+**`srals3_eumetsat.bufr`**, EUMETSAT altimetry under a heading whose day is
+55.
+
+- [ ] **GOES-16 opens.** Open `goes16_nm.bufr` from the Explorer. It opens
+      on the `BUFR` page with *Message 0* of 461 subsets, and subset 0's
+      report shows in the table. Failure looks like an `Unknown` page or VS
+      Code's binary-file warning.
+- [ ] **EUMETSAT opens, and says what it lacks.** Open
+      `srals3_eumetsat.bufr`. It opens on the `BUFR` page with one message,
+      refused for a local table Fieldglass doesn't have (center 254, local
+      version 1). Failure looks like an `Unknown` page.
+
+---
+
+## 42. MeteoSwiss's ICON files are drawn, and DWD's edge fields name their own files (#2256, #2258)
+
+`crates/fieldglass/tests/unstructured_centers.rs` places MeteoSwiss's ICON-CH2
+constants through `Session`, probes the terrain height against eccodes at
+Zurich, Lugano and Jungfraujoch, and pins the refusals on DWD's edge
+midpoints (reference 3). `extension/src/test/suite/icon-placed.test.ts` and
+`unrenderable.test.ts` hold the extension's listing, row reasons and page
+note for both. What no test sees is the terrain drawn on a map and the note
+read in a theme.
+
+**`F: crates/fieldglass/tests/fixtures/icon_ch2_constants.grib2`**, four of
+the 17 messages of MeteoSwiss's ICON-CH2 horizontal constants: the terrain
+height, a field of zeros, CLON and CLAT, all on grid 2 (283,876 cells over
+the Alps and around them). For the edge check, make **`F: ~/edges.grib2`**,
+the ICON-D2 temperature with its reference number set to 3. From
+`crates/fieldglass-grib2/tests/fixtures/`, run
+`cp icon_d2_t_2m.grib2 ~/edges.grib2 && printf '\x03' | dd of=$HOME/edges.grib2 bs=1 seek=$((16+21+$(od -An -tu4 --endian=big -j37 -N4 icon_d2_t_2m.grib2)+18)) conv=notrunc`
+(§3 starts after §0's 16 bytes, §1's 21 and §2's length; its octet 19 is the
+reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
+
+- [ ] **priority** **The Alps are where they should be.** Open
+      `icon_ch2_constants.grib2`. Every row has a Render button and nothing
+      above the table asks for a grid. Render the terrain height (message 0):
+      the Alps run across southern Switzerland, the Po valley is low to
+      their south, and the field covers about 42° to 50.5° N and 1° W to
+      18° E. Probe Zurich: about 419 m. Failure looks like a "which aren't
+      open" note, or the terrain shifted or mirrored against the coastlines.
+- [ ] **An edge field names its ELAT and ELON.** Open `edges.grib2`. Above
+      the table: "A field in this file is on the edges of grid 47 (ICON-D2),
+      whose positions are in two other files, its ELAT and ELON.", then DWD's
+      `…/icon-d2/p/ELAT/` and `…/ELON/` folders as text. The row names ELAT
+      and ELON too. Failure looks like CLAT, CLON or "NetCDF" anywhere in the
+      note or the row.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
+
+- **#2197 and #2200, grid-relative arrows on a CF projected or WRF grid, and
+  the frame of a pair that draws nothing.** No sample in this plan has an
+  `x_wind`/`y_wind` pair on a projected grid, and the panel cannot ask for a
+  grid-relative frame on a pair that does not state one (#2199). By eye a
+  reversed arrow is all a reader could catch, and the tests check the angle.
+  `crates/fieldglass/tests/grid_relative_arrows.rs` draws every placed
+  mapping of `cf_projected_mappings.nc` (both `y` orders), `wrf_lambert.nc`,
+  `wrf_polar.nc`, and GRIB Lambert and polar stereographic fixtures in both
+  scan orders, and holds each arrow within 1° of the same wind turned to
+  east and north by the test itself. The same file checks that each of the
+  four ways nothing is drawn keeps the grid-relative frame, and the napi test
+  `x_and_y_winds_are_drawn_along_a_lambert_grid` checks a calm pair's
+  `componentFrame` through the addon.
+
+- **#2210, `attachGridFile`'s `readLimit` past 4 GiB.** The extension's one
+  limit is 64 MiB, so no screen can reach a wrapped value. The napi tests
+  `a_limit_past_four_gib_is_applied_as_given` and
+  `a_limit_that_is_no_byte_count_is_refused` (`file_source.rs`) check the
+  read limit, the decoded-size limit and every refused value.
+
+- **#2260, more HDF5, Zarr, classic NetCDF and GeoTIFF version fields follow
+  #1061's rule.** A change to the code an error carries, on files no sample
+  has: each needs one version byte changed by hand. The one thing a screen
+  shows is the note on a variable whose dimension scale has a `CLASS` in a
+  newer datatype version, or is itself left out for a newer version, which
+  now says "written in a version Fieldglass doesn't read" where it said
+  "damaged". The `version_tests` module in
+  `crates/fieldglass-netcdf/src/hdf5.rs` patches each HDF5 structure's
+  version in a committed fixture, and `a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged`
+  (`crates/fieldglass/tests/damaged_dimension_list.rs`) checks the note
+  through `Session`. The Zarr, classic NetCDF and GeoTIFF cases are
+  `an_array_documents_zarr_format_follows_the_edition_rule`,
+  `a_version_byte_follows_the_specification` and
+  `a_directory_version_of_0_is_damaged`.
+
+- **#2198 and #2251, the Vectors row starting on winds at the map's time and
+  nearest its level.** The samples have one forecast step, so a manual pass
+  could not see a wrong step. The Electron tests in
+  `extension/src/test/suite/vector-any-pair.test.ts` build files with two
+  forecast steps, with three levels, and with winds at another time only, and
+  open `uv_steps.grib2`, a GFS file's shape over f000 and f024 with its
+  boundary-layer winds and momentum flux. They check the pair the row starts
+  on, the arrows drawn, and the row's note.
+
+- **#2004, GRIB2 rules, `validate_grib2` and GRIB2 findings.** Library only:
+  the extension does not call `findings()` or `validate_grib2` yet, and a
+  refused file shows the same error as before, now with a `rule` key the
+  extension does not read. `crates/fieldglass-grib2/tests/validator.rs`
+  checks every rule against a committed fixture and eccodes' `grib_dump -O`,
+  and the conformance case `grib2_rule/0/decode` holds both hosts to the
+  thrown error's `rule`.
+
+- **#1997, BUFR through `Session`, the Node addon and `@fieldglass/wasm/full`.**
+  API only: the extension has no BUFR page yet (#1998), so a BUFR file still
+  opens nowhere in VS Code. `crates/fieldglass/tests/bufr_session.rs` checks
+  every report and every point of the reader's fixtures against the
+  `.values.json` eccodes 2.48 wrote, the conformance suite's `bufr/` cases
+  hold the addon's `conformance_host` and the full entry's
+  `tests/node/conformance.mjs` to one answer, and the default entry's run
+  checks it carries none of it.
+
+- **#1085, the `*Async` calls of the Node addon and the npm package.** API
+  only. The extension now draws through the addon's twins, and section 2 runs
+  that path by eye: the drawing, Cancel and the status bar behave as before.
+  The new surface is checked by tests: the addon's twins by
+  `extension/src/test/suite/async-variants.test.ts` (the host's thread kept
+  free, parity with each synchronous call, refusals, an aborted signal, an
+  abort mid-draw, `close()` during a call), the extension's use of them by
+  `off-thread.test.ts`, and the browser module's by the `*Async` block of
+  `tests/node/conformance.mjs` and by `tests/node/zarr.mjs`. The BUFR page
+  reads and draws through the twins too, and section 39 runs it by eye;
+  `bufr-page-async.test.ts` covers a page closed while it reads.
+
+- **#2201, one `Session` operation for arrows, and `vectorsLonLat` in the
+  browser module.** The extension's arrows go through the new checks but
+  draw as before, and section 29 runs them by eye. The browser module has no
+  page that draws arrows. The checks, the frame and the pairing are tested by
+  `crates/fieldglass/tests/vectors_lonlat.rs` (an `x_wind` pair turned by the
+  Lambert convergence angle, refusals, the override) and by the suite's
+  `vectors` cases, which the Node addon's runner and
+  `tests/node/conformance.mjs` both replay.
 
 - **#2144, `wrong_addressing` errors name the JavaScript call.** API only: the
   extension never shows this error's text, since it asks `addressing` first.
@@ -1990,11 +2446,22 @@ first: **`F: icon_d2_t_2m.grib2`** alone in an empty folder `A`, and
   runners compare them, both runners check that each name is a method on
   their `Handle`, and `one-handle.test.ts` checks it through the built addon.
 
+- **#1077, library examples and docs.rs badges.** Library only: nothing in the
+  extension changes. `crates/fieldglass/tests/examples.rs` runs each example
+  over its committed fixture, and a nightly `cargo doc` with `--cfg docsrs`
+  shows the "Available on crate feature" badges.
 - **#1071, `findMessages` and `variable`.** They are API only: the extension
   calls neither, and nothing in its UI changes. `tests/find_by_name.rs` checks
   them on committed fixtures against what `grib_ls -w` keeps, and the
   conformance suite's `find_messages` and `variable` cases replay them through
   the napi addon and the browser package.
+- **#2292, `messageGroups`.** API only: the extension does not call it
+  until its list and sliders (#2293), and nothing in its UI changes.
+  `tests/message_groups.rs` checks the groups of a committed GFS cut against
+  the WMO codes and cfgrib's split, and changes each code the rule compares
+  in a real message to show it keeps two messages apart; the conformance
+  suite's `message_groups` cases replay it through the napi addon and the
+  browser package.
 - **#2003, `Session::findings` and `fieldglass::rules()`.** API only: neither
   host binds them yet and the extension shows nothing new. `tests/findings.rs`
   holds each GeoTIFF finding to the problem `fieldglass-geotiff` reports on its
@@ -2306,6 +2773,32 @@ first: **`F: icon_d2_t_2m.grib2`** alone in an empty folder `A`, and
   definitions. The manual check arrives with the extension's BUFR page
   (#1998).
 
+- **#2243, a BUFR file whose own tables define an empty sequence.** Only a
+  crafted file replicates an empty sequence by a huge count, and no sample
+  in this plan has one; a real file reads as before.
+  `crates/fieldglass-bufr/tests/local.rs` builds each case, a compressed
+  count of 2^63 for every delayed factor, nested delayed repetitions and
+  replications, fixed replications, and `expanded_descriptors` on a sequence
+  tree, and checks each is refused within a second. The fuzz seed
+  `empty_sequence.bufr` keeps the inputs.
+
+- **#2246, a BUFR element a file's tables make more than 64 bits wide.**
+  Only a hand-built DX tables message has one, and no fixture of a manual
+  pass does. `crates/fieldglass-bufr/tests/local.rs` builds a code table, a
+  flag table, 0 31 031 and the replication factor 0 31 001 at 100 bits, each
+  refused as unsupported naming the element in the listing and the subset
+  read, and reads each at 64 bits. The fuzz seed `wide_element.bufr` keeps
+  the inputs.
+
+- **A chunk B-tree read once per node** (#2126). Only a damaged or
+  hand-built index has a node named twice or at the wrong level, and no
+  fixture of a manual pass has one; a valid file reads as before.
+  `crates/fieldglass-netcdf/tests/hdf5_chunk_records.rs` builds each case
+  from `hdf5_duplicate_chunk_records.h5`: a root that names itself and a leaf
+  at the wrong level are refused naming both levels, and a tree of five
+  shared nodes reads `[7]` with each node read once. The fuzz seed
+  `timeout_chunk_btree_self_naming_leaf.h5` keeps the timeout's input.
+
 - **#2125, the drawer and file list on VS Code 1.85.** The release run's
   Electron suite on VS Code 1.85.0 checks it: the map-first, narrow-toolbar
   and one-editor suites measure the drawer, the list and the Bounds fields
@@ -2316,6 +2809,40 @@ first: **`F: icon_d2_t_2m.grib2`** alone in an empty folder `A`, and
   `icon-source-view.test.ts` drives the real panel from the source view over an
   ICON field and back to an ordinary message, and checks what is drawn and the
   picker. The picker rules are unit-tested in `render-panel-shared.test.ts`.
+
+- **#2206, a crafted grid file that claims millions of cells.** No real
+  file is like it, and section 34's checks attach real grid files.
+  `crates/fieldglass/tests/unstructured_attach_cost.rs` attaches a 29 kB
+  NetCDF-4 grid file that declares 64 Mi cells under the extension's 64 MiB
+  limit and holds the peak under 1 MiB, and places a regular grid whose
+  centers deflate to under a bit a cell. The Electron test
+  `icon-grid-files.test.ts` checks that a grid file over the limit is passed
+  over beside a field, and placed when chosen or remembered.
+
+- **#2209, ICON grids 39, 61 and 63 named.** No fixture is on those grids,
+  and section 34's checks cover how a grid's name and DWD's folders read on
+  the page. `unstructured_attach.rs`
+  `each_icon_grid_dwd_publishes_is_named_by_its_number_and_cell_count` checks
+  the name of each of DWD's six grids at its cell count, and none on the
+  cell centers at another count, or from another center. `grid-files.test.ts`
+  checks the folders the page names, grid 39's under `icon-eps`.
+
+- **#2207, an ICON field's grid files read once on open.** Speed, which a
+  manual pass can't judge. Section 34's checks cover what is drawn. The
+  Electron test `icon-grid-files.test.ts` checks that each file beside the
+  field is attached once, and that files the look tried and must not keep
+  don't overrule the user's choice; `unstructured_attach_cost.rs` checks
+  that the first listing after an attach builds nothing.
+
+- **#2208, CLAT and CLON beside the same grid's NetCDF file.** No grid
+  NetCDF file is in this plan's samples (ADR-0019 D10), and the synthetic one
+  the tests use is the only grid file with CLAT and CLON to match.
+  `crates/fieldglass/tests/icon_grid_netcdf.rs` attaches the grid file and
+  the CLAT and CLON in either order, and holds the agreement to one packing
+  step: just inside it is taken, just past it is refused. The Electron test
+  `icon-grid-files.test.ts` opens the field with all three beside it, in
+  either name order, and checks that it is placed and drawn with nothing to
+  choose.
 
 - **#2143, a canceled message pick in the GRIB editor.** Pressing Cancel
   while a picked message is being drawn depends on the machine's speed, so a
@@ -2337,7 +2864,52 @@ first: **`F: icon_d2_t_2m.grib2`** alone in an empty folder `A`, and
   View and Save View refuse after a canceled recolor, projection change or
   slice step, after a failed render, after a range refused over a canceled
   recolor, and after a range refused with nothing failed before, and that
-  all three go through once the range is fixed.
+  all three go through once the range is fixed. It also presses Copy View
+  and Save View while a recolor is being drawn: they wait, refuse when the
+  recolor is canceled or never answered, and describe the finished picture
+  when it lands, and on a field with no cells they refuse as Export PNG
+  does (#2168). `canceled-overlays.test.ts` toggles "only" after a cancel
+  that kept the isolines and checks that nothing is asked for (#2169).
+- **#2167, the No data swatch on a reduced grid with no kept plan.** The
+  count failed only when no kept warp plan served it: a warp over the plan
+  budget, which in the extension means a bilinear warp past about 11
+  megapixels. A reduced grid with masked cells drawn that large can't be told
+  apart by eye from one drawn off a plan. `tests/warp_is_memoized.rs`
+  `a_reduced_grid_counts_no_data_against_its_widened_raster` holds the count
+  on the N32 reduced Gaussian fixture to a fresh projection, before a draw,
+  over the budget and off a kept plan, and for a box target the caller sized.
+  The addon test `a_reduced_grid_over_the_plan_budget_counts_its_no_data`
+  renders the masked reduced 10° lat/lon fixture over the budget and checks
+  its `maskedPixels` and RGBA against a draw off a kept plan. Section 33's
+  swatch checks cover the ordinary path.
+- **#2276, a numeric array argument the browser module can't allocate.**
+  Nothing to see: the refusal is an `invalid_option` error in place of a
+  WebAssembly trap, for a value no page passes by accident.
+  `crates/fieldglass-wasm/tests/node/conformance.mjs` ("numeric array
+  arguments") passes hostile lengths and non-arrays to `contours`,
+  `contoursLonLat`, their twins, `open`, `validateGrib2`,
+  `decodeDisplayPrefix` and `attachGrid`, then checks every accepted form
+  still answers the same; `tests/node/fetchplan.mjs` does `verifyEnvelope`.
+- **#2280, freeing a browser-module handle after a caller's getter threw.**
+  Nothing to see: the case needs a getter written to throw.
+  `crates/fieldglass-wasm/tests/node/conformance.mjs` ("a caller's exception
+  while arguments are read") calls every method that reads a caller object,
+  each `*Async` twin too, with a throwing proxy and a throwing getter, checks
+  the exception is the caller's own, thrown, and then frees the handle and
+  its fields; `zarr.mjs` and `fetchplan.mjs` do the Zarr and planner calls.
+
+- **#2244, the BUFR and EPSG notices in the extension's and the npm package's
+  NOTICE files.** The files are text, and
+  `crates/fieldglass/tests/third_party_notices.rs` holds each to its credits
+  and license texts and holds the list to the features each host builds.
+- **#2295, Compare With… and Copy Image to Clipboard keep the focus.** The
+  defect is a race between a command and the focus VS Code gives the map,
+  which by hand almost always lands in the order that already worked. In
+  `extension/src/test/suite/commands.test.ts`, "Compare With… keeps the
+  focus on Compare when the page gets the focus after it moved it" makes the
+  late focus happen on purpose, through VS Code, and checks that a press on
+  the map or a control put away ends it; "Copy Image to Clipboard leaves the
+  focus on the control that had it" covers the copy.
 
 ## Recording the outcome
 

@@ -257,6 +257,7 @@ suite("Compare map band-limit label (#814)", () => {
             return Promise.resolve(true);
           },
         },
+        onDidChangeViewState: () => ({ dispose: () => undefined }),
         onDidDispose: () => ({ dispose: () => undefined }),
         dispose: () => undefined,
       };

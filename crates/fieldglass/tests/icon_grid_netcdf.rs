@@ -387,6 +387,18 @@ fn a_damaged_grid_file_is_refused_with_its_reason() {
             "not a grid number",
         ),
         (
+            // §3.101 holds the grid number in three octets (#2211).
+            "a grid number past three octets",
+            patched(
+                &good,
+                &name("number_of_grid_used"),
+                &[0, 0, 3, 0x84],
+                &16_777_216_i32.to_be_bytes(),
+            ),
+            "decode",
+            "is [16777216.0], not a grid number from 0 to 16777215",
+        ),
+        (
             "clon on the vertices",
             // clon's one dimension id: `cell` (0) becomes `vertex` (1).
             patched(
@@ -417,6 +429,60 @@ fn a_damaged_grid_file_is_refused_with_its_reason() {
         assert_eq!(err.code(), code, "{what}: {}", err.message());
         assert!(err.message().contains(says), "{what}: {}", err.message());
         assert_still_unresolved(&mut session);
+    }
+}
+
+/// The largest grid number three octets hold is one: it gets past the
+/// header's checks and is refused only for matching no field (#2211).
+#[test]
+fn a_grid_number_of_three_full_octets_is_a_grid_number() {
+    let bytes = patched(
+        &grid_file(),
+        &name("number_of_grid_used"),
+        &[0, 0, 3, 0x84],
+        &16_777_215_i32.to_be_bytes(),
+    );
+    let mut session = field();
+    let err = session.attach_grid(bytes).expect_err("matches no field");
+    assert_eq!(err.code(), "invalid_option", "{}", err.message());
+    assert!(
+        !err.message().contains("not a grid number"),
+        "{}",
+        err.message()
+    );
+    assert_still_unresolved(&mut session);
+}
+
+/// A `NaN` in a grid file's `clat` that has no `_FillValue` is a cell with
+/// no position, as a cell the variable's fill leaves out is (#2211): the
+/// grid is placed, and that cell alone has no center.
+#[test]
+fn a_nan_in_a_grid_files_clat_is_a_cell_with_no_position() {
+    let good = grid_file();
+    let layout = layout(&good);
+    let clat = &layout
+        .variables
+        .iter()
+        .find(|(n, _)| n == "clat")
+        .expect("clat")
+        .1;
+    let at = usize::try_from(clat.start).expect("fits") + 3 * 8;
+    let mut bytes = good;
+    bytes[at..at + 8].copy_from_slice(&f64::NAN.to_be_bytes());
+    let mut session = field();
+    session.attach_grid(bytes).expect("attaches");
+    let decoded = session
+        .decode(0, &DecodeOptions::default())
+        .expect("decodes");
+    assert_eq!(decoded.georef.placement, Placement::Placed);
+    let GridGeometry::Lookup(index) = &decoded.georef.geometry else {
+        panic!(
+            "a placed ICON field is a lookup, not {}",
+            decoded.georef.kind
+        );
+    };
+    for k in 0..CELLS {
+        assert_eq!(index.center(k, 0).is_some(), k != 3, "cell {k}");
     }
 }
 
@@ -466,21 +532,216 @@ fn a_grid_file_does_not_replace_coordinates_the_session_has() {
         .attach_grid(grid_file())
         .expect("the same file twice");
     assert_eq!(centers(&session), before, "nothing changed");
+}
 
+/// The CLAT and CLON and the grid file are the same cell centers, packed at
+/// 16 bits and stated exactly: either after the other is the same
+/// coordinates again, so it is taken and changes nothing, and the session
+/// keeps the first it was given (#2208).
+#[test]
+fn a_grid_file_and_its_clat_and_clon_agree_in_either_order() {
+    let messages = || read("icon_synthetic_clat_clon.grib2");
+    for (first, then) in [(messages(), grid_file()), (grid_file(), messages())] {
+        let mut session = field();
+        session.attach_grid(first).expect("first");
+        let before = centers(&session);
+        session
+            .attach_grid(then)
+            .expect("the same centers from the other source");
+        assert_eq!(centers(&session), before, "the first are kept");
+    }
+}
+
+/// The offset of each message of the GRIB2 file `bytes`, and of section
+/// `number` in the message at `at`.
+fn message_starts(bytes: &[u8]) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        starts.push(at);
+        at += usize::try_from(u64::from_be_bytes(
+            bytes[at + 8..at + 16].try_into().expect("8"),
+        ))
+        .expect("fits");
+    }
+    starts
+}
+
+fn section_at(bytes: &[u8], at: usize, number: u8) -> usize {
+    let mut s = at + 16;
+    while bytes[s + 4] != number {
+        s += u32::from_be_bytes(bytes[s..s + 4].try_into().expect("4")) as usize;
+    }
+    s
+}
+
+/// `icon_synthetic_clat_clon.grib2` with decimal scale factor `d` in both
+/// messages and each reference value times `10^d`, so the values keep their
+/// first one and their steps are `2^E·10^-d`.
+fn messages(d: i16) -> Vec<u8> {
+    let mut bytes = read("icon_synthetic_clat_clon.grib2");
+    for at in message_starts(&bytes) {
+        let s5 = section_at(&bytes, at, 5);
+        let r = f32::from_be_bytes(bytes[s5 + 11..s5 + 15].try_into().expect("4"));
+        let scaled = (f64::from(r) * 10f64.powi(i32::from(d))) as f32;
+        bytes[s5 + 11..s5 + 15].copy_from_slice(&scaled.to_be_bytes());
+        let sign_magnitude = if d < 0 {
+            0x8000 | d.unsigned_abs()
+        } else {
+            d.unsigned_abs()
+        };
+        bytes[s5 + 17..s5 + 19].copy_from_slice(&sign_magnitude.to_be_bytes());
+    }
+    bytes
+}
+
+/// Message `n` of `bytes`, a CLAT and CLON file in simple packing (template
+/// 5.0) at 16 bits with no bitmap, as its packing stores it: the values in
+/// degrees, `(R + X·2^E)·10^-D`, and one step of the stored integers,
+/// `2^E·10^-D`.
+fn packed(bytes: &[u8], n: usize) -> (Vec<f64>, f64) {
+    let at = message_starts(bytes)[n];
+    let s5 = section_at(bytes, at, 5);
+    assert_eq!(
+        u16::from_be_bytes([bytes[s5 + 9], bytes[s5 + 10]]),
+        0,
+        "template 5.0"
+    );
+    assert_eq!(bytes[s5 + 19], 16, "16 bits");
+    let sign_magnitude = |x: u16| {
+        if x & 0x8000 == 0 {
+            i32::from(x)
+        } else {
+            -i32::from(x & 0x7fff)
+        }
+    };
+    let reference = f64::from(f32::from_be_bytes(
+        bytes[s5 + 11..s5 + 15].try_into().expect("4"),
+    ));
+    let e = sign_magnitude(u16::from_be_bytes([bytes[s5 + 15], bytes[s5 + 16]]));
+    let d = sign_magnitude(u16::from_be_bytes([bytes[s5 + 17], bytes[s5 + 18]]));
+    let (binary, decimal) = (2f64.powi(e), 10f64.powi(-d));
+    let s7 = section_at(bytes, at, 7);
+    let values = bytes[s7 + 5..s7 + 5 + 2 * CELLS as usize]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|x| (reference + f64::from(u16::from_be_bytes(*x)) * binary) * decimal)
+        .collect();
+    (values, binary * decimal)
+}
+
+/// The grid file with its `clat` and `clon` set to `centers`, cell by cell,
+/// in radians.
+fn with_centers(centers: [&[f64]; 2]) -> Vec<u8> {
+    let mut bytes = grid_file();
+    let layout = layout(&bytes);
+    for (var, degrees) in ["clat", "clon"].into_iter().zip(centers) {
+        let range = &layout
+            .variables
+            .iter()
+            .find(|(n, _)| n == var)
+            .expect(var)
+            .1;
+        let start = usize::try_from(range.start).expect("fits");
+        for (k, v) in degrees.iter().enumerate() {
+            bytes[start + 8 * k..start + 8 * k + 8].copy_from_slice(&v.to_radians().to_be_bytes());
+        }
+    }
+    bytes
+}
+
+/// The tolerance is one step of the CLAT's or CLON's stored integers, from
+/// its §5 (`2^E·10^-D`, so with a decimal scale factor too), and no more: a
+/// grid file whose centers each lie just inside a step from the packed ones
+/// agrees with them, and one cell just past a step is another position,
+/// which is refused whole and keeps the first coordinates, in either order
+/// (#2208).
+#[test]
+fn a_grid_file_agrees_with_clat_and_clon_to_within_one_step_and_no_further() {
+    for d in [0, 1] {
+        let clat_clon = messages(d);
+        let both = [packed(&clat_clon, 0).0, packed(&clat_clon, 1).0];
+        for (n, var) in [(0, "clat"), (1, "clon")] {
+            let (values, step) = packed(&clat_clon, n);
+            // The other half as the messages pack it.
+            let grid = |half: &[f64]| {
+                let mut centers = [both[0].as_slice(), both[1].as_slice()];
+                centers[n] = half;
+                with_centers(centers)
+            };
+            assert!(step > 0.0 && step < 1e-3, "a 16-bit step: {step}");
+            let inside: Vec<f64> = values.iter().map(|v| v + 0.99 * step).collect();
+            let mut outside = inside.clone();
+            outside[123] = values[123] - 1.01 * step;
+            for grid_first in [false, true] {
+                let attach = |grid: Vec<u8>| {
+                    let mut session = field();
+                    let (first, then) = if grid_first {
+                        (grid, clat_clon.clone())
+                    } else {
+                        (clat_clon.clone(), grid)
+                    };
+                    session.attach_grid(first).expect("first");
+                    let before = centers(&session);
+                    let then = session.attach_grid(then);
+                    assert_eq!(centers(&session), before, "the first are kept");
+                    then
+                };
+                let case = format!("{var}, D = {d}, grid file first: {grid_first}");
+                attach(grid(&inside))
+                    .unwrap_or_else(|e| panic!("{case}: 0.99 of a step off is refused: {e}"));
+                let err = attach(grid(&outside))
+                    .expect_err(&format!("{case}: 1.01 steps off at one cell is taken"));
+                assert_eq!(err.code(), "invalid_option", "{}", err.message());
+                let axis = if n == 0 { "CLAT" } else { "CLON" };
+                assert!(
+                    err.message().contains(&format!(
+                        "already has other values for the {axis} of grid 900"
+                    )),
+                    "{}",
+                    err.message()
+                );
+            }
+        }
+    }
+}
+
+/// A coordinate packed coarser than a hundredth of a degree agrees with
+/// another only to within that: a crafted CLAT whose binary scale factor is
+/// 1000 and whose reference value and integers are all 0 is the equator at
+/// every point, with a step of `2^1000` degrees, and does not agree with
+/// every latitude a grid file could give (#2208).
+#[test]
+fn a_coarse_step_agrees_only_to_within_a_hundredth_of_a_degree() {
+    let bytes = read("icon_synthetic_clat_clon.grib2");
+    let at = message_starts(&bytes)[1];
+    let mut clat = bytes[..at].to_vec();
+    let s5 = section_at(&clat, 0, 5);
+    clat[s5 + 11..s5 + 15].copy_from_slice(&0f32.to_be_bytes());
+    clat[s5 + 15..s5 + 17].copy_from_slice(&1000u16.to_be_bytes());
+    let s7 = section_at(&clat, 0, 7);
+    let len = u32::from_be_bytes(clat[s7..s7 + 4].try_into().expect("4")) as usize;
+    clat[s7 + 5..s7 + len].fill(0);
     let mut session = field();
     session
-        .attach_grid(read("icon_synthetic_clat_clon.grib2"))
-        .expect("CLAT and CLON");
-    let before = centers(&session);
+        .attach_grid(clat)
+        .expect("one latitude is still a CLAT");
     let err = session
         .attach_grid(grid_file())
-        .expect_err("the grid file after CLAT and CLON");
+        .expect_err("the grid file's latitudes are other values");
     assert_eq!(err.code(), "invalid_option", "{}", err.message());
-    assert_eq!(centers(&session), before, "the first coordinates are kept");
+    assert!(
+        err.message()
+            .contains("already has other values for the CLAT"),
+        "{}",
+        err.message()
+    );
 }
 
 /// Any other format is refused after its first bytes: an HDF5 signature
-/// search past them, at most, and no reader built.
+/// search past them and the detection window, which a message after other
+/// bytes may sit in (#2245), at most, and no reader built.
 #[test]
 fn bytes_that_are_neither_grib2_nor_netcdf_are_refused_from_their_first_bytes() {
     let junk = vec![0x42u8; 1 << 16];
@@ -490,7 +751,8 @@ fn bytes_that_are_neither_grib2_nor_netcdf_are_refused_from_their_first_bytes() 
         .expect_err("junk");
     assert_eq!(err.code(), "unsupported_format", "{}", err.message());
     let total: u64 = recording.reads().iter().map(|r| r.len).sum();
-    assert!(total <= 64, "{total} bytes read of junk");
+    let most = 64 + fieldglass_core::DETECT_WINDOW as u64;
+    assert!(total <= most, "{total} bytes read of junk");
 }
 
 /// The real ICON-D2 grid (MPI-M's `icon_grid_0047_R19B07_L.nc`, 342 MB),

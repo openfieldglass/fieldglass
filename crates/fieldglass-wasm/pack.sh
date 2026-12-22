@@ -28,7 +28,7 @@ OUT_DIR="$CRATE_DIR/pkg/npm"
 # features below. The owner chose a second entry over growing the default one
 # (#1081, #1083) because it can later be folded into one bundle, with `full`
 # kept as an alias, without breaking anyone.
-FULL_FEATURES=fetchplan,zarr
+FULL_FEATURES=fetchplan,zarr,bufr
 WEB_DIR="$CRATE_DIR/pkg/web"
 FULL_DIR="$CRATE_DIR/pkg/web-${FULL_FEATURES//,/-}"
 

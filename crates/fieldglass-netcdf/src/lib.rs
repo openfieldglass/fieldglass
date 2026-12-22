@@ -29,7 +29,7 @@
 //! two halves of the byte-access seam ([`ByteRange`], [`ByteSource`]) are
 //! re-exported from `fieldglass-core`, so this crate can be the only
 //! Fieldglass dependency in your manifest.
-
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 mod array_source;
 mod classic;

@@ -244,13 +244,38 @@ pub fn nest2ring(nside: u32, ipnest: u64) -> Option<u64> {
     Some(n_before + jp as u64 - 1)
 }
 
+/// How a HEALPix field numbers its pixels: along the rings of equal latitude,
+/// or by the hierarchical NESTED scheme (Górski et al. 2005, section 4; GRIB2
+/// code table 3.12, 0 ring and 1 nested) (#1075).
+///
+/// What [`pix2ang`] and the resampling functions take where they took a
+/// `nested: bool`, `true` being [`Nested`](Self::Nested).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum PixelOrdering {
+    /// RING: pixels numbered along each ring of equal latitude, north to south.
+    Ring,
+    /// NESTED: pixels numbered within each base pixel's quadtree.
+    Nested,
+}
+
+impl PixelOrdering {
+    /// Whether this is [`Nested`](Self::Nested).
+    #[must_use]
+    pub const fn is_nested(self) -> bool {
+        matches!(self, Self::Nested)
+    }
+}
+
 /// Center of a pixel in whichever ordering the message declared.
 ///
 /// NESTED goes through [`nest2ring`] rather than getting its own position map,
 /// so there is one implementation of where a pixel is and only the indexing
 /// differs.
-pub fn pix2ang(nside: u32, ipix: u64, nested: bool) -> Option<(f64, f64)> {
-    let ring = if nested {
+pub fn pix2ang(nside: u32, ipix: u64, ordering: PixelOrdering) -> Option<(f64, f64)> {
+    let ring = if ordering.is_nested() {
         nest2ring(nside, ipix)?
     } else {
         ipix
@@ -277,7 +302,7 @@ pub fn pix2ang(nside: u32, ipix: u64, nested: bool) -> Option<(f64, f64)> {
 /// caller paired a field with the wrong geometry.
 pub fn resample_to_latlon(
     nside: u32,
-    nested: bool,
+    ordering: PixelOrdering,
     values: &[Option<f64>],
     lats: &[f64],
     lons: &[f64],
@@ -289,7 +314,7 @@ pub fn resample_to_latlon(
     // A NESTED field is permuted into RING order once, rather than per output
     // point: the output grid is normally larger than the field, so doing it the
     // other way round would run the reindex more often than there are pixels.
-    let ring_values: Option<Vec<Option<f64>>> = if nested {
+    let ring_values: Option<Vec<Option<f64>>> = if ordering.is_nested() {
         let mut v = vec![None; values.len()];
         for (ipnest, value) in values.iter().enumerate() {
             let ring = nest2ring(nside, ipnest as u64)?;
@@ -365,10 +390,10 @@ pub fn healpix_render_grid(nside: u32) -> GlobalGrid {
 /// the 45° meridian. [`resample_to_global_rotated`] places one turned from there.
 pub fn resample_to_global(
     nside: u32,
-    nested: bool,
+    ordering: PixelOrdering,
     values: &[Option<f64>],
 ) -> Option<SynthesizedField> {
-    resample_to_global_rotated(nside, nested, STANDARD_LON_FIRST_DEG, values)
+    resample_to_global_rotated(nside, ordering, STANDARD_LON_FIRST_DEG, values)
 }
 
 /// Longitude, in degrees, of the meridian through the centers of base pixels 0
@@ -397,7 +422,7 @@ pub const STANDARD_LON_FIRST_DEG: f64 = 45.0;
 /// is not finite, which places no pixel anywhere.
 pub fn resample_to_global_rotated(
     nside: u32,
-    nested: bool,
+    ordering: PixelOrdering,
     lon_first_deg: f64,
     values: &[Option<f64>],
 ) -> Option<SynthesizedField> {
@@ -414,6 +439,6 @@ pub fn resample_to_global_rotated(
     // leaves every longitude untouched, so the standard case is unchanged.
     // `ang2pix_ring` wraps any finite longitude itself.
     let lons: Vec<f64> = lons.into_iter().map(|lon| lon - shift).collect();
-    let out = resample_to_latlon(nside, nested, values, &lats, &lons)?;
+    let out = resample_to_latlon(nside, ordering, values, &lats, &lons)?;
     Some((grid, out))
 }

@@ -129,8 +129,8 @@ fn descriptors(f: u8) -> impl Iterator<Item = Descriptor> {
 }
 
 fn lookup(key: (Option<u8>, u8, u16, u16)) -> Option<&'static LocalTable> {
-    let (master, version, center, sub_center) = key;
-    local_table(master.unwrap_or(36), version, center, sub_center)
+    let (master, version, centre, sub_centre) = key;
+    local_table(master.unwrap_or(36), version, centre, sub_centre)
 }
 
 #[test]
@@ -185,9 +185,9 @@ fn no_other_key_finds_a_table() {
     let known: BTreeSet<_> = keys.iter().map(|(k, _)| *k).collect();
     for master in [None, Some(19)] {
         for version in 0..=u8::MAX {
-            for center in [0, 7, 34, 74, 77, 78, 79, 97, 98, 99, 254, 255, 65535] {
-                for sub_center in (0..300).chain([65535]) {
-                    let key = (master, version, center, sub_center);
+            for centre in [0, 7, 34, 74, 77, 78, 79, 97, 98, 99, 254, 255, 65535] {
+                for sub_centre in (0..300).chain([65535]) {
+                    let key = (master, version, centre, sub_centre);
                     assert_eq!(lookup(key).is_some(), known.contains(&key), "{key:?}");
                 }
             }

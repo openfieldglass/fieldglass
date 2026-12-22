@@ -221,6 +221,118 @@ mod tests {
         unlimited.expect("no limit");
     }
 
+    /// `attachGridFile`'s read limit also bounds what the grid's coordinates
+    /// are read into (#2206). ICON-D2's CLAT is a 586 kB file, which an 8 MiB
+    /// read limit lets through, but its 542,040 points read into 8.7 MB
+    /// with the CLON's: refused from its headers under that limit, and taken
+    /// under the extension's 64 MiB or with none.
+    #[test]
+    fn a_read_limit_also_bounds_what_the_coordinates_are_read_into() {
+        let field = || {
+            crate::Handle::from_vec(std::fs::read(fixture("icon_d2_t_2m.grib2")).expect("fixture"))
+                .expect("opens")
+        };
+        let clat = fixture("icon_d2_clat.grib2");
+        match field().attach_grid_file(&clat, Some(8 << 20)) {
+            Err(crate::RenderError::Api(e)) => {
+                assert_eq!(e.code(), "decode", "{}", e.message());
+                assert!(
+                    e.message()
+                        .contains("would be read into 8672640 bytes, 8 for each value of its"),
+                    "{}",
+                    e.message()
+                );
+            }
+            other => panic!("expected the engine's refusal, got {other:?}"),
+        }
+        field()
+            .attach_grid_file(&clat, Some(64 << 20))
+            .expect("under the extension's limit");
+        field()
+            .attach_grid_file(&clat, None)
+            .expect("with no limit");
+    }
+
+    /// What JavaScript passes as `readLimit` is read as a byte count, not
+    /// wrapped to 32 bits (#2210). It sets both the read limit and the
+    /// decoded-size limit, so each is checked: 2^32 once wrapped to 0 and
+    /// refused every file, and 2^32 + 1 to 1.
+    #[test]
+    fn a_limit_past_four_gib_is_applied_as_given() {
+        let field = || {
+            crate::Handle::from_vec(std::fs::read(fixture("icon_d2_t_2m.grib2")).expect("fixture"))
+                .expect("opens")
+        };
+        let clat = fixture("icon_d2_clat.grib2");
+        for limit in [
+            None,
+            Some(64.0 * 1048576.0),
+            Some(2f64.powi(32) - 1.0),
+            Some(2f64.powi(32)),
+            Some(2f64.powi(32) + 1.0),
+            Some(8.0 * 2f64.powi(30)),
+            Some(9_007_199_254_740_991.0),
+        ] {
+            field()
+                .attach_grid_file_within(&clat, limit)
+                .unwrap_or_else(|e| panic!("limit {limit:?}: {e:?}"));
+        }
+        // A small limit still bounds the decode, through the same path.
+        match field().attach_grid_file_within(&clat, Some(8.0 * 1048576.0)) {
+            Err(crate::RenderError::Api(e)) => {
+                assert!(
+                    e.message().contains("would be read into"),
+                    "{}",
+                    e.message()
+                )
+            }
+            other => panic!("expected the decoded-size refusal, got {other:?}"),
+        }
+        // And a small read limit bounds the read, not the decode.
+        assert!(
+            field()
+                .attach_grid_file_within(&clat, Some(1000.0))
+                .is_err()
+        );
+    }
+
+    /// A limit that is no byte count is refused, naming `readLimit`, and
+    /// nothing is attached.
+    #[test]
+    fn a_limit_that_is_no_byte_count_is_refused() {
+        let clat = fixture("icon_d2_clat.grib2");
+        for limit in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -1.0,
+            1.5,
+            0.5,
+            9_007_199_254_740_992.0,
+            1e300,
+        ] {
+            let mut field = crate::Handle::from_vec(
+                std::fs::read(fixture("icon_d2_t_2m.grib2")).expect("fixture"),
+            )
+            .expect("opens");
+            match field.attach_grid_file_within(&clat, Some(limit)) {
+                Err(crate::RenderError::Api(e)) => {
+                    assert_eq!(e.code(), "invalid_option", "{limit}: {}", e.message());
+                    assert!(e.message().contains("`readLimit`"), "{}", e.message());
+                }
+                other => panic!("{limit}: expected a refusal, got {other:?}"),
+            }
+        }
+        // Zero is a byte count: it refuses the read, as a decode error.
+        match crate::Handle::from_vec(std::fs::read(fixture("icon_d2_t_2m.grib2")).expect("f"))
+            .expect("opens")
+            .attach_grid_file_within(&clat, Some(0.0))
+        {
+            Err(crate::RenderError::Api(e)) => assert_eq!(e.code(), "decode"),
+            other => panic!("expected a decode refusal, got {other:?}"),
+        }
+    }
+
     /// A folder, a missing file and a read past the end are errors, not
     /// panics.
     #[test]

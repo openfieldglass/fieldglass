@@ -1,10 +1,9 @@
 # 0022 — A finding is recorded where the decoder checks
 
 **Status:** Proposed, 2026-12-14. #2003, part of the format validator epic
-#1971. Decision 4, decoder mode rather than a separate pass, waits for the
-owner's confirmation on #1971 before the GRIB2 rules (#2004) start. The
-other decisions are this design's, built in the same pull request, for the
-owner to judge.
+#1971. Decision 4, decoder mode rather than a separate pass, is accepted
+(owner, 2026-12-16, on #1971). The other decisions are this design's, built
+in the same pull request, for the owner to judge on #2003.
 
 ## Context
 
@@ -163,7 +162,7 @@ so each reader maps its own actions onto them with an exhaustive match in
 its own crate (GeoTIFF's `Action::reader_action`), and the umbrella never
 matches another crate's enum.
 
-### 4. Decoder mode, not a separate pass (owner to confirm)
+### 4. Decoder mode, not a separate pass (confirmed: owner, 2026-12-16, on #1971)
 
 The real choice is narrower than "in the decoder or beside it". Repairs
 are recorded inside the decoder, always, because there is nowhere else to
@@ -192,7 +191,9 @@ In decoder mode, the code that checks a rule is the code that reports it:
   fault, kept in the reader's own form (GeoTIFF's `Problem`), up to
   `FINDINGS_PER_RULE` (100 today, a value that may change in any release)
   of one rule; the reader counts the rest by rule and builds no record for
-  them. Findings are built from those records when a host asks, not on
+  them. A rule's refusals are capped apart from its other findings, each at
+  that many, so a `fatal` finding is never lost behind a hundred repairs of
+  its rule met before it (#2004). Findings are built from those records when a host asks, not on
   open, so a session holds no second copy. The last finding listed of a
   rule counts the rest in `unlisted`, so nothing is dropped unsaid
   (`fieldglass_core::listed`), and `Session::findings` applies the same cap
@@ -322,9 +323,10 @@ silent repairs made `Problem`s; the umbrella's `Finding`, `Rule`,
 problems and an empty list for every other format; the schema, both hosts'
 generated types, and a `findings` op in the conformance suite with five
 cases. Neither JavaScript
-host binds `findings()` yet: a method both hosts share is first added to
-`tools/check_js_api.py`'s `SHARED` list, which is the owner's file. Both
-suite runners skip the op and say so.
+host bound `findings()` at first: a method both hosts share is first added
+to `tools/check_js_api.py`'s `SHARED` list, which is the owner's file. #2004
+binds it on both hosts, with `validateGrib2(bytes)` and `rules()` as module
+functions, and both suite runners compare the three ops.
 
 Each later step adds to that and changes none of it:
 
@@ -333,7 +335,8 @@ Each later step adds to that and changes none of it:
   entry point that runs it on bytes a `Session` could not open.
 - GRIB1, Zarr, NetCDF and HDF5: their rules and inventories, in #1971's
   order. Zarr's `metadata_repairs` becomes findings there.
-- The extension's findings panel and section map, and the hosts' bindings.
+- The extension's findings panel and section map. The hosts' bindings came
+  with #2004.
 
 ## What was rejected
 
@@ -371,7 +374,14 @@ Each later step adds to that and changes none of it:
 ## Not settled here
 
 - The entry point for a file a `Session` can't open (a free function over
-  bytes, or a `Session` opened in a validating mode): #2004 picks one.
+  bytes, or a `Session` opened in a validating mode): #2004 picks one. It
+  picked a free function, `fieldglass::validate_grib2(bytes)` over
+  `Grib2Reader::validate`; a normal open is unchanged and still refuses a
+  file at its first bad message. The GRIB2 rules' known divergences from
+  eccodes 2.34.1 (a repeat beginning at §5, a stale §5 count of values, a
+  §3 point count that is not Ni × Nj, which eccodes decodes and the reader
+  refuses, and a §7 running into the `7777`) are recorded with their committed cases in
+  `crates/fieldglass-grib2/tests/fixtures/NOTICE.md`.
 - Whether a host shows a `suspicious` finding by default.
 - Whether 100 findings of a rule is the right cap. It is one constant, and
   its doc says it may change in any release.

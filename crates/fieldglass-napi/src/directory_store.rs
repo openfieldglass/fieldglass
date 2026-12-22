@@ -776,7 +776,7 @@ mod opens_a_store_tests {
                 t.index,
                 t.detected_y_dim.expect("a latitude axis"),
                 t.detected_x_dim.expect("a longitude axis"),
-                &[0, 0],
+                &fieldglass::Selection::new(),
                 &Default::default(),
             )
             .expect("decodes");

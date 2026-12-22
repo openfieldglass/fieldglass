@@ -113,7 +113,7 @@ def test_release_yml() -> None:
     print("release_yml_list")
     text = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
     listed = release_yml_list(text)
-    check("the committed loop parses to nine crates", len(listed) == 9, repr(listed))
+    check("the committed loop parses to ten crates", len(listed) == 10, repr(listed))
     check("the committed loop starts with aec", listed[:2] == ["fieldglass-aec", "fieldglass-core"], repr(listed))
     check("the umbrella is last", listed[-1:] == ["fieldglass"], repr(listed))
 
@@ -140,7 +140,7 @@ def test_releasing_md() -> None:
     print("releasing_md_list")
     text = (REPO / "RELEASING.md").read_text(encoding="utf-8")
     listed = releasing_md_list(text)
-    check("the committed sentence parses to nine crates", len(listed) == 9, repr(listed))
+    check("the committed sentence parses to ten crates", len(listed) == 10, repr(listed))
     check("a short `-x` name expands", "fieldglass-grib1" in listed, repr(listed))
     check("the umbrella is last", listed[-1:] == ["fieldglass"], repr(listed))
 
@@ -162,12 +162,13 @@ def test_committed_tree() -> None:
         "fieldglass-aec": set(),
         "fieldglass-core": set(),
         "fieldglass-geotiff": core,
+        "fieldglass-bufr": core,
         "fieldglass-grib1": core,
         "fieldglass-grib2": core | {"fieldglass-aec", "fieldglass-grib1"},
         "fieldglass-netcdf": core | {"fieldglass-aec"},
         "fieldglass-zarr": core,
         "fieldglass-fetchplan": core | {"fieldglass-zarr"},
-        "fieldglass": core | {"fieldglass-geotiff", "fieldglass-grib1", "fieldglass-grib2", "fieldglass-netcdf", "fieldglass-zarr", "fieldglass-fetchplan"},
+        "fieldglass": core | {"fieldglass-geotiff", "fieldglass-bufr", "fieldglass-grib1", "fieldglass-grib2", "fieldglass-netcdf", "fieldglass-zarr", "fieldglass-fetchplan"},
     }
     yml = release_yml_list((REPO / ".github/workflows/release.yml").read_text(encoding="utf-8"))
     md = releasing_md_list((REPO / "RELEASING.md").read_text(encoding="utf-8"))

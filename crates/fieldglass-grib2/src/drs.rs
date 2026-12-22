@@ -900,19 +900,22 @@ pub(crate) fn parse_data_representation_with_header(
         return Err(FieldglassError::Parse(format!(
             "expected DRS (section {DRS_SECTION_NUMBER}), got section {}",
             header.number
-        )));
+        ))
+        .citing(&crate::rules::SECTION_ORDER));
     }
     let len = header.length as usize;
     if len < DRS_MIN_LEN {
         return Err(FieldglassError::Parse(format!(
             "DRS section length {len} is below the {DRS_MIN_LEN}-byte minimum"
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     if bytes.len() < len {
         return Err(FieldglassError::Parse(format!(
             "DRS declares length {len} but only {} bytes available",
             bytes.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
 
     let num_data_points = u32::from_be_bytes([bytes[5], bytes[6], bytes[7], bytes[8]]);
@@ -993,7 +996,8 @@ fn parse_template_5_0(payload: &[u8]) -> Result<SimplePackingTemplate, Fieldglas
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.0 needs {TEMPLATE_5_0_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     let (reference_value, binary_scale_factor, decimal_scale_factor) =
         parse_packing_header(payload);
@@ -1011,7 +1015,7 @@ fn parse_template_5_1(payload: &[u8]) -> Result<MatrixSimplePackingTemplate, Fie
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.1 needs at least {TEMPLATE_5_1_FIXED_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        )).citing(&crate::rules::SECTION_LENGTH));
     }
     let (reference_value, binary_scale_factor, decimal_scale_factor) =
         parse_packing_header(payload);
@@ -1031,6 +1035,7 @@ fn parse_template_5_1(payload: &[u8]) -> Result<MatrixSimplePackingTemplate, Fie
         .and_then(|n| n.checked_mul(4))
         .ok_or_else(|| {
             FieldglassError::Parse("DRS template 5.1 coefficient byte count overflows".into())
+                .citing(&crate::rules::SECTION_LENGTH)
         })?;
     let need = TEMPLATE_5_1_FIXED_PAYLOAD_LEN + coef_bytes;
     if payload.len() < need {
@@ -1038,7 +1043,8 @@ fn parse_template_5_1(payload: &[u8]) -> Result<MatrixSimplePackingTemplate, Fie
             "DRS template 5.1 declares NC1={nc1} + NC2={nc2} coefficients needing {need} payload \
              bytes, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     let read_coefs = |start: usize, count: usize| -> Vec<f32> {
         (0..count)
@@ -1074,7 +1080,8 @@ fn parse_template_5_2(payload: &[u8]) -> Result<ComplexPackingTemplate, Fieldgla
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.2 needs {TEMPLATE_5_2_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     let (reference_value, binary_scale_factor, decimal_scale_factor) =
         parse_packing_header(payload);
@@ -1118,7 +1125,8 @@ fn parse_template_5_3(payload: &[u8]) -> Result<ComplexSpatialDiffTemplate, Fiel
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.3 needs {TEMPLATE_5_3_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     // Octets 12–47 are a verbatim template-5.2 block; 48–49 (payload[36..=37])
     // carry the spatial-differencing order and extra-descriptor octet width.
@@ -1135,7 +1143,8 @@ fn parse_template_5_4(payload: &[u8]) -> Result<IeeePackingTemplate, FieldglassE
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.4 needs {TEMPLATE_5_4_PAYLOAD_LEN} byte of payload, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     Ok(IeeePackingTemplate {
         precision: payload[0],
@@ -1147,7 +1156,8 @@ fn parse_template_5_41(payload: &[u8]) -> Result<PngPackingTemplate, FieldglassE
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.41 needs {TEMPLATE_5_41_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     // Octets 12–21 mirror simple packing (5.0): R, E, D, bits-per-value, type.
     let (reference_value, binary_scale_factor, decimal_scale_factor) =
@@ -1166,7 +1176,8 @@ fn parse_template_5_40(payload: &[u8]) -> Result<Jpeg2000PackingTemplate, Fieldg
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.40 needs {TEMPLATE_5_40_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     // Octets 12–21 mirror simple packing (5.0): R, E, D, bits-per-value, type.
     let (reference_value, binary_scale_factor, decimal_scale_factor) =
@@ -1188,7 +1199,8 @@ fn parse_template_5_42(payload: &[u8]) -> Result<CcsdsPackingTemplate, Fieldglas
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.42 needs {TEMPLATE_5_42_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     // Octets 12–21 mirror simple packing (5.0): R, E, D, bits-per-value, type.
     let (reference_value, binary_scale_factor, decimal_scale_factor) =
@@ -1212,7 +1224,8 @@ fn parse_template_5_61(payload: &[u8]) -> Result<LogPreprocessingPackingTemplate
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.61 needs {TEMPLATE_5_61_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     // Octets 12–20 are the simple-packing block (R / E / D / bits); unlike 5.0
     // there is no type-of-original-values octet, so octets 21–24 carry the
@@ -1235,7 +1248,8 @@ fn parse_template_5_50(payload: &[u8]) -> Result<SpectralSimplePackingTemplate, 
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.50 needs {TEMPLATE_5_50_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     // Octets 12–20 are the simple-packing block (R / E / D / bits); like 5.61
     // there is no type-of-original-values octet, so octets 21–24 carry the
@@ -1257,7 +1271,8 @@ fn parse_template_5_51(payload: &[u8]) -> Result<SpectralComplexPackingTemplate,
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.51 needs {TEMPLATE_5_51_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     // Octets 12–20: the R / E / D / bits simple-packing block (no type octet,
     // like 5.50). Then the Laplacian scaling factor and the sub-truncation
@@ -1291,7 +1306,8 @@ fn parse_template_5_53(payload: &[u8]) -> Result<BiFourierPackingTemplate, Field
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.53 needs {TEMPLATE_5_53_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     // Octets 12–20: the R / E / D / bits simple-packing block (no type octet,
     // like 5.50 / 5.51). Then the bi-Fourier sub-truncation descriptors.
@@ -1330,7 +1346,7 @@ fn parse_template_5_200(payload: &[u8]) -> Result<RunLengthPackingTemplate, Fiel
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.200 needs at least {TEMPLATE_5_200_FIXED_PAYLOAD_LEN} bytes of payload, got {}",
             payload.len()
-        )));
+        )).citing(&crate::rules::SECTION_LENGTH));
     }
     let bits_per_value = payload[0];
     let max_level_value = u16::from_be_bytes([payload[1], payload[2]]);
@@ -1347,7 +1363,7 @@ fn parse_template_5_200(payload: &[u8]) -> Result<RunLengthPackingTemplate, Fiel
         return Err(FieldglassError::Parse(format!(
             "DRS template 5.200 declares {number_of_level_values} level values (needs {want} payload bytes), got {}",
             payload.len()
-        )));
+        )).citing(&crate::rules::SECTION_LENGTH));
     }
     let level_values = payload[TEMPLATE_5_200_FIXED_PAYLOAD_LEN..want]
         .as_chunks::<2>()
@@ -1384,7 +1400,7 @@ fn parse_template_5_50001(
             "DRS template 5.{} needs at least {fixed_len} bytes of payload before the SPD block, got {}",
             if has_flags { 50002 } else { 50001 },
             payload.len()
-        )));
+        )).citing(&crate::rules::SECTION_LENGTH));
     }
     let (reference_value, binary_scale_factor, decimal_scale_factor) =
         parse_packing_header(payload);
@@ -1443,13 +1459,14 @@ fn parse_template_5_50001(
             FieldglassError::Parse(format!(
                 "DRS second-order SPD byte length overflows ({spd_count}×{width_of_spd} bits)"
             ))
+            .citing(&crate::rules::SECTION_LENGTH)
         })?;
         let spd_start = fixed_len + 1;
         if payload.len() < spd_start + spd_bytes {
             return Err(FieldglassError::Parse(format!(
                 "DRS template 5.{} declares orderOfSPD={order_of_spd} but the section is too short for the SPD block",
                 if has_flags { 50002 } else { 50001 },
-            )));
+            )).citing(&crate::rules::SECTION_LENGTH));
         }
         let mut reader = BitReader::new(&payload[spd_start..spd_start + spd_bytes]);
         for _ in 0..order_of_spd {

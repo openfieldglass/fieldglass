@@ -14,8 +14,8 @@
 #     --simd     add `-C target-feature=+simd128`, into `pkg/<kind>-simd`
 #     --features=<name>
 #                build with one of this crate's cargo features, into
-#                `pkg/<kind>-<name>`: `fetchplan` (#1081) or `zarr`
-#                (#1083), or both as `fetchplan,zarr`
+#                `pkg/<kind>-<name>`: `fetchplan` (#1081), `zarr` (#1083)
+#                or `bufr` (#1997), or the full entry's `fetchplan,zarr,bufr`
 #
 # Output lands in `pkg/`, which is gitignored: it is a build product, and
 # publishing it to npm is #466.

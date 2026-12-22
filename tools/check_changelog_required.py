@@ -11,18 +11,25 @@ release time. (Owner decision on #1873, 2026-11-19.)
 
 **What ships** is `SHIPPED` below, less `UNSHIPPED`: the crates' code and
 manifests, the files a crate package carries into its build (`build.rs`, the
-host API `schema/`, the `conformance/` data `include_str!` reads), the npm
-and napi `package.json` files, and the extension's non-test sources, its
-`media/` and its icon. The root `Cargo.toml` counts, since its workspace
-version, dependencies and lints are every crate's. Left out: tests, examples,
-fuzz crates, READMEs, lockfiles, the root `package.json` (dev tooling only),
-and the two crates that never ship, `fieldglass-perf` and
-`fieldglass-verify` (both `publish = false`, neither in the .vsix). Some
-paths do affect what ships but are deliberately not counted: `Cargo.lock`,
-the README and NOTICE in `crates/fieldglass-wasm/npm/`,
+host API `schema/`, the `conformance/` data `include_str!` reads), each
+published crate's README, NOTICE and license files (as `cargo package --list`
+lists them), the npm package's `package.json`, README and NOTICE (pack.sh
+copies them in), the napi `package.json`, the repository's `LICENSE-MIT` and
+`LICENSE-APACHE` (most crates link to them, and pack.sh and the extension's
+`vscode:prepublish` copy them into the npm package and the .vsix), and the
+extension's non-test sources, its `media/`, its icon, and the other files its
+.vsix carries: `samples/`, `NOTICE`, `LICENSE.md` and `README.md` (`vsce ls`
+lists them). The root `Cargo.toml` counts, since its workspace version,
+dependencies and lints are every crate's. Left out: tests, examples, fuzz
+crates, the root README, the READMEs of `fieldglass-wasm` and
+`fieldglass-napi` (never packaged: those crates ship as the npm module and the
+.vsix's native module), lockfiles, the root `package.json` (dev tooling only),
+and the two crates that never ship, `fieldglass-perf` and `fieldglass-verify`
+(both `publish = false`, neither in the .vsix). Some paths do affect what
+ships but are deliberately not counted: `Cargo.lock`,
 `crates/fieldglass-wasm/pack.sh` and `crates/fieldglass-wasm/build.sh`,
 `crates/fieldglass-napi/dts-header.d.ts`, `extension/tsconfig.json`,
-`extension/.vscodeignore`, the crate READMEs and `release.yml`.
+`extension/.vscodeignore` and `release.yml`.
 
 **What counts as changing `[Unreleased]`** is a difference in its words:
 both sides are split on whitespace and compared as word lists, so re-wrapping
@@ -66,15 +73,35 @@ SHIPPED = (
     "crates/*/conformance/**",
     "crates/*/package.json",
     "crates/*/npm/package.json",
+    # What a crate package, the npm package and the .vsix carry besides code:
+    # `cargo package --list`, pack.sh and `vscode:prepublish` say so (#2226).
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
+    "crates/*/README.md",
+    "crates/*/NOTICE",
+    "crates/*/LICENSE-APACHE",
+    "crates/*/LICENSE-MIT",
+    "crates/*/npm/README.md",
+    "crates/*/npm/NOTICE",
     "extension/package.json",
     "extension/src/**",
     "extension/media/**",
     "extension/icon.png",
+    # The .vsix also carries these: `vsce ls` lists them, and
+    # `extension/.vscodeignore` leaves them in (#2226).
+    "extension/samples/**",
+    "extension/NOTICE",
+    "extension/LICENSE.md",
+    "extension/README.md",
 )
 
 UNSHIPPED_CRATES = ("fieldglass-perf", "fieldglass-verify")
+# Crates that ship only as a built module (npm, the .vsix), never as a crate
+# package, so their own README goes nowhere.
+UNPACKAGED_CRATES = ("fieldglass-napi", "fieldglass-wasm")
 UNSHIPPED = (
     "extension/src/test/**",
+    *(f"crates/{crate}/README.md" for crate in UNPACKAGED_CRATES),
     *(f"crates/{crate}/**" for crate in UNSHIPPED_CRATES),
 )
 

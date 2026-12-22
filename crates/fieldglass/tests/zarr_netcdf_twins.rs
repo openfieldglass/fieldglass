@@ -15,6 +15,7 @@
 
 use std::path::Path;
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, LeftOutCause, Session, SourceFormat, VariableInfo};
 use fieldglass_core::bytes::MemoryObjects;
 
@@ -62,7 +63,8 @@ fn slice(session: &Session, v: &VariableInfo) -> String {
         v.detected_x_dim
             .expect("a lat/lon dataset detects its axes"),
     );
-    let zeros = vec![0u32; v.dims.len()];
+    let zeros = Selection::from_indices(&v.dims, &[y, x], &vec![0u32; v.dims.len()])
+        .expect("one index per axis");
     let f = session
         .decode_slice(v.index, y, x, &zeros, &DecodeOptions::default())
         .unwrap_or_else(|e| panic!("{}: {e}", v.name));
@@ -238,7 +240,7 @@ fn the_twins_decode_to_the_dataset_they_were_written_from() {
     let vars = zarr.variables();
     let t = vars.iter().find(|v| v.name == "t").expect("t");
     let f = zarr
-        .decode_slice(t.index, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(t.index, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("decodes");
     assert_eq!((f.ni, f.nj), (4, 3));
     // Row-major, lat 10 first; the third cell of the first row was NaN.
@@ -277,14 +279,17 @@ fn a_held_index_past_its_axis_is_invalid_option_on_a_zarr_store() {
                 }
                 let mut indices = vec![0u32; v.dims.len()];
                 indices[d] = u32::try_from(v.dims[d].length).expect("small axis");
+                let at = |indices: &[u32]| {
+                    Selection::from_indices(&v.dims, &[y, x], indices).expect("one per axis")
+                };
                 let err = session
-                    .decode_slice(v.index, y, x, &indices, &DecodeOptions::default())
+                    .decode_slice(v.index, y, x, &at(&indices), &DecodeOptions::default())
                     .expect_err("an index at the axis length is refused");
                 assert_eq!(err.code(), "invalid_option", "{}: {err}", v.name);
                 // The last valid index still decodes.
                 indices[d] -= 1;
                 session
-                    .decode_slice(v.index, y, x, &indices, &DecodeOptions::default())
+                    .decode_slice(v.index, y, x, &at(&indices), &DecodeOptions::default())
                     .unwrap_or_else(|e| panic!("{}: {e}", v.name));
                 checked += 1;
             }

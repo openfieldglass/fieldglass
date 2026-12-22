@@ -31,6 +31,8 @@ jobs:
       BINARYEN_SHA256: 195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The version in crates/fieldglass-perf/rust-toolchain.toml. `run.sh`
       # fails if the two disagree, since the exact tiers count std's own

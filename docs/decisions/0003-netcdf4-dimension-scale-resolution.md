@@ -1,8 +1,8 @@
 # 0003 — NetCDF-4 dimension-scale resolution
 
 **Status:** Accepted (2026-06-20). Scopes the dimension/coordinate half of
-[#33](https://github.com/D0ubleD0uble/fieldglass/issues/33) and unblocks NetCDF-4
-/ HDF5 rendering ([#169](https://github.com/D0ubleD0uble/fieldglass/issues/169)).
+[#33](https://github.com/openfieldglass/fieldglass/issues/33) and unblocks NetCDF-4
+/ HDF5 rendering ([#169](https://github.com/openfieldglass/fieldglass/issues/169)).
 
 ## Context
 
@@ -57,7 +57,7 @@ The pieces we read:
   mapping, so we read one direction, not both.
 - **`_Netcdf4Coordinates`** — present on *multi-dimensional* coordinate
   variables (the curvilinear / 2-D-lat-lon case). Out of scope here; it belongs
-  to the curvilinear follow-up ([#168](https://github.com/D0ubleD0uble/fieldglass/issues/168)).
+  to the curvilinear follow-up ([#168](https://github.com/openfieldglass/fieldglass/issues/168)).
 
 ## Decision
 
@@ -176,7 +176,7 @@ the case where a file has none — an `.h5` written straight through HDF5 rather
 than by the netCDF-4 API. That silence had a cost: such a file surfaced its
 datasets as variables with invented `phony_dim_N` axis names that were never
 registered as dimensions, so every axis resolved to length 0 and nothing could
-be rendered ([#533](https://github.com/D0ubleD0uble/fieldglass/issues/533)).
+be rendered ([#533](https://github.com/openfieldglass/fieldglass/issues/533)).
 
 Those axes are now sized from each dataset's own dataspace, numbered the way
 netCDF-C numbers them so that `ncdump -h` and Fieldglass name the same axis. The
@@ -220,4 +220,4 @@ Pinned by `crates/fieldglass-netcdf/tests/hdf5_phony_dims.rs` against the
 - [HDF5 File Format Specification v3](https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html) — ["Datatype Message"](https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html#subsubsec_fmt3_dataobject_hdr_msg_dtmessage) (reference / variable-
   length classes) and ["Global Heap"](https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html#subsec_fmt3_infra_globalheap).
 - Builds on decision [0002](0002-netcdf-slice-selection-and-rendering.md); the
-  curvilinear / 2-D-coordinate case is [#168](https://github.com/D0ubleD0uble/fieldglass/issues/168).
+  curvilinear / 2-D-coordinate case is [#168](https://github.com/openfieldglass/fieldglass/issues/168).

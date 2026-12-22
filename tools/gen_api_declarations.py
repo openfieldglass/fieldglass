@@ -6,7 +6,8 @@
 
 One schema, two consumers (ADR-0006 decision 2). The schema is
 `crates/fieldglass/schema/api.schema.json`, which `cargo test -p fieldglass
---test api_rules` holds to the Rust wire types; this script turns it into:
+--features bufr --test api_rules` holds to the Rust wire types; this script
+turns it into:
 
 * `extension/src/api.generated.ts`, which `extension/src/native.ts` imports the
   DTO types the addon returns from;
@@ -66,6 +67,7 @@ WASM_OUT = WASM_DIR / "api.generated.d.ts"
 WASM_FEATURE_OUT = {
     "fetchplan": WASM_DIR / "api.fetchplan.generated.d.ts",
     "zarr": WASM_DIR / "api.zarr.generated.d.ts",
+    "bufr": WASM_DIR / "api.bufr.generated.d.ts",
 }
 
 # The schema's list of root types by the feature a host needs to bind them, and
@@ -74,7 +76,7 @@ FEATURE_ROOTS = "x-fieldglass-feature-roots"
 ALWAYS = "always"
 
 REGENERATE = (
-    "FIELDGLASS_UPDATE_SCHEMA=1 cargo test -p fieldglass --test api_rules, "
+    "FIELDGLASS_UPDATE_SCHEMA=1 cargo test -p fieldglass --features bufr --test api_rules, "
     "then python3 tools/gen_api_declarations.py"
 )
 

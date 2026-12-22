@@ -137,7 +137,7 @@ fn sample_of(bytes: &[u8]) -> u64 {
 /// answers `None` from [`ByteSource::identity`], which is never reused for
 /// anything — the safe answer, and only ever slower.
 ///
-/// [ADR-0005]: https://github.com/D0ubleD0uble/fieldglass/blob/master/docs/decisions/0005-byte-access-and-the-remote-seam.md
+/// [ADR-0005]: https://github.com/openfieldglass/fieldglass/blob/master/docs/decisions/0005-byte-access-and-the-remote-seam.md
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SourceIdentity {

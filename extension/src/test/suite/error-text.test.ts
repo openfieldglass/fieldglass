@@ -151,7 +151,8 @@ suite("The file page in each format's own words (#1053)", function () {
     const editor = await openEditor(p, file);
     try {
       const html = editor.html();
-      assert.ok(html.includes("Nothing to list in this file."), "the empty file's line");
+      // A file of no bytes says just that (#1069), rather than "Nothing to list".
+      assert.ok(html.includes("This file is empty."), "the empty file's line");
       assert.ok(!html.includes("No messages"), "no GRIB word for a file that is not GRIB");
     } finally {
       editor.close();

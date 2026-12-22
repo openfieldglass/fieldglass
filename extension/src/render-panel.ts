@@ -14,6 +14,7 @@ import { CODICON_FONT_CSS, codiconContent } from "./codicons";
 import { codiconStyles, escapeHtml, FOCUS_RING_CSS, nonce, pageScriptTags, THEME_CONTROLS_CSS } from "./html";
 import { notYetReason } from "./grid-names";
 import { INVENTORY_CSS } from "./inventory";
+import { mapDefaults } from "./settings";
 import { steppedWidthCss } from "./stepped-width";
 import type { PickerColormap } from "./color-tables";
 import type { ViewSource } from "./webview/render-panel/view-record";
@@ -28,6 +29,7 @@ import type {
 import {
   axisDecimals,
   composeBreadcrumb,
+  composeMapLabel,
   composeSubtitle,
   displayUnits,
   DRAWER_HIDE_TITLE,
@@ -36,6 +38,7 @@ import {
   NO_MESSAGE_HEADING,
   NO_VARIABLE_HEADING,
   type PanelPageData,
+  type PageGroup,
   GRID_RELATIVE_NOTE,
   VECTOR_SEARCH_NOTE,
   noteLine,
@@ -114,6 +117,9 @@ export interface SlicePanelData {
   /** Set when the search for that pair stopped before it had looked at
    *  every pair (#1048), which the row says. */
   vectorPairCapped?: boolean;
+  /** Set on the editor of a file with nothing to draw (#2293): the Variable
+   *  picker holds one disabled entry that says so. */
+  nothing?: boolean;
 }
 
 /** The Vectors row's choices on a slice panel (#1048): every variable with
@@ -156,6 +162,12 @@ export interface PanelExtra {
   /** The file's format as the header's badge names it (#1057): `GRIB2`,
    *  `NetCDF`, `Zarr`. No badge when absent. */
   badge?: string;
+  /** The editor's GRIB groups (#2293), which its Data section steps
+   *  through with a slider per dimension. */
+  groups?: PageGroup[];
+  /** The editor of a file of many fields, opening on its first (#2293):
+   *  the page's saved view names the field to draw instead. */
+  opening?: boolean;
 }
 
 /** This extension's version, as its manifest states it: the Fieldglass
@@ -397,6 +409,13 @@ ${options}
       <label id="vector-spacing-label" hidden>every
         <input type="number" id="vector-spacing" class="layer-width" min="1" max="64" step="1" placeholder="auto" title="Draw an arrow every N grid cells; blank fits about 24 across">
         cells</label>
+      <label id="vector-frame-label" hidden title="The file does not plainly say which way u and v run">Components
+        <select id="vector-frame">
+          <option value="">as read</option>
+          <option value="earth_relative">east and north</option>
+          <option value="grid_relative">along the grid</option>
+        </select>
+      </label>
       <input type="color" id="color-vectors" class="layer-color" aria-label="Arrow color">
       <input type="number" id="width-vectors" class="layer-width" value="1" min="0.2" max="5" step="0.1" aria-label="Arrow line weight">
       <span class="slice-len" id="vector-scale" aria-live="polite"></span>
@@ -1091,6 +1110,9 @@ export function renderImagePanelHtml(
     messageKey: slice || picking ? null : compareFields?.find((f) => f.index === meta.index)?.key ?? null,
     source: extra.source ?? null,
     vOffered: !slice && (compareFields ?? []).length >= 2 && !(compareFields ?? []).every((f) => f.notV),
+    defaults: mapDefaults(),
+    groups: extra.groups ?? null,
+    opening: extra.opening === true,
   };
   const script = pageScriptTags(webview, cspNonce, "render-panel", data);
   const viewer = extra.inventory !== undefined;
@@ -1587,10 +1609,16 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
     }
     /* The Manual color range's min and max boxes wrap with the row and shrink
        to it, as the contour interval does (#1841). */
+    /* Read by a screen reader, not drawn (#1059). */
+    .visually-hidden {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
     #range-manual-fields { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; max-width: 100%; min-width: 0; }
-    .toolbar input[type="number"]:focus {
-      outline: 1px solid var(--vscode-focusBorder);
-      outline-offset: -1px;
+    /* The ring every control shows (#1059), rather than the 1px line inside
+       the box, which the box's own border could hide. */
+    .toolbar input[type="number"]:focus-visible {
+      ${FOCUS_RING_CSS}
     }
     /* NetCDF slice picker: the per-dimension index controls lay out inline and
        wrap within their row like the other groups. */
@@ -1640,6 +1668,21 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
     .slice-index input[type="range"] { vertical-align: middle; width: 8rem; min-width: 3rem; flex: 0 1 8rem; max-width: 100%; }
     .slice-index input[type="number"] { width: 4.5rem; }
     .slice-len { color: var(--vscode-descriptionForeground); font-size: 0.8rem; }
+    /* A GRIB group's sliders (#2293): the NetCDF steppers' look, with a mark
+       per value under each slider, hollow where the group has no message,
+       so a gap is seen before it is stepped onto. */
+    .group-label { font-weight: 600; overflow-wrap: anywhere; flex-basis: 100%; }
+    .group-label:empty { display: none; }
+    .group-index { flex-direction: row; }
+    /* Each slider is a line of its own, so no separator ends its value line. */
+    .slice-index.group-index:not(:last-child) .slice-len::after { content: none; }
+    .group-slider { display: inline-flex; flex-direction: column; gap: 1px; flex: 0 1 8rem; min-width: 3rem; max-width: 100%; }
+    .group-slider input[type="range"] { width: 100%; margin: 0; }
+    .group-marks { display: flex; gap: 1px; height: 4px; }
+    .group-marks > i { flex: 1 1 0; background: var(--vscode-descriptionForeground); opacity: 0.6; border-radius: 1px; }
+    .group-marks > i.gone { background: transparent; box-shadow: inset 0 0 0 1px var(--vscode-descriptionForeground); opacity: 0.6; }
+    .group-marks > i.here { opacity: 1; background: var(--vscode-focusBorder, var(--vscode-foreground)); }
+    .slice-coord.missing { color: var(--vscode-errorForeground); }
     /* Cross-section axes (#171): two rails of absolutely-placed labels, one
        down the left of the image and one under it, so a label sits at the
        fraction of the image its index does. */
@@ -1781,8 +1824,14 @@ ${viewer ? `<div class="viewer-frame"><div class="viewer" id="viewer">\n${extra.
       <div class="plot-row">
         <div class="axis-rail axis-y" id="axis-y" hidden></div>
         <div class="canvas-wrap">
-          <canvas id="canvas" width="320" height="320"></canvas>
-          <canvas id="overlay"></canvas>
+          <!-- The picture is the map's; a screen reader is given its name
+               and a summary of the field (#1059). The summary is a hidden
+               sibling, not the canvas's content, which a role="img" makes
+               presentational. The overlay draws on the same picture, so it
+               says nothing of its own. -->
+          <canvas id="canvas" width="320" height="320" role="img" aria-label="${escapeHtml(composeMapLabel(null))}" aria-describedby="map-summary"></canvas>
+          <canvas id="overlay" aria-hidden="true"></canvas>
+          <p id="map-summary" class="visually-hidden"></p>
           <div class="kept-note" id="kept-note" role="status" hidden>${escapeHtml(KEPT_PICTURE_NOTE)}</div>
         </div>
       </div>
@@ -1810,6 +1859,10 @@ ${viewer ? `<div class="viewer-frame"><div class="viewer" id="viewer">\n${extra.
   <div class="status-strip" id="status-strip">
     <div id="busy" class="busy" role="status" hidden><span class="busy-bar" aria-hidden="true"></span><span id="busy-text">Drawing…</span><button type="button" id="cancel-work" disabled>Cancel</button></div>
     <div id="status">Rendering…</div>
+    <!-- The status line as a screen reader hears it (#1059): only a line
+         that has settled, never "Rendering…" or each frame of playback,
+         which #anim-frame says already. -->
+    <div id="status-said" class="visually-hidden" aria-live="polite"></div>
     <div id="contour-status" class="contour-status" aria-live="polite"></div>
     <div id="vector-status" class="contour-status" aria-live="polite"></div>
     <div id="overlay-status" class="contour-status" aria-live="polite"></div>
@@ -1830,7 +1883,10 @@ ${slice ? `    <label class="plot-toggle" id="line-control"><input type="checkbo
   <div class="drawer-head">
 ${viewer ? `    <button type="button" id="open-new-panel" title="${escapeHtml(OPEN_IN_NEW_PANEL_TITLE)}">Open in New Panel</button>\n` : ""}    <button type="button" id="drawer-toggle" aria-expanded="true" aria-controls="drawer-body" title="${DRAWER_HIDE_TITLE}">Controls</button>
   </div>
-  <div class="toolbar" id="drawer-body" role="toolbar" aria-label="Render settings">
+  <!-- Not a toolbar (#1059): the drawer holds fields and pickers, each a
+       stop of its own for Tab, which a toolbar's one stop and arrow keys
+       would hide. The drawer is labeled "Controls" already. -->
+  <div class="toolbar" id="drawer-body">
     <div class="toolbar-row" id="export-row">
       <button type="button" id="export-png">Export PNG…</button>
       <button type="button" id="export-csv" title="${escapeHtml(EXPORT_CSV_TITLE)}">Export CSV…</button>
@@ -1853,7 +1909,12 @@ ${DRAWER_SECTION_CLOSE}`
     : `    <div class="toolbar-row" id="message-pick-row" hidden>
       <label>Message <select id="message-pick"></select></label>
     </div>
-${DRAWER_SECTION_CLOSE}`}
+${extra.groups ? `    <div class="toolbar-row" id="group-row" hidden>
+      <span id="group-label" class="group-label"></span>
+      <span id="group-dims" class="slice-steppers"></span>
+      <span id="group-note" class="slice-note" role="status"></span>
+    </div>
+` : ""}${DRAWER_SECTION_CLOSE}`}
 ${drawerSectionOpen("color")}
 ${colormapFieldsetHtml(colormaps)}
     <fieldset id="range-fieldset">

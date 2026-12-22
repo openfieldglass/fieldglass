@@ -4,6 +4,7 @@
 //! cases are `fieldglass-netcdf`'s `tests/hdf5_dimension_scales.rs`, which
 //! describes the patch made here.
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
 const EARLIEST: &[u8] =
@@ -62,7 +63,7 @@ fn a_variable_whose_dimension_list_is_damaged_opens_on_anonymous_axes_with_a_not
     // Its values are untouched. With its axes unnamed it has no coordinates,
     // so it is drawn unplaced rather than on `y` and `x`.
     let field = |s: &Session, index: u32| {
-        s.decode_slice(index, 0, 1, &[0, 0], &DecodeOptions::default())
+        s.decode_slice(index, 0, 1, &Selection::new(), &DecodeOptions::default())
             .expect("v decodes")
     };
     let whole_v = whole
@@ -87,4 +88,104 @@ fn a_damaged_dimension_list_is_among_the_names_the_variable_lost() {
     assert_eq!(lost.names().collect::<Vec<_>>(), ["DIMENSION_LIST"]);
     assert_eq!(lost.read_in_part().count(), 0);
     assert_eq!(arrays.unread_attribute_names("c"), None);
+}
+
+/// What the row says for a `DIMENSION_LIST` whose record is valid and in a
+/// version this build does not read: not called damaged.
+const NEWER_NOTE: &str = "attribute \"DIMENSION_LIST\" not read: the file's record of \
+    the variable's dimensions is written in a version Fieldglass doesn't read, so its \
+    axes are unnamed.";
+
+/// `EARLIEST` with the byte at `at` set to `value`, after checking what was
+/// there.
+fn with_byte(at: usize, was: u8, value: u8) -> Vec<u8> {
+    let mut file = EARLIEST.to_vec();
+    assert_eq!(file[at], was, "the fixture's byte at {at}");
+    file[at] = value;
+    file
+}
+
+/// A global-heap collection of version 2 (III.E defines only 1) is a newer
+/// edition's, so the variable whose axes it holds is on anonymous axes with a
+/// note that does not call the file damaged (#1061).
+#[test]
+fn a_dimension_list_in_a_newer_collection_is_not_called_damaged() {
+    // The only `GCOL` collection is at 2160; its version byte follows the tag.
+    let session = Session::open(with_byte(2160 + 4, 1, 2)).expect("the file opens");
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    assert_eq!(v.attributes_not_read, Some(NEWER_NOTE.to_string()));
+    assert!(v.dims.iter().all(|d| d.name.starts_with("phony_dim_")));
+}
+
+/// A dimension scale whose `CLASS` attribute has a datatype version above
+/// the newest may still be a scale, so the variable that names it is on
+/// anonymous axes with a note that does not call the file damaged (#2260).
+/// So may a scale left out whole for a version above the newest. A `CLASS` of
+/// datatype version 0, which no edition defines, is damage, and so is a
+/// reference to a dataset left out for anything but a newer version.
+#[test]
+fn a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged() {
+    // `x`'s `CLASS`: an attribute message of version 1 at 1536, its string
+    // datatype, class 3 and version 1, at 1552. A message of version 4 is
+    // not split, so its name is not read, and it may be the `CLASS`. `y`'s
+    // own datatype, class 1 and version 1, is at 1456: in version 6 `y` is
+    // left out whole, and may be a scale too. In the time class, which this
+    // build declines, it is left out for its type. `y`'s dataspace, version 1
+    // and rank 1, is at 1424: as version 2 of class 2 (1427) it is the null
+    // dataspace, which this build declines in a version it reads.
+    // Each row: the bytes to patch (offset, the fixture's byte, the new
+    // byte), and the note `v` then carries.
+    type Patch = (usize, u8, u8);
+    let rows: [(&[Patch], &str); 6] = [
+        (&[(1552, 0x13, 0x63)], NEWER_NOTE),
+        (&[(1536, 0x01, 0x04)], NEWER_NOTE),
+        (&[(1456, 0x11, 0x61)], NEWER_NOTE),
+        (&[(1552, 0x13, 0x03)], DAMAGED_NOTE),
+        (&[(1456, 0x11, 0x12)], DAMAGED_NOTE),
+        (&[(1424, 0x01, 0x02), (1427, 0x00, 0x02)], DAMAGED_NOTE),
+    ];
+    for (patches, note) in rows {
+        let mut file = EARLIEST.to_vec();
+        for &(at, was, byte) in patches {
+            assert_eq!(file[at], was, "the fixture's byte at {at}");
+            file[at] = byte;
+        }
+        let session = Session::open(file).expect("the file opens");
+        let v = session
+            .variables()
+            .into_iter()
+            .find(|v| v.name == "v")
+            .expect("v is listed");
+        assert_eq!(v.attributes_not_read.as_deref(), Some(note), "{patches:?}");
+        assert!(
+            v.dims.iter().all(|d| d.name.starts_with("phony_dim_")),
+            "{patches:?}: {:?}",
+            v.dims
+        );
+    }
+}
+
+/// A `DIMENSION_LIST` whose datatype message is version 6 is named once, by
+/// the attribute listing, with its own reason; the dimension scales add
+/// neither a second name nor a "damaged" note.
+#[test]
+fn a_dimension_list_with_a_newer_datatype_version_is_named_once() {
+    // Its variable-length datatype: class 9, version 1, at 1736.
+    let session = Session::open(with_byte(1736, 0x19, 0x69)).expect("the file opens");
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    let note = v.attributes_not_read.expect("v lost its list");
+    assert_eq!(
+        note,
+        "attribute \"DIMENSION_LIST\" not read: HDF5 datatype message version 6 is above \
+         the highest this build knows (5), so it may come from a newer edition of the format."
+    );
+    assert!(!note.contains("damaged"), "{note}");
 }

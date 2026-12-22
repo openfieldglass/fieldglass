@@ -22,8 +22,11 @@ fn count(entries: &[Entry]) -> u64 {
     entries
         .iter()
         .map(|entry| match entry {
-            // Its factor is read in the same step.
-            Entry::Replication(r) => 1 + r.repetitions().iter().map(|e| count(e)).sum::<u64>(),
+            // Its factor is read in the same step. A repetition of nothing,
+            // a replication of an empty Table D sequence, counts as one.
+            Entry::Replication(r) => {
+                1 + r.repetitions().iter().map(|e| count(e).max(1)).sum::<u64>()
+            }
             _ => 1,
         })
         .sum()

@@ -12,6 +12,7 @@
 //! `long_name`, and a standard deviation of the direction by its
 //! `cell_methods`), built by `tools/build_palette_default_fixtures.py`.
 
+use fieldglass::Selection;
 use fieldglass::{
     DecodeOptions, Field, Orientation, PaletteDefault, PaletteOptions, PaletteReason,
     PaletteSubject, RangeSource, Session, VariableInfo, default_palette,
@@ -362,7 +363,7 @@ fn a_direction_declared_over_minus_180_to_180_is_drawn_over_it() {
             var.index,
             var.default_y_dim,
             var.default_x_dim,
-            &[0, 0],
+            &Selection::new(),
             &DecodeOptions::default(),
         )
         .expect("decodes");

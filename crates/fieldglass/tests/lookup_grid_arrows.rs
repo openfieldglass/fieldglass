@@ -25,6 +25,7 @@
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
+use fieldglass::Selection;
 use fieldglass::render::{VectorArrows, VectorOptions, vector_polylines};
 use fieldglass::{DecodeOptions, Field, GridGeometry, RenderOptions, Session, WarpMemo};
 
@@ -58,7 +59,7 @@ fn decoded(bytes: &[u8], name: &str) -> Field {
             v.index,
             v.detected_y_dim.expect("a y axis"),
             v.detected_x_dim.expect("an x axis"),
-            &vec![0; v.dims.len()],
+            &Selection::new(),
             &DecodeOptions::default(),
         )
         .expect("the slice decodes")
@@ -216,7 +217,14 @@ fn source_view_arrows_on_a_lookup_grid_point_along_the_flow() {
                 let bearing = degrees.to_radians();
                 let want: Vec<(f64, f64)> = cells.iter().map(|&c| oracle(g, c, bearing)).collect();
                 for requested_flip in [false, true] {
-                    let flip = source.scan.flips_source_rows(requested_flip);
+                    let flip = source
+                        .scan
+                        .source_rows(if requested_flip {
+                            fieldglass_core::RowOrder::Reversed
+                        } else {
+                            fieldglass_core::RowOrder::AsGiven
+                        })
+                        .is_reversed();
                     let what = format!(
                         "{file} spacing {spacing:?} bearing {degrees}° (flip_y {requested_flip})"
                     );
@@ -287,7 +295,10 @@ fn arrows_on_a_tripolar_folds_last_row_sit_on_their_own_cells() {
         want.iter().filter(|c| c.1 == nj - 1).count() > 100,
         "the fold row is sampled"
     );
-    let flip = source.scan.flips_source_rows(false);
+    let flip = source
+        .scan
+        .source_rows(fieldglass_core::RowOrder::AsGiven)
+        .is_reversed();
     let out = arrows(&field, 0.7, Some(step), false);
     let tails: Vec<(f64, f64)> = out
         .runs

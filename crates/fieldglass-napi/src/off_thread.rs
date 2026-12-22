@@ -14,32 +14,64 @@
 //! work that has not started; the extension rejects at once on abort, and the
 //! work, if it had started, ends soon after without being read.
 //!
-//! This is not the reserved `*Async` layer of #1085, which the browser module
-//! and this addon are to share: it is the extension's, and internal.
+//! The public `*Async` methods (#1085) run on the same task: `decodeAsync`,
+//! `renderGridAsync` and the rest take the synchronous method's arguments and
+//! then `asyncOptions`, `{ signal }`, and resolve to what it returns. Their
+//! `signal` follows the WHATWG rules for a promise-returning API: a signal
+//! already aborted rejects at once with `signal.reason` and starts nothing,
+//! and an abort while the call waits or runs rejects with `signal.reason`
+//! too. The promise settles only once the work on the pool thread has
+//! stopped, at its next row or chunk, so a caller that awaits it knows the
+//! thread and the handle are free again. A refusal of the arguments, or of a
+//! closed handle, rejects rather than throws. The contract the browser
+//! package's twins share is the one `AsyncOptions` states in
+//! `dts-header.d.ts`; what this paragraph adds is how the addon keeps it.
+//!
+//! `runOffThread` stays as it was, for its nine methods: the internal entry
+//! point the extension used before the `*Async` methods existed.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use fieldglass::Error;
 use fieldglass::cancel::{self, CancelFlag};
-use napi::bindgen_prelude::JsObjectValue;
 use napi::bindgen_prelude::{
-    AbortSignal, AsyncTask, Either6, FromNapiValue, ToNapiValue, Uint8Array, Unknown,
+    AbortSignal, AsyncTask, ClassInstance, Either, Either8, FnArgs, FromNapiValue, Function,
+    FunctionRef, JsObjectValue, Object, ObjectRef, PromiseRaw, ToNapiValue, Uint8Array, Unknown,
 };
-use napi::{Env, JsValue, Task, ValueType};
+use napi::{Env, JsValue, ScopedTask, ValueType};
 use napi_derive::napi;
 
-use crate::handle::{object_arg, object_arg_or_absent, strict_object_arg, target_arg};
+use crate::handle::{
+    Polylines, object_arg, object_arg_or_absent, strict_object_arg, target_arg, target_with_file,
+};
+use crate::points_map::{MapPoints, PointsMap, points_map, project_points_overlay};
 use crate::{
-    ContourSpacing, Handle, LineResult, ProbeResult, ProjectedOverlay, ProjectedVectors,
-    RenderError, RenderOptions, RenderedGrid, VectorPair,
+    ContourSpacing, DecodedGrid, DisplayGrid, Handle, LineResult, ProbeResult, ProjectedOverlay,
+    ProjectedVectors, RenderError, RenderOptions, RenderedGrid, VectorPair,
 };
 
-/// One of the nine long calls, with its arguments read on the host's thread.
+/// The methods `runOffThread` runs: the extension's nine long calls, as they
+/// were before the `*Async` methods (#1527).
+const RUN_OFF_THREAD: [&str; 9] = [
+    "renderGrid",
+    "projectOverlay",
+    "projectContours",
+    "projectVectors",
+    "probePixel",
+    "zonalMean",
+    "decodeLine",
+    "decodeLineCombined",
+    "exportCsv",
+];
+
+/// One of the long calls, with its arguments read on the host's thread.
 #[derive(Debug)]
 enum OffThreadCall {
     RenderGrid {
         target: serde_json::Value,
         options: RenderOptions,
+        /// The handle a combined target's `b` is read from (#1070), shared.
+        file_b: Option<Handle>,
     },
     ProjectOverlay {
         target: serde_json::Value,
@@ -51,6 +83,7 @@ enum OffThreadCall {
         target: serde_json::Value,
         options: RenderOptions,
         interval: Option<f64>,
+        file_b: Option<Handle>,
     },
     ProjectVectors {
         pair: VectorPair,
@@ -61,9 +94,11 @@ enum OffThreadCall {
         options: RenderOptions,
         px: u32,
         py: u32,
+        file_b: Option<Handle>,
     },
     ZonalMean {
         target: serde_json::Value,
+        file_b: Option<Handle>,
     },
     DecodeLine {
         line: serde_json::Value,
@@ -81,16 +116,88 @@ enum OffThreadCall {
         field: serde_json::Value,
         format: String,
     },
+    Decode {
+        index: u32,
+        options: Option<serde_json::Value>,
+    },
+    DecodeSlice {
+        slice: serde_json::Value,
+        options: Option<serde_json::Value>,
+    },
+    DecodeDisplay {
+        index: u32,
+        options: Option<serde_json::Value>,
+    },
+    RenderDisplayGrid {
+        /// A copy of the grid as it was when the call was made: a `close` of
+        /// it while this runs takes nothing from under the work.
+        field: Box<DisplayGrid>,
+        full_stats: Option<serde_json::Value>,
+        options: RenderOptions,
+    },
+    // A BUFR file's reads (#1997), answered as JSON as the synchronous
+    // methods answer them.
+    ReportMessages,
+    Report {
+        message: u32,
+        subset: u32,
+    },
+    ReportElements,
+    FeatureTypes,
+    Points {
+        request: serde_json::Value,
+    },
+    // The station map's two module functions (#1998), which read no file:
+    // the points are copied when the call is made.
+    PointsMap {
+        lat: Vec<f64>,
+        lon: Vec<f64>,
+        values: Vec<f64>,
+        options: RenderOptions,
+    },
+    PointsOverlay {
+        lat: Vec<f64>,
+        lon: Vec<f64>,
+        options: RenderOptions,
+        latlon: Vec<f64>,
+        ring_lengths: Vec<u32>,
+    },
+}
+
+/// What one call answers. The typed results cross as the synchronous
+/// methods return them; a BUFR read's JSON and a station map are made into
+/// JavaScript values on the host's thread, through the same conversion the
+/// synchronous method's return goes through.
+pub enum Answer {
+    /// The typed results, boxed: the largest is several hundred bytes.
+    Typed(Box<OffThreadResult>),
+    /// A BUFR read.
+    Json(serde_json::Value),
+    /// A station map, boxed as the typed results are.
+    PointsMap(Box<PointsMap>),
+}
+
+/// The kind of answer, without its buffers.
+impl std::fmt::Debug for Answer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Typed(_) => "Answer::Typed",
+            Self::Json(_) => "Answer::Json",
+            Self::PointsMap(_) => "Answer::PointsMap",
+        })
+    }
 }
 
 /// What one of the calls answers, as the synchronous method returns it.
-type OffThreadResult = Either6<
+type OffThreadResult = Either8<
     RenderedGrid,
     ProjectedOverlay,
     ProjectedVectors,
     Option<ProbeResult>,
     LineResult,
     Uint8Array,
+    DecodedGrid,
+    DisplayGrid,
 >;
 
 /// Argument `i`, or `undefined` when the call passed fewer.
@@ -113,16 +220,22 @@ fn optional<'a>(args: &[Unknown<'a>], i: usize) -> napi::Result<Option<Unknown<'
 impl OffThreadCall {
     /// Read `method`'s arguments as its synchronous method reads them.
     fn read(env: &Env, method: &str, args: &[Unknown<'_>]) -> Result<Self, RenderError> {
-        let target = |i| target_arg(env, arg(env, args, i)?, "target");
+        let target = |i| target_with_file(env, arg(env, args, i)?, "target");
         let options =
             |i| strict_object_arg::<RenderOptions>(env, arg(env, args, i)?, "options object");
         Ok(match method {
-            "renderGrid" => Self::RenderGrid {
-                target: target(0)?,
-                options: options(1)?,
-            },
+            "renderGrid" => {
+                let (target, file_b) = target(0)?;
+                Self::RenderGrid {
+                    target,
+                    options: options(1)?,
+                    file_b,
+                }
+            }
             "projectOverlay" => {
-                let (target, options) = (target(0)?, options(1)?);
+                // A combined target projects onto `a`'s grid, wherever `b` is
+                // read.
+                let ((target, _), options) = (target(0)?, options(1)?);
                 let lines: crate::Polylines<'_> = object_arg(env, arg(env, args, 2)?, "polylines")?;
                 Self::ProjectOverlay {
                     target,
@@ -132,7 +245,7 @@ impl OffThreadCall {
                 }
             }
             "projectContours" => {
-                let (target, options) = (target(0)?, options(1)?);
+                let ((target, file_b), options) = (target(0)?, options(1)?);
                 let spacing = optional(args, 2)?
                     .map(|s| strict_object_arg::<ContourSpacing>(env, s, "contour spacing"))
                     .transpose()?;
@@ -140,19 +253,27 @@ impl OffThreadCall {
                     target,
                     options,
                     interval: spacing.and_then(|s| s.interval),
+                    file_b,
                 }
             }
             "projectVectors" => Self::ProjectVectors {
                 pair: strict_object_arg(env, arg(env, args, 0)?, "vector pair")?,
                 options: options(1)?,
             },
-            "probePixel" => Self::ProbePixel {
-                target: target(0)?,
-                options: options(1)?,
-                px: u32::from_unknown(arg(env, args, 2)?)?,
-                py: u32::from_unknown(arg(env, args, 3)?)?,
-            },
-            "zonalMean" => Self::ZonalMean { target: target(0)? },
+            "probePixel" => {
+                let (target, file_b) = target(0)?;
+                Self::ProbePixel {
+                    target,
+                    options: options(1)?,
+                    px: u32::from_unknown(arg(env, args, 2)?)?,
+                    py: u32::from_unknown(arg(env, args, 3)?)?,
+                    file_b,
+                }
+            }
+            "zonalMean" => {
+                let (target, file_b) = target(0)?;
+                Self::ZonalMean { target, file_b }
+            }
             "decodeLine" => Self::DecodeLine {
                 line: object_arg(env, arg(env, args, 0)?, "line")?,
                 options: object_arg_or_absent(env, optional(args, 1)?, "options object")?,
@@ -166,22 +287,113 @@ impl OffThreadCall {
                 let format = String::from_unknown(arg(env, args, 1)?)?;
                 Self::ExportCsv { field, format }
             }
+            "decode" => Self::Decode {
+                index: u32::from_unknown(arg(env, args, 0)?)?,
+                options: object_arg_or_absent(env, optional(args, 1)?, "options object")?,
+            },
+            "decodeSlice" => Self::DecodeSlice {
+                slice: object_arg(env, arg(env, args, 0)?, "slice")?,
+                options: object_arg_or_absent(env, optional(args, 1)?, "options object")?,
+            },
+            "decodeDisplay" => Self::DecodeDisplay {
+                index: u32::from_unknown(arg(env, args, 0)?)?,
+                options: object_arg_or_absent(env, optional(args, 1)?, "options object")?,
+            },
+            "renderDisplayGrid" => {
+                let field = ClassInstance::<DisplayGrid>::from_unknown(arg(env, args, 0)?)?;
+                Self::RenderDisplayGrid {
+                    field: Box::new((*field).clone()),
+                    full_stats: object_arg_or_absent(env, optional(args, 1)?, "full-field stats")?,
+                    options: options(2)?,
+                }
+            }
+            "reportMessages" => Self::ReportMessages,
+            "report" => Self::Report {
+                message: u32::from_unknown(arg(env, args, 0)?)?,
+                subset: u32::from_unknown(arg(env, args, 1)?)?,
+            },
+            "reportElements" => Self::ReportElements,
+            "featureTypes" => Self::FeatureTypes,
+            "points" => Self::Points {
+                request: serde_json::Value::from_unknown(arg(env, args, 0)?)?,
+            },
+            "pointsMap" => {
+                let points: MapPoints<'_> = object_arg(env, arg(env, args, 0)?, "points")?;
+                Self::PointsMap {
+                    lat: points.lat.to_vec(),
+                    lon: points.lon.to_vec(),
+                    values: points.values.to_vec(),
+                    options: options(1)?,
+                }
+            }
+            "projectPointsOverlay" => {
+                let points: MapPoints<'_> = object_arg(env, arg(env, args, 0)?, "points")?;
+                let options = options(1)?;
+                let lines: Polylines<'_> = object_arg(env, arg(env, args, 2)?, "polylines")?;
+                Self::PointsOverlay {
+                    lat: points.lat.to_vec(),
+                    lon: points.lon.to_vec(),
+                    options,
+                    latlon: lines.latlon.to_vec(),
+                    ring_lengths: lines.ring_lengths.to_vec(),
+                }
+            }
             other => {
                 return Err(Error::invalid_option(format!(
-                    "`runOffThread` runs renderGrid, projectOverlay, projectContours, \
-                     projectVectors, probePixel, zonalMean, decodeLine, decodeLineCombined \
-                     or exportCsv, not `{other}`"
+                    "no call off the host's thread is named `{other}`"
                 ))
                 .into());
             }
         })
     }
 
-    /// Run the call through its Rust twin.
-    fn run(self, handle: &Handle) -> Result<OffThreadResult, RenderError> {
-        use Either6 as R;
-        Ok(match self {
-            Self::RenderGrid { target, options } => R::A(handle.render_grid(target, options)?),
+    /// Run the call through its Rust twin, on `handle` for a call that reads
+    /// a file and on none for the station map's two.
+    fn run(self, handle: Option<&Handle>) -> Result<Answer, RenderError> {
+        use Either8 as R;
+        let file = || handle.ok_or_else(|| RenderError::from(Error::closed("handle")));
+        let call = match self {
+            Self::ReportMessages => return Ok(Answer::Json(file()?.report_messages()?)),
+            Self::Report { message, subset } => {
+                return Ok(Answer::Json(file()?.report(message, subset)?));
+            }
+            Self::ReportElements => return Ok(Answer::Json(file()?.report_elements()?)),
+            Self::FeatureTypes => return Ok(Answer::Json(file()?.feature_types()?)),
+            Self::Points { request } => return Ok(Answer::Json(file()?.points(request)?)),
+            Self::PointsMap {
+                lat,
+                lon,
+                values,
+                options,
+            } => {
+                return Ok(Answer::PointsMap(Box::new(points_map(
+                    &lat, &lon, &values, &options,
+                )?)));
+            }
+            Self::PointsOverlay {
+                lat,
+                lon,
+                options,
+                latlon,
+                ring_lengths,
+            } => {
+                return Ok(Answer::Typed(Box::new(R::B(project_points_overlay(
+                    &lat,
+                    &lon,
+                    &options,
+                    &latlon,
+                    &ring_lengths,
+                )?))));
+            }
+            call => call,
+        };
+        let handle = file()?;
+        Ok(Answer::Typed(Box::new(match call {
+            Self::RenderGrid {
+                target,
+                options,
+                file_b,
+            } => R::A(handle.render_grid_with(file_b.as_ref(), target, options)?),
             Self::ProjectOverlay {
                 target,
                 options,
@@ -192,15 +404,19 @@ impl OffThreadCall {
                 target,
                 options,
                 interval,
-            } => R::B(handle.project_contours(target, options, interval)?),
+                file_b,
+            } => R::B(handle.project_contours_with(file_b.as_ref(), target, options, interval)?),
             Self::ProjectVectors { pair, options } => R::C(handle.project_vectors(pair, options)?),
             Self::ProbePixel {
                 target,
                 options,
                 px,
                 py,
-            } => R::D(handle.probe_pixel(target, options, px, py)?),
-            Self::ZonalMean { target } => R::E(handle.zonal_mean(target)?),
+                file_b,
+            } => R::D(handle.probe_pixel_with(file_b.as_ref(), target, options, px, py)?),
+            Self::ZonalMean { target, file_b } => {
+                R::E(handle.zonal_mean_with(file_b.as_ref(), target)?)
+            }
             Self::DecodeLine { line, options } => R::E(handle.decode_line(line, options)?),
             Self::DecodeLineCombined { line, options } => {
                 R::E(handle.decode_line_combined(line, options)?)
@@ -208,9 +424,24 @@ impl OffThreadCall {
             Self::ExportCsv { field, format } => {
                 R::F(Uint8Array::from(handle.export_csv(field, format)?))
             }
+            Self::Decode { index, options } => R::G(handle.decode(index, options)?),
+            Self::DecodeSlice { slice, options } => R::G(handle.decode_slice(slice, options)?),
+            Self::DecodeDisplay { index, options } => R::H(handle.decode_display(index, options)?),
+            Self::RenderDisplayGrid {
+                field,
+                full_stats,
+                options,
+            } => R::A(handle.render_display_grid(&field, full_stats, &options)?),
             #[cfg(test)]
             Self::PanicHoldingMemo => handle.panic_holding_value_memo(),
-        })
+            Self::ReportMessages
+            | Self::Report { .. }
+            | Self::ReportElements
+            | Self::FeatureTypes
+            | Self::Points { .. }
+            | Self::PointsMap { .. }
+            | Self::PointsOverlay { .. } => unreachable!("answered above"),
+        })))
     }
 }
 
@@ -218,23 +449,139 @@ impl OffThreadCall {
 #[derive(Debug)]
 pub struct OffThread {
     /// The handle's container, shared: a `close` while this runs frees
-    /// nothing under it.
-    handle: Handle,
+    /// nothing under it. `None` for the station map's calls, which read no
+    /// file.
+    handle: Option<Handle>,
     call: Option<OffThreadCall>,
     flag: CancelFlag,
+    /// An `*Async` call's signal; `None` for `runOffThread`, whose signal
+    /// napi watches.
+    watch: Option<SignalWatch>,
 }
 
-impl Task for OffThread {
-    type Output = Result<OffThreadResult, RenderError>;
-    type JsValue = OffThreadResult;
+/// An `*Async` call's `signal`, watched from the host's thread (#1085). Its
+/// `abort` sets the call's flag, so the work stops at its next row or chunk;
+/// the call then rejects with `signal.reason`.
+///
+/// The listener is added with `addEventListener` rather than napi's own
+/// `AbortSignal`, which sets the signal's `onabort` over the caller's and
+/// rejects a call that has not started with an error of its own, not the
+/// reason. It is removed when the call settles, so a signal a caller keeps
+/// for many calls holds none of them.
+struct SignalWatch {
+    signal: ObjectRef<false>,
+    listener: FunctionRef<(), ()>,
+}
+
+impl std::fmt::Debug for SignalWatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SignalWatch")
+    }
+}
+
+/// `signal.addEventListener` or `signal.removeEventListener`, called with
+/// `("abort", listener)`.
+type EventListenerMethod<'env> =
+    Function<'env, FnArgs<(&'env str, Function<'env, (), ()>)>, Unknown<'env>>;
+
+impl SignalWatch {
+    /// Listen for `signal`'s abort, which sets `flag`.
+    fn listen(env: &Env, signal: Object<'_>, flag: CancelFlag) -> napi::Result<Self> {
+        let listener = env.create_function_from_closure::<(), (), _>("abort", move |_| {
+            flag.cancel();
+            Ok(())
+        })?;
+        let add: EventListenerMethod<'_> = signal.get_named_property("addEventListener")?;
+        add.apply(signal, ("abort", listener).into())?;
+        Ok(Self {
+            signal: signal.create_ref()?,
+            listener: listener.create_ref()?,
+        })
+    }
+
+    /// The signal's reason, when it has been aborted.
+    fn reason<'env>(&self, env: &'env Env) -> napi::Result<Option<Unknown<'env>>> {
+        let signal = self.signal.get_value(env)?;
+        Ok(if is_aborted(&signal)? {
+            Some(signal.get_named_property("reason")?)
+        } else {
+            None
+        })
+    }
+
+    /// Stop listening, and let go of the signal.
+    fn end(self, env: &Env) -> napi::Result<()> {
+        let signal = self.signal.get_value(env)?;
+        let listener = self.listener.borrow_back(env)?;
+        let remove: EventListenerMethod<'_> = signal.get_named_property("removeEventListener")?;
+        remove.apply(signal, ("abort", listener).into())?;
+        self.signal.unref(env)
+    }
+}
+
+/// Whether `signal.aborted` is `true`.
+fn is_aborted(signal: &Object<'_>) -> napi::Result<bool> {
+    let aborted: Unknown = signal.get_named_property("aborted")?;
+    Ok(aborted.get_type()? == ValueType::Boolean && bool::from_unknown(aborted)?)
+}
+
+/// An `*Async` call's `asyncOptions`: `{ signal }`, where `signal` is an
+/// `AbortSignal` or absent. Any other key, or a `signal` that is not one,
+/// is refused as `invalid_option`, as the other option objects refuse a key
+/// they do not take (#1075).
+fn read_signal<'env>(
+    async_options: Option<Unknown<'env>>,
+) -> Result<Option<Object<'env>>, RenderError> {
+    let Some(options) = async_options
+        .filter(|o| !matches!(o.get_type(), Ok(ValueType::Undefined | ValueType::Null)))
+    else {
+        return Ok(None);
+    };
+    if options.get_type()? != ValueType::Object {
+        return Err(Error::invalid_option("`asyncOptions` is not an object").into());
+    }
+    let options = Object::from_unknown(options)?;
+    if let Some(key) = Object::keys(&options)?.iter().find(|key| *key != "signal") {
+        return Err(Error::unknown_option(key, &["signal"]).into());
+    }
+    let signal: Unknown = options.get_named_property("signal")?;
+    if matches!(signal.get_type()?, ValueType::Undefined | ValueType::Null) {
+        return Ok(None);
+    }
+    let not_a_signal = || Error::invalid_option("`asyncOptions.signal` is not an AbortSignal");
+    if signal.get_type()? != ValueType::Object {
+        return Err(not_a_signal().into());
+    }
+    let signal = Object::from_unknown(signal)?;
+    let aborted: Unknown = signal.get_named_property("aborted")?;
+    let add: Unknown = signal.get_named_property("addEventListener")?;
+    let remove: Unknown = signal.get_named_property("removeEventListener")?;
+    if aborted.get_type()? != ValueType::Boolean
+        || add.get_type()? != ValueType::Function
+        || remove.get_type()? != ValueType::Function
+    {
+        return Err(not_a_signal().into());
+    }
+    Ok(Some(signal))
+}
+
+// A `ScopedTask` rather than a `Task`, so `resolve` can hand back a value
+// made on the host's thread: a BUFR read's JSON and a station map.
+impl<'task> ScopedTask<'task> for OffThread {
+    type Output = Result<Answer, RenderError>;
+    type JsValue = Either<OffThreadResult, Unknown<'task>>;
 
     fn compute(&mut self) -> napi::Result<Self::Output> {
         let call = self.call.take().expect("a task computes once");
-        let (handle, flag) = (&self.handle, &self.flag);
+        let (handle, flag) = (self.handle.as_ref(), &self.flag);
         // A panic is this call's failure, not the extension host's: on a pool
         // thread nothing above would catch it, and the process would abort.
         Ok(catch_unwind(AssertUnwindSafe(|| {
-            cancel::scope(flag, || call.run(handle))
+            cancel::scope(flag, || {
+                // Canceled while it waited for a thread: nothing to start.
+                cancel::check().map_err(Error::from)?;
+                call.run(handle)
+            })
         }))
         .unwrap_or_else(|panic| {
             let why = panic
@@ -246,10 +593,111 @@ impl Task for OffThread {
         }))
     }
 
-    fn resolve(&mut self, env: Env, output: Self::Output) -> napi::Result<OffThreadResult> {
+    fn resolve(&mut self, env: &'task Env, output: Self::Output) -> napi::Result<Self::JsValue> {
+        // An `*Async` call whose signal aborted before it settled rejects
+        // with the reason, whether the work stopped or had just ended.
+        // The reason may be any value, a string as well as an error, and a
+        // `napi::Error` can only carry an object; so the answer is a promise
+        // rejected with it, which the call's own promise follows.
+        if let Some(watch) = &self.watch
+            && let Some(reason) = watch.reason(env)?
+        {
+            return Ok(Either::B(
+                PromiseRaw::<()>::reject(env, reason)?.to_unknown(),
+            ));
+        }
         // Thrown here, on the host's thread, so the rejection is the error the
         // synchronous call throws, field for field.
-        output.map_err(|e| e.throw(&env))
+        Ok(match output.map_err(|e| e.throw(env))? {
+            Answer::Typed(answer) => Either::A(*answer),
+            Answer::Json(answer) => Either::B(answer.into_unknown(env)?),
+            Answer::PointsMap(answer) => Either::B((*answer).into_unknown(env)?),
+        })
+    }
+
+    fn finally(self, env: Env) -> napi::Result<()> {
+        match self.watch {
+            Some(watch) => watch.end(&env),
+            None => Ok(()),
+        }
+    }
+}
+
+/// What an `*Async` method hands back: the call, started, or a promise already
+/// rejected.
+type Started<'env> = Either<AsyncTask<OffThread>, Unknown<'env>>;
+
+impl Handle {
+    /// [`start`] on this handle's file.
+    fn start_async<'env>(
+        &self,
+        env: &'env Env,
+        method: &str,
+        args: &[Unknown<'env>],
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        start(env, method, args, async_options, || self.share().map(Some))
+    }
+}
+
+/// Start `method` with `args` as an `*Async` call (#1085), or reject.
+///
+///
+/// `asyncOptions` is read first: a signal already aborted rejects with its
+/// reason before anything else is read, and starts nothing. The arguments are
+/// then read on the host's thread, as the synchronous method reads them; a
+/// refusal rejects with the error it would throw. `share` gives the call its
+/// own share of the file, `None` for a call that reads none; a closed handle
+/// rejects with `closed`.
+fn start<'env>(
+    env: &'env Env,
+    method: &str,
+    args: &[Unknown<'env>],
+    async_options: Option<Unknown<'env>>,
+    share: impl FnOnce() -> Result<Option<Handle>, RenderError>,
+) -> napi::Result<Started<'env>> {
+    let reject = |value: Unknown<'env>| -> napi::Result<Started<'env>> {
+        Ok(Either::B(
+            PromiseRaw::<()>::reject(env, value)?.to_unknown(),
+        ))
+    };
+    // The signal first: an aborted one rejects with its reason before
+    // any argument is read, as the WHATWG rules ask.
+    let signal = match read_signal(async_options) {
+        Ok(signal) => signal,
+        Err(e) => return reject(e.into_js(env)?),
+    };
+    if let Some(signal) = &signal
+        && is_aborted(signal)?
+    {
+        return reject(signal.get_named_property("reason")?);
+    }
+    let call = match OffThreadCall::read(env, method, args) {
+        Ok(call) => call,
+        Err(e) => return reject(e.into_js(env)?),
+    };
+    let handle = match share() {
+        Ok(handle) => handle,
+        Err(e) => return reject(e.into_js(env)?),
+    };
+    let flag = CancelFlag::new();
+    let watch = signal
+        .map(|signal| SignalWatch::listen(env, signal, flag.clone()))
+        .transpose()?;
+    Ok(Either::A(AsyncTask::new(OffThread {
+        handle,
+        call: Some(call),
+        flag,
+        watch,
+    })))
+}
+
+/// `undefined` for an absent optional argument, so [`OffThreadCall::read`]
+/// reads it as the synchronous method does.
+fn or_undefined<'env>(env: &'env Env, value: Option<Unknown<'env>>) -> napi::Result<Unknown<'env>> {
+    match value {
+        Some(value) => Ok(value),
+        None => ().into_unknown(env),
     }
 }
 
@@ -278,8 +726,18 @@ impl Handle {
         signal: Option<Unknown<'_>>,
     ) -> napi::Result<AsyncTask<OffThread>> {
         let throw = |e: RenderError| e.throw(&env);
+        if !RUN_OFF_THREAD.contains(&method.as_str()) {
+            return Err(throw(
+                Error::invalid_option(format!(
+                    "`runOffThread` runs renderGrid, projectOverlay, projectContours, \
+                     projectVectors, probePixel, zonalMean, decodeLine, decodeLineCombined \
+                     or exportCsv, not `{method}`"
+                ))
+                .into(),
+            ));
+        }
         let call = OffThreadCall::read(&env, &method, &args).map_err(throw)?;
-        let handle = self.share().map_err(throw)?;
+        let handle = Some(self.share().map_err(throw)?);
         let flag = CancelFlag::new();
         let signal = match signal {
             Some(signal) => {
@@ -301,10 +759,411 @@ impl Handle {
                 handle,
                 call: Some(call),
                 flag,
+                watch: None,
             },
             signal,
         ))
     }
+}
+
+/// The `*Async` methods (#1085): each synchronous long call, run on a libuv
+/// pool thread, with the same arguments and then `asyncOptions`.
+#[napi]
+impl Handle {
+    /// `decode`, run on a libuv pool thread. Resolves to what `decode` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "decodeAsync",
+        ts_args_type = "index: number, options?: DecodeOptions | null, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<DecodedGrid>"
+    )]
+    pub fn decode_async<'env>(
+        &self,
+        env: &'env Env,
+        index: Unknown<'env>,
+        options: Option<Unknown<'env>>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(
+            env,
+            "decode",
+            &[index, or_undefined(env, options)?],
+            async_options,
+        )
+    }
+
+    /// `decodeSlice`, run on a libuv pool thread. Resolves to what `decodeSlice` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "decodeSliceAsync",
+        ts_args_type = "slice: SliceRequest, options?: DecodeOptions | null, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<DecodedGrid>"
+    )]
+    pub fn decode_slice_async<'env>(
+        &self,
+        env: &'env Env,
+        slice: Unknown<'env>,
+        options: Option<Unknown<'env>>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(
+            env,
+            "decodeSlice",
+            &[slice, or_undefined(env, options)?],
+            async_options,
+        )
+    }
+
+    /// `decodeLine`, run on a libuv pool thread. Resolves to what `decodeLine` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "decodeLineAsync",
+        ts_args_type = "line: LineRequest, options?: DecodeOptions | null, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<LineResult>"
+    )]
+    pub fn decode_line_async<'env>(
+        &self,
+        env: &'env Env,
+        line: Unknown<'env>,
+        options: Option<Unknown<'env>>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(
+            env,
+            "decodeLine",
+            &[line, or_undefined(env, options)?],
+            async_options,
+        )
+    }
+
+    /// `decodeLineCombined`, run on a libuv pool thread. Resolves to what `decodeLineCombined` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "decodeLineCombinedAsync",
+        ts_args_type = "line: CombinedLines, options?: DecodeOptions | null, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<LineResult>"
+    )]
+    pub fn decode_line_combined_async<'env>(
+        &self,
+        env: &'env Env,
+        line: Unknown<'env>,
+        options: Option<Unknown<'env>>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(
+            env,
+            "decodeLineCombined",
+            &[line, or_undefined(env, options)?],
+            async_options,
+        )
+    }
+
+    /// `decodeDisplay`, run on a libuv pool thread. Resolves to what `decodeDisplay` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "decodeDisplayAsync",
+        ts_args_type = "index: number, options?: DisplayDecodeOptions | null, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<DisplayGrid>"
+    )]
+    pub fn decode_display_async<'env>(
+        &self,
+        env: &'env Env,
+        index: Unknown<'env>,
+        options: Option<Unknown<'env>>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(
+            env,
+            "decodeDisplay",
+            &[index, or_undefined(env, options)?],
+            async_options,
+        )
+    }
+
+    /// `renderGrid`, run on a libuv pool thread. Resolves to what `renderGrid` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "renderGridAsync",
+        ts_args_type = "target: GridTarget, options: RenderOptions, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<RenderedGrid>"
+    )]
+    pub fn render_grid_async<'env>(
+        &self,
+        env: &'env Env,
+        target: Unknown<'env>,
+        options: Unknown<'env>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(env, "renderGrid", &[target, options], async_options)
+    }
+
+    /// `renderDisplayGrid`, run on a libuv pool thread, on a copy of `field` taken when
+    /// the call is made: a `close()` of `field` while it runs changes nothing. Resolves to what `renderDisplayGrid` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "renderDisplayGridAsync",
+        ts_args_type = "field: DisplayGrid, fullStats: Stats | null, options: RenderOptions, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<RenderedGrid>"
+    )]
+    pub fn render_display_grid_async<'env>(
+        &self,
+        env: &'env Env,
+        field: Unknown<'env>,
+        full_stats: Unknown<'env>,
+        options: Unknown<'env>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(
+            env,
+            "renderDisplayGrid",
+            &[field, full_stats, options],
+            async_options,
+        )
+    }
+
+    /// `projectOverlay`, run on a libuv pool thread. Resolves to what `projectOverlay` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "projectOverlayAsync",
+        ts_args_type = "target: GridTarget, options: RenderOptions, lines: Polylines, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<ProjectedOverlay>"
+    )]
+    pub fn project_overlay_async<'env>(
+        &self,
+        env: &'env Env,
+        target: Unknown<'env>,
+        options: Unknown<'env>,
+        lines: Unknown<'env>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(
+            env,
+            "projectOverlay",
+            &[target, options, lines],
+            async_options,
+        )
+    }
+
+    /// `projectContours`, run on a libuv pool thread. Resolves to what `projectContours` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "projectContoursAsync",
+        ts_args_type = "target: GridTarget, options: RenderOptions, spacing?: ContourSpacing | undefined | null, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<ProjectedOverlay>"
+    )]
+    pub fn project_contours_async<'env>(
+        &self,
+        env: &'env Env,
+        target: Unknown<'env>,
+        options: Unknown<'env>,
+        spacing: Option<Unknown<'env>>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(
+            env,
+            "projectContours",
+            &[target, options, or_undefined(env, spacing)?],
+            async_options,
+        )
+    }
+
+    /// `projectVectors`, run on a libuv pool thread. Resolves to what `projectVectors` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "projectVectorsAsync",
+        ts_args_type = "pair: VectorPair, options: RenderOptions, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<ProjectedVectors>"
+    )]
+    pub fn project_vectors_async<'env>(
+        &self,
+        env: &'env Env,
+        pair: Unknown<'env>,
+        options: Unknown<'env>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(env, "projectVectors", &[pair, options], async_options)
+    }
+
+    /// `probePixel`, run on a libuv pool thread. Resolves to what `probePixel` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "probePixelAsync",
+        ts_args_type = "target: GridTarget, options: RenderOptions, px: number, py: number, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<ProbeResult | null>"
+    )]
+    pub fn probe_pixel_async<'env>(
+        &self,
+        env: &'env Env,
+        target: Unknown<'env>,
+        options: Unknown<'env>,
+        px: Unknown<'env>,
+        py: Unknown<'env>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(env, "probePixel", &[target, options, px, py], async_options)
+    }
+
+    /// `zonalMean`, run on a libuv pool thread. Resolves to what `zonalMean` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "zonalMeanAsync",
+        ts_args_type = "target: GridTarget, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<LineResult>"
+    )]
+    pub fn zonal_mean_async<'env>(
+        &self,
+        env: &'env Env,
+        target: Unknown<'env>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(env, "zonalMean", &[target], async_options)
+    }
+
+    /// `exportCsv`, run on a libuv pool thread. Resolves to what `exportCsv` returns, and
+    /// rejects with what it throws; see `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "exportCsvAsync",
+        ts_args_type = "field: GridField, format: \"matrix\" | \"long\", asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<Uint8Array>"
+    )]
+    pub fn export_csv_async<'env>(
+        &self,
+        env: &'env Env,
+        field: Unknown<'env>,
+        format: Unknown<'env>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(env, "exportCsv", &[field, format], async_options)
+    }
+
+    /// `reportMessages`, run on a libuv pool thread. Resolves to what
+    /// `reportMessages` returns, and rejects with what it throws; see
+    /// `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "reportMessagesAsync",
+        ts_args_type = "asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<ReportMessage[]>"
+    )]
+    pub fn report_messages_async<'env>(
+        &self,
+        env: &'env Env,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(env, "reportMessages", &[], async_options)
+    }
+
+    /// `report`, run on a libuv pool thread. Resolves to what `report`
+    /// returns, and rejects with what it throws; see `AsyncOptions` for
+    /// `signal` (#1085).
+    #[napi(
+        js_name = "reportAsync",
+        ts_args_type = "message: number, subset: number, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<Report>"
+    )]
+    pub fn report_async<'env>(
+        &self,
+        env: &'env Env,
+        message: Unknown<'env>,
+        subset: Unknown<'env>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(env, "report", &[message, subset], async_options)
+    }
+
+    /// `reportElements`, run on a libuv pool thread: every message of a
+    /// large file is read, so this is the one to call off the host's thread.
+    /// Resolves to what `reportElements` returns, and rejects with what it
+    /// throws; an abort stops it at its next message. See `AsyncOptions`
+    /// (#1085).
+    #[napi(
+        js_name = "reportElementsAsync",
+        ts_args_type = "asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<ReportElements>"
+    )]
+    pub fn report_elements_async<'env>(
+        &self,
+        env: &'env Env,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(env, "reportElements", &[], async_options)
+    }
+
+    /// `featureTypes`, run on a libuv pool thread. Resolves to what
+    /// `featureTypes` returns, and rejects with what it throws; see
+    /// `AsyncOptions` for `signal` (#1085).
+    #[napi(
+        js_name = "featureTypesAsync",
+        ts_args_type = "asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<FeatureType[]>"
+    )]
+    pub fn feature_types_async<'env>(
+        &self,
+        env: &'env Env,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(env, "featureTypes", &[], async_options)
+    }
+
+    /// `points`, run on a libuv pool thread. Resolves to what `points`
+    /// returns, and rejects with what it throws; an abort stops it at its
+    /// next message. See `AsyncOptions` (#1085).
+    #[napi(
+        js_name = "pointsAsync",
+        ts_args_type = "request: PointsRequest, asyncOptions?: AsyncOptions | null",
+        ts_return_type = "Promise<PointFeatures>"
+    )]
+    pub fn points_async<'env>(
+        &self,
+        env: &'env Env,
+        request: Unknown<'env>,
+        async_options: Option<Unknown<'env>>,
+    ) -> napi::Result<Started<'env>> {
+        self.start_async(env, "points", &[request], async_options)
+    }
+}
+
+/// `pointsMap`, run on a libuv pool thread (#1085). The points are copied
+/// when it is called. Resolves to what `pointsMap` returns, and rejects with
+/// what it throws; see `AsyncOptions` for `signal`.
+#[napi(
+    js_name = "pointsMapAsync",
+    ts_args_type = "points: MapPoints, options: RenderOptions, asyncOptions?: AsyncOptions | null",
+    ts_return_type = "Promise<PointsMap>"
+)]
+pub fn points_map_async<'env>(
+    env: &'env Env,
+    points: Unknown<'env>,
+    options: Unknown<'env>,
+    async_options: Option<Unknown<'env>>,
+) -> napi::Result<Started<'env>> {
+    start(env, "pointsMap", &[points, options], async_options, || {
+        Ok(None)
+    })
+}
+
+/// `projectPointsOverlay`, run on a libuv pool thread (#1085). The points
+/// and lines are copied when it is called. Resolves to what
+/// `projectPointsOverlay` returns, and rejects with what it throws; see
+/// `AsyncOptions` for `signal`.
+#[napi(
+    js_name = "projectPointsOverlayAsync",
+    ts_args_type = "points: MapPoints, options: RenderOptions, lines: Polylines, asyncOptions?: AsyncOptions | null",
+    ts_return_type = "Promise<ProjectedOverlay>"
+)]
+pub fn project_points_overlay_async<'env>(
+    env: &'env Env,
+    points: Unknown<'env>,
+    options: Unknown<'env>,
+    lines: Unknown<'env>,
+    async_options: Option<Unknown<'env>>,
+) -> napi::Result<Started<'env>> {
+    start(
+        env,
+        "projectPointsOverlay",
+        &[points, options, lines],
+        async_options,
+        || Ok(None),
+    )
 }
 
 /// Run a call as the pool thread would, for a test: read nothing from
@@ -318,16 +1177,27 @@ pub(crate) fn run_for_test(
     flag: &CancelFlag,
 ) -> Result<OffThreadResult, RenderError> {
     let call = match method {
-        "renderGrid" => OffThreadCall::RenderGrid { target, options },
-        "zonalMean" => OffThreadCall::ZonalMean { target },
+        "renderGrid" => OffThreadCall::RenderGrid {
+            target,
+            options,
+            file_b: None,
+        },
+        "zonalMean" => OffThreadCall::ZonalMean {
+            target,
+            file_b: None,
+        },
         other => panic!("no test call for {other}"),
     };
     let mut task = OffThread {
-        handle: handle.share()?,
+        handle: Some(handle.share()?),
         call: Some(call),
         flag: flag.clone(),
+        watch: None,
     };
-    task.compute().expect("compute never fails itself")
+    match task.compute().expect("compute never fails itself")? {
+        Answer::Typed(answer) => Ok(*answer),
+        _ => panic!("a test call answers a typed result"),
+    }
 }
 
 #[cfg(test)]
@@ -357,7 +1227,7 @@ mod tests {
         let direct = handle
             .render_grid(serde_json::json!(0), equirect())
             .unwrap();
-        let Either6::A(off) = run_for_test(
+        let Either8::A(off) = run_for_test(
             &handle,
             "renderGrid",
             serde_json::json!(0),
@@ -416,11 +1286,13 @@ mod tests {
     fn a_task_outlives_a_close() {
         let handle = gfs();
         let mut task = OffThread {
-            handle: handle.share().unwrap(),
+            handle: Some(handle.share().unwrap()),
             call: Some(OffThreadCall::ZonalMean {
                 target: serde_json::json!(0),
+                file_b: None,
             }),
             flag: CancelFlag::new(),
+            watch: None,
         };
         handle.close();
         assert!(task.compute().unwrap().is_ok());
@@ -436,15 +1308,15 @@ mod tests {
             .unwrap();
         assert_eq!(handle.grib_decodes_made(), 1);
         let mut task = OffThread {
-            handle: handle.share().unwrap(),
+            handle: Some(handle.share().unwrap()),
             call: Some(OffThreadCall::PanicHoldingMemo),
             flag: CancelFlag::new(),
+            watch: None,
         };
         let e = task
             .compute()
             .expect("compute never fails itself")
-            .err()
-            .expect("the panic");
+            .expect_err("the panic");
         assert_eq!(code(&e), None);
         assert!(e.to_string().contains("the call panicked"), "{e}");
 

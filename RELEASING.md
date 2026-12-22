@@ -127,13 +127,15 @@ Open the prep PR against `master`:
 gh pr create --base master --title "release: prep X.Y.Z"
 ```
 
-CI must be green before moving on. Merge it, then record the merge commit SHA —
-that exact commit is what you verify and tag below. `master` is a moving trunk,
-so everything from here on pins to that SHA rather than to "master HEAD":
+CI must be green before moving on. Enqueue it with `gh pr merge N --merge`.
+Once the merge queue merges it, record its merge commit SHA. That exact commit
+is what you verify and tag below. `master` is a moving trunk, and the queue can
+merge another PR seconds after this one, so everything from here on pins to
+that SHA rather than to "master HEAD":
 
 ```sh
 git fetch origin
-RELEASE_SHA=$(git rev-parse origin/master)   # the prep merge commit
+RELEASE_SHA=$(gh pr view N --json mergeCommit --jq .mergeCommit.oid)   # the prep merge commit
 ```
 
 ## 2 — Pre-deploy verification
@@ -230,7 +232,7 @@ The tag push triggers `release.yml`'s publish path:
 ### crates.io
 
 The nine library crates publish to crates.io from the `publish-crates` job, in
-dependency order: `fieldglass-aec`, `fieldglass-core`, `-geotiff`, `-grib1`,
+dependency order: `fieldglass-aec`, `fieldglass-core`, `-geotiff`, `-bufr`, `-grib1`,
 `-grib2`, `-netcdf`, `-zarr`, `-fetchplan`, and the `fieldglass` umbrella last.
 `fieldglass-napi` and `fieldglass-wasm` do not: each carries `publish = false`,
 since each is a host binding, not a library anyone should depend on (the browser
@@ -271,7 +273,7 @@ cargo publish -p fieldglass-netcdf
 ```
 
 Then, on crates.io, add a Trusted Publishing entry for **each of the four
-crates**: repository `D0ubleD0uble/fieldglass`, workflow `release.yml`. After
+crates**: repository `openfieldglass/fieldglass`, workflow `release.yml`, environment `crates-io`. After
 that the workflow takes over and the token can be revoked.
 
 Until that bootstrap happens, a stable tag's `publish-crates` job will fail on
@@ -287,8 +289,8 @@ workflow first fails on it:
 cargo publish -p fieldglass-aec     # with a scoped API token
 ```
 
-then add its Trusted Publishing entry (repository `D0ubleD0uble/fieldglass`,
-workflow `release.yml`) and re-run the `publish-crates` job. It is first in the
+then add its Trusted Publishing entry (repository `openfieldglass/fieldglass`,
+workflow `release.yml`, environment `crates-io`) and re-run the `publish-crates` job. It is first in the
 loop, so a missed bootstrap fails the job before any other crate goes out, and
 the re-run skips whatever is already published.
 
@@ -327,10 +329,24 @@ job publishes `fieldglass-aec` and `fieldglass-core` and fails on
 cargo publish -p fieldglass-geotiff     # API token with the publish-new scope
 ```
 
-then add its Trusted Publishing entry (repository `D0ubleD0uble/fieldglass`,
-workflow `release.yml`) before re-running the job, which skips the three
+then add its Trusted Publishing entry (repository `openfieldglass/fieldglass`,
+workflow `release.yml`, environment `crates-io`) before re-running the job, which skips the three
 crates already out and publishes the rest. A missed bootstrap fails the job
 after aec and core are out, so the failure is partial; the re-run is safe.
+
+**`fieldglass-bufr` needs it once, at 0.7.0** (#1997). It joins the loop right
+after `fieldglass-geotiff`, since it pins only `fieldglass-core`, and the
+umbrella's `bufr` feature depends on it. Publish it by hand once
+`fieldglass-core` 0.7.0 is on the index:
+
+```sh
+cargo publish -p fieldglass-bufr        # API token with the publish-new scope
+```
+
+then add its Trusted Publishing entry as above (repository
+`openfieldglass/fieldglass`, workflow `release.yml`, environment `crates-io`)
+before re-running the job. A missed bootstrap fails the job after aec, core and
+geotiff are out, and a re-run skips those.
 
 To check all nine package and build before a release, without uploading
 anything, run `cargo publish --workspace --dry-run`. Cargo packages every
@@ -361,7 +377,7 @@ features on. Nothing extra is needed before a release.
 
 `@fieldglass/wasm` is the browser build, published from the `publish-wasm-npm`
 job. It is one package with two entries, the default one and
-`@fieldglass/wasm/full` (the module built with `fetchplan,zarr`, in the
+`@fieldglass/wasm/full` (the module built with `fetchplan,zarr,bufr`, in the
 package's `full/` directory, #1158), each built with `wasm-bindgen --target web`
 and `wasm-opt -Oz`; `crates/fieldglass-wasm/pack.sh` assembles both and
 `npm pack`s them, and the file list it prints names both. The
@@ -450,9 +466,10 @@ right after the bootstrap would be dead by the next tag. At the next release,
 no more than 2 days before pushing the tag, open the package on npmjs.com →
 *Settings* → *Trusted publishing* → *GitHub Actions*, and enter:
 
-- organization or user `D0ubleD0uble`, repository `fieldglass`;
+- organization `openfieldglass`, repository `fieldglass`;
 - workflow filename `release.yml`;
-- no environment;
+- environment `npm` (only the `publish-wasm-npm` job declares it, and it
+  deploys from `v*` tags only);
 - **allow `npm publish`**. Configurations created after 2026-09-03 allow only
   `npm stage publish` unless this is ticked. A staged version is not public
   until a maintainer approves it, so the job would succeed with nothing
@@ -472,7 +489,7 @@ gh run watch
 
 ## 4 — Post-release verification
 
-- [ ] **GitHub Release created** at `https://github.com/D0ubleD0uble/fieldglass/releases/tag/vX.Y.Z` with six `.vsix` attachments.
+- [ ] **GitHub Release created** at `https://github.com/openfieldglass/fieldglass/releases/tag/vX.Y.Z` with six `.vsix` attachments.
 - [ ] **CHANGELOG link refs resolve** — `[X.Y.Z]: …/compare/v{prev}...vX.Y.Z` should be live now that the tag exists.
 - [ ] **crates.io shows the new version** for all nine library crates — `cargo info fieldglass-core` should report `X.Y.Z`, and likewise for `-grib1`, `-grib2`, `-netcdf`, `fieldglass-aec`, `fieldglass-geotiff`, `fieldglass-zarr`, `fieldglass-fetchplan` and `fieldglass`. `cargo info fieldglass-geotiff` is the one that catches a missed first publish at 0.7.0 (see *crates.io → First publish* above).
 - [ ] **docs.rs built every crate** — docs.rs builds each crate on nightly shortly after the publish, so a new rustdoc lint can fail a build that passed here. For each of the nine crates, `curl -s https://docs.rs/crate/<crate>/X.Y.Z/status.json` should print `"doc_status":true`. A 404 page means the build is still queued, so check again in a few minutes. On `"doc_status":false`, read the build log at `https://docs.rs/crate/<crate>/X.Y.Z/builds`. If the failure was docs.rs's own (a timeout, a network error), ask for a rebuild in an issue on `rust-lang/docs.rs`. If the crate caused it (a lint, a feature that does not build on nightly), fix it and ship a patch, because a published `.crate` cannot be changed.
@@ -543,7 +560,7 @@ after it shipped.
 - **A smoke test fails** — "Smoke test native" names the target and the check that failed: the module's file name, or a sample of one format that did not load or decoded to the wrong value. A Windows or macOS failure here can be a real defect in code that CI does not run on that platform. "Smoke test the packaged extension" and "Electron suite" open the extension in VS Code under xvfb; their logs show which test failed and on which VS Code version. A failure only on 1.85.0 means the extension or its tests use something VS Code 1.85 lacks: an API, a Node 18 feature or a newer Chromium layout (as #1428 found). The 1.85.0 runs use mocha 11 (the "Use mocha 11 on VS Code 1.85" step), because mocha 12 needs a newer Node than VS Code 1.85 runs extensions on. Fix in a normal PR, re-prep and rerun the dry run.
 - **The *npm API and extension contributions vs last tag* job fails** — a pull request removed or narrowed something, or let a returned value become empty (a field that may now be `null`, or a required key made optional), in `crates/fieldglass/schema/api.schema.json` (the types `@fieldglass/wasm` declares), or removed a setting, command id, custom editor or language from `extension/package.json`, compared with the same baseline the *Public API* job prints. Each `::error::` line names the type and field, or the id. Input types are the ones `SENT` in `crates/fieldglass/tests/api_rules.rs` reaches, and the ones the browser host takes as arguments (`unchecked_param_type`, `unchecked_optional_param_type`). A type the host returns and takes back, such as `MessageInfo`, may gain a key only as optional, marked with `x-fieldglass-added-in`. When `tools/semver-release-type` lets the next release break, the job prints the breaks as warnings and passes. To reproduce: `python3 -I tools/check_release_api.py --baseline "$(python3 -I tools/semver_ci.py baseline)"`. It has no exception list. Restore the old shape and add the new one beside it, or move the change to the next minor milestone.
 - **Release-notes check fails on the tag** — nothing has been published: every publishing job waits for this check. The error says whether the `## [X.Y.Z]` section is missing, empty, 125,000 characters or longer, or for a version other than the workspace's. A re-run cannot help, because the tag still points at the same CHANGELOG. Fix the section in a PR; then, since no channel has the version yet, delete the tag (`git push origin --delete vX.Y.Z` and `git tag -d vX.Y.Z`) and tag the new merge commit once its dry run passes. A dry run (§2) runs the same check, so this should not reach a tag.
-- **Check Marketplace token fails** — `VSCE_PAT` has expired or lost its rights. Nothing has been published, since every publishing job waits for this check. Create a new Azure DevOps token for the account that owns the `fieldglass` publisher (organization *All accessible organizations*, scope *Marketplace: Manage*), check it locally with `npx @vscode/vsce@4.0.0 verify-pat fieldglass`, store it with `gh secret set VSCE_PAT --repo D0ubleD0uble/fieldglass`, and re-run the failed jobs.
+- **Check Marketplace token fails** — `VSCE_PAT` has expired or lost its rights. Nothing has been published, since every publishing job waits for this check. Create a new Azure DevOps token for the account that owns the `fieldglass` publisher (organization *All accessible organizations*, scope *Marketplace: Manage*), check it locally with `npx @vscode/vsce@4.0.0 verify-pat fieldglass`, store it with `gh secret set VSCE_PAT --repo openfieldglass/fieldglass`, and re-run the failed jobs.
 - **Tag pushed but the Marketplace publish or the GitHub Release fails** — re-run the failed job from the Actions UI. `vsce publish --skip-duplicate` skips each `.vsix` whose version and platform are already on the Marketplace, so a re-run publishes only what is missing and then creates the Release. Creating the Release again updates it and replaces its assets rather than failing.
 - **crates.io publish fails partway** — say core went out and `-grib1` failed. Re-run the job: it checks the index and skips what is already published, so it picks up where it stopped. A version that went out *wrongly* cannot be replaced, only yanked (`cargo yank <crate> --version X.Y.Z`), and yanking does not free the version number — the fix ships as the next patch.
 - **npm publish fails with an authentication error** — the trusted publisher for `@fieldglass/wasm` is missing, expired (it must publish within 2 days of being created), or configured for a different workflow file. The tarball is still attached to the run as an artifact, so a maintainer can publish it by hand if the release cannot wait; create a fresh configuration before the next tag.

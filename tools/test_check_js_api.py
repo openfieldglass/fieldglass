@@ -26,7 +26,7 @@ def napi_file(*, extra: str = "", drop: str | None = None, swap: tuple[str, str]
               functions: str = "") -> str:
     """A napi `index.d.ts` that keeps the contract, unless told otherwise."""
     lines = []
-    for name, params in chk.SHARED.items():
+    for name, params in (chk.SHARED | chk.FULL_SHARED).items():
         if name == drop:
             continue
         if swap and name == swap[0]:
@@ -91,6 +91,34 @@ class Rules(unittest.TestCase):
             problems = chk.check("napi", napi_file(extra=extra, functions=functions))
             self.assertTrue(any("reserved for the async layer" in p for p in problems), problems)
 
+    def test_an_async_twin_passes_and_is_classified_with_its_method(self):
+        # A shared method's twin, a napi-only method's twin, and a twin on
+        # another class, each with the synchronous parameters and then
+        # asyncOptions (#1085).
+        extra = (
+            "  decodeAsync(index: number, options?: DecodeOptions | null, "
+            "asyncOptions?: AsyncOptions | null): Promise<unknown>\n"
+            f"  {next(iter(chk.NAPI_ONLY))}Async(asyncOptions?: AsyncOptions | undefined | null): Promise<unknown>"
+        )
+        cls = "export declare class DisplayGrid {\n  grid(): unknown\n  gridAsync(asyncOptions?: AsyncOptions | null): unknown\n}\n"
+        self.assertEqual(chk.check("napi", napi_file(extra=extra, functions=cls)), [])
+
+    def test_an_async_twin_with_other_parameters_fails(self):
+        for params in [
+            "index: number, asyncOptions?: AsyncOptions | null",
+            "index: number, options?: DecodeOptions | null, signal?: AbortSignal | null",
+            "index: number, options?: DecodeOptions | null, asyncOptions: AsyncOptions",
+        ]:
+            problems = chk.check("napi", napi_file(extra=f"  decodeAsync({params}): Promise<unknown>"))
+            self.assertTrue(
+                any("Handle decodeAsync uses a name reserved" in p and "not decode's" in p for p in problems),
+                (params, problems),
+            )
+
+    def test_an_async_name_without_its_method_still_fails(self):
+        problems = chk.check("napi", napi_file(extra="  warpAsync(asyncOptions?: AsyncOptions | null): Promise<unknown>"))
+        self.assertTrue(any("Handle warpAsync uses a name reserved" in p for p in problems), problems)
+
     def test_no_handle_class_fails(self):
         self.assertEqual(chk.check("napi", "export declare function open(): void"), ["no `Handle` class is declared"])
 
@@ -122,8 +150,30 @@ class Rules(unittest.TestCase):
         wasm = wasm.replace("export declare class Handle {", "export class Handle {")
         for name in chk.NAPI_ONLY:
             wasm = wasm.replace(f"  {name}(): unknown\n", "")
+        full = wasm
+        for name, params in chk.FULL_SHARED.items():
+            wasm = wasm.replace(f"  {name}({params}): unknown\n", "")
         self.assertEqual(chk.check("wasm", wasm), [], "the default entry has no store")
-        self.assertTrue(any("openStore is missing" in p for p in chk.check("wasm", wasm, full=True)))
+        self.assertTrue(any("openStore is missing" in p for p in chk.check("wasm", full, full=True)))
+
+    def test_the_full_entry_s_methods_are_the_addon_s_and_the_full_entry_s_alone(self):
+        # BUFR's calls (#1997): the addon and the full entry must have each, and
+        # the default entry must not.
+        napi = napi_file()
+        wasm = napi.replace("export declare function ", "export function ")
+        for name in chk.NAPI_ONLY_FUNCTIONS:
+            wasm = wasm.replace(f"export function {name}(): unknown\n", "")
+        wasm = wasm.replace("export declare class Handle {", "export class Handle {")
+        for name in chk.NAPI_ONLY:
+            wasm = wasm.replace(f"  {name}(): unknown\n", "")
+        self.assertEqual(chk.check("wasm", wasm, full=True), [])
+        default = wasm.replace("export function openStore(path: string): Handle\n", "")
+        problems = chk.check("wasm", default)
+        for name in chk.FULL_SHARED:
+            self.assertTrue(any(f"Handle.{name} is only the full entry's" in p for p in problems), problems)
+        for host, text, full in (("napi", napi, False), ("wasm", wasm, True)):
+            problems = chk.check(host, text.replace("  points(request: PointsRequest): unknown\n", ""), full)
+            self.assertTrue(any("Handle.points is shared and missing" in p for p in problems), (host, problems))
 
     def test_the_lists_do_not_overlap(self):
         shared = set(chk.SHARED)

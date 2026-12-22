@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -65,11 +66,24 @@ class Shipped(unittest.TestCase):
             "crates/fieldglass/conformance/suite.json",
             "crates/fieldglass-napi/package.json",
             "crates/fieldglass-wasm/npm/package.json",
+            "LICENSE-APACHE",
+            "LICENSE-MIT",
+            "crates/fieldglass-core/README.md",
+            "crates/fieldglass-grib2/NOTICE",
+            "crates/fieldglass-geotiff/LICENSE-APACHE",
+            "crates/fieldglass-zarr/LICENSE-MIT",
+            "crates/fieldglass-wasm/npm/README.md",
+            "crates/fieldglass-wasm/npm/NOTICE",
             "extension/package.json",
             "extension/src/extension.ts",
             "extension/src/render/panel.ts",
             "extension/media/coastline-110m.json",
             "extension/icon.png",
+            "extension/samples/ersst_v5_2023_sst.nc",
+            "extension/samples/NOTICE.md",
+            "extension/NOTICE",
+            "extension/LICENSE.md",
+            "extension/README.md",
         ):
             with self.subTest(path=path):
                 self.assertTrue(chk.shipped(path), path)
@@ -85,11 +99,22 @@ class Shipped(unittest.TestCase):
             "crates/fieldglass-verify/Cargo.toml",
             # Parts of a shipped crate outside its package's code.
             "crates/fieldglass-core/tests/grid.rs",
-            "crates/fieldglass-core/README.md",
+            "crates/fieldglass-core/tests/fixtures/NOTICE.md",
+            "crates/fieldglass-netcdf/tests/fixtures/LICENSE-HDF5.txt",
             "crates/fieldglass-grib2/examples/dump.rs",
             "crates/fieldglass-grib2/fuzz/Cargo.toml",
             "crates/fieldglass-grib2/fuzz/fuzz_targets/decode.rs",
-            "crates/fieldglass-wasm/npm/README.md",
+            "crates/fieldglass-grib2/fuzz/README.md",
+            # READMEs that no package carries: the crates that ship only as a
+            # built module, the never-shipped ones, and the repository's own.
+            "crates/fieldglass-wasm/README.md",
+            "crates/fieldglass-napi/README.md",
+            "crates/fieldglass-perf/README.md",
+            "crates/fieldglass-verify/NOTICE",
+            "README.md",
+            "NOTICE",
+            "LICENSE",
+            "LICENSE-MIT.txt",
             # A file named like a manifest but not one of a shipped package.
             "package.json",
             "tests/crate-independence/Cargo.toml",
@@ -97,7 +122,6 @@ class Shipped(unittest.TestCase):
             # Lockfiles, tooling, CI and docs.
             "Cargo.lock",
             "extension/package-lock.json",
-            "extension/README.md",
             "extension/scripts/copy-package-files.cjs",
             ".github/workflows/ci.yml",
             "tools/check_changelog_required.py",
@@ -107,6 +131,13 @@ class Shipped(unittest.TestCase):
             "crates/src/lib.rs",
             "crates/Cargo.toml",
             "extension/srcx/a.ts",
+            # Near misses on the extension's single files and samples.
+            "extension/samples",
+            "extension/samplesx/a.nc",
+            "extension/NOTICE.md",
+            "extension/LICENSE",
+            "extension/src/test/fixtures/NOTICE.md",
+            "samples/ersst_v5_2023_sst.nc",
         ):
             with self.subTest(path=path):
                 self.assertFalse(chk.shipped(path), path)
@@ -121,6 +152,25 @@ class Shipped(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 regex = chk.glob_regex(pattern)
                 self.assertTrue(any(regex.fullmatch(p) for p in tracked), pattern)
+
+    def test_a_crate_readme_counts_exactly_when_the_crate_is_published(self):
+        # A crate package carries its README; a `publish = false` crate has
+        # none to carry. Checked over every crate here, so a new unpublished
+        # crate with a README, or an unpackaged one that starts to publish,
+        # fails until the lists follow.
+        for manifest in sorted((REPO / "crates").glob("*/Cargo.toml")):
+            crate = manifest.parent.name
+            published = not re.search(
+                r"(?m)^publish\s*=\s*false\s*$", manifest.read_text(encoding="utf-8")
+            )
+            with self.subTest(crate=crate):
+                self.assertEqual(chk.shipped(f"crates/{crate}/README.md"), published, crate)
+
+    def test_unpackaged_crates_are_unpublished(self):
+        for crate in chk.UNPACKAGED_CRATES:
+            with self.subTest(crate=crate):
+                manifest = (REPO / "crates" / crate / "Cargo.toml").read_text(encoding="utf-8")
+                self.assertRegex(manifest, r"(?m)^publish\s*=\s*false\s*$")
 
     def test_excluded_crates_are_unpublished(self):
         # The crates left out are the ones that never ship. If one starts to
@@ -299,6 +349,14 @@ class EndToEnd(unittest.TestCase):
         self.write("CHANGELOG.md", BASE.replace("Closes #10.\n", "Closes #10.\n- **Master.** Closes #14.\n", 1))
         self.base = self.commit("master moves on")
         self.assertEqual(self.main(head, "--author", "someone"), 1)
+
+    def test_a_bundled_sample_alone_needs_an_entry_or_the_label(self):
+        # The acceptance case of #2226: the .vsix ships the samples, so a PR
+        # that only changes one fails without an entry, and the label passes.
+        self.write("extension/samples/x", "a sample\n")
+        head = self.commit("sample")
+        self.assertEqual(self.main(head, "--author", "someone"), 1)
+        self.assertEqual(self.main(head, "--author", "someone", "--labels", json.dumps(["no-changelog"])), 0)
 
     def test_a_bad_labels_argument_is_an_error(self):
         head = self.commit_code()

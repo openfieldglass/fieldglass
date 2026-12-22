@@ -448,6 +448,7 @@ impl ColorTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::colormap::RampOrder;
 
     fn parse(text: &str) -> ColorTable {
         parse_cpt(text).unwrap_or_else(|e| panic!("{e}"))
@@ -508,7 +509,7 @@ mod tests {
         assert_eq!(&lut[128 * 3..129 * 3], &[255, 0, 0]);
         let colormap = table.to_colormap("bands", "Bands");
         assert_eq!(
-            colormap.lut(false),
+            colormap.lut(RampOrder::Forward),
             lut,
             "the colormap paints the same table"
         );

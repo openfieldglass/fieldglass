@@ -29,6 +29,7 @@
 //! text they refer to passes the budget while the file stays small enough to
 //! build in a test.
 
+use fieldglass::Selection;
 use fieldglass::Session;
 use fieldglass_core::array::{ArrayError, AttributeValue, attribute};
 use fieldglass_netcdf::{AttributesNotRead, FieldglassError, NetcdfReader};
@@ -600,7 +601,7 @@ fn assert_time_not_dated(session: &Session, why: &str) {
         .decode_line(
             temperature,
             0,
-            &[0, 0, 0],
+            &first_steps(session, temperature, &[0]),
             &fieldglass::DecodeOptions::default(),
         )
         .expect("a line through time");
@@ -1278,4 +1279,10 @@ fn temperature_note(session: &Session) -> Option<String> {
         .into_iter()
         .find(|v| v.name == "temperature")
         .and_then(|v| v.attributes_not_read)
+}
+
+/// Every axis of `variable` but the `drawn` ones held at its first step.
+fn first_steps(session: &Session, variable: u32, drawn: &[u32]) -> Selection {
+    let dims = &session.variables()[variable as usize].dims;
+    Selection::from_indices(dims, drawn, &vec![0; dims.len()]).expect("one index per axis")
 }

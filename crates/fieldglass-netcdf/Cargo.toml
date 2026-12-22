@@ -11,6 +11,9 @@ readme      = "README.md"
 keywords    = ["netcdf", "hdf5", "meteorology", "weather", "science"]
 categories  = ["science", "parser-implementations"]
 
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 # The CCSDS 121.0 decoder and libsz framing behind the HDF5 szip filter (id 4,
 # #421). A codec crate with no workspace dependencies, so this adds exactly one

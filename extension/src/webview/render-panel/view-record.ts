@@ -35,7 +35,7 @@ import type {
   ViewSelection as SpecSelection,
   ViewSpec,
 } from "../../api.generated";
-import { isWorldProjection } from "./shared";
+import { isWorldProjection, type MapDefaults } from "./shared";
 
 /** The record version this build writes and reads. */
 export const VIEW_RECORD_VERSION = 1;
@@ -63,8 +63,18 @@ export type SavedFingerprint = Record<string, unknown>;
  *  ({@link dimensionKeys}): the map's two axes (`y`, `x`) and the index on
  *  every dimension, the map's own included. */
 export type ViewSelection =
-  | { kind: "message"; index: number; key: SavedFingerprint | null }
+  | { kind: "message"; index: number; key: SavedFingerprint | null; group?: SavedGroup }
   | { kind: "variable"; variable: string; y: string; x: string; indices: Record<string, number> };
+
+/** The GRIB group a message was drawn from in the editor (#2293), and where
+ *  its sliders stood: Rust's `MessageGroup.id` and, by dimension kind
+ *  (`level`, `forecast`, `member`, `reference_time`), the position along it.
+ *  The message is found by its identity (`key`), never by these: a group's
+ *  id may differ in another build, and its positions in a changed file. */
+export interface SavedGroup {
+  id: string;
+  at: Record<string, number>;
+}
 
 /** A layer's toggle and style. */
 export interface SavedLayer {
@@ -163,10 +173,19 @@ export interface ViewRecord {
        *  it: a picked pair is kept when the page moves to another message on
        *  its grid (#1048). */
       picked?: boolean;
+      /** A picked pair a group step left with no message at the map's step
+       *  (#2293): the map message it was last drawn at. Its arrows are
+       *  hidden until a step it has a message at, after a reload too. */
+      heldAt?: number;
       /** The V component, by index and identity, as `compare.fieldB`. */
       v?: string;
       vKey?: SavedFingerprint;
       spacing?: string;
+      /** The frame picked for a pair whose file does not plainly state one,
+       *  `earth_relative` or `grid_relative` (#2199); none for the pair's
+       *  own. Kept by the panel across a rebuild and a reload, and not yet
+       *  part of a shared view. */
+      frame?: string;
       color?: string;
       colorUserSet?: boolean;
       width?: string;
@@ -192,6 +211,10 @@ export interface ViewRecord {
     pausedRange?: number[];
     pausedPage?: number;
     focusAfterPick?: boolean;
+    /** A difference with another open map that Compare With… chose (#1070):
+     *  the operation, the host's name for that map, and the words the page
+     *  names it by. Not part of a view: it names a panel, not a file. */
+    compareWith?: { op: string; view: string; caption: string };
   };
 }
 
@@ -389,7 +412,8 @@ export function readSelection(v: unknown): ViewSelection | undefined {
   if (!isObj(v)) return undefined;
   if (v.kind === "message") {
     if (!isIndex(v.index)) return undefined;
-    return { kind: "message", index: v.index, key: readFingerprint(v.key) ?? null };
+    const group = readGroup(v.group);
+    return { kind: "message", index: v.index, key: readFingerprint(v.key) ?? null, ...(group ? { group } : {}) };
   }
   if (v.kind === "variable") {
     if (typeof v.variable !== "string" || typeof v.y !== "string" || typeof v.x !== "string") return undefined;
@@ -402,6 +426,18 @@ export function readSelection(v: unknown): ViewSelection | undefined {
     return { kind: "variable", variable: v.variable, y: v.y, x: v.x, indices };
   }
   return undefined;
+}
+
+/** A saved group, or nothing when it is not a well-formed one: a position
+ *  that is not an index is a group left out, not read as 0. */
+function readGroup(v: unknown): SavedGroup | undefined {
+  if (!isObj(v) || typeof v.id !== "string" || v.id === "" || !isObj(v.at)) return undefined;
+  const at: Record<string, number> = {};
+  for (const [k, n] of Object.entries(v.at)) {
+    if (!isIndex(n)) return undefined;
+    setKey(at, k, n);
+  }
+  return { id: v.id, at };
 }
 
 /** Read a saved state as a record of this version.
@@ -435,14 +471,24 @@ export function readViewRecord(raw: unknown, variables?: readonly RecordVariable
 
 /** The names a selection keys `variable`'s dimensions by, in order: each
  *  dimension's own name, and for a dimension a variable uses more than once
- *  (a covariance matrix's `(x, x)`), `name#2`, `name#3` for its later uses,
- *  so each position has a name of its own. */
+ *  (a covariance matrix's `(x, x)`), the first of `name#2`, `name#3`, … for
+ *  each later use that is no dimension's own name and no earlier key, so each
+ *  position has a name of its own: `d, d, d#2` are keyed `d, d#3, d#2`. The
+ *  Rust `Selection` keys them by the same rule (#1075). */
 export function dimensionKeys(variable: RecordVariable): string[] {
-  const seen = new Map<string, number>();
+  const own = new Set(variable.dims.map((d) => d.name));
+  const taken = new Set<string>();
+  const uses = new Map<string, number>();
   return variable.dims.map((d) => {
-    const n = (seen.get(d.name) ?? 0) + 1;
-    seen.set(d.name, n);
-    return n === 1 ? d.name : `${d.name}#${n}`;
+    const n = (uses.get(d.name) ?? 0) + 1;
+    uses.set(d.name, n);
+    let key = d.name;
+    for (let k = n; n > 1; k++) {
+      key = `${d.name}#${k}`;
+      if (!own.has(key) && !taken.has(key)) break;
+    }
+    taken.add(key);
+    return key;
   });
 }
 
@@ -489,6 +535,22 @@ export function shareableView(record: ViewRecord): ViewRecord {
   const out = { ...record };
   delete out.page;
   return out;
+}
+
+/** The view a page with none of its own starts from (#1062): the user's
+ *  default projection and overlays, restored as a saved view is, so a
+ *  setting reaches every control a saved choice would. `null` when every
+ *  setting is the page's own default, so nothing changes. */
+export function defaultsRecord(d: MapDefaults | null): ViewRecord | null {
+  if (!d) return null;
+  const record: ViewRecord = { version: VIEW_RECORD_VERSION };
+  if (d.projection !== "source") record.projection = { target: d.projection };
+  const layers: Record<string, SavedLayer> = {};
+  if (d.coastlines) layers.coastline = { on: true };
+  if (d.borders) layers.borders = { on: true };
+  if (d.graticule) layers.graticule = { on: true };
+  if (Object.keys(layers).length > 0) record.overlays = { layers };
+  return record.projection || record.overlays ? record : null;
 }
 
 /** The ViewSpec version this build writes (ADR-0023): Rust's
@@ -698,7 +760,8 @@ export function viewSpecOf(record: ViewRecord, fieldglass: string | null, variab
         : null,
       arrows: v
         ? {
-            on: v.on === true,
+            // A held pair draws no arrows (#2293), so a shared view has none.
+            on: v.on === true && v.heldAt === undefined,
             u: componentSelection(v.u, v.uKey, record.selection),
             v: componentSelection(v.v, v.vKey, record.selection),
             picked: v.picked === true,
@@ -827,6 +890,15 @@ export function recordOfView(spec: ViewSpec, variables?: readonly RecordVariable
   return record;
 }
 
+/** A difference with another map as a page saved it (#1070), or
+ *  `undefined` for anything else. */
+function crossRider(v: unknown): { op: string; view: string; caption: string } | undefined {
+  const c = v as { op?: unknown; view?: unknown; caption?: unknown } | null | undefined;
+  return c && typeof c.op === "string" && typeof c.view === "string" && typeof c.caption === "string"
+    ? { op: c.op, view: c.view, caption: c.caption }
+    : undefined;
+}
+
 /** A state saved before #1065, read into this version's groups. Its keys
  *  were the controls' own, at the top level. */
 function fromLegacy(s: Obj, variables?: readonly RecordVariable[]): ViewRecord {
@@ -900,6 +972,7 @@ function fromLegacy(s: Obj, variables?: readonly RecordVariable[]): ViewRecord {
       pausedRange: Array.isArray(s.pausedRange) ? (s.pausedRange as number[]) : undefined,
       pausedPage: typeof s.pausedPage === "number" ? s.pausedPage : undefined,
       focusAfterPick: bool(s.focusAfterPick),
+      compareWith: crossRider(s.compareWith),
     }),
   };
   // The slice was held by position, with the variable's name beside it

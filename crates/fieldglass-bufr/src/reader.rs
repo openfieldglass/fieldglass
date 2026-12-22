@@ -2,6 +2,7 @@
 //! expansion, and section 4's subsets.
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::sync::{Arc, OnceLock};
 
 use fieldglass_core::bytes::{FileCursor, find_forward, read_at, read_head};
@@ -154,10 +155,15 @@ impl<S: ByteSource> BufrReader<S> {
     /// [`Message::description`]), a master table other than 0, a sequence
     /// the tables don't define or can't expand, a replication the list
     /// doesn't complete, or a size past [`MAX_NESTING`](crate::MAX_NESTING) or
-    /// [`MAX_EXPANDED_DESCRIPTORS`](crate::MAX_EXPANDED_DESCRIPTORS).
+    /// [`MAX_EXPANDED_DESCRIPTORS`](crate::MAX_EXPANDED_DESCRIPTORS). A
+    /// message the scan refused for [`MAX_SCAN_DESCRIPTORS`] fails with that
+    /// refusal, without being expanded again, and each call visits at most
+    /// [`MAX_SCAN_DESCRIPTORS`] descriptors, Table D sequences included, as
+    /// many as the scan could have spent on the message.
     ///
     /// A message whose list expands may still be refused: an element its
-    /// tables don't define, or an operator this reader doesn't apply. The
+    /// tables don't define, an element its tables or operators make wider
+    /// than this reader reads, or an operator this reader doesn't apply. The
     /// expansion is returned, and [`Message::refusal`] says why it can't be
     /// decoded.
     ///
@@ -180,11 +186,7 @@ impl<S: ByteSource> BufrReader<S> {
         let Some(lookup) = lookup(identification, message.file_tables.as_deref()) else {
             return Err(located(master_table_refusal(identification).to_error()));
         };
-        // Only the scan is bounded for the whole file.
-        let mut unbounded = u64::MAX;
-        expand::expand(descriptors, lookup, &mut unbounded)
-            .map(|(expansion, _)| expansion)
-            .map_err(|refusal| located(refusal.to_error()))
+        expand_listed(message, descriptors, lookup).map_err(|refusal| located(refusal.to_error()))
     }
 
     /// Subset `subset` of message `index`, counting both from 0: one
@@ -206,15 +208,97 @@ impl<S: ByteSource> BufrReader<S> {
     /// An error when the message has a [`refusal`](Message::refusal), when
     /// `subset` is not below its subset count
     /// ([`FieldglassError::OutOfRange`]), and when its data can't be read:
-    /// section 4 ends inside a subset, an operator gives an element a width
-    /// the reader can't read, a compressed message's subsets disagree on a
-    /// delayed replication count (malformed), or the replications resolve
-    /// past [`MAX_SUBSET_DESCRIPTORS`](crate::MAX_SUBSET_DESCRIPTORS) or
+    /// section 4 ends inside a subset, an operator or a file's tables give
+    /// an element a width the reader can't read, a compressed message's
+    /// subsets disagree on a delayed replication count (malformed), or the
+    /// replications resolve past
+    /// [`MAX_SUBSET_DESCRIPTORS`](crate::MAX_SUBSET_DESCRIPTORS) or
     /// [`MAX_MESSAGE_DESCRIPTORS`](crate::MAX_MESSAGE_DESCRIPTORS). In an
     /// uncompressed message, a subset after one that can't be read can't be
     /// found, and fails with that subset's cause. In a compressed one, a
     /// fault found by the check fails every subset.
     pub fn subset(&self, index: usize, subset: usize) -> Result<Subset, FieldglassError> {
+        let prepared = self.prepare(index)?;
+        if subset >= prepared.count {
+            return Err(FieldglassError::OutOfRange {
+                index: subset,
+                bound: prepared.count,
+            });
+        }
+        let data = prepared.data;
+        let walked = match self.walked[index].get() {
+            Some(walked) => walked,
+            None => {
+                let bytes = read_at(&self.source, data.start, checked(data.len)?)?;
+                self.walked[index].get_or_init(|| prepared.walk(&bytes))
+            }
+        };
+        match walked {
+            Walked::Compressed(shared) => {
+                let bytes = read_at(&self.source, data.start, checked(data.len)?)?;
+                prepared.compressed(&bytes, shared, subset)
+            }
+            Walked::Uncompressed(starts) => {
+                let (start, end) = prepared.span(starts, subset)?;
+                let first = start / 8;
+                let bytes = read_at(
+                    &self.source,
+                    data.start + first,
+                    checked(end.div_ceil(8) - first)?,
+                )?;
+                prepared.uncompressed(&bytes, start % 8, starts, subset)
+            }
+        }
+    }
+
+    /// Every subset of message `index`, in order, handed to `each` with its
+    /// index: what [`subset`](Self::subset) answers for each, from one read
+    /// of section 4.
+    ///
+    /// Reading a whole message with [`subset`](Self::subset) takes section
+    /// 4 from the source once per subset, so a compressed message of many
+    /// subsets costs the square of its size. This reads it once, then
+    /// decodes each subset from those bytes. It still walks every
+    /// descriptor once per subset, which
+    /// [`MAX_MESSAGE_DESCRIPTORS`](crate::MAX_MESSAGE_DESCRIPTORS) bounds.
+    ///
+    /// Stops at the first subset that can't be read, with the error
+    /// [`subset`](Self::subset) gives for it; the subsets before it have
+    /// been handed to `each`. Fails before any subset for the errors
+    /// [`subset`](Self::subset) gives a whole message: a
+    /// [`refusal`](Message::refusal), and sections that weren't read. A
+    /// message of no subsets hands over none. `each` stops the read early by
+    /// answering [`ControlFlow::Break`], and the call then succeeds.
+    pub fn each_subset(
+        &self,
+        index: usize,
+        mut each: impl FnMut(usize, Subset) -> ControlFlow<()>,
+    ) -> Result<(), FieldglassError> {
+        let prepared = self.prepare(index)?;
+        let data = prepared.data;
+        let bytes = read_at(&self.source, data.start, checked(data.len)?)?;
+        let walked = self.walked[index].get_or_init(|| prepared.walk(&bytes));
+        for subset in 0..prepared.count {
+            let read = match walked {
+                Walked::Compressed(shared) => prepared.compressed(&bytes, shared, subset)?,
+                Walked::Uncompressed(starts) => {
+                    let (start, end) = prepared.span(starts, subset)?;
+                    let first = checked(start / 8)?;
+                    let last = checked(end.div_ceil(8))?.min(bytes.len());
+                    prepared.uncompressed(&bytes[first..last], start % 8, starts, subset)?
+                }
+            };
+            if each(subset, read).is_break() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// What reading any of message `index`'s subsets needs: the checks
+    /// [`subset`](Self::subset) makes of the whole message, its tables and
+    /// expansion, and where section 4's data is.
+    fn prepare(&self, index: usize) -> Result<Prepared<'_>, FieldglassError> {
         let message = self.message(index)?;
         let located = |e: FieldglassError| {
             e.at(FieldglassErrorLocation::message(index).at_offset(message.offset))
@@ -231,13 +315,6 @@ impl<S: ByteSource> BufrReader<S> {
                 "sections 1 to 4 were not read".into(),
             )));
         };
-        let count = usize::from(description.subset_count);
-        if subset >= count {
-            return Err(FieldglassError::OutOfRange {
-                index: subset,
-                bound: count,
-            });
-        }
         // A message with no refusal names master table 0, and its
         // descriptors expand: `content_refusal` found nothing.
         let (Some(lookup), Some(descriptors)) = (
@@ -248,48 +325,86 @@ impl<S: ByteSource> BufrReader<S> {
                 "section 3 was not read".into(),
             )));
         };
-        let mut unbounded = u64::MAX;
-        let (expansion, _) = expand::expand(descriptors, lookup, &mut unbounded)
+        let expansion = expand_listed(message, descriptors, lookup)
             .map_err(|refusal| located(refusal.to_error()))?;
-        // Section 4's data, after its four-octet header.
-        let data = ByteRange::new(data.start + 4, data.len.saturating_sub(4));
-        let walked = match self.walked[index].get() {
-            Some(walked) => walked,
-            None => {
-                let bytes = read_at(&self.source, data.start, checked(data.len)?)?;
-                let found = if description.compressed {
-                    Walked::Compressed(check_compressed(&bytes, &expansion, lookup, count))
-                } else {
-                    Walked::Uncompressed(find_starts(&bytes, &expansion, lookup, count))
-                };
-                self.walked[index].get_or_init(|| found)
-            }
+        Ok(Prepared {
+            index,
+            offset: message.offset,
+            lookup,
+            expansion,
+            compressed: description.compressed,
+            count: usize::from(description.subset_count),
+            // Section 4's data, after its four-octet header.
+            data: ByteRange::new(data.start + 4, data.len.saturating_sub(4)),
+        })
+    }
+}
+
+/// What [`BufrReader::prepare`] found: a message whose subsets can be read.
+struct Prepared<'t> {
+    index: usize,
+    offset: u64,
+    lookup: Lookup<'t>,
+    expansion: Expansion,
+    compressed: bool,
+    count: usize,
+    /// Section 4's data, after its header.
+    data: ByteRange,
+}
+
+impl Prepared<'_> {
+    /// `e`, located at the message.
+    fn located(&self, e: FieldglassError) -> FieldglassError {
+        e.at(FieldglassErrorLocation::message(self.index).at_offset(self.offset))
+    }
+
+    /// The first walk of section 4's data, `bytes`, which
+    /// `BufrReader::walked` keeps.
+    fn walk(&self, bytes: &[u8]) -> Walked {
+        if self.compressed {
+            Walked::Compressed(check_compressed(
+                bytes,
+                &self.expansion,
+                self.lookup,
+                self.count,
+            ))
+        } else {
+            Walked::Uncompressed(find_starts(bytes, &self.expansion, self.lookup, self.count))
+        }
+    }
+
+    /// Subset `subset` of a compressed message, from section 4's data,
+    /// `bytes`, whole.
+    fn compressed(
+        &self,
+        bytes: &[u8],
+        shared: &Shared,
+        subset: usize,
+    ) -> Result<Subset, FieldglassError> {
+        if let Some(refusal) = &shared.failure {
+            return Err(self.located(subset_error(subset, &refusal.reason, refusal)));
+        }
+        let layout = Layout::Compressed {
+            subsets: self.count as u64,
+            subset: subset as u64,
+            check: false,
         };
-        let starts = match walked {
-            Walked::Uncompressed(starts) => starts,
-            Walked::Compressed(shared) => {
-                if let Some(refusal) = &shared.failure {
-                    return Err(located(subset_error(subset, &refusal.reason, refusal)));
-                }
-                let bytes = read_at(&self.source, data.start, checked(data.len)?)?;
-                let layout = Layout::Compressed {
-                    subsets: count as u64,
-                    subset: subset as u64,
-                    check: false,
-                };
-                // Each subset before this one walks as far.
-                let spent = shared.walk.saturating_mul(subset as u64);
-                return Decoder::new(&bytes, 0, layout, lookup, spent)
-                    .subset::<true>(&expansion)
-                    .map_err(|refusal| located(subset_error(subset, &refusal.reason, &refusal)));
-            }
-        };
-        let Some(&(start, spent)) = starts.at.get(subset) else {
+        // Each subset before this one walks as far.
+        let spent = shared.walk.saturating_mul(subset as u64);
+        Decoder::new(bytes, 0, layout, self.lookup, spent)
+            .subset::<true>(&self.expansion)
+            .map_err(|refusal| self.located(subset_error(subset, &refusal.reason, &refusal)))
+    }
+
+    /// Where subset `subset` of an uncompressed message starts and ends, in
+    /// bits from the start of section 4's data, or why it can't be found.
+    fn span(&self, starts: &Starts, subset: usize) -> Result<(u64, u64), FieldglassError> {
+        let Some(&(start, _)) = starts.at.get(subset) else {
             let (failed, refusal) = starts
                 .failure
                 .as_ref()
                 .expect("a subset is missing only after one that failed");
-            return Err(located(subset_error(
+            return Err(self.located(subset_error(
                 subset,
                 &format!(
                     "it comes after subset {failed}, which can't be read: {}",
@@ -303,17 +418,24 @@ impl<S: ByteSource> BufrReader<S> {
         let end = match (starts.at.get(subset + 1), starts.end) {
             (Some(&(next, _)), _) => next,
             (None, Some(end)) if starts.failure.is_none() => end,
-            _ => data.len * 8,
+            _ => self.data.len * 8,
         };
-        let first = start / 8;
-        let bytes = read_at(
-            &self.source,
-            data.start + first,
-            checked(end.div_ceil(8) - first)?,
-        )?;
-        Decoder::new(&bytes, start % 8, Layout::Uncompressed, lookup, spent)
-            .subset::<true>(&expansion)
-            .map_err(|refusal| located(subset_error(subset, &refusal.reason, &refusal)))
+        Ok((start, end))
+    }
+
+    /// Subset `subset` of an uncompressed message, from `bytes`, the octets
+    /// its [`span`](Self::span) covers, starting `at` bits into the first.
+    fn uncompressed(
+        &self,
+        bytes: &[u8],
+        at: u64,
+        starts: &Starts,
+        subset: usize,
+    ) -> Result<Subset, FieldglassError> {
+        let spent = starts.at.get(subset).map_or(0, |&(_, spent)| spent);
+        Decoder::new(bytes, at, Layout::Uncompressed, self.lookup, spent)
+            .subset::<true>(&self.expansion)
+            .map_err(|refusal| self.located(subset_error(subset, &refusal.reason, &refusal)))
     }
 }
 
@@ -539,8 +661,8 @@ impl Scan {
             }
         };
         let named = Origin::text(
-            identification.center,
-            identification.sub_center,
+            identification.centre,
+            identification.sub_centre,
             identification.local_table_version,
         );
         message.refusal = refusal.map(|mut refusal| {
@@ -551,14 +673,40 @@ impl Scan {
     }
 }
 
+/// Expand `message`'s `descriptors` with `lookup` again, after the scan.
+///
+/// A message the scan refused for its budget is refused so again at once,
+/// since its expansion may be one that takes far longer than a scan would
+/// spend on it. Any other expansion is bounded by a budget of its own,
+/// [`MAX_SCAN_DESCRIPTORS`] visits, which is no less than the scan gave it,
+/// so a list the scan expanded expands again. Past that bound, the message's
+/// refusal is returned, which the scan must have listed, or the scan's
+/// refusal when it listed none.
+fn expand_listed(
+    message: &Message,
+    descriptors: &[Descriptor],
+    lookup: Lookup<'_>,
+) -> Result<Expansion, Refusal> {
+    let spent = expand::scan_budget_spent();
+    if message.refusal.as_ref() == Some(&spent) {
+        return Err(spent);
+    }
+    let mut budget = MAX_SCAN_DESCRIPTORS;
+    match expand::expand(descriptors, lookup, &mut budget) {
+        Ok((expansion, _)) => Ok(expansion),
+        Err(_) if budget == 0 => Err(message.refusal.clone().unwrap_or(spent)),
+        Err(refusal) => Err(refusal),
+    }
+}
+
 /// Where a message's descriptors are looked up: the master table version
 /// it uses, the bundled local table it names, and `file`, the file's own
 /// tables it reads with. `None` for a master table other than 0.
 fn lookup<'t>(identification: &Identification, file: Option<&'t FileTables>) -> Option<Lookup<'t>> {
     let version = identification.master_table_version_used()?;
-    let (center, sub_center, local_version) = (
-        identification.center,
-        identification.sub_center,
+    let (centre, sub_centre, local_version) = (
+        identification.centre,
+        identification.sub_centre,
         identification.local_table_version,
     );
     Some(Lookup {
@@ -566,11 +714,11 @@ fn lookup<'t>(identification: &Identification, file: Option<&'t FileTables>) -> 
         local: tables::local_table(
             identification.master_table_version,
             local_version,
-            center,
-            sub_center,
+            centre,
+            sub_centre,
         ),
         file,
-        origin: Origin::Named(center, sub_center, local_version),
+        origin: Origin::Named(centre, sub_centre, local_version),
     })
 }
 
@@ -900,8 +1048,8 @@ fn identification(s: &[u8], edition: u8) -> Identification {
     if edition == 3 {
         Identification {
             master_table: s[3],
-            sub_center: u16::from(s[4]),
-            center: u16::from(s[5]),
+            sub_centre: u16::from(s[4]),
+            centre: u16::from(s[5]),
             update_sequence: s[6],
             has_local_section: s[7] & 0x80 != 0,
             data_category: s[8],
@@ -921,8 +1069,8 @@ fn identification(s: &[u8], edition: u8) -> Identification {
     } else {
         Identification {
             master_table: s[3],
-            center: u16::from_be_bytes([s[4], s[5]]),
-            sub_center: u16::from_be_bytes([s[6], s[7]]),
+            centre: u16::from_be_bytes([s[4], s[5]]),
+            sub_centre: u16::from_be_bytes([s[6], s[7]]),
             update_sequence: s[8],
             has_local_section: s[9] & 0x80 != 0,
             data_category: s[10],
@@ -964,4 +1112,145 @@ fn u24(b: &[u8]) -> u32 {
 /// A section length, at most three octets, as a `usize`.
 fn checked(len: u64) -> Result<usize, FieldglassError> {
     fieldglass_core::bytes::checked_usize(len, "BUFR section length")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every committed fixture, by name.
+    const FIXTURES: &[(&str, &[u8])] = &[
+        (
+            "compressed",
+            include_bytes!("../tests/fixtures/compressed.bufr"),
+        ),
+        (
+            "divergences",
+            include_bytes!("../tests/fixtures/divergences.bufr"),
+        ),
+        (
+            "dwd_local",
+            include_bytes!("../tests/fixtures/dwd_local.bufr"),
+        ),
+        (
+            "dwd_synop",
+            include_bytes!("../tests/fixtures/dwd_synop.bufr"),
+        ),
+        (
+            "dwd_temp",
+            include_bytes!("../tests/fixtures/dwd_temp.bufr"),
+        ),
+        (
+            "ecmwf_local",
+            include_bytes!("../tests/fixtures/ecmwf_local.bufr"),
+        ),
+        (
+            "ecmwf_tc_ensemble",
+            include_bytes!("../tests/fixtures/ecmwf_tc_ensemble.bufr"),
+        ),
+        (
+            "ecmwf_tc_tracks",
+            include_bytes!("../tests/fixtures/ecmwf_tc_tracks.bufr"),
+        ),
+        (
+            "edition3_structure",
+            include_bytes!("../tests/fixtures/edition3_structure.bufr"),
+        ),
+        ("ncep_dx", include_bytes!("../tests/fixtures/ncep_dx.bufr")),
+        (
+            "operators",
+            include_bytes!("../tests/fixtures/operators.bufr"),
+        ),
+        (
+            "replications",
+            include_bytes!("../tests/fixtures/replications.bufr"),
+        ),
+        (
+            "synop_compressed",
+            include_bytes!("../tests/fixtures/synop_compressed.bufr"),
+        ),
+    ];
+
+    /// What `subset` answers for each subset of message `index`, in order,
+    /// up to and including the first error.
+    fn one_by_one(reader: &BufrReader, index: usize) -> (Vec<Subset>, Option<String>) {
+        let count = reader.messages()[index]
+            .description()
+            .map_or(0, |d| usize::from(d.subset_count()));
+        let mut read = Vec::new();
+        for subset in 0..count.max(1) {
+            match reader.subset(index, subset) {
+                Ok(s) => read.push(s),
+                Err(FieldglassError::OutOfRange { .. }) if count == 0 => break,
+                Err(e) => return (read, Some(e.to_string())),
+            }
+        }
+        (read, None)
+    }
+
+    /// `each_subset` hands over exactly what `subset` answers for every
+    /// subset of every message, and fails where `subset` first fails, with
+    /// its error, over every committed fixture: compressed and not, local
+    /// tables, DX tables messages and refused messages.
+    #[test]
+    fn each_subset_reads_what_subset_reads_in_every_fixture() {
+        let mut subsets = 0;
+        for (name, bytes) in FIXTURES {
+            // Fresh readers, so neither call finds the other's first walk.
+            let one = BufrReader::from_bytes(bytes.to_vec()).unwrap();
+            let all = BufrReader::from_bytes(bytes.to_vec()).unwrap();
+            for index in 0..one.message_count() {
+                let (expected, failed) = one_by_one(&one, index);
+                let mut got = Vec::new();
+                let result = all.each_subset(index, |at, s| {
+                    assert_eq!(at, got.len(), "{name} message {index}: in order");
+                    got.push(s);
+                    ControlFlow::Continue(())
+                });
+                assert_eq!(got, expected, "{name} message {index}");
+                assert_eq!(
+                    result.err().map(|e| e.to_string()),
+                    failed,
+                    "{name} message {index}"
+                );
+                subsets += got.len();
+            }
+        }
+        // The fixtures hold this many readable subsets; a reader that read
+        // none would pass the comparison above.
+        assert!(subsets > 100, "only {subsets} subsets read");
+    }
+
+    /// `Break` stops the read after the subset it answered for, and the
+    /// call succeeds.
+    #[test]
+    fn each_subset_stops_where_it_is_told_to() {
+        // The compressed SYNOP holds several subsets in one message.
+        let reader = BufrReader::from_bytes(FIXTURES[12].1.to_vec()).unwrap();
+        let count = reader.messages()[0].description().unwrap().subset_count();
+        assert!(count > 2, "{count}");
+        let mut seen = Vec::new();
+        reader
+            .each_subset(0, |at, _| {
+                seen.push(at);
+                if at == 1 {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })
+            .unwrap();
+        assert_eq!(seen, [0, 1]);
+    }
+
+    /// A message past the end is `OutOfRange`, as `subset` says.
+    #[test]
+    fn each_subset_of_a_message_past_the_end_is_out_of_range() {
+        let reader = BufrReader::from_bytes(FIXTURES[3].1.to_vec()).unwrap();
+        let past = reader.message_count();
+        let e = reader
+            .each_subset(past, |_, _| panic!("no subset"))
+            .unwrap_err();
+        assert!(matches!(e, FieldglassError::OutOfRange { .. }), "{e}");
+    }
 }

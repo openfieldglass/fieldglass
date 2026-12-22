@@ -11,6 +11,7 @@
 use std::error::Error as _;
 use std::path::Path;
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Error, FieldglassError, PrefetchedObjects, Session};
 
 const GRIB2: &str = "../fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2";
@@ -100,7 +101,8 @@ fn a_damaged_data_section_says_where_and_keeps_the_reader_error() {
 }
 
 /// A message whose §5 cannot be read is refused at open, naming the message
-/// and the section the scan was in.
+/// and the section the scan was in, at the byte where that section starts
+/// (#2004: the place a `grib2.section.length` finding covers).
 #[test]
 fn a_damaged_section_at_open_names_the_message_and_section() {
     let one = std::fs::read(GRIB2).expect("the fixture");
@@ -114,11 +116,9 @@ fn a_damaged_section_at_open_names_the_message_and_section() {
     assert_eq!(err.code(), "decode", "{err:?}");
     let location = err.location().expect("says where");
     assert_eq!(location.message_index, Some(1));
-    assert_eq!(
-        location.section, None,
-        "the header did not parse: {location:?}"
-    );
-    assert_eq!(location.byte_offset, Some(one.len() as u64), "{location:?}");
+    assert_eq!(location.section, Some(5), "{location:?}");
+    assert_eq!(location.byte_offset, Some(drs as u64), "{location:?}");
+    assert_eq!(err.rule(), Some("grib2.section.length"));
 }
 
 /// A valid message in a template Fieldglass does not decode to a grid is
@@ -253,7 +253,8 @@ fn a_read_short_of_chunks_names_them_and_succeeds_once_given() {
         .find(|v| v.dims.len() >= 2)
         .expect("a 2-D variable");
     let (y, x) = (var.dims.len() - 2, var.dims.len() - 1);
-    let fixed = vec![0; var.dims.len()];
+    let fixed = Selection::from_indices(&var.dims, &[y as u32, x as u32], &vec![0; var.dims.len()])
+        .expect("one index per axis");
     let decode = |s: &Session| {
         s.decode_slice(
             var.index,

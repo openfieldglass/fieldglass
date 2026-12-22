@@ -56,6 +56,12 @@ pub enum Error {
         /// Empty when read from an error written before it existed.
         #[serde(default)]
         location: ErrorLocation,
+        /// The [`id`](crate::Rule::id) of the rule this refusal cites, to
+        /// look up in [`rules`](crate::rules), or `null` when the refusal
+        /// cites none.
+        #[serde(default)]
+        #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+        rule: Option<RuleId>,
         /// The reader's error itself, for
         /// [`source`](std::error::Error::source). Not on the wire: a host
         /// carries [`detail`](Self::Decode::detail) and its own `cause`.
@@ -369,6 +375,40 @@ impl std::fmt::Display for ErrorLocation {
     }
 }
 
+/// The id of the rule a `decode` error cites ([`Error::rule`]), which
+/// crosses to a host as a plain string. How it is held is private, so it can
+/// change.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+#[non_exhaustive]
+// Boxed, one pointer wide, so `Error` stays within clippy's 128-byte
+// `result_large_err` limit, where a `String` or a `Box<str>` would not.
+#[allow(
+    clippy::box_collection,
+    reason = "one pointer wide keeps `Error` small"
+)]
+pub struct RuleId(Box<String>);
+
+impl RuleId {
+    /// The id, as [`Rule::id`](crate::Rule::id) gives it.
+    fn new(id: &str) -> Self {
+        Self(Box::new(id.to_string()))
+    }
+
+    /// The id, as [`Error::rule`] returns it.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The id itself, as [`RuleId::as_str`] gives it.
+impl std::fmt::Display for RuleId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// The reader's error behind an [`Error`], kept for
 /// [`source`](std::error::Error::source) (#1072).
 ///
@@ -421,8 +461,9 @@ impl Error {
     ///
     /// A key an earlier release took and this one replaced is refused naming
     /// its replacement: `flipY` (now `orientation`), `bilinear` (now
-    /// `resampling`), `gridRelative` (now `componentFrame`) and `holdB` (now
-    /// `readB`), and a `MessageFilter`'s `shortName` (now `abbreviation`) and
+    /// `resampling`), `gridRelative` (now `componentFrame`), `holdB` (now
+    /// `readB`) and a slice or line request's `sliceIndices` (now
+    /// `selection`), and a `MessageFilter`'s `shortName` (now `abbreviation`) and
     /// `levelType` (now `typeOfLevel`). Any other key is refused as an unknown name, with the
     /// nearest accepted key when one is near. Both hosts word an unknown key
     /// with this, so a key one refuses the other refuses alike.
@@ -434,6 +475,8 @@ impl Error {
             "bilinear" => Some("resampling"),
             "gridRelative" => Some("componentFrame"),
             "holdB" => Some("readB"),
+            // A slice or line request's list of one index per axis (#1075).
+            "sliceIndices" => Some("selection"),
             // `MessageFilter`'s keys (#2053).
             "shortName" => Some("abbreviation"),
             "levelType" => Some("typeOfLevel"),
@@ -453,6 +496,7 @@ impl Error {
         Self::Decode {
             detail: detail.into(),
             location: ErrorLocation::default(),
+            rule: None,
             cause: Cause::default(),
         }
     }
@@ -617,6 +661,17 @@ impl Error {
         }
     }
 
+    /// The [`id`](crate::Rule::id) of the rule a `decode` error's check
+    /// enforces, when the check names one (ADR-0022): the rule the `fatal`
+    /// [`Finding::refused`](crate::Finding::refused) builds from it cites.
+    #[must_use]
+    pub fn rule(&self) -> Option<&str> {
+        match self {
+            Self::Decode { rule, .. } => rule.as_ref().map(RuleId::as_str),
+            _ => None,
+        }
+    }
+
     /// Where in the file this happened, for the codes that can say:
     /// `decode`, `unsupported`, `short_read` and `not_fetched`. Its fields
     /// are `None` where nothing said.
@@ -733,8 +788,20 @@ fn addressing_name(mode: &crate::Addressing) -> &'static str {
     match mode {
         crate::Addressing::Messages => "messages",
         crate::Addressing::Variables => "variables",
+        crate::Addressing::Features => "features",
     }
 }
+
+/// The calls a session addressed by features answers (#1997), as `Session`
+/// names them. A session of another mode refuses one of these, as `called`,
+/// in its Rust or its JavaScript name.
+const FEATURE_CALLS: [&str; 5] = [
+    "report_messages",
+    "report",
+    "report_elements",
+    "feature_types",
+    "points",
+];
 
 /// A `wrong_addressing` error's prose before any hint: what `called` asked
 /// about, and the call to make instead, in a session addressed by `mode`.
@@ -742,7 +809,13 @@ fn addressing_name(mode: &crate::Addressing) -> &'static str {
 /// The match names every mode with no catch-all, so a mode `Addressing`
 /// gains is worded here before this compiles.
 fn addressing_detail(mode: &crate::Addressing, called: &str, instead: Option<&str>) -> String {
+    let features = FEATURE_CALLS
+        .iter()
+        .any(|call| *call == called || javascript_name(call) == called);
     let other = match mode {
+        // A message or variable call asked of reports, which are neither.
+        crate::Addressing::Features => "messages or variables",
+        _ if features => "features",
         crate::Addressing::Messages => "variables",
         crate::Addressing::Variables => "messages",
     };
@@ -753,8 +826,12 @@ fn addressing_detail(mode: &crate::Addressing, called: &str, instead: Option<&st
 }
 
 /// A `Session` method's name as JavaScript spells it: `decode_slice` is
-/// `decodeSlice` (ADR-0006).
+/// `decodeSlice` (ADR-0006). `lonlat` is two words in JavaScript:
+/// `vectors_lonlat` is `vectorsLonLat` (#2201).
 fn javascript_name(rust: &str) -> String {
+    if let Some(stem) = rust.strip_suffix("_lonlat") {
+        return javascript_name(stem) + "LonLat";
+    }
     let mut out = String::with_capacity(rust.len());
     let mut upper = false;
     for c in rust.chars() {
@@ -888,6 +965,7 @@ impl From<FieldglassError> for Error {
     fn from(e: FieldglassError) -> Self {
         // The place is lifted out into `location`, and the error behind it is
         // the source, so neither is said twice (#1072).
+        let rule = e.rule().map(|r| RuleId::new(r.id()));
         let (place, kind) = e.into_parts();
         let location = ErrorLocation::from(place);
         // A short read keeps its shape across the boundary. Folding it into
@@ -931,6 +1009,7 @@ impl From<FieldglassError> for Error {
             other => Self::Decode {
                 detail: other.to_string(),
                 location,
+                rule,
                 cause: Cause(Some(Arc::new(other))),
             },
         }
@@ -1245,9 +1324,10 @@ mod tests {
             "this session is addressed by messages: `renderGrid` was asked about variables; pass \
              a message index"
         );
+        // `null`, not a missing key: indexing a `Value` reads both as `Null`.
         assert_eq!(
-            serde_json::to_value(&js).unwrap()["instead"],
-            serde_json::Value::Null
+            serde_json::to_value(&js).unwrap().get("instead"),
+            Some(&serde_json::Value::Null)
         );
 
         // No call for the question.
@@ -1265,10 +1345,27 @@ mod tests {
         // A mode this build does not know is left as it was, not worded as
         // another (#2144).
         let unknown: Error = serde_json::from_str(
-            r#"{"code":"wrong_addressing","expected":"features","detail":"`x_y` d","called":"x_y"}"#,
+            r#"{"code":"wrong_addressing","expected":"stations","detail":"`x_y` d","called":"x_y"}"#,
         )
         .unwrap();
         assert_eq!(unknown.clone().in_javascript(), unknown);
+
+        // Reports (#1997): a message call asked of them, and a report call
+        // asked of a message stream, each in the API called.
+        let js =
+            Error::wrong_addressing(Addressing::Features, "decode", Some("report")).in_javascript();
+        assert_eq!(
+            js.to_string(),
+            "this session is addressed by features: `decode` addresses messages or \
+             variables; call `report` instead"
+        );
+        let js = Error::wrong_addressing(Addressing::Messages, "report_messages", Some("message"))
+            .in_javascript();
+        assert_eq!(
+            js.to_string(),
+            "this session is addressed by messages: `reportMessages` addresses features; call \
+             `message` instead"
+        );
 
         // A name of one word, or of several, and every other error as it was.
         assert_eq!(javascript_name("variable"), "variable");
@@ -1304,5 +1401,15 @@ mod tests {
         let back: Error = serde_json::from_value(json).expect("deserialize");
         assert_eq!(back, e);
         assert!(e.help().is_some());
+    }
+
+    /// A rule id prints as its string, crosses as one, and hashes as a key.
+    #[test]
+    fn a_rule_id_is_its_string() {
+        let id = RuleId::new("grib2.section.order");
+        assert_eq!(id.to_string(), "grib2.section.order");
+        assert_eq!(serde_json::to_value(&id).unwrap(), "grib2.section.order");
+        let set: std::collections::HashSet<RuleId> = [id.clone(), id].into_iter().collect();
+        assert_eq!(set.len(), 1);
     }
 }

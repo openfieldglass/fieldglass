@@ -1,10 +1,10 @@
-//! A container core detects and no reader here opens: BUFR (#1974), TIFF in
-//! a build without the `geotiff` feature (#1980), and a ZIP archive in one
-//! without `zarr` (#2066). Until BUFR's reader lands (#1991), every way into
-//! a `Session` refuses them as
-//! `unsupported_format` and names what the bytes are, rather than calling
-//! them unknown. With `geotiff`, a TIFF is opened, and eight bytes of one are
-//! a damaged file.
+//! A container core detects and no reader here opens: BUFR in a build
+//! without the `bufr` feature (#1974, #1997), TIFF in one without `geotiff`
+//! (#1980), and a ZIP archive in one without `zarr` (#2066). Every way into
+//! a `Session` refuses them as `unsupported_format` and names what the bytes
+//! are, rather than calling them unknown. With `geotiff`, a TIFF is opened,
+//! and eight bytes of one are a damaged file; with `bufr`, eight bytes of a
+//! BUFR message are a message listed with why it can't be read.
 
 use fieldglass::{Error, Format, Session, detect_from_bytes};
 
@@ -31,9 +31,13 @@ fn the_umbrella_detects_tiff_and_bufr() {
     assert_eq!(detect_from_bytes(ZIP), Format::Zip);
 }
 
-/// What a build refuses: BUFR always, TIFF without `geotiff`.
+/// What a build refuses: BUFR without `bufr`, TIFF without `geotiff`, ZIP
+/// without `zarr`.
 fn refused() -> Vec<&'static [u8]> {
-    let mut refused = vec![BUFR];
+    let mut refused = Vec::new();
+    if cfg!(not(feature = "bufr")) {
+        refused.push(BUFR);
+    }
     if cfg!(not(feature = "geotiff")) {
         refused.push(TIFF);
     }
@@ -45,8 +49,11 @@ fn refused() -> Vec<&'static [u8]> {
 
 #[test]
 fn opening_bytes_with_no_reader_names_the_format() {
-    let detail = refusal(Session::open(BUFR.to_vec()));
-    assert!(detail.contains("BUFR"), "{detail}");
+    #[cfg(not(feature = "bufr"))]
+    {
+        let detail = refusal(Session::open(BUFR.to_vec()));
+        assert!(detail.contains("BUFR"), "{detail}");
+    }
     #[cfg(not(feature = "geotiff"))]
     {
         let detail = refusal(Session::open(TIFF.to_vec()));
@@ -56,6 +63,22 @@ fn opening_bytes_with_no_reader_names_the_format() {
     {
         let detail = refusal(Session::open(ZIP.to_vec()));
         assert!(detail.contains("ZIP archive"), "{detail}");
+    }
+}
+
+/// With a reader, BUFR is read, and a section 0 alone is a message listed
+/// as damaged, from either way in.
+#[cfg(feature = "bufr")]
+#[test]
+fn a_bufr_section_0_alone_is_a_message_listed_as_damaged() {
+    for session in [
+        Session::open(BUFR.to_vec()),
+        Session::open_source(BUFR.to_vec()),
+    ] {
+        let listed = session.unwrap().report_messages().unwrap();
+        assert_eq!(listed.len(), 1);
+        let refusal = listed[0].refusal.as_ref().expect("a refusal");
+        assert_eq!(refusal.error.code(), "decode", "{}", refusal.error);
     }
 }
 

@@ -146,13 +146,28 @@ fn decode(bytes: Vec<u8>) -> (usize, Result<Vec<Option<f64>>, FieldglassError>) 
 }
 
 /// Assert `result` is a refusal naming `needle`, made within the budget.
-fn assert_refused(largest: usize, result: Result<Vec<Option<f64>>, FieldglassError>, needle: &str) {
+fn assert_refused(
+    largest: usize,
+    result: Result<Vec<Option<f64>>, FieldglassError>,
+    needle: &str,
+) -> FieldglassError {
     let err = result.expect_err("a §7 this short cannot fill the stated field");
     assert!(
         largest < REFUSAL_BUDGET,
         "largest allocation {largest} bytes before refusing: {err}"
     );
     assert!(err.to_string().contains(needle), "{err}");
+    err
+}
+
+/// The refusal cites `grib2.data.values`, as every packing's count of values
+/// against the points does (#2004).
+fn cites_data_values(err: &FieldglassError) {
+    assert_eq!(
+        err.rule().map(|r| r.id()),
+        Some("grib2.data.values"),
+        "{err}"
+    );
 }
 
 fn crc32(bytes: &[u8]) -> u32 {
@@ -214,11 +229,11 @@ fn png_ihdr_past_what_its_idat_inflates_to_is_refused_before_its_buffer() {
 #[test]
 fn run_length_codes_short_of_the_grid_are_refused_before_the_field() {
     let (largest, result) = decode(restate(RUN_LENGTH, 8192, 8192, |_| {}, &[1]));
-    assert_refused(
+    cites_data_values(&assert_refused(
         largest,
         result,
         "decoded 1 values but 67108864 were expected",
-    );
+    ));
 }
 
 /// Complex (5.2) with every group-table field zero bits wide: 4 Mi groups
@@ -384,11 +399,11 @@ fn second_order_groups_stated_by_zero_width_tables_are_refused_before_the_tables
         },
         &[],
     ));
-    assert_refused(
+    cites_data_values(&assert_refused(
         largest,
         result,
         "group lengths + SPD reconstruct 2 values but 4194304 are required",
-    );
+    ));
 }
 
 /// Second-order (5.50002), one 8-bit group over the 4 Mi points the fixture's

@@ -5,6 +5,7 @@
 
 #![cfg(all(feature = "geotiff", feature = "netcdf", feature = "render"))]
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
 const GEOTIFF: &[u8] =
@@ -20,7 +21,13 @@ fn a_geotiff_float16_band_is_float16_and_masks_its_sea() {
     assert_eq!(vars.len(), 1, "{vars:?}");
     assert_eq!(vars[0].dtype, "float16");
     let field = session
-        .decode_slice(vars[0].index, 1, 2, &[0, 0, 0], &DecodeOptions::default())
+        .decode_slice(
+            vars[0].index,
+            1,
+            2,
+            &Selection::new(),
+            &DecodeOptions::default(),
+        )
         .expect("decodes");
     assert_eq!((field.ni, field.nj), (64, 48));
     assert_eq!(field.stats.valid_count, 64 * 48 - 1068);
@@ -44,7 +51,13 @@ fn an_hdf5_f2_dataset_is_float16_and_masks_its_fill_value() {
         .find(|v| v.name == "half_chunked_fill")
         .expect("listed");
     let field = session
-        .decode_slice(chunked.index, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(
+            chunked.index,
+            0,
+            1,
+            &Selection::new(),
+            &DecodeOptions::default(),
+        )
         .expect("decodes");
     assert_eq!((field.ni, field.nj), (8, 6));
     assert_eq!(field.stats.valid_count, 48 - 24);

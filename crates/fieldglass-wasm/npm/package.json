@@ -12,11 +12,11 @@
     "wasm",
     "webassembly"
   ],
-  "homepage": "https://github.com/D0ubleD0uble/fieldglass/tree/master/crates/fieldglass-wasm/npm#readme",
-  "bugs": "https://github.com/D0ubleD0uble/fieldglass/issues",
+  "homepage": "https://github.com/openfieldglass/fieldglass/tree/master/crates/fieldglass-wasm/npm#readme",
+  "bugs": "https://github.com/openfieldglass/fieldglass/issues",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/D0ubleD0uble/fieldglass.git",
+    "url": "git+https://github.com/openfieldglass/fieldglass.git",
     "directory": "crates/fieldglass-wasm"
   },
   "license": "MIT OR Apache-2.0",

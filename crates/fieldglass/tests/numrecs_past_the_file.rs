@@ -21,7 +21,15 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Dtype, Session};
+
+/// The selection holding variable `index` of `session` at `at`, one index per
+/// axis by position, the axes at `drawn` left out (#1075).
+fn held_at(session: &Session, index: u32, drawn: &[u32], at: &[u32]) -> Selection {
+    Selection::from_indices(&session.variables()[index as usize].dims, drawn, at)
+        .expect("one index per axis")
+}
 
 // Embedded rather than read at run time: the wasm32-wasip1 run preopens only
 // the working directory and its parent.
@@ -159,11 +167,12 @@ fn reads_of_records_the_file_lacks_are_refused_before_their_ranges_are_built() {
         let (index, lengths) = v(&session);
         assert_eq!(lengths, [60_000_000, 1], "{name}");
 
-        let (peak, slice) = peak_while(|| session.decode_slice(index, 0, 1, &[0, 0], &opts()));
+        let (peak, slice) =
+            peak_while(|| session.decode_slice(index, 0, 1, &Selection::new(), &opts()));
         refused_past_the_file(name, "a slice over every stated record", slice.err());
         assert!(peak < SMALL, "{name}: the refused slice held {peak} bytes");
 
-        let (peak, line) = peak_while(|| session.decode_line(index, 0, &[0, 0], &opts()));
+        let (peak, line) = peak_while(|| session.decode_line(index, 0, &Selection::new(), &opts()));
         refused_past_the_file(name, "a line along every stated record", line.err());
         assert!(peak < SMALL, "{name}: the refused line held {peak} bytes");
 
@@ -187,13 +196,20 @@ fn the_records_the_file_holds_still_draw() {
         let (index, _) = v(&session);
         for (record, want) in [(0, 7.0), (1, -8.0)] {
             let line = session
-                .decode_line(index, 1, &[record, 0], &opts())
+                .decode_line(
+                    index,
+                    1,
+                    &held_at(&session, index, &[1], &[record, 0]),
+                    &opts(),
+                )
                 .unwrap_or_else(|e| panic!("{name} record {record}: {e}"));
             assert_eq!(line.mask, [1], "{name} record {record}");
             assert_eq!(line.stats.min, Some(want), "{name} record {record}");
         }
         assert!(
-            session.decode_line(index, 1, &[2, 0], &opts()).is_err(),
+            session
+                .decode_line(index, 1, &held_at(&session, index, &[1], &[2, 0]), &opts())
+                .is_err(),
             "{name}: record 2 is stated and not there"
         );
     }
@@ -208,13 +224,18 @@ fn assert_draws_records(name: &str, bytes: &[u8], records: u64) {
     assert_eq!(lengths, [records, 1], "{name}: counted from the size");
     for (record, want) in [(0, 7.0), (1, -8.0)].into_iter().take(records as usize) {
         let line = session
-            .decode_line(index, 1, &[record, 0], &opts())
+            .decode_line(
+                index,
+                1,
+                &held_at(&session, index, &[1], &[record, 0]),
+                &opts(),
+            )
             .unwrap_or_else(|e| panic!("{name} record {record}: {e}"));
         assert_eq!(line.mask, [1], "{name} record {record}");
         assert_eq!(line.stats.min, Some(want), "{name} record {record}");
     }
     let line = session
-        .decode_line(index, 0, &[0, 0], &opts())
+        .decode_line(index, 0, &Selection::new(), &opts())
         .unwrap_or_else(|e| panic!("{name}: a line along time: {e}"));
     assert_eq!(line.mask.len() as u64, records, "{name}");
     let axis = session.axis_values(index, 0).expect("the axis exists");

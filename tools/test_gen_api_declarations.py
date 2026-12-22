@@ -258,8 +258,9 @@ class Refusals(unittest.TestCase):
             gen.render({"$defs": {}}, "")
 
 
-def grouped(defs: dict, always: list, fetchplan: list, zarr: list) -> dict:
-    return {"$defs": defs, gen.FEATURE_ROOTS: {"always": always, "fetchplan": fetchplan, "zarr": zarr}}
+def grouped(defs: dict, always: list, fetchplan: list, zarr: list, bufr: list | None = None) -> dict:
+    roots = {"always": always, "fetchplan": fetchplan, "zarr": zarr, "bufr": bufr or []}
+    return {"$defs": defs, gen.FEATURE_ROOTS: roots}
 
 
 OBJ = {"type": "object", "properties": {}, "required": []}
@@ -433,18 +434,20 @@ class TheRepoItself(unittest.TestCase):
     def test_the_default_browser_file_declares_no_planner_or_zarr_type(self):
         # The acceptance item of #1158, read off the files the builds embed:
         # every planner and Zarr name is declared in its feature's file, and
-        # none in the file the default package embeds.
+        # none in the file the default package embeds. BUFR's (#1997) too.
         declared = re.compile(r"^export (?:interface|type) (\w+)", re.M)
         default = set(declared.findall(gen.WASM_OUT.read_text(encoding="utf-8")))
         planner = set(declared.findall(gen.WASM_FEATURE_OUT["fetchplan"].read_text(encoding="utf-8")))
         zarr = set(declared.findall(gen.WASM_FEATURE_OUT["zarr"].read_text(encoding="utf-8")))
         self.assertLessEqual({"PlanItem", "PlanRange", "Query", "SourceSpec", "Dialect", "Expectation"}, planner)
         self.assertEqual({"ChunkRef", "IndexLocation", "InnerChunkRef", "ShardIndexRef", "WindowPlan", "WindowRequest"}, zarr)
-        self.assertEqual(default & (planner | zarr), set())
+        bufr = set(declared.findall(gen.WASM_FEATURE_OUT["bufr"].read_text(encoding="utf-8")))
+        self.assertLessEqual({"ReportMessage", "Report", "ReportElements", "PointFeatures", "PointsRequest"}, bufr)
+        self.assertEqual(default & (planner | zarr | bufr), set())
         self.assertIn("MessageInfo", default)
         # The extension's addon has every type, so it declares all of them.
         extension = set(declared.findall(gen.EXTENSION_OUT.read_text(encoding="utf-8")))
-        self.assertEqual(extension, default | planner | zarr)
+        self.assertEqual(extension, default | planner | zarr | bufr)
 
     def test_every_returned_optional_in_message_info_is_a_present_null(self):
         # The decision this file exists for, read off the real output.

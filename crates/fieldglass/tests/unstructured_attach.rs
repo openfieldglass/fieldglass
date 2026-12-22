@@ -9,6 +9,7 @@
 //! at the same indices, so the CLAT and CLON samples are the positions of the
 //! temperature samples.
 
+use fieldglass::Selection;
 use fieldglass::{CombineOp, DecodeOptions, Placement, Session};
 
 const G2: &str = "../fieldglass-grib2/tests/fixtures/";
@@ -361,7 +362,7 @@ fn a_curvilinear_grid_with_rows_keeps_its_own_shape_by_default() {
             variable.index,
             rank - 2,
             rank - 1,
-            &vec![0; variable.dims.len()],
+            &Selection::new(),
             &DecodeOptions::default(),
         )
         .expect("decodes");
@@ -558,22 +559,28 @@ fn a_same_file_pair_on_another_point_set_places_nothing() {
     );
 }
 
-/// D3: the only CLAT and CLON read in this release are DWD's.
+/// The key decides every pairing, not the center (owner decision on
+/// #2256): a CLAT and CLON that say they are from ECMWF place DWD's field
+/// when all four numbers agree, attached or in the same file.
 #[test]
-fn coordinates_from_another_center_are_refused() {
-    let mut bytes = clat();
-    let s1 = section(&bytes, 1);
-    // §1 octets 6-7, the originating center: ECMWF.
-    bytes[s1 + 5..s1 + 7].copy_from_slice(&98u16.to_be_bytes());
+fn coordinates_from_another_center_place_a_field_whose_key_they_match() {
+    let from_ecmwf = |mut bytes: Vec<u8>| {
+        let s1 = section(&bytes, 1);
+        // §1 octets 6-7, the originating center: ECMWF.
+        bytes[s1 + 5..s1 + 7].copy_from_slice(&98u16.to_be_bytes());
+        bytes
+    };
     let mut session = Session::open(t_2m()).expect("opens");
-    let e = session.attach_grid(bytes.clone()).expect_err("refused");
-    assert_eq!(e.code(), "unsupported", "{e}");
-    // Nor do they pair in the same file.
-    let session = Session::open(concat(&[bytes, clon(), t_2m()])).expect("opens");
-    assert_eq!(
-        session.message(2).expect("message").placement,
-        Placement::GridUnresolved
-    );
+    session
+        .attach_grid(from_ecmwf(clat()))
+        .expect("another center's CLAT attaches");
+    session
+        .attach_grid(from_ecmwf(clon()))
+        .expect("and its CLON");
+    assert_placed(&session, 0);
+    let session =
+        Session::open(concat(&[from_ecmwf(clat()), from_ecmwf(clon()), t_2m()])).expect("opens");
+    assert_placed(&session, 2);
 }
 
 /// What else `attach_grid` refuses, each keeping nothing.
@@ -1094,4 +1101,203 @@ fn a_broken_half_in_the_file_is_passed_over_for_one_attached() {
         .attach_grid(clat())
         .expect("a good CLAT takes the place of the one past a pole");
     assert_placed(&session, 2);
+}
+
+/// `name` with its §3 grid number set to `number`, its reference number to
+/// `reference` and its point count to `points`, one constant for its values.
+fn on_grid(name: &str, number: u32, reference: u8, points: u32) -> Vec<u8> {
+    let mut bytes = constant(name, points, 280.0);
+    // §3.101 after §3's 14-byte header: the shape of the Earth, then the
+    // grid number in three octets and the reference number in one.
+    let s3 = section(&bytes, 3);
+    bytes[s3 + 15..s3 + 18].copy_from_slice(&number.to_be_bytes()[1..]);
+    bytes[s3 + 18] = reference;
+    bytes
+}
+
+/// What message 0 of `bytes` names its grid's model as.
+fn model_of(bytes: Vec<u8>) -> Option<String> {
+    let session = Session::open(bytes).expect("opens");
+    let listed = session.message_listing(0).expect("lists");
+    let grid = listed
+        .unstructured_grid
+        .expect("a §3.101 message names its grid");
+    grid.model
+}
+
+/// #2209: the six ICON grids DWD publishes, each named by its grid number
+/// and the cell count read from section 3 of one CLAT in each model's folder
+/// on opendata.dwd.de on 2026-12-17. A number with another cell count is
+/// another grid and is not named; another point set of a named grid is.
+#[test]
+fn each_icon_grid_dwd_publishes_is_named_by_its_number_and_cell_count() {
+    let t = "icon_d2_t_2m.grib2";
+    for (number, cells, model) in [
+        (26, 2_949_120, "ICON"),
+        (39, 1_310_720, "ICON-EPS"),
+        (47, 542_040, "ICON-D2"),
+        (61, 1_013_404, "ICON-ART-EU"),
+        (62, 768_608, "ICON-EU"),
+        (63, 342_428, "ICON-EU-EPS"),
+    ] {
+        assert_eq!(
+            model_of(on_grid(t, number, 1, cells)).as_deref(),
+            Some(model),
+            "grid {number}"
+        );
+        assert_eq!(
+            model_of(on_grid(t, number, 1, cells + 1)),
+            None,
+            "grid {number}"
+        );
+        assert_eq!(
+            model_of(on_grid(t, number, 2, cells / 2 + 2)).as_deref(),
+            Some(model),
+            "grid {number}'s vertices"
+        );
+    }
+    // A number DWD publishes no grid on, and a named one from another center.
+    assert_eq!(model_of(on_grid(t, 40, 1, 1_310_720)), None);
+    assert_eq!(model_of(from_centre(on_grid(t, 47, 1, D2_CELLS), 98)), None);
+}
+
+/// `bytes` with §1's originating center set to `centre`.
+fn from_centre(mut bytes: Vec<u8>, centre: u16) -> Vec<u8> {
+    let s1 = section(&bytes, 1);
+    bytes[s1 + 5..s1 + 7].copy_from_slice(&centre.to_be_bytes());
+    bytes
+}
+
+/// #2256: MeteoSwiss's two ICON grids, each named by its grid number and the
+/// cell count read from section 3 of the CLAT in its horizontal constants on
+/// 2026-12-17. The same numbers from DWD name nothing, and DWD's numbers
+/// from MeteoSwiss name nothing.
+#[test]
+fn each_icon_grid_meteoswiss_publishes_is_named_by_its_number_and_cell_count() {
+    let t = "icon_d2_t_2m.grib2";
+    for (number, cells, model) in [(1, 1_147_980, "ICON-CH1"), (2, 283_876, "ICON-CH2")] {
+        let named =
+            |reference, points| model_of(from_centre(on_grid(t, number, reference, points), 215));
+        assert_eq!(named(1, cells).as_deref(), Some(model), "grid {number}");
+        assert_eq!(named(1, cells + 1), None, "grid {number}");
+        assert_eq!(
+            named(3, cells * 3 / 2).as_deref(),
+            Some(model),
+            "grid {number}'s edges"
+        );
+        assert_eq!(
+            model_of(on_grid(t, number, 1, cells)),
+            None,
+            "grid {number} from DWD"
+        );
+    }
+    assert_eq!(
+        model_of(from_centre(on_grid(t, 47, 1, D2_CELLS), 215)),
+        None
+    );
+}
+
+/// #2211: a longitude a full turn from the prime meridian either way is a
+/// position, and one a step past it is not. The values are exact in the
+/// 2^-10 step `coordinate` packs at.
+#[test]
+fn a_longitude_of_a_full_turn_is_taken_and_one_past_it_refused() {
+    let (lat, lon) = spread(16);
+    let field = || Session::open(constant("icon_d2_t_2m.grib2", 16, 280.0)).expect("opens");
+    let step = 1.0 / 1024.0;
+    for edge in [360.0, -360.0] {
+        let mut at = lon.clone();
+        at[3] = Some(edge);
+        let mut session = field();
+        session
+            .attach_grid(coordinate("icon_d2_clat.grib2", &lat))
+            .expect("CLAT attaches");
+        session
+            .attach_grid(coordinate("icon_d2_clon.grib2", &at))
+            .unwrap_or_else(|e| panic!("a longitude of {edge} is taken: {e}"));
+        assert_eq!(
+            session.message(0).expect("message").placement,
+            Placement::Placed
+        );
+
+        let past = edge + f64::copysign(step, edge);
+        at[3] = Some(past);
+        let e = field()
+            .attach_grid(coordinate("icon_d2_clon.grib2", &at))
+            .expect_err("refused");
+        assert_eq!(e.code(), "decode", "{e}");
+        assert!(
+            e.to_string().contains(&format!(
+                "point 3 a longitude of {past}, more than a full turn"
+            )),
+            "{e}"
+        );
+    }
+}
+
+/// #2211: a `NaN` in an IEEE-packed (template 5.4) CLAT is a point with no
+/// position, as a masked point is, in the session's own file and attached:
+/// the grid is placed, and that cell alone has no center, so the field's
+/// value there is never drawn.
+#[test]
+fn a_nan_coordinate_in_a_message_is_a_point_with_no_position() {
+    let (mut lat, lon) = spread(16);
+    lat[3] = Some(f64::NAN);
+    let in_lat = ieee("icon_d2_clat.grib2", &lat);
+    let field = || constant("icon_d2_t_2m.grib2", 16, 280.0);
+    let in_file = Session::open(concat(&[
+        in_lat.clone(),
+        coordinate("icon_d2_clon.grib2", &lon),
+        field(),
+    ]))
+    .expect("opens");
+    let mut attached = Session::open(field()).expect("opens");
+    attached.attach_grid(in_lat).expect("CLAT attaches");
+    attached
+        .attach_grid(coordinate("icon_d2_clon.grib2", &lon))
+        .expect("CLON attaches");
+    for (session, index) in [(in_file, 2), (attached, 0)] {
+        let decoded = session
+            .decode(index, &DecodeOptions::default())
+            .expect("decodes");
+        assert_eq!(decoded.georef.placement, Placement::Placed);
+        let fieldglass::GridGeometry::Lookup(cells) = &decoded.georef.geometry else {
+            panic!(
+                "a placed ICON field is a lookup, not {}",
+                decoded.georef.kind
+            );
+        };
+        for k in 0..16 {
+            assert_eq!(cells.center(k, 0).is_some(), k != 3, "cell {k}");
+        }
+    }
+
+    // An infinity is no gap but a value off the sphere, refused as such.
+    for (name, values, says) in [
+        ("icon_d2_clat.grib2", &lat, "past a pole"),
+        ("icon_d2_clon.grib2", &lon, "more than a full turn"),
+    ] {
+        let mut off = values.clone();
+        off[5] = Some(f64::NEG_INFINITY);
+        let e = Session::open(field())
+            .expect("opens")
+            .attach_grid(ieee(name, &off))
+            .expect_err("refused");
+        assert_eq!(e.code(), "decode", "{e}");
+        assert!(e.to_string().contains(says), "{e}");
+    }
+}
+
+/// `name` on a grid of `values.len()` points holding `values` as IEEE 32-bit
+/// floats (template 5.4, precision 1), with no bitmap.
+fn ieee(name: &str, values: &[Option<f64>]) -> Vec<u8> {
+    #[allow(clippy::cast_possible_truncation)]
+    let data: Vec<u8> = values
+        .iter()
+        .flat_map(|v| (v.expect("every point") as f32).to_be_bytes())
+        .collect();
+    let n = values.len() as u32;
+    let mut s5 = vec![0, 0, 0, 12, 5, 0, 0, 0, 0, 0, 4, 1];
+    s5[5..9].copy_from_slice(&n.to_be_bytes());
+    rebuilt(name, n, s5, None, &data)
 }

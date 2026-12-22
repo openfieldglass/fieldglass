@@ -14,7 +14,7 @@ Both have happened. #659 added four methods to `ZarrHandle` and declared none of
 them; the omission surfaced only because a throwaway assignability check was
 written for another reason.
 
-**Four properties, and only four.** This is a drift gate, not a TypeScript parser:
+**Six properties, and only six.** This is a drift gate, not a TypeScript parser:
 
 1. **No generated *method* is missing.** Every method on a generated class has a
    declaration, because a method the extension cannot call is a capability that
@@ -71,6 +71,34 @@ can disagree.
    mirror's field names are compared against the umbrella struct's, with the
    known differences in `MIRRORS`, each with its reason; an entry that stops
    being a difference is reported as stale.
+
+6. **A declared method's signature agrees with the generated one (#2224).**
+   Property 1 only asks that a method exist; this asks that its parameters and
+   return type match, for every class method (against `X` and `XCtor`, and what
+   they extend) and every module function (against `FieldglassNative`). A
+   parameter added in Rust and forgotten in TypeScript type-checks, because the
+   extension's `ARITY` table is held to native.ts and not to the addon, and
+   fails only where a call site passes the new argument. The rules:
+
+   - The parameter *count*, each parameter's *name* and its *optionality* (`?`)
+     must match exactly, in order. A rest parameter is compared like any other.
+   - Each type is compared after normalizing only what the two generators
+     spell differently: `Array<T>` is `T[]`; `'a'` is `"a"`; whitespace is collapsed; the
+     members of a top-level union are compared as a set, so their order does
+     not matter; and on an *optional* parameter `undefined` is dropped from the
+     union, because `x?: T | undefined | null` (napi) and `x?: T | null`
+     (native.ts) both say "absent, `undefined`, or `null`". On a required
+     parameter `undefined` is kept, so a required `T | undefined` against a
+     required `T` is reported.
+   - The return type is compared the same way, without dropping `undefined`.
+   - Nothing else is relaxed: no narrowing is allowed (unlike property 2's
+     string literal unions), since a narrowed parameter lets a caller pass a
+     value the addon rejects.
+   - Both files are parsed by a bracket-balanced scan, not a TypeScript
+     parser, so a signature may span lines on the hand-written side. A
+     signature the scan cannot read is reported, never skipped. Free functions
+     are compared only when both sides declare them: a function native.ts does
+     not declare is not drift (a view, as in property 1).
 
 **It cannot pass vacuously.** A missing `index.d.ts` is an error naming the build
 command, not a skip: a gate that quietly passes when its input is absent is worse
@@ -134,6 +162,10 @@ KNOWN_NULLABLE: set[str] = set()
 # is the right declaration for it. Each needs its reason, and an entry napi no
 # longer generates is reported as stale.
 INPUT_OBJECTS: dict[str, str] = {
+    "AsyncOptions": (
+        "the last argument of every *Async method (#1085); callers send it, and "
+        "an absent signal means none"
+    ),
     "RenderOptions": (
         "the picker state the panel sends to every render, overlay, contour and "
         "probe call; an omitted field is the renderer's default"
@@ -233,6 +265,8 @@ MIRRORS: dict[str, dict] = {
             "xy": "`runs.xy`",
             "seg_lengths": "`runs.seg_lengths`",
             "pairing": "the caller's `VectorPairing`, passed to `from_arrows` beside the arrows",
+            "frame_basis": "the caller's `VectorFrame::basis`, passed to `from_arrows` beside the arrows",
+            "frame_note": "the caller's `VectorFrame::note_on` the arrows' grid, passed to `from_arrows`",
         },
     },
 }
@@ -436,6 +470,156 @@ def members(body: str) -> dict[str, bool]:
     return out
 
 
+def _closes(text: str, i: int) -> bool:
+    """Whether `text[i]` closes a bracket (`>` of an `=>` does not)."""
+    return text[i] in ")]}" or (text[i] == ">" and text[i - 1] != "=")
+
+
+def _balanced_end(text: str, open_at: int) -> int | None:
+    """Index just past the bracket that closes the one at `open_at`, or None."""
+    depth = 0
+    for j in range(open_at, len(text)):
+        if text[j] in "([{<":
+            depth += 1
+        elif _closes(text, j):
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    return None
+
+
+def split_top_level(text: str, sep: str) -> list[str]:
+    """`text` split at `sep` outside any bracket."""
+    out, depth, cur = [], 0, ""
+    for i, ch in enumerate(text):
+        if ch in "([{<":
+            depth += 1
+        elif _closes(text, i):
+            depth -= 1
+        if depth == 0 and ch == sep:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return out
+
+
+def normalize_type(ty: str, optional: bool = False) -> str:
+    """A type in the one spelling both generators are compared in (property 6)."""
+    ty = re.sub(r"\s+", " ", ty).strip()
+    # `'a'` and `"a"` are one string literal type.
+    ty = re.sub(r"'([^'\\\"]*)'", r'"\1"', ty)
+    while True:
+        spelled = re.sub(
+            r"Array<(?P<inner>[^<>]+)>",
+            # `Array<A | B>` is `(A | B)[]`, not `A | B[]`.
+            lambda m: (f"({m['inner']})[]" if len(split_top_level(m["inner"], "|")) > 1 else f"{m['inner']}[]"),
+            ty,
+        )
+        if spelled == ty:
+            break
+        ty = spelled
+    members = {re.sub(r"\s+", " ", m).strip() for m in split_top_level(ty, "|")}
+    if optional:
+        members.discard("undefined")
+    return " | ".join(sorted(members))
+
+
+PARAM_RE = re.compile(
+    r"^(?P<rest>\.\.\.)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?P<optional>\?)?\s*:\s*(?P<type>.+)$",
+    re.DOTALL,
+)
+
+Signature = tuple[list[tuple[str, bool, str]], str]
+
+
+def parse_signature(text: str, open_at: int) -> Signature | None:
+    """`(params, return type)` of the signature whose `(` is at `open_at`.
+
+    Each parameter is `(name, optional, normalized type)`. None when the text is
+    not a signature this scan can read.
+    """
+    end = _balanced_end(text, open_at)
+    if end is None:
+        return None
+    params = []
+    for raw in split_top_level(text[open_at + 1 : end - 1], ","):
+        if not raw.strip():
+            continue
+        m = PARAM_RE.match(raw.strip())
+        if not m:
+            return None
+        optional = bool(m.group("optional"))
+        params.append(
+            (
+                ("..." if m.group("rest") else "") + m.group("name"),
+                optional,
+                normalize_type(m.group("type"), optional),
+            )
+        )
+    rest = text[end:].lstrip()
+    if not rest.startswith(":"):
+        return None
+    # The return type runs to the `;` or newline outside any bracket.
+    ret, depth = "", 0
+    for i, ch in enumerate(rest[1:], 1):
+        if ch in "([{<":
+            depth += 1
+        elif _closes(rest, i):
+            depth -= 1
+        if depth == 0 and ch in ";\n" and ret.strip():
+            break
+        ret += ch
+    return params, normalize_type(ret)
+
+
+SIGNATURE_RE = re.compile(r"^\s*(?:static\s+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*\(", re.MULTILINE)
+
+
+def signatures(body: str) -> dict[str, Signature | None]:
+    """Method name -> its parsed signature (None if unreadable), for a block body."""
+    return {
+        m.group("name"): parse_signature(body, m.end() - 1) for m in SIGNATURE_RE.finditer(body)
+    }
+
+
+def show_signature(sig: Signature) -> str:
+    params, ret = sig
+    return "(" + ", ".join(f"{n}{'?' if o else ''}: {t}" for n, o, t in params) + f"): {ret}"
+
+
+def compare_signatures(label: str, gen: Signature | None, hand: Signature | None) -> list[str]:
+    """Property 6 for one method: the problems between two parsed signatures."""
+    if gen is None or hand is None:
+        side = "index.d.ts" if gen is None else "native.ts"
+        return [
+            f"{label}: the signature in {side} could not be read, so its parameters were "
+            "not compared (property 6 never skips)"
+        ]
+    problems = []
+    (gp, gr), (hp, hr) = gen, hand
+    if len(gp) != len(hp):
+        problems.append(
+            f"{label}: napi generates {len(gp)} parameter(s) and native.ts declares {len(hp)} "
+            f"(generated `{show_signature(gen)}`, declared `{show_signature(hand)}`)"
+        )
+    else:
+        for (gn, go, gt), (hn, ho, ht) in zip(gp, hp):
+            if gn != hn:
+                problems.append(f"{label}: napi names parameter `{gn}` where native.ts has `{hn}`")
+            elif go != ho:
+                problems.append(
+                    f"{label}({gn}): napi generates it {'optional' if go else 'required'} and "
+                    f"native.ts declares it {'optional' if ho else 'required'}"
+                )
+            elif gt != ht:
+                problems.append(f"{label}({gn}): napi generates `{gt}` and native.ts declares `{ht}`")
+    if gr != hr:
+        problems.append(f"{label}: napi returns `{gr}` and native.ts declares `{hr}`")
+    return problems
+
+
 def field_types(body: str) -> dict[str, str]:
     """Field name -> its normalized type, for the non-method members."""
     out: dict[str, str] = {}
@@ -515,6 +699,10 @@ def check() -> list[str]:
     # A class arrives split in two: instance methods on `X`, and the static
     # constructors on `XCtor`, because TypeScript cannot state both on one
     # interface the way a class does.
+    compared_methods = 0
+    generated_methods = sum(
+        len(signatures(body)) for n, body in gen_classes.items() if n not in IGNORED_GENERATED
+    )
     for name, body in gen_classes.items():
         if name in IGNORED_GENERATED:
             continue
@@ -529,12 +717,33 @@ def check() -> list[str]:
                 f"`{name}` nor `{name}Ctor`"
             )
             continue
+        hand_sigs: dict[str, Signature | None] = {}
+        for candidate in (name, f"{name}Ctor"):
+            for iface in inherited_chain(candidate, hand_extends):
+                if iface in hand_ifaces:
+                    hand_sigs.update(signatures(hand_ifaces[iface]))
+        for member, sig in signatures(body).items():
+            if member in hand_sigs:
+                compared_methods += 1
+                problems += compare_signatures(f"{name}.{member}", sig, hand_sigs[member])
+            elif member in declared:
+                problems.append(
+                    f"{name}.{member} is declared in native.ts in a form property 6 cannot "
+                    "read (a property, getter, generic or optional method), so its "
+                    "parameters were not compared; declare it as `name(params): Type`"
+                )
         for member in members(body):
             if member not in declared:
                 problems.append(
                     f"{name}.{member} is generated by napi and not declared in "
                     f"native.ts — add it to `{name}` (or `{name}Ctor` if it is static)"
                 )
+
+    if generated_methods and not compared_methods:
+        problems.append(
+            f"index.d.ts has {generated_methods} class method(s) and property 6 compared none "
+            "of them; the signature comparison measures nothing"
+        )
 
     # --- 2. A generated object type's fields match, optionality included ------
     for name in sorted(set(INPUT_OBJECTS) - set(gen_ifaces)):
@@ -612,6 +821,25 @@ def check() -> list[str]:
                     f"{name}.{field}: napi generates `{gen_ty}` and native.ts declares "
                     f"`{hand_ty}`"
                 )
+
+    # --- 6b. Module functions: `export declare function f(...)` against ------
+    # `FieldglassNative`, for the ones both sides declare.
+    gen_funcs = {
+        m.group("name"): parse_signature(gen, m.end() - 1)
+        for m in re.finditer(
+            r"^export declare function (?P<name>[A-Za-z_][A-Za-z0-9_]*)\(", gen, re.MULTILINE
+        )
+    }
+    native_body = hand_ifaces.get("FieldglassNative", "")
+    hand_funcs = signatures(native_body)
+    if not native_body or not gen_funcs or not set(gen_funcs) & set(hand_funcs):
+        problems.append(
+            "native.ts has no `FieldglassNative`, index.d.ts no `export declare function`, or "
+            "they share no module function; the function comparison measures nothing"
+        )
+    for fname, sig in gen_funcs.items():
+        if fname in hand_funcs:
+            problems += compare_signatures(fname, sig, hand_funcs[fname])
 
     # --- 3. A name a generated signature uses is declared somewhere -----------
     declared_by_napi = set(DECLARED_RE.findall(gen))

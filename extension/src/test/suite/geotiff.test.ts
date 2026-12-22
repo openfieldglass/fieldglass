@@ -30,6 +30,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import { FieldglassEditorProvider } from "../../provider";
+import { NO_VARIABLE_ENTRY, NOTHING_DRAWABLE } from "../../render-panel";
 import { extensionPath, isType, type Msg, openEditor, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
 
 const FIXTURES = () => path.join(extensionPath(), "..", "crates", "fieldglass-geotiff", "tests", "fixtures");
@@ -277,18 +278,37 @@ suite("GeoTIFF in the editor (#1980)", function () {
   });
 
   test("an RGB GeoTIFF opens on its list, which says its pixels aren't decoded", async () => {
-    // Owner decision 1 on #1975: imagery is listed, not drawn.
-    const html = await filePage("rgb_jpeg_ycbcr.tif", "photo.tif");
-    assert.ok(html.includes('<div class="badge">GeoTIFF</div>'), "the format badge says GeoTIFF");
-    assert.ok(html.includes("Nothing in this file can be drawn."));
-    assert.ok(html.includes("<td>band_data</td>"), "the image is listed");
-    assert.ok(html.includes("<td>(band, y, x) ubyte</td>"), "with its axes and type");
-    assert.ok(html.includes("band: 3 · y: 48 · x: 64"), "and the length of each axis");
-    assert.match(html, /its pixels aren(&#39;|')t decoded/, "the reader's reason is on the page, not only in a tooltip");
-    // Nothing on the page shows the structure or footprint yet (the inspect
-    // view, #1980), so the reason doesn't claim it.
-    assert.ok(!html.includes("footprint"), "no claim of a footprint the page doesn't show");
-    assert.ok(!html.includes("Nothing to list in this file."), "not called empty");
+    // Owner decision 1 on #1975: imagery is listed, not drawn. A file of only
+    // variables this build can't decode opens its map page, its Variable
+    // picker saying none can be drawn (#2293, the owner's judgement of #1055).
+    const opened = await openTiff("rgb_jpeg_ycbcr.tif", "photo.tif");
+    try {
+      const first = await opened.panel.waitSent((m: Msg) => m && (m.type === "gridReady" || m.type === "gridError"), 0, "the first answer");
+      assert.strictEqual(first.type, "gridError");
+      assert.strictEqual(first.error, NOTHING_DRAWABLE, "nothing is drawn, and the page says why");
+      const state = await opened.panel.drive([]);
+      assert.strictEqual(state.badge, "GeoTIFF", "the format badge says GeoTIFF");
+      // The picker says none can be drawn, and lists the image grayed out (#1136).
+      assert.deepStrictEqual(state.sliceVariables, [NO_VARIABLE_ENTRY, "band_data (can't be read in this build)"]);
+      assert.strictEqual(state.sliceVariable, NO_VARIABLE_ENTRY);
+      const rows = state.inventory!.rows;
+      const band = rows.find((r) => r.name === "band_data");
+      assert.ok(band, `the image is listed: ${JSON.stringify(rows.map((r) => r.name))}`);
+      assert.strictEqual(band.button, null, "with nothing to draw it");
+      assert.strictEqual(band.meta, "(band, y, x) ubyte", "with its axes and type");
+      const dims = state.inventory!.sections.find((x) => x.id === "dimensions");
+      assert.deepStrictEqual(dims?.chips, ["band: 3", "y: 48", "x: 64"], "and the length of each axis");
+      assert.ok(band.reason, "its row says why it isn't drawn");
+      assert.ok(
+        band.details.some(([, v]) => /its pixels aren't decoded/.test(v)),
+        `the reader's reason is in its Details, not only in a tooltip: ${JSON.stringify(band.details)}`,
+      );
+      // Nothing on the page shows the structure or footprint yet (the inspect
+      // view, #1980), so the reason doesn't claim it.
+      assert.ok(!state.text.includes("footprint"), "no claim of a footprint the page doesn't show");
+    } finally {
+      await opened.close();
+    }
   });
 
   test("an image this build can't read shows the unreadable mark, naming the codec (#2050)", async () => {
@@ -460,15 +480,16 @@ suite("Open in Fieldglass from the Explorer (#1980)", function () {
     assert.strictEqual(contributes().menus.commandPalette.find((c) => c.command === COMMAND)?.when, "false");
   });
 
-  test("the Explorer menu offers it on .tif and .tiff files only", () => {
+  test("the Explorer menu offers it on .tif and .tiff files, among the others Fieldglass reads (#1062)", () => {
     const entry = contributes().menus["explorer/context"].find((e) => e.command === COMMAND);
     assert.ok(entry, "an explorer/context entry");
     // No scheme clause (orchestrator decision on #2100): a TIFF is read
     // through `workspace.fs`, so it opens from a remote window's files too,
-    // as Open With opens it there.
-    assert.strictEqual(entry.when, "!explorerResourceIsFolder && resourceExtname =~ /^\\.tiff?$/i");
+    // as Open With opens it there. #1062 extends it to every name the
+    // editor reads; `commands.test.ts` checks the rest of the list.
+    assert.strictEqual(entry.when, "!explorerResourceIsFolder && resourceExtname =~ /^\\.(grb|grib|grib1|grb1|grb2|grib2|nc|nc4|netcdf|tiff?|h5|hdf5|he5|bufr|bfr)$/i || !explorerResourceIsFolder && resourceFilename =~ /\\.zarr\\.zip$/i");
     // The clause's pattern, tried on extensions as VS Code gives them.
-    const pattern = /^\.tiff?$/i;
+    const pattern = /^\.(grb|grib|grib1|grb1|grb2|grib2|nc|nc4|netcdf|tiff?|h5|hdf5|he5|bufr|bfr)$/i;
     for (const yes of [".tif", ".tiff", ".TIF", ".Tiff"]) assert.ok(pattern.test(yes), yes);
     for (const no of [".tf", ".tifff", ".gtif", ".xml", ""]) assert.ok(!pattern.test(no), no);
   });
@@ -508,11 +529,11 @@ suite("Open in Fieldglass from the Explorer (#1980)", function () {
       const seen = await recordingWarnings(() => vscode.commands.executeCommand(COMMAND, uris["a.tif"], all), details);
       assert.deepStrictEqual(await tiffTabs(2), ["a.tif", "b.tiff"], "each TIFF has a tab of its own");
       assert.deepStrictEqual(details, [
-        `${uris["notes.txt"].fsPath} (not named .tif or .tiff)\n${uris["folder.tif"].fsPath} (a folder)`,
+        `${uris["notes.txt"].fsPath} (not named as a GRIB, NetCDF, HDF5, GeoTIFF, zipped Zarr or BUFR file)\n${uris["folder.tif"].fsPath} (a folder)`,
       ]);
       const preview = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => t.input instanceof vscode.TabInputCustom && t.isPreview);
       assert.deepStrictEqual(preview.map((t) => t.label), [], "no tab is a preview, which the next file opened would replace");
-      assert.deepStrictEqual(seen, ["Fieldglass: skipped 2 items, which are not TIFF files. Details has which."]);
+      assert.deepStrictEqual(seen, ["Fieldglass: skipped 2 items, which are not files Fieldglass opens. Details has which."]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -524,7 +545,7 @@ suite("Open in Fieldglass from the Explorer (#1980)", function () {
       const all = [uris["a.tif"], uris["notes.txt"]];
       const seen = await recordingWarnings(() => vscode.commands.executeCommand(COMMAND, uris["a.tif"], all));
       assert.deepStrictEqual(await tiffTabs(1), ["a.tif"]);
-      assert.deepStrictEqual(seen, ["Fieldglass: skipped 1 item, which is not a TIFF file. Details has which."]);
+      assert.deepStrictEqual(seen, ["Fieldglass: skipped 1 item, which is not a file Fieldglass opens. Details has which."]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -543,6 +564,8 @@ suite("Open in Fieldglass from the Explorer (#1980)", function () {
   test("run with no file, it says so and opens nothing", async () => {
     const seen = await recordingWarnings(() => vscode.commands.executeCommand(COMMAND));
     assert.deepStrictEqual(await tiffTabs(0), []);
-    assert.deepStrictEqual(seen, ["Fieldglass: Open in Fieldglass needs a file. Right-click a .tif or .tiff file in the Explorer."]);
+    assert.deepStrictEqual(seen, [
+      "Fieldglass: Open in Fieldglass needs a file. Right-click a GRIB, NetCDF, HDF5, GeoTIFF, zipped Zarr or BUFR file in the Explorer.",
+    ]);
   });
 });

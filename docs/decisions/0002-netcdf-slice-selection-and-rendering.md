@@ -1,17 +1,17 @@
 # 0002 — NetCDF slice selection and 2-D rendering
 
-**Status:** Accepted (2026-06-20). Resolves the [#112](https://github.com/D0ubleD0uble/fieldglass/issues/112)
-research spike and scopes the [#122](https://github.com/D0ubleD0uble/fieldglass/issues/122)
+**Status:** Accepted (2026-06-20). Resolves the [#112](https://github.com/openfieldglass/fieldglass/issues/112)
+research spike and scopes the [#122](https://github.com/openfieldglass/fieldglass/issues/122)
 implementation.
 
 **Amended (2026-06-29):** The "Sequencing and dependencies" section below was written while
-deep HDF5 metadata ([#33](https://github.com/D0ubleD0uble/fieldglass/issues/33)) was still
+deep HDF5 metadata ([#33](https://github.com/openfieldglass/fieldglass/issues/33)) was still
 open, so it scopes NetCDF-4 / HDF5 rendering as blocked on it. That blocker has since
-shipped — #33 landed the deep HDF5 parse, [#174](https://github.com/D0ubleD0uble/fieldglass/issues/174)
-resolved the dimension-scale convention, and [#169](https://github.com/D0ubleD0uble/fieldglass/issues/169)
+shipped — #33 landed the deep HDF5 parse, [#174](https://github.com/openfieldglass/fieldglass/issues/174)
+resolved the dimension-scale convention, and [#169](https://github.com/openfieldglass/fieldglass/issues/169)
 brought NetCDF-4 / HDF5 files onto the same slice-picker render path as classic files. The
 "needs #33 metadata" rows (ERA5, MERRA-2, CMIP6) are no longer blocked on the decode path;
-what remains for them is the bundled fixture corpus ([#123](https://github.com/D0ubleD0uble/fieldglass/issues/123)).
+what remains for them is the bundled fixture corpus ([#123](https://github.com/openfieldglass/fieldglass/issues/123)).
 The original sequencing is kept below as the point-in-time record.
 
 ## Context
@@ -186,7 +186,7 @@ no-native-deps, decode-decoupled architecture.
 ## Sequencing and dependencies
 
 **Classic NetCDF renders first; NetCDF-4 / HDF5 follows
-[#33](https://github.com/D0ubleD0uble/fieldglass/issues/33).** The picker needs
+[#33](https://github.com/openfieldglass/fieldglass/issues/33).** The picker needs
 dimension names, lengths, and the coordinate variables' CF attributes.
 `open_netcdf` returns all of that for the **classic** backing today, but the
 HDF5 backing still reports `fully_parsed = false` with empty
@@ -258,9 +258,9 @@ is **curvilinear** (2-D `XLAT`/`XLONG`, a Lambert grid) — it is not a regular
 
 ## References
 
-- Spike: [#112](https://github.com/D0ubleD0uble/fieldglass/issues/112).
-  Implementation: [#122](https://github.com/D0ubleD0uble/fieldglass/issues/122).
-  HDF5 metadata dependency: [#33](https://github.com/D0ubleD0uble/fieldglass/issues/33).
+- Spike: [#112](https://github.com/openfieldglass/fieldglass/issues/112).
+  Implementation: [#122](https://github.com/openfieldglass/fieldglass/issues/122).
+  HDF5 metadata dependency: [#33](https://github.com/openfieldglass/fieldglass/issues/33).
 - CF Conventions, [Ch. 4 (Coordinate Types)](https://cfconventions.org/cf-conventions/cf-conventions.html#coordinate-types) and [Ch. 5 (Coordinate Systems)](https://cfconventions.org/cf-conventions/cf-conventions.html#coordinate-system):
   <https://cfconventions.org/cf-conventions/cf-conventions.html>
 - Prior decision in the same shape (reuse / no native dep over a bespoke path):

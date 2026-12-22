@@ -17,7 +17,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import { loadNative, type MessageInfo } from "../../native";
-import { listMessages } from "../../provider";
+import { listMessages, sliceOf, lineOf } from "../../provider";
 
 const EXT_ID = "fieldglass.fieldglass";
 
@@ -424,7 +424,7 @@ suite("API wire contract (#574)", () => {
     nullUnderItsKey("AxisValues", nc.axisValues(bounds.index, x), ["coordinates", "calendar"]);
     nullUnderItsKey(
       "LineResult",
-      nc.decodeLine({ variable: bounds.index, alongDim: x, sliceIndices: bounds.dims.map(() => 0) }),
+      nc.decodeLine(lineOf(nc.variables(), bounds.index, x, bounds.dims.map(() => 0))),
       ["coordinates", "coordinateUnits", "coordinateCalendar"],
     );
 
@@ -435,7 +435,7 @@ suite("API wire contract (#574)", () => {
       orientation: "north_up" as const,
     };
     const zero = bounds.dims.map(() => 0);
-    nullUnderItsKey("RenderedGrid", nc.renderGrid({ variable: bounds.index, yDim: y, xDim: x, sliceIndices: zero }, options), [
+    nullUnderItsKey("RenderedGrid", nc.renderGrid(sliceOf({ variableIndex: bounds.index, yDim: y, xDim: x, sliceIndices: zero }, nc.variables()), options), [
       "usedLatMin",
       "usedLatMax",
       "usedLonMin",
@@ -443,7 +443,7 @@ suite("API wire contract (#574)", () => {
     ]);
 
     // ProbeResult: a cell nothing places has a value and no position.
-    const probe = nc.probePixel({ variable: bounds.index, yDim: y, xDim: x, sliceIndices: zero }, options, 0, 0);
+    const probe = nc.probePixel(sliceOf({ variableIndex: bounds.index, yDim: y, xDim: x, sliceIndices: zero }, nc.variables()), options, 0, 0);
     assert.ok(probe, "the pixel is on the raster");
     nullUnderItsKey("ProbeResult", probe, ["lat", "lon"]);
     assert.strictEqual(typeof probe.value, "number", "and it still reads the value");
@@ -496,6 +496,37 @@ suite("API wire contract (#574)", () => {
       const listed = listMessages(handle);
       assert.deepStrictEqual(listed, [listing], `${name}: listMessages`);
       assert.ok(!JSON.stringify(listed).includes("pointsPerRow"), `${name}: nothing posted carries rows`);
+    }
+  });
+
+  // The validator through the real addon (#2004): a handle's findings, a file
+  // validated past the message a handle refuses, and the rule table each
+  // finding's `rule` is looked up in, all held to their schema.
+  test("findings, validateGrib2 and rules cross as their schema says", () => {
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const defs = schemaDefs();
+    const dir = path.join(extensionPath(), "..", "crates", "fieldglass-grib2", "tests", "validator_fixtures");
+    const rules = native.rules();
+    assert.ok(rules.length > 0, "a rule table");
+    rules.forEach((rule, i) => assert.deepStrictEqual(disagreements(rule, "Rule", defs, `rules[${i}]`), []));
+    const ids = new Set(rules.map((rule) => rule.id));
+    assert.strictEqual(ids.size, rules.length, "each rule once");
+
+    // Opened, with a stale count of values repaired.
+    const opened = native.open(fs.readFileSync(path.join(dir, "values_count_no_bitmap.grib2")));
+    const found = opened.findings();
+    assert.ok(found.some((f) => f.rule === "grib2.data.count" && f.action === "repaired"), JSON.stringify(found));
+
+    // Refused on open, and read past by the validator.
+    const broken = fs.readFileSync(path.join(dir, "resume_after_delimited.grib2"));
+    assert.throws(() => native.open(broken));
+    const validated = native.validateGrib2(broken);
+    assert.ok(validated.some((f) => f.severity === "fatal"), JSON.stringify(validated));
+
+    for (const [i, f] of [...found, ...validated].entries()) {
+      assert.deepStrictEqual(disagreements(f, "Finding", defs, `finding ${i}`), []);
+      assert.ok(ids.has(f.rule), `${f.rule} is in the rule table`);
     }
   });
 });

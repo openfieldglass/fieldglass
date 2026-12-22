@@ -35,14 +35,16 @@ pub(crate) fn parse_local_use_with_header(
         return Err(FieldglassError::Parse(format!(
             "expected LUS (section {LUS_SECTION_NUMBER}), got section {}",
             header.number
-        )));
+        ))
+        .citing(&crate::rules::SECTION_ORDER));
     }
     let len = header.length as usize;
     if bytes.len() < len {
         return Err(FieldglassError::Parse(format!(
             "LUS declares length {len} but only {} bytes available",
             bytes.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     Ok(LocalUseSection {
         section_length: header.length,

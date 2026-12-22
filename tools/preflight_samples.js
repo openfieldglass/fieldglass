@@ -52,6 +52,21 @@ function range(r) {
   return r.usedMin == null ? 'no values' : `range ${r.usedMin.toFixed(2)}..${r.usedMax.toFixed(2)}`;
 }
 
+// The steps `indices` holds each of `dims` at, by name, the `drawn` axes left
+// out: a request's `selection` (#1075). A dimension used twice is `name#2`.
+function selectionOf(dims, drawn, indices) {
+  const seen = new Map();
+  const selection = {};
+  dims.forEach((d, i) => {
+    const n = (seen.get(d.name) || 0) + 1;
+    seen.set(d.name, n);
+    if (drawn.includes(i)) return;
+    const key = n === 1 ? d.name : `${d.name}#${n}`;
+    Object.defineProperty(selection, key, { value: { index: indices[i] }, enumerable: true, writable: true, configurable: true });
+  });
+  return selection;
+}
+
 function netcdf(buf, label) {
   const h = m.open(buf);
   const vars = h.variables();
@@ -65,7 +80,7 @@ function netcdf(buf, label) {
   const slice = v.dims.map(() => 0);
   try {
     const r = h.renderGrid(
-      { variable: v.index, yDim: v.detectedYDim, xDim: v.detectedXDim, sliceIndices: slice },
+      { variable: v.index, yDim: v.detectedYDim, xDim: v.detectedXDim, selection: selectionOf(v.dims, [v.detectedYDim, v.detectedXDim], slice) },
       opts,
     );
     out(`         render: ${r.width}x${r.height} | ${r.projectionSummary} | ${range(r)}`);

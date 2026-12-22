@@ -4,6 +4,10 @@ on:
   push:
     branches: [master]
   pull_request:
+  # The merge queue (#2077) tests each pull request merged onto the one ahead
+  # of it, and every required check must report on that run too, or the queue
+  # waits forever.
+  merge_group:
   schedule:
     # Weekly Mon 06:00 UTC — catches new rules added to the rule packs.
     - cron: '0 6 * * 1'
@@ -29,6 +33,8 @@ jobs:
       image: semgrep/semgrep:1.179.0@sha256:93963d9295a366f59e4850127b1550400ee7b388f04fe144e4a1f6325d96e01b # v1.179.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run Semgrep
         # Findings are at zero, so this now fails the build rather than only

@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 use fieldglass_core::bytes::{MemoryObjects, ObjectSource};
 use fieldglass_core::error::FieldglassError;
@@ -83,7 +84,14 @@ impl ObjectSource for Shared {
 }
 
 /// The store, the session over it, and the first renderable variable's axes.
-fn opened() -> (Arc<Recording<MemoryObjects>>, Session, u32, u32, u32, usize) {
+fn opened() -> (
+    Arc<Recording<MemoryObjects>>,
+    Session,
+    u32,
+    u32,
+    u32,
+    Selection,
+) {
     let recorder = Arc::new(Recording::new(load(&format!("{FIXTURES}/stores/cf_v3"))));
     let session = Session::open_store(Shared(Arc::clone(&recorder))).expect("the store opens");
     let vars = session.variables();
@@ -97,8 +105,9 @@ fn opened() -> (Arc<Recording<MemoryObjects>>, Session, u32, u32, u32, usize) {
         var.detected_y_dim.expect("a detected Y"),
         var.detected_x_dim.expect("a detected X"),
     );
-    let rank = var.dims.len();
-    (recorder, session, index, y, x, rank)
+    let first = Selection::from_indices(&var.dims, &[y, x], &vec![0; var.dims.len()])
+        .expect("one index per axis");
+    (recorder, session, index, y, x, first)
 }
 
 /// Placing the same slice twice reads the store once.
@@ -139,13 +148,13 @@ fn the_second_placement_touches_no_objects() {
 /// with from being a second opinion about where the cells are.
 #[test]
 fn decoding_after_placing_derives_no_second_geometry() {
-    let (recorder, session, index, y, x, rank) = opened();
+    let (recorder, session, index, y, x, first) = opened();
 
     let placed = session.place_slice(index, y, x).expect("places");
     let after_place = recorder.gets().len();
 
     let field = session
-        .decode_slice(index, y, x, &vec![0; rank], &DecodeOptions::default())
+        .decode_slice(index, y, x, &first, &DecodeOptions::default())
         .expect("decodes");
     let coordinate_keys: Vec<_> = recorder.gets()[after_place..]
         .iter()

@@ -24,6 +24,7 @@
 
 use std::collections::BTreeSet;
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, PlacedSlice, RenderOptions, Session};
 
 /// RTOFS rows 3270..3298, every column: both halves of the fold.
@@ -116,13 +117,7 @@ fn ice_coverage(bytes: &[u8]) -> (fieldglass::api::Field, PlacedSlice) {
         v.detected_x_dim.expect("an x axis"),
     );
     let field = session
-        .decode_slice(
-            v.index,
-            y,
-            x,
-            &vec![0; v.dims.len()],
-            &DecodeOptions::default(),
-        )
+        .decode_slice(v.index, y, x, &Selection::new(), &DecodeOptions::default())
         .expect("the slice decodes");
     let placed = session
         .place_slice(v.index, y, x)

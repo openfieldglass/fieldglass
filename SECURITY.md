@@ -8,7 +8,7 @@ Only the latest release on `master` receives security fixes; there are no mainta
 
 Please **do not** file public issues for security problems.
 
-Use GitHub's [private vulnerability reporting](https://github.com/D0ubleD0uble/fieldglass/security/advisories/new) to disclose suspected vulnerabilities. Reports submitted there reach me, the maintainer, privately, so a fix and a disclosure timeline can be agreed before details become public.
+Use GitHub's [private vulnerability reporting](https://github.com/openfieldglass/fieldglass/security/advisories/new) to disclose suspected vulnerabilities. Reports submitted there reach me, the maintainer, privately, so a fix and a disclosure timeline can be agreed before details become public.
 
 When reporting, please include:
 

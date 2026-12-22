@@ -71,7 +71,34 @@ impl ColormapKind {
     }
 }
 
+pub use crate::projection::RowOrder;
 pub use crate::scale_mode::ScaleMode;
+
+/// Which way a colormap's ramp runs over the display range: low values at its
+/// first color, or reversed, low values at its last (#1075).
+///
+/// What [`Colormap::lut`], [`Colormap::sample`], [`Colormap::css_stops`],
+/// [`Palette::build`] and [`paint_grid_rgba`] take where they took a
+/// `reversed: bool`, `true` being [`Reversed`](Self::Reversed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum RampOrder {
+    /// The ramp as the colormap defines it. The default.
+    #[default]
+    Forward,
+    /// The ramp mirrored end for end.
+    Reversed,
+}
+
+impl RampOrder {
+    /// Whether this is [`Reversed`](Self::Reversed).
+    #[must_use]
+    pub const fn is_reversed(self) -> bool {
+        matches!(self, Self::Reversed)
+    }
+}
 
 impl ScaleMode {
     /// `v` in the space this scale interpolates over, or `None` when it has no
@@ -283,15 +310,15 @@ impl Colormap {
         rgb
     }
 
-    /// Build the 256-entry RGB lookup table. `reversed` mirrors the table
-    /// end-for-end, which is exactly a reversal of the ramp and cannot
-    /// introduce rounding of its own.
-    pub fn lut(&self, reversed: bool) -> [u8; 256 * 3] {
+    /// Build the 256-entry RGB lookup table. [`RampOrder::Reversed`] mirrors
+    /// the table end-for-end, which is exactly a reversal of the ramp and
+    /// cannot introduce rounding of its own.
+    pub fn lut(&self, order: RampOrder) -> [u8; 256 * 3] {
         let mut lut = [0u8; 256 * 3];
         for i in 0..256 {
             let rgb = self.entry(i);
             // The destination entry: mirrored when reversed.
-            let dst = if reversed { 255 - i } else { i };
+            let dst = if order.is_reversed() { 255 - i } else { i };
             lut[dst * 3..dst * 3 + 3].copy_from_slice(&rgb);
         }
         lut
@@ -300,18 +327,22 @@ impl Colormap {
     /// Look up an RGB triple for a value in `[0, 1]`; out-of-range inputs clamp.
     /// Evaluates the one entry rather than building the whole table, so a
     /// per-sample caller doesn't pay for 256 of them.
-    pub fn sample(&self, t: f64, reversed: bool) -> [u8; 3] {
+    pub fn sample(&self, t: f64, order: RampOrder) -> [u8; 3] {
         let i = (t.clamp(0.0, 1.0) * 255.0).round() as usize;
-        // Mirror the *index*, matching `lut(true)` exactly: that table puts
-        // source entry `255 - i` at position `i`.
-        self.entry(if reversed { 255 - i.min(255) } else { i })
+        // Mirror the *index*, matching `lut(RampOrder::Reversed)` exactly:
+        // that table puts source entry `255 - i` at position `i`.
+        self.entry(if order.is_reversed() {
+            255 - i.min(255)
+        } else {
+            i
+        })
     }
 
     /// `n` evenly spaced `#rrggbb` stops across the ramp, low → high, for the
     /// webview's legend gradient. The single source of truth for the legend
     /// colors: the panel no longer hardcodes them.
-    pub fn css_stops(&self, n: usize, reversed: bool) -> Vec<String> {
-        let lut = self.lut(reversed);
+    pub fn css_stops(&self, n: usize, order: RampOrder) -> Vec<String> {
+        let lut = self.lut(order);
         (0..n)
             .map(|i| {
                 // A single stop degenerates to the low end rather than dividing
@@ -336,7 +367,7 @@ impl Colormap {
 /// Look up a viridis RGB triple for a value in `[0, 1]`; out-of-range inputs
 /// clamp. Retained as the shorthand for the default colormap.
 pub fn viridis(t: f64) -> [u8; 3] {
-    default_colormap().sample(t, false)
+    default_colormap().sample(t, RampOrder::Forward)
 }
 
 /// Compute `(min, max)` of a numeric grid, ignoring masked entries.
@@ -411,14 +442,14 @@ pub struct Palette {
 
 impl Palette {
     /// Build the table and domain for one grid: evaluate `colormap`'s ramp into
-    /// 256 RGBA entries (mirrored when `reversed`) and transform the display
-    /// range `[min, max]` once.
+    /// 256 RGBA entries (mirrored when `order` is [`RampOrder::Reversed`]) and
+    /// transform the display range `[min, max]` once.
     ///
     /// `min`/`max` are always the true, unlogged display range, so a caller's
     /// colorbar labels stay in data units.
     pub fn build(
         colormap: &Colormap,
-        reversed: bool,
+        order: RampOrder,
         min: f64,
         max: f64,
         scale: ScaleMode,
@@ -427,7 +458,7 @@ impl Palette {
         // `lut` — and widened to RGBA here. `css_stops` and `sample` read that
         // same table, so the legend, a point sample, and the painted grid
         // cannot drift apart.
-        let rgb = colormap.lut(reversed);
+        let rgb = colormap.lut(order);
         let mut lut = [0u8; PALETTE_LUT_LEN];
         for i in 0..256 {
             lut[i * 4..i * 4 + 3].copy_from_slice(&rgb[i * 3..i * 3 + 3]);
@@ -555,9 +586,9 @@ impl Palette {
     /// (`mask[i] == 0`), non-finite, or non-positive under `Log10` paints as
     /// [`masked_rgba`](Self::masked_rgba).
     ///
-    /// Output length is `width * height * 4`. When `flip_y` is true, rows are
-    /// emitted bottom-to-top — useful when the source grid scans south-to-north
-    /// but the canvas wants north-up.
+    /// Output length is `width * height * 4`. With [`RowOrder::Reversed`]
+    /// rows are emitted bottom-to-top — useful when the source grid scans
+    /// south-to-north but the canvas wants north-up.
     ///
     /// `values` and `mask` are meant to hold one entry per cell. A slice of
     /// another length never panics, in any build (#845): a cell with no value,
@@ -570,9 +601,9 @@ impl Palette {
         mask: Option<&[u8]>,
         width: u32,
         height: u32,
-        flip_y: bool,
+        rows: RowOrder,
     ) -> Vec<u8> {
-        self.paint_counted(values, mask, width, height, flip_y).0
+        self.paint_counted(values, mask, width, height, rows).0
     }
 
     /// [`paint`](Self::paint), also counting the present cells and how many of
@@ -586,7 +617,7 @@ impl Palette {
         mask: Option<&[u8]>,
         width: u32,
         height: u32,
-        flip_y: bool,
+        rows: RowOrder,
     ) -> (Vec<u8>, PaintCounts) {
         let mut counts = PaintCounts::default();
         // `usize` is 32 bits on wasm32 — the host this type exists for — and
@@ -619,7 +650,11 @@ impl Palette {
         for (i, &v) in values.iter().enumerate().take(total) {
             let row = i / w;
             let col = i - row * w;
-            let out_idx = if flip_y { (h - 1 - row) * w + col } else { i };
+            let out_idx = if rows.is_reversed() {
+                (h - 1 - row) * w + col
+            } else {
+                i
+            };
             let o = out_idx * 4;
 
             let masked = mask.is_some_and(|m| m.get(i).copied().unwrap_or(0) == 0);
@@ -692,7 +727,8 @@ mod lut_bytes {
 }
 
 /// Paint a row-major grid into an RGBA byte buffer suitable for
-/// `ImageData`, coloring it with `colormap` (mirrored when `reversed`).
+/// `ImageData`, coloring it with `colormap` (mirrored when `order` is
+/// [`RampOrder::Reversed`]).
 /// Each pixel is 4 bytes (`r, g, b, a`); masked or non-finite values render
 /// as fully transparent (alpha = 0). When `min == max` (a constant field)
 /// every present cell paints at LUT index 0.
@@ -703,8 +739,8 @@ mod lut_bytes {
 /// are always the true (unlogged) display range, so the caller's colorbar
 /// labels stay in data units.
 ///
-/// Output length is `width * height * 4`. When `flip_y` is true, rows
-/// are emitted bottom-to-top — useful when the source grid scans
+/// Output length is `width * height * 4`. With [`RowOrder::Reversed`]
+/// rows are emitted bottom-to-top — useful when the source grid scans
 /// south-to-north but the canvas wants north-up.
 ///
 /// A `values` or `mask` slice of the wrong length never panics; see
@@ -722,12 +758,12 @@ pub fn paint_grid_rgba(
     height: u32,
     min: f64,
     max: f64,
-    flip_y: bool,
+    rows: RowOrder,
     colormap: &Colormap,
-    reversed: bool,
+    order: RampOrder,
     scale: ScaleMode,
 ) -> Vec<u8> {
-    Palette::build(colormap, reversed, min, max, scale).paint(values, mask, width, height, flip_y)
+    Palette::build(colormap, order, min, max, scale).paint(values, mask, width, height, rows)
 }
 
 #[cfg(test)]
@@ -740,7 +776,7 @@ mod tests {
     #[test]
     fn paint_tolerates_slices_of_the_wrong_length() {
         let viridis = Colormap::by_name("viridis").expect("the default colormap");
-        let mut p = Palette::build(viridis, false, 0.0, 1.0, ScaleMode::Linear);
+        let mut p = Palette::build(viridis, RampOrder::Forward, 0.0, 1.0, ScaleMode::Linear);
         // A visible no-data color, so a cell left as zero bytes cannot pass
         // for one painted as no data (#903): the default is all zeros.
         p.masked_rgba = [255, 0, 255, 128];
@@ -748,27 +784,48 @@ mod tests {
         let px = |buf: &[u8], i: usize| -> [u8; 4] { buf[i * 4..i * 4 + 4].try_into().unwrap() };
 
         // Three values for a 2x2 grid: the fourth cell has none.
-        let short = p.paint(&[0.0, 0.5, 1.0], None, 2, 2, false);
+        let short = p.paint(&[0.0, 0.5, 1.0], None, 2, 2, RowOrder::AsGiven);
         assert_eq!(short.len(), 16);
         assert_eq!(px(&short, 2), p.rgba(1.0));
         assert_eq!(px(&short, 3), none);
 
         // Six values: the two past the grid are ignored.
-        let long = p.paint(&[0.0, 0.5, 1.0, 0.25, 9.0, 9.0], None, 2, 2, false);
-        assert_eq!(long, p.paint(&[0.0, 0.5, 1.0, 0.25], None, 2, 2, false));
+        let long = p.paint(
+            &[0.0, 0.5, 1.0, 0.25, 9.0, 9.0],
+            None,
+            2,
+            2,
+            RowOrder::AsGiven,
+        );
+        assert_eq!(
+            long,
+            p.paint(&[0.0, 0.5, 1.0, 0.25], None, 2, 2, RowOrder::AsGiven)
+        );
 
         // A short mask masks the cells it does not reach; a long one is cut.
-        let short_mask = p.paint(&[0.0, 0.5, 1.0, 0.25], Some(&[1, 1]), 2, 2, false);
+        let short_mask = p.paint(
+            &[0.0, 0.5, 1.0, 0.25],
+            Some(&[1, 1]),
+            2,
+            2,
+            RowOrder::AsGiven,
+        );
         assert_eq!(px(&short_mask, 1), p.rgba(0.5));
         assert_eq!(px(&short_mask, 2), none);
-        let long_mask = p.paint(&[0.0, 0.5, 1.0, 0.25], Some(&[1, 1, 1, 1, 0]), 2, 2, false);
+        let long_mask = p.paint(
+            &[0.0, 0.5, 1.0, 0.25],
+            Some(&[1, 1, 1, 1, 0]),
+            2,
+            2,
+            RowOrder::AsGiven,
+        );
         assert_eq!(
             long_mask,
-            p.paint(&[0.0, 0.5, 1.0, 0.25], None, 2, 2, false)
+            p.paint(&[0.0, 0.5, 1.0, 0.25], None, 2, 2, RowOrder::AsGiven)
         );
 
         // And flipped, where the missing cell lands on the top row.
-        let flipped = p.paint(&[0.0, 0.5, 1.0], None, 2, 2, true);
+        let flipped = p.paint(&[0.0, 0.5, 1.0], None, 2, 2, RowOrder::Reversed);
         assert_eq!(px(&flipped, 1), none);
     }
 
@@ -778,11 +835,11 @@ mod tests {
     #[test]
     fn paint_counted_counts_the_cells_it_clamps() {
         let viridis = Colormap::by_name("viridis").expect("the default colormap");
-        let p = Palette::build(viridis, false, 1.0, 2.0, ScaleMode::Linear);
+        let p = Palette::build(viridis, RampOrder::Forward, 1.0, 2.0, ScaleMode::Linear);
         let values = [0.5, 1.0, 1.5, 2.0, 3.0, f64::NAN, 7.0, 1.2];
         let mask = [1, 1, 1, 1, 1, 1, 0, 1];
-        let (rgba, counts) = p.paint_counted(&values, Some(&mask), 4, 2, false);
-        assert_eq!(rgba, p.paint(&values, Some(&mask), 4, 2, false));
+        let (rgba, counts) = p.paint_counted(&values, Some(&mask), 4, 2, RowOrder::AsGiven);
+        assert_eq!(rgba, p.paint(&values, Some(&mask), 4, 2, RowOrder::AsGiven));
         assert_eq!(
             counts,
             PaintCounts {
@@ -797,15 +854,21 @@ mod tests {
 
         // Under log10 a non-positive present cell paints as missing, so it is
         // present but neither below nor above: only clamped cells are.
-        let log = Palette::build(viridis, false, 1.0, 100.0, ScaleMode::Log10);
-        let (rgba, counts) = log.paint_counted(&[-1.0, 0.0, 0.5, 10.0, 1000.0], None, 5, 1, false);
+        let log = Palette::build(viridis, RampOrder::Forward, 1.0, 100.0, ScaleMode::Log10);
+        let (rgba, counts) = log.paint_counted(
+            &[-1.0, 0.0, 0.5, 10.0, 1000.0],
+            None,
+            5,
+            1,
+            RowOrder::AsGiven,
+        );
         assert_eq!(counts.present, 5);
         assert_eq!((counts.below, counts.above), (1, 1));
         assert_eq!(&rgba[0..4], &log.masked_rgba);
 
         // A constant field's zero-width domain has nothing outside it.
-        let flat = Palette::build(viridis, false, 5.0, 5.0, ScaleMode::Linear);
-        let (_, counts) = flat.paint_counted(&[5.0, 5.0], None, 2, 1, false);
+        let flat = Palette::build(viridis, RampOrder::Forward, 5.0, 5.0, ScaleMode::Linear);
+        let (_, counts) = flat.paint_counted(&[5.0, 5.0], None, 2, 1, RowOrder::AsGiven);
         assert_eq!((counts.present, counts.below, counts.above), (2, 0, 0));
     }
 
@@ -819,19 +882,19 @@ mod tests {
             (1.0, 2.0, ScaleMode::Log10),
             (5.0, 5.0, ScaleMode::Linear),
         ] {
-            let p = Palette::build(viridis, false, lo, hi, scale);
-            let (_, painted) = p.paint_counted(&values, Some(&mask), 5, 2, false);
+            let p = Palette::build(viridis, RampOrder::Forward, lo, hi, scale);
+            let (_, painted) = p.paint_counted(&values, Some(&mask), 5, 2, RowOrder::AsGiven);
             assert_eq!(
                 p.count(values, Some(&mask)),
                 painted,
                 "{scale:?} {lo}..{hi}"
             );
-            let (_, unmasked) = p.paint_counted(&values, None, 5, 2, false);
+            let (_, unmasked) = p.paint_counted(&values, None, 5, 2, RowOrder::AsGiven);
             assert_eq!(p.count(values, None), unmasked, "{scale:?} {lo}..{hi}");
         }
         // A mask shorter than the values masks the cells it does not reach, as
         // the painter does.
-        let p = Palette::build(viridis, false, 1.0, 2.0, ScaleMode::Linear);
+        let p = Palette::build(viridis, RampOrder::Forward, 1.0, 2.0, ScaleMode::Linear);
         assert_eq!(p.count([0.0, 3.0, 1.5], Some(&[1])).present, 1);
     }
 
@@ -881,14 +944,14 @@ mod tests {
         // up here.
         assert_eq!(default_colormap().name(), "viridis");
         assert_eq!(
-            default_colormap().lut(false).as_slice(),
+            default_colormap().lut(RampOrder::Forward).as_slice(),
             legacy_viridis_lut().as_slice()
         );
     }
 
     #[test]
     fn viridis_lut_has_canonical_endpoints() {
-        let lut = default_colormap().lut(false);
+        let lut = default_colormap().lut(RampOrder::Forward);
         // First entry is canonical viridis dark-purple, last is
         // bright-yellow. Loose bounds — anchor stops + linear interp.
         assert!(lut[0] < 100 && lut[1] < 50 && lut[2] > 50, "viridis[0]");
@@ -902,7 +965,7 @@ mod tests {
     fn viridis_function_clamps_out_of_range() {
         let lo = viridis(-5.0);
         let hi = viridis(5.0);
-        let lut = default_colormap().lut(false);
+        let lut = default_colormap().lut(RampOrder::Forward);
         assert_eq!(lo, [lut[0], lut[1], lut[2]]);
         assert_eq!(hi, [lut[765], lut[766], lut[767]]);
     }
@@ -927,7 +990,7 @@ mod tests {
             // The ramp must actually go somewhere: ends differ, or for a
             // cyclic map, whose ends meet by design, the middle differs from
             // them (`cyclic_maps_end_on_the_color_they_start_with`).
-            let lut = c.lut(false);
+            let lut = c.lut(RampOrder::Forward);
             let far = if c.kind() == ColormapKind::Cyclic {
                 &lut[384..387]
             } else {
@@ -940,8 +1003,8 @@ mod tests {
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 assert_ne!(
-                    a.lut(false).as_slice(),
-                    b.lut(false).as_slice(),
+                    a.lut(RampOrder::Forward).as_slice(),
+                    b.lut(RampOrder::Forward).as_slice(),
                     "{} and {} produce the same ramp",
                     a.name(),
                     b.name()
@@ -953,8 +1016,8 @@ mod tests {
     #[test]
     fn reversing_mirrors_the_ramp_exactly() {
         for c in colormaps() {
-            let fwd = c.lut(false);
-            let rev = c.lut(true);
+            let fwd = c.lut(RampOrder::Forward);
+            let rev = c.lut(RampOrder::Reversed);
             for i in 0..256 {
                 let j = 255 - i;
                 assert_eq!(
@@ -973,21 +1036,27 @@ mod tests {
         // must still land on exactly the entry the table would have held, in
         // both directions, or a one-off lookup would disagree with the render.
         for c in colormaps() {
-            for reversed in [false, true] {
+            for reversed in [RampOrder::Forward, RampOrder::Reversed] {
                 let lut = c.lut(reversed);
                 for i in 0..256 {
                     let t = i as f64 / 255.0;
                     assert_eq!(
                         c.sample(t, reversed),
                         [lut[i * 3], lut[i * 3 + 1], lut[i * 3 + 2]],
-                        "{} entry {i} (reversed={reversed})",
+                        "{} entry {i} (reversed={reversed:?})",
                         c.name()
                     );
                 }
             }
             // Out-of-range inputs clamp to the ends rather than panicking.
-            assert_eq!(c.sample(-1.0, false), c.sample(0.0, false));
-            assert_eq!(c.sample(2.0, false), c.sample(1.0, false));
+            assert_eq!(
+                c.sample(-1.0, RampOrder::Forward),
+                c.sample(0.0, RampOrder::Forward)
+            );
+            assert_eq!(
+                c.sample(2.0, RampOrder::Forward),
+                c.sample(1.0, RampOrder::Forward)
+            );
         }
     }
 
@@ -1003,7 +1072,7 @@ mod tests {
         // A property the data must satisfy: every grayscale entry has r == g == b
         // and the ramp climbs from black to white.
         let gs = Colormap::by_name("grayscale").expect("grayscale is registered");
-        let lut = gs.lut(false);
+        let lut = gs.lut(RampOrder::Forward);
         for i in 0..256 {
             let (r, g, b) = (lut[i * 3], lut[i * 3 + 1], lut[i * 3 + 2]);
             assert!(r == g && g == b, "grayscale entry {i} is not neutral");
@@ -1020,7 +1089,7 @@ mod tests {
             .iter()
             .filter(|c| c.kind() == ColormapKind::Diverging)
         {
-            let lut = c.lut(false);
+            let lut = c.lut(RampOrder::Forward);
             let spread = |i: usize| {
                 let (r, g, b) = (
                     lut[i * 3] as i32,
@@ -1055,7 +1124,7 @@ mod tests {
             .collect();
         assert!(!cyclic.is_empty(), "the registry offers a cyclic map");
         for c in cyclic {
-            let lut = c.lut(false);
+            let lut = c.lut(RampOrder::Forward);
             let step = |a: usize, b: usize| {
                 (0..3)
                     .map(|ch| (i32::from(lut[a * 3 + ch]) - i32::from(lut[b * 3 + ch])).abs())
@@ -1081,7 +1150,7 @@ mod tests {
         // The legend's whole job is to show the ramp the image was painted
         // with, so every stop must come from that exact LUT.
         let c = Colormap::by_name("plasma").expect("registered");
-        for reversed in [false, true] {
+        for reversed in [RampOrder::Forward, RampOrder::Reversed] {
             let stops = c.css_stops(33, reversed);
             let lut = c.lut(reversed);
             assert_eq!(stops.len(), 33);
@@ -1095,17 +1164,17 @@ mod tests {
                         lut[idx * 3 + 1],
                         lut[idx * 3 + 2]
                     ),
-                    "stop {i} (reversed={reversed})"
+                    "stop {i} (reversed={reversed:?})"
                 );
             }
         }
         // Reversing swaps the ends of the legend, which is what the user sees.
-        let fwd = c.css_stops(33, false);
-        let rev = c.css_stops(33, true);
+        let fwd = c.css_stops(33, RampOrder::Forward);
+        let rev = c.css_stops(33, RampOrder::Reversed);
         assert_eq!(rev[0], fwd[32]);
         assert_eq!(rev[32], fwd[0]);
         // A degenerate request must not divide by zero.
-        assert_eq!(c.css_stops(1, false).len(), 1);
+        assert_eq!(c.css_stops(1, RampOrder::Forward).len(), 1);
     }
 
     #[test]
@@ -1141,9 +1210,9 @@ mod tests {
             2,
             10.0,
             40.0,
-            false,
+            RowOrder::AsGiven,
             default_colormap(),
-            false,
+            RampOrder::Forward,
             ScaleMode::Linear,
         );
         assert_eq!(out.len(), 16);
@@ -1156,7 +1225,7 @@ mod tests {
     #[test]
     fn paint_grid_rgba_honors_the_chosen_colormap_and_reverse() {
         let values = vec![0.0, 1.0];
-        let paint = |name: &str, reversed: bool| {
+        let paint = |name: &str, reversed: RampOrder| {
             let c = Colormap::by_name(name).expect("registered");
             paint_grid_rgba(
                 &values,
@@ -1165,14 +1234,14 @@ mod tests {
                 1,
                 0.0,
                 1.0,
-                false,
+                RowOrder::AsGiven,
                 c,
                 reversed,
                 ScaleMode::Linear,
             )
         };
-        let viridis = paint("viridis", false);
-        let turbo = paint("turbo", false);
+        let viridis = paint("viridis", RampOrder::Forward);
+        let turbo = paint("turbo", RampOrder::Forward);
         assert_ne!(
             viridis, turbo,
             "a different colormap must paint differently"
@@ -1180,7 +1249,7 @@ mod tests {
 
         // Reversed viridis paints the low cell with what the forward map paints
         // the high cell, and vice versa.
-        let reversed = paint("viridis", true);
+        let reversed = paint("viridis", RampOrder::Reversed);
         assert_eq!(&reversed[0..3], &viridis[4..7]);
         assert_eq!(&reversed[4..7], &viridis[0..3]);
     }
@@ -1194,9 +1263,9 @@ mod tests {
             10,
             0.0,
             1.0,
-            false,
+            RowOrder::AsGiven,
             default_colormap(),
-            false,
+            RampOrder::Forward,
             ScaleMode::Linear,
         );
         assert!(out.is_empty());
@@ -1207,9 +1276,9 @@ mod tests {
             0,
             0.0,
             1.0,
-            false,
+            RowOrder::AsGiven,
             default_colormap(),
-            false,
+            RampOrder::Forward,
             ScaleMode::Linear,
         );
         assert!(out.is_empty());
@@ -1225,9 +1294,9 @@ mod tests {
             2,
             1.0,
             4.0,
-            false,
+            RowOrder::AsGiven,
             default_colormap(),
-            false,
+            RampOrder::Forward,
             ScaleMode::Linear,
         );
         let flipped = paint_grid_rgba(
@@ -1237,9 +1306,9 @@ mod tests {
             2,
             1.0,
             4.0,
-            true,
+            RowOrder::Reversed,
             default_colormap(),
-            false,
+            RampOrder::Forward,
             ScaleMode::Linear,
         );
         // Top-left of flipped == row 1, col 0 of unflipped (= source pixel 2).
@@ -1355,12 +1424,12 @@ mod tests {
             1,
             1.0,
             100.0,
-            false,
+            RowOrder::AsGiven,
             default_colormap(),
-            false,
+            RampOrder::Forward,
             ScaleMode::Log10,
         );
-        let lut = default_colormap().lut(false);
+        let lut = default_colormap().lut(RampOrder::Forward);
         let expect = |idx: usize| [lut[idx * 3], lut[idx * 3 + 1], lut[idx * 3 + 2], 255];
         assert_eq!(&out[0..4], &expect(0));
         assert_eq!(&out[4..8], &expect(128));
@@ -1375,9 +1444,9 @@ mod tests {
             1,
             1.0,
             100.0,
-            false,
+            RowOrder::AsGiven,
             default_colormap(),
-            false,
+            RampOrder::Forward,
             ScaleMode::Linear,
         );
         assert_ne!(&linear[4..8], &out[4..8], "10 maps differently under log10");
@@ -1395,9 +1464,9 @@ mod tests {
             1,
             1.0,
             100.0,
-            false,
+            RowOrder::AsGiven,
             default_colormap(),
-            false,
+            RampOrder::Forward,
             ScaleMode::Log10,
         );
         assert_eq!(&out[0..4], &[0, 0, 0, 0], "zero → transparent");

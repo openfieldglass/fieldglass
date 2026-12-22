@@ -307,13 +307,15 @@ suite("A canceled request leaves nothing of another step, pair or layer on the m
       () => vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(levels), "fieldglass.viewer"),
       "editor",
     );
+    // A step of the level slider, the message's group being UGRD (#2293).
     const pick = (index: number) => async () => {
       const from = panel.sent.length;
-      await panel.drive([{ selector: `#inventory button.inv-draw[data-message-index="${index}"]`, click: true }]);
+      await panel.drive([{ message: index }]);
       await panel.waitSent((m: Msg) => m && m.type === "gridReady" && m.messageIndex === index, from, `message ${index} drawn`);
     };
     try {
-      await pick(0)();
+      // The editor opens drawing its first field, UGRD 850 hPa (#2293).
+      await panel.waitSent((m: Msg) => m && m.type === "gridReady" && m.messageIndex === 0, 0, "message 0 drawn");
       const from = panel.sent.length;
       await panel.drive([
         { id: "color-vectors", value: ARROW_INK },
@@ -751,6 +753,45 @@ suite("A cancel keeps lines only when the controls still ask for them (#2142)", 
       const view = await copiedView(panel);
       assert.strictEqual(view.overlays?.contours?.on, true, "Copy View has the contours on");
       assert.strictEqual(view.overlays?.contours?.only, true, "drawn alone");
+    } finally {
+      close();
+    }
+  });
+
+  test("Contours \"only\" toggled after a cancel that kept the isolines asks for nothing (#2169)", async () => {
+    const { panel, close } = await windPanel();
+    try {
+      const from = panel.sent.length;
+      await panel.drive([
+        { id: "color-contours", value: CONTOUR_INK },
+        { id: "width-contours", value: 3 },
+        { id: "contour-interval", value: 1 },
+        { id: "overlay-contours", checked: true },
+      ]);
+      await panel.waitSent(isType("contourReady"), from, "the contours at time 0");
+      const ink = (await panel.drive([])).contourInk;
+      assert.ok(ink > 0, "the isolines are on screen");
+      // The interval committed again asks for the same isolines: canceled,
+      // the ones on screen are the ones asked for, and stay (#1060).
+      await cancelDuring(panel, ["projectContours"], async () => {
+        await panel.drive([{ id: "contour-interval", value: 1 }]);
+      }, (m: Msg) => isType("contourError")(m), "the same contours asked for again");
+      assert.strictEqual((await panel.drive([])).contourInk, ink, "the cancel kept the isolines");
+
+      const asked = panel.received.length;
+      await panel.drive([{ id: "contours-only", checked: true }]);
+      const only = await panel.drive([]);
+      // The raster under them is hidden, which moves the ink count.
+      assert.ok(only.contourInk > 0, "under \"only\", the isolines stay on screen");
+      assert.match(only.contourKey ?? "", /^Contours every/, "with their key");
+      await panel.drive([{ id: "contours-only", checked: false }]);
+      await panel.pageTimer(100);
+      assert.deepStrictEqual(
+        panel.received.slice(asked).filter(isType("contourRequest")),
+        [],
+        "no contour request for the isolines already on screen",
+      );
+      assert.strictEqual((await panel.drive([])).contourInk, ink, "and they stay");
     } finally {
       close();
     }

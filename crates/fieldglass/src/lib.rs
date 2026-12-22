@@ -6,7 +6,7 @@
 //! This is the crate a Rust program uses, and the one the Fieldglass VS Code
 //! extension and the `@fieldglass/wasm` browser package are both built on, so
 //! all three give the same answers
-//! ([ADR-0006](https://github.com/D0ubleD0uble/fieldglass/blob/master/docs/decisions/0006-hosts-are-bindings-over-a-plain-data-api.md)).
+//! ([ADR-0006](https://github.com/openfieldglass/fieldglass/blob/master/docs/decisions/0006-hosts-are-bindings-over-a-plain-data-api.md)).
 //! The format crates underneath it can each be used on their own.
 //!
 //! These pages are for writing code against the crate. The
@@ -43,14 +43,14 @@
 //!
 //! # Feature flags
 //!
-//! Every feature but `schema` and `conformance` is on by default, so a program
+//! Every feature but `bufr`, `schema` and `conformance` is on by default, so a program
 //! that says nothing gets everything. A program that sets
 //! `default-features = false` is asking to carry less, and names what it wants
 //! back.
 //!
 //! - **`grib1`** and **`grib2`** add the GRIB readers that [`Session::open`]
-//!   hands a file to. At least one format feature (`grib1`, `grib2`, `netcdf`
-//!   or `zarr`) is required. A file this build recognizes but can't read is
+//!   hands a file to. At least one format feature (`grib1`, `grib2`, `netcdf`,
+//!   `zarr`, `geotiff` or `bufr`) is required. A file this build recognizes but can't read is
 //!   refused with [`Error::UnsupportedFormat`], naming the feature it needs.
 //!   Recognizing the format never depends on a feature, so "this is GRIB1 and
 //!   this build can't read it" stays a different answer from "I don't know what
@@ -59,6 +59,12 @@
 //!   file through [`Session::open`], and a Zarr store through
 //!   `Session::open_store`. Both are read by variable and share the same CF
 //!   rules for listing variables and placing a slice.
+//! - **`bufr`** (off) adds the BUFR reader, with the WMO tables and the code
+//!   and flag tables: a BUFR file opened through [`Session::open`] is addressed
+//!   by features, and read as reports (`Session::report_messages`,
+//!   `Session::report`) and as the point feature (`Session::points`). Off by
+//!   default because the tables are large; the browser package carries it only
+//!   in its `@fieldglass/wasm/full` entry.
 //! - **`render`** adds reprojecting and drawing: `Session::warp`,
 //!   `Session::palette`, `Session::render`, `render::project`,
 //!   `render::probe_pixel`, `render::overlay_polylines`, and the `shader`
@@ -72,7 +78,7 @@
 //! - **`fetchplan`** adds planning which byte ranges of a remote file to fetch,
 //!   from a GRIB sidecar index or a kerchunk reference document, and checking
 //!   that the bytes that came back are the field that was asked for
-//!   ([ADR-0005](https://github.com/D0ubleD0uble/fieldglass/blob/master/docs/decisions/0005-byte-access-and-the-remote-seam.md)).
+//!   ([ADR-0005](https://github.com/openfieldglass/fieldglass/blob/master/docs/decisions/0005-byte-access-and-the-remote-seam.md)).
 //!   The extension doesn't use it, and the browser package uses it only in its
 //!   `@fieldglass/wasm/full` entry.
 //! - **`schema`** (off) adds a JSON Schema for every data type. Other
@@ -184,12 +190,13 @@
 //!
 //! Counts, lengths, picture sizes, the mask and every error code must match
 //! exactly. Positions on the Earth must match within the tolerance
-//! [ADR-0009](https://github.com/D0ubleD0uble/fieldglass/blob/master/docs/decisions/0009-cross-target-floating-point-agreement.md)
+//! [ADR-0009](https://github.com/openfieldglass/fieldglass/blob/master/docs/decisions/0009-cross-target-floating-point-agreement.md)
 //! measured. To re-record it, run
 //! `FIELDGLASS_UPDATE_CONFORMANCE=1 cargo test -p fieldglass --features conformance --no-fail-fast conformance`,
 //! which records the suite and the cases kept beside it; that run
 //! then fails on purpose, so a re-record is never mistaken for a pass. Verify
 //! with `cargo test -p fieldglass --features conformance`, with no name filter.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 // A `Session` with no decoder behind it can only ever refuse, so the mistake is
 // worth a message at compile time rather than an `UnsupportedFormat` at every
@@ -200,12 +207,13 @@
     feature = "grib2",
     feature = "netcdf",
     feature = "zarr",
-    feature = "geotiff"
+    feature = "geotiff",
+    feature = "bufr"
 )))]
 compile_error!(
     "fieldglass needs at least one format feature: enable `grib1`, `grib2`, `netcdf`, \
-     `zarr`, `geotiff`, or any combination (all five are on by default; a \
-     `default-features = false` consumer names back the ones it opens)"
+     `zarr`, `geotiff`, `bufr`, or any combination (all but `bufr` are on by default; \
+     a `default-features = false` consumer names back the ones it opens)"
 );
 
 #[cfg(any(feature = "render", feature = "analysis"))]
@@ -257,7 +265,7 @@ pub use align::aligned;
 #[cfg(any(feature = "render", feature = "analysis"))]
 pub use align::same_grid;
 #[cfg(any(feature = "render", feature = "analysis"))]
-pub use align::{ComponentFrame, component_frame};
+pub use align::{ComponentFrame, FrameBasis, VectorFrame, component_frame};
 #[cfg(feature = "render")]
 pub use api::Warped;
 pub use api::{
@@ -279,13 +287,13 @@ pub use api::{PaletteDefault, PaletteReason};
 /// the contour level count both hosts space their automatic levels with, and
 /// the full-field range a display field is colored over (#1082).
 #[cfg(any(feature = "render", feature = "analysis"))]
-pub use color_range::{AUTO_CONTOUR_LEVELS, color_range, full_field_extremes};
+pub use color_range::{AUTO_CONTOUR_LEVELS, MAX_CONTOUR_LEVELS, color_range, full_field_extremes};
 #[cfg(feature = "analysis")]
 pub use combine::{
     CombineOp, CombinedFullDetail, combine_cell, combine_full_detail, combine_ops,
     combine_truncation, combine_values, op_from_wire,
 };
-pub use error::{Cause, Error, ErrorLocation};
+pub use error::{Cause, Error, ErrorLocation, RuleId};
 /// Pixel-space runs, which `render::overlay_polylines` and
 /// `render::contour_polylines` return — named so a host can take the return
 /// value apart. Named in prose: the first is behind `render`, the second behind
@@ -318,6 +326,10 @@ pub use fieldglass_core::{FINDINGS_PER_RULE, ReaderAction, Severity};
 /// Which container a buffer holds, from its leading bytes — what a host asks
 /// before choosing which handle to open, and what [`Session::open`] asks too.
 pub use fieldglass_core::{Format, detect_from_bytes};
+/// What is wrong in a GRIB2 file, read past each message it cannot read
+/// (ADR-0022, #2004).
+#[cfg(feature = "grib2")]
+pub use findings::validate_grib2;
 /// A file's findings, the rules they cite, and every rule this build can
 /// cite, for [`Session::findings`] (ADR-0022, #2003).
 pub use findings::{Finding, Reference, Rule, rules};
@@ -368,14 +380,30 @@ pub use session::{
     ChunkRef, IndexLocation, InnerChunkRef, ShardIndexRef, WindowPlan, WindowRequest,
 };
 pub use session::{
-    DecodeOptions, DisplayDecodeOptions, LineRequest, Session, SliceRequest, pack_values,
+    DecodeOptions, DisplayDecodeOptions, LineRequest, Pick, Selection, Session, SliceRequest,
+    pack_values,
 };
+/// A BUFR file's reports, and the point feature they describe (#1997,
+/// ADR-0020).
+#[cfg(feature = "bufr")]
+pub use session::{
+    ElementKey, ElementKind, FeatureType, PointFeatures, PointsRequest, Report, ReportElement,
+    ReportElements, ReportEntry, ReportMessage, ReportRefusal, ReportTime, ReportValue,
+    SkippedReports,
+};
+/// A GRIB file's messages grouped into hypercubes, from
+/// [`Session::message_groups`] (#2292).
+pub use session::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, MessageGroup};
 /// A where-clause over messages, for [`Session::find_messages`] (#1071).
 pub use session::{KeyCondition, MessageFilter};
 // Not advertised API: the napi host lists a NetCDF file's variables itself
 // and finds one by `Session::variable`'s rule over that list (#1071).
 #[doc(hidden)]
 pub use session::variable_named;
+/// Arrows from two fields over an optional third, checked, framed and paired
+/// in one order for every host (#2201).
+#[cfg(feature = "render")]
+pub use session::{GridField, LonLatVectors, ResolvedVectorPair, VectorPair};
 #[cfg(feature = "render")]
 pub use session::{PaletteOptions, Raster, WarpOptions};
 /// One line through a named array, and one axis of it with its coordinates, for
@@ -427,6 +455,9 @@ pub use fieldglass_core::bytes::{ByteSource, MemoryObjects, ObjectSource, Prefet
 // chunk once the flag is set. Ungated: every format's decode checks it.
 pub use fieldglass_core::cancel;
 
+/// Which pole a polar stereographic [`WarpTarget`] is centered on (#1075).
+#[cfg(feature = "render")]
+pub use fieldglass_core::Hemisphere;
 /// `core`'s color palette table reader (#236). A host parses an imported
 /// `.cpt` once, keeps the lookup table [`ColorTable::lut`] compiles, and sends
 /// it as a [`ColormapChoice::Table`].
@@ -440,6 +471,10 @@ pub use fieldglass_core::colormap::{Colormap, PALETTE_LUT_LEN, Palette, colormap
 /// [`WarpOptions`] take (#1075).
 #[cfg(feature = "render")]
 pub use fieldglass_core::warp::Resampling;
+/// The orders a [`Palette`] paints in: which way its ramp runs, and which row
+/// of the values goes on top (#1075).
+#[cfg(feature = "render")]
+pub use fieldglass_core::{RowOrder, colormap::RampOrder};
 // Not advertised API: it exists so the napi and wasm hosts, which depend only
 // on this crate, quote a name the way the engine does (#1659). Its output is
 // wording for a message, not a format.
@@ -447,3 +482,25 @@ pub use fieldglass_core::warp::Resampling;
 pub use fieldglass_core::quoted;
 #[cfg(feature = "render")]
 pub use shader::{GLSL, shader_index, shader_mask, shader_values};
+
+/// Compiles and runs the README's code blocks as doc tests, so the crates.io
+/// front page cannot drift from the API it describes (#1077), as the format
+/// crates' READMEs cannot (#539).
+///
+/// Gated on every default feature, so a build that declines one is not asked
+/// to compile a README that may use it. `#[cfg(doctest)]` keeps the type out of
+/// every other build.
+#[cfg(all(
+    doctest,
+    feature = "grib1",
+    feature = "grib2",
+    feature = "netcdf",
+    feature = "zarr",
+    feature = "geotiff",
+    feature = "render",
+    feature = "analysis",
+    feature = "fetchplan",
+    feature = "view"
+))]
+#[doc = include_str!("../README.md")]
+struct ReadmeSnippet;

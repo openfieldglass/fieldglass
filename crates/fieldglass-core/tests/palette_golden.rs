@@ -37,7 +37,10 @@
 // rest reads to `missing_docs` as a crate carrying none.
 #![cfg(feature = "render")]
 
-use fieldglass_core::colormap::{Palette, ScaleMode, colormaps, paint_grid_rgba, scale_position};
+use fieldglass_core::RowOrder;
+use fieldglass_core::colormap::{
+    Palette, RampOrder, ScaleMode, colormaps, paint_grid_rgba, scale_position,
+};
 
 const W: u32 = 37;
 const H: u32 = 23;
@@ -117,8 +120,8 @@ fn painted_bytes_match_the_pre_palette_golden() {
     for cm in colormaps() {
         for (scale, min, max) in RANGES {
             let mut h: u64 = 0xcbf29ce484222325;
-            for reversed in [false, true] {
-                for flip in [false, true] {
+            for reversed in [RampOrder::Forward, RampOrder::Reversed] {
+                for flip in [RowOrder::AsGiven, RowOrder::Reversed] {
                     let rgba = paint_grid_rgba(
                         &values,
                         Some(&mask),
@@ -160,8 +163,8 @@ fn palette_paint_is_the_wrapper_it_replaced() {
     let (values, mask) = field();
     for cm in colormaps() {
         for (scale, min, max) in RANGES {
-            for reversed in [false, true] {
-                for flip in [false, true] {
+            for reversed in [RampOrder::Forward, RampOrder::Reversed] {
+                for flip in [RowOrder::AsGiven, RowOrder::Reversed] {
                     let direct = Palette::build(cm, reversed, min, max, scale).paint(
                         &values,
                         Some(&mask),
@@ -193,10 +196,10 @@ fn index_and_paint_agree_entry_for_entry() {
     let (values, _) = field();
     for cm in colormaps() {
         for (scale, min, max) in RANGES {
-            for reversed in [false, true] {
+            for reversed in [RampOrder::Forward, RampOrder::Reversed] {
                 let pal = Palette::build(cm, reversed, min, max, scale);
                 // One row, so pixel i is value i and flipping is a no-op.
-                let rgba = pal.paint(&values, None, values.len() as u32, 1, false);
+                let rgba = pal.paint(&values, None, values.len() as u32, 1, RowOrder::AsGiven);
                 for (i, &v) in values.iter().enumerate() {
                     let want = match pal.index(v) {
                         Some(idx) => {
@@ -221,7 +224,7 @@ fn index_and_paint_agree_entry_for_entry() {
 #[test]
 fn the_palette_lut_is_the_colormap_lut_widened() {
     for cm in colormaps() {
-        for reversed in [false, true] {
+        for reversed in [RampOrder::Forward, RampOrder::Reversed] {
             let rgb = cm.lut(reversed);
             let pal = Palette::build(cm, reversed, 0.0, 1.0, ScaleMode::Linear);
             for i in 0..256 {
@@ -249,7 +252,7 @@ fn the_palette_lut_is_the_colormap_lut_widened() {
 fn normalize_takes_the_logarithm_once_and_still_agrees_with_scale_position() {
     let (values, _) = field();
     for (scale, min, max) in RANGES {
-        let pal = Palette::build(&colormaps()[0], false, min, max, scale);
+        let pal = Palette::build(&colormaps()[0], RampOrder::Forward, min, max, scale);
         for &v in &values {
             let free = scale_position(v, min, max, scale);
             match (pal.normalize(v), free) {
@@ -274,7 +277,13 @@ fn normalize_takes_the_logarithm_once_and_still_agrees_with_scale_position() {
 #[cfg(feature = "serde")]
 #[test]
 fn a_palette_survives_a_json_round_trip() {
-    let pal = Palette::build(&colormaps()[3], true, 0.5, 1250.0, ScaleMode::Log10);
+    let pal = Palette::build(
+        &colormaps()[3],
+        RampOrder::Reversed,
+        0.5,
+        1250.0,
+        ScaleMode::Log10,
+    );
     let json = serde_json::to_string(&pal).expect("serialize");
     let back: Palette = serde_json::from_str(&json).expect("deserialize");
     assert_eq!(pal, back);
@@ -291,7 +300,13 @@ use fieldglass_core::colormap::PALETTE_LUT_LEN;
 #[cfg(feature = "serde")]
 #[test]
 fn a_wrong_length_lookup_table_is_rejected() {
-    let pal = Palette::build(&colormaps()[0], false, 0.0, 1.0, ScaleMode::Linear);
+    let pal = Palette::build(
+        &colormaps()[0],
+        RampOrder::Forward,
+        0.0,
+        1.0,
+        ScaleMode::Linear,
+    );
     let mut doc: serde_json::Value =
         serde_json::from_str(&serde_json::to_string(&pal).expect("serialize")).expect("parse");
     let full = doc["lut"].as_array().expect("lut is an array").clone();
@@ -317,7 +332,13 @@ fn a_wrong_length_lookup_table_is_rejected() {
 /// oracle allows the shader to be.
 #[test]
 fn the_f32_normalize_stays_within_one_entry_of_the_painted_index() {
-    let pal = Palette::build(&colormaps()[0], false, 0.0, 1.0, ScaleMode::Linear);
+    let pal = Palette::build(
+        &colormaps()[0],
+        RampOrder::Forward,
+        0.0,
+        1.0,
+        ScaleMode::Linear,
+    );
     let mut differed = 0u64;
     let mut s: u64 = 0x9E3779B97F4A7C15;
     const N: u64 = 4_000_000;
@@ -348,7 +369,13 @@ fn the_f32_normalize_stays_within_one_entry_of_the_painted_index() {
 /// allocate a short one and then index off the end of it.
 #[test]
 fn a_grid_too_large_to_address_paints_nothing() {
-    let pal = Palette::build(&colormaps()[0], false, 0.0, 1.0, ScaleMode::Linear);
+    let pal = Palette::build(
+        &colormaps()[0],
+        RampOrder::Forward,
+        0.0,
+        1.0,
+        ScaleMode::Linear,
+    );
     // Unaddressable on any target: the byte count passes `u64`.
     let mut cases = vec![(u32::MAX, u32::MAX), (0, 10), (10, 0)];
     // Addressable on a 64-bit host, so only a 32-bit one refuses it — which is
@@ -359,7 +386,7 @@ fn a_grid_too_large_to_address_paints_nothing() {
     }
     for (w, h) in cases {
         assert!(
-            pal.paint(&[], None, w, h, false).is_empty(),
+            pal.paint(&[], None, w, h, RowOrder::AsGiven).is_empty(),
             "{w}x{h} produced a buffer"
         );
     }
@@ -384,7 +411,13 @@ fn f32_arithmetic_loses_the_domain_where_the_docs_say_it_does() {
         (1.0e7, 1.0e7 + 1.0, false),
     ];
     for (t0, t1, expect_tight) in cases {
-        let pal = Palette::build(&colormaps()[0], false, t0, t1, ScaleMode::Linear);
+        let pal = Palette::build(
+            &colormaps()[0],
+            RampOrder::Forward,
+            t0,
+            t1,
+            ScaleMode::Linear,
+        );
         let mut worst = 0i32;
         let mut s: u64 = 0x9E3779B97F4A7C15;
         for _ in 0..200_000 {

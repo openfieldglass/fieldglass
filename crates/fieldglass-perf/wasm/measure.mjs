@@ -105,8 +105,16 @@ function runChild(id) {
   // Prepare: everything the native scenario does before its profiler starts.
   let handle = op === 'open' ? null : wasm.open(bytes);
   let variable = 0;
+  // The selection holding the first axis at each step a slice or a scrub
+  // reads, built here as the native scenario builds it (#1075).
+  let planes = [];
   if (input.format === 'netcdf' && handle) {
-    variable = handle.variables().find((v) => v.name === input.variable).index;
+    const info = handle.variables().find((v) => v.name === input.variable);
+    variable = info.index;
+    const held = info.dims[0].name;
+    planes = Array.from({ length: Math.max(SCRUB_FRAMES, SLICE_PLANE + 1) }, (_, step) => ({
+      [held]: { index: step },
+    }));
   }
   let field = null;
   if (['warp', 'palette', 'render', 'contours'].includes(op)) field = handle.decode(0, {});
@@ -128,7 +136,7 @@ function runChild(id) {
         return () => {};
       case 'slice': {
         const f = handle.decodeSlice(
-          { variable, yDim: 1, xDim: 2, sliceIndices: new Uint32Array([SLICE_PLANE, 0, 0]) },
+          { variable, yDim: 1, xDim: 2, selection: planes[SLICE_PLANE] },
           {},
         );
         return () => f.free();
@@ -136,7 +144,7 @@ function runChild(id) {
       case 'scrub':
         for (let frame = 0; frame < SCRUB_FRAMES; frame++) {
           handle
-            .decodeSlice({ variable, yDim: 1, xDim: 2, sliceIndices: new Uint32Array([frame, 0, 0]) }, {})
+            .decodeSlice({ variable, yDim: 1, xDim: 2, selection: planes[frame] }, {})
             .free();
         }
         return () => {};

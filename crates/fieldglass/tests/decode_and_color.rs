@@ -267,7 +267,13 @@ fn the_shader_arithmetic_matches_the_cpu_painter() {
 /// enables serde_json's `float_roundtrip`, so this is bit-exact.
 #[test]
 fn a_palette_survives_the_json_trip_a_host_makes() {
-    let palette = Palette::build(&colormaps()[0], true, 0.5, 1250.0, ScaleMode::Log10);
+    let palette = Palette::build(
+        &colormaps()[0],
+        fieldglass::RampOrder::Reversed,
+        0.5,
+        1250.0,
+        ScaleMode::Log10,
+    );
     let json = serde_json::to_string(&palette).expect("serialize");
     let back: Palette = serde_json::from_str(&json).expect("deserialize");
     assert_eq!(palette, back);
@@ -471,7 +477,7 @@ fn an_alternate_row_grid_is_not_flipped_twice() {
 ///
 /// Before this, `Session::render` passed the caller's `flip_y` straight to the
 /// painter while `probe_pixel` and `overlay_polylines` first composed it with
-/// `Scan::flips_source_rows`. So a `jScansPositively` field rendered through
+/// `Scan::source_rows`. So a `jScansPositively` field rendered through
 /// the wasm host drew south-up while the same field in VS Code drew north-up,
 /// and the crate's own two spellings of "the source view" disagreed about the
 /// row under a pixel. `Georef::scan` still hands the flag to a host — it is on

@@ -51,6 +51,7 @@ import {
   provider,
   type RealPanel,
 } from "./real-panel";
+import { lineOf } from "../../provider";
 
 const UNITS = "days since 2000-01-01";
 /** New Year's Day, the end of February, and day 360. */
@@ -277,7 +278,7 @@ suite("A CF time is counted on its own calendar (#1033)", function () {
       assert.ok(time.dates, `${calendar}: the engine dates the axis`);
       const panel = (time.coordinates ?? []).map((v) => formatAxisValue(v, time.units, 0, time.calendar));
       assert.deepStrictEqual(panel, time.dates.map((d, i) => label(d, TIMES[i])), calendar);
-      const line = handle.decodeLine({ variable: index, alongDim: 0, sliceIndices: [0, 1, 1] });
+      const line = handle.decodeLine(lineOf(handle.variables(), index, 0, [0, 1, 1]));
       assert.deepStrictEqual(line.coordinateDates, time.dates, `${calendar}: the line carries the dates`);
     }
     const day59 = (calendar: string) => {

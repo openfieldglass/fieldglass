@@ -190,10 +190,17 @@ that differs. On `attach_grid`, coordinates that match no field in the
 session return an error naming the field of the key that differs, and the
 messages stay `grid_unresolved`.
 
-CLAT and CLON are recognized only from center 78 in the first release.
-ECMWF's eccodes concepts give 0/191/1 and 0/191/2 on 3.101 the names
-"Latitude on T grid" and "Longitude on T grid", among others, for its ocean
-grids; reading those as coordinates is out of scope until someone asks.
+CLAT and CLON are recognized from any center (owner decision on #2256,
+2026-12-17). This replaces the first release's rule, which read them only
+from center 78 and so never placed MeteoSwiss's ICON-CH1 and ICON-CH2 (center
+215), whose horizontal constants carry their own CLAT and CLON. 0/191/1 and
+0/191/2 are WMO's geographical latitude and longitude, so they mean the same
+from every center, and the four numbers above decide every pairing. ECMWF's
+eccodes concepts name the same parameters on its ocean grids, on reference
+points 1 to 7, and the key pairs those correctly too. The grid NetCDF stays
+DWD-only, because `clat` and `clon` being reference 1 is DWD's convention, and
+so do the download hints of D6. Revisit if a center turns up whose 0/191/1 on
+3.101 is not positions.
 
 ### D4. Where the work is done (scoping proposal, accepted)
 
@@ -240,9 +247,22 @@ coordinates must be able to give every point a place of its own: at most
 values otherwise. When both packings state their width and the pair is
 the only one its grid would have, that is asked of §5 and §6 before either
 half is decoded. So listing a crafted file costs at most about one
-ordinary decode of one coordinate message. The index is built when the
-grid is first listed, not deferred to the first render, because the listing
-reports the extent, which needs every center the index holds.
+ordinary decode of one coordinate message. A grid NetCDF file's centers
+can deflate to well under a bit a cell, as a regular grid's do, so what a
+file stores does not bound what reading it builds. A host that attaches a
+file nobody chose gives a limit on what the coordinates are read into,
+budgeted at 16 bytes a point for the point count the matching field
+declares, and a grid past it is refused from the file's headers
+(`Session::attach_grid_source_within`; the extension's look beside a field
+uses 64 MiB, #2206). A file the user chose has no limit: one picked with
+Choose Grid File…, and one remembered from that choice.
+
+An attach that completes a grid's pair builds the index to check that the
+pair places the grid, and keeps it as the grid's placement, so the listing
+after it builds nothing (#2207). A pair in the session's own file has its
+index built when the grid is first listed, not deferred to the first render,
+because the listing reports the extent, which needs every center the index
+holds.
 
 The memo is per session, and that has a cost. DWD publishes each step of a
 run as its own file, so a user who opens all 48 steps of a D2 run opens 48
@@ -470,9 +490,10 @@ or the implementing issue:
 ## When to revisit
 
 A second center's convention already exists: ECMWF numbers its ocean grids'
-reference points 1 to 7 and names 0/191/1 and 0/191/2 on them. Revisit D3
-when someone asks for a non-DWD 3.101 file, or when a center publishes 3.101
-data with coordinates in a different form. If DWD starts putting coordinates
+reference points 1 to 7 and names 0/191/1 and 0/191/2 on them, and since
+#2256 D3 reads those from any center. Revisit D3 when a center publishes 3.101
+data with coordinates in a different form, or a 0/191/1 on 3.101 that is not
+positions. If DWD starts putting coordinates
 in the data files, step 1 of D2 already covers it. When #1990 is taken up, D6
 is the starting point, not a constraint to work around. If memory across many
 open steps of one run becomes a complaint, the shared attached grid of D5 is

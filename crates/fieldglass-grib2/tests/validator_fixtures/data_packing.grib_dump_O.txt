@@ -1,0 +1,95 @@
+# grib_dump -O data_packing.grib2 (eccodes 2.34.1), exit 0
+***** FILE: data_packing.grib2
+#==============   MESSAGE 1 ( length=8028 )                ==============
+1-4       identifier = GRIB
+5-6       reserved = 0
+7         discipline = 0 [Meteorological products (grib2/tables/2/0.0.table) ]
+8         editionNumber = 2
+9-16      totalLength = 8028
+======================   SECTION_1 ( length=21, padding=0 )    ======================
+1-4       section1Length = 21
+5         numberOfSection = 1
+6-7       centre = 7 [US National Weather Service - NCEP (WMC)  (common/c-11.table) ]
+8-9       subCentre = 0
+10        tablesVersion = 2 [Version implemented on 4 November 2003 (grib2/tables/1.0.table) ]
+11        localTablesVersion = 1 [Unknown code table entry () ]
+12        significanceOfReferenceTime = 1 [Start of forecast (grib2/tables/2/1.2.table) ]
+13-14     year = 2004
+15        month = 12
+16        day = 8
+17        hour = 12
+18        minute = 0
+19        second = 0
+20        productionStatusOfProcessedData = 0 [Operational products (grib2/tables/2/1.3.table) ]
+21        typeOfProcessedData = 1 [Forecast products (grib2/tables/2/1.4.table) ]
+======================   SECTION_3 ( length=81, padding=0 )    ======================
+1-4       section3Length = 81
+5         numberOfSection = 3
+6         sourceOfGridDefinition = 0 [Specified in Code table 3.1 (grib2/tables/2/3.0.table) ]
+7-10      numberOfDataPoints = 6045
+11        numberOfOctectsForNumberOfPoints = 0
+12        interpretationOfNumberOfPoints = 0 [There is no appended list (grib2/tables/2/3.11.table) ]
+13-14     gridDefinitionTemplateNumber = 30 [Lambert Conformal can be secant or tangent, conical or bipolar (grib2/tables/2/3.1.table , grib2/tables/local/kwbc/1/3.1.table) ]
+15        shapeOfTheEarth = 6 [Earth assumed spherical with radius of 6,371,229.0 m (grib2/tables/2/3.2.table) ]
+16        scaleFactorOfRadiusOfSphericalEarth = 0
+17-20     scaledValueOfRadiusOfSphericalEarth = 0
+21        scaleFactorOfEarthMajorAxis = 0
+22-25     scaledValueOfEarthMajorAxis = 0
+26        scaleFactorOfEarthMinorAxis = 0
+27-30     scaledValueOfEarthMinorAxis = 0
+31-34     Nx = 93
+35-38     Ny = 65
+39-42     latitudeOfFirstGridPoint = 12190000
+43-46     longitudeOfFirstGridPoint = 226541000
+47        resolutionAndComponentFlags = 8 [00001000 (grib2/tables/2/3.3.table) ]
+48-51     LaD = 25000000
+52-55     LoV = 265000000
+56-59     Dx = 81271000
+60-63     Dy = 81271000
+64        projectionCentreFlag = 0 [00000000 (grib2/tables/2/3.5.table) ]
+65        scanningMode = 64 [01000000 (grib2/tables/2/3.4.table) ]
+66-69     Latin1 = 25000000
+70-73     Latin2 = 25000000
+74-77     latitudeOfSouthernPole = 0
+78-81     longitudeOfSouthernPole = 0
+======================   SECTION_4 ( length=34, padding=0 )    ======================
+1-4       section4Length = 34
+5         numberOfSection = 4
+6-7       NV = 0
+8-9       productDefinitionTemplateNumber = 0 [Analysis or forecast at a horizontal level or in a horizontal layer at a point in time (grib2/tables/2/4.0.table) ]
+10        parameterCategory = 3 [Mass (grib2/tables/2/4.1.0.table) ]
+11        parameterNumber = 192 [Unknown code table entry (grib2/tables/2/4.2.0.3.table) ]
+12        typeOfGeneratingProcess = 2 [Forecast (grib2/tables/2/4.3.table) ]
+13        backgroundProcess = 0
+14        generatingProcessIdentifier = 84
+15-16     hoursAfterDataCutoff = 0
+17        minutesAfterDataCutoff = 0
+18        indicatorOfUnitOfTimeRange = 1 [Hour (grib2/tables/2/4.4.table) ]
+19-22     forecastTime = 24
+23        typeOfFirstFixedSurface = 101 [Mean sea level (grib2/tables/2/4.5.table , grib2/tables/local/kwbc/1/4.5.table) ]
+24        scaleFactorOfFirstFixedSurface = 0
+25-28     scaledValueOfFirstFixedSurface = 0
+29        typeOfSecondFixedSurface = 255 [Missing (grib2/tables/2/4.5.table , grib2/tables/local/kwbc/1/4.5.table) ]
+30        scaleFactorOfSecondFixedSurface = 0
+31-34     scaledValueOfSecondFixedSurface = 0
+======================   SECTION_5 ( length=21, padding=0 )    ======================
+1-4       section5Length = 21
+5         numberOfSection = 5
+6-9       numberOfValues = 6045
+10-11     dataRepresentationTemplateNumber = 41 [PNG pacling (grib2/tables/2/5.0.table) ]
+12-15     referenceValue = 97392
+16-17     binaryScaleFactor = 0
+18-19     decimalScaleFactor = 0
+20        bitsPerValue = 13
+21        typeOfOriginalFieldValues = 0 [Floating point (grib2/tables/2/5.1.table) ]
+======================   SECTION_6 ( length=6, padding=0 )     ======================
+1-4       section6Length = 6
+5         numberOfSection = 6
+6         bitMapIndicator = 255 [A bit map does not apply to this product (grib2/tables/2/6.0.table) ]
+======================   SECTION_7 ( length=7845, padding=0 )   ======================
+1-4       section7Length = 7845
+5         numberOfSection = 7
+6-7845      codedValues = (6045,7840) {
+ *** ERR=-12 (Message invalid) [grib_dumper_wmo::dump_values]
+}======================   SECTION_8 ( length=4, padding=0 )     ======================
+1-4       7777 = 7777

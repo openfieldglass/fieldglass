@@ -1674,13 +1674,13 @@ netcdf/cf_packed_data.nc#temp	render/equirectangular/nearest	ok w=720 h=540 opaq
 netcdf/cf_packed_data.nc#temp	render/source/nearest	ok w=4 h=3 opaque=9	3b6179ecadfc32f9
 netcdf/cf_projected_mappings.nc	file	parsed=true fields=16	2beda60631cb88f9
 netcdf/cf_projected_mappings.nc#laea	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	daa3c438247a8dcc
-netcdf/cf_projected_mappings.nc#laea	meta	family=lambert_azimuthal ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	527606f5d074b467
+netcdf/cf_projected_mappings.nc#laea	meta	family=lambert_azimuthal ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	97c25e6b82b15ff7
 netcdf/cf_projected_mappings.nc#laea	render/equirectangular/nearest	ok w=720 h=540 opaque=307451	5af0c2584907dfe2
-netcdf/cf_projected_mappings.nc#laea	render/source/nearest	ok w=4 h=3 opaque=12	6fdcb9122e4f1282
+netcdf/cf_projected_mappings.nc#laea	render/source/nearest	ok w=4 h=3 opaque=12	5c7e25ba9dc0f8e6
 netcdf/cf_projected_mappings.nc#lcc	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	0dc6865a2fee5158
-netcdf/cf_projected_mappings.nc#lcc	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	94e9d961059b6adb
+netcdf/cf_projected_mappings.nc#lcc	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	2458916087890403
 netcdf/cf_projected_mappings.nc#lcc	render/equirectangular/nearest	ok w=720 h=540 opaque=290087	3322b4aca20db67c
-netcdf/cf_projected_mappings.nc#lcc	render/source/nearest	ok w=4 h=3 opaque=12	cc30e7fbdcd1ec9e
+netcdf/cf_projected_mappings.nc#lcc	render/source/nearest	ok w=4 h=3 opaque=12	8b20e111a8d14caa
 netcdf/cf_projected_mappings.nc#lcc_1sp	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	0dc6865a2fee5158
 netcdf/cf_projected_mappings.nc#lcc_1sp	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	101c57305e8a4647
 netcdf/cf_projected_mappings.nc#lcc_1sp	render/equirectangular/nearest	ok w=720 h=540 opaque=315748	2b9a6baadd55685c
@@ -1694,13 +1694,13 @@ netcdf/cf_projected_mappings.nc#lcc_ellipsoid_nan_axis	meta	family=source ni=4 n
 netcdf/cf_projected_mappings.nc#lcc_ellipsoid_nan_axis	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/cf_projected_mappings.nc#lcc_ellipsoid_nan_axis	render/source/nearest	ok w=4 h=3 opaque=12	77b0b29e0e26ce58
 netcdf/cf_projected_mappings.nc#lcc_km	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	0dc6865a2fee5158
-netcdf/cf_projected_mappings.nc#lcc_km	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	94e9d961059b6adb
+netcdf/cf_projected_mappings.nc#lcc_km	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	2458916087890403
 netcdf/cf_projected_mappings.nc#lcc_km	render/equirectangular/nearest	ok w=720 h=540 opaque=290087	3322b4aca20db67c
-netcdf/cf_projected_mappings.nc#lcc_km	render/source/nearest	ok w=4 h=3 opaque=12	cc30e7fbdcd1ec9e
+netcdf/cf_projected_mappings.nc#lcc_km	render/source/nearest	ok w=4 h=3 opaque=12	8b20e111a8d14caa
 netcdf/cf_projected_mappings.nc#lcc_km_f32	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	0dc6865a2fee5158
-netcdf/cf_projected_mappings.nc#lcc_km_f32	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	f01bb8c3aa175c1c
+netcdf/cf_projected_mappings.nc#lcc_km_f32	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	2dae2b9a06c01b36
 netcdf/cf_projected_mappings.nc#lcc_km_f32	render/equirectangular/nearest	ok w=720 h=540 opaque=207356	ffc438baa57e6170
-netcdf/cf_projected_mappings.nc#lcc_km_f32	render/source/nearest	ok w=4 h=3 opaque=12	cc30e7fbdcd1ec9e
+netcdf/cf_projected_mappings.nc#lcc_km_f32	render/source/nearest	ok w=4 h=3 opaque=12	8b20e111a8d14caa
 netcdf/cf_projected_mappings.nc#lcc_nan_axis	combine/a_minus_b/render/source/nearest	err: parse error: coordinate "x_lcc_nan_axis" holds NaN at index #, so the slices it spans cannot be placed: a coordinate's values must all be present and finite (at variable "lcc_nan_axis")	b665862ef56c808f
 netcdf/cf_projected_mappings.nc#lcc_nan_axis	meta	family=unresolved err: parse error: coordinate "x_lcc_nan_axis" holds NaN at index #, so the slices it spans cannot be placed: a coordinate's values must all be present and finite (at variable "lcc_nan_axis")	b665862ef56c808f
 netcdf/cf_projected_mappings.nc#lcc_nan_axis	render/equirectangular/nearest	err: parse error: coordinate "x_lcc_nan_axis" holds NaN at index #, so the slices it spans cannot be placed: a coordinate's values must all be present and finite (at variable "lcc_nan_axis")	b665862ef56c808f
@@ -1722,13 +1722,13 @@ netcdf/cf_projected_mappings.nc#lcc_uneven	meta	family=source ni=4 nj=3 reprojec
 netcdf/cf_projected_mappings.nc#lcc_uneven	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/cf_projected_mappings.nc#lcc_uneven	render/source/nearest	ok w=4 h=3 opaque=12	77b0b29e0e26ce58
 netcdf/cf_projected_mappings.nc#merc	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	054756ecf3e135c2
-netcdf/cf_projected_mappings.nc#merc	meta	family=mercator ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	509a50a5667aff1e
+netcdf/cf_projected_mappings.nc#merc	meta	family=mercator ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	e349c0baacc290a8
 netcdf/cf_projected_mappings.nc#merc	render/equirectangular/nearest	ok w=720 h=540 opaque=388800	ea6fed68bda2973a
-netcdf/cf_projected_mappings.nc#merc	render/source/nearest	ok w=4 h=3 opaque=12	2e99d9050859643c
+netcdf/cf_projected_mappings.nc#merc	render/source/nearest	ok w=4 h=3 opaque=12	942d3aa8abeded20
 netcdf/cf_projected_mappings.nc#polar	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	250875f38c460c72
-netcdf/cf_projected_mappings.nc#polar	meta	family=polar_stereo ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	90438d161aa8d029
+netcdf/cf_projected_mappings.nc#polar	meta	family=polar_stereo ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	6b50d49154fd4569
 netcdf/cf_projected_mappings.nc#polar	render/equirectangular/nearest	ok w=720 h=540 opaque=239385	038e585c62ca2de7
-netcdf/cf_projected_mappings.nc#polar	render/source/nearest	ok w=4 h=3 opaque=12	5ab907f9c618f364
+netcdf/cf_projected_mappings.nc#polar	render/source/nearest	ok w=4 h=3 opaque=12	fd89a82f0e62f458
 netcdf/cf_projected_mappings.nc#polar_south_k	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	250875f38c460c72
 netcdf/cf_projected_mappings.nc#polar_south_k	meta	family=polar_stereo ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	2597dfa4091099f1
 netcdf/cf_projected_mappings.nc#polar_south_k	render/equirectangular/nearest	ok w=720 h=540 opaque=190217	9c18c99b9607da62
@@ -1737,6 +1737,39 @@ netcdf/cf_projected_mappings.nc#tmerc	combine/a_minus_b/render/source/nearest	ok
 netcdf/cf_projected_mappings.nc#tmerc	meta	family=transverse_mercator ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	10c0ecf49ed60645
 netcdf/cf_projected_mappings.nc#tmerc	render/equirectangular/nearest	ok w=720 h=540 opaque=360914	f531e0b1c1c3a57c
 netcdf/cf_projected_mappings.nc#tmerc	render/source/nearest	ok w=4 h=3 opaque=12	de38c6e71274ba0e
+netcdf/cfgrib_lambert_winds.nc	file	parsed=true fields=8	fc2e389795c30f5f
+netcdf/cfgrib_lambert_winds.nc#u10	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
+netcdf/cfgrib_lambert_winds.nc#u10	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
+netcdf/cfgrib_lambert_winds.nc#u10	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	a7d4079dc17765f3
+netcdf/cfgrib_lambert_winds.nc#u10	render/source/nearest	ok w=8 h=6 opaque=48	084af8295126baf6
+netcdf/cfgrib_lambert_winds.nc#u10_bad	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
+netcdf/cfgrib_lambert_winds.nc#u10_bad	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
+netcdf/cfgrib_lambert_winds.nc#u10_bad	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	a7d4079dc17765f3
+netcdf/cfgrib_lambert_winds.nc#u10_bad	render/source/nearest	ok w=8 h=6 opaque=48	084af8295126baf6
+netcdf/cfgrib_lambert_winds.nc#u10_earth	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
+netcdf/cfgrib_lambert_winds.nc#u10_earth	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
+netcdf/cfgrib_lambert_winds.nc#u10_earth	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	a7d4079dc17765f3
+netcdf/cfgrib_lambert_winds.nc#u10_earth	render/source/nearest	ok w=8 h=6 opaque=48	084af8295126baf6
+netcdf/cfgrib_lambert_winds.nc#u_plain	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
+netcdf/cfgrib_lambert_winds.nc#u_plain	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
+netcdf/cfgrib_lambert_winds.nc#u_plain	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	a7d4079dc17765f3
+netcdf/cfgrib_lambert_winds.nc#u_plain	render/source/nearest	ok w=8 h=6 opaque=48	084af8295126baf6
+netcdf/cfgrib_lambert_winds.nc#v10	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
+netcdf/cfgrib_lambert_winds.nc#v10	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
+netcdf/cfgrib_lambert_winds.nc#v10	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	b2ae5468d47ffcf3
+netcdf/cfgrib_lambert_winds.nc#v10	render/source/nearest	ok w=8 h=6 opaque=48	d715be1f9d8abccc
+netcdf/cfgrib_lambert_winds.nc#v10_bad	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
+netcdf/cfgrib_lambert_winds.nc#v10_bad	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
+netcdf/cfgrib_lambert_winds.nc#v10_bad	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	b2ae5468d47ffcf3
+netcdf/cfgrib_lambert_winds.nc#v10_bad	render/source/nearest	ok w=8 h=6 opaque=48	d715be1f9d8abccc
+netcdf/cfgrib_lambert_winds.nc#v10_earth	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
+netcdf/cfgrib_lambert_winds.nc#v10_earth	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
+netcdf/cfgrib_lambert_winds.nc#v10_earth	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	b2ae5468d47ffcf3
+netcdf/cfgrib_lambert_winds.nc#v10_earth	render/source/nearest	ok w=8 h=6 opaque=48	d715be1f9d8abccc
+netcdf/cfgrib_lambert_winds.nc#v_plain	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	807a60cd2eca052a
+netcdf/cfgrib_lambert_winds.nc#v_plain	meta	family=curvilinear ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,source_view	1a2760a2a3a5a24c
+netcdf/cfgrib_lambert_winds.nc#v_plain	render/equirectangular/nearest	ok w=720 h=540 opaque=388742	b2ae5468d47ffcf3
+netcdf/cfgrib_lambert_winds.nc#v_plain	render/source/nearest	ok w=8 h=6 opaque=48	d715be1f9d8abccc
 netcdf/ersst_v5_187001_cdf1.nc	file	parsed=true fields=2	fc2e429795c3205d
 netcdf/ersst_v5_187001_cdf1.nc#sst	combine/a_minus_b/render/source/nearest	ok w=180 h=89 opaque=10988	baaa627aeb7a203b
 netcdf/ersst_v5_187001_cdf1.nc#sst	meta	family=latlon ni=180 nj=89 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	45901b93260b394f
@@ -2660,15 +2693,15 @@ netcdf/netcdf_numeric_calendar.nc#v	render/equirectangular/nearest	ok w=720 h=72
 netcdf/netcdf_numeric_calendar.nc#v	render/source/nearest	ok w=2 h=2 opaque=4	cd80d4b19bec72e8
 netcdf/netcdf_values_no_degrees.nc	file	parsed=true fields=8	fc2e389795c30f5f
 netcdf/netcdf_values_no_degrees.nc#T2	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	0dc6865a2fee5158
-netcdf/netcdf_values_no_degrees.nc#T2	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	e9d635f999f695be
+netcdf/netcdf_values_no_degrees.nc#T2	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	6ae967202ae4bde0
 netcdf/netcdf_values_no_degrees.nc#T2	render/equirectangular/nearest	ok w=720 h=540 opaque=384585	9900bebee4ee65d7
-netcdf/netcdf_values_no_degrees.nc#T2	render/source/nearest	ok w=4 h=3 opaque=12	07b0b84ef91879af
+netcdf/netcdf_values_no_degrees.nc#T2	render/source/nearest	ok w=4 h=3 opaque=12	b6f63c3f566ae043
 netcdf/netcdf_values_no_degrees.nc#XLAT	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	0dc6865a2fee5158
-netcdf/netcdf_values_no_degrees.nc#XLAT	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	e9d635f999f695be
+netcdf/netcdf_values_no_degrees.nc#XLAT	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	6ae967202ae4bde0
 netcdf/netcdf_values_no_degrees.nc#XLAT	render/equirectangular/nearest	ok w=720 h=540 opaque=384585	3788df9bc18c9474
-netcdf/netcdf_values_no_degrees.nc#XLAT	render/source/nearest	ok w=4 h=3 opaque=12	82ac89d55527c016
+netcdf/netcdf_values_no_degrees.nc#XLAT	render/source/nearest	ok w=4 h=3 opaque=12	a2fc678e8c4b5216
 netcdf/netcdf_values_no_degrees.nc#XLONG	combine/a_minus_b/render/source/nearest	ok w=4 h=3 opaque=12	0dc6865a2fee5158
-netcdf/netcdf_values_no_degrees.nc#XLONG	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	e9d635f999f695be
+netcdf/netcdf_values_no_degrees.nc#XLONG	meta	family=lambert ni=4 nj=3 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	6ae967202ae4bde0
 netcdf/netcdf_values_no_degrees.nc#XLONG	render/equirectangular/nearest	ok w=720 h=540 opaque=384585	02309b2a25cd5a59
 netcdf/netcdf_values_no_degrees.nc#XLONG	render/source/nearest	ok w=4 h=3 opaque=12	c2c13d4697840605
 netcdf/netcdf_values_no_degrees.nc#attributed	combine/a_minus_b/render/source/nearest	err: parse error: coordinate "lat" holds latitudes from # to #, past the poles, so the slices it spans cannot be placed: a latitude lies within -# to # (at variable "attributed")	01cf772276cc8b11
@@ -2800,62 +2833,83 @@ netcdf/rtofs_tripolar_fold.nc#ice_coverage	render/equirectangular/nearest	ok w=4
 netcdf/rtofs_tripolar_fold.nc#ice_coverage	render/source/nearest	ok w=4500 h=28 opaque=60416	ad7d74e4fbdaf4ff
 netcdf/wrf_lambert.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/wrf_lambert.nc#T2	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	2da570419e1becd0
-netcdf/wrf_lambert.nc#T2	meta	family=lambert ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	1ad3bf6abdcf922d
+netcdf/wrf_lambert.nc#T2	meta	family=lambert ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	e24515bbe0046f45
 netcdf/wrf_lambert.nc#T2	render/equirectangular/nearest	ok w=720 h=600 opaque=412594	d972bde72c529636
-netcdf/wrf_lambert.nc#T2	render/source/nearest	ok w=6 h=5 opaque=30	041bc5d9b75e4510
+netcdf/wrf_lambert.nc#T2	render/source/nearest	ok w=6 h=5 opaque=30	5fb6f4eeb255fc20
 netcdf/wrf_lambert.nc#XLAT	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	2da570419e1becd0
-netcdf/wrf_lambert.nc#XLAT	meta	family=lambert ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	1ad3bf6abdcf922d
+netcdf/wrf_lambert.nc#XLAT	meta	family=lambert ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	e24515bbe0046f45
 netcdf/wrf_lambert.nc#XLAT	render/equirectangular/nearest	ok w=720 h=600 opaque=412594	8decea11526cd0b0
-netcdf/wrf_lambert.nc#XLAT	render/source/nearest	ok w=6 h=5 opaque=30	9891a43e0e1cf2e2
+netcdf/wrf_lambert.nc#XLAT	render/source/nearest	ok w=6 h=5 opaque=30	5a80006d1cfad62e
 netcdf/wrf_lambert.nc#XLONG	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	2da570419e1becd0
-netcdf/wrf_lambert.nc#XLONG	meta	family=lambert ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	1ad3bf6abdcf922d
+netcdf/wrf_lambert.nc#XLONG	meta	family=lambert ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	e24515bbe0046f45
 netcdf/wrf_lambert.nc#XLONG	render/equirectangular/nearest	ok w=720 h=600 opaque=412594	3a1a08011e0c0190
-netcdf/wrf_lambert.nc#XLONG	render/source/nearest	ok w=6 h=5 opaque=30	5be181d90e94219b
+netcdf/wrf_lambert.nc#XLONG	render/source/nearest	ok w=6 h=5 opaque=30	270edbeb38c58467
+netcdf/wrf_lambert_winds.nc	file	parsed=true fields=5	fc2e3b9795c31478
+netcdf/wrf_lambert_winds.nc#T2	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	834470291da01004
+netcdf/wrf_lambert_winds.nc#T2	meta	family=lambert ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	6bb659f1809258bc
+netcdf/wrf_lambert_winds.nc#T2	render/equirectangular/nearest	ok w=720 h=540 opaque=240750	9ac720ea3ce53155
+netcdf/wrf_lambert_winds.nc#T2	render/source/nearest	ok w=8 h=6 opaque=48	d008878d1938240a
+netcdf/wrf_lambert_winds.nc#U10	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	834470291da01004
+netcdf/wrf_lambert_winds.nc#U10	meta	family=lambert ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	6bb659f1809258bc
+netcdf/wrf_lambert_winds.nc#U10	render/equirectangular/nearest	ok w=720 h=540 opaque=240750	7828a2419fa5ff75
+netcdf/wrf_lambert_winds.nc#U10	render/source/nearest	ok w=8 h=6 opaque=48	808a2f98e78003d0
+netcdf/wrf_lambert_winds.nc#V10	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	834470291da01004
+netcdf/wrf_lambert_winds.nc#V10	meta	family=lambert ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	6bb659f1809258bc
+netcdf/wrf_lambert_winds.nc#V10	render/equirectangular/nearest	ok w=720 h=540 opaque=240750	d74c025a5615a150
+netcdf/wrf_lambert_winds.nc#V10	render/source/nearest	ok w=8 h=6 opaque=48	37d0fbc50f6c9f4e
+netcdf/wrf_lambert_winds.nc#XLAT	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	834470291da01004
+netcdf/wrf_lambert_winds.nc#XLAT	meta	family=lambert ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	6bb659f1809258bc
+netcdf/wrf_lambert_winds.nc#XLAT	render/equirectangular/nearest	ok w=720 h=540 opaque=240750	43291ceabdaa91ee
+netcdf/wrf_lambert_winds.nc#XLAT	render/source/nearest	ok w=8 h=6 opaque=48	a7d7e52f218cdb35
+netcdf/wrf_lambert_winds.nc#XLONG	combine/a_minus_b/render/source/nearest	ok w=8 h=6 opaque=48	834470291da01004
+netcdf/wrf_lambert_winds.nc#XLONG	meta	family=lambert ni=8 nj=6 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	6bb659f1809258bc
+netcdf/wrf_lambert_winds.nc#XLONG	render/equirectangular/nearest	ok w=720 h=540 opaque=240750	fe062f83fd0b82d5
+netcdf/wrf_lambert_winds.nc#XLONG	render/source/nearest	ok w=8 h=6 opaque=48	55152958c746f6ae
 netcdf/wrf_latlon.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/wrf_latlon.nc#T2	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	37102103022c27e2
-netcdf/wrf_latlon.nc#T2	meta	family=latlon ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	70353f3f28c532f3
+netcdf/wrf_latlon.nc#T2	meta	family=latlon ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	6adb64e19f6ba7e3
 netcdf/wrf_latlon.nc#T2	render/equirectangular/nearest	ok w=720 h=600 opaque=432000	125b90f8eb40ad8a
-netcdf/wrf_latlon.nc#T2	render/source/nearest	ok w=6 h=5 opaque=30	f438598434cab222
+netcdf/wrf_latlon.nc#T2	render/source/nearest	ok w=6 h=5 opaque=30	9653a7c5d4685272
 netcdf/wrf_latlon.nc#XLAT	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	37102103022c27e2
-netcdf/wrf_latlon.nc#XLAT	meta	family=latlon ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	70353f3f28c532f3
+netcdf/wrf_latlon.nc#XLAT	meta	family=latlon ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	6adb64e19f6ba7e3
 netcdf/wrf_latlon.nc#XLAT	render/equirectangular/nearest	ok w=720 h=600 opaque=432000	667bd2a2baf417cc
-netcdf/wrf_latlon.nc#XLAT	render/source/nearest	ok w=6 h=5 opaque=30	b98c79e573f81c4c
+netcdf/wrf_latlon.nc#XLAT	render/source/nearest	ok w=6 h=5 opaque=30	cdf45ad385aaf7dc
 netcdf/wrf_latlon.nc#XLONG	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	37102103022c27e2
-netcdf/wrf_latlon.nc#XLONG	meta	family=latlon ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	70353f3f28c532f3
+netcdf/wrf_latlon.nc#XLONG	meta	family=latlon ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	6adb64e19f6ba7e3
 netcdf/wrf_latlon.nc#XLONG	render/equirectangular/nearest	ok w=720 h=600 opaque=432000	ab76f118f839de42
 netcdf/wrf_latlon.nc#XLONG	render/source/nearest	ok w=6 h=5 opaque=30	a084537c70663e3c
 netcdf/wrf_mercator.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/wrf_mercator.nc#T2	combine/a_minus_b/contours/source/auto	ok runs=0 points=0	f7bb42cf778c232e
 netcdf/wrf_mercator.nc#T2	combine/a_minus_b/probe/equirectangular/359,180	hit cell=2,3 geo=yes value=yes	a4bcc3b4b190c5c5
-netcdf/wrf_mercator.nc#T2	combine/a_minus_b/probe/source/0,0	hit cell=0,0 geo=yes value=yes	3d184d1e8d5ddcf7
+netcdf/wrf_mercator.nc#T2	combine/a_minus_b/probe/source/0,0	hit cell=0,4 geo=yes value=yes	985adb182b04663b
 netcdf/wrf_mercator.nc#T2	combine/a_minus_b/render/equirectangular/nearest	ok w=720 h=600 opaque=432000	8b3080ffffafd672
 netcdf/wrf_mercator.nc#T2	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	4cff541f53855072
-netcdf/wrf_mercator.nc#T2	combine/a_plus_b/contours/source/auto	ok runs=28 points=56	bd90baa32a579576
+netcdf/wrf_mercator.nc#T2	combine/a_plus_b/contours/source/auto	ok runs=28 points=56	e0a65f713c6487c2
 netcdf/wrf_mercator.nc#T2	combine/a_plus_b/probe/equirectangular/359,180	hit cell=2,3 geo=yes value=yes	b1a1cc3c578d369a
-netcdf/wrf_mercator.nc#T2	combine/a_plus_b/probe/source/0,0	hit cell=0,0 geo=yes value=yes	3bc21007d9d910e2
+netcdf/wrf_mercator.nc#T2	combine/a_plus_b/probe/source/0,0	hit cell=0,4 geo=yes value=yes	31018ea35681730e
 netcdf/wrf_mercator.nc#T2	combine/a_plus_b/render/equirectangular/nearest	ok w=720 h=600 opaque=432000	62a1e6af33b2bacc
-netcdf/wrf_mercator.nc#T2	combine/a_plus_b/render/source/nearest	ok w=6 h=5 opaque=30	2d29c642f22a30e4
+netcdf/wrf_mercator.nc#T2	combine/a_plus_b/render/source/nearest	ok w=6 h=5 opaque=30	46f1928ca5ec7c74
 netcdf/wrf_mercator.nc#T2	combine/b_minus_a/contours/source/auto	ok runs=0 points=0	f7bb42cf778c232e
 netcdf/wrf_mercator.nc#T2	combine/b_minus_a/probe/equirectangular/359,180	hit cell=2,3 geo=yes value=yes	a4bcc3b4b190c5c5
-netcdf/wrf_mercator.nc#T2	combine/b_minus_a/probe/source/0,0	hit cell=0,0 geo=yes value=yes	3d184d1e8d5ddcf7
+netcdf/wrf_mercator.nc#T2	combine/b_minus_a/probe/source/0,0	hit cell=0,4 geo=yes value=yes	985adb182b04663b
 netcdf/wrf_mercator.nc#T2	combine/b_minus_a/render/equirectangular/nearest	ok w=720 h=600 opaque=432000	8b3080ffffafd672
 netcdf/wrf_mercator.nc#T2	combine/b_minus_a/render/source/nearest	ok w=6 h=5 opaque=30	4cff541f53855072
-netcdf/wrf_mercator.nc#T2	combine/mean/contours/source/auto	ok runs=35 points=70	765cb2c506eecaaf
+netcdf/wrf_mercator.nc#T2	combine/mean/contours/source/auto	ok runs=35 points=70	c24b1b47b9356607
 netcdf/wrf_mercator.nc#T2	combine/mean/probe/equirectangular/359,180	hit cell=2,3 geo=yes value=yes	13374dfde9c63cea
-netcdf/wrf_mercator.nc#T2	combine/mean/probe/source/0,0	hit cell=0,0 geo=yes value=yes	efc5ada22362e572
+netcdf/wrf_mercator.nc#T2	combine/mean/probe/source/0,0	hit cell=0,4 geo=yes value=yes	ea269c598ef3633e
 netcdf/wrf_mercator.nc#T2	combine/mean/render/equirectangular/nearest	ok w=720 h=600 opaque=432000	ef0d7a0f42d6fd26
-netcdf/wrf_mercator.nc#T2	combine/mean/render/source/nearest	ok w=6 h=5 opaque=30	cf71c33715a196b2
+netcdf/wrf_mercator.nc#T2	combine/mean/render/source/nearest	ok w=6 h=5 opaque=30	a07b3e135d8e23c2
 netcdf/wrf_mercator.nc#T2	combine/ratio/contours/source/auto	ok runs=0 points=0	f7bb42cf778c232e
 netcdf/wrf_mercator.nc#T2	combine/ratio/probe/equirectangular/359,180	hit cell=2,3 geo=yes value=yes	76da2f70eb992a7c
-netcdf/wrf_mercator.nc#T2	combine/ratio/probe/source/0,0	hit cell=0,0 geo=yes value=yes	61a597052ae7e10e
+netcdf/wrf_mercator.nc#T2	combine/ratio/probe/source/0,0	hit cell=0,4 geo=yes value=yes	c35cd464ec4a6f62
 netcdf/wrf_mercator.nc#T2	combine/ratio/render/equirectangular/nearest	ok w=720 h=600 opaque=432000	054dbf4c0f296cec
 netcdf/wrf_mercator.nc#T2	combine/ratio/render/source/nearest	ok w=6 h=5 opaque=30	49a91716b316bc84
 netcdf/wrf_mercator.nc#T2	contours/equirectangular/auto	ok runs=35 points=70	5e75c916d6925e07
 netcdf/wrf_mercator.nc#T2	contours/mollweide/auto	ok runs=35 points=70	ca6b32fc0f102a06
-netcdf/wrf_mercator.nc#T2	contours/source/auto	ok runs=35 points=70	765cb2c506eecaaf
+netcdf/wrf_mercator.nc#T2	contours/source/auto	ok runs=35 points=70	c24b1b47b9356607
 netcdf/wrf_mercator.nc#T2	csv/long	ok lines=31	52cc990790f82d80
 netcdf/wrf_mercator.nc#T2	csv/matrix	ok lines=5	177bb4a5edf0bf1e
-netcdf/wrf_mercator.nc#T2	meta	family=mercator ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	62b5765b8a8caadd
+netcdf/wrf_mercator.nc#T2	meta	family=mercator ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	6fd620df2e299c31
 netcdf/wrf_mercator.nc#T2	probe/equirectangular/0,0	hit cell=0,4 geo=yes value=yes	ea269c598ef3633e
 netcdf/wrf_mercator.nc#T2	probe/equirectangular/359,180	hit cell=2,3 geo=yes value=yes	13374dfde9c63cea
 netcdf/wrf_mercator.nc#T2	probe/equirectangular/7,3	hit cell=0,4 geo=yes value=yes	26f1d52e906d861d
@@ -2864,7 +2918,7 @@ netcdf/wrf_mercator.nc#T2	probe/orthographic/0,0	miss	c4e0642f982dc6de
 netcdf/wrf_mercator.nc#T2	probe/orthographic/359,180	hit cell=- geo=yes value=no	542c39f9eaccd6ca
 netcdf/wrf_mercator.nc#T2	probe/orthographic/7,3	miss	c4e0642f982dc6de
 netcdf/wrf_mercator.nc#T2	probe/orthographic/719,719	miss	c4e0642f982dc6de
-netcdf/wrf_mercator.nc#T2	probe/source/0,0	hit cell=0,0 geo=yes value=yes	efc5ada22362e572
+netcdf/wrf_mercator.nc#T2	probe/source/0,0	hit cell=0,4 geo=yes value=yes	ea269c598ef3633e
 netcdf/wrf_mercator.nc#T2	probe/source/359,180	miss	c4e0642f982dc6de
 netcdf/wrf_mercator.nc#T2	probe/source/7,3	miss	c4e0642f982dc6de
 netcdf/wrf_mercator.nc#T2	probe/source/719,719	miss	c4e0642f982dc6de
@@ -2883,29 +2937,29 @@ netcdf/wrf_mercator.nc#T2	render/polar_stereographic/bilinear	ok w=720 h=720 opa
 netcdf/wrf_mercator.nc#T2	render/polar_stereographic/nearest	ok w=720 h=720 opaque=31	ee316f60a783c971
 netcdf/wrf_mercator.nc#T2	render/robinson/bilinear	ok w=720 h=360 opaque=4	1652d9ee486f5694
 netcdf/wrf_mercator.nc#T2	render/robinson/nearest	ok w=720 h=360 opaque=4	8718d9ed2c443303
-netcdf/wrf_mercator.nc#T2	render/source/bilinear	ok w=6 h=5 opaque=30	cf71c33715a196b2
-netcdf/wrf_mercator.nc#T2	render/source/nearest	ok w=6 h=5 opaque=30	cf71c33715a196b2
-netcdf/wrf_mercator.nc#T2	render/source/nearest+flip_y	ok w=6 h=5 opaque=30	a07b3e135d8e23c2
+netcdf/wrf_mercator.nc#T2	render/source/bilinear	ok w=6 h=5 opaque=30	a07b3e135d8e23c2
+netcdf/wrf_mercator.nc#T2	render/source/nearest	ok w=6 h=5 opaque=30	a07b3e135d8e23c2
+netcdf/wrf_mercator.nc#T2	render/source/nearest+flip_y	ok w=6 h=5 opaque=30	cf71c33715a196b2
 netcdf/wrf_mercator.nc#T2	render/web_mercator/bilinear	ok w=720 h=600 opaque=431280	4b1adad97f2fe4da
 netcdf/wrf_mercator.nc#T2	render/web_mercator/nearest	ok w=720 h=600 opaque=431280	72f1709fa62d306b
 netcdf/wrf_mercator.nc#XLAT	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	4cff541f53855072
-netcdf/wrf_mercator.nc#XLAT	meta	family=mercator ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	62b5765b8a8caadd
+netcdf/wrf_mercator.nc#XLAT	meta	family=mercator ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	6fd620df2e299c31
 netcdf/wrf_mercator.nc#XLAT	render/equirectangular/nearest	ok w=720 h=600 opaque=432000	e5969a9d45360cc1
-netcdf/wrf_mercator.nc#XLAT	render/source/nearest	ok w=6 h=5 opaque=30	048d8659c0960acf
+netcdf/wrf_mercator.nc#XLAT	render/source/nearest	ok w=6 h=5 opaque=30	df74acc48906b61f
 netcdf/wrf_mercator.nc#XLONG	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	4cff541f53855072
-netcdf/wrf_mercator.nc#XLONG	meta	family=mercator ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	62b5765b8a8caadd
+netcdf/wrf_mercator.nc#XLONG	meta	family=mercator ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	6fd620df2e299c31
 netcdf/wrf_mercator.nc#XLONG	render/equirectangular/nearest	ok w=720 h=600 opaque=432000	8d0a9afda8a3b03d
 netcdf/wrf_mercator.nc#XLONG	render/source/nearest	ok w=6 h=5 opaque=30	5454417af3e551f7
 netcdf/wrf_polar.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/wrf_polar.nc#T2	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	3ffd7c86449f8232
-netcdf/wrf_polar.nc#T2	meta	family=polar_stereo ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	0c951715d112db9e
+netcdf/wrf_polar.nc#T2	meta	family=polar_stereo ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	4abb9198d84a9850
 netcdf/wrf_polar.nc#T2	render/equirectangular/nearest	ok w=720 h=600 opaque=261304	1d39050803dfd4aa
-netcdf/wrf_polar.nc#T2	render/source/nearest	ok w=6 h=5 opaque=30	fb75382251155a72
+netcdf/wrf_polar.nc#T2	render/source/nearest	ok w=6 h=5 opaque=30	61c23f254b811c42
 netcdf/wrf_polar.nc#XLAT	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	3ffd7c86449f8232
-netcdf/wrf_polar.nc#XLAT	meta	family=polar_stereo ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	0c951715d112db9e
+netcdf/wrf_polar.nc#XLAT	meta	family=polar_stereo ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	4abb9198d84a9850
 netcdf/wrf_polar.nc#XLAT	render/equirectangular/nearest	ok w=720 h=600 opaque=261304	dad0e8367a4df787
-netcdf/wrf_polar.nc#XLAT	render/source/nearest	ok w=6 h=5 opaque=30	8c5a901511bdc355
+netcdf/wrf_polar.nc#XLAT	render/source/nearest	ok w=6 h=5 opaque=30	50252d6080b7cd55
 netcdf/wrf_polar.nc#XLONG	combine/a_minus_b/render/source/nearest	ok w=6 h=5 opaque=30	3ffd7c86449f8232
-netcdf/wrf_polar.nc#XLONG	meta	family=polar_stereo ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	0c951715d112db9e
+netcdf/wrf_polar.nc#XLONG	meta	family=polar_stereo ni=6 nj=5 reprojectable=true supports=contours,vectors,long_csv,bilinear,source_view	4abb9198d84a9850
 netcdf/wrf_polar.nc#XLONG	render/equirectangular/nearest	ok w=720 h=600 opaque=261304	514c4bded74303ad
-netcdf/wrf_polar.nc#XLONG	render/source/nearest	ok w=6 h=5 opaque=30	46febd5bf7273321
+netcdf/wrf_polar.nc#XLONG	render/source/nearest	ok w=6 h=5 opaque=30	19ef0facd95b0155

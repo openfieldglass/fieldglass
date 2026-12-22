@@ -38,6 +38,7 @@ import {
 } from "./real-panel";
 import { waitFor } from "./themed-panel";
 import { fakeWebview, withPageScript } from "./fake-webview";
+import { sliceOf } from "../../provider";
 
 function fixture(name: string): Buffer {
   const ext = vscode.extensions.getExtension("fieldglass.fieldglass");
@@ -189,7 +190,7 @@ suite("Time animation", () => {
     const y = v.detectedYDim ?? 1;
     const x = v.detectedXDim ?? 2;
     const base = { projection: "source" as const, resampling: "nearest" as const, orientation: "north_up" as const };
-    const frames = [0, 1].map((t) => handle.renderGrid({ variable: v.index, yDim: y, xDim: x, sliceIndices: [t, 0, 0] }, base));
+    const frames = [0, 1].map((t) => handle.renderGrid(sliceOf({ variableIndex: v.index, yDim: y, xDim: x, sliceIndices: [t, 0, 0] }, handle.variables()), base));
     assert.notDeepStrictEqual(
       [frames[0].usedMin, frames[0].usedMax],
       [frames[1].usedMin, frames[1].usedMax],
@@ -200,7 +201,7 @@ suite("Time animation", () => {
     assert.ok(lo != null && hi != null, "the first frame has a range to hold");
     const lock = { ...base, rangeMin: lo, rangeMax: hi };
     for (const t of [0, 1]) {
-      const r = handle.renderGrid({ variable: v.index, yDim: y, xDim: x, sliceIndices: [t, 0, 0] }, lock);
+      const r = handle.renderGrid(sliceOf({ variableIndex: v.index, yDim: y, xDim: x, sliceIndices: [t, 0, 0] }, handle.variables()), lock);
       assert.deepStrictEqual([r.usedMin, r.usedMax], [frames[0].usedMin, frames[0].usedMax], `step ${t}`);
     }
   });

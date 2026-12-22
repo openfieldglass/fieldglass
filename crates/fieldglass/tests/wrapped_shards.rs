@@ -9,6 +9,7 @@
 
 use std::path::Path;
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 use fieldglass_core::bytes::MemoryObjects;
 use serde_json::Value;
@@ -67,7 +68,7 @@ fn a_gzipped_shard_decodes_through_the_session() {
                 v.index,
                 v.default_y_dim,
                 v.default_x_dim,
-                &[0, 0],
+                &Selection::new(),
                 &DecodeOptions::default(),
             )
             .unwrap_or_else(|e| panic!("{name}: {e}"));

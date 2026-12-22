@@ -330,6 +330,10 @@ enum Refusal {
     /// another length, or the IDs inline in the message are malformed. The
     /// error is the first one met.
     Damaged(FieldglassError),
+    /// The attribute message's version, or its datatype message's, is one
+    /// this build does not read (#1061): 0, which no edition defines, or one
+    /// above the newest. The error says which.
+    Version(FieldglassError),
 }
 
 impl Refusal {
@@ -342,6 +346,9 @@ impl Refusal {
             // among it; one line for all of them keeps an object with a
             // million damaged attributes to one comparison each.
             (Self::Damaged(_), Self::Damaged(_)) => true,
+            // One line for each distinct text, so version 0 and version 9
+            // are told apart.
+            (Self::Version(a), Self::Version(b)) => a.to_string() == b.to_string(),
             _ => false,
         }
     }
@@ -351,12 +358,23 @@ impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Cap(err) => write!(f, "{err}"),
+            // The reader's own wording, without the error kind's prefix. A
+            // version the format does not define is damage, and says so.
+            Self::Version(FieldglassError::Parse(message)) => {
+                write!(f, "{DAMAGED_VERSION} ({message})")
+            }
+            Self::Version(FieldglassError::UnsupportedSection(message)) => write!(f, "{message}"),
+            Self::Version(err) => write!(f, "{err}"),
             // Neutral on where: the IDs inline in the attribute message, or
             // the global-heap objects they name. The error says which.
             Self::Damaged(err) => write!(f, "{DAMAGED} ({err})"),
         }
     }
 }
+
+/// What an attribute whose version no edition defines is called, before the
+/// version that says which (#1061, #1604).
+const DAMAGED_VERSION: &str = "the file's record of the attribute's version is damaged";
 
 /// What a damaged string entry is called, before the parse error that says
 /// where (#1569, #1604).
@@ -414,6 +432,22 @@ impl Unread {
         self.notes(false).to_string()
     }
 
+    /// Whether the attribute `name` may have been left out for a message or
+    /// datatype version above the newest this build reads: valid, and not
+    /// read (#2260). So it is when `name` is named under that refusal, or
+    /// when the refusal left out an attribute whose own message version kept
+    /// its name unread. A version no edition defines is damage, and not this.
+    pub(crate) fn may_lack_for_newer_version(&self, name: &str) -> bool {
+        self.cuts.iter().any(|cut| {
+            !cut.partial
+                && matches!(
+                    cut.refusal,
+                    Refusal::Version(FieldglassError::UnsupportedSection(_))
+                )
+                && (cut.unnamed > 0 || cut.names.iter().any(|n| n == name))
+        })
+    }
+
     /// The names alone, for a caller that decides from them (#1687): those
     /// left out, those kept in part, and the count of unnamed ones, without
     /// the refusals.
@@ -444,6 +478,9 @@ impl Unread {
                 partial: cut.partial,
                 refusal: match &cut.refusal {
                     Refusal::Damaged(_) if !detail => DAMAGED.to_string(),
+                    Refusal::Version(FieldglassError::Parse(_)) if !detail => {
+                        DAMAGED_VERSION.to_string()
+                    }
                     refusal => refusal.to_string(),
                 },
             })
@@ -461,10 +498,10 @@ impl Unread {
 /// attributes, which names at most eight attributes under each refusal and
 /// counts the rest. [`Self::names`] has every name.
 ///
-/// Three things leave an attribute out: string text past the 16 MiB one
+/// Four things leave an attribute out: string text past the 16 MiB one
 /// listing keeps (#1556), a string whose global-heap reference is damaged
-/// (#1569), and a dense attribute message past the cap on one heap object
-/// (#997). That last one's name is in the part not read, so it is counted
+/// (#1569), a message or datatype version this build does not read (#1061),
+/// and a dense attribute message past the cap on one heap object (#997). That last one's name is in the part not read, so it is counted
 /// by [`Self::unnamed`] rather than named. An array of two or more
 /// fixed-length strings that cannot be read whole, past the text budget or
 /// with less data than its elements need, is kept as its first element, the
@@ -641,12 +678,15 @@ pub(crate) fn parse_bodies<S: ByteSource + ?Sized>(
                 Err(NotRead::Skipped) => continue,
                 Err(NotRead::Refused(err)) => (Refusal::Cap(err), false),
                 Err(NotRead::Damaged(err)) => (Refusal::Damaged(err), false),
+                Err(NotRead::Version(err)) => (Refusal::Version(err), false),
             };
-        // The message split before its text was read, so it splits again.
-        let name = split_attribute_message(body)?.name;
+        // The message split before its text was read, so it splits again. A
+        // message whose own version is refused does not split, so its name is
+        // not known and it is counted unnamed.
+        let name = split_attribute_message(body).ok().map(|split| split.name);
         unread
             .get_or_insert_with(|| Unread { cuts: Vec::new() })
-            .push(Some(name), refusal, partial);
+            .push(name, refusal, partial);
     }
     attrs.sort_by(|a, b| a.name.cmp(&b.name));
     if let Some(unread) = &mut unread {
@@ -673,6 +713,10 @@ enum NotRead {
     /// A listing cap: the attribute is named as left out, and the file is
     /// fine (#1556).
     Refused(FieldglassError),
+    /// A message or datatype version this build does not read: the
+    /// attribute is named as left out, with the version error as the reason
+    /// (#1061).
+    Version(FieldglassError),
     /// A failed or short read of the source, which is not the file's fault:
     /// the listing fails.
     Io(FieldglassError),
@@ -684,6 +728,9 @@ impl NotRead {
     fn in_heap(err: FieldglassError) -> Self {
         match err {
             FieldglassError::Parse(_) => Self::Damaged(err),
+            // A global heap collection of a newer edition: valid, so named
+            // as not read with that reason, not dropped (#1061, #1569).
+            FieldglassError::UnsupportedSection(_) => Self::Version(err),
             other => other.into(),
         }
     }
@@ -694,7 +741,7 @@ impl NotRead {
     fn into_error(self) -> FieldglassError {
         match self {
             Self::Skipped => FieldglassError::UnsupportedSection("attribute skipped".into()),
-            Self::Damaged(err) | Self::Refused(err) | Self::Io(err) => err,
+            Self::Damaged(err) | Self::Refused(err) | Self::Version(err) | Self::Io(err) => err,
         }
     }
 }
@@ -1026,6 +1073,9 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
             "attribute info message too small".into(),
         ));
     }
+    // HDF5 file format specification 3.0, IV.A.2.v "The Attribute Info
+    // Message": only version 0 is defined.
+    super::check_version("attribute info message", body[0], 0, 0)?;
     let flags = body[1];
     let mut pos = 2usize;
     if flags & 0x01 != 0 {
@@ -1101,6 +1151,14 @@ struct SplitAttribute<'a> {
     data: &'a [u8],
 }
 
+/// The error for an attribute message version this build does not read.
+/// HDF5 file format specification 4.0, IV.A.3.m "The Attribute Message":
+/// versions 1 to 3 are defined; 0 is not a version, and a higher one may be
+/// a newer edition (#1061).
+fn attribute_version_error(version: u8) -> FieldglassError {
+    super::version_out_of_range("attribute message", version, 1, 3)
+}
+
 /// Split an Attribute message body (versions 1, 2, and 3) into its name and the
 /// raw datatype / dataspace / value blocks, handling the version-1 8-byte
 /// padding and the version-3 name-charset byte.
@@ -1117,11 +1175,7 @@ fn split_attribute_message(body: &[u8]) -> Result<SplitAttribute<'_>, Fieldglass
     let padded = match version {
         1 => true,
         2 | 3 => false,
-        other => {
-            return Err(FieldglassError::Parse(format!(
-                "unsupported attribute message version {other}"
-            )));
-        }
+        other => return Err(attribute_version_error(other)),
     };
     if version == 3 {
         cur.skip(1)?; // name character set encoding
@@ -1149,7 +1203,17 @@ fn parse_attribute_message<S: ByteSource + ?Sized>(
     length_size: u8,
     heap: &mut HeapText<'_, S>,
 ) -> Result<(Hdf5Attribute, Option<Refusal>), NotRead> {
+    // A version the format does not define, or a newer edition's, is named
+    // as left out with its reason, not dropped without a word (#1061, #1569).
+    // Only that: a datatype this reader does not decode, such as a
+    // `DIMENSION_LIST`, is still not shown and not named.
+    if let Some(version) = body.first().filter(|v| !(1..=3).contains(*v)) {
+        return Err(NotRead::Version(attribute_version_error(*version)));
+    }
     let split = split_attribute_message(body)?;
+    if let Some(err) = datatype::version_error(split.datatype_bytes) {
+        return Err(NotRead::Version(err));
+    }
     // The datatype first: an attribute this cannot read (a `DIMENSION_LIST`
     // or `REFERENCE_LIST`, on every netCDF-4 variable) is refused before its
     // dataspace is decoded, which allocates its dimensions.
@@ -1159,6 +1223,10 @@ fn parse_attribute_message<S: ByteSource + ?Sized>(
     };
     let dataspace = dataspace::decode(split.dataspace_bytes, length_size)?;
     if vlen_text {
+        // A listing of numbers only shows no text, and says nothing of it.
+        if !heap.reads_text {
+            return Err(NotRead::Skipped);
+        }
         let strings = heap
             .strings(split.data, element_count(&dataspace))
             .map_err(NotRead::in_heap)?;
@@ -1566,11 +1634,146 @@ mod tests {
         assert_eq!(a.value, "7");
     }
 
+    /// An attribute whose message or datatype version is refused is named as
+    /// left out, with the reason, where it was dropped without a word
+    /// (#1061, #1569). A datatype this reader does not decode, such as a
+    /// variable-length sequence, is still not named.
     #[test]
-    fn rejects_unsupported_version() {
-        let mut msg = attr_v3("x", &dt_int(4), &ds_scalar(), &1i32.to_le_bytes());
-        msg[0] = 9; // version 9
-        assert!(parse(&msg).is_err());
+    fn an_attribute_with_a_refused_version_is_named_not_dropped() {
+        let ok = attr_v3("good", &dt_int(4), &ds_scalar(), &1i32.to_le_bytes());
+        let with_version = |version: u8| {
+            let mut datatype = dt_int(4);
+            datatype[0] = (version << 4) | (datatype[0] & 0x0f);
+            datatype
+        };
+        let datatype_v6 = attr_v3("newer_type", &with_version(6), &ds_scalar(), &[1, 0, 0, 0]);
+        let datatype_v0 = attr_v3("zero_type", &with_version(0), &ds_scalar(), &[1, 0, 0, 0]);
+        let mut message_v9 = attr_v3("newer_message", &dt_int(4), &ds_scalar(), &[1, 0, 0, 0]);
+        message_v9[0] = 9;
+        let mut message_v0 = message_v9.clone();
+        message_v0[0] = 0;
+        let sequence = attr_v3("seq", &dt_vlen_sequence(), &ds_scalar(), &[0; 16]);
+        let got = listing(
+            &[],
+            &[
+                ok,
+                datatype_v6,
+                datatype_v0,
+                message_v9,
+                message_v0,
+                sequence,
+            ],
+        );
+        assert_eq!(
+            got.attributes
+                .iter()
+                .map(|a| a.name.as_str())
+                .collect::<Vec<_>>(),
+            ["good"]
+        );
+        let unread = got.unread.expect("the refused versions are named");
+        let reason = unread.reason();
+        assert!(reason.contains("newer_type"), "{reason}");
+        assert!(reason.contains("zero_type"), "{reason}");
+        assert!(reason.contains("newer edition"), "{reason}");
+        assert!(reason.contains("version 0 is not a version"), "{reason}");
+        assert!(!reason.contains("seq"), "{reason}");
+        // The message with its own version refused has no readable name.
+        assert_eq!(unread.notes(false).unnamed(), 2, "{reason}");
+    }
+
+    /// The variable-length string path reads its datatype apart from
+    /// `decode`, and refuses a version the same way: the attribute is named,
+    /// not dropped, and its heap text is never read (#1061).
+    #[test]
+    fn a_vlen_string_attribute_with_a_refused_version_is_named() {
+        for (version, text) in [(0u8, "version 0 is not a version"), (6, "newer edition")] {
+            let mut datatype = dt_vlen_string();
+            datatype[0] = (version << 4) | (datatype[0] & 0x0f);
+            let body = attr_v3("calendar", &datatype, &ds_scalar(), &id(5, 0, 1));
+            let got = listing(&[], &[body]);
+            assert!(got.attributes.is_empty());
+            let reason = got.unread.expect("named").reason();
+            assert!(
+                reason.contains("calendar") && reason.contains(text),
+                "{reason}"
+            );
+        }
+    }
+
+    /// A string whose global-heap collection is of a version this build does
+    /// not read is named as not read, with that reason, where it was dropped
+    /// without a word (#1061). Version 0 of a collection is damage.
+    #[test]
+    fn a_string_in_a_collection_of_another_version_is_named() {
+        for (version, text) in [
+            (2u8, "global heap collection version 2 is above the highest"),
+            (0, "the file's record of the text is damaged"),
+        ] {
+            let mut file = collection(&[(1, b"noleap")]);
+            file[4] = version;
+            let body = attr_v3("calendar", &dt_vlen_string(), &ds_scalar(), &id(6, 0, 1));
+            let got = listing(&file, &[body]);
+            assert!(got.attributes.is_empty(), "version {version}");
+            let reason = got.unread.expect("named").reason();
+            assert!(
+                reason.contains("calendar") && reason.contains(text),
+                "version {version}: {reason}"
+            );
+        }
+    }
+
+    /// What the note says for a refused version, word for word: the reader's
+    /// text without an error-kind prefix, and a version no edition defines
+    /// read briefly as damage when the parse detail is not wanted (#1604).
+    #[test]
+    fn the_note_for_a_refused_version_has_no_error_kind_prefix() {
+        let with_version = |version: u8| {
+            let mut datatype = dt_int(4);
+            datatype[0] = (version << 4) | (datatype[0] & 0x0f);
+            attr_v3("x", &datatype, &ds_scalar(), &[1, 0, 0, 0])
+        };
+        let newer = listing(&[], &[with_version(6)]).unread.expect("named");
+        let newer_text = "attribute \"x\" not read: HDF5 datatype message version 6 is \
+            above the highest this build knows (5), so it may come from a newer \
+            edition of the format.";
+        assert_eq!(newer.notes(true).to_string(), newer_text);
+        assert_eq!(newer.notes(false).to_string(), newer_text);
+        let zero = listing(&[], &[with_version(0)]).unread.expect("named");
+        assert_eq!(
+            zero.notes(true).to_string(),
+            "attribute \"x\" not read: the file's record of the attribute's version is \
+             damaged (HDF5 datatype message version 0 is not a version (the format \
+             specification defines 1 to 5))."
+        );
+        assert_eq!(
+            zero.notes(false).to_string(),
+            "attribute \"x\" not read: the file's record of the attribute's version is damaged."
+        );
+    }
+
+    #[test]
+    fn an_attribute_version_follows_the_specification() {
+        // Versions 1 to 3 are defined; 0 is not a version, and 4 and above
+        // may be a newer edition (#1061).
+        for (version, damaged) in [(0u8, true), (4, false), (9, false), (255, false)] {
+            let mut msg = attr_v3("x", &dt_int(4), &ds_scalar(), &1i32.to_le_bytes());
+            msg[0] = version;
+            // `parse` would hide the class: an attribute message that does
+            // not parse is left out of the listing, whichever class it has.
+            let err = split_attribute_message(&msg).err().unwrap();
+            if damaged {
+                assert!(
+                    matches!(err, FieldglassError::Parse(_)),
+                    "{version}: {err:?}"
+                );
+            } else {
+                assert!(
+                    matches!(err, FieldglassError::UnsupportedSection(_)),
+                    "{version}: {err:?}"
+                );
+            }
+        }
     }
 
     #[test]

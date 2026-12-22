@@ -12,10 +12,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/D0ubleD0uble/fieldglass"
+    "url": "https://github.com/openfieldglass/fieldglass"
   },
   "bugs": {
-    "url": "https://github.com/D0ubleD0uble/fieldglass/issues"
+    "url": "https://github.com/openfieldglass/fieldglass/issues"
   },
   "engines": {
     "vscode": "^1.85.0"
@@ -31,53 +31,19 @@
     "netcdf",
     "zarr",
     "geotiff",
+    "bufr",
     "meteorology",
     "weather",
     "forecast"
   ],
   "activationEvents": [
-    "onWebviewPanel:fieldglass.render"
+    "onWebviewPanel:fieldglass.render",
+    "workspaceContains:**/zarr.json",
+    "workspaceContains:**/.zgroup",
+    "workspaceContains:**/.zarray"
   ],
   "main": "./out/extension.js",
   "contributes": {
-    "languages": [
-      {
-        "id": "fieldglass-grib1",
-        "aliases": [
-          "GRIB1",
-          "grib1"
-        ],
-        "extensions": [
-          ".grb",
-          ".grib",
-          ".grib1",
-          ".grb1"
-        ]
-      },
-      {
-        "id": "fieldglass-grib2",
-        "aliases": [
-          "GRIB2",
-          "grib2"
-        ],
-        "extensions": [
-          ".grb2",
-          ".grib2"
-        ]
-      },
-      {
-        "id": "fieldglass-netcdf",
-        "aliases": [
-          "NetCDF",
-          "netcdf"
-        ],
-        "extensions": [
-          ".nc",
-          ".nc4",
-          ".netcdf"
-        ]
-      }
-    ],
     "customEditors": [
       {
         "viewType": "fieldglass.viewer",
@@ -112,6 +78,12 @@
           },
           {
             "filenamePattern": "*.zarr.zip"
+          },
+          {
+            "filenamePattern": "*.bufr"
+          },
+          {
+            "filenamePattern": "*.bfr"
           }
         ],
         "priority": "default"
@@ -130,8 +102,24 @@
         "priority": "option"
       },
       {
-        "viewType": "fieldglass.viewer.any",
+        "viewType": "fieldglass.viewer.hdf5",
         "displayName": "Fieldglass Viewer",
+        "selector": [
+          {
+            "filenamePattern": "*.h5"
+          },
+          {
+            "filenamePattern": "*.hdf5"
+          },
+          {
+            "filenamePattern": "*.he5"
+          }
+        ],
+        "priority": "option"
+      },
+      {
+        "viewType": "fieldglass.viewer.any",
+        "displayName": "Fieldglass Viewer (any file)",
         "selector": [
           {
             "filenamePattern": "*"
@@ -144,18 +132,30 @@
       "explorer/context": [
         {
           "command": "fieldglass.openZarrStore",
-          "when": "explorerResourceIsFolder && resourceScheme =~ /^(file|vscode-remote)$/ && resourceExtname =~ /^\\.zarr$/i",
+          "when": "explorerResourceIsFolder && resourceScheme =~ /^(file|vscode-remote)$/ && resourceExtname =~ /^\\.zarr$/i || explorerResourceIsFolder && resourceScheme =~ /^(file|vscode-remote)$/ && resourcePath in fieldglass.zarrStoreFolders",
           "group": "navigation@50"
         },
         {
           "command": "fieldglass.openInFieldglass",
-          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.tiff?$/i",
+          "when": "!explorerResourceIsFolder && resourceExtname =~ /^\\.(grb|grib|grib1|grb1|grb2|grib2|nc|nc4|netcdf|tiff?|h5|hdf5|he5|bufr|bfr)$/i || !explorerResourceIsFolder && resourceFilename =~ /\\.zarr\\.zip$/i",
           "group": "navigation@51"
         },
         {
           "command": "fieldglass.openView",
           "when": "!explorerResourceIsFolder && resourceFilename =~ /\\.fgview\\.json$/i",
           "group": "navigation@52"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "fieldglass.export",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "fieldglass.compareWith",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'",
+          "group": "navigation@2"
         }
       ],
       "commandPalette": [
@@ -166,6 +166,90 @@
         {
           "command": "fieldglass.chooseGridFile",
           "when": "activeCustomEditorId == fieldglass.viewer || activeCustomEditorId == fieldglass.viewer.any"
+        },
+        {
+          "command": "fieldglass.renderVariable",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.export",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.exportImage",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.exportCsv",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.copyImage",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.copyView",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.saveView",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.compareWith",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.copyProbeValue",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.resetView",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.zoomIn",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.zoomOut",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.toggleControls",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.toggleContents",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.openInNewPanel",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.cancelDrawing",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.animationPlayPause",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.animationFirst",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.animationBack",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.animationForward",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
+        },
+        {
+          "command": "fieldglass.animationLast",
+          "when": "activeCustomEditorId =~ /^fieldglass\\.viewer/ || activeWebviewPanelId == 'fieldglass.render'"
         }
       ]
     },
@@ -186,6 +270,11 @@
         "category": "Fieldglass"
       },
       {
+        "command": "fieldglass.manageColorTables",
+        "title": "Manage Color Tables\u2026",
+        "category": "Fieldglass"
+      },
+      {
         "command": "fieldglass.openView",
         "title": "Open View\u2026",
         "category": "Fieldglass"
@@ -199,8 +288,251 @@
         "command": "fieldglass.forgetGridFiles",
         "title": "Forget Remembered Grid Files",
         "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.renderVariable",
+        "title": "Render Variable\u2026",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.export",
+        "title": "Export\u2026",
+        "category": "Fieldglass",
+        "icon": "$(export)"
+      },
+      {
+        "command": "fieldglass.exportImage",
+        "title": "Export Image\u2026",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.exportCsv",
+        "title": "Export CSV\u2026",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.copyImage",
+        "title": "Copy Image to Clipboard",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.copyView",
+        "title": "Copy View as JSON",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.saveView",
+        "title": "Save View\u2026",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.compareWith",
+        "title": "Compare With\u2026",
+        "category": "Fieldglass",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "fieldglass.copyProbeValue",
+        "title": "Copy Value at Probe",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.resetView",
+        "title": "Reset View",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.zoomIn",
+        "title": "Zoom In",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.zoomOut",
+        "title": "Zoom Out",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.toggleControls",
+        "title": "Toggle Controls",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.toggleContents",
+        "title": "Toggle Contents",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.openInNewPanel",
+        "title": "Open in New Panel",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.cancelDrawing",
+        "title": "Cancel Drawing",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.animationPlayPause",
+        "title": "Play or Pause Animation",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.animationFirst",
+        "title": "Animation: First Step",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.animationBack",
+        "title": "Animation: Step Back",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.animationForward",
+        "title": "Animation: Step Forward",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.animationLast",
+        "title": "Animation: Last Step",
+        "category": "Fieldglass"
+      },
+      {
+        "command": "fieldglass.openSample",
+        "title": "Open Sample File",
+        "category": "Fieldglass"
       }
     ],
+    "walkthroughs": [
+      {
+        "id": "fieldglass.gettingStarted",
+        "title": "Get Started with Fieldglass",
+        "description": "Open a sea surface temperature file, read values off its map, step through its months and export what you see.",
+        "steps": [
+          {
+            "id": "openSample",
+            "title": "Open the sample file",
+            "description": "The sample is sea surface temperature from NOAA for four months of 2023. Fieldglass opens it on its map, with the file's contents beside it.\nYour own files open the same way: double-click one, or right-click it in the Explorer and choose Open in Fieldglass.\n[Open Sample File](command:toSide:fieldglass.openSample)",
+            "media": {
+              "svg": "media/walkthrough/open.svg",
+              "altText": "Fieldglass's editor: a world map of sea surface temperature, with the file's contents listed beside it."
+            },
+            "completionEvents": [
+              "onCommand:fieldglass.openSample"
+            ]
+          },
+          {
+            "id": "probeAndStep",
+            "title": "Probe a value and step through time",
+            "description": "Click the map to read the value under the pointer, with its latitude and longitude.\nThe Animate section of the map's Controls steps through the file's months, one at a time or with Play. Step Forward does the same from here or from the Command Palette.\n[Step Forward](command:fieldglass.animationForward?%7B%22recentMap%22%3Atrue%7D)",
+            "media": {
+              "svg": "media/walkthrough/probe.svg",
+              "altText": "A click on the map reads the value there, and the playback buttons step through the months."
+            },
+            "completionEvents": [
+              "onCommand:fieldglass.animationForward"
+            ]
+          },
+          {
+            "id": "export",
+            "title": "Export the map",
+            "description": "Export\u2026 in the editor's title bar saves the map as a PNG or its values as a CSV, copies the image, or saves the view to open again later.\n[Export Map](command:fieldglass.export?%7B%22recentMap%22%3Atrue%7D)",
+            "media": {
+              "svg": "media/walkthrough/export.svg",
+              "altText": "Export in the editor's title bar lists the exports: an image, the data as CSV, a copy of the image, and the view."
+            },
+            "completionEvents": [
+              "onCommand:fieldglass.export"
+            ]
+          }
+        ]
+      }
+    ],
+    "configuration": {
+      "title": "Fieldglass",
+      "properties": {
+        "fieldglass.colormap.default": {
+          "type": "string",
+          "default": "viridis",
+          "enum": [
+            "viridis",
+            "plasma",
+            "cividis",
+            "turbo",
+            "grayscale",
+            "rdbu",
+            "brbg",
+            "coolwarm",
+            "balance",
+            "phase"
+          ],
+          "enumDescriptions": [
+            "Viridis",
+            "Plasma",
+            "Cividis",
+            "Turbo",
+            "Grayscale",
+            "Red\u2013Blue (diverging)",
+            "Brown\u2013Teal (diverging)",
+            "Cool\u2013Warm (diverging)",
+            "Balance (diverging)",
+            "Phase (cyclic)"
+          ],
+          "markdownDescription": "The colormap a newly opened map is drawn in until you pick one. A Compare difference and a direction keep their own colormaps, Balance and Phase. An imported color table can't be the default.",
+          "order": 1
+        },
+        "fieldglass.projection.default": {
+          "type": "string",
+          "default": "source",
+          "enum": [
+            "source",
+            "equirectangular",
+            "web_mercator",
+            "orthographic",
+            "polar_stereographic",
+            "mollweide",
+            "robinson",
+            "equal_earth"
+          ],
+          "enumDescriptions": [
+            "Source projection: the grid as the file stores it",
+            "Equirectangular",
+            "Web Mercator",
+            "Orthographic",
+            "Polar stereographic",
+            "Mollweide",
+            "Robinson",
+            "Equal Earth"
+          ],
+          "markdownDescription": "The projection a newly opened map is drawn in. A field that can't be reprojected is drawn in its source projection.",
+          "order": 2
+        },
+        "fieldglass.overlays.coastlines": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Draw coastlines on a newly opened map.",
+          "order": 3
+        },
+        "fieldglass.overlays.borders": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Draw country borders on a newly opened map.",
+          "order": 4
+        },
+        "fieldglass.overlays.graticule": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Draw latitude and longitude lines on a newly opened map.",
+          "order": 5
+        },
+        "fieldglass.export.csvWarnSizeMB": {
+          "type": "number",
+          "default": 50,
+          "minimum": 0,
+          "markdownDescription": "Ask before writing a CSV export larger than this many megabytes. `0` asks before every export.",
+          "order": 6
+        }
+      }
+    },
     "colors": [
       {
         "id": "fieldglass.mapCoastlines",
@@ -288,14 +620,14 @@
     "@types/mocha": "^10.0.6",
     "@types/node": "^26.6.11",
     "@types/vscode": "~1.85.0",
-    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/eslint-plugin": "^8.75.0",
     "@typescript-eslint/parser": "^8.60.0",
     "@vscode/codicons": "0.0.46-24",
     "@vscode/test-electron": "^3.1.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "eslint-plugin-security": "^4.2.1",
-    "glob": "^15.0.0",
+    "glob": "^15.0.3",
     "mocha": "^12.0.3",
     "typescript": "^6.0.0"
   },

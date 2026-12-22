@@ -62,13 +62,12 @@ pub(crate) const CORE: &str = "crates/fieldglass-core/NOTICE";
 pub(crate) const GRIB1: &str = "crates/fieldglass-grib1/NOTICE";
 pub(crate) const GRIB2: &str = "crates/fieldglass-grib2/NOTICE";
 pub(crate) const UMBRELLA: &str = "crates/fieldglass/NOTICE";
-/// `fieldglass-geotiff`, not on crates.io until 0.7.0 (#1976), and not yet
-/// in the npm package or the extension. #1980, which reads GeoTIFF through
-/// the umbrella's `Session`, adds [`NPM`] and [`EXTENSION`] to its entry.
+/// `fieldglass-geotiff`, not on crates.io until 0.7.0 (#1976). Both hosts
+/// open GeoTIFF (#1980), so its table is in the npm package and the extension.
 pub(crate) const GEOTIFF: &str = "crates/fieldglass-geotiff/NOTICE";
-/// `fieldglass-bufr`, not on crates.io yet (#1993), and not yet in the npm
-/// package or the extension. #1997, which reads BUFR through the umbrella's
-/// `Session`, adds [`NPM`] and [`EXTENSION`] to its entries.
+/// `fieldglass-bufr`, not on crates.io yet (#1993). The extension's addon
+/// reads BUFR, and the npm package does in its `full/` entry only (#1997).
+/// The package's one `NOTICE` covers both entries, so it carries the notices.
 pub(crate) const BUFR: &str = "crates/fieldglass-bufr/NOTICE";
 
 /// The id [`DATA_NOTICES`] gives the X11 color-name table the CPT parser reads.
@@ -176,6 +175,7 @@ pub(crate) const DATA_NOTICES: &[DataNotice] = &[
             "fieldglass-grib2/src/tables_wmo.rs",
             "fieldglass-grib2/src/tables_cct.rs",
             "fieldglass-grib2/src/tables_constituent.rs",
+            "fieldglass-grib2/src/template_ranges.rs",
             "fieldglass-grib1/src/tables_cct.rs",
             "fieldglass-core/src/center_tables.rs",
         ],
@@ -243,7 +243,7 @@ pub(crate) const DATA_NOTICES: &[DataNotice] = &[
     // anyone it is passed to be told the terms, so they travel whole.
     DataNotice {
         tables: &["fieldglass-geotiff/src/epsg_table.rs"],
-        packages: &[GEOTIFF],
+        packages: &[NPM, EXTENSION, GEOTIFF],
         credit: Some(
             "The coordinate reference system table is a subset of the EPSG Geodetic \
              Parameter Dataset, version v12.029, which is owned by IOGP, the \
@@ -264,7 +264,7 @@ pub(crate) const DATA_NOTICES: &[DataNotice] = &[
             "fieldglass-bufr/src/tables/tables_wmo.rs",
             "fieldglass-bufr/src/tables/tables_code_flag.rs",
         ],
-        packages: &[BUFR],
+        packages: &[NPM, EXTENSION, BUFR],
         credit: Some(
             "The BUFR Tables B, C and D and the code and flag tables, for master \
              table version 47, and the older Table B and Table D definitions of \
@@ -279,7 +279,7 @@ pub(crate) const DATA_NOTICES: &[DataNotice] = &[
     // the 2.34.1 one below.
     DataNotice {
         tables: &["fieldglass-bufr/src/tables/tables_eccodes.rs"],
-        packages: &[BUFR],
+        packages: &[NPM, EXTENSION, BUFR],
         credit: Some(
             "The older BUFR Table B and Table D definitions of master table versions \
              2 to 30 are generated from the copies of those tables in ecCodes' \
@@ -292,7 +292,7 @@ pub(crate) const DATA_NOTICES: &[DataNotice] = &[
     // definitions (`tools/gen_bufr_local_tables.py`).
     DataNotice {
         tables: &["fieldglass-bufr/src/tables/tables_local.rs"],
-        packages: &[BUFR],
+        packages: &[NPM, EXTENSION, BUFR],
         credit: Some(
             "The local BUFR Table B and Table D of DWD (center 78) and ECMWF (center \
              98) are generated from ecCodes' definitions \

@@ -286,7 +286,7 @@ suite("The contour key replaces the color bar under Contours only (#1463)", func
       assert.ok(native, "native binding required");
       const found = native.open(fs.readFileSync(file)).variables().find((v) => v.name === "temp");
       assert.ok(found);
-      await checkPanel(file, "K", { variable: found.index, yDim: 0, xDim: 1, sliceIndices: [0, 0] }, "temp");
+      await checkPanel(file, "K", { variable: found.index, yDim: 0, xDim: 1, selection: {} }, "temp");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

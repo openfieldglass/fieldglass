@@ -21,6 +21,7 @@ categories  = ["science", "parser-implementations"]
 # `-netcdf` and `-fetchplan` have no features to hide.
 [package.metadata.docs.rs]
 all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 # Viewer-domain code (`warp`, `overlay`, `colormap`) consumed only by the

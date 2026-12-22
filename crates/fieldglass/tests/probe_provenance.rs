@@ -8,6 +8,7 @@
 //! truncation its values carry, a HEALPix field says it was resampled, and a
 //! masked cell or operand says so.
 
+use fieldglass::Selection;
 use fieldglass::render::probe_pixel;
 use fieldglass::{
     CombineOp, DecodeOptions, Dtype, Field, ProbeMethod, ProbeProvenance, ProbeSource, Projection,
@@ -90,7 +91,13 @@ fn a_netcdf_slice_is_decoded() {
         var.detected_x_dim.expect("x"),
     );
     let field = s
-        .decode_slice(var.index, y, x, &[0, 0], &DecodeOptions::default())
+        .decode_slice(
+            var.index,
+            y,
+            x,
+            &Selection::new(),
+            &DecodeOptions::default(),
+        )
         .expect("decodes");
     assert_eq!(field.origin, ValueOrigin::Decoded);
     let (i, j) = (field.ni / 2, field.nj / 2);

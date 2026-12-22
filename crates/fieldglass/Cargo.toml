@@ -28,6 +28,7 @@ exclude = ["tests/", "examples/bench_decode.rs"]
 # feature taken off the default list must not take its documentation with it.
 [package.metadata.docs.rs]
 all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 # `default-features = false` on purpose (ADR-0006, planned/01-crates.md): the
@@ -58,6 +59,11 @@ fieldglass-zarr = { path = "../fieldglass-zarr", version = "=0.6.2", optional = 
 # so it needs the decompressors a file's strips and tiles were written
 # through.
 fieldglass-geotiff = { path = "../fieldglass-geotiff", version = "=0.6.2", optional = true }
+# BUFR observations (#1997, ADR-0020): read as reports and point features
+# rather than fields. Optional for the reason the other decoders are, and
+# without the crate's defaults so this crate's own `bufr` feature names the
+# tables it takes.
+fieldglass-bufr = { path = "../fieldglass-bufr", version = "=0.6.2", optional = true, default-features = false }
 # Optional for the reason the decoders are: a host that only decodes bytes it
 # already holds never plans a fetch, and the browser bundle is not asked to
 # carry a planner it does not call. `fetchplan` forwards `grib2`, because the
@@ -85,12 +91,19 @@ sha2 = { workspace = true }
 # see the defaults below. `cargo package` drops it, as it drops every path
 # dev-dependency without a version.
 #
-# `schema` alone, because it is the one off-by-default feature that turns no
-# other on. Whatever is named here is on in *every* test build of this crate,
+# `schema`, because it is the one off-by-default feature that turns no other
+# on. Whatever is named here is on in *every* test build of this crate,
 # including the reduced ones `cargo-test-umbrella-features` runs, so naming
 # `conformance` (which turns every format on) would compile out the
 # `grib1_compiled_out` tests that hook exists to run. `conformance` is asked for
 # where the suite runs instead; see that feature.
+#
+# Not `bufr`, for the same reason: it would compile out `bufr_compiled_out`.
+# The test targets that need it, `bufr_session`, `wmo_bulletin_heading` and
+# `api_rules` (whose schema holds BUFR's wire types), say so below. `cargo test
+# --workspace` has it on, because the Node addon asks for it; a run of this
+# crate alone names it (`cargo test -p fieldglass --features bufr`), and naming
+# any of those targets without it is cargo's error, not a skip.
 fieldglass = { path = ".", default-features = false, features = ["schema"] }
 
 [features]
@@ -124,6 +137,16 @@ zarr = ["dep:fieldglass-zarr", "fieldglass-zarr/zip"]
 # own tags, opened by `Session::open` and `Session::open_source` from the
 # bytes and addressed by variables through the same arm as NetCDF.
 geotiff = ["dep:fieldglass-geotiff"]
+# BUFR observations (#1997, ADR-0020): `Session::open` and
+# `Session::open_source` read a BUFR file's messages as reports, addressed by
+# features rather than messages or variables, with the WMO tables and the code
+# and flag tables that give a coded value its meaning.
+#
+# **Off by default** for 0.7.0. A default feature can't be taken back once
+# published (#927), and adding this one to the defaults later breaks nothing.
+# The tables are large, so a build that never opens BUFR should not carry them:
+# the browser package ships BUFR only in its `@fieldglass/wasm/full` entry.
+bufr = ["dep:fieldglass-bufr", "fieldglass-bufr/wmo-tables", "fieldglass-bufr/code-tables"]
 
 # --- Surfaces ----------------------------------------------------------------
 # `core`'s two optional surfaces, forwarded rather than pinned on, because a
@@ -204,12 +227,32 @@ fetchplan = ["dep:fieldglass-fetchplan", "grib2"]
 # skipped, and a suite that silently skips is the gate that fails open. Asking
 # for `conformance` therefore asks for what it drives, and a build that declines
 # a feature declines the suite with it.
-conformance = ["dep:serde_json", "grib1", "grib2", "netcdf", "geotiff", "render", "analysis", "view"]
+conformance = ["dep:serde_json", "grib1", "grib2", "netcdf", "geotiff", "bufr", "render", "analysis", "view"]
 
+
+[[test]]
+name = "bufr_session"
+required-features = ["bufr"]
+
+[[test]]
+name = "api_rules"
+required-features = ["bufr"]
+
+[[test]]
+name = "wmo_bulletin_heading"
+required-features = ["bufr"]
 
 [[example]]
 name = "what_is_in_this_file"
 required-features = ["grib2"]
+
+[[example]]
+name = "find_it_by_name"
+required-features = ["grib2"]
+
+[[example]]
+name = "open_a_zarr_directory"
+required-features = ["zarr"]
 
 [[example]]
 name = "what_was_the_value_here"

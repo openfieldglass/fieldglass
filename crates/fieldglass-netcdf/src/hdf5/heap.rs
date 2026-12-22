@@ -201,7 +201,9 @@ pub(crate) fn btree_v2_records_in<S: ByteSource + ?Sized>(
     let header_len = 22 + u64::from(osize) + u64::from(lsize);
     let mut hdr = FileCursor::at(source, addr)?;
     hdr.tag(SIG_BTREE_V2_HDR)?;
-    hdr.skip(1)?; // version
+    // HDF5 file format specification 3.0, III.A.2 "Version 2 B-trees": the
+    // header, internal and leaf nodes each define only version 0.
+    hdr.version("version 2 B-tree header", 0, 0)?;
     let btree_type = hdr.byte()?;
     let node_size = hdr.usize(4)?;
     let record_size = hdr.u16()? as usize;
@@ -374,7 +376,8 @@ fn walk_btree_v2_node<S: ByteSource + ?Sized>(
 
     if level == 0 {
         cur.tag(SIG_BTREE_V2_LEAF)?;
-        cur.skip(2)?; // version + type
+        cur.version("version 2 B-tree leaf node", 0, 0)?;
+        cur.skip(1)?; // type
         for _ in 0..nrec {
             out.push(cur.take(record_size)?.to_vec());
         }
@@ -382,7 +385,8 @@ fn walk_btree_v2_node<S: ByteSource + ?Sized>(
     }
 
     cur.tag(SIG_BTREE_V2_INTERNAL)?;
-    cur.skip(2)?; // version + type
+    cur.version("version 2 B-tree internal node", 0, 0)?;
+    cur.skip(1)?; // type
     let mut records = Vec::with_capacity(nrec);
     for _ in 0..nrec {
         records.push(cur.take(record_size)?.to_vec());
@@ -555,7 +559,9 @@ impl FractalHeap {
         let l = lsize as usize;
         let mut cur = FileCursor::at(source, addr)?;
         cur.tag(SIG_FRACTAL_HEAP)?;
-        cur.skip(1)?; // version
+        // HDF5 file format specification 3.0, III.G "Fractal Heap": the
+        // header, direct and indirect blocks each define only version 0.
+        cur.version("fractal heap header", 0, 0)?;
         let heap_id_len = cur.u16()? as usize;
         let io_filter_len = cur.u16()? as usize;
         cur.skip(1)?; // flags
@@ -734,12 +740,16 @@ impl FractalHeap {
         let id = id
             .get(..self.heap_id_len)
             .ok_or_else(|| FieldglassError::Parse("truncated heap ID".into()))?;
-        // Bits 6-7 are the ID's version, and version 0 is the only one.
+        // Bits 6-7 are the ID's version. HDF5 file format specification 4.0,
+        // III.G "Fractal Heap": version 0 is the only one defined, so a
+        // higher one may be a newer edition.
         if id[0] >> 6 != 0 {
-            return Err(FieldglassError::Parse(format!(
-                "fractal-heap ID version {} is not 0",
-                id[0] >> 6
-            )));
+            return Err(super::version_out_of_range(
+                "fractal heap ID",
+                id[0] >> 6,
+                0,
+                0,
+            ));
         }
         match (id[0] >> 4) & 0x03 {
             0 => self.managed_object(source, id, reads),
@@ -1041,7 +1051,7 @@ fn validate_direct_block<S: ByteSource + ?Sized>(
 ) -> Result<(), FieldglassError> {
     let mut block = FileCursor::at(source, block_addr)?;
     block.tag(SIG_FRACTAL_DIRECT)?;
-    block.skip(1)?; // version
+    block.version("fractal heap direct block", 0, 0)?;
     if block.uint(osize)? != heap_addr {
         return Err(FieldglassError::Parse(
             "fractal-heap direct block back-pointer mismatch".into(),
@@ -1232,7 +1242,7 @@ fn walk_indirect<S: ByteSource + ?Sized>(
     let osize = dtable.osize;
     let mut cur = FileCursor::at(source, indirect_addr)?;
     cur.tag(SIG_FRACTAL_INDIRECT)?;
-    cur.skip(1)?; // version
+    cur.version("fractal heap indirect block", 0, 0)?;
     if cur.uint(osize)? != heap_addr {
         return Err(FieldglassError::Parse(
             "fractal-heap indirect block back-pointer mismatch".into(),
@@ -1783,6 +1793,31 @@ mod tests {
             .filter(|r| r.start + r.len > BLOCK1_ADDR + 64)
             .count();
         assert_eq!(past, 0, "nothing past the block is read");
+    }
+
+    /// A fractal-heap ID's version is two bits, and only 0 is defined (III.G),
+    /// so 1 to 3 may be a newer edition: `unsupported`, not damage (#1061).
+    #[test]
+    fn a_heap_id_version_above_zero_is_unsupported() {
+        let buf = frhp_indirect();
+        let heap =
+            FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
+        for version in 1u8..=3 {
+            let mut id = vec![version << 6];
+            id.extend_from_slice(&(64u16 + 15).to_le_bytes());
+            id.extend_from_slice(&4u16.to_le_bytes());
+            let err = heap
+                .object(
+                    &buf,
+                    &id,
+                    &mut HeapReads::new(&mut ClaimedRanges::default()),
+                )
+                .unwrap_err();
+            assert!(
+                matches!(&err, FieldglassError::UnsupportedSection(m) if m.contains("newer edition")),
+                "version {version}: {err:?}"
+            );
+        }
     }
 
     /// One listing reads each object once: a second ID for the same managed

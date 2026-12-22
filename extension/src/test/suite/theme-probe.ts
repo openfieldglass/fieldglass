@@ -33,6 +33,38 @@ export interface ThemeSpec {
    *  the pointer: a test can't move the pointer, so each rule's selector is
    *  matched with its `:hover` taken out. */
   hoverOutlines?: string;
+  /** Walk the page's Tab order (#1059): every stop the Tab key reaches, in
+   *  order, each focused as Tab focuses it. With `openAll`, every closed
+   *  disclosure is opened first, so the controls inside are on the walk. */
+  walk?: boolean;
+  openAll?: boolean;
+  /** Set the page's width first, as a user narrowing the editor does, and
+   *  wait two frames for the page to fit itself to it. */
+  bodyWidth?: string;
+  /** Take the focus off whatever has it, after `bodyWidth` is set. */
+  blur?: boolean;
+  /** Elements whose attributes and text to report, by a name for each. */
+  dom?: Record<string, string>;
+}
+
+/** An element's attributes and text, as {@link ThemeSpec.dom} reads them. */
+export interface DomRead {
+  attrs: Record<string, string>;
+  text: string;
+}
+
+/** One stop of the page's Tab order (#1059). */
+export interface TabStop {
+  /** The element, as `tag#id.class`. */
+  at: string;
+  /** Its accessible name, worked out as a screen reader would from its
+   *  `aria-labelledby`, `aria-label`, label, text, `title` or placeholder;
+   *  empty for none. */
+  name: string;
+  /** Whether focusing it put the focus there. */
+  landed: boolean;
+  /** Its computed outline while focused. */
+  ring: { style: string; width: string; offset: string; color: string };
 }
 
 export interface ThemeState {
@@ -68,6 +100,16 @@ export interface ThemeState {
   /** The selectors of the hover rules that would set the asked-for
    *  element's outline, `null` when none was asked for. */
   hoverOutlines: string[] | null;
+  /** The Tab order, `null` when no walk was asked for. */
+  walk: TabStop[] | null;
+  /** On a walk: what is on screen with a pointer cursor and no stop for the
+   *  keyboard, neither a stop nor inside one or a label, as `tag#id.class`;
+   *  something only a mouse can use. */
+  pointerOnly: string[] | null;
+  /** On a walk: the page's resolved `--vscode-focusBorder`. */
+  focusBorder: string | null;
+  /** Each element asked for by `dom`, `null` where the page has none. */
+  dom: Record<string, DomRead | null>;
 }
 
 /** The page-side probe: `themeProbe(spec)`, and the CSP violations it
@@ -86,6 +128,11 @@ export const THEME_PROBE_SCRIPT = `
         probe.style[prop] = value;
         return getComputedStyle(probe)[prop];
       };
+      if (spec.bodyWidth !== undefined) {
+        document.body.style.width = spec.bodyWidth;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }
+      if (spec.blur && document.activeElement instanceof HTMLElement) document.activeElement.blur();
       if (spec.focus) {
         const el = document.querySelector(spec.focus);
         if (!el) throw new Error('no ' + spec.focus);
@@ -162,6 +209,102 @@ export const THEME_PROBE_SCRIPT = `
         };
         for (const sheet of Array.from(document.styleSheets)) visit(sheet.cssRules);
       }
+      let walk = null;
+      let pointerOnly = null;
+      let focusBorder = null;
+      if (spec.walk) {
+        if (spec.openAll) {
+          for (const d of Array.from(document.querySelectorAll('details:not([open])'))) {
+            if (d.getClientRects().length > 0) d.querySelector(':scope > summary').click();
+          }
+        }
+        const p2 = document.createElement('span');
+        p2.style.display = 'none';
+        document.body.appendChild(p2);
+        p2.style.color = 'var(--vscode-focusBorder)';
+        focusBorder = getComputedStyle(p2).color;
+        p2.remove();
+        const describe = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '')
+          + Array.from(el.classList).map((c) => '.' + c).join('');
+        const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
+        const all = Array.from(document.querySelectorAll(
+          'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]'));
+        const stop = (el) => {
+          if (el.disabled || el.tabIndex < 0 || el.closest('[inert]') || !shown(el)) return false;
+          if (el.tagName === 'INPUT' && el.type === 'hidden') return false;
+          // A summary is a stop only as its details' own.
+          if (el.tagName === 'SUMMARY' && (!el.parentElement || el.parentElement.tagName !== 'DETAILS'
+            || el.parentElement.querySelector(':scope > summary') !== el)) return false;
+          // A radio group is one stop: its checked button, or its first.
+          if (el.tagName === 'INPUT' && el.type === 'radio' && el.name) {
+            const group = all.filter((o) => o.tagName === 'INPUT' && o.type === 'radio' && o.name === el.name && stop0(o));
+            return (group.find((o) => o.checked) || group[0]) === el;
+          }
+          return true;
+        };
+        const stop0 = (el) => !el.disabled && el.tabIndex >= 0 && !el.closest('[inert]') && shown(el);
+        const stops = all.filter(stop);
+        // Positive tabindex first, in its order; then the rest in the page's.
+        const order = stops.map((el, k) => [el, k]).sort((x, y) => {
+          const a = x[0].tabIndex > 0 ? x[0].tabIndex : Infinity;
+          const b = y[0].tabIndex > 0 ? y[0].tabIndex : Infinity;
+          return a === b ? x[1] - y[1] : a - b;
+        }).map((x) => x[0]);
+        const text = (node) => {
+          if (node.nodeType === 3) return node.textContent;
+          if (node.nodeType !== 1) return '';
+          if (node.getAttribute('aria-hidden') === 'true') return '';
+          if (/^(SELECT|INPUT|TEXTAREA|SCRIPT|STYLE)$/.test(node.tagName)) return '';
+          if (node.hidden || getComputedStyle(node).display === 'none') return '';
+          return Array.from(node.childNodes).map(text).join(' ');
+        };
+        const clean = (t) => (t || '').replace(/\\s+/g, ' ').trim();
+        const nameOf = (el) => {
+          const by = el.getAttribute('aria-labelledby');
+          if (by) return clean(by.split(/\\s+/).map((id) => { const n = document.getElementById(id); return n ? n.textContent : ''; }).join(' '));
+          if (el.getAttribute('aria-label')) return clean(el.getAttribute('aria-label'));
+          if (el.labels && el.labels.length > 0) {
+            const l = clean(Array.from(el.labels).map(text).join(' '));
+            if (l) return l;
+          }
+          if (/^(BUTTON|SUMMARY|A)$/.test(el.tagName)) {
+            const t = clean(text(el));
+            if (t) return t;
+          }
+          return clean(el.getAttribute('title') || el.getAttribute('placeholder') || '');
+        };
+        walk = order.map((el) => {
+          window.focus();
+          el.focus({ focusVisible: true });
+          const st = getComputedStyle(el);
+          const at = {
+            at: describe(el),
+            name: nameOf(el),
+            landed: document.activeElement === el,
+            ring: { style: st.outlineStyle, width: st.outlineWidth, offset: st.outlineOffset, color: st.outlineColor },
+          };
+          el.blur();
+          return at;
+        });
+        pointerOnly = [];
+        for (const el of Array.from(document.body.querySelectorAll('*'))) {
+          if (!shown(el) || getComputedStyle(el).cursor !== 'pointer') continue;
+          if (stops.includes(el) || el.closest('label')) continue;
+          if (stops.some((s) => s.contains(el))) continue;
+          // A control whose stop it is not (a radio not checked, a disabled
+          // one): the keyboard reaches its group or nothing is to be done.
+          if (/^(INPUT|SELECT|BUTTON|TEXTAREA|OPTION)$/.test(el.tagName)) continue;
+          pointerOnly.push(describe(el));
+        }
+      }
+      const dom = {};
+      for (const [name, sel] of Object.entries(spec.dom || {})) {
+        const el = document.querySelector(sel);
+        if (!el) { dom[name] = null; continue; }
+        const attrs = {};
+        for (const at of Array.from(el.attributes)) attrs[at.name] = at.value;
+        dom[name] = { attrs, text: (el.textContent || '').replace(/\\s+/g, ' ').trim() };
+      }
       const a = document.activeElement;
       return {
         themeKind: document.body.getAttribute('data-vscode-theme-kind') || document.body.className,
@@ -178,6 +321,10 @@ export const THEME_PROBE_SCRIPT = `
         pixel,
         values,
         hoverOutlines,
+        walk,
+        pointerOnly,
+        focusBorder,
+        dom,
       };
     }
 `;

@@ -2,7 +2,7 @@
 
 Decodes [CCSDS adaptive entropy coding](https://public.ccsds.org/Pubs/121x0b3.pdf) (AEC, also called szip) in pure Rust,
 checked against libaec. This crate is usable on its own, and is part of
-[Fieldglass](https://github.com/D0ubleD0uble/fieldglass).
+[Fieldglass](https://github.com/openfieldglass/fieldglass).
 
 You only need it directly if you're decoding AEC or szip data yourself.
 [`fieldglass-grib2`](https://crates.io/crates/fieldglass-grib2) already uses

@@ -14,6 +14,7 @@
 //! Node hosts are held to the NetCDF refusal by the conformance suite's
 //! `non_finite_coordinates/*` cases.
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Error, MemoryObjects, Session, WindowRequest};
 
 const NETCDF: &[u8] =
@@ -33,7 +34,7 @@ fn refusals(session: &Session, name: &str) -> [Error; 2] {
     let v = variable(session, name);
     [
         session
-            .decode_slice(v, 0, 1, &[0, 0], &DecodeOptions::default())
+            .decode_slice(v, 0, 1, &Selection::new(), &DecodeOptions::default())
             .expect_err("a non-finite coordinate places nothing"),
         session
             .place_slice(v, 0, 1)
@@ -71,7 +72,7 @@ fn a_netcdf_coordinate_that_is_not_finite_is_refused_naming_it() {
     // The control: the same field on finite coordinates is placed.
     let placed = variable(&session, "placed");
     let field = session
-        .decode_slice(placed, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(placed, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("finite coordinates place");
     assert_eq!(field.georef.kind, "latlon", "{:?}", field.georef);
 }
@@ -148,7 +149,7 @@ fn a_nan_or_infinity_anywhere_in_a_zarr_coordinate_is_refused() {
     // Finite, the same store places.
     let session = store(Some(&[10.0, 20.0, 30.0]));
     let field = session
-        .decode_slice(0, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(0, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("places");
     assert_eq!(field.georef.kind, "latlon", "{:?}", field.georef);
 }
@@ -193,7 +194,7 @@ fn an_unwritten_chunk_whose_fill_places_is_not_blamed_for_a_bad_value_elsewhere(
                 0,
                 1,
                 [0.0, 40.0, 0.0, 180.0],
-                vec![0, 0],
+                Selection::new(),
             ))
             .expect_err("a coordinate holds NaN");
         assert_eq!(err.code(), "decode", "{bad}: {err}");
@@ -216,7 +217,7 @@ fn a_window_over_a_latitude_the_store_never_wrote_names_the_chunk() {
             0,
             1,
             [0.0, 40.0, 0.0, 180.0],
-            vec![0, 0],
+            Selection::new(),
         ))
         .expect_err("no latitudes");
     assert_eq!(err.code(), "unsupported", "{err}");
@@ -253,7 +254,7 @@ fn a_window_over_finite_ends_whose_centers_are_not_finite_is_refused() {
             0,
             1,
             [0.0, 40.0, 0.0, 180.0],
-            vec![0, 0],
+            Selection::new(),
         ))
         .expect_err("no center is a number");
     assert_eq!(err.code(), "unsupported", "{err}");
@@ -295,7 +296,7 @@ fn a_geostationary_scan_angle_that_is_not_finite_is_refused() {
     let session = geostationary(&[-0.05, -0.02, 0.02, 0.05]);
     let t = variable(&session, "t");
     let field = session
-        .decode_slice(t, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(t, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("places");
     assert_eq!(field.georef.kind, "space_view", "{:?}", field.georef);
 
@@ -342,7 +343,7 @@ fn a_wrf_origin_that_is_not_finite_is_refused_like_a_masked_one() {
     let session = wrf(35.0);
     let t = variable(&session, "t");
     let field = session
-        .decode_slice(t, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(t, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("places");
     assert_eq!(field.georef.kind, "lambert", "{:?}", field.georef);
 

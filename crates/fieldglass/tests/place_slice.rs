@@ -11,6 +11,7 @@
 //! sits could differ, and a host painting with one while captioning from the other
 //! would put a correct label on a wrong picture.
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
 /// Both containers, since the whole point is that a host needs to know neither.
@@ -66,7 +67,8 @@ fn the_placement_agrees_with_the_decoded_field() {
             let (Some(y), Some(x)) = (var.detected_y_dim, var.detected_x_dim) else {
                 continue;
             };
-            let fixed = vec![0u32; var.dims.len()];
+            let fixed = Selection::from_indices(&var.dims, &[y, x], &vec![0u32; var.dims.len()])
+                .expect("one index per axis");
             let field = session
                 .decode_slice(var.index, y, x, &fixed, &DecodeOptions::default())
                 .unwrap_or_else(|e| panic!("{name}/{}: {e:?}", var.name));
@@ -137,7 +139,7 @@ fn a_coordinate_less_slice_answers_the_same_both_ways() {
             var.index,
             y,
             x,
-            &vec![0; var.dims.len()],
+            &Selection::new(),
             &DecodeOptions::default(),
         )
         .expect("decodes");
@@ -165,7 +167,8 @@ fn a_host_can_project_from_the_placement_alone() {
             .find(|v| v.detected_y_dim.is_some() && v.detected_x_dim.is_some())
             .unwrap_or_else(|| panic!("{name} has a placeable variable"));
         let (y, x) = (var.detected_y_dim.unwrap(), var.detected_x_dim.unwrap());
-        let fixed = vec![0u32; var.dims.len()];
+        let fixed = Selection::from_indices(&var.dims, &[y, x], &vec![0u32; var.dims.len()])
+            .expect("one index per axis");
 
         let field = session
             .decode_slice(var.index, y, x, &fixed, &DecodeOptions::default())
@@ -226,7 +229,7 @@ fn a_field_alone_is_enough_to_project() {
                 var.index,
                 y,
                 x,
-                &vec![0; var.dims.len()],
+                &Selection::new(),
                 &DecodeOptions::default(),
             )
             .expect("decodes");
@@ -304,10 +307,10 @@ fn the_axes_are_checked_before_anything_is_placed() {
             .expect_err("refused before placing");
         assert_eq!(err.code(), "invalid_option", "{}", err.message());
         // In the words `decode_slice` uses for the same pair, whatever the
-        // held indices: the axis pair is checked before them (#1804).
-        let indices = vec![u32::MAX; var.dims.len()];
+        // selection: the axis pair is checked before it (#1804, #1075).
+        let selection = Selection::new().with_index("not_an_axis", u32::MAX);
         let decoded = session
-            .decode_slice(var.index, y, x, &indices, &DecodeOptions::default())
+            .decode_slice(var.index, y, x, &selection, &DecodeOptions::default())
             .expect_err("refused before decoding");
         assert_eq!(err.message(), decoded.message(), "({y}, {x})");
     }

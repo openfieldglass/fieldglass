@@ -2,7 +2,7 @@
 
 Reads NetCDF files in pure Rust, both the [classic format](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#classic_format_spec) and [NetCDF-4](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#netcdf_4_spec) ([HDF5](https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html)):
 dimensions, variables, attributes and values. This crate is usable on its
-own, and is part of [Fieldglass](https://github.com/D0ubleD0uble/fieldglass).
+own, and is part of [Fieldglass](https://github.com/openfieldglass/fieldglass).
 
 ## What it reads
 

@@ -27,7 +27,7 @@ edition    = "2024"
 rust-version = "1.88"
 license    = "MIT OR Apache-2.0"
 authors    = ["Cole Hinkel <15200182+D0ubleD0uble@users.noreply.github.com>", "Fieldglass contributors"]
-repository = "https://github.com/D0ubleD0uble/fieldglass"
+repository = "https://github.com/openfieldglass/fieldglass"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

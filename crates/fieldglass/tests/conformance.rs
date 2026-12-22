@@ -298,19 +298,19 @@ fn every_error_code_is_both_listed_and_reachable() {
 ///
 /// The last four are the variable addressing mode's refusals (#679):
 /// `error/wrong_addressing` asks a NetCDF file the message question and
-/// `latlon/decode_slice` asks a GRIB file the variable one, and the two `ersst`
-/// slices are a short `slice_indices` and a variable past the end of the list.
+/// `latlon/decode_slice` asks a GRIB file the variable one, and the `ersst`
+/// slices are a selection the variable refuses and a variable past the end of
+/// the list.
 const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     // Every refusal of `attach_grid`, one case each (#2083): GRIB2 with no
     // coordinates, coordinates for no field here, one half twice in a file,
     // other values for a half already attached (the same half again is no
     // refusal, #1987), bytes that are no coordinates (junk, GRIB1, a
-    // NetCDF file that is no grid file), another center's, coordinates that
-    // place nothing, and a session over a container of variables (NetCDF,
-    // GeoTIFF). The `grid_file_*` cases are an ICON grid NetCDF file's
-    // (#1988): one for another grid, one with no `clon`, one of another
-    // center.
-    "attach_grid/another_center",
+    // NetCDF file that is no grid file), coordinates that place nothing, and
+    // a session over a container of variables (NetCDF, GeoTIFF). The
+    // `grid_file_*` cases are an ICON grid NetCDF file's (#1988): one for
+    // another grid, one with no `clon`, one of a center other than DWD's,
+    // which a grid file alone is refused for (#2256).
     "attach_grid/geotiff_session",
     "attach_grid/grib1",
     "attach_grid/grid_file_another_center",
@@ -324,6 +324,24 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     "attach_grid/one_half_attached_twice_with_other_values",
     "attach_grid/one_half_twice_in_a_file",
     "attach_grid/places_nothing",
+    // BUFR (#1997): a message or field call on a session of reports, and a
+    // report call on a GRIB one; a points request with a key no host
+    // knows, a rank of 0, a sequence for an element, a text element, or a
+    // message past the file; and a report past the file or its message.
+    "bufr/error/decode_on_reports",
+    "bufr/error/message_on_reports",
+    "bufr/error/points/no_such_message",
+    "bufr/error/points/not_an_element",
+    "bufr/error/points/rank_0",
+    "bufr/error/points/text",
+    "bufr/error/points/unknown_key",
+    "bufr/error/points_on_messages",
+    "bufr/error/report/no_such_message",
+    "bufr/error/report/no_such_subset",
+    "bufr/error/report_messages_on_messages",
+    // A pair refused because its frames differ, which says that one
+    // component's GRIB_uvRelativeToGrid was not read (#2199).
+    "cfgrib_lambert_winds/vectors/two_frames_flag_not_read",
     // A call on a closed handle (#1203).
     "closed/decode",
     "closed/variables",
@@ -366,6 +384,7 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     // A colormap table sent beside a colormap name (#236): refused rather than
     // choosing one, by every host.
     "error/invalid_option_table_and_name",
+    "error/message_groups/wrong_addressing",
     // A listing's two refusals (#811): an index past the end, and a file
     // addressed by variable.
     "error/message_listing/no_such_message",
@@ -393,18 +412,29 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     "error_class/grib2/reserved_spatial_differencing_order",
     "error_class/grib2/reserved_under_tables_37",
     "error_class/grib2/reserved_under_tables_38",
-    // A line's refusals (#172): the three a slice has, plus an axis to read
-    // along that the variable does not have.
+    // A line's refusals (#172): the ones a slice has, plus an axis to read
+    // along that the variable does not have, or names in its selection, and
+    // a coordinate value no step has (#1075).
+    "ersst/decode_line/along_dimension_named",
     "ersst/decode_line/no_such_axis",
     "ersst/decode_line/no_such_variable",
-    "ersst/decode_line/short_slice_indices",
+    "ersst/decode_line/value_off_the_axis",
     "ersst/decode_slice/axis_out_of_range",
+    "ersst/decode_slice/drawn_dimension",
     "ersst/decode_slice/index_past_axis",
+    "ersst/decode_slice/no_such_dimension",
     "ersst/decode_slice/no_such_variable",
     "ersst/decode_slice/same_axis",
-    "ersst/decode_slice/short_slice_indices",
     "ersst/vector_mismatch/past_the_end",
     "ersst/vector_pairing/past_the_end",
+    // A held axis of more than one step left out of a selection, and one
+    // picked by a value it has no coordinate array to find (#1075).
+    "geotiff_scaled/decode_line/band_left_out",
+    "geotiff_scaled/decode_slice/band_by_value",
+    "geotiff_scaled/decode_slice/band_left_out",
+    // A GRIB2 field whose bitmap is short of its grid: `decode`, with the
+    // rule its check enforces in `rule` (#2004).
+    "grib2_rule/0/decode",
     // A HEALPix message whose placement is refused: two damaged (`decode`)
     // and one this build does not place (`unsupported`) (#2119).
     "healpix_refused/0/decode",
@@ -448,10 +478,19 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     // A slice of a variable stored through a filter this build does not
     // decode, which its `unreadable` names (#1136).
     "unreadable/decode_slice",
+    // Arrows refused (#2201): a pair on two grids, a u off the map's grid, and
+    // a pair in two frames, asked for one or not; the NetCDF pair's two are
+    // below, in order.
+    "uv_frames_grib2/vectors/over_refused",
+    "uv_frames_grib2/vectors/two_frames",
+    "uv_frames_grib2/vectors/two_frames_asked_one",
+    "uv_frames_grib2/vectors/two_grids",
     "uv_grib1/vector_pairing/past_the_end",
     "uv_grib1/vector_pairing/u_past_the_end",
     "uv_grib2/vector_pairing/past_the_end",
     "uv_grib2/vector_pairing/u_past_the_end",
+    "uv_lambert/vectors/over_refused",
+    "uv_lambert/vectors/two_frames",
     // A vector mismatch asked past the end of either file, on either side
     // (#1140).
     "uv_mismatch_grib1/vector_mismatch/past_the_end",
@@ -640,9 +679,9 @@ fn every_line_and_axis_field_is_observed() {
                 .decode_line(
                     variable,
                     dim,
-                    args.slice_indices
-                        .as_deref()
-                        .expect("the case holds its indices"),
+                    args.selection
+                        .as_ref()
+                        .expect("the case holds its selection"),
                     &fieldglass::DecodeOptions::new(fieldglass::Dtype::Auto),
                 )
                 .expect("a case that recorded a line reads one");
@@ -887,18 +926,18 @@ fn grid_support_agrees_with_the_operations_for_every_field_in_the_suite() {
         let options = fieldglass::DecodeOptions::new(fieldglass::Dtype::F64);
         let (key, field) = match case.op {
             Op::DecodeSlice => {
-                let (Some(variable), Some(y), Some(x), Some(indices)) = (
+                let (Some(variable), Some(y), Some(x), Some(selection)) = (
                     case.args.variable,
                     case.args.y_dim,
                     case.args.x_dim,
-                    case.args.slice_indices.clone(),
+                    case.args.selection.clone(),
                 ) else {
                     continue;
                 };
-                let key = format!("{}#{variable}/{y}/{x}/{indices:?}", case.fixture);
+                let key = format!("{}#{variable}/{y}/{x}/{selection:?}", case.fixture);
                 (
                     key,
-                    session.decode_slice(variable, y, x, &indices, &options),
+                    session.decode_slice(variable, y, x, &selection, &options),
                 )
             }
             _ if session.addressing() == fieldglass::Addressing::Messages => {
@@ -984,7 +1023,12 @@ fn a_space_view_is_placed_and_takes_no_point_operation() {
             .unwrap_or_else(|| panic!("{file} has a variable to draw"));
         let rank = u32::try_from(variable.dims.len()).expect("a handful of axes");
         let (y, x) = (rank - 2, rank - 1);
-        let indices = vec![0; variable.dims.len()];
+        let indices = fieldglass::Selection::from_indices(
+            &variable.dims,
+            &[y, x],
+            &vec![0; variable.dims.len()],
+        )
+        .expect("one index per axis");
         let field = session
             .decode_slice(
                 variable.index,

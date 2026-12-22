@@ -170,3 +170,172 @@ fn a_record_outside_the_shape_is_never_read() {
         .collect();
     assert!(past_end.is_empty(), "read past the end: {past_end:?}");
 }
+
+/// Bytes in each hand-built node of [`DUPLICATED`]: a 24-byte header, then
+/// room for 64 children and 65 keys of 24 bytes, as libhdf5 reads a node with
+/// the default K of 32. The builder appends the leaf and then the root, so
+/// the root ends the file and the leaf is just before it.
+const NODE_BYTES: usize = 24 + 64 * 8 + 65 * 24;
+/// Where [`DUPLICATED`]'s level-0 leaf starts.
+const LEAF: usize = DUPLICATED.len() - 2 * NODE_BYTES;
+/// Where [`DUPLICATED`]'s level-1 root starts.
+const ROOT: usize = DUPLICATED.len() - NODE_BYTES;
+/// A node header: signature, node type, level, entry count, two siblings.
+const NODE_HEADER: usize = 24;
+/// One entry of a rank-1 chunk node: a 24-byte key, then the child address.
+const ENTRY: usize = 24 + 8;
+/// The superblock's end-of-file address field.
+const EOF_FIELD: usize = 40;
+
+fn set_u64(bytes: &mut [u8], at: usize, value: u64) {
+    bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+/// [`DUPLICATED`], checked to hold its two nodes where the builder put them.
+fn duplicated() -> Vec<u8> {
+    let bytes = DUPLICATED.to_vec();
+    for (node, level) in [(LEAF, 0), (ROOT, 1)] {
+        assert_eq!(&bytes[node..node + 4], b"TREE", "a node at {node}");
+        assert_eq!(bytes[node + 4], 1, "a chunk node at {node}");
+        assert_eq!(
+            bytes[node + 5],
+            level,
+            "the node at {node} is level {level}"
+        );
+        assert_eq!(bytes[node + 6], 4, "the node at {node} has four entries");
+    }
+    bytes
+}
+
+/// Point the child of every entry of the node at `node` at `child`.
+fn point_children(bytes: &mut [u8], node: usize, child: usize) {
+    let entries = usize::from(u16::from_le_bytes([bytes[node + 6], bytes[node + 7]]));
+    for i in 0..entries {
+        set_u64(bytes, node + NODE_HEADER + i * ENTRY + 24, child as u64);
+    }
+}
+
+/// A chunk node at `level` with `entries` children, each `child`, keyed at
+/// origin 0, padded to [`NODE_BYTES`].
+fn chunk_node(level: u8, entries: u16, child: usize) -> Vec<u8> {
+    let key = |origin: u64| {
+        let mut k = vec![0u8; 8]; // chunk size and filter mask
+        k.extend_from_slice(&origin.to_le_bytes());
+        k.extend_from_slice(&0u64.to_le_bytes()); // the element-byte offset
+        k
+    };
+    let mut node = b"TREE".to_vec();
+    node.push(1);
+    node.push(level);
+    node.extend_from_slice(&entries.to_le_bytes());
+    node.extend_from_slice(&[0xFF; 16]); // no siblings
+    for _ in 0..entries {
+        node.extend_from_slice(&key(0));
+        node.extend_from_slice(&(child as u64).to_le_bytes());
+    }
+    node.extend_from_slice(&key(16 * 1024 * 1024)); // past the one chunk
+    node.resize(NODE_BYTES, 0);
+    node
+}
+
+/// Point the data layout message at a new root, and the superblock's
+/// end-of-file address at the end of `bytes`.
+fn repoint_root(bytes: &mut [u8], root: usize) {
+    // Data layout v3, chunked, dimensionality 2, then the B-tree address.
+    let mut old = vec![3, 2, 2];
+    old.extend_from_slice(&(ROOT as u64).to_le_bytes());
+    let at = bytes
+        .windows(old.len())
+        .position(|w| w == old)
+        .expect("the layout message names the root");
+    set_u64(bytes, at + 3, root as u64);
+    let end = bytes.len() as u64;
+    set_u64(bytes, EOF_FIELD, end);
+}
+
+#[test]
+fn a_root_naming_itself_is_refused_at_once() {
+    // The root is level 1, so its children are leaves at level 0. A root
+    // that names itself four times is a cycle, which used to be walked until
+    // the visit cap, about a million nodes, and then refused (#2126).
+    // libhdf5 2.0.0 refuses it too: "cyclic B-tree detected".
+    let mut bytes = duplicated();
+    point_children(&mut bytes, ROOT, ROOT);
+    let source = Recording::new(bytes.as_slice());
+    let err = decode_v(&bytes, &source).expect_err("a cyclic index");
+    assert!(
+        err.contains("chunk B-tree node at level 1 where its parent expects 0"),
+        "{err}"
+    );
+    let root_reads = source
+        .reads()
+        .iter()
+        .filter(|r| r.start == ROOT as u64)
+        .count();
+    assert_eq!(root_reads, 1, "the root is read once");
+}
+
+#[test]
+fn a_leaf_at_level_one_naming_itself_is_refused() {
+    // The NetCDF fuzz job's timeout (#2126): the leaf raised to level 1, and
+    // its four children pointed at itself. libhdf5 2.0.0 refuses it too:
+    // "level is not as expected, possibly corrupted".
+    let mut bytes = duplicated();
+    bytes[LEAF + 5] = 1;
+    point_children(&mut bytes, LEAF, LEAF);
+    let source = Recording::new(bytes.as_slice());
+    let err = decode_v(&bytes, &source).expect_err("a cyclic index");
+    assert!(
+        err.contains("chunk B-tree node at level 1 where its parent expects 0"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_child_not_one_level_below_its_parent_is_refused() {
+    // A level-2 root naming the level-0 leaf once: no cycle and no sharing,
+    // but the leaf is not at the level its parent says, so one of them reads
+    // chunk addresses as node addresses or the reverse. Named once, the leaf
+    // is caught as it is first read, not on a repeat. libhdf5 2.0.0 refuses
+    // it too: "level is not as expected, possibly corrupted".
+    let mut bytes = duplicated();
+    bytes[ROOT + 5] = 2;
+    bytes[ROOT + 6] = 1;
+    // The key closing the one entry, past the chunk, so a reader that
+    // searches by key, as libhdf5 does, reaches the leaf.
+    set_u64(&mut bytes, ROOT + NODE_HEADER + ENTRY + 8, 16 * 1024 * 1024);
+    let source = Recording::new(bytes.as_slice());
+    let err = decode_v(&bytes, &source).expect_err("a leaf a level too low");
+    assert!(
+        err.contains("chunk B-tree node at level 0 where its parent expects 1"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_deep_tree_of_shared_nodes_reads_each_node_once() {
+    // Four levels over the leaf, each node's 64 children all naming the node
+    // below: 64^4 paths to the leaf over five nodes. Every path ends at the
+    // same four identical records, which ADR-0013 rule 1 reads once, so the
+    // file decodes to [7], as libhdf5 2.0.0 reads it. The walk used to follow
+    // every path until it refused the tree as too large (#2126).
+    let mut bytes = duplicated();
+    let mut nodes = vec![LEAF];
+    for level in 1..=4 {
+        let below = *nodes.last().expect("the leaf is first");
+        let at = bytes.len();
+        assert_eq!(at % 8, 0, "nodes stay 8-byte aligned");
+        bytes.extend_from_slice(&chunk_node(level, 64, below));
+        nodes.push(at);
+    }
+    let top = *nodes.last().expect("four nodes appended");
+    repoint_root(&mut bytes, top);
+
+    let source = Recording::new(bytes.as_slice());
+    assert_eq!(decode_v(&bytes, &source), Ok(vec![Some(7.0)]));
+    let reads = source.reads();
+    for node in nodes {
+        let count = reads.iter().filter(|r| r.start == node as u64).count();
+        assert_eq!(count, 1, "the node at {node} is read once");
+    }
+}

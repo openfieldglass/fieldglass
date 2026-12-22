@@ -1,16 +1,21 @@
-// The long native calls, run off the extension host's thread (#1060, #1527).
+// The long native calls, run off the extension host's thread (#1060, #1527,
+// #1085).
 //
 // The extension host runs every extension in the window on one thread, so a
 // synchronous render that takes seconds froze all of them. Each long call runs
-// as a napi `AsyncTask` on a libuv pool thread (`Handle.runOffThread`), on the
-// handle the host opened, so no second copy of a file is opened or held.
-// Cancel sets a flag the Rust work checks at each row or chunk, so a canceled
-// call stops soon after and the next one starts on a free thread.
+// as a napi `AsyncTask` on a libuv pool thread, through the addon's `*Async`
+// twin of the method (`renderGridAsync` for `renderGrid`), on the handle the
+// host opened, so no second copy of a file is opened or held. Cancel sets a
+// flag the Rust work checks at each row or chunk, so a canceled call stops
+// soon after and the next one starts on a free thread.
 //
 // The provider calls through {@link OffThread} alone: a request in, a promise
 // out, and an `AbortSignal` to cancel it.
 //
-// No `vscode` here: the unit tests run this file in plain Node.
+// No `vscode` here: the unit tests run this file in plain Node. The addon's
+// types are imported as types only, so nothing is loaded for them.
+
+import type { AsyncOptions, Handle } from "./native";
 
 /** The handle calls that decode or draw a field, which run off the host's
  *  thread. The calls that only list a file (`count`, `messageListing`,
@@ -48,11 +53,17 @@ export class CanceledError extends Error {
   readonly code = "canceled";
   /** A newer request replaced this one: nobody is waiting for its answer. */
   readonly superseded: boolean;
+  /** The work is stopped, not left to run on. Always so for a cancel. For a
+   *  superseded call, only when the newer request reads something else, so
+   *  the work it would leave behind is of no use to it: a click on another
+   *  field during the field an editor opens on (#2293). */
+  readonly stops: boolean;
 
-  constructor(superseded = false) {
+  constructor(superseded = false, stops = !superseded) {
     super(superseded ? "replaced by a newer request" : "canceled");
     this.name = "CanceledError";
     this.superseded = superseded;
+    this.stops = stops;
   }
 }
 
@@ -64,6 +75,12 @@ export function isCanceled(err: unknown): boolean {
 /** Whether `err` says a newer request replaced the one it ends. */
 export function isSuperseded(err: unknown): boolean {
   return err instanceof CanceledError && err.superseded;
+}
+
+/** Whether the work a call given up for `reason` was doing is stopped:
+ *  anything but a supersede that lets it run on. */
+function stopsWork(reason: unknown): boolean {
+  return !isSuperseded(reason) || (reason as CanceledError).stops;
 }
 
 /** Whether `value` has a `then` method, as a promise does. */
@@ -110,11 +127,59 @@ export interface OffThread<H extends OffThreadHandle> {
   between<T>(work: () => T): Promise<T>;
 }
 
-/** What {@link AsyncOffThread} calls on a handle: the addon's one internal
- *  entry point for the long calls (#1527). */
+/** What {@link AsyncOffThread} calls on a handle: the addon's `*Async` twin
+ *  of each long call (#1085), which takes the call's arguments and then
+ *  `{ signal }`, and settles once the native work has stopped. */
 export type AsyncHandle = OffThreadHandle & {
-  runOffThread(method: string, args: unknown[], signal?: AbortSignal | null): Promise<unknown>;
+  [M in OffThreadMethod as `${M}Async`]: (...args: never[]) => Promise<unknown>;
 };
+
+/** `handle[method + "Async"](...args, { signal })`: the twin of `method`. */
+function callAsync(handle: AsyncHandle, method: OffThreadMethod, args: unknown[], signal: AbortSignal): Promise<unknown> {
+  const twin = handle[`${method}Async`] as unknown as (...a: unknown[]) => Promise<unknown>;
+  // `{ signal }` goes in the twin's own last slot, after every argument the
+  // synchronous method takes: a call that leaves an optional one out, such
+  // as `decodeLine(line)`, is padded with `undefined` so the signal is not
+  // read as that option.
+  const padded = [...args, ...new Array<undefined>(Math.max(0, (ARITY_OF.get(method) ?? 0) - args.length))];
+  return twin.call(handle, ...padded, { signal });
+}
+
+/** How many arguments each method takes before its twin's `asyncOptions`.
+ *  A method left out fails to compile, and so does an arity that disagrees
+ *  with the twin as `native.ts` declares it ({@link ArityMatchesTheAddon}). */
+export const ARITY = {
+  renderGrid: 2,
+  projectOverlay: 3,
+  projectContours: 3,
+  projectVectors: 2,
+  probePixel: 4,
+  zonalMean: 1,
+  decodeLine: 2,
+  decodeLineCombined: 2,
+  exportCsv: 2,
+} as const satisfies Record<OffThreadMethod, number>;
+
+/** `ARITY` as a map, for the lookup by method name. */
+const ARITY_OF = new Map(Object.entries(ARITY) as [OffThreadMethod, number][]);
+
+/** Whether `A` and `B` are the same type. */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+/** For each method, whether the parameter at `ARITY[M]` of `${M}Async`, as
+ *  `native.ts` declares it, is `asyncOptions`. tsc holds `ARITY` to
+ *  `native.ts` only. `tools/check_native_declarations.py` holds `native.ts`'s
+ *  method names to the addon's `index.d.ts`, not their parameters, so a
+ *  parameter that drifts between `native.ts` and the addon is caught only by
+ *  the Electron tests that call each method on the real addon. */
+type ArityChecks = {
+  [M in OffThreadMethod]: Same<Parameters<Handle[`${M}Async`]>[(typeof ARITY)[M]], AsyncOptions | null | undefined>;
+};
+
+/** Fails to compile when an `ARITY` entry points anywhere but at its twin's
+ *  `asyncOptions`: a `false` here names the method that drifted. */
+export type ArityMatchesTheAddon = Expect<ArityChecks>;
+type Expect<T extends { [M in OffThreadMethod]: true }> = T;
 
 /** A call after {@link AsyncOffThread.dispose}. The addon refuses a call on a
  *  closed handle with the same code. */
@@ -136,7 +201,7 @@ interface Job {
   stop: AbortController;
 }
 
-/** {@link OffThread} over the addon's `runOffThread` (#1527).
+/** {@link OffThread} over the addon's `*Async` methods (#1527, #1085).
  *
  *  One queue, one call at a time, in the order asked: a call starts once the
  *  one before it has settled in the addon, so two draws never compete for the
@@ -144,7 +209,12 @@ interface Job {
  *  running call rejects it at once with `signal.reason` and, unless a newer
  *  call superseded it, stops the native work at its next row or chunk. A
  *  superseded call runs on, and its answer is dropped, until any later
- *  cancel, which stops it too. The next call waits for the native work to
+ *  cancel, which stops it too. One superseded by a request that reads
+ *  something else (`CanceledError.stops`) is stopped, and the next call
+ *  starts at once rather than wait for it: a decode stops only at its next
+ *  check, and a GRIB2 complex-packing decode has none until it ends (about
+ *  75 ms of HRRR's 1.9 million points), which the field clicked would
+ *  otherwise wait out (#2293). The next call waits for the native work to
  *  settle either way.
  *
  *  A refusal keeps the shape the synchronous call throws (`code`, `help`,
@@ -152,6 +222,9 @@ interface Job {
 export class AsyncOffThread<H extends AsyncHandle> implements OffThread<H> {
   private readonly waiting: Job[] = [];
   private running: Job | null = null;
+  /** Calls superseded and stopped that the queue no longer waits for, until
+   *  their native work settles. */
+  private readonly stopping = new Set<Job>();
   private disposed = false;
 
   register(): void {
@@ -168,10 +241,9 @@ export class AsyncOffThread<H extends AsyncHandle> implements OffThread<H> {
     args: Parameters<H[M]>,
     signal?: AbortSignal,
   ): Promise<ReturnType<H[M]>> {
-    return this.queue(
-      (stop) => handle.runOffThread(method, args as unknown[], stop),
-      signal,
-    ) as Promise<ReturnType<H[M]>>;
+    return this.queue((stop) => callAsync(handle, method, args as unknown[], stop), signal) as Promise<
+      ReturnType<H[M]>
+    >;
   }
 
   between<T>(work: () => T): Promise<T> {
@@ -231,22 +303,30 @@ export class AsyncOffThread<H extends AsyncHandle> implements OffThread<H> {
 
   /** Whether native work is still running, answered or not, for tests. */
   get busy(): boolean {
-    return this.running !== null;
+    return this.running !== null || this.stopping.size > 0;
   }
 
   private abort(job: Job, reason: unknown): void {
     // A cancel also ends work that a superseded call left running: its answer
     // is dropped all the same, and the user asked for the work to stop.
     const leftover = this.running;
-    if (!isSuperseded(reason) && leftover?.settled) leftover.stop.abort();
+    if (stopsWork(reason) && leftover?.settled) leftover.stop.abort();
     if (job.settled) return;
     const at = this.waiting.indexOf(job);
     if (at >= 0) this.waiting.splice(at, 1);
     else if (job !== this.running) return;
     this.settle(job, false, reason);
-    // Superseded: the work runs to its end, which `pump` waits for. Anything
-    // else stops it at its next row or chunk.
-    if (job === this.running && !isSuperseded(reason)) job.stop.abort();
+    // Superseded: the work runs to its end, which `pump` waits for, unless
+    // the newer request has no use for it. Anything else stops it at its
+    // next row or chunk.
+    if (job === this.running && stopsWork(reason)) {
+      job.stop.abort();
+      if (isSuperseded(reason)) {
+        this.stopping.add(job);
+        this.running = null;
+        this.pump();
+      }
+    }
   }
 
   private settle(job: Job, ok: boolean, value: unknown): void {
@@ -273,6 +353,7 @@ export class AsyncOffThread<H extends AsyncHandle> implements OffThread<H> {
     }
     const done = (ok: boolean, value: unknown) => {
       if (this.running === job) this.running = null;
+      this.stopping.delete(job);
       this.settle(job, ok, value);
       this.pump();
     };

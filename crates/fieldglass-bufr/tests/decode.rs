@@ -6,8 +6,10 @@
 //! 2.34.1 agrees with as far as `bufr_dump -jf` prints) and for the messages
 //! eccodes encodes, and the specification's values for the messages built by
 //! hand. `fixtures/NOTICE.md` says which is which, and where eccodes reads a
-//! case differently. The fixtures are embedded, so the tests run under wasm32
-//! as well.
+//! case differently. The code and flag meanings of the real fixtures are
+//! checked against `.meanings.json` oracles, which
+//! `tools/build_bufr_meanings_oracle.py` writes from eccodes' code and flag
+//! tables. The fixtures are embedded, so the tests run under wasm32 as well.
 #![cfg(feature = "wmo-tables")]
 
 use fieldglass_bufr::{
@@ -58,7 +60,12 @@ fn fixture(name: &str) -> (&'static [u8], &'static str) {
 }
 
 fn reader(name: &str) -> BufrReader {
-    BufrReader::from_bytes(fixture(name).0.to_vec()).unwrap()
+    let bytes: &[u8] = match name {
+        // Its values are checked in `local.rs`, with the local tables.
+        "dwd_synop" => include_bytes!("fixtures/dwd_synop.bufr"),
+        _ => fixture(name).0,
+    };
+    BufrReader::from_bytes(bytes.to_vec()).unwrap()
 }
 
 /// One entry as the oracle flattens it: the descriptor, and the entry.
@@ -590,4 +597,152 @@ fn code_and_flag_values_carry_their_meanings() {
     assert_eq!(bits, [(5, 5), (6, 6), (7, 7)]);
     // A number has none.
     assert!(find(1002).meanings().is_empty());
+}
+
+/// The meaning oracle of a real fixture, written by
+/// `tools/build_bufr_meanings_oracle.py` from eccodes' code and flag tables.
+#[cfg(feature = "code-tables")]
+fn meanings_oracle(name: &str) -> &'static str {
+    match name {
+        "dwd_synop" => include_str!("fixtures/dwd_synop.bufr.meanings.json"),
+        "dwd_temp" => include_str!("fixtures/dwd_temp.bufr.meanings.json"),
+        "ecmwf_tc_tracks" => include_str!("fixtures/ecmwf_tc_tracks.bufr.meanings.json"),
+        "ecmwf_tc_ensemble" => include_str!("fixtures/ecmwf_tc_ensemble.bufr.meanings.json"),
+        "synop_compressed" => include_str!("fixtures/synop_compressed.bufr.meanings.json"),
+        _ => panic!("no meaning oracle for {name}"),
+    }
+}
+
+/// The meaning of every coded value in the real SYNOPs, the TEMP and the
+/// cyclone tracks, entry by entry, against eccodes 2.48.0's code and flag
+/// tables at the latest master table version it has (46; the reader's are
+/// 47): the entry for a code
+/// figure, and the entry for each flag bit set. `bufr_dump` prints no
+/// meanings, so its tables are the oracle. The words are compared without
+/// case, since eccodes writes them in capitals.
+///
+/// The three elements whose tables the WMO publishes elsewhere (Common Code
+/// Tables C-1, C-2 and C-7) have no meanings here, and eccodes' tables have
+/// them; that is the only difference.
+#[cfg(feature = "code-tables")]
+#[test]
+fn code_and_flag_meanings_match_eccodes_tables_on_the_real_reports() {
+    use fieldglass_bufr::tables::{self, Figure, ValueKind};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let words = |text: &str| {
+        text.split_whitespace()
+            .map(str::to_uppercase)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut elsewhere = BTreeSet::new();
+    let mut checked = 0;
+    for name in [
+        "dwd_synop",
+        "dwd_temp",
+        "ecmwf_tc_tracks",
+        "ecmwf_tc_ensemble",
+        "synop_compressed",
+    ] {
+        let reader = reader(name);
+        let oracle: Json = serde_json::from_str(meanings_oracle(name)).unwrap();
+        let messages = oracle["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), reader.message_count(), "{name}");
+        for (index, message) in messages.iter().enumerate() {
+            let subsets = message["subsets"].as_array().unwrap();
+            let count = reader
+                .message(index)
+                .unwrap()
+                .description()
+                .unwrap()
+                .subset_count();
+            assert_eq!(subsets.len(), usize::from(count), "{name} message {index}");
+            for (s, rows) in subsets.iter().enumerate() {
+                let mut rows: BTreeMap<usize, &Json> = rows
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| (usize::try_from(row[0].as_u64().unwrap()).unwrap(), row))
+                    .collect();
+                let subset = reader.subset(index, s).unwrap();
+                let mut flat = Vec::new();
+                flatten(subset.entries(), &mut flat);
+                for (at, entry) in flat.iter().enumerate() {
+                    let place = format!("{name} message {index} subset {s} entry {at}");
+                    let coded = entry.element().is_some_and(|e| {
+                        !e.is_local()
+                            && matches!(e.kind(), ValueKind::CodeTable | ValueKind::FlagTable)
+                    });
+                    let Value::Number(value) = entry.value() else {
+                        assert!(entry.meanings().is_empty(), "{place}");
+                        assert!(!rows.contains_key(&at), "{place}: the oracle has a value");
+                        continue;
+                    };
+                    let row = rows.remove(&at);
+                    assert_eq!(
+                        coded,
+                        row.is_some(),
+                        "{place}: coded here, or in the oracle"
+                    );
+                    let Some(row) = row else {
+                        assert!(entry.meanings().is_empty(), "{place}");
+                        continue;
+                    };
+                    let fxxyyy = entry.descriptor().fxxyyy();
+                    assert_eq!(row[1].as_u64(), Some(u64::from(fxxyyy)), "{place}");
+                    assert_eq!(row[2].as_f64(), Some(*value), "{place}");
+                    let expected: Vec<(u64, String)> = row[3]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|m| (m[0].as_u64().unwrap(), words(m[1].as_str().unwrap())))
+                        .collect();
+                    // One (figure, words) per code figure or flag bit set,
+                    // as eccodes' tables list them.
+                    let figure = *value as u64;
+                    let width = entry.width();
+                    let found: Vec<(u64, String)> = entry
+                        .meanings()
+                        .iter()
+                        .flat_map(|m| {
+                            let figures: Vec<u64> = match m.figure() {
+                                Figure::Code { first, last, .. } => {
+                                    assert!((first..=last).contains(&(figure as u32)), "{place}");
+                                    vec![figure]
+                                }
+                                Figure::Bits { first, last, .. } => (first..=last)
+                                    .map(u32::from)
+                                    .filter(|&bit| {
+                                        (1..=width).contains(&bit)
+                                            && (figure >> (width - bit)) & 1 == 1
+                                    })
+                                    .map(u64::from)
+                                    .collect(),
+                                other => panic!("{place}: {other:?}"),
+                            };
+                            figures.into_iter().map(|f| (f, words(m.name())))
+                        })
+                        .collect();
+                    if found.is_empty()
+                        && !expected.is_empty()
+                        && tables::code_table(entry.descriptor()).is_none()
+                    {
+                        elsewhere.insert(fxxyyy);
+                        continue;
+                    }
+                    assert_eq!(found, expected, "{place}: {}", entry.descriptor());
+                    checked += 1;
+                }
+                assert!(
+                    rows.is_empty(),
+                    "{name} message {index} subset {s}: {rows:?} left"
+                );
+            }
+        }
+    }
+    // 0 01 033, the originating center (C-1); 0 02 011, the radiosonde type
+    // (C-2); 0 02 014, the tracking technique (C-7).
+    assert_eq!(elsewhere, BTreeSet::from([1033, 2011, 2014]));
+    assert!(checked > 1500, "{checked}");
 }

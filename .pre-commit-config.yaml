@@ -77,7 +77,7 @@ repos:
         name: cargo clippy -p fieldglass-wasm --features zarr -- -D warnings
         language: system
         types_or: [rust, toml]
-        entry: bash -c 'cargo clippy -p fieldglass-wasm --features zarr --all-targets -- -D warnings && cargo clippy -p fieldglass-wasm --features fetchplan,zarr --all-targets -- -D warnings'
+        entry: bash -c 'cargo clippy -p fieldglass-wasm --features zarr --all-targets -- -D warnings && cargo clippy -p fieldglass-wasm --features fetchplan,zarr,bufr --all-targets -- -D warnings'
         pass_filenames: false
 
       - id: cargo-clippy-core-no-default
@@ -185,7 +185,7 @@ repos:
         # this either: `fieldglass-napi` asks for all four, so the resolver
         # turns them on for everyone in that invocation.
         entry: >-
-          bash -c 'set -e; for f in grib2 grib1 grib2,analysis grib1,render netcdf grib2,netcdf,render zarr grib2,zarr; do
+          bash -c 'set -e; for f in grib2 grib1 grib2,analysis grib1,render netcdf grib2,netcdf,render zarr grib2,zarr bufr grib2,bufr; do
           echo "--- fieldglass --no-default-features --features $f";
           cargo clippy -p fieldglass --no-default-features --features "$f" --lib -- -D warnings;
           done'
@@ -256,6 +256,17 @@ repos:
         # opt-outs; see the checker's docstring.
         files: ^(Cargo\.toml|crates/[^/]+/(Cargo\.toml|src/lib\.rs)|tools/check_workspace_lints\.py)$
         entry: python3 tools/check_workspace_lints.py
+        pass_filenames: false
+
+      - id: checkout-credentials
+        name: workflow checkouts do not keep the job token
+        language: python
+        additional_dependencies: ["pyyaml==6.0.3"]
+        # `actions/checkout` leaves the token in .git/config for every later
+        # step unless `persist-credentials: false` is set. A step that does
+        # need it says why in a `# checkout-token:` comment.
+        files: ^(\.github/workflows/[^/]+\.ya?ml|tools/check_checkout_credentials\.py)$
+        entry: python3 tools/check_checkout_credentials.py
         pass_filenames: false
 
       - id: format-crate-reexports
@@ -476,6 +487,15 @@ repos:
         entry: python3 tools/test_check_workspace_lints.py
         pass_filenames: false
 
+      - id: checkout-credentials-selftest
+        name: checkout-credentials checker self-test
+        stages: [pre-push]
+        language: python
+        additional_dependencies: ["pyyaml==6.0.3"]
+        files: ^tools/(check_checkout_credentials|test_check_checkout_credentials)\.py$
+        entry: python3 tools/test_check_checkout_credentials.py
+        pass_filenames: false
+
       - id: format-crate-reexports-selftest
         name: format-crate re-export checker self-test
         stages: [pre-push]
@@ -653,6 +673,17 @@ repos:
         entry: python3 tools/test_release_notes.py
         pass_filenames: false
 
+      - id: changelog-matches-tag-selftest
+        name: tools/check_changelog_matches_tag.py unit tests
+        # The check is the backstop for the manual merge-queue hold between
+        # the prep PR and the tag (#2225), and it only runs for real after a
+        # release, so a broken one would show up late.
+        stages: [pre-push]
+        language: system
+        files: ^tools/(check_changelog_matches_tag|test_check_changelog_matches_tag|release_notes)\.py$
+        entry: python3 tools/test_check_changelog_matches_tag.py
+        pass_filenames: false
+
       - id: perf-gate-selftest
         name: tools/check_perf_gate.py unit tests
         language: system
@@ -757,7 +788,7 @@ repos:
         # twin are compiled by exactly the sets below, and are what makes this
         # pair of hooks check behavior rather than syntax.
         entry: >-
-          bash -c 'set -e; for f in grib2 grib1 grib2,analysis grib1,render netcdf grib2,netcdf,render zarr grib2,zarr; do
+          bash -c 'set -e; for f in grib2 grib1 grib2,analysis grib1,render netcdf grib2,netcdf,render zarr grib2,zarr bufr grib2,bufr; do
           echo "--- fieldglass test --no-default-features --features $f";
           cargo test -p fieldglass --no-default-features --features "$f" --lib;
           done'
@@ -829,7 +860,7 @@ repos:
         # the window planner without NetCDF, the only builds where its links
         # resolve with no `netcdf` item to lean on.
         entry: >-
-          bash -c 'set -e; for f in grib1 grib2,analysis grib1,render zarr grib2,zarr; do
+          bash -c 'set -e; for f in grib1 grib2,analysis grib1,render zarr grib2,zarr bufr grib2,bufr; do
           echo "--- fieldglass doc --no-default-features --features $f";
           cargo doc -p fieldglass --no-deps --no-default-features --features "$f";
           done'

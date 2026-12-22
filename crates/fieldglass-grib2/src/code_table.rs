@@ -31,7 +31,7 @@
 //! [`FieldglassError::UnsupportedSection`] whether the table defines its
 //! number or reserves it, since a later edition can define a reserved one.
 
-use fieldglass_core::FieldglassError;
+use fieldglass_core::{FieldglassError, FieldglassErrorLocation};
 
 /// A WMO code table, as a refusal names it.
 pub(crate) struct CodeTable {
@@ -163,7 +163,8 @@ impl Tables {
         match self.reserved_may_be_defined() {
             None => FieldglassError::Parse(format!(
                 "{statement}, which defines {defines}, so the section is damaged"
-            )),
+            ))
+            .citing(&crate::rules::CODE_TABLE),
             Some(why) => FieldglassError::UnsupportedSection(format!(
                 "{statement} as of version {} of the GRIB2 tables, which defines \
                  {defines}; {why}, and Fieldglass does not read it",
@@ -190,11 +191,17 @@ impl CodeTable {
     ) -> FieldglassError {
         let field = field.unwrap_or(self.field);
         let number = self.number;
-        match value {
+        // The section whose template holds the value, which a table's number
+        // starts with, so a refusal met while decoding §7 is placed where
+        // the value is (ADR-0022): Code Table 3.25 is §3's, 5.4 is §5's.
+        let mut place = FieldglassErrorLocation::default();
+        place.section = number.split('.').next().and_then(|s| s.parse::<u8>().ok());
+        let refusal = match value {
             255 => FieldglassError::Parse(format!(
                 "{context}: {field} is coded missing (255 in Code Table {number}), and \
                  the section cannot be decoded without it"
-            )),
+            ))
+            .citing(&crate::rules::CODE_TABLE),
             192..=254 if self.local_use => FieldglassError::UnsupportedSection(format!(
                 "{context}: {field} {value} is in the range Code Table {number} reserves \
                  for local use, whose meaning a center defines and Fieldglass does not read"
@@ -203,6 +210,13 @@ impl CodeTable {
                 &format!("{context}: {field} {value} is reserved in Code Table {number}"),
                 self.defines,
             ),
+        };
+        // Only damage is placed: it is the finding a validating read records
+        // there. A value this build does not read stays as it was.
+        if refusal.rule().is_some() {
+            refusal.at(place)
+        } else {
+            refusal
         }
     }
 }
@@ -226,8 +240,9 @@ mod tests {
 
     #[test]
     fn each_range_gets_its_kind() {
-        let parse = |e: FieldglassError| matches!(e, FieldglassError::Parse(_));
-        let unread = |e: FieldglassError| matches!(e, FieldglassError::UnsupportedSection(_));
+        let parse = |e: FieldglassError| matches!(e.kind(), FieldglassError::Parse(_));
+        let unread =
+            |e: FieldglassError| matches!(e.kind(), FieldglassError::UnsupportedSection(_));
         let t = &SPATIAL_DIFFERENCING_ORDER;
         let known = Tables::KNOWN;
         assert!(parse(t.refuse("x", None, 0, known)));
@@ -246,8 +261,9 @@ mod tests {
     /// missing do not depend on the edition.
     #[test]
     fn a_newer_edition_makes_a_reserved_value_unread() {
-        let parse = |e: FieldglassError| matches!(e, FieldglassError::Parse(_));
-        let unread = |e: FieldglassError| matches!(e, FieldglassError::UnsupportedSection(_));
+        let parse = |e: FieldglassError| matches!(e.kind(), FieldglassError::Parse(_));
+        let unread =
+            |e: FieldglassError| matches!(e.kind(), FieldglassError::UnsupportedSection(_));
         let t = &SPATIAL_DIFFERENCING_ORDER;
         for (version, may) in [
             (0, true),

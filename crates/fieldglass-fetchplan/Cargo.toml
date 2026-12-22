@@ -15,6 +15,9 @@ readme = "README.md"
 # break between minors like every crate here, and the manifest dialects it reads
 # (kerchunk in particular) are still moving.
 
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 # JSON-lines is the ECMWF `.index` dialect's whole grammar, and hand-rolling a
 # JSON reader to avoid one dependency is how a parser acquires its own escape

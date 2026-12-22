@@ -1,7 +1,7 @@
 # fieldglass-geotiff
 
 Reads the structure of TIFF, BigTIFF and GeoTIFF files in pure Rust. It is
-part of [Fieldglass](https://github.com/D0ubleD0uble/fieldglass).
+part of [Fieldglass](https://github.com/openfieldglass/fieldglass).
 
 It reads the header and every image file directory (IFD) of classic TIFF and
 BigTIFF, in either byte order, and keeps every tag. For each IFD it reports the

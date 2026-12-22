@@ -22,6 +22,7 @@
 
 use std::sync::Arc;
 
+use fieldglass::Selection;
 use fieldglass::render::{VectorOptions, overlay_polylines, vector_polylines};
 use fieldglass::{DecodeOptions, Field, ProjectedPolylines, RenderOptions, Session, WarpMemo};
 
@@ -133,13 +134,7 @@ fn variable(bytes: &[u8], name: &str) -> Field {
         v.detected_x_dim.expect("an x axis"),
     );
     session
-        .decode_slice(
-            v.index,
-            y,
-            x,
-            &vec![0; v.dims.len()],
-            &DecodeOptions::default(),
-        )
+        .decode_slice(v.index, y, x, &Selection::new(), &DecodeOptions::default())
         .expect("the slice decodes")
 }
 
@@ -435,7 +430,10 @@ fn a_grid_point_is_drawn_in_the_middle_of_its_cell() {
     let source = field.source();
     let geometry = source.geometry.as_ref().expect("placed");
     let (ni, nj) = (source.ni, source.nj);
-    let flip = source.scan.flips_source_rows(false);
+    let flip = source
+        .scan
+        .source_rows(fieldglass_core::RowOrder::AsGiven)
+        .is_reversed();
     let middle = |i: u32, j: u32| {
         let row = if flip { nj - 1 - j } else { j };
         (f64::from(i) + 0.5, f64::from(row) + 0.5)

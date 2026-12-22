@@ -1181,10 +1181,22 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
         }
         let version_byte = head[3];
         cursor.take(4)?;
+        // The NetCDF format specification defines versions 1, 2 and 5. A
+        // byte above 5 may be a newer version: valid, and not read here. One
+        // below it that is none of those (0, 3 or 4, which were never
+        // assigned) is no version, so the file is damaged (#1061, #2260).
         let version = ClassicVersion::from_byte(version_byte).ok_or_else(|| {
-            FieldglassError::Parse(format!(
-                "unsupported NetCDF classic version byte 0x{version_byte:02x}"
-            ))
+            if version_byte > 5 {
+                FieldglassError::UnsupportedSection(format!(
+                    "NetCDF classic version byte 0x{version_byte:02x} is above the highest \
+                     this build knows (5), so it may come from a newer version of the format"
+                ))
+            } else {
+                FieldglassError::Parse(format!(
+                    "NetCDF classic version byte 0x{version_byte:02x} is not a version (the \
+                     format defines 1, 2 and 5)"
+                ))
+            }
         })?;
         Ok(Ok(Self {
             cursor,
@@ -1961,11 +1973,26 @@ mod tests {
         assert!(matches!(err, FieldglassError::Parse(_)));
     }
 
+    /// Versions 1, 2 and 5 are defined. A byte above 5 may be a newer
+    /// version; 0, 3 and 4 were never assigned, so they are damage (#2260).
     #[test]
-    fn unknown_version_errors() {
-        let bytes = b"CDF\x09\x00\x00\x00\x00";
-        let err = parse_header(bytes).unwrap_err();
-        assert!(matches!(err, FieldglassError::Parse(_)));
+    fn a_version_byte_follows_the_specification() {
+        for (version, damaged) in [(0u8, true), (3, true), (4, true), (6, false), (9, false)] {
+            let mut bytes = b"CDF\x00\x00\x00\x00\x00".to_vec();
+            bytes[3] = version;
+            let err = parse_header(&bytes).unwrap_err();
+            if damaged {
+                assert!(
+                    matches!(err, FieldglassError::Parse(_)),
+                    "{version}: {err:?}"
+                );
+            } else {
+                assert!(
+                    matches!(err, FieldglassError::UnsupportedSection(_)),
+                    "{version}: {err:?}"
+                );
+            }
+        }
     }
 
     #[test]

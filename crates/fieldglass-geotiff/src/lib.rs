@@ -187,6 +187,7 @@
 //! mapping is the crate's own (#1976), recorded here because nothing in TIFF
 //! fixes it. The error's text says what is wrong and leaves where to the
 //! location, which its `Display` appends.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod arrays;
 mod codec;
@@ -469,7 +470,8 @@ impl Tiff {
     /// well-formed file. See the [crate docs](crate#malformed-files).
     ///
     /// At most [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of
-    /// one [`Problem::rule`] are kept, the first found;
+    /// one [`Problem::rule`] are kept, the first found, a rule's refusals
+    /// counted apart from its other problems;
     /// [`problems_not_kept`](Self::problems_not_kept) counts the rest. So
     /// the list is bounded by the number of rules in [`RULES`] times that
     /// cap, however many faults a file holds.
@@ -487,6 +489,12 @@ impl Tiff {
     #[must_use]
     pub fn problems_not_kept(&self, rule: &Rule) -> u64 {
         self.problems.dropped(rule)
+    }
+
+    /// [`problems_not_kept`](Self::problems_not_kept) of one kind: refusals
+    /// of `rule`, or its other problems, which are capped apart.
+    pub(crate) fn not_kept_of(&self, rule: &Rule, refusal: bool) -> u64 {
+        self.problems.dropped_of(rule, refusal)
     }
 
     /// Whether the file's headers all come before its data, the layout a

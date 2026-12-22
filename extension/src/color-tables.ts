@@ -123,6 +123,19 @@ export async function saveImportedColorTable(entry: ImportedColorTable): Promise
   await store.update(IMPORTED_COLOR_TABLES_KEY, [...others, kept]);
 }
 
+/** Delete the imports named in `names` (#1062). Resolves to how many were
+ *  deleted: a name not kept is skipped. */
+export async function removeImportedColorTables(names: readonly string[]): Promise<number> {
+  if (!store) {
+    throw new Error("the color table store is not set up");
+  }
+  const all = importedColorTables();
+  const kept = all.filter((t) => !names.includes(t.name));
+  if (kept.length === all.length) return 0;
+  await store.update(IMPORTED_COLOR_TABLES_KEY, kept);
+  return all.length - kept.length;
+}
+
 /** Import the `.cpt` at `uri`: parse it, keep it, and say what happened.
  *  Resolves to the kept table, or `undefined` when the file was refused — the
  *  reason is shown to the user rather than thrown. */

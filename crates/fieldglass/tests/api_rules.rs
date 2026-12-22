@@ -41,14 +41,18 @@ use fieldglass::{
     Identification, Isoline, KeyCondition, LeftOutArray, LeftOutCause, Line, LineRequest,
     ListedGrid, LonLatIsoline, MessageFilter, MessageFingerprint, MessageInfo, MessageListing,
     MessageProbe, Orientation, OutOfRange, PaletteDefault, PaletteOptions, PaletteReason,
-    PaletteSubject, PixelProbe, Placement, Positive, Probe, ProbeMethod, ProbeProvenance,
+    PaletteSubject, Pick, PixelProbe, Placement, Positive, Probe, ProbeMethod, ProbeProvenance,
     ProbeSource, Projected, Projection, ProjectionPreset, RangeEnd, RangeRefusal,
     RangeRefusalReason, RangeSource, Raster, ReadB, RenderOptions, Resampling, ResolvedOptions,
-    ScaleMode, SliceRequest, SourceFormat, SpectralTruncation, StatisticalStep, Stats,
+    ScaleMode, Selection, SliceRequest, SourceFormat, SpectralTruncation, StatisticalStep, Stats,
     SurfaceCodes, TargetKind, Unreadable, UnstructuredGridInfo, ValueOrigin, Values, VariableInfo,
     VectorMismatch, VectorOptions, VectorPairing, Vertical, WarpOptions, WarpTarget, Warped,
 };
 use fieldglass::{Finding, Reference, Rule};
+// Arrows from two fields (#2201).
+use fieldglass::{FrameBasis, GridField, LonLatVectors, ResolvedVectorPair, VectorPair};
+// A GRIB file's messages grouped into hypercubes (#2292).
+use fieldglass::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, MessageGroup};
 // A view as a document (#1528), behind `view`, a default feature.
 use fieldglass::{
     MessageIdentity, ViewAnimation, ViewArrows, ViewCamera, ViewColormap, ViewCompare,
@@ -58,6 +62,13 @@ use fieldglass::{
 // The window planner's (#1083), behind `zarr`, a default feature.
 use fieldglass::{
     ChunkRef, IndexLocation, InnerChunkRef, ShardIndexRef, WindowPlan, WindowRequest,
+};
+// BUFR's reports and points (#1997), behind `bufr`, which the self
+// dev-dependency turns on for this crate's tests.
+use fieldglass::{
+    ElementKey, ElementKind, FeatureType, PointFeatures, PointsRequest, Report, ReportElement,
+    ReportElements, ReportEntry, ReportMessage, ReportRefusal, ReportTime, ReportValue,
+    SkippedReports,
 };
 // The planner's wire types (#1081). `fetchplan` is a default feature, so this
 // suite names them unconditionally: a build without it is not one this file is
@@ -172,6 +183,24 @@ const CLASSIFICATION: &[(&str, Class, &str)] = &[
     // Whether those two fields are at one level and time, from one run and
     // one ensemble member (#1140).
     ("VectorMismatch", Class::Wire, ""),
+    // --- session/groups.rs: a GRIB file's messages as hypercubes (#2292) ---
+    ("MessageGroup", Class::Wire, ""),
+    ("GroupDimension", Class::Wire, ""),
+    ("GroupDimensionKind", Class::Wire, ""),
+    ("GroupValue", Class::Wire, ""),
+    ("GroupCell", Class::Wire, ""),
+    // Arrows from two fields over an optional third, checked, framed and
+    // paired in one order for every host (#2201).
+    ("GridField", Class::Wire, ""),
+    ("VectorPair", Class::Wire, ""),
+    ("LonLatVectors", Class::Wire, ""),
+    (
+        "ResolvedVectorPair",
+        Class::Engine,
+        "the checks' frame and pairing for a host that draws arrows from values \
+         it holds (the Node addon); on the wire they are `LonLatVectors`' \
+         `componentFrame` and `pairing` (#2201)",
+    ),
     // The arrays a container holds and would not read, one shape for every
     // container (#709).
     ("LeftOutArray", Class::Wire, ""),
@@ -220,12 +249,21 @@ const CLASSIFICATION: &[(&str, Class, &str)] = &[
         "the reader's error behind an `Error`, for `source()` in Rust; skipped on the wire, \
          where a host carries the error's `detail` and builds its own `cause`",
     ),
+    (
+        "RuleId",
+        Class::Engine,
+        "the rule id an `Error` cites, held privately so its form can change; on the wire it \
+         is the plain string `rule`, which the schema states on the field",
+    ),
     // --- session.rs ---------------------------------------------------------
     ("DecodeOptions", Class::Wire, ""),
     ("DisplayDecodeOptions", Class::Wire, ""),
     // What a JS host's `decodeSlice` and `decodeLine` take (#1073).
     ("SliceRequest", Class::Wire, ""),
     ("LineRequest", Class::Wire, ""),
+    // --- session/selection.rs: the held axes of a slice, by name (#1075) ---
+    ("Selection", Class::Wire, ""),
+    ("Pick", Class::Wire, ""),
     (
         "ReadB",
         Class::Engine,
@@ -270,6 +308,21 @@ const CLASSIFICATION: &[(&str, Class, &str)] = &[
     ("ShardIndexRef", Class::Wire, ""),
     ("InnerChunkRef", Class::Wire, ""),
     ("IndexLocation", Class::Wire, ""),
+    // --- session/features.rs: BUFR's reports and points (#1997) -------------
+    ("ReportMessage", Class::Wire, ""),
+    ("ReportTime", Class::Wire, ""),
+    ("ReportRefusal", Class::Wire, ""),
+    ("Report", Class::Wire, ""),
+    ("ReportEntry", Class::Wire, ""),
+    ("ReportValue", Class::Wire, ""),
+    ("ElementKey", Class::Wire, ""),
+    ("ElementKind", Class::Wire, ""),
+    ("ReportElement", Class::Wire, ""),
+    ("ReportElements", Class::Wire, ""),
+    ("SkippedReports", Class::Wire, ""),
+    ("FeatureType", Class::Wire, ""),
+    ("PointFeatures", Class::Wire, ""),
+    ("PointsRequest", Class::Wire, ""),
     // --- render.rs ----------------------------------------------------------
     ("RenderOptions", Class::Wire, ""),
     // The typed choices a render takes, sent by name (#1075).
@@ -284,6 +337,14 @@ const CLASSIFICATION: &[(&str, Class, &str)] = &[
     ),
     // --- align.rs: which way a vector's components run, sent by name (#1075).
     ("ComponentFrame", Class::Wire, ""),
+    // What a pair's frame rests on, `LonLatVectors::frame_basis` (#2199).
+    ("FrameBasis", Class::Wire, ""),
+    (
+        "VectorFrame",
+        Class::Engine,
+        "`Session::vector_frame`'s answer, read in Rust through its methods; \
+         a host takes the frame, basis and note out of it (#2199)",
+    ),
     (
         "ColormapChoice",
         Class::Engine,
@@ -321,6 +382,17 @@ const CLASSIFICATION: &[(&str, Class, &str)] = &[
         "PixelProbe",
         Class::Engine,
         "the pixel-probe result; napi converts it into its own DTO",
+    ),
+    (
+        "FieldSummary",
+        Class::Engine,
+        "a field's extremes and mean for the map's text (#1059); napi converts \
+         it into its own DTO",
+    ),
+    (
+        "SummaryPoint",
+        Class::Engine,
+        "where a FieldSummary extreme is; converted with it",
     ),
     (
         "WarpMemo",
@@ -407,6 +479,25 @@ const FOREIGN_REEXPORTS: &[(&str, Class, &str)] = &[
         Class::Wire,
         "how a warp samples the source, sent by name in `RenderOptions` and \
          `WarpOptions` (#1075)",
+    ),
+    (
+        "RowOrder",
+        Class::Engine,
+        "the row order `paint` and `project_polylines` draw in, the raw order a \
+         host composes from `Orientation` and the source scan; read in Rust, \
+         never sent (#1075)",
+    ),
+    (
+        "Hemisphere",
+        Class::Engine,
+        "which pole a polar stereographic `WarpTarget` is centered on; a host \
+         names it by preset string and never sends it (#1075)",
+    ),
+    (
+        "RampOrder",
+        Class::Engine,
+        "which end of a ramp the low values take, for the `Palette` and \
+         `colormap` builders; the wire option stays a `bool` (#1075)",
     ),
     (
         "UnknownName",
@@ -694,6 +785,14 @@ fn every_wire_type_is_owned_and_round_trips() {
     is_wire_shaped::<DisplayField>();
     is_wire_shaped::<MessageInfo>();
     is_wire_shaped::<VectorMismatch>();
+    is_wire_shaped::<MessageGroup>();
+    is_wire_shaped::<GroupDimension>();
+    is_wire_shaped::<GroupDimensionKind>();
+    is_wire_shaped::<GroupValue>();
+    is_wire_shaped::<GroupCell>();
+    is_wire_shaped::<GridField>();
+    is_wire_shaped::<VectorPair>();
+    is_wire_shaped::<LonLatVectors>();
     is_wire_shaped::<MessageListing>();
     is_wire_shaped::<ListedGrid>();
     is_wire_shaped::<CombineOpInfo>();
@@ -725,6 +824,8 @@ fn every_wire_type_is_owned_and_round_trips() {
     is_wire_shaped::<DisplayDecodeOptions>();
     is_wire_shaped::<SliceRequest>();
     is_wire_shaped::<LineRequest>();
+    is_wire_shaped::<Selection>();
+    is_wire_shaped::<Pick>();
     is_wire_shaped::<MessageFilter>();
     is_wire_shaped::<KeyCondition>();
     is_wire_shaped::<WarpOptions>();
@@ -736,6 +837,7 @@ fn every_wire_type_is_owned_and_round_trips() {
     is_wire_shaped::<ProjectionPreset>();
     is_wire_shaped::<Orientation>();
     is_wire_shaped::<ComponentFrame>();
+    is_wire_shaped::<FrameBasis>();
     is_wire_shaped::<CandidateOptions>();
     is_wire_shaped::<WindowRequest>();
     is_wire_shaped::<WindowPlan>();
@@ -743,6 +845,20 @@ fn every_wire_type_is_owned_and_round_trips() {
     is_wire_shaped::<ShardIndexRef>();
     is_wire_shaped::<InnerChunkRef>();
     is_wire_shaped::<IndexLocation>();
+    is_wire_shaped::<ReportMessage>();
+    is_wire_shaped::<ReportTime>();
+    is_wire_shaped::<ReportRefusal>();
+    is_wire_shaped::<Report>();
+    is_wire_shaped::<ReportEntry>();
+    is_wire_shaped::<ReportValue>();
+    is_wire_shaped::<ElementKey>();
+    is_wire_shaped::<ElementKind>();
+    is_wire_shaped::<ReportElement>();
+    is_wire_shaped::<ReportElements>();
+    is_wire_shaped::<SkippedReports>();
+    is_wire_shaped::<FeatureType>();
+    is_wire_shaped::<PointFeatures>();
+    is_wire_shaped::<PointsRequest>();
 
     // The planner's (#1081), declared in `fieldglass-fetchplan`.
     is_wire_shaped::<PlanItem>();
@@ -763,6 +879,7 @@ fn every_wire_type_is_owned_and_round_trips() {
     is_engine_shaped::<TargetKind>();
     is_engine_shaped::<WarpTarget>();
     is_engine_shaped::<Projected>();
+    is_engine_shaped::<ResolvedVectorPair>();
     is_engine_shaped::<PixelProbe>();
 }
 
@@ -801,6 +918,18 @@ fn every_option_type_is_constructible_from_outside_the_crate() {
         VectorOptions::new().component_frame,
         ComponentFrame::EarthRelative
     );
+
+    // The pair arrows are drawn from (#2201), built and read from outside.
+    let slice = SliceRequest::new(2, 1, 2, Selection::new().with_index("time", 1));
+    let pair = VectorPair::new(GridField::message(0), GridField::slice(slice.clone()))
+        .with_over(GridField::message(3))
+        .with_spacing(4)
+        .with_component_frame(ComponentFrame::GridRelative);
+    assert_eq!(pair.u(), &GridField::message(0));
+    assert_eq!(pair.v(), &GridField::slice(slice));
+    assert_eq!(pair.over(), Some(&GridField::message(3)));
+    assert_eq!(pair.spacing(), Some(4));
+    assert_eq!(pair.component_frame(), Some(ComponentFrame::GridRelative));
 
     // Create, set, call (#1075): every choice is typed, and every field has a
     // chainable setter, so no option is built from a bool or a string.
@@ -851,9 +980,26 @@ fn every_option_type_is_constructible_from_outside_the_crate() {
     assert_eq!(at.now_unix_secs, 1_788_500_000);
     assert_eq!(at.step_hours, 6);
 
-    let mut window = WindowRequest::new(0, 1, 2, [0.0, 10.0, 350.0, 370.0], vec![0, 0, 0]);
-    window.slice_indices[0] = 4;
+    let mut window = WindowRequest::new(0, 1, 2, [0.0, 10.0, 350.0, 370.0], Selection::new());
+    window.selection = window.selection.with_index("time", 4);
     assert_eq!(window.bounds[3], 370.0);
+
+    // A selection (#1075): built by name, or from one index per axis.
+    let at = Selection::new()
+        .with_index("time", 4)
+        .with(String::from("level"), Pick::Value(500.0));
+    assert_eq!(at.get("level"), Some(Pick::Value(500.0)));
+    let dims: Vec<DimensionInfo> = serde_json::from_str(
+        r#"[{"name":"time","length":5},{"name":"y","length":2},{"name":"x","length":2}]"#,
+    )
+    .unwrap();
+    assert_eq!(
+        Selection::from_indices(&dims, &[1, 2], &[4, 0, 0]).unwrap(),
+        Selection::new().with_index("time", 4)
+    );
+    let slice = SliceRequest::new(0, 1, 2, at.clone());
+    let line = LineRequest::new(0, 0, at);
+    assert_eq!(slice.selection.len(), line.selection.len());
 
     let mut query = Query::abbreviation("TMP").at_level_text("2 m above ground");
     query.unqualified = true;
@@ -993,7 +1139,11 @@ fn every_wire_type_round_trips_through_json() {
     round_trip::<Error>("Error", r#"{"code":"no_such_message","index":1,"count":0}"#);
     round_trip::<Error>(
         "Error",
-        r#"{"code":"decode","detail":"x","location":{"messageIndex":1,"fieldInMessage":2,"byteOffset":2154,"section":7,"template":"5.0","variable":null}}"#,
+        r#"{"code":"decode","detail":"x","location":{"messageIndex":1,"fieldInMessage":2,"byteOffset":2154,"section":7,"template":"5.0","variable":null},"rule":null}"#,
+    );
+    round_trip::<Error>(
+        "Error",
+        r#"{"code":"decode","detail":"x","location":{"messageIndex":0,"fieldInMessage":null,"byteOffset":176,"section":6,"template":null,"variable":null},"rule":"grib2.bitmap.length"}"#,
     );
     round_trip::<Error>(
         "Error",
@@ -1096,12 +1246,17 @@ fn every_wire_type_round_trips_through_json() {
     round_trip::<DisplayDecodeOptions>("DisplayDecodeOptions", r#"{"reduction":1,"dtype":"auto"}"#);
     round_trip::<SliceRequest>(
         "SliceRequest",
-        r#"{"variable":1,"yDim":2,"xDim":3,"sliceIndices":[4,0,0,0]}"#,
+        r#"{"variable":1,"yDim":2,"xDim":3,"selection":{"time":{"index":4}}}"#,
     );
     round_trip::<LineRequest>(
         "LineRequest",
-        r#"{"variable":1,"alongDim":2,"sliceIndices":[4,0,0,0]}"#,
+        r#"{"variable":1,"alongDim":2,"selection":{"level":{"value":500.0},"time":{"index":4}}}"#,
     );
+    round_trip::<Selection>(
+        "Selection",
+        r#"{"level":{"value":500.0},"time":{"index":4}}"#,
+    );
+    round_trip::<Pick>("Pick", r#"{"index":4}"#);
     round_trip::<MessageFilter>(
         "MessageFilter",
         r#"{"abbreviation":{"oneOf":["2t","10u"]},"typeOfLevel":null,"level":{"noneOf":["850"]},"step":{"oneOf":["6"]}}"#,
@@ -1175,9 +1330,44 @@ fn every_wire_type_round_trips_through_json() {
     round_trip::<Vertical>("Vertical", r#"{"positive":"down","logPressure":true}"#);
     round_trip::<Positive>("Positive", r#""up""#);
     round_trip::<VectorPairing>("VectorPairing", r#""not_a_pair""#);
+    // A field is a message index or a slice (#2201), each in its own form.
+    round_trip::<GridField>("GridField", "7");
+    round_trip::<GridField>(
+        "GridField",
+        r#"{"variable":1,"yDim":1,"xDim":2,"selection":{"time":{"index":3}}}"#,
+    );
+    round_trip::<VectorPair>(
+        "VectorPair",
+        r#"{"u":0,"v":{"variable":1,"yDim":0,"xDim":1,"selection":{}},"over":2,"spacing":4,"componentFrame":"grid_relative"}"#,
+    );
+    round_trip::<LonLatVectors>(
+        "LonLatVectors",
+        r#"{"arrows":[[-97.0,40.0,3.0,-4.0]],"componentFrame":"grid_relative","frameBasis":"convention","frameNote":"WRF writes its winds along the model grid.","pairing":"recognized"}"#,
+    );
     round_trip::<VectorMismatch>(
         "VectorMismatch",
         r#"{"level":["10 m above ground","850 hPa"],"time":null,"run":["2012-03-02T06:00:00Z","2012-03-02T12:00:00Z"],"ensemble":["1","7"],"derivedForecast":["the unweighted mean of all members","member 7"]}"#,
+    );
+    round_trip::<MessageGroup>(
+        "MessageGroup",
+        r#"{"id":"7355be9cf063d9c0","label":"Temperature · Isobaric surface (Pa)","parameter":"Temperature","abbreviation":"TMP","units":"K","levelType":"Isobaric surface (Pa)","dimensions":[{"kind":"level","values":[{"label":"1000 hPa","number":1000.0,"time":null},{"label":"850 hPa","number":850.0,"time":null}]}],"fixed":[{"kind":"reference_time","values":[{"label":"2026-12-16 00:00 UTC","number":null,"time":"2026-12-16T00:00:00Z"}]},{"kind":"forecast","values":[{"label":"+24h","number":24.0,"time":null}]}],"cells":[{"message":0,"at":[0],"validTime":"2026-12-17T00:00:00Z"},{"message":1,"at":[1],"validTime":"2026-12-17T00:00:00Z"}],"notGrouped":null}"#,
+    );
+    round_trip::<GroupDimension>(
+        "GroupDimension",
+        r#"{"kind":"member","values":[{"label":"member 1","number":1.0,"time":null}]}"#,
+    );
+    // Every variant, because the tag spelling is per variant.
+    round_trip::<GroupDimensionKind>("GroupDimensionKind", r#""member""#);
+    round_trip::<GroupDimensionKind>("GroupDimensionKind", r#""reference_time""#);
+    round_trip::<GroupDimensionKind>("GroupDimensionKind", r#""forecast""#);
+    round_trip::<GroupDimensionKind>("GroupDimensionKind", r#""level""#);
+    round_trip::<GroupValue>(
+        "GroupValue",
+        r#"{"label":"18–24h accum","number":24.0,"time":null}"#,
+    );
+    round_trip::<GroupCell>(
+        "GroupCell",
+        r#"{"message":7,"at":[1,0,4],"validTime":null}"#,
     );
     round_trip::<LeftOutArray>(
         "LeftOutArray",
@@ -1210,6 +1400,7 @@ fn every_wire_type_round_trips_through_json() {
     round_trip::<ProjectionPreset>("ProjectionPreset", r#""south_pole""#);
     round_trip::<Orientation>("Orientation", r#""flipped""#);
     round_trip::<ComponentFrame>("ComponentFrame", r#""grid_relative""#);
+    round_trip::<FrameBasis>("FrameBasis", r#""convention""#);
     round_trip::<CandidateOptions>(
         "CandidateOptions",
         r#"{"nowUnixSecs":1788500000,"stepHours":6}"#,
@@ -1218,7 +1409,7 @@ fn every_wire_type_round_trips_through_json() {
     // read by range, whose `chunks` is null.
     round_trip::<WindowRequest>(
         "WindowRequest",
-        r#"{"variable":0,"yDim":1,"xDim":2,"bounds":[55.0,75.0,-75.0,75.0],"sliceIndices":[2,0,0]}"#,
+        r#"{"variable":0,"yDim":1,"xDim":2,"bounds":[55.0,75.0,-75.0,75.0],"selection":{"time":{"index":2}}}"#,
     );
     round_trip::<ChunkRef>(
         "ChunkRef",
@@ -1252,6 +1443,69 @@ fn every_wire_type_round_trips_through_json() {
     );
     round_trip::<IndexLocation>("IndexLocation", r#""start""#);
     round_trip::<IndexLocation>("IndexLocation", r#""end""#);
+    // BUFR's (#1997): every variant of each tagged enum, and an edition 3
+    // time beside an edition 4 one.
+    round_trip::<Addressing>("Addressing", r#""features""#);
+    round_trip::<SourceFormat>("SourceFormat", r#""bufr""#);
+    round_trip::<ReportTime>(
+        "ReportTime",
+        r#"{"year":2026,"yearOfCentury":null,"month":12,"day":11,"hour":0,"minute":0,"second":0}"#,
+    );
+    round_trip::<ReportTime>(
+        "ReportTime",
+        r#"{"year":null,"yearOfCentury":26,"month":12,"day":11,"hour":6,"minute":30,"second":null}"#,
+    );
+    let refusal = r#"{"error":{"code":"unsupported","detail":"element 0 63 250 is in no table","location":{"byteOffset":null,"fieldInMessage":null,"messageIndex":0,"section":null,"template":null,"variable":null}},"descriptor":63250}"#;
+    round_trip::<ReportRefusal>("ReportRefusal", refusal);
+    round_trip::<ReportMessage>(
+        "ReportMessage",
+        &format!(
+            r#"{{"index":0,"offsetBytes":233,"lengthBytes":386,"edition":4,"masterTable":0,"centre":78,"subCentre":0,"dataCategory":0,"internationalSubcategory":0,"localSubcategory":255,"masterTableVersion":31,"masterTableVersionUsed":31,"localTableVersion":8,"typicalTime":{{"year":2026,"yearOfCentury":null,"month":12,"day":11,"hour":0,"minute":0,"second":0}},"subsetCount":1,"observed":true,"compressed":false,"refusal":{refusal}}}"#
+        ),
+    );
+    round_trip::<ReportValue>("ReportValue", r#"{"kind":"number","number":285.15}"#);
+    round_trip::<ReportValue>("ReportValue", r#"{"kind":"text","text":"Battenberg"}"#);
+    round_trip::<ReportValue>("ReportValue", r#"{"kind":"missing"}"#);
+    round_trip::<ReportValue>("ReportValue", r#"{"kind":"skipped","bits":12}"#);
+    let element = r#"{"kind":"element","descriptor":2001,"rank":1,"name":"Type of station","unit":"Code table","value":{"kind":"number","number":0.0},"meanings":["Automatic"]}"#;
+    round_trip::<ReportEntry>("ReportEntry", element);
+    let replication = format!(
+        r#"{{"kind":"replication","descriptor":101000,"factor":31001,"count":1,"repetitions":[[{element}]]}}"#
+    );
+    round_trip::<ReportEntry>("ReportEntry", &replication);
+    round_trip::<Report>(
+        "Report",
+        &format!(r#"{{"message":0,"subset":0,"entries":[{replication}]}}"#),
+    );
+    round_trip::<ElementKey>("ElementKey", r#"{"descriptor":12101,"rank":1}"#);
+    for kind in ["numeric", "code_table", "flag_table", "character"] {
+        round_trip::<ElementKind>("ElementKind", &format!(r#""{kind}""#));
+    }
+    round_trip::<ReportElement>(
+        "ReportElement",
+        r#"{"element":{"descriptor":12101,"rank":1},"name":"Temperature/air temperature","unit":"K","kind":"numeric","reports":7}"#,
+    );
+    let skipped = format!(r#"{{"message":1,"fromSubset":2,"refusal":{refusal}}}"#);
+    round_trip::<SkippedReports>("SkippedReports", &skipped);
+    round_trip::<ReportElements>(
+        "ReportElements",
+        &format!(
+            r#"{{"elements":[{{"element":{{"descriptor":1015,"rank":1}},"name":"Station or site name","unit":"CCITT IA5","kind":"character","reports":1}}],"skipped":[{skipped}]}}"#
+        ),
+    );
+    for t in ["point", "time_series", "profile", "trajectory"] {
+        round_trip::<FeatureType>("FeatureType", &format!(r#""{t}""#));
+    }
+    round_trip::<PointsRequest>(
+        "PointsRequest",
+        r#"{"element":{"descriptor":12101,"rank":1},"message":3}"#,
+    );
+    round_trip::<PointFeatures>(
+        "PointFeatures",
+        &format!(
+            r#"{{"element":{{"descriptor":12101,"rank":1}},"name":"Temperature/air temperature","unit":"K","lat":[51.06615],"lon":[8.53747],"values":{{"dtype":"f32","data":[275.5]}},"mask":[1],"stats":{{"min":275.5,"max":275.5,"validCount":1}},"message":[0],"subset":[0],"positionless":0,"skipped":[{skipped}]}}"#
+        ),
+    );
 
     // The planner's (#1081). Every variant of each tagged enum, because the tag
     // spelling is per variant.
@@ -1327,7 +1581,7 @@ const MESSAGE_FINGERPRINT_GRIB1_JSON: &str = r#"{"edition":"grib1","tableVersion
 const MESSAGE_FINGERPRINT_GRIB2_JSON: &str = r#"{"edition":"grib2","discipline":0,"productTemplate":11,"productOctets":"0d","ensembleType":3,"ensembleMember":7,"derivedForecast":2,"localCentre":7,"parameterCategory":1,"parameterNumber":8,"firstSurface":{"surfaceType":1,"scaleFactor":null,"scaledValue":null},"secondSurface":{"surfaceType":255,"scaleFactor":null,"scaledValue":null},"referenceTime":"2026-01-01T00:00:00Z","forecastTimeUnit":1,"forecastTime":0,"rangeEnd":"2026-01-01T06:00:00Z","statistics":[{"process":1,"lengthUnit":1,"length":6,"incrementType":2,"incrementUnit":1,"increment":0}],"gridTemplate":0,"dimensions":[1440,721],"dataPoints":1038240}"#;
 
 /// The identity of DWD's ICON-D2 grid, as a message on it states it (#420).
-const UNSTRUCTURED_GRID_JSON: &str = r#"{"uuid":"c6b12daa-91ad-6404-5b26-c1b6452a2a20","numberOfGridUsed":47,"numberOfGridInReference":1,"points":542040,"model":"ICON-D2"}"#;
+const UNSTRUCTURED_GRID_JSON: &str = r#"{"uuid":"c6b12daa-91ad-6404-5b26-c1b6452a2a20","numberOfGridUsed":47,"numberOfGridInReference":1,"points":542040,"model":"ICON-D2","originatingCentreCode":78}"#;
 
 /// A `MessageInfo` with every optional field present, so none of them is pinned
 /// only in its absent form.
@@ -1396,6 +1650,8 @@ const ROUND_TRIPPED: &[&str] = &[
     "DisplayDecodeOptions",
     "SliceRequest",
     "LineRequest",
+    "Selection",
+    "Pick",
     "MessageFilter",
     "KeyCondition",
     "WarpOptions",
@@ -1408,6 +1664,7 @@ const ROUND_TRIPPED: &[&str] = &[
     "ProjectionPreset",
     "Orientation",
     "ComponentFrame",
+    "FrameBasis",
     "Georef",
     "Field",
     "DisplayField",
@@ -1426,6 +1683,14 @@ const ROUND_TRIPPED: &[&str] = &[
     "Positive",
     "VectorPairing",
     "VectorMismatch",
+    "MessageGroup",
+    "GroupDimension",
+    "GroupDimensionKind",
+    "GroupValue",
+    "GroupCell",
+    "GridField",
+    "VectorPair",
+    "LonLatVectors",
     "VectorOptions",
     "LeftOutArray",
     "LeftOutCause",
@@ -1437,6 +1702,20 @@ const ROUND_TRIPPED: &[&str] = &[
     "ShardIndexRef",
     "InnerChunkRef",
     "IndexLocation",
+    "ReportMessage",
+    "ReportTime",
+    "ReportRefusal",
+    "Report",
+    "ReportEntry",
+    "ReportValue",
+    "ElementKey",
+    "ElementKind",
+    "ReportElement",
+    "ReportElements",
+    "SkippedReports",
+    "FeatureType",
+    "PointFeatures",
+    "PointsRequest",
     "PlanItem",
     "PlanRange",
     "Address",
@@ -1573,10 +1852,30 @@ const MODULES: &[(&str, &str)] = &[
         "session/window.rs",
         include_str!("../src/session/window.rs"),
     ),
+    // BUFR's reports and points (#1997), a child module of the session's.
+    (
+        "session/features.rs",
+        include_str!("../src/session/features.rs"),
+    ),
     // Finding messages and variables by name (#1071).
     (
         "session/lookup.rs",
         include_str!("../src/session/lookup.rs"),
+    ),
+    // A GRIB file's messages grouped into hypercubes (#2292).
+    (
+        "session/groups.rs",
+        include_str!("../src/session/groups.rs"),
+    ),
+    // Arrows from two fields (#2201).
+    (
+        "session/vectors.rs",
+        include_str!("../src/session/vectors.rs"),
+    ),
+    // The held axes of a slice or a line, by name (#1075).
+    (
+        "session/selection.rs",
+        include_str!("../src/session/selection.rs"),
     ),
     ("render.rs", include_str!("../src/render.rs")),
     // Whether two fields line up, and the component frame a u/v pair is
@@ -1626,12 +1925,14 @@ fn without_tests(source: &str) -> &str {
 ///
 /// `api.rs` states the common derives once, in the macro, which is why the
 /// declarations inside it look bare. A scanner that did not know this would
-/// report all eleven DTOs as missing every derive.
+/// report all eleven DTOs as missing every derive. The attributes are read
+/// from `api.rs` whichever module invokes the macro: the BUFR session's types
+/// (`session/features.rs`, #1997) take it too.
 fn macro_context(source: &str) -> (Vec<String>, Option<(usize, usize)>) {
     let lines: Vec<&str> = source.lines().collect();
     let mut attrs = Vec::new();
     let mut in_macro_body = false;
-    for line in &lines {
+    for line in include_str!("../src/api.rs").lines() {
         let t = line.trim();
         if t.starts_with("macro_rules! api_type") {
             in_macro_body = true;
@@ -2669,6 +2970,8 @@ fn no_wire_schema_hides_an_optional_element_array() {
     check_schema::<DisplayDecodeOptions>("DisplayDecodeOptions");
     check_schema::<SliceRequest>("SliceRequest");
     check_schema::<LineRequest>("LineRequest");
+    check_schema::<Selection>("Selection");
+    check_schema::<Pick>("Pick");
     check_schema::<MessageFilter>("MessageFilter");
     check_schema::<KeyCondition>("KeyCondition");
     check_schema::<WarpOptions>("WarpOptions");
@@ -2681,6 +2984,7 @@ fn no_wire_schema_hides_an_optional_element_array() {
     check_schema::<ProjectionPreset>("ProjectionPreset");
     check_schema::<Orientation>("Orientation");
     check_schema::<ComponentFrame>("ComponentFrame");
+    check_schema::<FrameBasis>("FrameBasis");
     check_schema::<SourceFormat>("SourceFormat");
     check_schema::<Dtype>("Dtype");
     check_schema::<AxisUnits>("AxisUnits");
@@ -2700,6 +3004,14 @@ fn no_wire_schema_hides_an_optional_element_array() {
     check_schema::<Positive>("Positive");
     check_schema::<VectorPairing>("VectorPairing");
     check_schema::<VectorMismatch>("VectorMismatch");
+    check_schema::<MessageGroup>("MessageGroup");
+    check_schema::<GroupDimension>("GroupDimension");
+    check_schema::<GroupDimensionKind>("GroupDimensionKind");
+    check_schema::<GroupValue>("GroupValue");
+    check_schema::<GroupCell>("GroupCell");
+    check_schema::<GridField>("GridField");
+    check_schema::<VectorPair>("VectorPair");
+    check_schema::<LonLatVectors>("LonLatVectors");
     check_schema::<VectorOptions>("VectorOptions");
     check_schema::<LeftOutArray>("LeftOutArray");
     check_schema::<LeftOutCause>("LeftOutCause");
@@ -2711,6 +3023,20 @@ fn no_wire_schema_hides_an_optional_element_array() {
     check_schema::<ShardIndexRef>("ShardIndexRef");
     check_schema::<InnerChunkRef>("InnerChunkRef");
     check_schema::<IndexLocation>("IndexLocation");
+    check_schema::<ReportMessage>("ReportMessage");
+    check_schema::<ReportTime>("ReportTime");
+    check_schema::<ReportRefusal>("ReportRefusal");
+    check_schema::<Report>("Report");
+    check_schema::<ReportEntry>("ReportEntry");
+    check_schema::<ReportValue>("ReportValue");
+    check_schema::<ElementKey>("ElementKey");
+    check_schema::<ElementKind>("ElementKind");
+    check_schema::<ReportElement>("ReportElement");
+    check_schema::<ReportElements>("ReportElements");
+    check_schema::<SkippedReports>("SkippedReports");
+    check_schema::<FeatureType>("FeatureType");
+    check_schema::<PointFeatures>("PointFeatures");
+    check_schema::<PointsRequest>("PointsRequest");
     check_schema::<PlanItem>("PlanItem");
     check_schema::<PlanRange>("PlanRange");
     check_schema::<Address>("Address");
@@ -2784,6 +3110,8 @@ const SCHEMA_CHECKED: &[&str] = &[
     "DisplayDecodeOptions",
     "SliceRequest",
     "LineRequest",
+    "Selection",
+    "Pick",
     "MessageFilter",
     "KeyCondition",
     "WarpOptions",
@@ -2796,6 +3124,7 @@ const SCHEMA_CHECKED: &[&str] = &[
     "ProjectionPreset",
     "Orientation",
     "ComponentFrame",
+    "FrameBasis",
     "SourceFormat",
     "Dtype",
     "AxisUnits",
@@ -2815,6 +3144,14 @@ const SCHEMA_CHECKED: &[&str] = &[
     "Positive",
     "VectorPairing",
     "VectorMismatch",
+    "MessageGroup",
+    "GroupDimension",
+    "GroupDimensionKind",
+    "GroupValue",
+    "GroupCell",
+    "GridField",
+    "VectorPair",
+    "LonLatVectors",
     "VectorOptions",
     "LeftOutArray",
     "LeftOutCause",
@@ -2826,6 +3163,20 @@ const SCHEMA_CHECKED: &[&str] = &[
     "ShardIndexRef",
     "InnerChunkRef",
     "IndexLocation",
+    "ReportMessage",
+    "ReportTime",
+    "ReportRefusal",
+    "Report",
+    "ReportEntry",
+    "ReportValue",
+    "ElementKey",
+    "ElementKind",
+    "ReportElement",
+    "ReportElements",
+    "SkippedReports",
+    "FeatureType",
+    "PointFeatures",
+    "PointsRequest",
     "PlanItem",
     "PlanRange",
     "Address",
@@ -2915,6 +3266,8 @@ const SENT: &[&str] = &[
     "DisplayDecodeOptions",
     "SliceRequest",
     "LineRequest",
+    "Selection",
+    "Pick",
     "MessageFilter",
     "KeyCondition",
     "WarpOptions",
@@ -2923,6 +3276,9 @@ const SENT: &[&str] = &[
     "ContourOptions",
     "RenderOptions",
     "VectorOptions",
+    // The pair arrows are drawn from, and the field each side names (#2201).
+    "VectorPair",
+    "GridField",
     "CandidateOptions",
     "Query",
     "SourceSpec",
@@ -2930,6 +3286,8 @@ const SENT: &[&str] = &[
     // with every key but its version optional, so a view a few lines long is
     // one. `read_view` requires the version itself.
     "ViewSpec",
+    // BUFR's points (#1997): `message` may be left out for every message.
+    "PointsRequest",
 ];
 
 /// Wire types that are deliberately not in the schema, with the reason.
@@ -3052,6 +3410,8 @@ fn feature_of_module<T: ?Sized>() -> &'static str {
         "fieldglass_zarr" => "zarr",
         "fieldglass" if path.starts_with("fieldglass::fetchplan::") => "fetchplan",
         "fieldglass" if path.starts_with("fieldglass::session::window::") => "zarr",
+        "fieldglass_bufr" => "bufr",
+        "fieldglass" if path.starts_with("fieldglass::session::features::") => "bufr",
         k if ALWAYS_CRATES.contains(&k) => "always",
         _ => "unknown crate",
     }
@@ -3080,6 +3440,9 @@ fn the_feature_of_a_root_is_read_off_its_module() {
     assert_eq!(feature_of_module::<WindowPlan>(), "zarr");
     assert_eq!(feature_of_module::<WindowRequest>(), "zarr");
     assert_eq!(feature_of_module::<ShardIndexRef>(), "zarr");
+    assert_eq!(feature_of_module::<PointFeatures>(), "bufr");
+    assert_eq!(feature_of_module::<PointsRequest>(), "bufr");
+    assert_eq!(feature_of_module::<ReportMessage>(), "bufr");
     assert_eq!(feature_of_module::<MessageInfo>(), "always");
     assert_eq!(feature_of_module::<Error>(), "always");
     // A Zarr crate's own type is Zarr's, and a crate on no list matches no
@@ -3150,6 +3513,8 @@ fn api_schema() -> (serde_json::Value, Vec<&'static str>, BTreeSet<String>) {
     register!(returned ["always"]:
         SourceFormat, Dtype, AxisUnits, Affine, Placement, GridSupport, Georef, Values, Stats, Field, DisplayField, Line,
         MessageInfo, MessageListing, ListedGrid, UnstructuredGridInfo, Identification, MessageFingerprint, SurfaceCodes, StatisticalStep, Addressing, DimensionInfo, VariableInfo, AxisValues, Vertical, Positive, VectorPairing, VectorMismatch, LeftOutArray, LeftOutCause, Unreadable,
+        MessageGroup, GroupDimension, GroupDimensionKind, GroupValue, GroupCell,
+        LonLatVectors, FrameBasis,
         CombineOpInfo, Warped, Probe, MessageProbe, FullDetail, SpectralTruncation, Isoline, LonLatIsoline,
         ValueOrigin, ProbeMethod, ProbeSource, ProbeProvenance,
         Error, ErrorLocation, Finding, Rule, Reference, Raster, ColorRange, RangeSource, OutOfRange, RangeRefusal, RangeRefusalReason, RangeEnd,
@@ -3159,13 +3524,18 @@ fn api_schema() -> (serde_json::Value, Vec<&'static str>, BTreeSet<String>) {
         PlanItem, PlanRange, Address, Expectation, ParameterId, LevelSpec, Surface, Candidate,
     );
     register!(returned ["zarr"]: WindowPlan, ChunkRef, ShardIndexRef, InnerChunkRef, IndexLocation);
+    register!(returned ["bufr"]:
+        ReportMessage, ReportTime, ReportRefusal, Report, ReportEntry, ReportValue, ElementKey,
+        ElementKind, ReportElement, ReportElements, SkippedReports, FeatureType, PointFeatures,
+    );
     register!(sent ["always"]:
-        DecodeOptions, DisplayDecodeOptions, SliceRequest, LineRequest, MessageFilter, KeyCondition, WarpOptions, PaletteOptions, ContourOptions, RenderOptions, VectorOptions, Projection, ProjectionPreset, Orientation, ComponentFrame,
+        DecodeOptions, DisplayDecodeOptions, SliceRequest, LineRequest, Selection, Pick, MessageFilter, KeyCondition, WarpOptions, PaletteOptions, ContourOptions, RenderOptions, VectorOptions, Projection, ProjectionPreset, Orientation, ComponentFrame,
         ViewSpec, ViewSource, ViewSelection, MessageIdentity, ViewColormap, ViewMode, ViewRange, ViewProjection, ViewCamera, ViewOverlays, ViewLayer, ViewContours, ViewArrows, ViewCompare, ViewAnimation, ViewPlots,
-        PaletteSubject,
+        PaletteSubject, VectorPair, GridField,
     );
     register!(sent ["fetchplan"]: CandidateOptions, Query, SourceSpec);
     register!(sent ["zarr"]: WindowRequest);
+    register!(sent ["bufr"]: PointsRequest);
     for names in by_feature.values_mut() {
         names.sort_unstable();
     }
@@ -3188,7 +3558,7 @@ fn api_schema() -> (serde_json::Value, Vec<&'static str>, BTreeSet<String>) {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "Fieldglass host API",
         "description": "Generated from the wire types of the `fieldglass` crate by \
-            `FIELDGLASS_UPDATE_SCHEMA=1 cargo test -p fieldglass --test api_rules`; do not \
+            `FIELDGLASS_UPDATE_SCHEMA=1 cargo test -p fieldglass --features bufr --test api_rules`; do not \
             edit by hand. `tools/gen_api_declarations.py` turns it into the TypeScript both \
             hosts ship. A returned type is the serialize contract (every key present, null \
             for none); an option type a host sends is the deserialize contract (a key left \
@@ -3254,7 +3624,7 @@ fn the_checked_in_schema_is_what_the_types_describe() {
     assert!(
         on_disk == text,
         "{SCHEMA_PATH} is not what the wire types describe. Regenerate it with \
-         `{UPDATE_SCHEMA_ENV}=1 cargo test -p fieldglass --test api_rules`, then run \
+         `{UPDATE_SCHEMA_ENV}=1 cargo test -p fieldglass --features bufr --test api_rules`, then run \
          `python3 tools/gen_api_declarations.py`."
     );
 }

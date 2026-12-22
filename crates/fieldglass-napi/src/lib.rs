@@ -28,7 +28,8 @@ use fieldglass::{
     Error, Format, GridGeometry, ProjectedPolylines, Scan, detect_from_bytes, normalize_units,
 };
 use napi::Env;
-use napi::bindgen_prelude::{JsObjectValue, Null};
+use napi::JsValue;
+use napi::bindgen_prelude::{JsObjectValue, Null, Object, Unknown};
 use napi_derive::napi;
 use std::sync::Mutex;
 
@@ -38,14 +39,20 @@ use std::sync::Mutex;
 mod characterization;
 mod directory_store;
 mod file_source;
+// A combined map of two fields from two handles (#1070).
+mod across;
 // The one handle this addon exports, and the module functions that open one
 // (#1073).
 mod handle;
 mod off_thread;
+pub use off_thread::{points_map_async, project_points_overlay_async};
+// The station map of a BUFR file's points (#1998).
+mod points_map;
 pub use handle::{
     ContourSpacing, Handle, Polylines, SliceAxes, VectorPair, decode_display_prefix_for_js,
     default_palette_for_js, is_store, open, open_store, wire_dispose,
 };
+pub use points_map::{MapPoints, PointsMap, points_map_for_js, project_points_overlay_for_js};
 
 // This host, run through the ADR-0006 conformance suite that ships in
 // `fieldglass` (#573). Test only, and the second runner of one set of
@@ -247,7 +254,7 @@ pub fn typeset_units(units: String) -> String {
 }
 
 /// Detect the format of a file from its raw bytes.
-/// Returns "grib1" | "grib2" | "netcdf" | "geotiff" | "zarr" | "unknown".
+/// Returns "grib1" | "grib2" | "netcdf" | "geotiff" | "zarr" | "bufr" | "unknown".
 #[napi]
 pub fn detect_bytes(bytes: napi::bindgen_prelude::Uint8Array) -> String {
     format_token(detect_from_bytes(&bytes)).to_string()
@@ -256,9 +263,9 @@ pub fn detect_bytes(bytes: napi::bindgen_prelude::Uint8Array) -> String {
 /// The token `detectBytes` answers for a detected format.
 ///
 /// A format this addon has no reader for is "unknown", which is what the
-/// extension shows the file's first bytes for. BUFR is detected by core
-/// (#1974) and read by nothing here yet, so it answers "unknown" until its
-/// reader reaches the addon (#1991). A TIFF is "geotiff", the token
+/// extension shows the file's first bytes for. BUFR is "bufr", the token
+/// `SourceFormat` serializes it as: the extension opens it on its report page
+/// (#1998). A TIFF is "geotiff", the token
 /// `SourceFormat` serializes it as, so one host gives one token for the
 /// same bytes. A ZIP archive is "zarr" for the same reason: it opens as a
 /// zipped Zarr store (#2066), whose session says `zarr`.
@@ -269,7 +276,8 @@ fn format_token(format: Format) -> &'static str {
         Format::NetCdf => "netcdf",
         Format::GeoTiff => "geotiff",
         Format::Zip => "zarr",
-        // `Format` is `#[non_exhaustive]`; Bufr and any later format.
+        Format::Bufr => "bufr",
+        // `Format` is `#[non_exhaustive]`: any later format.
         _ => "unknown",
     }
 }
@@ -278,8 +286,9 @@ fn format_token(format: Format) -> &'static str {
 mod format_token_tests {
     use super::*;
 
-    /// The tokens the extension branches on hold, and a format with no reader
-    /// in this addon falls to the one that shows the file's first bytes.
+    /// The tokens the extension branches on hold, BUFR's among them (#1998),
+    /// and a format with no reader in this addon falls to the one that shows
+    /// the file's first bytes.
     #[test]
     fn a_format_with_no_reader_here_is_unknown() {
         assert_eq!(format_token(detect_from_bytes(b"GRIB\0\0\0\x01")), "grib1");
@@ -295,7 +304,11 @@ mod format_token_tests {
         );
         assert_eq!(format_token(detect_from_bytes(b"PK\x03\x04")), "zarr");
         assert_eq!(format_token(Format::Unknown), "unknown");
-        assert_eq!(format_token(Format::Bufr), "unknown");
+        assert_eq!(format_token(detect_from_bytes(b"BUFR\0\0\x4a\x04")), "bufr");
+        assert_eq!(format_token(detect_from_bytes(b"BUFR\0\0\x4a\x03")), "bufr");
+        // DWD's SYNOP file, which starts with WMO bulletin headings (#1998).
+        let synop = include_bytes!("../../fieldglass-bufr/tests/fixtures/dwd_synop.bufr");
+        assert_eq!(format_token(detect_from_bytes(synop)), "bufr");
     }
 }
 
@@ -954,7 +967,7 @@ pub fn colormaps() -> Vec<ColormapInfo> {
             name: c.name().to_string(),
             label: c.label().to_string(),
             kind: c.kind().as_str().to_string(),
-            stops: c.css_stops(COLORMAP_STOPS, false),
+            stops: c.css_stops(COLORMAP_STOPS, fieldglass::RampOrder::Forward),
         })
         .collect()
 }
@@ -992,7 +1005,7 @@ fn compile_color_table(text: &str) -> Result<ParsedColorTable, RenderError> {
     let table = fieldglass::parse_cpt(text).map_err(|e| Error::invalid_option(e.to_string()))?;
     let colormap = table.to_colormap("imported", "Imported");
     Ok(ParsedColorTable {
-        stops: colormap.css_stops(COLORMAP_STOPS, false),
+        stops: colormap.css_stops(COLORMAP_STOPS, fieldglass::RampOrder::Forward),
         table: table.lut().to_vec(),
         slices: u32::try_from(table.slice_count()).unwrap_or(u32::MAX),
     })
@@ -1008,6 +1021,41 @@ pub struct CombineOpInfo {
     pub value: String,
     /// Human-readable label for the operation menu (e.g. `A − B`).
     pub label: String,
+}
+
+/// Every finding a GRIB2 file gives, read past each message the reader
+/// refuses (ADR-0022, #2004): `fieldglass::validate_grib2`. For a file
+/// `open` refuses at its first bad message. A message refused at its
+/// structure is stepped over to the next, and the finding says where reading
+/// resumed; every field is decoded, and a field the reader refuses is a
+/// `fatal` finding. Bytes that hold no edition-2 message give a finding for
+/// the bytes outside any message, and one for each GRIB header of another
+/// edition there. The browser module's `validateGrib2`.
+#[napi(js_name = "validateGrib2", ts_return_type = "Finding[]")]
+pub fn validate_grib2_for_js(
+    env: Env,
+    bytes: napi::bindgen_prelude::Uint8Array,
+) -> napi::Result<serde_json::Value> {
+    validate_grib2(bytes.to_vec()).map_err(|e| e.throw(&env))
+}
+
+/// See `validate_grib2_for_js`.
+pub(crate) fn validate_grib2(bytes: Vec<u8>) -> Result<serde_json::Value, RenderError> {
+    to_js(serde_json::to_value(fieldglass::validate_grib2(bytes)?))
+}
+
+/// Every rule a finding can cite, by `id`, each once: its title and the
+/// specification references it enforces (ADR-0022). Where a host looks up a
+/// `Finding`'s `rule`. `fieldglass::rules`, and the browser module's
+/// `rules()`.
+#[napi(js_name = "rules", ts_return_type = "Rule[]")]
+pub fn rules_for_js(env: Env) -> napi::Result<serde_json::Value> {
+    rules().map_err(|e| e.throw(&env))
+}
+
+/// See `rules_for_js`.
+pub(crate) fn rules() -> Result<serde_json::Value, RenderError> {
+    to_js(serde_json::to_value(fieldglass::rules()))
 }
 
 /// Every field-combine operation, in menu order (#239). The panel builds its
@@ -1150,7 +1198,9 @@ pub struct RenderedGrid {
     /// logarithm. A pixel off the grid's domain or off a projection's disc is
     /// not counted, nor is a cell outside the window drawn. A color bar shows
     /// its no-data swatch only when this is above zero, so the swatch explains
-    /// what the map shows, as the range's `above` and `below` do.
+    /// what the map shows, as the range's `above` and `below` do. If counting
+    /// the masked cells' pixels on a warp fails, they are left out and the
+    /// map is still drawn (#2167).
     pub masked_pixels: f64,
     /// Of `masked_pixels`, those whose cell has a value at or below zero under
     /// a log10 scale, which has no logarithm: a color bar names its swatch
@@ -1185,6 +1235,75 @@ pub struct RenderedGrid {
     /// `fieldglass::combine_truncation`, so a difference map keeps the label
     /// of either side that is band-limited. `null` for every other map.
     pub truncation: Option<SpectralTruncation>,
+    /// The values drawn in brief, the whole field's and not the window's
+    /// (#1059): `fieldglass::render::field_summary`, which a host reads to a
+    /// reader who cannot see the map. `null` when no grid point has a value,
+    /// and for a display grid, whose values are not the file's.
+    pub summary: Option<FieldSummary>,
+}
+
+/// `fieldglass::render::FieldSummary` as this host's object (#1059).
+#[napi(object, use_nullable = true)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldSummary {
+    /// Grid points with a finite value; never 0.
+    pub count: f64,
+    /// The smallest value.
+    pub min: f64,
+    /// The mean, each grid point weighted alike.
+    pub mean: f64,
+    /// The largest value.
+    pub max: f64,
+    /// The first grid point holding `min`, in storage order.
+    pub min_at: SummaryPoint,
+    /// How many grid points hold `min`.
+    pub min_count: f64,
+    /// The first grid point holding `max`, in storage order.
+    pub max_at: SummaryPoint,
+    /// How many grid points hold `max`.
+    pub max_count: f64,
+}
+
+/// One grid point of a `FieldSummary`: its cell, and its position when
+/// the grid places it.
+#[napi(object, use_nullable = true)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SummaryPoint {
+    /// The column, as a probe names it.
+    pub grid_i: u32,
+    /// The row, as a probe names it.
+    pub grid_j: u32,
+    /// Degrees north; `null` where the grid does not place the point.
+    pub lat: Option<f64>,
+    /// Degrees east in `[-180, 180)`; `null` exactly when `lat` is.
+    pub lon: Option<f64>,
+}
+
+impl From<fieldglass::render::FieldSummary> for FieldSummary {
+    fn from(s: fieldglass::render::FieldSummary) -> Self {
+        // Exact up to 2^53 points, far past any grid this addon can hold.
+        Self {
+            count: s.count as f64,
+            min: s.min,
+            mean: s.mean,
+            max: s.max,
+            min_at: s.min_at.into(),
+            min_count: s.min_count as f64,
+            max_at: s.max_at.into(),
+            max_count: s.max_count as f64,
+        }
+    }
+}
+
+impl From<fieldglass::render::SummaryPoint> for SummaryPoint {
+    fn from(p: fieldglass::render::SummaryPoint) -> Self {
+        Self {
+            grid_i: p.grid_i,
+            grid_j: p.grid_j,
+            lat: p.lat,
+            lon: p.lon,
+        }
+    }
 }
 
 /// The band limit of a rendered spectral map (#637): `fieldglass`'s
@@ -1268,24 +1387,39 @@ pub struct ProjectedVectors {
     pub pairing: String,
     /// The frame the components were drawn in (#1048): the one the pair
     /// states, a GRIB message by its flag and a variable by its
-    /// `standard_name`, or the one asked for. What a host says beside arrows
-    /// it rotated to true north.
+    /// `standard_name` or `GRIB_uvRelativeToGrid`, the one WRF writes its
+    /// winds in, east and north when nothing states one, or the one asked
+    /// for (#2199). What a host says beside arrows it rotated to true north.
     #[napi(ts_type = "ComponentFrame")]
     pub component_frame: String,
+    /// What the pair's own frame rests on, whatever was asked for (#2199),
+    /// `fieldglass::FrameBasis`: `"stated"` when the file states it,
+    /// `"convention"` when WRF's convention gives it, `"repaired"` when an
+    /// attribute that states it disagrees with another or can't be read, and
+    /// `"unstated"` when nothing does. A host offers a choice of frame for
+    /// anything but `"stated"`.
+    #[napi(ts_type = "\"stated\" | \"convention\" | \"repaired\" | \"unstated\"")]
+    pub frame_basis: String,
+    /// What to say beside the arrows about their frame, when the file does
+    /// not plainly state it and the two frames draw different arrows on this
+    /// grid: `fieldglass::VectorFrame::note_on`. `null` otherwise.
+    pub frame_note: Option<String>,
 }
 
 impl ProjectedVectors {
     fn from_arrows(
         a: fieldglass::render::VectorArrows,
-        pairing: fieldglass::VectorPairing,
+        resolved: &fieldglass::ResolvedVectorPair,
     ) -> Self {
         Self {
             xy: a.runs.xy.into(),
             seg_lengths: a.runs.seg_lengths.into(),
             reference_speed: a.reference_speed,
             reference_length: a.reference_length,
-            pairing: pairing.as_str().to_string(),
+            pairing: resolved.pairing().as_str().to_string(),
             component_frame: a.component_frame.as_str().to_string(),
+            frame_basis: resolved.frame_basis().as_str().to_string(),
+            frame_note: resolved.frame_note().map(str::to_string),
         }
     }
 }
@@ -1395,6 +1529,7 @@ impl std::fmt::Debug for RenderedGrid {
             .field("used_lon_max", &self.used_lon_max)
             .field("projection_summary", &self.projection_summary)
             .field("truncation", &self.truncation)
+            .field("summary", &self.summary)
             .finish()
     }
 }
@@ -1582,7 +1717,8 @@ impl MessageStream {
         // onto a global lat/lon grid and hands it back like any decoded field
         // (#330), so this path never special-cases it.
         let (raw, placed) = self.resolved(index)?;
-        let mut rendered = render_placed(&self.warps, &placed, &raw, options)?;
+        let mut rendered =
+            render_placed(&self.warps, &placed, &raw, &SummaryOf::field(&raw), options)?;
         rendered.truncation = self.truncation(index)?.map(Into::into);
         Ok(rendered)
     }
@@ -1602,7 +1738,14 @@ impl MessageStream {
         options: &RenderOptions,
     ) -> Result<RenderedGrid, RenderError> {
         let combined = self.combined(index_a, index_b, op)?;
-        let mut rendered = render_placed(&self.warps, &combined.placed, &combined.values, options)?;
+        let of = SummaryOf::combined(&combined.raw_a, &combined.raw_b, op);
+        let mut rendered = render_placed(
+            &self.warps,
+            &combined.placed,
+            &combined.values,
+            &of,
+            options,
+        )?;
         rendered.truncation =
             fieldglass::combine_truncation(self.truncation(index_a)?, self.truncation(index_b)?)
                 .map(Into::into);
@@ -1616,24 +1759,6 @@ impl MessageStream {
         index: u32,
     ) -> Result<Option<fieldglass::SpectralTruncation>, RenderError> {
         Ok(self.session.message(index).into_refusal()?.truncation)
-    }
-
-    /// The frame a u/v pair's components are in, for `project_vectors` (#805):
-    /// along the grid's axes or east and north.
-    ///
-    /// Each message states its own (GRIB1 GDS octet 17, GRIB2 Flag Table 3.3,
-    /// bit 5); `fieldglass::component_frame` refuses a pair whose two differ
-    /// and otherwise resolves `requested` against them.
-    fn component_frame(
-        &self,
-        u: u32,
-        v: u32,
-        requested: Option<fieldglass::ComponentFrame>,
-    ) -> Result<fieldglass::ComponentFrame, RenderError> {
-        let stated = |i: u32| -> Result<Option<fieldglass::ComponentFrame>, RenderError> {
-            Ok(self.session.message(i).into_refusal()?.component_frame())
-        };
-        fieldglass::component_frame(stated(u)?, stated(v)?, requested).into_refusal()
     }
 
     /// Message `index`'s parameter name and units, which label a zonal mean.
@@ -2159,21 +2284,18 @@ impl<B> GribFile<B> {
         // they leave a combined map's pin alone.
         let (u, placed_u) = self.stream.resolved_kept(message_index_u)?;
         let (v, placed_v) = self.stream.resolved_kept(message_index_v)?;
-        // Two grids are the more basic mismatch, so they are named first.
-        fieldglass::aligned(&placed_u.source(), &placed_v.source()).into_refusal()?;
-        // The map's own grid is asked of its placement alone: the arrows read
-        // none of its values.
-        if let Some(over) = over {
-            let placed_over = self.stream.placed(over)?;
-            fieldglass::aligned(&placed_over.source(), &placed_u.source()).into_refusal()?;
-        }
-        let component_frame =
-            self.stream
-                .component_frame(message_index_u, message_index_v, component_frame)?;
-        let pairing = self
+        // The alignment checks, the frame and the pairing are the session's
+        // (#2201), asked once the values are read, as they always were here.
+        let pair = vector_pair(
+            fieldglass::GridField::message(message_index_u),
+            fieldglass::GridField::message(message_index_v),
+            over.map(fieldglass::GridField::message),
+            component_frame,
+        );
+        let resolved = self
             .stream
             .session
-            .vector_pairing(message_index_u, message_index_v)
+            .resolve_vector_pair(&pair)
             .into_refusal()?;
         project_vectors_impl(
             &self.stream.warps,
@@ -2181,9 +2303,9 @@ impl<B> GribFile<B> {
             (&placed_v, v.as_ref()),
             &options,
             spacing,
-            component_frame,
+            resolved.component_frame(),
         )
-        .map(|arrows| ProjectedVectors::from_arrows(arrows, pairing))
+        .map(|arrows| ProjectedVectors::from_arrows(arrows, &resolved))
     }
 
     /// Read the field under a rendered pixel (#172): the point-probe readout.
@@ -2330,7 +2452,7 @@ impl Grib2File {
 /// placement is `fieldglass::DisplayField`'s, the derived grid above reduction
 /// zero, and it is what both the source view and a reprojection paint from.
 #[napi]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DisplayGrid {
     /// The display values, in scan order, `None` where absent.
     values: Vec<Option<f64>>,
@@ -2791,10 +2913,11 @@ fn plane_key(variable: usize, y_dim: usize, x_dim: usize, slice_indices: &[u32])
 #[derive(Debug)]
 pub struct ZarrStore {
     session: fieldglass::Session,
-    /// Each variable's index, name and `units`, from `Session::variables`:
-    /// what a kept slice is labeled with. Listed once, when the first slice
-    /// is read, since a store's listing asks which coordinate chunks exist.
-    names: std::sync::OnceLock<Vec<(u32, String, Option<String>)>>,
+    /// Each variable's index, name, `units` and axes, from
+    /// `Session::variables`: what a kept slice is labeled with, and the axes
+    /// its steps are named on (#1075). Listed once, when the first slice is
+    /// read, since a store's listing asks which coordinate chunks exist.
+    names: std::sync::OnceLock<Vec<Listed>>,
     /// The last warp's pixel-to-cell map (#1233), as the other handles keep.
     warps: fieldglass::WarpMemo,
     /// The last few slices decoded (#1273), as a GRIB handle keeps its
@@ -2806,6 +2929,9 @@ pub struct ZarrStore {
     #[cfg(test)]
     decodes: std::sync::atomic::AtomicU64,
 }
+
+/// A variable as a store handle keeps it: its index, name, `units` and axes.
+type Listed = (u32, String, Option<String>, Vec<fieldglass::DimensionInfo>);
 
 /// One decoded slice, kept whole: its values in the shape every display
 /// reads, and the placement with its geometry shared, so the warp memo
@@ -2887,8 +3013,12 @@ fn kept_grid<'a>(
 }
 
 /// Two Zarr slices combined: `a`, which the result is placed as and named
-/// by, and the combined values.
-type CombinedSlices = (std::sync::Arc<ZarrSlice>, Vec<Option<f64>>);
+/// by, `b`, and the combined values.
+type CombinedSlices = (
+    std::sync::Arc<ZarrSlice>,
+    std::sync::Arc<ZarrSlice>,
+    Vec<Option<f64>>,
+);
 
 /// The slices a `ZarrStore` keeps (#1273): a `PinnedLru` of 8 M cells. A kept
 /// slice costs 16 bytes a cell (the `Option` every display reads; #1807 dropped
@@ -3024,7 +3154,8 @@ impl ZarrStore {
         // A plain draw: the combined map is no longer the one on screen.
         PinnedLru::locked(&self.slices).unpin();
         let slice = self.slice(variable_index, y_dim, x_dim, &slice_indices)?;
-        render_placed(&self.warps, &slice.placed, &slice.values, &options)
+        let of = SummaryOf::field(&slice);
+        render_placed(&self.warps, &slice.placed, &slice.values, &of, &options)
     }
 
     /// Geographic polylines projected onto this slice's raster.
@@ -3092,11 +3223,16 @@ impl ZarrStore {
     /// (#793), and so is one whose `u` does not line up with `over`, the
     /// slice the map colors, when it is given.
     ///
-    /// A variable states no component frame, so the pair is east and north
-    /// unless `component_frame` says otherwise. Whether the two are a u/v
-    /// pair is read from their `standard_name`s and reported in `pairing`, as
-    /// `Session::vector_pairing` reads it; a pair that is not one is still
-    /// drawn.
+    /// The frame the components are in is `Session::vector_frame`'s (#2199):
+    /// each variable's `GRIB_uvRelativeToGrid` or `standard_name` (`x_wind`
+    /// and `y_wind` along the grid's axes, `eastward_wind` and
+    /// `northward_wind` east and north), the model grid for a WRF file that
+    /// states neither, and east and north otherwise. A pair that states two
+    /// frames is refused. `component_frame`, when given, replaces the frame,
+    /// and `frameBasis` and `frameNote` say what the pair's own rests on.
+    /// Whether the two are a u/v pair is read from their `standard_name`s and
+    /// reported in `pairing`, as `Session::vector_pairing` reads it; a pair
+    /// that is not one is still drawn.
     ///
     /// The two slices are read through the memo without moving its pin:
     /// arrows are drawn over the map on screen, which may be a combined one.
@@ -3110,47 +3246,30 @@ impl ZarrStore {
         component_frame: Option<fieldglass::ComponentFrame>,
     ) -> Result<ProjectedVectors, RenderError> {
         let read = |s: &fieldglass::SliceRequest| {
-            let key = Self::slice_key(s.variable, s.y_dim, s.x_dim, &s.slice_indices);
-            self.slice_keyed(key, s.variable, s.y_dim, s.x_dim, &s.slice_indices)
+            let at = self.held(s)?;
+            let key = Self::slice_key(s.variable, s.y_dim, s.x_dim, &at);
+            self.slice_keyed(key, s.variable, s.y_dim, s.x_dim, &at)
         };
         let (su, sv) = (read(u)?, read(v)?);
-        // Two grids are the more basic mismatch, so they are named first, as
-        // the GRIB handles name them.
-        fieldglass::aligned(&su.placed.source(), &sv.placed.source()).into_refusal()?;
-        // The map's own grid is asked of its placement alone: the arrows read
-        // none of its values.
-        if let Some(over) = over {
-            let placed = self.place(over.variable, over.y_dim, over.x_dim)?;
-            fieldglass::aligned(&placed.source(), &su.placed.source()).into_refusal()?;
-        }
-        // Each variable's frame is the one its `standard_name` states: along
-        // the grid's axes for `x_wind` and its kind, east and north for
-        // `eastward_wind` (#1048). A pair that states two is refused, as a
-        // GRIB pair whose flags differ is (#805).
-        let variables = self.session.variables();
-        let stated = |index: u32| {
-            variables
-                .iter()
-                .find(|var| var.index == index)
-                .and_then(|var| var.standard_name.as_deref())
-                .and_then(fieldglass::ComponentFrame::of_standard_name)
-        };
-        let component_frame =
-            fieldglass::component_frame(stated(u.variable), stated(v.variable), component_frame)
-                .into_refusal()?;
-        let pairing = self
-            .session
-            .vector_pairing(u.variable, v.variable)
-            .into_refusal()?;
+        // The alignment checks, the frame (each variable's `standard_name`)
+        // and the pairing are the session's (#2201), asked as the GRIB
+        // handles ask them.
+        let pair = vector_pair(
+            fieldglass::GridField::slice(u.clone()),
+            fieldglass::GridField::slice(v.clone()),
+            over.cloned().map(fieldglass::GridField::slice),
+            component_frame,
+        );
+        let resolved = self.session.resolve_vector_pair(&pair).into_refusal()?;
         project_vectors_impl(
             &self.warps,
             (&su.placed, su.values.as_slice()),
             (&sv.placed, sv.values.as_slice()),
             &options,
             spacing,
-            component_frame,
+            resolved.component_frame(),
         )
-        .map(|arrows| ProjectedVectors::from_arrows(arrows, pairing))
+        .map(|arrows| ProjectedVectors::from_arrows(arrows, &resolved))
     }
 
     /// Sample the field under one output pixel.
@@ -3192,7 +3311,7 @@ impl ZarrStore {
         op: String,
         options: RenderOptions,
     ) -> Result<RenderedGrid, RenderError> {
-        let (a, values) = self.combined(
+        let (a, b, values) = self.combined(
             variable_index_a,
             y_dim,
             x_dim,
@@ -3201,7 +3320,8 @@ impl ZarrStore {
             &slice_indices_b,
             &op,
         )?;
-        render_placed(&self.warps, &a.placed, &values, &options)
+        let of = SummaryOf::combined(&a, &b, &op);
+        render_placed(&self.warps, &a.placed, &values, &of, &options)
     }
 
     /// Probe the combined field, so the readout matches the displayed map
@@ -3220,7 +3340,7 @@ impl ZarrStore {
         px: u32,
         py: u32,
     ) -> Result<Option<ProbeResult>, RenderError> {
-        let (a, values) = self.combined(
+        let (a, _, values) = self.combined(
             variable_index_a,
             y_dim,
             x_dim,
@@ -3259,7 +3379,7 @@ impl ZarrStore {
         options: RenderOptions,
         interval: Option<f64>,
     ) -> Result<ProjectedOverlay, RenderError> {
-        let (a, values) = self.combined(
+        let (a, _, values) = self.combined(
             variable_index_a,
             y_dim,
             x_dim,
@@ -3283,19 +3403,47 @@ impl ZarrStore {
     }
 
     /// One line through a variable, its values along `along_dim` with every
-    /// other axis held at `slice_indices`, read through this handle's
-    /// session (#172).
+    /// other axis held where `selection` says, read through this handle's
+    /// session (#172, #1075).
     pub(crate) fn line(
         &self,
         variable_index: u32,
         along_dim: u32,
-        slice_indices: Vec<u32>,
+        selection: &fieldglass::Selection,
         options: &fieldglass::DecodeOptions,
     ) -> Result<LineResult, RenderError> {
         Ok(self
             .session
-            .decode_line(variable_index, along_dim, &slice_indices, options)?
+            .decode_line(variable_index, along_dim, selection, options)?
             .into())
+    }
+
+    /// The steps a slice request's selection holds its variable at: one index
+    /// per axis, the two drawn ones `0`, as the slice calls below take them
+    /// and key their memo by (#1075). A step picked by its index and the same
+    /// step picked by its coordinate value are one slice.
+    pub(crate) fn held(&self, s: &fieldglass::SliceRequest) -> Result<Vec<u32>, RenderError> {
+        self.session
+            .resolve_selection(s.variable, &[s.y_dim, s.x_dim], &s.selection)
+            .into_refusal()
+    }
+
+    /// `indices` as the selection the session reads a slice at: the inverse
+    /// of [`Self::held`], over the variable's axes as the listing names
+    /// them.
+    fn selection_at(
+        &self,
+        variable_index: u32,
+        y_dim: u32,
+        x_dim: u32,
+        indices: &[u32],
+    ) -> Result<fieldglass::Selection, RenderError> {
+        // A variable the listing lacks is the session's to refuse, in its
+        // words, so it is handed an empty selection.
+        let Some(listed) = self.listed().iter().find(|v| v.0 == variable_index) else {
+            return Ok(fieldglass::Selection::new());
+        };
+        fieldglass::Selection::from_indices(&listed.3, &[y_dim, x_dim], indices).into_refusal()
     }
 
     /// One line through a combined map — `Session::decode_line_combined`,
@@ -3326,7 +3474,7 @@ impl ZarrStore {
             request.variable,
             request.y_dim,
             request.x_dim,
-            &request.slice_indices,
+            &request.selection,
             options,
         )?;
         decoded_from_field(field)
@@ -3396,13 +3544,13 @@ impl ZarrStore {
         b: &fieldglass::SliceRequest,
         op: &str,
     ) -> Result<LineResult, RenderError> {
-        let (a_slice, values) = self.combined(
+        let (a_slice, _, values) = self.combined(
             a.variable,
             a.y_dim,
             a.x_dim,
-            &a.slice_indices,
+            &self.held(a)?,
             b.variable,
-            &b.slice_indices,
+            &self.held(b)?,
             op,
         )?;
         fieldglass::render::zonal_mean(
@@ -3471,9 +3619,10 @@ impl ZarrStore {
         if let Some(hit) = PinnedLru::locked(&self.slices).get(&key) {
             return Ok(hit);
         }
+        let at = self.selection_at(variable_index, y_dim, x_dim, slice_indices)?;
         let values = self
             .session
-            .decode_slice_cells(variable_index, y_dim, x_dim, slice_indices)
+            .decode_slice_cells(variable_index, y_dim, x_dim, &at)
             .into_refusal()?;
         // A memo hit by now: the read above placed the slice.
         let placement = self.place(variable_index, y_dim, x_dim)?;
@@ -3517,7 +3666,7 @@ impl ZarrStore {
             let a = self.slice_keyed(key_a, variable_index_a, y_dim, x_dim, slice_indices_a)?;
             let b = self.slice_keyed(key_b, variable_index_b, y_dim, x_dim, slice_indices_b)?;
             let values = combined_field(&a.placed, &a.values, &b.placed, &b.values, op.as_str())?;
-            Ok((a, values))
+            Ok((a, b, values))
         })();
         if combined.is_err() {
             // A refused pair is not on screen: leave nothing pinned.
@@ -3576,19 +3725,23 @@ impl ZarrStore {
     /// `Session::decode_slice` would state them on its field. `None` for an
     /// index past the list, which the read before this has already refused.
     fn named(&self, variable_index: u32) -> (Option<String>, Option<String>) {
-        self.names
-            .get_or_init(|| {
-                self.session
-                    .variables()
-                    .into_iter()
-                    .map(|v| (v.index, v.name, v.units))
-                    .collect()
-            })
+        self.listed()
             .iter()
             .find(|(index, ..)| *index == variable_index)
-            .map_or((None, None), |(_, name, units)| {
+            .map_or((None, None), |(_, name, units, _)| {
                 (Some(name.clone()), units.clone())
             })
+    }
+
+    /// Each variable's index, name, `units` and axes, listed once.
+    fn listed(&self) -> &[Listed] {
+        self.names.get_or_init(|| {
+            self.session
+                .variables()
+                .into_iter()
+                .map(|v| (v.index, v.name, v.units, v.dims))
+                .collect()
+        })
     }
 
     /// Where one slice sits, without decoding it.
@@ -3772,27 +3925,21 @@ impl RenderError {
             Self::Napi(e) => return e,
             Self::Api(e) => e,
         };
-        let (message, properties) = thrown(&e);
-        let built = (|| -> napi::Result<()> {
-            let mut error = env.create_error(napi::Error::from_reason(message.clone()))?;
-            error.set_named_property("name", "FieldglassError")?;
-            for (key, value) in &properties {
-                match value {
-                    serde_json::Value::Null => error.set_named_property(key.as_str(), Null)?,
-                    value => error.set_named_property(key.as_str(), env.to_js_value(value)?)?,
-                }
-            }
-            if let Some(source) = std::error::Error::source(&e) {
-                let cause = env.create_error(napi::Error::from_reason(source.to_string()))?;
-                error.set_named_property("cause", cause)?;
-            }
-            env.throw(error)
-        })();
-        match built {
+        match fieldglass_error(env, &e).and_then(|error| env.throw(error)) {
             Ok(()) => napi::Error::from_status(napi::Status::PendingException),
             // The object could not be built; the prose still says what was
             // wrong.
-            Err(_) => napi::Error::from_reason(message),
+            Err(_) => napi::Error::from_reason(thrown(&e).0),
+        }
+    }
+
+    /// The error [`throw`](Self::throw) would throw, as a value rather than
+    /// thrown: what an `*Async` method rejects with when it refuses before it
+    /// starts (#1085).
+    pub(crate) fn into_js<'env>(self, env: &'env Env) -> napi::Result<Unknown<'env>> {
+        match self {
+            Self::Api(e) => fieldglass_error(env, &e).map(|error| error.to_unknown()),
+            Self::Napi(e) => env.create_error(e).map(|error| error.to_unknown()),
         }
     }
 
@@ -3847,6 +3994,24 @@ fn thrown(e: &fieldglass::Error) -> (String, serde_json::Map<String, serde_json:
     (e.message(), properties)
 }
 
+/// The `FieldglassError` object [`RenderError::throw`] throws for `e`.
+fn fieldglass_error<'env>(env: &'env Env, e: &fieldglass::Error) -> napi::Result<Object<'env>> {
+    let (message, properties) = thrown(e);
+    let mut error = env.create_error(napi::Error::from_reason(message))?;
+    error.set_named_property("name", "FieldglassError")?;
+    for (key, value) in &properties {
+        match value {
+            serde_json::Value::Null => error.set_named_property(key.as_str(), Null)?,
+            value => error.set_named_property(key.as_str(), env.to_js_value(value)?)?,
+        }
+    }
+    if let Some(source) = std::error::Error::source(e) {
+        let cause = env.create_error(napi::Error::from_reason(source.to_string()))?;
+        error.set_named_property("cause", cause)?;
+    }
+    Ok(error)
+}
+
 /// The error with its fields dropped, for a caller that reports in prose: the
 /// characterization golden, the conformance runner. The prose is what a
 /// thrown error's `message` says.
@@ -3885,6 +4050,225 @@ fn render_from_source(
     )
 }
 
+/// A field a handle keeps, held for what it is rather than its type: a GRIB
+/// message's values or a kept slice. What [`SUMMARIES`] knows a field by.
+type KeptField = std::sync::Arc<dyn std::any::Any + Send + Sync>;
+
+/// The fields one summary was worked out from, and how they were combined:
+/// one field and `""`, or `a`, `b` and the combine's wire tag.
+///
+/// The key leaves out the placement, though a summary places its extremes
+/// by it. That is sound because a values `Arc` is placed one way for as long
+/// as it is drawable: a handle reads the placement afresh with the values,
+/// and the one path that changes it after the fact, `attachGrid` on an ICON
+/// field the file does not place, starts from a field `render_placed`
+/// refuses at `drawable()?`, before any summary is worked out or kept. So
+/// the same `Arc`, drawn once the grid is attached, has no summary kept
+/// from before, and its first is worked out on the placement it keeps.
+pub(crate) struct SummaryOf<'a> {
+    from: Vec<KeptField>,
+    op: &'a str,
+}
+
+impl<'a> SummaryOf<'a> {
+    /// One kept field, drawn alone.
+    pub(crate) fn field<T: std::any::Any + Send + Sync>(field: &std::sync::Arc<T>) -> Self {
+        Self {
+            from: vec![field.clone()],
+            op: "",
+        }
+    }
+
+    /// Fields already held as [`KeptField`]s, combined under `op`.
+    pub(crate) fn kept(from: Vec<KeptField>, op: &'a str) -> Self {
+        Self { from, op }
+    }
+
+    /// Two kept fields combined under `op`.
+    pub(crate) fn combined<A, B>(a: &std::sync::Arc<A>, b: &std::sync::Arc<B>, op: &'a str) -> Self
+    where
+        A: std::any::Any + Send + Sync,
+        B: std::any::Any + Send + Sync,
+    {
+        Self {
+            from: vec![a.clone(), b.clone()],
+            op,
+        }
+    }
+}
+
+/// One remembered summary: the fields it came from, held weakly, the
+/// combine, and the summary.
+struct SummaryEntry {
+    from: Vec<std::sync::Weak<dyn std::any::Any + Send + Sync>>,
+    op: String,
+    summary: Option<fieldglass::render::FieldSummary>,
+}
+
+/// How many summaries [`SUMMARIES`] keeps: two maps side by side and the
+/// difference of them, with one to spare.
+const SUMMARIES_KEPT: usize = 4;
+
+/// The last few fields' summaries (#1059), so a repaint of the same field (a
+/// pan, a zoom, a color change, a linked render) does not go over every cell
+/// again: the summary is of the field alone, whatever the view.
+///
+/// A field is known by the address of the `Arc` its handle keeps it in. Each
+/// entry holds that `Arc` weakly, which keeps the address from being given
+/// to another field while the entry stands, so a field decoded again, or
+/// another field, never reads an old summary; and holds nothing of the
+/// values themselves. Shared by every handle, since the addresses are unique
+/// across them, and so that a difference across two files is kept as well.
+static SUMMARIES: SummaryMemo = SummaryMemo(Mutex::new(Vec::new()));
+
+/// Summaries kept by the fields they are of; see [`SUMMARIES`].
+struct SummaryMemo(Mutex<Vec<SummaryEntry>>);
+
+impl SummaryMemo {
+    /// The summary of the field `of` names, kept or worked out by `compute`
+    /// and kept.
+    fn summary(
+        &self,
+        of: &SummaryOf<'_>,
+        compute: impl FnOnce() -> Option<fieldglass::render::FieldSummary>,
+    ) -> Option<fieldglass::render::FieldSummary> {
+        let same = |e: &SummaryEntry| {
+            e.op == of.op
+                && e.from.len() == of.from.len()
+                && e.from
+                    .iter()
+                    .zip(&of.from)
+                    .all(|(w, a)| std::ptr::addr_eq(w.as_ptr(), std::sync::Arc::as_ptr(a)))
+        };
+        {
+            let mut kept = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(at) = kept.iter().position(same) {
+                // The most recent last, so the oldest goes first.
+                let entry = kept.remove(at);
+                let summary = entry.summary;
+                kept.push(entry);
+                return summary;
+            }
+        }
+        let summary = compute();
+        let mut kept = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A field whose summary is gone with it has no use for its entry.
+        kept.retain(|e| e.from.iter().all(|w| w.strong_count() > 0));
+        if kept.len() >= SUMMARIES_KEPT {
+            kept.remove(0);
+        }
+        kept.push(SummaryEntry {
+            from: of.from.iter().map(std::sync::Arc::downgrade).collect(),
+            op: of.op.to_string(),
+            summary,
+        });
+        summary
+    }
+}
+
+#[cfg(test)]
+mod summary_memo_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn memo() -> SummaryMemo {
+        SummaryMemo(Mutex::new(Vec::new()))
+    }
+
+    /// A summary told apart by its count, and how many were worked out.
+    fn counted(calls: &std::cell::Cell<u64>) -> Option<fieldglass::render::FieldSummary> {
+        calls.set(calls.get() + 1);
+        // Unplaced, which a summary does not need.
+        let source = fieldglass::Source {
+            geometry: Err(fieldglass::Error::unsupported("no grid".to_string())),
+            ni: 1,
+            nj: 1,
+            scan: fieldglass::Scan::north_down(),
+            family: "latlon",
+            points_per_row: None,
+        };
+        fieldglass::render::field_summary(&source, &[Some(calls.get() as f64)])
+    }
+
+    #[test]
+    fn a_repaint_of_the_same_field_keeps_its_summary() {
+        let memo = memo();
+        let calls = std::cell::Cell::new(0);
+        let a = Arc::new(vec![Some(1.0)]);
+        let first = memo.summary(&SummaryOf::field(&a), || counted(&calls));
+        let again = memo.summary(&SummaryOf::field(&a), || counted(&calls));
+        assert_eq!(calls.get(), 1, "worked out once");
+        assert_eq!(first, again);
+    }
+
+    #[test]
+    fn another_field_or_combine_is_worked_out_afresh() {
+        let memo = memo();
+        let calls = std::cell::Cell::new(0);
+        let a = Arc::new(vec![Some(1.0)]);
+        let b = Arc::new(vec![Some(1.0)]);
+        memo.summary(&SummaryOf::field(&a), || counted(&calls));
+        memo.summary(&SummaryOf::field(&b), || counted(&calls));
+        assert_eq!(calls.get(), 2, "equal values, another field");
+        memo.summary(&SummaryOf::combined(&a, &b, "a_minus_b"), || {
+            counted(&calls)
+        });
+        memo.summary(&SummaryOf::combined(&b, &a, "a_minus_b"), || {
+            counted(&calls)
+        });
+        memo.summary(&SummaryOf::combined(&a, &b, "b_minus_a"), || {
+            counted(&calls)
+        });
+        assert_eq!(
+            calls.get(),
+            5,
+            "the order and the combine tell two maps apart"
+        );
+        memo.summary(&SummaryOf::combined(&a, &b, "a_minus_b"), || {
+            counted(&calls)
+        });
+        assert_eq!(calls.get(), 5, "and the same pair is kept");
+    }
+
+    #[test]
+    fn a_field_decoded_again_is_not_read_an_old_summary() {
+        let memo = memo();
+        let calls = std::cell::Cell::new(0);
+        let a = Arc::new(vec![Some(1.0)]);
+        memo.summary(&SummaryOf::field(&a), || counted(&calls));
+        drop(a);
+        // Its address is held by the entry, so this is another one.
+        let again = Arc::new(vec![Some(1.0)]);
+        memo.summary(&SummaryOf::field(&again), || counted(&calls));
+        assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn it_keeps_a_few_and_lets_the_oldest_go() {
+        let memo = memo();
+        let calls = std::cell::Cell::new(0);
+        let fields: Vec<_> = (0..=SUMMARIES_KEPT)
+            .map(|_| Arc::new(vec![Some(1.0)]))
+            .collect();
+        for f in &fields {
+            memo.summary(&SummaryOf::field(f), || counted(&calls));
+        }
+        let n = calls.get();
+        memo.summary(&SummaryOf::field(&fields[SUMMARIES_KEPT]), || {
+            counted(&calls)
+        });
+        assert_eq!(calls.get(), n, "the newest is kept");
+        memo.summary(&SummaryOf::field(&fields[0]), || counted(&calls));
+        assert_eq!(calls.get(), n + 1, "the oldest went");
+    }
+}
+
 /// Paint a placed field. Every handle renders through this: the GRIB
 /// handles from their `Placed`, a store or NetCDF file from the placement of
 /// the slice it kept (#659, #1273, #1807).
@@ -3892,21 +4276,28 @@ fn render_from_source(
 /// The warp goes through the handle's memo (#1233): a repaint that changes
 /// only the colors, or draws another field on the same grid, samples through
 /// the last warp's pixel-to-cell map rather than running the inverse map
-/// again, and paints the same picture to the byte.
+/// again, and paints the same picture to the byte. The field's summary is
+/// kept the same way, by the fields `of` names ([`SUMMARIES`]).
 fn render_placed(
     warps: &fieldglass::WarpMemo,
     placed: &Placed,
     raw: &[Option<f64>],
+    of: &SummaryOf<'_>,
     options: &RenderOptions,
 ) -> Result<RenderedGrid, RenderError> {
     placed.drawable()?;
-    render_over(
+    let source = placed.source();
+    let mut rendered = render_over(
         Some((warps, &placed.geometry)),
-        &placed.source(),
+        &source,
         raw,
         options,
         fieldglass::min_max_ignoring_mask(raw.iter().copied()),
-    )
+    )?;
+    rendered.summary = SUMMARIES
+        .summary(of, || fieldglass::render::field_summary(&source, raw))
+        .map(Into::into);
+    Ok(rendered)
 }
 
 /// The paint step under `render_placed`, with the present-cell range the
@@ -3937,7 +4328,7 @@ fn render_over(
         resolved.range_min,
         resolved.range_max,
         resolved.range_center,
-        resolved.scale.is_logarithmic(),
+        resolved.scale,
     )?;
     let Projected {
         values,
@@ -3962,23 +4353,25 @@ fn render_over(
         ))
         .into());
     }
-    let flip_y = if resolved.paints_the_source() {
-        source
-            .scan
-            .flips_source_rows(resolved.orientation.is_flipped())
+    let rows = if resolved.paints_the_source() {
+        source.scan.source_rows(resolved.orientation.rows())
     } else {
-        resolved.orientation.is_flipped()
+        resolved.orientation.rows()
     };
 
     let (paint_min, paint_max) = range.paint_domain();
     let (rgba, counts) = fieldglass::Palette::build(
         &resolved.colormap,
-        resolved.reverse_colormap,
+        if resolved.reverse_colormap {
+            fieldglass::RampOrder::Reversed
+        } else {
+            fieldglass::RampOrder::Forward
+        },
         paint_min,
         paint_max,
         resolved.scale,
     )
-    .paint_counted(&values, Some(&mask), width, height, flip_y);
+    .paint_counted(&values, Some(&mask), width, height, rows);
     // `Palette::paint` answers an empty buffer for a raster whose byte count
     // this target cannot address, so a `RenderedGrid` could otherwise carry
     // dimensions with no pixels behind them — and `new ImageData(rgba, width,
@@ -4034,21 +4427,22 @@ fn render_over(
             masked_pixels += mask.iter().filter(|&&m| m == 0).count();
         } else {
             let kept = match warps {
-                Some((memo, geometry)) => memo.no_data_pixels(geometry, source, &engine, &mask)?,
-                None => None,
+                Some((memo, geometry)) => memo.no_data_pixels(geometry, source, &engine, &mask),
+                None => Ok(None),
             };
-            masked_pixels += match kept {
-                Some(count) => count,
+            let counted = kept.and_then(|kept| match kept {
+                Some(count) => Ok(count),
                 None => {
                     let full = vec![Some(0.0); raw.len()];
-                    fieldglass::render::project(source, &full, &engine)?
+                    Ok(fieldglass::render::project(source, &full, &engine)?
                         .mask
                         .iter()
                         .zip(&mask)
                         .filter(|&(&d, &m)| d != 0 && m == 0)
-                        .count()
+                        .count())
                 }
-            };
+            });
+            masked_pixels += off_domain_or_none(counted)?;
         }
     }
     // Exact up to 2^53 pixels, far past any raster this addon can hold.
@@ -4069,7 +4463,22 @@ fn render_over(
         projection_summary: summary,
         // Only a GRIB handle's spectral message has one, and it sets it.
         truncation: None,
+        // `render_placed` sets it: a display grid's values are not the file's.
+        summary: None,
     })
+}
+
+/// The no-data pixels a warp's domain adds to `masked_pixels`, from the
+/// count `render_over` made of them. The picture is already drawn, so a
+/// count that fails costs only the count: it adds none, and the color bar
+/// shows no swatch for them rather than the render failing (#2167). A
+/// cancel is passed on, since the host asked for nothing more.
+fn off_domain_or_none(counted: Result<usize, fieldglass::Error>) -> Result<usize, RenderError> {
+    match counted {
+        Ok(count) => Ok(count),
+        Err(fieldglass::Error::Canceled) => Err(fieldglass::Error::Canceled.into()),
+        Err(_) => Ok(0),
+    }
 }
 
 /// This host's `RenderOptions` as the engine's own plain-data form.
@@ -4140,7 +4549,7 @@ struct Placed {
     /// Raster rows.
     nj: u32,
     /// The storage order the display consults — only
-    /// `Scan::flips_source_rows` and the combine gate read it.
+    /// `Scan::source_rows` and the combine gate read it.
     scan: Scan,
     /// What the picker caption calls the family: the name the file declares,
     /// which the geometry deliberately collapses (a reduced grid arrives as its
@@ -4298,6 +4707,26 @@ fn project_contours_impl(
         .map_err(RenderError::from)
 }
 
+/// The session's request for a pair, from the parts a handle's
+/// `project_vectors` takes. The spacing is not in it: the arrows are drawn
+/// here, through the warp memo, and only the checks are asked of the session.
+fn vector_pair(
+    u: fieldglass::GridField,
+    v: fieldglass::GridField,
+    over: Option<fieldglass::GridField>,
+    component_frame: Option<fieldglass::ComponentFrame>,
+) -> fieldglass::VectorPair {
+    let pair = fieldglass::VectorPair::new(u, v);
+    let pair = match over {
+        Some(over) => pair.with_over(over),
+        None => pair,
+    };
+    match component_frame {
+        Some(frame) => pair.with_component_frame(frame),
+        None => pair,
+    }
+}
+
 /// Arrows for a vector field, projected onto the rendered raster (#241).
 ///
 /// `u` and `v` each come with their own placement, and
@@ -4306,8 +4735,9 @@ fn project_contours_impl(
 /// drawn on `u`'s placement. `component_frame` says whether both components
 /// run along the grid's own axes rather than east and north, which is what GRIB's resolution
 /// flag reports and what HRRR and NAM set: the handles resolve it, and refuse a
-/// pair that states two different frames, in `MessageStream::component_frame`
-/// (#805).
+/// pair that states two different frames, in
+/// `fieldglass::Session::resolve_vector_pair`, which reads each frame through
+/// `Session::vector_frame` (#805, #2199, #2201).
 fn project_vectors_impl(
     warps: &fieldglass::WarpMemo,
     (placed_u, u): (&Placed, &[Option<f64>]),
@@ -4680,7 +5110,10 @@ mod color_table_tests {
         let resolved = ResolvedOptions::parse(&engine_options(&o).expect("the options read"))
             .expect("the table resolves");
         assert_eq!(
-            resolved.colormap.lut(false).as_slice(),
+            resolved
+                .colormap
+                .lut(fieldglass::RampOrder::Forward)
+                .as_slice(),
             parsed.table.as_slice()
         );
     }
@@ -4711,8 +5144,9 @@ mod planar_offer_needs_a_placeable_projection_tests {
     use fieldglass::netcdf::{GeostationaryGrid, WrfLambertGrid, WrfPolarStereoGrid};
 
     /// What the panel is told about a slice resolved to this geometry — the
-    /// answer these cases are really about. A family that states no order is
-    /// placed north-down, as the handle places it.
+    /// answer these cases are really about, given the scan it is placed with.
+    /// The cases pass north-down: what is offered here does not depend on
+    /// which way the rows run.
     fn offer(geometry: GridGeometry, scan: Scan) -> SliceGrid {
         let placed = Placed::of(geometry, scan);
         SliceGrid::of(
@@ -5363,7 +5797,12 @@ mod overlay_projection_tests {
             global_latlon(Scan::new(false, j_scans_positive, false))
                 .source()
                 .scan
-                .flips_source_rows(toggle)
+                .source_rows(if toggle {
+                    fieldglass::RowOrder::Reversed
+                } else {
+                    fieldglass::RowOrder::AsGiven
+                })
+                .is_reversed()
         };
 
         // North→south scan (jScansPositively = 0): row 0 is already north, so
@@ -5574,8 +6013,8 @@ mod zarr_handle_tests {
                 .unwrap_or_else(|e| panic!("{folder} draws: {e}"));
             // And an error quotes it, rather than an empty pair of quotes.
             let e = handle
-                .render_slice(0, 0, 1, vec![], opts())
-                .expect_err("too few indices");
+                .render_slice(0, 0, 0, vec![0, 0], opts())
+                .expect_err("one axis twice");
             assert!(
                 e.to_string().contains(&fieldglass::quoted(name)),
                 "{folder}: {e}"
@@ -6921,6 +7360,40 @@ mod netcdf_slice_tests {
             .expect("log10 with a positive range renders");
         assert_eq!(ok.used(), (1.0, 40.0));
         assert_eq!(ok.rgba.len(), (ok.width * ok.height * 4) as usize);
+    }
+
+    /// The validator's module functions (#2004): a file `open` refuses,
+    /// read past to a `fatal` finding whose rule the rule table holds, and
+    /// bytes with no GRIB2 message named as outside any message.
+    #[test]
+    fn validate_grib2_and_rules_are_the_engines() {
+        let broken = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fieldglass-grib2/tests/validator_fixtures/resume_after_delimited.grib2"
+        ))
+        .expect("fixture");
+        let found = validate_grib2(broken).expect("findings");
+        let found = found.as_array().expect("an array");
+        let fatal = found
+            .iter()
+            .find(|f| f["severity"] == "fatal")
+            .expect("a fatal finding");
+        let rules = rules().expect("rules");
+        let ids: Vec<&str> = rules
+            .as_array()
+            .expect("an array")
+            .iter()
+            .map(|r| r["id"].as_str().expect("an id"))
+            .collect();
+        assert!(
+            ids.contains(&fatal["rule"].as_str().expect("a rule")),
+            "{fatal}"
+        );
+        assert_eq!(rules, serde_json::to_value(fieldglass::rules()).unwrap());
+        let outside =
+            validate_grib2(b"plain text, and no message in it".to_vec()).expect("findings");
+        assert_eq!(outside[0]["rule"], "fieldglass.grib2.outside-message");
+        assert_eq!(outside.as_array().map(Vec::len), Some(1));
     }
 
     /// The wire vocabulary reaches this host from `fieldglass`, so an op the
@@ -8378,7 +8851,10 @@ mod planar_geolocation_tests {
             runs.seg_lengths.iter().all(|&n| n == 2),
             "each contour segment projects as its own two-vertex run"
         );
-        let flip = placed.scan.flips_source_rows(false);
+        let flip = placed
+            .scan
+            .source_rows(fieldglass::RowOrder::AsGiven)
+            .is_reversed();
         let pixel_of = |(fi, fj): (f64, f64)| {
             let row = if flip { (nj - 1) as f64 - fj } else { fj };
             (fi + 0.5, row + 0.5)
@@ -9028,6 +9504,61 @@ mod reduced_grid_render_tests {
             assert_eq!(rows, points, "{label}: one row per point the file holds");
         }
     }
+
+    /// A reduced 10° lat/lon grid with 38 of its points missing.
+    const GRIB2_REDUCED_MASKED: &[u8] =
+        include_bytes!("../../fieldglass-grib2/tests/fixtures/reduced_latlon_10deg.grib2");
+
+    /// A reduced grid with masked cells, drawn on a warp over the plan
+    /// budget, still draws and counts its no-data pixels (#2167). With no
+    /// plan kept, the memo finds the warp's domain by projecting a field with
+    /// a value in every cell, which was sized by the points the file stores
+    /// and refused against the widened raster, failing the whole render.
+    /// The count is the one a kept plan gives.
+    #[test]
+    fn a_reduced_grid_over_the_plan_budget_counts_its_no_data() {
+        let kept = grib2_handle(GRIB2_REDUCED_MASKED);
+        let (raw, placed) = kept.stream.resolved(0).expect("resolves");
+        let stored: u32 = placed
+            .points_per_row
+            .as_deref()
+            .expect("a reduced grid")
+            .iter()
+            .sum();
+        assert!(
+            (stored as usize) < raw.len(),
+            "{stored} points widened to {}",
+            raw.len()
+        );
+        assert!(raw.iter().any(Option::is_none), "some cells are masked");
+        let mut over = grib2_handle(GRIB2_REDUCED_MASKED);
+        over.stream.warps = fieldglass::WarpMemo::with_max_plan_bytes(0);
+        for projection in ["mollweide", "equirectangular"] {
+            let o = options(projection);
+            let tight = over.stream.render(0, &o).expect("renders over the budget");
+            let planned = kept.stream.render(0, &o).expect("renders");
+            assert!(
+                tight.masked_pixels > 0.0,
+                "{projection}: the masked cells show"
+            );
+            assert_eq!(tight.masked_pixels, planned.masked_pixels, "{projection}");
+            assert_eq!(tight.rgba.to_vec(), planned.rgba.to_vec(), "{projection}");
+        }
+        assert_eq!(over.stream.warps.plans_made(), 0, "no plan over the budget");
+    }
+
+    /// A count of the no-data pixels that fails leaves them out rather than
+    /// failing a render already drawn (#2167); a cancel is still a cancel.
+    #[test]
+    fn a_failed_no_data_count_does_not_fail_the_render() {
+        assert_eq!(off_domain_or_none(Ok(7)).ok(), Some(7));
+        let refused = off_domain_or_none(Err(fieldglass::Error::invalid_option("refused")));
+        assert_eq!(refused.ok(), Some(0));
+        assert!(matches!(
+            off_domain_or_none(Err(fieldglass::Error::Canceled)),
+            Err(RenderError::Api(fieldglass::Error::Canceled))
+        ));
+    }
 }
 
 /// Curvilinear grids reach the map through their own cell centers (#445).
@@ -9223,7 +9754,18 @@ mod curvilinear_render_tests {
         // which numbers the variables as this handle does (#1807).
         let session = fieldglass::Session::open(SWATH.to_vec()).expect("opens");
         let field = session
-            .decode_slice(index, y, x, &indices, &fieldglass::DecodeOptions::default())
+            .decode_slice(
+                index,
+                y,
+                x,
+                &fieldglass::Selection::from_indices(
+                    &session.variables()[index as usize].dims,
+                    &[y, x],
+                    &indices,
+                )
+                .expect("one index per axis"),
+                &fieldglass::DecodeOptions::default(),
+            )
             .expect("decodes");
         let placed = session.place_slice(index, y, x).expect("places");
         let values = field_values(&field);
@@ -9502,7 +10044,13 @@ mod curvilinear_render_tests {
         let decoded = |store: &ZarrStore, v: u32, y: u32, x: u32, idx: &[u32]| {
             store
                 .session
-                .decode_slice(v, y, x, idx, &fieldglass::DecodeOptions::default())
+                .decode_slice(
+                    v,
+                    y,
+                    x,
+                    &store.selection_at(v, y, x, idx).expect("named"),
+                    &fieldglass::DecodeOptions::default(),
+                )
                 .expect("decodes")
                 .georef
                 .scan
@@ -9510,7 +10058,11 @@ mod curvilinear_render_tests {
         let scan = decoded(&file, var, y, x, &indices);
         assert_eq!(scan, decoded(&twin, twin_var, 0, 1, &twin_indices));
         assert_eq!(scan, Scan::new(false, true, false), "south to north");
-        assert!(scan.flips_source_rows(false), "so the source view turns it");
+        assert!(
+            scan.source_rows(fieldglass::RowOrder::AsGiven)
+                .is_reversed(),
+            "so the source view turns it"
+        );
     }
 
     /// Each cell is placed at the coordinates its own file gives it.
@@ -9682,7 +10234,10 @@ mod curvilinear_render_tests {
         assert!(meta.scan.j_positive, "the window's rows run south to north");
         let placed = handle.slice_placed(var, y, x).expect("the slice places");
         assert!(
-            placed.scan.flips_source_rows(false),
+            placed
+                .scan
+                .source_rows(fieldglass::RowOrder::AsGiven)
+                .is_reversed(),
             "so the source view flips to face north-up"
         );
 
@@ -9691,7 +10246,13 @@ mod curvilinear_render_tests {
         let (meta, _, _) = handle.slice_georef(var, y, x).expect("resolves");
         assert!(!meta.scan.j_positive, "north-first already");
         let placed = handle.slice_placed(var, y, x).expect("the slice places");
-        assert!(!placed.scan.flips_source_rows(false), "so it is left alone");
+        assert!(
+            !placed
+                .scan
+                .source_rows(fieldglass::RowOrder::AsGiven)
+                .is_reversed(),
+            "so it is left alone"
+        );
     }
 
     /// Bilinear is refused on a lookup grid rather than blending across a fold.

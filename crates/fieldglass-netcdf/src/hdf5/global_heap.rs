@@ -742,10 +742,16 @@ fn open<S: ByteSource + ?Sized>(
     let mut cur = FileCursor::at(source, collection_addr)?;
     cur.tag(SIG_GLOBAL_HEAP)?;
     let version = cur.byte()?;
+    // HDF5 file format specification 4.0, III.E "Global Heap": version 1 is
+    // the only one, and "there is no version zero". A higher one may be a
+    // newer edition.
     if version != GLOBAL_HEAP_VERSION {
-        return Err(FieldglassError::Parse(format!(
-            "global-heap collection version {version} is not supported"
-        )));
+        return Err(super::version_out_of_range(
+            "global heap collection",
+            version,
+            GLOBAL_HEAP_VERSION,
+            GLOBAL_HEAP_VERSION,
+        ));
     }
     cur.skip(3)?; // reserved
     // The declared collection size counts the whole collection (header + objects).
@@ -1098,10 +1104,17 @@ mod tests {
     fn a_collection_of_another_version_is_refused() {
         let mut buf = collection(&[(1, &[0xAA])]);
         assert!(read_object(&buf, 0, 1, 8).is_ok());
-        for version in [0, 2, 0xFF] {
+        // 0 is not a version: damage. Above 1 may be a newer edition (#1061).
+        buf[4] = 0;
+        let err = read_object(&buf, 0, 1, 8).unwrap_err();
+        assert!(matches!(err, FieldglassError::Parse(_)), "0: {err:?}");
+        for version in [2, 0xFF] {
             buf[4] = version;
             let err = read_object(&buf, 0, 1, 8).unwrap_err();
-            assert!(err.to_string().contains("version"), "{version}: {err}");
+            assert!(
+                matches!(&err, FieldglassError::UnsupportedSection(m) if m.contains("newer edition")),
+                "{version}: {err:?}"
+            );
         }
     }
 

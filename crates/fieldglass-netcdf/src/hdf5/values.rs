@@ -26,9 +26,10 @@ use super::cache::{ExpandedKey, MIN_KEPT_CHUNK_BYTES};
 use super::datatype::DatatypeClass;
 use super::layout::{ChunkIndex, ChunkedLayout, DataLayout};
 use super::object_header::{self, read_usize_le};
-use super::source::{Cursor, Fields, FileCursor, read_at, within_file};
+use super::source::{Cursor, Fields, FileCursor, check_btree_v1_level, read_at, within_file};
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
 use crate::classic::NcType;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use fieldglass_core::FieldglassError;
@@ -1198,9 +1199,17 @@ pub(crate) struct ChunkRecord {
 
 /// Walk the version-1 B-tree at `addr` (node type 1) and collect every leaf
 /// chunk record. Iterative with an explicit work-list and bounded by
-/// [`MAX_BTREE_NODES`], so a malformed or cyclic tree errors out. A node
-/// holding more than `max_entries` (2K, Indexed Storage Internal Node K) is
-/// refused (#920).
+/// [`MAX_BTREE_NODES`], so a malformed tree errors out. A node holding more
+/// than `max_entries` (2K, Indexed Storage Internal Node K) is refused (#920).
+///
+/// A child must sit one level below its parent, as
+/// [`check_btree_v1_level`] holds it, which also ends every cycle (#2126).
+///
+/// Each node is read once. A node that a second parent names, at the level
+/// that parent expects, is skipped: its records are already collected, and
+/// the copies it would add are identical records, which ADR-0013 rule 1
+/// reads once anyway. The walk is linear in the distinct nodes, not in the
+/// paths to them, which a few shared nodes multiply into millions (#2126).
 fn collect_chunks<S: ByteSource + ?Sized>(
     source: &S,
     addr: u64,
@@ -1212,14 +1221,22 @@ fn collect_chunks<S: ByteSource + ?Sized>(
     // Key = chunk size (4) + filter mask (4) + (rank+1) 8-byte offsets.
     let key_offsets = rank + 1;
     let mut out = Vec::new();
-    let mut pending = vec![addr];
+    // Each node to visit, with the level its parent expects it at. The root
+    // may sit at any level.
+    let mut pending: Vec<(u64, Option<u8>)> = vec![(addr, None)];
+    // Every node already read, with its level.
+    let mut read: HashMap<u64, u8> = HashMap::new();
     let mut visited = 0usize;
-    while let Some(node_addr) = pending.pop() {
+    while let Some((node_addr, expected)) = pending.pop() {
         visited += 1;
         if visited > MAX_BTREE_NODES {
             return Err(FieldglassError::Parse(
                 "chunk B-tree too large or cyclic".into(),
             ));
+        }
+        if let Some(&level) = read.get(&node_addr) {
+            check_btree_v1_level("chunk B-tree", level, expected)?;
+            continue;
         }
         let mut cur = FileCursor::at(source, node_addr)?;
         cur.tag(SIG_BTREE_V1)?;
@@ -1230,6 +1247,8 @@ fn collect_chunks<S: ByteSource + ?Sized>(
             )));
         }
         let level = cur.byte()?;
+        check_btree_v1_level("chunk B-tree", level, expected)?;
+        read.insert(node_addr, level);
         let entries = cur.u16()? as usize;
         if entries > max_entries {
             return Err(FieldglassError::Parse(format!(
@@ -1261,7 +1280,7 @@ fn collect_chunks<S: ByteSource + ?Sized>(
                     offset,
                 });
             } else {
-                pending.push(child);
+                pending.push((child, Some(level - 1)));
             }
         }
     }
@@ -1361,10 +1380,15 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
     let mut h = FileCursor::at(source, header_addr)?;
     h.tag(SIG_FIXED_ARRAY_HEADER)?;
     let version = h.byte()?;
+    // HDF5 file format specification 4.0, VII.C "The Fixed Array Index":
+    // only version 0 is defined, so a higher one may be a newer edition.
     if version != 0 {
-        return Err(FieldglassError::Parse(format!(
-            "unsupported Fixed Array header version {version}"
-        )));
+        return Err(super::version_out_of_range(
+            "Fixed Array header",
+            version,
+            0,
+            0,
+        ));
     }
     let client_id = h.byte()?;
     if client_id > 1 {
@@ -1404,10 +1428,15 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
     let mut d = FileCursor::at(source, dblock_addr)?;
     d.tag(SIG_FIXED_ARRAY_DBLOCK)?;
     let dversion = d.byte()?;
+    // HDF5 file format specification 4.0, VII.C "The Fixed Array Index":
+    // only version 0 is defined, so a higher one may be a newer edition.
     if dversion != 0 {
-        return Err(FieldglassError::Parse(format!(
-            "unsupported Fixed Array data block version {dversion}"
-        )));
+        return Err(super::version_out_of_range(
+            "Fixed Array data block",
+            dversion,
+            0,
+            0,
+        ));
     }
     let dclient = d.byte()?;
     if dclient != client_id {
@@ -1466,10 +1495,16 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
     let mut h = FileCursor::at(source, header_addr)?;
     h.tag(SIG_EXT_ARRAY_HEADER)?;
     let version = h.byte()?;
+    // HDF5 file format specification 4.0, VII.D "The Extensible Array
+    // Index": only version 0 is defined, so a higher one may be a newer
+    // edition.
     if version != 0 {
-        return Err(FieldglassError::Parse(format!(
-            "unsupported Extensible Array header version {version}"
-        )));
+        return Err(super::version_out_of_range(
+            "Extensible Array header",
+            version,
+            0,
+            0,
+        ));
     }
     let client_id = h.byte()?;
     if client_id > 1 {
@@ -1525,7 +1560,10 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
     // data-block addresses, then the secondary-block addresses.
     let mut ib = FileCursor::at(source, index_block_addr)?;
     ib.tag(SIG_EXT_ARRAY_INDEX)?;
-    ib.skip(2)?; // version + client id
+    // HDF5 file format specification 3.0, VII.D "The Extensible Array
+    // Index": the index, secondary and data blocks each define only version 0.
+    ib.version("Extensible Array index block", 0, 0)?;
+    ib.skip(1)?; // client id
     ib.skip(o)?; // header back-pointer
     let mut direct_elems = Vec::with_capacity(idx_blk_elmts);
     for _ in 0..idx_blk_elmts {
@@ -1628,7 +1666,8 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
             // elements (chunk addresses).
             let mut db = FileCursor::at(source, dblk_addr)?;
             db.tag(SIG_EXT_ARRAY_DATA)?;
-            db.skip(2 + o + arr_off_size)?; // version + client + header addr + block offset
+            db.version("Extensible Array data block", 0, 0)?;
+            db.skip(1 + o + arr_off_size)?; // client + header addr + block offset
             for _ in 0..dblk_nelmts_s {
                 if chunk >= grid_count {
                     break;
@@ -1870,7 +1909,8 @@ fn read_ea_secondary_dblk_addrs<S: ByteSource + ?Sized>(
 ) -> Result<Vec<u64>, FieldglassError> {
     let mut c = FileCursor::at(source, addr)?;
     c.tag(SIG_EXT_ARRAY_SECONDARY)?;
-    c.skip(2 + o + arr_off_size)?; // version + client + header addr + block offset
+    c.version("Extensible Array secondary block", 0, 0)?;
+    c.skip(1 + o + arr_off_size)?; // client + header addr + block offset
     let mut out = Vec::with_capacity(ndblks);
     for _ in 0..ndblks {
         out.push(c.uint(o)?);
@@ -2005,10 +2045,15 @@ fn fill_value_default(body: &[u8]) -> Result<Option<Vec<u8>>, FieldglassError> {
             }
             (true, 2)
         }
+        // HDF5 file format specification 4.0, IV.A.3.f "The Data Storage -
+        // Fill Value Message": versions 1 to 3 are defined; 0 is not a version.
         other => {
-            return Err(FieldglassError::Parse(format!(
-                "unsupported fill value message version {other}"
-            )));
+            return Err(super::version_out_of_range(
+                "fill value message",
+                other,
+                1,
+                3,
+            ));
         }
     };
     if !defined {
@@ -2052,6 +2097,61 @@ fn missing_sentinels<S: ByteSource + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The kind of error `result` is: `"decode"` for damage, `"unsupported"`
+    /// for a valid structure this build does not read.
+    fn kind<T: std::fmt::Debug>(result: Result<T, FieldglassError>) -> &'static str {
+        match result.unwrap_err() {
+            FieldglassError::Parse(_) => "decode",
+            FieldglassError::UnsupportedSection(_) => "unsupported",
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Fill value message versions 1 to 3 are defined (IV.A.3.f); 0 is not a
+    /// version, and 4 and above may be a newer edition (#1061).
+    #[test]
+    fn a_fill_value_message_version_follows_the_specification() {
+        assert_eq!(kind(fill_value_default(&[0, 0, 0, 0, 0, 0])), "decode");
+        for v in [4u8, 255] {
+            assert_eq!(kind(fill_value_default(&[v, 0, 0, 0, 0, 0])), "unsupported");
+        }
+        assert!(fill_value_default(&[3, 0]).is_ok());
+    }
+
+    /// Fixed Array header and Extensible Array header: only version 0 is
+    /// defined (VII.C, VII.D), so a higher one is `unsupported` and nothing
+    /// is below it (#1061).
+    #[test]
+    fn an_array_index_version_above_zero_is_unsupported() {
+        let block = |sig: &[u8; 4], v: u8| {
+            let mut b = sig.to_vec();
+            b.push(v);
+            b.extend_from_slice(&[0u8; 64]);
+            b
+        };
+        for v in [1u8, 255] {
+            let fa = block(SIG_FIXED_ARRAY_HEADER, v);
+            let r = collect_fixed_array_chunks(&fa, 0, &[1], &[1], 4, 8, 8);
+            assert_eq!(kind(r), "unsupported", "FAHD {v}");
+            let ea = block(SIG_EXT_ARRAY_HEADER, v);
+            let r = collect_extensible_array_chunks(&ea, 0, &[1], &[1], 4, 8, 8);
+            assert_eq!(kind(r), "unsupported", "EAHD {v}");
+        }
+        // The Fixed Array data block carries its own version byte.
+        for v in [1u8, 255] {
+            let mut fa = b"FAHD".to_vec();
+            fa.extend_from_slice(&[0, 0, 8, 0]); // version, client, entry size, page bits
+            fa.extend_from_slice(&1u64.to_le_bytes()); // entries
+            fa.extend_from_slice(&64u64.to_le_bytes()); // data block address
+            fa.resize(64, 0);
+            fa.extend_from_slice(b"FADB");
+            fa.push(v);
+            fa.resize(128, 0);
+            let r = collect_fixed_array_chunks(&fa, 0, &[1], &[1], 4, 8, 8);
+            assert_eq!(kind(r), "unsupported", "FADB {v}");
+        }
+    }
 
     /// A filtered chunk too large to address is refused as too large, not as
     /// a corrupt file, on 64-bit and 32-bit targets alike (#970). An

@@ -29,6 +29,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use fieldglass::Selection;
 use fieldglass::api::Field;
 use fieldglass::{
     CsvFormat, DecodeOptions, Error, MemoryObjects, Projection, RenderOptions, Resampling, Session,
@@ -140,7 +141,8 @@ fn slice(session: &Session, what: &str, variable: &str) -> usize {
         .find(|v| v.name == variable)
         .unwrap_or_else(|| panic!("{what}: no {variable}"));
     let rank = info.dims.len() as u32;
-    let at = vec![0; info.dims.len()];
+    let at = Selection::from_indices(&info.dims, &[rank - 2, rank - 1], &vec![0; info.dims.len()])
+        .expect("one index per axis");
     let decode = || {
         session.decode_slice(
             info.index,

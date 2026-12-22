@@ -14,6 +14,9 @@ readme = "README.md"
 # loop in `release.yml` and RELEASING.md list it after `fieldglass-core`,
 # which `tools/check_publish_list.py` holds in step.
 
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 # The error type and the byte-access seam, re-exported so a consumer needs no
 # direct `fieldglass-core` line (#537). `default-features = false` for the

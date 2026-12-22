@@ -1,17 +1,26 @@
 // The client that runs the long native calls off the extension host's thread
-// (#1060, #1527), against a stand-in handle whose `runOffThread` answers when
-// told: which call it starts and when, what an abort does to a call that
-// waits and to the one running, and what the native work is told.
+// (#1060, #1527, #1085), against a stand-in handle whose `*Async` methods
+// answer when told: which call it starts and when, what an abort does to a
+// call that waits and to the one running, and what the native work is told.
 //
 // No `vscode` and no addon: this file runs under plain mocha as well
 // (`npx mocha --ui tdd out/test/suite/off-thread.test.js`).
 
 import * as assert from "assert";
 
-import { AsyncOffThread, CanceledError, isCanceled, isSuperseded, type AsyncHandle } from "../../off-thread";
+import {
+  ARITY,
+  AsyncOffThread,
+  CanceledError,
+  isCanceled,
+  isSuperseded,
+  OFF_THREAD_METHODS,
+  type AsyncHandle,
+} from "../../off-thread";
 
-/** One `runOffThread` the stand-in was asked, and how to settle it. */
+/** One `*Async` call the stand-in was asked, and how to settle it. */
 interface Started {
+  /** The synchronous method's name: `renderGrid` for `renderGridAsync`. */
   method: string;
   args: unknown[];
   signal: AbortSignal;
@@ -19,30 +28,38 @@ interface Started {
   fail(err: unknown): void;
 }
 
-/** A stand-in handle: records each `runOffThread`, which settles when told. */
+/** A stand-in handle: records each `*Async` call, which settles when told,
+ *  and refuses the synchronous methods and `runOffThread`. */
 function handle(): { h: AsyncHandle; started: Started[] } {
   const started: Started[] = [];
   const no = () => {
     throw new Error("the synchronous method is not called");
   };
-  const h: AsyncHandle = {
-    renderGrid: no,
-    projectOverlay: no,
-    projectContours: no,
-    projectVectors: no,
-    probePixel: no,
-    zonalMean: no,
-    decodeLine: no,
-    decodeLineCombined: no,
-    exportCsv: no,
-    runOffThread(method, args, signal) {
-      return new Promise((answer, fail) => {
-        assert.ok(signal, "the native work is given a signal");
-        started.push({ method, args, signal, answer, fail });
-      });
+  const h: Record<string, unknown> = {
+    runOffThread() {
+      throw new Error("runOffThread is not called (#1085)");
     },
   };
-  return { h, started };
+  for (const method of OFF_THREAD_METHODS) {
+    h[method] = no;
+    h[`${method}Async`] = (...call: unknown[]) => {
+      // The client pads a call that leaves an optional argument out, so
+      // `{ signal }` lands in the twin's own slot. `ARITY` itself is held to
+      // the addon's declarations at compile time (`ArityMatchesTheAddon`);
+      // this checks the padding.
+      const arity = ARITY[method];
+      assert.strictEqual(call.length, arity + 1, `${method}Async gets { signal } after ${arity} arguments`);
+      const last = call[call.length - 1] as { signal?: AbortSignal };
+      assert.deepStrictEqual(Object.keys(last), ["signal"], "the last argument is `{ signal }`");
+      assert.ok(last.signal instanceof AbortSignal, "the native work is given a signal");
+      const args = call.slice(0, -1);
+      while (args.length > 0 && args[args.length - 1] === undefined) args.pop();
+      return new Promise((answer, fail) => {
+        started.push({ method, args, signal: last.signal!, answer, fail });
+      });
+    };
+  }
+  return { h: h as unknown as AsyncHandle, started };
 }
 
 /** Let promise callbacks run. */
@@ -58,7 +75,7 @@ async function outcome<T>(p: Promise<T>): Promise<{ value?: T; err?: unknown }> 
 }
 
 suite("Off-thread native calls (#1060, #1527)", () => {
-  test("a call runs through runOffThread and resolves with its answer", async () => {
+  test("a call runs through its *Async twin and resolves with its answer (#1085)", async () => {
     const client = new AsyncOffThread<AsyncHandle>();
     const { h, started } = handle();
     const p = client.run(h, "zonalMean", [0] as never);
@@ -68,6 +85,17 @@ suite("Off-thread native calls (#1060, #1527)", () => {
     started[0].answer({ mean: 1 });
     assert.deepStrictEqual(await p, { mean: 1 });
     assert.strictEqual(client.pending, 0);
+  });
+
+  test("a call that leaves an optional argument out still gets { signal } in the twin's last slot (#1085)", async () => {
+    const client = new AsyncOffThread<AsyncHandle>();
+    const { h, started } = handle();
+    const line = { variable: 0, alongDim: 0, sliceIndices: [0] };
+    const p = client.run(h, "decodeLine", [line] as never);
+    assert.strictEqual(started.length, 1);
+    assert.deepStrictEqual(started[0].args, [line]);
+    started[0].answer({ values: [] });
+    await p;
   });
 
   test("calls run one at a time, in order", async () => {
@@ -149,10 +177,12 @@ suite("Off-thread native calls (#1060, #1527)", () => {
   test("a refusal before the work starts rejects, and the queue moves on", async () => {
     const client = new AsyncOffThread<AsyncHandle>();
     const { h, started } = handle();
+    // The addon's `*Async` method rejects on a closed handle rather than
+    // throwing; a throw is refused the same way.
     const closed: AsyncHandle = {
       ...h,
-      runOffThread() {
-        throw Object.assign(new Error("closed"), { code: "closed" });
+      zonalMeanAsync() {
+        return Promise.reject(Object.assign(new Error("closed"), { code: "closed" }));
       },
     };
     const refused = outcome(client.run(closed, "zonalMean", [0] as never));
@@ -223,6 +253,27 @@ suite("Off-thread native calls (#1060, #1527)", () => {
     assert.strictEqual(started.length, 2, "then starts");
     started[1].answer("new picture");
     assert.strictEqual(await newer, "new picture");
+  });
+
+  test("a call superseded by one that reads something else is stopped, and the newer starts without waiting for it (#2293)", async () => {
+    const client = new AsyncOffThread<AsyncHandle>();
+    const { h, started } = handle();
+    const asked = new AbortController();
+    const old = outcome(client.run(h, "renderGrid", [0, {}] as never, asked.signal));
+    await tick();
+    const newer = client.run(h, "renderGrid", [1, {}] as never);
+    asked.abort(new CanceledError(true, true));
+    assert.ok(isSuperseded((await old).err), "rejected at once as superseded");
+    assert.ok(started[0].signal.aborted, "the native work is stopped");
+    await tick();
+    assert.strictEqual(started.length, 2, "the newer call starts while the old one stops");
+    assert.ok(client.busy, "busy while the old work still runs");
+    started[1].answer("new picture");
+    assert.strictEqual(await newer, "new picture");
+    started[0].fail(Object.assign(new Error("canceled"), { code: "canceled" }));
+    await tick();
+    assert.ok(!client.busy, "and not once it has stopped");
+    assert.strictEqual(client.pending, 0);
   });
 
   test("a cancel after a supersede ends the work still busy with the superseded call", async () => {

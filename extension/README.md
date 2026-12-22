@@ -10,7 +10,7 @@ Every decoder is written from scratch in Rust, which is what makes that
 possible. It decodes every GRIB2 packing the WMO defines and turns
 spherical-harmonic (spectral) fields back into a map.
 
-![Fieldglass rendering a GFS temperature field reprojected onto an orthographic globe with coastlines](https://raw.githubusercontent.com/D0ubleD0uble/fieldglass/master/extension/media/screenshot.png)
+![Fieldglass rendering a GFS temperature field reprojected onto an orthographic globe with coastlines](https://raw.githubusercontent.com/openfieldglass/fieldglass/master/extension/media/screenshot.png)
 
 ## Getting started
 
@@ -36,7 +36,7 @@ It opens straight into the render panel.
 GRIB is the format forecast centers share model output in. Fieldglass lists
 every message's metadata and draws any field it can decode as a color image.
 GRIB2 decodes every packing the WMO has defined, and the
-[GRIB2 packing modes](https://github.com/D0ubleD0uble/fieldglass#grib2-packing-modes)
+[GRIB2 packing modes](https://github.com/openfieldglass/fieldglass#grib2-packing-modes)
 table lists them.
 
 Some fields, called spectral fields, store waves instead of values on a grid.
@@ -86,7 +86,7 @@ limit given. Where a format has no entry, the feature doesn't apply to it.
 | Grid description (lat/lon, Gaussian, polar stereo, Lambert) | ✅ | ✅ regular and reduced lat/lon ([3.0](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp3-0.shtml)), rotated lat/lon (3.1), Mercator (3.10), transverse Mercator (3.12), polar stereo (3.20), Lambert (3.30), regular and reduced Gaussian (3.40), Lambert azimuthal equal-area (3.140), space view (3.90), spherical harmonic (3.50), bi-Fourier (3.61–3.63), HEALPix (3.150) | ✅ regular lat/lon ([CF coordinate vars](https://cfconventions.org/cf-conventions/cf-conventions.html#coordinate-types)), WRF (Lambert, polar stereo, Mercator, unrotated lat-lon), GOES geostationary, curvilinear (2-D `lat(y,x)`/`lon(y,x)`) | ✅ as NetCDF |
 | WMO lookups (parameter, center, level type) | ✅ [ON388 Table 2](https://www.nco.ncep.noaa.gov/pmb/docs/on388/table2.html) + every ECMWF local table · centers from the [WMO Common Code Tables](https://github.com/wmo-im/CCT) | ✅ [Code Table 4.2](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_table4-2.shtml) complete (1,387 parameters across 60 discipline/category tables) + tables 0.0 / 1.2 / 1.3 / 1.4 / 3.1 / 3.2 / 4.1 / 4.3 / 4.4 / 4.5 / 4.6 / 4.7 / 4.10 · centers from the WMO Common Code Tables · local tables for ECMWF, DWD and NCEP | n/a | n/a |
 | Tabular metadata viewer | ✅ | ✅ (sections 0 to 4) | ✅ | ❌ |
-| Value decoding | ✅ | ✅ see [GRIB2 packing modes](https://github.com/D0ubleD0uble/fieldglass#grib2-packing-modes) | ✅ classic ([CDF-1](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#classic_format_spec)/[2](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#offset_format_spec)/[5](https://parallel-netcdf.github.io/doc/c-reference/pnetcdf-c/CDF_002d5-file-format-specification.html)) + [NetCDF-4](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#netcdf_4_spec) / [HDF5](https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html) (contiguous, compact, and chunked storage with deflate / shuffle / fletcher32 / zstd / szip) | ✅ [v2](https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html) and [v3](https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html), [sharded](https://zarr-specs.readthedocs.io/en/latest/v3/codecs/sharding-indexed/index.html) or not, with blosc / gzip / zlib / zstd / LZ4, the byte and bit transposes, and v2's numcodecs `fixedscaleoffset` filter |
+| Value decoding | ✅ | ✅ see [GRIB2 packing modes](https://github.com/openfieldglass/fieldglass#grib2-packing-modes) | ✅ classic ([CDF-1](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#classic_format_spec)/[2](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#offset_format_spec)/[5](https://parallel-netcdf.github.io/doc/c-reference/pnetcdf-c/CDF_002d5-file-format-specification.html)) + [NetCDF-4](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#netcdf_4_spec) / [HDF5](https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html) (contiguous, compact, and chunked storage with deflate / shuffle / fletcher32 / zstd / szip) | ✅ [v2](https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html) and [v3](https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html), [sharded](https://zarr-specs.readthedocs.io/en/latest/v3/codecs/sharding-indexed/index.html) or not, with blosc / gzip / zlib / zstd / LZ4, the byte and bit transposes, and v2's numcodecs `fixedscaleoffset` filter |
 | Metadata editing | ❌ | ❌ | ❌ | ❌ |
 | 2-D grid rendering with colormap | ✅ | ✅ any decodable message (see decoding row) | ✅ regular lat/lon (classic + NetCDF-4 / HDF5), WRF, GOES geostationary, curvilinear (ocean tripolar, satellite swath) | ✅ as NetCDF |
 | Render-panel projection picker (8 targets) | ✅ | ✅ (any decodable message) | ✅ regular lat/lon + WRF / GOES geostationary + curvilinear | ✅ as NetCDF |
@@ -337,7 +337,7 @@ Search for "Fieldglass" in the Extensions view and install it from the
 [Marketplace](https://marketplace.visualstudio.com/items?itemName=fieldglass.fieldglass).
 
 To install a particular release by hand, download the `.vsix` for your
-platform from the [releases page](https://github.com/D0ubleD0uble/fieldglass/releases/latest).
+platform from the [releases page](https://github.com/openfieldglass/fieldglass/releases/latest).
 There's one for each supported platform, named like
 `fieldglass-linux-x64-x.y.z.vsix`:
 
@@ -393,11 +393,11 @@ which is in the public domain.
 ## More
 
 Fieldglass is open source, under MIT or Apache-2.0 at your option. The
-[project page](https://github.com/D0ubleD0uble/fieldglass) has the Rust crates
+[project page](https://github.com/openfieldglass/fieldglass) has the Rust crates
 and the browser package the extension is built on, the
-[changelog](https://github.com/D0ubleD0uble/fieldglass/blob/master/CHANGELOG.md),
-the [roadmap](https://github.com/D0ubleD0uble/fieldglass/blob/master/ROADMAP.md),
-and the place to [report a problem](https://github.com/D0ubleD0uble/fieldglass/issues).
+[changelog](https://github.com/openfieldglass/fieldglass/blob/master/CHANGELOG.md),
+the [roadmap](https://github.com/openfieldglass/fieldglass/blob/master/ROADMAP.md),
+and the place to [report a problem](https://github.com/openfieldglass/fieldglass/issues).
 
 ## AI disclosure
 

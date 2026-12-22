@@ -1,17 +1,17 @@
 # 0004 — NetCDF projected-grid geolocation (WRF, GOES) and the geostationary projector
 
 **Status:** Accepted (2026-06-20). Scopes
-[#168](https://github.com/D0ubleD0uble/fieldglass/issues/168) and resolves the
+[#168](https://github.com/openfieldglass/fieldglass/issues/168) and resolves the
 source-raster-vs-full-geo question left open after decision
 [0002](0002-netcdf-slice-selection-and-rendering.md).
 
 **Amended (2026-08-25):** **Model B is implemented; this deferral is spent.**
 This record defers Model B partly because "the corpus contains no tripolar/swath
 file", which was true when it was written.
-[#444](https://github.com/D0ubleD0uble/fieldglass/issues/444) committed one of
+[#444](https://github.com/openfieldglass/fieldglass/issues/444) committed one of
 each — `rtofs_tripolar_arctic.nc` (an RTOFS window centered on the bipolar Arctic
 fold) and `mirs_swath_n21.nc` (a NOAA-21 MiRS window crossing the antimeridian
-at 85 °S) — and [#445](https://github.com/D0ubleD0uble/fieldglass/issues/445)
+at 85 °S) — and [#445](https://github.com/openfieldglass/fieldglass/issues/445)
 built the geolocation on them.
 
 It is not the "forward scatter into the target raster" this record sketches. The
@@ -24,7 +24,7 @@ special cases. Such a grid answers with a cell rather than a position inside one
 so it reports `GridResampling::NearestOnly` and the warp downgrades a bilinear
 request rather than blending across a fold.
 
-[#218](https://github.com/D0ubleD0uble/fieldglass/issues/218) closed the last
+[#218](https://github.com/openfieldglass/fieldglass/issues/218) closed the last
 mile: a Model-B grid has no 1-D coordinate variable, so the slice picker had
 nothing to pre-select its image axes from and fell back to a variable's first
 two dimensions — which on an ocean field shaped `(time, Y, X)` is the time axis.
@@ -37,12 +37,12 @@ lookup is a fallback for grids that do not, not a replacement for one that does.
 
 **Amended (2026-07-04):** The non-Lambert WRF `MAP_PROJ` variants listed under
 "Out of scope / deferred" shipped in
-[#220](https://github.com/D0ubleD0uble/fieldglass/issues/220): polar
+[#220](https://github.com/openfieldglass/fieldglass/issues/220): polar
 stereographic (`MAP_PROJ = 2`) and Mercator (`3`) now resolve through the same
 global-attribute reader onto the existing projectors.
 
 **Amended (2026-07-06):** *Unrotated* lat-lon (`MAP_PROJ = 6`, `POLE_LAT = 90`)
-shipped in [#226](https://github.com/D0ubleD0uble/fieldglass/issues/226). An
+shipped in [#226](https://github.com/openfieldglass/fieldglass/issues/226). An
 unrotated domain is a plain rectilinear geographic grid — WRF's Cassini
 transform reduces to `olat = rlat`, `olon = rlon − const` when the computational
 pole coincides with the geographic pole — so it is corner-pinned from the true
@@ -55,7 +55,7 @@ longitude offset, the pole-parameter definitions are inconsistent between WRF's
 code and docs, and WPS has a known double-`stand_lon` rotation bug), so
 synthesizing a rotated-pole grid would risk mis-georeferencing. A rotated domain
 whose 2-D `XLAT`/`XLONG` arrays are used *directly* is the Model-B curvilinear
-path ([#218](https://github.com/D0ubleD0uble/fieldglass/issues/218)).
+path ([#218](https://github.com/openfieldglass/fieldglass/issues/218)).
 
 ## Context
 

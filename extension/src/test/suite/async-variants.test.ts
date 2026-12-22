@@ -1,0 +1,483 @@
+// The addon's `*Async` methods (#1085), through the real built `.node`.
+//
+// Each long call has a twin that takes its arguments and then
+// `{ signal }`, runs as a napi AsyncTask on a libuv pool thread, and resolves
+// to what the synchronous call returns. The host's thread keeps running while
+// one works; a signal already aborted rejects at once with its reason and
+// starts nothing; an abort while it runs stops the work at its next row and
+// rejects with the reason; a refusal rejects with the error the synchronous
+// call throws.
+//
+// No `vscode`: this file also runs under plain mocha against `bin/`
+// (`npx mocha --ui tdd out/test/suite/async-variants.test.js`).
+
+import * as assert from "assert";
+import { getEventListeners } from "events";
+import * as fs from "fs";
+import * as path from "path";
+
+import type { CombinedLines, FieldglassNative, Handle, RenderOptions, VectorPair } from "../../native";
+import { nativeModulePath } from "../../native-path";
+
+const EXTENSION = path.join(__dirname, "..", "..", "..");
+const fixture = (name: string) => fs.readFileSync(path.join(EXTENSION, "src", "test", "fixtures", name));
+const BUFR = (name: string) =>
+  fs.readFileSync(path.join(EXTENSION, "..", "crates", "fieldglass-bufr", "tests", "fixtures", name));
+/** 104,000 station reports: the compressed SYNOP fixture 8,000 times over. */
+const MANY_STATIONS = () => Buffer.concat(Array.from({ length: 8000 }, () => BUFR("synop_compressed.bufr")));
+const TEMPERATURE = { descriptor: 12101, rank: 1 };
+const NBM = () =>
+  fs.readFileSync(path.join(EXTENSION, "..", "crates", "fieldglass", "tests", "fixtures", "nbm_core_co_apcp.grib2"));
+
+/** The whole NBM field reprojected onto a world map: about a second. */
+const SLOW: RenderOptions = { projection: "mollweide", resampling: "bilinear", orientation: "north_up" } as RenderOptions;
+const QUICK: RenderOptions = { projection: "source", resampling: "nearest", orientation: "north_up" } as RenderOptions;
+
+function addon(): FieldglassNative {
+  // The path is built from a closed set of platform and arch tokens.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports, security/detect-non-literal-require
+  return require(nativeModulePath()) as FieldglassNative;
+}
+
+/** How a promise ended, without throwing. */
+async function outcome<T>(p: Promise<T>): Promise<{ value?: T; err?: unknown }> {
+  try {
+    return { value: await p };
+  } catch (err) {
+    return { err };
+  }
+}
+
+/** What `call` throws. */
+function thrown(call: () => unknown): Error & Record<string, unknown> {
+  try {
+    call();
+  } catch (e) {
+    return e as Error & Record<string, unknown>;
+  }
+  return assert.fail("the synchronous call throws");
+}
+
+/** The longest the host's thread went without running a 10 ms timer while
+ *  `during` ran, and how long `during` took. */
+async function hostGaps(during: () => Promise<unknown>): Promise<{ longestGapMs: number; tookMs: number }> {
+  let last = performance.now();
+  let longestGapMs = 0;
+  const timer = setInterval(() => {
+    const now = performance.now();
+    longestGapMs = Math.max(longestGapMs, now - last);
+    last = now;
+  }, 10);
+  const start = performance.now();
+  try {
+    await during();
+  } finally {
+    clearInterval(timer);
+  }
+  // A synchronous call holds the thread to its end, so the gap still open
+  // when it returns counts as well.
+  longestGapMs = Math.max(longestGapMs, performance.now() - last);
+  return { longestGapMs, tookMs: performance.now() - start };
+}
+
+const coded = (code: string) => (e: unknown) => (e as { code?: unknown }).code === code;
+
+suite("The *Async methods on the real addon (#1085)", function () {
+  this.timeout(120_000);
+
+  test("the host's thread keeps running while renderGridAsync draws for a second", async () => {
+    const native = addon();
+    const blocking = native.open(NBM());
+    const sync = await hostGaps(async () => blocking.renderGrid(0, SLOW));
+    blocking.close();
+    const handle = native.open(NBM());
+    try {
+      const off = await hostGaps(() => handle.renderGridAsync(0, SLOW));
+      console.log(
+        `[#1085] NBM Mollweide render: renderGrid ${sync.tookMs.toFixed(0)} ms, host held ${sync.longestGapMs.toFixed(0)} ms; ` +
+          `renderGridAsync ${off.tookMs.toFixed(0)} ms, longest host gap ${off.longestGapMs.toFixed(0)} ms`,
+      );
+      assert.ok(sync.longestGapMs > 400, `the synchronous render holds the thread (${sync.longestGapMs.toFixed(0)} ms)`);
+      assert.ok(
+        off.longestGapMs < Math.min(250, off.tookMs / 2),
+        `the host's thread was held ${off.longestGapMs.toFixed(0)} ms of a ${off.tookMs.toFixed(0)} ms render`,
+      );
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("the host's thread keeps running while decodeAsync decodes 3.7 million points", async () => {
+    const native = addon();
+    const blocking = native.open(NBM());
+    const sync = await hostGaps(async () => blocking.decode(0, { dtype: "f64" }));
+    blocking.close();
+    const handle = native.open(NBM());
+    try {
+      let grid: { ni: number; nj: number } | undefined;
+      const off = await hostGaps(async () => (grid = await handle.decodeAsync(0, { dtype: "f64" })));
+      console.log(
+        `[#1085] NBM decode: decode ${sync.tookMs.toFixed(0)} ms, host held ${sync.longestGapMs.toFixed(0)} ms; ` +
+          `decodeAsync ${off.tookMs.toFixed(0)} ms, longest host gap ${off.longestGapMs.toFixed(0)} ms`,
+      );
+      assert.strictEqual(grid!.ni * grid!.nj, 2345 * 1597);
+      assert.ok(sync.longestGapMs > 50, `the synchronous decode holds the thread (${sync.longestGapMs.toFixed(0)} ms)`);
+      assert.ok(
+        off.longestGapMs < sync.longestGapMs / 2,
+        `the host's thread was held ${off.longestGapMs.toFixed(0)} ms, against ${sync.longestGapMs.toFixed(0)} ms synchronously`,
+      );
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("each *Async method answers as its synchronous call does", async () => {
+    const native = addon();
+    const grib = native.open(fixture("regular_latlon_surface.grib2"));
+    const netcdf = native.open(fixture("ersst_v5_187001_cdf1.nc"));
+    try {
+      const sst = netcdf.variables()[0];
+      const held = (skip: number[]) =>
+        Object.fromEntries(sst.dims.filter((_, i) => !skip.includes(i)).map((d) => [d.name, { index: 0 }]));
+      const slice = { variable: sst.index, yDim: 2, xDim: 3, selection: held([2, 3]) };
+      const line = { variable: sst.index, alongDim: 3, selection: held([3]) };
+      const combined: CombinedLines = { a: line, b: line, op: "a_minus_b", readB: "along" };
+      const pair = { u: 0, v: 0, spacing: 8, componentFrame: "grid_relative" } as unknown as VectorPair;
+      const lines = { latlon: Float64Array.of(40, -100, 45, -90, 50, -80), ringLengths: Uint32Array.of(3) };
+      const stats = grib.decode(0).stats;
+      const pairs: [string, () => unknown, () => Promise<unknown>][] = [
+        ["decode", () => grib.decode(0, { dtype: "f32" }), () => grib.decodeAsync(0, { dtype: "f32" })],
+        ["decodeSlice", () => netcdf.decodeSlice(slice), () => netcdf.decodeSliceAsync(slice)],
+        ["decodeLine", () => netcdf.decodeLine(line), () => netcdf.decodeLineAsync(line)],
+        ["decodeLineCombined", () => netcdf.decodeLineCombined(combined), () => netcdf.decodeLineCombinedAsync(combined)],
+        ["renderGrid", () => grib.renderGrid(0, SLOW), () => grib.renderGridAsync(0, SLOW)],
+        ["renderGrid (a slice)", () => netcdf.renderGrid(slice, QUICK), () => netcdf.renderGridAsync(slice, QUICK)],
+        ["projectOverlay", () => grib.projectOverlay(0, SLOW, lines), () => grib.projectOverlayAsync(0, SLOW, lines)],
+        ["projectContours", () => grib.projectContours(0, QUICK), () => grib.projectContoursAsync(0, QUICK)],
+        [
+          "projectContours (spaced)",
+          () => grib.projectContours(0, QUICK, { interval: 5 }),
+          () => grib.projectContoursAsync(0, QUICK, { interval: 5 }),
+        ],
+        ["projectVectors", () => grib.projectVectors(pair, QUICK), () => grib.projectVectorsAsync(pair, QUICK)],
+        ["probePixel", () => grib.probePixel(0, QUICK, 3, 2), () => grib.probePixelAsync(0, QUICK, 3, 2)],
+        ["probePixel (off the raster)", () => grib.probePixel(0, QUICK, 1e6, 1e6), () => grib.probePixelAsync(0, QUICK, 1e6, 1e6)],
+        ["zonalMean", () => grib.zonalMean(0), () => grib.zonalMeanAsync(0)],
+        ["exportCsv", () => grib.exportCsv(0, "long"), () => grib.exportCsvAsync(0, "long")],
+      ];
+      for (const [name, sync, async] of pairs) {
+        const want = sync();
+        const got = await async();
+        assert.deepStrictEqual(got, want, name);
+      }
+      // A class: compared by what it says.
+      const display = grib.decodeDisplay(0);
+      const displayAsync = await grib.decodeDisplayAsync(0);
+      assert.deepStrictEqual(
+        [displayAsync.reduction(), displayAsync.ni(), displayAsync.nj(), displayAsync.grid()],
+        [display.reduction(), display.ni(), display.nj(), display.grid()],
+        "decodeDisplay",
+      );
+      assert.deepStrictEqual(
+        await grib.renderDisplayGridAsync(displayAsync, stats, QUICK),
+        grib.renderDisplayGrid(display, stats, QUICK),
+        "renderDisplayGrid",
+      );
+      // The grid is copied when the call is made: closing it while the call
+      // runs takes nothing from the call.
+      const running = grib.renderDisplayGridAsync(displayAsync, stats, QUICK);
+      displayAsync.close();
+      assert.ok((await running).width > 0, "the copy draws");
+      await assert.rejects(grib.renderDisplayGridAsync(displayAsync, stats, QUICK), coded("closed"), "a closed grid");
+      display.close();
+    } finally {
+      grib.close();
+      netcdf.close();
+    }
+  });
+
+  test("the BUFR reads and the station map answer as their synchronous calls do", async () => {
+    const native = addon();
+    const bufr = native.open(BUFR("synop_compressed.bufr"));
+    try {
+      const points = bufr.points({ element: TEMPERATURE });
+      const at = {
+        lat: Float64Array.from(points.lat),
+        lon: Float64Array.from(points.lon),
+        values: Float64Array.from(points.values.data as ArrayLike<number>),
+      };
+      const lines = { latlon: Float64Array.of(40, -100, 45, -90, 50, -80), ringLengths: Uint32Array.of(3) };
+      const pairs: [string, () => unknown, () => Promise<unknown>][] = [
+        ["reportMessages", () => bufr.reportMessages(), () => bufr.reportMessagesAsync()],
+        ["report", () => bufr.report(0, 2), () => bufr.reportAsync(0, 2)],
+        ["reportElements", () => bufr.reportElements(), () => bufr.reportElementsAsync()],
+        ["featureTypes", () => bufr.featureTypes(), () => bufr.featureTypesAsync()],
+        ["points", () => bufr.points({ element: TEMPERATURE }), () => bufr.pointsAsync({ element: TEMPERATURE })],
+        ["pointsMap", () => native.pointsMap(at, QUICK), () => native.pointsMapAsync(at, QUICK)],
+        [
+          "projectPointsOverlay",
+          () => native.projectPointsOverlay(at, SLOW, lines),
+          () => native.projectPointsOverlayAsync(at, SLOW, lines),
+        ],
+      ];
+      for (const [name, sync, async] of pairs) {
+        const want = sync();
+        const got = await async();
+        assert.deepStrictEqual(got, want, name);
+      }
+      // The points are copied when the call is made.
+      const before = native.pointsMap(at, QUICK);
+      const running = native.pointsMapAsync(at, QUICK);
+      at.values.fill(NaN);
+      assert.deepStrictEqual(await running, before, "drawn from the copy");
+      // Refusals reject with what the synchronous call throws.
+      const past = thrown(() => bufr.report(99, 0));
+      await assert.rejects(bufr.reportAsync(99, 0), (e: unknown) => {
+        assert.deepStrictEqual({ ...(e as object), message: (e as Error).message }, { ...past, message: past.message });
+        return true;
+      });
+      const uneven = thrown(() => native.pointsMap({ ...at, lat: at.lat.subarray(1) }, QUICK));
+      await assert.rejects(native.pointsMapAsync({ ...at, lat: at.lat.subarray(1) }, QUICK), coded(String(uneven.code)));
+      // A signal already aborted starts nothing, the module functions too.
+      const stop = AbortSignal.abort("gone");
+      for (const call of [
+        () => bufr.reportElementsAsync({ signal: stop }),
+        () => bufr.pointsAsync({ element: TEMPERATURE }, { signal: stop }),
+        () => native.pointsMapAsync(at, QUICK, { signal: stop }),
+        () => native.projectPointsOverlayAsync(at, QUICK, lines, { signal: stop }),
+      ]) {
+        await assert.rejects(call(), (e: unknown) => e === "gone");
+      }
+    } finally {
+      bufr.close();
+    }
+  });
+
+  test("104,000 reports: the host's thread keeps running, and an abort stops the read at its next message", async () => {
+    const native = addon();
+    const bufr = native.open(MANY_STATIONS());
+    try {
+      const sync = performance.now();
+      const want = bufr.reportElements();
+      const syncMs = performance.now() - sync;
+      let got: unknown;
+      const read = await hostGaps(async () => {
+        got = await bufr.reportElementsAsync();
+      });
+      assert.deepStrictEqual(got, want);
+      console.log(
+        `      reportElements on 104k reports: sync ${syncMs.toFixed(0)} ms; ` +
+          `async ${read.tookMs.toFixed(0)} ms, longest host gap ${read.longestGapMs.toFixed(0)} ms`,
+      );
+      assert.ok(read.longestGapMs < Math.max(250, syncMs / 4), `the host ran every ${read.longestGapMs} ms`);
+
+      const controller = new AbortController();
+      const start = performance.now();
+      const running = outcome(bufr.reportElementsAsync({ signal: controller.signal }));
+      setTimeout(() => controller.abort("closed the page"), 20);
+      const { err } = await running;
+      const stoppedMs = performance.now() - start;
+      assert.strictEqual(err, "closed the page");
+      // The promise settles once the work on the pool thread has returned,
+      // so an early rejection is the read stopping at its next message
+      // rather than running through the whole file.
+      console.log(`      aborted after 20 ms: rejected at ${stoppedMs.toFixed(0)} ms`);
+      assert.ok(stoppedMs < read.tookMs / 2, `the read stopped: rejected at ${stoppedMs} ms of ${read.tookMs}`);
+
+      // `points` stops the same way.
+      const whole = performance.now();
+      await bufr.pointsAsync({ element: TEMPERATURE });
+      const wholeMs = performance.now() - whole;
+      const stop = new AbortController();
+      const at = performance.now();
+      const reading = outcome(bufr.pointsAsync({ element: TEMPERATURE }, { signal: stop.signal }));
+      setTimeout(() => stop.abort("closed the page"), 20);
+      assert.strictEqual((await reading).err, "closed the page");
+      const pointsMs = performance.now() - at;
+      console.log(`      points: whole ${wholeMs.toFixed(0)} ms; aborted after 20 ms, rejected at ${pointsMs.toFixed(0)} ms`);
+      assert.ok(pointsMs < wholeMs / 2, `the points read stopped: rejected at ${pointsMs} ms of ${wholeMs}`);
+    } finally {
+      bufr.close();
+    }
+  });
+
+  test("a refusal rejects, rather than throws, with the error the synchronous call throws", async () => {
+    const native = addon();
+    const grib = native.open(fixture("regular_latlon_surface.grib2"));
+    try {
+      const refusals: [() => unknown, () => Promise<unknown>][] = [
+        [() => grib.renderGrid(99, QUICK), () => grib.renderGridAsync(99, QUICK)],
+        [() => grib.decode(0, { dType: "f32" } as never), () => grib.decodeAsync(0, { dType: "f32" } as never)],
+        [() => grib.decodeSlice({ variable: 0, yDim: 0, xDim: 1, selection: {} }), () => grib.decodeSliceAsync({ variable: 0, yDim: 0, xDim: 1, selection: {} })],
+        [() => grib.exportCsv(0, "matirx" as "matrix"), () => grib.exportCsvAsync(0, "matirx" as "matrix")],
+        [() => grib.renderGrid(0, { projection: "nope" } as never), () => grib.renderGridAsync(0, { projection: "nope" } as never)],
+      ];
+      for (const [sync, async] of refusals) {
+        const here = thrown(sync);
+        let promise: Promise<unknown> | undefined;
+        assert.doesNotThrow(() => (promise = async()), `${here.message}: rejects rather than throws`);
+        const there = (await outcome(promise!)).err as Error & Record<string, unknown>;
+        assert.ok(there instanceof Error, `${here.message}: rejected with an Error`);
+        assert.deepStrictEqual(Object.keys(there).sort(), Object.keys(here).sort(), `${here.message}: the same own keys`);
+        for (const key of ["name", "message", "code", "location", "detail", "help", "rangeRefusal"]) {
+          assert.deepStrictEqual(there[key], here[key], `${here.message}: ${key}`);
+        }
+      }
+      // The asynchronous options themselves.
+      for (const bad of [{ signal: 3 }, { signal: {} }, { sinal: new AbortController().signal }, 7]) {
+        await assert.rejects(grib.renderGridAsync(0, QUICK, bad as never), coded("invalid_option"), JSON.stringify(bad));
+      }
+      for (const fine of [undefined, null, {}, { signal: undefined }, { signal: null }]) {
+        assert.ok((await grib.renderGridAsync(0, QUICK, fine as never)).width > 0, String(fine));
+      }
+    } finally {
+      grib.close();
+    }
+  });
+
+  test("a signal already aborted rejects at once with its reason, and nothing starts", async () => {
+    const native = addon();
+    const handle = native.open(NBM());
+    try {
+      for (const reason of [new Error("stop"), "a string reason", undefined]) {
+        const signal = AbortSignal.abort(reason);
+        const start = performance.now();
+        const { err } = await outcome(handle.renderGridAsync(0, SLOW, { signal }));
+        const took = performance.now() - start;
+        assert.strictEqual(err, signal.reason, "rejected with signal.reason itself");
+        // The map takes about a second; nothing of it ran.
+        assert.ok(took < 50, `rejected at once: ${took.toFixed(1)} ms`);
+        assert.strictEqual(getEventListeners(signal, "abort").length, 0, "no listener is left on it");
+      }
+      // Before the handle is checked too: a closed handle rejects with the reason.
+      const closed = native.open(fixture("regular_latlon_surface.grib2"));
+      closed.close();
+      const signal = AbortSignal.abort("first");
+      assert.strictEqual((await outcome(closed.decodeAsync(0, null, { signal }))).err, "first");
+      await assert.rejects(closed.decodeAsync(0), coded("closed"), "a closed handle rejects with `closed`");
+      // And before the arguments are read: a refusal does not win.
+      assert.strictEqual((await outcome(handle.decodeAsync(0, { dType: "f32" } as never, { signal }))).err, "first");
+      assert.strictEqual((await outcome(handle.renderGridAsync(99, QUICK, { signal }))).err, "first");
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("an abort while the work runs stops it at its next row and rejects with the reason", async () => {
+    const native = addon();
+    const handle = native.open(NBM());
+    try {
+      const controller = new AbortController();
+      const reason = new Error("canceled by the test");
+      const start = performance.now();
+      const running = handle.renderGridAsync(0, SLOW, { signal: controller.signal });
+      assert.strictEqual(getEventListeners(controller.signal, "abort").length, 1, "the call listens while it runs");
+      setTimeout(() => controller.abort(reason), 100);
+      const { value, err } = await outcome(running);
+      const took = performance.now() - start;
+      console.log(`[#1085] an abort 100 ms into the NBM render settled the call ${took.toFixed(0)} ms in`);
+      assert.strictEqual(value, undefined, "not answered");
+      assert.strictEqual(err, reason, "rejected with signal.reason itself");
+      // The whole map takes about a second; stopped, it settles soon after the abort.
+      assert.ok(took < 600, `stopped, not drawn to the end: ${took.toFixed(0)} ms`);
+      assert.strictEqual(getEventListeners(controller.signal, "abort").length, 0, "the listener is removed");
+      // The handle draws as before.
+      assert.ok((await handle.renderGridAsync(0, QUICK)).width > 0);
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("an abort right after the call returns rejects with the reason, and the map is not drawn to the end", async () => {
+    const native = addon();
+    const handle = native.open(NBM());
+    try {
+      // The whole map, for the bound below: the same handle, so the abort
+      // below is not timed against a decode this one paid for.
+      const wholeStart = performance.now();
+      assert.ok((await handle.renderGridAsync(0, SLOW)).width > 0);
+      const wholeMs = performance.now() - wholeStart;
+      const controller = new AbortController();
+      const reason = new Error("canceled at once");
+      const start = performance.now();
+      const running = handle.renderGridAsync(0, SLOW, { signal: controller.signal });
+      controller.abort(reason);
+      const { value, err } = await outcome(running);
+      const took = performance.now() - start;
+      console.log(`[#2261] whole map ${wholeMs.toFixed(0)} ms; aborted at once, settled ${took.toFixed(0)} ms in`);
+      assert.strictEqual(value, undefined, "not answered");
+      assert.strictEqual(err, reason, "rejected with signal.reason itself");
+      assert.ok(took < wholeMs / 2, `stopped, not drawn to the end: ${took.toFixed(0)} ms of ${wholeMs.toFixed(0)}`);
+      assert.strictEqual(getEventListeners(controller.signal, "abort").length, 0, "the listener is removed");
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("the arguments are read when the call is made: a change afterwards is not seen, and a getter's throw is thrown", async () => {
+    const native = addon();
+    const grib = native.open(fixture("regular_latlon_surface.grib2"));
+    try {
+      const options: Record<string, unknown> = { ...QUICK };
+      const drawing = grib.renderGridAsync(0, options as unknown as RenderOptions);
+      options.projection = "nope";
+      options.bogus = 1;
+      assert.ok((await drawing).width > 0, "drawn with the options as they were");
+      const decodeOptions: Record<string, unknown> = {};
+      const decoding = grib.decodeAsync(0, decodeOptions as never);
+      decodeOptions.dType = "f32";
+      assert.ok((await decoding).values.length > 0, "decoded with the options as they were");
+      // An exception the caller's own getter throws while the arguments are
+      // read is thrown, not turned into a rejection.
+      const mine = new Error("my getter");
+      assert.throws(
+        () => grib.decodeAsync(0, { get dType() { throw mine; } } as never),
+        (e: unknown) => e === mine,
+      );
+    } finally {
+      grib.close();
+    }
+  });
+
+  test("an abort after the call settled changes nothing, and the caller's onabort is left alone", async () => {
+    const native = addon();
+    const handle = native.open(fixture("regular_latlon_surface.grib2"));
+    try {
+      const controller = new AbortController();
+      let fired = 0;
+      const onabort = () => (fired += 1);
+      controller.signal.onabort = onabort;
+      // `onabort` counts as one listener.
+      const before = getEventListeners(controller.signal, "abort").length;
+      // One signal for many calls, as a panel keeps one per view.
+      for (let i = 0; i < 3; i++) {
+        assert.ok((await handle.renderGridAsync(0, QUICK, { signal: controller.signal })).width > 0);
+      }
+      assert.strictEqual(getEventListeners(controller.signal, "abort").length, before, "no call left a listener");
+      controller.abort();
+      assert.strictEqual(controller.signal.onabort, onabort, "onabort is the caller's");
+      assert.strictEqual(fired, 1);
+    } finally {
+      handle.close();
+    }
+  });
+
+  for (const how of ["close()", "[Symbol.dispose]()"] as const) {
+    test(`${how} while an *Async call runs: the call settles with its answer, and later calls reject`, async () => {
+      const native = addon();
+      const handle: Handle = native.open(NBM());
+      const dispose = (handle as unknown as Record<symbol, (() => void) | undefined>)[Symbol.dispose];
+      if (how === "[Symbol.dispose]()" && dispose === undefined) {
+        handle.close();
+        return; // a runtime with no `Symbol.dispose`: `close()` covers it
+      }
+      const running = handle.renderGridAsync(0, SLOW);
+      assert.doesNotThrow(() => (how === "close()" ? handle.close() : dispose!.call(handle)));
+      const grid = await running;
+      assert.ok(grid.width > 0 && grid.rgba.length === grid.width * grid.height * 4, "the call in flight draws its map");
+      let later: Promise<unknown> | undefined;
+      assert.doesNotThrow(() => (later = handle.decodeAsync(0)), "a later call rejects rather than throws");
+      await assert.rejects(later!, coded("closed"));
+    });
+  }
+});

@@ -1,6 +1,28 @@
 {
   "rules": [
     {
+      "id": "fieldglass.grib2.outside-message",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, regulation 92.1.2: a message begins with GRIB and ends with 7777",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "Reader limit, not a GRIB2 rule: bytes outside an edition-2 message, such as a bulletin header, padding or a message of another edition, are not read"
+    },
+    {
+      "id": "fieldglass.grib2.point-limit",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, Section 3, octets 7-10: number of data points",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "Reader limit, not a GRIB2 rule: this reader decodes a grid of at most 67,108,864 points, where GRIB2 states a count in four octets"
+    },
+    {
       "id": "fieldglass.tiff.ifd-limit",
       "references": [
         {
@@ -43,6 +65,263 @@
         }
       ],
       "title": "The GeoKey directory's keys are sorted in ascending order by key"
+    },
+    {
+      "id": "grib2.bitmap.length",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, Section 6, octets 7 onward: the bit map, one bit per data point",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        },
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 6.0, bit map indicator",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_6_0_CodeTable_en.csv"
+        }
+      ],
+      "title": "Section 6's bit map holds one bit for each data point of Section 3"
+    },
+    {
+      "id": "grib2.bitmap.previous",
+      "references": [
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 6.0, bit map indicator",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_6_0_CodeTable_en.csv"
+        },
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, code form, Note 4: sequences of sections 2 to 7, 3 to 7 or 4 to 7 may repeat, each section present and in order",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "Bit-map indicator 254 applies a bit map defined earlier in the same message, for a grid of as many points"
+    },
+    {
+      "id": "grib2.code-table.value",
+      "references": [
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "WMO GRIB2 code and flag tables (Code Tables 3.8, 3.11, 3.12, 3.25, 5.4, 5.5, 5.6, 5.7 and 5.25, Flag Table 3.13)",
+          "url": "https://github.com/wmo-im/GRIB2/tree/v37"
+        },
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, regulation 92.1.4: all bits set to 1 code a value as missing",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "A coded value other than a template number, where the decode needs it, is one its code table defines: neither reserved in the tables version Section 1 states nor coded missing"
+    },
+    {
+      "id": "grib2.data.count",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, Section 5, octets 6-9: number of data points where one or more values are specified in Section 7",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "Section 5 octets 6-9, its number of values, count the points Section 7 carries: those the bit map sets, or every point of Section 3 when no bit map applies"
+    },
+    {
+      "id": "grib2.data.other",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, regulation 92.9.3: the data are packed by the method Section 5 identifies",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        },
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 5.0, data representation template number",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_5_0_CodeTable_en.csv"
+        }
+      ],
+      "title": "Any other check of Section 7, one no more specific rule names: the data are packed as Section 5's template says"
+    },
+    {
+      "id": "grib2.data.values",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, regulation 92.9.3: the data are packed by the method Section 5 identifies",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        },
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, Section 5, octets 6-9: number of data points where one or more values are specified in Section 7",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "Section 7's packed data decode to a value for every point the bit map sets, or for every point when no bit map applies"
+    },
+    {
+      "id": "grib2.grid.pl-sum",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, Section 3, octets 7-10: number of data points",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        },
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, Section 3, octets 11-12: the optional list of numbers of points",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        },
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 3.11, interpretation of list of numbers at end of section 3",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_3_11_CodeTable_en.csv"
+        }
+      ],
+      "title": "On a reduced grid, the numbers of points in the list at the end of Section 3 add up to its number of data points"
+    },
+    {
+      "id": "grib2.grid.point-count",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, Section 3, octets 7-10: number of data points",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        },
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 3.1, grid definition template number",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_3_1_CodeTable_en.csv"
+        }
+      ],
+      "title": "Section 3's number of data points equals the points its template defines: Ni x Nj, or 12 x Nside^2 for HEALPix"
+    },
+    {
+      "id": "grib2.message.edition",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, regulations 92.2.1 and 92.2.3: Section 0 is 16 octets and states the edition and the length of the whole message",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "Section 0 octet 8 states GRIB edition 2"
+    },
+    {
+      "id": "grib2.message.end-marker",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, regulation 92.10.1: Section 8 is the four octets 7777",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        },
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, regulation 92.1.2: a message begins with GRIB and ends with 7777",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "A message ends with the four octets 7777, where Section 0's length says it ends"
+    },
+    {
+      "id": "grib2.message.length",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, regulations 92.2.1 and 92.2.3: Section 0 is 16 octets and states the edition and the length of the whole message",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "Section 0 states the length of the whole message, at least its own 16 octets and Section 8's 4, and the message ends within the file"
+    },
+    {
+      "id": "grib2.section.length",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, regulations 92.3.1 and 92.3.2, applied to every section by 92.4.1 to 92.9.1: a section begins with its length in octets and its number",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "Each section states its length in its first four octets: at least its 5-octet header and the octets its template defines, and no further than the message, Section 7 ending where Section 8 begins"
+    },
+    {
+      "id": "grib2.section.order",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, code form, Note 3: the sections of a message and their order",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "The sections follow Section 0 in the order 1, 2 (optional), 3, 4, 5, 6, 7, then 8"
+    },
+    {
+      "id": "grib2.section.other",
+      "references": [
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 3.1, grid definition template number",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_3_1_CodeTable_en.csv"
+        },
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 4.0, product definition template number",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_4_0_CodeTable_en.csv"
+        },
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 5.0, data representation template number",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_5_0_CodeTable_en.csv"
+        },
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 6.0, bit map indicator",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_6_0_CodeTable_en.csv"
+        }
+      ],
+      "title": "Any other check of Sections 1 to 6, one no more specific rule names: each value a section states is one its template allows"
+    },
+    {
+      "id": "grib2.section.repeat",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, code form, Note 4: sequences of sections 2 to 7, 3 to 7 or 4 to 7 may repeat, each section present and in order",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "A repeat within a message is sections 2 to 7, 3 to 7 or 4 to 7, every section of it present and in order"
+    },
+    {
+      "id": "grib2.template.number",
+      "references": [
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 3.1, grid definition template number",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_3_1_CodeTable_en.csv"
+        },
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 4.0, product definition template number",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_4_0_CodeTable_en.csv"
+        },
+        {
+          "edition": "WMO GRIB2 code and flag tables, version 37",
+          "label": "Code Table 5.0, data representation template number",
+          "url": "https://github.com/wmo-im/GRIB2/blob/v37/GRIB2_CodeFlag_5_0_CodeTable_en.csv"
+        }
+      ],
+      "title": "The template number of Section 3, 4 or 5 is one Code Table 3.1, 4.0 or 5.0 defines, or one in its range for local use, in the tables version Section 1 states"
+    },
+    {
+      "id": "gts.message.start",
+      "references": [
+        {
+          "edition": "WMO-No. 386, Manual on the Global Telecommunication System, 2023 edition",
+          "label": "Part II, 2.3.3.3.1: the text of a bulletin in binary representation is one message, and starts with the CR CR LF that ends the heading, then the code indicator",
+          "url": "https://library.wmo.int/idurl/4/35800"
+        }
+      ],
+      "title": "A GRIB or BUFR message in a file starts at its first byte, or right after the WMO bulletin framing in front of it"
     },
     {
       "id": "tiff.colormap",

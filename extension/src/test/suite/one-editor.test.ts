@@ -20,7 +20,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import type { FieldglassEditorProvider } from "../../provider";
-import { NO_MESSAGE_HEADING, NO_VARIABLE_HEADING, PICK_FROM_LIST } from "../../render-panel";
+import { NO_MESSAGE_HEADING } from "../../render-panel";
 import {
   classicNetcdf,
   extensionPath,
@@ -131,8 +131,14 @@ async function openFile(p: FieldglassEditorProvider, name: string, bytes: Buffer
 
 /** Click the list's row for message `index` and wait for its answer. */
 async function pickMessage(panel: RealPanel, index: number): Promise<Msg> {
+  // The editor opens drawing its first field (#2293): a pick of it, before
+  // anything else is asked for, is that picture.
+  const shown = panel.sent.filter(drawnOrRefused).pop();
+  if (shown && shown.type === "gridReady" && shown.messageIndex === index) {
+    return shown;
+  }
   const from = panel.sent.length;
-  await panel.drive([{ selector: `#inventory button.inv-draw[data-message-index="${index}"]`, click: true }]);
+  await panel.drive([{ message: index }]);
   return panel.waitSent(drawnOrRefused, from, `message ${index} drawn`);
 }
 
@@ -158,7 +164,8 @@ suite("One editor per file: the list beside the map (#1055)", function () {
       assert.deepStrictEqual(inv.sections.map((s) => s.id), ["messages"]);
       assert.strictEqual(inv.rows.length, 2);
       // The drawable message is a button, marked as the field drawn.
-      assert.deepStrictEqual(inv.rows[0].button, { tag: "button", type: "button", message: "0", variable: null });
+      // A message in a group of its own is the group's row (#2293).
+      assert.deepStrictEqual(inv.rows[0].button, { tag: "button", type: "button", message: "0", variable: null, group: "0" });
       assert.strictEqual(inv.rows[0].current, true);
       assert.strictEqual(inv.cursor, "pointer", "a row looks clickable (#1525)");
       // The Bi-Fourier message says why it can't be drawn, in its row (#1525).
@@ -177,29 +184,27 @@ suite("One editor per file: the list beside the map (#1055)", function () {
     }
   });
 
-  test("a GRIB file of many fields opens on its list, and decodes nothing until one is picked", async () => {
+  test("a GRIB file of many fields opens on its list, then draws its first; a pick draws in place", async () => {
     const p = await provider();
     const renders = countRenders(p);
     const opened = await openFile(p, "many.grib2", Buffer.concat([field(0, 270), field(2, 5), field(3, 900)]));
     try {
+      // The list is up at once, and the first field is drawn after it, with
+      // no click (#2293, the owner's judgement of #1055).
       const first = await opened.panel.waitSent(drawnOrRefused, 0, "the first answer");
-      assert.strictEqual(first.type, "gridError");
-      assert.strictEqual(first.choose, true, "asked for a pick, not failed");
-      assert.strictEqual(first.error, PICK_FROM_LIST);
-      // Long enough for a render the page asked for to have started.
+      assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
+      assert.strictEqual(first.messageIndex, 0);
       await opened.panel.pageTimer(500);
-      assert.strictEqual(renders.count(), 0, "nothing decoded on open");
+      assert.strictEqual(renders.count(), 1, "one render on open, of the first field");
       let state = await opened.panel.drive([]);
-      assert.strictEqual(state.title, NO_MESSAGE_HEADING);
-      assert.strictEqual(state.status, PICK_FROM_LIST, "a plain status, not an error");
+      assert.notStrictEqual(state.title, NO_MESSAGE_HEADING);
       assert.ok(state.inventory, "the list is there");
-      assert.deepStrictEqual(state.inventory.rows.map((r) => r.current), [false, false, false]);
-      assert.strictEqual(state.inventory.openNewPanel?.shown, false, "nothing to open in a new panel");
+      assert.deepStrictEqual(state.inventory.rows.map((r) => r.current), [true, false, false]);
 
       const drawn = await pickMessage(opened.panel, 1);
       assert.strictEqual(drawn.type, "gridReady", `${drawn.error ?? ""}`);
       assert.strictEqual(drawn.messageIndex, 1);
-      assert.strictEqual(renders.count(), 1, "one render, of the message picked");
+      assert.strictEqual(renders.count(), 2, "one more render, of the message picked");
       state = await opened.panel.drive([]);
       assert.deepStrictEqual(state.inventory?.rows.map((r) => r.current), [false, true, false]);
       assert.notStrictEqual(state.title, NO_MESSAGE_HEADING);
@@ -417,8 +422,10 @@ suite("One editor per file: the list beside the map (#1055)", function () {
     const { panel } = opened;
     try {
       await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      // The editor opens drawing message 0 (#2293), written with V on the
+      // first message, as a page with no pair to start on is (#1843).
       await pickMessage(panel, 0);
-      assert.strictEqual((await panel.controls())["vector-field-v"], "1", "V starts on the first message that is not this one");
+      assert.strictEqual((await panel.controls())["vector-field-v"], "0", "V starts on the first message");
       let from = panel.sent.length;
       await panel.drive([{ id: "vector-field-v", value: "2" }, { id: "picker-colormap", value: "plasma" }]);
       await panel.waitSent((m) => isType("gridReady")(m) && m.options.colormap === "plasma", from, "drawn in plasma");
@@ -562,7 +569,7 @@ suite("One editor per file: the list beside the map (#1055)", function () {
     }
   });
 
-  test("a NetCDF file of many variables opens on an xarray-style list; a pick draws in place", async () => {
+  test("a NetCDF file of many variables opens on an xarray-style list, drawing its first; a pick draws in place", async () => {
     const p = await provider();
     const bytes = classicNetcdf(
       [["lat", 3], ["lon", 4]],
@@ -577,15 +584,13 @@ suite("One editor per file: the list beside the map (#1055)", function () {
     const opened = await openFile(p, "two.nc", bytes);
     const { panel } = opened;
     try {
+      // Its first variable is drawn once the list is up (#2293).
       const first = await panel.waitSent(drawnOrRefused, 0, "the first answer");
-      assert.strictEqual(first.type, "gridError");
-      assert.strictEqual(first.choose, true);
-      assert.strictEqual(first.error, PICK_FROM_LIST);
+      assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
       await panel.pageTimer(500);
-      assert.strictEqual(renders.count(), 0, "nothing decoded on open");
+      assert.strictEqual(renders.count(), 1, "one render on open, of the first variable");
       let state = await panel.drive([]);
-      assert.strictEqual(state.title, NO_VARIABLE_HEADING);
-      assert.strictEqual(state.status, PICK_FROM_LIST);
+      assert.strictEqual(state.sliceVariable, "t");
       const inv = state.inventory;
       assert.ok(inv);
       assert.deepStrictEqual(inv.sections.map((s) => s.title), ["Dimensions", "Coordinates", "Data variables"]);
@@ -667,7 +672,7 @@ suite("One editor per file: the list beside the map (#1055)", function () {
     }
   });
 
-  test("a Zarr store's page has the same list, and opens on it when it holds many variables", async () => {
+  test("a Zarr store's page has the same list, and opens drawing its first of many variables", async () => {
     const p = await provider();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-1055-"));
     const store = path.join(dir, "two.zarr");
@@ -692,8 +697,10 @@ suite("One editor per file: the list beside the map (#1055)", function () {
     const panel = await openReal(p, () => p.openZarrStore(vscode.Uri.file(store)));
     try {
       const first = await panel.waitSent(drawnOrRefused, 0, "the first answer");
-      assert.strictEqual(first.choose, true, `${first.error ?? ""}`);
-      assert.strictEqual(renders.count(), 0, "nothing decoded on open");
+      // Its first variable is drawn once the list is up (#2293).
+      assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
+      assert.strictEqual(String(first.slice.variableIndex), String((await panel.drive([])).inventory!.rows.find((r) => r.name === "a")!.button!.variable));
+      assert.strictEqual(renders.count(), 1, "one render on open, of the first variable");
       assert.strictEqual(panel.title(), "two.zarr", "the tab names the store");
       let state = await panel.drive([]);
       const inv = state.inventory;
@@ -750,7 +757,9 @@ suite("One editor per file: the list beside the map (#1055)", function () {
         await panel.drive([{ selector: `#inventory button.inv-draw[data-variable-index="${variable(name)}"]`, click: true }]);
         return panel.waitSent(drawnOrRefused, from, `${name} drawn`);
       };
-      await pickVariable("a");
+      // The editor opens drawing a, its first (#2293).
+      const opening = await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(String(opening.slice?.variableIndex), String(variable("a")), "a is drawn on open");
       let from = panel.sent.length;
       await panel.drive([
         { id: "picker-projection", value: "equirectangular" },

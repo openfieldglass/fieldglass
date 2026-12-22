@@ -26,13 +26,14 @@ import { nativeNotLoaded, reportProblem } from "./problems";
 
 export { nativeBinaryName } from "./native-path";
 
-import type { Addressing, AxisValues, ColorRange, ComponentFrame, DecodeOptions, DimensionInfo, DisplayDecodeOptions, Georef, GridSupport, LeftOutArray, LineRequest, MessageFilter, MessageInfo, MessageListing, PaletteDefault, PaletteSubject, Placement, ProbeProvenance, SliceRequest, SourceFormat, Stats, Unreadable, VariableInfo, VectorMismatch, VectorPairing, Vertical, ViewSpec } from "./api.generated";
+import type { Addressing, AxisValues, ColorRange, ComponentFrame, DecodeOptions, DimensionInfo, DisplayDecodeOptions, FeatureType, Finding, Georef, GridSupport, LeftOutArray, LineRequest, MessageFilter, MessageGroup, MessageInfo, MessageListing, PaletteDefault, PaletteSubject, Placement, PointFeatures, PointsRequest, ProbeProvenance, Report, ReportElements, ReportMessage, Rule, SliceRequest, SourceFormat, Stats, Unreadable, VariableInfo, VectorMismatch, VectorPairing, Vertical, ViewSpec } from "./api.generated";
 
 export type {
   Addressing,
   AxisValues,
   ColorRange,
   ComponentFrame,
+  Finding,
   Georef,
   GridSupport,
   Identification,
@@ -40,7 +41,12 @@ export type {
   LeftOutCause,
   KeyCondition,
   LineRequest,
+  GroupCell,
+  GroupDimension,
+  GroupDimensionKind,
+  GroupValue,
   MessageFilter,
+  MessageGroup,
   MessageInfo,
   MessageListing,
   ListedGrid,
@@ -52,6 +58,10 @@ export type {
   ProbeProvenance,
   ProbeSource,
   RangeRefusal,
+  Pick,
+  Selection,
+  Reference,
+  Rule,
   SliceRequest,
   SourceFormat,
   Unreadable,
@@ -265,7 +275,11 @@ export interface ParsedColorTable {
  *  the parameter each names (#1049), or `"unknown"` when a parameter has no
  *  name to read (#1142); the arrows are drawn either way. `componentFrame`
  *  is the frame they were drawn in: the one the pair states, a message by its
- *  flag and a variable by its `standard_name`, or the one asked for (#1048). */
+ *  flag and a variable by its `standard_name` or `GRIB_uvRelativeToGrid`,
+ *  the one WRF writes its winds in, or the one asked for (#1048, #2199).
+ *  `frameBasis` is what the pair's own frame rests on, whatever was asked
+ *  for, and `frameNote` what to say beside arrows whose frame the file does
+ *  not plainly state, `null` when there is nothing to say (#2199). */
 export interface ProjectedVectors {
   xy: Float64Array;
   segLengths: Uint32Array;
@@ -273,7 +287,15 @@ export interface ProjectedVectors {
   referenceLength: number | null;
   pairing: VectorPairing;
   componentFrame: ComponentFrame;
+  frameBasis: "stated" | "convention" | "repaired" | "unstated";
+  frameNote: string | null;
 }
+
+/** What a u/v pair's own frame rests on (#2199): the file states it, WRF's
+ *  convention gives it, an attribute stating it needed a repair, or nothing
+ *  states it. The panel offers a choice of frame for anything but
+ *  `"stated"`. */
+export type FrameBasis = ProjectedVectors["frameBasis"];
 
 export interface RenderedGrid {
   rgba: Uint8Array;
@@ -309,6 +331,36 @@ export interface RenderedGrid {
    *  (#637); for a combined map, the label either operand carries (#814).
    *  `null` for every other map. */
   truncation: SpectralTruncation | null;
+  /** The values drawn in brief, the whole field's and not the window's
+   *  (#1059), which the map's text for a screen reader is written from.
+   *  `null` when no grid point has a value, and for a display grid
+   *  ({@link Handle.renderDisplayGrid}), whose values are not the file's. */
+  summary: FieldSummary | null;
+}
+
+/** A field's values in brief (#1059): `fieldglass::render::FieldSummary`.
+ *  Only finite values count, and a reduced grid counts the points its file
+ *  holds. `mean` weights each grid point alike; it is not an area mean. */
+export interface FieldSummary {
+  count: number;
+  min: number;
+  mean: number;
+  max: number;
+  /** The first grid point holding `min`, in storage order. */
+  minAt: SummaryPoint;
+  minCount: number;
+  /** The first grid point holding `max`, in storage order. */
+  maxAt: SummaryPoint;
+  maxCount: number;
+}
+
+/** One grid point of a {@link FieldSummary}: its cell, and its position, which
+ *  is `null` where the grid does not place it. */
+export interface SummaryPoint {
+  gridI: number;
+  gridJ: number;
+  lat: number | null;
+  lon: number | null;
 }
 
 /** A rendered spectral map's band limit (#637): the truncation its message
@@ -469,8 +521,15 @@ export interface CombinedFields {
   op: string;
 }
 
+/** Two fields of two files combined as {@link CombinedFields} are (#1070):
+ *  `a` of the handle called, and `b` of `fileB`, another open file on the
+ *  same grid. */
+export interface CombinedFiles extends CombinedFields {
+  fileB: Handle;
+}
+
 /** What the map pipeline draws: one field, or two combined. */
-export type GridTarget = GridField | CombinedFields;
+export type GridTarget = GridField | CombinedFields | CombinedFiles;
 
 /** Two lines combined point by point under `op` (#1208): the line plot
  *  through a Compare map. Both run along the same `alongDim`. Along an axis of
@@ -501,7 +560,8 @@ export interface ContourSpacing {
 /** Two fields drawn as arrows (#241): two messages, or two slices of a NetCDF
  *  or Zarr file (#1048). `u` eastward and `v` northward, or along the grid's
  *  own axes, as each message's `MessageInfo.uvRelativeToGrid` reports (a
- *  variable states neither, so east and north); `componentFrame` overrides
+ *  variable by its `standard_name` or `GRIB_uvRelativeToGrid`, a WRF
+ *  variable along the model grid, #2199); `componentFrame` overrides
  *  the frame the pair states, and left out the pair's own is used. Any other
  *  name, and the `gridRelative` boolean it replaced, throws `invalid_option`
  *  (#1075). `over` is the field the map colors, `a` for a combined map:
@@ -527,7 +587,7 @@ export interface SliceAxes {
  *  The browser package's `Handle` has the same shape for opening, listing and
  *  decoding: `count`, `message`, `variables`, `dimensions`, `vectorPairing`,
  *  `vectorMismatch`, `leftOut`, `undrawable`, `undecodable`, `decode`, `decodeSlice`, `decodeLine`, `decodeDisplay`,
- *  `findMessages`, `variable`, `format`,
+ *  `findMessages`, `messageGroups`, `variable`, `format`,
  *  `addressing` and `close` are spelt and called the same in both. The rest is
  *  the panel's map pipeline, which draws a {@link GridTarget}. A message
  *  question asked of a variable container, or the reverse, throws with
@@ -543,7 +603,8 @@ export interface Handle {
   format(): SourceFormat;
   addressing(): Addressing;
   /** How many messages the file holds; `message(i)` answers for each `i` below
-   *  it. Zero for a variable container. */
+   *  it. Zero for a variable container, and zero for a BUFR file, whose
+   *  messages are reports: the number of them is `reportMessages().length`. */
   count(): number;
   /** One message's metadata as the fieldglass API states it, the same
    *  `MessageInfo` the browser package returns. Every key is present; a field
@@ -556,8 +617,8 @@ export interface Handle {
    *  reduced grid's `pointsPerRow` is one number per row, 2,560 of them on an
    *  O1280 grid. */
   messageListing(index: number): MessageListing;
-  /** Give the session a GRIB2 file of grid coordinates, DWD's CLAT or CLON
-   *  for an ICON grid (#420). Each must match a field's grid by UUID, number,
+  /** Give the session a GRIB2 file of grid coordinates, a CLAT or CLON for
+   *  an ICON grid from any center (#420, #2256). Each must match a field's grid by UUID, number,
    *  reference and point count; once both halves are there the field is
    *  placed. Throws, keeping nothing, when they match no field, are not GRIB2,
    *  or the session already has other values for them. The same file again
@@ -567,7 +628,11 @@ export interface Handle {
    *  file that holds no coordinates for this file is refused from its
    *  headers, and a grid NetCDF file is read for its `clat` and `clon` only.
    *  Throws `decode` when the file can't be read, when more than
-   *  `readLimit` bytes of it would be read, or when reading it panicked. */
+   *  `readLimit` bytes of it would be read or its grid's coordinates would
+   *  be read into more than `readLimit` bytes (16 a point, asked from its
+   *  headers, #2206), or when reading it panicked. `readLimit` is a whole
+   *  number of bytes from 0 to `Number.MAX_SAFE_INTEGER`; anything else
+   *  throws `invalid_option` (#2210). */
   attachGridFile(path: string, readLimit?: number | null): void;
   /** The variables a slice can be drawn from, as the browser package lists
    *  them (#1073): `index` is the position every slice request names, and
@@ -605,12 +670,32 @@ export interface Handle {
    *  do any other `step`, a `level` that is not a number and a `typeOfLevel`
    *  eccodes never gives; `missing` never does. */
   findMessages(filter: MessageFilter): number[];
+  /** The file's messages grouped into hypercubes (#2292): one group per
+   *  parameter and level type, with the levels, forecast steps, ensemble
+   *  members and reference times it holds as its dimensions, and each message
+   *  as a cell decoded by its index. Every message is in exactly one group; a
+   *  message the rule cannot place is a group of its own whose `notGrouped`
+   *  says why. Nothing is decoded. A variable container throws
+   *  `wrong_addressing`. */
+  messageGroups(): MessageGroup[];
   /** The variable called `name`, by its whole path-qualified name or the end of
    *  one (#1071). A name that starts with `/` is a path from the root, so `/t2m`
    *  is only a `t2m` at the root. An end that could mean several variables throws
    *  `ambiguous_variable` with the `candidates`, an unknown name
    *  `no_such_variable`, and a message stream `wrong_addressing`. */
   variable(name: string): VariableInfo;
+  /** A BUFR file's messages as sections 0 to 3 describe them, each with why it
+   *  can't be read if it can't (#1997). Any other file throws
+   *  `wrong_addressing`. */
+  reportMessages(): ReportMessage[];
+  /** One report of a BUFR file: subset `subset` of message `message`. */
+  report(message: number, subset: number): Report;
+  /** Every element a BUFR file's reports carry, by descriptor and rank. */
+  reportElements(): ReportElements;
+  /** `["point"]` when a BUFR file's reports carry a position. */
+  featureTypes(): FeatureType[];
+  /** One element at every report of a BUFR file that has a position. */
+  points(request: PointsRequest): PointFeatures;
   /** The arrays the container holds and this build will not read (#709), each
    *  with the reader's reason and a `cause` code (#1129). */
   leftOut(): LeftOutArray[];
@@ -621,6 +706,11 @@ export interface Handle {
    *  read's refusal (#1855). Each is still in the variable list or
    *  {@link undrawable}; none is offered for drawing. */
   undecodable(): LeftOutArray[];
+  /** What the reader found wrong in the file and read anyway, each with the
+   *  rule it broke, where, and what the reader did (ADR-0022): a GRIB2 file's
+   *  repairs and a GeoTIFF's problems. Empty for a format whose reader reports
+   *  none yet. Look a finding's `rule` up in {@link FieldglassNative.rules}. */
+  findings(): Finding[];
   /** A NetCDF file's dimensions, attributes and variables, for the metadata
    *  view. Throws for any other container. */
   metadata(): DatasetMeta;
@@ -629,8 +719,8 @@ export interface Handle {
   decode(index: number, options?: DecodeOptions | null): DecodedGrid;
   /** One slice of a variable, as {@link decode} returns a message. */
   decodeSlice(slice: SliceRequest, options?: DecodeOptions | null): DecodedGrid;
-  /** One line along `line.alongDim`, every other axis held at
-   *  `line.sliceIndices` — the entry for `alongDim` is ignored (#172). */
+  /** One line along `line.alongDim`, every other axis held where
+   *  `line.selection` names it (#172, #1075). */
   decodeLine(line: LineRequest, options?: DecodeOptions | null): LineResult;
   /** One line through a combined map (#1208): `a` and `b` along the same
    *  axis, combined point by point; see {@link CombinedLines} for `readB`.
@@ -672,6 +762,11 @@ export interface Handle {
    *  `lat,lon,value` table); missing points are empty value cells. Any other
    *  format throws `invalid_option`, with the nearest suggested. */
   exportCsv(field: GridField, format: "matrix" | "long"): Uint8Array;
+  /** Why field `a` of this file and field `b` of `other` do not line up cell
+   *  for cell, in the words a combined map of the two is refused with, or
+   *  `null` when they do (#1070). `other` may be this handle. Decodes
+   *  nothing. */
+  gridMismatch(a: GridField, other: Handle, b: GridField): string | null;
   /** Where the slice on these image axes sits (#574). Decodes nothing. */
   sliceGrid(axes: SliceAxes): SliceGrid;
   /** The coordinate values along one axis, for labeling a cross-section
@@ -684,8 +779,90 @@ export interface Handle {
    *  arguments that call takes; the promise settles as it returns or throws.
    *  An abort of `signal` stops the work at its next row or chunk, but work
    *  that has started still settles: the caller rejects on the abort itself.
-   *  Internal: `AsyncOffThread` is its one caller. */
+   *  Internal, and no longer called: `AsyncOffThread` runs the `*Async`
+   *  methods below (#1085). */
   runOffThread(method: string, args: unknown[], signal?: AbortSignal | null): Promise<unknown>;
+  // The `*Async` methods (#1085): each long call above, run on a libuv pool
+  // thread, with its arguments and then `asyncOptions`. Each resolves to what
+  // the synchronous call returns and rejects with what it throws; see
+  // {@link AsyncOptions} for `signal`.
+  decodeAsync(index: number, options?: DecodeOptions | null, asyncOptions?: AsyncOptions | null): Promise<DecodedGrid>;
+  decodeSliceAsync(slice: SliceRequest, options?: DecodeOptions | null, asyncOptions?: AsyncOptions | null): Promise<DecodedGrid>;
+  decodeLineAsync(line: LineRequest, options?: DecodeOptions | null, asyncOptions?: AsyncOptions | null): Promise<LineResult>;
+  decodeLineCombinedAsync(
+    line: CombinedLines,
+    options?: DecodeOptions | null,
+    asyncOptions?: AsyncOptions | null,
+  ): Promise<LineResult>;
+  decodeDisplayAsync(index: number, options?: DisplayDecodeOptions | null, asyncOptions?: AsyncOptions | null): Promise<DisplayGrid>;
+  renderGridAsync(target: GridTarget, options: RenderOptions, asyncOptions?: AsyncOptions | null): Promise<RenderedGrid>;
+  renderDisplayGridAsync(
+    field: DisplayGrid,
+    fullStats: Stats | null,
+    options: RenderOptions,
+    asyncOptions?: AsyncOptions | null,
+  ): Promise<RenderedGrid>;
+  projectOverlayAsync(
+    target: GridTarget,
+    options: RenderOptions,
+    lines: Polylines,
+    asyncOptions?: AsyncOptions | null,
+  ): Promise<ProjectedOverlay>;
+  projectContoursAsync(
+    target: GridTarget,
+    options: RenderOptions,
+    spacing?: ContourSpacing | null,
+    asyncOptions?: AsyncOptions | null,
+  ): Promise<ProjectedOverlay>;
+  projectVectorsAsync(pair: VectorPair, options: RenderOptions, asyncOptions?: AsyncOptions | null): Promise<ProjectedVectors>;
+  probePixelAsync(
+    target: GridTarget,
+    options: RenderOptions,
+    px: number,
+    py: number,
+    asyncOptions?: AsyncOptions | null,
+  ): Promise<ProbeResult | null>;
+  zonalMeanAsync(target: GridTarget, asyncOptions?: AsyncOptions | null): Promise<LineResult>;
+  exportCsvAsync(field: GridField, format: "matrix" | "long", asyncOptions?: AsyncOptions | null): Promise<Uint8Array>;
+  /** `reportMessages` on a libuv pool thread (#1085). */
+  reportMessagesAsync(asyncOptions?: AsyncOptions | null): Promise<ReportMessage[]>;
+  /** `report` on a libuv pool thread (#1085). */
+  reportAsync(message: number, subset: number, asyncOptions?: AsyncOptions | null): Promise<Report>;
+  /** `reportElements` on a libuv pool thread: it reads every message, and
+   *  an abort stops it at the next one (#1085). */
+  reportElementsAsync(asyncOptions?: AsyncOptions | null): Promise<ReportElements>;
+  /** `featureTypes` on a libuv pool thread (#1085). */
+  featureTypesAsync(asyncOptions?: AsyncOptions | null): Promise<FeatureType[]>;
+  /** `points` on a libuv pool thread; an abort stops it at the next message
+   *  (#1085). */
+  pointsAsync(request: PointsRequest, asyncOptions?: AsyncOptions | null): Promise<PointFeatures>;
+}
+
+/** The last argument of every `*Async` method (#1085). A call resolves to
+ *  what the synchronous method returns, and rejects with what it throws. It
+ *  reads its arguments when it is called: a change to an options or request
+ *  object afterwards is not seen. A refusal of an argument rejects rather
+ *  than throws. An exception your own getter or proxy throws while the
+ *  arguments are read may be thrown rather than turned into a rejection. The
+ *  contract covers a method's arguments, not the object it is called on: a
+ *  method called on something that is not a handle throws. `signal` follows
+ *  the WHATWG rules for a promise-returning API. A signal already aborted
+ *  rejects at once with `signal.reason`, before any other argument is
+ *  refused, and nothing runs. An abort after the call returns, and before it
+ *  settles, rejects it with `signal.reason`: work that has not started never
+ *  runs, and work that has started may stop early. When the promise settles
+ *  is up to the host. An abort after it settles changes nothing. Any other
+ *  key, or a `signal` that is not an `AbortSignal`, rejects with
+ *  `code: "invalid_option"`.
+ *
+ *  In the Node addon the work runs on a libuv pool thread. An abort while it
+ *  waits or runs sets a flag that most of the work checks as it goes, a row,
+ *  chunk or message at a time. The call rejects once the work has stopped, so
+ *  a caller that awaits it knows the thread and the handle are free again. A
+ *  `close()` of the handle after the call lets go of your reference only, and
+ *  the call settles with its answer. */
+export interface AsyncOptions {
+  signal?: AbortSignal;
 }
 
 /** A message decoded to draw, from {@link Handle.decodeDisplay} (#1082).
@@ -708,10 +885,11 @@ export interface DisplayGrid {
 
 export interface FieldglassNative {
   /** `"grib1"`, `"grib2"`, `"netcdf"`, `"geotiff"`, `"zarr"` (a ZIP
-   *  archive, read as a zipped store) or `"unknown"`, from the bytes alone. */
+   *  archive, read as a zipped store), `"bufr"` (#1998) or `"unknown"`, from
+   *  the bytes alone. */
   detectBytes(bytes: Uint8Array): string;
-  /** Open a GRIB1, GRIB2, NetCDF or GeoTIFF file, or a zipped Zarr store
-   *  (`.zarr.zip`, #2066), from its bytes; the format is detected.
+  /** Open a GRIB1, GRIB2, NetCDF, GeoTIFF or BUFR file, or a zipped Zarr
+   *  store (`.zarr.zip`, #2066), from its bytes; the format is detected.
    *  Throws with `code: "unsupported_format"` for anything else. */
   open(bytes: Uint8Array): Handle;
   /** Open the Zarr store rooted at the directory `path` (#659). Throws when the
@@ -729,6 +907,11 @@ export interface FieldglassNative {
   parseColorTable(text: string): ParsedColorTable;
   /** The field-combine op vocabulary, in menu order (#342). */
   combineOps(): CombineOpInfo[];
+  /** Every finding a GRIB2 file gives, read past each message the reader
+   *  refuses (#2004), for a file `open` refuses at its first bad message. */
+  validateGrib2(bytes: Uint8Array): Finding[];
+  /** Every rule a finding can cite, by `id`, with its title and references. */
+  rules(): Rule[];
   /** The palette a field is drawn with when the user has chosen none, or
    *  `null` when it has none of its own (#1972): a difference gets `balance`
    *  centered on 0, a direction `phase` over 0 to 360. Rust's rule, which the
@@ -755,6 +938,49 @@ export interface FieldglassNative {
   pngWithView(png: Uint8Array, view: ViewSpec): Uint8Array;
   /** The view a PNG carries, or `null` for none. */
   viewInPng(png: Uint8Array): ViewSpec | null;
+  /** A BUFR file's points placed and colored for the station map (#1998),
+   *  on the raster `options` gives a lat/lon grid around them. Colors are
+   *  the API's color range and palette over the present values, as a
+   *  field's cells take them. A globe, polar view or world map given no
+   *  center is centered on the points. Throws `invalid_option` for columns
+   *  of different lengths or an option a field's render refuses. */
+  pointsMap(points: MapPoints, options: RenderOptions): PointsMap;
+  /** Polylines projected onto the raster `pointsMap` draws the same points
+   *  on with the same options (#1998). */
+  projectPointsOverlay(points: MapPoints, options: RenderOptions, lines: Polylines): ProjectedOverlay;
+  /** `pointsMap` on a libuv pool thread; the points are copied when it is
+   *  called (#1085). */
+  pointsMapAsync(points: MapPoints, options: RenderOptions, asyncOptions?: AsyncOptions | null): Promise<PointsMap>;
+  /** `projectPointsOverlay` on a libuv pool thread (#1085). */
+  projectPointsOverlayAsync(
+    points: MapPoints,
+    options: RenderOptions,
+    lines: Polylines,
+    asyncOptions?: AsyncOptions | null,
+  ): Promise<ProjectedOverlay>;
+}
+
+/** The points a station map draws (#1998): one latitude, longitude and
+ *  value each, the value `NaN` for none. */
+export interface MapPoints {
+  lat: Float64Array;
+  lon: Float64Array;
+  values: Float64Array;
+}
+
+/** A station map from {@link FieldglassNative.pointsMap} (#1998). */
+export interface PointsMap {
+  width: number;
+  height: number;
+  /** Each point's column on the raster, in the order given; `NaN` for one
+   *  the projection can't place or that falls off the raster. */
+  x: Float64Array;
+  /** Each point's row from the top; `NaN` where `x` is. */
+  y: Float64Array;
+  /** Four bytes a point; alpha 0 for a point with no value. */
+  rgba: Uint8Array;
+  /** The range the points were colored over, counted over the points. */
+  range: ColorRange;
 }
 
 let cached: FieldglassNative | undefined;

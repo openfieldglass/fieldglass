@@ -20,7 +20,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
-import { FieldglassEditorProvider } from "../../provider";
+import { FieldglassEditorProvider, sliceOf } from "../../provider";
 import type { FieldglassApi } from "../../extension";
 
 const EXT_ID = "fieldglass.fieldglass";
@@ -101,7 +101,7 @@ suite("Zarr store", () => {
     assert.ok(t.detectedXDim != null, "a longitude axis was detected");
 
     const grid = handle.renderGrid(
-      { variable: t.index, yDim: t.detectedYDim, xDim: t.detectedXDim, sliceIndices: t.dims.map(() => 0) },
+      sliceOf({ variableIndex: t.index, yDim: t.detectedYDim, xDim: t.detectedXDim, sliceIndices: t.dims.map(() => 0) }, handle.variables()),
       {
         projection: "equirectangular",
         resampling: "nearest",
@@ -258,7 +258,7 @@ suite("Zarr store", () => {
     assert.strictEqual(await opened(before, 1), 1);
   });
 
-  test("the Explorer menu offers the command on .zarr folders only", () => {
+  test("the Explorer menu offers the command on .zarr folders, and on folders found to be stores (#1062)", () => {
     const ext = vscode.extensions.getExtension(EXT_ID);
     const entries = ext?.packageJSON.contributes.menus["explorer/context"] as
       | { command: string; when: string }[]
@@ -267,7 +267,8 @@ suite("Zarr store", () => {
     assert.ok(entry, "an explorer/context entry");
     assert.strictEqual(
       entry.when,
-      "explorerResourceIsFolder && resourceScheme =~ /^(file|vscode-remote)$/ && resourceExtname =~ /^\\.zarr$/i",
+      "explorerResourceIsFolder && resourceScheme =~ /^(file|vscode-remote)$/ && resourceExtname =~ /^\\.zarr$/i"
+        + " || explorerResourceIsFolder && resourceScheme =~ /^(file|vscode-remote)$/ && resourcePath in fieldglass.zarrStoreFolders",
     );
     // The pattern the manifest holds, tried on names: any case, and only the
     // whole extension.

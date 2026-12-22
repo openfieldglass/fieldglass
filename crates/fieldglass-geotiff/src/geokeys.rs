@@ -106,10 +106,10 @@ const IN_ENTRY: u16 = 0;
 ///
 /// # Errors
 ///
-/// [`FieldglassError::UnsupportedSection`] for a directory version other
-/// than 1, which is the only one GeoTIFF defines and would change only if
-/// the directory's structure did. [`FieldglassError::Parse`] for one that is
-/// damaged: shorter than its header or than the keys it counts, a key
+/// [`FieldglassError::UnsupportedSection`] for a directory version above
+/// 1, which is the only one GeoTIFF defines and would change only if the
+/// directory's structure did. [`FieldglassError::Parse`] for one that is
+/// damaged: of version 0, shorter than its header or than the keys it counts, a key
 /// stored twice (keys out of ascending order are read, as libgeotiff reads
 /// them, and listed in [`Tiff::problems`](crate::Tiff::problems)), a value stored as more than one short in its entry, a
 /// value that runs past the tag it is in or is in a tag the IFD lacks or
@@ -124,6 +124,16 @@ pub(crate) fn read(geo: &GeoTags) -> Result<Option<GeoKeys>, FieldglassError> {
             dir.len()
         )));
     };
+    // GeoTIFF 1.1 (OGC 19-008r4): KeyDirectoryVersion is 1, and would
+    // change only if the directory's structure did. Version 0 is no version,
+    // so the directory is damaged; one above 1 may be a newer one (#2260).
+    if version == 0 {
+        return Err(malformed(
+            "the GeoKey directory is version 0, which is no version of it; GeoTIFF \
+             defines version 1"
+                .to_string(),
+        ));
+    }
     if version != 1 {
         return Err(FieldglassError::UnsupportedSection(format!(
             "GeoTIFF: the GeoKey directory is version {version}, and only version 1 is read"

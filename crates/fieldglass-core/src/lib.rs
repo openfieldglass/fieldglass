@@ -154,6 +154,7 @@
 //!   on disk. Turn it off for a target with no file system, such as a browser.
 //!   There `std::fs` compiles but every call fails, and without the gate format
 //!   detection would quietly fall back to guessing from the file extension.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 // The shape model of a chunked array: which chunk holds a value, and what the
 // object holding it is called (ADR-0010 decision 1). Ungated and dependency
@@ -253,7 +254,10 @@ pub use detect::Format;
 #[cfg(feature = "fs")]
 pub use detect::detect_format;
 pub use detect::detect_from_bytes;
-pub use detect::{DETECT_WINDOW, HDF5_SIGNATURE, HDF5_SIGNATURE_OFFSETS, find_hdf5_signature};
+pub use detect::{
+    DETECT_RULES, DETECT_WINDOW, Detection, HDF5_SIGNATURE, HDF5_SIGNATURE_OFFSETS, MESSAGE_START,
+    detect_from_source, detection_from_bytes, detection_from_source, find_hdf5_signature,
+};
 pub use error::{
     FINDINGS_PER_RULE, FieldglassError, FieldglassErrorLocation, Finding, ReaderAction, Reference,
     Rule, Severity, capped, listed, printable_bytes, quoted,
@@ -272,10 +276,10 @@ pub use unknown_name::UnknownName;
 pub use projection::{
     CornerPair, DEFAULT_EARTH_RADIUS_M, ForwardAt, GaussianParams, GaussianProjector,
     GeostationaryParams, GeostationaryProjector, GridFingerprint, GridGeometry, GridIndex,
-    GridResampling, LambertAzimuthalParams, LambertAzimuthalProjector, LambertParams,
+    GridResampling, Hemisphere, LambertAzimuthalParams, LambertAzimuthalProjector, LambertParams,
     LambertProjector, LatLonParams, LonLatBox, MercatorParams, PlanarGridProjector, PlaneAffine,
     PlaneUnits, PolarStereoParams, PolarStereoProjector, RotatedLatLonParams,
-    RotatedLatLonProjector, Scan, TransverseMercatorParams, TransverseMercatorProjector,
+    RotatedLatLonProjector, RowOrder, Scan, TransverseMercatorParams, TransverseMercatorProjector,
     UnstructuredGrid, eastward_lon_span, expand_reduced_to_regular, gaussian_latitudes,
     is_oblate_spheroid, is_octahedral_pl, latlon_inverse, latlon_point, lon_grid_is_global,
     mercator_inverse, mercator_point, normalize_lon, plane_spans_a_grid_cell,

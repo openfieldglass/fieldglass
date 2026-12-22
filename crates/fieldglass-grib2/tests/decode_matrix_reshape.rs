@@ -104,3 +104,18 @@ fn an_all_absent_bitmap_with_a_huge_matrix_is_refused_before_allocating() {
         "got {err:?}"
     );
 }
+
+/// A matrix field on a grid whose Ni is coded missing is refused at §3, as
+/// the scalar path places it (#2004).
+#[test]
+fn a_matrix_on_a_grid_with_no_size_is_refused_at_section_3() {
+    let mut bytes = FIXTURE.to_vec();
+    let mut at = 16;
+    while bytes[at + 4] != 3 {
+        at += u32::from_be_bytes(bytes[at..at + 4].try_into().expect("4")) as usize;
+    }
+    bytes[at + 30..at + 34].fill(0xFF); // Ni, §3.0 octets 31-34
+    let reader = Grib2Reader::from_bytes(bytes).expect("opens");
+    let err = reader.decode_matrix_message(0).expect_err("refused");
+    assert_eq!(err.location().and_then(|l| l.section), Some(3), "{err:?}");
+}

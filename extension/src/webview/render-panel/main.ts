@@ -12,10 +12,21 @@
 import { readPageData } from "../page-data";
 import { Channels, firstId } from "./channels";
 import {
+  NO_VARIABLE_ENTRY,
+  NOTHING_DRAWABLE,
+  cellAt,
+  followStep,
+  groupDimensionName,
+  groupPlaces,
+  groupPresence,
+  groupStepText,
+  type PageGroup,
   axisDecimals,
   axisTickIndices,
   composeContourKey,
   composeLineRange,
+  composeMapLabel,
+  composeMapSummary,
   composeProbeProvenance,
   composeProbeValue,
   composeRangeText,
@@ -24,6 +35,7 @@ import {
   composeSubtitle,
   sliceNoteParts,
   composeVectorMismatchNote,
+  composeVectorMapNote,
   composeVectorUnitsNote,
   composeVectorPairingNote,
   composeVectorScale,
@@ -85,6 +97,16 @@ import {
   warpsLatLon,
   type UnavailableGroup,
   zoomMapWindow,
+  BUTTON_ACTIONS,
+  exportBackdrop,
+  type ExportBackground,
+  type FieldChoice,
+  isExportBackground,
+  PANEL_ACTIONS,
+  type PanelAction,
+  NO_PAIR_AT_STEP,
+  NO_U_AT_STEP,
+  NO_V_AT_STEP,
 } from "./shared";
 import {
   colorbarCaption,
@@ -94,6 +116,7 @@ import {
   type ColorbarSpec,
   type ColorbarStyle,
   colorbarTicks,
+  haloText,
   layoutColorbar,
   paintColorbar,
 } from "./colorbar";
@@ -118,6 +141,7 @@ import type { CompareFieldOption, SliceSpec } from "../../render-panel";
 import {
   type DrawerState,
   type InventoryState,
+  defaultsRecord,
   readFingerprint,
   readViewRecord,
   recordOfView,
@@ -397,6 +421,11 @@ if (DATA.seed && !api.getState()) {
   api.setState(seed.version === VIEW_SPEC_VERSION
     ? withoutUndefined(recordOfView(seed as ViewSpec, DATA.slice ? DATA.slice.variables : undefined))
     : DATA.seed);
+} else if (!api.getState()) {
+  // Any other page with no view of its own starts from the user's
+  // settings (#1062), restored as a saved view is.
+  const defaults = defaultsRecord(DATA.defaults);
+  if (defaults) api.setState(defaults);
 }
 // Save `patch` into the page's own part of its saved view, beside the
 // rest: a key set to undefined is taken out.
@@ -550,11 +579,45 @@ function sliceFields() {
   return sliceState ? { slice: sliceState } : {};
 }
 
+// A difference with another open map (#1070): the operation, the other
+// map as the host names it, and the words the status line names it by.
+// Set by Compare With…, which the host tells the page of, and kept with
+// the page while it is hidden; a choice in the Compare controls ends it.
+type CrossRider = { op: string; view: string; caption: string };
+let crossCompare: CrossRider | null = null;
+{
+  const saved = (vscode.getState() || {}).page;
+  const c = saved && (saved as { compareWith?: unknown }).compareWith as Partial<CrossRider> | undefined;
+  if (c && typeof c.op === 'string' && typeof c.view === 'string' && typeof c.caption === 'string') {
+    crossCompare = { op: c.op, view: c.view, caption: c.caption };
+  }
+}
+
+// The next render asked for draws a camera the map beside this one was
+// moved to (#1070).
+let linkedRender = false;
+
+// A change the host asked for (#1070) while the page waited for its
+// first answer, which drops a render asked for then: asked for once
+// that answer is in.
+let renderOwed = false;
+function renderAsTold() {
+  if (mountAnswered) requestRender();
+  else renderOwed = true;
+}
+
+function setCrossCompare(rider: CrossRider | null) {
+  crossCompare = rider;
+  savePage({ compareWith: rider || undefined });
+}
+
 // The difference-map request rider (#239): when an operation is chosen
 // and a Field B is selected, combine field A (this message) with B. Off
 // (empty operation) or no picker → a plain single-field render. The
 // provider validates the op and index and falls back to single render.
 function compareRequest() {
+  // A difference with another map, which Compare With… chose (#1070).
+  if (crossCompare) return { compare: crossCompare };
   const opEl = document.getElementById('compare-op');
   if (!opEl || !opEl.value) return {};
   if (SLICE) {
@@ -620,6 +683,7 @@ function controlFacts() {
     contours: on('overlay-contours'),
     arrows: on('overlay-vectors'),
     noVComponent: !SLICE && !vOffered,
+    frameUnsettled: vectorFrameUnsettled(),
     compare: !!(el('compare-op') || {} as { value?: string }).value,
     lineAxes: !!SLICE && lineAxes().length > 0,
     animateAxes: !!animate && animate.options.length > 0,
@@ -644,7 +708,31 @@ function syncControls() {
     if (/^(INPUT|BUTTON|SELECT)$/.test(el.tagName) && (el as FormControl).disabled !== s.disabled) (el as FormControl).disabled = s.disabled;
     showReason(el, s.disabled ? s.reason : null);
   }
+  syncMapText();
   return focusLost;
+}
+
+// The map's name, and the text a screen reader is given in place of
+// the picture (#1059): what the picture on screen is of, its smallest,
+// mean and largest value, and where the extremes are. Read from the
+// answer that drew it, not from the controls, which a render on its
+// way may already have moved, nor from the heading, which a failed
+// render names its own field in.
+function syncMapText() {
+  const canvas = document.getElementById('canvas');
+  const text = document.getElementById('map-summary');
+  if (!canvas || !text) return;
+  const p = lastPayload;
+  const label = p
+    ? composeMapLabel(p.titleLine, compareOpLabel(p), isCrossSectionOf(p.slice || null))
+    : composeMapLabel(null);
+  // The provider says which units the figures are in: a combined map's
+  // only when its two fields share them (summaryUnits). A page answer
+  // from before it, with none, keeps the field's own.
+  const units = p ? (typeof p.summaryUnits === 'string' ? p.summaryUnits : p.parameterUnits) : '';
+  const summary = p ? composeMapSummary(p.summary ?? null, units, p.wholeNumbers === true) : '';
+  if (canvas.getAttribute('aria-label') !== label) canvas.setAttribute('aria-label', label);
+  if (text.textContent !== summary) text.textContent = summary;
 }
 
 // A control unavailable for now says why (#1058). The reason is the
@@ -812,11 +900,14 @@ function dimStepperHtml(v: VariableInfo, yDim: number, xDim: number, indices: nu
     const single = len <= 1;
     const off = single ? ' disabled' : '';
     const hint = single ? '(only slice)' : '(0\u2013' + max + ')';
-    html += '<label class="slice-index"><span class="slice-name">' + (fieldB ? 'Field B \u00b7 ' : '') +
-      escapeAttr(v.dims[i].name) + '</span> <input type="range" class="slice-slider" data-dim="' + i + '" min="0" max="' + max +
+    // A label names only the first control in it, the slider, so the
+    // number box carries its own name (#1059).
+    const named = (fieldB ? 'Field B \u00b7 ' : '') + escapeAttr(v.dims[i].name);
+    html += '<label class="slice-index"><span class="slice-name">' + named +
+      '</span> <input type="range" class="slice-slider" data-dim="' + i + '" min="0" max="' + max +
       '" value="' + val + '"' + off + '>' +
       '<input type="number" class="slice-number" data-dim="' + i + '" min="0" max="' + max +
-      '" value="' + val + '"' + off + '> <span class="slice-coord" data-coord-dim="' + i + '"></span>' +
+      '" value="' + val + '"' + off + ' aria-label="' + named + ' index"> <span class="slice-coord" data-coord-dim="' + i + '"></span>' +
       ' <span class="slice-note" data-note-dim="' + i + '"></span>' +
       ' <span class="slice-len">' + hint + '</span></label>';
   }
@@ -1665,6 +1756,9 @@ function stopAnimation() {
   clearTimeout(animation.timer);
   const held = animation.lock;
   animation = null;
+  // The line playback stopped on, unless a render is still coming.
+  clearTimeout(statusSayTimer);
+  statusSayTimer = setTimeout(sayStatus, STATUS_SETTLE_MS);
   if (held) {
     pausedRange = held;
     snapshotState();
@@ -1717,7 +1811,16 @@ function setupSlice() {
     // A page written while a pick is awaited opens on a blank picker,
     // with nothing asked for, until the refusal or a render comes
     // (#1237).
-    if (SLICE!.picking === true) {
+    if (SLICE!.nothing === true) {
+      // A file with nothing to draw (#2293): the picker says so in a
+      // disabled entry, and is itself disabled with why (#1058), rather
+      // than showing a blank select. The list says why for each array.
+      varSel.insertAdjacentHTML('afterbegin', '<option value="" disabled>' + escapeAttr(NO_VARIABLE_ENTRY) + '</option>');
+      varSel.selectedIndex = 0;
+      (varSel as HTMLSelectElement).disabled = true;
+      showReason(varSel, NOTHING_DRAWABLE);
+      setAwaitingPick(true);
+    } else if (SLICE!.picking === true) {
       varSel.selectedIndex = -1;
       setAwaitingPick(true);
     }
@@ -1811,9 +1914,29 @@ function setupSlice() {
 // strings also name the tab, the PNG header and the export file.
 function keepDot(s: string) { return String(s).replace(/ (·|\u203a) /g, '\u00a0$1 '); }
 
-function setStatus(text: string) {
+// A settled line is passed on to #status-said, the line a screen reader
+// hears, once nothing has replaced it for STATUS_SETTLE_MS and playback
+// is not running (#1059). "Rendering…" and each frame's line are not:
+// a burst of wheel zooms, or playback, would otherwise be read out line
+// after line, and #anim-frame says each frame already. Playback stopping
+// passes on the line it stopped on.
+const STATUS_SETTLE_MS = 700;
+let statusSayTimer: ReturnType<typeof setTimeout> | undefined;
+let statusSettled = false;
+function setStatus(text: string, settled = false) {
   const el = document.getElementById('status');
   if (el) el.textContent = keepDot(text);
+  statusSettled = settled;
+  clearTimeout(statusSayTimer);
+  if (settled) statusSayTimer = setTimeout(sayStatus, STATUS_SETTLE_MS);
+}
+function sayStatus() {
+  if (animation || !statusSettled) return;
+  const el = document.getElementById('status');
+  const said = document.getElementById('status-said');
+  if (!el || !said) return;
+  const text = el.textContent || '';
+  if (said.textContent !== text) said.textContent = text;
 }
 
 // Contour projection failures show in their own line, not #status, so a
@@ -1858,7 +1981,10 @@ function setOverlayStatus(text: string) { setLine('overlay-status', text); }
 function setExportStatus(text: string) {
   setLine('export-status', text);
   const el = document.getElementById('export-status');
-  if (el) el.classList.toggle('failed', /^(Export failed|Render the field|Pick a )/.test(text));
+  // Every refusal and failure, Copy View's and Save View's included
+  // (#2168). Not "Nothing to export": a field with no cells is a plain
+  // status, not an error (#1425).
+  if (el) el.classList.toggle('failed', /^(Export failed|Image not copied|View not copied|View not saved|Render the field|Pick a )/.test(text));
 }
 
 // What either export says while a pick is awaited: nothing is drawn,
@@ -2111,13 +2237,21 @@ function requestRender(forPlayback?: boolean | Event) {
     // Initial mount: provider posts ready-options-default automatically.
     return;
   }
-  if (awaitingPick) return;
+  // A render not asked for draws no camera the map beside was moved to
+  // (#1070): the user's next move is the user's own.
+  if (awaitingPick) {
+    linkedRender = false;
+    return;
+  }
   // A cross-section's rows are oriented by its Y axis (#1043), so its
   // values are read before the first render that needs them.
   whenYAxisKnown(() => {
     // A render held for its Y axis is not sent once a pick is awaited
     // meanwhile: it would draw a variable nobody chose (#1237).
-    if (awaitingPick) return;
+    if (awaitingPick) {
+      linkedRender = false;
+      return;
+    }
     postRerender(forPlayback);
   });
   setStatus('Rendering…');
@@ -2390,6 +2524,7 @@ function blit(payload: GridReadyMessage) {
   setStatus(
     opText + payload.width + '×' + payload.height + ' · ' +
     composeRangeText(payload.usedMin, payload.usedMax, WHOLE),
+    true,
   );
   // The last export's outcome was said of the previous image.
   setExportStatus('');
@@ -2572,7 +2707,8 @@ function updateSubtitle() {
 // wait ends and the picker shows the slice held (#1237). The provider
 // answers nothing else while a pick is awaited.
 function endStaleWait() {
-  if (!SLICE || !awaitingPick) return;
+  // A file with nothing to draw (#2293) waits for good: no pick ends it.
+  if (!SLICE || !awaitingPick || SLICE.nothing === true) return;
   setAwaitingPick(false);
   const varSel = document.getElementById('slice-variable');
   if (varSel && sliceState) varSel.value = String(sliceState.variableIndex);
@@ -2587,6 +2723,7 @@ function endStaleWait() {
 // through its other renders.
 function takePickedMessage(p: PickedMessage) {
   const moved = p.index !== currentMessage;
+  const from = currentMessage;
   currentMessage = p.index;
   currentKey = p.key;
   if (askedMessage === p.index) askedMessage = null;
@@ -2613,7 +2750,33 @@ function takePickedMessage(p: PickedMessage) {
   const v = document.getElementById('vector-field-v');
   if (u && v && moved) {
     const onGrid = Array.isArray(p.onGrid) ? p.onGrid : [];
-    const kept = vectorPairChosen && [u, v].every((s) => s.value !== '' && onGrid.includes(Number(s.value)));
+    // A step within a group moves a picked pair with it (#2293): U and V
+    // each to their own group's message at the level, forecast, member
+    // and run stepped to, so the arrows stay at the map's step. A pair
+    // held at an earlier step follows from where it was last drawn.
+    const base = heldPair ?? (from !== null ? { map: from, u: u.value, v: v.value } : null);
+    const inGroup = !!GROUP_PLACES && !!base && GROUP_PLACES.get(base.map) !== undefined &&
+      GROUP_PLACES.get(base.map)?.group === GROUP_PLACES.get(p.index)?.group;
+    const followed = vectorPairChosen && GROUPS && GROUP_PLACES && base && inGroup
+      ? [base.u, base.v].map((m) => (m === '' ? undefined : followStep(GROUPS, GROUP_PLACES, base.map, p.index, Number(m))))
+      : null;
+    const follows = !!followed && followed.every((m) => m !== undefined && onGrid.includes(m));
+    if (follows) {
+      u.value = String(followed![0]);
+      v.value = String(followed![1]);
+      heldPair = null;
+    } else if (followed && base) {
+      // The pair has no message at this step: it is not swapped for
+      // another at a different step (#2293). It is held where it was
+      // drawn, its arrows hidden until a step it has, and the row says so.
+      heldPair = base;
+      u.value = base.u;
+      v.value = base.v;
+      heldPairNote = heldNote(followed.map((m) => m === undefined || !onGrid.includes(m)));
+    } else {
+      heldPair = null;
+    }
+    const kept = follows || !!heldPair || (!inGroup && vectorPairChosen && [u, v].every((s) => s.value !== '' && onGrid.includes(Number(s.value))));
     if (!kept) {
       vectorPairChosen = false;
       u.value = String(p.uPartner !== null ? p.uPartner : p.index);
@@ -2621,6 +2784,9 @@ function takePickedMessage(p: PickedMessage) {
         ? String(p.vPartner)
         : (Array.from(v.options).find((o) => o.value !== String(p.index)) || { value: '' }).value;
       if (start !== '') v.value = start;
+      // A pair started afresh starts on its own frame, as one the user
+      // picks does (#2199).
+      clearFramePick();
       // The note follows the pair, so a pair started afresh takes its u's
       // frame until its arrows say (#1048).
       UV_GRID_RELATIVE = p.uvRelativeToGrid === true;
@@ -2630,6 +2796,7 @@ function takePickedMessage(p: PickedMessage) {
   setVectorFrameNote();
   applySliceAnswer(p.grid, false);
   syncInventoryCurrent(p.index);
+  if (moved || !groupAt) syncGroupSteppers(p.index);
   // The saved view names the message drawn (#1065), which only now is
   // this one.
   if (moved) snapshotState();
@@ -2734,6 +2901,7 @@ function handleGridReady(msg: GridReadyMessage) {
   // back the room they kept. After the requests above, whose clears
   // would keep it again.
   if (!sameScene) releaseLineRoom();
+  syncMapText();
 }
 
 // Returns whether the answer was a cancel that left the picture on
@@ -2764,6 +2932,9 @@ function handleGridError(msg: GridErrorMessage): boolean {
   // A pick refused (a message that can't be drawn) moved nothing.
   if (latest) askedMessage = null;
   if (latest && msg.picked) takePickedMessage(msg.picked);
+  // A step refused or canceled moved nothing: the sliders go back to the
+  // message on screen (#2293).
+  if (latest && !SLICE && GROUPS) syncGroupSteppers(currentMessage);
   const askedKey = takeAskedKey(msg);
   mountAnswered = true;
   // A field with no cells, or no longer one, moves what is shown.
@@ -2777,7 +2948,7 @@ function handleGridError(msg: GridErrorMessage): boolean {
   setStatus(msg.rangeRefusal
     ? 'Color range not drawn: see the range fields'
     : msg.canceled === true ? (lastPayload ? 'Canceled. The picture is the one drawn before.' : 'Canceled. Nothing is drawn.')
-    : msg.nothingToDraw === true || msg.choose === true ? err : 'Error: ' + err);
+    : msg.nothingToDraw === true || msg.choose === true ? err : 'Error: ' + err, true);
   applySliceAnswer(msg.sliceGrid, msg.handleGone === true);
   // A panel whose file cannot be read names no field either (#1350),
   // and shows none: a picture left on screen would be one the heading
@@ -2943,11 +3114,15 @@ function postRerender(forPlayback?: boolean | Event) {
   const options = currentOptions(true);
   const rider: Rider = Object.assign({}, sliceFields(), compareRequest());
   const seq = newAsk(options, rider);
+  // The camera the map beside this one was moved to (#1070), which the
+  // host does not pass back to it.
+  const linked = linkedRender;
+  linkedRender = false;
   // Any render posted after a step reads the stepped slice, so it answers
   // the step too when the step's own send was replaced (a cross-section
   // holds only the latest send while its Y axis is read).
   if (animation && animation.awaiting && (forPlayback || animation.seq === null)) animation.seq = seq;
-  vscode.postMessage(Object.assign({ type: 'rerenderRequest', seq }, options, rider));
+  vscode.postMessage(Object.assign({ type: 'rerenderRequest', seq }, options, rider, linked ? { linked: true } : {}));
   // A render is on its way over the picture on screen, so the page
   // saves that picture until it is answered (#1427): hidden before a
   // refusal arrives, it still has a picture to come back to. Not per
@@ -3070,6 +3245,7 @@ function headNothingDrawn(heading: string) {
 // then is syncNothingDrawn's to say.
 function setNothingDrawn(on: boolean) {
   nothingDrawn = on;
+  syncGroupRow();
   syncNothingDrawn();
 }
 
@@ -3176,6 +3352,7 @@ function offerMessages(list: CompareFieldOption[]) {
 // goes with setAwaitingPick, which applyUnavailable reads.
 function clearDrawn() {
   lastPayload = null;
+  syncMapText();
   drawnRequest = null;
   pictureKept = false;
   failedOver = false;
@@ -3760,6 +3937,23 @@ function requestVectors() {
     drawOverlay();
     return;
   }
+  if (heldPair) {
+    // No arrows at this step for the pair the user picked (#2293).
+    lastVectors = null;
+    vectorsHeldPair = null;
+    vectorRowArmed = false;
+    channels.vector.cancel();
+    const scale = document.getElementById('vector-scale');
+    if (scale) scale.textContent = '';
+    const keyNote = document.getElementById('vector-key-note');
+    if (keyNote) keyNote.textContent = '';
+    const note = document.getElementById('vector-note');
+    if (note) note.textContent = '';
+    clearVectorPairNote();
+    setVectorStatus(heldPairNote);
+    drawOverlay();
+    return;
+  }
   const u = Number((document.getElementById('vector-field-u') || {}).value);
   const v = Number((document.getElementById('vector-field-v') || {}).value);
   if (!Number.isFinite(u) || !Number.isFinite(v)) {
@@ -3784,6 +3978,7 @@ function requestVectors() {
     messageIndexU: u,
     messageIndexV: v,
     spacing: arrowSpacing(),
+    componentFrame: pickedFrame(),
     options: currentOptions(),
   }, drawnSliceFields()));
 }
@@ -3806,7 +4001,29 @@ let vectorsHeldPair: string | null = null;
 function vectorPairKey(): string {
   const u = (document.getElementById('vector-field-u') || {} as { value?: string }).value;
   const v = (document.getElementById('vector-field-v') || {} as { value?: string }).value;
-  return JSON.stringify([drawnSpec() || null, u, v, arrowSpacing() ?? null]);
+  return JSON.stringify([drawnSpec() || null, u, v, arrowSpacing() ?? null, pickedFrame() ?? null]);
+}
+
+// The frame the user picked for a pair whose file does not plainly state
+// one (#2199), or none: the pair's own.
+function pickedFrame(): 'earth_relative' | 'grid_relative' | undefined {
+  const value = (document.getElementById('vector-frame') as HTMLSelectElement | null)?.value;
+  return value === 'earth_relative' || value === 'grid_relative' ? value : undefined;
+}
+
+// Put the Components picker back on the frame the file gives, for a pair
+// other than the one it was picked for (#2199).
+function clearFramePick() {
+  const frame = document.getElementById('vector-frame') as HTMLSelectElement | null;
+  if (frame) frame.value = '';
+}
+
+// Whether the row offers a choice of frame (#2199): the arrows on screen
+// are of a pair whose file does not plainly state one, on a grid where that
+// changes them (the answer has a note to say), or the user picked one.
+function vectorFrameUnsettled(): boolean {
+  if (!lastVectors || lastVectors.frameBasis === undefined || lastVectors.frameBasis === 'stated') return false;
+  return (lastVectors.frameNote !== null && lastVectors.frameNote !== undefined) || pickedFrame() !== undefined;
 }
 
 // The arrow spacing in grid cells, as a vector request sends it: none
@@ -3830,11 +4047,50 @@ function vectorUnits(): string {
 // on itself goes with the message, one the user picked stays with them.
 let vectorPairChosen = false;
 
+// A picked pair a group step left with no message at the step (#2293): the
+// map message it was last drawn at, and its U and V there. Its arrows are
+// hidden, and the row says why, until a step it has a message at.
+let heldPair: { map: number; u: string; v: string } | null = null;
+let heldPairNote = '';
+
+// What the Vectors row says of a held pair, by which component is missing.
+function heldNote(missing: boolean[]): string {
+  if (missing[0] && missing[1]) return NO_PAIR_AT_STEP;
+  return missing[0] ? NO_U_AT_STEP : NO_V_AT_STEP;
+}
+
+// A pair a saved view held at map message `map` (#2293), restored over the
+// message this page draws: followed there if it has messages at its step,
+// else held, its arrows hidden and the row saying why, as before the
+// reload. A later step or move goes on from where it was last drawn.
+function restoreHeldPair(map: number) {
+  const u = document.getElementById('vector-field-u') as HTMLSelectElement | null;
+  const v = document.getElementById('vector-field-v') as HTMLSelectElement | null;
+  const at = DATA.messageIndex;
+  if (!u || !v || at === null || !GROUPS || !GROUP_PLACES) return;
+  const followed = [u.value, v.value].map((m) => (m === '' ? undefined : followStep(GROUPS, GROUP_PLACES, map, at, Number(m))));
+  if (followed.every((m) => m !== undefined)) {
+    u.value = String(followed[0]);
+    v.value = String(followed[1]);
+    heldPair = null;
+    return;
+  }
+  heldPair = { map, u: u.value, v: v.value };
+  heldPairNote = heldNote(followed.map((m) => m === undefined));
+}
+
 // The row's note that the components are rotated to true north, which is
-// said of the pair's frame, not the map's (#1048).
+// said of the pair's frame, not the map's (#1048). Where the file does not
+// plainly state the frame, the answer's own note says how it was read
+// instead (#2199), and a frame the user picked is said by the picker.
 function setVectorFrameNote() {
   const note = document.getElementById('vector-note');
-  if (note) note.textContent = UV_GRID_RELATIVE && (SLICE !== null || vOffered) ? GRID_RELATIVE_NOTE : '';
+  if (!note) return;
+  const said = lastVectors && typeof lastVectors.frameNote === 'string' ? lastVectors.frameNote : null;
+  const stated = !lastVectors || lastVectors.frameBasis === undefined || lastVectors.frameBasis === 'stated';
+  note.textContent = said !== null
+    ? said
+    : UV_GRID_RELATIVE && stated && (SLICE !== null || vOffered) ? GRID_RELATIVE_NOTE : '';
 }
 
 // The row's note that the search for a pair to start on stopped early.
@@ -3858,6 +4114,9 @@ function handleVectorResult(msg: VectorResultReply & { error?: string; canceled?
   }
   lastVectors = msg.error || canceled ? null : msg as VectorArrows;
   vectorsHeldPair = lastVectors ? vectorsAskedPair : null;
+  // The frame picker shows for a pair whose file does not plainly state
+  // its frame (#2199), which only an answer says.
+  syncControls();
   // The frame the arrows were drawn in is the pair's own (#1048).
   if (lastVectors && typeof lastVectors.componentFrame === 'string') {
     UV_GRID_RELATIVE = lastVectors.componentFrame === 'grid_relative';
@@ -3897,6 +4156,8 @@ function handleVectorResult(msg: VectorResultReply & { error?: string; canceled?
     pairNote.textContent = lastVectors
       ? [composeVectorPairingNote(lastVectors.pairing, names[0], names[1]),
         composeVectorMismatchNote(lastVectors.mismatch),
+        // And whether they are at the map's level (#2251), time, run and member (#2198).
+        composeVectorMapNote(lastVectors.mapMismatch),
         // And whether they are in one unit (#1048), which two fields that
         // are no pair at all need not be told.
         lastVectors.pairing === 'not_a_pair' ? '' : composeVectorUnitsNote(lastVectors.units, lastVectors.unitsV),
@@ -3909,6 +4170,16 @@ function handleVectorResult(msg: VectorResultReply & { error?: string; canceled?
   if (keyNote) keyNote.textContent = '';
   reserveVectorRow();
   drawOverlay();
+  // A frame picked for a pair whose file states its own, as a restored view
+  // or a pick kept from another pair can leave, is not the user's to keep:
+  // the picker is not offered for such a pair, so it goes, and the pair is
+  // drawn in its own frame (#2199).
+  const frame = document.getElementById('vector-frame') as HTMLSelectElement | null;
+  if (lastVectors && lastVectors.frameBasis === 'stated' && frame && frame.value !== '') {
+    frame.value = '';
+    snapshotState();
+    requestVectors();
+  }
 }
 
 function contoursEnabled() {
@@ -4477,15 +4748,65 @@ function requestProbe(clientX: number, clientY: number) {
   const canvas = document.getElementById('canvas');
   const rect = canvas && canvas.getBoundingClientRect();
   if (!rect || rect.width <= 0 || rect.height <= 0) return;
-  const px = Math.floor((clientX - rect.left) / rect.width * lastPayload.width);
-  const py = Math.floor((clientY - rect.top) / rect.height * lastPayload.height);
+  probeAt((clientX - rect.left) / rect.width, (clientY - rect.top) / rect.height, false);
+}
+
+// Read the value at (fx, fy), the fraction of the image across and
+// down. `linked`: asked by the map beside this one (#1070), which is
+// not told of it again.
+function probeAt(fx: number, fy: number, linked: boolean) {
+  if (!lastPayload || !lastPayload.width) return;
+  const px = Math.floor(fx * lastPayload.width);
+  const py = Math.floor(fy * lastPayload.height);
   if (px < 0 || py < 0 || px >= lastPayload.width || py >= lastPayload.height) return;
   // Carry the compare rider so a click on a difference map reads the
   // combined field, not field A (#329). The slice and the rider are
-  // the image's on screen, not the pickers' (#1145).
+  // the image's on screen, not the pickers' (#1145). The fractions are
+  // where a map side by side with this one reads (#1070).
   vscode.postMessage(Object.assign(
-    { type: 'probeRequest', seq: channels.probe.ask(), px: px, py: py, options: currentOptions() },
+    { type: 'probeRequest', seq: channels.probe.ask(), px: px, py: py, fx: fx, fy: fy, options: currentOptions() },
+    linked ? { linked: true } : {},
     drawnSliceFields(), drawnCompareRequest()));
+}
+
+// The map beside this one moved its window or changed its projection
+// (#1070): this one does the same. A value that is not one is left as
+// it is.
+function applyLinkedCamera(c: Record<string, unknown>) {
+  linkedRender = true;
+  const setPick = (id: string, v: unknown) => {
+    const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+    if (!el || (typeof v !== 'string' && typeof v !== 'number')) return;
+    if (el instanceof HTMLSelectElement && !Array.from(el.options).some((o) => o.value === String(v))) return;
+    el.value = String(v);
+  };
+  const projPick = document.getElementById('picker-projection') as HTMLSelectElement | null;
+  if (projPick && typeof c.projection === 'string' && projPick.value !== c.projection
+      && Array.from(projPick.options).some((o) => o.value === c.projection)) {
+    projPick.value = c.projection;
+    heldProjection = null;
+    syncProjectionControls();
+  }
+  const shape = projPick ? projPick.value : '';
+  if (shape === 'orthographic') {
+    setPick('picker-center-lat', c.centerLat);
+    setPick('picker-center-lon', c.centerLon);
+  } else if (shape === 'polar_stereographic') {
+    setPick('picker-preset-polar', c.projectionPreset);
+    setPick('picker-central-meridian', c.centerLon);
+  } else if (isWorldProjection(shape)) {
+    setPick('picker-world-meridian', c.centerLon);
+  }
+  const edges = [c.boundsLatMin, c.boundsLatMax, c.boundsLonMin, c.boundsLonMax];
+  if (edges.every((v) => typeof v === 'number' && Number.isFinite(v))) {
+    const [latMin, latMax, lonMin, lonMax] = edges as number[];
+    applyMapWindow({ latMin, latMax, lonMin, lonMax });
+  } else if (document.querySelector<HTMLInputElement>('input[name="bounds-mode"][value="manual"]:checked')) {
+    resetMapWindow();
+  } else {
+    snapshotState();
+    requestRender();
+  }
 }
 
 function handleProbeResult(msg: ProbeResultReply) {
@@ -4534,7 +4855,9 @@ let lineOf = '';
 
 // The operation a request's compare rider names, as its menu entry
 // reads, or '' for one field.
-function compareOpLabel(rider: { compare?: { op: string } | null } | null) {
+function compareOpLabel(rider: { compare?: { op: string; caption?: string } | null } | null) {
+  // A difference with another map names that map too (#1070).
+  if (rider && rider.compare && typeof rider.compare.caption === 'string') return rider.compare.caption;
   const op = rider && rider.compare ? rider.compare.op : '';
   const opEl = document.getElementById('compare-op');
   if (!op || !opEl) return '';
@@ -5340,11 +5663,24 @@ let exportKeyLeftOff = false;
 // change asks for a render just before the click runs. The picture on
 // screen is then the one from before the edit, so the export waits for
 // the answer to the last request and applies its checks to that
-// (#1374). The wait is bounded: a render that is never answered ends it
-// with a line saying so. The timer lives in the page, which goes with
-// the panel.
+// (#1374). Copy View and Save View wait the same way (#2168): pressed
+// during a recolor, they describe the picture once it is drawn, and
+// refuse if that render fails or a cancel leaves an older picture
+// (pictureNotAskedFor). The wait is bounded: a
+// render that is never answered ends it with a line saying so. The
+// timers live in the page, which goes with the panel.
 const EXPORT_WAIT_MS = 15000;
-let exportWait: ReturnType<typeof setTimeout> | null = null;
+type PictureUse = 'exportPng' | 'copyImage' | 'copyView' | 'saveView';
+// Each use waiting for the picture, with its timer, in the order pressed.
+const pictureWaits = new Map<PictureUse, ReturnType<typeof setTimeout>>();
+// What each use is called in the export line: the format a pick comes
+// before, the wait, and the start of a refusal.
+const PICTURE_USES: Record<PictureUse, { format: string; doing: string; refused: string }> = {
+  exportPng: { format: 'a PNG', doing: 'exporting a PNG', refused: 'Export failed: ' },
+  copyImage: { format: 'an image', doing: 'copying the image', refused: 'Image not copied: ' },
+  copyView: { format: 'a view', doing: 'copying the view', refused: 'View not copied: ' },
+  saveView: { format: 'a view', doing: 'saving the view', refused: 'View not saved: ' },
+};
 // A render that moved the scene (projection, slice, bounds, grid) asks
 // for its coastlines, contours and arrows only after its picture
 // arrives, so the picture is not what the PNG shows until they have
@@ -5390,48 +5726,74 @@ function cancelWork() {
   const text = document.getElementById('busy-text');
   if (text) text.textContent = 'Canceling…';
 }
+// Every use that waited goes ahead once the last request is answered,
+// and checks the picture then.
 function exportAnswered() {
-  if (exportWait === null || channels.drawing()) return;
-  clearTimeout(exportWait);
-  exportWait = null;
-  exportPng();
+  if (pictureWaits.size === 0 || channels.drawing()) return;
+  const uses = [...pictureWaits.keys()];
+  for (const timer of pictureWaits.values()) clearTimeout(timer);
+  pictureWaits.clear();
+  for (const use of uses) {
+    if (use === 'exportPng' || use === 'copyImage') exportPng(pictureBackgrounds.get(use) || 'theme', use);
+    else sendView(use);
+  }
 }
-function exportPng() {
-  exportKeyLeftOff = false;
+// Whether `use` may go ahead on the picture on screen. When it may not,
+// the export line says why, or that it waits for the picture being
+// drawn. Export PNG, Copy View and Save View make the same checks, so a
+// PNG and a view never describe a picture that was not drawn (#2142,
+// #2168).
+function pictureReadyFor(use: PictureUse): boolean {
+  const words = PICTURE_USES[use];
   if (awaitingPick) {
-    setExportStatus(pickBeforeExport('a PNG'));
-    return;
+    setExportStatus(pickBeforeExport(words.format));
+    return false;
   }
   if (channels.drawing()) {
-    if (exportWait === null) {
-      setExportStatus('Waiting for the picture to finish drawing before exporting a PNG…');
-      exportWait = setTimeout(() => {
-        exportWait = null;
-        setExportStatus('Export failed: the picture is still being drawn; try again.');
-      }, EXPORT_WAIT_MS);
+    if (!pictureWaits.has(use)) {
+      setExportStatus('Waiting for the picture to finish drawing before ' + words.doing + '…');
+      pictureWaits.set(use, setTimeout(() => {
+        pictureWaits.delete(use);
+        setExportStatus(words.refused + 'the picture is still being drawn; try again.');
+      }, EXPORT_WAIT_MS));
     }
-    return;
+    return false;
   }
   // The picture on screen was drawn on a range the fields no longer
   // hold (#1174), or the last render failed or was canceled, so
   // lastPayload is an older picture than the panel's selection (#1187):
-  // a PNG of it would not match them, so say so instead.
+  // a PNG or a view of it would not match them, so say so instead.
   const notAsked = pictureNotAskedFor();
   if (notAsked) {
-    setExportStatus('Export failed: ' + notAsked);
-    return;
+    setExportStatus(words.refused + notAsked);
+    return false;
   }
   if (drawnNoCells) {
     setExportStatus(NOTHING_TO_EXPORT);
-    return;
+    return false;
   }
+  return true;
+}
+// The background each PNG use waiting for the picture asked for
+// (#1062), which it is drawn on once the picture is.
+const pictureBackgrounds = new Map<'exportPng' | 'copyImage', ExportBackground>();
+// Export PNG (to a file the host asks for) or Copy Image to Clipboard,
+// on `background` (owner decision on #1068): the button exports on the
+// theme's, as it always has.
+function exportPng(background: ExportBackground = 'theme', use: 'exportPng' | 'copyImage' = 'exportPng') {
+  exportKeyLeftOff = false;
+  pictureBackgrounds.set(use, background);
+  if (!pictureReadyFor(use)) return;
+  pictureBackgrounds.delete(use);
   if (!lastPayload || !lastPayload.width) {
-    setExportStatus('Render the field before exporting a PNG.');
+    setExportStatus(use === 'copyImage' ? 'Render the field before copying the image.' : 'Render the field before exporting a PNG.');
     return;
   }
+  const backdrop = exportBackdrop(background, themedBackground());
+  const halo = backdrop.halo || undefined;
   const raster = document.getElementById('canvas');
   const overlay = document.getElementById('overlay');
-  if (!raster) { setExportStatus('Export failed: no image.'); return; }
+  if (!raster) { setExportStatus(PICTURE_USES[use].refused + 'no image.'); return; }
   // The map is drawn whole-number times larger when its arrows would
   // be too short to see at one PNG pixel per cell (#1944).
   const scale = lastVectors && vectorsEnabled() && lastVectors.xy && lastVectors.xy.length
@@ -5498,19 +5860,23 @@ function exportPng() {
   const out = document.createElement('canvas');
   out.width = outW; out.height = outH;
   const g = out.getContext('2d');
-  if (!g) { setExportStatus('Export failed: no canvas context.'); return; }
-  g.fillStyle = '#ffffff';
-  g.fillRect(0, 0, outW, outH);
+  if (!g) { setExportStatus(PICTURE_USES[use].refused + 'no canvas context.'); return; }
+  // White under the title, the bar and the footer, unless the PNG is to
+  // be transparent, when the text is ringed in white instead (#1062).
+  if (backdrop.page) {
+    g.fillStyle = backdrop.page;
+    g.fillRect(0, 0, outW, outH);
+  }
   // Title + subtitle.
   g.fillStyle = '#111111';
   g.textBaseline = 'alphabetic';
   g.textAlign = 'left';
   g.font = '600 18px sans-serif';
-  g.fillText(TITLE_LINE, margin, margin + 18);
+  haloText(g, TITLE_LINE, margin, margin + 18, halo);
   if (SUB_LINE) {
     g.font = '12px sans-serif';
     g.fillStyle = '#555555';
-    g.fillText(SUB_LINE, margin, margin + 36);
+    haloText(g, SUB_LINE, margin, margin + 36, halo);
   }
   // Map: the raster at native resolution, or whole-number times larger when
   // arrows are drawn and would be too short (#1944), the layers drawn on top at the same size.
@@ -5521,8 +5887,12 @@ function exportPng() {
   // the raster is left out and it is all that shows. So the
   // theme-colored isolines, coastlines and arrow key read as they do
   // on screen (#1300). The color bar, or under "only" the contour key (#1463), goes beside it.
-  g.fillStyle = themedBackground();
-  g.fillRect(margin, mapY, W, H);
+  // On a white or transparent background (#1062) the map area is white,
+  // or left transparent.
+  if (backdrop.map) {
+    g.fillStyle = backdrop.map;
+    g.fillRect(margin, mapY, W, H);
+  }
   if (!contoursOnlyOn()) {
     // A raster scaled up stays blocks, as on screen, not a blur.
     g.imageSmoothingEnabled = scale === 1;
@@ -5556,7 +5926,7 @@ function exportPng() {
     g.fillStyle = '#111111';
     g.font = '11px sans-serif';
     g.textBaseline = 'top';
-    keyLines.forEach((t, i) => g.fillText(t, margin + W + gap, mapY + i * 15));
+    keyLines.forEach((t, i) => haloText(g, t, margin + W + gap, mapY + i * 15, halo));
   }
   // The color bar, beside the map, in dark text on the PNG's white page.
   // Left off when the field had no values to take a range from (#871).
@@ -5566,8 +5936,9 @@ function exportPng() {
         font: '11px sans-serif',
         text: '#111111',
         muted: '#555555',
-        noData: themedBackground(),
+        noData: backdrop.noData,
         hatch: themedForeground(),
+        halo,
       }, margin + W + gap, mapY);
     }
   } catch {
@@ -5578,9 +5949,9 @@ function exportPng() {
   g.font = '11px sans-serif';
   g.textAlign = 'left';
   g.textBaseline = 'alphabetic';
-  g.fillText(footer, margin, mapY + colH + footerH - 4);
+  haloText(g, footer, margin, mapY + colH + footerH - 4, halo);
   document.body.dataset.exportedFooter = footer;
-  const dataUrl = out.toDataURL('image/png');
+  document.body.dataset.exportedBackground = background;
   document.body.dataset.exportedKey = exportedKey ? JSON.stringify(exportedKey) : '';
   // The color bar labels it wrote, top first, which a reader of the
   // page can check against the probe (#1458).
@@ -5601,11 +5972,59 @@ function exportPng() {
   // (#1463), empty otherwise.
   document.body.dataset.exportedContourKey = keyText;
   document.body.dataset.exportedContourKeyLines = keyLines.length ? JSON.stringify(keyLines) : '';
+  if (use === 'copyImage') {
+    copyImage(out);
+    return;
+  }
   // The view drawn goes with it, for the host to write into the PNG
   // (#1528).
+  const dataUrl = out.toDataURL('image/png');
   vscode.postMessage({ type: 'exportPng', dataUrl: dataUrl, defaultName: DEFAULT_PNG_NAME, view: currentViewSpec() });
   setExportStatus('Exporting PNG…');
 }
+
+// Copy Image to Clipboard (#1062, owner decision on #1068): the PNG
+// Export PNG would write, put on the clipboard by the page, which VS
+// Code lets write to it. The export line says how it ended.
+function copyImage(out: HTMLCanvasElement) {
+  setExportStatus('Copying the image…');
+  const failed = (why: string) => setExportStatus(PICTURE_USES.copyImage.refused + why);
+  const clipboard = navigator.clipboard;
+  if (!clipboard || typeof clipboard.write !== 'function' || typeof ClipboardItem === 'undefined') {
+    failed('this window has no clipboard for images.');
+    return;
+  }
+  // The browser writes to the clipboard only for a page with the focus.
+  // A command run from the palette or the title bar gives it back to the
+  // panel (the host reveals it), which can take a moment to arrive.
+  const focused = new Promise<void>((resolve) => {
+    if (document.hasFocus()) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(resolve, COPY_FOCUS_WAIT_MS);
+    window.addEventListener('focus', () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+  out.toBlob((blob) => {
+    if (!blob) {
+      failed('the image could not be encoded.');
+      return;
+    }
+    void focused.then(() => clipboard.write([new ClipboardItem({ 'image/png': blob })])).then(() => {
+      document.body.dataset.copiedImageBytes = String(blob.size);
+      setExportStatus('Copied the image.' + (exportKeyLeftOff ? ' ' + VECTOR_KEY_LEFT_OFF : ''));
+    }, (err: unknown) => {
+      failed(!document.hasFocus()
+        ? "the panel didn't have the focus. Click the map, then copy again."
+        : err instanceof Error && err.message ? err.message : String(err));
+    });
+  }, 'image/png');
+}
+// How long Copy Image waits for the focus to come back to the page.
+const COPY_FOCUS_WAIT_MS = 1500;
 
 // The host owns the save dialog and the result notification, so the
 // panel only learns how the export ended from this reply. Resolve the
@@ -5626,17 +6045,8 @@ function currentViewSpec(): ViewSpec {
 // Copy View as JSON and Save View… (#1528). The host writes the view and
 // answers with `viewDone`.
 function sendView(type: 'copyView' | 'saveView') {
-  if (awaitingPick) {
-    setExportStatus(pickBeforeExport('a view'));
-    return;
-  }
-  // Nor a view of a picture the controls do not ask for, as Export PNG
-  // refuses one (#2142).
-  const notAsked = pictureNotAskedFor();
-  if (notAsked) {
-    setExportStatus((type === 'copyView' ? 'View not copied: ' : 'View not saved: ') + notAsked);
-    return;
-  }
+  // Refused, or waiting for the picture, as Export PNG is (#2142, #2168).
+  if (!pictureReadyFor(type)) return;
   vscode.postMessage({ type, view: currentViewSpec(), defaultName: DEFAULT_PNG_NAME });
   setExportStatus(type === 'copyView' ? 'Copying the view…' : 'Saving the view…');
 }
@@ -5646,7 +6056,8 @@ function handleViewDone(msg: ViewDoneReply) {
   if (outcome.status === 'copied') setExportStatus('Copied the view as JSON.');
   else if (outcome.status === 'saved') setExportStatus('Saved the view to ' + outcome.path);
   else if (outcome.status === 'canceled') setExportStatus('Save View canceled.');
-  else setExportStatus('Export failed: ' + (outcome.reason || 'unknown error'));
+  // Said of the button pressed, as its refusals are (#2168).
+  else setExportStatus(PICTURE_USES[msg.request].refused + (outcome.reason || 'unknown error'));
 }
 
 function handleExportPngDone(msg: ExportPngDoneReply) {
@@ -5732,12 +6143,152 @@ function inventoryRows() {
 // list, or a GRIB page's message.
 function syncInventoryCurrent(index: number | null) {
   const key = SLICE ? 'variableIndex' : 'messageIndex';
+  // A GRIB row is its group's (#2293): marked while any of its messages
+  // is drawn, not only the first, which it draws.
+  const place = !SLICE && index !== null && GROUP_PLACES ? GROUP_PLACES.get(index) : undefined;
   document.querySelectorAll<HTMLButtonElement>('#inventory button.inv-draw').forEach((b) => {
-    const on = index !== null && b.dataset[key] === String(index);
+    const on = place !== undefined && b.dataset.group !== undefined
+      ? b.dataset.group === String(place.group)
+      : index !== null && b.dataset[key] === String(index);
     if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
     const row = b.closest('.inv-row');
     if (row) row.classList.toggle('inv-current', on);
   });
+}
+
+// --- A GRIB group's sliders (#2293) -----------------------------------
+// The editor lists a GRIB file by group (#2292), and its Data section
+// steps through the group of the message drawn: one slider per dimension
+// (member, run, forecast, level), each labeled with its value, never an
+// index. A position no message fills is shown as missing, on the slider's
+// marks and beside it, and is not drawn: the map keeps the message it has,
+// and the note says so. A step that lands on a message asks for it as a
+// pick from the list does, so the view is kept (#1524).
+//
+// The positions are plain data (`groupAt`), set from the message drawn and
+// moved by the sliders, so a timeline (#1067) can drive them the same way.
+const GROUPS: PageGroup[] | null = DATA.groups;
+const GROUP_PLACES = GROUPS ? groupPlaces(GROUPS) : null;
+let groupAt: { group: number; at: number[] } | null = null;
+
+// The sliders follow the message drawn, or asked for from the list: its
+// group, at its cell.
+// Within the group they show, only their values move: the sliders are
+// not written again, so one the keyboard is on keeps the focus (#1059).
+function syncGroupSteppers(index: number | null) {
+  const place = GROUPS && GROUP_PLACES && index !== null ? GROUP_PLACES.get(index) : undefined;
+  const same = !!place && !!groupAt && groupAt.group === place.group &&
+    document.querySelectorAll('#group-dims input[data-gdim]').length === GROUPS![place.group].dimensions.length;
+  groupAt = place ? { group: place.group, at: GROUPS![place.group].cells[place.cell].at.slice() } : null;
+  if (same) fillGroupSteppers();
+  else buildGroupSteppers();
+}
+
+// The sliders show while a group of more than one cell is drawn, and not
+// while the heading says nothing is (#2293): a view whose message is gone
+// leaves no step to move from.
+function syncGroupRow() {
+  const row = document.getElementById('group-row');
+  if (!row) return;
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  row.hidden = nothingDrawn || !g || g.dimensions.length === 0;
+}
+
+function buildGroupSteppers() {
+  const row = document.getElementById('group-row');
+  const wrap = document.getElementById('group-dims');
+  const label = document.getElementById('group-label');
+  if (!row || !wrap) return;
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  syncGroupRow();
+  if (label) label.textContent = g && g.dimensions.length > 0 ? g.label : '';
+  if (!g || !groupAt) {
+    wrap.innerHTML = '';
+    setGroupNote('');
+    return;
+  }
+  const at = groupAt.at;
+  wrap.innerHTML = g.dimensions.map((d, i) => {
+    const max = Math.max(0, d.values.length - 1);
+    const name = escapeAttr(groupDimensionName(d.kind));
+    return '<label class="slice-index group-index"><span class="slice-name">' + name + '</span> ' +
+      '<span class="group-slider"><input type="range" class="slice-slider" data-gdim="' + i + '" min="0" max="' + max +
+      '" value="' + escapeAttr(String(at[i] || 0)) + '">' +
+      '<span class="group-marks" aria-hidden="true" data-gmarks="' + i + '"></span></span> ' +
+      '<span class="slice-coord" data-gcoord="' + i + '"></span> ' +
+      '<span class="slice-len" data-glen="' + i + '"></span></label>';
+  }).join('');
+  fillGroupSteppers();
+}
+
+// Each slider's value, its marks and its place, from `groupAt`: as a
+// slider is dragged, and after a step lands.
+function fillGroupSteppers() {
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  if (!g || !groupAt) return;
+  const at = groupAt.at;
+  g.dimensions.forEach((d, i) => {
+    const step = groupStepText(g, i, at[i] || 0, at);
+    const slider = document.querySelector<HTMLInputElement>('#group-dims input[data-gdim="' + i + '"]');
+    if (slider) {
+      if (slider.value !== String(at[i] || 0)) slider.value = String(at[i] || 0);
+      // A screen reader hears the value, not the index (#1059).
+      slider.setAttribute('aria-valuetext', step.text);
+      slider.setAttribute('aria-label', groupDimensionName(d.kind));
+    }
+    const coord = document.querySelector<HTMLElement>('#group-dims [data-gcoord="' + i + '"]');
+    if (coord) {
+      setWrappable(coord, step.text);
+      coord.classList.toggle('missing', step.missing);
+    }
+    const len = document.querySelector<HTMLElement>('#group-dims [data-glen="' + i + '"]');
+    if (len) len.textContent = '(' + ((at[i] || 0) + 1) + ' of ' + d.values.length + ')';
+    const marks = document.querySelector<HTMLElement>('#group-dims [data-gmarks="' + i + '"]');
+    if (marks) {
+      marks.innerHTML = groupPresence(g, i, at)
+        .map((here, pos) => '<i class="' + (here ? '' : 'gone') + (pos === (at[i] || 0) ? ' here' : '') + '"></i>')
+        .join('');
+    }
+  });
+  const cell = cellAt(g, at);
+  setGroupNote(cell ? '' : 'The file has no message here, so nothing new is drawn: the map still shows the last one.');
+}
+
+function setGroupNote(text: string) {
+  const note = document.getElementById('group-note');
+  if (note && note.textContent !== text) note.textContent = text;
+}
+
+// A slider let go, or stepped from the keyboard: the message there is
+// asked for, as a pick from the list is.
+function stepGroup() {
+  const g = groupAt && GROUPS ? GROUPS[groupAt.group] : null;
+  if (!g || !groupAt) return;
+  const cell = cellAt(g, groupAt.at);
+  if (!cell) return;
+  const drawnIndex = lastPayload && !namesNoField() ? currentMessage : null;
+  if (cell.message === (askedMessage ?? drawnIndex)) return;
+  postPickMessage(cell.message);
+}
+
+function setupGroupSteppers() {
+  const wrap = document.getElementById('group-dims');
+  if (!wrap || !GROUPS) return;
+  const moved = (ev: Event) => {
+    const t = ev.target as HTMLInputElement | null;
+    if (!t || !t.dataset || t.dataset.gdim == null || !groupAt) return false;
+    const dim = Number(t.dataset.gdim);
+    const g = GROUPS[groupAt.group];
+    const max = g && g.dimensions[dim] ? g.dimensions[dim].values.length - 1 : 0;
+    groupAt.at[dim] = Math.min(max, Math.max(0, Math.floor(Number(t.value) || 0)));
+    fillGroupSteppers();
+    return true;
+  };
+  wrap.addEventListener('input', moved);
+  wrap.addEventListener('change', (ev) => {
+    if (moved(ev)) stepGroup();
+  });
+  syncGroupSteppers(currentMessage);
 }
 
 function drawFromList(btn: HTMLButtonElement) {
@@ -6063,6 +6614,7 @@ function snapshotState() {
         })(),
         // Whether the user picked the pair, which a step keeps (#1048).
         picked: vectorPairChosen,
+        heldAt: heldPair ? heldPair.map : undefined,
         v: val('vector-field-v'),
         vKey: (() => {
           const v = document.getElementById('vector-field-v');
@@ -6070,6 +6622,9 @@ function snapshotState() {
           return chosen ? readFingerprint(chosen.dataset.key) : undefined;
         })(),
         spacing: val('vector-spacing'),
+        // The frame picked for a pair whose file does not plainly state
+        // one (#2199), or '' for the pair's own.
+        frame: val('vector-frame'),
         color: val('color-vectors'),
         colorUserSet: userSet('color-vectors'),
         width: val('width-vectors'),
@@ -6132,6 +6687,9 @@ function snapshotState() {
       // Only while a pick is on its way, so a page written for any
       // other reason finds no such key.
       focusAfterPick: pickFocusPending ? true : undefined,
+      // A difference with another map (#1070), kept while the page is
+      // hidden, which loads it again.
+      compareWith: crossCompare || undefined,
     },
   };
   keptSaved = keptToSave();
@@ -6151,7 +6709,14 @@ function currentSelection(saved: ViewRecord | undefined): ViewSelection | undefi
     return (v && sliceSelection(v, sliceState)) || before;
   }
   if (currentMessage === null) return before;
-  return { kind: 'message', index: currentMessage, key: readFingerprint(currentKey) ?? null };
+  // The group the message is in, and its slider positions (#2293), for a
+  // timeline to start from; the message is still found by its identity.
+  const place = GROUPS && GROUP_PLACES ? GROUP_PLACES.get(currentMessage) : undefined;
+  const g = place && GROUPS ? GROUPS[place.group] : undefined;
+  const group = g && place
+    ? { id: g.id, at: Object.fromEntries(g.dimensions.map((d, i) => [d.kind, g.cells[place.cell].at[i]])) }
+    : undefined;
+  return { kind: 'message', index: currentMessage, key: readFingerprint(currentKey) ?? null, ...(group ? { group } : {}) };
 }
 
 // Field B of a GRIB panel. The page can have been written again for a
@@ -6254,11 +6819,16 @@ function afterKeptReady(msg: { seq?: number } | null) {
 // message is found by the host, by its identity. Nothing for any other
 // page: a page shown again after a pick is drawn from what the host holds.
 function restoringSelection(): ViewSelection | null {
-  if (!DATA.viewer || !DATA.picking) return null;
+  // Or opening on the first of its fields (#2293), which the saved view's
+  // field replaces.
+  if (!DATA.viewer || !(DATA.picking || DATA.opening)) return null;
   const s = vscode.getState();
   const sel = s ? s.selection : undefined;
   if (!sel) return null;
-  if (SLICE) return sel.kind === 'variable' && sliceRestored ? sel : null;
+  // An editor opening on its first variable sends the view's selection
+  // even when the page could not adopt it, so the host asks for a pick
+  // rather than draw the first in its place (#1065, #2293).
+  if (SLICE) return sel.kind === 'variable' && (sliceRestored || (DATA.opening && !DATA.picking)) ? sel : null;
   return sel.kind === 'message' ? sel : null;
 }
 
@@ -6414,14 +6984,24 @@ function restoreState() {
   const ownU = DATA.messageIndex !== null ? String(DATA.messageIndex) : undefined;
   const savedU = vectors.u !== undefined ? vectors.u : vectors.v !== undefined ? ownU : undefined;
   const lostU = restoreMessagePick('vector-field-u', savedU, vectors.u !== undefined ? vectors.uKey : undefined);
-  if (restoreMessagePick('vector-field-v', vectors.v, vectors.vKey) || lostU) {
+  const lostPair = restoreMessagePick('vector-field-v', vectors.v, vectors.vKey) || lostU;
+  if (lostPair) {
     setChk('overlay-vectors', false);
     dropped = true;
   } else {
     vectorPairChosen = vectors.picked === true;
+    heldPair = null;
+    const heldAt = vectors.heldAt;
+    if (vectorPairChosen && typeof heldAt === 'number' && Number.isInteger(heldAt) && heldAt >= 0) restoreHeldPair(heldAt);
   }
   syncVectorFields();
   setVal('vector-spacing', vectors.spacing);
+  // The frame picked for a pair whose file does not plainly state one
+  // (#2199). An answer that finds the pair states its frame puts it back,
+  // and a pair the restore could not find again takes none: the frame was
+  // that pair's.
+  if (lostPair) clearFramePick();
+  else setVal('vector-frame', vectors.frame);
   setVal('width-vectors', vectors.width);
   const vc = document.getElementById('color-vectors');
   if (vc && vectors.color && savedUserSet(vectors.colorUserSet)) {
@@ -6518,7 +7098,9 @@ function attachControls() {
   // through the combined path (or back to single render when off).
   ['compare-op', 'compare-field-b'].forEach((id) => {
     const el = document.getElementById(id);
-    if (el) el.addEventListener('change', requestRender);
+    // A choice here is the page's own comparison, which ends one with
+    // another map (#1070).
+    if (el) el.addEventListener('change', () => { if (crossCompare) setCrossCompare(null); requestRender(); });
   });
   const compareOp = document.getElementById('compare-op');
   if (compareOp) compareOp.addEventListener('change', syncCompareFieldB);
@@ -6751,6 +7333,11 @@ function attachControls() {
     vectorField.addEventListener('change', () => {
       // The user's pair, kept through a step to another message (#1048).
       vectorPairChosen = true;
+      // A pair picked anew is drawn at the map's step, not held (#2293).
+      heldPair = null;
+      // A frame picked for one pair is not said of another (#2199): the
+      // new pair starts on its own, which its answer states or says.
+      clearFramePick();
       setVectorSearchNote(false);
       // Another pair is another set of words.
       vectorRowArmed = false;
@@ -6760,6 +7347,8 @@ function attachControls() {
   }
   const vectorSpacing = document.getElementById('vector-spacing');
   if (vectorSpacing) vectorSpacing.addEventListener('change', requestVectors);
+  const vectorFrame = document.getElementById('vector-frame');
+  if (vectorFrame) vectorFrame.addEventListener('change', requestVectors);
   const vectorColor = document.getElementById('color-vectors');
   if (vectorColor) {
     vectorColor.addEventListener('input', () => {
@@ -6789,18 +7378,19 @@ function attachControls() {
     contoursOnly.addEventListener('change', () => {
       applyContoursOnly();
       // Isolines a cancel left unasked (handleContourError) are asked for
-      // again: ticked, "only" would otherwise hide the raster over no
-      // lines at all (#2142).
-      if (contourKey() !== lastContourKey) requestContours();
+      // again when none are on screen: ticked, "only" would otherwise hide
+      // the raster over no lines at all (#2142). A cancel that kept the
+      // isolines asked for leaves them, and nothing is asked (#2169).
+      if (contourKey() !== lastContourKey && !lastContour) requestContours();
     });
   }
   // The overlay layers, the contours and the arrows redraw the lines
   // without a new render, which is what clears the export line. Any
   // edit to them changes what Export PNG would write, so the line no
-  // longer speaks of the map on screen (#1532). An export still
-  // waiting for the picture will write the edited one, so its
+  // longer speaks of the map on screen (#1532). An export or a view
+  // still waiting for the picture will take the edited one, so its
   // "Waiting…" stays true and is left.
-  const exportLineStale = () => { if (exportWait === null) setExportStatus(''); };
+  const exportLineStale = () => { if (pictureWaits.size === 0) setExportStatus(''); };
   for (const id of ['overlay-fieldset', 'vector-fieldset']) {
     const group = document.getElementById(id);
     if (!group) continue;
@@ -6942,10 +7532,224 @@ function attachControls() {
   if (saveViewBtn) saveViewBtn.addEventListener('click', () => sendView('saveView'));
   const exportPngBtn = document.getElementById('export-png');
   if (exportPngBtn) {
-    exportPngBtn.addEventListener('click', exportPng);
+    exportPngBtn.addEventListener('click', () => exportPng());
   }
   const cancelBtn = document.getElementById('cancel-work');
   if (cancelBtn) cancelBtn.addEventListener('click', cancelWork);
+}
+
+// --- Commands (#1062) ---------------------------------------------------
+// The provider runs a command on the active panel by asking its page
+// (`runCommand`). The page does what the button does, with the same
+// checks, and answers once (`commandDone`): with what the command needs
+// back, or with why it can't run here, which the provider says in a
+// notification. What a button says on the panel, such as an export's
+// outcome, it says there as well.
+
+// Whether `el` is hidden on this page other than by the drawer or the
+// list being put away: a control the field drawn can't use.
+function hiddenControl(el: HTMLElement): boolean {
+  for (let at: HTMLElement | null = el; at; at = at.parentElement) {
+    if (at.hidden && at.id !== 'drawer-body' && at.id !== 'inventory-body') return true;
+  }
+  return false;
+}
+
+// The words of a control, for a refusal that names it.
+function controlName(el: HTMLElement): string {
+  return (el.getAttribute('aria-label') || el.textContent || el.id).trim().replace(/…$/, '');
+}
+
+// Press the button `action` stands for, or say why not.
+function pressButton(action: PanelAction): string | null {
+  const spec = BUTTON_ACTIONS[action];
+  if (!spec) return 'Fieldglass does not know this command.';
+  const el = document.getElementById(spec.button) as HTMLButtonElement | null;
+  if (!el || hiddenControl(el)) return spec.missing;
+  if (el.disabled) {
+    // A disabled control carries its reason as its tooltip (showReason).
+    return el.hasAttribute('data-own-title') && el.title
+      ? el.title
+      : controlName(el) + " isn't available now.";
+  }
+  el.click();
+  return null;
+}
+
+// Open the drawer on Compare and put the focus on its first control.
+function openCompare(): string | null {
+  if (awaitingPick) return 'Pick a ' + (SLICE ? 'variable' : 'message') + ' to draw first. Compare works on the field drawn.';
+  const section = document.getElementById('section-compare') as HTMLDetailsElement | null;
+  const first = section
+    ? Array.from(section.querySelectorAll<HTMLElement>('select, input'))
+      .find((el) => !hiddenControl(el) && !(el as HTMLInputElement).disabled)
+    : undefined;
+  if (!section || !first) return "Compare isn't available for the field drawn.";
+  const body = document.getElementById('drawer-body');
+  if (body && body.hidden) {
+    const toggle = document.getElementById('drawer-toggle');
+    if (toggle) toggle.click();
+  }
+  section.open = true;
+  focusForCommand(first);
+  return null;
+}
+
+// The element last focused in the page, as VS Code's own webview host
+// keeps it (lastFocusedElements). VS Code can drop a page's focus to its
+// body as it gives the webview the focus, and the reveal a command makes
+// to give it (ask, in panel-commands.ts) can land after the page has
+// focused something, or while it already has the focus (#2295). So when
+// the page gets the focus with nothing in it focused, the focus goes
+// back to that element. A press in the page ends it, and so does the
+// element going from the page or from the screen.
+let lastFocused: HTMLElement | null = null;
+
+// Put the focus on `el` as a command does, and keep it there.
+function focusForCommand(el: HTMLElement) {
+  lastFocused = el;
+  el.focus();
+}
+
+// Forget the element last focused once it is gone from the page or
+// from the screen (a drawer put away, a control hidden), so it is not
+// given the focus when it comes back.
+function forgetLastFocusedIfGone() {
+  if (lastFocused && (!lastFocused.isConnected || lastFocused.getClientRects().length === 0)) lastFocused = null;
+}
+
+window.addEventListener('focus', () => {
+  forgetLastFocusedIfGone();
+  const now = document.activeElement;
+  if (lastFocused && (!now || now === document.body)) lastFocused.focus({ preventScroll: true });
+});
+document.addEventListener('focusin', (e) => {
+  if (e.target instanceof HTMLElement && e.target !== document.body) lastFocused = e.target;
+});
+document.addEventListener('mousedown', () => {
+  lastFocused = null;
+}, true);
+
+// The reading under the last click, as the readout's first line shows it.
+// Plain spaces, not the no-break ones the readout keeps its dots with
+// (keepDot), which would paste as something other than a space.
+function probeReading(): string | null {
+  const line = document.querySelector('#probe .probe-value');
+  const text = line && line.textContent ? line.textContent.replace(/\u00a0/g, ' ').trim() : '';
+  return text || null;
+}
+
+// The fields Render Variable… offers: the editor's list, else a slice
+// panel's variable picker, else the messages a GRIB panel offers while
+// one is to be picked.
+function fieldChoices(): FieldChoice[] {
+  const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('#inventory button.inv-draw'));
+  if (rows.length > 0) {
+    return rows.map((b) => {
+      const name = b.querySelector('.inv-name');
+      const meta = b.querySelector('.inv-meta');
+      const kind = b.dataset.messageIndex != null ? 'message' : 'variable';
+      const index = b.dataset.messageIndex != null ? b.dataset.messageIndex : b.dataset.variableIndex;
+      return {
+        key: kind + ':' + index,
+        label: name && name.textContent ? name.textContent : '',
+        description: meta && meta.textContent ? meta.textContent : '',
+        current: b.getAttribute('aria-current') === 'true',
+      };
+    });
+  }
+  const picker = (SLICE ? document.getElementById('slice-variable') : document.getElementById('message-pick')) as HTMLSelectElement | null;
+  if (!picker || hiddenControl(picker)) return [];
+  return Array.from(picker.options).filter((o) => !o.disabled).map((o) => ({
+    key: 'pick:' + o.value,
+    label: o.textContent || o.value,
+    description: '',
+    current: o.selected,
+  }));
+}
+
+// Draw the field `key` names, as a click on its row or a pick does.
+function drawChoice(key: unknown): string | null {
+  const gone = 'That field is no longer offered on this panel. Run Render Variable… again.';
+  if (typeof key !== 'string') return gone;
+  const at = key.indexOf(':');
+  const kind = key.slice(0, at);
+  const value = key.slice(at + 1);
+  if (at < 0 || !/^[0-9]+$/.test(value)) return gone;
+  if (kind === 'message' || kind === 'variable') {
+    const row = document.querySelector<HTMLButtonElement>('#inventory button.inv-draw[data-' + kind + '-index="' + value + '"]');
+    if (!row) return gone;
+    row.click();
+    return null;
+  }
+  if (kind === 'pick') {
+    const picker = (SLICE ? document.getElementById('slice-variable') : document.getElementById('message-pick')) as HTMLSelectElement | null;
+    const option = picker ? Array.from(picker.options).find((o) => o.value === value && !o.disabled) : undefined;
+    if (!picker || !option || hiddenControl(picker)) return gone;
+    if (picker.value === value && !awaitingPick) return null;
+    picker.value = value;
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    return null;
+  }
+  return gone;
+}
+
+interface RunCommandMessage {
+  type: 'runCommand';
+  id: number;
+  action: PanelAction;
+  background?: unknown;
+  field?: unknown;
+}
+
+function runCommand(msg: RunCommandMessage) {
+  // A command run after the element last focused went from the screen
+  // does not bring the focus back to it.
+  forgetLastFocusedIfGone();
+  const done = (answer: { refused?: string; text?: string; fields?: FieldChoice[] }) =>
+    vscode.postMessage(Object.assign({ type: 'commandDone', id: msg.id, page: DATA.page }, answer));
+  if (!PANEL_ACTIONS.includes(msg.action)) {
+    done({ refused: 'Fieldglass does not know this command.' });
+    return;
+  }
+  let refused: string | null = null;
+  switch (msg.action) {
+    case 'exportImage':
+    case 'copyImage':
+      if (!document.getElementById('export-png')) refused = 'This panel has no image to export.';
+      else exportPng(isExportBackground(msg.background) ? msg.background : 'theme', msg.action === 'copyImage' ? 'copyImage' : 'exportPng');
+      break;
+    case 'compare':
+      refused = openCompare();
+      break;
+    case 'probeValue': {
+      const text = probeReading();
+      if (text === null) refused = 'Click a point on the map first. Copy Value at Probe copies the value read there.';
+      else {
+        done({ text });
+        return;
+      }
+      break;
+    }
+    case 'listFields': {
+      const fields = fieldChoices();
+      if (fields.length === 0) {
+        refused = DATA.viewer || SLICE
+          ? 'This panel has no other field to draw.'
+          : "This panel draws one message. Pick another from the file's own editor.";
+      } else {
+        done({ fields });
+        return;
+      }
+      break;
+    }
+    case 'drawField':
+      refused = drawChoice(msg.field);
+      break;
+    default:
+      refused = pressButton(msg.action);
+  }
+  done(refused === null ? {} : { refused });
 }
 
 // A page hears messages only from VS Code's webview host, which posts them
@@ -7002,6 +7806,26 @@ window.addEventListener('message', (event) => {
   else if (msg.type === 'contourError') handleContourError(msg);
   else if (msg.type === 'exportPngDone') handleExportPngDone(msg);
   else if (msg.type === 'viewDone') handleViewDone(msg);
+  else if (msg.type === 'runCommand') runCommand(msg);
+  // Compare With… another open map (#1070).
+  else if (msg.type === 'compareWith') {
+    setCrossCompare(msg.rider);
+    renderAsTold();
+  } else if (msg.type === 'compareEnded') {
+    if (crossCompare) {
+      setCrossCompare(null);
+      renderAsTold();
+    }
+  } else if (msg.type === 'compareFollow') {
+    if (crossCompare) renderAsTold();
+  } else if (msg.type === 'linkedCamera') {
+    if (!mountAnswered) renderOwed = true;
+    applyLinkedCamera(msg.camera || {});
+  } else if (msg.type === 'linkedProbe') probeAt(msg.fx, msg.fy, true);
+  if (renderOwed && mountAnswered && (msg.type === 'gridReady' || msg.type === 'gridError')) {
+    renderOwed = false;
+    requestRender();
+  }
   // An export clicked while a render was on its way goes ahead once
   // the last request is answered (#1374), and its lines with it (#1379).
   exportAnswered();
@@ -7024,6 +7848,7 @@ restoreState();
 attachControls();
 setupDrawer();
 setupInventory();
+setupGroupSteppers();
 // Picked from a drawer shown only for the pick, now put away again:
 // the focus goes to the drawer's button, not the page. With the
 // drawer open it goes back to the picker.

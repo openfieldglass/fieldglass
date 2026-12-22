@@ -228,6 +228,7 @@ suite("Export PNG", () => {
           return Promise.resolve(true);
         },
       },
+      onDidChangeViewState: () => ({ dispose: () => undefined }),
       onDidDispose: () => ({ dispose: () => undefined }),
       dispose: () => undefined,
     };

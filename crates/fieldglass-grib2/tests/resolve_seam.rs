@@ -81,8 +81,13 @@ fn a_healpix_message_resolves_onto_a_grid_sized_from_nside() {
         // The same resample `core` performs on the decoded pixels, so the seam
         // is a dispatch rather than a second implementation of the rule.
         let pixels = reader.decode_message_values(0).expect("pixels decode");
+        let ordering = if reader_is_nested(&reader) {
+            fieldglass_core::healpix::PixelOrdering::Nested
+        } else {
+            fieldglass_core::healpix::PixelOrdering::Ring
+        };
         let (core_grid, core_values) =
-            fieldglass_core::healpix::resample_to_global(nside, reader_is_nested(&reader), &pixels)
+            fieldglass_core::healpix::resample_to_global(nside, ordering, &pixels)
                 .expect("core resamples the same pixels");
         assert_eq!((core_grid, core_values), (grid, values));
     }

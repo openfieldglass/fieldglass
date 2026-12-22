@@ -1,6 +1,6 @@
 // The fetch planner in the browser module (#1081).
 //
-//   crates/fieldglass-wasm/build.sh nodejs --features=fetchplan,zarr
+//   crates/fieldglass-wasm/build.sh nodejs --features=fetchplan,zarr,bufr
 //   node crates/fieldglass-wasm/tests/node/fetchplan.mjs
 //
 // One GFS field, planned the way a Worker plans it: parse the committed `.idx`,
@@ -25,7 +25,7 @@
 // mapping.
 //
 // A CI gate, like `conformance.mjs`: it needs only committed files and the
-// full entry built for Node (`pkg/nodejs-fetchplan-zarr`, the package's
+// full entry built for Node (`pkg/nodejs-fetchplan-zarr-bufr`, the package's
 // `@fieldglass/wasm/full`, #1158), and it fails loudly when either is missing.
 
 import { createRequire } from 'node:module';
@@ -39,12 +39,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..', '..', '..', '..');
 
 const pkgArg = process.argv.indexOf('--pkg');
-const pkgDir = pkgArg === -1 ? 'crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr' : process.argv[pkgArg + 1];
+const pkgDir = pkgArg === -1 ? 'crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr-bufr' : process.argv[pkgArg + 1];
 const WASM = join(repoRoot, pkgDir, 'fieldglass_wasm.js');
 const RECORDING = join(repoRoot, 'crates/fieldglass/tests/fetch_plan_wire.json');
 
 for (const [path, how] of [
-  [WASM, 'crates/fieldglass-wasm/build.sh nodejs --features=fetchplan,zarr'],
+  [WASM, 'crates/fieldglass-wasm/build.sh nodejs --features=fetchplan,zarr,bufr'],
   [RECORDING, 'it is committed; check out the repository'],
 ]) {
   if (!existsSync(path)) {
@@ -126,6 +126,41 @@ check(
 
 const bytes = new Uint8Array(committed(recording.envelope.path));
 check('the envelope holds, and states the length', wasm.verifyEnvelope(item, bytes) === 210);
+
+// `bytes` whose length no memory can hold, or that are no array, are refused
+// with `invalid_option` rather than trapping the module (#2276), and the
+// module answers as before afterwards.
+for (const [label, bad] of [
+  ['{ length: -1 }', { length: -1 }],
+  ['{ length: 1e12 }', { length: 1e12 }],
+  ['a number', 5],
+]) {
+  check(`verifyEnvelope(item, ${label}) is invalid_option`, codeOf(() => wasm.verifyEnvelope(item, bad)) === 'invalid_option');
+}
+check('the envelope still holds after them', wasm.verifyEnvelope(item, bytes) === 210);
+
+// A caller's own getter or proxy that throws while an argument is read: its
+// exception reaches the caller unchanged, and a sidecar handle whose `select`
+// threw can still be freed (#2280).
+{
+  const boom = new Error('the caller threw');
+  const trap = new Proxy({}, { get() { throw boom; }, ownKeys() { throw boom; } });
+  const thrown = (f) => {
+    try {
+      f();
+    } catch (e) {
+      return e;
+    }
+    return undefined;
+  };
+  const again = wasm.parseWgrib2Idx(gfs.key, committed(gfs.path).toString('utf8'));
+  check('select throws the caller\'s exception', thrown(() => again.select(trap)) === boom);
+  const getter = Object.defineProperty({}, 'abbreviation', { enumerable: true, get() { throw boom; } });
+  check('select throws a getter\'s exception', thrown(() => again.select(getter)) === boom);
+  check('and the sidecar handle frees after it', thrown(() => again.free()) === undefined);
+  check('verifyEnvelope throws the caller\'s exception', thrown(() => wasm.verifyEnvelope(trap, bytes)) === boom);
+  check('verifyEnvelope throws it from bytes too', thrown(() => wasm.verifyEnvelope(item, trap)) === boom);
+}
 
 // The bytes the plan promised, opened: RH, zero everywhere (eccodes 2.34.1).
 const handle = wasm.open(bytes);

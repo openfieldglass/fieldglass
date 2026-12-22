@@ -11,6 +11,9 @@ readme      = "README.md"
 keywords    = ["grib", "grib1", "meteorology", "weather", "gis"]
 categories  = ["science", "parser-implementations"]
 
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 fieldglass-core = { path = "../fieldglass-core", version = "=0.6.2", default-features = false }
 

@@ -109,19 +109,22 @@ pub(crate) fn parse_identification_with_header(
         return Err(FieldglassError::Parse(format!(
             "expected IDS (section {IDS_SECTION_NUMBER}), got section {}",
             header.number
-        )));
+        ))
+        .citing(&crate::rules::SECTION_ORDER));
     }
     let len = header.length as usize;
     if len < IDS_MIN_LEN {
         return Err(FieldglassError::Parse(format!(
             "IDS section length {len} is below required minimum {IDS_MIN_LEN}"
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     if bytes.len() < len {
         return Err(FieldglassError::Parse(format!(
             "IDS declares length {len} but only {} bytes available",
             bytes.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     // Octet indices below are 1-based per the WMO spec; subtract 1 for the slice.
     let centre = u16::from_be_bytes([bytes[5], bytes[6]]);

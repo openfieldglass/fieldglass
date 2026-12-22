@@ -6,6 +6,7 @@
 //! nothing; and reading them decodes no field, which is why a host can ask on
 //! every axis change.
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
 const NETCDF: &str = "../fieldglass-netcdf/tests/fixtures";
@@ -97,7 +98,7 @@ fn an_array_name_the_source_does_not_list_is_refused_by_name() {
     let opts = DecodeOptions::new(Dtype::Auto);
     for err in [
         axis_values(&arrays, "salinity", 0).expect_err("axis of an unlisted name"),
-        line_through(&arrays, "salinity", 0, &[0, 0, 0], &opts).expect_err("line of one"),
+        line_through(&arrays, "salinity", 0, &Selection::new(), &opts).expect_err("line of one"),
     ] {
         assert_eq!(err.code(), "invalid_option", "{err:?}");
         assert!(err.to_string().contains(r#""salinity""#), "{err}");
@@ -128,7 +129,13 @@ fn every_axis_answers_without_decoding_first() {
     }
     // And the field still decodes afterwards, so nothing was consumed.
     let field = session
-        .decode_slice(sst, 2, 3, &[0, 0, 0, 0], &DecodeOptions::default())
+        .decode_slice(
+            sst,
+            2,
+            3,
+            &first_steps(&session, sst, &[2, 3]),
+            &DecodeOptions::default(),
+        )
         .expect("decodes");
     assert!(field.values.len() > 1000, "the field is the big read");
 }
@@ -199,7 +206,12 @@ fn a_non_finite_coordinate_is_a_hole() {
         // A line along the same axis reads the same coordinates, so it falls
         // back to indices too.
         let line = session
-            .decode_line(t, 0, &[0, 0, 0], &DecodeOptions::default())
+            .decode_line(
+                t,
+                0,
+                &first_steps(&session, t, &[0]),
+                &DecodeOptions::default(),
+            )
             .expect("a line");
         assert_eq!(line.coordinates, None, "{bad}: the line's axis");
         assert_eq!(line.coordinate_units, None, "{bad}");
@@ -227,11 +239,21 @@ fn a_depth_axis_says_it_runs_down() {
     }
     // The line along it reads the same.
     let line = session
-        .decode_line(sst, 1, &[0, 0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            sst,
+            1,
+            &first_steps(&session, sst, &[1]),
+            &DecodeOptions::default(),
+        )
         .expect("a line");
     assert_eq!(line.coordinate_vertical, Some(vertical));
     let time = session
-        .decode_line(sst, 0, &[0, 0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            sst,
+            0,
+            &first_steps(&session, sst, &[0]),
+            &DecodeOptions::default(),
+        )
         .expect("a line");
     assert_eq!(time.coordinate_vertical, None, "time is not vertical");
 }
@@ -300,7 +322,12 @@ fn a_time_axis_carries_its_calendar() {
         );
     }
     let line = ersst
-        .decode_line(sst, 0, &[0, 0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            sst,
+            0,
+            &first_steps(&ersst, sst, &[0]),
+            &DecodeOptions::default(),
+        )
         .expect("a line along time");
     assert_eq!(line.coordinate_calendar.as_deref(), Some("360_day"));
     let json = serde_json::to_value(&line).expect("serializes");
@@ -327,7 +354,12 @@ fn an_nc_string_calendar_reaches_the_time_axis() {
     assert_eq!(time.units.as_deref(), Some("days since 2000-01-01"));
     assert_eq!(time.calendar.as_deref(), Some("noleap"));
     let line = session
-        .decode_line(temperature, 0, &[0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            temperature,
+            0,
+            &first_steps(&session, temperature, &[0]),
+            &DecodeOptions::default(),
+        )
         .expect("a line along time");
     assert_eq!(line.coordinate_calendar.as_deref(), Some("noleap"));
 }
@@ -346,7 +378,12 @@ fn a_calendar_or_units_of_several_strings_reach_the_axis_as_every_element() {
     assert_eq!(time.units.as_deref(), Some("days since 2000-01-01"));
     assert_eq!(time.calendar.as_deref(), Some(r#""noleap", "360_day""#));
     let line = session
-        .decode_line(tas, 0, &[0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            tas,
+            0,
+            &first_steps(&session, tas, &[0]),
+            &DecodeOptions::default(),
+        )
         .expect("a line along time");
     assert_eq!(
         line.coordinate_calendar.as_deref(),
@@ -438,7 +475,12 @@ fn a_zarr_time_axis_carries_its_calendar() {
         "as the file spells it"
     );
     let line = session
-        .decode_line(t, 0, &[0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            t,
+            0,
+            &first_steps(&session, t, &[0]),
+            &DecodeOptions::default(),
+        )
         .expect("a line");
     assert_eq!(line.coordinate_calendar.as_deref(), Some("NoLeap"));
 
@@ -668,7 +710,12 @@ fn a_numeric_calendar_is_not_dated_and_says_so() {
         );
 
         let line = session
-            .decode_line(t, 0, &[0, 0, 0], &DecodeOptions::default())
+            .decode_line(
+                t,
+                0,
+                &first_steps(session, t, &[0]),
+                &DecodeOptions::default(),
+            )
             .expect("a line along time");
         assert_eq!(
             line.coordinate_calendar.as_deref(),
@@ -744,7 +791,12 @@ fn an_empty_numeric_calendar_is_not_dated_and_says_so() {
     assert_eq!(time.not_dated, note);
     assert_eq!(time.calendar_not_dated, None);
     let line = session
-        .decode_line(v, 0, &[0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            v,
+            0,
+            &first_steps(&session, v, &[0]),
+            &DecodeOptions::default(),
+        )
         .expect("a line along time");
     assert_eq!(line.coordinate_calendar, None);
     assert_eq!(line.coordinate_not_dated, note);
@@ -782,11 +834,21 @@ fn a_time_read_in_part_is_not_dated() {
         Some("not shown as a date: its calendar was read only in part")
     );
     let line = session
-        .decode_line(pr, 0, &[0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            pr,
+            0,
+            &first_steps(&session, pr, &[0]),
+            &DecodeOptions::default(),
+        )
         .expect("a line through step");
     assert_eq!(line.coordinate_not_dated, step.not_dated);
     let line = session
-        .decode_line(tas, 0, &[0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            tas,
+            0,
+            &first_steps(&session, tas, &[0]),
+            &DecodeOptions::default(),
+        )
         .expect("a line through time");
     assert_eq!(line.coordinate_not_dated, time.not_dated);
 }
@@ -853,7 +915,13 @@ fn an_axis_read_by_its_name_whose_values_are_no_degrees_places_nothing() {
         // was when the slice was placed.
         assert!(placed.scan().j_positive, "{name}");
         let field = session
-            .decode_slice(v, 1, 2, &[0, 0, 0], &DecodeOptions::default())
+            .decode_slice(
+                v,
+                1,
+                2,
+                &first_steps(&session, v, &[1, 2]),
+                &DecodeOptions::default(),
+            )
             .expect("decodes");
         assert_eq!(field.georef.placement, Placement::Unplaceable, "{name}");
         assert_eq!(field.georef.bounds_lonlat, None, "{name}");
@@ -1191,4 +1259,10 @@ fn a_curvilinear_coordinate_read_by_its_name_is_named_on_the_variable() {
              not read"
         )
     );
+}
+
+/// Every axis of `variable` but the `drawn` ones held at its first step.
+fn first_steps(session: &Session, variable: u32, drawn: &[u32]) -> Selection {
+    let dims = &session.variables()[variable as usize].dims;
+    Selection::from_indices(dims, drawn, &vec![0; dims.len()]).expect("one index per axis")
 }

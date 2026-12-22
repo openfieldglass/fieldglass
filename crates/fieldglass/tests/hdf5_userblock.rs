@@ -3,6 +3,7 @@
 //! without one (#936). The reader-level tests are `fieldglass-netcdf`'s
 //! `tests/hdf5_userblock.rs`, where the fixtures are described.
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
 const FIXTURES: &str = "../fieldglass-netcdf/tests/fixtures";
@@ -29,7 +30,7 @@ fn a_file_with_a_userblock_opens_and_reads_as_its_twin() {
 
         for v in &variables {
             let field = |s: &Session| {
-                s.decode_slice(v.index, 0, 1, &[0, 0], &DecodeOptions::default())
+                s.decode_slice(v.index, 0, 1, &Selection::new(), &DecodeOptions::default())
                     .unwrap_or_else(|e| panic!("{format}: {} decodes: {e}", v.name))
             };
             let got = field(&session);

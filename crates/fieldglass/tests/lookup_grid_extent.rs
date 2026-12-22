@@ -11,6 +11,7 @@
 
 #![cfg(feature = "render")]
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session, WarpOptions};
 
 /// Default warp options at a small named size, so the window is the default
@@ -38,13 +39,7 @@ fn extent_and_window(bytes: &[u8], name: &str) -> ([f64; 4], [f64; 4]) {
         v.detected_x_dim.expect("an x axis"),
     );
     let field = session
-        .decode_slice(
-            v.index,
-            y,
-            x,
-            &vec![0; v.dims.len()],
-            &DecodeOptions::default(),
-        )
+        .decode_slice(v.index, y, x, &Selection::new(), &DecodeOptions::default())
         .expect("the slice decodes");
     assert_eq!(field.georef.kind, "lookup");
     // A list of centers has no column axis to close (`is_periodic_x`), so

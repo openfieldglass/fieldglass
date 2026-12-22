@@ -14,6 +14,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use fieldglass::Selection;
 use fieldglass::Session;
 use fieldglass_core::FieldglassError;
 use fieldglass_core::bytes::{ByteRange, ByteSource, SourceIdentity};
@@ -184,7 +185,10 @@ fn a_netcdf_file_opens_from_a_source_and_reads_by_range() {
             .iter()
             .filter(|v| v.dims.len() > x as usize)
         {
-            let fixed = vec![0u32; v.dims.len()];
+            let Ok(fixed) = Selection::from_indices(&v.dims, &[y, x], &vec![0u32; v.dims.len()])
+            else {
+                continue;
+            };
             let field = |s: &Session| s.decode_slice(v.index, y, x, &fixed, &Default::default());
             let (Ok(a), Ok(b)) = (field(&ranged), field(&whole)) else {
                 continue; // a variable this axis pair does not fit

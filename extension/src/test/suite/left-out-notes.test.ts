@@ -20,7 +20,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
-import { ATTR_FULL_LIMIT, axisNotDated, lineNotDated, renderHtml } from "../../provider";
+import { ATTR_FULL_LIMIT, axisNotDated, lineNotDated, renderHtml, lineOf } from "../../provider";
 import { cfTimeOrigin, coordinateTicks, datedAxis, heldSliceParts, noteLine, railTicks } from "../../render-panel";
 import { extensionPath, inventoryRowText, isType, type Msg, openEditor, openReal, openStore, provider } from "./real-panel";
 import { fakeWebview } from "./fake-webview";
@@ -293,7 +293,7 @@ suite("What was left out, and why a time is not dated (#1604)", function () {
       // And the note does on its own, whatever the calendar reads.
       assert.strictEqual(datedAxis({ ...axis, calendar: null }), true, "the control");
       assert.strictEqual(datedAxis(axisNotDated({ ...axis, calendar: null })), false);
-      const line = handle.decodeLine({ variable: variable.index, alongDim: 0, sliceIndices: [0, 0, 0] });
+      const line = handle.decodeLine(lineOf(handle.variables(), variable.index, 0, [0, 0, 0]));
       assert.strictEqual(line.coordinateCalendar, spelled);
       assert.strictEqual(line.coordinateCalendarNotDated, axis.calendarNotDated);
       const read = lineNotDated(line);

@@ -122,8 +122,8 @@ the module in a Worker after async arrives, too.
 
 | Format | What it reads |
 |---|---|
-| GRIB2 | Every way of packing the numbers listed in the [GRIB2 packing modes table](https://github.com/D0ubleD0uble/fieldglass#grib2-packing-modes). The [fieldglass-grib2 page](https://github.com/D0ubleD0uble/fieldglass/tree/master/crates/fieldglass-grib2#what-it-reads) lists the grids it can place on the Earth. |
-| GRIB1 | The packings in real use, including second-order packing, and spherical-harmonic fields. The [fieldglass-grib1 page](https://github.com/D0ubleD0uble/fieldglass/tree/master/crates/fieldglass-grib1#what-it-reads) lists the grids it can place on the Earth. |
+| GRIB2 | Every way of packing the numbers listed in the [GRIB2 packing modes table](https://github.com/openfieldglass/fieldglass#grib2-packing-modes). The [fieldglass-grib2 page](https://github.com/openfieldglass/fieldglass/tree/master/crates/fieldglass-grib2#what-it-reads) lists the grids it can place on the Earth. |
+| GRIB1 | The packings in real use, including second-order packing, and spherical-harmonic fields. The [fieldglass-grib1 page](https://github.com/openfieldglass/fieldglass/tree/master/crates/fieldglass-grib1#what-it-reads) lists the grids it can place on the Earth. |
 | NetCDF | The [classic format](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#classic_format_spec) (CDF-1, 2 and 5) and [NetCDF-4](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#netcdf_4_spec), which is built on [HDF5](https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html). It applies the [CF conventions](https://cfconventions.org/cf-conventions/cf-conventions.html), the shared rules for things like units, scaling and missing values. |
 | Zarr | Stores in [v2](https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html) and [v3](https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html), with or without a consolidated index at the top, including blosc compression and v3 [sharding](https://zarr-specs.readthedocs.io/en/latest/v3/codecs/sharding-indexed/index.html). Only in `@fieldglass/wasm/full`. |
 
@@ -572,4 +572,4 @@ into the module with the terms it's published under, and the notices for the
 colormaps, color names and code tables it includes.
 
 Source, issues, and how the module is built and measured:
-<https://github.com/D0ubleD0uble/fieldglass/tree/master/crates/fieldglass-wasm>
+<https://github.com/openfieldglass/fieldglass/tree/master/crates/fieldglass-wasm>

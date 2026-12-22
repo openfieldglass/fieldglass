@@ -12,6 +12,7 @@
 //! inner chain, and a malformed filter), and the committed HDF5 fixtures
 //! `fieldglass-netcdf` records for #1855 (a bzip2 and a scale-offset filter).
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, LeftOutCause, MemoryObjects, Session, VariableInfo};
 
 /// `{"zarr_format": 2, ...}` for a 2 × 2 `<f4` array in one chunk, with
@@ -124,7 +125,7 @@ fn read_error(session: &Session, variable: &VariableInfo) -> String {
             variable.index,
             variable.default_y_dim,
             variable.default_x_dim,
-            &[0, 0],
+            &Selection::new(),
             &DecodeOptions::default(),
         )
         .expect_err("a read still fails")
@@ -160,7 +161,7 @@ fn a_bz2_array_is_listed_and_marked_with_its_codec() {
     let ok = named(&vars, "b_ok");
     assert_eq!(ok.unreadable, None);
     let field = session
-        .decode_slice(ok.index, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(ok.index, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("b_ok reads");
     assert_eq!(field.ni * field.nj, 4);
 }
@@ -327,7 +328,7 @@ fn a_field_on_an_unreadable_zarr_coordinate_still_decodes() {
         t.not_placed
     );
     let field = session
-        .decode_slice(t.index, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(t.index, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("t decodes, placed without lat");
     assert_eq!(field.ni * field.nj, 4);
 }

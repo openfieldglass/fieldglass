@@ -29,6 +29,7 @@ import {
   verticalAxisFlips,
 } from "../../render-panel";
 import { fakeWebview, withPageScript } from "./fake-webview";
+import { sliceOf } from "../../provider";
 
 function extensionPath(): string {
   const ext = vscode.extensions.getExtension("fieldglass.fieldglass");
@@ -471,16 +472,16 @@ suite("Cross-sections", () => {
     const { handle, v } = sst();
     const base = { projection: "source" as const, resampling: "nearest" as const, orientation: "north_up" as const };
     // Time by latitude: 89 columns of latitude, one row of time.
-    const plot = handle.renderGrid({ variable: v.index, yDim: 0, xDim: 2, sliceIndices: [0, 0, 0, 0] }, base);
+    const plot = handle.renderGrid(sliceOf({ variableIndex: v.index, yDim: 0, xDim: 2, sliceIndices: [0, 0, 0, 0] }, handle.variables()), base);
     assert.deepStrictEqual([plot.width, plot.height], [89, 1]);
     assert.strictEqual(plot.usedLatMin, null, "no geographic extent");
     // And the map target refuses it rather than inventing one.
     assert.throws(
-      () => handle.renderGrid({ variable: v.index, yDim: 0, xDim: 2, sliceIndices: [0, 0, 0, 0] }, { ...base, projection: "equirectangular" }),
+      () => handle.renderGrid(sliceOf({ variableIndex: v.index, yDim: 0, xDim: 2, sliceIndices: [0, 0, 0, 0] }, handle.variables()), { ...base, projection: "equirectangular" }),
       /lat|reproject|grid/i,
     );
     // The real map pair still reprojects.
-    const map = handle.renderGrid({ variable: v.index, yDim: 2, xDim: 3, sliceIndices: [0, 0, 0, 0] }, { ...base, projection: "equirectangular" });
+    const map = handle.renderGrid(sliceOf({ variableIndex: v.index, yDim: 2, xDim: 3, sliceIndices: [0, 0, 0, 0] }, handle.variables()), { ...base, projection: "equirectangular" });
     assert.ok(map.width > 0 && map.usedLatMin != null, "lat by lon is still a map");
   });
 

@@ -19,7 +19,15 @@
 //!
 //! The reader-level test is `fieldglass-netcdf`'s `tests/whole_variable_budget.rs`.
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
+
+/// The selection holding variable `index` of `session` at `at`, one index per
+/// axis by position, the axes at `drawn` left out (#1075).
+fn held_at(session: &Session, index: u32, drawn: &[u32], at: &[u32]) -> Selection {
+    Selection::from_indices(&session.variables()[index as usize].dims, drawn, at)
+        .expect("one index per axis")
+}
 
 const SEED: &[u8] =
     include_bytes!("../../fieldglass-netcdf/fuzz/corpus/parse/oom_large_fill_dataset.h5");
@@ -51,7 +59,7 @@ fn refusal(bytes: &[u8]) -> fieldglass::Error {
     let (index, rank) = largest(&session);
     assert_eq!(rank, 2);
     session
-        .decode_slice(index, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(index, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect_err("a slice past the field cap is refused")
 }
 
@@ -91,7 +99,7 @@ fn a_slice_at_the_field_cap_draws() {
     let session = Session::open(AT_FIELD_CAP.to_vec()).expect("the file opens");
     let (index, _) = largest(&session);
     let field = session
-        .decode_slice(index, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(index, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("a plane at the field cap draws");
     assert_eq!((field.ni, field.nj), (8192, 8192));
     // Every value is the `_FillValue`, so every cell is masked.
@@ -120,7 +128,7 @@ fn a_zarr_slice_past_the_field_cap_is_unsupported_too() {
     let (index, rank) = largest(&session);
     assert_eq!(rank, 2);
     let refused = session
-        .decode_slice(index, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(index, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect_err("a slice past the field cap is refused");
     assert_eq!(refused.code(), "unsupported", "{refused:?}");
     assert!(
@@ -141,7 +149,12 @@ fn a_line_through_a_hostile_fixed_array_is_refused_not_allocated() {
     let (index, rank) = largest(&session);
     assert_eq!(rank, 2);
     let refused = session
-        .decode_line(index, 1, &[3, 0], &DecodeOptions::default())
+        .decode_line(
+            index,
+            1,
+            &held_at(&session, index, &[1], &[3, 0]),
+            &DecodeOptions::default(),
+        )
         .expect_err("the index is refused");
     assert!(refused_hostile_count(&refused.message()), "{refused}");
 }
@@ -183,10 +196,15 @@ fn a_variable_in_chunks_too_large_to_decode_is_unsupported() {
             .unwrap_or_else(|| panic!("{name} is listed"));
         let options = DecodeOptions::default();
         let slice = session
-            .decode_slice(var.index, 0, 1, &[0, 0], &options)
+            .decode_slice(var.index, 0, 1, &Selection::new(), &options)
             .expect_err("a slice is refused");
         let line = session
-            .decode_line(var.index, 1, &[2, 0], &options)
+            .decode_line(
+                var.index,
+                1,
+                &held_at(&session, var.index, &[1], &[2, 0]),
+                &options,
+            )
             .expect_err("a line is refused");
         for refused in [slice, line] {
             assert_eq!(refused.code(), "unsupported", "{name}: {refused:?}");
@@ -214,10 +232,15 @@ fn a_zstd_window_too_large_to_keep_is_unsupported() {
         .expect("zstd_wide_window is listed");
     let options = DecodeOptions::default();
     let slice = session
-        .decode_slice(var.index, 0, 1, &[0, 0], &options)
+        .decode_slice(var.index, 0, 1, &Selection::new(), &options)
         .expect_err("a slice is refused");
     let line = session
-        .decode_line(var.index, 1, &[2, 0], &options)
+        .decode_line(
+            var.index,
+            1,
+            &held_at(&session, var.index, &[1], &[2, 0]),
+            &options,
+        )
         .expect_err("a line is refused");
     for refused in [slice, line] {
         assert_eq!(refused.code(), "unsupported", "{refused:?}");

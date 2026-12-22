@@ -11,6 +11,9 @@ readme      = "README.md"
 keywords    = ["grib", "grib2", "meteorology", "weather", "gis"]
 categories  = ["science", "parser-implementations"]
 
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 # The CCSDS 121.0 (AEC) decoder for template 5.42 (ADR-0012). It depends on
 # nothing but `thiserror`, which `fieldglass-core` already brings, so it adds

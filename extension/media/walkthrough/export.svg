@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 300" role="img" aria-label="Export in the editor's title bar lists the exports: an image, the data as CSV, a copy of the image, and the view">
+  <defs>
+    <linearGradient id="sst" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#440154"/>
+      <stop offset="0.18" stop-color="#3b528b"/>
+      <stop offset="0.34" stop-color="#21918c"/>
+      <stop offset="0.5" stop-color="#fde725"/>
+      <stop offset="0.66" stop-color="#21918c"/>
+      <stop offset="0.82" stop-color="#3b528b"/>
+      <stop offset="1" stop-color="#440154"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="464" height="284" rx="6" fill="var(--vscode-editor-background)" stroke="var(--vscode-panel-border, var(--vscode-foreground))" stroke-width="1.5"/>
+  <!-- The title bar, with the export icon -->
+  <line x1="8" y1="38" x2="472" y2="38" stroke="var(--vscode-panel-border, var(--vscode-foreground))" stroke-width="1"/>
+  <text x="22" y="28" font-family="sans-serif" font-size="13" fill="var(--vscode-foreground)">ersst_v5_2023_sst.nc</text>
+  <rect x="404" y="13" width="24" height="20" rx="3" fill="var(--vscode-toolbar-hoverBackground, var(--vscode-focusBorder))" stroke="var(--vscode-focusBorder)" stroke-width="1.5"/>
+  <g fill="none" stroke="var(--vscode-foreground)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M411 27 v3 h10 v-3"/>
+    <path d="M416 28 v-11 M412 21 l4 -4 l4 4"/>
+  </g>
+  <!-- The map, dimmed under the list -->
+  <rect x="24" y="56" width="250" height="140" fill="url(#sst)" opacity="0.55"/>
+  <rect x="24" y="56" width="250" height="140" fill="none" stroke="var(--vscode-foreground)" stroke-width="1" opacity="0.55"/>
+  <!-- The Export list -->
+  <rect x="180" y="46" width="276" height="176" rx="5" fill="var(--vscode-quickInput-background, var(--vscode-editorWidget-background, var(--vscode-editor-background)))" stroke="var(--vscode-widget-border, var(--vscode-contrastBorder, var(--vscode-foreground)))" stroke-width="1.5"/>
+  <text x="194" y="68" font-family="sans-serif" font-size="12" font-weight="bold" fill="var(--vscode-foreground)">Export</text>
+  <rect x="186" y="78" width="264" height="26" rx="3" fill="var(--vscode-list-activeSelectionBackground, var(--vscode-focusBorder))"/>
+  <g font-family="sans-serif" font-size="12">
+    <text x="194" y="96" fill="var(--vscode-list-activeSelectionForeground, var(--vscode-foreground))">Image (PNG)…</text>
+    <text x="194" y="126" fill="var(--vscode-foreground)">Data (CSV)…</text>
+    <text x="194" y="154" fill="var(--vscode-foreground)">Copy Image to Clipboard</text>
+    <text x="194" y="182" fill="var(--vscode-foreground)">Copy View as JSON</text>
+    <text x="194" y="210" fill="var(--vscode-foreground)">Save View…</text>
+  </g>
+  <!-- What comes out -->
+  <g fill="var(--vscode-editor-background)" stroke="var(--vscode-foreground)" stroke-width="1.5">
+    <path d="M40 206 h40 l10 10 v50 h-50 z"/>
+    <path d="M110 206 h40 l10 10 v50 h-50 z"/>
+  </g>
+  <rect x="46" y="224" width="38" height="24" fill="url(#sst)"/>
+  <g font-family="monospace" font-size="9" fill="var(--vscode-foreground)">
+    <text x="114" y="228">lat,lon,</text>
+    <text x="114" y="240">-88,0,</text>
+    <text x="114" y="252">-86,0,</text>
+  </g>
+  <g font-family="sans-serif" font-size="11" fill="var(--vscode-descriptionForeground, var(--vscode-foreground))">
+    <text x="52" y="280">.png</text>
+    <text x="124" y="280">.csv</text>
+  </g>
+</svg>

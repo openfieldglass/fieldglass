@@ -165,6 +165,21 @@ function slicePicks(v, y, x, k, seed, name) {
   return picks.filter((p) => !seen.has(p.join(',')) && seen.add(p.join(','))).slice(0, Math.max(k, 1));
 }
 
+// The steps `indices` holds each of `dims` at, by name, the `drawn` axes left
+// out: a request's `selection` (#1075). A dimension used twice is `name#2`.
+function selectionOf(dims, drawn, indices) {
+  const seen = new Map();
+  const selection = {};
+  dims.forEach((d, i) => {
+    const n = (seen.get(d.name) || 0) + 1;
+    seen.set(d.name, n);
+    if (drawn.includes(i)) return;
+    const key = n === 1 ? d.name : `${d.name}#${n}`;
+    Object.defineProperty(selection, key, { value: { index: indices[i] }, enumerable: true, writable: true, configurable: true });
+  });
+  return selection;
+}
+
 function netcdfItems(h, args) {
   const items = [];
   for (const v of h.variables()) {
@@ -179,7 +194,7 @@ function netcdfItems(h, args) {
     const x = v.detectedXDim;
     for (const idx of slicePicks(v, y, x, args.slices, args.seed, v.name)) {
       const sliceLabel = `${v.name}[${idx.map((n, d) => (d === y || d === x ? ':' : n)).join(',')}]`;
-      const target = { variable: v.index, yDim: y, xDim: x, sliceIndices: idx };
+      const target = { variable: v.index, yDim: y, xDim: x, selection: selectionOf(v.dims, [y, x], idx) };
       const it = { ...extra, yDim: y, xDim: x, sliceIndices: idx };
       try {
         items.push({ label: sliceLabel, ...it, status: 'ok', ...sample(h, target, sliceLabel, args) });

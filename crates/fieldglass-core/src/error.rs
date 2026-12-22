@@ -177,14 +177,32 @@ pub enum FieldglassError {
     /// which merges into an existing location rather than nesting a second
     /// one, so an error holds at most one of these and it is the outermost.
     /// Match on [`FieldglassError::kind`] to see past it.
-    #[error("{error} (at {location})")]
+    ///
+    /// It also carries the [`Rule`] the failing check enforces, when the
+    /// check names one ([`FieldglassError::citing`], ADR-0022): a refusal
+    /// is then the same thing as a validator's `fatal` finding of that rule.
+    /// A location built only to carry a rule, with no place known, adds
+    /// nothing to the text.
+    #[error("{error}{}", place_suffix(location))]
     #[non_exhaustive]
     Located {
         /// Where the failure happened, as far as the reader knows.
         location: FieldglassErrorLocation,
         /// The failure.
         error: Box<FieldglassError>,
+        /// The rule the failing check enforces, when it names one.
+        rule: Option<&'static Rule>,
     },
+}
+
+/// ` (at …)` for a [`FieldglassError::Located`] text, or nothing when no
+/// place is known.
+fn place_suffix(location: &FieldglassErrorLocation) -> String {
+    if location.is_empty() {
+        String::new()
+    } else {
+        format!(" (at {location})")
+    }
 }
 
 /// The count half of a [`FieldglassError::NotFetched`] text.
@@ -240,7 +258,9 @@ pub struct FieldglassErrorLocation {
     /// Where the failing part starts, within the bytes the reader was given:
     /// the section's first byte when [`section`](Self::section) is known,
     /// else the message's. For a reader opened on one message it counts from
-    /// that message's start, not the file's.
+    /// that message's start, not the file's. In a [`Finding`] it is the first
+    /// byte of what the finding covers, which may lie within the section,
+    /// such as the octets of the one value it is about.
     pub byte_offset: Option<u64>,
     /// The section's number in its edition's own numbering: GRIB2 sections 0
     /// to 8, GRIB1 sections 0 to 5.
@@ -440,18 +460,56 @@ impl FieldglassError {
             Self::Located {
                 location: mut inner,
                 error,
+                rule,
             } => {
                 inner.fill_from(&location);
                 Self::Located {
                     location: inner,
                     error,
+                    rule,
                 }
             }
             other if location.is_empty() => other,
             other => Self::Located {
                 location,
                 error: Box::new(other),
+                rule: None,
             },
+        }
+    }
+
+    /// This error, raised by a check of `rule` (ADR-0022 decision 5).
+    ///
+    /// The innermost check names the rule: an error that names one already
+    /// keeps it, so a section parser's specific rule is not replaced by a
+    /// caller's broader one. The error's text is unchanged.
+    #[must_use]
+    pub fn citing(self, rule: &'static Rule) -> Self {
+        match self {
+            Self::Located {
+                location,
+                error,
+                rule: named,
+            } => Self::Located {
+                location,
+                error,
+                rule: named.or(Some(rule)),
+            },
+            other => Self::Located {
+                location: FieldglassErrorLocation::default(),
+                error: Box::new(other),
+                rule: Some(rule),
+            },
+        }
+    }
+
+    /// The rule the failing check enforces, when it named one with
+    /// [`citing`](Self::citing).
+    #[must_use]
+    pub fn rule(&self) -> Option<&'static Rule> {
+        match self {
+            Self::Located { rule, .. } => *rule,
+            _ => None,
         }
     }
 
@@ -459,7 +517,7 @@ impl FieldglassError {
     #[must_use]
     pub fn location(&self) -> Option<&FieldglassErrorLocation> {
         match self {
-            Self::Located { location, .. } => Some(location),
+            Self::Located { location, .. } if !location.is_empty() => Some(location),
             _ => None,
         }
     }
@@ -474,11 +532,14 @@ impl FieldglassError {
         }
     }
 
-    /// The location (empty if none) and the error itself, taken apart.
+    /// The location (empty if none) and the error itself, taken apart. The
+    /// [`rule`](Self::rule) is not among the parts: read it first.
     #[must_use]
     pub fn into_parts(self) -> (FieldglassErrorLocation, Self) {
         match self {
-            Self::Located { location, error } => {
+            Self::Located {
+                location, error, ..
+            } => {
                 let (mut inner, kind) = error.into_parts();
                 inner.fill_from(&location);
                 (inner, kind)
@@ -799,10 +860,12 @@ impl Severity {
 }
 
 /// The most findings of one rule a reader lists for one file (ADR-0022): the
-/// current cap, which may change in any release. The last one listed says
-/// how many more there were ([`Finding::unlisted`]), so a crafted file of
-/// many faults costs a bounded number of records, and nothing is dropped
-/// without being counted.
+/// current cap, which may change in any release. A rule's refusals are
+/// capped apart from its other findings, each at this many, so a refusal is
+/// never lost behind the repairs of its rule. The last one listed says how
+/// many more there were ([`Finding::unlisted`]), so a crafted file of many
+/// faults costs a bounded number of records, and nothing is dropped without
+/// being counted.
 pub const FINDINGS_PER_RULE: usize = 100;
 
 /// Something a reader found wrong in a file: the [`Rule`] it broke, where,
@@ -968,26 +1031,32 @@ impl Finding {
 }
 
 /// The findings a reader lists for `items`, in their order: at most
-/// [`FINDINGS_PER_RULE`] of each rule, the last of those counting the rest
-/// in [`Finding::unlisted`].
+/// [`FINDINGS_PER_RULE`] of each rule's refusals and as many of its other
+/// findings, the last of each counting the rest in [`Finding::unlisted`].
 ///
-/// `rule_of` names each item's rule, and `build` makes the finding of an item
-/// that is listed, so an item past the cap is counted and never built.
+/// `kind_of` names each item's rule and what the reader did about it, and
+/// `build` makes the finding of an item that is listed, so an item past the
+/// cap is counted and never built.
 pub fn listed<T>(
     items: &[T],
-    rule_of: impl Fn(&T) -> &'static Rule,
+    kind_of: impl Fn(&T) -> (&'static Rule, ReaderAction),
     build: impl Fn(&T) -> Finding,
 ) -> Vec<Finding> {
     use std::collections::HashMap;
-    // By the rule's address: one static is one rule.
-    let mut total: HashMap<*const Rule, u64> = HashMap::new();
+    // By the rule's address, one static being one rule, and whether a
+    // refusal, which is capped apart.
+    let key_of = |item: &T| {
+        let (rule, action) = kind_of(item);
+        (std::ptr::from_ref(rule), action == ReaderAction::Refused)
+    };
+    let mut total: HashMap<(*const Rule, bool), u64> = HashMap::new();
     for item in items {
-        *total.entry(std::ptr::from_ref(rule_of(item))).or_default() += 1;
+        *total.entry(key_of(item)).or_default() += 1;
     }
-    let mut kept: HashMap<*const Rule, usize> = HashMap::new();
+    let mut kept: HashMap<(*const Rule, bool), usize> = HashMap::new();
     let mut out = Vec::new();
     for item in items {
-        let key = std::ptr::from_ref(rule_of(item));
+        let key = key_of(item);
         let n = kept.entry(key).or_default();
         if *n == FINDINGS_PER_RULE {
             continue;
@@ -1002,19 +1071,24 @@ pub fn listed<T>(
     out
 }
 
-/// `findings` with at most [`FINDINGS_PER_RULE`] of each rule, in their
-/// order. Each one dropped is counted, with the findings it already counted
-/// in its own [`Finding::unlisted`], in the `unlisted` of the last one kept
-/// of its rule. A list already within the cap comes back as it was.
+/// `findings` with at most [`FINDINGS_PER_RULE`] of each rule's refusals and
+/// as many of its other findings, in their order. Each one dropped is
+/// counted, with the findings it already counted in its own
+/// [`Finding::unlisted`], in the `unlisted` of the last one kept of its rule
+/// and kind. A list already within the cap comes back as it was.
 #[must_use]
 pub fn capped(findings: Vec<Finding>) -> Vec<Finding> {
     use std::collections::HashMap;
-    // By the rule's address: one static is one rule. The value is how many
-    // are kept and the index in `out` of the last kept.
-    let mut kept: HashMap<*const Rule, (usize, usize)> = HashMap::new();
+    // By the rule's address, one static being one rule, and whether a
+    // refusal. The value is how many are kept and the index in `out` of the
+    // last kept.
+    let mut kept: HashMap<(*const Rule, bool), (usize, usize)> = HashMap::new();
     let mut out: Vec<Finding> = Vec::new();
     for finding in findings {
-        let key = std::ptr::from_ref(finding.rule);
+        let key = (
+            std::ptr::from_ref(finding.rule),
+            finding.action == ReaderAction::Refused,
+        );
         match kept.get_mut(&key) {
             Some((n, last)) if *n == FINDINGS_PER_RULE => {
                 out[*last].unlisted += 1 + finding.unlisted;
@@ -1036,6 +1110,45 @@ pub fn capped(findings: Vec<Finding>) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static OUTER: Rule = Rule::new("test.outer", "The outer rule", &[]);
+    static INNER: Rule = Rule::new("test.inner", "The inner rule", &[]);
+
+    #[test]
+    fn an_error_carries_the_rule_its_check_names() {
+        let bare = FieldglassError::Parse("bad".into());
+        assert!(bare.rule().is_none());
+        let ruled = FieldglassError::Parse("bad".into()).citing(&INNER);
+        assert_eq!(ruled.rule().map(Rule::id), Some("test.inner"));
+        // A rule alone is no place: the text is the error's and no location
+        // is reported.
+        assert_eq!(ruled.to_string(), "parse error: bad");
+        assert!(ruled.location().is_none());
+        // The innermost check's rule stays, through a location and a broader
+        // rule added by a caller.
+        let outer = ruled
+            .at(FieldglassErrorLocation::section(3, 37))
+            .citing(&OUTER)
+            .at(FieldglassErrorLocation::message(2));
+        assert_eq!(outer.rule().map(Rule::id), Some("test.inner"));
+        assert_eq!(
+            outer.to_string(),
+            "parse error: bad (at message 2, section 3, byte 37)"
+        );
+        // A located error takes a rule without losing its place.
+        let placed = FieldglassError::Parse("bad".into())
+            .at(FieldglassErrorLocation::message(0))
+            .citing(&OUTER);
+        assert_eq!(placed.rule().map(Rule::id), Some("test.outer"));
+        assert_eq!(placed.location().and_then(|l| l.message_index), Some(0));
+    }
+
+    /// clippy's `result_large_err` fails a `Result` whose error passes 128
+    /// bytes (ADR-0022 decision 1); the rule on `Located` must fit.
+    #[test]
+    fn the_error_stays_within_clippys_large_error_limit() {
+        assert!(std::mem::size_of::<FieldglassError>() <= 128);
+    }
 
     #[test]
     fn quoted_writes_a_decomposed_name_as_typed() {
@@ -1117,7 +1230,10 @@ mod tests {
         let err = FieldglassError::Parse("bad bitmap".into())
             .at(FieldglassErrorLocation::section(6, 120))
             .at(FieldglassErrorLocation::message(3).at_offset(100));
-        let FieldglassError::Located { location, error } = &err else {
+        let FieldglassError::Located {
+            location, error, ..
+        } = &err
+        else {
             panic!("expected Located, got {err:?}");
         };
         // The section's offset wins over the message's; the message index is
@@ -1208,7 +1324,7 @@ mod tests {
         let rule = |one: bool| -> &'static Rule { if one { &ONE } else { &TWO } };
         let out = listed(
             &items,
-            |&(one, _)| rule(one),
+            |&(one, _)| (rule(one), ReaderAction::Ignored),
             |&(one, i)| {
                 built.set(built.get() + 1);
                 Finding::new(
@@ -1245,7 +1361,7 @@ mod tests {
         let items = vec![(); FINDINGS_PER_RULE];
         let out = listed(
             &items,
-            |()| &ONE,
+            |()| (&ONE, ReaderAction::Ignored),
             |()| {
                 Finding::new(
                     &ONE,
@@ -1289,5 +1405,43 @@ mod tests {
         // Within the cap, nothing changes.
         let small = vec![one(0), two.clone(), one(7)];
         assert_eq!(capped(small.clone()), small);
+    }
+
+    /// `listed` caps a rule's refusals apart from its other findings: a
+    /// refusal after more repairs of its rule than the cap is listed, and the
+    /// repairs past the cap are counted on the last repair listed.
+    #[test]
+    fn listed_keeps_a_refusal_after_a_full_cap_of_its_rule() {
+        let extra = 4;
+        let mut items: Vec<ReaderAction> = vec![ReaderAction::Repaired; FINDINGS_PER_RULE + extra];
+        items.push(ReaderAction::Refused);
+        let out = listed(
+            &items,
+            |&action| (&ONE, action),
+            |&action| Finding::new(&ONE, action, FieldglassErrorLocation::default(), "x"),
+        );
+        assert_eq!(out.len(), FINDINGS_PER_RULE + 1);
+        assert_eq!(out[FINDINGS_PER_RULE - 1].action(), ReaderAction::Repaired);
+        assert_eq!(out[FINDINGS_PER_RULE - 1].unlisted(), extra as u64);
+        let last = out.last().unwrap();
+        assert_eq!(last.action(), ReaderAction::Refused);
+        assert_eq!(last.unlisted(), 0);
+    }
+
+    /// A refusal after a full cap of its rule's other findings is kept: the
+    /// two kinds are capped apart.
+    #[test]
+    fn capped_keeps_a_refusal_after_a_full_cap_of_its_rule() {
+        let of = |action| Finding::new(&ONE, action, FieldglassErrorLocation::default(), "x");
+        let mut items: Vec<Finding> = (0..FINDINGS_PER_RULE + 2)
+            .map(|_| of(ReaderAction::Repaired))
+            .collect();
+        items.push(of(ReaderAction::Refused));
+        let out = capped(items);
+        assert_eq!(out.len(), FINDINGS_PER_RULE + 1);
+        assert_eq!(out[FINDINGS_PER_RULE - 1].unlisted(), 2);
+        let last = out.last().unwrap();
+        assert_eq!(last.action(), ReaderAction::Refused);
+        assert_eq!(last.unlisted(), 0);
     }
 }

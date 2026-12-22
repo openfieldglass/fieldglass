@@ -105,4 +105,36 @@ suite("An ICON field with its coordinates in the file is drawn (#420)", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // MeteoSwiss puts its grid's CLAT and CLON in the file of the grid's other
+  // constants (#2256): four of the 17 messages of its ICON-CH2 horizontal
+  // constants, the CLON and CLAT last, open with every message placed.
+  test("MeteoSwiss's constants are placed by the CLAT and CLON in their own file", async () => {
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const bytes = fs.readFileSync(path.join(extensionPath(), "..", "crates", "fieldglass", "tests", "fixtures", "icon_ch2_constants.grib2"));
+    const handle = native.open(Buffer.from(bytes));
+    try {
+      assert.strictEqual(handle.count(), 4);
+      for (let i = 0; i < handle.count(); i++) {
+        const m = handle.messageListing(i);
+        assert.strictEqual(m.placement, "placed", `message ${i}`);
+        assert.strictEqual(m.unstructuredGrid?.model, "ICON-CH2");
+        assert.strictEqual(m.unstructuredGrid?.originatingCentreCode, 215);
+      }
+    } finally {
+      handle.close();
+    }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2256-"));
+    const file = path.join(dir, "horizontal_constants.grib2");
+    fs.writeFileSync(file, bytes);
+    const editor = await openEditor(await provider(), file);
+    try {
+      assert.ok(!editor.html().includes("which aren't open"), "no message says its positions are missing");
+      assert.ok(!editor.html().includes('class="grid-needed"'), "no grid is asked for");
+    } finally {
+      editor.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

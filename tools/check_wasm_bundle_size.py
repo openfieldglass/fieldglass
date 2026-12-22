@@ -4,7 +4,7 @@
     python3 tools/check_wasm_bundle_size.py \\
         --build baseline=crates/fieldglass-wasm/pkg/web/fieldglass_wasm_bg.wasm \\
         --build '+simd128=crates/fieldglass-wasm/pkg/web-simd/fieldglass_wasm_bg.wasm' \\
-        --build full=crates/fieldglass-wasm/pkg/web-fetchplan-zarr/fieldglass_wasm_bg.wasm
+        --build full=crates/fieldglass-wasm/pkg/web-fetchplan-zarr-bufr/fieldglass_wasm_bg.wasm
 
 `full` is the package's `@fieldglass/wasm/full` entry (#1158), gated like the
 others so neither entry can grow unrecorded.

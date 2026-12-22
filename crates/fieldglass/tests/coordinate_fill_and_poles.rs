@@ -20,6 +20,7 @@
 //! Every case is a Zarr store built here in memory and opened through
 //! `Session`, the path both hosts take.
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Error, Field, MemoryObjects, Session, WindowRequest};
 
 const V3_GROUP: &[u8] = b"{\"zarr_format\":3,\"node_type\":\"group\",\"attributes\":{}}";
@@ -85,7 +86,7 @@ fn latitudes(lat: &[f64], attrs: &str) -> Session {
 }
 
 fn decode(session: &Session) -> Result<Field, Error> {
-    session.decode_slice(0, 0, 1, &[0, 0], &DecodeOptions::default())
+    session.decode_slice(0, 0, 1, &Selection::new(), &DecodeOptions::default())
 }
 
 /// A window over the whole globe.
@@ -95,7 +96,7 @@ fn plan_world(session: &Session) -> Result<fieldglass::WindowPlan, Error> {
         0,
         1,
         [-90.0, 90.0, -180.0, 360.0],
-        vec![0, 0],
+        Selection::new(),
     ))
 }
 
@@ -719,7 +720,7 @@ fn a_window_over_a_projected_grid_names_no_degrees() {
             0,
             1,
             [-90.0, 90.0, -180.0, 360.0],
-            vec![0, 0],
+            Selection::new(),
         ))
         .expect_err("not a lat/lon grid");
     assert_eq!(err.code(), "unsupported", "{err}");

@@ -8,6 +8,7 @@
 //! (`attributed`) were refused in silence. `VariableInfo::not_placed` says why
 //! for those, and says nothing where the values are not the reason.
 
+use fieldglass::Selection;
 use fieldglass::{Session, VariableInfo, WindowRequest};
 
 const NETCDF: &str = "../fieldglass-netcdf/tests/fixtures";
@@ -66,7 +67,13 @@ fn an_attributed_latitude_past_the_poles_is_named() {
     // NetCDF reader names no unwritten chunks, so there is no such note.
     let (index, _) = listed(&session, "attributed");
     let err = session
-        .decode_slice(index, 0, 1, &[0, 0], &fieldglass::DecodeOptions::default())
+        .decode_slice(
+            index,
+            0,
+            1,
+            &Selection::new(),
+            &fieldglass::DecodeOptions::default(),
+        )
         .expect_err("refused");
     assert_eq!(err.code(), "decode", "{err}");
     assert!(
@@ -79,7 +86,13 @@ fn an_attributed_latitude_past_the_poles_is_named() {
     // unplaced, and so is time against the latitude, which places nothing.
     let (bare, _) = listed(&session, "bare");
     let field = session
-        .decode_slice(bare, 0, 1, &[0, 0], &fieldglass::DecodeOptions::default())
+        .decode_slice(
+            bare,
+            0,
+            1,
+            &Selection::new(),
+            &fieldglass::DecodeOptions::default(),
+        )
         .expect("decodes");
     assert_eq!(field.georef.kind, "unsupported", "{:?}", field.georef);
     let (section, _) = listed(&session, "section");
@@ -88,7 +101,7 @@ fn an_attributed_latitude_past_the_poles_is_named() {
             section,
             0,
             1,
-            &[0, 0],
+            &Selection::new(),
             &fieldglass::DecodeOptions::default(),
         )
         .expect("a section decodes");
@@ -145,7 +158,7 @@ fn a_window_blames_the_values_only_on_axes_that_would_place_the_field() {
             0,
             1,
             [0.0, 10.0, 0.0, 10.0],
-            vec![0, 0],
+            Selection::new(),
         ))
         .expect_err("not placed");
     assert!(err.to_string().contains(blame), "{err}");
@@ -156,7 +169,7 @@ fn a_window_blames_the_values_only_on_axes_that_would_place_the_field() {
             1,
             0,
             [0.0, 10.0, 0.0, 10.0],
-            vec![0, 0],
+            Selection::new(),
         ))
         .expect_err("not placed either way");
     assert!(!err.to_string().contains("holds latitudes"), "{err}");
@@ -175,7 +188,7 @@ fn a_window_over_a_placed_wrf_slice_does_not_blame_its_axes() {
             0,
             1,
             [0.0, 10.0, 0.0, 10.0],
-            vec![0, 0],
+            Selection::new(),
         ));
         if let Err(err) = result {
             let err = err.to_string();

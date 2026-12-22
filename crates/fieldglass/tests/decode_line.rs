@@ -14,7 +14,7 @@
 //! map on screen already takes, for axes and fixtures no hand-picked sample
 //! would reach.
 
-use fieldglass::{DecodeOptions, Dtype, Error, Line, ReadB, Session, Values};
+use fieldglass::{DecodeOptions, Dtype, Error, Line, Pick, ReadB, Selection, Session, Values};
 
 const DIMSCALE: &str = "../fieldglass-netcdf/tests/fixtures/netcdf4_dimscale.nc";
 
@@ -41,6 +41,24 @@ fn points(line: &Line) -> Vec<Option<f64>> {
         .collect()
 }
 
+/// The selection holding the axes `names` at `p`, by name, leaving out the
+/// ones at the positions in `drawn` (#1075).
+fn held(names: &[&str], drawn: &[usize], p: &[u32]) -> Selection {
+    names
+        .iter()
+        .zip(p)
+        .enumerate()
+        .filter(|(d, _)| !drawn.contains(d))
+        .map(|(_, (name, &i))| (*name, Pick::Index(i)))
+        .collect()
+}
+
+/// `temperature(time, lat, lon)` of the dimscale fixture held at `p`, the
+/// axes at `drawn` left out.
+fn t_at(drawn: &[usize], p: [u32; 3]) -> Selection {
+    held(&["time", "lat", "lon"], drawn, &p)
+}
+
 fn variable(session: &Session, name: &str) -> u32 {
     session
         .variables()
@@ -55,7 +73,7 @@ fn a_line_along_time_matches_netcdf4_python() {
     let t = variable(&session, "temperature");
     // `ds['temperature'][:, 1, 2]` → [6.0, 18.0]; `ds['time'][:]` → [0.0, 6.0].
     let line = session
-        .decode_line(t, 0, &[0, 1, 2], &opts())
+        .decode_line(t, 0, &t_at(&[0], [0, 1, 2]), &opts())
         .expect("the line");
     assert_eq!(points(&line), vec![Some(6.0), Some(18.0)]);
     assert_eq!(line.dimension, "time");
@@ -78,7 +96,7 @@ fn a_line_along_a_horizontal_axis_matches_netcdf4_python() {
     let t = variable(&session, "temperature");
     // `ds['temperature'][1, 2, :]` → [20.0, 21.0, 22.0, 23.0].
     let line = session
-        .decode_line(t, 2, &[1, 2, 0], &opts())
+        .decode_line(t, 2, &t_at(&[2], [1, 2, 0]), &opts())
         .expect("the line");
     assert_eq!(
         points(&line),
@@ -91,19 +109,29 @@ fn a_line_along_a_horizontal_axis_matches_netcdf4_python() {
     );
 }
 
-/// The entry for the axis being read along is ignored — the same vector a host
-/// holds for the slice on screen can be passed as it is.
+/// The axis being read along takes no step: one named in the selection is
+/// refused rather than ignored (#1075), and so is a held axis left out.
+/// Each was read without complaint when the API took one index per axis.
 #[test]
-fn the_along_axis_index_is_ignored() {
+fn the_along_axis_is_left_out_and_every_held_axis_named() {
     let session = open(DIMSCALE);
     let t = variable(&session, "temperature");
-    let a = session
-        .decode_line(t, 0, &[0, 1, 2], &opts())
-        .expect("line");
-    let b = session
-        .decode_line(t, 0, &[1, 1, 2], &opts())
-        .expect("line");
-    assert_eq!(points(&a), points(&b));
+    match session.decode_line(t, 0, &t_at(&[], [1, 1, 2]), &opts()) {
+        Err(Error::InvalidOption { detail, .. }) => assert_eq!(
+            detail,
+            "dimension \"time\" of \"temperature\" is read whole by this line, so it takes \
+             no step; leave it out of the selection"
+        ),
+        other => panic!("the along axis named: {other:?}"),
+    }
+    match session.decode_line(t, 0, &t_at(&[0, 2], [0, 1, 0]), &opts()) {
+        Err(Error::InvalidOption { detail, .. }) => assert_eq!(
+            detail,
+            "no step chosen for \"lon\" (4 steps) of \"temperature\": name it in the \
+             selection, by index or by coordinate value"
+        ),
+        other => panic!("a held axis left out: {other:?}"),
+    }
 }
 
 /// A line through a combined map (#1208): along an axis of the map, a row of
@@ -118,8 +146,8 @@ fn a_combined_line_is_the_combined_map_along_the_axis() {
     // `t·12 + j·4 + i`: time 1 less time 0 is 12 everywhere.
     let row = session
         .decode_line_combined(
-            &LineRequest::new(t, 2, vec![1, 2, 0]),
-            &LineRequest::new(t, 2, vec![0, 2, 0]),
+            &LineRequest::new(t, 2, t_at(&[2], [1, 2, 0])),
+            &LineRequest::new(t, 2, t_at(&[2], [0, 2, 0])),
             ReadB::Along,
             CombineOp::Difference,
             &opts(),
@@ -139,8 +167,8 @@ fn a_combined_line_is_the_combined_map_along_the_axis() {
     // Along time, A at the cell `[6, 18]` against B's one cell, time 0's 6.
     let along_time = session
         .decode_line_combined(
-            &LineRequest::new(t, 0, vec![1, 1, 2]),
-            &LineRequest::new(t, 0, vec![0, 1, 2]),
+            &LineRequest::new(t, 0, t_at(&[0], [1, 1, 2])),
+            &LineRequest::new(t, 0, t_at(&[], [0, 1, 2])),
             ReadB::Held,
             CombineOp::Difference,
             &opts(),
@@ -151,8 +179,8 @@ fn a_combined_line_is_the_combined_map_along_the_axis() {
     // B held at time 1 instead, and at another cell: `[6, 18] + 19`.
     let sum = session
         .decode_line_combined(
-            &LineRequest::new(t, 0, vec![0, 1, 2]),
-            &LineRequest::new(t, 0, vec![1, 1, 3]),
+            &LineRequest::new(t, 0, t_at(&[0], [0, 1, 2])),
+            &LineRequest::new(t, 0, t_at(&[], [1, 1, 3])),
             ReadB::Held,
             CombineOp::Sum,
             &opts(),
@@ -170,7 +198,7 @@ fn a_combined_line_is_the_combine_of_the_slices_it_crosses() {
     let t = variable(&session, "temperature");
     let cell = |p: [u32; 3]| -> Option<f64> {
         let field = session
-            .decode_slice(t, 1, 2, &[p[0], 0, 0], &DecodeOptions::new(Dtype::F64))
+            .decode_slice(t, 1, 2, &t_at(&[1, 2], p), &DecodeOptions::new(Dtype::F64))
             .expect("slice");
         let k = (p[1] as usize) * (field.ni as usize) + p[2] as usize;
         (field.mask[k] == 1).then(|| field.values.to_f64()[k])
@@ -183,8 +211,16 @@ fn a_combined_line_is_the_combine_of_the_slices_it_crosses() {
         ] {
             let line = session
                 .decode_line_combined(
-                    &LineRequest::new(t, along, a.to_vec()),
-                    &LineRequest::new(t, along, b.to_vec()),
+                    &LineRequest::new(t, along, t_at(&[along as usize], a)),
+                    &LineRequest::new(
+                        t,
+                        along,
+                        if read_b == ReadB::Held {
+                            t_at(&[], b)
+                        } else {
+                            t_at(&[along as usize], b)
+                        },
+                    ),
                     read_b,
                     CombineOp::Ratio,
                     &opts(),
@@ -225,8 +261,8 @@ fn a_combined_line_refuses_what_it_cannot_read() {
         session.decode_line_combined(&a, &b, ReadB::Held, CombineOp::Difference, &opts())
     };
     match refused(
-        LineRequest::new(t, 0, vec![0, 0, 0]),
-        LineRequest::new(t, 2, vec![0, 0, 0]),
+        LineRequest::new(t, 0, t_at(&[0], [0, 0, 0])),
+        LineRequest::new(t, 2, t_at(&[], [0, 0, 0])),
     ) {
         Err(Error::InvalidOption { detail, .. }) => {
             assert!(detail.contains("same axis"), "{detail}");
@@ -234,8 +270,8 @@ fn a_combined_line_refuses_what_it_cannot_read() {
         other => panic!("two axes: {other:?}"),
     }
     match refused(
-        LineRequest::new(t, 0, vec![0, 0, 0]),
-        LineRequest::new(t, 0, vec![5, 0, 0]),
+        LineRequest::new(t, 0, t_at(&[0], [0, 0, 0])),
+        LineRequest::new(t, 0, t_at(&[], [5, 0, 0])),
     ) {
         Err(Error::InvalidOption { detail, .. }) => {
             assert!(detail.contains("past the end"), "{detail}");
@@ -245,8 +281,8 @@ fn a_combined_line_refuses_what_it_cannot_read() {
     let grib = open("../fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2");
     assert!(matches!(
         grib.decode_line_combined(
-            &LineRequest::new(0, 0, vec![0, 0]),
-            &LineRequest::new(0, 0, vec![0, 0]),
+            &LineRequest::new(0, 0, Selection::new()),
+            &LineRequest::new(0, 0, Selection::new()),
             ReadB::Along,
             CombineOp::Difference,
             &opts(),
@@ -297,10 +333,12 @@ fn a_held_combined_line_needs_only_bs_cell() {
     ]))
     .expect("opens");
     let (a, b) = (variable(&session, "a"), variable(&session, "b"));
-    let combined = |at_a: Vec<u32>, at_b: Vec<u32>, read_b: ReadB| {
+    let combined = |at_a: [u32; 3], at_b: [u32; 3], read_b: ReadB| {
+        // A held `b` names its own time; one read along leaves it out.
+        let b_drawn: &[usize] = if read_b == ReadB::Held { &[] } else { &[0] };
         session.decode_line_combined(
-            &LineRequest::new(a, 0, at_a),
-            &LineRequest::new(b, 0, at_b),
+            &LineRequest::new(a, 0, held(&["time", "y", "x"], &[0], &at_a)),
+            &LineRequest::new(b, 0, held(&["time_b", "y", "x"], b_drawn, &at_b)),
             read_b,
             CombineOp::Difference,
             &opts(),
@@ -308,7 +346,7 @@ fn a_held_combined_line_needs_only_bs_cell() {
     };
 
     // A at `[1, 0]` along its three steps is 10, 110, 210; B at time 1 is 1010.
-    let line = combined(vec![0, 1, 0], vec![1, 1, 0], ReadB::Held).expect("the held line");
+    let line = combined([0, 1, 0], [1, 1, 0], ReadB::Held).expect("the held line");
     assert_eq!(
         points(&line),
         vec![Some(-1000.0), Some(-900.0), Some(-800.0)]
@@ -317,12 +355,12 @@ fn a_held_combined_line_needs_only_bs_cell() {
 
     // Read along the axis, the same two variables are not one axis.
     assert!(matches!(
-        combined(vec![0, 1, 0], vec![1, 1, 0], ReadB::Along),
+        combined([0, 1, 0], [1, 1, 0], ReadB::Along),
         Err(Error::Unsupported { .. })
     ));
 
     // B's index is checked against B's own axis (length 2), not A's (3).
-    match combined(vec![0, 1, 0], vec![2, 1, 0], ReadB::Held) {
+    match combined([0, 1, 0], [2, 1, 0], ReadB::Held) {
         Err(Error::InvalidOption { detail, .. }) => {
             assert!(detail.contains("past the end"), "{detail}");
             assert!(detail.contains("time_b"), "{detail}");
@@ -331,7 +369,7 @@ fn a_held_combined_line_needs_only_bs_cell() {
     }
     // An index off a non-along axis of B is refused the same way.
     assert!(matches!(
-        combined(vec![0, 1, 0], vec![0, 2, 0], ReadB::Held),
+        combined([0, 1, 0], [0, 2, 0], ReadB::Held),
         Err(Error::InvalidOption { .. })
     ));
 }
@@ -360,8 +398,8 @@ fn a_held_combined_line_reads_a_non_finite_b_cell_as_a_gap() {
     let held = |at: u32| {
         session
             .decode_line_combined(
-                &LineRequest::new(a, 0, vec![0, 0, 0]),
-                &LineRequest::new(b, 0, vec![at, 0, 0]),
+                &LineRequest::new(a, 0, Selection::new()),
+                &LineRequest::new(b, 0, Selection::new().with_index("time", at)),
                 ReadB::Held,
                 CombineOp::Ratio,
                 &opts(),
@@ -408,8 +446,10 @@ fn every_line_is_the_intersection_of_the_slices_it_crosses() {
             // Hold every axis at its middle, and read along each axis in turn.
             let held: Vec<u32> = var.dims.iter().map(|d| (d.length / 2) as u32).collect();
             for along in 0..rank {
+                let selection = Selection::from_indices(&var.dims, &[along as u32], &held)
+                    .expect("one index per axis");
                 let line = session
-                    .decode_line(index as u32, along as u32, &held, &opts())
+                    .decode_line(index as u32, along as u32, &selection, &opts())
                     .unwrap_or_else(|e| panic!("{label} {} along {along}: {e}", var.name));
                 let got = points(&line);
                 assert_eq!(got.len() as u64, var.dims[along].length);
@@ -428,8 +468,10 @@ fn every_line_is_the_intersection_of_the_slices_it_crosses() {
                     let point = &got[k];
                     let mut at = held.clone();
                     at[along] = k as u32;
+                    let selection =
+                        Selection::from_indices(&var.dims, &[y, x], &at).expect("one per axis");
                     let slice = session
-                        .decode_slice(index as u32, y, x, &at, &opts())
+                        .decode_slice(index as u32, y, x, &selection, &opts())
                         .unwrap_or_else(|e| panic!("{label} {}: {e}", var.name));
                     let cell = (at[y as usize] * slice.ni + at[x as usize]) as usize;
                     let want = match &slice.values {
@@ -459,27 +501,32 @@ fn every_line_is_the_intersection_of_the_slices_it_crosses() {
 fn the_refusals_name_what_was_wrong() {
     let session = open(DIMSCALE);
     let t = variable(&session, "temperature");
-    for (along, indices, needle) in [
-        (3, vec![0, 0, 0], "along_dim 3"),
-        (0, vec![0, 0], "2 indices given for"),
-        (0, vec![0, 9, 0], "past the end"),
+    for (along, selection, needle) in [
+        (3, t_at(&[], [0, 0, 0]), "along_dim 3"),
+        (0, t_at(&[0, 2], [0, 0, 0]), "no step chosen for \"lon\""),
+        (0, t_at(&[0], [0, 9, 0]), "past the end"),
+        (
+            0,
+            t_at(&[0], [0, 0, 0]).with_index("latitude", 0),
+            "has no dimension \"latitude\"; did you mean \"lat\"?",
+        ),
     ] {
-        match session.decode_line(t, along, &indices, &opts()) {
+        match session.decode_line(t, along, &selection, &opts()) {
             Err(Error::InvalidOption { detail, .. }) => {
                 assert!(detail.contains(needle), "{needle:?} not in {detail:?}");
             }
-            other => panic!("along {along}, {indices:?}: expected a refusal, got {other:?}"),
+            other => panic!("along {along}, {selection:?}: expected a refusal, got {other:?}"),
         }
     }
     assert!(matches!(
-        session.decode_line(99, 0, &[0, 0, 0], &opts()),
+        session.decode_line(99, 0, &Selection::new(), &opts()),
         Err(Error::NoSuchMessage { .. })
     ));
 
     // A message stream has no axes to read along.
     let grib = open("../fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2");
     assert!(matches!(
-        grib.decode_line(0, 0, &[0, 0], &opts()),
+        grib.decode_line(0, 0, &Selection::new(), &opts()),
         Err(Error::WrongAddressing { .. })
     ));
 }

@@ -1,9 +1,9 @@
 # 0001 — GRIB2 compressed-packing codecs
 
-**Status:** Accepted (2026-06-20). Resolves the [#111](https://github.com/D0ubleD0uble/fieldglass/issues/111) spike.
+**Status:** Accepted (2026-06-20). Resolves the [#111](https://github.com/openfieldglass/fieldglass/issues/111) spike.
 
 **Amended (2026-06-19):** The [5.42](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-42.shtml) decoder is **`rust-aec`**, not `oxiarc-szip`. While
-implementing [#117](https://github.com/D0ubleD0uble/fieldglass/issues/117), `oxiarc-szip`
+implementing [#117](https://github.com/openfieldglass/fieldglass/issues/117), `oxiarc-szip`
 v0.3.3 failed the committed eccodes oracle — it decodes its own round-trips but is not
 byte-compatible with real libaec streams. `rust-aec` (pure-Rust, purpose-built for GRIB2
 5.42) decodes the fixture byte-for-byte against the oracle. See the 5.42 section below.
@@ -11,12 +11,12 @@ byte-compatible with real libaec streams. `rust-aec` (pure-Rust, purpose-built f
 **Amended (2026-06-21):** 5.40 is no longer deferred. The pure-Rust **`rust-j2k`** JPEG
 2000 decoder (purpose-built GRIB2-decode-first) reached the same bar — it decodes the
 committed fixture byte-for-byte against the eccodes oracle with no C dependency — so
-[#116](https://github.com/D0ubleD0uble/fieldglass/issues/116) shipped on the same pure-Rust
+[#116](https://github.com/openfieldglass/fieldglass/issues/116) shipped on the same pure-Rust
 basis as 5.41 / 5.42. See the 5.40 section below.
 
 **Amended (2026-09-29):** [ADR-0012](0012-own-the-aec-decoder.md) replaces `rust-aec`
 with `fieldglass-aec`, a [CCSDS 121.0](https://public.ccsds.org/Pubs/121x0b3.pdf) decoder this project owns and checks against libaec
-1.1.7, so the same coder can also decode HDF5 szip. [#762](https://github.com/D0ubleD0uble/fieldglass/issues/762)
+1.1.7, so the same coder can also decode HDF5 szip. [#762](https://github.com/openfieldglass/fieldglass/issues/762)
 made the swap, and the 5.42 row and section below now describe `fieldglass-aec`. From #117
 to #762 the decoder was `rust-aec` 0.1.1 (MIT, pure Rust, purpose-built for GRIB2 5.42, one
 maintainer), pinned exactly with `cargo deny check` in the gate, the decode kept
@@ -65,9 +65,9 @@ decoder lands. (Provenance in `crates/fieldglass-grib2/tests/fixtures/NOTICE.md`
 
 | Template | Codec | Crate | Cross-compile | Outcome |
 | --- | --- | --- | --- | --- |
-| **[5.41 PNG](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-41.shtml)** | pure-Rust | [`png`](https://crates.io/crates/png) | clean, no C | **Shipped** ([#118](https://github.com/D0ubleD0uble/fieldglass/issues/118)) |
-| **[5.42 CCSDS / AEC](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-42.shtml)** | pure-Rust | `fieldglass-aec` (this workspace, [ADR-0012](0012-own-the-aec-decoder.md)) | clean, no C | **Shipped** ([#117](https://github.com/D0ubleD0uble/fieldglass/issues/117), [#762](https://github.com/D0ubleD0uble/fieldglass/issues/762)) |
-| **[5.40 JPEG 2000](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-40.shtml)** | pure-Rust | [`rust-j2k`](https://crates.io/crates/rust-j2k) | clean, no C | **Shipped** ([#116](https://github.com/D0ubleD0uble/fieldglass/issues/116)) |
+| **[5.41 PNG](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-41.shtml)** | pure-Rust | [`png`](https://crates.io/crates/png) | clean, no C | **Shipped** ([#118](https://github.com/openfieldglass/fieldglass/issues/118)) |
+| **[5.42 CCSDS / AEC](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-42.shtml)** | pure-Rust | `fieldglass-aec` (this workspace, [ADR-0012](0012-own-the-aec-decoder.md)) | clean, no C | **Shipped** ([#117](https://github.com/openfieldglass/fieldglass/issues/117), [#762](https://github.com/openfieldglass/fieldglass/issues/762)) |
+| **[5.40 JPEG 2000](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-40.shtml)** | pure-Rust | [`rust-j2k`](https://crates.io/crates/rust-j2k) | clean, no C | **Shipped** ([#116](https://github.com/openfieldglass/fieldglass/issues/116)) |
 
 ### 5.41 PNG — done
 
@@ -155,9 +155,9 @@ cross-compile cost, so it is a last resort, not the default.
 
 ## References
 
-- Spike: [#111](https://github.com/D0ubleD0uble/fieldglass/issues/111). Same
+- Spike: [#111](https://github.com/openfieldglass/fieldglass/issues/111). Same
   shape as the projection-library question in
-  [#45](https://github.com/D0ubleD0uble/fieldglass/issues/45) (resolved by
+  [#45](https://github.com/openfieldglass/fieldglass/issues/45) (resolved by
   hand-rolling rather than taking a C/PROJ dependency — the same instinct
   applied here).
 - `oxiarc-szip` (rejected — not libaec-compatible, see 5.42 section):

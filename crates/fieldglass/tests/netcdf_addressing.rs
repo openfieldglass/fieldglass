@@ -9,6 +9,7 @@
 
 #![cfg(all(feature = "netcdf", feature = "grib2", feature = "render"))]
 
+use fieldglass::Selection;
 use fieldglass::api::{Addressing, SourceFormat, Values};
 use fieldglass::{CombineOp, DecodeOptions, PaletteOptions, Session};
 
@@ -29,8 +30,9 @@ fn first_slice(session: &Session) -> fieldglass::api::Field {
         (Some(y), Some(x)) => (y, x),
         _ => (var.dims.len() as u32 - 2, var.dims.len() as u32 - 1),
     };
-    // One entry per dimension; the horizontal pair's entries are ignored.
+    // Every held axis at its first step.
     let fixed = vec![0u32; var.dims.len()];
+    let fixed = Selection::from_indices(&var.dims, &[y, x], &fixed).expect("one index per axis");
     session
         .decode_slice(var.index, y, x, &fixed, &DecodeOptions::default())
         .expect("the slice decodes")
@@ -136,7 +138,7 @@ fn the_wrong_addressing_mode_says_which_call_to_make() {
     // over it.
     let grib = Session::open(GRIB2.to_vec()).expect("GRIB2 opens");
     let err = grib
-        .decode_slice(0, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(0, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect_err("slices are the other mode");
     assert_eq!(err.code(), "wrong_addressing");
     assert!(err.message().contains("decode"));
@@ -153,7 +155,7 @@ fn the_wrong_addressing_mode_says_which_call_to_make() {
 fn the_wrong_addressing_calls_are_named_in_the_api_called() {
     let grib = Session::open(GRIB2.to_vec()).expect("GRIB2 opens");
     let err = grib
-        .decode_slice(0, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(0, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect_err("slices are the other mode");
     // Rust keeps the Rust names, in `Display` and in the fields.
     assert_eq!(
@@ -225,30 +227,62 @@ fn expected_mode(err: &fieldglass::Error) -> &str {
     }
 }
 
-/// The unstated axes are never guessed.
+/// The unstated axes are never guessed, and an axis the variable does not
+/// have is never ignored (#1075).
 #[test]
-fn a_wrong_number_of_slice_indices_is_refused_rather_than_defaulted() {
+fn a_held_axis_left_out_or_one_not_there_is_refused_rather_than_defaulted() {
     let session = Session::open(NETCDF.to_vec()).expect("NetCDF opens");
     let vars = session.variables();
     let var = vars
         .iter()
-        .find(|v| v.dims.len() > 2)
-        .expect("a variable with a non-horizontal axis to fix");
+        .find(|v| v.name == "sst")
+        .expect("sst(time, lev, lat, lon)");
     let (y, x) = (var.dims.len() as u32 - 2, var.dims.len() as u32 - 1);
 
-    // Too few: silently defaulting the unstated axes to zero is how a host
-    // renders the first time step and labels it the last.
+    // Left out: silently defaulting the unstated axes to zero is how a host
+    // renders the first time step and labels it the last. A time-by-latitude
+    // plane holds `lon`, of 180 steps; `lev`, of one, may go unnamed.
     let err = session
-        .decode_slice(var.index, y, x, &[], &DecodeOptions::default())
+        .decode_slice(
+            var.index,
+            0,
+            2,
+            &Selection::new(),
+            &DecodeOptions::default(),
+        )
         .expect_err("an unstated axis must not be guessed");
     assert_eq!(err.code(), "invalid_option");
+    assert_eq!(
+        err.message(),
+        r#"no step chosen for "lon" (180 steps) of "sst": name it in the selection, by index or by coordinate value"#
+    );
+    session
+        .decode_slice(
+            var.index,
+            0,
+            2,
+            &Selection::new().with_index("lon", 179),
+            &DecodeOptions::default(),
+        )
+        .expect("lon named, lev of one step left out");
 
-    // Too many, likewise.
-    let too_many = vec![0u32; var.dims.len() + 1];
+    // An axis the variable does not have, likewise.
+    let all = Selection::from_indices(&var.dims, &[y, x], &vec![0; var.dims.len()])
+        .expect("one index per axis");
     let err = session
-        .decode_slice(var.index, y, x, &too_many, &DecodeOptions::default())
-        .expect_err("more indices than axes is a caller error");
+        .decode_slice(
+            var.index,
+            y,
+            x,
+            &all.with_index("not_an_axis", 0),
+            &DecodeOptions::default(),
+        )
+        .expect_err("an axis it does not have is a caller error");
     assert_eq!(err.code(), "invalid_option");
+    assert!(
+        err.message().contains("has no dimension \"not_an_axis\""),
+        "{err}"
+    );
 }
 
 #[test]
@@ -256,7 +290,7 @@ fn a_variable_index_outside_the_list_is_refused() {
     let session = Session::open(NETCDF.to_vec()).expect("NetCDF opens");
     let count = session.variables().len() as u32;
     let err = session
-        .decode_slice(count, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(count, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect_err("past the end");
     assert_eq!(err.code(), "no_such_message");
 }
@@ -308,7 +342,13 @@ fn a_packed_variable_is_unpacked_exactly_once() {
     assert_eq!(vars[0].name, "temp");
 
     let field = session
-        .decode_slice(vars[0].index, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(
+            vars[0].index,
+            0,
+            1,
+            &Selection::new(),
+            &DecodeOptions::default(),
+        )
         .expect("the slice decodes");
 
     assert_eq!((field.ni, field.nj), (4, 3));

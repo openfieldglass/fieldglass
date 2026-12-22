@@ -333,8 +333,8 @@ fn impossibly_small_total_length_rejected() {
 #[test]
 fn message_with_no_room_for_ids_rejected() {
     // Hand-crafted IS that declares total_length = IS_LEN + ES_LEN, so only
-    // 4 bytes remain after the IS — too few for even a section header. The
-    // section-header parser rejects it with a "requires 5 bytes" error.
+    // 4 bytes remain after the IS, the `7777`: no room for §1. The length is
+    // what is wrong, so it is refused there (#2268).
     let total_len: u64 = 16 + 4;
     let mut bytes = Vec::with_capacity(total_len as usize);
     bytes.extend_from_slice(b"GRIB");
@@ -350,7 +350,11 @@ fn message_with_no_room_for_ids_rejected() {
     };
     let s = err.to_string();
     assert!(
-        s.contains("section header requires"),
-        "error names the section-header shortage, got: {s}"
+        s.contains("no room for Section 1"),
+        "error names the missing section 1, got: {s}"
+    );
+    assert_eq!(
+        err.rule().map(fieldglass_grib2::Rule::id),
+        Some("grib2.message.length")
     );
 }

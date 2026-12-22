@@ -39,7 +39,10 @@ fn steps(path: &str, cells: &[(u32, u32)]) -> Vec<f64> {
         .map(|&(i, j)| {
             // The source view paints cell (i, j) at pixel (i, j) before any
             // flip, so ask for the cell by the probe's own report.
-            let flip = source.scan.flips_source_rows(false);
+            let flip = source
+                .scan
+                .source_rows(fieldglass_core::RowOrder::AsGiven)
+                .is_reversed();
             let py = if flip { source.nj - 1 - j } else { j };
             let probe = fieldglass::render::probe_pixel(&source, &values, &options, i, py)
                 .expect("the probe runs")

@@ -1,7 +1,7 @@
 # Fieldglass
 
-[![CI](https://github.com/D0ubleD0uble/fieldglass/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/D0ubleD0uble/fieldglass/actions/workflows/ci.yml)
-[![Coverage](https://codecov.io/gh/D0ubleD0uble/fieldglass/branch/master/graph/badge.svg)](https://codecov.io/gh/D0ubleD0uble/fieldglass)
+[![CI](https://github.com/openfieldglass/fieldglass/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/openfieldglass/fieldglass/actions/workflows/ci.yml)
+[![Coverage](https://codecov.io/gh/openfieldglass/fieldglass/branch/master/graph/badge.svg)](https://codecov.io/gh/openfieldglass/fieldglass)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
 Weather and climate data comes in a few common formats: GRIB from forecast
@@ -14,7 +14,7 @@ and turns spherical-harmonic (spectral) fields back into a map.
 
 ![Fieldglass rendering a GFS temperature field reprojected onto an orthographic globe with coastlines](extension/media/screenshot.png)
 
-[Latest release](https://github.com/D0ubleD0uble/fieldglass/releases/latest)
+[Latest release](https://github.com/openfieldglass/fieldglass/releases/latest)
 
 ## Three ways in
 

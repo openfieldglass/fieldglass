@@ -7,6 +7,7 @@
 
 #![cfg(all(feature = "geotiff", feature = "render"))]
 
+use fieldglass::Selection;
 use fieldglass::api::{Addressing, Field, SourceFormat};
 use fieldglass::{DecodeOptions, Session};
 use serde_json::Value;
@@ -88,7 +89,7 @@ fn band(session: &Session, band: u32) -> Field {
             vars[0].index,
             1,
             2,
-            &[band, 0, 0],
+            &Selection::new().with_index("band", band),
             &DecodeOptions::default(),
         )
         .expect("the band decodes")
@@ -207,7 +208,13 @@ fn a_geotiff_raster_this_build_cannot_read_is_listed_unreadable() {
         unreadable.reason
     );
     let read = session
-        .decode_slice(vars[0].index, 1, 2, &[0, 0, 0], &DecodeOptions::default())
+        .decode_slice(
+            vars[0].index,
+            1,
+            2,
+            &Selection::new(),
+            &DecodeOptions::default(),
+        )
         .expect_err("a read is refused")
         .message();
     // The reason is the crate's refusal, located in the file; a read gives

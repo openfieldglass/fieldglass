@@ -6,7 +6,7 @@ the model that describes a file's arrays and dimensions. You only need it
 directly if you are writing your own reader or want to name these shared types.
 To read weather data, use [`fieldglass`](https://crates.io/crates/fieldglass)
 or one of the format crates instead. This crate is part of
-[Fieldglass](https://github.com/D0ubleD0uble/fieldglass).
+[Fieldglass](https://github.com/openfieldglass/fieldglass).
 
 ## What it holds
 

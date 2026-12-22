@@ -42,7 +42,8 @@ pub fn parse_indicator(bytes: &[u8]) -> Result<IndicatorSection, FieldglassError
         return Err(FieldglassError::Parse(format!(
             "GRIB2 IS requires {INDICATOR_SECTION_LEN} bytes, got {}",
             bytes.len()
-        )));
+        ))
+        .citing(&crate::rules::MESSAGE_LENGTH));
     }
     if &bytes[0..4] != b"GRIB" {
         return Err(FieldglassError::invalid_magic("GRIB", bytes));
@@ -52,7 +53,8 @@ pub fn parse_indicator(bytes: &[u8]) -> Result<IndicatorSection, FieldglassError
     if edition != GRIB2_EDITION {
         return Err(FieldglassError::Parse(format!(
             "expected GRIB edition 2, got edition {edition}"
-        )));
+        ))
+        .citing(&crate::rules::MESSAGE_EDITION));
     }
     let total_length = u64::from_be_bytes([
         bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
@@ -105,7 +107,10 @@ mod tests {
     #[test]
     fn rejects_non_edition_2() {
         let bytes = make_is(0, 1, 100);
-        match parse_indicator(&bytes) {
+        match parse_indicator(&bytes)
+            .as_ref()
+            .map_err(FieldglassError::kind)
+        {
             Err(FieldglassError::Parse(msg)) => assert!(msg.contains("edition 1")),
             other => panic!("expected Parse error, got {other:?}"),
         }

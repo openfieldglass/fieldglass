@@ -1,6 +1,6 @@
 // Zarr stores in the browser module (#1083).
 //
-//   crates/fieldglass-wasm/build.sh nodejs --features=fetchplan,zarr
+//   crates/fieldglass-wasm/build.sh nodejs --features=fetchplan,zarr,bufr
 //   node crates/fieldglass-wasm/tests/node/zarr.mjs
 //
 // One window of a forecast-shaped store, read the way a Worker reads a remote
@@ -37,13 +37,13 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..', '..', '..', '..');
 
 const pkgArg = process.argv.indexOf('--pkg');
-const pkgDir = pkgArg === -1 ? 'crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr' : process.argv[pkgArg + 1];
+const pkgDir = pkgArg === -1 ? 'crates/fieldglass-wasm/pkg/nodejs-fetchplan-zarr-bufr' : process.argv[pkgArg + 1];
 const WASM = join(repoRoot, pkgDir, 'fieldglass_wasm.js');
 const FIXTURES = join(repoRoot, 'crates/fieldglass-zarr/tests/fixtures');
 const ORACLE = join(FIXTURES, 'windows_oracle.json');
 
 for (const [path, how] of [
-  [WASM, 'crates/fieldglass-wasm/build.sh nodejs --features=fetchplan,zarr'],
+  [WASM, 'crates/fieldglass-wasm/build.sh nodejs --features=fetchplan,zarr,bufr'],
   [ORACLE, 'it is committed; check out the repository'],
 ]) {
   if (!existsSync(path)) {
@@ -64,6 +64,9 @@ function check(name, condition, detail) {
     failures += 1;
   }
 }
+
+/** Whether the #2280 checks have run, on the first window decoded. */
+let callerThrowsChecked = false;
 
 function same(name, actual, expected) {
   check(
@@ -139,7 +142,7 @@ for (const store of ['window_v2', 'window_v3', 'window_s2n_v2', 'window_s2n_v3']
   // Planning before they are fetched names what to fetch.
   let early;
   try {
-    handle.planWindow({ variable: t2m.index, yDim: 1, xDim: 2, bounds: [0, 40, 0, 90], sliceIndices: [0, 0, 0] });
+    handle.planWindow({ variable: t2m.index, yDim: 1, xDim: 2, bounds: [0, 40, 0, 90], selection: { time: { index: 0 } } });
   } catch (e) {
     early = e;
   }
@@ -177,7 +180,7 @@ for (const store of ['window_v2', 'window_v3', 'window_s2n_v2', 'window_s2n_v3']
       yDim: 1,
       xDim: 2,
       bounds: window.bounds,
-      sliceIndices: [window.time, 0, 0],
+      selection: { time: { index: window.time } },
     };
 
     // 2. The plan: exactly the chunks the box and the step touch.
@@ -204,6 +207,47 @@ for (const store of ['window_v2', 'window_v3', 'window_s2n_v2', 'window_s2n_v3']
       true,
     );
     same(`${name}: values`, Array.from(field.values()), window.values);
+    // Its async twin decodes the same window, and an aborted signal rejects
+    // with its reason (#1085).
+    const twin = await windowed.decodeWindowAsync(request, null);
+    same(`${name}: decodeWindowAsync values`, Array.from(twin.values()), window.values);
+    twin.free();
+    same(
+      `${name}: decodeWindowAsync under an aborted signal`,
+      await windowed.decodeWindowAsync(request, null, { signal: AbortSignal.abort('stop') }).then(() => 'answered', (e) => e),
+      'stop',
+    );
+    // A caller's own getter or proxy that throws while the request is read:
+    // its exception reaches the caller unchanged, thrown by the twin too, and
+    // the store can still be freed afterwards (#2280). Once, on the first
+    // window.
+    if (!callerThrowsChecked) {
+      callerThrowsChecked = true;
+      const boom = new Error('the caller threw');
+      const trap = new Proxy({}, { get() { throw boom; }, ownKeys() { throw boom; } });
+      // A getter serde-wasm-bindgen reaches past the checks before it.
+      const getter = Object.defineProperty({}, 'variable', { enumerable: true, get() { throw boom; } });
+      for (const [call, how] of [
+        ['planWindow, a getter', (h) => h.planWindow(getter)],
+        ['decodeWindow, a getter', (h) => h.decodeWindow(getter, null)],
+        ['decodeWindowAsync, a getter', (h) => h.decodeWindowAsync(getter, null)],
+        ['planWindow', (h) => h.planWindow(trap)],
+        ['decodeWindow', (h) => h.decodeWindow(trap, null)],
+        ['decodeWindow options', (h) => h.decodeWindow(request, trap)],
+        ['decodeWindowAsync', (h) => h.decodeWindowAsync(trap, null)],
+        ['decodeWindowAsync asyncOptions', (h) => h.decodeWindowAsync(request, null, trap)],
+      ]) {
+        const h = wasm.openStore(held);
+        let threw;
+        try {
+          how(h);
+        } catch (e) {
+          threw = e;
+        }
+        same(`${name}: ${call} throws the caller's exception`, threw === boom, true);
+        same(`${name}: ${call}, then free()`, messageOf(() => h.free()), 'did not throw');
+      }
+    }
     same(`${name}: nothing masked`, Array.from(field.mask()).every((m) => m === 1), true);
     same(`${name}: shape`, [field.ni(), field.nj()], [window.longitude.length, window.latitude.length]);
     same(`${name}: parameter`, field.parameter(), 't2m');
@@ -274,7 +318,7 @@ for (const store of ['window_v2', 'window_v3', 'window_s2n_v2', 'window_s2n_v3']
       let slice;
       try {
         forgot.decodeSlice(
-          { variable: t2m.index, yDim: 1, xDim: 2, sliceIndices: [window.time, 0, 0] },
+          { variable: t2m.index, yDim: 1, xDim: 2, selection: { time: { index: window.time } } },
           null,
         );
       } catch (e) {
@@ -314,7 +358,7 @@ for (const store of ['window_v2', 'window_v3', 'window_s2n_v2', 'window_s2n_v3']
   same(`${store}: fetched nothing unplanned`, extra, []);
 
   // The request is strict, and the box has to be one.
-  const good = { variable: t2m.index, yDim: 1, xDim: 2, bounds: [0, 40, 0, 90], sliceIndices: [0, 0, 0] };
+  const good = { variable: t2m.index, yDim: 1, xDim: 2, bounds: [0, 40, 0, 90], selection: { time: { index: 0 } } };
   same(`${store}: an unknown key`, codeOf(() => handle.planWindow({ ...good, sliceIndex: 1 })), 'invalid_option');
   same(`${store}: a missing key`, codeOf(() => handle.planWindow({ ...good, bounds: undefined })), 'invalid_option');
   // Each is refused by the object guard itself, not by a later check: an array
@@ -331,10 +375,10 @@ for (const store of ['window_v2', 'window_v3', 'window_s2n_v2', 'window_s2n_v3']
     same(`${store}: ${what}, by the guard`, messageOf(f).includes('it is not an object'), true);
   }
   same(`${store}: an inverted box`, codeOf(() => handle.planWindow({ ...good, bounds: [40, 0, 0, 90] })), 'invalid_option');
-  same(`${store}: a step past the end`, codeOf(() => handle.planWindow({ ...good, sliceIndices: [3, 0, 0] })), 'invalid_option');
+  same(`${store}: a step past the end`, codeOf(() => handle.planWindow({ ...good, selection: { time: { index: 3 } } })), 'invalid_option');
   same(
     `${store}: time against longitude is not a map`,
-    codeOf(() => handle.planWindow({ ...good, yDim: 0 })),
+    codeOf(() => handle.planWindow({ ...good, yDim: 0, selection: { latitude: { index: 0 } } })),
     'unsupported',
   );
   const off = { ...good, bounds: [75, 89, 0, 90] };
@@ -358,7 +402,7 @@ console.log('\ncoordinates that place nothing');
   const root = join(FIXTURES, 'windows', 'window_v3');
   const read = (key) => new Uint8Array(readFileSync(join(root, ...key.split('/'))));
   const keys = listing(root);
-  const request = { variable: 0, yDim: 1, xDim: 2, bounds: [5, 45, 50, 130], sliceIndices: [0, 0, 0] };
+  const request = { variable: 0, yDim: 1, xDim: 2, bounds: [5, 45, 50, 130], selection: { time: { index: 0 } } };
   /** The `{ code, message }` a planWindow over these objects throws. */
   const refusal = (objects) => {
     const handle = wasm.openStore(objects);
@@ -635,7 +679,7 @@ same(
     opened.free();
     for (const window of expected.windows[name]) {
       const label = `${name}/${window.name}`;
-      const request = { variable: variable.index, yDim: 1, xDim: 2, bounds: window.bounds, sliceIndices: [window.time, 0, 0] };
+      const request = { variable: variable.index, yDim: 1, xDim: 2, bounds: window.bounds, selection: { time: { index: window.time } } };
       served.length = 0;
 
       // 1. The shards and their indexes; no inner chunk yet.
@@ -728,7 +772,7 @@ same(
   index.bytes[0] ^= 0xff;
   const tampered = wasm.openStore(new Map([...base, [key, { size: index.size, ranges: [{ offset: index.offset, bytes: index.bytes }] }]]));
   const t2m = tampered.variables().find((v) => v.name === 't2m');
-  const corner = { variable: t2m.index, yDim: 1, xDim: 2, bounds: [55, 75, 0, 30], sliceIndices: [0, 0, 0] };
+  const corner = { variable: t2m.index, yDim: 1, xDim: 2, bounds: [55, 75, 0, 30], selection: { time: { index: 0 } } };
   const tamperedPlan = tampered.planWindow(corner);
   same('a tampered shard index still plans its shard', tamperedPlan.chunks.map((c) => c.key), [key]);
   same('and no inner chunk', tamperedPlan.innerChunks, null);
@@ -772,7 +816,7 @@ console.log('\nfixedscaleoffset');
   for (const variable of variables) {
     const want = expected[variable.name];
     const field = handle.decodeSlice(
-      { variable: variable.index, yDim: 0, xDim: 1, sliceIndices: [0, 0] },
+      { variable: variable.index, yDim: 0, xDim: 1, selection: {} },
       { dtype: 'f64' },
     );
     same(`${variable.name}: shape`, [field.nj(), field.ni()], want.shape);
@@ -838,7 +882,7 @@ console.log('\nfixedscaleoffset');
     [['bz', { code: 'unsupported_codec', codec: 'bz2' }]],
   );
   const read = messageOf(() =>
-    store.decodeSlice({ variable: bz.index, yDim: 0, xDim: 1, sliceIndices: [0, 0] }, {}),
+    store.decodeSlice({ variable: bz.index, yDim: 0, xDim: 1, selection: {} }, {}),
   );
   check(`a read of bz fails with the mark's reason: ${read}`, read.includes(bz.unreadable.reason), read);
   store.free();
@@ -858,7 +902,7 @@ console.log('\nzipped store');
   let unzipped = wasm.openStore(objects);
   const temp = unzipped.variables().find((v) => v.name === 'temp');
   try {
-    unzipped.decodeSlice({ variable: temp.index, yDim: 0, xDim: 1, sliceIndices: [0, 0] }, {});
+    unzipped.decodeSlice({ variable: temp.index, yDim: 0, xDim: 1, selection: {} }, {});
   } catch (e) {
     if (e?.code !== 'not_fetched') throw e;
     for (const key of e.keys) objects.set(key, null);
@@ -871,7 +915,7 @@ console.log('\nzipped store');
   same('the same arrays are listed', names(zipped), names(unzipped));
   const read = (h) => {
     const temp = h.variables().find((v) => v.name === 'temp');
-    const field = h.decodeSlice({ variable: temp.index, yDim: 0, xDim: 1, sliceIndices: [0, 0] }, { dtype: 'f64' });
+    const field = h.decodeSlice({ variable: temp.index, yDim: 0, xDim: 1, selection: {} }, { dtype: 'f64' });
     const values = Array.from(field.values());
     const mask = Array.from(field.mask());
     field.free();

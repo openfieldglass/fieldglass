@@ -73,6 +73,12 @@ use std::borrow::Cow;
 
 use crate::error::Error;
 
+// A map of points rather than a field: the station map (#1998).
+#[cfg(feature = "render")]
+mod points;
+#[cfg(feature = "render")]
+pub use points::{PointsMap, points_map, points_overlay};
+
 // ---------------------------------------------------------------------------
 // The caller's request
 // ---------------------------------------------------------------------------
@@ -253,14 +259,46 @@ crate::vocabulary::option_vocabulary!(Orientation, "orientation", [
 
 #[cfg(feature = "render")]
 impl Orientation {
-    /// Whether the north-up raster is turned over, the request a painter's
-    /// `flip_y` argument and `Scan::flips_source_rows` take.
+    /// Whether the north-up raster is turned over.
     #[must_use]
     pub fn is_flipped(self) -> bool {
         match self {
             Orientation::NorthUp => false,
             Orientation::Flipped => true,
         }
+    }
+
+    /// The row order this asks of a north-up raster: the request
+    /// [`Scan::source_rows`](fieldglass_core::Scan::source_rows) composes with
+    /// a grid's own scan, and the order a target raster's rows are painted in
+    /// (#1075).
+    #[must_use]
+    pub fn rows(self) -> fieldglass_core::RowOrder {
+        match self {
+            Orientation::NorthUp => fieldglass_core::RowOrder::AsGiven,
+            Orientation::Flipped => fieldglass_core::RowOrder::Reversed,
+        }
+    }
+}
+
+/// The row order a painter takes, from the `flip` this module works out as a
+/// `bool` (#1075).
+#[cfg(feature = "render")]
+pub(crate) const fn row_order(flip: bool) -> fieldglass_core::RowOrder {
+    if flip {
+        fieldglass_core::RowOrder::Reversed
+    } else {
+        fieldglass_core::RowOrder::AsGiven
+    }
+}
+
+/// The ramp order a palette takes, from a `reversed` option (#1075).
+#[cfg(feature = "render")]
+pub(crate) const fn ramp_order(reversed: bool) -> fieldglass_core::colormap::RampOrder {
+    if reversed {
+        fieldglass_core::colormap::RampOrder::Reversed
+    } else {
+        fieldglass_core::colormap::RampOrder::Forward
     }
 }
 
@@ -565,7 +603,7 @@ pub struct Source<'a> {
     pub nj: u32,
     /// The order the values are in: the decoded raster's scan, as
     /// `Georef::scan` reports it, not the bits a message stored. The display
-    /// asks only [`Scan::flips_source_rows`] of it. `aligned` compares all
+    /// asks only [`Scan::source_rows`] of it. `aligned` compares all
     /// three flags, which is right only because they describe the values being
     /// paired (#792). (Named, not linked: `aligned` is compiled only with
     /// `render` or `analysis`, and this type always is.)
@@ -921,15 +959,15 @@ fn polar_stereographic_from_options(
     preset: Option<ProjectionPreset>,
 ) -> Result<WarpTarget, Error> {
     use ProjectionPreset as P;
-    let south_pole = match preset {
-        None | Some(P::North) => false,
-        Some(P::South) => true,
+    let hemisphere = match preset {
+        None | Some(P::North) => fieldglass_core::Hemisphere::North,
+        Some(P::South) => fieldglass_core::Hemisphere::South,
         Some(other) => {
             return Err(preset_not_for(other, Projection::PolarStereographic));
         }
     };
     Ok(WarpTarget::PolarStereographic {
-        south_pole,
+        hemisphere,
         lon0: o.center_lon.unwrap_or(0.0),
     })
 }
@@ -985,8 +1023,8 @@ pub enum WarpTarget {
     },
     /// Azimuthal target parameterized by a hemisphere and a central meridian.
     PolarStereographic {
-        /// South aspect when set, north otherwise.
-        south_pole: bool,
+        /// The pole the picture is centered on.
+        hemisphere: fieldglass_core::Hemisphere,
         /// The meridian oriented toward the bottom edge, degrees.
         lon0: f64,
     },
@@ -1295,12 +1333,12 @@ fn build_warp_target(
                 None,
             ))
         }
-        WarpTarget::PolarStereographic { south_pole, lon0 } => {
+        WarpTarget::PolarStereographic { hemisphere, lon0 } => {
             // Square so the globe stays circular, floored so its limb is a
             // curve rather than a staircase (#514).
             let (side, _) = derived((ni.max(nj), ni.max(nj)));
             Ok((
-                BuiltTarget::Polar(PolarStereographic::new(side, side, south_pole, lon0)),
+                BuiltTarget::Polar(PolarStereographic::new(side, side, hemisphere, lon0)),
                 None,
             ))
         }
@@ -2360,9 +2398,11 @@ impl WarpMemo {
     /// pixel is a cell and the count is the zeros of `mask`, or a `source`
     /// not placed on `geometry`.
     ///
-    /// The domain, the pixels a field with a value in every cell paints, is
-    /// made once and kept, keyed as a plan is, so a host counting each draw
-    /// pays one pass over `mask`, not a second warp. It is read off the kept
+    /// The domain, the pixels a field with a value in every cell paints (each
+    /// of the `ni × nj` cells the warp reads, so on a reduced grid every cell
+    /// of its widened raster, not only the points its file stores), is made
+    /// once and kept, keyed as a plan is, so a host counting each draw pays
+    /// one pass over `mask`, not a second warp. It is read off the kept
     /// plan when one serves, and otherwise (no draw yet, or a warp over the
     /// plan budget) is the mask of [`project`](fn@project) of such a field,
     /// kept for the next call with the same key. Either is one bit a pixel:
@@ -2419,12 +2459,21 @@ impl WarpMemo {
         {
             return Ok(Some(domain.clone()));
         }
-        let cells = match source.points_per_row {
-            Some(rows) => rows.iter().map(|&n| n as usize).sum(),
-            None => source.ni as usize * source.nj as usize,
-        };
-        let full = vec![Some(0.0); cells];
-        let domain = DomainMask::from_mask(&project(source, &full, options)?.mask);
+        // The warp `project` runs, of a field with a value in every cell the
+        // warp reads, as the kept plan's domain above samples one: every cell
+        // of the `ni × nj` raster, a reduced grid's widened one included, and
+        // not a list sized by the points its file stores, which `project`
+        // refused or read short (#2167). No field is allocated.
+        let (warped, _, _) = with_warp_target(
+            source,
+            &|_, _| Some(0.0),
+            target,
+            &resolved,
+            |grid, built| built.warp(grid, resolved.resampling),
+        )?;
+        // A canceled count stops as a canceled warp does (#1527).
+        fieldglass_core::cancel::check()?;
+        let domain = DomainMask::from_mask(&warped.mask);
         self.domains
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         *kept = Some((
@@ -2804,7 +2853,7 @@ fn overlay_through(
             map,
             raster.width,
             raster.height,
-            raster.flip_y,
+            row_order(raster.flip_y),
             latlon,
             ring_lengths,
         )
@@ -2855,7 +2904,8 @@ fn source_raster(source: &Source<'_>, resolved: &ResolvedOptions) -> OverlayRast
         height: source.nj,
         flip_y: source
             .scan
-            .flips_source_rows(resolved.orientation.is_flipped()),
+            .source_rows(resolved.orientation.rows())
+            .is_reversed(),
         offset: PIXEL_CENTER_OFFSET,
     }
 }
@@ -3759,7 +3809,7 @@ fn contours_through(
         resolved.range_min,
         resolved.range_max,
         resolved.range_center,
-        resolved.scale.is_logarithmic(),
+        resolved.scale,
     )?;
     let Some((used_min, used_max)) = range.used() else {
         return Ok(ProjectedPolylines::default());
@@ -4063,7 +4113,8 @@ pub struct VectorArrows {
     pub reference_length: Option<f64>,
     /// The frame the components were read in,
     /// [`VectorOptions::component_frame`]: what a host says beside arrows it
-    /// rotated to true north (#1048).
+    /// rotated to true north (#1048). Set whether or not an arrow is drawn, so
+    /// a calm or all-missing step of a grid-relative pair still says so (#2200).
     pub component_frame: crate::ComponentFrame,
 }
 
@@ -4144,42 +4195,23 @@ fn vectors_through(
     options: &RenderOptions,
     vectors: &VectorOptions,
 ) -> Result<VectorArrows, Error> {
-    // Before anything is projected: a u and a v that do not share cells give a
-    // vector that exists at no point, which no later check would notice.
-    crate::align::aligned(u_source, v_source)?;
+    let forward = arrow_refusals((u_source, u), (v_source, v))?;
     let source = u_source;
-    let forward = require_forward_geolocation(
-        source,
-        |gt| {
-            format!(
-                "vector arrows are not supported for grid type {gt:?} (only {} for now)",
-                geolocatable_families()
-            )
-        },
-        "its vectors have no position on a map",
-    )?;
-    require_cell_neighbors(source, "vector arrows")?;
     let (ni, nj) = (source.ni, source.nj);
-    let cells = (ni as usize).saturating_mul(nj as usize);
-    if u.len() != cells || v.len() != cells {
-        return Err(Error::invalid_option(format!(
-            "the two components must cover the same {ni} × {nj} grid; \
-                 got {} and {} values",
-            u.len(),
-            v.len()
-        )));
-    }
+    // Nothing drawn, in the frame the components were read in: a host says
+    // that frame beside the row whether or not an arrow lands (#2200).
+    let nothing = || VectorArrows {
+        component_frame: vectors.component_frame,
+        ..VectorArrows::default()
+    };
     if ni < 2 || nj < 2 {
-        return Ok(VectorArrows::default());
+        return Ok(nothing());
     }
 
     // One arrow every `step` cells. The automatic choice keeps the count the
     // same whatever the grid's resolution, which is what makes a 0.25° global
     // field and a 3 km regional one both readable.
-    let step = match vectors.spacing {
-        Some(s) if s > 0 => s,
-        _ => (ni.max(nj) / ARROWS_ACROSS).max(1),
-    } as usize;
+    let step = arrow_step(ni, nj, vectors.spacing);
 
     // The scale: the fastest sampled cell sets the longest arrow, unless the
     // caller pinned a reference speed so two renders compare.
@@ -4228,7 +4260,7 @@ fn vectors_through(
     let Some(fastest) = fastest else {
         // Every sampled cell is missing or still: nothing to draw, which is not
         // an error — an all-calm field is a legitimate answer.
-        return Ok(VectorArrows::default());
+        return Ok(nothing());
     };
 
     // How far apart the sampled cells are on the Earth, on average along a row
@@ -4256,8 +4288,15 @@ fn vectors_through(
         .map(|(total, n)| total / f64::from(n))
         .unwrap_or(0.0);
     if spacing_m <= 0.0 {
-        return Ok(VectorArrows::default());
+        return Ok(nothing());
     }
+
+    // The grid's `+y`, which grid-relative components are measured from,
+    // points the way the *plane's* y increases, not the way the rows are
+    // stored: the geometry states it, and the scan only where it cannot (#2197).
+    let y_with_rows = source.placed().map_or(source.scan.j_positive, |geometry| {
+        y_ascends_with_row(geometry, source.scan)
+    });
 
     // Each arrow to draw: where it starts, which way the flow points there,
     // and its share of a full-length arrow.
@@ -4281,32 +4320,14 @@ fn vectors_through(
             cell: (i, j),
             at: at_cell,
         };
-        // Which way the flow points, as a bearing. Earth-relative components
-        // give it outright; grid-relative ones are measured from the grid's own
-        // north, which is the bearing to the next row.
-        let from_north = u.atan2(v);
-        let bearing = if vectors.component_frame.is_grid_relative() {
-            // The grid's `+y`, which its components are measured from, points
-            // the way the *projection's* y increases — not the way the rows are
-            // stored. A north-down grid (the common one) walks its rows
-            // southward, so `+y` is the step to the previous row.
-            let towards = if source.scan.j_positive { 1i64 } else { -1 };
-            let neighbor = j as i64 + towards;
-            let (from, to) = if (0..nj as i64).contains(&neighbor) {
-                (j, neighbor as usize)
-            } else {
-                // The edge row steps the other way and the bearing is reversed.
-                ((j as i64 - towards) as usize, j)
-            };
-            let (Some(a), Some(b)) = (at(i, from), at(i, to)) else {
-                continue;
-            };
-            let Some(grid_north) = bearing_between(a, b) else {
-                continue;
-            };
-            grid_north + from_north
-        } else {
-            from_north
+        let Some(bearing) = flow_bearing(
+            &at,
+            (i, j),
+            nj as usize,
+            (y_with_rows, vectors.component_frame),
+            (u, v),
+        ) else {
+            continue;
         };
         let share = (speed / fastest).clamp(0.0, 1.0);
         if share <= 0.0 {
@@ -4400,10 +4421,7 @@ fn vectors_through(
         Some((runs, full))
     })?;
     let Some((runs, full)) = built else {
-        return Ok(VectorArrows {
-            component_frame: vectors.component_frame,
-            ..VectorArrows::default()
-        });
+        return Ok(nothing());
     };
     // Every arrow can clip off the raster, as when the view is a window the
     // field does not reach. Then nothing was drawn to a scale.
@@ -4414,6 +4432,142 @@ fn vectors_through(
         reference_length: drawn.then_some(full),
         component_frame: vectors.component_frame,
     })
+}
+
+/// The refusals every way of drawing arrows from `u` and `v` makes, in one
+/// order (#2201), and the forward map of `u`'s grid when they pass: the two
+/// must line up cell for cell, the grid must have a position on a map and
+/// cells to join, and each value array must be the size its source states.
+#[cfg(feature = "render")]
+fn arrow_refusals<'a>(
+    (u_source, u): (&'a Source<'_>, &[Option<f64>]),
+    (v_source, v): (&Source<'_>, &[Option<f64>]),
+) -> Result<ForwardAt<'a>, Error> {
+    // Before anything is projected: a u and a v that do not share cells give a
+    // vector that exists at no point, which no later check would notice.
+    crate::align::aligned(u_source, v_source)?;
+    let forward = require_forward_geolocation(
+        u_source,
+        |gt| {
+            format!(
+                "vector arrows are not supported for grid type {gt:?} (only {} for now)",
+                geolocatable_families()
+            )
+        },
+        "its vectors have no position on a map",
+    )?;
+    require_cell_neighbors(u_source, "vector arrows")?;
+    let (ni, nj) = (u_source.ni, u_source.nj);
+    let cells = (ni as usize).saturating_mul(nj as usize);
+    if u.len() != cells || v.len() != cells {
+        return Err(Error::invalid_option(format!(
+            "the two components must cover the same {ni} × {nj} grid; \
+                 got {} and {} values",
+            u.len(),
+            v.len()
+        )));
+    }
+    Ok(forward)
+}
+
+/// One arrow every this many cells, along a row and down a column: `spacing`
+/// when it is above zero, and otherwise the automatic choice, which keeps the
+/// count the same whatever the grid's resolution. That is what makes a 0.25°
+/// global field and a 3 km regional one both readable.
+#[cfg(feature = "render")]
+fn arrow_step(ni: u32, nj: u32, spacing: Option<u32>) -> usize {
+    (match spacing {
+        Some(s) if s > 0 => s,
+        _ => (ni.max(nj) / ARROWS_ACROSS).max(1),
+    }) as usize
+}
+
+/// Which way the flow of components `(u, v)` points at cell `(i, j)`, as a
+/// bearing in radians clockwise from true north. Earth-relative components
+/// give it outright; grid-relative ones are measured from the grid's own
+/// north, the way its `+y` runs at the cell ([`grid_north_at`]), and are
+/// `None` where that has no bearing.
+#[cfg(feature = "render")]
+fn flow_bearing(
+    at: &impl Fn(usize, usize) -> Option<(f64, f64)>,
+    cell: (usize, usize),
+    nj: usize,
+    (y_with_rows, frame): (bool, crate::ComponentFrame),
+    (u, v): (f64, f64),
+) -> Option<f64> {
+    let from_north = u.atan2(v);
+    if frame.is_grid_relative() {
+        Some(grid_north_at(at, cell, nj, y_with_rows)? + from_north)
+    } else {
+        Some(from_north)
+    }
+}
+
+/// Arrows for a vector field, placed on the Earth rather than on a raster
+/// (#2201): what [`Session::vectors_lonlat`](crate::Session::vectors_lonlat)
+/// returns, for a host that draws them with its own map.
+///
+/// One `[lon, lat, eastward, northward]` per arrow: the cell's position, its
+/// longitude in `[-180, 180]`, and the flow there as east and north
+/// components in the field's own units. A grid-relative pair is turned to east
+/// and north through the grid's own north at the cell, as
+/// [`vector_polylines`] turns it. The cells are those [`vector_polylines`]
+/// samples at `spacing`, in row order, less a cell missing in either field,
+/// a value that is not finite, a still cell (no direction to draw) and a cell
+/// at a pole. The refusals are [`vector_polylines`]' own, in its order; the
+/// reprojection ones do not arise, since nothing is projected.
+#[cfg(feature = "render")]
+pub(crate) fn lonlat_arrows(
+    (u_source, u): (&Source<'_>, &[Option<f64>]),
+    (v_source, v): (&Source<'_>, &[Option<f64>]),
+    frame: crate::ComponentFrame,
+    spacing: Option<u32>,
+) -> Result<Vec<[f64; 4]>, Error> {
+    let forward = arrow_refusals((u_source, u), (v_source, v))?;
+    let (ni, nj) = (u_source.ni as usize, u_source.nj as usize);
+    if ni < 2 || nj < 2 {
+        return Ok(Vec::new());
+    }
+    let at = |i: usize, j: usize| forward(i as u32, j as u32);
+    let y_with_rows = u_source
+        .placed()
+        .map_or(u_source.scan.j_positive, |geometry| {
+            y_ascends_with_row(geometry, u_source.scan)
+        });
+    let step = arrow_step(u_source.ni, u_source.nj, spacing);
+    let mut arrows = Vec::new();
+    for j in (0..nj).step_by(step) {
+        for i in (0..ni).step_by(step) {
+            // Once an arrow, as the raster path checks (#1527).
+            fieldglass_core::cancel::check()?;
+            if no_direction_at(at, (i, j), ni, frame) {
+                continue;
+            }
+            let index = j * ni + i;
+            let (Some(cu), Some(cv)) = (u[index], v[index]) else {
+                continue;
+            };
+            let speed = cu.hypot(cv);
+            if !speed.is_finite() || speed <= 0.0 {
+                continue;
+            }
+            let Some((lat, lon)) = at(i, j) else { continue };
+            // Earth-relative components are east and north already, and pass
+            // through as the file holds them.
+            let (east, north) = if frame.is_grid_relative() {
+                let Some(bearing) = flow_bearing(&at, (i, j), nj, (y_with_rows, frame), (cu, cv))
+                else {
+                    continue;
+                };
+                let (east, north) = bearing.sin_cos();
+                (speed * east, speed * north)
+            } else {
+                (cu, cv)
+            };
+            arrows.push([normalize_lon(lon), lat, east, north]);
+        }
+    }
+    Ok(arrows)
 }
 
 /// How far along its bearing, as a share of the spacing between arrows, the
@@ -4634,6 +4788,79 @@ fn grid_frame(
     (det.is_finite() && det != 0.0).then_some([along, down])
 }
 
+/// Whether the grid's `+y` runs from row `j` towards row `j + 1`: the
+/// direction a grid-relative `y` component is measured along (#2197).
+///
+/// CF's `y_wind` is "positive with increasing y", and GRIB's resolution flag
+/// puts u and v "in the direction of increasing x and y" (WMO Code table 3.3,
+/// bit 5). The geometry states that direction wherever it has a plane: `+y`
+/// runs with the rows when `plane_affine`'s `dy` is positive. A GRIB reader
+/// signs `dy` from the scanning mode, and a CF projected, WRF or GeoTIFF
+/// placement from its own coordinates, with no scanning mode beside it. A
+/// Gaussian grid's rows are not evenly spaced, so it has no `dy`, and answers
+/// from its first and last latitudes. Only a grid with neither, such as a
+/// lookup grid, falls back to the scan's `j_positive`, which a host reads
+/// from the cell centers there. A zero or non-finite step states nothing.
+///
+/// Reading the scan alone turned grid-relative arrows 180° on every CF
+/// projected and WRF grid whose `y` ascends: those read as north-down while
+/// their rows run up the plane.
+#[cfg(feature = "render")]
+fn y_ascends_with_row(geometry: &GridGeometry, scan: Scan) -> bool {
+    let step = match geometry {
+        GridGeometry::Gaussian(p) => Some(p.lat_last - p.lat_first),
+        _ => geometry.plane_affine().and_then(|affine| affine.dy),
+    };
+    match step {
+        Some(dy) if dy.is_finite() && dy != 0.0 => dy > 0.0,
+        _ => scan.j_positive,
+    }
+}
+
+/// The grid's own north at cell `(i, j)`: the bearing its `+y` runs along
+/// there, in radians clockwise from true north. `y_with_rows` says whether
+/// `+y` is the step to row `j + 1` ([`y_ascends_with_row`]).
+///
+/// Measured at the cell itself, both ways where it can be: the bearing to the
+/// `+y` neighbor and the reversed bearing to the `-y` one, averaged as unit
+/// vectors. A grid's column is a curve on the sphere, and a chord to one side
+/// leans off its tangent by about half the turn over one cell; the chords to
+/// the two sides lean opposite ways and cancel. On an edge row only one side
+/// is there, and its chord is still measured here. The last row's used to be
+/// measured from the neighboring cell. Against the exact bearing of a polar
+/// stereographic grid's `+y` (its longitude less the orientation longitude),
+/// that put the last row 1.7° off on the CMC 60 km grid, and 10.6° and 17.5°
+/// off on two 1,000 km grids. Read here, the edge rows are within 0.1° on
+/// CMC's grid and 1.1° on the 1,000 km cells, and the rows inside within
+/// 0.02°. A cell whose neighbor has no position has one side only. `None`
+/// when neither side gives a bearing.
+#[cfg(feature = "render")]
+fn grid_north_at(
+    at: &impl Fn(usize, usize) -> Option<(f64, f64)>,
+    (i, j): (usize, usize),
+    nj: usize,
+    y_with_rows: bool,
+) -> Option<f64> {
+    let here = at(i, j)?;
+    let (next, previous) = ((j + 1 < nj).then_some(j + 1), j.checked_sub(1));
+    let (ahead, behind) = if y_with_rows {
+        (next, previous)
+    } else {
+        (previous, next)
+    };
+    let towards = |row: Option<usize>| bearing_between(here, at(i, row?)?);
+    let (east, north) = [
+        towards(ahead),
+        towards(behind).map(|b| b + std::f64::consts::PI),
+    ]
+    .into_iter()
+    .flatten()
+    .fold((0.0, 0.0), |(east, north), b| {
+        (east + b.sin(), north + b.cos())
+    });
+    (east != 0.0 || north != 0.0).then(|| east.atan2(north))
+}
+
 /// Which way `bearing` (radians, clockwise from north) points in grid space,
 /// given the cell's [`grid_frame`]: a unit vector in `(i, j)`, rows as stored.
 /// Solving the frame for the flow's own east and north gives the step in cells
@@ -4757,8 +4984,9 @@ fn local_cell_step_on(geometry: &GridGeometry, dims: (u32, u32), gi: i64, gj: i6
 /// [`has_forward_map`] leaves it out, but the projection does place its
 /// pixels, and a readout that names the cell under the pointer should say
 /// where it is in every projection the grid is drawn in. A pixel whose line of
-/// sight misses the Earth is `None`, as for any family.
-#[cfg(feature = "render")]
+/// sight misses the Earth is `None`, as for any family. A field summary
+/// places its extremes by it too.
+#[cfg(any(feature = "render", feature = "analysis"))]
 fn probe_geolocation(geometry: &GridGeometry) -> Option<ForwardAt<'_>> {
     match geometry {
         GridGeometry::Geostationary(_) => Some(geometry.forward_at()),
@@ -4833,7 +5061,8 @@ pub fn probe_pixel(
             // vertically to face north-up; undo that flip to recover the row.
             let flip = source
                 .scan
-                .flips_source_rows(resolved.orientation.is_flipped());
+                .source_rows(resolved.orientation.rows())
+                .is_reversed();
             let gj = if flip { nj - 1 - py } else { py };
             let (gi, gj) = (px, gj);
             let value = value_at(gi as i64, gj as i64);
@@ -5156,6 +5385,158 @@ pub fn label_csv(csv: String, truncation: Option<&crate::SpectralTruncation>) ->
 }
 
 // ---------------------------------------------------------------------------
+// Field summary
+// ---------------------------------------------------------------------------
+
+/// A field's values in brief (#1059): how many grid points have one, the
+/// smallest, the mean and the largest, and where the two extremes are. What
+/// a host says of a map to a reader who cannot see it.
+///
+/// Only a point with a finite value counts, as for the color range. A reduced
+/// grid counts the points its file holds, not the repeats its widened raster
+/// carries (#244).
+#[cfg(feature = "analysis")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct FieldSummary {
+    /// Grid points with a value. Never zero: a field with none has no summary.
+    pub count: u64,
+    /// The smallest value.
+    pub min: f64,
+    /// The mean of the values, each grid point weighted alike. Not an area
+    /// mean: on a lat/lon grid the rows near a pole count as much as the
+    /// equator's.
+    pub mean: f64,
+    /// The largest value.
+    pub max: f64,
+    /// The first grid point holding [`min`](Self::min), in the order the
+    /// values are stored.
+    pub min_at: SummaryPoint,
+    /// How many grid points hold [`min`](Self::min).
+    pub min_count: u64,
+    /// The first grid point holding [`max`](Self::max), in the order the
+    /// values are stored.
+    pub max_at: SummaryPoint,
+    /// How many grid points hold [`max`](Self::max).
+    pub max_count: u64,
+}
+
+/// One grid point of a [`FieldSummary`]: its cell, and where it is on the
+/// Earth when the grid places it.
+#[cfg(feature = "analysis")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct SummaryPoint {
+    /// The column, as a pixel probe names it.
+    pub grid_i: u32,
+    /// The row, as a pixel probe names it.
+    pub grid_j: u32,
+    /// Latitude in degrees, `None` when the grid does not place the point:
+    /// a grid with no coordinates, or a space view's point past the limb.
+    pub lat: Option<f64>,
+    /// Longitude in degrees in `[-180, 180)`, `None` exactly when
+    /// [`lat`](Self::lat) is.
+    pub lon: Option<f64>,
+}
+
+/// [`FieldSummary`] of `values` on `source`'s grid, `None` when no grid point
+/// has a finite value, or when `values` does not hold one entry per cell of
+/// the `ni × nj` grid.
+///
+/// A point is placed as a pixel probe places its cell: by the grid's forward
+/// map, a space view's included, and a reduced grid's point at the longitude
+/// the file gives it.
+#[cfg(feature = "analysis")]
+#[must_use]
+pub fn field_summary(source: &Source<'_>, values: &[Option<f64>]) -> Option<FieldSummary> {
+    let ni = source.ni as usize;
+    let nj = source.nj as usize;
+    if ni == 0 || ni.checked_mul(nj) != Some(values.len()) {
+        return None;
+    }
+    let reduced = source.points_per_row.filter(|pl| pl.len() == nj);
+    // Whether cell `k` is one of the file's own points, and its value if so.
+    let own = |k: usize, v: Option<f64>| -> Option<f64> {
+        let v = v.filter(|v| v.is_finite())?;
+        match reduced {
+            Some(pl) => {
+                let len = *pl.get(k / ni)? as usize;
+                reduced_source_point(k % ni, len, ni).map(|_| v)
+            }
+            None => Some(v),
+        }
+    };
+    let mut count = 0u64;
+    let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut min_k, mut max_k) = (0usize, 0usize);
+    let (mut min_count, mut max_count) = (0u64, 0u64);
+    for (k, &v) in values.iter().enumerate() {
+        let Some(v) = own(k, v) else { continue };
+        count += 1;
+        if v < min {
+            (min, min_k, min_count) = (v, k, 1);
+        } else if v == min {
+            min_count += 1;
+        }
+        if v > max {
+            (max, max_k, max_count) = (v, k, 1);
+        } else if v == max {
+            max_count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    // Each value divided by the count before it is added, so a field of
+    // values near f64::MAX does not sum to infinity. The sum is compensated
+    // (Neumaier's form of Kahan's), so a difference field whose values
+    // cancel has a mean near 0 that is not rounding noise.
+    let n = count as f64;
+    let (mut sum, mut carry) = (0.0f64, 0.0f64);
+    for x in values
+        .iter()
+        .enumerate()
+        .filter_map(|(k, &v)| own(k, v))
+        .map(|v| v / n)
+    {
+        let t = sum + x;
+        carry += if sum.abs() >= x.abs() {
+            (sum - t) + x
+        } else {
+            (x - t) + sum
+        };
+        sum = t;
+    }
+    // Rounding can carry a constant field's mean a hair past its value.
+    let mean = (sum + carry).clamp(min, max);
+    let place = source.placed().ok().and_then(probe_geolocation);
+    let point = |k: usize| {
+        let (i, j) = (k % ni, k / ni);
+        let at = place.as_ref().and_then(|f| match reduced {
+            Some(pl) => reduced_point(f, pl, ni, i, j),
+            // `i` and `j` are below the `u32` grid dimensions.
+            None => f(i as u32, j as u32),
+        });
+        SummaryPoint {
+            grid_i: i as u32,
+            grid_j: j as u32,
+            lat: at.map(|(lat, _)| lat),
+            lon: at.map(|(_, lon)| normalize_lon(lon)),
+        }
+    };
+    Some(FieldSummary {
+        count,
+        min,
+        mean,
+        max,
+        min_at: point(min_k),
+        min_count,
+        max_at: point(max_k),
+        max_count,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Session forwarding
 // ---------------------------------------------------------------------------
 
@@ -5313,7 +5694,7 @@ mod resolved_options_tests {
         assert!(matches!(
             r.target,
             TargetKind::Warp(WarpTarget::PolarStereographic {
-                south_pole: false,
+                hemisphere: fieldglass_core::Hemisphere::North,
                 ..
             })
         ));
@@ -5359,7 +5740,7 @@ mod resolved_options_tests {
         assert!(matches!(
             ResolvedOptions::parse(&o).unwrap().target,
             TargetKind::Warp(WarpTarget::PolarStereographic {
-                south_pole: true,
+                hemisphere: fieldglass_core::Hemisphere::South,
                 ..
             })
         ));
@@ -5404,7 +5785,7 @@ mod resolved_options_tests {
         o.center_lon = Some(-45.0);
         assert!(matches!(
             ResolvedOptions::parse(&o).unwrap().target,
-            TargetKind::Warp(WarpTarget::PolarStereographic { south_pole: true, lon0 })
+            TargetKind::Warp(WarpTarget::PolarStereographic { hemisphere: fieldglass_core::Hemisphere::South, lon0 })
                 if lon0 == -45.0
         ));
 
@@ -5412,7 +5793,7 @@ mod resolved_options_tests {
         o.center_lon = None;
         assert!(matches!(
             ResolvedOptions::parse(&o).unwrap().target,
-            TargetKind::Warp(WarpTarget::PolarStereographic { south_pole: true, lon0 })
+            TargetKind::Warp(WarpTarget::PolarStereographic { hemisphere: fieldglass_core::Hemisphere::South, lon0 })
                 if lon0 == 0.0
         ));
     }
@@ -5888,9 +6269,14 @@ mod resolved_options_tests {
     fn a_colormap_table_resolves_to_the_colormap_it_describes() {
         for c in fieldglass_core::colormap::colormaps() {
             let mut o = opts("source", "nearest");
-            o.colormap_table = Some(c.lut(false).to_vec());
+            o.colormap_table = Some(c.lut(crate::RampOrder::Forward).to_vec());
             let r = ResolvedOptions::parse(&o).expect("a 768-byte table");
-            assert_eq!(r.colormap.lut(false), c.lut(false), "{}", c.name());
+            assert_eq!(
+                r.colormap.lut(crate::RampOrder::Forward),
+                c.lut(crate::RampOrder::Forward),
+                "{}",
+                c.name()
+            );
         }
 
         let mut both = opts("source", "nearest");
@@ -6726,7 +7112,7 @@ mod warp_target_tests {
             ),
             (
                 WarpTarget::PolarStereographic {
-                    south_pole: false,
+                    hemisphere: fieldglass_core::Hemisphere::North,
                     lon0: 0.0,
                 },
                 "polar stereographic",
@@ -6926,7 +7312,11 @@ mod warp_target_tests {
         assert_eq!(probe.value, None);
         // A north-down grid is painted as stored, so pixel (0, 0) is cell 0,
         // which the slice does hold.
-        assert!(!Scan::north_down().flips_source_rows(false));
+        assert!(
+            !Scan::north_down()
+                .source_rows(fieldglass_core::RowOrder::AsGiven)
+                .is_reversed()
+        );
         let first = probe_pixel(&src, &values, &options, 0, 0).unwrap().unwrap();
         assert_eq!(first.value, Some(1.0));
     }
@@ -7792,7 +8182,10 @@ mod planar_geolocation_tests {
         let (ni, nj) = (src.ni, src.nj);
         let values = vec![Some(1.0); (ni * nj) as usize];
         let options = RenderOptions::new(crate::Projection::Source, crate::Resampling::Nearest);
-        let flip = src.scan.flips_source_rows(options.orientation.is_flipped());
+        let flip = src
+            .scan
+            .source_rows(options.orientation.rows())
+            .is_reversed();
         (0..nj)
             .flat_map(|j| (0..ni).map(move |i| (i, j)))
             .map(|(i, j)| {
@@ -8269,5 +8662,251 @@ mod domain_mask_tests {
         memo.no_data_pixels(&geometry, &src, &window, &[])
             .expect("parses");
         assert_eq!(made(&memo), 3);
+    }
+}
+
+#[cfg(all(test, feature = "analysis"))]
+mod field_summary_tests {
+    use super::*;
+    use fieldglass_core::LatLonParams;
+
+    /// 3 columns 10° apart from 0°E, 2 rows from 40°N to 30°N.
+    fn grid() -> GridGeometry {
+        GridGeometry::LatLon(LatLonParams {
+            ni: 3,
+            nj: 2,
+            lat_first: 40.0,
+            lon_first: 0.0,
+            lat_last: 30.0,
+            lon_last: 20.0,
+        })
+    }
+
+    fn on(geometry: Result<&GridGeometry, Error>, ni: u32, nj: u32) -> Source<'_> {
+        Source {
+            geometry,
+            ni,
+            nj,
+            scan: Scan::north_down(),
+            family: "latlon",
+            points_per_row: None,
+        }
+    }
+
+    fn point(grid_i: u32, grid_j: u32, lat: Option<f64>, lon: Option<f64>) -> SummaryPoint {
+        SummaryPoint {
+            grid_i,
+            grid_j,
+            lat,
+            lon,
+        }
+    }
+
+    #[test]
+    fn names_the_extremes_where_they_are_and_the_mean() {
+        let g = grid();
+        // Row 0: 2, 8, 5. Row 1: 1, 9, 5.
+        let values = [2.0, 8.0, 5.0, 1.0, 9.0, 5.0].map(Some);
+        let s = field_summary(&on(Ok(&g), 3, 2), &values).expect("a summary");
+        assert_eq!((s.count, s.min, s.max), (6, 1.0, 9.0));
+        assert!((s.mean - 5.0).abs() < 1e-12, "{}", s.mean);
+        assert_eq!((s.min_count, s.max_count), (1, 1));
+        assert_eq!(s.min_at, point(0, 1, Some(30.0), Some(0.0)));
+        assert_eq!(s.max_at, point(1, 1, Some(30.0), Some(10.0)));
+    }
+
+    #[test]
+    fn counts_only_finite_values_and_names_the_first_of_a_tie() {
+        let g = grid();
+        let values = [
+            None,
+            Some(f64::NAN),
+            Some(4.0),
+            Some(f64::INFINITY),
+            Some(4.0),
+            Some(-1.0),
+        ];
+        let s = field_summary(&on(Ok(&g), 3, 2), &values).expect("a summary");
+        assert_eq!((s.count, s.min, s.max), (3, -1.0, 4.0));
+        assert!((s.mean - 7.0 / 3.0).abs() < 1e-12, "{}", s.mean);
+        // The first 4 in storage order.
+        assert_eq!((s.max_count, s.max_at.grid_i, s.max_at.grid_j), (2, 2, 0));
+        assert_eq!((s.min_count, s.min_at.grid_i, s.min_at.grid_j), (1, 2, 1));
+    }
+
+    #[test]
+    fn a_constant_field_is_its_value_everywhere() {
+        let g = grid();
+        let s = field_summary(&on(Ok(&g), 3, 2), &[Some(0.1); 6]).expect("a summary");
+        assert_eq!((s.min, s.mean, s.max), (0.1, 0.1, 0.1));
+        assert_eq!((s.min_count, s.max_count), (6, 6));
+    }
+
+    #[test]
+    fn values_near_the_largest_double_keep_a_finite_mean() {
+        let g = grid();
+        let s = field_summary(&on(Ok(&g), 3, 2), &[Some(f64::MAX); 6]).expect("a summary");
+        assert_eq!(s.mean, f64::MAX);
+        let both = [
+            f64::MAX,
+            -f64::MAX,
+            f64::MAX,
+            -f64::MAX,
+            f64::MAX,
+            -f64::MAX,
+        ]
+        .map(Some);
+        let s = field_summary(&on(Ok(&g), 3, 2), &both).expect("a summary");
+        assert!(s.mean.is_finite() && s.mean.abs() < 1e300, "{}", s.mean);
+    }
+
+    #[test]
+    fn values_that_cancel_keep_a_mean_free_of_rounding_noise() {
+        // A plain running sum of these thirds loses the 1/3 to the rounding
+        // of the 1e16 terms, and says 0 or 0.5.
+        let g = grid();
+        let values = [Some(1e16), Some(1.0), Some(-1e16), None, None, None];
+        let s = field_summary(&on(Ok(&g), 3, 2), &values).expect("a summary");
+        assert!((s.mean - 1.0 / 3.0).abs() < 1e-15, "{}", s.mean);
+    }
+
+    #[test]
+    fn nothing_to_summarize_is_none() {
+        let g = grid();
+        assert_eq!(field_summary(&on(Ok(&g), 3, 2), &[None; 6]), None);
+        assert_eq!(field_summary(&on(Ok(&g), 3, 2), &[Some(f64::NAN); 6]), None);
+        // Not one value per cell.
+        assert_eq!(field_summary(&on(Ok(&g), 3, 2), &[Some(1.0); 5]), None);
+        assert_eq!(field_summary(&on(Ok(&g), 3, 2), &[Some(1.0); 7]), None);
+        assert_eq!(field_summary(&on(Ok(&g), 0, 0), &[]), None);
+    }
+
+    #[test]
+    fn an_unplaced_grid_still_names_its_cells() {
+        let values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0].map(Some);
+        let unplaced = on(Err(Error::unsupported("not placed")), 3, 2);
+        let s = field_summary(&unplaced, &values).expect("a summary");
+        assert_eq!(s.max_at, point(2, 1, None, None));
+    }
+
+    /// A reduced row's widened repeats are not points of the file (#244):
+    /// the count and the mean are over the file's own, and an extreme sits at
+    /// the longitude the file gives its point.
+    #[test]
+    fn a_reduced_grid_counts_its_own_points() {
+        let g = GridGeometry::LatLon(LatLonParams {
+            ni: 4,
+            nj: 2,
+            lat_first: 45.0,
+            lon_first: 0.0,
+            lat_last: -45.0,
+            lon_last: 270.0,
+        });
+        let pl = [4, 2];
+        // Row 1 holds 2 points widened to 4 columns as (a, b, b, a): columns
+        // 0 and 1 are the file's, at 0° and 180°.
+        let values = [1.0, 2.0, 3.0, 4.0, 10.0, 0.0, 0.0, 10.0].map(Some);
+        let source = Source {
+            points_per_row: Some(&pl),
+            ..on(Ok(&g), 4, 2)
+        };
+        let s = field_summary(&source, &values).expect("a summary");
+        assert_eq!(s.count, 6);
+        assert!((s.mean - 20.0 / 6.0).abs() < 1e-12, "{}", s.mean);
+        assert_eq!((s.max_count, s.min_count), (1, 1));
+        assert_eq!(s.max_at, point(0, 1, Some(-45.0), Some(0.0)));
+        assert_eq!(s.min_at, point(1, 1, Some(-45.0), Some(-180.0)));
+    }
+}
+
+#[cfg(all(test, feature = "render"))]
+mod plus_y_tests {
+    use super::*;
+    use fieldglass_core::{GaussianParams, LambertParams, LatLonParams};
+
+    fn lambert(earth_radius_m: f64, dy_metres: f64) -> GridGeometry {
+        GridGeometry::Lambert(LambertParams {
+            earth_radius_m,
+            ni: 100,
+            nj: 80,
+            lat_first: 21.14,
+            lon_first: -122.72,
+            lad: 38.5,
+            lov: -97.5,
+            dx_metres: 3000.0,
+            dy_metres,
+            latin1: 38.5,
+            latin2: 38.5,
+        })
+    }
+
+    fn gaussian(lat_first: f64, lat_last: f64) -> GridGeometry {
+        GridGeometry::Gaussian(GaussianParams {
+            ni: 8,
+            nj: 4,
+            lat_first,
+            lon_first: 0.0,
+            lat_last,
+            lon_last: 315.0,
+            n_parallels: 2,
+        })
+    }
+
+    /// `+y` is read from the geometry wherever it states one, whatever the
+    /// scan says, and from the scan only where it does not (#2197).
+    #[test]
+    fn the_plus_y_row_is_the_geometrys_where_it_states_one() {
+        let up = Scan::new(false, true, false);
+        let down = Scan::north_down();
+        for scan in [up, down] {
+            // A planar grid: the sign of `dy`, which a CF projected or WRF
+            // placement states with a north-down scan beside it.
+            let radius = fieldglass_core::DEFAULT_EARTH_RADIUS_M;
+            assert!(
+                y_ascends_with_row(&lambert(radius, 3000.0), scan),
+                "{scan:?}"
+            );
+            assert!(
+                !y_ascends_with_row(&lambert(radius, -3000.0), scan),
+                "{scan:?}"
+            );
+            // Lat/lon: the corners, through the same `dy`.
+            let latlon = GridGeometry::LatLon(LatLonParams {
+                ni: 8,
+                nj: 4,
+                lat_first: 40.0,
+                lon_first: 0.0,
+                lat_last: -40.0,
+                lon_last: 315.0,
+            });
+            assert!(!y_ascends_with_row(&latlon, scan), "{scan:?}");
+            // Gaussian: no `dy`, so the first and last latitudes.
+            assert!(y_ascends_with_row(&gaussian(-80.0, 80.0), scan), "{scan:?}");
+            assert!(
+                !y_ascends_with_row(&gaussian(80.0, -80.0), scan),
+                "{scan:?}"
+            );
+            // No plane and no corners: the scan.
+            let unplaced = GridGeometry::Unsupported {
+                label: "source".to_string(),
+                declared: None,
+            };
+            assert_eq!(y_ascends_with_row(&unplaced, scan), scan.j_positive);
+            // Nor does a plane that places nothing (a zero radius) state one.
+            assert_eq!(
+                y_ascends_with_row(&lambert(0.0, 3000.0), scan),
+                scan.j_positive
+            );
+            // A single-row Gaussian grid has no order to state either, nor
+            // does one whose corner is not a number.
+            assert_eq!(
+                y_ascends_with_row(&gaussian(10.0, 10.0), scan),
+                scan.j_positive
+            );
+            assert_eq!(
+                y_ascends_with_row(&gaussian(f64::NAN, 10.0), scan),
+                scan.j_positive
+            );
+        }
     }
 }

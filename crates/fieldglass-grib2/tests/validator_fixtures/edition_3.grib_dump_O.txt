@@ -1,0 +1,35 @@
+# grib_dump -O edition_3.grib2 (eccodes 2.34.1), exit 0
+***** FILE: edition_3.grib2
+WARNING: grib_handle_new_from_file_multi: GRIB3 multi-field mode not yet implemented! Reverting to single-field mode#==============   MESSAGE 1 ( length=191 )                 ==============
+1-4       identifier = GRIB
+5-6       reserved = MISSING
+7         tablesVersion = 0 [Experimental (grib3/tables/0.0.table) ]
+8         editionNumber = 3
+9-16      totalLength = 191
+======================   SECTION_01 ( length=21, padding=1 )   ======================
+1-4       section1Length = 21
+5         numberOfSection = 1
+6-7       centre = 98 [European Centre for Medium-Range Weather Forecasts (common/c-11.table) ]
+8-9       subCentre = 0
+10        localTablesVersion = 4 [Unknown code table entry (grib3/tables/0/1.0.table) ]
+11        identificationOfProject = 0 [Local tables not used (grib3/tables/0/1.1.table) ]
+12        productionStatusOfProcessedData = 1 [Start of forecast (grib3/tables/0/1.2.table) ]
+13-14     originatorLocalTemplateNumber = 2007
+15-16     lengthOfOriginatorLocalTemplate = 791
+17-18     projectLocalTemplateNumber = 3072
+19-20     lengthOfProjectLocalTemplate = 0
+======================   SECTION_03 ( length=84, padding=64 )   ======================
+1-4       section3Length = 84
+5         numberOfSection = 3
+6-7       section3UniqueIdentifier = 0
+8         significanceOfReferenceDateAndTime = 0 [Specified in Code table 3.1 (grib3/tables/0/3.0.table) ]
+9         typeOfCalendar = 1 [Rotated latitude/longitude (grib3/tables/0/3.1.table) ]
+10-13     year = -1879048192
+14        month = 1
+15        day = 6
+16        hour = 255
+17        minute = 255
+18        second = 255
+19-20     timeDomainTemplateNumber = 65535 [Unknown code table entry (grib3/tables/0/3.2.table) ]
+ECCODES ERROR   :  Unable to find template timeDomainTemplate from grib3/template.3.65535.def
+ECCODES ERROR   :  grib_handle_new_from_message: No final 7777 in message!

@@ -338,7 +338,7 @@ class HostBoundary(unittest.TestCase):
         self.assertNotIn("ObjectRanges", inputs)
 
     def test_a_hand_written_entry_must_still_be_declared(self):
-        sources = {"lib.rs": "export interface RenderedRaster {}\nexport interface ObjectRanges {}\n"}
+        sources = {"lib.rs": "export interface RenderedRaster {}\nexport interface ObjectRanges {}\nexport interface AsyncOptions {}\n"}
         chk.check_hand_written(sources)
         with self.assertRaises(chk.CheckError):
             chk.check_hand_written({"lib.rs": "export interface RenderedRaster {}\n"})
@@ -394,6 +394,14 @@ class TypeScriptNames(unittest.TestCase):
         inputs, outputs = chk.directions(schema, chk.HostRoots(sent, params, returns), "schema")
         self.assertIn("WindowRequest", inputs)
         self.assertIn("PlanItem", inputs & outputs)
+
+    def test_a_class_a_twin_resolves_to_is_known_and_an_unknown_name_is_not(self):
+        schema = json.loads((chk.REPO / chk.SCHEMA).read_text(encoding="utf-8"))
+        returns = chk.ts_type_names("Promise<FieldHandle>") | chk.ts_type_names("Promise<DisplayFieldHandle>")
+        chk.directions(schema, chk.HostRoots([], [], returns), "schema")
+        with self.assertRaises(chk.CheckError) as e:
+            chk.directions(schema, chk.HostRoots([], [], {"NoSuchHandle"}), "schema")
+        self.assertIn("NoSuchHandle", str(e.exception))
 
 
 class ReleaseType(unittest.TestCase):
@@ -607,8 +615,23 @@ def base_package() -> dict:
     return {
         "name": "fieldglass",
         "contributes": {
-            "languages": [{"id": "fieldglass-grib1", "extensions": [".grb"]}],
-            "customEditors": [{"viewType": "fieldglass.viewer", "selector": []}],
+            "languages": [
+                {
+                    "id": "fieldglass-grib1",
+                    "aliases": ["GRIB1"],
+                    "extensions": [".grb", ".grib1"],
+                    "filenames": ["GRIBFILE"],
+                    "filenamePatterns": ["*.grib1.*"],
+                }
+            ],
+            "customEditors": [
+                {
+                    "viewType": "fieldglass.viewer",
+                    "displayName": "Viewer",
+                    "selector": [{"filenamePattern": "*.grb2"}, {"filenamePattern": "*.nc"}],
+                },
+                {"viewType": "fieldglass.viewer.tiff", "selector": [{"filenamePattern": "*.tif"}], "priority": "option"},
+            ],
             "commands": [{"command": "fieldglass.openZarrStore", "title": "Open"}],
             "menus": {"explorer/context": [{"command": "fieldglass.fromMenu"}]},
             "keybindings": [
@@ -694,6 +717,236 @@ class ContributesBreaks(unittest.TestCase):
         self.assertFlags(package_problems(lambda c: c.update(views={})), "no rule for")
 
 
+def editor(c: dict, view_type: str = "fieldglass.viewer") -> dict:
+    return next(e for e in c["customEditors"] if e["viewType"] == view_type)
+
+
+def language(c: dict) -> dict:
+    return c["languages"][0]
+
+
+def contributes_problems(old_edit, new_edit) -> list[str]:
+    old = base_package()
+    old_edit(old["contributes"])
+    new = copy.deepcopy(old)
+    new_edit(new["contributes"])
+    return chk.check_contributes(old, new)
+
+
+class WhatAContributionMatches(unittest.TestCase):
+    """#1916: a custom editor or a language that stops matching a file."""
+
+    def test_a_removed_filename_pattern_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: editor(c)["selector"].pop()),
+            ["custom editor 'fieldglass.viewer': filenamePattern '*.nc' removed"],
+        )
+
+    def test_a_pattern_moved_to_another_editor_fails(self):
+        def edit(c):
+            editor(c, "fieldglass.viewer.tiff")["selector"].append(editor(c)["selector"].pop())
+
+        self.assertEqual(package_problems(edit), ["custom editor 'fieldglass.viewer': filenamePattern '*.nc' removed"])
+
+    def test_an_unset_priority_lowered_to_option_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: editor(c).update(priority="option")),
+            ["custom editor 'fieldglass.viewer': priority 'default' is now 'option'"],
+        )
+
+    def test_default_lowered_to_explicit_fails(self):
+        problems = contributes_problems(
+            lambda c: editor(c).update(priority="default"), lambda c: editor(c).update(priority="explicit")
+        )
+        self.assertEqual(problems, ["custom editor 'fieldglass.viewer': priority 'default' is now 'explicit'"])
+
+    def test_option_lowered_to_explicit_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: editor(c, "fieldglass.viewer.tiff").update(priority="explicit")),
+            ["custom editor 'fieldglass.viewer.tiff': priority 'option' is now 'explicit'"],
+        )
+
+    def test_a_text_editor_priority_lowered_in_the_object_form_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: editor(c).update(priority={"textEditor": "option"})),
+            ["custom editor 'fieldglass.viewer': priority 'default' is now 'option'"],
+        )
+
+    def test_a_lowered_diff_editor_priority_fails(self):
+        # A string priority leaves diffs on `explicit`, as an object without
+        # `diffEditor` does.
+        problems = contributes_problems(
+            lambda c: editor(c).update(priority={"textEditor": "default", "diffEditor": "option"}),
+            lambda c: editor(c).update(priority="default"),
+        )
+        self.assertEqual(problems, ["custom editor 'fieldglass.viewer': diffEditor priority 'option' is now 'explicit'"])
+
+    def test_explicit_raised_to_option_fails_on_the_oldest_vs_code(self):
+        # VS Code 1.85 reads `explicit` and the object form as `default`.
+        for old in ("explicit", {"textEditor": "option"}):
+            with self.subTest(old=old):
+                self.assertEqual(
+                    contributes_problems(
+                        lambda c: editor(c).update(priority=old), lambda c: editor(c).update(priority="option")
+                    ),
+                    [
+                        f"custom editor 'fieldglass.viewer': priority {old!r} is now 'option', "
+                        "which VS Code 1.85 reads as lowered from 'default'"
+                    ],
+                )
+
+    def test_an_unknown_priority_is_an_error(self):
+        for priority in ("Default", 3, {"textEditor": "default", "other": "option"}):
+            with self.subTest(priority=priority), self.assertRaises(chk.CheckError):
+                package_problems(lambda c: editor(c).update(priority=priority))
+
+    def test_a_selector_entry_without_a_pattern_is_an_error(self):
+        for entry in ({}, {"filenamePattern": 3}, {"filenamePattern": "*.nc", "scheme": "file"}):
+            with self.subTest(entry=entry), self.assertRaises(chk.CheckError):
+                package_problems(lambda c: editor(c)["selector"].append(entry))
+
+    def test_an_editor_field_with_no_rule_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: editor(c).update(when="false")),
+            ["working tree custom editor 'fieldglass.viewer' has ['when'], which this check has no rule for; "
+             "add one to tools/check_release_api.py"],
+        )
+
+    def test_a_field_with_no_rule_at_the_tag_fails(self):
+        def tag(c):
+            language(c).update(firstLine="^GRIB")
+            editor(c).update(when="true")
+
+        def drop(c):
+            language(c).pop("firstLine")
+            editor(c).pop("when")
+
+        self.assertEqual(
+            contributes_problems(tag, drop),
+            [
+                "baseline custom editor 'fieldglass.viewer' has ['when'], which this check has no rule for; "
+                "add one to tools/check_release_api.py",
+                "baseline language 'fieldglass-grib1' has ['firstLine'], which this check has no rule for; "
+                "add one to tools/check_release_api.py",
+            ],
+        )
+
+    def test_a_selector_that_is_not_a_list_is_an_error(self):
+        # VS Code calls `selector.some`, so an object matches no file.
+        with self.assertRaises(chk.CheckError):
+            package_problems(lambda c: editor(c).update(selector={"filenamePattern": "*.nc"}))
+
+    def test_language_fields_that_match_no_file_pass(self):
+        def edit(c):
+            language(c).update(
+                configuration="./grib-language.json", icon={"light": "a.svg", "dark": "b.svg"}, mimetypes=["x/grib"]
+            )
+
+        self.assertEqual(package_problems(edit), [])
+
+    def test_the_older_priority_reading_still_covers_the_floor(self):
+        # `priorities` reads priority as VS Code 1.85 does as well, because
+        # `explicit` and the object form arrived in 1.132. Once the floor is
+        # 1.132 or later, that reading can go.
+        engines = json.loads((chk.REPO / chk.PACKAGE).read_text(encoding="utf-8"))["engines"]["vscode"]
+        major, minor = (int(part) for part in engines.lstrip("^~>=").split(".")[:2])
+        self.assertLess((major, minor), (1, 132), engines)
+
+    def test_a_removed_language_extension_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: language(c)["extensions"].remove(".grib1")),
+            ["language 'fieldglass-grib1': extension '.grib1' removed"],
+        )
+
+    def test_a_removed_language_filename_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: language(c).pop("filenames")),
+            ["language 'fieldglass-grib1': filename 'GRIBFILE' removed"],
+        )
+
+    def test_a_removed_language_filename_pattern_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: language(c).update(filenamePatterns=[])),
+            ["language 'fieldglass-grib1': filenamePattern '*.grib1.*' removed"],
+        )
+
+    def test_a_language_field_with_no_rule_fails(self):
+        self.assertEqual(
+            package_problems(lambda c: language(c).update(firstLine="^GRIB")),
+            ["working tree language 'fieldglass-grib1' has ['firstLine'], which this check has no rule for; "
+             "add one to tools/check_release_api.py"],
+        )
+
+    def test_a_language_entry_that_is_not_a_string_is_an_error(self):
+        with self.assertRaises(chk.CheckError):
+            package_problems(lambda c: language(c)["extensions"].append(None))
+
+    def test_a_removed_editor_or_language_is_reported_once(self):
+        def edit(c):
+            c["customEditors"].pop(0)
+            c["languages"].clear()
+
+        self.assertEqual(
+            package_problems(edit),
+            ["language id 'fieldglass-grib1' removed", "custom editor viewType 'fieldglass.viewer' removed"],
+        )
+
+    def test_a_repeated_view_type_is_an_error(self):
+        with self.assertRaises(chk.CheckError):
+            package_problems(lambda c: c["customEditors"].append(copy.deepcopy(editor(c))))
+
+    def test_a_language_split_over_two_entries_is_merged(self):
+        def split(c):
+            c["languages"].append({"id": "fieldglass-grib1", "extensions": [".grib1"], "filenames": ["GRIB"]})
+            language(c)["extensions"].remove(".grib1")
+
+        self.assertEqual(contributes_problems(lambda c: None, split), [])
+        self.assertEqual(
+            contributes_problems(split, lambda c: c["languages"].pop()),
+            [
+                "language 'fieldglass-grib1': extension '.grib1' removed",
+                "language 'fieldglass-grib1': filename 'GRIB' removed",
+            ],
+        )
+
+    def test_a_change_of_case_passes(self):
+        # VS Code matches both case-insensitively (see `folded`).
+        def edit(c):
+            editor(c)["selector"] = [{"filenamePattern": "*.GRB2"}, {"filenamePattern": "*.Nc"}]
+            language(c).update(extensions=[".GRB", ".Grib1"], filenames=["gribfile"], filenamePatterns=["*.GRIB1.*"])
+
+        self.assertEqual(package_problems(edit), [])
+
+    def test_additions_and_raised_priorities_pass(self):
+        def edit(c):
+            editor(c)["selector"].append({"filenamePattern": "*.grib2"})
+            editor(c).update(priority={"textEditor": "default", "diffEditor": "option"})
+            editor(c, "fieldglass.viewer.tiff").update(priority="default")
+            language(c)["extensions"].append(".grb1")
+            language(c)["filenames"].append("GRIBFILE2")
+            language(c)["filenamePatterns"].append("*.grb.*")
+
+        self.assertEqual(package_problems(edit), [])
+
+    def test_an_object_without_text_editor_keeps_the_editor_on_default(self):
+        self.assertEqual(package_problems(lambda c: editor(c).update(priority={"diffEditor": "default"})), [])
+
+    def test_explicit_raised_to_option_in_the_object_form_passes(self):
+        # Both read as `default` on VS Code 1.85, so neither reading lowers it.
+        problems = contributes_problems(
+            lambda c: editor(c).update(priority={"textEditor": "explicit", "diffEditor": "explicit"}),
+            lambda c: editor(c).update(priority={"textEditor": "option", "diffEditor": "option"}),
+        )
+        self.assertEqual(problems, [])
+
+    def test_builtin_is_default_for_an_extension_that_is_not_built_in(self):
+        self.assertEqual(package_problems(lambda c: editor(c).update(priority="builtin")), [])
+        self.assertEqual(
+            package_problems(lambda c: editor(c).update(priority={"textEditor": "builtin", "diffEditor": "default"})),
+            [],
+        )
+
+
 class ContributesAdditions(unittest.TestCase):
     def test_additions_pass(self):
         def edit(c):
@@ -756,7 +1009,7 @@ class EndToEnd(unittest.TestCase):
 
     def write(self, schema: dict, package: dict, sent: list[str], release: str = "patch", version: str = "0.6.1",
               wasm: str = 'unchecked_param_type = "Opts"',
-              interfaces: str = "export interface RenderedRaster {} export interface ObjectRanges {}") -> None:
+              interfaces: str = "export interface RenderedRaster {} export interface ObjectRanges {} export interface AsyncOptions {}") -> None:
         for rel, text in (
             (chk.RELEASE_TYPE, f"# the next release\n{release}\n"),
             (chk.WORKSPACE_MANIFEST, f'[workspace.package]\nversion = "{version}"\n'),
@@ -815,6 +1068,23 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(problems, [f"{chk.SCHEMA}: Out.name: newly accepts `null` on an output type"])
         self.assertEqual(self.main(), 0)
         self.write(schema, base_package(), SENT, release="patch")
+        self.assertEqual(self.main(), 1)
+
+    def test_an_editor_that_stops_matching_is_a_warning_in_a_minor_cycle(self):
+        package = base_package()
+        package["contributes"]["customEditors"][0]["priority"] = "option"
+        package["contributes"]["languages"][0]["extensions"].pop()
+        self.write(base_schema(), package, SENT, release="minor")
+        problems, _ = chk.run(self.root, "v1.0.0")
+        self.assertEqual(
+            problems,
+            [
+                f"{chk.PACKAGE}: language 'fieldglass-grib1': extension '.grib1' removed",
+                f"{chk.PACKAGE}: custom editor 'fieldglass.viewer': priority 'default' is now 'option'",
+            ],
+        )
+        self.assertEqual(self.main(), 0)
+        self.write(base_schema(), package, SENT, release="patch")
         self.assertEqual(self.main(), 1)
 
     def test_a_host_type_outside_the_schema_fails(self):

@@ -109,8 +109,8 @@ fn check_header(name: &str, message: &Message, oracle: &Value) {
     let id = message.identification().expect("section 1");
     let pairs: [(&str, u64); 8] = [
         ("masterTableNumber", u64::from(id.master_table())),
-        ("bufrHeaderCentre", u64::from(id.center())),
-        ("bufrHeaderSubCentre", u64::from(id.sub_center())),
+        ("bufrHeaderCentre", u64::from(id.centre())),
+        ("bufrHeaderSubCentre", u64::from(id.sub_centre())),
         ("updateSequenceNumber", u64::from(id.update_sequence())),
         ("dataCategory", u64::from(id.data_category())),
         ("dataSubCategory", u64::from(id.local_subcategory())),
@@ -206,6 +206,22 @@ fn check_header(name: &str, message: &Message, oracle: &Value) {
     assert_eq!(unexpanded, expected, "{at}: unexpandedDescriptors");
 }
 
+/// Every real file is detected as BUFR as it is committed, DWD's SYNOP file
+/// too, whose first `BUFR` is at byte 233 behind WMO bulletin headings
+/// (#1998).
+#[test]
+fn every_fixture_is_detected_as_bufr_as_committed() {
+    for (name, bytes, _) in FIXTURES {
+        assert_eq!(
+            fieldglass_core::detect_from_bytes(bytes),
+            fieldglass_core::Format::Bufr,
+            "{name}"
+        );
+    }
+    let (_, synop, _) = FIXTURES[0];
+    assert_eq!(synop.windows(4).position(|w| w == b"BUFR"), Some(233));
+}
+
 /// Every message of every fixture: the scan finds the messages eccodes
 /// finds, at the same offsets, and sections 0 to 3 and the expanded
 /// descriptors read as eccodes reads them.
@@ -263,7 +279,7 @@ fn the_dwd_synops_list_with_dwds_local_table() {
     for message in plain.messages() {
         assert_eq!(message.refusal(), None);
         let id = message.identification().unwrap();
-        assert_eq!((id.center(), id.local_table_version()), (78, 8));
+        assert_eq!((id.centre(), id.local_table_version()), (78, 8));
         // Edition 4: section 1's octet 15 is the local table version.
         bytes[usize::try_from(message.offset()).unwrap() + 8 + 14] = 9;
     }

@@ -87,7 +87,7 @@
 //!
 //! The codecs sit behind the default `codecs` feature, so a program that only
 //! needs to read an array's metadata can leave the decompressors out.
-
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
 // Two modules other workspace crates reach, so `pub`, but hidden from the

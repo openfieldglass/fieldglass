@@ -5,6 +5,10 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  # The merge queue (#2077) tests each pull request merged onto the one ahead
+  # of it, and every required check must report on that run too, or the queue
+  # waits forever.
+  merge_group:
   schedule:
     # Weekly Mon 06:30 UTC.
     - cron: '30 6 * * 1'
@@ -56,6 +60,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5

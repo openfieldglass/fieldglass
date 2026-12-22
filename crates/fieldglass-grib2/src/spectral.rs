@@ -229,7 +229,7 @@ pub(crate) fn decode_spectral_simple(
         if required_bits > available_bits {
             return Err(FieldglassError::Parse(format!(
                 "spectral_simple truncation T={j} needs {required_bits} bits but §7 holds only {available_bits}"
-            )));
+            )).citing(&crate::rules::DATA_VALUES));
         }
     }
 
@@ -278,6 +278,7 @@ fn read_f32_be(payload: &[u8], offset: &mut usize) -> Result<f64, FieldglassErro
         FieldglassError::Parse(
             "spectral_complex: unpacked sub-truncation block is truncated".to_string(),
         )
+        .citing(&crate::rules::DATA_VALUES)
     })?;
     let v = f32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f64;
     *offset = end;
@@ -294,6 +295,7 @@ fn read_f64_be(payload: &[u8], offset: &mut usize) -> Result<f64, FieldglassErro
         FieldglassError::Parse(
             "bifourier_complex: unpacked sub-truncation block is truncated".to_string(),
         )
+        .citing(&crate::rules::DATA_VALUES)
     })?;
     let v = f64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
     *offset = end;
@@ -385,6 +387,7 @@ pub(crate) fn decode_spectral_complex(
                 "spectral_complex: §7 holds {} bytes but the unpacked block needs {unpacked_bytes}",
                 ds_payload.len()
             ))
+            .citing(&crate::rules::DATA_VALUES)
         })?;
         let coefficients = block
             .as_chunks::<4>()
@@ -410,7 +413,7 @@ pub(crate) fn decode_spectral_complex(
     if required_bits > available_bits {
         return Err(FieldglassError::Parse(format!(
             "spectral_complex truncation T={j}/KS={ks} needs {required_bits} bits but §7 holds only {available_bits}"
-        )));
+        )).citing(&crate::rules::DATA_VALUES));
     }
     let packed_bytes = &ds_payload[unpacked_bytes..];
 
@@ -768,7 +771,8 @@ pub(crate) fn decode_bifourier(
     if required_bits > available_bits {
         return Err(FieldglassError::Parse(format!(
             "bifourier_complex: needs {required_bits} bits but §7 holds only {available_bits}"
-        )));
+        ))
+        .citing(&crate::rules::DATA_VALUES));
     }
     // A packed coefficient needs a Laplacian exponent; the unset sentinel there
     // is a malformed message (a fully-unpacked field never reads P).
@@ -1054,7 +1058,7 @@ mod tests {
             t.unpacked_subset_precision = precision;
             let err = decode_spectral_complex(&[0u8; 64], &t, 3, 3, 3).expect_err("must reject");
             assert!(
-                matches!(&err, FieldglassError::Parse(m)
+                matches!(err.kind(), FieldglassError::Parse(m)
                     if m.contains("unpackedSubsetPrecision") && m.contains(needle)),
                 "precision {precision}: {err:?}"
             );
@@ -1202,7 +1206,7 @@ mod tests {
         ] {
             let err = refuse(precision);
             assert!(
-                matches!(&err, FieldglassError::Parse(m)
+                matches!(err.kind(), FieldglassError::Parse(m)
                     if m.contains("unpackedSubsetPrecision") && m.contains(needle)),
                 "precision {precision}: {err:?}"
             );
@@ -1223,7 +1227,7 @@ mod tests {
             let t = bf_template(kind, 1, 0, 2, 1);
             let err = decode_bifourier(&[0u8; 512], &t, &g, 36).expect_err("reject");
             assert!(
-                matches!(&err, FieldglassError::Parse(m)
+                matches!(err.kind(), FieldglassError::Parse(m)
                     if m.contains("Code Table 5.25") && m.contains(needle)),
                 "type {kind}: {err:?}"
             );
@@ -1258,7 +1262,9 @@ mod tests {
         // Missing is damage whatever the edition.
         let missing = bf_template(255, 1, 0, 2, 1);
         assert!(matches!(
-            super::decode_bifourier(&[0u8; 512], &missing, &grid, 36, newer),
+            super::decode_bifourier(&[0u8; 512], &missing, &grid, 36, newer)
+                .as_ref()
+                .map_err(FieldglassError::kind),
             Err(FieldglassError::Parse(_))
         ));
     }
@@ -1275,7 +1281,9 @@ mod tests {
             Err(FieldglassError::UnsupportedSection(_))
         ));
         assert!(matches!(
-            decode(Tables::of(37)),
+            decode(Tables::of(37))
+                .as_ref()
+                .map_err(FieldglassError::kind),
             Err(FieldglassError::Parse(_))
         ));
     }
@@ -1294,7 +1302,7 @@ mod tests {
         ] {
             let err = refuse(kind).expect_err("reject");
             assert!(
-                matches!(&err, FieldglassError::Parse(m)
+                matches!(err.kind(), FieldglassError::Parse(m)
                     if m.contains("Code Table 3.25") && m.contains(needle)),
                 "type {kind}: {err:?}"
             );

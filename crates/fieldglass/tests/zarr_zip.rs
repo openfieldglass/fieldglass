@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+use fieldglass::Selection;
 use fieldglass::{Addressing, DecodeOptions, Error, Session, SourceFormat, VariableInfo};
 use fieldglass_core::bytes::MemoryObjects;
 
@@ -72,13 +73,7 @@ fn everything(session: &Session) -> Vec<String> {
                 v.detected_x_dim.unwrap_or(rank - 1),
             );
             let slice = session
-                .decode_slice(
-                    v.index,
-                    y,
-                    x,
-                    &vec![0; rank as usize],
-                    &DecodeOptions::default(),
-                )
+                .decode_slice(v.index, y, x, &Selection::new(), &DecodeOptions::default())
                 .map(|f| format!("{:?}", (f.values, f.mask, f.ni, f.nj, f.stats, f.units)))
                 .unwrap_or_else(|e| format!("refused: {e}"));
             format!("{listing}\n{slice}")

@@ -1,8 +1,8 @@
 # 0007 — NetCDF units are normalized for notation, not renamed
 
 **Status:** Accepted (2026-08-26). Answers
-[#453](https://github.com/D0ubleD0uble/fieldglass/issues/453). Bounds the
-notation half of [#249](https://github.com/D0ubleD0uble/fieldglass/issues/249)
+[#453](https://github.com/openfieldglass/fieldglass/issues/453). Bounds the
+notation half of [#249](https://github.com/openfieldglass/fieldglass/issues/249)
 (display unit conversion), which remains open and is about values, not spelling.
 
 ## Context

@@ -6,7 +6,7 @@
 //! questions. Now it ships one, and a method that both hosts have is spelt the
 //! same and takes the same arguments in both: `count`, `message`, `variables`,
 //! `dimensions`, `vectorPairing`, `vectorMismatch`, `leftOut`, `undrawable`, `decode`,
-//! `decodeSlice`, `decodeLine`, `decodeDisplay`, `findMessages`, `variable`,
+//! `decodeSlice`, `decodeLine`, `decodeDisplay`, `findMessages`, `messageGroups`, `variable`,
 //! `format`, `addressing` and `close`.
 //!
 //! The rest of this handle is the extension's map pipeline, which the browser
@@ -40,7 +40,8 @@ use fieldglass::{
 };
 use napi::JsValue;
 use napi::bindgen_prelude::{
-    Float64ArraySlice, FromNapiValue, Function, Object, Uint8Array, Uint32ArraySlice, Unknown,
+    ClassInstance, Float64ArraySlice, FromNapiValue, Function, Object, Uint8Array,
+    Uint32ArraySlice, Unknown,
 };
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard};
 
@@ -257,7 +258,7 @@ fn shared(inner: Inner) -> Mutex<Option<Arc<RwLock<Inner>>>> {
 }
 
 /// A field a pipeline call draws: a message index, or one slice of a variable.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GridField {
     /// A message of a GRIB file.
     Message(u32),
@@ -266,7 +267,7 @@ pub(crate) enum GridField {
 }
 
 /// What a pipeline call draws: one field, or two combined cell by cell.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GridTarget {
     /// One field.
     One(GridField),
@@ -323,7 +324,7 @@ pub struct ContourSpacing {
 #[derive(Debug)]
 pub struct VectorPair {
     /// The field holding the eastward (or grid-`x`) component: a message
-    /// index, or a slice `{ variable, yDim, xDim, sliceIndices }`.
+    /// index, or a slice `{ variable, yDim, xDim, selection }`.
     #[napi(ts_type = "GridField")]
     pub u: serde_json::Value,
     /// The field holding the northward (or grid-`y`) component, addressed as
@@ -382,6 +383,13 @@ impl Handle {
             )),
             // A zipped Zarr store (#2066): a store, so the store's handle.
             fieldglass::Format::Zip => Inner::Zarr(ZarrStore::from_session(
+                fieldglass::Session::open(bytes).into_refusal()?,
+            )),
+            // A BUFR file (#1997): a session addressed by features, held in
+            // the handle that holds a session, as a GeoTIFF's is. The
+            // session answers `addressing` and refuses every call of the
+            // other two modes itself.
+            fieldglass::Format::Bufr => Inner::Zarr(ZarrStore::from_session(
                 fieldglass::Session::open(bytes).into_refusal()?,
             )),
             // Asked of the session so the refusal is the one every host gives
@@ -593,15 +601,39 @@ impl Handle {
     /// `instead`, as `Session` refuses it.
     fn messages(&self, called: &str, instead: &str) -> Result<Shared, RenderError> {
         let shared = self.inner()?;
-        if matches!(&*shared.read(), Inner::Grib1(_) | Inner::Grib2(_)) {
+        let mode = mode_of(&shared.read());
+        let instead = instead_in(&mode, instead);
+        if mode == Addressing::Messages {
             Ok(shared)
         } else {
             Err(RenderError::from(wrong_addressing(
-                Addressing::Variables,
+                mode,
                 called,
                 Some(instead),
             )))
         }
+    }
+}
+
+/// How the container `inner` holds is addressed: a store's handle holds a
+/// GeoTIFF's, a zipped store's or a BUFR file's session too, so it is asked.
+fn mode_of(inner: &Inner) -> Addressing {
+    match inner {
+        Inner::Grib1(_) | Inner::Grib2(_) => Addressing::Messages,
+        Inner::Netcdf(_) => Addressing::Variables,
+        Inner::Zarr(h) => h.session.addressing(),
+    }
+}
+
+/// The call to make instead of a message call, `instead` being the one a
+/// container of variables takes, in a session addressed by `mode`. A BUFR
+/// file's (#1997) are `Session`'s own: `report_messages` for a listing and
+/// `report` for a field.
+fn instead_in<'a>(mode: &Addressing, instead: &'a str) -> &'a str {
+    match mode {
+        Addressing::Features if matches!(instead, "variables" | "variable") => "report_messages",
+        Addressing::Features => "report",
+        _ => instead,
     }
 }
 
@@ -624,15 +656,16 @@ const NO_AXES: &str = "a message has no axes to read along";
 /// call is right, so there is no other call to make; the hint says what to
 /// pass.
 fn wrong_target(inner: &Inner, called: &str) -> RenderError {
-    let (mode, hint) = match inner {
-        Inner::Grib1(_) | Inner::Grib2(_) => (
-            Addressing::Messages,
-            "pass a message index, not a slice { variable, yDim, xDim, sliceIndices }",
-        ),
-        Inner::Netcdf(_) | Inner::Zarr(_) => (
-            Addressing::Variables,
-            "pass a slice { variable, yDim, xDim, sliceIndices }, not a message index",
-        ),
+    let mode = mode_of(inner);
+    let hint = match mode {
+        Addressing::Messages => {
+            "pass a message index, not a slice { variable, yDim, xDim, selection }"
+        }
+        Addressing::Variables => {
+            "pass a slice { variable, yDim, xDim, selection }, not a message index"
+        }
+        // A BUFR file's reports (#1997) are neither.
+        _ => "this session holds reports, which have no map target",
     };
     RenderError::from(wrong_addressing(mode, called, None).with_hint(hint))
 }
@@ -640,6 +673,23 @@ fn wrong_target(inner: &Inner, called: &str) -> RenderError {
 /// An argument that did not read is the caller's to fix: `invalid_option`.
 fn unreadable(what: &str, e: &dyn std::fmt::Display) -> RenderError {
     Error::invalid_option(format!("could not read the {what}: {e}")).into()
+}
+
+/// A byte limit JavaScript passed as a number: a whole number from 0 to
+/// `Number.MAX_SAFE_INTEGER`, applied as given. Anything else is refused as
+/// `invalid_option`, never wrapped, rounded or clamped: napi's `u32` takes a
+/// number through `ToUint32`, which sent 2^32 to 0 and `NaN` to 0 (#2210).
+fn byte_limit(limit: f64) -> Result<u64, RenderError> {
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    if limit.fract() == 0.0 && (0.0..=MAX_SAFE_INTEGER).contains(&limit) {
+        // A whole number in range: the cast is exact. (-0 is 0.)
+        Ok(limit as u64)
+    } else {
+        Err(Error::invalid_option(format!(
+            "`readLimit` is {limit}, not a whole number of bytes from 0 to 2^53 - 1"
+        ))
+        .into())
+    }
 }
 
 /// An argument that must be an object: `Ok(None)` when left out or `null`, and
@@ -651,12 +701,9 @@ fn unreadable(what: &str, e: &dyn std::fmt::Display) -> RenderError {
 /// this handle reads goes through this first (#1073).
 ///
 /// Both hosts do the same: an array, a string or a number is `invalid_option`,
-/// and `null` or `undefined` is the default (#1210). The one input they take
-/// beyond that is a plain object keyed `"0"`, `"1"`, … as `sliceIndices`: napi
-/// hands a `Uint32Array` over as exactly that object, so it cannot be told from
-/// a typed array here, and the browser module reads it as the array too. A
-/// typed array as the argument itself never gets this far: [`object_arg`] and
-/// [`target_arg`] refuse it while it is still a JavaScript value (#1239).
+/// and `null` or `undefined` is the default (#1210). A typed array as the
+/// argument itself never gets this far: [`object_arg`] and [`target_arg`]
+/// refuse it while it is still a JavaScript value (#1239).
 pub(crate) fn object_or_absent(
     value: Option<serde_json::Value>,
     what: &str,
@@ -716,8 +763,8 @@ fn is_binary(env: &Env, value: Unknown<'_>) -> napi::Result<bool> {
 /// So this refuses what the browser module's `refuse_non_object` refuses: a
 /// value that is not an object, an array, and binary data ([`is_binary`]).
 /// Each is `invalid_option` with the same words, `it is not an object`. Only
-/// the top level is checked: a `Uint32Array` of `sliceIndices` inside a
-/// request is read as before.
+/// the top level is checked: a value inside a request is the request type's
+/// to refuse.
 ///
 /// A `GridTarget` or `GridField` may be a message index, a number, so it is
 /// read by [`target_arg`] instead.
@@ -824,11 +871,64 @@ pub(crate) fn target_arg(
         return Err(unreadable(
             what,
             &"binary data is neither a message index nor a slice { variable, yDim, xDim, \
-              sliceIndices }",
+              selection }",
         ));
     }
     Ok(serde_json::Value::from_unknown(value)?)
 }
+
+/// [`target_arg`] for a target that may name, as `fileB`, the handle its `b`
+/// is read from (#1070): the target without that key, and the handle, shared
+/// as a call off the host's thread shares its own.
+///
+/// `fileB` is taken only beside `a`, `b` and `op`. Anything but a `Handle` there
+/// is refused as `invalid_option`; `null` and `undefined` are the target's own
+/// handle, as left out.
+pub(crate) fn target_with_file(
+    env: &Env,
+    value: Unknown<'_>,
+    what: &str,
+) -> Result<(serde_json::Value, Option<Handle>), RenderError> {
+    let is_object = value.get_type()? == napi::ValueType::Object
+        && !value.is_array()?
+        && !is_binary(env, value)?;
+    if !is_object {
+        return Ok((target_arg(env, value, what)?, None));
+    }
+    let object = Object::from_unknown(value)?;
+    let keys = Object::keys(&object)?;
+    if !keys.iter().any(|k| k == "fileB") {
+        return Ok((target_arg(env, value, what)?, None));
+    }
+    let named: Unknown<'_> = object.get_named_property("fileB")?;
+    let file_b = match named.get_type()? {
+        napi::ValueType::Undefined | napi::ValueType::Null => None,
+        napi::ValueType::Object => match ClassInstance::<Handle>::from_unknown(named) {
+            Ok(handle) => Some(handle.share()?),
+            Err(_) => return Err(unreadable(what, &NOT_A_HANDLE)),
+        },
+        _ => return Err(unreadable(what, &NOT_A_HANDLE)),
+    };
+    // The rest of the target, read as one without `fileB` is: a handle is no
+    // JSON, and the caller's object is left as it was.
+    let mut rest = Object::new(env)?;
+    for key in keys.iter().filter(|k| *k != "fileB") {
+        let v: Unknown<'_> = object.get_named_property(key)?;
+        rest.set_named_property(key, v)?;
+    }
+    let target = target_arg(env, rest.to_unknown(), what)?;
+    if file_b.is_some() && !matches!(grid_target(target.clone())?, GridTarget::Combined { .. }) {
+        return Err(unreadable(
+            what,
+            &"`fileB` names the file a combined target's `b` is read from, and a single \
+              field has no `b`",
+        ));
+    }
+    Ok((target, file_b))
+}
+
+/// What a `fileB` that is not a handle is refused with.
+const NOT_A_HANDLE: &str = "`fileB` is the `Handle` that `b` is read from";
 
 /// Read decode options the way the browser module does: `null` or left out is
 /// the default, and anything but an object is refused.
@@ -842,50 +942,53 @@ fn decode_options(value: Option<serde_json::Value>) -> Result<DecodeOptions, Ren
     }
 }
 
-/// A slice or line request read strictly, with a typed array of slice indices
-/// taken as the array it holds.
-///
-/// napi hands a `Uint32Array` to `serde_json` as an object keyed `"0"`, `"1"`,
-/// …, which a `Vec<u32>` refuses. The browser module reads one as an array, so
-/// this host does too, rather than the two refusing different inputs (#1073).
+/// A request read strictly: anything but an object is refused, and so is a
+/// key the type does not read, in the words the browser module uses.
 pub(crate) fn read_request<T: RequestType>(
     value: serde_json::Value,
     what: &str,
 ) -> Result<T, RenderError> {
     // Anything but an object is refused first, as on the browser module: see
     // `object_or_absent`. A request is never optional, so `null` is refused too.
-    let Some(mut value) = object_or_absent(Some(value), what)? else {
+    let Some(value) = object_or_absent(Some(value), what)? else {
         return Err(unreadable(what, &"it is not an object"));
     };
-    if let Some(indices) = value.get_mut("sliceIndices")
-        && let serde_json::Value::Object(map) = indices
-        && (0..map.len()).all(|i| map.contains_key(&i.to_string()))
-    {
-        let array = (0..map.len())
-            .map(|i| {
-                map.remove(&i.to_string())
-                    .unwrap_or(serde_json::Value::Null)
-            })
-            .collect();
-        *indices = serde_json::Value::Array(array);
+    if let Some(fields) = T::FIELDS {
+        // Named before serde's own refusal, so the 0.6 `sliceIndices` says
+        // what replaced it (#1075).
+        refuse_unknown_keys(&value, fields)?;
     }
     T::from_wire(value).map_err(|e| unreadable(what, &e))
 }
 
-/// The two request types [`read_request`] reads; a trait rather than serde's
+/// The request types [`read_request`] reads; a trait rather than serde's
 /// own bound because this crate names no `serde` (only `serde_json`).
 pub(crate) trait RequestType: Sized {
+    /// The keys the type reads, when [`read_request`] refuses the others by
+    /// name; `None` leaves them to serde.
+    const FIELDS: Option<&'static [&'static str]> = None;
+
     /// `serde_json::from_value` for this type.
     fn from_wire(value: serde_json::Value) -> Result<Self, serde_json::Error>;
 }
 
+/// The keys a `SliceRequest` reads (#1075).
+pub(crate) const SLICE_REQUEST_FIELDS: &[&str] = &["variable", "yDim", "xDim", "selection"];
+
+/// The keys a `LineRequest` reads (#1075).
+pub(crate) const LINE_REQUEST_FIELDS: &[&str] = &["variable", "alongDim", "selection"];
+
 impl RequestType for SliceRequest {
+    const FIELDS: Option<&'static [&'static str]> = Some(SLICE_REQUEST_FIELDS);
+
     fn from_wire(value: serde_json::Value) -> Result<Self, serde_json::Error> {
         serde_json::from_value(value)
     }
 }
 
 impl RequestType for LineRequest {
+    const FIELDS: Option<&'static [&'static str]> = Some(LINE_REQUEST_FIELDS);
+
     fn from_wire(value: serde_json::Value) -> Result<Self, serde_json::Error> {
         serde_json::from_value(value)
     }
@@ -905,6 +1008,12 @@ const PALETTE_SUBJECT_FIELDS: &[&str] = &[
 ];
 
 impl RequestType for PaletteSubject {
+    fn from_wire(value: serde_json::Value) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(value)
+    }
+}
+
+impl RequestType for fieldglass::PointsRequest {
     fn from_wire(value: serde_json::Value) -> Result<Self, serde_json::Error> {
         serde_json::from_value(value)
     }
@@ -935,7 +1044,7 @@ fn grid_field(value: serde_json::Value) -> Result<GridField, RenderError> {
             "field",
             &format!(
                 "{other} is neither a message index nor a slice {{ variable, yDim, xDim, \
-                 sliceIndices }}"
+                 selection }}"
             ),
         )),
     }
@@ -1097,14 +1206,15 @@ impl Handle {
         drop(share);
     }
 
-    /// `"grib1"`, `"grib2"`, `"netcdf"`, `"zarr"` or `"geotiff"`.
+    /// `"grib1"`, `"grib2"`, `"netcdf"`, `"zarr"`, `"geotiff"` or `"bufr"`.
     #[napi(js_name = "format", ts_return_type = "SourceFormat")]
     pub fn format_for_js(&self, env: Env) -> napi::Result<serde_json::Value> {
         self.format().map_err(|e| e.throw(&env))
     }
 
     /// `"messages"` for a GRIB file, `"variables"` for a NetCDF file or a
-    /// store. Ask this first: it says which calls apply.
+    /// store, `"features"` for a BUFR file. Ask this first: it says which
+    /// calls apply.
     #[napi(js_name = "addressing", ts_return_type = "Addressing")]
     pub fn addressing_for_js(&self, env: Env) -> napi::Result<serde_json::Value> {
         self.addressing().map_err(|e| e.throw(&env))
@@ -1113,7 +1223,9 @@ impl Handle {
     /// How many entries the file holds, one per field of every message, so a
     /// GRIB2 message that carries several fields is several entries (#1840):
     /// `message(i)` answers for every `i` below it. Zero for a variable
-    /// container.
+    /// container, and zero for a BUFR file, addressed by features: its
+    /// messages are reports, not fields, and the number of them is the
+    /// length of `reportMessages()` (#1997).
     #[napi(js_name = "count")]
     pub fn count_for_js(&self, env: Env) -> napi::Result<u32> {
         self.count().map_err(|e| e.throw(&env))
@@ -1140,9 +1252,10 @@ impl Handle {
     }
 
     /// Attach the cell coordinates of an unstructured grid from another file:
-    /// DWD's CLAT or CLON for an ICON grid, one file per call, in either order,
-    /// or the grid's NetCDF file, which holds both (ADR-0019, #1988). Once a
-    /// grid has both, every message on it is placed; list again and its
+    /// a CLAT or CLON for an ICON grid, from any center (#2256), one file per
+    /// call, in either order, or the grid's NetCDF file, which holds both
+    /// (ADR-0019, #1988). Once a grid has both, every message on it is
+    /// placed; list again and its
     /// `placement` reads `"placed"`. The same call as the browser module's
     /// `attachGrid`.
     ///
@@ -1152,7 +1265,7 @@ impl Handle {
     /// matches none (the detail names the parts that differ), when the bytes
     /// hold no CLAT or CLON and are no ICON grid file, or when this file
     /// already has that half of that grid with other values; with
-    /// `"unsupported"` for coordinates from a center other than DWD; with
+    /// `"unsupported"` for a grid file from a center other than DWD; with
     /// `"unsupported_format"` for bytes that are neither GRIB2 nor NetCDF;
     /// with `"decode"` for coordinates that are no positions; and with
     /// `"wrong_addressing"` on a NetCDF file or a store. A call that throws
@@ -1170,13 +1283,24 @@ impl Handle {
     /// holds no coordinates for this file is refused from its headers.
     ///
     /// `readLimit`, when given, is the most bytes of the file read in all:
-    /// past it the file is refused as unreadable. The extension's look
-    /// through the files beside a field sets one, so a file that is mostly
-    /// something else costs a bounded read; a file the user chose has none.
+    /// past it the file is refused as unreadable. It is also the most bytes
+    /// the grid's coordinates may be read into, at 16 a point for the point
+    /// count the matching field declares: past that the file is refused from
+    /// its headers, before any coordinate is read (#2206), since a file can
+    /// store its coordinates in far fewer bytes than reading them builds. The
+    /// extension's look through the files beside a field sets one, so a file
+    /// nobody chose costs a bounded read and a bounded decode; a file the
+    /// user chose, or one remembered from that choice, has none.
+    ///
+    /// `readLimit` is a whole number of bytes from 0 up to
+    /// `Number.MAX_SAFE_INTEGER`; anything else (`NaN`, a negative or
+    /// fractional number, a larger one) throws `invalid_option` rather than
+    /// being rounded or clamped (#2210).
     ///
     /// Throws as `attachGrid` does, and with `code: "decode"` when the file
     /// can't be opened or read (missing, a folder, no permission, past
-    /// `readLimit`), or when reading it panicked: this reads files the user
+    /// `readLimit`), when its coordinates would be read into more than
+    /// `readLimit` bytes, or when reading it panicked: this reads files the user
     /// never opened, so a panic is the file's refusal, not the host's crash.
     /// The file is read during the call and not kept open.
     #[napi(js_name = "attachGridFile")]
@@ -1184,9 +1308,9 @@ impl Handle {
         &mut self,
         env: Env,
         path: String,
-        read_limit: Option<u32>,
+        read_limit: Option<f64>,
     ) -> napi::Result<()> {
-        self.attach_grid_file(std::path::Path::new(&path), read_limit.map(u64::from))
+        self.attach_grid_file_within(std::path::Path::new(&path), read_limit)
             .map_err(|e| e.throw(&env))
     }
 
@@ -1230,6 +1354,17 @@ impl Handle {
     #[napi(js_name = "undecodable", ts_return_type = "LeftOutArray[]")]
     pub fn undecodable_for_js(&self, env: Env) -> napi::Result<serde_json::Value> {
         self.undecodable().map_err(|e| e.throw(&env))
+    }
+
+    /// What the reader found wrong in the file and read anyway, each a
+    /// `Finding` naming the rule it broke, where, and what the reader did
+    /// (ADR-0022): a GRIB2 file's repairs and a GeoTIFF's problems. An empty
+    /// list for a format whose reader reports none yet, so empty does not
+    /// yet mean the file broke no rule. Look a finding's `rule` up in
+    /// `rules()`. The browser module's `findings()`.
+    #[napi(js_name = "findings", ts_return_type = "Finding[]")]
+    pub fn findings_for_js(&self, env: Env) -> napi::Result<serde_json::Value> {
+        self.findings().map_err(|e| e.throw(&env))
     }
 
     /// The dataset's shared dimensions, in the order the file declares them:
@@ -1304,6 +1439,20 @@ impl Handle {
         self.find_messages(filter).map_err(|e| e.throw(&env))
     }
 
+    /// The file's messages grouped into hypercubes, the API's
+    /// `MessageGroup` list, as the browser module's `messageGroups()` returns
+    /// it (#2292): one group per parameter and level type, with the levels,
+    /// forecast steps, ensemble members and reference times it holds as its
+    /// dimensions, and each message as a cell a host decodes by its index.
+    ///
+    /// Every message is in exactly one group. A message the rule cannot
+    /// place is a group of its own whose `notGrouped` says why. Nothing is
+    /// decoded. A variable container throws `wrong_addressing`.
+    #[napi(js_name = "messageGroups", ts_return_type = "Array<MessageGroup>")]
+    pub fn message_groups_for_js(&self, env: Env) -> napi::Result<serde_json::Value> {
+        self.message_groups().map_err(|e| e.throw(&env))
+    }
+
     /// The variable called `name`, the API's `VariableInfo` as `variables()`
     /// lists it, as the browser module's `variable(name)` returns it (#1071).
     /// `name` is a variable's whole path-qualified name or the end of one.
@@ -1317,6 +1466,56 @@ impl Handle {
     #[napi(js_name = "variable", ts_return_type = "VariableInfo")]
     pub fn variable_for_js(&self, env: Env, name: String) -> napi::Result<serde_json::Value> {
         self.variable(&name).map_err(|e| e.throw(&env))
+    }
+
+    /// Every message of a BUFR file as its sections 0 to 3 describe it, the
+    /// API's `ReportMessage[]` as the browser module's `reportMessages()`
+    /// returns it (#1997): a message that can't be read is listed with its
+    /// `refusal`. A GRIB, NetCDF or other container throws
+    /// `wrong_addressing`.
+    #[napi(js_name = "reportMessages", ts_return_type = "ReportMessage[]")]
+    pub fn report_messages_for_js(&self, env: Env) -> napi::Result<serde_json::Value> {
+        self.report_messages().map_err(|e| e.throw(&env))
+    }
+
+    /// Subset `subset` of BUFR message `message`, both from 0: one report's
+    /// entries, the API's `Report` (#1997). A message past the file throws
+    /// `no_such_message`, a subset past the message's `invalid_option`.
+    #[napi(js_name = "report", ts_return_type = "Report")]
+    pub fn report_for_js(
+        &self,
+        env: Env,
+        message: u32,
+        subset: u32,
+    ) -> napi::Result<serde_json::Value> {
+        self.report(message, subset).map_err(|e| e.throw(&env))
+    }
+
+    /// The elements a BUFR file's reports carry, by descriptor and rank, the
+    /// API's `ReportElements` (#1997).
+    #[napi(js_name = "reportElements", ts_return_type = "ReportElements")]
+    pub fn report_elements_for_js(&self, env: Env) -> napi::Result<serde_json::Value> {
+        self.report_elements().map_err(|e| e.throw(&env))
+    }
+
+    /// Which feature types a BUFR file presents, the API's `FeatureType[]`:
+    /// `["point"]` when its reports carry a position (#1997).
+    #[napi(js_name = "featureTypes", ts_return_type = "FeatureType[]")]
+    pub fn feature_types_for_js(&self, env: Env) -> napi::Result<serde_json::Value> {
+        self.feature_types().map_err(|e| e.throw(&env))
+    }
+
+    /// One element at every report of a BUFR file that has a position, the
+    /// API's `PointFeatures`, from `request`, `{ element: { descriptor, rank
+    /// }, message? }` (#1997). An unknown key, a key that is no element, a
+    /// rank of 0 or a text element throws `invalid_option`.
+    #[napi(js_name = "points", ts_return_type = "PointFeatures")]
+    pub fn points_for_js(
+        &self,
+        env: Env,
+        #[napi(ts_arg_type = "PointsRequest")] request: serde_json::Value,
+    ) -> napi::Result<serde_json::Value> {
+        self.points(request).map_err(|e| e.throw(&env))
     }
 
     /// A NetCDF file's dimensions, global attributes and variables, for the
@@ -1349,9 +1548,9 @@ impl Handle {
     /// Decode one 2-D slice of a variable into the same object `decode`
     /// returns: the browser module's `decodeSlice`.
     ///
-    /// `slice` names the variable, its two image axes and a position on every
-    /// axis, the two image entries ignored. A `sliceIndices` of the wrong length
-    /// is refused rather than padded.
+    /// `slice` names the variable, its two image axes and, in `selection`, the
+    /// step on every other axis by its name (#1075). A held axis of more than
+    /// one step left out is refused rather than guessed.
     #[napi(js_name = "decodeSlice")]
     pub fn decode_slice_for_js(
         &self,
@@ -1366,7 +1565,7 @@ impl Handle {
     }
 
     /// One line through a variable: its values along `line.alongDim`, every
-    /// other axis held at `line.sliceIndices` (#172). The browser module's
+    /// other axis held where `line.selection` says (#172, #1075). The browser module's
     /// `decodeLine`, with this host's line object.
     #[napi(js_name = "decodeLine")]
     pub fn decode_line_for_js(
@@ -1432,7 +1631,7 @@ impl Handle {
     /// Decode, project and paint a field into an RGBA raster under `options`.
     ///
     /// `target` is a message index, a slice `{ variable, yDim, xDim,
-    /// sliceIndices }`, or `{ a, b, op }`: two of either combined cell by cell
+    /// selection }`, or `{ a, b, op }`: two of either combined cell by cell
     /// under `op`, a `value` from `combineOps()`, painted against `a`'s grid.
     /// The two must sit on the same grid, and two slices on the same axes.
     #[napi(js_name = "renderGrid")]
@@ -1443,10 +1642,11 @@ impl Handle {
         #[napi(ts_arg_type = "RenderOptions")] options: Unknown<'_>,
     ) -> napi::Result<RenderedGrid> {
         let throw = |e: RenderError| e.throw(&env);
-        let target = target_arg(&env, target, "target").map_err(throw)?;
+        let (target, file_b) = target_with_file(&env, target, "target").map_err(throw)?;
         let options =
             strict_object_arg::<RenderOptions>(&env, options, "options object").map_err(throw)?;
-        self.render_grid(target, options).map_err(throw)
+        self.render_grid_with(file_b.as_ref(), target, options)
+            .map_err(throw)
     }
 
     /// Paint a `DisplayGrid` through the `renderGrid` pipeline (#1082). The
@@ -1484,7 +1684,8 @@ impl Handle {
         #[napi(ts_arg_type = "Polylines")] lines: Unknown<'_>,
     ) -> napi::Result<ProjectedOverlay> {
         let throw = |e: RenderError| e.throw(&env);
-        let target = target_arg(&env, target, "target").map_err(throw)?;
+        // A combined target projects onto `a`'s grid, wherever `b` is read.
+        let (target, _) = target_with_file(&env, target, "target").map_err(throw)?;
         let options =
             strict_object_arg::<RenderOptions>(&env, options, "options object").map_err(throw)?;
         let lines = object_arg(&env, lines, "polylines").map_err(throw)?;
@@ -1504,15 +1705,20 @@ impl Handle {
         #[napi(ts_arg_type = "ContourSpacing | undefined | null")] spacing: Option<Unknown<'_>>,
     ) -> napi::Result<ProjectedOverlay> {
         let throw = |e: RenderError| e.throw(&env);
-        let target = target_arg(&env, target, "target").map_err(throw)?;
+        let (target, file_b) = target_with_file(&env, target, "target").map_err(throw)?;
         let options =
             strict_object_arg::<RenderOptions>(&env, options, "options object").map_err(throw)?;
         let spacing = spacing
             .map(|s| strict_object_arg::<ContourSpacing>(&env, s, "contour spacing"))
             .transpose()
             .map_err(throw)?;
-        self.project_contours(target, options, spacing.and_then(|s| s.interval))
-            .map_err(throw)
+        self.project_contours_with(
+            file_b.as_ref(),
+            target,
+            options,
+            spacing.and_then(|s| s.interval),
+        )
+        .map_err(throw)
     }
 
     /// Arrows for a vector field built from two messages, or two slices of a
@@ -1553,10 +1759,11 @@ impl Handle {
         py: u32,
     ) -> napi::Result<Option<ProbeResult>> {
         let throw = |e: RenderError| e.throw(&env);
-        let target = target_arg(&env, target, "target").map_err(throw)?;
+        let (target, file_b) = target_with_file(&env, target, "target").map_err(throw)?;
         let options =
             strict_object_arg::<RenderOptions>(&env, options, "options object").map_err(throw)?;
-        self.probe_pixel(target, options, px, py).map_err(throw)
+        self.probe_pixel_with(file_b.as_ref(), target, options, px, py)
+            .map_err(throw)
     }
 
     /// Each row's mean over longitude, against latitude (#240). Refused for a
@@ -1570,8 +1777,26 @@ impl Handle {
         #[napi(ts_arg_type = "GridTarget")] target: Unknown<'_>,
     ) -> napi::Result<LineResult> {
         let throw = |e: RenderError| e.throw(&env);
-        let target = target_arg(&env, target, "target").map_err(throw)?;
-        self.zonal_mean(target).map_err(throw)
+        let (target, file_b) = target_with_file(&env, target, "target").map_err(throw)?;
+        self.zonal_mean_with(file_b.as_ref(), target).map_err(throw)
+    }
+
+    /// Why field `a` of this handle and field `b` of `other` do not line up
+    /// cell for cell, in the words a combined map of the two is refused with;
+    /// `null` when they do (#1070). `other` may be this handle. Reads where
+    /// each field sits and decodes neither.
+    #[napi(js_name = "gridMismatch")]
+    pub fn grid_mismatch_for_js(
+        &self,
+        env: Env,
+        #[napi(ts_arg_type = "GridField")] a: Unknown<'_>,
+        other: &Handle,
+        #[napi(ts_arg_type = "GridField")] b: Unknown<'_>,
+    ) -> napi::Result<Option<String>> {
+        let throw = |e: RenderError| e.throw(&env);
+        let a = target_arg(&env, a, "field `a`").map_err(throw)?;
+        let b = target_arg(&env, b, "field `b`").map_err(throw)?;
+        self.grid_mismatch(a, other, b).map_err(throw)
     }
 
     /// One field as CSV, as its UTF-8 bytes to write straight to disk (#341):
@@ -1646,10 +1871,7 @@ impl Handle {
 
     /// See `addressing_for_js`.
     pub(crate) fn addressing(&self) -> Result<serde_json::Value, RenderError> {
-        let addressing = match &*self.inner()?.read() {
-            Inner::Grib1(_) | Inner::Grib2(_) => Addressing::Messages,
-            Inner::Netcdf(_) | Inner::Zarr(_) => Addressing::Variables,
-        };
+        let addressing = mode_of(&self.inner()?.read());
         to_js(serde_json::to_value(addressing))
     }
 
@@ -1672,7 +1894,17 @@ impl Handle {
 
     /// See `attach_grid_for_js`.
     pub(crate) fn attach_grid(&mut self, bytes: Vec<u8>) -> Result<(), RenderError> {
-        self.attach_grid_from(|| Ok(bytes))
+        self.attach_grid_from(|| Ok(bytes), None)
+    }
+
+    /// `attach_grid_file` under the limit as JavaScript gave it, a number
+    /// that is read as a byte count or refused (#2210).
+    pub(crate) fn attach_grid_file_within(
+        &mut self,
+        path: &std::path::Path,
+        read_limit: Option<f64>,
+    ) -> Result<(), RenderError> {
+        self.attach_grid_file(path, read_limit.map(byte_limit).transpose()?)
     }
 
     /// See `attach_grid_file_for_js`.
@@ -1682,14 +1914,17 @@ impl Handle {
         read_limit: Option<u64>,
     ) -> Result<(), RenderError> {
         let attach = std::panic::AssertUnwindSafe(|| {
-            self.attach_grid_from(|| {
-                let source = crate::file_source::FileSource::open(path)
-                    .map_err(|e| RenderError::from(fieldglass::Error::from(e)))?;
-                Ok(match read_limit {
-                    Some(limit) => source.with_read_limit(limit),
-                    None => source,
-                })
-            })
+            self.attach_grid_from(
+                || {
+                    let source = crate::file_source::FileSource::open(path)
+                        .map_err(|e| RenderError::from(fieldglass::Error::from(e)))?;
+                    Ok(match read_limit {
+                        Some(limit) => source.with_read_limit(limit),
+                        None => source,
+                    })
+                },
+                read_limit,
+            )
         });
         // As `off_thread.rs` catches a panic in a long call: one here is this
         // file's refusal, not the extension host's crash.
@@ -1708,10 +1943,13 @@ impl Handle {
 
     /// Attach the coordinates in the source `open` gives, once this handle is
     /// known to be a message stream: a container of variables is refused
-    /// before anything is opened.
+    /// before anything is opened. Under `decoded_limit`, a grid whose
+    /// coordinates would be read into more bytes is refused before they are
+    /// read (`Session::attach_grid_source_within`).
     fn attach_grid_from<S: fieldglass::ByteSource + Send + Sync + 'static>(
         &mut self,
         open: impl FnOnce() -> Result<S, RenderError>,
+        decoded_limit: Option<u64>,
     ) -> Result<(), RenderError> {
         let shared = self.inner()?;
         // The one writer, and a rare one. From JS it cannot overlap a
@@ -1720,15 +1958,20 @@ impl Handle {
         let stream = match &mut *inner {
             Inner::Grib1(h) => &mut h.stream,
             Inner::Grib2(h) => &mut h.stream,
-            // As `Session::attach_grid` refuses a container of variables.
-            Inner::Netcdf(_) | Inner::Zarr(_) => {
+            // As `Session::attach_grid` refuses a container of variables, or
+            // a BUFR file's reports (#1997).
+            other @ (Inner::Netcdf(_) | Inner::Zarr(_)) => {
                 return Err(RenderError::from(
-                    wrong_addressing(Addressing::Variables, "attach_grid", None)
+                    wrong_addressing(mode_of(other), "attach_grid", None)
                         .with_hint("this session holds none"),
                 ));
             }
         };
-        stream.session.attach_grid_source(open()?)?;
+        let source = open()?;
+        match decoded_limit {
+            Some(limit) => stream.session.attach_grid_source_within(source, limit)?,
+            None => stream.session.attach_grid_source(source)?,
+        }
         Ok(())
     }
 
@@ -1759,6 +2002,18 @@ impl Handle {
             Inner::Zarr(h) => h.session.left_out(),
         };
         to_js(serde_json::to_value(arrays))
+    }
+
+    /// See `findings_for_js`. A NetCDF file whose variables could not be
+    /// listed has none: its refusal is what a read of it returns.
+    pub(crate) fn findings(&self) -> Result<serde_json::Value, RenderError> {
+        let found = match &*self.inner()?.read() {
+            Inner::Grib1(h) => h.stream.session.findings(),
+            Inner::Grib2(h) => h.stream.session.findings(),
+            Inner::Netcdf(f) => f.listed().map(|h| h.session.findings()).unwrap_or_default(),
+            Inner::Zarr(h) => h.session.findings(),
+        };
+        to_js(serde_json::to_value(found))
     }
 
     /// See `undecodable_for_js`.
@@ -1800,6 +2055,74 @@ impl Handle {
         to_js(serde_json::to_value(dimensions))
     }
 
+    /// `call` on the handle's session, whatever it holds: a BUFR file's
+    /// answers it, and every other refuses it in `Session`'s words (#1997).
+    ///
+    /// A NetCDF file is refused here, as `Session` refuses a container of
+    /// variables, with `called` and `instead`, and without opening its store:
+    /// a file whose store can't be read still answers `wrong_addressing` for a
+    /// call of the other mode, not the store's own error.
+    fn on_session(
+        &self,
+        called: &str,
+        instead: Option<&str>,
+        call: impl FnOnce(&fieldglass::Session) -> Result<serde_json::Value, RenderError>,
+    ) -> Result<serde_json::Value, RenderError> {
+        match &*self.inner()?.read() {
+            Inner::Grib1(h) => call(&h.stream.session),
+            Inner::Grib2(h) => call(&h.stream.session),
+            Inner::Netcdf(_) => Err(RenderError::from(wrong_addressing(
+                Addressing::Variables,
+                called,
+                instead,
+            ))),
+            Inner::Zarr(h) => call(&h.session),
+        }
+    }
+
+    /// See `report_messages_for_js`.
+    pub(crate) fn report_messages(&self) -> Result<serde_json::Value, RenderError> {
+        self.on_session("report_messages", Some("variables"), |s| {
+            to_js(serde_json::to_value(s.report_messages()?))
+        })
+    }
+
+    /// See `report_for_js`.
+    pub(crate) fn report(
+        &self,
+        message: u32,
+        subset: u32,
+    ) -> Result<serde_json::Value, RenderError> {
+        self.on_session("report", Some("decode_slice"), |s| {
+            to_js(serde_json::to_value(s.report(message, subset)?))
+        })
+    }
+
+    /// See `report_elements_for_js`.
+    pub(crate) fn report_elements(&self) -> Result<serde_json::Value, RenderError> {
+        self.on_session("report_elements", Some("variables"), |s| {
+            to_js(serde_json::to_value(s.report_elements()?))
+        })
+    }
+
+    /// See `feature_types_for_js`.
+    pub(crate) fn feature_types(&self) -> Result<serde_json::Value, RenderError> {
+        self.on_session("feature_types", None, |s| {
+            to_js(serde_json::to_value(s.feature_types()?))
+        })
+    }
+
+    /// See `points_for_js`.
+    pub(crate) fn points(
+        &self,
+        request: serde_json::Value,
+    ) -> Result<serde_json::Value, RenderError> {
+        let request: fieldglass::PointsRequest = read_request(request, "points request")?;
+        self.on_session("points", Some("decode_slice"), |s| {
+            to_js(serde_json::to_value(s.points(&request)?))
+        })
+    }
+
     /// See `vector_pairing_for_js`.
     pub(crate) fn vector_pairing(&self, u: u32, v: u32) -> Result<serde_json::Value, RenderError> {
         let pairing = match &*self.inner()?.read() {
@@ -1820,6 +2143,17 @@ impl Handle {
             Inner::Zarr(h) => h.session.vector_mismatch(u, v)?,
         };
         to_js(serde_json::to_value(mismatch))
+    }
+
+    /// See `message_groups_for_js`.
+    pub(crate) fn message_groups(&self) -> Result<serde_json::Value, RenderError> {
+        let groups = match &*self.inner()?.read() {
+            Inner::Grib1(h) => h.stream.session.message_groups()?,
+            Inner::Grib2(h) => h.stream.session.message_groups()?,
+            Inner::Netcdf(f) => f.store()?.session.message_groups()?,
+            Inner::Zarr(h) => h.session.message_groups()?,
+        };
+        to_js(serde_json::to_value(groups))
     }
 
     /// See `find_messages_for_js`.
@@ -1874,12 +2208,12 @@ impl Handle {
         options: Option<serde_json::Value>,
     ) -> Result<DecodedGrid, RenderError> {
         let options = decode_options(options)?;
-        on_messages!(&*self.inner()?.read(), |h| h.decode(index, &options)).ok_or_else(|| {
-            RenderError::from(wrong_addressing(
-                Addressing::Variables,
-                "decode",
-                Some("decode_slice"),
-            ))
+        let inner = self.inner()?;
+        let inner = inner.read();
+        on_messages!(&*inner, |h| h.decode(index, &options)).ok_or_else(|| {
+            let mode = mode_of(&inner);
+            let instead = instead_in(&mode, "decode_slice");
+            RenderError::from(wrong_addressing(mode, "decode", Some(instead)))
         })?
     }
 
@@ -1913,7 +2247,7 @@ impl Handle {
         on_slices!(&*self.inner()?.read(), |h| h.line(
             line.variable,
             line.along_dim,
-            line.slice_indices.clone(),
+            &line.selection,
             &options
         ))
         .ok_or_else(|| {
@@ -2093,10 +2427,10 @@ impl Handle {
                 (Inner::Grib2(h), GridField::Message(i)) => Ok(h.zonal_mean(i)?),
                 (Inner::Netcdf(h), GridField::Slice(s)) => {
                     Ok(h.store()?
-                        .zonal_mean(s.variable, s.y_dim, s.x_dim, s.slice_indices)?)
+                        .zonal_mean(s.variable, s.y_dim, s.x_dim, h.store()?.held(&s)?)?)
                 }
                 (Inner::Zarr(h), GridField::Slice(s)) => {
-                    Ok(h.zonal_mean(s.variable, s.y_dim, s.x_dim, s.slice_indices)?)
+                    Ok(h.zonal_mean(s.variable, s.y_dim, s.x_dim, h.held(&s)?)?)
                 }
                 (inner, _) => Err(wrong_target(inner, "zonal_mean")),
             },
@@ -2136,10 +2470,10 @@ impl Handle {
             (Inner::Grib2(h), GridField::Message(i)) => h.export_csv(i, format)?,
             (Inner::Netcdf(h), GridField::Slice(s)) => {
                 h.store()?
-                    .export_csv(s.variable, s.y_dim, s.x_dim, s.slice_indices, format)?
+                    .export_csv(s.variable, s.y_dim, s.x_dim, h.store()?.held(&s)?, format)?
             }
             (Inner::Zarr(h), GridField::Slice(s)) => {
-                h.export_csv(s.variable, s.y_dim, s.x_dim, s.slice_indices, format)?
+                h.export_csv(s.variable, s.y_dim, s.x_dim, h.held(&s)?, format)?
             }
             (inner, _) => return Err(wrong_target(inner, "export_csv")),
         })
@@ -2185,6 +2519,164 @@ impl Handle {
     }
 }
 
+/// The pipeline twins for a combined target whose `b` is read from another
+/// handle (#1070). Each takes `file_b`, the handle a target's `fileB` named,
+/// and with none is the twin of its name without `_with`.
+impl Handle {
+    /// `render_grid`, with `b` read from `file_b` when given.
+    pub(crate) fn render_grid_with(
+        &self,
+        file_b: Option<&Handle>,
+        target: serde_json::Value,
+        options: RenderOptions,
+    ) -> Result<RenderedGrid, RenderError> {
+        let Some(file_b) = file_b else {
+            return self.render_grid(target, options);
+        };
+        self.across(file_b, target, "render_grid", |warps, a, b, op| {
+            across::render(warps, a, b, op, &options)
+        })
+    }
+
+    /// `project_contours`, with `b` read from `file_b` when given.
+    pub(crate) fn project_contours_with(
+        &self,
+        file_b: Option<&Handle>,
+        target: serde_json::Value,
+        options: RenderOptions,
+        interval: Option<f64>,
+    ) -> Result<ProjectedOverlay, RenderError> {
+        let Some(file_b) = file_b else {
+            return self.project_contours(target, options, interval);
+        };
+        self.across(file_b, target, "project_contours", |warps, a, b, op| {
+            across::contours(warps, a, b, op, &options, interval)
+        })
+    }
+
+    /// `probe_pixel`, with `b` read from `file_b` when given.
+    pub(crate) fn probe_pixel_with(
+        &self,
+        file_b: Option<&Handle>,
+        target: serde_json::Value,
+        options: RenderOptions,
+        px: u32,
+        py: u32,
+    ) -> Result<Option<ProbeResult>, RenderError> {
+        let Some(file_b) = file_b else {
+            return self.probe_pixel(target, options, px, py);
+        };
+        self.across(file_b, target, "probe_pixel", |warps, a, b, op| {
+            across::probe(warps, a, b, op, &options, (px, py))
+        })
+    }
+
+    /// `zonal_mean`, with `b` read from `file_b` when given.
+    pub(crate) fn zonal_mean_with(
+        &self,
+        file_b: Option<&Handle>,
+        target: serde_json::Value,
+    ) -> Result<LineResult, RenderError> {
+        let Some(file_b) = file_b else {
+            return self.zonal_mean(target);
+        };
+        self.across(file_b, target, "zonal_mean", |_, a, b, op| {
+            across::zonal_mean(a, b, op)
+        })
+    }
+
+    /// Read a combined target's `a` from this handle and its `b` from
+    /// `file_b`, and hand both to `run` with this handle's warp memo.
+    ///
+    /// The op is refused before either field is read, as a combine on one
+    /// handle refuses it. `b` is read first and its handle let go of before
+    /// this one is taken, so neither lock is held while the other is waited
+    /// on: `file_b` may be this handle.
+    fn across<T>(
+        &self,
+        file_b: &Handle,
+        target: serde_json::Value,
+        called: &str,
+        run: impl FnOnce(
+            &fieldglass::WarpMemo,
+            &across::Operand,
+            &across::Operand,
+            &str,
+        ) -> Result<T, RenderError>,
+    ) -> Result<T, RenderError> {
+        let GridTarget::Combined { a, b, op } = grid_target(target)? else {
+            return Err(unreadable(
+                "target",
+                &"`fileB` names the file a combined target's `b` is read from, and a single \
+                  field has no `b`",
+            ));
+        };
+        fieldglass::op_from_wire(&op).into_refusal()?;
+        let b = file_b.inner()?.read().operand(b, true, called)?;
+        let shared = self.inner()?;
+        let held = shared.read();
+        let a = held.operand(a, false, called)?;
+        run(held.warps()?, &a, &b, &op)
+    }
+
+    /// See `grid_mismatch_for_js`.
+    pub(crate) fn grid_mismatch(
+        &self,
+        a: serde_json::Value,
+        other: &Handle,
+        b: serde_json::Value,
+    ) -> Result<Option<String>, RenderError> {
+        let (a, b) = (grid_field(a)?, grid_field(b)?);
+        // One handle at a time, as `across` reads them.
+        let b = other.inner()?.read().placement(b)?;
+        let a = self.inner()?.read().placement(a)?;
+        Ok(across::aligned_or_why(&a, &b))
+    }
+}
+
+/// What a container answers for one field of a combined map read across two
+/// handles (#1070).
+impl Inner {
+    /// Field `field` as an operand; `kept` as `MessageStream::operand` takes
+    /// it. `called` names the call in the refusal of a field of the wrong
+    /// kind for this container.
+    fn operand(
+        &self,
+        field: GridField,
+        kept: bool,
+        called: &str,
+    ) -> Result<across::Operand, RenderError> {
+        match (self, field) {
+            (Inner::Grib1(h), GridField::Message(i)) => h.stream.operand(i, kept),
+            (Inner::Grib2(h), GridField::Message(i)) => h.stream.operand(i, kept),
+            (Inner::Netcdf(h), GridField::Slice(s)) => h.store()?.operand(&s, kept),
+            (Inner::Zarr(h), GridField::Slice(s)) => h.operand(&s, kept),
+            (inner, _) => Err(wrong_target(inner, called)),
+        }
+    }
+
+    /// Where field `field` sits, decoding nothing.
+    fn placement(&self, field: GridField) -> Result<across::Placement, RenderError> {
+        match (self, field) {
+            (Inner::Grib1(h), GridField::Message(i)) => h.stream.placement(i),
+            (Inner::Grib2(h), GridField::Message(i)) => h.stream.placement(i),
+            (Inner::Netcdf(h), GridField::Slice(s)) => h.store()?.placement(&s),
+            (Inner::Zarr(h), GridField::Slice(s)) => h.placement(&s),
+            (inner, _) => Err(wrong_target(inner, "grid_mismatch")),
+        }
+    }
+
+    /// The container's warp memo, which a map drawn on its grid goes through.
+    fn warps(&self) -> Result<&fieldglass::WarpMemo, RenderError> {
+        Ok(match self {
+            Inner::Grib1(h) => &h.stream.warps,
+            Inner::Grib2(h) => &h.stream.warps,
+            Inner::Netcdf(h) => &h.store()?.warps,
+            Inner::Zarr(h) => &h.warps,
+        })
+    }
+}
+
 /// The three pipeline twins with a combined form.
 impl Handle {
     /// See `render_grid_for_js`.
@@ -2200,12 +2692,15 @@ impl Handle {
             GridTarget::One(field) => match (inner, field) {
                 (Inner::Grib1(h), GridField::Message(i)) => h.render_grid(i, options),
                 (Inner::Grib2(h), GridField::Message(i)) => h.render_grid(i, options),
-                (Inner::Netcdf(h), GridField::Slice(s)) => {
-                    h.store()?
-                        .render_slice(s.variable, s.y_dim, s.x_dim, s.slice_indices, options)
-                }
+                (Inner::Netcdf(h), GridField::Slice(s)) => h.store()?.render_slice(
+                    s.variable,
+                    s.y_dim,
+                    s.x_dim,
+                    h.store()?.held(&s)?,
+                    options,
+                ),
                 (Inner::Zarr(h), GridField::Slice(s)) => {
-                    h.render_slice(s.variable, s.y_dim, s.x_dim, s.slice_indices, options)
+                    h.render_slice(s.variable, s.y_dim, s.x_dim, h.held(&s)?, options)
                 }
                 (inner, _) => Err(wrong_target(inner, "render_grid")),
             },
@@ -2222,9 +2717,9 @@ impl Handle {
                         a.variable,
                         a.y_dim,
                         a.x_dim,
-                        a.slice_indices,
+                        h.store()?.held(&a)?,
                         b.variable,
-                        b.slice_indices,
+                        h.store()?.held(&b)?,
                         op,
                         options,
                     )
@@ -2235,9 +2730,9 @@ impl Handle {
                         a.variable,
                         a.y_dim,
                         a.x_dim,
-                        a.slice_indices,
+                        h.held(&a)?,
                         b.variable,
-                        b.slice_indices,
+                        h.held(&b)?,
                         op,
                         options,
                     )
@@ -2269,18 +2764,13 @@ impl Handle {
                     s.variable,
                     s.y_dim,
                     s.x_dim,
-                    s.slice_indices,
+                    h.store()?.held(&s)?,
                     options,
                     interval,
                 ),
-                (Inner::Zarr(h), GridField::Slice(s)) => h.project_contours(
-                    s.variable,
-                    s.y_dim,
-                    s.x_dim,
-                    s.slice_indices,
-                    options,
-                    interval,
-                ),
+                (Inner::Zarr(h), GridField::Slice(s)) => {
+                    h.project_contours(s.variable, s.y_dim, s.x_dim, h.held(&s)?, options, interval)
+                }
                 (inner, _) => Err(wrong_target(inner, "project_contours")),
             },
             GridTarget::Combined { a, b, op } => match (inner, a, b) {
@@ -2296,9 +2786,9 @@ impl Handle {
                         a.variable,
                         a.y_dim,
                         a.x_dim,
-                        a.slice_indices,
+                        h.store()?.held(&a)?,
                         b.variable,
-                        b.slice_indices,
+                        h.store()?.held(&b)?,
                         op,
                         options,
                         interval,
@@ -2310,9 +2800,9 @@ impl Handle {
                         a.variable,
                         a.y_dim,
                         a.x_dim,
-                        a.slice_indices,
+                        h.held(&a)?,
                         b.variable,
-                        b.slice_indices,
+                        h.held(&b)?,
                         op,
                         options,
                         interval,
@@ -2342,20 +2832,14 @@ impl Handle {
                     s.variable,
                     s.y_dim,
                     s.x_dim,
-                    s.slice_indices,
+                    h.store()?.held(&s)?,
                     options,
                     px,
                     py,
                 ),
-                (Inner::Zarr(h), GridField::Slice(s)) => h.probe(
-                    s.variable,
-                    s.y_dim,
-                    s.x_dim,
-                    s.slice_indices,
-                    options,
-                    px,
-                    py,
-                ),
+                (Inner::Zarr(h), GridField::Slice(s)) => {
+                    h.probe(s.variable, s.y_dim, s.x_dim, h.held(&s)?, options, px, py)
+                }
                 (inner, _) => Err(wrong_target(inner, "probe_pixel")),
             },
             GridTarget::Combined { a, b, op } => match (inner, a, b) {
@@ -2371,9 +2855,9 @@ impl Handle {
                         a.variable,
                         a.y_dim,
                         a.x_dim,
-                        a.slice_indices,
+                        h.store()?.held(&a)?,
                         b.variable,
-                        b.slice_indices,
+                        h.store()?.held(&b)?,
                         op,
                         options,
                         px,
@@ -2386,9 +2870,9 @@ impl Handle {
                         a.variable,
                         a.y_dim,
                         a.x_dim,
-                        a.slice_indices,
+                        h.held(&a)?,
                         b.variable,
-                        b.slice_indices,
+                        h.held(&b)?,
                         op,
                         options,
                         px,
@@ -2408,6 +2892,7 @@ mod tests {
 
     use super::*;
     use crate::netcdf_slice_tests::opts;
+    use fieldglass::Selection;
     use serde_json::json;
 
     const GRIB1: &[u8] =
@@ -2506,8 +2991,28 @@ mod tests {
         (handle, index("sst"), index("ssta"))
     }
 
+    /// A `lat × lon` plane of an ERSST variable: `time` and `lev` have one
+    /// step each, so the selection names neither.
     fn slice(variable: u32) -> serde_json::Value {
-        json!({ "variable": variable, "yDim": 2, "xDim": 3, "sliceIndices": [0, 0, 0, 0] })
+        json!({ "variable": variable, "yDim": 2, "xDim": 3, "selection": {} })
+    }
+
+    /// `indices`, one per axis of `variable`, as the selection naming them,
+    /// the `drawn` axes left out.
+    fn steps(handle: &Handle, variable: u32, drawn: &[u32], indices: &[u32]) -> Selection {
+        let listed = handle.variables().expect("lists");
+        let v = listed.iter().find(|v| v.index == variable).expect("listed");
+        Selection::from_indices(&v.dims, drawn, indices).expect("one index per axis")
+    }
+
+    /// [`steps`] as a host sends it.
+    fn steps_json(
+        handle: &Handle,
+        variable: u32,
+        drawn: &[u32],
+        indices: &[u32],
+    ) -> serde_json::Value {
+        serde_json::to_value(steps(handle, variable, drawn, indices)).expect("serializes")
     }
 
     #[test]
@@ -2538,12 +3043,18 @@ mod tests {
         for band in 0..3u32 {
             let ours = handle
                 .decode_slice(
-                    json!({ "variable": 0, "yDim": 1, "xDim": 2, "sliceIndices": [band, 0, 0] }),
+                    json!({ "variable": 0, "yDim": 1, "xDim": 2, "selection": { "band": { "index": band } } }),
                     None,
                 )
                 .expect("a band decodes");
             let theirs = session
-                .decode_slice(0, 1, 2, &[band, 0, 0], &DecodeOptions::default())
+                .decode_slice(
+                    0,
+                    1,
+                    2,
+                    &Selection::new().with_index("band", band),
+                    &DecodeOptions::default(),
+                )
                 .unwrap();
             assert_eq!((ours.ni, ours.nj), (64, 48));
             assert_eq!(
@@ -2576,7 +3087,7 @@ mod tests {
         assert!(reason.contains("HDF5 filter id 307"), "{reason}");
         let e = handle
             .decode_slice(
-                json!({ "variable": bz["index"], "yDim": 0, "xDim": 1, "sliceIndices": [0, 0] }),
+                json!({ "variable": bz["index"], "yDim": 0, "xDim": 1, "selection": {} }),
                 None,
             )
             .expect_err("refused");
@@ -2623,26 +3134,27 @@ mod tests {
 
     /// The addon's own refusals carry an API code (#1203), the same one the
     /// browser module gives for the same input: a position the file does not
-    /// list, a `sliceIndices` of the wrong length, an axis the variable lacks.
+    /// list, a selection naming an axis the variable lacks, a drawn axis
+    /// or one the variable lacks.
     #[test]
     fn the_addons_own_refusals_carry_an_api_code() {
         let (handle, sst, _) = ersst();
         let slice_of = |value: serde_json::Value| handle.decode_slice(value, None);
         let e = slice_of(slice(99)).expect_err("a variable the file does not list");
         assert_eq!(code(&e), Some("no_such_message"), "{e}");
-        let short = json!({ "variable": sst, "yDim": 2, "xDim": 3, "sliceIndices": [0, 0] });
-        let e = slice_of(short).expect_err("a sliceIndices of the wrong length");
+        let typo = json!({ "variable": sst, "yDim": 2, "xDim": 3, "selection": { "tme": { "index": 0 } } });
+        let e = slice_of(typo).expect_err("a selection naming an axis sst lacks");
         assert_eq!(code(&e), Some("invalid_option"), "{e}");
+        assert!(e.to_string().contains(r#"did you mean "time"?"#), "{e}");
         // An axis the variable lacks, or one axis named twice: the reader
         // refuses these, so the code is whatever `Session` gives the same
         // request, and the two hosts agree on it.
         let session = fieldglass::Session::open(ERSST.to_vec()).expect("opens");
         for (y, x) in [(9, 3), (3, 3)] {
-            let request =
-                json!({ "variable": sst, "yDim": y, "xDim": x, "sliceIndices": [0, 0, 0, 0] });
+            let request = json!({ "variable": sst, "yDim": y, "xDim": x, "selection": {} });
             let e = slice_of(request.clone()).expect_err("a bad axis");
             let theirs = session
-                .decode_slice(sst, y, x, &[0, 0, 0, 0], &DecodeOptions::default())
+                .decode_slice(sst, y, x, &Selection::new(), &DecodeOptions::default())
                 .expect_err("the session refuses it too");
             assert_eq!(code(&e), Some(theirs.code()), "{e}");
             // The map pipeline checks them first, and names the same kind of
@@ -2655,10 +3167,10 @@ mod tests {
         // The map pipeline reaches the same checks by another route.
         let e = handle
             .render_grid(
-                json!({ "variable": sst, "yDim": 2, "xDim": 3, "sliceIndices": [0] }),
+                json!({ "variable": sst, "yDim": 2, "xDim": 3, "selection": { "lat": { "index": 0 } } }),
                 opts("source"),
             )
-            .expect_err("a sliceIndices of the wrong length");
+            .expect_err("a selection naming a drawn axis");
         assert_eq!(code(&e), Some("invalid_option"), "{e}");
     }
 
@@ -2697,6 +3209,32 @@ mod tests {
         assert_eq!(grib.undrawable().unwrap(), json!([]));
     }
 
+    /// `findings` is the session's, as wire data (#2004): a GRIB2 repair
+    /// with its rule, and an empty list on a clean file and on NetCDF.
+    #[test]
+    fn findings_are_the_sessions() {
+        let repaired = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fieldglass-grib2/tests/validator_fixtures/values_count_no_bitmap.grib2"
+        ))
+        .expect("fixture");
+        let found = Handle::from_vec(repaired)
+            .expect("opens")
+            .findings()
+            .unwrap();
+        let found = found.as_array().expect("an array");
+        assert!(
+            found
+                .iter()
+                .any(|f| f["rule"] == "grib2.data.count" && f["action"] == "repaired"),
+            "{found:?}"
+        );
+        let clean = Handle::from_vec(GRIB2.to_vec()).expect("opens");
+        assert_eq!(clean.findings().unwrap(), json!([]));
+        let (netcdf, ..) = ersst();
+        assert_eq!(netcdf.findings().unwrap(), json!([]));
+    }
+
     #[test]
     fn a_target_reads_strictly() {
         assert_eq!(
@@ -2709,7 +3247,7 @@ mod tests {
                 4,
                 2,
                 3,
-                vec![0, 0, 0, 0]
+                Selection::new()
             )))
         );
         assert_eq!(
@@ -2727,7 +3265,9 @@ mod tests {
             json!({ "a": 1, "b": 2 }),
             json!({ "a": 1, "b": 2, "op": "a_minus_b", "c": 3 }),
             json!({ "variable": 0, "yDim": 2, "xDim": 3 }),
-            json!({ "variable": 0, "yDim": 2, "xDim": 3, "sliceIndices": [0], "sliceIndex": 0 }),
+            json!({ "variable": 0, "yDim": 2, "xDim": 3, "selection": {}, "sliceIndex": 0 }),
+            json!({ "variable": 0, "yDim": 2, "xDim": 3, "selection": { "time": 0 } }),
+            json!({ "variable": 0, "yDim": 2, "xDim": 3, "selection": [0, 0, 0, 0] }),
         ] {
             let e = grid_target(bad.clone()).expect_err("refused");
             assert_eq!(code(&e), Some("invalid_option"), "{bad}: {e}");
@@ -2798,36 +3338,47 @@ mod tests {
         assert_ne!(&forward.rgba[..], &backward.rgba[..]);
     }
 
-    /// A `Uint32Array` reaches `serde_json` as an index-keyed object, and is
-    /// read as the array it is, as the browser module reads it. A plain
-    /// `{ "0": 0, … }` is taken the same way on both hosts (#1210).
+    /// The 0.6 `sliceIndices` list is refused naming the `selection` that
+    /// replaced it, as the browser module refuses it, whatever it holds: a
+    /// plain array, or the index-keyed object napi hands a `Uint32Array` over
+    /// as (#1075).
     #[test]
-    fn a_typed_array_of_slice_indices_reads_as_its_array() {
-        let as_napi_hands_it = json!({
-            "variable": 4, "yDim": 2, "xDim": 3,
-            "sliceIndices": { "0": 0, "1": 1, "2": 0, "3": 0 },
-        });
+    fn the_slice_indices_of_0_6_are_refused_naming_selection() {
+        let want =
+            "the option \"sliceIndices\" was replaced by \"selection\" and is no longer read";
+        for indices in [
+            json!([0, 0, 0, 0]),
+            json!({ "0": 0, "1": 1, "2": 0, "3": 0 }),
+        ] {
+            let e = grid_target(
+                json!({ "variable": 4, "yDim": 2, "xDim": 3, "sliceIndices": indices }),
+            )
+            .expect_err("refused");
+            assert_eq!(code(&e), Some("invalid_option"), "{e}");
+            assert_eq!(e.api().map(|a| a.message()).as_deref(), Some(want));
+            let e = read_request::<LineRequest>(
+                json!({ "variable": 4, "alongDim": 0, "sliceIndices": indices }),
+                "line",
+            )
+            .expect_err("refused");
+            assert_eq!(e.api().map(|a| a.message()).as_deref(), Some(want));
+        }
+        // A selection by name reads as the request it names.
         assert_eq!(
-            grid_target(as_napi_hands_it).unwrap(),
+            grid_target(json!({
+                "variable": 4, "yDim": 2, "xDim": 3,
+                "selection": { "time": { "index": 1 }, "lev": { "value": 0.0 } },
+            }))
+            .unwrap(),
             GridTarget::One(GridField::Slice(SliceRequest::new(
                 4,
                 2,
                 3,
-                vec![0, 1, 0, 0]
+                Selection::new()
+                    .with_index("time", 1)
+                    .with_value("lev", 0.0)
             )))
         );
-        // An object that is not index-keyed is still refused.
-        let e = grid_target(json!({
-            "variable": 4, "yDim": 2, "xDim": 3, "sliceIndices": { "time": 0 },
-        }))
-        .expect_err("refused");
-        assert_eq!(code(&e), Some("invalid_option"), "{e}");
-        // So is one with a gap, as on the browser module (#1210).
-        let e = grid_target(json!({
-            "variable": 4, "yDim": 2, "xDim": 3, "sliceIndices": { "0": 0, "2": 0 },
-        }))
-        .expect_err("refused");
-        assert_eq!(code(&e), Some("invalid_option"), "{e}");
     }
 
     /// The listing is the API's own, numbered by position as `Session` numbers
@@ -2840,7 +3391,7 @@ mod tests {
         let past = u32::try_from(session.variables().len()).unwrap();
         let e = handle
             .decode_slice(
-                json!({ "variable": past, "yDim": 2, "xDim": 3, "sliceIndices": [0, 0, 0, 0] }),
+                json!({ "variable": past, "yDim": 2, "xDim": 3, "selection": {} }),
                 None,
             )
             .expect_err("past the list");
@@ -3036,7 +3587,7 @@ mod tests {
                 serde_json::json!({
                     "variable": tas.index,
                     "alongDim": 0,
-                    "sliceIndices": [0, 1, 1],
+                    "selection": steps_json(&handle, tas.index, &[0], &[0, 1, 1]),
                 }),
                 None,
             )
@@ -3066,7 +3617,7 @@ mod tests {
                     serde_json::json!({
                         "variable": index,
                         "alongDim": 0,
-                        "sliceIndices": [0, 0, 0],
+                        "selection": steps_json(&handle, index, &[0], &[0, 0, 0]),
                     }),
                     None,
                 )
@@ -3104,7 +3655,12 @@ mod tests {
             "variable": v.index,
             "yDim": v.default_y_dim,
             "xDim": v.default_x_dim,
-            "sliceIndices": vec![0; v.dims.len()],
+            "selection": steps_json(
+                &handle,
+                v.index,
+                &[v.default_y_dim, v.default_x_dim],
+                &vec![0; v.dims.len()],
+            ),
         });
         let err = handle
             .render_grid(target, opts("source"))
@@ -3133,10 +3689,10 @@ mod tests {
         );
         for v in &listed {
             let (y, x) = (v.default_y_dim, v.default_x_dim);
-            let indices = vec![0; v.dims.len()];
+            let indices = steps(&handle, v.index, &[y, x], &vec![0; v.dims.len()]);
             let ours = handle
                 .decode_slice(
-                    json!({ "variable": v.index, "yDim": y, "xDim": x, "sliceIndices": indices }),
+                    json!({ "variable": v.index, "yDim": y, "xDim": x, "selection": indices }),
                     Some(json!({ "dtype": "f64" })),
                 )
                 .unwrap_or_else(|e| panic!("{}: {e}", v.name));
@@ -3161,7 +3717,7 @@ mod tests {
     #[test]
     fn two_slices_on_different_axes_are_not_combined() {
         let (handle, sst, _) = ersst();
-        let other = json!({ "variable": sst, "yDim": 3, "xDim": 2, "sliceIndices": [0, 0, 0, 0] });
+        let other = json!({ "variable": sst, "yDim": 3, "xDim": 2, "selection": {} });
         let e = handle
             .render_grid(
                 json!({ "a": slice(sst), "b": other, "op": "a_plus_b" }),
@@ -3295,7 +3851,7 @@ mod tests {
     /// `sst` less `ssta` along latitude row `j`, from the two single lines.
     fn row_difference(handle: &Handle, sst: u32, ssta: u32, j: u32) -> Vec<Option<f64>> {
         let row = |variable: u32| {
-            let line = json!({ "variable": variable, "alongDim": 3, "sliceIndices": [0, 0, j, 0] });
+            let line = json!({ "variable": variable, "alongDim": 3, "selection": { "lat": { "index": j } } });
             points(&handle.decode_line(line, None).expect("a row"))
         };
         row(sst)
@@ -3311,7 +3867,7 @@ mod tests {
     #[test]
     fn a_combined_line_and_zonal_mean_read_the_combined_map() {
         let (handle, sst, ssta) = ersst();
-        let line = |variable: u32, j: u32| json!({ "variable": variable, "alongDim": 3, "sliceIndices": [0, 0, j, 0] });
+        let line = |variable: u32, j: u32| json!({ "variable": variable, "alongDim": 3, "selection": { "lat": { "index": j } } });
         let combined = handle
             .decode_line_combined(
                 json!({ "a": line(sst, 40), "b": line(ssta, 40), "op": "a_minus_b", "readB": "along" }),
@@ -3379,7 +3935,10 @@ mod tests {
             let (t, a) = (index(handle, "t"), index(handle, "a"));
             let mut out = Vec::new();
             for (along, at) in [(1u32, [2u32, 0u32]), (0, [0, 3])] {
-                let line = |variable: u32| json!({ "variable": variable, "alongDim": along, "sliceIndices": at });
+                let line = |variable: u32| json!({ "variable": variable, "alongDim": along, "selection": steps_json(handle, variable, &[along], &at) });
+                // A held B reads one cell, so its selection names every axis,
+                // the one A reads along included (#1075).
+                let cell = |variable: u32| json!({ "variable": variable, "alongDim": along, "selection": steps_json(handle, variable, &[], &at) });
                 let combined = handle
                     .decode_line_combined(
                         json!({ "a": line(t), "b": line(a), "op": "a_minus_b", "readB": "along" }),
@@ -3401,7 +3960,7 @@ mod tests {
                 // point of its line at its own entry for the axis.
                 let held = handle
                     .decode_line_combined(
-                        json!({ "a": line(t), "b": line(a), "op": "a_minus_b", "readB": "held" }),
+                        json!({ "a": line(t), "b": cell(a), "op": "a_minus_b", "readB": "held" }),
                         None,
                     )
                     .expect("the held combined line");
@@ -3414,7 +3973,7 @@ mod tests {
                 assert_eq!(points(&held), want, "held, along {along}");
                 out.push(points(&held));
             }
-            let slice = |variable: u32| json!({ "variable": variable, "yDim": 0, "xDim": 1, "sliceIndices": [0, 0] });
+            let slice = |variable: u32| json!({ "variable": variable, "yDim": 0, "xDim": 1, "selection": {} });
             let zonal = handle
                 .zonal_mean(json!({ "a": slice(t), "b": slice(a), "op": "a_minus_b" }))
                 .expect("the combined zonal mean");
@@ -3471,7 +4030,7 @@ mod tests {
         assert!(render.to_string().contains("different grids"), "{render}");
 
         let (handle, sst, _) = ersst();
-        let other = json!({ "variable": sst, "yDim": 3, "xDim": 2, "sliceIndices": [0, 0, 0, 0] });
+        let other = json!({ "variable": sst, "yDim": 3, "xDim": 2, "selection": {} });
         let e = handle
             .zonal_mean(json!({ "a": slice(sst), "b": other, "op": "a_minus_b" }))
             .expect_err("two slices on other axes");
@@ -3495,12 +4054,17 @@ mod tests {
             .find(|v| v.name == "temperature")
             .map(|v| v.index)
             .expect("listed");
-        let line = |at: [u32; 3]| json!({ "variable": t, "alongDim": 0, "sliceIndices": at });
+        let line = |at: [u32; 3]| json!({ "variable": t, "alongDim": 0, "selection": steps_json(&handle, t, &[0], &at) });
+        // A held B names every axis, the one A reads along included (#1075).
+        let b = |read_b: &str, at: [u32; 3]| {
+            let drawn: &[u32] = if read_b == "held" { &[] } else { &[0] };
+            json!({ "variable": t, "alongDim": 0, "selection": steps_json(&handle, t, drawn, &at) })
+        };
         let combined = |read_b: &str| {
             points(
                 &handle
                     .decode_line_combined(
-                        json!({ "a": line([1, 1, 2]), "b": line([0, 1, 2]), "op": "a_minus_b", "readB": read_b }),
+                        json!({ "a": line([1, 1, 2]), "b": b(read_b, [0, 1, 2]), "op": "a_minus_b", "readB": read_b }),
                         None,
                     )
                     .expect("the line"),
@@ -3553,7 +4117,16 @@ mod tests {
     #[test]
     fn a_combined_line_reads_strictly() {
         let (handle, sst, ssta) = ersst();
-        let line = |variable: u32, along: u32| json!({ "variable": variable, "alongDim": along, "sliceIndices": [0, 0, 0, 0] });
+        // The held horizontal axis named, so each line is refused for the
+        // fault it is written to have.
+        let held = |along: u32| {
+            if along == 3 {
+                json!({ "lat": { "index": 0 } })
+            } else {
+                json!({ "lon": { "index": 0 } })
+            }
+        };
+        let line = |variable: u32, along: u32| json!({ "variable": variable, "alongDim": along, "selection": held(along) });
         for bad in [
             line(sst, 3),
             json!({ "a": line(sst, 3), "b": line(ssta, 3), "readB": "along" }),
@@ -3857,9 +4430,7 @@ mod tests {
         let e = grib
             .project_vectors(
                 VectorPair {
-                    over: Some(
-                        json!({ "variable": 0, "yDim": 0, "xDim": 1, "sliceIndices": [0, 0] }),
-                    ),
+                    over: Some(json!({ "variable": 0, "yDim": 0, "xDim": 1, "selection": {} })),
                     ..pair(None)
                 },
                 opts("source"),
@@ -4012,7 +4583,8 @@ mod tests {
                 .map(|v| v.index)
                 .expect("listed")
         };
-        let slice = |name: &str| json!({ "variable": at(name), "yDim": 0, "xDim": 1, "sliceIndices": [0, 0] });
+        let slice =
+            |name: &str| json!({ "variable": at(name), "yDim": 0, "xDim": 1, "selection": {} });
         let draw = |u: &str, v: &str, frame: Option<&str>| {
             handle.project_vectors(
                 VectorPair {
@@ -4028,6 +4600,29 @@ mod tests {
         let grid = draw("gx", "gy", None).expect("x_wind and y_wind");
         assert_eq!(grid.pairing, "recognized");
         assert_eq!(grid.component_frame, "grid_relative");
+        // `gx` is +10 and `gy` 0, so every arrow runs along the grid's +x: on
+        // the source view, which paints cell `(i, j)` at pixel `(i, j)`,
+        // straight to the right. The fixture's `y` ascends, which drew them
+        // to the left (#2197).
+        let xy = grid.xy.to_vec();
+        let mut at = 0;
+        for &n in grid.seg_lengths.to_vec().iter() {
+            let (tail, tip) = (
+                (xy[at * 2], xy[at * 2 + 1]),
+                (xy[at * 2 + 2], xy[at * 2 + 3]),
+            );
+            assert!(
+                tip.0 - tail.0 > 10.0 * (tip.1 - tail.1).abs(),
+                "an x_wind arrow runs along +x: {tail:?} → {tip:?}"
+            );
+            at += n as usize;
+        }
+        assert!(at > 0, "arrows are drawn");
+        // A calm step of the pair draws nothing and still states its frame
+        // (#2200).
+        let calm = draw("gy", "gy", None).expect("a calm x/y pair");
+        assert!(calm.seg_lengths.is_empty(), "nothing to draw");
+        assert_eq!(calm.component_frame, "grid_relative");
         let asked = draw("gx", "gy", Some("grid_relative")).expect("asked grid-relative");
         assert_eq!(
             grid.xy.to_vec(),
@@ -4091,7 +4686,8 @@ mod tests {
                 .map(|v| v.index)
                 .expect("listed")
         };
-        let slice = |name: &str| json!({ "variable": at(name), "yDim": 0, "xDim": 1, "sliceIndices": [0, 0] });
+        let slice =
+            |name: &str| json!({ "variable": at(name), "yDim": 0, "xDim": 1, "selection": {} });
         let pair = |u: &str, v: &str, over: Option<&str>| VectorPair {
             u: slice(u),
             v: slice(v),
@@ -4159,6 +4755,179 @@ mod tests {
         );
     }
 
+    /// The frame of a pair no `standard_name` plainly states (#2199): WRF's
+    /// `U10` and `V10` are drawn along the model grid, and a cfgrib file's
+    /// `GRIB_uvRelativeToGrid = 1` is followed over its `eastward_wind`. Each
+    /// says so in `frameNote`, and `frameBasis` stays the file's when a frame
+    /// is asked for. Before #2199 both were drawn as east and north.
+    #[test]
+    fn a_frame_no_standard_name_states_is_read_and_said() {
+        const WRF: &[u8] =
+            include_bytes!("../../fieldglass-netcdf/tests/fixtures/wrf_lambert_winds.nc");
+        const CFGRIB: &[u8] =
+            include_bytes!("../../fieldglass-netcdf/tests/fixtures/cfgrib_lambert_winds.nc");
+        for (bytes, (u, v), axes, basis, said) in [
+            (
+                WRF,
+                ("U10", "V10"),
+                (1, 2),
+                "convention",
+                "WRF writes its winds",
+            ),
+            (
+                CFGRIB,
+                ("u10", "v10"),
+                (0, 1),
+                "repaired",
+                "GRIB_uvRelativeToGrid says along the grid's axes",
+            ),
+        ] {
+            let handle = Handle::from_vec(bytes.to_vec()).expect("opens");
+            let listed = handle.variables().expect("lists");
+            let at = |name: &str| {
+                listed
+                    .iter()
+                    .find(|var| var.name == name)
+                    .map(|var| var.index)
+                    .expect("listed")
+            };
+            let slice = |name: &str| json!({ "variable": at(name), "yDim": axes.0, "xDim": axes.1, "selection": {} });
+            let draw = |frame: Option<&str>| {
+                handle
+                    .project_vectors(
+                        VectorPair {
+                            u: slice(u),
+                            v: slice(v),
+                            over: Some(slice(u)),
+                            spacing: Some(1),
+                            component_frame: frame.map(str::to_string),
+                        },
+                        opts("source"),
+                    )
+                    .expect("arrows")
+            };
+            let own = draw(None);
+            assert_eq!(own.component_frame, "grid_relative", "{u}");
+            assert_eq!(own.frame_basis, basis, "{u}");
+            let note = own.frame_note.clone().expect("a note");
+            assert!(note.contains(said), "{note}");
+            assert!(
+                note.ends_with("u and v are read along the grid's axes and turned to true north."),
+                "{note}"
+            );
+            let grid = draw(Some("grid_relative"));
+            assert_eq!(
+                own.xy.to_vec(),
+                grid.xy.to_vec(),
+                "{u}: drawn along the grid"
+            );
+            let earth = draw(Some("earth_relative"));
+            assert_ne!(
+                own.xy.to_vec(),
+                earth.xy.to_vec(),
+                "{u}: not east and north"
+            );
+            assert_eq!(earth.component_frame, "earth_relative");
+            assert_eq!(earth.frame_basis, basis, "the file's, whatever was asked");
+            // Asked for, a frame the file only infers needs no note; a repair
+            // is still said.
+            match basis {
+                "convention" => assert_eq!(earth.frame_note, None),
+                _ => assert!(
+                    earth
+                        .frame_note
+                        .as_deref()
+                        .is_some_and(|n| n.ends_with("drawn as east and north, as asked.")),
+                    "{:?}",
+                    earth.frame_note
+                ),
+            }
+        }
+    }
+
+    /// A Zarr store's `GRIB_uvRelativeToGrid`, a JSON number in `.zattrs`, is
+    /// read as a NetCDF file's is (#2199). The grid is latitude/longitude, so
+    /// the two frames draw alike and nothing is said.
+    #[test]
+    fn a_stores_grib_flag_is_read_and_a_lat_lon_grid_says_nothing() {
+        let store = UvStore::new(
+            "frame_flag",
+            &[
+                ("u10", Some("eastward_wind")),
+                ("v10", Some("northward_wind")),
+                ("up", None),
+                ("vp", None),
+            ],
+        );
+        for name in ["u10", "v10"] {
+            let path = store.0.join(name).join(".zattrs");
+            let mut attrs: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("JSON");
+            attrs["GRIB_uvRelativeToGrid"] = 1.into();
+            std::fs::write(&path, attrs.to_string()).expect("written");
+        }
+        let handle = store.open();
+        let listed = handle.variables().expect("lists");
+        let at = |name: &str| {
+            listed
+                .iter()
+                .find(|var| var.name == name)
+                .map(|var| var.index)
+                .expect("listed")
+        };
+        let slice =
+            |name: &str| json!({ "variable": at(name), "yDim": 0, "xDim": 1, "selection": {} });
+        let draw = |u: &str, v: &str| {
+            handle
+                .project_vectors(
+                    VectorPair {
+                        u: slice(u),
+                        v: slice(v),
+                        over: None,
+                        spacing: Some(1),
+                        component_frame: None,
+                    },
+                    opts("source"),
+                )
+                .expect("arrows")
+        };
+        let flagged = draw("u10", "v10");
+        assert_eq!(flagged.component_frame, "grid_relative");
+        assert_eq!(flagged.frame_basis, "repaired");
+        assert_eq!(
+            flagged.frame_note, None,
+            "a lat/lon grid's frames draw alike"
+        );
+        let plain = draw("up", "vp");
+        assert_eq!(plain.component_frame, "earth_relative");
+        assert_eq!(plain.frame_basis, "unstated");
+        assert_eq!(plain.frame_note, None);
+    }
+
+    /// `frameBasis` is declared as a union of `fieldglass::FrameBasis`'s
+    /// wire spellings, each of them.
+    #[test]
+    fn frame_basis_is_declared_with_every_spelling() {
+        let source = include_str!("lib.rs");
+        let start = source
+            .find("pub frame_basis: String")
+            .expect("ProjectedVectors::frame_basis");
+        let declared = source[..start]
+            .rfind("#[napi(ts_type = ")
+            .map(|at| &source[at..start])
+            .expect("a ts_type");
+        let spellings: Vec<&str> = fieldglass::FrameBasis::ALL
+            .iter()
+            .map(|b| b.as_str())
+            .collect();
+        let union = spellings
+            .iter()
+            .map(|s| format!(r#"\"{s}\""#))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        assert!(declared.contains(&union), "{declared} declares {union}");
+    }
+
     #[test]
     fn a_closed_handle_refuses_dimensions_and_vector_pairing() {
         let handle = Handle::from_vec(UV_GRIB2.to_vec()).expect("opens");
@@ -4169,6 +4938,56 @@ mod tests {
             handle.vector_mismatch(0, 1).expect_err("closed"),
         ] {
             assert_eq!(code(&e), Some("closed"), "{e}");
+        }
+    }
+
+    /// BUFR's calls on a NetCDF file are refused as `Session` refuses them on
+    /// a container of variables (#1997), with the same `called` and `instead`,
+    /// whether or not the file's store opened: one whose session refused it
+    /// still answers `wrong_addressing`, not the store's own error.
+    #[test]
+    fn a_feature_call_on_a_netcdf_file_is_wrong_addressing_with_or_without_its_store() {
+        let mut storeless = NetcdfFile::from_vec(ERSST.to_vec()).expect("opens");
+        storeless.store = Err(Error::invalid_option("a store this test refused"));
+        let handles = [
+            Handle::from_vec(ERSST.to_vec()).expect("opens"),
+            Handle {
+                inner: shared(Inner::Netcdf(Box::new(storeless))),
+            },
+        ];
+        for (which, handle) in handles.iter().enumerate() {
+            let request = json!({ "element": { "descriptor": 12101, "rank": 1 } });
+            let refusals = [
+                (
+                    "report_messages",
+                    Some("variables"),
+                    handle.report_messages(),
+                ),
+                ("report", Some("decode_slice"), handle.report(0, 0)),
+                (
+                    "report_elements",
+                    Some("variables"),
+                    handle.report_elements(),
+                ),
+                ("feature_types", None, handle.feature_types()),
+                ("points", Some("decode_slice"), handle.points(request)),
+            ];
+            for (called, instead, result) in refusals {
+                let e = result.expect_err(called);
+                match e.api() {
+                    Some(Error::WrongAddressing {
+                        expected,
+                        called: said,
+                        instead: told,
+                        ..
+                    }) => {
+                        assert_eq!(expected, "variables", "{which} {called}");
+                        assert_eq!(said, called, "{which}");
+                        assert_eq!(told.as_deref(), instead, "{which} {called}");
+                    }
+                    other => panic!("{which} {called}: {other:?}"),
+                }
+            }
         }
     }
 }

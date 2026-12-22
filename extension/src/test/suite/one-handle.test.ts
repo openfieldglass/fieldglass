@@ -18,8 +18,8 @@ import {
   type RenderOptions,
   type VectorPair,
 } from "../../native";
-import type { DecodeOptions } from "../../api.generated";
-import { listVariables } from "../../provider";
+import type { DecodeOptions, Selection } from "../../api.generated";
+import { listVariables, sliceOf } from "../../provider";
 
 const EXT_ID = "fieldglass.fieldglass";
 
@@ -119,19 +119,27 @@ suite("One handle for every container (#1073)", () => {
     const native = addon();
     const netcdf = native.open(fixture("ersst_v5_187001_cdf1.nc"));
     const sst = netcdf.variables()[0];
-    const at = (variable: number, sliceIndices: number[]) => ({
+    const at = (variable: number, selection: Selection) => ({
       variable,
       yDim: 2,
       xDim: 3,
-      sliceIndices,
+      selection,
     });
     // A position the file does not list, as the browser package gives it.
-    assert.strictEqual(codeOf(() => netcdf.decodeSlice(at(99, [0, 0, 0, 0]))), "no_such_message");
-    // A sliceIndices of the wrong length.
-    assert.strictEqual(codeOf(() => netcdf.decodeSlice(at(sst.index, [0, 0]))), "invalid_option");
+    assert.strictEqual(codeOf(() => netcdf.decodeSlice(at(99, {}))), "no_such_message");
+    // A selection naming an axis sst does not have, or one the slice draws
+    // (#1075).
+    assert.strictEqual(codeOf(() => netcdf.decodeSlice(at(sst.index, { tme: { index: 0 } }))), "invalid_option");
     assert.strictEqual(
-      codeOf(() => netcdf.renderGrid(at(sst.index, [0]), { projection: "source", resampling: "nearest", orientation: "north_up" })),
+      codeOf(() => netcdf.renderGrid(at(sst.index, { lat: { index: 0 } }), { projection: "source", resampling: "nearest", orientation: "north_up" })),
       "invalid_option",
+    );
+    // The 0.6 list of one index per axis, refused naming what replaced it.
+    assert.throws(
+      () => netcdf.decodeSlice({ variable: sst.index, yDim: 2, xDim: 3, sliceIndices: [0, 0, 0, 0] } as never),
+      (e: Error & { code?: string }) =>
+        e.code === "invalid_option" &&
+        e.message.includes('the option "sliceIndices" was replaced by "selection" and is no longer read'),
     );
     // A color table that does not parse.
     assert.strictEqual(codeOf(() => native.parseColorTable("0 red 1 blue\n2 red 3 blue\n")), "invalid_option");
@@ -212,7 +220,7 @@ suite("One handle for every container (#1073)", () => {
     );
     // A combined line's boolean `holdB` is refused naming `readB`.
     const sst = netcdf.variables()[0];
-    const line = { variable: sst.index, alongDim: 3, sliceIndices: [0, 0, 0, 0] };
+    const line = { variable: sst.index, alongDim: 3, selection: { lat: { index: 0 } } };
     assert.strictEqual(
       refusal(() =>
         netcdf.decodeLineCombined({ a: line, b: line, op: "a_minus_b", holdB: false } as unknown as CombinedLines),
@@ -235,7 +243,7 @@ suite("One handle for every container (#1073)", () => {
     const grib = native.open(fixture("regular_latlon_surface.grib2"));
     const netcdf = native.open(fixture("ersst_v5_187001_cdf1.nc"));
     const sst = netcdf.variables()[0];
-    const slice = { variable: sst.index, yDim: 2, xDim: 3, sliceIndices: [0, 0, 0, 0] };
+    const slice = { variable: sst.index, yDim: 2, xDim: 3, selection: {} };
     assert.strictEqual(codeOf(() => netcdf.decode(0)), "wrong_addressing");
     assert.strictEqual(codeOf(() => netcdf.message(0)), "wrong_addressing");
     assert.strictEqual(codeOf(() => grib.decodeSlice(slice)), "wrong_addressing");
@@ -353,21 +361,16 @@ suite("One handle for every container (#1073)", () => {
     const netcdf = native.open(fixture("ersst_v5_187001_cdf1.nc"));
     const sst = netcdf.variables()[0];
     const slice = netcdf.decodeSlice(
-      { variable: sst.index, yDim: 2, xDim: 3, sliceIndices: [0, 0, 0, 0] },
+      { variable: sst.index, yDim: 2, xDim: 3, selection: {} },
       { dtype: "f64" },
     );
     assert.deepStrictEqual([slice.ni, slice.nj], [180, 89]);
     assert.ok(slice.stats.validCount > 0);
-    // A typed array of slice indices reads as the array it holds, as the
-    // browser package reads one.
-    const typed = netcdf.decodeSlice({
-      variable: sst.index,
-      yDim: 2,
-      xDim: 3,
-      sliceIndices: new Uint32Array([0, 0, 0, 0]),
-    });
-    const plain = netcdf.decodeSlice({ variable: sst.index, yDim: 2, xDim: 3, sliceIndices: [0, 0, 0, 0] });
-    assert.deepStrictEqual(Array.from(typed.values), Array.from(plain.values));
+    // A step picked by its coordinate value is the step at its index: `lev`
+    // has one level, at 0 (#1075).
+    const byValue = netcdf.decodeSlice({ variable: sst.index, yDim: 2, xDim: 3, selection: { lev: { value: 0 } } });
+    const plain = netcdf.decodeSlice(sliceOf({ variableIndex: sst.index, yDim: 2, xDim: 3, sliceIndices: [0, 0, 0, 0] }, netcdf.variables()));
+    assert.deepStrictEqual(Array.from(byValue.values), Array.from(plain.values));
     assert.strictEqual(
       codeOf(() => netcdf.decodeSlice({ variable: sst.index, yDim: 2, xDim: 3, sliceIndex: [0] } as never)),
       "invalid_option",
@@ -389,12 +392,12 @@ suite("One handle for every container (#1073)", () => {
       variable: sst.index,
       yDim: 2,
       xDim: 3,
-      sliceIndices: [0, 0, 0, 0],
+      selection: {},
     };
     const line = {
       variable: sst.index,
       alongDim: 3,
-      sliceIndices: [0, 0, 0, 0],
+      selection: { lat: { index: 0 } },
     };
     const combined = {
       a: line,
@@ -519,7 +522,7 @@ suite("One handle for every container (#1073)", () => {
       variable: sst.index,
       yDim: 2,
       xDim: 3,
-      sliceIndices: [0, 0, 0, 0],
+      selection: {},
     };
     const lines = {
       latlon: new Float64Array(0),
@@ -585,17 +588,15 @@ suite("One handle for every container (#1073)", () => {
       variable: sst.index,
       yDim: 2,
       xDim: 3,
-      sliceIndices: [0, 0, 0, 0],
+      selection: {},
     };
     const zarr = native.openStore(storePath("cf_v3"));
     const t = zarr.variables().find((v) => v.name === "t");
     assert.ok(t && t.detectedYDim != null && t.detectedXDim != null, "the store's t has axes");
-    const zarrSlice = {
-      variable: t.index,
-      yDim: t.detectedYDim,
-      xDim: t.detectedXDim,
-      sliceIndices: t.dims.map(() => 0),
-    };
+    const zarrSlice = sliceOf(
+      { variableIndex: t.index, yDim: t.detectedYDim, xDim: t.detectedXDim, sliceIndices: t.dims.map(() => 0) },
+      zarr.variables(),
+    );
     const cases: [string, Handle, number | typeof slice][] = [
       ["grib1", native.open(fixture("cmc_wind_300_2010052400_p012.grib")), 0],
       ["grib2", native.open(fixture("regular_latlon_surface.grib2")), 0],
@@ -634,12 +635,12 @@ suite("One handle for every container (#1073)", () => {
       variable: sst.index,
       yDim: 2,
       xDim: 3,
-      sliceIndices: [0, 0, 0, 0],
+      selection: {},
     };
     const line = {
       variable: sst.index,
       alongDim: 3,
-      sliceIndices: [0, 0, 0, 0],
+      selection: { lat: { index: 0 } },
     };
     const combined = {
       a: line,

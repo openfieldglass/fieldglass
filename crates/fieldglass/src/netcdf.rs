@@ -30,7 +30,7 @@
 //! [`Session`]: crate::Session
 //! [`Session::variables`]: crate::Session::variables
 //! [`Session::decode_slice`]: crate::Session::decode_slice
-//! [ADR-0006]: https://github.com/D0ubleD0uble/fieldglass/blob/master/docs/decisions/0006-one-umbrella-crate-and-host-bindings-over-it.md
+//! [ADR-0006]: https://github.com/openfieldglass/fieldglass/blob/master/docs/decisions/0006-one-umbrella-crate-and-host-bindings-over-it.md
 
 /// One 2-D plane cut out of a decoded variable. `fieldglass-netcdf` no longer
 /// re-exports this core helper (#1076), so it comes from `fieldglass-core`.

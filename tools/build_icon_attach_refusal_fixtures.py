@@ -19,7 +19,6 @@ constant one would be refused `decode` before that).
 | --- | --- | --- |
 | `icon_d2_clat_other_grid.grib2` | CLAT, last byte of `uuidOfHGrid` flipped | `invalid_option`: matches no field |
 | `icon_d2_clat_twice.grib2` | CLAT, twice | `invalid_option`: one half twice |
-| `icon_d2_clat_ecmwf.grib2` | CLAT, originating center 98 (ECMWF) | `unsupported`: not DWD's |
 | `icon_d2_coordinates_constant.grib2` | CLAT and CLON | `decode`: one place for every point |
 | `icon_d2_clat_other_values.grib2` | CLAT, 10° N at one bit a value | `invalid_option`: after the real CLAT, other values for it (#1987) |
 
@@ -46,8 +45,6 @@ OUT = HERE / "crates" / "fieldglass" / "tests" / "fixtures"
 CLAT = ("icon_d2_clat.grib2", "a7e17bc1f8ca17b4900711ee1113e6a18acc36cf6e4e912d305731c3c7b5207c")
 CLON = ("icon_d2_clon.grib2", "2768ea5003690f5105497a392ee4366b808ed8c5d7a0cb74c980cc995c79a86c")
 
-#: §1 octets 6-7: the originating center.
-CENTER_AT = 5
 #: §3.101 octets 20-35: `uuidOfHGrid`.
 UUID_AT = 19
 
@@ -78,12 +75,9 @@ def sections(message: bytes) -> dict[int, bytes]:
     return out
 
 
-def constant(source: bytes, *, center: int | None = None, flip_uuid: bool = False) -> bytes:
+def constant(source: bytes, *, flip_uuid: bool = False) -> bytes:
     """`source` with §5 to §7 replaced by one zero-bit constant."""
     parts = sections(source)
-    s1 = bytearray(parts[1])
-    if center is not None:
-        s1[CENTER_AT : CENTER_AT + 2] = struct.pack(">H", center)
     s3 = bytearray(parts[3])
     if struct.unpack(">H", s3[12:14])[0] != 101:
         raise SystemExit("not grid template 3.101")
@@ -95,7 +89,7 @@ def constant(source: bytes, *, center: int | None = None, flip_uuid: bool = Fals
     s5 = struct.pack(">IBIHfhhBB", 21, 5, points, 0, 0.0, 0, 0, 0, 0)
     s6 = struct.pack(">IBB", 6, 6, 255)
     s7 = struct.pack(">IB", 5, 7)
-    body = bytes(s1) + parts[2] + bytes(s3) + parts[4] + s5 + s6 + s7 + b"7777"
+    body = parts[1] + parts[2] + bytes(s3) + parts[4] + s5 + s6 + s7 + b"7777"
     total = 16 + len(body)
     return source[:8] + struct.pack(">Q", total) + body
 
@@ -129,7 +123,6 @@ def main() -> int:
     clon = read_pinned(*CLON)
     write("icon_d2_clat_other_grid.grib2", constant(clat, flip_uuid=True))
     write("icon_d2_clat_twice.grib2", constant(clat) * 2)
-    write("icon_d2_clat_ecmwf.grib2", constant(clat, center=98))
     write("icon_d2_coordinates_constant.grib2", constant(clat) + constant(clon))
     write("icon_d2_clat_other_values.grib2", one_bit(clat, 10.0))
     return 0

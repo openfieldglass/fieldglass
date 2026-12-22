@@ -14,12 +14,7 @@
 use fieldglass_core::bytes::ByteSource;
 #[cfg(feature = "zarr")]
 use fieldglass_core::bytes::ObjectSource;
-#[cfg(any(
-    feature = "grib1",
-    feature = "grib2",
-    feature = "netcdf",
-    feature = "geotiff"
-))]
+#[cfg(any(feature = "grib1", feature = "grib2"))]
 use fieldglass_core::bytes::read_head;
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 use fieldglass_core::units::normalize_table_units;
@@ -28,7 +23,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use fieldglass_core::cf::SlicePlacement;
-use fieldglass_core::{Format as CoreFormat, GridGeometry, GridIndex, detect_from_bytes};
+use fieldglass_core::{Format as CoreFormat, GridGeometry, GridIndex};
 #[cfg(feature = "render")]
 use fieldglass_core::{LonLatBox, Resampling, SourceGrid, TargetRaster, colormap::Palette, warp};
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
@@ -175,7 +170,7 @@ crate::vocabulary::with_setters!(DisplayDecodeOptions {
 });
 
 /// Which slice of a variable a host asks for: the variable, its two image axes,
-/// and a position on every axis (#1073).
+/// and the step on every other axis (#1073, #1075).
 ///
 /// What a JavaScript host's `decodeSlice` takes as one object, where
 /// [`Session::decode_slice`] takes the same four as arguments. The object is
@@ -185,13 +180,14 @@ crate::vocabulary::with_setters!(DisplayDecodeOptions {
 ///
 /// `variable` is a position in `variables()` on every host: the list
 /// [`Session::variables`] returns. `y_dim` and `x_dim` are
-/// positions in that variable's axes, and `slice_indices` holds **one entry per
-/// axis** in the same order, the two image axes ignored rather than absent.
+/// positions in that variable's axes, and `selection` holds every other axis
+/// at a step, by its name, as [`Selection`] says.
 ///
 /// **On the wire** it is a camelCase object. Every key is required and an
-/// unknown one is refused: a misspelt `sliceIndex` dropped silently would
-/// decode the first time step and label it the one asked for.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// unknown one is refused: a misspelt `selecton` dropped silently would
+/// decode the first time step and label it the one asked for. The
+/// `sliceIndices` list of 0.6 is refused naming `selection`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename_all = "camelCase"))]
@@ -203,35 +199,33 @@ pub struct SliceRequest {
     pub y_dim: u32,
     /// Which of its axes runs across the columns.
     pub x_dim: u32,
-    /// A position on every axis of the variable, in its declared order, the two
-    /// image axes ignored. A JavaScript host also takes a `Uint32Array`.
-    #[cfg_attr(feature = "schema", schemars(extend("x-fieldglass-typed-array" = "Uint32Array")))]
-    pub slice_indices: Vec<u32>,
+    /// The step on every other axis, by the axis's name (#1075).
+    pub selection: Selection,
 }
 
 impl SliceRequest {
     /// A request, from its parts. A constructor for the reason
     /// [`DecodeOptions::new`] gives.
     #[must_use]
-    pub fn new(variable: u32, y_dim: u32, x_dim: u32, slice_indices: Vec<u32>) -> Self {
+    pub fn new(variable: u32, y_dim: u32, x_dim: u32, selection: Selection) -> Self {
         Self {
             variable,
             y_dim,
             x_dim,
-            slice_indices,
+            selection,
         }
     }
 }
 
 /// Which line through a variable a host asks for: the variable, the axis to
-/// read along, and a position on every axis (#1073).
+/// read along, and the step on every other axis (#1073, #1075).
 ///
 /// What a JavaScript host's `decodeLine` takes as one object, where
 /// [`Session::decode_line`] takes the same three as arguments, for the reason
-/// [`SliceRequest`] gives. `slice_indices` holds one entry per axis, the one
-/// read along included and ignored. Every key is required and an unknown one
-/// is refused.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// [`SliceRequest`] gives. `selection` holds every axis but the one read
+/// along, as [`Selection`] says. Every key is required and an unknown one is
+/// refused.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(rename_all = "camelCase"))]
@@ -241,21 +235,19 @@ pub struct LineRequest {
     pub variable: u32,
     /// The axis to read along, as a position in the variable's axes.
     pub along_dim: u32,
-    /// A position on every axis of the variable, in its declared order, the
-    /// one read along ignored. A JavaScript host also takes a `Uint32Array`.
-    #[cfg_attr(feature = "schema", schemars(extend("x-fieldglass-typed-array" = "Uint32Array")))]
-    pub slice_indices: Vec<u32>,
+    /// The step on every other axis, by the axis's name (#1075).
+    pub selection: Selection,
 }
 
 impl LineRequest {
     /// A request, from its parts. A constructor for the reason
     /// [`DecodeOptions::new`] gives.
     #[must_use]
-    pub fn new(variable: u32, along_dim: u32, slice_indices: Vec<u32>) -> Self {
+    pub fn new(variable: u32, along_dim: u32, selection: Selection) -> Self {
         Self {
             variable,
             along_dim,
-            slice_indices,
+            selection,
         }
     }
 }
@@ -521,6 +513,10 @@ pub struct Session {
     /// placement built over each (ADR-0019, #420).
     #[cfg(feature = "grib2")]
     grids: unstructured::UnstructuredGrids,
+    /// What detection read past to find the container (#2245): a GRIB or
+    /// BUFR message after bytes that are not bulletin framing. Listed first
+    /// in [`Session::findings`].
+    detected: Vec<fieldglass_core::Finding>,
 }
 
 /// The nearest-point index of one reduced grid, kept between probes (#1796).
@@ -669,6 +665,10 @@ enum Reader {
     /// rules over that seam, so a second container needs no second copy of them.
     #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
     Arrays(Box<Arrays>),
+    /// A BUFR file's messages, read as reports and the features they
+    /// describe rather than as fields (#1997, ADR-0020).
+    #[cfg(feature = "bufr")]
+    Bufr(Box<fieldglass_bufr::BufrReader<Bytes>>),
 }
 
 /// Written rather than derived: the bytes behind a message reader are a
@@ -691,6 +691,11 @@ impl std::fmt::Debug for Reader {
                 .finish(),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Self::Arrays(a) => f.debug_struct("Arrays").field("format", &a.format).finish(),
+            #[cfg(feature = "bufr")]
+            Self::Bufr(r) => f
+                .debug_struct("Bufr")
+                .field("messages", &r.message_count())
+                .finish(),
         }
     }
 }
@@ -786,7 +791,7 @@ impl Arrays {
         variable: u32,
         y_dim: u32,
         x_dim: u32,
-        slice_indices: &[u32],
+        selection: &Selection,
     ) -> Result<SliceCells, Error> {
         let source = self.source.as_ref();
         let vars = renderable_arrays(source.group());
@@ -795,7 +800,10 @@ impl Arrays {
             count: u32::try_from(vars.len()).unwrap_or(u32::MAX),
         })?;
         let (y, x) = (y_dim as usize, x_dim as usize);
-        check_slice_request(&var.name, &var.dims, y, x, slice_indices)?;
+        check_slice_axes(&var.name, &var.dims, y, x)?;
+        let slice_indices =
+            selection::resolve(source, &var.name, &var.dims, &[y, x], selection, "slice")?;
+        check_slice_request(&var.name, &var.dims, y, x, &slice_indices)?;
         let fixed: Vec<usize> = slice_indices.iter().map(|&i| i as usize).collect();
         // The CF mask-and-scale, from the array's own attributes, so a
         // packed `int16` arrives in physical units the way a GRIB field
@@ -851,7 +859,7 @@ impl Arrays {
         // source that names nothing undecodable. A source's list is fixed for
         // its lifetime, as the memo needs.
         let undecodable = self.source.undecodable();
-        let built = Arc::new(with_lookup_row_order(slice_placement_with_absent(
+        let built = Arc::new(with_row_order(slice_placement_with_absent(
             self.source.as_ref(),
             &var.name,
             y,
@@ -902,25 +910,32 @@ impl Arrays {
     }
 }
 
-/// A placement with the row order of a curvilinear grid read off its cell
-/// centers (#1807).
+/// A placement with the row order its geometry implies, where the container
+/// stated none (#1807, #2222).
 ///
-/// `core` leaves the scan of a [`GridGeometry::Lookup`] unstated, because a
-/// grid placed by 2-D coordinates has no latitude axis to read an order from.
-/// Its rows still run one way or the other, and the source view and
-/// [`Georef::scan`](crate::api::Georef) say which way the rows run: a grid
-/// whose latitudes rise with the row index, as RTOFS's do, is stored south to
-/// north and its source view is turned to face north up, as a GRIB grid that
-/// scans south to north is (#286). Read here, once per placement the memo
-/// keeps, so the two containers and every host give one answer; the
-/// extension's NetCDF handle used to apply it alone.
+/// `core` leaves the scan unstated for every placement but the 1-D lat/lon
+/// one: a WRF or CF projected domain has absorbed its direction into a signed
+/// `dy`, a GeoTIFF into its transform, and a grid placed by 2-D coordinates has
+/// no axis to read an order from. Its rows still run one way or the other, and
+/// the source view and [`Georef::scan`](crate::api::Georef) say which way: a
+/// grid whose rows step the way its plane's `y` rises is stored with row 0 at
+/// the bottom, as a GRIB grid that scans in the `+y` direction is, and its
+/// source view is turned to face up (#286). Read here, once per placement the
+/// memo keeps, so every container and every host gives one answer.
 ///
-/// The comparison is between the *mean* latitude of the first and last rows
-/// rather than a single column. Latitude is not monotonic in `j` near a
-/// tripolar fold, where a row runs up over a pole and back down, so one sample
-/// can land on the wrong side of it and answer backwards for the whole grid.
-/// A grid of one row, or one with no finite center in either end row, has
-/// nothing to compare and keeps the default.
+/// A grid with a plane ([`GridGeometry::plane_affine`]) and a finite, nonzero
+/// `dy` takes its order from the sign of `dy`. That covers a WRF domain, every
+/// CF projected and `geostationary` mapping that places, and a GeoTIFF, from a
+/// NetCDF file or a Zarr store alike. A grid with no plane, such as one whose
+/// projection does not resolve, or a plane with no `dy` (a single row) or a
+/// zero one, keeps the default.
+///
+/// A grid placed by 2-D coordinates is compared by the *mean* latitude of its
+/// first and last rows rather than a single column. Latitude is not monotonic
+/// in `j` near a tripolar fold, where a row runs up over a pole and back down,
+/// so one sample can land on the wrong side of it and answer backwards for the
+/// whole grid. A grid of one row, or one with no finite center in either end
+/// row, has nothing to compare and keeps the default.
 ///
 /// The end rows must also differ by a clear margin: at least half the mean
 /// step between the means of neighboring rows. A grid whose rows all sit at
@@ -930,20 +945,34 @@ impl Arrays {
 /// keeps the default too. A steady rise passes however slight it is, as the
 /// band of rows by a tripolar fold rises by 0.05° over 28 rows.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
-fn with_lookup_row_order(mut placement: SlicePlacement) -> SlicePlacement {
+fn with_row_order(mut placement: SlicePlacement) -> SlicePlacement {
     if placement.scan.is_none()
-        && let GridGeometry::Lookup(index) = &placement.geometry
-        && rows_run_south_to_north(index) == Some(true)
+        && let Some(ascending) = rows_ascend(&placement.geometry)
     {
-        placement.scan = Some(Scan::new(false, true, false));
+        placement.scan = Some(Scan::new(false, ascending, false));
     }
     placement
+}
+
+/// Whether a grid's rows step the way its `y` rises: by the sign of its
+/// plane's `dy`, or for a grid of cell centers by its rows' latitudes. `None`
+/// when the geometry says neither. See [`with_row_order`].
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+fn rows_ascend(geometry: &GridGeometry) -> Option<bool> {
+    match geometry {
+        GridGeometry::Lookup(index) => rows_run_south_to_north(index),
+        other => other
+            .plane_affine()?
+            .dy
+            .filter(|dy| dy.is_finite() && *dy != 0.0)
+            .map(|dy| dy > 0.0),
+    }
 }
 
 /// Whether a cell-center index's rows run south to north, by the mean latitude
 /// of its first and last rows; `None` when there is nothing to compare, or
 /// when the two differ by less than half the mean step between neighboring
-/// rows' means. See [`with_lookup_row_order`].
+/// rows' means. See [`with_row_order`].
 ///
 /// A row's mean is taken over at most [`ROW_ORDER_COLUMNS`] evenly spaced
 /// columns, the first and last among them, so the rule costs the same on a
@@ -1041,7 +1070,18 @@ fn is_a_value(v: f64) -> bool {
 /// written twice (#662). A second copy would be a second place for "what counts
 /// as a value" to be decided, and the two would drift the first time one of
 /// them learned something.
+// A build with BUFR alone decodes no field.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(
+    not(any(
+        feature = "grib1",
+        feature = "grib2",
+        feature = "netcdf",
+        feature = "zarr",
+        feature = "geotiff"
+    )),
+    allow(dead_code)
+)]
 fn build_field(
     raw: &[Option<f64>],
     ni: u32,
@@ -1075,43 +1115,30 @@ fn build_field(
     }
 }
 
-/// Enough for [`detect_from_bytes`] to tell a GRIB or BUFR edition (`"GRIB"` or
-/// `"BUFR"` plus the edition octet), a TIFF header (four bytes) or a classic
-/// NetCDF file (`"CDF"` plus the version byte).
-/// Opening from a source reads this much and not the file (#709). A NetCDF-4
-/// file with a userblock has its HDF5 signature further in (#936), so
-/// `Session::open_source` looks for it at the offsets it may sit at when this
-/// prefix finds nothing.
-#[cfg(any(
-    feature = "grib1",
-    feature = "grib2",
-    feature = "netcdf",
-    feature = "geotiff"
-))]
+/// Enough for [`detect_from_bytes`](fieldglass_core::detect_from_bytes) to
+/// tell a GRIB edition (`"GRIB"` plus the edition octet): what [`Session::open_message_at`] reads at its offset,
+/// and not the file (#709).
+#[cfg(any(feature = "grib1", feature = "grib2"))]
 const DETECT_PREFIX: usize = 8;
 
-/// The container `source` holds, from its first bytes: what
-/// [`Session::open_source`] and `Session::attach_grid_source` open by.
+/// The container `source` holds, from its first bytes, and what detection
+/// read past to find it: what [`Session::open_source`] and
+/// `Session::attach_grid_source` open by.
 ///
-/// Eight bytes is everything `detect_from_bytes` needs for a GRIB edition or
-/// a classic NetCDF version. `read_head` rather than a fixed read, so a
-/// source shorter than that says "no container" instead of "short read". An
-/// HDF5 signature after a userblock (#936) is past the prefix. Its offsets
-/// are a fixed handful, so this is a few small reads, not a scan.
+/// `fieldglass_core::detection_from_source`: the answer `detect_from_bytes`
+/// gives on the whole source, read as eight bytes, the HDF5 signature's few
+/// offsets (#936), and then the window when neither matched (#1998, #2245).
+/// A source shorter than eight bytes says "no container" instead of "short
+/// read".
 #[cfg(any(
     feature = "grib1",
     feature = "grib2",
     feature = "netcdf",
-    feature = "geotiff"
+    feature = "geotiff",
+    feature = "bufr"
 ))]
-fn detect_source(source: &Bytes) -> Result<CoreFormat, Error> {
-    let head = read_head(source, 0, DETECT_PREFIX)?;
-    let format = detect_from_bytes(&head);
-    drop(head);
-    if format == CoreFormat::Unknown && fieldglass_core::find_hdf5_signature(source)?.is_some() {
-        return Ok(CoreFormat::NetCdf);
-    }
-    Ok(format)
+fn detect_source(source: &Bytes) -> Result<fieldglass_core::Detection, Error> {
+    Ok(fieldglass_core::detection_from_source(source)?)
 }
 
 /// One slice's placement: the grid, its storage order, and its raster shape.
@@ -1156,7 +1183,10 @@ impl PlacedSlice {
     /// none — see [`fieldglass_core::cf::SlicePlacement::scan`] for why that is
     /// a different answer from "the container said north-down". A grid placed
     /// by 2-D coordinates states its order by its cell centers: one whose
-    /// latitudes rise with the row index is south to north (#1807).
+    /// latitudes rise with the row index is south to north (#1807). A grid on
+    /// a plane, such as a WRF or CF projected domain or a GeoTIFF, states it
+    /// by the sign of its row step: one whose `y` rises with the row index
+    /// scans in the `+y` direction (#2222).
     pub fn scan(&self) -> Scan {
         self.placement.scan.unwrap_or_else(Scan::north_down)
     }
@@ -1624,6 +1654,77 @@ pub fn vector_pairing_of(source: &dyn ArraySource, u: u32, v: u32) -> Result<Vec
     Ok(fieldglass_core::vector_pair::pairing_of_standard_names(u.as_deref(), v.as_deref()).into())
 }
 
+/// What variable `name` of `source` states about its components' frame, for
+/// [`Session::vector_frame`] (#2199).
+///
+/// Two attributes can state it. A CF `standard_name` does by its name
+/// (`x_wind` along the grid, `eastward_wind` east and north), and a
+/// `GRIB_uvRelativeToGrid` of `0` or `1` does as the GRIB flag it was copied
+/// from: cfgrib writes it on every variable it converts, and names a u
+/// component `eastward_wind` from the parameter alone, whichever way the
+/// components run. So the GRIB attribute is the more specific of the two and
+/// is followed where they disagree, with both named in the note. A
+/// `GRIB_uvRelativeToGrid` that is not a single `0` or `1` states nothing,
+/// and the note says it was not read.
+///
+/// With neither, a variable of a WRF file (one whose global `MAP_PROJ` names a
+/// projection Fieldglass places) runs along the model grid: WRF writes `U`,
+/// `V`, `U10` and `V10` that way, with no `standard_name`, and gives
+/// `COSALPHA` and `SINALPHA` for turning them to east and north.
+#[cfg(all(
+    any(feature = "render", feature = "analysis"),
+    any(feature = "netcdf", feature = "zarr", feature = "geotiff")
+))]
+fn variable_frame(source: &dyn ArraySource, name: &str) -> crate::align::FrameStatement {
+    use crate::ComponentFrame;
+    use crate::align::FrameStatement;
+    let array = source.array(name);
+    let read = |key: &str| array.and_then(|d| attribute(&d.attributes, key));
+    let by_name = read("standard_name")
+        .and_then(AttributeValue::text)
+        .and_then(|s| ComponentFrame::of_standard_name(s.trim()));
+    let flag = read(GRIB_UV_RELATIVE_TO_GRID);
+    let by_flag = flag.and_then(|value| match value.numbers() {
+        [f] if *f == 0.0 => Some(ComponentFrame::EarthRelative),
+        [f] if *f == 1.0 => Some(ComponentFrame::GridRelative),
+        _ => None,
+    });
+    let frame_words = |f: ComponentFrame| match f {
+        ComponentFrame::EarthRelative => "east and north",
+        ComponentFrame::GridRelative => "along the grid's axes",
+    };
+    let mut statement = FrameStatement::stated(by_flag.or(by_name));
+    statement.repair = match (flag, by_flag, by_name) {
+        (_, Some(f), Some(n)) if f != n => Some(format!(
+            "its standard_name says {}, and its {GRIB_UV_RELATIVE_TO_GRID} says {}; \
+             the GRIB flag is followed.",
+            frame_words(n),
+            frame_words(f)
+        )),
+        (Some(_), None, _) => Some(format!(
+            "its {GRIB_UV_RELATIVE_TO_GRID} is not 0 or 1, and is not read."
+        )),
+        _ => None,
+    };
+    if statement.stated.is_none()
+        && fieldglass_core::cf::resolvers::wrf_map_proj(&source.group().attributes).is_some()
+    {
+        statement.convention = Some((
+            ComponentFrame::GridRelative,
+            "WRF writes its winds along the model grid",
+        ));
+    }
+    statement
+}
+
+/// The attribute cfgrib copies the GRIB flag for grid-relative components
+/// to: GRIB1 GDS octet 17 and GRIB2 Flag Table 3.3, bit 5.
+#[cfg(all(
+    any(feature = "render", feature = "analysis"),
+    any(feature = "netcdf", feature = "zarr", feature = "geotiff")
+))]
+const GRIB_UV_RELATIVE_TO_GRID: &str = "GRIB_uvRelativeToGrid";
+
 /// Whether variables `u` and `v` of `source` are held at one level and time,
 /// and at one ensemble member (`run` and `derived_forecast` are `None` there today) — the implementation behind [`Session::vector_mismatch`] for a
 /// variable container, for a host that holds an [`ArraySource`] rather than a
@@ -1846,6 +1947,30 @@ fn wrong_index_count(array: &str, rank: usize, given: usize, why: &str) -> Error
     ))
 }
 
+/// [`line_region`] for a line held where `selection` says (#1075): the axis
+/// read along is checked first, then the selection is resolved against
+/// `var`'s axes, with the `along` axis drawn when `span` is true and held
+/// like any other when it is false (a held combined line's Field B).
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+fn line_selection_region(
+    source: &dyn ArraySource,
+    var: &RenderableArray,
+    along: usize,
+    selection: &Selection,
+    span: bool,
+) -> Result<Vec<std::ops::Range<u64>>, Error> {
+    let rank = var.dims.len();
+    if span && along >= rank {
+        return Err(Error::invalid_option(format!(
+            "{} has {rank} dimensions, so along_dim {along} is outside them",
+            fieldglass_core::quoted(&var.name)
+        )));
+    }
+    let drawn: &[usize] = if span { &[along] } else { &[] };
+    let indices = selection::resolve(source, &var.name, &var.dims, drawn, selection, "line")?;
+    line_region(var, along, &indices, span)
+}
+
 /// The region of `var` a line through `indices` reads, or the one cell at
 /// `indices` when `span` is false (a held combined line's Field B, #1220).
 ///
@@ -1970,8 +2095,9 @@ pub fn check_slice_indices(
 /// has no held indices, and [`check_slice_axes`] is its check.
 ///
 /// `dims` is the array's axes in declared order, and `y_dim` and `x_dim` are
-/// positions in it. `indices` holds one entry per axis, as `decode_slice`
-/// takes them, with the entries at `y_dim` and `x_dim` ignored.
+/// positions in it. `indices` holds one entry per axis, as
+/// [`Session::resolve_selection`] gives them, with the entries at `y_dim` and
+/// `x_dim` ignored.
 ///
 /// Three checks, in this order, so a request wrong in more than one way is
 /// refused for the first:
@@ -2052,14 +2178,14 @@ fn cell_through(
     source: &dyn ArraySource,
     array: &str,
     along_dim: u32,
-    indices: &[u32],
+    selection: &Selection,
 ) -> Result<Option<f64>, Error> {
     let vars = renderable_arrays(source.group());
     let var = vars
         .iter()
         .find(|v| v.name == array)
         .ok_or_else(|| no_such_array(array, vars.len()))?;
-    let region = line_region(var, along_dim as usize, indices, false)?;
+    let region = line_selection_region(source, var, along_dim as usize, selection, false)?;
     let mut physical = read_physical(source, &var.name, &region)?;
     // A non-finite value is not a value, as `pack_values` treats it on a line.
     Ok(physical.pop().flatten().filter(|v| v.is_finite()))
@@ -2086,7 +2212,7 @@ pub fn line_through(
     source: &dyn ArraySource,
     array: &str,
     along_dim: u32,
-    indices: &[u32],
+    selection: &Selection,
     options: &DecodeOptions,
 ) -> Result<Line, Error> {
     let vars = renderable_arrays(source.group());
@@ -2095,7 +2221,7 @@ pub fn line_through(
         .find(|v| v.name == array)
         .ok_or_else(|| no_such_array(array, vars.len()))?;
     let along = along_dim as usize;
-    let region = line_region(var, along, indices, true)?;
+    let region = line_selection_region(source, var, along, selection, true)?;
     // A region with every axis but one a single index comes back as
     // exactly the points on the line, in index order.
     let physical = read_physical(source, &var.name, &region)?;
@@ -2136,7 +2262,7 @@ pub fn line_through(
 /// [`Session::decode_line_combined`], keyed by name for the reason
 /// [`line_through`] is.
 ///
-/// `a` and `b` each name an array and a position on every axis of it, as
+/// `a` and `b` each name an array and a [`Selection`] of it, as
 /// [`line_through`] takes them. Both lines run along `along_dim`. With
 /// [`ReadB::Along`] it must be the same axis, by name and length, in each
 /// array; with [`ReadB::Held`] `b` is one cell and its axes are its own
@@ -2147,11 +2273,12 @@ pub fn line_through(
 ///
 /// * [`ReadB::Along`], an axis of the map itself: `b` is read along it too,
 ///   point for point, and the line is a row or column of the combined map. A
-///   host writes the clicked cell into both positions. Each entry for
-///   `along_dim` is ignored, as on a single line.
+///   host writes the clicked cell into both selections. Neither names
+///   `along_dim`, as on a single line.
 /// * [`ReadB::Held`], a held axis (a time or a level): `b` is the one value at
-///   its own position, its entry for `along_dim` included, combined with every
-///   step of `a`. That is what the map shows as Field A steps along the axis with
+///   its own position, which `b`'s selection names on every axis of it with
+///   more than one step, `along_dim` included, combined with every step of
+///   `a`. That is what the map shows as Field A steps along the axis with
 ///   Field B where it is drawn, so the point at `a`'s own entry is the map's
 ///   value (#1208).
 ///
@@ -2163,8 +2290,8 @@ pub fn line_through(
 /// # Errors
 ///
 /// Whatever [`line_through`] reports for either line; [`Error::InvalidOption`]
-/// for a held `b` whose entry for any axis, `along_dim` included, is past the
-/// end of that axis of `b`; and [`Error::Unsupported`] when two lines that are
+/// for a held `b` whose selection leaves out an axis of more than one step,
+/// `along_dim` included, or names a step past the end of one; and [`Error::Unsupported`] when two lines that are
 /// both read along an axis do not run along the same one.
 #[cfg(all(
     feature = "analysis",
@@ -2172,8 +2299,8 @@ pub fn line_through(
 ))]
 pub fn line_through_combined(
     source: &dyn ArraySource,
-    a: (&str, &[u32]),
-    b: (&str, &[u32]),
+    a: (&str, &Selection),
+    b: (&str, &Selection),
     along_dim: u32,
     read_b: ReadB,
     op: CombineOp,
@@ -3144,8 +3271,17 @@ impl Session {
     /// [`SourceFormat::Zarr`], addressed by variables. The store may sit at
     /// the archive's root, as zarr-python's `ZipStore` writes it, or in one
     /// folder, as zipping a `.zarr` folder leaves it.
+    ///
+    /// A GRIB or BUFR message found after bytes that are not bulletin
+    /// framing names the format, as a repair, and [`Session::findings`]
+    /// names the bytes read past (#2245). The reader then reads the file as
+    /// any other of that format, so a broken section 0 in front of the
+    /// message can still make it refuse.
     pub fn open(bytes: Vec<u8>) -> Result<Self, Error> {
-        Self::from_detected(detect_from_bytes(&bytes), Box::new(bytes))
+        let detection = fieldglass_core::detection_from_bytes(&bytes);
+        let mut session = Self::from_detected(detection.format(), Box::new(bytes))?;
+        session.detected = detection.into_findings();
+        Ok(session)
     }
 
     /// The reader a detected format asks for, over a source.
@@ -3160,7 +3296,8 @@ impl Session {
             feature = "grib1",
             feature = "grib2",
             feature = "netcdf",
-            feature = "geotiff"
+            feature = "geotiff",
+            feature = "bufr"
         )),
         allow(unused_variables, unreachable_code)
     )]
@@ -3221,9 +3358,16 @@ impl Session {
                         .to_string(),
                 });
             }
+            // Every message listed from sections 0 to 3 here; the data is
+            // read when a report or the points ask for it (#1997).
+            #[cfg(feature = "bufr")]
+            CoreFormat::Bufr => {
+                Reader::Bufr(Box::new(fieldglass_bufr::BufrReader::from_source(source)?))
+            }
+            #[cfg(not(feature = "bufr"))]
             CoreFormat::Bufr => {
                 return Err(Error::UnsupportedFormat {
-                    detail: "BUFR; this build has no BUFR reader".to_string(),
+                    detail: "BUFR; this build was compiled without the `bufr` feature".to_string(),
                 });
             }
             // A Zarr store zipped into one file (#2066), read entry by entry
@@ -3264,6 +3408,7 @@ impl Session {
             reduced_hover: ReducedHover::default(),
             #[cfg(feature = "grib2")]
             grids: unstructured::UnstructuredGrids::default(),
+            detected: Vec::new(),
         })
     }
 
@@ -3279,9 +3424,15 @@ impl Session {
     /// [ADR-0006] exists to prevent.
     ///
     /// The format is detected from the first eight bytes, which is all
-    /// [`detect_from_bytes`] needs to tell a GRIB edition or a classic NetCDF
-    /// file; an HDF5 signature after a userblock is looked for at the few
-    /// offsets it may sit at. Opening costs those small reads and not the file.
+    /// [`detect_from_bytes`](fieldglass_core::detect_from_bytes) needs to
+    /// tell a GRIB edition or a classic NetCDF file; an HDF5 signature after a userblock is looked for at the few
+    /// offsets it may sit at. Only when none of those match are the first
+    /// [`DETECT_WINDOW`](fieldglass_core::DETECT_WINDOW) bytes read, for a
+    /// GRIB or BUFR message behind a bulletin heading or other bytes, and then
+    /// four bytes where each section 0 after other bytes says its message ends. The
+    /// first that ends on `7777` names the format, as a repair, which
+    /// [`Session::findings`] names (#2245). Opening costs those small reads
+    /// and not the file.
     ///
     /// # Files, not stores
     ///
@@ -3315,17 +3466,20 @@ impl Session {
     /// any failure of the source, of the scan, of the NetCDF header and
     /// metadata walk, or of a zipped store's central directory and walk.
     ///
-    /// [ADR-0006]: https://github.com/D0ubleD0uble/fieldglass/blob/master/docs/decisions/0006-one-umbrella-crate-and-host-bindings-over-it.md
+    /// [ADR-0006]: https://github.com/openfieldglass/fieldglass/blob/master/docs/decisions/0006-one-umbrella-crate-and-host-bindings-over-it.md
     #[cfg(any(
         feature = "grib1",
         feature = "grib2",
         feature = "netcdf",
-        feature = "geotiff"
+        feature = "geotiff",
+        feature = "bufr"
     ))]
     pub fn open_source<S: ByteSource + Send + Sync + 'static>(source: S) -> Result<Self, Error> {
         let source: Bytes = Box::new(source);
-        let format = detect_source(&source)?;
-        Self::from_detected(format, source)
+        let detection = detect_source(&source)?;
+        let mut session = Self::from_detected(detection.format(), source)?;
+        session.detected = detection.into_findings();
+        Ok(session)
     }
 
     /// Open the single message at `offset` in `source`, without scanning for it.
@@ -3357,7 +3511,7 @@ impl Session {
         // index points into an archive whose first bytes may be another
         // message, another edition, or not a message at all.
         let head = read_head(&source, offset, DETECT_PREFIX)?;
-        let format = detect_from_bytes(&head);
+        let format = fieldglass_core::detect_from_bytes(&head);
         drop(head);
         let reader = match format {
             #[cfg(feature = "grib1")]
@@ -3375,6 +3529,7 @@ impl Session {
             reduced_hover: ReducedHover::default(),
             #[cfg(feature = "grib2")]
             grids: unstructured::UnstructuredGrids::default(),
+            detected: Vec::new(),
         })
     }
 
@@ -3419,6 +3574,7 @@ impl Session {
             reduced_hover: ReducedHover::default(),
             #[cfg(feature = "grib2")]
             grids: unstructured::UnstructuredGrids::default(),
+            detected: Vec::new(),
         })
     }
 
@@ -3432,12 +3588,15 @@ impl Session {
             Reader::Grib2(_) => SourceFormat::Grib2,
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => a.format.clone(),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => SourceFormat::Bufr,
         }
     }
 
-    /// How this container is addressed — messages, or variables and slices.
+    /// How this container is addressed: messages, variables and slices, or
+    /// reports and features.
     ///
-    /// Asked once on open. It says which half of this type applies, and a host
+    /// Asked once on open. It says which part of this type applies, and a host
     /// that ignores it meets [`Error::WrongAddressing`] from the first call.
     pub fn addressing(&self) -> Addressing {
         match self.reader {
@@ -3447,6 +3606,8 @@ impl Session {
             Reader::Grib2(_) => Addressing::Messages,
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(_) => Addressing::Variables,
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Addressing::Features,
         }
     }
 
@@ -3464,6 +3625,9 @@ impl Session {
     /// [`MessageInfo::offset_bytes`] which message.
     ///
     /// An array dataset is addressed by variables and holds no entries: 0.
+    /// So is a BUFR file, addressed by features: its messages are reports,
+    /// not fields, so none is an entry here, and the number of them is the
+    /// length of `report_messages` (#1997).
     pub fn count(&self) -> u32 {
         let n = match &self.reader {
             #[cfg(feature = "grib1")]
@@ -3475,6 +3639,10 @@ impl Session {
             // thing being counted.
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(_) => 0,
+            // Every index below `count` is a valid `message(i)`, which a BUFR
+            // message, holding no grid, can't answer (ADR-0020 decision 6).
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => 0,
         };
         // A file with more messages than a `u32` counts does not exist; the
         // saturating cast is here so the index type and the count type agree
@@ -3499,6 +3667,8 @@ impl Session {
             Reader::Grib2(r) => r.messages()[i].gds().dimensions(),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(_) => None,
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => None,
         }
         // As `raster_without_geometry` reads them: a side of zero is no raster.
         .filter(|&(ni, nj)| ni > 0 && nj > 0)
@@ -3517,6 +3687,8 @@ impl Session {
             Reader::Grib2(r) => r.messages()[i].gds().points_per_row().map(<[u32]>::to_vec),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(_) => None,
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => None,
         }
     }
 
@@ -3531,6 +3703,8 @@ impl Session {
             Reader::Grib2(r) => r.synthesis_truncation(i).map(Into::into),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(_) => None,
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => None,
         }
     }
 
@@ -3576,6 +3750,8 @@ impl Session {
             }
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(_) => ValueOrigin::Decoded,
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => ValueOrigin::Decoded,
         }
     }
 
@@ -3590,6 +3766,14 @@ impl Session {
     /// [`Error::WrongAddressing`] for a container of arrays, whose slices are
     /// all [`ValueOrigin::Decoded`]; [`Error::NoSuchMessage`] past the end.
     pub fn message_origin(&self, index: u32) -> Result<ValueOrigin, Error> {
+        #[cfg(feature = "bufr")]
+        if matches!(self.reader, Reader::Bufr(_)) {
+            return Err(wrong_addressing(
+                Addressing::Features,
+                "message_origin",
+                "report",
+            ));
+        }
         #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
         if matches!(self.reader, Reader::Arrays(_)) {
             return Err(wrong_addressing(
@@ -3671,6 +3855,14 @@ impl Session {
         // `count()` is zero, so the range check would answer "index 0 is
         // outside the 0 available" — which tells a caller its index was wrong
         // when its whole question was.
+        #[cfg(feature = "bufr")]
+        if matches!(self.reader, Reader::Bufr(_)) {
+            return Err(wrong_addressing(
+                Addressing::Features,
+                called,
+                "report_messages",
+            ));
+        }
         #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
         if matches!(self.reader, Reader::Arrays(_)) {
             return Err(wrong_addressing(Addressing::Variables, called, "variables"));
@@ -3689,6 +3881,14 @@ impl Session {
                 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
                 Reader::Arrays(_) => {
                     return Err(wrong_addressing(Addressing::Variables, called, "variables"));
+                }
+                #[cfg(feature = "bufr")]
+                Reader::Bufr(_) => {
+                    return Err(wrong_addressing(
+                        Addressing::Features,
+                        called,
+                        "report_messages",
+                    ));
                 }
             })
         }
@@ -3725,6 +3925,10 @@ impl Session {
     /// [`decode`](Self::decode), before its error says which message.
     fn decode_message(&self, index: u32, options: &DecodeOptions) -> Result<Field, Error> {
         // Before the range check, for the reason `message` explains.
+        #[cfg(feature = "bufr")]
+        if matches!(self.reader, Reader::Bufr(_)) {
+            return Err(wrong_addressing(Addressing::Features, "decode", "report"));
+        }
         #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
         if matches!(self.reader, Reader::Arrays(_)) {
             return Err(wrong_addressing(
@@ -3752,6 +3956,10 @@ impl Session {
                         "decode_slice",
                     ));
                 }
+                #[cfg(feature = "bufr")]
+                Reader::Bufr(_) => {
+                    return Err(wrong_addressing(Addressing::Features, "decode", "report"));
+                }
             };
             let was_synthesized = synthesized.is_some();
             let (parameter, units) = match &self.reader {
@@ -3772,6 +3980,10 @@ impl Session {
                         "decode",
                         "decode_slice",
                     ));
+                }
+                #[cfg(feature = "bufr")]
+                Reader::Bufr(_) => {
+                    return Err(wrong_addressing(Addressing::Features, "decode", "report"));
                 }
             };
             // `declared` is the family name the message states, which survives the
@@ -3829,6 +4041,10 @@ impl Session {
                             "decode",
                             "decode_slice",
                         ));
+                    }
+                    #[cfg(feature = "bufr")]
+                    Reader::Bufr(_) => {
+                        return Err(wrong_addressing(Addressing::Features, "decode", "report"));
                     }
                 },
             };
@@ -3992,6 +4208,14 @@ impl Session {
     ) -> Result<DisplayField, Error> {
         // Before anything else, for the reason `decode` gives, and naming this
         // call rather than `decode`.
+        #[cfg(feature = "bufr")]
+        if matches!(self.reader, Reader::Bufr(_)) {
+            return Err(wrong_addressing(
+                Addressing::Features,
+                "decode_display",
+                "report",
+            ));
+        }
         #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
         if matches!(self.reader, Reader::Arrays(_)) {
             return Err(wrong_addressing(
@@ -4044,6 +4268,12 @@ impl Session {
                 Addressing::Variables,
                 "decode_display",
                 "decode_slice",
+            )),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "decode_display",
+                "report",
             )),
         }
     }
@@ -4127,6 +4357,8 @@ impl Session {
             Reader::Grib2(_) => Vec::new(),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => dimensions_of(a.source.as_ref()),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Vec::new(),
         }
     }
 
@@ -4153,6 +4385,8 @@ impl Session {
             Reader::Grib2(_) => Vec::new(),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => left_out_of(a.source.as_ref()),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Vec::new(),
         }
     }
 
@@ -4172,6 +4406,8 @@ impl Session {
             Reader::Grib2(_) => None,
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => a.source.global_attributes_not_read(),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => None,
         }
     }
 
@@ -4191,6 +4427,8 @@ impl Session {
             Reader::Grib2(_) => Vec::new(),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => undrawable_of(a.source.as_ref()),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Vec::new(),
         }
     }
 
@@ -4221,6 +4459,8 @@ impl Session {
             Reader::Grib2(_) => Vec::new(),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => undecodable_of(a.source.as_ref()),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Vec::new(),
         }
     }
 
@@ -4228,27 +4468,44 @@ impl Session {
     /// [`Finding`](crate::Finding) with the rule it broke, where, and what the
     /// reader did (ADR-0022, #2003).
     ///
-    /// Today that is a GeoTIFF's problems (`fieldglass_geotiff::Problem`):
-    /// a tag ignored or repaired, an IFD chain ended, byte counts computed,
-    /// entries or GeoKeys out of order. Every other format returns an empty
-    /// list until its reader reports findings, which ADR-0022 schedules
-    /// format by format, starting with GRIB2 (#2004); an empty list does not
-    /// yet mean the file broke no rule.
+    /// Today that is, first, what detection read past to find the
+    /// container: a GRIB or BUFR message after bytes that are not bulletin
+    /// framing, opened as a repair (`gts.message.start`, #2245). Then a
+    /// GeoTIFF's problems (`fieldglass_geotiff::Problem`): a tag ignored or
+    /// repaired, an IFD chain ended, byte counts computed, entries or
+    /// GeoKeys out of order; and a GRIB2 file's repairs: bytes outside any
+    /// message, a stale count of values, a template number its code table
+    /// reserves (#2004), including those met decoding a field so far. Every
+    /// other reader adds nothing until it reports findings, which ADR-0022
+    /// schedules format by format; an empty list does not yet mean the file
+    /// broke no rule. A GRIB2 file's refusals are `validate_grib2`'s (not
+    /// linked: it is behind the `grib2` feature).
     ///
     /// In the order the reader met them, and at most
-    /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of one rule:
-    /// the last of those counts the rest in
+    /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of one rule's
+    /// refusals and as many of its other findings: the last of each counts
+    /// the rest in
     /// [`Finding::unlisted`](crate::Finding::unlisted). Built when asked,
     /// from what the reader kept on open. **Never an error.**
     pub fn findings(&self) -> Vec<crate::Finding> {
-        match &self.reader {
+        let read: Vec<crate::Finding> = match &self.reader {
             #[cfg(feature = "grib1")]
             Reader::Grib1(_) => Vec::new(),
             #[cfg(feature = "grib2")]
-            Reader::Grib2(_) => Vec::new(),
+            Reader::Grib2(r) => fieldglass_core::capped(r.findings())
+                .iter()
+                .map(crate::Finding::from)
+                .collect(),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => findings_of(a.source.as_ref()),
-        }
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Vec::new(),
+        };
+        self.detected
+            .iter()
+            .map(crate::Finding::from)
+            .chain(read)
+            .collect()
     }
 
     /// The variables a caller can decode a slice of.
@@ -4275,6 +4532,8 @@ impl Session {
             }
             #[cfg(all(any(feature = "netcdf", feature = "geotiff"), not(feature = "zarr")))]
             Reader::Arrays(a) => variables_of(a.source.as_ref()),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Vec::new(),
         }
     }
 
@@ -4304,6 +4563,16 @@ impl Session {
     ///
     /// [`Error::NoSuchMessage`] when either index is past the end of the
     /// messages or the variables.
+    #[cfg_attr(
+        not(any(
+            feature = "grib1",
+            feature = "grib2",
+            feature = "netcdf",
+            feature = "zarr",
+            feature = "geotiff"
+        )),
+        allow(unused_variables)
+    )]
     pub fn vector_pairing(&self, u: u32, v: u32) -> Result<VectorPairing, Error> {
         match &self.reader {
             #[cfg(feature = "grib1")]
@@ -4312,7 +4581,114 @@ impl Session {
             Reader::Grib2(_) => self.message_vector_pairing(u, v),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => vector_pairing_of(a.source.as_ref(), u, v),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "vector_pairing",
+                "report_elements",
+            )),
         }
+    }
+
+    /// The frame arrows from fields `u` and `v` are drawn in, and what it
+    /// rests on (#2199): what `render::VectorOptions::component_frame` takes,
+    /// and what a host says beside the arrows.
+    ///
+    /// `u` and `v` are addressed as [`Self::vector_pairing`]'s are. Each
+    /// field's own frame is read from what the file states:
+    ///
+    /// * a GRIB message, from its resolution flag (GRIB1 GDS octet 17, GRIB2
+    ///   Flag Table 3.3, bit 5), [`MessageInfo::component_frame`];
+    /// * a NetCDF or Zarr variable, from a `GRIB_uvRelativeToGrid` attribute
+    ///   of `0` or `1`, which cfgrib copies from the GRIB flag, and from its
+    ///   CF `standard_name` (`x_wind` along the grid, `eastward_wind` east and
+    ///   north). cfgrib names a u component `eastward_wind` from its parameter
+    ///   alone, so where the two disagree the GRIB attribute is followed and
+    ///   [`VectorFrame::note_on`](crate::VectorFrame::note_on) says so
+    ///   ([`FrameBasis::Repaired`](crate::FrameBasis::Repaired)).
+    ///
+    /// A pair that states two different frames is refused, as
+    /// [`component_frame`](crate::component_frame) refuses it, and a field
+    /// that states none takes its partner's. Where neither states one, a
+    /// variable of a WRF file (one whose global `MAP_PROJ` names a projection
+    /// Fieldglass places) is read along the model grid, which is how WRF
+    /// writes its winds ([`FrameBasis::Convention`](crate::FrameBasis::Convention)),
+    /// and anything else as east and north
+    /// ([`FrameBasis::Unstated`](crate::FrameBasis::Unstated)). Unless a
+    /// frame is requested, both say so in
+    /// [`VectorFrame::note_on`](crate::VectorFrame::note_on) on a grid where
+    /// the two frames draw different arrows. `requested`, when given,
+    /// replaces the frame and leaves the basis as the file has it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoSuchMessage`] when either index is past the end of the
+    /// messages or the variables, and [`Error::Unsupported`] when the two
+    /// state different frames.
+    #[cfg(any(feature = "render", feature = "analysis"))]
+    #[cfg_attr(
+        not(any(
+            feature = "grib1",
+            feature = "grib2",
+            feature = "netcdf",
+            feature = "zarr",
+            feature = "geotiff"
+        )),
+        allow(unused_variables)
+    )]
+    pub fn vector_frame(
+        &self,
+        u: u32,
+        v: u32,
+        requested: Option<crate::ComponentFrame>,
+    ) -> Result<crate::VectorFrame, Error> {
+        match &self.reader {
+            #[cfg(feature = "grib1")]
+            Reader::Grib1(_) => self.message_vector_frame(u, v, requested),
+            #[cfg(feature = "grib2")]
+            Reader::Grib2(_) => self.message_vector_frame(u, v, requested),
+            #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+            Reader::Arrays(a) => {
+                let source = a.source.as_ref();
+                let vars = renderable_arrays(source.group());
+                let read = |index: u32| -> Result<(String, crate::align::FrameStatement), Error> {
+                    let var = vars.get(index as usize).ok_or(Error::NoSuchMessage {
+                        index,
+                        count: u32::try_from(vars.len()).unwrap_or(u32::MAX),
+                    })?;
+                    Ok((var.name.clone(), variable_frame(source, &var.name)))
+                };
+                let (u, v) = (read(u)?, read(v)?);
+                crate::VectorFrame::resolve((&u.1, &v.1), (&u.0, &v.0), requested)
+            }
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "vector_frame",
+                "report_elements",
+            )),
+        }
+    }
+
+    /// [`Self::vector_frame`] for a message container, whose messages each
+    /// state their frame or none.
+    #[cfg(all(
+        any(feature = "render", feature = "analysis"),
+        any(feature = "grib1", feature = "grib2")
+    ))]
+    fn message_vector_frame(
+        &self,
+        u: u32,
+        v: u32,
+        requested: Option<crate::ComponentFrame>,
+    ) -> Result<crate::VectorFrame, Error> {
+        use crate::align::FrameStatement;
+        let read = |index: u32| -> Result<(String, FrameStatement), Error> {
+            let stated = self.message(index)?.component_frame();
+            Ok((format!("message {index}"), FrameStatement::stated(stated)))
+        };
+        let (u, v) = (read(u)?, read(v)?);
+        crate::VectorFrame::resolve((&u.1, &v.1), (&u.0, &v.0), requested)
     }
 
     /// [`Self::vector_pairing`] for a message container.
@@ -4347,6 +4723,8 @@ impl Session {
             }
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(_) => None,
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => None,
         };
         Ok(name.filter(|n| !n.is_empty()))
     }
@@ -4376,6 +4754,16 @@ impl Session {
     ///
     /// [`Error::NoSuchMessage`] when either index is past the end of the
     /// messages or the variables.
+    #[cfg_attr(
+        not(any(
+            feature = "grib1",
+            feature = "grib2",
+            feature = "netcdf",
+            feature = "zarr",
+            feature = "geotiff"
+        )),
+        allow(unused_variables)
+    )]
     pub fn vector_mismatch(&self, u: u32, v: u32) -> Result<VectorMismatch, Error> {
         match &self.reader {
             #[cfg(feature = "grib1")]
@@ -4384,6 +4772,12 @@ impl Session {
             Reader::Grib2(_) => self.message_vector_mismatch(u, v),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => vector_mismatch_of(a.source.as_ref(), u, v),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "vector_mismatch",
+                "report_elements",
+            )),
         }
     }
 
@@ -4405,18 +4799,17 @@ impl Session {
     /// [`Self::decode`] returns.
     ///
     /// `y_dim` and `x_dim` index into the variable's own `dims`, and
-    /// `slice_indices` holds **one entry per dimension** in that same declared
-    /// order — so `slice_indices[d]` is always the position on `dims[d]`, and
-    /// the two horizontal entries are ignored rather than absent. A caller
-    /// never has to map a reduced list back onto the file's own axis numbering,
-    /// which is why the length is the rank and not the rank minus two.
+    /// `selection` holds every other axis at a step, by the axis's name
+    /// (#1075). The rules are [`Selection`]'s: each held axis of more than one
+    /// step is named, by index or by coordinate value, and the two drawn axes
+    /// are not.
     ///
-    /// A wrong length is [`Error::InvalidOption`] rather than a guess: silently
-    /// defaulting the unstated axes to zero is how a host renders the first
-    /// time step and labels it the last. A slice across an axis of length 0,
-    /// drawn or held (an unlimited `time` with no records), has no cells and is
-    /// [`Error::Unsupported`] naming that axis, rather than a field with no
-    /// pixels to paint (#1425).
+    /// A held axis left out is [`Error::InvalidOption`] rather than a guess:
+    /// silently defaulting the unstated axes to zero is how a host renders the
+    /// first time step and labels it the last. A slice across an axis of
+    /// length 0, drawn or held (an unlimited `time` with no records), has no
+    /// cells and is [`Error::Unsupported`] naming that axis, rather than a
+    /// field with no pixels to paint (#1425).
     ///
     /// A coordinate that states it is a latitude, by `units` such as
     /// `degrees_north` or by `standard_name = "latitude"`, and holds a value
@@ -4437,10 +4830,10 @@ impl Session {
         variable: u32,
         y_dim: u32,
         x_dim: u32,
-        slice_indices: &[u32],
+        selection: &Selection,
         options: &DecodeOptions,
     ) -> Result<Field, Error> {
-        self.decode_slice_unlocated(variable, y_dim, x_dim, slice_indices, options)
+        self.decode_slice_unlocated(variable, y_dim, x_dim, selection, options)
             .map_err(|e| e.at(self.variable_location(variable)))
     }
 
@@ -4455,7 +4848,7 @@ impl Session {
         variable: u32,
         y_dim: u32,
         x_dim: u32,
-        slice_indices: &[u32],
+        selection: &Selection,
         options: &DecodeOptions,
     ) -> Result<Field, Error> {
         match &self.reader {
@@ -4471,9 +4864,15 @@ impl Session {
                 "decode_slice",
                 "decode",
             )),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "decode_slice",
+                "report",
+            )),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => {
-                let slice = a.slice_cells(variable, y_dim, x_dim, slice_indices)?;
+                let slice = a.slice_cells(variable, y_dim, x_dim, selection)?;
                 let placement = &slice.placement;
                 let declared = placement.geometry.label().to_string();
                 Ok(build_field(
@@ -4511,9 +4910,9 @@ impl Session {
         variable: u32,
         y_dim: u32,
         x_dim: u32,
-        slice_indices: &[u32],
+        selection: &Selection,
     ) -> Result<Vec<Option<f64>>, Error> {
-        self.decode_slice_cells_unlocated(variable, y_dim, x_dim, slice_indices)
+        self.decode_slice_cells_unlocated(variable, y_dim, x_dim, selection)
             .map_err(|e| e.at(self.variable_location(variable)))
     }
 
@@ -4528,7 +4927,7 @@ impl Session {
         variable: u32,
         y_dim: u32,
         x_dim: u32,
-        slice_indices: &[u32],
+        selection: &Selection,
     ) -> Result<Vec<Option<f64>>, Error> {
         match &self.reader {
             #[cfg(feature = "grib1")]
@@ -4543,9 +4942,15 @@ impl Session {
                 "decode_slice_cells",
                 "decode",
             )),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "decode_slice_cells",
+                "report",
+            )),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => {
-                let mut cells = a.slice_cells(variable, y_dim, x_dim, slice_indices)?.cells;
+                let mut cells = a.slice_cells(variable, y_dim, x_dim, selection)?.cells;
                 // Written only where a cell changes: most cells are values,
                 // and a pass that rewrote all of them would cost as much as
                 // the read beside it on a large slice.
@@ -4559,19 +4964,97 @@ impl Session {
         }
     }
 
+    /// The step a `selection` holds each axis of a variable at, by the rules
+    /// [`Selection`] states, as a list of one index per axis in the variable's
+    /// order (#1075).
+    ///
+    /// `drawn` names the axes read whole, as positions in the variable's
+    /// axes: a slice's `[y_dim, x_dim]`, a line's `[along_dim]`. Their entries
+    /// are `0`. This is how a host shows which step a [`Pick::Value`] found,
+    /// and how it keys a cache of slices by the step rather than by the words
+    /// that chose it. [`Selection::from_indices`] turns the list back.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongAddressing`] for a message stream;
+    /// [`Error::NoSuchMessage`] for a variable index outside
+    /// [`variables`](Self::variables); [`Error::InvalidOption`] for a drawn
+    /// axis outside the variable's rank, or a `selection` the rules of
+    /// [`Selection`] refuse; and a read failure of a coordinate a
+    /// [`Pick::Value`] is looked up in. An index past the end of its axis is
+    /// not refused here: the call that reads the step refuses it.
+    #[cfg_attr(
+        not(any(feature = "netcdf", feature = "zarr", feature = "geotiff")),
+        allow(unused_variables)
+    )]
+    pub fn resolve_selection(
+        &self,
+        variable: u32,
+        drawn: &[u32],
+        selection: &Selection,
+    ) -> Result<Vec<u32>, Error> {
+        let resolved = match &self.reader {
+            #[cfg(feature = "grib1")]
+            Reader::Grib1(_) => Err(wrong_addressing(
+                Addressing::Messages,
+                "resolve_selection",
+                "decode",
+            )),
+            #[cfg(feature = "grib2")]
+            Reader::Grib2(_) => Err(wrong_addressing(
+                Addressing::Messages,
+                "resolve_selection",
+                "decode",
+            )),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "resolve_selection",
+                "report",
+            )),
+            #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+            Reader::Arrays(a) => {
+                let source = a.source.as_ref();
+                let vars = renderable_arrays(source.group());
+                let var = vars.get(variable as usize).ok_or(Error::NoSuchMessage {
+                    index: variable,
+                    count: u32::try_from(vars.len()).unwrap_or(u32::MAX),
+                })?;
+                let rank = var.dims.len();
+                let mut axes = Vec::with_capacity(drawn.len());
+                for &d in drawn {
+                    let d = d as usize;
+                    if d >= rank {
+                        return Err(Error::invalid_option(format!(
+                            "{} has {rank} dimensions, so axis {d} is outside them",
+                            fieldglass_core::quoted(&var.name)
+                        )));
+                    }
+                    axes.push(d);
+                }
+                let what = match axes.len() {
+                    1 => "line",
+                    2 => "slice",
+                    _ => "request",
+                };
+                selection::resolve(source, &var.name, &var.dims, &axes, selection, what)
+            }
+        };
+        resolved.map_err(|e| e.at(self.variable_location(variable)))
+    }
+
     /// One line through a variable: its values along `along_dim`, with every
-    /// other axis held at `indices` (#172).
+    /// other axis held where `selection` says (#172).
     ///
     /// The profile or time series a viewer plots when a user clicks a cell. The
     /// click has already been resolved to a cell by a probe; this reads the
     /// variable through that cell along the axis the user picked, with the
     /// axis's coordinate values to label it against.
     ///
-    /// `indices` names a position on **every** axis, the one being read along
-    /// included — its entry is ignored, the way `decode_slice` ignores the two
-    /// horizontal ones — so a host passes the same vector it already holds for
-    /// the slice on screen, with the clicked cell written into its two
-    /// horizontal positions.
+    /// `selection` holds every axis but `along_dim`, by name, by the rules
+    /// [`Selection`] states (#1075): a host names the held axes of the slice
+    /// on screen and the clicked cell on its two horizontal ones, and leaves
+    /// out the axis the line reads along.
     ///
     /// **One region read**, of exactly the points on the line. On a Zarr store
     /// that fetches only the chunks the line crosses, and on a NetCDF file only
@@ -4582,18 +5065,19 @@ impl Session {
     /// [`Error::WrongAddressing`] for a message stream, which has no axes to read
     /// along; [`Error::NoSuchMessage`] for a variable index outside
     /// [`variables`](Self::variables); [`Error::InvalidOption`] for an axis
-    /// outside the variable's rank, an `indices` of the wrong length, or an index
-    /// past the end of its axis; [`Error::Unsupported`] for a held axis of
+    /// outside the variable's rank, a `selection` the rules of [`Selection`]
+    /// refuse, or an index past the end of its axis; [`Error::Unsupported`]
+    /// for a held axis of
     /// length 0, which has no index to hold (#1425); and a decode failure from
     /// the container.
     pub fn decode_line(
         &self,
         variable: u32,
         along_dim: u32,
-        indices: &[u32],
+        selection: &Selection,
         options: &DecodeOptions,
     ) -> Result<Line, Error> {
-        self.decode_line_unlocated(variable, along_dim, indices, options)
+        self.decode_line_unlocated(variable, along_dim, selection, options)
             .map_err(|e| e.at(self.variable_location(variable)))
     }
 
@@ -4603,11 +5087,11 @@ impl Session {
         &self,
         variable: u32,
         along_dim: u32,
-        indices: &[u32],
+        selection: &Selection,
         options: &DecodeOptions,
     ) -> Result<Line, Error> {
         #[cfg(not(any(feature = "netcdf", feature = "zarr", feature = "geotiff")))]
-        let _ = (variable, along_dim, indices, options);
+        let _ = (variable, along_dim, selection, options);
         match &self.reader {
             #[cfg(feature = "grib1")]
             Reader::Grib1(_) => {
@@ -4623,6 +5107,12 @@ impl Session {
                         .with_hint(NO_AXES),
                 )
             }
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "decode_line",
+                "report",
+            )),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => {
                 let source = a.source.as_ref();
@@ -4631,7 +5121,7 @@ impl Session {
                     index: variable,
                     count: u32::try_from(vars.len()).unwrap_or(u32::MAX),
                 })?;
-                line_through(source, &var.name, along_dim, indices, options)
+                line_through(source, &var.name, along_dim, selection, options)
             }
         }
     }
@@ -4685,6 +5175,12 @@ impl Session {
                         .with_hint(NO_AXES),
                 )
             }
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "decode_line_combined",
+                "report",
+            )),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(arrays) => {
                 let source = arrays.source.as_ref();
@@ -4699,8 +5195,8 @@ impl Session {
                 };
                 line_through_combined(
                     source,
-                    (name(a.variable)?, &a.slice_indices),
-                    (name(b.variable)?, &b.slice_indices),
+                    (name(a.variable)?, &a.selection),
+                    (name(b.variable)?, &b.selection),
                     a.along_dim,
                     read_b,
                     op,
@@ -4743,6 +5239,12 @@ impl Session {
                 Addressing::Messages,
                 "axis_values",
                 "message",
+            )),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "axis_values",
+                "report",
             )),
             Reader::Arrays(a) => {
                 let source = a.source.as_ref();
@@ -4815,6 +5317,12 @@ impl Session {
                 "place_slice",
                 "message",
             )),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(
+                Addressing::Features,
+                "place_slice",
+                "report",
+            )),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
             Reader::Arrays(a) => {
                 let source = a.source.as_ref();
@@ -4884,6 +5392,14 @@ impl Session {
     /// message.
     fn place_message_unlocated(&self, index: u32) -> Result<Georef, Error> {
         // Before the range check, for the reason `message` explains.
+        #[cfg(feature = "bufr")]
+        if matches!(self.reader, Reader::Bufr(_)) {
+            return Err(wrong_addressing(
+                Addressing::Features,
+                "place_message",
+                "report",
+            ));
+        }
         #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
         if matches!(self.reader, Reader::Arrays(_)) {
             return Err(wrong_addressing(
@@ -4910,6 +5426,14 @@ impl Session {
                         Addressing::Variables,
                         "place_message",
                         "place_slice",
+                    ));
+                }
+                #[cfg(feature = "bufr")]
+                Reader::Bufr(_) => {
+                    return Err(wrong_addressing(
+                        Addressing::Features,
+                        "place_message",
+                        "report",
                     ));
                 }
             };
@@ -4967,6 +5491,12 @@ impl Session {
                     Addressing::Variables,
                     "place_message",
                     "place_slice",
+                )),
+                #[cfg(feature = "bufr")]
+                Reader::Bufr(_) => Err(wrong_addressing(
+                    Addressing::Features,
+                    "place_message",
+                    "report",
                 )),
             }
         }
@@ -5196,7 +5726,7 @@ impl Session {
     /// stored south-to-north (`jScansPositively`) arrives upside down on a
     /// canvas whose first row is the top; [`Orientation::NorthUp`] therefore
     /// turns it over, and [`Orientation::Flipped`] asks for the other one. This
-    /// is the same question [`Scan::flips_source_rows`] answers for
+    /// is the same question [`Scan::source_rows`] answers for
     /// [`crate::render::probe_pixel`] and [`crate::render::overlay_polylines`],
     /// asked here so all three agree about which row a pixel is (#573). A host
     /// that composed the scan itself before calling this would flip twice;
@@ -5338,6 +5868,14 @@ impl Session {
         // Asked first, so a variable container is refused naming this call
         // rather than by `probe_full_detail`'s or `decode`'s refusal, which
         // name another (#2144).
+        #[cfg(feature = "bufr")]
+        if matches!(self.reader, Reader::Bufr(_)) {
+            return Err(wrong_addressing(
+                Addressing::Features,
+                "probe_message",
+                "report",
+            ));
+        }
         #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
         if matches!(self.reader, Reader::Arrays(_)) {
             return Err(wrong_addressing(
@@ -5479,6 +6017,14 @@ impl Session {
         lat: f64,
         lon: f64,
     ) -> Result<Option<FullDetail>, Error> {
+        #[cfg(feature = "bufr")]
+        if matches!(self.reader, Reader::Bufr(_)) {
+            return Err(wrong_addressing(
+                Addressing::Features,
+                "probe_full_detail",
+                "report",
+            ));
+        }
         #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
         if matches!(self.reader, Reader::Arrays(_)) {
             return Err(wrong_addressing(
@@ -5497,6 +6043,8 @@ impl Session {
                 Reader::Grib2(r) => r.synthesis_grid(i),
                 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
                 Reader::Arrays(_) => None,
+                #[cfg(feature = "bufr")]
+                Reader::Bufr(_) => None,
             };
             let (Some(grid), Some(truncation)) = (grid, self.message_truncation(i)) else {
                 // The decoded field holds the file's values already.
@@ -5524,6 +6072,8 @@ impl Session {
                 Reader::Grib2(r) => r.evaluate_spectral_point(i, lats[row], lons[col])?,
                 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
                 Reader::Arrays(_) => return Ok(None),
+                #[cfg(feature = "bufr")]
+                Reader::Bufr(_) => return Ok(None),
             };
             Ok(Some(FullDetail { value, truncation }))
         }
@@ -5587,7 +6137,8 @@ impl Session {
     /// then for a field with a single row or column, which has no cells to join
     /// (#2083), in the words [`contours_lonlat`](Self::contours_lonlat) uses.
     /// [`Error::InvalidOption`] for a range the render would refuse, with the
-    /// same `RangeRefusal`, whether or not `levels` is empty.
+    /// same `RangeRefusal`, whether or not `levels` is empty, and for more than
+    /// [`crate::MAX_CONTOUR_LEVELS`] levels.
     #[cfg(feature = "analysis")]
     pub fn contours(
         &self,
@@ -5633,7 +6184,7 @@ impl Session {
     /// single row or column to join (its `supports.contours` is `false` for
     /// either), in the words the Node addon's contours
     /// refuse it with, and asked before anything else. Then the range refusal
-    /// [`contours`](Self::contours) gives.
+    /// and the level cap [`contours`](Self::contours) gives.
     #[cfg(feature = "analysis")]
     pub fn contours_lonlat(
         &self,
@@ -5671,8 +6222,15 @@ fn trace_contours(
         options.min,
         options.max,
         options.center,
-        options.scale.is_logarithmic(),
+        options.scale,
     )?;
+    if levels.len() > crate::MAX_CONTOUR_LEVELS {
+        return Err(Error::invalid_option(format!(
+            "{} contour levels asked for, more than the {} allowed",
+            levels.len(),
+            crate::MAX_CONTOUR_LEVELS
+        )));
+    }
     let chosen: Vec<f64> = if levels.is_empty() {
         match range.used() {
             Some((min, max)) => nice_levels(min, max, crate::AUTO_CONTOUR_LEVELS),
@@ -5738,7 +6296,7 @@ pub(crate) fn nearest_cell(
 /// The field as `core`'s own `Option`-per-cell shape, which the contour and
 /// warp kernels consume. One allocation, at the boundary, rather than a branch
 /// per element inside them.
-#[cfg(feature = "analysis")]
+#[cfg(any(feature = "analysis", feature = "render"))]
 fn optional_values(field: &Field) -> Vec<Option<f64>> {
     (0..field.mask.len())
         .map(|k| (field.mask[k] == 1).then(|| field.values.get(k)).flatten())
@@ -5983,16 +6541,16 @@ fn build_palette(
     PALETTE_BUILDS.with(|n| n.set(n.get() + 1));
     let colormap = options.resolved_colormap()?;
     let scale = options.scale;
-    let range = crate::color_range(
-        extremes,
-        options.min,
-        options.max,
-        options.center,
-        scale.is_logarithmic(),
-    )?;
+    let range = crate::color_range(extremes, options.min, options.max, options.center, scale)?;
     let (min, max) = range.paint_domain();
     Ok((
-        Palette::build(&colormap, options.reversed, min, max, scale),
+        Palette::build(
+            &colormap,
+            crate::render::ramp_order(options.reversed),
+            min,
+            max,
+            scale,
+        ),
         range,
     ))
 }
@@ -6022,10 +6580,7 @@ fn paint_cells(
     }
     let (palette, range) = build_palette(extremes, options)?;
     let values = field.values.to_f64();
-    let flip = field
-        .georef
-        .scan
-        .flips_source_rows(orientation.is_flipped());
+    let flip = field.georef.scan.source_rows(orientation.rows());
     let (rgba, counts) = palette.paint_counted(&values, Some(field.mask), field.ni, field.nj, flip);
     // `paint` answers an empty buffer for a raster whose byte count this
     // target cannot address (`usize` is 32 bits on wasm32, the host this
@@ -6318,12 +6873,16 @@ fn grib2_without_geometry(gds: &fieldglass_grib2::GridDefinitionSection) -> Plac
 /// of pixels has none.
 #[cfg(feature = "grib2")]
 fn grib2_refused_placement(msg: &fieldglass_grib2::Grib2Message) -> Option<(Placement, String)> {
-    Some(match msg.placement_refusal()? {
-        fieldglass_grib2::FieldglassError::UnsupportedSection(why) => (Placement::Unsupported, why),
-        fieldglass_grib2::FieldglassError::Parse(why) => (Placement::Refused, why),
+    let refusal = msg.placement_refusal()?;
+    // By kind: a refusal that names its rule (#2004) arrives wrapped.
+    Some(match refusal.kind() {
+        fieldglass_grib2::FieldglassError::UnsupportedSection(why) => {
+            (Placement::Unsupported, why.clone())
+        }
+        fieldglass_grib2::FieldglassError::Parse(why) => (Placement::Refused, why.clone()),
         // `placement_refusal` returns those two alone; anything else would
         // still be a refusal, and is reported as damage with its own words.
-        other => (Placement::Refused, other.to_string()),
+        _ => (Placement::Refused, refusal.to_string()),
     })
 }
 
@@ -6553,7 +7112,17 @@ type Surface = (u8, Option<(i64, i32)>);
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 impl LevelCodes {
     fn of(info: &MessageInfo) -> Option<Self> {
-        match &info.fingerprint {
+        Self::of_codes(&info.fingerprint, info.level.is_some())
+    }
+
+    /// [`of`](Self::of) from the message's identity, and whether it states a
+    /// level value ([`MessageInfo::level`] is set), which a GRIB1 level type
+    /// that takes none does not.
+    fn of_codes(fingerprint: &MessageFingerprint, states_level: bool) -> Option<Self> {
+        // Only GRIB1 reads whether a level is stated.
+        #[cfg(not(feature = "grib1"))]
+        let _ = states_level;
+        match fingerprint {
             // Level type 255 is coded missing (GRIB1 Table 3): nothing to
             // compare. The reader states no level value for a level type that
             // takes none, so its octets are not compared.
@@ -6568,7 +7137,7 @@ impl LevelCodes {
                 ..
             } => Some(Self::Grib1(
                 *level_type,
-                info.level.is_some().then_some(*level_octets),
+                states_level.then_some(*level_octets),
             )),
             #[cfg(not(feature = "grib1"))]
             MessageFingerprint::Grib1 { .. } => None,
@@ -6630,9 +7199,17 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 /// is its first surface `to` its second.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
+    level_label_of(codes, info.level.as_deref(), info.level_type.as_deref())
+}
+
+/// [`level_label`] from the [`MessageInfo::level`] and
+/// [`MessageInfo::level_type`] a GRIB1 level that is not pressure or height
+/// falls back to.
+#[cfg(any(feature = "grib1", feature = "grib2"))]
+fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&str>) -> String {
     // Only GRIB1's fallback reads the panel's strings.
     #[cfg(not(feature = "grib1"))]
-    let _ = info;
+    let _ = (level, level_type);
     match codes {
         #[cfg(feature = "grib1")]
         LevelCodes::Grib1(kind, octets) => {
@@ -6641,10 +7218,10 @@ fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
                 (100, Some(v)) => format!("{v} hPa"),
                 (105, Some(v)) => format!("{v} m above ground"),
                 (103, Some(v)) => format!("{v} m above sea level"),
-                _ => match (&info.level, &info.level_type) {
+                _ => match (level, level_type) {
                     (Some(level), Some(kind)) => format!("{level} {kind}"),
-                    (Some(level), None) => level.clone(),
-                    (None, Some(kind)) => kind.clone(),
+                    (Some(level), None) => level.to_string(),
+                    (None, Some(kind)) => kind.to_string(),
                     (None, None) => format!("Level type {kind}"),
                 },
             }
@@ -7197,6 +7774,7 @@ mod tests {
             reduced_hover: ReducedHover::default(),
             #[cfg(feature = "grib2")]
             grids: unstructured::UnstructuredGrids::default(),
+            detected: Vec::new(),
         }
     }
 
@@ -7470,7 +8048,8 @@ mod tests {
                     var.detected_y_dim.expect("a detected Y"),
                     var.detected_x_dim.expect("a detected X"),
                 );
-                let indices = vec![0; var.dims.len()];
+                let indices = Selection::from_indices(&var.dims, &[y, x], &vec![0; var.dims.len()])
+                    .expect("one index per axis");
                 session
                     .decode_slice(index, y, x, &indices, &DecodeOptions::default())
                     .expect("decodes");
@@ -7518,7 +8097,8 @@ mod tests {
                 Scan::north_down()
             };
             assert_eq!(placed.scan(), expected, "{path}");
-            let indices = vec![0; var.dims.len()];
+            let indices = Selection::from_indices(&var.dims, &[y, x], &vec![0; var.dims.len()])
+                .expect("one index per axis");
             let field = session
                 .decode_slice(index, y, x, &indices, &DecodeOptions::default())
                 .expect("decodes");
@@ -7624,7 +8204,8 @@ mod tests {
                     var.detected_y_dim.unwrap_or(rank - 2),
                     var.detected_x_dim.unwrap_or(rank - 1),
                 );
-                let indices = vec![0; var.dims.len()];
+                let indices = Selection::from_indices(&var.dims, &[y, x], &vec![0; var.dims.len()])
+                    .expect("one index per axis");
                 let field = session.decode_slice(index, y, x, &indices, &DecodeOptions::default());
                 let cells = session.decode_slice_cells(index, y, x, &indices);
                 let (field, cells) = match (field, cells) {
@@ -7879,10 +8460,45 @@ mod grib2_compiled_out {
     }
 }
 
+/// The `bufr` half of [`grib1_compiled_out`] (#1997). The reduced builds of
+/// `cargo-test-umbrella-features` reach it: a workspace test build has `bufr`
+/// on, since the addon asks for it.
+#[cfg(all(test, not(feature = "bufr")))]
+mod bufr_compiled_out {
+    use super::*;
+
+    #[test]
+    fn a_bufr_message_is_refused_as_bufr_and_not_as_unknown_bytes() {
+        // BUFR section 0: "BUFR", a 3-byte total length, edition 4. Detection
+        // reads the magic and nothing past it.
+        let mut bytes = b"BUFR".to_vec();
+        bytes.extend_from_slice(&[0, 0, 8, 4]);
+        match Session::open(bytes) {
+            Err(Error::UnsupportedFormat { detail }) => {
+                assert!(
+                    detail.contains("BUFR") && detail.contains("bufr"),
+                    "the refusal must name the container and the feature that \
+                     would decode it, not just decline: {detail}"
+                );
+            }
+            other => panic!("expected an UnsupportedFormat naming BUFR, got {other:?}"),
+        }
+    }
+}
+
+// Which step of each held axis a slice or a line reads, by name (#1075).
+mod selection;
+pub use selection::{Pick, Selection};
+
 // Finding messages and variables by name (#1071). A child module, as `window`
 // is, so the rest of this file is unchanged by it.
 mod lookup;
 pub use lookup::{KeyCondition, MessageFilter, variable_named};
+
+// A GRIB file's messages grouped into hypercubes (#2292). A child module, as
+// `lookup` is, so the rest of this file is unchanged by it.
+mod groups;
+pub use groups::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, MessageGroup};
 
 // A lat/lon box planned into the chunks of a Zarr store it touches, and decoded
 // from them (#1083). A child module so it reaches the arrays arm without
@@ -7914,6 +8530,24 @@ fn session_store<O: ObjectSource>(
     };
     store
 }
+
+// BUFR's reports and the point feature (#1997, ADR-0020). A child module, as
+// `window` is, so a build without `bufr` compiles what it did before.
+#[cfg(feature = "bufr")]
+mod features;
+#[cfg(feature = "bufr")]
+pub use features::{
+    ElementKey, ElementKind, FeatureType, PointFeatures, PointsRequest, Report, ReportElement,
+    ReportElements, ReportEntry, ReportMessage, ReportRefusal, ReportTime, ReportValue,
+    SkippedReports,
+};
+
+// Arrows from two fields over an optional third (#2201): the checks, the
+// component frame and the pairing every host asks in one order.
+#[cfg(feature = "render")]
+mod vectors;
+#[cfg(feature = "render")]
+pub use vectors::{GridField, LonLatVectors, ResolvedVectorPair, VectorPair};
 
 // Coordinates for GRIB2 §3.101 grids, which carry none (ADR-0019, #420).
 #[cfg(feature = "grib2")]

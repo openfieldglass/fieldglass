@@ -371,3 +371,39 @@ fn findings_of_caps_a_source_that_returns_too_many() {
     assert_eq!(found[0].message(), "fault 0");
     assert_eq!(last.message(), format!("fault {}", FINDINGS_PER_RULE - 1));
 }
+
+/// A message the GRIB2 reader does not read, a HEALPix ordering Code Table
+/// 3.12 leaves to local use, between two it does: `validate_grib2` steps
+/// over it with no finding and validates the messages around it, where a
+/// session refuses the file as unsupported (#2266).
+#[test]
+fn validate_grib2_steps_over_a_message_the_build_does_not_read() {
+    let bytes =
+        include_bytes!("../../fieldglass-grib2/tests/validator_fixtures/unread_between.grib2");
+    let err = Session::open(bytes.to_vec()).expect_err("unsupported");
+    assert_eq!(err.code(), "unsupported", "{err}");
+    let found = fieldglass::validate_grib2(bytes.to_vec()).expect("never an error today");
+    let seen: Vec<(String, Severity, Option<u32>)> = found
+        .iter()
+        .map(|f| {
+            (
+                f.rule().to_string(),
+                f.severity(),
+                f.location().message_index,
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        vec![
+            ("grib2.data.count".to_string(), Severity::Repaired, Some(0)),
+            ("grib2.data.count".to_string(), Severity::Repaired, Some(1)),
+            (
+                "grib2.grid.point-count".to_string(),
+                Severity::Fatal,
+                Some(1)
+            ),
+        ],
+        "{found:#?}"
+    );
+}

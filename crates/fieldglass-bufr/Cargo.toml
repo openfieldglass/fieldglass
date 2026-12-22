@@ -10,10 +10,6 @@ description = "The WMO BUFR tables in pure Rust: Table B elements, Table D seque
 keywords = ["bufr", "wmo", "meteorology", "observations", "science"]
 categories = ["science", "parser-implementations"]
 readme = "README.md"
-# Not published yet. Publishing it means adding it to the publish loop in
-# `release.yml` and to RELEASING.md, which `tools/check_publish_list.py`
-# holds in step.
-publish = false
 
 # Core alone (ADR-0020 decision 5): the byte-access seam the reader reads
 # through and the error type, re-exported so a consumer needs no direct

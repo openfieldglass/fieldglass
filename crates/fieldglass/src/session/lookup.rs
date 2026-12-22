@@ -298,7 +298,7 @@ impl CompiledFilter<'_> {
             period: None,
             stated: facts.level.is_some(),
         };
-        let (end, period) = step_hours(message, facts.lead_seconds);
+        let (end, period) = step_hours(&message.fingerprint, facts.lead_seconds);
         let step = Key {
             text: None,
             number: end,
@@ -555,18 +555,9 @@ struct Facts {
 #[cfg(feature = "grib1")]
 fn grib1_facts(reader: &fieldglass_grib1::Grib1Reader<super::Bytes>, index: usize) -> Facts {
     let pds = reader.messages()[index].pds();
-    let lead_seconds = match reader.number_included(index).ok() {
-        Some(n) => fieldglass_grib1::forecast_seconds_with_number_included(pds, n),
-        None => fieldglass_grib1::forecast_seconds(pds),
-    };
-    let layer = grib1_layer(pds.level_type, pds.originating_centre);
+    let lead_seconds = grib1_lead_seconds(reader, index);
     // eccodes' `level`, and whether it is coded missing (all ones).
-    let level = if layer {
-        Some(u16::from(pds.level_value_1)).filter(|&top| top != 0xFF)
-    } else {
-        Some(u16::from(pds.level_value_1) << 8 | u16::from(pds.level_value_2))
-            .filter(|&level| level != 0xFFFF)
-    };
+    let level = grib1_level_octets(pds);
     let surface = type_of_level::Grib1Surface {
         centre: pds.originating_centre,
         level_type: pds.level_type,
@@ -576,10 +567,44 @@ fn grib1_facts(reader: &fieldglass_grib1::Grib1Reader<super::Bytes>, index: usiz
         type_of_level: Some(type_of_level::grib1(&surface)),
         // A type whose octets FM 92 gives no meaning states no level, as the
         // message list shows none.
-        level: level
-            .filter(|_| fieldglass_grib1::level_value_str(pds).is_some())
-            .map(f64::from),
+        level: grib1_level(pds),
         lead_seconds,
+    }
+}
+
+/// The seconds from the reference time to where GRIB1 message `index`
+/// starts: [`Facts::lead_seconds`], which message groups read too (#2292).
+#[cfg(feature = "grib1")]
+pub(super) fn grib1_lead_seconds(
+    reader: &fieldglass_grib1::Grib1Reader<super::Bytes>,
+    index: usize,
+) -> Option<i64> {
+    let pds = reader.messages()[index].pds();
+    match reader.number_included(index).ok() {
+        Some(n) => fieldglass_grib1::forecast_seconds_with_number_included(pds, n),
+        None => fieldglass_grib1::forecast_seconds(pds),
+    }
+}
+
+/// eccodes' `level` of a GRIB1 message, exactly: [`Facts::level`], which
+/// message groups read too (#2292).
+#[cfg(feature = "grib1")]
+pub(super) fn grib1_level(pds: &fieldglass_grib1::ProductDefinition) -> Option<f64> {
+    grib1_level_octets(pds)
+        .filter(|_| fieldglass_grib1::level_value_str(pds).is_some())
+        .map(f64::from)
+}
+
+/// eccodes' `level` of a GRIB1 message as its octets give it, `None` when
+/// coded missing (all ones): the first octet of a layer, both octets of any
+/// other level type.
+#[cfg(feature = "grib1")]
+fn grib1_level_octets(pds: &fieldglass_grib1::ProductDefinition) -> Option<u16> {
+    if grib1_layer(pds.level_type, pds.originating_centre) {
+        Some(u16::from(pds.level_value_1)).filter(|&top| top != 0xFF)
+    } else {
+        Some(u16::from(pds.level_value_1) << 8 | u16::from(pds.level_value_2))
+            .filter(|&level| level != 0xFFFF)
     }
 }
 
@@ -617,14 +642,6 @@ fn grib2_facts(message: &fieldglass_grib2::Grib2Message) -> Facts {
         pressure_in_pascals,
         coordinate_values: message.pds().num_coordinate_values,
     };
-    let unit = common.forecast_time_unit;
-    let lead_seconds = match common.forecast_time {
-        _ if unit == fieldglass_core::lead_time::MISSING_TIME_UNIT => None,
-        0 => Some(0),
-        time => {
-            fieldglass_grib2::time_range_unit_seconds(unit).and_then(|per| time.checked_mul(per))
-        }
-    };
     Facts {
         type_of_level: Some(type_of_level::grib2(&surface)),
         level: grib2_level(
@@ -632,7 +649,23 @@ fn grib2_facts(message: &fieldglass_grib2::Grib2Message) -> Facts {
             pressure_in_pascals,
             matches!(message.ids().production_status, 4 | 5),
         ),
-        lead_seconds,
+        lead_seconds: grib2_lead_seconds(common),
+    }
+}
+
+/// The seconds from the reference time to where a GRIB2 field starts:
+/// [`Facts::lead_seconds`], which message groups read too (#2292).
+#[cfg(feature = "grib2")]
+pub(super) fn grib2_lead_seconds(
+    common: &fieldglass_grib2::HorizontalProductCommon,
+) -> Option<i64> {
+    let unit = common.forecast_time_unit;
+    match common.forecast_time {
+        _ if unit == fieldglass_core::lead_time::MISSING_TIME_UNIT => None,
+        0 => Some(0),
+        time => {
+            fieldglass_grib2::time_range_unit_seconds(unit).and_then(|per| time.checked_mul(per))
+        }
     }
 }
 
@@ -704,11 +737,11 @@ fn level_number(value: i64, exponent: i32) -> Option<f64> {
 /// period it covers, `None` for a field at an instant. The rule is eccodes'
 /// `endStep`, described at [`MessageFilter::step`]; an instant is
 /// `lead_seconds` in hours.
-fn step_hours(
-    message: &MessageInfo,
+pub(super) fn step_hours(
+    fingerprint: &MessageFingerprint,
     lead_seconds: Option<i64>,
 ) -> (Option<f64>, Option<(f64, f64)>) {
-    match statistical_period(&message.fingerprint) {
+    match statistical_period(fingerprint) {
         // Exact for any lead a message states: a count of 32 bits of a unit no
         // longer than a day is far inside 2^53 seconds.
         #[allow(clippy::cast_precision_loss)]
@@ -897,17 +930,30 @@ impl Session {
     /// # Errors
     ///
     /// [`Error::WrongAddressing`] for an array dataset, which holds variables:
-    /// call [`Session::variable`]. [`Error::InvalidOption`] for a condition
+    /// call [`Session::variable`]. A BUFR file's refusal names
+    /// `report_messages`. [`Error::InvalidOption`] for a condition
     /// that lists no values, or an empty one; a `level` that is not a number;
     /// a `step` that is not a step or a period; and a `typeOfLevel` eccodes
     /// never gives. A value `missing` is never refused.
     pub fn find_messages(&self, filter: &MessageFilter) -> Result<Vec<u32>, Error> {
-        if self.addressing() == Addressing::Variables {
-            return Err(wrong_addressing(
-                Addressing::Variables,
-                "find_messages",
-                "variable",
-            ));
+        match self.addressing() {
+            Addressing::Variables => {
+                return Err(wrong_addressing(
+                    Addressing::Variables,
+                    "find_messages",
+                    "variable",
+                ));
+            }
+            // A BUFR file's messages are reports, which no filter of field
+            // keys reads (#1997).
+            Addressing::Features => {
+                return Err(wrong_addressing(
+                    Addressing::Features,
+                    "find_messages",
+                    "report_messages",
+                ));
+            }
+            _ => {}
         }
         filter.check()?;
         let filter = filter.compile();
@@ -960,14 +1006,26 @@ impl Session {
     /// [`Error::NoSuchVariable`] when no variable is called `name`,
     /// [`Error::AmbiguousVariable`] when its end names several and its whole
     /// names none, and [`Error::WrongAddressing`] for a message stream: call
-    /// [`Session::find_messages`].
+    /// [`Session::find_messages`]. A BUFR file's refusal names
+    /// `report_elements`.
     pub fn variable(&self, name: &str) -> Result<VariableInfo, Error> {
-        if self.addressing() == Addressing::Messages {
-            return Err(wrong_addressing(
-                Addressing::Messages,
-                "variable",
-                "find_messages",
-            ));
+        match self.addressing() {
+            Addressing::Messages => {
+                return Err(wrong_addressing(
+                    Addressing::Messages,
+                    "variable",
+                    "find_messages",
+                ));
+            }
+            // A BUFR file's elements are found by descriptor and rank (#1997).
+            Addressing::Features => {
+                return Err(wrong_addressing(
+                    Addressing::Features,
+                    "variable",
+                    "report_elements",
+                ));
+            }
+            _ => {}
         }
         variable_named(&self.variables(), name)
     }

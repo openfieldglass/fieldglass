@@ -17,6 +17,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
 const LARGE_SPARSE: &[u8] =
@@ -101,10 +102,24 @@ fn a_plane_of_a_variable_too_large_to_read_whole_draws_at_the_cost_of_a_plane() 
     // take it first, so the peak below is the read and nothing the first call
     // alone pays.
     session
-        .decode_slice(index, 1, 2, &[0, 0, 0], &options)
+        .decode_slice(
+            index,
+            1,
+            2,
+            &first_steps(&session, index, &[1, 2]),
+            &options,
+        )
         .expect("an unstored plane draws");
 
-    let (peak, field) = peak_while(|| session.decode_slice(index, 1, 2, &[7, 0, 0], &options));
+    let (peak, field) = peak_while(|| {
+        session.decode_slice(
+            index,
+            1,
+            2,
+            &Selection::new().with_index("time", 7),
+            &options,
+        )
+    });
     let field = field.expect("a stored plane draws");
     assert_eq!((field.ni, field.nj), (1440, 721));
     // Row 0 is latitude 90, rounded; row 360 the equator.
@@ -137,8 +152,20 @@ fn an_unstored_plane_reads_as_the_fill_value_masked() {
         .position(|v| v.name == "t2m")
         .expect("t2m is offered") as u32;
     let field = session
-        .decode_slice(index, 1, 2, &[50, 0, 0], &DecodeOptions::default())
+        .decode_slice(
+            index,
+            1,
+            2,
+            &Selection::new().with_index("time", 50),
+            &DecodeOptions::default(),
+        )
         .expect("an unstored plane draws");
     assert_eq!(field.mask.len(), CELLS as usize);
     assert_eq!(field.stats.valid_count, 0, "every cell is the fill value");
+}
+
+/// Every axis of `variable` but the `drawn` ones held at its first step.
+fn first_steps(session: &Session, variable: u32, drawn: &[u32]) -> Selection {
+    let dims = &session.variables()[variable as usize].dims;
+    Selection::from_indices(dims, drawn, &vec![0; dims.len()]).expect("one index per axis")
 }

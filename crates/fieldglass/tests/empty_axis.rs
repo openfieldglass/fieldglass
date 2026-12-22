@@ -18,6 +18,7 @@
     feature = "render"
 ))]
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Error, MemoryObjects, PaletteOptions, Session, Values};
 
 const NETCDF: &str = "../fieldglass-netcdf/tests/fixtures";
@@ -61,7 +62,7 @@ fn a_slice_drawing_an_empty_axis_is_refused_by_name() {
             .place_slice(agc, y, x)
             .unwrap_or_else(|e| panic!("{what}: the slice places: {e}"));
         let err = session
-            .decode_slice(agc, y, x, &[0, 0], &DecodeOptions::default())
+            .decode_slice(agc, y, x, &Selection::new(), &DecodeOptions::default())
             .expect_err(what);
         assert_nothing_to_draw(&err, "time", "AGC_1202", what);
     }
@@ -92,17 +93,28 @@ fn a_slice_or_line_holding_an_empty_axis_is_refused_by_name() {
     let session = Session::open_store(empty_time_store()).expect("opens");
     let t = variable(&session, "t");
     let err = session
-        .decode_slice(t, 1, 2, &[0, 0, 0], &DecodeOptions::default())
+        .decode_slice(t, 1, 2, &Selection::new(), &DecodeOptions::default())
         .expect_err("a y-by-x plane at a time step that does not exist");
     assert_nothing_to_draw(&err, "time", "t", "the slice");
     // A slice drawing the empty axis is refused the same way.
     let err = session
-        .decode_slice(t, 0, 2, &[0, 0, 0], &DecodeOptions::default())
+        .decode_slice(
+            t,
+            0,
+            2,
+            &Selection::new().with_index("y", 0),
+            &DecodeOptions::default(),
+        )
         .expect_err("a time-by-x plane");
     assert_nothing_to_draw(&err, "time", "t", "the cross-section");
     // A line through a cell holds the empty axis too.
     let err = session
-        .decode_line(t, 2, &[0, 0, 0], &DecodeOptions::default())
+        .decode_line(
+            t,
+            2,
+            &Selection::new().with_index("y", 1),
+            &DecodeOptions::default(),
+        )
         .expect_err("a line along x at a time step that does not exist");
     assert_nothing_to_draw(&err, "time", "t", "the line");
 }

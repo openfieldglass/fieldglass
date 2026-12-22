@@ -538,8 +538,8 @@ pub trait PlanarGridProjector {
         }
 
         // The longitude extent is the minimum enclosing arc of the perimeter
-        // samples; see [`enclosing_lon_arc`].
-        let (lon_min, lon_max) = enclosing_lon_arc(&mut lons);
+        // samples; see [`enclosing_lon_arc_of_samples`].
+        let (lon_min, lon_max) = enclosing_lon_arc_of_samples(&mut lons);
         Some(LonLatBox::new(lat_min, lat_max, lon_min, lon_max))
     }
 }
@@ -848,6 +848,45 @@ fn placed_affine(projection_resolves: bool, proj: &dyn PlanarGridProjector) -> O
     })
 }
 
+/// The narrowest arc of longitude that holds every longitude in `lons`, in
+/// degrees, as `(west, east)` with `west <= east`, or `None` when `lons` has
+/// no finite longitude.
+///
+/// Longitudes may be given in any range; each is taken modulo 360, so -170
+/// and 190 are the same longitude. A value that isn't finite (NaN or an
+/// infinity) is skipped. `lons` is not changed.
+///
+/// The arc is the whole circle less the widest gap between neighboring
+/// longitudes, so for points either side of the antimeridian it is the short
+/// arc across it, not the long one through Greenwich. Its middle,
+/// `(west + east) / 2`, is in `[-180, 180]`, so an arc across the
+/// antimeridian has `west < -180` or `east > 180`: `[170, 190]` comes back
+/// as `(-190.0, -170.0)`. `east - west` is the arc's width, 0 for a single
+/// longitude, and less than 360: points all round the globe give the circle
+/// less its widest gap.
+///
+/// ```
+/// use fieldglass_core::projection::enclosing_lon_arc;
+///
+/// assert_eq!(enclosing_lon_arc(&[10.0, 30.0, 20.0]), Some((10.0, 30.0)));
+/// // Either side of the antimeridian: the 20° arc across it.
+/// let (west, east) = enclosing_lon_arc(&[175.0, -175.0]).unwrap();
+/// assert_eq!((west, east), (-185.0, -175.0));
+/// assert_eq!(enclosing_lon_arc(&[]), None);
+/// ```
+#[must_use]
+pub fn enclosing_lon_arc(lons: &[f64]) -> Option<(f64, f64)> {
+    let mut wrapped: Vec<f64> = lons
+        .iter()
+        .filter(|l| l.is_finite())
+        .map(|l| l.rem_euclid(360.0))
+        .collect();
+    if wrapped.is_empty() {
+        return None;
+    }
+    Some(enclosing_lon_arc_of_samples(&mut wrapped))
+}
+
 /// Tightest longitude span (degrees) enclosing a set of perimeter-sample
 /// longitudes, each already wrapped into `[0, 360)`. Returns
 /// `(lon_min, lon_max)` recentered so the midpoint lies in `[-180, 180]`.
@@ -872,7 +911,7 @@ fn placed_affine(projection_resolves: bool, proj: &dyn PlanarGridProjector) -> O
 /// samples directly. Every caller filters its perimeter walk down to the
 /// projectable samples and returns early when none survive, which is the check
 /// that keeps this unreachable.
-pub(crate) fn enclosing_lon_arc(lons: &mut [f64]) -> (f64, f64) {
+pub(crate) fn enclosing_lon_arc_of_samples(lons: &mut [f64]) -> (f64, f64) {
     debug_assert!(!lons.is_empty(), "an arc needs at least one sample");
     lons.sort_by(|a, b| a.total_cmp(b));
     let n = lons.len();
@@ -2891,7 +2930,7 @@ impl LonLatBox {
 /// * Only two questions need it, one flag each — reprojection eligibility reads
 ///   [`i_negative`](Self::i_negative), and which way up to draw the source view
 ///   reads [`j_positive`](Self::j_positive) — so a parameter is the honest
-///   shape. [`GridGeometry::reprojectable`] and [`Self::flips_source_rows`] are
+///   shape. [`GridGeometry::reprojectable`] and [`Self::source_rows`] are
 ///   those two questions.
 ///
 /// The flags describe the raster a decoder **returns**, not the raw GDS byte
@@ -2912,7 +2951,8 @@ pub struct Scan {
     /// Points run east→west rather than west→east (GRIB1 GDS octet 28 bit 1,
     /// GRIB2 §3 Flag Table 3.4 bit 1).
     pub i_negative: bool,
-    /// Rows run south→north rather than north→south (bit 2).
+    /// Rows run in the `+y` direction (bit 2): south to north on a lat/lon
+    /// grid.
     pub j_positive: bool,
     /// The raster holds adjacent points consecutive in `j` (column-major,
     /// bit 3), so point `(i, j)` is at `i * nj + j`.
@@ -2938,26 +2978,88 @@ impl Scan {
     /// West-to-east rows walked north to south, row-major: the orientation a
     /// grid with no scan flag at all is read as.
     ///
-    /// A predefined GRIB1 grid carries no GDS to state one, and a NetCDF file
-    /// has no scanning mode; both are treated as this rather than as unknown,
-    /// which is what the hosts already do with a missing flag.
+    /// A predefined GRIB1 grid carries no GDS to state one, and is treated as
+    /// this rather than as unknown. A NetCDF, Zarr or GeoTIFF grid has no
+    /// scanning mode either: the `fieldglass` session reads its row order from
+    /// its geometry, and only a geometry that states none defaults to this.
     #[must_use]
     pub const fn north_down() -> Self {
         Self::new(false, false, false)
     }
 
-    /// Whether painting the source grid at one pixel per grid point has to flip
-    /// the rows, given the flip the caller asked for.
+    /// The order to paint the source grid's rows in, at one pixel per grid
+    /// point, given the order the caller asked of a north-up picture.
     ///
     /// The source view paints grid point `(i, j)` at pixel `(i, j)`, so a
     /// [`j_positive`](Self::j_positive) grid — row 0 southernmost — arrives
-    /// upside down on a canvas whose first row is the top. Flipping it is what
-    /// makes north up (#286), and the caller's own request composes with it:
-    /// asking for a flipped view of an already-flipped grid is the grid as
-    /// stored.
+    /// upside down on a canvas whose first row is the top. Reversing it is
+    /// what makes north up (#286), and the caller's own request composes with
+    /// it: asking for a reversed view of an already-reversed grid is the grid
+    /// as stored. It took the request as a `bool` before #1075.
+    ///
+    /// `requested` is relative to north, unlike a [`RowOrder`]'s own meaning:
+    /// [`AsGiven`](RowOrder::AsGiven) asks for north up and
+    /// [`Reversed`](RowOrder::Reversed) for north down. The return is the raw
+    /// order to paint the grid's rows in.
     #[must_use]
-    pub const fn flips_source_rows(self, requested_flip: bool) -> bool {
-        requested_flip ^ self.j_positive
+    pub const fn source_rows(self, requested: RowOrder) -> RowOrder {
+        match (requested, self.j_positive) {
+            (RowOrder::AsGiven, false) | (RowOrder::Reversed, true) => RowOrder::AsGiven,
+            (RowOrder::AsGiven, true) | (RowOrder::Reversed, false) => RowOrder::Reversed,
+        }
+    }
+}
+
+/// The order a raster's rows are painted in: as the values give them, first
+/// row at the top, or reversed, last row at the top (#1075).
+///
+/// What `colormap::Palette::paint` and `overlay::project_polylines` take
+/// where they took a `flip_y: bool`, `true` being [`Reversed`](Self::Reversed)
+/// (named, not linked: both are behind the `render` feature and this type is
+/// not). It says nothing about north: [`Scan::source_rows`] turns a request
+/// about the picture into this, from the grid's own scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum RowOrder {
+    /// The first row of values is the top row of the raster. The default.
+    #[default]
+    AsGiven,
+    /// The last row of values is the top row of the raster.
+    Reversed,
+}
+
+impl RowOrder {
+    /// Whether this is [`Reversed`](Self::Reversed).
+    #[must_use]
+    pub const fn is_reversed(self) -> bool {
+        matches!(self, Self::Reversed)
+    }
+}
+
+/// Which pole a polar picture is centered on (#1075).
+///
+/// What the polar stereographic warp target takes where it took a
+/// `south_pole: bool`, `true` being [`South`](Self::South). A grid's own
+/// projection-center flag stays the `bool` its format stores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum Hemisphere {
+    /// Centered on the North Pole. The default.
+    #[default]
+    North,
+    /// Centered on the South Pole.
+    South,
+}
+
+impl Hemisphere {
+    /// Whether this is [`South`](Self::South).
+    #[must_use]
+    pub const fn is_south(self) -> bool {
+        matches!(self, Self::South)
     }
 }
 
@@ -4237,18 +4339,30 @@ mod grid_questions_tests {
     fn a_south_to_north_scan_is_what_flips_the_source_view() {
         // North-down: the canvas order is already the grid order, so only the
         // caller's own request moves it.
-        assert!(!Scan::north_down().flips_source_rows(false));
-        assert!(Scan::north_down().flips_source_rows(true));
+        assert!(
+            !Scan::north_down()
+                .source_rows(crate::RowOrder::AsGiven)
+                .is_reversed()
+        );
+        assert!(
+            Scan::north_down()
+                .source_rows(crate::RowOrder::Reversed)
+                .is_reversed()
+        );
         // South-to-north: row 0 is the southernmost, so it arrives upside down
         // and the flip is what makes north up. Asking for a flipped view of it
         // is the grid as stored.
         let up = Scan::new(false, true, false);
-        assert!(up.flips_source_rows(false));
-        assert!(!up.flips_source_rows(true));
+        assert!(up.source_rows(crate::RowOrder::AsGiven).is_reversed());
+        assert!(!up.source_rows(crate::RowOrder::Reversed).is_reversed());
         // The other two flags never reach this answer.
         assert_eq!(
-            Scan::new(true, false, true).flips_source_rows(false),
-            Scan::north_down().flips_source_rows(false)
+            Scan::new(true, false, true)
+                .source_rows(crate::RowOrder::AsGiven)
+                .is_reversed(),
+            Scan::north_down()
+                .source_rows(crate::RowOrder::AsGiven)
+                .is_reversed()
         );
     }
 
@@ -5565,5 +5679,69 @@ mod reduced_inverse_tests {
             let off = GridIndex { i: 3.0, j: 0.0 };
             assert!(nearest.refine(10.0, lon, off).i.is_finite(), "{lon}");
         }
+    }
+}
+
+#[cfg(test)]
+mod enclosing_lon_arc_tests {
+    use super::enclosing_lon_arc;
+
+    /// No longitude, or only values that aren't finite, is no arc; a value
+    /// that isn't finite beside finite ones is skipped.
+    #[test]
+    fn no_longitude_is_no_arc() {
+        assert_eq!(enclosing_lon_arc(&[]), None);
+        assert_eq!(enclosing_lon_arc(&[f64::NAN]), None);
+        assert_eq!(enclosing_lon_arc(&[f64::NAN, 20.0]), Some((20.0, 20.0)));
+        assert_eq!(enclosing_lon_arc(&[f64::INFINITY]), None);
+        assert_eq!(enclosing_lon_arc(&[f64::NEG_INFINITY]), None);
+        assert_eq!(enclosing_lon_arc(&[f64::INFINITY, f64::NEG_INFINITY]), None);
+        assert_eq!(
+            enclosing_lon_arc(&[f64::INFINITY, 10.0, 20.0]),
+            Some((10.0, 20.0))
+        );
+        assert_eq!(
+            enclosing_lon_arc(&[10.0, f64::NEG_INFINITY]),
+            Some((10.0, 10.0))
+        );
+    }
+
+    /// A longitude is taken modulo 360, and the caller's slice is left as it
+    /// was given.
+    #[test]
+    fn longitudes_wrap_and_the_slice_is_untouched() {
+        let given = [-170.0, 190.0, 200.0, -160.0];
+        let before = given;
+        assert_eq!(
+            enclosing_lon_arc(&given),
+            enclosing_lon_arc(&[190.0, 190.0, 200.0, 200.0])
+        );
+        assert_eq!(given, before);
+        // 720 is 0 again: the arc is 350 to 360, not one that runs backwards.
+        assert_eq!(enclosing_lon_arc(&[0.0, 350.0, 720.0]), Some((-10.0, 0.0)));
+    }
+
+    /// Points either side of the antimeridian enclose the short arc across
+    /// it, not the long one through Greenwich.
+    #[test]
+    fn the_arc_crosses_the_antimeridian_when_that_is_shorter() {
+        // 170 to 190 east, a 20° arc, its midpoint recentered onto -180.
+        let (min, max) = enclosing_lon_arc(&[170.0, 190.0, 175.0]).unwrap();
+        assert!(
+            (min + 190.0).abs() < 1e-12 && (max + 170.0).abs() < 1e-12,
+            "{min} {max}"
+        );
+        let (min, max) = enclosing_lon_arc(&[350.0, 10.0]).unwrap();
+        assert!(
+            (min + 10.0).abs() < 1e-12 && (max - 10.0).abs() < 1e-12,
+            "{min} {max}"
+        );
+    }
+
+    /// One sample is an arc of no width; samples on one side keep their order.
+    #[test]
+    fn a_single_point_and_a_plain_arc() {
+        assert_eq!(enclosing_lon_arc(&[42.0]), Some((42.0, 42.0)));
+        assert_eq!(enclosing_lon_arc(&[30.0, 10.0, 20.0]), Some((10.0, 30.0)));
     }
 }

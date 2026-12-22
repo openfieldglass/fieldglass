@@ -45,7 +45,7 @@ in both: the camelCase of its `Session` name.
 | ask first | `format()`, `addressing()` |
 | list | `count()`, `message(index)`, `messageListing(index)`, `variables()`, `dimensions()`, `leftOut()`, `undrawable()`, `undecodable()` |
 | ask about a pair | `vectorPairing(u, v)`, `vectorMismatch(u, v)` |
-| decode | `decode(index, { dtype })`, `decodeSlice({ variable, yDim, xDim, sliceIndices }, { dtype })`, `decodeLine({ variable, alongDim, sliceIndices }, { dtype })`, `decodeDisplay(index, { reduction, dtype })` |
+| decode | `decode(index, { dtype })`, `decodeSlice({ variable, yDim, xDim, selection }, { dtype })`, `decodeLine({ variable, alongDim, selection }, { dtype })`, `decodeDisplay(index, { reduction, dtype })` |
 | read reports (BUFR, #1997) | `reportMessages()`, `report(message, subset)`, `reportElements()`, `featureTypes()`, `points({ element, message })` |
 | release | `close()`, which is also `[Symbol.dispose]`, so `using` works |
 
@@ -54,57 +54,105 @@ decision 1). Beyond the table, the browser module has the GPU path (`warp`,
 `palette`, `shaderValues`, …) over fields the page holds. The addon has the
 extension's map pipeline (`renderGrid`, `probePixel`, `projectContours`, …)
 over a memo, addressed by a target: a message index, a slice, or
-`{ a, b, op }`. No name means two operations. The browser's `probe` reads a
+`{ a, b, op }`. Arrows are the one drawing both hosts take the same request
+for: a `VectorPair` `{ u, v, over?, spacing?, componentFrame? }`, which the
+browser's `vectorsLonLat` answers in degrees and the addon's `projectVectors`
+in raster pixels, both through `Session::resolve_vector_pair`'s checks
+(#2201). No name means two operations. The browser's `probe` reads a
 point of a field, so the addon's pixel read is `probePixel`. Arguments are
 objects rather than positional runs, parameters are camelCase, bytes cross as
 `Uint8Array`, and no Rust doc link reaches either `.d.ts`.
 `tools/check_js_api.py` holds each host's generated declarations to this in
 CI.
 
-### Synchronous, with the async names reserved
+### Synchronous, with async twins beside it
 
 The bytes-in path stays the main one (ADR-0005), and fieldglass-app uses it.
-The async layer (#1085) lands beside it, and only adds, under names reserved
-now:
+The async layer (#1085) only adds to it:
 
+* `<name>Async(…the same arguments, asyncOptions?)` beside each long call,
+  resolving to what the synchronous call returns and rejecting with what it
+  throws. `asyncOptions` is `{ signal?: AbortSignal }` (`AsyncOptions`), and
+  any other key is refused as `invalid_option`.
 * `load(source, { signal })`, beside `open(bytes)`: the fetch done by the
-  library, resolving to the same `Handle`.
-* `<name>Async(…the same arguments, { signal })` beside each long call
-  (`decodeAsync`, `decodeSliceAsync`, `renderGridAsync`, `warpAsync`, …),
-  resolving to what the synchronous call returns. In the addon these run as
-  napi `AsyncTask`s, off the extension host's main thread.
+  library, resolving to the same `Handle`. Still reserved, and not built.
 
-`{ signal }` follows the WHATWG standard: an already-aborted signal rejects at
-once, and an abort rejects with `signal.reason`. Neither host may declare a
-reserved name before #1085, and the same checker fails if one does.
+Both hosts' twins keep one contract, stated on each host's `AsyncOptions`
+(#2261), and it promises nothing a browser host that moved the work into a
+Worker could not keep. A twin reads its arguments when it is called, and a
+refusal rejects rather than throws; an exception from the caller's own getter
+or proxy may be thrown rather than turned into a rejection. The contract
+covers arguments, not the object a method is called on. `{ signal }` follows
+the WHATWG standard: an already-aborted signal rejects at once with
+`signal.reason` before any other argument is refused, and an abort after the
+call returns, before it settles, rejects with `signal.reason`; work not yet
+started never runs, and work already started may stop early. When the promise
+settles is up to the host. The browser module's one exception: a value
+wasm-bindgen converts itself (a handle or field handle freed or not one, a
+number argument that can't be converted to a number) may throw rather than
+reject. `levels` is the method's own to read, after `asyncOptions`, so one it
+can't read rejects (#2276). `tools/check_js_api.py` holds
+each twin's arguments to its synchronous call's, with `asyncOptions` last, and
+still fails `load` and any `*Async` name without a synchronous twin.
 
-Until then the extension runs its long calls as napi `AsyncTask`s through
-one internal method, `Handle.runOffThread(method, args, signal)` (#1527),
-which replaced the `worker_threads` worker of #1060. The call runs on a libuv
-pool thread on the handle the host opened, so no file is opened or held
-twice. The handle holds its container behind an `Arc<RwLock<…>>`, and a call
-takes the read lock once. napi-rs holds a borrow of the handle until an
-`AsyncTask` settles, and a `&mut self` method throws during it. So `close`
-takes `&self`: it lets go of the handle's share at once, and the call in
-flight keeps its own. `attachGrid`, the one writer, stays `&mut self` and
-throws while a call runs; the extension never calls it. The
-arguments are read on the host's thread as the synchronous method reads
-them, and a refusal is thrown on it through the same code, so it rejects
-with the fields the synchronous call throws.
+The two hosts differ in what an abort can reach. In the addon a twin runs as
+a napi `AsyncTask` on a libuv pool thread, on the handle the host opened, so
+no file is opened or held twice: `decodeAsync`, `decodeSliceAsync`,
+`decodeLineAsync`, `decodeLineCombinedAsync`, `decodeDisplayAsync`,
+`renderGridAsync`, `renderDisplayGridAsync`, `projectOverlayAsync`,
+`projectContoursAsync`, `projectVectorsAsync`, `probePixelAsync`,
+`zonalMeanAsync` and `exportCsvAsync`, and for BUFR `reportMessagesAsync`,
+`reportAsync`, `reportElementsAsync`, `featureTypesAsync` and `pointsAsync`.
+The station map's two module functions have twins as well,
+`pointsMapAsync` and `projectPointsOverlayAsync`; they read no file and copy
+their points when called. The handle holds its container behind
+an `Arc<RwLock<…>>`, and a call takes the read lock once. napi-rs holds a
+borrow of the handle until an `AsyncTask` settles, and a `&mut self` method
+throws during it. So `close` takes `&self`: it lets go of the handle's share
+at once, and the call in flight keeps its own and settles with its answer.
+`attachGrid`, the one writer, stays `&mut self` and throws while a call runs;
+the extension never calls it. The arguments are read on the host's thread as
+the synchronous method reads them, and a refusal rejects with the fields the
+synchronous call throws. An abort sets a `fieldglass_core::cancel` flag the
+Rust work runs under: every format's decode checks it once a row, chunk,
+record, tile or strip, the warp, contour, arrow, zonal mean and CSV loops
+once a row, and a BUFR read once a message, so the work stops soon after. The promise then rejects with
+`signal.reason`, once the work has stopped. napi itself cancels only work
+that has not started, which is why the flag is needed. The addon uses its own
+`abort` listener rather than napi-rs's `AbortSignal`, which replaces
+`signal.onabort` and rejects with an error of its own.
 
-The provider reaches it through one interface,
-`OffThread.run(handle, method, args, signal)` (`AsyncOffThread`), with the
-same `{ signal }` rules. A call that a newer one of the same kind replaced
-is left to run, and its answer is dropped, until a later cancel stops it
-too. Cancel rejects at once with `signal.reason` and sets a
-`fieldglass_core::cancel` flag the Rust work runs
-under: every format's decode checks it once a row, chunk, record, tile or
-strip, and the warp, contour, arrow, zonal mean and CSV loops once a row, so
-the work fails as `canceled` soon after. napi itself cancels only work that
-has not started, which is why the flag is needed. A signal already aborted
-when the call is made sets the flag before the work starts. Listing a file (`count`,
-`messageListing`, `variables`, `sliceGrid`, `axisValues`) stays on the
-host's thread, reading what the handle indexed when it opened.
+In the browser module the work runs on the page's one thread and can't be
+interrupted once started. A twin is an ordinary method that returns a
+promise, so it reads everything before it returns: first the parameters
+wasm-bindgen converts itself (a field handle, an index; a freed field throws
+there, synchronously, whatever the signal), then `asyncOptions`, where an
+aborted signal rejects with `signal.reason`, then `levels` and the option and
+request objects, as the synchronous method reads them. It
+then waits one turn of the event loop and runs the call; an abort before the
+work starts rejects with `signal.reason` and the work never runs. Once
+started the work runs to its end, since no abort can land while it runs on
+the page's thread; that is how this host keeps the contract today, not part
+of it. Its twins are `decodeAsync`,
+`decodeSliceAsync`, `decodeLineAsync`, `decodeDisplayAsync`, `warpAsync`,
+`warpDisplayAsync`, `renderAsync`, `renderDisplayAsync`, `contoursAsync`,
+`contoursLonLatAsync` and `vectorsLonLatAsync`, and in the full entry
+`decodeWindowAsync` and the five BUFR reads' twins. The handle and each
+field hold their value behind a shared cell, and the call keeps its own
+reference: a `close()` while a twin waits empties the cell, so the call
+rejects with `closed`, and `free()` meanwhile lets go of the caller's
+reference only, so the call settles with its answer.
+
+The provider reaches the addon through one interface,
+`OffThread.run(handle, method, args, signal)` (`AsyncOffThread`), which
+calls the method's twin with `{ signal }`. `ARITY` says where each twin's
+`asyncOptions` goes, and `tsc` holds it to the twins as `native.ts` declares them. A call that a newer one of the
+same kind replaced is left to run, and its answer is dropped, until a later
+cancel stops it too. Listing a file (`count`, `messageListing`, `variables`,
+`sliceGrid`, `axisValues`) stays on the host's thread, reading what the
+handle indexed when it opened. `Handle.runOffThread(method, args, signal)`
+(#1527), the one internal method the extension ran its long calls through
+before the twins, stays in the addon for a patch and is no longer called.
 
 There is one queue, with one call at a time, for every panel and every CSV
 export in the window: a call starts once the one before it has settled in
@@ -112,7 +160,7 @@ the addon. A long export holds up the renders of every panel until it ends,
 and a panel's Cancel does not reach it; only the export's own notification
 does, once it has run 10 seconds. Per-panel queues are left for later.
 
-Two things this leaves for #1085. A lazy, JS-backed browser source cannot
+Two things this leaves for later. A lazy, JS-backed browser source cannot
 reach `Session::open_source` off the main thread, because a `JsValue` is not
 `Send`, so `load(source, { signal })` has to prefetch what it opens. And the
 Gauss-Legendre latitudes a Gaussian grid places its rows by
@@ -137,7 +185,7 @@ sequenceDiagram
     H-->>W: ChunkRef[] for the coordinate arrays
     W->>B: GET each coordinate chunk
     W->>H: openStore(objects + coordinates)
-    W->>H: planWindow({ variable, yDim, xDim, bounds, sliceIndices })
+    W->>H: planWindow({ variable, yDim, xDim, bounds, selection })
     H-->>W: WindowPlan { rows, columns, chunks }
     W->>B: GET each planned chunk
     W->>H: openStore(objects + chunks)
@@ -362,7 +410,11 @@ position over the existing map and overlays, through the same lon/lat path the
 overlays take, colored through the same `Palette` a field uses, and shows the
 full report on hover by asking `report(message, subset)` for the point under
 the cursor (#1998). The browser module returns the same `PointFeatures` and
-the app draws them its own way. Neither host decodes anything itself, and
+the app draws them its own way. The extension makes each of these calls
+through its `*Async` twin, so the editor stays responsive while a large file
+is read; the page and each running call hold a lease on the file, and closing
+the page aborts its calls (#1085). A newer drawing or report aborts the one before
+it of the same kind. Neither host decodes anything itself, and
 neither keeps a value cache for BUFR: the reader keeps the offsets it found,
 so a second `report` call costs one subset. A skew-T for a sounding and track
 lines for a cyclone are later views (#2000).

@@ -36,7 +36,7 @@ crate-type = ["cdylib"]
 # compiled under every Rust gate and failed only in the release `.node` build,
 # which has no dev-dependencies. A feature the shipped addon needs is a feature
 # the shipped addon asks for.
-fieldglass         = { path = "../fieldglass",        version = "=0.6.2", default-features = false, features = ["grib1", "grib2", "netcdf", "zarr", "geotiff", "render", "analysis", "view"] }
+fieldglass         = { path = "../fieldglass",        version = "=0.6.2", default-features = false, features = ["grib1", "grib2", "netcdf", "zarr", "geotiff", "bufr", "render", "analysis", "view"] }
 # `serde-json` is how an API DTO crosses: a `serde_json::Value` becomes the plain
 # object it describes, with `null` for a Rust `None` and every key kept
 # (ADR-0006 decision 2, #574).

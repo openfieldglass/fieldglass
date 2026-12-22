@@ -76,29 +76,27 @@ use fieldglass_core::cf::{RenderableArray, values_out_of_range};
 use fieldglass_core::projection::LatLonParams;
 use fieldglass_core::{FieldglassError, GridGeometry};
 
-#[cfg(any(feature = "grib1", feature = "grib2"))]
+#[cfg(any(feature = "grib1", feature = "grib2", feature = "bufr"))]
 use super::wrong_addressing;
 use super::{
-    Arrays, DecodeOptions, Reader, Session, array_units, axes_past_any_degree, build_field,
-    physical_region,
+    Arrays, DecodeOptions, Reader, Selection, Session, array_units, axes_past_any_degree,
+    build_field, physical_region,
 };
-#[cfg(any(feature = "grib1", feature = "grib2"))]
+#[cfg(any(feature = "grib1", feature = "grib2", feature = "bufr"))]
 use crate::api::Addressing;
 use crate::api::{Field, Scan};
 use crate::error::Error;
 use crate::error::ErrorLocation;
 
 /// A window to plan or decode: a lat/lon box over two axes of a variable, and a
-/// position on every other one.
+/// step on every other one.
 ///
 /// The arguments [`Session::decode_slice`] takes, with the box added. The two
-/// axes are positions in the variable's own axes, and the slice indices hold
-/// one entry per axis in the same order, the two horizontal ones ignored
-/// rather than absent, so a host passes the vector it already holds for the
-/// slice on screen.
+/// axes are positions in the variable's own axes, and the selection holds
+/// every other axis at a step, by name, as [`Selection`] says (#1075).
 ///
 /// **On the wire** a host sends one as a camelCase object. Every key is
-/// required and an unknown one is refused: a misspelt `sliceIndex` dropped
+/// required and an unknown one is refused: a misspelt `selecton` dropped
 /// silently would plan the first time step and label it the one asked for.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -118,9 +116,9 @@ pub struct WindowRequest {
     /// be smaller: a box over the antimeridian runs past 180 (`[.., 170, 190]`)
     /// rather than wrapping, and a span of 360 or more holds every column.
     pub bounds: [f64; 4],
-    /// A position on every axis of the variable, the two horizontal ones
-    /// ignored: the time step, the level, the member.
-    pub slice_indices: Vec<u32>,
+    /// The step on every other axis, by the axis's name: the time, the
+    /// level, the member (#1075).
+    pub selection: Selection,
 }
 
 impl WindowRequest {
@@ -132,14 +130,14 @@ impl WindowRequest {
         y_dim: u32,
         x_dim: u32,
         bounds: [f64; 4],
-        slice_indices: Vec<u32>,
+        selection: Selection,
     ) -> Self {
         Self {
             variable,
             y_dim,
             x_dim,
             bounds,
-            slice_indices,
+            selection,
         }
     }
 }
@@ -452,8 +450,8 @@ impl Session {
     /// [`Error::WrongAddressing`] for a message stream;
     /// [`Error::NoSuchMessage`] for a variable index outside
     /// [`variables`](Self::variables); [`Error::InvalidOption`] for axes that
-    /// are the same or outside the variable, a `slice_indices` of the wrong
-    /// length or past an axis, and a box that is not finite or has an edge
+    /// are the same or outside the variable, a `selection` the rules of
+    /// [`Selection`] refuse or one past an axis, and a box that is not finite or has an edge
     /// below its opposite; [`Error::NotFetched`] for a source that was not
     /// given a chunk of the two horizontal coordinates, with the keys, so the
     /// host knows what to fetch (see [`ObjectSource::unfetched`], #1171);
@@ -611,13 +609,15 @@ impl Session {
         variable: u32,
         called: &str,
     ) -> Result<(&Arrays, RenderableArray), Error> {
-        #[cfg(not(any(feature = "grib1", feature = "grib2")))]
+        #[cfg(not(any(feature = "grib1", feature = "grib2", feature = "bufr")))]
         let _ = called;
         match &self.reader {
             #[cfg(feature = "grib1")]
             Reader::Grib1(_) => Err(wrong_addressing(Addressing::Messages, called, "decode")),
             #[cfg(feature = "grib2")]
             Reader::Grib2(_) => Err(wrong_addressing(Addressing::Messages, called, "decode")),
+            #[cfg(feature = "bufr")]
+            Reader::Bufr(_) => Err(wrong_addressing(Addressing::Features, called, "report")),
             Reader::Arrays(a) => {
                 let mut vars = fieldglass_core::cf::renderable_arrays(a.source.group());
                 let count = u32::try_from(vars.len()).unwrap_or(u32::MAX);
@@ -637,9 +637,18 @@ impl Session {
         let (arrays, var) = self.arrays_variable(request.variable, called)?;
         let rank = var.dims.len();
         let (y, x) = (request.y_dim as usize, request.x_dim as usize);
-        super::check_slice_request(&var.name, &var.dims, y, x, &request.slice_indices)?;
+        super::check_slice_axes(&var.name, &var.dims, y, x)?;
+        let indices = super::selection::resolve(
+            arrays.source.as_ref(),
+            &var.name,
+            &var.dims,
+            &[y, x],
+            &request.selection,
+            "slice",
+        )?;
+        super::check_slice_request(&var.name, &var.dims, y, x, &indices)?;
         let mut fixed = Vec::with_capacity(rank);
-        for (d, &at) in request.slice_indices.iter().enumerate() {
+        for (d, &at) in indices.iter().enumerate() {
             if d == y || d == x {
                 fixed.push(0);
                 continue;
@@ -691,6 +700,7 @@ impl Session {
                 Error::Decode {
                     detail,
                     location,
+                    rule,
                     cause,
                 } => {
                     let culprits: Vec<String> = coordinate_chunks
@@ -721,6 +731,7 @@ impl Session {
                         Error::Decode {
                             detail,
                             location,
+                            rule,
                             cause,
                         }
                     } else {

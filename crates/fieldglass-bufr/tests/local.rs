@@ -10,9 +10,11 @@
 //! well.
 #![cfg(feature = "wmo-tables")]
 
+use std::time::{Duration, Instant};
+
 use fieldglass_bufr::{
-    BufrReader, Descriptor, ElementEntry, Entry, MAX_SCAN_DESCRIPTORS,
-    MAX_TABLES_MESSAGE_DESCRIPTORS, RefusalKind, Value,
+    BufrReader, Descriptor, ElementEntry, Entry, FieldglassError, MAX_SCAN_DESCRIPTORS,
+    MAX_SUBSET_DESCRIPTORS, MAX_TABLES_MESSAGE_DESCRIPTORS, RefusalKind, Value,
 };
 use serde_json::Value as Json;
 
@@ -313,8 +315,8 @@ fn section(body: &[u8]) -> Vec<u8> {
 
 /// An edition 4 message of master table version 38.
 fn message(
-    center: u16,
-    sub_center: u16,
+    centre: u16,
+    sub_centre: u16,
     local_version: u8,
     category: u8,
     descriptors: &[u32],
@@ -322,8 +324,8 @@ fn message(
     data: &Bits,
 ) -> Vec<u8> {
     let mut s1 = vec![0];
-    s1.extend_from_slice(&center.to_be_bytes());
-    s1.extend_from_slice(&sub_center.to_be_bytes());
+    s1.extend_from_slice(&centre.to_be_bytes());
+    s1.extend_from_slice(&sub_centre.to_be_bytes());
     // BUFRLIB reads a category 11 message as DX tables when its month, day
     // and hour are 0.
     let (month, day, hour) = if category == 11 {
@@ -644,16 +646,16 @@ fn runs_of_tables_messages_add_up_and_replace() {
     assert_eq!(entries(&reader, 6, 0)[0].width(), 20);
     // Tables messages of two centers in a row are one run, which applies
     // to both centers' messages after it, as BUFRLIB applies it.
-    let center_8 = |mut bytes: Vec<u8>| {
+    let centre_8 = |mut bytes: Vec<u8>| {
         // Edition 4: section 1's octets 5 and 6 are the center.
         bytes[8 + 5] = 8;
         bytes
     };
     let reader = open(&[
         tables_message(&[VALID], &[]),
-        center_8(tables_message(&[other], &[])),
+        centre_8(tables_message(&[other], &[])),
         data_message(),
-        center_8(data_message()),
+        centre_8(data_message()),
     ]);
     assert_eq!(reader.message(2).unwrap().file_tables(), Some(0..=1));
     assert_eq!(reader.message(3).unwrap().file_tables(), Some(0..=1));
@@ -994,8 +996,10 @@ fn a_tables_message_that_visits_too_much_is_refused_and_the_scan_is_bounded() {
     let fits = usize::try_from(MAX_SCAN_DESCRIPTORS / MAX_TABLES_MESSAGE_DESCRIPTORS).unwrap();
     let many = open(&vec![hostile; fits + 2]);
     let scan = format!("more than {MAX_SCAN_DESCRIPTORS} descriptor visits");
-    // Each spends a little over a tables message's limit, so the last of
-    // the `fits` finds less than that left, and the scan's limit refuses it.
+    // Each spends no more than a tables message's limit, since the
+    // replication that would pass it is refused before it repeats, so all
+    // `fits` are refused at that limit, and the scan's limit refuses the
+    // ones after them.
     for index in 0..fits + 2 {
         let reason = many
             .message(index)
@@ -1003,11 +1007,7 @@ fn a_tables_message_that_visits_too_much_is_refused_and_the_scan_is_bounded() {
             .refusal()
             .expect("refused")
             .reason();
-        assert_eq!(
-            reason.contains(&scan),
-            index + 1 >= fits,
-            "{index}: {reason}"
-        );
+        assert_eq!(reason.contains(&scan), index >= fits, "{index}: {reason}");
     }
 }
 
@@ -1057,10 +1057,10 @@ fn a_local_table_this_reader_lacks_is_named() {
     // is still named for its own center and version.
     let all: Vec<_> = cases
         .iter()
-        .map(|&(center, sub_center, version)| {
+        .map(|&(centre, sub_centre, version)| {
             message(
-                center,
-                sub_center,
+                centre,
+                sub_centre,
                 version,
                 0,
                 &[20237],
@@ -1074,16 +1074,16 @@ fn a_local_table_this_reader_lacks_is_named() {
     let dwd = message(78, 0, 8, 0, &[20237], 1, &Bits::default().put(0, 18));
     let together = open(&[std::slice::from_ref(&dwd), &all].concat());
     assert_eq!(together.message(0).unwrap().refusal(), None);
-    for (index, (center, sub_center, version)) in cases.into_iter().enumerate() {
+    for (index, (centre, sub_centre, version)) in cases.into_iter().enumerate() {
         let refusal = together.message(index + 1).unwrap().refusal().unwrap();
         let expected =
-            format!("no local table version {version} of center {center}, sub-center {sub_center}");
+            format!("no local table version {version} of center {centre}, sub-center {sub_centre}");
         assert!(refusal.reason().contains(&expected), "{}", refusal.reason());
     }
-    for (center, sub_center, version) in cases {
+    for (centre, sub_centre, version) in cases {
         let bytes = message(
-            center,
-            sub_center,
+            centre,
+            sub_centre,
             version,
             0,
             &[20237],
@@ -1095,7 +1095,7 @@ fn a_local_table_this_reader_lacks_is_named() {
         assert_eq!(refusal.kind(), RefusalKind::Unsupported);
         assert_eq!(refusal.descriptor(), Some(d(20237)));
         let expected =
-            format!("no local table version {version} of center {center}, sub-center {sub_center}");
+            format!("no local table version {version} of center {centre}, sub-center {sub_centre}");
         assert!(refusal.reason().contains(&expected), "{}", refusal.reason());
     }
     // DWD's own key reads.
@@ -1103,4 +1103,410 @@ fn a_local_table_this_reader_lacks_is_named() {
     let reader = open(&[bytes]);
     assert_eq!(reader.message(0).unwrap().refusal(), None);
     assert_eq!(entries(&reader, 0, 0)[0].value(), &Value::Number(5000.0));
+}
+
+// ---- empty sequences under replication (#2243) -----------------------------
+
+/// `message`, with section 3's compressed flag set.
+fn compressed(mut bytes: Vec<u8>) -> Vec<u8> {
+    // Sections 0 (8 octets) and 1 (22), then section 3's length, its
+    // reserved octet and the subset count: the flags are octet 36.
+    assert_eq!(bytes[36], 0x80);
+    bytes[36] = 0xC0;
+    bytes
+}
+
+/// `read()`, which must take under a second: a count of empty repetitions
+/// is refused before anything is repeated, not after.
+fn at_once<T>(what: &str, read: impl FnOnce() -> T) -> T {
+    let start = Instant::now();
+    let out = read();
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(1), "{what} took {took:?}");
+    out
+}
+
+/// An error past one subset's limit, which names it.
+fn past_the_subset_limit(what: &str, error: &FieldglassError) {
+    assert!(
+        matches!(error.kind(), FieldglassError::UnsupportedSection(_)),
+        "{what}: {error:?}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains(&MAX_SUBSET_DESCRIPTORS.to_string()),
+        "{what}: {error}"
+    );
+}
+
+/// 3 63 000 to 3 63 029 each naming the next four times, and 3 63 030 with
+/// no members: 3 63 000 alone takes 4^30 visits to expand, and holds
+/// nothing.
+fn empty_sequence_tree() -> Vec<u8> {
+    let names: Vec<String> = (0..=30).map(|k| format!("3630{k:02}")).collect();
+    let mut sequences: Vec<(&str, Vec<&str>)> = (0..30)
+        .map(|k| (names[k].as_str(), vec![names[k + 1].as_str(); 4]))
+        .collect();
+    sequences.push((names[30].as_str(), vec![]));
+    let sequences: Vec<(&str, &[&str])> =
+        sequences.iter().map(|(n, m)| (*n, m.as_slice())).collect();
+    tables_message(&[VALID], &sequences)
+}
+
+/// A file's tables may define a Table D sequence with no members, as NCEP's
+/// do, and a replication of it repeats nothing. In a compressed message a
+/// delayed replication count is the local reference value plus an
+/// increment of up to 63 bits, so one subset can ask for 2^63 repetitions.
+/// Each repetition counts as a visit, and a count past one subset's limit
+/// is refused before the first, for every factor.
+#[test]
+fn a_compressed_count_of_empty_repetitions_is_refused_at_once() {
+    let tables = tables_message(&[VALID], &[("363001", &[])]);
+    for (factor, width) in [(31000, 1), (31001, 8), (31002, 16), (31011, 8), (31012, 16)] {
+        // R0 = 0, NBINC = 63, and one increment of 63 bits, all ones.
+        let bits = Bits::default()
+            .put(0, width)
+            .put(63, 6)
+            .put(u64::MAX >> 1, 63);
+        let data = compressed(message(7, 3, 0, 2, &[101000, factor, 363001], 1, &bits));
+        let reader = open(&[tables.clone(), data]);
+        assert_eq!(reader.message(1).unwrap().refusal(), None, "{factor}");
+        let error = at_once("the subset", || reader.subset(1, 0)).unwrap_err();
+        past_the_subset_limit(&format!("factor {factor}"), &error);
+    }
+}
+
+/// Uncompressed, nested delayed repetitions of an empty sequence: 65535 x
+/// 65535 repetitions from four octets, each repetition a vector of its own,
+/// about 100 GB. Each repetition counts as a visit, and the outer one is
+/// refused before it copies anything.
+#[test]
+fn nested_delayed_repetitions_of_an_empty_sequence_are_refused_before_they_copy() {
+    let tables = tables_message(&[VALID], &[("363001", &[])]);
+    let bits = Bits::default().put(0xFFFF, 16).put(0xFFFF, 16);
+    let data = message(
+        7,
+        3,
+        0,
+        2,
+        &[103000, 31012, 101000, 31012, 363001],
+        1,
+        &bits,
+    );
+    let reader = open(&[tables, data]);
+    assert_eq!(reader.message(1).unwrap().refusal(), None);
+    let error = at_once("the subset", || reader.subset(1, 0)).unwrap_err();
+    past_the_subset_limit("nested repetition", &error);
+}
+
+/// Nested delayed replications of an empty sequence read a factor for each
+/// outer repetition, so the data runs out after 17 of them. Counted as
+/// nothing, the inner repetitions would run on to that parse error, 65535
+/// for each. Counted as a visit each, they pass one subset's limit first.
+#[test]
+fn nested_delayed_replications_of_an_empty_sequence_count_each_repetition() {
+    let tables = tables_message(&[VALID], &[("363001", &[])]);
+    let mut bits = Bits::default();
+    for _ in 0..17 {
+        bits = bits.put(0xFFFF, 16);
+    }
+    let data = message(
+        7,
+        3,
+        0,
+        2,
+        &[103000, 31002, 101000, 31002, 363001],
+        1,
+        &bits,
+    );
+    let reader = open(&[tables, data]);
+    assert_eq!(reader.message(1).unwrap().refusal(), None);
+    let error = at_once("the subset", || reader.subset(1, 0)).unwrap_err();
+    past_the_subset_limit("nested replication", &error);
+}
+
+/// Fixed replications of an empty sequence count each repetition too:
+/// 255 x 255 x 255 is past one subset's limit. One level reads, as 255
+/// repetitions of nothing.
+#[test]
+fn fixed_replications_of_an_empty_sequence_count_each_repetition() {
+    let tables = tables_message(&[VALID], &[("363001", &[])]);
+    let data = message(
+        7,
+        3,
+        0,
+        2,
+        &[103255, 102255, 101255, 363001],
+        1,
+        &Bits::default(),
+    );
+    let reader = open(&[tables.clone(), data]);
+    assert_eq!(reader.message(1).unwrap().refusal(), None);
+    let error = at_once("the subset", || reader.subset(1, 0)).unwrap_err();
+    past_the_subset_limit("fixed replication", &error);
+
+    let data = message(
+        7,
+        3,
+        0,
+        2,
+        &[101255, 363001, 63000],
+        1,
+        &Bits::default().put(1234, 16),
+    );
+    let reader = open(&[tables, data]);
+    let subset = reader.subset(1, 0).unwrap();
+    let Entry::Replication(replication) = &subset.entries()[0] else {
+        panic!("{:?}", subset.entries()[0]);
+    };
+    assert_eq!(replication.repetitions().len(), 255);
+    assert!(replication.repetitions().iter().all(Vec::is_empty));
+    assert!((number(&reader, 1) - 113.4).abs() < 1e-9);
+}
+
+/// The scan refuses a message that names the tree of
+/// [`empty_sequence_tree`] at its budget, and `expanded_descriptors`
+/// returns that refusal at once rather than expanding it again.
+#[test]
+fn expanded_descriptors_returns_the_scans_refusal_at_once() {
+    let reader = open(&[
+        empty_sequence_tree(),
+        message(7, 3, 0, 2, &[363000], 1, &Bits::default()),
+    ]);
+    let listed = reader.message(1).unwrap().refusal().expect("refused");
+    let scan = format!("more than {MAX_SCAN_DESCRIPTORS} descriptor visits");
+    assert!(listed.reason().contains(&scan), "{}", listed.reason());
+    let error = at_once("expanded_descriptors", || reader.expanded_descriptors(1)).unwrap_err();
+    assert!(
+        matches!(error.kind(), FieldglassError::UnsupportedSection(_)),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains(&scan), "{error}");
+    let error = at_once("the subset", || reader.subset(1, 0)).unwrap_err();
+    assert!(error.to_string().contains(&scan), "{error}");
+}
+
+/// A message refused before the scan expands it, here because a tables
+/// message of its run can't be read, still has a list `expanded_descriptors`
+/// expands: the same tree. Each call has a budget of its own, and past it
+/// returns the message's refusal.
+#[test]
+fn expanded_descriptors_is_bounded_when_the_scan_did_not_expand() {
+    let mut broken = tables_message(&[VALID], &[]);
+    let end = broken.len() - 1;
+    broken[end] = b'8';
+    let reader = open(&[
+        empty_sequence_tree(),
+        broken,
+        tables_message(&[VALID], &[]),
+        message(7, 3, 0, 2, &[363000], 1, &Bits::default()),
+    ]);
+    let data = reader.message(3).unwrap();
+    assert_eq!(data.file_tables(), Some(0..=2));
+    let listed = data.refusal().expect("refused").reason();
+    assert!(
+        listed.contains("tables message 1 can't be read"),
+        "{listed}"
+    );
+    let error = reader.expanded_descriptors(3).unwrap_err();
+    assert!(
+        error.to_string().contains("tables message 1 can't be read"),
+        "{error}"
+    );
+}
+
+/// The bytes of the fuzz seed `empty_sequence.bufr`, under both
+/// `fuzz/corpus/scan` and `fuzz/corpus/decode`: a DX tables message
+/// defining 3 63 001 with no members, then a compressed message counting
+/// 2^63 repetitions of it, nested delayed repetitions of it, and a fixed
+/// replication of it that reads.
+fn empty_sequence_seed() -> Vec<u8> {
+    let huge = Bits::default().put(0, 8).put(63, 6).put(u64::MAX >> 1, 63);
+    [
+        tables_message(&[VALID], &[("363001", &[])]),
+        compressed(message(7, 3, 0, 2, &[101000, 31001, 363001], 1, &huge)),
+        message(
+            7,
+            3,
+            0,
+            2,
+            &[103000, 31012, 101000, 31012, 363001],
+            1,
+            &Bits::default().put(0xFFFF, 16).put(0xFFFF, 16),
+        ),
+        message(
+            7,
+            3,
+            0,
+            2,
+            &[101255, 363001, 63000],
+            1,
+            &Bits::default().put(1234, 16),
+        ),
+    ]
+    .concat()
+}
+
+/// The fuzz seed reads as the tests above say: the two hostile counts are
+/// refused at once, and the fixed replication reads.
+#[test]
+fn the_empty_sequence_fuzz_seed_reads_bounded() {
+    let reader = BufrReader::from_bytes(empty_sequence_seed()).unwrap();
+    assert_eq!(reader.message_count(), 4);
+    assert!(reader.messages().iter().all(|m| m.refusal().is_none()));
+    for index in [1, 2] {
+        let error = at_once("the subset", || reader.subset(index, 0)).unwrap_err();
+        past_the_subset_limit(&format!("message {index}"), &error);
+    }
+    assert!((number(&reader, 3) - 113.4).abs() < 1e-9);
+}
+
+// ---- a code, flag or class 31 element wider than 64 bits (#2246) -----------
+
+/// Checks the message refusal and the subset read's error for an element a
+/// file's tables make wider than the reader reads (#2246).
+fn refused_as_too_wide(reader: &BufrReader, index: usize, element: u32, width: u32) {
+    let wanted = format!("element {} is {width} bits wide", d(element));
+    // The read first: before the fix, a debug build panicked here and a
+    // release one read a wrong number.
+    let error = reader.subset(index, 0).unwrap_err();
+    assert!(error.to_string().contains(&wanted), "{error}");
+    let refusal = reader.message(index).unwrap().refusal().unwrap();
+    assert_eq!(
+        refusal.kind(),
+        RefusalKind::Unsupported,
+        "{}",
+        refusal.reason()
+    );
+    assert_eq!(refusal.descriptor(), Some(d(element)));
+    assert!(refusal.reason().contains(&wanted), "{}", refusal.reason());
+}
+
+/// A code or flag table element of a file's tables more than 64 bits wide
+/// is refused as unsupported, naming it, in a debug build (which panicked)
+/// and a release one (which read a wrong number). 64 bits reads.
+#[test]
+fn a_files_code_or_flag_element_wider_than_64_bits_is_refused() {
+    for unit in ["CODE TABLE", "FLAG TABLE"] {
+        let entry = |width| Entry0 {
+            unit,
+            width,
+            scale: ("+", "0"),
+            reference: ("+", "0"),
+            ..VALID
+        };
+        let bits = Bits::default().put(u64::MAX, 64).put(0, 36);
+        let reader = open(&[
+            tables_message(&[entry("100")], &[]),
+            message(7, 3, 0, 2, &[63000], 1, &bits),
+        ]);
+        refused_as_too_wide(&reader, 1, 63000, 100);
+        let reader = open(&[
+            tables_message(&[entry("64")], &[]),
+            message(7, 3, 0, 2, &[63000], 1, &Bits::default().put(5, 64)),
+        ]);
+        assert_eq!(reader.message(1).unwrap().refusal(), None);
+        assert_eq!(number(&reader, 1), 5.0);
+    }
+}
+
+/// A file may redefine a class 31 element, which operators don't widen.
+/// More than 64 bits wide, it is refused as unsupported when it is read
+/// as an element (0 31 031) and as a delayed replication factor (0 31 001).
+#[test]
+fn a_files_class_31_element_wider_than_64_bits_is_refused() {
+    let class_31 = |y, width| Entry0 {
+        x: "31",
+        y,
+        unit: "NUMERIC",
+        width,
+        scale: ("+", "0"),
+        reference: ("+", "0"),
+        ..VALID
+    };
+    let wide = Bits::default().put(1, 64).put(0, 36).put(1234, 16);
+    for (descriptors, y, element) in [
+        (&[31031, 63000][..], "031", 31031),
+        (&[101000, 31001, 63000], "001", 31001),
+    ] {
+        let reader = open(&[
+            tables_message(&[class_31(y, "100"), VALID], &[]),
+            message(7, 3, 0, 2, descriptors, 1, &wide),
+        ]);
+        refused_as_too_wide(&reader, 1, element, 100);
+    }
+    // At 64 bits each reads.
+    let reader = open(&[
+        tables_message(&[class_31("031", "64"), class_31("001", "64"), VALID], &[]),
+        message(
+            7,
+            3,
+            0,
+            2,
+            &[31031, 101000, 31001, 63000],
+            1,
+            &Bits::default().put(0, 64).put(1, 64).put(1234, 16),
+        ),
+    ]);
+    assert_eq!(reader.message(1).unwrap().refusal(), None);
+    let subset = reader.subset(1, 0).unwrap();
+    let mut values = Vec::new();
+    flatten(subset.entries(), &mut values);
+    let values: Vec<_> = values
+        .iter()
+        .map(|e| (e.descriptor(), e.width(), e.value().clone()))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            (d(31031), 64, Value::Number(0.0)),
+            (d(31001), 64, Value::Number(1.0)),
+            (d(63000), 16, Value::Number(113.4)),
+        ]
+    );
+}
+
+/// The bytes of the fuzz seed `wide_element.bufr` (#2246), under both
+/// `fuzz/corpus/scan` and `fuzz/corpus/decode`: a DX tables message
+/// defining a code table element 0 63 000 and the class 31 elements 0 31 001
+/// and 0 31 031 100 bits wide, then a message that reads each.
+fn wide_element_seed() -> Vec<u8> {
+    let wide = |x, y, unit| Entry0 {
+        x,
+        y,
+        unit,
+        width: "100",
+        scale: ("+", "0"),
+        reference: ("+", "0"),
+        ..VALID
+    };
+    let bits = Bits::default().put(u64::MAX, 64).put(0, 36);
+    [
+        tables_message(
+            &[
+                wide("63", "000", "CODE TABLE"),
+                wide("31", "001", "NUMERIC"),
+                wide("31", "031", "NUMERIC"),
+            ],
+            &[],
+        ),
+        message(7, 3, 0, 2, &[63000], 1, &bits),
+        message(7, 3, 0, 2, &[31031], 1, &bits),
+        message(7, 3, 0, 2, &[101000, 31001, 31031], 1, &bits),
+    ]
+    .concat()
+}
+
+/// Each data message of the fuzz seed is refused. The test builds the seed
+/// rather than reading the corpus copies, because `fuzz/` is not in the
+/// published crate.
+#[test]
+fn the_wide_element_fuzz_seed_is_refused() {
+    let seed = wide_element_seed();
+    let reader = BufrReader::from_bytes(seed).unwrap();
+    assert_eq!(reader.message_count(), 4);
+    for (index, element) in [(1, 63000), (2, 31031), (3, 31001)] {
+        refused_as_too_wide(&reader, index, element, 100);
+    }
 }

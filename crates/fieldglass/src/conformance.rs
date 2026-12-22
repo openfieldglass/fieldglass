@@ -92,7 +92,7 @@ use crate::api::{AxisValues, DisplayField, Dtype, Field, Line, Stats};
 use crate::error::Error;
 use crate::session::{
     ContourOptions, DecodeOptions, DisplayDecodeOptions, KeyCondition, MessageFilter,
-    PaletteOptions, Session, WarpOptions,
+    PaletteOptions, Selection, Session, WarpOptions,
 };
 
 /// The recorded suite, as it ships in the crate.
@@ -205,10 +205,10 @@ pub enum Op {
     /// drawn from (#1129), bound as `undrawable()` on both hosts (#1073).
     Undrawable,
     /// [`Session::decode_slice`], with [`Args::variable`], [`Args::y_dim`],
-    /// [`Args::x_dim`] and [`Args::slice_indices`].
+    /// [`Args::x_dim`] and [`Args::selection`].
     DecodeSlice,
     /// [`Session::decode_line`], with [`Args::variable`], [`Args::along_dim`]
-    /// and [`Args::slice_indices`] (#172).
+    /// and [`Args::selection`] (#172).
     DecodeLine,
     /// [`Session::decode_display`] at [`Args::reduction`] (#1082): the field to
     /// draw, on the derived grid.
@@ -247,11 +247,21 @@ pub enum Op {
     /// or the refusal naming its candidates (#1071). Both hosts bind it as
     /// `variable(name)`.
     Variable,
+    /// [`Session::message_groups`]: the file's messages grouped into
+    /// hypercubes, each group whole (#2292). Both hosts bind it as
+    /// `messageGroups()`.
+    MessageGroups,
     /// [`Session::findings`]: what the reader found wrong in the file and
     /// read anyway, each with its rule, place and what the reader did
-    /// (ADR-0022, #2003). Neither host binds it yet, and both skip it with
-    /// that reason.
+    /// (ADR-0022, #2003). Bound as `findings()` on both hosts (#2004).
     Findings,
+    /// [`crate::validate_grib2`] of the fixture: every finding a GRIB2 file
+    /// gives, read past each message the reader refuses (#2004). No session
+    /// is opened. Bound as `validateGrib2(bytes)` on both hosts.
+    ValidateGrib2,
+    /// [`crate::rules`]: every rule a finding can cite (ADR-0022). The
+    /// fixture is not read. Bound as `rules()` on both hosts (#2004).
+    Rules,
     /// [`crate::read_view`] of the fixture, a view document (#1528): the
     /// view as the reader returns it, every key present, or its refusal. No
     /// session is opened. [`Args::truncate`] cuts the document first.
@@ -263,6 +273,31 @@ pub enum Op {
     /// the length of the PNG written and the view [`crate::view_in_png`] reads
     /// back from it, or the refusal. No session is opened.
     PngWithView,
+    /// [`Session::report_messages`]: every message of a BUFR file as sections
+    /// 0 to 3 describe it (#1997). Bound as `reportMessages()` on both hosts.
+    ReportMessages,
+    /// [`Session::report`] of message [`Args::index`], subset
+    /// [`Args::subset`]: one report's entries (#1997). Bound as
+    /// `report(message, subset)` on both hosts.
+    Report,
+    /// [`Session::report_elements`]: each element the reports carry, by
+    /// descriptor and rank (#1997). Bound as `reportElements()`.
+    ReportElements,
+    /// [`Session::feature_types`]: which feature types the session presents
+    /// (#1997). Bound as `featureTypes()`.
+    FeatureTypes,
+    /// [`Session::points`] of [`Args::points`], the request as a host sends
+    /// it: one element at every report with a position (#1997). Bound as
+    /// `points(request)`.
+    Points,
+    /// [`Session::vectors_lonlat`] of [`Args::vector_pair`]: arrows from two
+    /// fields over an optional third, with the frame they were read in, what
+    /// it rests on and the note on it (#2199), and their pairing, or the
+    /// refusal of a pair on two grids, a `u` off the map's grid, or a pair in
+    /// two frames (#2201). Bound as `vectorsLonLat(pair)` in the browser; the
+    /// Node addon draws the same pair with `projectVectors`, and is compared
+    /// on its frame, its basis and note, pairing and refusals.
+    Vectors,
 }
 
 /// Everything a runner needs to reproduce one call.
@@ -362,13 +397,10 @@ pub struct Args {
     pub y_dim: Option<u32>,
     /// The variable's own dimension that runs across the columns.
     pub x_dim: Option<u32>,
-    /// One position per dimension of the variable, in its declared order, the
-    /// two horizontal entries ignored. Never shortened to the held axes alone:
-    /// a short list is a case of its own, because it is refused.
-    ///
-    /// [`Op::DecodeLine`] reads the same list, ignoring the one entry for the
-    /// axis it reads along.
-    pub slice_indices: Option<Vec<u32>>,
+    /// The step on each held axis of the variable, by name (#1075): every
+    /// axis but the two a slice draws, or the one a line reads along. A held
+    /// axis left out is a case of its own, because it is refused.
+    pub selection: Option<Selection>,
     /// The axis [`Op::DecodeLine`] reads along, as a position in the variable's
     /// own dimensions (#172), and the axis [`Op::AxisValues`] reads the
     /// coordinates of (#1575). One field for both rather than a second one
@@ -400,6 +432,19 @@ pub struct Args {
     /// hundred cases before it are recorded as they were.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<Value>,
+    /// The subset of message [`Args::index`] that [`Op::Report`] reads
+    /// (#1997). Left out of a case that reads none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subset: Option<u32>,
+    /// The request [`Op::Points`] sends, as a host sends it (#1997), so a
+    /// case can pin what every host does with a key it doesn't know. Left
+    /// out of a case that sends none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub points: Option<Value>,
+    /// The pair [`Op::Vectors`] draws (#2201). Left out of a case that draws
+    /// none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vector_pair: Option<crate::VectorPair>,
 }
 
 /// One case: an operation on a fixture, and what it produced.
@@ -595,15 +640,15 @@ const NC: &str = "fieldglass-netcdf/tests/fixtures/";
 /// graph walked to find one. Both are `time × level × lat × lon`, so a slice
 /// holds two axes fixed rather than none, and both offer two variables, so a
 /// host that ignored `variable` would answer the wrong field for one of them.
-const SUBJECTS_NC: &[(&str, &str, u32, [u32; 2])] = &[
+const SUBJECTS_NC: &[(&str, &str, u32, [u32; 2], &str)] = &[
     // Classic CDF-1: `float`, land masked by `_FillValue`, and latitude stored
     // south to north, which is a row order a host has to read off the georef
     // rather than assume.
-    ("ersst", "ersst_v5_187001_cdf1.nc", 2, [44, 90]),
+    ("ersst", "ersst_v5_187001_cdf1.nc", 2, [44, 90], "lev"),
     // NetCDF-4 / HDF5, chunked and deflated, and packed: `int16` with
     // `scale_factor` and `add_offset`, so the slice crosses in physical units
     // only if the CF rule ran. Its two variables mask different cells.
-    ("oisst", "oisst_avhrr_v2.nc", 2, [21, 5]),
+    ("oisst", "oisst_avhrr_v2.nc", 2, [21, 5], "zlev"),
 ];
 
 /// GeoTIFF fixtures, relative to `crates/`.
@@ -623,30 +668,30 @@ const SUBJECTS_TIF: &[(&str, &str, u32)] = &[
 ];
 
 /// The arguments of one slice: `variable` on its `lat × lon` plane, which is
-/// positions 2 and 3 of both NetCDF subjects' axes, standing at `indices`.
+/// positions 2 and 3 of both NetCDF subjects' axes, held at `selection`.
 ///
 /// The axes are stated rather than read from the file, because `cases` does no
 /// I/O. The `variables` case of each subject records the detected axes, so a
 /// detection that moved disagrees there first.
-fn slice(variable: u32, indices: Vec<u32>) -> Args {
+fn slice(variable: u32, selection: Selection) -> Args {
     Args {
         dtype: Some(Dtype::Auto),
         variable: Some(variable),
         y_dim: Some(2),
         x_dim: Some(3),
-        slice_indices: Some(indices),
+        selection: Some(selection),
         ..Args::default()
     }
 }
 
 /// The arguments of one line: `variable` read along its dimension `along`,
-/// standing at `indices` everywhere else (#172).
-fn line(variable: u32, along: u32, indices: Vec<u32>) -> Args {
+/// held at `selection` everywhere else (#172).
+fn line(variable: u32, along: u32, selection: Selection) -> Args {
     Args {
         dtype: Some(Dtype::Auto),
         variable: Some(variable),
         along_dim: Some(along),
-        slice_indices: Some(indices),
+        selection: Some(selection),
         ..Args::default()
     }
 }
@@ -874,7 +919,7 @@ pub fn cases() -> Vec<Case> {
     // `open` records `addressing`, `variables` and `dimensions` are the listing
     // a host builds its picker from, and one slice per variable is the field it
     // then decodes: first time step, first level, the whole `lat × lon` plane.
-    for (tag, file, variables, [y, x]) in SUBJECTS_NC {
+    for (tag, file, variables, [y, x], level) in SUBJECTS_NC {
         let fixture = format!("{NC}{file}");
         let mut push = |suffix: &str, op: Op, args: Args| {
             out.push(Case {
@@ -897,7 +942,10 @@ pub fn cases() -> Vec<Case> {
             push(
                 &format!("decode_slice/{variable}"),
                 Op::DecodeSlice,
-                slice(variable, vec![0, 0, 0, 0]),
+                slice(
+                    variable,
+                    Selection::new().with_index("time", 0).with_index(*level, 0),
+                ),
             );
             // Along latitude, position 2 of both subjects' axes: the one axis
             // long enough in both files to make a line worth the name, where
@@ -905,7 +953,14 @@ pub fn cases() -> Vec<Case> {
             push(
                 &format!("decode_line/{variable}"),
                 Op::DecodeLine,
-                line(variable, 2, vec![0, 0, 0, 0]),
+                line(
+                    variable,
+                    2,
+                    Selection::new()
+                        .with_index("time", 0)
+                        .with_index(*level, 0)
+                        .with_index("lon", 0),
+                ),
             );
         }
         // Along time and along the level, one step each, at a cell holding
@@ -914,15 +969,16 @@ pub fn cases() -> Vec<Case> {
         // OISST's states none, and both levels are depths, `positive = "down"`.
         // A host that always answered `null` for either key would pass the
         // latitude lines above, where both are `null`.
+        let cell = Selection::new().with_index("lat", *y).with_index("lon", *x);
         push(
             "decode_line/time",
             Op::DecodeLine,
-            line(0, 0, vec![0, 0, *y, *x]),
+            line(0, 0, cell.clone().with_index(*level, 0)),
         );
         push(
             "decode_line/level",
             Op::DecodeLine,
-            line(0, 1, vec![0, 0, *y, *x]),
+            line(0, 1, cell.with_index("time", 0)),
         );
     }
 
@@ -958,7 +1014,7 @@ pub fn cases() -> Vec<Case> {
                     variable: Some(0),
                     y_dim: Some(1),
                     x_dim: Some(2),
-                    slice_indices: Some(vec![band, 0, 0]),
+                    selection: Some(Selection::new().with_index("band", band)),
                     ..Args::default()
                 },
             );
@@ -967,7 +1023,13 @@ pub fn cases() -> Vec<Case> {
         push(
             "decode_line/x",
             Op::DecodeLine,
-            line(0, 2, vec![bands - 1, 9, 0]),
+            line(
+                0,
+                2,
+                Selection::new()
+                    .with_index("band", bands - 1)
+                    .with_index("y", 9),
+            ),
         );
         for dim in 0..3 {
             push(
@@ -992,7 +1054,7 @@ pub fn cases() -> Vec<Case> {
         along_dim: Some(dim),
         ..Args::default()
     };
-    for (tag, file, _, _) in SUBJECTS_NC {
+    for (tag, file, _, _, _) in SUBJECTS_NC {
         for dim in 0..4 {
             out.push(Case {
                 id: format!("{tag}/axis_values/{dim}"),
@@ -1260,6 +1322,14 @@ pub fn cases() -> Vec<Case> {
     // name no variable has, and a message stream.
     out.extend(find_cases());
 
+    // ---- A GRIB file's messages grouped into hypercubes (#2292) ------------
+    //
+    // The GFS cut, whose groups have level, forecast and reference-time
+    // dimensions and are sparse; GRIB2 members;
+    // GRIB1 members read from NCEP's extension; and a variable container's
+    // refusal.
+    out.extend(group_cases());
+
     // ---- A colormap sent as a table (#236) ---------------------------------
     //
     // How an imported color table reaches the painter. One fixture is enough:
@@ -1399,6 +1469,20 @@ pub fn cases() -> Vec<Case> {
             });
         }
     }
+
+    // A GRIB2 field whose bitmap is shorter than its grid (#2004): `decode`
+    // refuses it as `decode`, and the error's `rule` names the rule its
+    // check enforces, `grib2.bitmap.length`. A host that dropped the key is
+    // red here.
+    out.push(Case {
+        id: "grib2_rule/0/decode".to_string(),
+        fixture: "fieldglass-grib2/tests/validator_fixtures/bitmap_short.grib2".to_string(),
+        op: Op::Decode,
+        args: Args {
+            dtype: Some(Dtype::Auto),
+            ..Args::default()
+        },
+    });
 
     let latlon = format!("{G2}regular_latlon_surface.grib2");
     // The range a render and a palette report (#1156), off the automatic
@@ -1855,7 +1939,7 @@ pub fn cases() -> Vec<Case> {
         id: "latlon/decode_slice".to_string(),
         fixture: latlon,
         op: Op::DecodeSlice,
-        args: slice(0, vec![0, 0]),
+        args: slice(0, Selection::new()),
     });
 
     // A NetCDF-4 file with a compound and a variable-length variable this build
@@ -1948,6 +2032,143 @@ pub fn cases() -> Vec<Case> {
         });
     }
 
+    // Arrows from two fields (#2201): the operation that runs the alignment
+    // checks, reads the frame and reports the pairing, over the two built
+    // wind fixtures (`tools/build_conformance_uv_fixtures.py`). In
+    // `uv_frames.grib2`, 0 and 1 are a grid-relative u and v on the eta
+    // Lambert grid, 2 a v on it that states earth-relative components, and 3 a
+    // message on another grid. In `uv_lambert.nc` the variables are listed
+    // `gx` (`x_wind`), `gy` (`y_wind`), `ue` (`eastward_wind`), `vn`
+    // (`northward_wind`) and `far`, on axes of its own. A field of the other
+    // addressing is not a case: each host names its own call in the refusal
+    // (`vectorsLonLat`, `projectVectors`), so the two cannot agree on it.
+    //
+    // Then the frames a file states in other ways (#2199), on two Lambert
+    // fixtures (`tools/build_netcdf_vector_frame_fixtures.py`). In
+    // `wrf_lambert_winds.nc`, 3 and 4 are WRF's `U10` and `V10`, which state
+    // no frame and run along the model grid by WRF's convention. In
+    // `cfgrib_lambert_winds.nc`, 0 and 4 are `u10` and `v10`, named
+    // `eastward_wind` with a `GRIB_uvRelativeToGrid` of 1, which is followed;
+    // 1 is `u10_bad`, whose flag is no flag value, and 3 and 7 state nothing.
+    {
+        use crate::{ComponentFrame, GridField, SliceRequest, VectorPair};
+        let frames = "fieldglass/tests/fixtures/uv_frames.grib2".to_string();
+        let lambert = "fieldglass/tests/fixtures/uv_lambert.nc".to_string();
+        let wrf = "fieldglass-netcdf/tests/fixtures/wrf_lambert_winds.nc".to_string();
+        let cfgrib = "fieldglass-netcdf/tests/fixtures/cfgrib_lambert_winds.nc".to_string();
+        let m = GridField::message;
+        let var = |i: u32| GridField::slice(SliceRequest::new(i, 0, 1, crate::Selection::new()));
+        // WRF's are `(Time, south_north, west_east)`, with one time.
+        let wrf_var =
+            |i: u32| GridField::slice(SliceRequest::new(i, 1, 2, crate::Selection::new()));
+        let wrf_pair = VectorPair::new(wrf_var(3), wrf_var(4)).with_spacing(1);
+        let grid = VectorPair::new(m(0), m(1)).with_spacing(16);
+        let x_wind = VectorPair::new(var(0), var(1)).with_spacing(1);
+        let pairs = [
+            (&frames, "uv_frames_grib2", "grid_pair", grid.clone()),
+            (
+                &frames,
+                "uv_frames_grib2",
+                "asked_earth_relative",
+                grid.clone()
+                    .with_component_frame(ComponentFrame::EarthRelative),
+            ),
+            (
+                &frames,
+                "uv_frames_grib2",
+                "over_its_grid",
+                grid.clone().with_over(m(2)),
+            ),
+            (
+                &frames,
+                "uv_frames_grib2",
+                "over_refused",
+                grid.with_over(m(3)),
+            ),
+            (
+                &frames,
+                "uv_frames_grib2",
+                "two_grids",
+                VectorPair::new(m(0), m(3)),
+            ),
+            (
+                &frames,
+                "uv_frames_grib2",
+                "two_frames",
+                VectorPair::new(m(0), m(2)),
+            ),
+            (
+                &frames,
+                "uv_frames_grib2",
+                "two_frames_asked_one",
+                VectorPair::new(m(0), m(2)).with_component_frame(ComponentFrame::GridRelative),
+            ),
+            (&lambert, "uv_lambert", "x_wind", x_wind.clone()),
+            (
+                &lambert,
+                "uv_lambert",
+                "eastward_wind",
+                VectorPair::new(var(2), var(3)).with_spacing(1),
+            ),
+            (
+                &lambert,
+                "uv_lambert",
+                "x_wind_asked_earth_relative",
+                x_wind
+                    .clone()
+                    .with_component_frame(ComponentFrame::EarthRelative),
+            ),
+            (
+                &lambert,
+                "uv_lambert",
+                "two_frames",
+                VectorPair::new(var(0), var(3)),
+            ),
+            (
+                &lambert,
+                "uv_lambert",
+                "over_refused",
+                x_wind.with_over(var(4)),
+            ),
+            (&wrf, "wrf_lambert_winds", "convention", wrf_pair.clone()),
+            (
+                &wrf,
+                "wrf_lambert_winds",
+                "convention_asked_earth_relative",
+                wrf_pair.with_component_frame(ComponentFrame::EarthRelative),
+            ),
+            (
+                &cfgrib,
+                "cfgrib_lambert_winds",
+                "flag_over_standard_name",
+                VectorPair::new(var(0), var(4)).with_spacing(1),
+            ),
+            (
+                &cfgrib,
+                "cfgrib_lambert_winds",
+                "unstated",
+                VectorPair::new(var(3), var(7)).with_spacing(1),
+            ),
+            (
+                &cfgrib,
+                "cfgrib_lambert_winds",
+                "two_frames_flag_not_read",
+                VectorPair::new(var(1), var(4)),
+            ),
+        ];
+        for (fixture, tag, name, pair) in pairs {
+            out.push(Case {
+                id: format!("{tag}/vectors/{name}"),
+                fixture: fixture.clone(),
+                op: Op::Vectors,
+                args: Args {
+                    vector_pair: Some(pair),
+                    ..Args::default()
+                },
+            });
+        }
+    }
+
     // The hours of a message where they are not its lead in hours as written
     // (#1694, #1684). Every other recorded GRIB1 message is a forecast, whose
     // start is its P1, so a host that sent P1 in hours would pass the cases
@@ -1989,7 +2210,7 @@ pub fn cases() -> Vec<Case> {
             variable: Some(0),
             y_dim: Some(0),
             x_dim: Some(1),
-            slice_indices: Some(vec![0, 0]),
+            selection: Some(Selection::new()),
             ..Args::default()
         },
     });
@@ -2024,7 +2245,7 @@ pub fn cases() -> Vec<Case> {
                 variable: Some(variable),
                 y_dim: Some(0),
                 x_dim: Some(1),
-                slice_indices: Some(vec![0, 0]),
+                selection: Some(Selection::new()),
                 ..Args::default()
             },
         });
@@ -2048,7 +2269,11 @@ pub fn cases() -> Vec<Case> {
             id: format!("unread_axes/decode_line/{id}"),
             fixture: unread_axes.clone(),
             op: Op::DecodeLine,
-            args: line(variable, 0, vec![0, 1, 1]),
+            args: line(
+                variable,
+                0,
+                Selection::new().with_index("y", 1).with_index("x", 1),
+            ),
         });
     }
 
@@ -2069,7 +2294,11 @@ pub fn cases() -> Vec<Case> {
             id: format!("numeric_calendar/decode_line/{id}"),
             fixture: numeric_calendar.clone(),
             op: Op::DecodeLine,
-            args: line(variable, 0, vec![0, 0, 0]),
+            args: line(
+                variable,
+                0,
+                Selection::new().with_index("lat", 0).with_index("lon", 0),
+            ),
         });
     }
 
@@ -2106,7 +2335,7 @@ pub fn cases() -> Vec<Case> {
             variable: Some(0),
             y_dim: Some(0),
             x_dim: Some(1),
-            slice_indices: Some(vec![0, 0]),
+            selection: Some(Selection::new()),
             ..Args::default()
         },
     });
@@ -2126,7 +2355,7 @@ pub fn cases() -> Vec<Case> {
             variable: Some(2),
             y_dim: Some(0),
             x_dim: Some(1),
-            slice_indices: Some(vec![0, 0]),
+            selection: Some(Selection::new()),
             ..Args::default()
         },
     });
@@ -2145,27 +2374,33 @@ pub fn cases() -> Vec<Case> {
             variable: Some(0),
             y_dim: Some(1),
             x_dim: Some(2),
-            slice_indices: Some(vec![0, 0, 0]),
+            selection: Some(Selection::new()),
             ..Args::default()
         },
     });
 
-    // The two ways a slice request is refused on a file that has the variable
-    // mode. One position per dimension, always: a short list is refused rather
-    // than padded with zeros, which is how a viewer shows the first time step
-    // and labels it the last. And a variable index past the list is the same
-    // `no_such_message` a message index past the stream is.
-    out.push(Case {
-        id: "ersst/decode_slice/short_slice_indices".to_string(),
-        fixture: ersst.clone(),
-        op: Op::DecodeSlice,
-        args: slice(0, vec![0, 0]),
-    });
+    // The ways a slice request is refused on a file that has the variable
+    // mode. A variable index past the list is the same `no_such_message` a
+    // message index past the stream is. A selection that names a dimension
+    // the variable does not have, or one the slice draws, is refused rather
+    // than ignored (#1075).
     out.push(Case {
         id: "ersst/decode_slice/no_such_variable".to_string(),
         fixture: ersst.clone(),
         op: Op::DecodeSlice,
-        args: slice(99, vec![0, 0, 0, 0]),
+        args: slice(99, Selection::new()),
+    });
+    out.push(Case {
+        id: "ersst/decode_slice/no_such_dimension".to_string(),
+        fixture: ersst.clone(),
+        op: Op::DecodeSlice,
+        args: slice(0, Selection::new().with_index("tme", 0)),
+    });
+    out.push(Case {
+        id: "ersst/decode_slice/drawn_dimension".to_string(),
+        fixture: ersst.clone(),
+        op: Op::DecodeSlice,
+        args: slice(0, Selection::new().with_index("lat", 0)),
     });
     // A held index at its axis's length (`lev` has one level), which is the
     // caller's mistake and not a file that did not parse (#1301).
@@ -2173,7 +2408,34 @@ pub fn cases() -> Vec<Case> {
         id: "ersst/decode_slice/index_past_axis".to_string(),
         fixture: ersst.clone(),
         op: Op::DecodeSlice,
-        args: slice(0, vec![0, 1, 0, 0]),
+        args: slice(0, Selection::new().with_index("lev", 1)),
+    });
+    // A held axis of more than one step left out of the selection is refused
+    // rather than read at its first step, which is how a viewer shows the
+    // first band and labels it the one asked for (#1075). One of a single
+    // step may be left out, as every ERSST slice above leaves `time` and
+    // `lev` out of nothing. A band picked by a value is refused too: a
+    // GeoTIFF's band axis has no coordinate array.
+    let scaled = format!("{TIF}scaled_i16_3band.tif");
+    out.push(Case {
+        id: "geotiff_scaled/decode_slice/band_left_out".to_string(),
+        fixture: scaled.clone(),
+        op: Op::DecodeSlice,
+        args: Args {
+            y_dim: Some(1),
+            x_dim: Some(2),
+            ..slice(0, Selection::new())
+        },
+    });
+    out.push(Case {
+        id: "geotiff_scaled/decode_slice/band_by_value".to_string(),
+        fixture: scaled.clone(),
+        op: Op::DecodeSlice,
+        args: Args {
+            y_dim: Some(1),
+            x_dim: Some(2),
+            ..slice(0, Selection::new().with_value("band", 1.0))
+        },
     });
     // A slice across an axis of length 0: `AGC_1202(time, z)` in a file whose
     // unlimited `time` has no records. No cells, so `unsupported` naming
@@ -2185,7 +2447,7 @@ pub fn cases() -> Vec<Case> {
         args: Args {
             y_dim: Some(0),
             x_dim: Some(1),
-            ..slice(0, vec![0, 0])
+            ..slice(0, Selection::new())
         },
     });
     // An axis pair the variable cannot give (#1203): one axis named twice, and
@@ -2201,7 +2463,7 @@ pub fn cases() -> Vec<Case> {
             args: Args {
                 y_dim: Some(y_dim),
                 x_dim: Some(x_dim),
-                ..slice(0, vec![0, 0, 0, 0])
+                ..slice(0, Selection::new())
             },
         });
     }
@@ -2213,25 +2475,62 @@ pub fn cases() -> Vec<Case> {
         id: "latlon/decode_line".to_string(),
         fixture: format!("{G2}regular_latlon_surface.grib2"),
         op: Op::DecodeLine,
-        args: line(0, 0, vec![0, 0]),
+        args: line(0, 0, Selection::new()),
     });
     out.push(Case {
-        id: "ersst/decode_line/short_slice_indices".to_string(),
-        fixture: ersst.clone(),
+        id: "geotiff_scaled/decode_line/band_left_out".to_string(),
+        fixture: scaled,
         op: Op::DecodeLine,
-        args: line(0, 2, vec![0, 0]),
+        args: line(0, 2, Selection::new().with_index("y", 9)),
     });
     out.push(Case {
         id: "ersst/decode_line/no_such_axis".to_string(),
         fixture: ersst.clone(),
         op: Op::DecodeLine,
-        args: line(0, 9, vec![0, 0, 0, 0]),
+        args: line(0, 9, Selection::new()),
     });
     out.push(Case {
         id: "ersst/decode_line/no_such_variable".to_string(),
+        fixture: ersst.clone(),
+        op: Op::DecodeLine,
+        args: line(99, 2, Selection::new()),
+    });
+    // A line along the axis it also names is refused: the axis is read
+    // whole, so a step on it would be ignored (#1075).
+    out.push(Case {
+        id: "ersst/decode_line/along_dimension_named".to_string(),
+        fixture: ersst.clone(),
+        op: Op::DecodeLine,
+        args: line(0, 2, Selection::new().with_index("lat", 3)),
+    });
+    // Steps picked by coordinate value (#1075): the cell
+    // `ersst/decode_line/time` picks by index, at latitude 0 and longitude
+    // 180, which reads the same line. A value between two coordinates is
+    // refused naming the nearest, not moved onto it.
+    out.push(Case {
+        id: "ersst/decode_line/time_by_value".to_string(),
+        fixture: ersst.clone(),
+        op: Op::DecodeLine,
+        args: line(
+            0,
+            0,
+            Selection::new()
+                .with_value("lev", 0.0)
+                .with_value("lat", 0.0)
+                .with_value("lon", 180.0),
+        ),
+    });
+    out.push(Case {
+        id: "ersst/decode_line/value_off_the_axis".to_string(),
         fixture: ersst,
         op: Op::DecodeLine,
-        args: line(99, 2, vec![0, 0, 0, 0]),
+        args: line(
+            0,
+            0,
+            Selection::new()
+                .with_value("lat", 0.9)
+                .with_value("lon", 180.0),
+        ),
     });
 
     // A call on a handle the caller closed (#1203): one code on every host that
@@ -2285,6 +2584,331 @@ pub fn cases() -> Vec<Case> {
         });
     }
     out.extend(view_cases());
+    out.extend(bufr_cases());
+    out.extend(validator_cases());
+    out
+}
+
+/// GRIB2's validator through both hosts (#2004): `findings()` on a file a
+/// session opens and reads past a repair in, and `validateGrib2` on files a
+/// session refuses, reads cleanly, or does not take for GRIB2 at all; and the
+/// rule table a host looks a finding's rule up in. The fixtures are the
+/// reader's own (`fieldglass-grib2/tests/validator_fixtures`, provenance in
+/// that crate's `tests/fixtures/NOTICE.md`).
+fn validator_cases() -> Vec<Case> {
+    const V: &str = "fieldglass-grib2/tests/validator_fixtures/";
+    let case = |id: &str, fixture: String, op: Op| Case {
+        id: format!("validator/{id}"),
+        fixture,
+        op,
+        args: Args::default(),
+    };
+    let v = |name: &str| format!("{V}{name}.grib2");
+    vec![
+        // On open: a stale count of values repaired, and three reserved
+        // template numbers read as written.
+        case(
+            "count_repaired/findings",
+            v("values_count_no_bitmap"),
+            Op::Findings,
+        ),
+        case(
+            "templates_reserved/findings",
+            v("templates_reserved"),
+            Op::Findings,
+        ),
+        // A file `open` refuses, read past: a broken message stepped over at
+        // its end, one searched past to the next `GRIB`, and a field whose
+        // §7 is short.
+        case(
+            "resume_after_delimited/validate",
+            v("resume_after_delimited"),
+            Op::ValidateGrib2,
+        ),
+        case(
+            "resume_by_search/validate",
+            v("resume_by_search"),
+            Op::ValidateGrib2,
+        ),
+        case("data_short/validate", v("data_short"), Op::ValidateGrib2),
+        // Bytes outside any message, and a file that decodes cleanly.
+        case(
+            "outside_message/validate",
+            v("outside_message"),
+            Op::ValidateGrib2,
+        ),
+        case(
+            "clean/validate",
+            "fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2".to_string(),
+            Op::ValidateGrib2,
+        ),
+        // Every rule a finding can cite; the fixture is not read.
+        case("rules", v("first_field_base"), Op::Rules),
+    ]
+}
+
+/// BUFR fixtures, relative to `crates/`.
+const BUFR: &str = "fieldglass-bufr/tests/fixtures/";
+
+/// BUFR's reports and points (#1997, ADR-0020): a message cut from DWD's
+/// radiosonde file, ECMWF's cyclone tracks (eleven uncompressed messages) and
+/// the ensemble's (one compressed message of three subsets), and the small
+/// files `fieldglass-bufr` checks its decode on. The values are eccodes'
+/// (`tests/bufr_session.rs` holds the session to each `.values.json`), and
+/// the points are what a host draws.
+///
+/// DWD's SYNOP file starts with WMO bulletin headings before its first
+/// `BUFR`, and opens as it is (#1998): its cases hold every host to reading
+/// past them.
+fn bufr_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    let mut push = |id: &str, file: &str, op: Op, args: Args| {
+        out.push(Case {
+            id: format!("bufr/{id}"),
+            fixture: format!("{BUFR}{file}.bufr"),
+            op,
+            args,
+        });
+    };
+    let points = |request: Value| Args {
+        points: Some(request),
+        ..Args::default()
+    };
+    let key = |descriptor: u32, rank: u32| json!({ "descriptor": descriptor, "rank": rank });
+    for (tag, file) in [
+        ("temp", "dwd_temp"),
+        ("tracks", "ecmwf_tc_tracks"),
+        ("ensemble", "ecmwf_tc_ensemble"),
+    ] {
+        push(&format!("{tag}/open"), file, Op::Open, Args::default());
+        push(
+            &format!("{tag}/report_messages"),
+            file,
+            Op::ReportMessages,
+            Args::default(),
+        );
+        push(
+            &format!("{tag}/feature_types"),
+            file,
+            Op::FeatureTypes,
+            Args::default(),
+        );
+    }
+    // A real file's report runs to hundreds of entries, a track's to
+    // thousands, so the reports and listings recorded here are the small
+    // files the reader's decode is checked on, which still cover every kind
+    // of entry. `compressed` holds a message both eccodes and the reader
+    // refuse, so its listing records the refusal and its elements the skip.
+    for (tag, file) in [
+        ("synop_compressed", "synop_compressed"),
+        ("compressed", "compressed"),
+        ("replications", "replications"),
+    ] {
+        push(
+            &format!("{tag}/report_messages"),
+            file,
+            Op::ReportMessages,
+            Args::default(),
+        );
+        push(
+            &format!("{tag}/report_elements"),
+            file,
+            Op::ReportElements,
+            Args::default(),
+        );
+    }
+    push(
+        "synop_compressed/feature_types",
+        "synop_compressed",
+        Op::FeatureTypes,
+        Args::default(),
+    );
+    // Reports with each kind of entry: a station of a compressed SYNOP
+    // message; delayed replications, nested, one with a factor of 0; 2 03's
+    // new reference values, applied; 2 05's characters; an element 2 06
+    // skips; and a subset of a compressed message whose text and missing
+    // values vary.
+    for (id, file, index, subset) in [
+        ("synop_compressed/report/0/2", "synop_compressed", 0, 2),
+        ("replications/report/4/0", "replications", 4, 0),
+        ("replications/report/6/1", "replications", 6, 1),
+        ("operators/report/1/0", "operators", 1, 0),
+        ("operators/report/4/0", "operators", 4, 0),
+        ("operators/report/5/0", "operators", 5, 0),
+        ("compressed/report/0/1", "compressed", 0, 1),
+    ] {
+        push(
+            id,
+            file,
+            Op::Report,
+            Args {
+                index,
+                subset: Some(subset),
+                ..Args::default()
+            },
+        );
+    }
+    // The central pressure (0 10 051) at its first rank, over every message
+    // and over one; the wind speed at the 10th rank (0 11 012), whose reports
+    // carry fewer ranks or none in some messages; the ensemble's, from three
+    // subsets of one compressed message.
+    push(
+        "tracks/points/pressure",
+        "ecmwf_tc_tracks",
+        Op::Points,
+        points(json!({ "element": key(10051, 1) })),
+    );
+    push(
+        "tracks/points/pressure/message_3",
+        "ecmwf_tc_tracks",
+        Op::Points,
+        points(json!({ "element": key(10051, 1), "message": 3 })),
+    );
+    push(
+        "tracks/points/wind_rank_10",
+        "ecmwf_tc_tracks",
+        Op::Points,
+        points(json!({ "element": key(11012, 10) })),
+    );
+    push(
+        "ensemble/points/pressure",
+        "ecmwf_tc_ensemble",
+        Op::Points,
+        points(json!({ "element": key(10051, 1) })),
+    );
+    // A sounding's temperature at its first and its 40th level: one report,
+    // so one point each.
+    push(
+        "temp/points/temperature",
+        "dwd_temp",
+        Op::Points,
+        points(json!({ "element": key(12101, 1) })),
+    );
+    push(
+        "temp/points/temperature_40",
+        "dwd_temp",
+        Op::Points,
+        points(json!({ "element": key(12101, 40) })),
+    );
+    // A compressed SYNOP message's stations: thirteen points, one message.
+    push(
+        "synop_compressed/points/temperature",
+        "synop_compressed",
+        Op::Points,
+        points(json!({ "element": key(12101, 1) })),
+    );
+    // Over a file with a message refused: the rest drawn, the one skipped.
+    push(
+        "compressed/points/skipped",
+        "compressed",
+        Op::Points,
+        points(json!({ "element": key(12101, 1) })),
+    );
+
+    // Refusals a host must give in the same words.
+    push(
+        "error/points/unknown_key",
+        "ecmwf_tc_tracks",
+        Op::Points,
+        points(json!({ "element": key(10051, 1), "messages": [0] })),
+    );
+    push(
+        "error/points/rank_0",
+        "ecmwf_tc_tracks",
+        Op::Points,
+        points(json!({ "element": key(10051, 0) })),
+    );
+    push(
+        "error/points/not_an_element",
+        "ecmwf_tc_tracks",
+        Op::Points,
+        points(json!({ "element": key(301011, 1) })),
+    );
+    push(
+        "error/points/text",
+        "synop_compressed",
+        Op::Points,
+        points(json!({ "element": key(1015, 1) })),
+    );
+    push(
+        "error/points/no_such_message",
+        "ecmwf_tc_tracks",
+        Op::Points,
+        points(json!({ "element": key(10051, 1), "message": 11 })),
+    );
+    push(
+        "error/report/no_such_message",
+        "ecmwf_tc_tracks",
+        Op::Report,
+        Args {
+            index: 11,
+            subset: Some(0),
+            ..Args::default()
+        },
+    );
+    push(
+        "error/report/no_such_subset",
+        "ecmwf_tc_ensemble",
+        Op::Report,
+        Args {
+            index: 0,
+            subset: Some(3),
+            ..Args::default()
+        },
+    );
+    // A message call on a BUFR session, and a report call on a GRIB one.
+    push(
+        "error/message_on_reports",
+        "dwd_temp",
+        Op::Message,
+        Args::default(),
+    );
+    push(
+        "error/decode_on_reports",
+        "dwd_temp",
+        Op::Decode,
+        Args {
+            dtype: Some(Dtype::Auto),
+            ..Args::default()
+        },
+    );
+    push(
+        "variables_on_reports",
+        "dwd_temp",
+        Op::Variables,
+        Args::default(),
+    );
+    // A section 0 alone, from a file cut short: listed, with why.
+    push(
+        "truncated/report_messages",
+        "dwd_temp",
+        Op::ReportMessages,
+        Args {
+            truncate: Some(16),
+            ..Args::default()
+        },
+    );
+    // The SYNOP file starts with WMO bulletin headings, before its first
+    // `BUFR`, and opens as it is (#1998).
+    push("synop_heading/open", "dwd_synop", Op::Open, Args::default());
+    push(
+        "synop_heading/report_messages",
+        "dwd_synop",
+        Op::ReportMessages,
+        Args::default(),
+    );
+    out.push(Case {
+        id: "bufr/error/report_messages_on_messages".to_string(),
+        fixture: format!("{G2}{}", SUBJECTS[0].1),
+        op: Op::ReportMessages,
+        args: Args::default(),
+    });
+    out.push(Case {
+        id: "bufr/error/points_on_messages".to_string(),
+        fixture: format!("{G2}{}", SUBJECTS[0].1),
+        op: Op::Points,
+        args: points(json!({ "element": key(12101, 1) })),
+    });
     out
 }
 
@@ -2508,12 +3132,6 @@ fn attach_refusal_cases() -> Vec<Case> {
             synthetic,
             vec![format!("{F}icon_synthetic_grid_ecmwf.nc")],
         ),
-        // CLAT and CLON from a center other than DWD's: unsupported.
-        (
-            "another_center",
-            t_2m.clone(),
-            vec![format!("{F}icon_d2_clat_ecmwf.grib2")],
-        ),
         // CLAT and CLON that give every point one place: decode.
         (
             "places_nothing",
@@ -2543,6 +3161,35 @@ fn attach_refusal_cases() -> Vec<Case> {
         },
     })
     .collect()
+}
+
+/// The cases of [`Op::MessageGroups`] (#2292).
+fn group_cases() -> Vec<Case> {
+    let case = |id: &str, fixture: String| Case {
+        id: id.to_string(),
+        fixture,
+        op: Op::MessageGroups,
+        args: Args::default(),
+    };
+    let here = "fieldglass/tests/fixtures/";
+    vec![
+        case(
+            "gfs_1p00_groups/message_groups",
+            format!("{here}gfs_1p00_groups.grib2"),
+        ),
+        case(
+            "uv_members_grib2/message_groups",
+            format!("{here}uv_members.grib2"),
+        ),
+        case(
+            "ensemble_member_ncep/message_groups",
+            format!("{G1}ensemble_member_ncep.grib1"),
+        ),
+        case(
+            "error/message_groups/wrong_addressing",
+            format!("{NC}ersst_v5_187001_cdf1.nc"),
+        ),
+    ]
 }
 
 /// The cases of [`Op::FindMessages`] and [`Op::Variable`] (#1071).
@@ -3274,6 +3921,12 @@ fn run(bytes: &[u8], attached: &[Vec<u8>], case: &Case) -> Result<Value, Error> 
         let field = Session::decode_display_prefix(truncated.to_vec(), &options)?;
         return Ok(display_field_value(&field));
     }
+    // A file validated, and the rule table: no session is opened (#2004).
+    match case.op {
+        Op::ValidateGrib2 => return Ok(value_of(&crate::validate_grib2(truncated.to_vec())?)),
+        Op::Rules => return Ok(value_of(&crate::rules())),
+        _ => {}
+    }
     // A view, or a PNG: no session is opened on either (#1528).
     match case.op {
         Op::ReadView => {
@@ -3466,6 +4119,9 @@ fn run(bytes: &[u8], attached: &[Vec<u8>], case: &Case) -> Result<Value, Error> 
         Op::ReadView | Op::ViewInPng | Op::PngWithView => {
             unreachable!("a view case is answered before the session opens")
         }
+        Op::ValidateGrib2 | Op::Rules => {
+            unreachable!("a validate or rules case is answered before the session opens")
+        }
         Op::Undrawable => value_of(&session.undrawable()),
         Op::DecodeSlice => {
             // Missing rather than defaulted, for the reason `combine_op` is: a
@@ -3473,33 +4129,33 @@ fn run(bytes: &[u8], attached: &[Vec<u8>], case: &Case) -> Result<Value, Error> 
             // for a different question.
             let missing = || {
                 Error::invalid_option(
-                    "a decode_slice case states its variable, axes and slice indices".to_string(),
+                    "a decode_slice case states its variable, axes and selection".to_string(),
                 )
             };
             let args = &case.args;
             let variable = args.variable.ok_or_else(missing)?;
             let y_dim = args.y_dim.ok_or_else(missing)?;
             let x_dim = args.x_dim.ok_or_else(missing)?;
-            let indices = args.slice_indices.as_deref().ok_or_else(missing)?;
+            let selection = args.selection.as_ref().ok_or_else(missing)?;
             field_value(&session.decode_slice(
                 variable,
                 y_dim,
                 x_dim,
-                indices,
+                selection,
                 &decode_options(args)?,
             )?)
         }
         Op::DecodeLine => {
             let missing = || {
                 Error::invalid_option(
-                    "a decode_line case states its variable, axis and slice indices".to_string(),
+                    "a decode_line case states its variable, axis and selection".to_string(),
                 )
             };
             let args = &case.args;
             let variable = args.variable.ok_or_else(missing)?;
             let along = args.along_dim.ok_or_else(missing)?;
-            let indices = args.slice_indices.as_deref().ok_or_else(missing)?;
-            line_value(&session.decode_line(variable, along, indices, &decode_options(args)?)?)
+            let selection = args.selection.as_ref().ok_or_else(missing)?;
+            line_value(&session.decode_line(variable, along, selection, &decode_options(args)?)?)
         }
         Op::AxisValues => {
             let missing = || {
@@ -3528,6 +4184,42 @@ fn run(bytes: &[u8], attached: &[Vec<u8>], case: &Case) -> Result<Value, Error> 
                 Error::invalid_option("a variable case states its name".to_string())
             })?;
             value_of(&session.variable(name)?)
+        }
+        Op::MessageGroups => value_of(&session.message_groups()?),
+        Op::ReportMessages => value_of(&session.report_messages()?),
+        Op::Report => {
+            let subset = case.args.subset.ok_or_else(|| {
+                Error::invalid_option("a report case states its subset".to_string())
+            })?;
+            value_of(&session.report(case.args.index, subset)?)
+        }
+        Op::ReportElements => value_of(&session.report_elements()?),
+        Op::Vectors => {
+            let pair = case.args.vector_pair.as_ref().ok_or_else(|| {
+                Error::invalid_option("a vectors case states its pair".to_string())
+            })?;
+            let arrows = session.vectors_lonlat(pair)?;
+            json!({
+                "arrows": arrows
+                    .arrows()
+                    .iter()
+                    .map(|a| a.iter().map(|&x| real(Some(x))).collect::<Vec<_>>())
+                    .collect::<Vec<_>>(),
+                "componentFrame": value_of(&arrows.component_frame()),
+                "frameBasis": value_of(&arrows.frame_basis()),
+                "frameNote": arrows.frame_note(),
+                "pairing": value_of(&arrows.pairing()),
+            })
+        }
+        Op::FeatureTypes => value_of(&session.feature_types()?),
+        Op::Points => {
+            // Read as a host's binding reads what its caller sent: a key it
+            // doesn't know is `invalid_option`, as every host refuses it.
+            let sent = case.args.points.clone().unwrap_or(Value::Null);
+            let request: crate::PointsRequest = serde_json::from_value(sent).map_err(|e| {
+                Error::invalid_option(format!("could not read the points request: {e}"))
+            })?;
+            value_of(&session.points(&request)?)
         }
     };
     Ok(value)

@@ -66,6 +66,10 @@ flag_management:
 #    table (from `tools/gen_ncep_tables.py`, out of wgrib2) — 479 data arms,
 #    cross-checked against eccodes' independent transcription of the same NCO
 #    tables by `tests/ncep_local_parameters.rs`.
+#  - `crates/fieldglass-grib2/src/template_ranges.rs`: the template numbers
+#    WMO Code Tables 3.1, 4.0 and 5.0 reserve (from
+#    `tools/gen_grib2_template_ranges.py`, out of the wmo-im/GRIB2 v37 CSVs),
+#    three generated match expressions.
 #  - `crates/fieldglass-grib2/src/tables_wmo_short.rs`: the short-name column
 #    of the WMO master parameter table (from `tools/gen_wmo_short_names.py`,
 #    out of wgrib2's center-0 rows) — 1,220 data arms. Every one is reached by
@@ -125,6 +129,7 @@ ignore:
   - "crates/fieldglass-grib2/src/tables_edzw.rs"
   - "crates/fieldglass-grib2/src/tables_ncep.rs"
   - "crates/fieldglass-grib2/src/tables_wmo_short.rs"
+  - "crates/fieldglass-grib2/src/template_ranges.rs"
   - "crates/fieldglass/src/fetchplan/mars_short_names.rs"
   - "crates/fieldglass/src/session/lookup/type_of_level_table.rs"
   - "crates/fieldglass-grib1/src/tables_cct.rs"

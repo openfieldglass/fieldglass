@@ -100,13 +100,74 @@ export function unstructuredGridName(g: { numberOfGridUsed: number; model: strin
   return g.model ? `grid ${g.numberOfGridUsed} (${g.model})` : `grid ${g.numberOfGridUsed}`;
 }
 
-/** Where DWD publishes the CLAT and CLON of a model's grid, as text the panel
- *  shows (ADR-0019 D6): `https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/CLAT/`
- *  and the same with `CLON`. `null` for a grid whose model this build doesn't
- *  know. Nothing is fetched from it. */
-export function gridPublishedAt(model: string | null): { clat: string; clon: string } | null {
+/** DWD's center number (§1 `centre`). */
+const CENTRE_DWD = 78;
+
+/** What a grid's coordinates are, as the file page and its notes say it
+ *  (#2256, #2258), from the center and the point set its fields are on. */
+export interface GridCoordinates {
+  /** DWD's names for the two files, `CLAT and CLON` for the cell centers
+   *  (reference 1) and `ELAT and ELON` for the edge midpoints (reference 3);
+   *  `null` for any other center or point set, whose files this build has no
+   *  name for. */
+  names: string | null;
+  /** What the positions are of: `cell` for the cell centers, `edge` for
+   *  DWD's edge midpoints, and `null` where this build doesn't know. */
+  points: "cell" | "edge" | null;
+  /** Whether the grid's NetCDF file holds them too, which is so only for
+   *  DWD's cell centers: `Session::attach_grid` reads a grid file only for
+   *  DWD's grids, as reference 1. */
+  inGridFile: boolean;
+  /** Where DWD publishes them, as text the panel shows (ADR-0019 D6), when
+   *  the model is known: `https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/CLAT/`
+   *  and the same with `CLON`. Nothing is fetched from it. */
+  publishedAt: { lat: string; lon: string } | null;
+}
+
+/** What the coordinates of grid `g` are, and where DWD publishes them.
+ *  DWD's folders for the six models it publishes hold `CLAT`, `CLON`,
+ *  `ELAT` and `ELON`; section 3 of one ELAT in each, read on 2026-12-17
+ *  (#2258), is reference 3. Any other center gets no names and no folder:
+ *  MeteoSwiss puts CLAT and CLON in its grid's horizontal constants, and
+ *  the numbering of a point set is the center's own. */
+export function gridCoordinates(g: {
+  originatingCentreCode: number;
+  numberOfGridInReference: number;
+  model: string | null;
+}): GridCoordinates {
+  const dwd = g.originatingCentreCode === CENTRE_DWD;
+  const files = !dwd ? null : g.numberOfGridInReference === 1 ? ["CLAT", "CLON"] : g.numberOfGridInReference === 3 ? ["ELAT", "ELON"] : null;
+  return {
+    names: files ? `${files[0]} and ${files[1]}` : null,
+    points: !dwd ? null : g.numberOfGridInReference === 1 ? "cell" : g.numberOfGridInReference === 3 ? "edge" : null,
+    inGridFile: dwd && g.numberOfGridInReference === 1,
+    publishedAt: files ? dwdFolders(g.model, files[0], files[1]) : null,
+  };
+}
+
+/** DWD's folders `lat` and `lon` for `model`'s grid: `null` for a model this
+ *  build doesn't know. */
+function dwdFolders(model: string | null, lat: string, lon: string): { lat: string; lon: string } | null {
   // DWD names its ICON models `ICON`, `ICON-D2`, `ICON-EU`: a folder name.
   if (!model || !/^[A-Z0-9-]+$/.test(model) || model.split("-")[0] !== "ICON") return null;
   const base = `https://opendata.dwd.de/weather/nwp/v1/m/${model.toLowerCase()}/p/`;
-  return { clat: `${base}CLAT/`, clon: `${base}CLON/` };
+  return { lat: `${base}${lat}/`, lon: `${base}${lon}/` };
+}
+
+/** What the file page asks the user to choose for `grids`, after `Choose`:
+ *  with `its`, `its CLAT and CLON files, or its grid file` for DWD's cell
+ *  centers, `its ELAT and ELON files` for its edges, and `the files that
+ *  hold its latitudes and longitudes` for any other; with `the`, the same
+ *  with `the` (and `their` for the last). When the grids differ, `the files
+ *  that hold their latitudes and longitudes`. */
+export function filesToChoose(grids: readonly Parameters<typeof gridCoordinates>[0][], the: "its" | "the"): string {
+  const owner = the === "its" ? "its" : "their";
+  const each = new Set(
+    grids.map((g) => {
+      const c = gridCoordinates(g);
+      if (c.names === null) return `the files that hold ${owner} latitudes and longitudes`;
+      return c.inGridFile ? `${the} ${c.names} files, or ${the} grid file` : `${the} ${c.names} files`;
+    }),
+  );
+  return each.size === 1 ? [...each][0] : "the files that hold their latitudes and longitudes";
 }

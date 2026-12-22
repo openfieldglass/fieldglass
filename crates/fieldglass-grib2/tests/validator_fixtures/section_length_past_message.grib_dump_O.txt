@@ -1,0 +1,6 @@
+# grib_dump -O section_length_past_message.grib2 (eccodes 2.34.1), exit -6
+ECCODES ERROR   :  Creating (section_3)section3Padding of section_padding at offset 121-32804 over message boundary (191)
+ECCODES ERROR   :  Invalid size 191 found for GRIB, assuming 32804
+ECCODES ERROR   :  grib_handle_new_from_message: No final 7777 in message!
+ECCODES ERROR   :  grib_handle_new_from_message: No final 7777 in message!
+free(): double free detected in tcache 2

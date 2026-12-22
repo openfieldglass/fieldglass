@@ -127,8 +127,8 @@ impl Message {
 #[non_exhaustive]
 pub struct Identification {
     pub(crate) master_table: u8,
-    pub(crate) center: u16,
-    pub(crate) sub_center: u16,
+    pub(crate) centre: u16,
+    pub(crate) sub_centre: u16,
     pub(crate) update_sequence: u8,
     pub(crate) has_local_section: bool,
     pub(crate) data_category: u8,
@@ -148,13 +148,13 @@ impl Identification {
 
     /// The originating center, from Common Code Table C-11 (edition 4) or
     /// C-1 (edition 3, one octet).
-    pub fn center(&self) -> u16 {
-        self.center
+    pub fn centre(&self) -> u16 {
+        self.centre
     }
 
     /// The originating sub-center (Common Code Table C-12).
-    pub fn sub_center(&self) -> u16 {
-        self.sub_center
+    pub fn sub_centre(&self) -> u16 {
+        self.sub_centre
     }
 
     /// The update sequence number: 0 for an original message, then 1, 2 and

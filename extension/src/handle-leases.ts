@@ -40,8 +40,9 @@ export class HandleLeases<H extends Closable> {
     try {
       handle.close();
     } catch (err) {
-      // `close()` does not throw, even while a `runOffThread` call runs: it
-      // takes `&self`, and the call keeps its own share of the file (#1527).
+      // `close()` does not throw, even while an `*Async` call runs: it
+      // takes `&self`, and the call keeps its own share of the file (#1527,
+      // #1085).
       // Should it ever, the handle is dropped all the same, and nothing that
       // held it is left to report to.
       console.error("[Fieldglass] Handle.close failed:", err);

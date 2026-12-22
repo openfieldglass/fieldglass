@@ -17,6 +17,10 @@ the same grid:
 | `icon_synthetic_grid_other_count.nc` | No vertices, one more cell |
 | `icon_synthetic_grid_no_clon.nc` | No vertices, no `clon` |
 | `icon_synthetic_grid_ecmwf.nc` | No vertices, `centre` 98 (ECMWF) |
+| `icon_grid_declares_64mi_cells.nc` | Crafted: NetCDF-4, ICON-D2's grid key with 64 Mi cells, one chunk of each center written (#2206) |
+| `icon_grid_4_by_4_places.nc` | Crafted: NetCDF-4, ICON-D2's grid key with 4096 cells in 16 places (#2206) |
+| `icon_grid_regular_512_by_512.nc` | NetCDF-4, ICON-D2's grid key with a regular 512 by 512 grid's 262,144 cells, each center deflated to under one bit a cell (#2206) |
+| `icon_grid_regular_2049_by_2048.nc` | The same for a 2049 by 2048 grid, 4,196,352 cells, just over what the extension's look beside a field reads into (#2206) |
 
 The GRIB2 messages keep §0, §1, §2 and §4 of DWD's ICON-D2 T_2M, CLAT and CLON
 (#1985; CC BY 4.0, "Source: Deutscher Wetterdienst"). §3 is template 3.101
@@ -191,6 +195,78 @@ def grid_netcdf(
     print(f"wrote {name} ({len(body)} bytes, sha256 {hashlib.sha256(body).hexdigest()})")
 
 
+#: ICON-D2's grid key, as DWD's committed T_2M states it, so a test can
+#: give that field another point count and match it.
+D2_UUID = uuid.UUID("c6b12daa-91ad-6404-5b26-c1b6452a2a20")
+D2_GRID_NUMBER = 47
+
+
+def crafted_grid_netcdf(name: str, cells: int, chunk: int, lat: np.ndarray, lon: np.ndarray) -> None:
+    """A NetCDF-4 grid file on ICON-D2's grid key with `cells` cells (#2206).
+
+    `clat` and `clon` are chunked by `chunk` cells and deflated, and only
+    the cells `lat` and `lon` give values to, from the first, are written:
+    chunks past them are left unwritten.
+    """
+    path = OUT / name
+    path.unlink(missing_ok=True)
+    with netCDF4.Dataset(path, "w", format="NETCDF4") as ds:
+        ds.title = "ICON grid description"
+        ds.institution = "crafted, for Fieldglass tests"
+        ds.number_of_grid_used = np.int32(D2_GRID_NUMBER)
+        ds.centre = np.int32(78)
+        ds.uuidOfHGrid = str(D2_UUID)
+        ds.createDimension("cell", cells)
+        for var, values in (("clat", lat), ("clon", lon)):
+            v = ds.createVariable(var, "f8", ("cell",), zlib=True, complevel=9, shuffle=True, chunksizes=(chunk,))
+            v.units = "radian"
+            v[: len(values)] = values
+    body = path.read_bytes()
+    print(f"wrote {name} ({len(body)} bytes, sha256 {hashlib.sha256(body).hexdigest()})")
+
+
+def crafted_grid_netcdfs() -> None:
+    """The two crafted grid files (#2206).
+
+    `icon_grid_declares_64mi_cells.nc` declares the field cap, 64 Mi cells,
+    in chunks of 1 Mi, and writes only the first chunk of each center, one
+    constant: it stores far less than one bit a cell. A whole read of either
+    center builds a buffer for 64 Mi values.
+
+    `icon_grid_4_by_4_places.nc` gives 4096 cells one of 4 latitudes and one
+    of 4 longitudes each, drawn with a fixed seed: its centers store between
+    one and eight bits a cell (about 1.5 kB each, shuffled and deflated), and
+    give the cells 16 places.
+    """
+    big = 64 * 1024 * 1024
+    chunk = 1024 * 1024
+    crafted_grid_netcdf("icon_grid_declares_64mi_cells.nc", big, chunk, np.full(chunk, 0.5), np.full(chunk, 0.5))
+    rng = np.random.default_rng(2206)
+    levels = np.array([0.25, 0.5, 0.75, 1.0])
+    crafted_grid_netcdf(
+        "icon_grid_4_by_4_places.nc",
+        4096,
+        4096,
+        rng.choice(levels, 4096),
+        rng.choice(levels, 4096),
+    )
+    regular_grid_netcdf("icon_grid_regular_512_by_512.nc", 512, 512, 512 * 512)
+    regular_grid_netcdf("icon_grid_regular_2049_by_2048.nc", 2049, 2048, 1024 * 1024)
+
+
+def regular_grid_netcdf(name: str, rows: int, columns: int, chunk: int) -> None:
+    """A regular latitude-longitude grid as an ICON grid file (#2206).
+
+    Cell centers row by row, from south to north, each row from the prime
+    meridian east, none on a pole: every cell has a place of its own. Each
+    center repeats, a latitude along its row and a row of longitudes down
+    the grid, so shuffled and deflated each stores well under one bit a cell.
+    """
+    lat = np.deg2rad(-90.0 + (np.arange(rows) + 0.5) * 180.0 / rows)
+    lon = np.deg2rad((np.arange(columns) + 0.5) * 360.0 / columns - 180.0)
+    crafted_grid_netcdf(name, rows * columns, chunk, np.repeat(lat, columns), np.tile(lon, rows))
+
+
 def write(name: str, body: bytes) -> None:
     (OUT / name).write_bytes(body)
     print(f"wrote {name} ({len(body)} bytes, sha256 {hashlib.sha256(body).hexdigest()})")
@@ -215,6 +291,7 @@ def main() -> int:
     grid_netcdf("icon_synthetic_grid_other_count.nc", more_lat, more_lon)
     grid_netcdf("icon_synthetic_grid_no_clon.nc", lat, lon, with_clon=False)
     grid_netcdf("icon_synthetic_grid_ecmwf.nc", lat, lon, centre=98)
+    crafted_grid_netcdfs()
     return 0
 
 

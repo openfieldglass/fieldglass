@@ -8,8 +8,8 @@ You may use this extension under the terms of either license.
 
 The full text of each license is included in this extension, as `LICENSE-MIT` and `LICENSE-APACHE`, and in the project repository:
 
-- [MIT license](https://github.com/D0ubleD0uble/fieldglass/blob/master/LICENSE-MIT)
-- [Apache License 2.0](https://github.com/D0ubleD0uble/fieldglass/blob/master/LICENSE-APACHE)
+- [MIT license](https://github.com/openfieldglass/fieldglass/blob/master/LICENSE-MIT)
+- [Apache License 2.0](https://github.com/openfieldglass/fieldglass/blob/master/LICENSE-APACHE)
 
 The `NOTICE` file lists the third-party code and data in the extension and the terms each comes under.
 

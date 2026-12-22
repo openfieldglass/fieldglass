@@ -22,7 +22,7 @@
 //!
 //! [`ByteSource`]: fieldglass_core::bytes::ByteSource
 //!
-//! [ADR-0005]: https://github.com/D0ubleD0uble/fieldglass/blob/master/docs/decisions/0005-byte-access-and-the-remote-seam.md
+//! [ADR-0005]: https://github.com/openfieldglass/fieldglass/blob/master/docs/decisions/0005-byte-access-and-the-remote-seam.md
 //!
 //! Reference: HDF5 file format specification version 3
 //! <https://docs.hdfgroup.org/hdf5/develop/_f_m_t3.html>.
@@ -34,6 +34,68 @@ use source::read_up_to;
 
 pub(crate) use fieldglass_core::HDF5_SIGNATURE;
 pub(crate) use source::Addressed;
+
+/// The error for a structure version `version` that a build reads versions
+/// `lowest` to `highest` of, where the HDF5 format specification defines no
+/// version below `lowest` (#1061).
+///
+/// A version below `lowest` is not a version of any edition, so the data is
+/// damaged ([`FieldglassError::Parse`]). One above `highest` may be defined by
+/// a newer edition of the format: valid, and not readable here
+/// ([`FieldglassError::UnsupportedSection`]). `what` names the structure. Where
+/// the specification defines version 0, pass `lowest` 0 and nothing is damage.
+pub(crate) fn version_out_of_range(
+    what: &str,
+    version: u8,
+    lowest: u8,
+    highest: u8,
+) -> FieldglassError {
+    if version < lowest {
+        let defined = if lowest == highest {
+            format!("only version {lowest}")
+        } else {
+            format!("{lowest} to {highest}")
+        };
+        FieldglassError::Parse(format!(
+            "HDF5 {what} version {version} is not a version (the format specification \
+             defines {defined})"
+        ))
+    } else {
+        FieldglassError::UnsupportedSection(format!(
+            "HDF5 {what} version {version} {NEWER_VERSION} ({highest}), so it may come \
+             from a newer edition of the format"
+        ))
+    }
+}
+
+/// What [`version_out_of_range`] says of a version above the newest, and
+/// what [`is_newer_version`] looks for.
+const NEWER_VERSION: &str = "is above the highest this build knows";
+
+/// Whether `err` is [`version_out_of_range`]'s refusal of a version above the
+/// newest this build reads (#2260), rather than any other `unsupported`.
+pub(crate) fn is_newer_version(err: &FieldglassError) -> bool {
+    matches!(
+        err,
+        FieldglassError::UnsupportedSection(m) if m.starts_with("HDF5 ") && m.contains(NEWER_VERSION)
+    )
+}
+
+/// Hold a structure's version to the ones a build reads, `lowest` to
+/// `highest`, by [`version_out_of_range`]'s rule (#1061, #2260): `Ok` inside
+/// the range, that error outside it.
+pub(crate) fn check_version(
+    what: &str,
+    version: u8,
+    lowest: u8,
+    highest: u8,
+) -> Result<u8, FieldglassError> {
+    if (lowest..=highest).contains(&version) {
+        Ok(version)
+    } else {
+        Err(version_out_of_range(what, version, lowest, highest))
+    }
+}
 
 pub(crate) mod attribute;
 pub(crate) mod cache;
@@ -348,13 +410,26 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
     }
     let version = block[8];
     let (offset_size, length_size) = match version {
-        0 | 1 => (block[13], block[14]),
-        2 | 3 => (block[9], block[10]),
-        v => {
-            return Err(FieldglassError::Parse(format!(
-                "unrecognized HDF5 superblock version {v}"
-            )));
+        0 | 1 => {
+            // HDF5 file format specification 3.0, II.A "Format Signature and
+            // Superblock": in versions 0 and 1 the free-space information,
+            // the root group symbol table entry and the shared header
+            // messages each have a version of their own, and "the only value
+            // currently valid" in each is 0.
+            for (what, at) in [
+                ("superblock free-space information", 9),
+                ("superblock root group symbol table entry", 10),
+                ("superblock shared header message format", 12),
+            ] {
+                check_version(what, block[at], 0, 0)?;
+            }
+            (block[13], block[14])
         }
+        2 | 3 => (block[9], block[10]),
+        // HDF5 file format specification 4.0, II.A "Format Signature and
+        // Superblock": versions 0 to 3 are defined, so any other is a newer
+        // edition.
+        v => return Err(version_out_of_range("superblock", v, 0, 3)),
     };
 
     // The superblock's own Base Address field is not read: libhdf5 overrides
@@ -363,6 +438,36 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
     Ok(Hdf5Probe {
         base_address: off,
         ..Hdf5Probe::new(version, offset_size, length_size)
+    })
+}
+
+/// The little-endian `u16` at `at` of `bytes`, which the caller has sized.
+fn u16_at(bytes: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+/// Decode a B-tree 'K' values message body: the version, then the Indexed
+/// Storage Internal Node K, Group Internal Node K and Group Leaf Node K.
+fn btree_k_message(body: &[u8]) -> Result<BtreeK, FieldglassError> {
+    if body.len() < 7 {
+        return Err(FieldglassError::Parse(
+            "B-tree 'K' values message too small".into(),
+        ));
+    }
+    // HDF5 file format specification 4.0, IV.A.3.t "The B-tree 'K' Values
+    // Message": only version 0 is defined.
+    if body[0] != 0 {
+        return Err(version_out_of_range(
+            "B-tree 'K' values message",
+            body[0],
+            0,
+            0,
+        ));
+    }
+    Ok(BtreeK {
+        chunk_internal: u16_at(body, 1),
+        group_internal: u16_at(body, 3),
+        group_leaf: u16_at(body, 5),
     })
 }
 
@@ -434,11 +539,7 @@ fn read_root_group_address<S: ByteSource + ?Sized>(
         0 => 24 + 4 * o64 + l64,
         1 => 28 + 4 * o64 + l64,
         2 | 3 => 12 + 3 * o64,
-        v => {
-            return Err(FieldglassError::Parse(format!(
-                "unsupported HDF5 superblock version {v}"
-            )));
-        }
+        v => return Err(version_out_of_range("superblock", v, 0, 3)),
     };
     let field = source::read_at(source, addr_off, o)?;
     let address = object_header::read_uint_le(&field, 0, o)?;
@@ -531,7 +632,6 @@ fn read_btree_k<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
 ) -> Result<BtreeK, FieldglassError> {
-    let u16_at = |bytes: &[u8], at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
     let k = match probe.superblock_version {
         // After the signature (8), four version bytes, the two sizes and a
         // reserved byte: Group Leaf Node K, Group Internal Node K, the
@@ -562,31 +662,9 @@ fn read_btree_k<S: ByteSource + ?Sized>(
             let Some(message) = header.messages.iter().find(|m| m.msg_type == MSG_BTREE_K) else {
                 return Ok(BtreeK::default());
             };
-            // Version, then Indexed Storage Internal Node K, Group Internal
-            // Node K and Group Leaf Node K.
-            let body = &message.body;
-            if body.len() < 7 {
-                return Err(FieldglassError::Parse(
-                    "B-tree 'K' values message too small".into(),
-                ));
-            }
-            if body[0] != 0 {
-                return Err(FieldglassError::Parse(format!(
-                    "unsupported B-tree 'K' values message version {}",
-                    body[0]
-                )));
-            }
-            BtreeK {
-                chunk_internal: u16_at(body, 1),
-                group_internal: u16_at(body, 3),
-                group_leaf: u16_at(body, 5),
-            }
+            btree_k_message(&message.body)?
         }
-        v => {
-            return Err(FieldglassError::Parse(format!(
-                "unsupported HDF5 superblock version {v}"
-            )));
-        }
+        v => return Err(version_out_of_range("superblock", v, 0, 3)),
     };
     // A zero K is not refused here. It caps its nodes at no entries, so the
     // walker that uses it refuses any node it finds, and a file that never
@@ -598,6 +676,41 @@ fn read_btree_k<S: ByteSource + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A structure version the format does not define below its first is
+    /// damage; one above its newest may be a newer edition and is
+    /// `unsupported` (#1061). The superblock and the B-tree 'K' message both
+    /// define version 0, so nothing below it exists.
+    #[test]
+    fn a_superblock_or_k_message_version_above_the_newest_is_unsupported() {
+        for v in [4u8, 9, 255] {
+            let mut sb = HDF5_SIGNATURE.to_vec();
+            sb.push(v);
+            sb.extend_from_slice(&[0u8; 16]);
+            let err = probe(&sb).unwrap_err();
+            assert!(
+                matches!(&err, FieldglassError::UnsupportedSection(m) if m.contains("newer edition")),
+                "superblock {v}: {err:?}"
+            );
+            let mut k = vec![v];
+            k.extend_from_slice(&[0u8; 6]);
+            let err = btree_k_message(&k).unwrap_err();
+            assert!(
+                matches!(err, FieldglassError::UnsupportedSection(_)),
+                "K message {v}"
+            );
+        }
+        for v in 0u8..=3 {
+            let mut sb = HDF5_SIGNATURE.to_vec();
+            sb.push(v);
+            sb.extend_from_slice(&[0u8; 16]);
+            assert!(
+                !matches!(probe(&sb), Err(FieldglassError::UnsupportedSection(_))),
+                "superblock {v} is defined"
+            );
+        }
+        assert!(btree_k_message(&[0u8; 7]).is_ok());
+    }
 
     fn synth(version: u8, size_offsets_v01: bool) -> Vec<u8> {
         // Build a fake superblock: signature, version, then a block of zeros
@@ -2119,5 +2232,236 @@ mod declared_tests {
             "{err:?}"
         );
         assert!(reads.iter().all(|&r| r <= MAX_WINDOW_BYTES as u64));
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    //! Every HDF5 structure whose version the reader used to skip is held to
+    //! #1061's rule (#2260): a version below the first the format specification
+    //! defines is damage ([`FieldglassError::Parse`]), and one above the newest
+    //! may come from a newer edition ([`FieldglassError::UnsupportedSection`]).
+    //!
+    //! Each case patches one version byte of a committed fixture and reads it
+    //! through the reader that meets the structure. Where the byte sits inside a
+    //! version-2 object header, the chunk's checksum is recomputed, or the header
+    //! would be refused before the message is read.
+    //!
+    //! The ranges, from the HDF5 File Format Specification version 3.0 (4.0
+    //! agrees for all of them):
+    //!
+    //! | Structure | Section | Defined |
+    //! |---|---|---|
+    //! | Superblock 0/1 free-space information | II.A | 0 |
+    //! | Superblock 0/1 root group symbol table entry | II.A | 0 |
+    //! | Superblock 0/1 shared header message format | II.A | 0 |
+    //! | Version 2 B-tree header, internal and leaf nodes | III.A.2 | 0 |
+    //! | Symbol table node (`SNOD`) | III.B ("there is no version '0'") | 1 |
+    //! | Local heap (`HEAP`) | III.D | 0 |
+    //! | Fractal heap header, direct and indirect blocks | III.G | 0 |
+    //! | Link Info message | IV.A.2.c | 0 |
+    //! | Link message | IV.A.2.g | 1 |
+    //! | Attribute Info message | IV.A.2.v | 0 |
+    //! | Extensible Array index, secondary and data blocks | VII.D | 0 |
+
+    use super::object_header::checksum_lookup3;
+    use super::{attribute, group, probe, values};
+    use fieldglass_core::FieldglassError;
+    use std::ops::Range;
+
+    /// Superblock 0, symbol-table groups: the local heap, the symbol table node.
+    const EARLIEST: &[u8] = include_bytes!("../tests/fixtures/hdf5_no_userblock_earliest.h5");
+    /// Superblock 3. The root's header holds a Link Info message and compact
+    /// Link messages; dataset `t`'s holds an Attribute Info message naming a
+    /// fractal heap and a one-leaf version 2 B-tree.
+    const DENSE: &[u8] = include_bytes!("../tests/fixtures/hdf5_hard_linked_dense_attributes.h5");
+    /// Dataset `many_attrs`, whose attribute index is a B-tree of depth 2 and
+    /// whose heap has a root indirect block.
+    const MULTILEVEL: &[u8] = include_bytes!("../tests/fixtures/hdf5_btreev2_multilevel.h5");
+    /// Two extensible-array chunk indexes, one using direct data blocks and one
+    /// reaching its data blocks through a secondary block.
+    const EXTENSIBLE: &[u8] = include_bytes!("../tests/fixtures/hdf5_ea_chunk_index.h5");
+
+    /// `file` with the byte at `at` set to `value`, after checking it held
+    /// `was`. When `sealed` names a version-2 object-header chunk, its checksum,
+    /// the four bytes after it, is recomputed.
+    fn patched(
+        file: &[u8],
+        at: usize,
+        was: u8,
+        value: u8,
+        sealed: Option<Range<usize>>,
+    ) -> Vec<u8> {
+        let mut file = file.to_vec();
+        assert_eq!(file[at], was, "the fixture's byte at {at}");
+        file[at] = value;
+        if let Some(chunk) = sealed {
+            let sum = checksum_lookup3(&file[chunk.clone()]);
+            file[chunk.end..chunk.end + 4].copy_from_slice(&sum.to_le_bytes());
+        }
+        file
+    }
+
+    /// Hold the structure `what`, whose version byte is at `at` in `file`, to
+    /// versions `lowest` to `highest`: the file's own version reads, every
+    /// version below `lowest` is `Parse`, and versions above `highest` are
+    /// `UnsupportedSection`, each naming the structure.
+    fn follows_the_rule<T>(
+        what: &str,
+        (file, at, sealed): (&[u8], usize, Option<Range<usize>>),
+        (lowest, highest): (u8, u8),
+        read: impl Fn(&[u8]) -> Result<T, FieldglassError>,
+    ) {
+        let was = file[at];
+        assert!(
+            (lowest..=highest).contains(&was),
+            "{what}: the fixture's own"
+        );
+        read(file).unwrap_or_else(|e| panic!("{what}: the fixture reads: {e}"));
+        let below = (0..lowest).map(|v| (v, true));
+        let above = [highest + 1, highest.saturating_add(2), 255].map(|v| (v, false));
+        for (version, damaged) in below.chain(above) {
+            let bytes = patched(file, at, was, version, sealed.clone());
+            let err = match read(&bytes) {
+                Ok(_) => panic!("{what} version {version} was read"),
+                Err(e) => e,
+            };
+            let text = err.to_string();
+            assert!(
+                text.contains(&format!("HDF5 {what} version {version} ")),
+                "{what} version {version}: {err:?}"
+            );
+            if damaged {
+                assert!(
+                    matches!(err, FieldglassError::Parse(_)),
+                    "{what} {version}: {err:?}"
+                );
+            } else {
+                assert!(
+                    matches!(err, FieldglassError::UnsupportedSection(_)),
+                    "{what} {version}: {err:?}"
+                );
+            }
+        }
+    }
+
+    /// The links of every group, through the reader a listing uses.
+    fn children(bytes: &[u8]) -> Result<usize, FieldglassError> {
+        let p = probe(bytes)?;
+        group::all_children(bytes, &p).map(|c| c.len())
+    }
+
+    /// The attributes of the object whose header is at `header`.
+    fn attributes(header: u64) -> impl Fn(&[u8]) -> Result<usize, FieldglassError> {
+        move |bytes| {
+            let p = probe(bytes)?;
+            attribute::list_attributes(bytes, header, &p).map(|a| a.len())
+        }
+    }
+
+    /// The values of the dataset whose header is at `header`.
+    fn dataset(header: u64) -> impl Fn(&[u8]) -> Result<usize, FieldglassError> {
+        move |bytes| {
+            let p = probe(bytes)?;
+            values::read_dataset_values(bytes, header, &p).map(|v| v.len())
+        }
+    }
+
+    #[test]
+    fn a_version_0_or_1_superblocks_inner_versions_follow_the_specification() {
+        // After the signature and the superblock's own version (8): free-space,
+        // root group symbol table entry, a reserved byte, shared header.
+        for (what, at) in [
+            ("superblock free-space information", 9),
+            ("superblock root group symbol table entry", 10),
+            ("superblock shared header message format", 12),
+        ] {
+            follows_the_rule(what, (EARLIEST, at, None), (0, 0), probe::<[u8]>);
+        }
+    }
+
+    #[test]
+    fn a_local_heap_version_follows_the_specification() {
+        follows_the_rule("local heap", (EARLIEST, 680 + 4, None), (0, 0), children);
+    }
+
+    #[test]
+    fn a_symbol_table_node_version_follows_the_specification() {
+        follows_the_rule(
+            "symbol table node",
+            (EARLIEST, 1072 + 4, None),
+            (1, 1),
+            children,
+        );
+    }
+
+    /// The root's version 2 object header, chunk 0: `OHDR` at 48, its messages
+    /// through 175, the checksum after.
+    const DENSE_ROOT: Range<usize> = 48..175;
+    /// Dataset `t`'s header, chunk 0.
+    const DENSE_T: Range<usize> = 179..581;
+
+    #[test]
+    fn a_link_info_message_version_follows_the_specification() {
+        follows_the_rule(
+            "link info message",
+            (DENSE, 59, Some(DENSE_ROOT)),
+            (0, 0),
+            children,
+        );
+    }
+
+    #[test]
+    fn a_link_message_version_follows_the_specification() {
+        follows_the_rule(
+            "link message",
+            (DENSE, 87, Some(DENSE_ROOT)),
+            (1, 1),
+            children,
+        );
+    }
+
+    #[test]
+    fn an_attribute_info_message_version_follows_the_specification() {
+        follows_the_rule(
+            "attribute info message",
+            (DENSE, 267, Some(DENSE_T)),
+            (0, 0),
+            attributes(179),
+        );
+    }
+
+    #[test]
+    fn a_dense_attribute_stores_versions_follow_the_specification() {
+        for (what, at) in [
+            ("fractal heap header", 585),
+            ("version 2 B-tree header", 731),
+            ("version 2 B-tree leaf node", 851),
+            ("fractal heap direct block", 2064),
+        ] {
+            follows_the_rule(what, (DENSE, at + 4, None), (0, 0), attributes(179));
+        }
+    }
+
+    #[test]
+    fn a_deeper_dense_attribute_stores_versions_follow_the_specification() {
+        for (what, at) in [
+            ("version 2 B-tree internal node", 1467),
+            ("fractal heap indirect block", 46592),
+        ] {
+            follows_the_rule(what, (MULTILEVEL, at + 4, None), (0, 0), attributes(180));
+        }
+    }
+
+    #[test]
+    fn an_extensible_arrays_block_versions_follow_the_specification() {
+        // `ea_direct`'s header is at 179, `ea_secondary`'s at 573.
+        for (what, at, header) in [
+            ("Extensible Array index block", 898, 179),
+            ("Extensible Array data block", 1196, 179),
+            ("Extensible Array secondary block", 1974, 573),
+        ] {
+            follows_the_rule(what, (EXTENSIBLE, at + 4, None), (0, 0), dataset(header));
+        }
     }
 }

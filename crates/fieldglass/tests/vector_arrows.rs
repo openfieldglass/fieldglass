@@ -275,7 +275,14 @@ fn grid_relative_and_earth_relative_part_company_on_a_lambert_grid() {
     let mut earth_relative = grid_relative.clone();
     earth_relative.component_frame = fieldglass::ComponentFrame::EarthRelative;
 
-    let source = source(&geometry, "lambert");
+    // `dy` is positive, so row 0 is the southern edge: the scan a GRIB reader
+    // gives that grid is south to north. (A north-down scan beside a positive
+    // `dy` is how a CF or WRF placement arrives; the source view then paints
+    // the grid south-up, and `grid_relative_arrows.rs` checks that state.)
+    let source = Source {
+        scan: Scan::new(false, true, false),
+        ..source(&geometry, "lambert")
+    };
     let grid = shafts(&one_grid(&source, &u, &v, &options, &grid_relative).expect("arrows"));
     let earth = shafts(&one_grid(&source, &u, &v, &options, &earth_relative).expect("arrows"));
     assert!(grid.len() > 20, "only {} arrows", grid.len());
@@ -294,7 +301,8 @@ fn grid_relative_and_earth_relative_part_company_on_a_lambert_grid() {
             (gx1 - gx0).abs() < 0.01,
             "a grid-relative arrow runs along its column: {gx0} → {gx1}"
         );
-        assert!(gy1 < gy0, "and towards row 0");
+        // Towards the `+y` row, the last, which the flipped view draws on top.
+        assert!(gy1 < gy0, "and north, up the north-up raster");
         let Some(((_, _), (ex1, ey1))) = by_cell.get(&cell(arrow)).copied() else {
             continue; // clipped in the other convention
         };

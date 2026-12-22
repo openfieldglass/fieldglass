@@ -10,7 +10,7 @@
 //! to 5. Checked against libaec 1.1.7 (`decode.c`), which is correct except
 //! where [ADR-0012] lists a divergence.
 //!
-//! [ADR-0012]: https://github.com/D0ubleD0uble/fieldglass/blob/master/docs/decisions/0012-own-the-aec-decoder.md
+//! [ADR-0012]: https://github.com/openfieldglass/fieldglass/blob/master/docs/decisions/0012-own-the-aec-decoder.md
 
 use crate::bits::{BitReader, Eof};
 use crate::sink::{ByteSink, Sink};

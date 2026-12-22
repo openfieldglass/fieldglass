@@ -15,6 +15,9 @@ categories  = ["compression", "science", "parser-implementations"]
 # index. The very first publish is by hand (ADR-0012 decision 10): crates.io
 # Trusted Publishing can only be configured for a crate that already exists.
 
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 # The one dependency (ADR-0012 decision 1). It is already in every consumer's
 # tree through `fieldglass-core`, so a format crate that takes this one links

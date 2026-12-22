@@ -20,6 +20,7 @@
 //! resolved into the objects it names here.
 #![cfg(all(feature = "zarr", any(feature = "grib1", feature = "grib2")))]
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Dtype, Error, LeftOutCause, Session};
 use fieldglass_core::ObjectSource;
 use serde_json::Value;
@@ -141,7 +142,7 @@ fn read(session: &Session, name: &str) -> Result<Vec<Option<f64>>, Error> {
         .into_iter()
         .find(|v| v.name == name)
         .unwrap_or_else(|| panic!("no variable {name}"));
-    let field = session.decode_slice(info.index, 0, 1, &[0, 0], &f64_options())?;
+    let field = session.decode_slice(info.index, 0, 1, &Selection::new(), &f64_options())?;
     Ok(field
         .values
         .to_f64()
@@ -719,6 +720,19 @@ fn a_malformed_message_in_a_chunk_is_refused() {
     let mut not_grib = REGULAR.grib.to_vec();
     not_grib[..4].copy_from_slice(b"GRIM");
     let (said, _) = refusal(&doc, &not_grib, "t2m");
+    assert!(
+        said.contains("does not begin with a GRIB message"),
+        "{said}"
+    );
+
+    // A message behind a WMO bulletin heading, which detection reads past
+    // for a whole file (#1998): a chunk is one message, so it is refused
+    // the same way.
+    let mut framed = b"HTXA50 KWBC 110000\r\r\n".to_vec();
+    framed.extend_from_slice(REGULAR.grib);
+    let mut framed_doc = document(&REGULAR);
+    framed_doc["refs"]["t2m/0.0"][2] = framed.len().into();
+    let (said, _) = refusal(&framed_doc, &framed, "t2m");
     assert!(
         said.contains("does not begin with a GRIB message"),
         "{said}"

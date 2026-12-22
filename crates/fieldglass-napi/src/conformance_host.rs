@@ -23,16 +23,18 @@
 //! | `dimensions` | `metadata().dimensions` | every dimension's name and length |
 //! | `left_out` | `leftOut()` | every array left out, with its reason and `cause` (#1073) |
 //! | `undrawable` | `undrawable()` | every array no map is drawn from, with its reason and `cause` (#1073) |
-//! | `decode_slice` | `decodeSlice({ variable, yDim, xDim, sliceIndices }, { dtype })` | as `decode` |
-//! | `decode_line` | `decodeLine({ variable, alongDim, sliceIndices }, { dtype })` | the line's values, mask, labels, coordinates, their calendar, dates and vertical orientation, and stats; every key but `dtype` |
+//! | `decode_slice` | `decodeSlice({ variable, yDim, xDim, selection }, { dtype })` | as `decode` |
+//! | `decode_line` | `decodeLine({ variable, alongDim, selection }, { dtype })` | the line's values, mask, labels, coordinates, their calendar, dates and vertical orientation, and stats; every key but `dtype` |
 //! | `axis_values` | `axisValues(variable, dim)` | the whole `AxisValues`, key for key: coordinates, `units`, `calendar`, `dates` and `vertical` (#1575, #1033) |
 //! | `message_listing` | `messageListing(i)` | the whole `MessageListing`, key for key, with no projection (#811) |
 //! | `vector_mismatch` | `vectorMismatch(u, v)` | the whole `VectorMismatch`, key for key, with no projection (#1140) |
 //! | `find_messages` | `findMessages(filter)` | the indices it keeps, in order (#1071) |
 //! | `variable` | `variable(name)` | the whole `VariableInfo`, key for key, with no projection, or the refusal's code (#1071) |
+//! | `message_groups` | `messageGroups()` | every `MessageGroup`, key for key, with no projection (#2292) |
 //! | `decode_display` | `decodeDisplay(i, { reduction })` | raster shape, reduction, the derived `Georef`, value count, mask sum, the sampled cells (#1082) |
 //! | `decode_display` with `truncate` | `decodeDisplayPrefix(bytes, { reduction })` | as `decode_display` (#1785) |
 //! | `render_display` | `renderDisplayGrid(display, stats, …)` with `projection: "source"`, the stats `decode` returns | as `render` |
+//! | `vectors` | `projectVectors(pair, …)` with `projection: "source"` | the frame the arrows were drawn in, what it rests on and the note on it, and their pairing, or the refusal of the pair (#2201); not the arrows, which this host draws in raster pixels and the suite records in degrees |
 //! | the error cases | the same calls | that the call fails, and on the same input |
 //!
 //! The ops in `UNPROJECTED` are compared with no projection, as each answer
@@ -94,6 +96,7 @@
 //! without a code is a disagreement, not a bare failure.
 
 use super::*;
+use fieldglass::Selection;
 use fieldglass::conformance::{self, Args, Case, Op, RecordedCase, Tolerance, sample_indices};
 use serde_json::{Value, json};
 
@@ -122,6 +125,8 @@ const COMPARED: &[Op] = &[
     // Messages and variables found by name (#1071).
     Op::FindMessages,
     Op::Variable,
+    // A GRIB file's messages grouped into hypercubes (#2292).
+    Op::MessageGroups,
     // A field decoded to draw (#1082): `decodeDisplay`, and its render through
     // `renderDisplayGrid` in the source projection.
     Op::DecodeDisplay,
@@ -131,6 +136,21 @@ const COMPARED: &[Op] = &[
     Op::ReadView,
     Op::ViewInPng,
     Op::PngWithView,
+    // A BUFR file's reports and points (#1997): `reportMessages`, `report`,
+    // `reportElements`, `featureTypes` and `points`, compared whole.
+    Op::ReportMessages,
+    Op::Report,
+    Op::ReportElements,
+    Op::FeatureTypes,
+    Op::Points,
+    // What the reader read past, a file validated, and the rule table
+    // (#2004): `findings`, `validateGrib2` and `rules`, compared whole.
+    Op::Findings,
+    Op::ValidateGrib2,
+    Op::Rules,
+    // Arrows from two fields (#2201): `projectVectors`, compared on the frame,
+    // its basis and note (#2199), the pairing and every refusal.
+    Op::Vectors,
 ];
 
 /// The ops this host answers with the API's own DTO, so the recording is
@@ -141,9 +161,18 @@ const UNPROJECTED: &[Op] = &[
     Op::VectorMismatch,
     Op::FindMessages,
     Op::Variable,
+    Op::MessageGroups,
     Op::ReadView,
     Op::ViewInPng,
     Op::PngWithView,
+    Op::ReportMessages,
+    Op::Report,
+    Op::ReportElements,
+    Op::FeatureTypes,
+    Op::Points,
+    Op::Findings,
+    Op::ValidateGrib2,
+    Op::Rules,
 ];
 
 /// The ops whose recorded keys this host answers every one of, each with the
@@ -212,11 +241,6 @@ const SKIPPED: &[(Op, &str)] = &[
     (
         Op::PaletteDisplay,
         "napi has no palette-as-data operation, for a display grid or any other",
-    ),
-    (
-        Op::Findings,
-        "the Handle does not bind `Session::findings` yet (ADR-0022): a method both hosts \
-         share is added to `tools/check_js_api.py`'s SHARED list first",
     ),
 ];
 
@@ -342,6 +366,16 @@ fn observe(case: &Case) -> Option<Value> {
         return Some(observed.unwrap_or_else(|e| refusal(&e)));
     }
 
+    // A file validated, and the rule table (#2004): the module's own
+    // functions, with no handle opened.
+    match case.op {
+        Op::ValidateGrib2 => {
+            return Some(crate::validate_grib2(bytes.to_vec()).unwrap_or_else(|e| refusal(&e)));
+        }
+        Op::Rules => return Some(crate::rules().unwrap_or_else(|e| refusal(&e))),
+        _ => {}
+    }
+
     // A view document or a PNG (#1528): the module's own functions, with no
     // handle opened.
     let view = match case.op {
@@ -405,6 +439,7 @@ fn observe(case: &Case) -> Option<Value> {
         Op::Dimensions => handle.dimensions(),
         Op::VectorPairing => handle.vector_pairing(args.index, args.index_v),
         Op::LeftOut => handle.left_out(),
+        Op::Findings => handle.findings(),
         Op::Undrawable => handle.undrawable(),
         Op::DecodeSlice => {
             let variable = args.variable;
@@ -414,7 +449,7 @@ fn observe(case: &Case) -> Option<Value> {
                         "variable": variable,
                         "yDim": args.y_dim,
                         "xDim": args.x_dim,
-                        "sliceIndices": args.slice_indices,
+                        "selection": args.selection,
                     }),
                     decode_options(args),
                 )
@@ -427,7 +462,7 @@ fn observe(case: &Case) -> Option<Value> {
                     json!({
                         "variable": variable,
                         "alongDim": args.along_dim,
-                        "sliceIndices": args.slice_indices,
+                        "selection": args.selection,
                     }),
                     decode_options(args),
                 )
@@ -448,6 +483,51 @@ fn observe(case: &Case) -> Option<Value> {
             .find_messages(serde_json::to_value(&args.filter).expect("a filter serializes"))
             .map(|kept| json!(kept)),
         Op::Variable => handle.variable(args.name.as_deref().expect("a variable case names it")),
+        // Exactly as the addon hands it to JavaScript (#2292).
+        Op::MessageGroups => handle.message_groups(),
+        // A BUFR file's (#1997), each exactly as the addon hands it to
+        // JavaScript, and the points request as JavaScript sends it.
+        Op::ReportMessages => handle.report_messages(),
+        Op::Report => handle.report(
+            args.index,
+            args.subset.expect("a report case names its subset"),
+        ),
+        Op::ReportElements => handle.report_elements(),
+        Op::FeatureTypes => handle.feature_types(),
+        Op::Points => handle.points(args.points.clone().unwrap_or(Value::Null)),
+        // The pair as JavaScript sends it, drawn on the source projection;
+        // the observation is the keys this host and the suite share.
+        Op::Vectors => {
+            let pair = args
+                .vector_pair
+                .as_ref()
+                .expect("a vectors case names its pair");
+            let json = |v| serde_json::to_value(v).expect("a field serializes");
+            handle
+                .project_vectors(
+                    crate::handle::VectorPair {
+                        u: json(pair.u()),
+                        v: json(pair.v()),
+                        over: pair.over().map(json),
+                        spacing: pair.spacing(),
+                        component_frame: pair.component_frame().map(|f| {
+                            serde_json::to_value(f)
+                                .ok()
+                                .and_then(|v| v.as_str().map(str::to_string))
+                                .expect("a frame is a name")
+                        }),
+                    },
+                    render_options(args),
+                )
+                .map(|arrows| {
+                    json!({
+                        "componentFrame": arrows.component_frame,
+                        "frameBasis": arrows.frame_basis,
+                        "frameNote": arrows.frame_note,
+                        "pairing": arrows.pairing,
+                    })
+                })
+        }
         Op::DecodeDisplay => handle
             .decode_display(args.index, display_options(args))
             .and_then(|display| display_value(&display)),
@@ -668,9 +748,12 @@ fn every_call_a_wrong_addressing_refusal_names_is_a_handle_method() {
         }
         checked.push(case.id.clone());
     }
+    // Four of them BUFR's (#1997): a message and a decode call on a file of
+    // reports, and a report and a points call on a message stream. One is
+    // `messageGroups` on a NetCDF file (#2292).
     assert_eq!(
         checked.len(),
-        8,
+        13,
         "the wrong_addressing cases reached: {checked:?}"
     );
 }
@@ -687,25 +770,27 @@ fn a_wrong_addressing_refusal_reads_the_same_as_the_sessions() {
     let handle = crate::Handle::from_vec(bytes.clone()).expect("opens");
     let session = fieldglass::Session::open(bytes).expect("opens");
     let options = fieldglass::DecodeOptions::default();
-    let line = fieldglass::LineRequest::new(0, 0, vec![0, 0]);
+    let line = fieldglass::LineRequest::new(0, 0, fieldglass::Selection::new());
     let pairs: Vec<(&str, RenderError, fieldglass::Error)> = vec![
         (
             "decodeLine",
             handle
                 .decode_line(
-                    json!({ "variable": 0, "alongDim": 0, "sliceIndices": [0, 0] }),
+                    json!({ "variable": 0, "alongDim": 0, "selection": {} }),
                     None,
                 )
                 .unwrap_err(),
-            session.decode_line(0, 0, &[0, 0], &options).unwrap_err(),
+            session
+                .decode_line(0, 0, &fieldglass::Selection::new(), &options)
+                .unwrap_err(),
         ),
         (
             "decodeLineCombined",
             handle
                 .decode_line_combined(
                     json!({
-                        "a": { "variable": 0, "alongDim": 0, "sliceIndices": [0, 0] },
-                        "b": { "variable": 0, "alongDim": 0, "sliceIndices": [0, 0] },
+                        "a": { "variable": 0, "alongDim": 0, "selection": {} },
+                        "b": { "variable": 0, "alongDim": 0, "selection": {} },
                         "op": "a_minus_b",
                         "readB": "along",
                     }),
@@ -726,12 +811,12 @@ fn a_wrong_addressing_refusal_reads_the_same_as_the_sessions() {
             "decodeSlice",
             handle
                 .decode_slice(
-                    json!({ "variable": 0, "yDim": 0, "xDim": 1, "sliceIndices": [0, 0] }),
+                    json!({ "variable": 0, "yDim": 0, "xDim": 1, "selection": {} }),
                     None,
                 )
                 .unwrap_err(),
             session
-                .decode_slice(0, 0, 1, &[0, 0], &options)
+                .decode_slice(0, 0, 1, &fieldglass::Selection::new(), &options)
                 .unwrap_err(),
         ),
     ];
@@ -756,8 +841,8 @@ fn every_refusal_this_handle_raises_names_its_methods() {
     let grib = fixture("fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2");
     let mut netcdf = fixture("fieldglass-netcdf/tests/fixtures/ersst_v5_187001_cdf1.nc");
     let zarr = fixture("fieldglass-zarr/tests/fixtures/zips/v3_nested.zarr.zip");
-    let slice = json!({ "variable": 0, "yDim": 2, "xDim": 3, "sliceIndices": [0, 0, 0, 0] });
-    let line = json!({ "variable": 0, "alongDim": 0, "sliceIndices": [0, 0, 0, 0] });
+    let slice = json!({ "variable": 0, "yDim": 2, "xDim": 3, "selection": {} });
+    let line = json!({ "variable": 0, "alongDim": 0, "selection": {} });
     let axes = SliceAxes {
         variable: 0,
         y_dim: 0,
@@ -799,6 +884,18 @@ fn every_refusal_this_handle_raises_names_its_methods() {
             zarr.find_messages(json!({})).unwrap_err(),
             "findMessages",
             Some("variable"),
+        ),
+        (
+            "messageGroups (NetCDF)",
+            netcdf.message_groups().unwrap_err(),
+            "messageGroups",
+            Some("variables"),
+        ),
+        (
+            "messageGroups (Zarr)",
+            zarr.message_groups().unwrap_err(),
+            "messageGroups",
+            Some("variables"),
         ),
         (
             "variable (GRIB)",
@@ -861,7 +958,7 @@ fn every_refusal_this_handle_raises_names_its_methods() {
         assert_eq!(fields["instead"], json!(instead), "{what}: {message}");
         // The hint a refusal carries beside its calls, kept through `throw`.
         let hint = match what {
-            w if w.starts_with("renderGrid") => Some("{ variable, yDim, xDim, sliceIndices }"),
+            w if w.starts_with("renderGrid") => Some("{ variable, yDim, xDim, selection }"),
             "sliceGrid" => Some("read its grid"),
             "decodeLine" | "axisValues" => Some("a message has no axes to read along"),
             "attachGrid" => Some("this session holds none"),
@@ -987,6 +1084,7 @@ fn this_host_agrees_with_the_conformance_suite() {
         ("VectorMismatch", 41),
         ("FindMessages", 29),
         ("Variable", 10),
+        ("MessageGroups", 4),
     ] {
         assert_eq!(
             reached.get(op).copied().unwrap_or(0),
@@ -1159,7 +1257,7 @@ fn a_dropped_key_is_a_failure_where_the_host_answers_whole() {
 /// reword is not a disagreement there. This compares the message too, for the
 /// suite's own slice refusals and for requests wrong in two ways at once,
 /// which only the message tells apart: each is refused for the first check it
-/// fails, the length, then the axis pair, then the held indices.
+/// fails, the axis pair, then the selection's names, then the held indices.
 #[test]
 fn a_refused_slice_reads_the_same_as_the_sessions() {
     let suite = conformance::suite().expect("the shipped suite parses");
@@ -1177,25 +1275,25 @@ fn a_refused_slice_reads_the_same_as_the_sessions() {
         .map(|r| r.case.fixture.clone())
         .expect("the same-axis case");
     // `Args` is `#[non_exhaustive]`, so it is built from its default.
-    let slice = |y_dim: u32, x_dim: u32, indices: Vec<u32>| {
+    let slice = |y_dim: u32, x_dim: u32, selection: Selection| {
         let mut args = Args::default();
         args.variable = Some(0);
         args.y_dim = Some(y_dim);
         args.x_dim = Some(x_dim);
-        args.slice_indices = Some(indices);
+        args.selection = Some(selection);
         args
     };
+    let typo = || Selection::new().with_index("tme", 0);
+    let past = || Selection::new().with_index("lev", 1);
     // `sst(time, lev, lat, lon)`, and `lev` has one level.
     for (id, args) in [
-        ("short and one axis twice", slice(3, 3, vec![0, 0])),
-        ("short and past the rank", slice(9, 3, vec![0])),
+        ("a name it lacks and one axis twice", slice(3, 3, typo())),
+        ("a name it lacks and past the rank", slice(9, 3, typo())),
+        ("one axis twice and an index past", slice(3, 3, past())),
+        ("past the rank and an index past", slice(2, 9, past())),
         (
-            "one axis twice and an index past",
-            slice(3, 3, vec![0, 1, 0, 0]),
-        ),
-        (
-            "past the rank and an index past",
-            slice(2, 9, vec![0, 1, 0, 0]),
+            "a name it lacks and an index past",
+            slice(2, 3, typo().with_index("lev", 1)),
         ),
     ] {
         requests.push((id.to_string(), ersst.clone(), args));
@@ -1204,11 +1302,11 @@ fn a_refused_slice_reads_the_same_as_the_sessions() {
     let mut refusals = Vec::new();
     let mut failures = Vec::new();
     for (id, fixture, args) in &requests {
-        let (Some(variable), Some(y_dim), Some(x_dim), Some(indices)) = (
+        let (Some(variable), Some(y_dim), Some(x_dim), Some(selection)) = (
             args.variable,
             args.y_dim,
             args.x_dim,
-            args.slice_indices.as_ref(),
+            args.selection.as_ref(),
         ) else {
             continue;
         };
@@ -1217,7 +1315,7 @@ fn a_refused_slice_reads_the_same_as_the_sessions() {
             continue;
         };
         let options = fieldglass::DecodeOptions::default();
-        let Err(theirs) = session.decode_slice(variable, y_dim, x_dim, indices, &options) else {
+        let Err(theirs) = session.decode_slice(variable, y_dim, x_dim, selection, &options) else {
             continue;
         };
         // The slice request's own refusals. A message stream's addressing
@@ -1230,7 +1328,7 @@ fn a_refused_slice_reads_the_same_as_the_sessions() {
             "variable": variable,
             "yDim": y_dim,
             "xDim": x_dim,
-            "sliceIndices": indices,
+            "selection": selection,
         });
         let ours = match handle.decode_slice(request, None) {
             Ok(_) => {
@@ -1269,25 +1367,33 @@ fn a_refused_slice_reads_the_same_as_the_sessions() {
             .unwrap_or_else(|| panic!("{id} was not compared: {refusals:?}"))
     };
     for id in [
-        "ersst/decode_slice/short_slice_indices",
+        "ersst/decode_slice/no_such_dimension",
+        "ersst/decode_slice/drawn_dimension",
         "ersst/decode_slice/same_axis",
         "ersst/decode_slice/axis_out_of_range",
         "ersst/decode_slice/index_past_axis",
+        "geotiff_scaled/decode_slice/band_left_out",
+        "geotiff_scaled/decode_slice/band_by_value",
         "empty_record_axis/decode_slice",
     ] {
         said(id);
     }
     // The order: a request wrong two ways is refused for the first check.
     assert_eq!(
-        said("short and one axis twice"),
-        said("ersst/decode_slice/short_slice_indices"),
-        "the length is checked before the axis pair"
+        said("a name it lacks and one axis twice"),
+        said("ersst/decode_slice/same_axis"),
+        "the axis pair is checked before the names"
     );
-    assert!(said("short and past the rank").starts_with("1 index given for "));
+    assert!(said("a name it lacks and past the rank").starts_with("dimension 9 is out of bounds"));
     assert_eq!(
         said("one axis twice and an index past"),
         said("ersst/decode_slice/same_axis"),
         "the axis pair is checked before the held indices"
     );
     assert!(said("past the rank and an index past").starts_with("dimension 9 is out of bounds"));
+    assert_eq!(
+        said("a name it lacks and an index past"),
+        said("ersst/decode_slice/no_such_dimension"),
+        "the names are checked before the held indices"
+    );
 }

@@ -43,6 +43,12 @@ reads the chunk once (#837). `hdf5_shared_chunk_records.h5` (23 KB, same
 builder) names one such chunk at sixteen different origins, which is legal,
 and is read once too. `hdf5_shared_chunk_records_masks.h5` (23 KB) is the same
 with the records' filter masks differing only above the pipeline's filters,
-which the reader also reads once (#888). CI
+which the reader also reads once (#888).
+`timeout_chunk_btree_self_naming_leaf.h5` (24 KB) is the input on which the
+CI run on master timed out: libFuzzer's mutation of
+`hdf5_duplicate_chunk_records.h5` whose chunk B-tree leaf says it is level 1
+and names itself four times. The walk followed it about a million times, 16 s
+on the fuzz build. The reader now refuses a node that is not one level below
+its parent, and this input takes about 1 ms (#2126). CI
 runs this target time-boxed on pull requests that touch the crate; see
 `.github/workflows/fuzz.yml`.

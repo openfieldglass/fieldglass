@@ -91,7 +91,7 @@ const HEADER_PROBE_BYTES: usize = 64;
 /// prefetch here, which is what [ADR-0005] records about HDF5 and why the
 /// per-file traversal memo exists (#414).
 ///
-/// [ADR-0005]: https://github.com/D0ubleD0uble/fieldglass/blob/master/docs/decisions/0005-byte-access-and-the-remote-seam.md
+/// [ADR-0005]: https://github.com/openfieldglass/fieldglass/blob/master/docs/decisions/0005-byte-access-and-the-remote-seam.md
 pub(crate) fn walk<S: ByteSource + ?Sized>(
     source: &S,
     offset: u64,
@@ -250,10 +250,17 @@ fn parse_v2<S: ByteSource + ?Sized>(
     let version = *prefix
         .get(4)
         .ok_or_else(|| FieldglassError::Parse("truncated v2 object header".into()))?;
+    // HDF5 file format specification 4.0, IV.A.1.b "Version 2 Data Object
+    // Header Prefix": the `OHDR` signature goes with version 2. A lower
+    // number cannot follow the signature, and a higher one may be a newer
+    // edition.
     if version != 2 {
-        return Err(FieldglassError::Parse(format!(
-            "unsupported v2 object-header version {version}"
-        )));
+        return Err(super::version_out_of_range(
+            "version 2 object header",
+            version,
+            2,
+            2,
+        ));
     }
     let flags = *prefix
         .get(5)
@@ -622,6 +629,28 @@ fn slice(bytes: &[u8], at: usize, len: usize) -> Result<&[u8], FieldglassError> 
 
 #[cfg(test)]
 mod tests {
+    /// An `OHDR` header is version 2 (IV.A.1.b). A lower number cannot follow
+    /// the signature, so it is damage; a higher one may be a newer edition
+    /// (#1061).
+    #[test]
+    fn a_v2_object_header_version_follows_the_specification() {
+        let header = |v: u8| {
+            let mut b = b"OHDR".to_vec();
+            b.push(v);
+            b.extend_from_slice(&[0u8; 59]);
+            super::walk(&b, 0, 8, 8).unwrap_err()
+        };
+        for v in [0u8, 1] {
+            assert!(matches!(header(v), super::FieldglassError::Parse(_)), "{v}");
+        }
+        for v in [3u8, 255] {
+            assert!(
+                matches!(header(v), super::FieldglassError::UnsupportedSection(_)),
+                "{v}"
+            );
+        }
+    }
+
     #[test]
     fn all_ones_at_each_width() {
         use super::all_ones;

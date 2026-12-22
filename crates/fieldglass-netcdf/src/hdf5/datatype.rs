@@ -145,11 +145,33 @@ const CLASS_VARIABLE_LENGTH: u8 = 9;
 /// The datatype class in the low nibble of a message's class-and-version byte,
 /// without decoding the rest. Lets the dimension-scale layer dispatch on the
 /// structural classes (reference, variable-length) that [`decode`] rejects.
+///
+/// This is also the one place a datatype message's version is checked, so every
+/// way into a datatype ([`decode`], [`decode_reference`], [`decode_vlen`],
+/// [`vlen_string_as_text`]) refuses a version the same way. The version is the
+/// high nibble of the first byte. HDF5 file format specification 4.0,
+/// IV.A.3.d "The Datatype Message": version 0 is "Never used" and 1 to 5 are
+/// defined, so 0 is damage. A version above 5 may be defined by a newer
+/// edition: valid, and not readable by this build (orchestrator decision,
+/// #1061).
 pub(crate) fn class_of(body: &[u8]) -> Result<u8, FieldglassError> {
-    Ok(body
+    let first = *body
         .first()
-        .ok_or_else(|| FieldglassError::Parse("empty datatype message".into()))?
-        & 0x0f)
+        .ok_or_else(|| FieldglassError::Parse("empty datatype message".into()))?;
+    match version_error(body) {
+        Some(err) => Err(err),
+        None => Ok(first & 0x0f),
+    }
+}
+
+/// The error for a datatype message whose version is not one this build
+/// reads (1 to 5), or `None` when the version is fine or there is no first
+/// byte. [`class_of`] returns it; the attribute listing names the attribute
+/// it left out for it, rather than leave it out unsaid (#1569).
+pub(crate) fn version_error(body: &[u8]) -> Option<FieldglassError> {
+    let version = body.first()? >> 4;
+    (!(1..=5).contains(&version))
+        .then(|| super::version_out_of_range("datatype message", version, 1, 5))
 }
 
 /// What an HDF5 **reference** (class 7) datatype points at.
@@ -180,7 +202,7 @@ pub(crate) fn decode_reference(body: &[u8]) -> Result<ReferenceDatatype, Fieldgl
             "reference datatype message too small".into(),
         ));
     }
-    if body[0] & 0x0f != CLASS_REFERENCE {
+    if class_of(body)? != CLASS_REFERENCE {
         return Err(FieldglassError::Parse(
             "datatype is not a reference (class 7)".into(),
         ));
@@ -236,7 +258,7 @@ pub(crate) fn decode_vlen(body: &[u8]) -> Result<VlenDatatype, FieldglassError> 
             "variable-length datatype message too small".into(),
         ));
     }
-    if body[0] & 0x0f != CLASS_VARIABLE_LENGTH {
+    if class_of(body)? != CLASS_VARIABLE_LENGTH {
         return Err(FieldglassError::Parse(
             "datatype is not variable-length (class 9)".into(),
         ));
@@ -558,6 +580,9 @@ pub(crate) fn unsupported_cause(body: &[u8]) -> Option<LeftOutCause> {
     if !matches!(decode(body), Err(FieldglassError::UnsupportedSection(_))) {
         return None;
     }
+    // A datatype version this build does not know says nothing of the type:
+    // `class_of` refuses it, so no dtype is named (the cause is
+    // `LeftOutCause::Unsupported`).
     let class = class_of(body).ok()?;
     let bits = read_uint_le(body, 4, 4).ok()?.saturating_mul(8);
     let dtype = match class {
@@ -763,6 +788,47 @@ fn fixed_point_nc_type(size: u32, signed: bool) -> Result<NcType, FieldglassErro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every way into a datatype message refuses a version the same way
+    /// (#1061): 0 is damage, and above 5 may be a newer edition. The four
+    /// entry points share `class_of`'s check.
+    #[test]
+    fn every_datatype_entry_point_checks_the_version() {
+        let with = |version: u8, class: u8| {
+            let mut v = vec![(version << 4) | class, 0, 0, 0, 8, 0, 0, 0];
+            v.extend_from_slice(&[0u8; 8]);
+            v
+        };
+        for (class, name) in [
+            (CLASS_REFERENCE, "reference"),
+            (CLASS_VARIABLE_LENGTH, "vlen"),
+        ] {
+            for (version, damaged) in [(0u8, true), (6, false), (15, false)] {
+                let body = with(version, class);
+                let err = if class == CLASS_REFERENCE {
+                    decode_reference(&body).unwrap_err()
+                } else {
+                    decode_vlen(&body).unwrap_err()
+                };
+                assert_eq!(
+                    matches!(err, FieldglassError::Parse(_)),
+                    damaged,
+                    "{name} version {version}: {err:?}"
+                );
+            }
+        }
+        // A variable-length string of an unknown version is not taken for
+        // text; `decode` then names the version.
+        for version in [0u8, 6] {
+            let mut body = with(version, CLASS_VARIABLE_LENGTH);
+            body[1] = 0x01; // type 1: a string
+            assert!(vlen_string_as_text(&body).is_none(), "version {version}");
+            assert!(decode(&body).is_err(), "version {version}");
+        }
+        let mut body = with(1, CLASS_VARIABLE_LENGTH);
+        body[1] = 0x01;
+        assert!(vlen_string_as_text(&body).is_some());
+    }
 
     /// Build a datatype message body: class+version, 3-byte bit field, size,
     /// then the properties libhdf5 writes for a full-width type of that class

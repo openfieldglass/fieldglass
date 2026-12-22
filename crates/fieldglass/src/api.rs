@@ -51,6 +51,10 @@ macro_rules! api_type {
         )*
     };
 }
+// The BUFR session's wire types (#1997) live with the calls that return them,
+// in a module behind the `bufr` feature, and take the same derives, as do the
+// message groups' (#2292).
+pub(crate) use api_type;
 
 api_type! {
     /// The container a session was opened from.
@@ -92,21 +96,27 @@ api_type! {
         /// (#1980, behind the `geotiff` feature).
         #[serde(rename = "geotiff")]
         GeoTiff,
+        /// A WMO FM 94 BUFR file of observations, editions 3 and 4, read as
+        /// reports rather than fields (#1997, behind the `bufr` feature).
+        Bufr,
     }
 
-    /// How a container is addressed: what a caller asks for to get a field.
+    /// How a container is addressed: what a caller asks for.
     ///
-    /// The two shapes are not a detail of the format, they are what the format
-    /// *is*. GRIB is a stream of self-describing messages, so a message index
-    /// is the whole address. NetCDF and Zarr hold named variables of two or
-    /// more dimensions, so a field is a variable plus which axes are the
+    /// The three shapes are not a detail of the format, they are what the
+    /// format *is*. GRIB is a stream of self-describing messages, so a message
+    /// index is the whole address. NetCDF and Zarr hold named variables of two
+    /// or more dimensions, so a field is a variable plus which axes are the
     /// horizontal pair plus where the caller is standing on the others — four
-    /// things, and no ordering of them is more natural than another.
+    /// things, and no ordering of them is more natural than another. BUFR holds
+    /// observations, not grids: reports, each a tree of named values, and the
+    /// features they describe, such as stations on a map (ADR-0020).
     ///
-    /// A host asks this once, on open, and then knows which half of
+    /// A host asks this once, on open, and then knows which part of
     /// [`crate::Session`] applies. Everything downstream of a decode —
     /// `render`, `probe`, `contours`, `combine`, `warp`, `palette` — takes a
-    /// [`Field`] and is the same for both.
+    /// [`Field`] and is the same for messages and variables. A session
+    /// addressed by features has no field.
     #[serde(rename_all = "snake_case")]
     pub enum Addressing {
         /// A flat list of messages: [`crate::Session::count`],
@@ -116,6 +126,10 @@ api_type! {
         /// [`crate::Session::variables`], [`crate::Session::dimensions`],
         /// [`crate::Session::decode_slice`].
         Variables,
+        /// Reports and the features they describe (#1997): the session's
+        /// `report_messages`, `report`, `report_elements`, `feature_types`
+        /// and `points`, which a build has with the `bufr` feature.
+        Features,
     }
 
     /// One dimension of an array dataset, as the file names it.
@@ -237,7 +251,7 @@ api_type! {
         /// The variable's name, path-qualified for a nested group.
         pub name: String,
         /// Its axes in declared (C) order — the order `y_dim` and `x_dim`
-        /// index into, and the order `slice_indices` is given in.
+        /// index into. A slice's `selection` names them by `name`.
         pub dims: Vec<DimensionInfo>,
         /// The element type as the file declares it, named.
         pub dtype: String,
@@ -1935,16 +1949,34 @@ api_type! {
         /// (`numberOfGridUsed`).
         pub number_of_grid_used: u32,
         /// Which of the grid's point sets the values are on
-        /// (`numberOfGridInReference`). DWD's cell centers are 1.
+        /// (`numberOfGridInReference`). DWD's and MeteoSwiss's cell centers
+        /// are 1, and DWD's edge midpoints 3.
         pub number_of_grid_in_reference: u8,
         /// How many points the values are on (`numberOfDataPoints`).
         pub points: u32,
         /// The model the originating center runs on this grid, where this
-        /// build knows it: for DWD (center 78), `ICON-D2` for grid 47,
-        /// `ICON-EU` for 62 and `ICON` for the global grid 26. `None` for any
-        /// other center or grid number. Worded for display: a center can
+        /// build knows it, and `None` where it does not. The grids a build
+        /// knows may grow in any release, so a grid that is `None` today may
+        /// be named later. This one knows the six ICON grids DWD (center 78)
+        /// publishes in its open data, each by one model: `ICON` for the
+        /// global grid 26, `ICON-EPS` for 39, `ICON-D2` for 47,
+        /// `ICON-ART-EU` for 61, `ICON-EU` for 62 and `ICON-EU-EPS` for 63.
+        /// DWD's other runs on these grids, such as ICON-ART on 39 and
+        /// ICON-D2-EPS on 47, get the same name. It also knows MeteoSwiss's
+        /// (center 215) two: `ICON-CH1` for grid 1 and `ICON-CH2` for grid
+        /// 2, which its ensembles ICON-CH1-EPS and ICON-CH2-EPS run on. The
+        /// name a grid is given is worded for display and may also change in
+        /// a later release. On the cell centers (reference 1) it names a grid
+        /// only when the point count is that grid's cell count. A center can
         /// renumber its grids, so nothing is matched on it.
         pub model: Option<String>,
+        /// The center that sent the message (§1 `centre`), whose numbering
+        /// the grid number and the reference number are in: what
+        /// [`MessageInfo::originating_centre_code`] reports, here for a host
+        /// that reads only the message list. Never matched on: coordinates
+        /// from one center place a field from another when the four numbers
+        /// agree (#2256).
+        pub originating_centre_code: u16,
     }
 
     /// A declared grid as a message list shows it: the flattened view of a

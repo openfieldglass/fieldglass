@@ -10,6 +10,7 @@ import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
 import type { FieldglassApi } from "../../extension";
+import { sliceOf } from "../../provider";
 
 /** The CSV the addon hands back, as text: its UTF-8 bytes (#341, #1073). */
 const utf8 = (bytes: Uint8Array): string => new TextDecoder("utf-8").decode(bytes);
@@ -137,7 +138,7 @@ suite("CSV export (NetCDF)", () => {
 
   test("exportCsv matrix is a rectangular grid of the slice", () => {
     const { handle, sst, y, x, indices } = netcdfSst();
-    const csv = utf8(handle.exportCsv({ variable: sst.index, yDim: y, xDim: x, sliceIndices: indices }, "matrix"));
+    const csv = utf8(handle.exportCsv(sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()), "matrix"));
     const rows = csv.replace(/\n$/, "").split("\n").map((r) => r.split(","));
     assert.ok(rows.length > 1, "more than one row");
     const cols = rows[0].length;
@@ -150,14 +151,14 @@ suite("CSV export (NetCDF)", () => {
   test("exportCsv long has a header and one row per grid point", () => {
     const { handle, sst, y, x, indices } = netcdfSst();
     const matrix = utf8(
-      handle.exportCsv({ variable: sst.index, yDim: y, xDim: x, sliceIndices: indices }, "matrix"),
+      handle.exportCsv(sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()), "matrix"),
     )
       .replace(/\n$/, "")
       .split("\n");
     const cells = matrix.length * matrix[0].split(",").length;
 
     const long = utf8(
-      handle.exportCsv({ variable: sst.index, yDim: y, xDim: x, sliceIndices: indices }, "long"),
+      handle.exportCsv(sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()), "long"),
     )
       .replace(/\n$/, "")
       .split("\n");
@@ -171,7 +172,7 @@ suite("CSV export (NetCDF)", () => {
   test("exportCsv rejects an unknown format", () => {
     const { handle, sst, y, x, indices } = netcdfSst();
     assert.throws(
-      () => handle.exportCsv({ variable: sst.index, yDim: y, xDim: x, sliceIndices: indices }, "tsv" as "matrix"),
+      () => handle.exportCsv(sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()), "tsv" as "matrix"),
       /unknown CSV format/,
     );
   });

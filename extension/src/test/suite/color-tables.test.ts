@@ -174,6 +174,7 @@ suite("Imported color tables", () => {
         postMessage: () => Promise.resolve(true),
       },
       visible: false,
+      onDidChangeViewState: () => ({ dispose: () => undefined }),
       onDidDispose: (cb: () => void) => {
         onDispose.push(cb);
         return { dispose: () => undefined };

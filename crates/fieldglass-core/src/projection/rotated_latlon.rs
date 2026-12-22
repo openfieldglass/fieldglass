@@ -17,7 +17,7 @@
 
 use super::latlon::{LatLonParams, eastward_lon_span, latlon_inverse, latlon_inverse_within};
 use super::{
-    DEG2RAD, GridIndex, LonLatBox, RAD2DEG, axis_position, enclosing_lon_arc, lon_step,
+    DEG2RAD, GridIndex, LonLatBox, RAD2DEG, axis_position, enclosing_lon_arc_of_samples, lon_step,
     snap_to_range,
 };
 
@@ -258,7 +258,7 @@ impl RotatedLatLonProjector {
             visit(p.lat_first, rlon); // first-row edge
             visit(p.lat_last, rlon); // last-row edge
         }
-        let (lon_min, lon_max) = enclosing_lon_arc(&mut lons);
+        let (lon_min, lon_max) = enclosing_lon_arc_of_samples(&mut lons);
         LonLatBox::new(lat_min, lat_max, lon_min, lon_max)
     }
 }

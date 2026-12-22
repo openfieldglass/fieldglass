@@ -20,6 +20,7 @@ readme = "README.md"
 # must not take its documentation off docs.rs with it.
 [package.metadata.docs.rs]
 all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 # The error type, so a consumer of this crate needs no direct `fieldglass-core`

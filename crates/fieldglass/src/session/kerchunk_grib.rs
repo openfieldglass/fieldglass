@@ -34,7 +34,16 @@ pub(super) struct KerchunkGrib;
 
 impl GribDecode for KerchunkGrib {
     fn decode(&self, request: GribRequest<'_>) -> Result<GribDecoded, FieldglassError> {
-        match detect_from_bytes(request.message()) {
+        // At byte 0 only: a chunk is one message, so bulletin framing in
+        // front of it (which `detect_from_bytes` looks behind, #1998) means
+        // the reference points at the wrong bytes.
+        let message = request.message();
+        let format = if message.starts_with(b"GRIB") {
+            detect_from_bytes(message)
+        } else {
+            Format::Unknown
+        };
+        match format {
             #[cfg(feature = "grib1")]
             Format::Grib1 => grib1(request),
             #[cfg(feature = "grib2")]

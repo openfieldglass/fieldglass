@@ -44,8 +44,11 @@ import {
   resolveNetcdfCompare,
   resolveRerenderOptions,
   type GridReadyMessage,
+  lineOf,
+  selectionOf,
+  sliceOf,
 } from "../../provider";
-import { loadNative, type MessageListing, type RenderOptions } from "../../native";
+import { loadNative, type MessageListing, type RenderOptions, type VariableInfo } from "../../native";
 import { inventoryHtml, reasonLine } from "../../inventory";
 import {
   buildGraticule,
@@ -229,6 +232,7 @@ suite("Render pipeline", () => {
         usedLonMax: null,
         projectionSummary: "",
         truncation: null,
+        summary: null,
       },
       meta,
       options,
@@ -677,7 +681,7 @@ suite("Render pipeline", () => {
       .find((v) => v.dims.reduce((n, d) => n * d.length, 1) === 146_800_704);
     assert.ok(large, "the seed offers its large dataset");
     assert.throws(
-      () => handle.renderGrid({ variable: large.index, yDim: 0, xDim: 1, sliceIndices: [0, 0] }, defaultRenderOptions()),
+      () => handle.renderGrid(sliceOf({ variableIndex: large.index, yDim: 0, xDim: 1, sliceIndices: [0, 0] }, handle.variables()), defaultRenderOptions()),
       /asks for 146800704 values at once.*more than the 67108864 one field may hold.*The file itself is fine/,
     );
   });
@@ -1127,12 +1131,12 @@ suite("render-panel HTML", () => {
     const handle = native.open(fs.readFileSync(file));
     const t2m = handle.variables().find((v) => v.name === "t2m");
     assert.ok(t2m, "t2m is offered");
-    const stored = handle.renderGrid({ variable: t2m.index, yDim: 1, xDim: 2, sliceIndices: [7, 0, 0] }, defaultRenderOptions());
+    const stored = handle.renderGrid(sliceOf({ variableIndex: t2m.index, yDim: 1, xDim: 2, sliceIndices: [7, 0, 0] }, handle.variables()), defaultRenderOptions());
     assert.ok(stored.width > 0 && stored.height > 0);
     assert.strictEqual(stored.usedMax, 90);
     assert.strictEqual(stored.usedMin, -90);
     for (let step = 0; step < 12; step++) {
-      const frame = handle.renderGrid({ variable: t2m.index, yDim: 1, xDim: 2, sliceIndices: [step, 0, 0] }, defaultRenderOptions());
+      const frame = handle.renderGrid(sliceOf({ variableIndex: t2m.index, yDim: 1, xDim: 2, sliceIndices: [step, 0, 0] }, handle.variables()), defaultRenderOptions());
       assert.strictEqual(frame.usedMax == null, step !== 7, `time step ${step}`);
     }
   });
@@ -1618,7 +1622,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     assert.ok(sst);
     const indices = sst.dims.map(() => 0);
     const source = handle.renderGrid(
-      { variable: sst.index, yDim: sst.detectedYDim ?? 2, xDim: sst.detectedXDim ?? 3, sliceIndices: indices },
+      sliceOf({ variableIndex: sst.index, yDim: sst.detectedYDim ?? 2, xDim: sst.detectedXDim ?? 3, sliceIndices: indices }, handle.variables()),
       defaultRenderOptions(),
     );
     assert.strictEqual(source.width, 180);
@@ -1626,7 +1630,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     assert.strictEqual(source.rgba.length, 180 * 89 * 4);
 
     const warped = handle.renderGrid(
-      { variable: sst.index, yDim: 2, xDim: 3, sliceIndices: indices },
+      sliceOf({ variableIndex: sst.index, yDim: 2, xDim: 3, sliceIndices: indices }, handle.variables()),
       { projection: "equirectangular", resampling: "nearest", orientation: "north_up" },
     );
     assert.ok(warped.width > 0 && warped.height > 0);
@@ -1642,7 +1646,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
 
     // A − A on identical slice indices: every present cell is exactly 0.
     const self = handle.renderGrid(
-      { a: { variable: sst.index, yDim: y, xDim: x, sliceIndices: indices }, b: { variable: sst.index, yDim: y, xDim: x, sliceIndices: indices }, op: "a_minus_b" },
+      { a: sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()), b: sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()), op: "a_minus_b" },
       defaultRenderOptions(),
     );
     assert.strictEqual(self.usedMin, 0, "self-difference minimum is 0");
@@ -1654,7 +1658,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     const bIndices = indices.slice();
     bIndices[1] = Math.min(1, Math.max(0, sst.dims[1].length - 1)); // lev axis
     const diff = handle.renderGrid(
-      { a: { variable: sst.index, yDim: y, xDim: x, sliceIndices: indices }, b: { variable: sst.index, yDim: y, xDim: x, sliceIndices: bIndices }, op: "a_minus_b" },
+      { a: sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()), b: sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: bIndices }, handle.variables()), op: "a_minus_b" },
       defaultRenderOptions(),
     );
     assert.strictEqual(diff.rgba.length, diff.width * diff.height * 4);
@@ -1662,7 +1666,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     // A bad op is a clear error.
     assert.throws(
       () => handle.renderGrid(
-        { a: { variable: sst.index, yDim: y, xDim: x, sliceIndices: indices }, b: { variable: sst.index, yDim: y, xDim: x, sliceIndices: indices }, op: "product" as never },
+        { a: sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()), b: sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()), op: "product" as never },
         defaultRenderOptions(),
       ),
       /unknown combine op/,
@@ -1678,7 +1682,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
 
     // Auto levels: a real SST field has interior isolines.
     const auto = handle.projectContours(
-      { variable: sst.index, yDim: y, xDim: x, sliceIndices: indices },
+      sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()),
       {
       projection: "equirectangular",
       resampling: "nearest",
@@ -1691,7 +1695,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
 
     // A manual interval also produces runs (a different set of levels).
     const manual = handle.projectContours(
-      { variable: sst.index, yDim: y, xDim: x, sliceIndices: indices },
+      sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()),
       {
       projection: "source",
       resampling: "nearest",
@@ -1711,7 +1715,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     const opts = { projection: "source" as const, resampling: "nearest" as const, orientation: "north_up" as const };
 
     // A pixel well inside the 180×89 grid resolves to a cell.
-    const r = handle.probePixel({ variable: sst.index, yDim: y, xDim: x, sliceIndices: indices }, opts, 90, 44);
+    const r = handle.probePixel(sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()), opts, 90, 44);
     assert.ok(r, "an in-grid pixel returns a result");
     assert.strictEqual(r.gridI, 90);
     assert.strictEqual(r.gridJ, 44);
@@ -1722,7 +1726,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
 
     // A click past the raster is nothing.
     assert.strictEqual(
-      handle.probePixel({ variable: sst.index, yDim: y, xDim: x, sliceIndices: indices }, opts, 9999, 9999),
+      handle.probePixel(sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: indices }, handle.variables()), opts, 9999, 9999),
       null,
       "off-raster returns null",
     );
@@ -1773,7 +1777,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     const sst = handle.variables().find((v) => v.name === "sst");
     assert.ok(sst);
     const [y, x] = [sst.detectedYDim ?? 2, sst.detectedXDim ?? 3];
-    const zonal = handle.zonalMean({ variable: sst.index, yDim: y, xDim: x, sliceIndices: sst.dims.map(() => 0) });
+    const zonal = handle.zonalMean(sliceOf({ variableIndex: sst.index, yDim: y, xDim: x, sliceIndices: sst.dims.map(() => 0) }, handle.variables()));
     assert.strictEqual(zonal.values.length, sst.dims[y].length, "one point per latitude row");
     assert.ok(zonal.coordinates && zonal.coordinates.length === zonal.values.length);
     // ERSST masks land, so a row can be a gap; the ocean rows are sea
@@ -1790,7 +1794,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     const handle = dimscaleHandle();
     const t = handle.variables().find((v) => v.name === "temperature");
     assert.ok(t, "the fixture's 3-D variable");
-    const line = handle.decodeLine({ variable: t.index, alongDim: 0, sliceIndices: [0, 1, 2] });
+    const line = handle.decodeLine(lineOf(handle.variables(), t.index, 0, [0, 1, 2]));
     assert.deepStrictEqual(line.values, [6, 18]);
     assert.deepStrictEqual(line.mask, [1, 1]);
     assert.strictEqual(line.dimension, "time");
@@ -1806,16 +1810,16 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     const t = handle.variables().find((v) => v.name === "temperature");
     assert.ok(t);
     // `ds['temperature'][1, 2, :]` → [20, 21, 22, 23].
-    const line = handle.decodeLine({ variable: t.index, alongDim: 2, sliceIndices: [1, 2, 0] });
+    const line = handle.decodeLine(lineOf(handle.variables(), t.index, 2, [1, 2, 0]));
     assert.deepStrictEqual(line.values, [20, 21, 22, 23]);
-    assert.deepStrictEqual(handle.decodeLine({ variable: t.index, alongDim: 2, sliceIndices: [1, 2, 3] }).values, line.values);
+    assert.deepStrictEqual(handle.decodeLine(lineOf(handle.variables(), t.index, 2, [1, 2, 3])).values, line.values);
   });
 
   test("line refuses an axis the variable does not have", () => {
     const handle = dimscaleHandle();
     const t = handle.variables().find((v) => v.name === "temperature");
     assert.ok(t);
-    assert.throws(() => handle.decodeLine({ variable: t.index, alongDim: 9, sliceIndices: [0, 0, 0] }), /along_dim 9/);
+    assert.throws(() => handle.decodeLine(lineOf(handle.variables(), t.index, 9, [0, 0, 0])), /along_dim 9/);
   });
 
   test("lineIndices writes the probed cell into the slice on screen (#172)", () => {
@@ -1829,13 +1833,51 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     assert.strictEqual(lineIndices({ ...spec, sliceIndices: [0] }, 0, 0), null);
   });
 
+  test("a panel's held positions reach the handle by name (#1075)", () => {
+    const dims = (...names: string[]) => names.map((name) => ({ name, length: 4 }));
+    const t = { index: 0, name: "t", dims: dims("time", "level", "lat", "lon") };
+    const variables = [t] as unknown as VariableInfo[];
+    assert.deepStrictEqual(
+      sliceOf({ variableIndex: 0, yDim: 2, xDim: 3, sliceIndices: [3, 1, 0, 0] }, variables),
+      { variable: 0, yDim: 2, xDim: 3, selection: { time: { index: 3 }, level: { index: 1 } } },
+      "the two drawn axes are left out",
+    );
+    assert.deepStrictEqual(
+      lineOf(variables, 0, 0, [3, 1, 2, 2]),
+      { variable: 0, alongDim: 0, selection: { level: { index: 1 }, lat: { index: 2 }, lon: { index: 2 } } },
+      "the axis read along is left out",
+    );
+    assert.deepStrictEqual(
+      lineOf(variables, 0, 0, [3, 1, 2, 2], true).selection,
+      { time: { index: 3 }, level: { index: 1 }, lat: { index: 2 }, lon: { index: 2 } },
+      "a held line names every axis",
+    );
+    // An axis used twice is named as a saved view names it.
+    const cov = { index: 1, name: "cov", dims: dims("x", "x", "time") };
+    assert.deepStrictEqual(selectionOf(cov, [0, 1], [0, 0, 2]), { time: { index: 2 } });
+    assert.deepStrictEqual(selectionOf(cov, [2], [1, 3, 0]), { x: { index: 1 }, "x#2": { index: 3 } });
+    const odd = { index: 2, name: "odd", dims: dims("__proto__", "y", "x") };
+    assert.strictEqual(JSON.stringify(selectionOf(odd, [1, 2], [2, 0, 0])), '{"__proto__":{"index":2}}');
+    // A generated key skips a name a dimension has, as Rust's does.
+    const taken = { index: 3, name: "taken", dims: dims("d", "d", "d#2", "y", "x") };
+    assert.deepStrictEqual(selectionOf(taken, [3, 4], [1, 2, 3, 0, 0]), {
+      d: { index: 1 },
+      "d#3": { index: 2 },
+      "d#2": { index: 3 },
+    });
+    const first = { index: 4, name: "first", dims: dims("d#2", "d", "d", "d#3", "d") };
+    assert.deepStrictEqual(Object.keys(selectionOf(first, [], [0, 0, 0, 0, 0])), ["d#2", "d", "d#4", "d#3", "d#5"]);
+    // A variable not listed holds nothing, for Rust to refuse.
+    assert.deepStrictEqual(selectionOf(undefined, [], [0]), {});
+  });
+
   test("projectOverlay maps a coastline onto the synthesized lat/lon grid", () => {
     const handle = netcdfHandle();
     const sst = handle.variables().find((v) => v.name === "sst");
     assert.ok(sst);
     const coast = loadVectorLayer("coastline");
     const out = handle.projectOverlay(
-      { variable: sst.index, yDim: 2, xDim: 3, sliceIndices: [] },
+      { variable: sst.index, yDim: 2, xDim: 3, selection: {} },
       { projection: "equirectangular", resampling: "nearest", orientation: "north_up" },
       { latlon: coast.latlon, ringLengths: coast.ringLengths },
     );
@@ -1893,7 +1935,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
 
       // And the default actually geolocates — reprojection is what #218 is for.
       const rendered = handle.renderGrid(
-        { variable: v.index, yDim: y, xDim: x, sliceIndices: v.dims.map(() => 0) },
+        sliceOf({ variableIndex: v.index, yDim: y, xDim: x, sliceIndices: v.dims.map(() => 0) }, handle.variables()),
         { projection: "equirectangular", resampling: "nearest", orientation: "north_up" },
       );
       assert.ok(
@@ -1946,7 +1988,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
       "the panel opens on scanline × ground_pixel",
     );
     const rendered = handle.renderGrid(
-      { variable: qa.index, yDim: spec.yDim, xDim: spec.xDim, sliceIndices: spec.sliceIndices },
+      sliceOf({ variableIndex: qa.index, yDim: spec.yDim, xDim: spec.xDim, sliceIndices: spec.sliceIndices }, handle.variables()),
       { projection: "source", resampling: "nearest", orientation: "north_up" },
     );
     assert.ok(rendered.width > 0 && rendered.height > 0, "the default plane draws");
@@ -2100,6 +2142,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
         usedLonMax: null,
         projectionSummary: "",
         truncation: null,
+        summary: null,
       },
       sliceField(sst, null),
       defaultRenderOptions(),
@@ -2307,7 +2350,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     assert.ok(field, "field is offered");
     const slice = { variable: field.index, yDim: field.defaultYDim, xDim: field.defaultXDim };
     assert.strictEqual(handle.sliceGrid(slice).label, "source", "field renders source-only");
-    const drawn = handle.decodeSlice({ ...slice, sliceIndices: [0, 0] });
+    const drawn = handle.decodeSlice({ ...slice, selection: {} });
     assert.deepStrictEqual([drawn.ni, drawn.nj], [6, 4], "and decodes");
     assert.match(field.notPlaced ?? "", /"x" cannot be decoded/, "and says why it is not placed");
 

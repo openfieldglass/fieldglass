@@ -17,7 +17,7 @@
 // const (`SOURCE_ONLY`) is resolved through the const's definition, wherever
 // in `crates/*/src` that is. Any other expression (a local, a method call)
 // can't be evaluated here, so it must be one of the few listed in `DERIVED`,
-// each with the scrape that covers its values. A new one fails the test until
+// each keyed by its file and function, with the scrape that covers its values. A new one fails the test until
 // it is listed, rather than slipping past it.
 
 import * as assert from "assert";
@@ -230,28 +230,89 @@ function bodyOf(f: RustFile, signature: string): [number, number] {
   return [open, closeOf(f.code, open) + 1];
 }
 
+/** A family expression this can't read as a literal or a const, waived in one
+ *  function of one file, with the scrape that covers the values it can take.
+ *  It is keyed by all three, so the same text built in another function, or
+ *  another file, is not waived (#2157). */
+interface Waiver {
+  file: string;
+  fn: string;
+  expr: string;
+  reason: string;
+}
+
+const GRIB1_GEOMETRY = "crates/fieldglass-grib1/src/geometry.rs";
+const GRIB2_GEOMETRY = "crates/fieldglass-grib2/src/geometry.rs";
+const PROJECTION = "crates/fieldglass-core/src/projection.rs";
+
 /** Expressions a family is built from that can't be read as a literal or a
- *  const, and the scrape that covers the values each can take. */
-const DERIVED: Record<string, string> = {
-  // GRIB1 `partial_circle` and `gaussian_or_declined`: `family` is
-  // `gds.grid_type_name()`.
-  "family.to_string()": "GRIB1 grid_type_name",
-  "other.grid_type_name().to_string()": "GRIB1 grid_type_name",
-  "gds.template_name()": "GRIB2 template_name",
+ *  const. */
+const DERIVED: Waiver[] = [
+  // `family` is `gds.grid_type_name()` in both.
+  { file: GRIB1_GEOMETRY, fn: "partial_circle", expr: "family.to_string()", reason: "GRIB1 grid_type_name" },
+  { file: GRIB1_GEOMETRY, fn: "gaussian_or_declined", expr: "family.to_string()", reason: "GRIB1 grid_type_name" },
+  {
+    file: GRIB1_GEOMETRY,
+    fn: "from",
+    expr: "other.grid_type_name().to_string()",
+    reason: "GRIB1 grid_type_name",
+  },
+  { file: GRIB2_GEOMETRY, fn: "declined", expr: "gds.template_name()", reason: "GRIB2 template_name" },
+  { file: GRIB2_GEOMETRY, fn: "from", expr: "gds.template_name()", reason: "GRIB2 template_name" },
   // A georef that names its geometry's own label.
-  "geom.label()": "GridGeometry::label",
-  "&declared": "GridGeometry::label (session.rs `synthesized_georef`)",
-};
+  {
+    file: "crates/fieldglass/src/api.rs",
+    fn: "from_geometry",
+    expr: "geom.label()",
+    reason: "GridGeometry::label",
+  },
+  {
+    file: "crates/fieldglass/src/session.rs",
+    fn: "synthesized_georef",
+    expr: "&declared",
+    reason: "GridGeometry::label",
+  },
+];
 
 /** Arms of `GridGeometry::kind` and `label` that are no literal or const,
  *  and what covers them. */
-const ARM_DERIVED: Record<string, string> = {
+const ARM_DERIVED: Waiver[] = [
   // `Self::Unsupported { label, .. } => label`: every Unsupported label built,
   // read below.
-  label: "the Unsupported labels",
+  { file: PROJECTION, fn: "label", expr: "label", reason: "the Unsupported labels" },
   // `label`'s fallback to the kind.
-  "other.kind()": "GridGeometry::kind",
-};
+  { file: PROJECTION, fn: "label", expr: "other.kind()", reason: "GridGeometry::kind" },
+];
+
+/** The name of the innermost `fn` of `f` whose body holds `at`, or `null`
+ *  outside any (a const or static). */
+function enclosingFn(f: RustFile, at: number): string | null {
+  let found: string | null = null;
+  let end = -1;
+  for (const m of f.code.matchAll(/\bfn\s+(\w+)/g)) {
+    if (m.index >= at) break;
+    // The body opens at the first `{` outside the parameters and any array
+    // type (`[f64; 4]`); a `;` there instead is a declaration with no body.
+    let open = m.index + m[0].length;
+    for (let depth = 0; open < f.code.length; open++) {
+      const ch = f.code[open];
+      if ("([".includes(ch)) depth++;
+      else if (")]".includes(ch)) depth--;
+      else if (depth === 0 && (ch === "{" || ch === ";")) break;
+    }
+    if (f.code[open] !== "{") continue;
+    const close = closeOf(f.code, open);
+    // Later matches start later, so a body that holds `at` and ends no
+    // later than the last one is nested in it.
+    if (close > at && (found === null || close <= end)) {
+      found = m[1];
+      end = close;
+    }
+  }
+  return found;
+}
+
+const waiverKey = (file: string, fn: string | null, expr: string) => `${file}::${fn}::${expr}`;
 
 /** A family expression read as tokens, or as `null` when it is none of the
  *  shapes this can read. */
@@ -270,6 +331,8 @@ interface Scrape {
   produced: Map<string, string>;
   /** Family expressions this could not read, with where they are. */
   unread: string[];
+  /** How many sites each waiver (by `waiverKey`) matched. */
+  waived: Map<string, number>;
 }
 
 let scraped: Scrape | undefined;
@@ -285,6 +348,7 @@ function scrape(): Scrape {
   };
   const produced = new Map<string, string>();
   const unread: string[] = [];
+  const waived = new Map<string, number>();
   const add = (where: string, list: string[]) => {
     for (const t of list) if (!produced.has(t)) produced.set(t, where);
   };
@@ -298,7 +362,11 @@ function scrape(): Scrape {
     const expr = f.code.slice(from, to).trim();
     const line = f.code.slice(0, from).split("\n").length;
     const where = `${f.rel}:${line}`;
-    if (expr in derived) return;
+    const key = waiverKey(f.rel, enclosingFn(f, from), expr);
+    if (derived.some((w) => waiverKey(w.file, w.fn, w.expr) === key)) {
+      waived.set(key, (waived.get(key) ?? 0) + 1);
+      return;
+    }
     const tokens = readFamily(expr.replace(/\s+/g, ""), f.text.slice(from, to), consts);
     if (tokens) add(name ?? where, tokens);
     else unread.push(`${where}: ${f.text.slice(from, to).trim()}`);
@@ -382,7 +450,7 @@ function scrape(): Scrape {
       readOrNote(f, last, close);
     }
   }
-  scraped = { produced, unread };
+  scraped = { produced, unread, waived };
   return scraped;
 }
 
@@ -396,7 +464,20 @@ suite("Grid family display names (#1057)", () => {
       scrape().unread,
       [],
       "a family built from an expression this test can't evaluate: make it a literal or a &str const, " +
-        "or add it to DERIVED with the scrape that covers its values",
+        "or add it to DERIVED, by file and function, with the scrape that covers its values",
+    );
+  });
+
+  test("every waiver matches exactly one site", () => {
+    const { waived } = scrape();
+    const counts = [...DERIVED, ...ARM_DERIVED].map((w) => {
+      const key = waiverKey(w.file, w.fn, w.expr);
+      return [key, waived.get(key) ?? 0] as const;
+    });
+    assert.deepStrictEqual(
+      counts.filter(([, n]) => n !== 1),
+      [],
+      "a waiver that matches no site is stale, one that matches two covers more than it names",
     );
   });
 

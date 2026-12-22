@@ -231,7 +231,7 @@ fn a_well_formed_message_reads_whole() {
         assert_eq!(m.refusal(), None);
         assert_eq!(m.edition(), Some(edition));
         let id = m.identification().unwrap();
-        assert_eq!((id.center(), id.data_category()), (98, 0));
+        assert_eq!((id.centre(), id.data_category()), (98, 0));
         assert_eq!(id.local_subcategory(), 7);
         assert_eq!(id.international_subcategory(), (edition == 4).then_some(3));
         assert!(id.has_local_section());
@@ -1116,6 +1116,77 @@ fn class_31_elements_keep_their_table_b_width() {
         [
             (31001, 8, Value::Number(5.0)),
             (12101, 18, Value::Number(287.12)),
+        ]
+    );
+}
+
+/// Table C, 2 01: the width it adds is to elements "other than CCITT IA5,
+/// code or flag tables", so a code table (0 20 003) and a flag table
+/// (0 02 002) keep their Table B width under 2 01 140. The 0 12 101 after
+/// them is widened by 12 bits.
+#[test]
+fn code_and_flag_tables_keep_their_table_b_width_under_201() {
+    let data = Bits::default()
+        .put(5, 9)
+        .put(0b1010, 4)
+        .put(28712, 16 + 12)
+        .octets();
+    let reader = with_data(&[201140, 20003, 2002, 12101, 201000], 1, data);
+    assert_eq!(reader.messages()[0].refusal(), None);
+    let subset = reader.subset(0, 0).unwrap();
+    let values: Vec<_> = subset
+        .entries()
+        .iter()
+        .map(|e| match e {
+            Entry::Element(e) => (e.descriptor().fxxyyy(), e.width(), e.value().clone()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        values,
+        [
+            (20003, 9, Value::Number(5.0)),
+            (2002, 4, Value::Number(10.0)),
+            (12101, 28, Value::Number(287.12)),
+        ]
+    );
+}
+
+/// A flag table element 2 06 describes at fewer bits than its table counts:
+/// its meanings name the bits set, counted from the most significant of the
+/// width read, and asking for them doesn't panic. 0 08 042 is 18 bits and
+/// its table goes on past bit 5; 2 06 005 reads it at 5 bits, and 0b10110
+/// sets bits 1, 3 and 4.
+///
+/// The `bit <= width` bound only keeps the shift from underflowing: a bit
+/// past the width shifts a 32-bit figure by a wrapped amount, which in a
+/// release build reads 0 and names nothing. So a mutant of the bound fails
+/// this test in a debug build (overflow) and not in release.
+#[cfg(feature = "code-tables")]
+#[test]
+fn a_flag_element_narrowed_by_206_names_only_bits_it_has() {
+    use fieldglass_bufr::tables::Figure;
+    let data = Bits::default().put(0b10110, 5).octets();
+    let reader = with_data(&[206005, 8042], 1, data);
+    let subset = reader.subset(0, 0).unwrap();
+    let Entry::Element(flags) = &subset.entries()[0] else {
+        panic!("{:?}", subset.entries())
+    };
+    assert_eq!((flags.width(), flags.value()), (5, &Value::Number(22.0)));
+    let named: Vec<_> = flags
+        .meanings()
+        .iter()
+        .map(|meaning| match meaning.figure() {
+            Figure::Bits { first, last, .. } => (first, last, meaning.name()),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (1, 1, "Surface"),
+            (3, 3, "Tropopause level"),
+            (4, 4, "Maximum wind level"),
         ]
     );
 }

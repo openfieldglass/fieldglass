@@ -1,0 +1,55 @@
+name: CHANGELOG matches tag
+
+# A PR queued behind the prep PR can land its CHANGELOG line under
+# `## [X.Y.Z]` before the tag, and the merge group does not check that
+# section. Holding the queue is manual, so this is the backstop
+# (#2225): it fails when master's `## [X.Y.Z]` section differs from the one the
+# tag published as the release notes. `tools/check_changelog_matches_tag.py`
+# has the rule and `tools/test_check_changelog_matches_tag.py` its cases.
+#
+# It runs on the tag, which catches a line that landed between the prep merge
+# and the tag, and on every push to master that touches CHANGELOG.md, which
+# catches one that lands after it. A push that leaves CHANGELOG.md alone cannot
+# change a section, so it needs no run. Not a required check: it reports after
+# the merge, as the release owner's cue to fix the section or say why.
+
+on:
+  push:
+    tags:
+      - 'v*'
+    branches: [master]
+    paths:
+      - CHANGELOG.md
+      - tools/check_changelog_matches_tag.py
+      - tools/release_notes.py
+      - .github/workflows/changelog-tag-match.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  match:
+    name: master's release section matches the tag
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Every tag, and master as `origin/master`.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compare the sections
+        run: |
+          set -euo pipefail
+          # The script lives at the commit under test, which is the tag on a
+          # tag run. Master's copy of the rule is the one that should apply, so
+          # take the script from master either way.
+          git fetch --no-tags origin master
+          git show origin/master:tools/check_changelog_matches_tag.py > "$RUNNER_TEMP/check_changelog_matches_tag.py"
+          git show origin/master:tools/release_notes.py > "$RUNNER_TEMP/release_notes.py"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            python3 "$RUNNER_TEMP/check_changelog_matches_tag.py" --tag "$GITHUB_REF_NAME"
+          else
+            python3 "$RUNNER_TEMP/check_changelog_matches_tag.py" --latest
+          fi

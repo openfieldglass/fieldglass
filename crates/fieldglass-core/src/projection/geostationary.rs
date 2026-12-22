@@ -13,7 +13,9 @@
 //! pixels, and which axis the instrument sweeps. [`GeostationaryProjector`]
 //! works out the constants once and converts each point.
 
-use super::{DEFAULT_SNAP_EPS, DEG2RAD, GridIndex, LonLatBox, enclosing_lon_arc, snap_to_range};
+use super::{
+    DEFAULT_SNAP_EPS, DEG2RAD, GridIndex, LonLatBox, enclosing_lon_arc_of_samples, snap_to_range,
+};
 
 /// A regular grid in geostationary **scan-angle** space: a satellite parked
 /// over `sub_lon_deg` views the Earth ellipsoid, and each grid point maps to a
@@ -353,7 +355,7 @@ impl GeostationaryProjector {
     /// Walks the scan-angle perimeter, forward-projects each sample with
     /// [`Self::scan_to_lonlat`], and skips off-disk (limb) samples. The
     /// longitude span is the minimum enclosing arc of the on-disk samples
-    /// (`enclosing_lon_arc`) — the same logic the planar projectors use — so
+    /// (`enclosing_lon_arc_of_samples`) — the same logic the planar projectors use — so
     /// a sector straddling the ±180° antimeridian still frames tightly. Like
     /// [`super::PlanarGridProjector::lonlat_bbox`], the boundary walk suffices: the
     /// lat/lon extrema of this smooth map fall on the grid perimeter, not its
@@ -393,7 +395,7 @@ impl GeostationaryProjector {
         if lons.is_empty() {
             return None;
         }
-        let (lon_min, lon_max) = enclosing_lon_arc(&mut lons);
+        let (lon_min, lon_max) = enclosing_lon_arc_of_samples(&mut lons);
         Some(LonLatBox::new(lat_min, lat_max, lon_min, lon_max))
     }
 }

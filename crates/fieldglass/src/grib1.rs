@@ -19,7 +19,7 @@
 //! that module is behind the `netcdf` feature and this one is behind `grib1`,
 //! so a link would only resolve in a build that happens to carry both.
 //!
-//! [ADR-0006]: https://github.com/D0ubleD0uble/fieldglass/blob/master/docs/decisions/0006-hosts-are-bindings-over-a-plain-data-api.md
+//! [ADR-0006]: https://github.com/openfieldglass/fieldglass/blob/master/docs/decisions/0006-hosts-are-bindings-over-a-plain-data-api.md
 
 use crate::error::Error;
 

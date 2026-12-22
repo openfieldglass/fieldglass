@@ -29,13 +29,15 @@ pub(crate) fn parse_section_header(bytes: &[u8]) -> Result<SectionHeader, Fieldg
         return Err(FieldglassError::Parse(format!(
             "section header requires {SECTION_HEADER_LEN} bytes, got {}",
             bytes.len()
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     let length = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     if (length as usize) < SECTION_HEADER_LEN {
         return Err(FieldglassError::Parse(format!(
             "section length {length} is below the {SECTION_HEADER_LEN}-byte header minimum"
-        )));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     Ok(SectionHeader {
         length,

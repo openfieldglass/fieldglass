@@ -19,7 +19,7 @@ second-order packing implementation.
 
 The file was sourced from another open-source application's test corpus
 and is believed to be redistributable. If you are the rights-holder and
-this is in error, please [open an issue](https://github.com/D0ubleD0uble/fieldglass/issues)
+this is in error, please [open an issue](https://github.com/openfieldglass/fieldglass/issues)
 and we will replace it with a synthesized equivalent.
 
 ## `ecmwf_lfpw_msg0_expected.json`

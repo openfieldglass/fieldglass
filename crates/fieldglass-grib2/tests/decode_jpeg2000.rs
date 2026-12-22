@@ -230,6 +230,13 @@ fn a_codestream_far_larger_than_its_field_is_refused_before_decoding() {
         err.contains("SIZ states a 8192×8192 image (67108864 samples) but 1 values are required"),
         "{err}"
     );
+    let reader = Grib2Reader::from_bytes(bytes.to_vec()).expect("parse");
+    let err = reader.decode_message_values(0).expect_err("refused");
+    assert_eq!(
+        err.rule().map(|r| r.id()),
+        Some("grib2.data.values"),
+        "{err}"
+    );
 }
 
 /// A JP2 file in §7 is refused before it is decoded (#1801).

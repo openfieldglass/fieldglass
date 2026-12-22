@@ -24,7 +24,9 @@
 
 use super::heap::{self, FractalHeap};
 use super::object_header::{self, read_uint_le};
-use super::source::{ClaimedRanges, Cursor, Fields, FileCursor, scan_windows};
+use super::source::{
+    ClaimedRanges, Cursor, Fields, FileCursor, check_btree_v1_level, scan_windows,
+};
 use super::{BtreeK, Hdf5Probe, Listing};
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::ArrayError;
@@ -475,7 +477,10 @@ fn local_heap_data_segment<S: ByteSource + ?Sized>(
 ) -> Result<HeapSegment, FieldglassError> {
     let mut cur = FileCursor::at(source, addr)?;
     cur.tag(SIG_LOCAL_HEAP)?;
-    cur.skip(4)?; // version (1) + reserved (3)
+    // HDF5 file format specification 3.0, III.D "Local Heaps": only version 0
+    // is defined.
+    cur.version("local heap", 0, 0)?;
+    cur.skip(3)?; // reserved
     let size = cur.uint(lsize as usize)?; // data segment size
     cur.uint(lsize as usize)?; // free-list head offset
     let address = cur.uint(osize as usize)?; // address of data segment
@@ -488,7 +493,9 @@ fn local_heap_data_segment<S: ByteSource + ?Sized>(
 /// `SNOD` nodes. Traversal is iterative with an explicit work-list (not native
 /// recursion) and bounded by [`MAX_BTREE_NODES`], so a malformed or cyclic tree
 /// terminates with an error rather than overflowing the stack. A node holding
-/// more than `max_entries` (2K, Group Internal Node K) is refused (#920).
+/// more than `max_entries` (2K, Group Internal Node K) is refused (#920), and
+/// so is a child that is not one level below its parent, as
+/// [`check_btree_v1_level`] holds it (#2126).
 fn collect_snods<S: ByteSource + ?Sized>(
     source: &S,
     addr: u64,
@@ -499,9 +506,11 @@ fn collect_snods<S: ByteSource + ?Sized>(
 ) -> Result<(), FieldglassError> {
     let o = osize as usize;
     let l = lsize as usize;
-    let mut pending = vec![addr];
+    // Each node to visit, with the level its parent expects it at. The root
+    // may sit at any level.
+    let mut pending: Vec<(u64, Option<u8>)> = vec![(addr, None)];
     let mut visited = 0usize;
-    while let Some(node_addr) = pending.pop() {
+    while let Some((node_addr, expected)) = pending.pop() {
         visited += 1;
         if visited > MAX_BTREE_NODES {
             return Err(FieldglassError::Parse(
@@ -517,6 +526,7 @@ fn collect_snods<S: ByteSource + ?Sized>(
             )));
         }
         let level = cur.byte()?;
+        check_btree_v1_level("group B-tree", level, expected)?;
         let entries = cur.u16()? as usize;
         if entries > max_entries {
             return Err(FieldglassError::Parse(format!(
@@ -543,7 +553,7 @@ fn collect_snods<S: ByteSource + ?Sized>(
                 }
                 out.push(child);
             } else {
-                pending.push(child);
+                pending.push((child, Some(level - 1)));
             }
         }
     }
@@ -569,7 +579,10 @@ fn read_snod<S: ByteSource + ?Sized>(
     let l = lsize as usize;
     let mut cur = FileCursor::at(source, addr)?;
     cur.tag(SIG_SNOD)?;
-    cur.skip(2)?; // version (1) + reserved (1)
+    // HDF5 file format specification 3.0, III.B "Group Symbol Table Nodes":
+    // version 1 is the only one, and "there is no version '0'".
+    cur.version("symbol table node", 1, 1)?;
+    cur.skip(1)?; // reserved
     let count = cur.u16()? as usize;
     if count > max_entries {
         return Err(FieldglassError::Parse(format!(
@@ -683,6 +696,9 @@ fn link_info_links<S: ByteSource + ?Sized>(
     if body.len() < 2 {
         return Err(FieldglassError::Parse("link info message too small".into()));
     }
+    // HDF5 file format specification 3.0, IV.A.2.c "The Link Info Message":
+    // only version 0 is defined.
+    super::check_version("link info message", body[0], 0, 0)?;
     let flags = body[1];
     let mut pos = 2usize;
     if flags & 0x01 != 0 {
@@ -756,7 +772,9 @@ fn link_info_links<S: ByteSource + ?Sized>(
 /// skipped by returning `None`.
 fn parse_link_message(body: &[u8], osize: u8) -> Result<Option<(String, u64)>, FieldglassError> {
     let mut cur = Cursor::over(body);
-    cur.skip(1)?; // version
+    // HDF5 file format specification 3.0, IV.A.2.g "The Link Message": only
+    // version 1 is defined.
+    cur.version("link message", 1, 1)?;
     let flags = cur.byte()?;
     let link_type = if flags & 0x08 != 0 { cur.byte()? } else { 0 };
     if flags & 0x04 != 0 {
@@ -906,6 +924,31 @@ mod tests {
         let err = collect_snods(&buf, 0, (8, 8), 32, &mut out, &mut ClaimedRanges::default())
             .unwrap_err();
         assert!(matches!(err, FieldglassError::Parse(_)));
+    }
+
+    #[test]
+    fn rejects_a_group_btree_child_at_the_wrong_level() {
+        // A level-2 root whose one child is a level-0 leaf, which would have
+        // its symbol-table node address taken as a level-1 node's children
+        // (#2126).
+        let mut buf = vec![0u8; 0x200];
+        for (at, level, child) in [(0x00, 2u8, 0x40u64), (0x40, 0, 0x100)] {
+            put(&mut buf, at, SIG_BTREE_V1);
+            buf[at + 5] = level;
+            put(&mut buf, at + 6, &1u16.to_le_bytes()); // one entry
+            put(&mut buf, at + 8, &u64::MAX.to_le_bytes()); // left sibling
+            put(&mut buf, at + 16, &u64::MAX.to_le_bytes()); // right sibling
+            put(&mut buf, at + 32, &child.to_le_bytes()); // child0, after key0
+        }
+        let mut out = Vec::new();
+        let err = collect_snods(&buf, 0, (8, 8), 32, &mut out, &mut ClaimedRanges::default())
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("group B-tree node at level 0 where its parent expects 1"),
+            "{err}"
+        );
+        assert!(out.is_empty(), "nothing collected: {out:?}");
     }
 
     #[test]

@@ -16,6 +16,7 @@
 
 use std::path::Path;
 
+use fieldglass::Selection;
 use fieldglass::{
     DecodeOptions, MemoryObjects, PrefetchedObjects, Session, VariableInfo, WindowRequest,
 };
@@ -97,7 +98,13 @@ fn an_unwritten_longitude_chunk_of_fill_zero_places_at_zero_and_is_named() {
     // Placed at 0°, as the Zarr spec reads the chunk: the first column of
     // the grid is the prime meridian.
     let field = session
-        .decode_slice(0, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(
+            0,
+            0,
+            1,
+            &first_steps(&session, 0, &[0, 1]),
+            &DecodeOptions::default(),
+        )
         .expect("places");
     assert_eq!(field.georef.kind, "latlon", "{:?}", field.georef);
     assert_eq!(
@@ -112,7 +119,7 @@ fn an_unwritten_longitude_chunk_of_fill_zero_places_at_zero_and_is_named() {
             0,
             1,
             [-90.0, 90.0, -1.0, 1.0],
-            vec![0, 0],
+            Selection::new(),
         ))
         .expect("plans");
     assert_eq!(plan.columns.first().map(|c| c[0]), Some(0), "{plan:?}");
@@ -188,7 +195,13 @@ fn a_zarr_python_store_names_the_latitude_chunk_it_never_wrote() {
     assert_eq!(t2m.coordinates_not_written.as_deref(), Some(note));
     // Placed: the equator is a real latitude here.
     let field = whole
-        .decode_slice(t2m.index, 1, 2, &[0, 0, 0], &DecodeOptions::default())
+        .decode_slice(
+            t2m.index,
+            1,
+            2,
+            &first_steps(&whole, t2m.index, &[1, 2]),
+            &DecodeOptions::default(),
+        )
         .expect("places");
     assert_eq!(field.georef.kind, "latlon", "{:?}", field.georef);
 
@@ -236,4 +249,10 @@ fn a_zarr_python_store_names_the_latitude_chunk_it_never_wrote() {
         variable(&written.variables(), "t2m").coordinates_not_written,
         None
     );
+}
+
+/// Every axis of `variable` but the `drawn` ones held at its first step.
+fn first_steps(session: &Session, variable: u32, drawn: &[u32]) -> Selection {
+    let dims = &session.variables()[variable as usize].dims;
+    Selection::from_indices(dims, drawn, &vec![0; dims.len()]).expect("one index per axis")
 }

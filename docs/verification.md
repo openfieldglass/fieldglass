@@ -21,7 +21,7 @@ one of them fails loudly instead.
 
 ## Formal verification with Verus
 
-*Bootstrapped 2026-08-23 ([#197](https://github.com/D0ubleD0uble/fieldglass/issues/197)).*
+*Bootstrapped 2026-08-23 ([#197](https://github.com/openfieldglass/fieldglass/issues/197)).*
 
 Fieldglass's third commitment is "Be right, and prove it where it matters." The
 decode kernel — the few hundred lines that turn untrusted bytes into numbers —
@@ -78,7 +78,7 @@ dependency graph.
 
 ### How a proof binds to shipped code
 
-*Decided in [#199](https://github.com/D0ubleD0uble/fieldglass/issues/199).*
+*Decided in [#199](https://github.com/openfieldglass/fieldglass/issues/199).*
 
 A proved function lives in a **kernel file**: an ordinary source file of the
 crate that ships it, whose specs are written as
@@ -589,18 +589,18 @@ job red on every pull request.
 ### What is verified
 
 Ordered by blast radius, from the milestone. Every tier is done; the epic
-([#205](https://github.com/D0ubleD0uble/fieldglass/issues/205)) is still open:
+([#205](https://github.com/openfieldglass/fieldglass/issues/205)) is still open:
 
 | Tier | Target | Issue |
 |---|---|---|
-| 0 | `BitReader::read_bits`, `new` and `align_to_byte` (done) | [#771](https://github.com/D0ubleD0uble/fieldglass/issues/771) |
-| 1 | GRIB simple-packing scaling arithmetic, both editions (done) | [#199](https://github.com/D0ubleD0uble/fieldglass/issues/199) |
-| 1 | Inverse spatial differencing, both editions (done) | [#200](https://github.com/D0ubleD0uble/fieldglass/issues/200) |
-| 1 | GRIB group expansion: complex packing and both editions' second-order (done) | [#201](https://github.com/D0ubleD0uble/fieldglass/issues/201) |
-| 2 | Presence bitmaps, both editions (done) | [#202](https://github.com/D0ubleD0uble/fieldglass/issues/202) |
-| 2 | Spreading values over a presence bitmap, both editions (done) | [#785](https://github.com/D0ubleD0uble/fieldglass/issues/785) |
-| 2 | Byte shuffle, HDF5 and Zarr (done) | [#203](https://github.com/D0ubleD0uble/fieldglass/issues/203) |
-| 3 | NetCDF classic length/offset arithmetic (done) | [#204](https://github.com/D0ubleD0uble/fieldglass/issues/204) |
+| 0 | `BitReader::read_bits`, `new` and `align_to_byte` (done) | [#771](https://github.com/openfieldglass/fieldglass/issues/771) |
+| 1 | GRIB simple-packing scaling arithmetic, both editions (done) | [#199](https://github.com/openfieldglass/fieldglass/issues/199) |
+| 1 | Inverse spatial differencing, both editions (done) | [#200](https://github.com/openfieldglass/fieldglass/issues/200) |
+| 1 | GRIB group expansion: complex packing and both editions' second-order (done) | [#201](https://github.com/openfieldglass/fieldglass/issues/201) |
+| 2 | Presence bitmaps, both editions (done) | [#202](https://github.com/openfieldglass/fieldglass/issues/202) |
+| 2 | Spreading values over a presence bitmap, both editions (done) | [#785](https://github.com/openfieldglass/fieldglass/issues/785) |
+| 2 | Byte shuffle, HDF5 and Zarr (done) | [#203](https://github.com/openfieldglass/fieldglass/issues/203) |
+| 3 | NetCDF classic length/offset arithmetic (done) | [#204](https://github.com/openfieldglass/fieldglass/issues/204) |
 
 The groundwork has already paid once: it surfaced and fixed a `read_bits`
 truncation defect (#198, shipped in #233) before any proof was written.

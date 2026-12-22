@@ -59,6 +59,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Stable is enough: this resolves the dependency graph, it does not
       # build the nightly-only fuzz target.
@@ -84,6 +86,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # cargo-fuzz needs the nightly libFuzzer sanitizer runtime; the normal
       # gates stay on stable — the fuzz crate is excluded from the workspace so
@@ -138,6 +142,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Rust nightly
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -181,6 +187,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # cargo-fuzz needs the nightly libFuzzer sanitizer runtime; the fuzz jobs
       # are the only ones in the repo that build on nightly. The normal gates
@@ -230,6 +238,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # cargo-fuzz needs the nightly libFuzzer sanitizer runtime; the normal
       # gates stay on stable — the fuzz crate is excluded from the workspace so
@@ -278,6 +288,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # cargo-fuzz needs the nightly libFuzzer sanitizer runtime; the normal
       # gates stay on stable — the fuzz crate is excluded from the workspace so
@@ -326,6 +338,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # cargo-fuzz needs the nightly libFuzzer sanitizer runtime; the normal
       # gates stay on stable — the fuzz crate is excluded from the workspace so
@@ -375,6 +389,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # cargo-fuzz needs the nightly libFuzzer sanitizer runtime; the normal
       # gates stay on stable — the fuzz crate is excluded from the workspace so
@@ -425,6 +441,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # cargo-fuzz needs the nightly libFuzzer sanitizer runtime; the normal
       # gates stay on stable — the fuzz crate is excluded from the workspace so

@@ -36,7 +36,10 @@ fn a_registered_colormap_sent_as_its_table_paints_identically() {
                 colormap.name().to_string(),
             ));
             named.reversed = reversed;
-            let table = by_table(colormap.lut(false).to_vec(), reversed);
+            let table = by_table(
+                colormap.lut(fieldglass::RampOrder::Forward).to_vec(),
+                reversed,
+            );
 
             let label = format!("{} reversed={reversed}", colormap.name());
             assert_eq!(

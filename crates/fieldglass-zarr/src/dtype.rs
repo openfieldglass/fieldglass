@@ -124,13 +124,23 @@ impl DType {
         // A datetime (`M`) or timedelta (`m`) carries its unit after the
         // width, `<M8[ns]`, which the spec allows; only the width is read.
         let rest = chars.as_str();
-        let rest =
-            match kind_char {
-                'm' | 'M' => rest.split_once('[').map_or(rest, |(width, unit)| {
-                    if unit.ends_with(']') { width } else { rest }
-                }),
-                _ => rest,
-            };
+        let rest = match (kind_char, rest.split_once('[')) {
+            ('m' | 'M', Some((width, unit))) => {
+                // The unit is `[ns]`: one non-empty name, with no bracket
+                // inside it. Anything else is a damaged dtype string.
+                match unit.strip_suffix(']') {
+                    Some(name) if !name.is_empty() && !name.contains(['[', ']']) => width,
+                    _ => {
+                        return Err(FieldglassError::Parse(format!(
+                            "Zarr v2 dtype {spec} has a malformed datetime unit (it \
+                             needs one non-empty name in a single pair of brackets)",
+                            spec = quoted(spec)
+                        )));
+                    }
+                }
+            }
+            _ => rest,
+        };
         let width: usize = rest.parse().map_err(|_| {
             FieldglassError::Parse(format!(
                 "Zarr v2 dtype {spec} states no element width",
@@ -413,6 +423,28 @@ mod tests {
             let err = DType::parse_v2(spec).unwrap_err();
             assert!(
                 matches!(&err, FieldglassError::Parse(m) if m.contains(needle)),
+                "{spec}: {err:?}"
+            );
+        }
+    }
+
+    /// A datetime or timedelta unit is one non-empty name in a single pair of
+    /// brackets. Anything else is a damaged dtype string, not a type that is
+    /// valid and not read (#1061).
+    #[test]
+    fn a_malformed_datetime_unit_is_damage() {
+        for spec in [
+            "<M8[]",
+            "<M8[n]s]",
+            "<M8[ns][x]",
+            "<m8[[s]",
+            "<M8[ns",
+            "<m8[]]",
+            "<M8[s]]",
+        ] {
+            let err = DType::parse_v2(spec).unwrap_err();
+            assert!(
+                matches!(&err, FieldglassError::Parse(m) if m.contains("datetime unit")),
                 "{spec}: {err:?}"
             );
         }

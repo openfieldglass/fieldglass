@@ -134,10 +134,10 @@ equal(
   [{ name: 'lat', length: 3 }, { name: 'lon', length: 4 }],
 );
 
-// Two dimensions, so `sliceIndices` has two entries and both are ignored: the
-// contract is one entry per dimension in declared order, never a reduced list.
+// Two dimensions, both drawn, so the selection names none: it holds the axes
+// the slice does not draw, by name (#1075).
 const field = handle.decodeSlice(
-  { variable: variables[0].index, yDim: 0, xDim: 1, sliceIndices: [0, 0] },
+  { variable: variables[0].index, yDim: 0, xDim: 1, selection: {} },
   {},
 );
 
@@ -184,35 +184,54 @@ check(
 const unpacked = values.every((v, i) => present[i] === 0 || (v >= 250 && v <= 875));
 check('values are physical units, not stored codes', unpacked);
 
-// A typed array of indices, or the index-keyed object the Node addon receives
-// one as, reads as the array it holds on both hosts; an object keyed by anything
-// else is refused (#1210).
+// The held axes are named (#1075): `{ lon: { index: 1 } }`, or the step whose
+// coordinate is a value. The 0.6 list of one index per axis is refused naming
+// what replaced it, as a plain array, a typed array, and the index-keyed object
+// the Node addon receives one as.
 {
-  const slice = (sliceIndices) => ({ variable: variables[0].index, yDim: 0, xDim: 1, sliceIndices });
-  const want = Array.from(field.values());
+  const variable = variables[0].index;
+  const line = (selection) => ({ variable, alongDim: 0, selection });
+  const across = handle.decodeLine({ variable, alongDim: 1, selection: { lat: { index: 0 } } }, {});
+  const lon1 = across.coordinates[1];
+  equal(
+    'a line held at a coordinate value is the line held at its index',
+    JSON.stringify(handle.decodeLine(line({ lon: { value: lon1 } }), {})),
+    JSON.stringify(handle.decodeLine(line({ lon: { index: 1 } }), {})),
+  );
+  const replaced = 'the option "sliceIndices" was replaced by "selection" and is no longer read';
   for (const [name, indices] of [
+    ['an array', [0, 0]],
     ['a Uint32Array', new Uint32Array([0, 0])],
     ['an index-keyed object', { 0: 0, 1: 0 }],
   ]) {
-    const got = handle.decodeSlice(slice(indices), {});
-    equal(`sliceIndices as ${name} decodes the same field`, Array.from(got.values()), want);
-  }
-  const line = (sliceIndices) => ({ variable: variables[0].index, alongDim: 0, sliceIndices });
-  equal(
-    'a line takes an index-keyed sliceIndices as its array',
-    JSON.stringify(handle.decodeLine(line({ 0: 0, 1: 0 }), {})),
-    JSON.stringify(handle.decodeLine(line([0, 0]), {})),
-  );
-  // An inherited key is not an index the caller wrote.
-  const inherited = Object.assign(Object.create({ 1: 0 }), { 0: 0, 5: 0 });
-  for (const bad of [{ time: 0 }, { 0: 0, 2: 0 }, inherited]) {
-    let code = null;
+    let thrown = null;
     try {
-      handle.decodeSlice(slice(bad), {});
+      handle.decodeSlice({ variable, yDim: 0, xDim: 1, sliceIndices: indices }, {});
     } catch (e) {
-      code = e.code ?? null;
+      thrown = e;
     }
-    equal(`sliceIndices ${JSON.stringify(bad)} is invalid_option`, code, 'invalid_option');
+    equal(`sliceIndices as ${name} is invalid_option`, thrown?.code ?? null, 'invalid_option');
+    equal(`sliceIndices as ${name} names selection`, thrown?.message ?? null, replaced);
+  }
+  for (const [what, selection, words] of [
+    ['a held axis left out', {}, 'no step chosen for "lon"'],
+    ['a name the variable lacks', { ln: { index: 0 } }, 'did you mean "lon"?'],
+    ['the axis read along', { lat: { index: 0 }, lon: { index: 0 } }, 'is read whole by this line'],
+    ['a value no step has', { lon: { value: lon1 + 0.25 } }, 'the nearest is'],
+    ['a bare number', { lon: 0 }, null],
+    ['two picks at once', { lon: { index: 0, value: lon1 } }, null],
+    ['a negative index', { lon: { index: -1 } }, null],
+  ]) {
+    let thrown = null;
+    try {
+      handle.decodeLine(line(selection), {});
+    } catch (e) {
+      thrown = e;
+    }
+    equal(`${what} is invalid_option`, thrown?.code ?? null, 'invalid_option');
+    if (words !== null) {
+      check(`${what} says why`, String(thrown?.message).includes(words), String(thrown?.message));
+    }
   }
 }
 
@@ -232,19 +251,13 @@ try {
   );
 }
 
-// A slice index list of the wrong length is refused rather than defaulted:
-// silently taking zero is how a viewer shows the first time step and labels it
-// the last.
-// The slice is one object (#1073). `sliceIndices` may be a typed array, and a
-// key the request does not take is refused rather than ignored: a misspelt
-// `sliceIndex` dropped silently would draw the first time step.
-equal(
-  'a Uint32Array of slice indices reads',
-  handle.decodeSlice({ variable: variables[0].index, yDim: 0, xDim: 1, sliceIndices: new Uint32Array([0, 0]) }).ni(),
-  4,
-);
+// A held axis left out is refused rather than defaulted: silently taking zero
+// is how a viewer shows the first time step and labels it the last.
+// The slice is one object (#1073), and a key the request does not take is
+// refused rather than ignored: a misspelt `selecton` dropped silently would
+// draw the first time step.
 for (const [what, slice] of [
-  ['a misspelt key', { variable: variables[0].index, yDim: 0, xDim: 1, sliceIndex: [0, 0] }],
+  ['a misspelt key', { variable: variables[0].index, yDim: 0, xDim: 1, selecton: {} }],
   ['a missing key', { variable: variables[0].index, yDim: 0, xDim: 1 }],
   ['four positional arguments', variables[0].index],
 ]) {
@@ -256,20 +269,19 @@ for (const [what, slice] of [
   }
 }
 try {
-  handle.decodeLine({ variable: variables[0].index, alongDim: 0, sliceIndices: [0, 0], extra: 1 });
+  handle.decodeLine({ variable: variables[0].index, alongDim: 0, selection: { lon: { index: 0 } }, extra: 1 });
   check('a line with an extra key is refused', false, 'it returned');
 } catch (e) {
   check('a line with an extra key is refused as invalid_option', e.code === 'invalid_option', `code was ${e.code}`);
 }
 // Binary data is not a request, nor its options: an `ArrayBuffer` read as an
 // object with no fields, and as options it was the defaults. The guard refuses
-// it, as the Node addon does (#1239). A typed array inside, as `sliceIndices`,
-// still reads (above).
+// it, as the Node addon does (#1239).
 for (const [what, make] of [
   ['a Uint32Array', () => new Uint32Array([0, 0])],
   ['an ArrayBuffer', () => new ArrayBuffer(8)],
 ]) {
-  const good = { variable: variables[0].index, yDim: 0, xDim: 1, sliceIndices: [0, 0] };
+  const good = { variable: variables[0].index, yDim: 0, xDim: 1, selection: {} };
   for (const [call, read] of [
     ['decodeSlice', () => handle.decodeSlice(make())],
     ['decodeLine', () => handle.decodeLine(make())],
@@ -289,10 +301,10 @@ for (const [what, make] of [
 }
 
 try {
-  handle.decodeSlice({ variable: variables[0].index, yDim: 0, xDim: 1, sliceIndices: [0] }, {});
-  check('a short sliceIndices throws', false, 'it returned');
+  handle.decodeLine({ variable: variables[0].index, alongDim: 0, selection: {} }, {});
+  check('a line with its held axis left out throws', false, 'it returned');
 } catch (e) {
-  check('a short sliceIndices throws invalid_option', e.code === 'invalid_option', `code was ${e.code}`);
+  check('a line with its held axis left out throws invalid_option', e.code === 'invalid_option', `code was ${e.code}`);
 }
 
 // What the picker does not offer, and why (#1129). Nothing in this file is
@@ -372,7 +384,7 @@ check(
 let packedRead = null;
 try {
   filtered.decodeSlice(
-    { variable: packed.index, yDim: packed.defaultYDim, xDim: packed.defaultXDim, sliceIndices: [0, 0] },
+    { variable: packed.index, yDim: packed.defaultYDim, xDim: packed.defaultXDim, selection: {} },
     {},
   );
 } catch (e) {
@@ -386,7 +398,7 @@ equal(
 );
 const onX = filteredVariables.find((v) => v.name === 'field');
 const placedSourceOnly = filtered.decodeSlice(
-  { variable: onX.index, yDim: onX.defaultYDim, xDim: onX.defaultXDim, sliceIndices: [0, 0] },
+  { variable: onX.index, yDim: onX.defaultYDim, xDim: onX.defaultXDim, selection: {} },
   {},
 );
 equal('a field on the undecodable axis decodes', [placedSourceOnly.ni(), placedSourceOnly.nj()], [6, 4]);
@@ -417,7 +429,7 @@ closedThrows('handle.variables', () => closing.variables());
 closedThrows('handle.count', () => closing.count());
 closing[Symbol.dispose]();
 check('the closed handle had variables to list before', Array.isArray(own));
-const once = handle.decodeSlice({ variable: variables[0].index, yDim: 0, xDim: 1, sliceIndices: [0, 0] });
+const once = handle.decodeSlice({ variable: variables[0].index, yDim: 0, xDim: 1, selection: {} });
 once.close();
 once.close();
 closedThrows('field.values', () => once.values());
@@ -433,7 +445,7 @@ const agc = empty.variables().find((v) => v.name === 'AGC_1202');
 check('AGC_1202 is offered', agc !== undefined);
 for (const [yDim, xDim] of [[0, 1], [1, 0]]) {
   try {
-    empty.decodeSlice({ variable: agc.index, yDim, xDim, sliceIndices: [0, 0] });
+    empty.decodeSlice({ variable: agc.index, yDim, xDim, selection: {} });
     check(`an empty plane (${yDim}, ${xDim}) is refused`, false, 'it decoded');
   } catch (e) {
     check(`an empty plane (${yDim}, ${xDim}) is refused as unsupported`, e.code === 'unsupported', `code was ${e.code}`);

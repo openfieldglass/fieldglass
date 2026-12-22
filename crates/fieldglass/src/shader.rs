@@ -149,7 +149,13 @@ mod tests {
     #[test]
     fn rebasing_keeps_a_tight_range_over_large_values() {
         let base = 1.0e7_f64;
-        let palette = Palette::build(&colormaps()[0], false, base, base + 1.0, ScaleMode::Linear);
+        let palette = Palette::build(
+            &colormaps()[0],
+            crate::RampOrder::Forward,
+            base,
+            base + 1.0,
+            ScaleMode::Linear,
+        );
         let span = (palette.t1 - palette.t0) as f32;
 
         let mut rebased = std::collections::BTreeSet::new();

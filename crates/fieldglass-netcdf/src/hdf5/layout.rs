@@ -121,9 +121,22 @@ pub(crate) fn decode(body: &[u8], probe: &Hdf5Probe) -> Result<DataLayout, Field
     let version = *body
         .first()
         .ok_or_else(|| FieldglassError::Parse("empty data layout message".into()))?;
-    if !(3..=5).contains(&version) {
+    // HDF5 file format specification 4.0, IV.A.3.i "The Data Layout Message":
+    // versions 1 to 5 are defined, so 0 is damage. A version above 5 may be
+    // defined by a newer edition: valid, and not readable by this build
+    // (orchestrator decision, #1061). Versions 1 and 2 are defined and not
+    // read here.
+    if !(1..=5).contains(&version) {
+        return Err(super::version_out_of_range(
+            "data layout message",
+            version,
+            1,
+            5,
+        ));
+    }
+    if version < 3 {
         return Err(FieldglassError::UnsupportedSection(format!(
-            "HDF5 data layout message version {version} is not supported \
+            "HDF5 data layout message version {version} is not read \
              (only versions 3, 4, and 5 are)"
         )));
     }

@@ -162,8 +162,9 @@ pub struct SlicePlacement {
     /// corner pinning, and a cell list has no axis to read an order from — for
     /// those this is `None`, which is a different answer from "north-down" and
     /// the reason it is an `Option`. `slice_placement` reads no order from a
-    /// cell list; the `fieldglass` session reads a lookup grid's row order
-    /// from its cell centers and states it there.
+    /// cell list or a signed spacing; the `fieldglass` session reads a lookup
+    /// grid's row order from its cell centers, and a planar grid's from the
+    /// sign of its `dy`, and states it there.
     pub scan: Option<Scan>,
 }
 
@@ -1155,31 +1156,28 @@ fn dims_end_with(entry: &Entry<'_>, y: &str, x: &str) -> bool {
     matches!(entry.dims.as_slice(), [.., dy, dx] if dy.name == y && dx.name == x)
 }
 
-/// One cell of a 2-D coordinate field at a flat C-order index, CF-scaled.
+/// One cell of a 2-D coordinate field at a flat C-order index, CF-scaled,
+/// from `values` as [`masked`] read the whole coordinate.
 ///
 /// **A masked corner is a hard error**, and so is one that is not finite.
 /// Shifting to the next present cell would move the origin and
 /// mis-georeference the whole domain, which is the failure this guard exists
 /// to prevent rather than to survive.
 fn corner_value(
-    source: &dyn ArraySource,
+    values: &[Option<f64>],
     entry: &Entry<'_>,
     name: &str,
     flat_index: usize,
     place: &str,
 ) -> Result<f64, FieldglassError> {
-    let raw = masked(source, entry)?
-        .get(flat_index)
-        .copied()
-        .flatten()
-        .ok_or_else(|| {
-            FieldglassError::Parse(format!(
-                "coordinate {name} has no value at {place}, so the grid \
+    let raw = values.get(flat_index).copied().flatten().ok_or_else(|| {
+        FieldglassError::Parse(format!(
+            "coordinate {name} has no value at {place}, so the grid \
                  cannot be placed from its corner: a coordinate's values must all be present \
                  and finite",
-                name = quoted(name)
-            ))
-        })?;
+            name = quoted(name)
+        ))
+    })?;
     let (scale, offset) = cf_scale_offset(&entry.array.attributes);
     let value = raw * scale + offset;
     // A NaN or an infinity is no origin either, and a resolver handed one
@@ -1231,12 +1229,15 @@ fn wrf_geometry(
     if absent(&xlat.name) {
         return Ok(None);
     }
+    // Each coordinate is read whole once, its first time step first in C
+    // order, and every point below is taken from that one read.
+    let lats = masked(source, xlat)?;
     // A corner latitude a hair past a pole is the pole. One further out is
     // refused, naming it, when `XLAT` says it is a latitude, as WRF writes
     // it; otherwise it resolves no domain, as a projection the resolvers
     // decline does, and the slice is placed by what follows (#1305).
     let corner_latitude = |flat: usize, place: &str| -> Result<Option<f64>, FieldglassError> {
-        let lat = corner_value(source, xlat, "XLAT", flat, place)?;
+        let lat = corner_value(&lats, xlat, "XLAT", flat, place)?;
         match pole_snapped(lat) {
             None if refuses_past_poles(source, xlat) => Err(FieldglassError::Parse(format!(
                 "coordinate \"XLAT\" holds the latitude {} at {place}, past the \
@@ -1252,7 +1253,8 @@ fn wrf_geometry(
     if absent(&xlong.name) {
         return Ok(None);
     }
-    let lon_first = corner_value(source, xlong, "XLONG", 0, "its first point")?;
+    let lons = masked(source, xlong)?;
+    let lon_first = corner_value(&lons, xlong, "XLONG", 0, "its first point")?;
     let globals = catalog.globals;
     // The `(lat, lon)` of the far corner — `[nj - 1, ni - 1]` in C order.
     // Mercator and unrotated lat/lon are corner-pinned, so they alone need it.
@@ -1269,16 +1271,30 @@ fn wrf_geometry(
         })?;
         Ok((
             corner_latitude(flat, "its last point")?,
-            corner_value(source, xlong, "XLONG", flat, "its last point")?,
+            corner_value(&lons, xlong, "XLONG", flat, "its last point")?,
         ))
+    };
+    // The `(lat, lon)` of the last row's first point, `[nj - 1, 0]`, or `None`
+    // when there is no second row or that point cannot be read. Only the
+    // planar arms, whose `DY` carries no sign, need it.
+    let last_row_start = || -> Option<(f64, f64)> {
+        let flat = usize::try_from(u64::from(nj.checked_sub(1)?) * u64::from(ni)).ok()?;
+        if flat == 0 {
+            return None;
+        }
+        let lat = corner_latitude(flat, "its last row").ok()??;
+        let lon = corner_value(&lons, xlong, "XLONG", flat, "its last row").ok()?;
+        Some((lat, lon))
     };
     Ok(match map_proj {
         WrfMapProj::Lambert => resolve_wrf_lambert(globals, lat_first, lon_first, ni, nj)
             .as_ref()
-            .map(GridGeometry::from),
+            .map(GridGeometry::from)
+            .map(|g| facing_its_rows(g, last_row_start())),
         WrfMapProj::PolarStereo => resolve_wrf_polar_stereo(globals, lat_first, lon_first, ni, nj)
             .as_ref()
-            .map(GridGeometry::from),
+            .map(GridGeometry::from)
+            .map(|g| facing_its_rows(g, last_row_start())),
         WrfMapProj::Mercator => {
             let (Some(lat_last), lon_last) = far_corner()? else {
                 return Ok(None);
@@ -1303,4 +1319,54 @@ fn wrf_geometry(
             })
         }
     })
+}
+
+/// A WRF Lambert or polar stereographic grid with its `dy` signed the way
+/// its rows are stored (#2222).
+///
+/// WRF's `DY` is a spacing, with no sign, and the grid is anchored at
+/// `XLAT`/`XLONG[0, 0]`. A file whose `south_north` runs the usual way walks
+/// its rows up the projection's `y`, as the resolvers assume; one whose rows
+/// were stored the other way round walks down it, and placed with a positive
+/// `dy` it lands mirrored about its first row. The two are told apart by the
+/// point the file states at the start of its last row: whichever sign puts
+/// that row nearer it is the one the file is stored in. A grid with no last
+/// row to read, or one that either sign fails to place, keeps the positive
+/// `dy` the resolvers give, which is the order WRF writes.
+fn facing_its_rows(geometry: GridGeometry, last_row_start: Option<(f64, f64)>) -> GridGeometry {
+    let Some(stated) = last_row_start else {
+        return geometry;
+    };
+    let mut flipped = geometry.clone();
+    let nj = match &mut flipped {
+        GridGeometry::Lambert(p) => {
+            p.dy_metres = -p.dy_metres;
+            p.nj
+        }
+        GridGeometry::PolarStereo(p) => {
+            p.dy_metres = -p.dy_metres;
+            p.nj
+        }
+        _ => return geometry,
+    };
+    let Some(last) = nj.checked_sub(1) else {
+        return geometry;
+    };
+    let miss = |g: &GridGeometry| g.forward(0, last).map(|placed| chord(placed, stated));
+    match (miss(&geometry), miss(&flipped)) {
+        (Some(kept), Some(turned)) if turned < kept => flipped,
+        _ => geometry,
+    }
+}
+
+/// The straight-line distance between two `(lat, lon)` points on a unit
+/// sphere: it grows with the arc between them, which is all
+/// [`facing_its_rows`] compares.
+fn chord((lat_a, lon_a): (f64, f64), (lat_b, lon_b): (f64, f64)) -> f64 {
+    let unit = |lat: f64, lon: f64| {
+        let (lat, lon) = (lat.to_radians(), lon.to_radians());
+        (lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin())
+    };
+    let (a, b) = (unit(lat_a, lon_a), unit(lat_b, lon_b));
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt()
 }

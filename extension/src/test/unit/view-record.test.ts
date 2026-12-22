@@ -8,6 +8,7 @@ import * as fs from "fs";
 import * as path from "path";
 
 import {
+  defaultsRecord,
   dimensionKeys,
   IDENTITY_KEYS,
   recordOfView,
@@ -293,6 +294,16 @@ suite("Saved view record (#1065)", () => {
     const sel = sliceSelection(T, { yDim: 2, xDim: 3, sliceIndices: [3, 1, 0, 0] })!;
     const reordered: RecordVariable = { index: 0, name: "t", dims: [{ name: "level" }, { name: "time" }, { name: "lon" }, { name: "lat" }] };
     assert.deepStrictEqual(sliceFromSelection(reordered, sel), { yDim: 3, xDim: 2, sliceIndices: [1, 3, 0, 0] });
+  });
+
+  test("a generated name skips one a dimension already has, as Rust's Selection does (#1075)", () => {
+    const named = (...names: string[]): RecordVariable => ({ index: 0, name: "v", dims: names.map((name) => ({ name })) });
+    assert.deepStrictEqual(dimensionKeys(named("d", "d", "d#2", "y", "x")), ["d", "d#3", "d#2", "y", "x"]);
+    assert.deepStrictEqual(dimensionKeys(named("d#2", "d", "d", "d#3", "d")), ["d#2", "d", "d#4", "d#3", "d#5"]);
+    // So each position keeps its own index through a saved view.
+    const v = named("d", "d", "d#2", "y", "x");
+    const spec = { yDim: 3, xDim: 4, sliceIndices: [1, 2, 3, 0, 0] };
+    assert.deepStrictEqual(sliceFromSelection(v, sliceSelection(v, spec)!), spec);
   });
 
   test("a dimension used twice is named by its use, so a (x, x) map keeps both axes", () => {
@@ -625,5 +636,36 @@ suite("A saved record as a ViewSpec (#1528)", () => {
     assert.deepStrictEqual(world.projection, { target: "robinson", worldMeridian: "150" });
     const polar = recordOfView({ projection: { target: "polar_stereographic", preset: "north", centerLon: 10 } });
     assert.deepStrictEqual(polar.projection, { target: "polar_stereographic", polarPreset: "north", centralMeridian: "10" });
+  });
+});
+
+// The view a page with none of its own starts from: the user's settings
+// (#1062), as a saved view the page restores.
+suite("Default view from the settings (#1062)", () => {
+  const off = { projection: "source", coastlines: false, borders: false, graticule: false };
+
+  test("is nothing when every setting is the page's own default", () => {
+    assert.strictEqual(defaultsRecord(null), null);
+    assert.strictEqual(defaultsRecord(off), null);
+  });
+
+  test("names the projection and the overlays turned on, and nothing else", () => {
+    assert.deepStrictEqual(defaultsRecord({ ...off, projection: "mollweide" }), {
+      version: VIEW_RECORD_VERSION,
+      projection: { target: "mollweide" },
+    });
+    assert.deepStrictEqual(defaultsRecord({ ...off, coastlines: true, graticule: true }), {
+      version: VIEW_RECORD_VERSION,
+      overlays: { layers: { coastline: { on: true }, graticule: { on: true } } },
+    });
+    assert.deepStrictEqual(defaultsRecord({ ...off, borders: true }), {
+      version: VIEW_RECORD_VERSION,
+      overlays: { layers: { borders: { on: true } } },
+    });
+  });
+
+  test("reads back as the record the page restores", () => {
+    const record = defaultsRecord({ projection: "robinson", coastlines: true, borders: true, graticule: false });
+    assert.deepStrictEqual(readViewRecord(record), { status: "read", record });
   });
 });

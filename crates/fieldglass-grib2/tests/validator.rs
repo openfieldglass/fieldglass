@@ -1,0 +1,885 @@
+//! The GRIB2 validator (#2004, ADR-0022): each rule against a committed
+//! fixture that breaks it, with the bytes each finding covers checked against
+//! where eccodes 2.34.1's `grib_dump -O` puts them.
+//!
+//! The fixtures are built by `tools/build_grib2_validator_fixtures.py`, each a
+//! committed message with octets changed by hand; `tests/fixtures/NOTICE.md`
+//! records what each changes and what eccodes makes of it.
+
+use fieldglass_core::ReaderAction;
+use fieldglass_grib2::{Finding, Grib2Reader, RULES, Rule};
+
+fn read(path: &str) -> Vec<u8> {
+    std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+fn fixture(name: &str) -> Vec<u8> {
+    read(&format!("tests/validator_fixtures/{name}.grib2"))
+}
+
+fn validate(name: &str) -> Vec<Finding> {
+    Grib2Reader::validate(fixture(name)).expect("an in-memory source never fails")
+}
+
+/// The one finding of `rule` in `findings`, and that there is no other of it.
+fn one<'a>(findings: &'a [Finding], rule: &str) -> &'a Finding {
+    let of: Vec<&Finding> = findings.iter().filter(|f| f.rule().id() == rule).collect();
+    assert_eq!(of.len(), 1, "one {rule} finding in {findings:#?}");
+    of[0]
+}
+
+fn severity(f: &Finding) -> &'static str {
+    f.severity().name()
+}
+
+/// The first byte and length of what `f` covers.
+fn range(f: &Finding) -> (u64, u64) {
+    (
+        f.location().byte_offset.expect("a byte offset"),
+        f.byte_length().expect("a byte length"),
+    )
+}
+
+/// `grib_dump -O` as committed for `name` (eccodes 2.34.1).
+fn dump(name: &str) -> String {
+    std::fs::read_to_string(format!("tests/validator_fixtures/{name}.grib_dump_O.txt"))
+        .expect("dump")
+}
+
+/// The sections of message `message` (from 1) of a `grib_dump -O` text, each
+/// as its number, first byte in the file and length. `start` is where the
+/// message starts in the file; eccodes' dump does not say.
+fn dump_sections(text: &str, message: usize, start: u64) -> Vec<(u8, u64, u64)> {
+    let mut out = Vec::new();
+    let mut seen = 0;
+    let mut at = start + 16;
+    for line in text.lines() {
+        if line.contains("MESSAGE ") && line.contains("length=") {
+            seen += 1;
+            continue;
+        }
+        if seen != message {
+            continue;
+        }
+        if let Some(rest) = line.split("SECTION_").nth(1) {
+            let number: u8 = rest[..1].parse().expect("section number");
+            let len: u64 = rest
+                .split("length=")
+                .nth(1)
+                .and_then(|r| r.split(',').next())
+                .and_then(|n| n.trim().parse().ok())
+                .expect("section length");
+            out.push((number, at, len));
+            at += len;
+        }
+    }
+    out
+}
+
+/// Where `grib_dump -O` puts key `key` of section `section` of message
+/// `message`: its first byte in the file and its length. Section 0 is the
+/// 16 octets before the first `SECTION_` line.
+fn dump_key(text: &str, message: usize, start: u64, section: u8, key: &str) -> (u64, u64) {
+    let section_start = if section == 0 {
+        start
+    } else {
+        dump_sections(text, message, start)
+            .into_iter()
+            .find(|s| s.0 == section)
+            .unwrap_or_else(|| panic!("no section {section} in {text}"))
+            .1
+    };
+    let mut seen = 0;
+    let mut current = 0u8;
+    for line in text.lines() {
+        if line.contains("MESSAGE ") && line.contains("length=") {
+            seen += 1;
+            current = 0;
+            continue;
+        }
+        if seen != message {
+            continue;
+        }
+        if let Some(rest) = line.split("SECTION_").nth(1) {
+            current = rest[..1].parse().expect("section number");
+            continue;
+        }
+        let mut words = line.split_whitespace();
+        let (Some(octets), Some(name)) = (words.next(), words.next()) else {
+            continue;
+        };
+        if current != section || name != key {
+            continue;
+        }
+        let (first, last) = match octets.split_once('-') {
+            Some((a, b)) => (a.parse::<u64>().unwrap(), b.parse::<u64>().unwrap()),
+            None => {
+                let n = octets.parse::<u64>().unwrap();
+                (n, n)
+            }
+        };
+        return (section_start + first - 1, last - first + 1);
+    }
+    panic!("no key {key} in section {section} of message {message}")
+}
+
+fn dump_section(text: &str, message: usize, start: u64, section: u8) -> (u64, u64) {
+    dump_sections(text, message, start)
+        .into_iter()
+        .find(|s| s.0 == section)
+        .map(|s| (s.1, s.2))
+        .unwrap_or_else(|| panic!("no section {section}"))
+}
+
+const R: &str = "base_rotated_latlon_surface";
+
+#[test]
+fn every_rule_is_in_the_table_once_and_cites_the_manual() {
+    let ids: Vec<&str> = RULES.iter().map(|r| r.id()).collect();
+    assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
+    for rule in RULES {
+        assert!(
+            rule.references()
+                .iter()
+                .any(|r| r.label().starts_with("FM 92")
+                    || r.label().starts_with("Code Table")
+                    || r.label().starts_with("WMO GRIB2")),
+            "{} cites no WMO source",
+            rule.id()
+        );
+        for r in rule.references() {
+            assert!(r.url().starts_with("https://"), "{}", r.url());
+            assert!(!r.edition().is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_total_length_too_small_is_refused_at_section_0_octets_9_to_16() {
+    let found = validate("total_length_too_small");
+    let f = one(&found, "grib2.message.length");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().message_index, Some(0));
+    assert_eq!(f.location().section, Some(0));
+    assert_eq!(range(f), dump_key(&dump(R), 1, 0, 0, "totalLength"));
+    assert_eq!(found.len(), 1, "{found:#?}");
+}
+
+#[test]
+fn a_total_length_past_the_file_is_refused() {
+    let found = validate("total_length_past_end");
+    let f = one(&found, "grib2.message.length");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(range(f), dump_key(&dump(R), 1, 0, 0, "totalLength"));
+    assert!(
+        f.message().contains("no edition-2 `GRIB` follows"),
+        "{}",
+        f.message()
+    );
+}
+
+#[test]
+fn a_missing_end_marker_is_refused_at_section_8() {
+    let found = validate("end_marker_missing");
+    let f = one(&found, "grib2.message.end-marker");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(8));
+    assert_eq!(f.expected(), Some("7777"));
+    assert_eq!(range(f), dump_key(&dump(R), 1, 0, 8, "7777"));
+}
+
+#[test]
+fn a_section_longer_than_its_message_is_refused_at_its_length_octets() {
+    let found = validate("section_length_past_message");
+    let f = one(&found, "grib2.section.length");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(3));
+    assert_eq!(range(f), dump_key(&dump(R), 1, 0, 3, "section3Length"));
+}
+
+#[test]
+fn a_section_out_of_order_is_refused_at_its_number() {
+    let found = validate("section_order");
+    let f = one(&found, "grib2.section.order");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(4));
+    assert_eq!(range(f), dump_key(&dump(R), 1, 0, 4, "numberOfSection"));
+}
+
+/// eccodes reads this message as three fields, the second a repeat of §5 to
+/// §7 under the first's §4; FM 92 (code form, Note 4) lets a repeat begin
+/// only at §2, §3 or §4, so the reader refuses it. eccodes' dump of a
+/// multi-field message shows each field with the sections it inherits, so
+/// the place is the section walk the builder states: field 2 begins at byte
+/// 195, its number at octet 5.
+#[test]
+fn a_repeat_that_begins_at_section_5_is_refused() {
+    let found = validate("repeat_begins_at_5");
+    let f = one(&found, "grib2.section.repeat");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().field_in_message, Some(2));
+    assert_eq!(range(f), (195 + 4, 1));
+}
+
+#[test]
+fn reserved_template_numbers_are_read_as_written_and_named() {
+    let bytes = fixture("templates_reserved");
+    // On the normal open, not only when validating: the message is kept.
+    let reader = Grib2Reader::from_bytes(bytes).expect("opens");
+    assert_eq!(reader.message_count(), 3);
+    let found = reader.findings();
+    let of: Vec<&Finding> = found
+        .iter()
+        .filter(|f| f.rule().id() == "grib2.template.number")
+        .collect();
+    assert_eq!(of.len(), 3, "{found:#?}");
+    let r = dump(R);
+    let expect = [
+        (
+            0,
+            3,
+            "7",
+            dump_key(&r, 1, 0, 3, "gridDefinitionTemplateNumber"),
+        ),
+        (
+            1,
+            4,
+            "17",
+            dump_key(&r, 1, 191, 4, "productDefinitionTemplateNumber"),
+        ),
+        (
+            2,
+            5,
+            "6",
+            dump_key(&r, 1, 382, 5, "dataRepresentationTemplateNumber"),
+        ),
+    ];
+    for (f, (message, section, number, bytes)) in of.iter().zip(expect) {
+        assert_eq!(severity(f), "suspicious");
+        assert_eq!(f.location().message_index, Some(message));
+        assert_eq!(f.location().section, Some(section));
+        assert_eq!(f.found(), Some(number));
+        assert_eq!(range(f), bytes);
+    }
+}
+
+/// Where §3 starts in a one-message buffer: past §0's 16 octets and §1
+/// (and §2, if any), by their lengths.
+fn section_3(bytes: &[u8]) -> usize {
+    let mut at = 16;
+    loop {
+        let len = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("4")) as usize;
+        if bytes[at + 4] == 3 {
+            return at;
+        }
+        at += len;
+    }
+}
+
+/// A shape of the Earth the reader cannot read as stated is a repair named
+/// at its octets, with what was used in its place, on open (#2004).
+#[test]
+fn an_earth_shape_the_reader_replaces_is_a_repair_at_its_octets() {
+    let original = read("tests/fixtures/eta_lambert_msg0.grib2");
+    let s3 = section_3(&original);
+    let clean = Grib2Reader::from_bytes(original.clone()).expect("opens");
+    assert!(
+        clean
+            .findings()
+            .iter()
+            .all(|f| f.rule().id() != "grib2.code-table.value"),
+        "{:#?}",
+        clean.findings()
+    );
+
+    // Octet 15: a shape Code Table 3.2 reserves.
+    let mut bytes = original.clone();
+    bytes[s3 + 14] = 20;
+    let found = Grib2Reader::from_bytes(bytes).expect("opens").findings();
+    let f = one(&found, "grib2.code-table.value");
+    assert_eq!(f.action(), ReaderAction::Repaired);
+    assert_eq!(range(f), ((s3 + 14) as u64, 1));
+    assert_eq!(f.found(), Some("20"));
+    assert_eq!(f.used(), Some("6371229 m"));
+
+    // Shape 1 with its radius, octets 16-20, coded missing.
+    let mut bytes = original;
+    bytes[s3 + 14] = 1;
+    bytes[s3 + 15..s3 + 20].fill(0xFF);
+    let found = Grib2Reader::from_bytes(bytes).expect("opens").findings();
+    let f = one(&found, "grib2.code-table.value");
+    assert_eq!(range(f), ((s3 + 15) as u64, 5));
+    assert_eq!(f.found(), Some("missing"));
+}
+
+#[test]
+fn a_reserved_code_table_value_is_refused_at_section_5() {
+    let found = validate("code_table_reserved");
+    let f = one(&found, "grib2.code-table.value");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(5));
+    assert!(f.message().contains("Code Table 5.7"), "{}", f.message());
+    let d = dump("code_table_reserved");
+    assert_eq!(range(f), dump_section(&d, 1, 0, 5));
+}
+
+#[test]
+fn a_point_count_that_is_not_ni_by_nj_is_refused() {
+    let found = validate("point_count");
+    let f = one(&found, "grib2.grid.point-count");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(3));
+    let d = dump("point_count");
+    assert_eq!(range(f), dump_key(&d, 1, 0, 3, "numberOfDataPoints"));
+}
+
+#[test]
+fn a_pl_list_that_does_not_sum_to_the_point_count_is_refused() {
+    let found = validate("pl_sum");
+    let f = one(&found, "grib2.grid.pl-sum");
+    assert_eq!(severity(f), "fatal");
+    let d = dump("pl_sum");
+    assert_eq!(range(f), dump_key(&d, 1, 0, 3, "numberOfDataPoints"));
+    assert!(
+        found
+            .iter()
+            .all(|f| f.rule().id() != "grib2.grid.point-count")
+    );
+}
+
+#[test]
+fn a_bitmap_short_of_the_grid_is_refused_at_section_6() {
+    let found = validate("bitmap_short");
+    let f = one(&found, "grib2.bitmap.length");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(6));
+    let d = dump("bitmap_short");
+    assert_eq!(range(f), dump_section(&d, 1, 0, 6));
+}
+
+#[test]
+fn indicator_254_with_no_earlier_bitmap_is_refused() {
+    let found = validate("bitmap_previous_missing");
+    let f = one(&found, "grib2.bitmap.previous");
+    assert_eq!(severity(f), "fatal");
+    let d = dump("first_field_base");
+    assert_eq!(range(f), dump_section(&d, 1, 0, 6));
+}
+
+#[test]
+fn section_7_short_of_the_values_is_refused() {
+    let found = validate("data_short");
+    let f = one(&found, "grib2.data.values");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(7));
+    let d = dump("data_short");
+    assert_eq!(range(f), dump_section(&d, 1, 0, 7));
+}
+
+#[test]
+fn a_stale_section_5_count_with_a_bitmap_is_repaired_on_decode() {
+    let reader = Grib2Reader::from_bytes(fixture("values_count_bitmap")).expect("opens");
+    assert!(
+        reader.findings().is_empty(),
+        "the bit map is read at decode"
+    );
+    // Twice: a field decoded again is reported once.
+    reader.decode_message_values(0).expect("decodes");
+    reader.decode_message_values(0).expect("decodes");
+    let found = reader.findings();
+    let f = one(&found, "grib2.data.count");
+    assert_eq!(severity(f), "repaired");
+    assert_eq!(f.found(), Some("400"));
+    assert_eq!(f.used(), Some("372"));
+    let d = dump("values_count_bitmap");
+    assert_eq!(range(f), dump_key(&d, 1, 0, 5, "numberOfValues"));
+    // The validator decodes every field, so it reports it too.
+    let validated = validate("values_count_bitmap");
+    assert_eq!(one(&validated, "grib2.data.count"), f);
+}
+
+#[test]
+fn a_stale_section_5_count_without_a_bitmap_is_repaired_on_open() {
+    let reader = Grib2Reader::from_bytes(fixture("values_count_no_bitmap")).expect("opens");
+    let found = reader.findings();
+    let f = one(&found, "grib2.data.count");
+    assert_eq!(severity(f), "repaired");
+    assert_eq!(f.found(), Some("495"));
+    assert_eq!(f.expected(), Some("496"));
+    let d = dump("values_count_no_bitmap");
+    assert_eq!(range(f), dump_key(&d, 1, 0, 5, "numberOfValues"));
+    let values = reader.decode_message_values(0).expect("decodes");
+    assert_eq!(values.len(), 496);
+}
+
+#[test]
+fn a_section_7_over_the_end_marker_is_read_as_written_and_named() {
+    let reader = Grib2Reader::from_bytes(fixture("data_section_over_end")).expect("opens");
+    let found = reader.findings();
+    let f = one(&found, "grib2.section.length");
+    assert_eq!(severity(f), "suspicious");
+    assert_eq!(f.found(), Some("9"));
+    let d = dump("data_section_over_end");
+    assert_eq!(range(f), dump_key(&d, 1, 0, 7, "section7Length"));
+}
+
+#[test]
+fn bytes_outside_any_message_are_named_with_their_range() {
+    let reader = Grib2Reader::from_bytes(fixture("outside_message")).expect("opens");
+    let found = reader.findings();
+    let of: Vec<(u64, u64)> = found
+        .iter()
+        .filter(|f| f.rule().id() == "fieldglass.grib2.outside-message")
+        .map(range)
+        .collect();
+    // eccodes reads the one message of 191 bytes from the 208 and skips the
+    // rest as well.
+    assert!(dump("outside_message").contains("MESSAGE 1 ( length=191 )"));
+    assert_eq!(of, vec![(0, 14), (205, 3)]);
+    assert!(found.iter().all(|f| severity(f) == "repaired"));
+}
+
+#[test]
+fn a_delimited_broken_message_is_stepped_over_to_the_next() {
+    let found = validate("resume_after_delimited");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = one(&found, "grib2.section.order");
+    assert_eq!(f.location().message_index, Some(1));
+    assert_eq!(range(f), (191 + 121 + 4, 1));
+    // The normal open refuses the whole file, as it did.
+    assert!(Grib2Reader::from_bytes(fixture("resume_after_delimited")).is_err());
+}
+
+#[test]
+fn an_undelimited_broken_message_is_searched_past() {
+    let found = validate("resume_by_search");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = one(&found, "grib2.message.length");
+    assert_eq!(range(f), (191 + 8, 8));
+    assert!(
+        f.message().contains("resumed at byte 382"),
+        "says where the scan resumed: {}",
+        f.message()
+    );
+}
+
+/// A message whose §3 states a value this build does not read, the HEALPix
+/// ordering 200 that Code Table 3.12 reserves for local use, is stepped over
+/// with no finding, as a template the build does not decode is: the file
+/// breaks no rule, and eccodes 2.34.1 reads all three messages. The messages
+/// around it are still read and their fields decoded: the first's stale §5
+/// count is repaired, and the third's point count is refused at decode
+/// (#2266).
+#[test]
+fn a_message_this_build_does_not_read_is_stepped_over_and_the_rest_validated() {
+    let d = dump("unread_between");
+    assert!(d.starts_with("# grib_dump -O unread_between.grib2 (eccodes 2.34.1), exit 0"));
+    assert!(d.contains("ordering = 200"), "{d}");
+    // The normal open refuses the file as one it does not read, not as
+    // broken.
+    let err = Grib2Reader::from_bytes(fixture("unread_between")).expect_err("unread");
+    assert!(
+        matches!(
+            err.kind(),
+            fieldglass_grib2::FieldglassError::UnsupportedSection(_)
+        ),
+        "{err}"
+    );
+    let found = validate("unread_between");
+    assert_eq!(found.len(), 3, "{found:#?}");
+    // Each read message's §5 count disagrees with its §3: the first's §5 was
+    // edited, the third's §3.
+    let repaired: Vec<&Finding> = found
+        .iter()
+        .filter(|f| f.rule().id() == "grib2.data.count")
+        .collect();
+    let third = 191 + 725;
+    assert_eq!(
+        repaired
+            .iter()
+            .map(|f| (severity(f), f.location().message_index, range(f)))
+            .collect::<Vec<_>>(),
+        vec![
+            ("repaired", Some(0), dump_key(&d, 1, 0, 5, "numberOfValues")),
+            (
+                "repaired",
+                Some(1),
+                dump_key(&d, 3, third, 5, "numberOfValues")
+            ),
+        ]
+    );
+    let refused = one(&found, "grib2.grid.point-count");
+    assert_eq!(severity(refused), "fatal");
+    // The unread message is no entry, so the third message is entry 1.
+    assert_eq!(refused.location().message_index, Some(1));
+    assert_eq!(
+        range(refused),
+        dump_key(&d, 3, third, 3, "numberOfDataPoints")
+    );
+}
+
+/// §1 stating a length shorter than its own 5-octet header is refused at
+/// those four octets, in section 1, not at the message's `GRIB` (#2268).
+#[test]
+fn a_section_1_length_below_its_header_is_refused_at_its_length_octets() {
+    let d = dump("section_1_length_short");
+    let expected = dump_key(&d, 1, 0, 1, "section1Length");
+    assert_eq!(expected, (16, 4));
+    let found = validate("section_1_length_short");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = one(&found, "grib2.section.length");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(1));
+    assert_eq!(f.location().message_index, Some(0));
+    assert_eq!(range(f), expected);
+    // A length of 0 is the same refusal at the same octets.
+    let mut bytes = fixture("section_1_length_short");
+    bytes[16..20].copy_from_slice(&0u32.to_be_bytes());
+    let found = Grib2Reader::validate(bytes).expect("in memory");
+    let f = one(&found, "grib2.section.length");
+    assert_eq!(f.location().section, Some(1));
+    assert_eq!(range(f), expected);
+}
+
+/// A message whose §0 states 20 octets, §0 and §8 alone, has no room for
+/// §1: it is refused at its length, §0 octets 9-16, and not as a §1 header
+/// read from the `7777`.
+#[test]
+fn a_message_of_section_0_and_8_alone_is_refused_at_its_length() {
+    let mut bytes = fixture("section_1_length_short")[..16].to_vec();
+    bytes[8..16].copy_from_slice(&20u64.to_be_bytes());
+    bytes.extend_from_slice(b"7777");
+    let found = Grib2Reader::validate(bytes.clone()).expect("in memory");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = one(&found, "grib2.message.length");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(0));
+    assert_eq!(range(f), dump_key(&dump(R), 1, 0, 0, "totalLength"));
+    let err = Grib2Reader::from_bytes(bytes).expect_err("no section 1");
+    assert_eq!(err.rule().map(Rule::id), Some("grib2.message.length"));
+}
+
+/// A repeat that reaches §8 before its §6 is refused at §8, the four octets
+/// `7777`, and not at the byte after the message. Its `message_index` is
+/// the entry field 2 would have been, 1, as the normal open's error says
+/// (ADR-0022 decision 5: the two carry the same facts) (#2268).
+///
+/// eccodes 2.34.1 aborts on the cut message, so its dump does not place §8;
+/// the cut message ends where its §0 says, 258 bytes, and every §8 eccodes
+/// dumps is four octets.
+#[test]
+fn a_repeat_cut_short_is_refused_at_section_8() {
+    let bytes = fixture("repeat_cut_short");
+    let total = u64::from_be_bytes(bytes[8..16].try_into().expect("8"));
+    assert_eq!(total, 258);
+    assert!(dump("repeat_cut_short").contains("SECTION_8 ( length=4,"));
+    let found = validate("repeat_cut_short");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = one(&found, "grib2.section.repeat");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(8));
+    assert_eq!(f.location().field_in_message, Some(2));
+    assert_eq!(f.location().message_index, Some(1));
+    let err = Grib2Reader::from_bytes(bytes.clone()).expect_err("cut short");
+    let at = err.location().expect("located");
+    assert_eq!(at.message_index, f.location().message_index);
+    assert_eq!(at.field_in_message, f.location().field_in_message);
+    assert_eq!(range(f), (total - 4, 4));
+    assert_eq!(&bytes[254..258], b"7777");
+    // The message after it is read: it is entry 0.
+    let rest = Grib2Reader::from_bytes(bytes[258..].to_vec()).expect("R opens");
+    assert_eq!(rest.message_count(), 1);
+}
+
+/// The validator's findings are the reader's: the refusal a normal open
+/// returns names the same rule as the validator's fatal finding.
+#[test]
+fn a_refusal_names_the_rule_its_fatal_finding_cites() {
+    for (name, rule) in [
+        ("total_length_too_small", "grib2.message.length"),
+        ("end_marker_missing", "grib2.message.end-marker"),
+        ("section_length_past_message", "grib2.section.length"),
+        ("section_order", "grib2.section.order"),
+        ("repeat_begins_at_5", "grib2.section.repeat"),
+        ("section_1_length_short", "grib2.section.length"),
+        ("repeat_cut_short", "grib2.section.repeat"),
+    ] {
+        let err = Grib2Reader::from_bytes(fixture(name)).expect_err(name);
+        assert_eq!(err.rule().map(Rule::id), Some(rule), "{name}: {err}");
+    }
+    for (name, rule) in [
+        ("point_count", "grib2.grid.point-count"),
+        ("pl_sum", "grib2.grid.pl-sum"),
+        ("bitmap_short", "grib2.bitmap.length"),
+        ("bitmap_previous_missing", "grib2.bitmap.previous"),
+        ("data_short", "grib2.data.values"),
+        ("code_table_reserved", "grib2.code-table.value"),
+    ] {
+        let reader = Grib2Reader::from_bytes(fixture(name)).expect(name);
+        let err = reader.decode_message_values(0).expect_err(name);
+        assert_eq!(err.rule().map(Rule::id), Some(rule), "{name}: {err}");
+    }
+}
+
+/// Every GRIB2 fixture committed in the workspace that the reader opens and
+/// decodes without a refusal gives no `fatal` finding (#2004's acceptance),
+/// and every one it refuses gives at least one, which cites its rule. The
+/// fixtures the reader refuses are pinned, so a clean fixture that starts
+/// being refused fails here rather than being counted as broken.
+///
+/// The other crates' fixtures are read when they are there. A published
+/// `.crate` carries only this crate's own, so there the sweep is of those;
+/// in the repository every directory must be readable.
+#[test]
+fn every_committed_fixture_that_decodes_gives_no_fatal_finding() {
+    let mut siblings = vec![
+        "../fieldglass/tests/fixtures",
+        "../fieldglass-grib1/tests/other_edition",
+    ];
+    if cfg!(not(target_family = "wasm")) {
+        siblings.push("../../extension/src/test/fixtures");
+    }
+    let present = siblings
+        .iter()
+        .filter(|d| std::path::Path::new(d).is_dir())
+        .count();
+    // All or none: a repository missing one of them is a broken checkout,
+    // not a published crate.
+    assert!(
+        present == 0 || present == siblings.len(),
+        "only {present} of {siblings:?} are readable"
+    );
+    let packaged = present == 0;
+    let mut dirs = vec!["tests/fixtures", "tests/validator_fixtures"];
+    if !packaged {
+        dirs.extend(siblings);
+    }
+    let mut clean = 0;
+    let mut refused = Vec::new();
+    for &dir in &dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            panic!("{dir} is not readable");
+        };
+        for entry in entries {
+            let path = entry.expect("entry").path();
+            let name = path.display().to_string();
+            if !(name.ends_with(".grib2") || name.ends_with(".grb2")) {
+                continue;
+            }
+            let bytes = read(&name);
+            let decodes = Grib2Reader::from_bytes(bytes.clone())
+                .ok()
+                .is_some_and(|r| (0..r.message_count()).all(|i| decodes(&r, i)));
+            let found = Grib2Reader::validate(bytes).expect("in memory");
+            let fatal: Vec<&Finding> = found.iter().filter(|f| severity(f) == "fatal").collect();
+            if decodes {
+                clean += 1;
+                assert!(fatal.is_empty(), "{name}: {fatal:#?}");
+            } else {
+                assert!(
+                    !fatal.is_empty(),
+                    "{name} is refused, and validate cites no rule"
+                );
+                let rules = RULES.iter().map(|r| r.id()).collect::<Vec<_>>();
+                for f in &fatal {
+                    assert!(rules.contains(&f.rule().id()), "{name}: {f:#?}");
+                }
+                let file = path.file_name().expect("file").to_string_lossy();
+                refused.push(format!("{dir}/{file}"));
+            }
+        }
+    }
+    refused.sort();
+    assert!(clean > 100, "only {clean} clean fixtures found");
+    let pinned: Vec<&str> = REFUSED_FIXTURES
+        .iter()
+        .copied()
+        .filter(|f| dirs.iter().any(|d| f.starts_with(&format!("{d}/"))))
+        .collect();
+    assert_eq!(refused, pinned);
+}
+
+/// The committed fixtures the reader refuses, as the directory walk names
+/// them, sorted.
+const REFUSED_FIXTURES: &[&str] = &[
+    "../fieldglass/tests/fixtures/error_classes.grib2",
+    "tests/fixtures/healpix_n4_ring_refused.grib2",
+    "tests/fixtures/spectral_complex_t63_data_short.grib2",
+    "tests/fixtures/spectral_simple_t63_data_short.grib2",
+    "tests/validator_fixtures/bitmap_previous_missing.grib2",
+    "tests/validator_fixtures/bitmap_short.grib2",
+    "tests/validator_fixtures/code_table_reserved.grib2",
+    "tests/validator_fixtures/data_packing.grib2",
+    "tests/validator_fixtures/data_short.grib2",
+    "tests/validator_fixtures/end_marker_missing.grib2",
+    "tests/validator_fixtures/pl_sum.grib2",
+    "tests/validator_fixtures/point_count.grib2",
+    "tests/validator_fixtures/point_limit.grib2",
+    "tests/validator_fixtures/repeat_begins_at_5.grib2",
+    "tests/validator_fixtures/repeat_cut_short.grib2",
+    "tests/validator_fixtures/resume_after_delimited.grib2",
+    "tests/validator_fixtures/resume_by_search.grib2",
+    "tests/validator_fixtures/section_1_length_short.grib2",
+    "tests/validator_fixtures/section_length_past_message.grib2",
+    "tests/validator_fixtures/section_order.grib2",
+    "tests/validator_fixtures/template_value.grib2",
+    "tests/validator_fixtures/total_length_past_end.grib2",
+    "tests/validator_fixtures/total_length_too_small.grib2",
+    "tests/validator_fixtures/unread_between.grib2",
+];
+
+/// Whether entry `i` decodes, or is refused only as a template this build
+/// does not read, by the public route for its kind of field.
+fn decodes(reader: &Grib2Reader, i: usize) -> bool {
+    let msg = reader.message(i).expect("entry");
+    let result = if let Some(e) = msg.placement_refusal() {
+        Err(e)
+    } else if msg.gds().spherical_harmonic().is_some() {
+        reader.decode_spectral_message(i).map(drop)
+    } else if msg.gds().bifourier().is_some() {
+        reader.decode_bifourier_message(i).map(drop)
+    } else if msg
+        .drs()
+        .matrix_simple()
+        .is_some_and(|t| t.matrix_bitmaps_present != 0)
+    {
+        reader.decode_matrix_message(i).map(drop)
+    } else {
+        reader.decode_message_values(i).map(drop)
+    };
+    match result {
+        Ok(()) => true,
+        Err(e) => !matches!(
+            e.kind(),
+            fieldglass_grib2::FieldglassError::Parse(_)
+                | fieldglass_grib2::FieldglassError::InvalidMagic { .. }
+        ),
+    }
+}
+
+/// No edition-2 message is in the file, so a GRIB2 reader reads none and
+/// names the bytes, and the header's edition octet breaks the edition rule;
+/// the indicator's own check, which a caller asks of a file's first 16
+/// bytes, refuses the edition and names the same rule.
+#[test]
+fn an_edition_other_than_2_is_named_at_its_octet() {
+    let bytes = fixture("edition_3");
+    let err = fieldglass_grib2::parse_indicator(&bytes).expect_err("edition 3");
+    assert_eq!(err.rule().map(Rule::id), Some("grib2.message.edition"));
+    let found = validate("edition_3");
+    let f = one(&found, "fieldglass.grib2.outside-message");
+    assert_eq!(range(f), (0, 191));
+    let f = one(&found, "grib2.message.edition");
+    assert_eq!(f.action(), ReaderAction::Ignored);
+    assert_eq!(range(f), (7, 1));
+    assert_eq!(f.found(), Some("3"));
+    assert_eq!(f.expected(), Some("2"));
+    // A GRIB1 indicator (a 3-octet length, then edition 1) between two
+    // edition-2 messages is named the same way, on open as well as when
+    // validating.
+    let mut grib1 = b"GRIB  (".to_vec();
+    grib1.resize(40, 0);
+    let grib2 = read("tests/fixtures/regular_latlon_surface.grib2");
+    let mut file = grib2.clone();
+    file.extend_from_slice(&grib1);
+    file.extend_from_slice(&grib2);
+    let found = Grib2Reader::from_bytes(file).expect("opens").findings();
+    let f = one(&found, "grib2.message.edition");
+    assert_eq!(range(f), ((grib2.len() + 7) as u64, 1));
+    assert_eq!(f.found(), Some("1"));
+}
+
+/// A refusal of a rule met after more repairs of it than the cap is still
+/// listed, as a `fatal` finding after them, and the repairs past the cap are
+/// counted: the two are capped apart (ADR-0022).
+#[test]
+fn a_refusal_is_listed_after_more_repairs_of_its_rule_than_the_cap() {
+    let original = read("tests/fixtures/eta_lambert_msg0.grib2");
+    let s3 = section_3(&original);
+    // A shape of the Earth Code Table 3.2 reserves: repaired.
+    let mut repaired = original;
+    repaired[s3 + 14] = 20;
+    let extra = 3;
+    let mut file = Vec::new();
+    for _ in 0..fieldglass_core::FINDINGS_PER_RULE + extra {
+        file.extend_from_slice(&repaired);
+    }
+    // A value Code Table 5.7 reserves: refused, by the same rule.
+    file.extend_from_slice(&fixture("code_table_reserved"));
+    let found = Grib2Reader::validate(file).expect("in memory");
+    let of: Vec<&Finding> = found
+        .iter()
+        .filter(|f| f.rule().id() == "grib2.code-table.value")
+        .collect();
+    assert_eq!(of.len(), fieldglass_core::FINDINGS_PER_RULE + 1);
+    let refusal = of.last().expect("the refusal");
+    assert_eq!(severity(refusal), "fatal");
+    assert_eq!(refusal.location().section, Some(5));
+    let last_repair = of[of.len() - 2];
+    assert_eq!(last_repair.action(), ReaderAction::Repaired);
+    assert_eq!(last_repair.unlisted(), extra as u64);
+}
+
+#[test]
+fn a_grid_past_the_point_cap_is_refused_and_not_repaired() {
+    let found = validate("point_limit");
+    let f = one(&found, "fieldglass.grib2.point-limit");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(range(f), dump_section(&dump(R), 1, 0, 3));
+    assert!(
+        found.iter().all(|f| f.rule().id() != "grib2.data.count"),
+        "a count is not repaired to a grid that is never read: {found:#?}"
+    );
+}
+
+#[test]
+fn a_template_value_that_is_no_grid_is_refused_at_section_3() {
+    let found = validate("template_value");
+    let f = one(&found, "grib2.section.other");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(3));
+    let base = dump("base_healpix_n4_ring");
+    assert_eq!(range(f), dump_section(&base, 1, 0, 3));
+    // The value it is about sits inside that range.
+    let (nside, _) = dump_key(&base, 1, 0, 3, "Nside");
+    assert!(range(f).0 < nside && nside < range(f).0 + range(f).1);
+}
+
+#[test]
+fn a_packed_stream_that_does_not_decode_is_refused_at_section_7() {
+    let found = validate("data_packing");
+    let f = one(&found, "grib2.data.other");
+    assert_eq!(severity(f), "fatal");
+    assert_eq!(f.location().section, Some(7));
+    assert_eq!(
+        range(f),
+        dump_section(&dump("base_png_eta_lambert"), 1, 0, 7)
+    );
+}
+
+/// Each rule in the table has a fixture in this file that breaks it.
+#[test]
+fn every_rule_has_a_fixture() {
+    let covered = [
+        "fieldglass.grib2.outside-message",
+        "fieldglass.grib2.point-limit",
+        "grib2.bitmap.length",
+        "grib2.bitmap.previous",
+        "grib2.code-table.value",
+        "grib2.data.count",
+        "grib2.data.other",
+        "grib2.data.values",
+        "grib2.grid.pl-sum",
+        "grib2.grid.point-count",
+        "grib2.message.edition",
+        "grib2.message.end-marker",
+        "grib2.message.length",
+        "grib2.section.length",
+        "grib2.section.order",
+        "grib2.section.other",
+        "grib2.section.repeat",
+        "grib2.template.number",
+    ];
+    let ids: Vec<&str> = RULES.iter().map(|r| r.id()).collect();
+    assert_eq!(ids, covered);
+}

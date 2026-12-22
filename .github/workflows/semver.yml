@@ -22,6 +22,11 @@ on:
     # `labeled` and `unlabeled` re-run the job when `breaking` is added, which
     # is what unblocks a change to tools/semver-release-type.
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  # The merge queue (#2077) tests each pull request merged onto the one ahead
+  # of it, and every required check must report on that run too, or the queue
+  # waits forever. There the check always runs in full: see "Decide whether
+  # to run".
+  merge_group:
 
 permissions:
   contents: read
@@ -87,8 +92,15 @@ jobs:
       # merge base with the target branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
+      # Only a pull request is filtered. A push to master and a merge group
+      # always run the check. In a merge group that costs a run when no crate
+      # changed, and means no diff and no labels are needed there. The
+      # `breaking` label rule below is not re-checked in a merge group, which
+      # has no labels: a pull request joins the queue only after this job
+      # passed on it.
       - name: Decide whether to run
         id: gate
         env:
@@ -188,7 +200,9 @@ jobs:
       # metadata, which is where the tool reads lint overrides, and when a
       # tracked Cargo.toml is a symlink, which the path filter above cannot
       # follow. `--workspace` still adds crates the PR itself publishes. On a
-      # push to master the base is the pushed commit.
+      # push to master the base is the pushed commit. In a merge group it is
+      # the group's base, the commit the PR is merged onto, never the merged
+      # commit (`github.sha`), which carries the PR's manifests.
       #
       # A crate the baseline tag does not have is passed as `--exclude`
       # (`semver_ci.py new`, #1980): it has no released API to break, and the
@@ -202,8 +216,11 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           set -uo pipefail
+          # Empty except in a merge group, where `github.sha` is the merged commit.
+          BASE_SHA=${MERGE_GROUP_BASE_SHA:-$BASE_SHA}
           if ! baseline=$(python3 -I tools/semver_ci.py baseline); then
             exit 1
           fi

@@ -22,6 +22,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
+use fieldglass::Selection;
 use fieldglass::{
     ChunkRef, DecodeOptions, Error, FieldglassError, InnerChunkRef, MemoryObjects, ObjectSource,
     PrefetchedObjects, Session, ShardIndexRef, WindowRequest,
@@ -172,7 +173,13 @@ fn variable(session: &Session, name: &str) -> u32 {
 
 /// A request over `t2m(time, latitude, longitude)` at one time step.
 fn request(variable: u32, bounds: [f64; 4], time: u32) -> WindowRequest {
-    WindowRequest::new(variable, 1, 2, bounds, vec![time, 0, 0])
+    WindowRequest::new(
+        variable,
+        1,
+        2,
+        bounds,
+        Selection::new().with_index("time", time),
+    )
 }
 
 fn bounds(v: &Value) -> [f64; 4] {
@@ -332,7 +339,13 @@ fn a_window_decodes_from_its_planned_chunks_and_nothing_else() {
             // And cut from the slice: every cell is the whole plane's cell at
             // the same row and column.
             let plane = whole
-                .decode_slice(t2m, 1, 2, &[time, 0, 0], &DecodeOptions::default())
+                .decode_slice(
+                    t2m,
+                    1,
+                    2,
+                    &Selection::new().with_index("time", time),
+                    &DecodeOptions::default(),
+                )
                 .expect("the whole plane");
             let plane_values = plane.values.to_f64();
             let rows = plan.rows;
@@ -706,7 +719,7 @@ fn a_sharded_plan_past_its_caps_names_its_shards_and_nothing_finer() {
     let session = Session::open_store(one_cell_inner_chunks(2048, 1024)).expect("opens");
     let t = variable(&session, "t");
     let plan = session
-        .plan_window(&WindowRequest::new(t, 0, 1, whole_globe, vec![0, 0]))
+        .plan_window(&WindowRequest::new(t, 0, 1, whole_globe, Selection::new()))
         .expect("plans");
     assert_eq!(plan.chunks.as_ref().map(Vec::len), Some(2));
     let indexes = plan.shard_indexes.expect("within the cap");
@@ -717,7 +730,7 @@ fn a_sharded_plan_past_its_caps_names_its_shards_and_nothing_finer() {
     let session = Session::open_store(one_cell_inner_chunks(1025, 1025)).expect("opens");
     let t = variable(&session, "t");
     let plan = session
-        .plan_window(&WindowRequest::new(t, 0, 1, whole_globe, vec![0, 0]))
+        .plan_window(&WindowRequest::new(t, 0, 1, whole_globe, Selection::new()))
         .expect("plans");
     assert_eq!(plan.chunks.as_ref().map(Vec::len), Some(1));
     assert_eq!(plan.shard_indexes, None, "an index past the cap");
@@ -734,16 +747,19 @@ fn a_window_refuses_a_slice_request_as_decode_slice_does() {
     let t2m = variable(&session, "t2m");
     let whole = [-90.0, 90.0, -180.0, 180.0];
     // `t2m(time, lat, lon)`.
-    for (y, x, indices) in [
-        (1, 2, vec![0, 0]),
-        (2, 2, vec![0, 0]),
-        (2, 2, vec![9_999, 0, 0]),
-        (1, 9, vec![9_999, 0, 0]),
-        (1, 2, vec![9_999, 0, 0]),
+    let at = |time: u32| Selection::new().with_index("time", time);
+    for (y, x, selection) in [
+        (1, 2, Selection::new()),
+        (1, 2, at(0).with_index("lat", 0)),
+        (1, 2, at(0).with_index("tim", 0)),
+        (2, 2, at(9_999)),
+        (1, 9, at(9_999)),
+        (1, 2, at(9_999)),
+        (1, 2, Selection::new().with_value("time", 1.5)),
     ] {
-        let asked = WindowRequest::new(t2m, y, x, whole, indices.clone());
+        let asked = WindowRequest::new(t2m, y, x, whole, selection.clone());
         let want = session
-            .decode_slice(t2m, y, x, &indices, &DecodeOptions::default())
+            .decode_slice(t2m, y, x, &selection, &DecodeOptions::default())
             .expect_err("decode_slice refuses it");
         assert_eq!(want.code(), "invalid_option", "{want}");
         for (call, err) in [
@@ -761,7 +777,7 @@ fn a_window_refuses_a_slice_request_as_decode_slice_does() {
             assert_eq!(
                 (err.code(), err.message()),
                 (want.code(), want.message()),
-                "{call} ({y}, {x}, {indices:?})"
+                "{call} ({y}, {x}, {selection:?})"
             );
         }
     }
@@ -803,17 +819,22 @@ fn a_request_that_does_not_describe_a_window_is_refused() {
         assert_eq!(decode.code(), code, "{what}: {decode}");
     };
     refused(
-        WindowRequest::new(t2m, 1, 2, good, vec![0, 0]),
+        WindowRequest::new(t2m, 1, 2, good, Selection::new()),
         "invalid_option",
-        "too few slice indices",
+        "the time left out",
     );
     refused(
-        WindowRequest::new(t2m, 1, 1, good, vec![0, 0, 0]),
+        WindowRequest::new(t2m, 1, 2, good, Selection::new().with_index("tiem", 0)),
+        "invalid_option",
+        "an axis the variable does not have",
+    );
+    refused(
+        WindowRequest::new(t2m, 1, 1, good, Selection::new()),
         "invalid_option",
         "the same axis twice",
     );
     refused(
-        WindowRequest::new(t2m, 1, 3, good, vec![0, 0, 0]),
+        WindowRequest::new(t2m, 1, 3, good, Selection::new()),
         "invalid_option",
         "an axis past the rank",
     );
@@ -845,7 +866,7 @@ fn a_request_that_does_not_describe_a_window_is_refused() {
     // Time against longitude is a cross-section, not a map: no lat/lon
     // placement, so no window.
     refused(
-        WindowRequest::new(t2m, 0, 2, good, vec![0, 0, 0]),
+        WindowRequest::new(t2m, 0, 2, good, Selection::new().with_index("latitude", 0)),
         "unsupported",
         "a slice nothing places as lat/lon",
     );
@@ -895,7 +916,7 @@ fn a_store_with_no_coordinates_is_not_windowed() {
             0,
             1,
             [0.0, 1.0, 0.0, 1.0],
-            vec![0, 0],
+            Selection::new(),
         ))
         .expect_err("not windowed");
     assert_eq!(err.code(), "unsupported", "{err}");
@@ -908,7 +929,7 @@ fn a_netcdf_file_decodes_a_window_and_plans_no_keys() {
     let t = variable(&twin, "t");
     assert_eq!(twin.coordinate_chunks(t).expect("asks"), None);
     // lat 10, 20, 30 and lon 0..3: rows 1..3, columns 1..4.
-    let asked = WindowRequest::new(t, 0, 1, [15.0, 30.0, 0.5, 3.0], vec![0, 0]);
+    let asked = WindowRequest::new(t, 0, 1, [15.0, 30.0, 0.5, 3.0], Selection::new());
     let plan = twin.plan_window(&asked).expect("plans");
     assert_eq!(plan.rows, [1, 3]);
     assert_eq!(plan.columns, vec![[1, 4]]);
@@ -920,7 +941,7 @@ fn a_netcdf_file_decodes_a_window_and_plans_no_keys() {
         .decode_window(&asked, &DecodeOptions::default())
         .expect("decodes");
     let plane = twin
-        .decode_slice(t, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(t, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("the plane");
     let (values, plane_values) = (field.values.to_f64(), plane.values.to_f64());
     let mut at = 0;
@@ -971,7 +992,7 @@ fn a_window_past_the_field_cap_is_refused_before_it_is_allocated() {
     ]);
     let session = Session::open_store(store).expect("opens");
     let t = variable(&session, "t");
-    let whole = WindowRequest::new(t, 0, 1, [-90.0, 90.0, -180.0, 180.0], vec![0, 0]);
+    let whole = WindowRequest::new(t, 0, 1, [-90.0, 90.0, -180.0, 180.0], Selection::new());
     let plan = session.plan_window(&whole).expect("plans");
     assert_eq!((plan.ni, plan.nj), (n, n));
     assert_eq!(plan.chunks.map(|c| c.len()), Some(1));
@@ -1011,7 +1032,7 @@ fn a_variable_stored_longitude_first_windows_as_rows_of_latitude() {
     let session = Session::open_store(store).expect("opens");
     let t = variable(&session, "t");
     // Latitudes 20 and 30; longitudes 270, 0 and 90, across the seam.
-    let asked = WindowRequest::new(t, 1, 0, [15.0, 30.0, 260.0, 460.0], vec![0, 0]);
+    let asked = WindowRequest::new(t, 1, 0, [15.0, 30.0, 260.0, 460.0], Selection::new());
     let plan = session.plan_window(&asked).expect("plans");
     assert_eq!(plan.rows, [1, 3]);
     assert_eq!(plan.columns, vec![[3, 4], [0, 2]]);
@@ -1106,7 +1127,7 @@ fn a_variable_in_a_sub_group_names_its_own_groups_coordinates() {
             ("grp/lon".to_string(), "grp/lon/c/0".to_string()),
         ]
     );
-    let asked = WindowRequest::new(t, 0, 1, [15.0, 30.0, 170.0, 280.0], vec![0, 0]);
+    let asked = WindowRequest::new(t, 0, 1, [15.0, 30.0, 170.0, 280.0], Selection::new());
     let plan = session.plan_window(&asked).expect("plans");
     assert_eq!((plan.rows, plan.columns.clone()), ([1, 3], vec![[2, 4]]));
     let planned: Vec<String> = plan
@@ -1128,7 +1149,7 @@ fn planning_before_the_coordinates_are_fetched_names_them() {
     // coordinates is told which keys to fetch.
     let session = Session::open_store(prefetched(sub_group_objects(false))).expect("opens");
     let t = variable(&session, "grp/t");
-    let asked = WindowRequest::new(t, 0, 1, [15.0, 30.0, 170.0, 280.0], vec![0, 0]);
+    let asked = WindowRequest::new(t, 0, 1, [15.0, 30.0, 170.0, 280.0], Selection::new());
     for err in [
         session.plan_window(&asked).expect_err("no coordinates"),
         session
@@ -1248,7 +1269,13 @@ fn a_planned_chunk_the_host_did_not_fetch_is_named_not_filled() {
     );
     // Any other read that needs it is refused too, by the reader.
     let err = session
-        .decode_slice(t2m, 1, 2, &[time, 0, 0], &DecodeOptions::default())
+        .decode_slice(
+            t2m,
+            1,
+            2,
+            &Selection::new().with_index("time", time),
+            &DecodeOptions::default(),
+        )
         .expect_err("the plane needs it");
     assert_eq!(err.code(), "not_fetched", "{err}");
     assert!(
@@ -1329,7 +1356,7 @@ fn a_left_out_coordinate_is_named_with_why() {
             0,
             1,
             [0.0, 90.0, 0.0, 90.0],
-            vec![0, 0],
+            Selection::new(),
         ))
         .expect_err("no latitudes");
     assert_eq!(err.code(), "unsupported", "{err}");
@@ -1370,7 +1397,7 @@ fn a_box_edge_on_a_center_holds_it_whatever_the_rounding() {
         ([0.1, 0.1, 359.9, 360.0], vec![[3599, 3600], [0, 1]]),
     ] {
         let plan = session
-            .plan_window(&WindowRequest::new(t, 0, 1, bounds, vec![0, 0]))
+            .plan_window(&WindowRequest::new(t, 0, 1, bounds, Selection::new()))
             .expect("plans");
         assert_eq!(plan.columns, columns, "{bounds:?}");
     }
@@ -1381,7 +1408,7 @@ fn a_message_stream_has_no_windows() {
     let bytes = std::fs::read("../fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2")
         .expect("a GRIB2 fixture");
     let session = Session::open(bytes).expect("opens");
-    let asked = WindowRequest::new(0, 0, 1, [0.0, 1.0, 0.0, 1.0], vec![0, 0]);
+    let asked = WindowRequest::new(0, 0, 1, [0.0, 1.0, 0.0, 1.0], Selection::new());
     for err in [
         session.plan_window(&asked).expect_err("messages"),
         session

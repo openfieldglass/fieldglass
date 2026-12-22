@@ -7,7 +7,7 @@
 //! metadata. It decodes the values of every packing in WMO's register, with no
 //! C libraries and no build flags. The GRIB2 packing modes table shows each
 //! one and how it's checked:
-//! <https://github.com/D0ubleD0uble/fieldglass#grib2-packing-modes>
+//! <https://github.com/openfieldglass/fieldglass#grib2-packing-modes>
 //!
 //! Most packings store one value per grid point, and they all decode through
 //! [`Grib2Reader::decode_message_values`]. The rest have their own entry
@@ -44,7 +44,7 @@
 //! `fieldglass-core`, so this crate can be the only Fieldglass dependency in
 //! your manifest. So are the synthesis grid [`GlobalGrid`] and the shared WMO
 //! sub-center lookups ([`lookup_centre`], [`lookup_sub_centre`]).
-
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 mod bms;
 mod code_table;
@@ -62,6 +62,7 @@ mod pds;
 /// The message scanner and the decode entry points over a whole file.
 mod reader;
 mod reduced_resolution;
+mod rules;
 mod section;
 mod spectral;
 mod tables;
@@ -75,6 +76,7 @@ mod tables_ncep;
 /// go through [`tables`], which layers the curated entries over these.
 mod tables_wmo;
 mod tables_wmo_short;
+mod template_ranges;
 
 pub use display::{
     RunSeries, StatisticalWindow, TimeWindow, forecast_display, forecast_hours, level_type_str,
@@ -112,8 +114,8 @@ pub use drs::{
 // `GridFingerprint` is what `GridDefinitionSection::fingerprint` holds (#962).
 pub use fieldglass_core::sht::SpectralTruncation;
 pub use fieldglass_core::{
-    ByteRange, ByteSource, CornerPair, FieldglassError, FieldglassErrorLocation,
-    GeostationaryParams, GlobalGrid, GridFingerprint, GridGeometry, LambertAzimuthalParams,
+    ByteRange, ByteSource, CornerPair, FieldglassError, FieldglassErrorLocation, Finding,
+    GeostationaryParams, GlobalGrid, GridFingerprint, GridGeometry, LambertAzimuthalParams, Rule,
     SynthesizedField, TransverseMercatorParams,
 };
 pub use gds::{
@@ -124,6 +126,9 @@ pub use gds::{
 };
 pub use ids::IdentificationSection;
 pub use is::IndicatorSection;
+/// Every rule of GRIB2 this crate's reader can cite in a finding or a
+/// refusal, in id order (ADR-0022).
+pub use rules::RULES;
 // The §0 parser and its length are `pub` for one sibling, hidden from the docs
 // and not part of this crate's API (#2085): the `fieldglass` crate's
 // `Session::decode_display_prefix` reads §0 to tell a whole message from a

@@ -73,10 +73,15 @@ pub(crate) fn decode(body: &[u8], length_size: u8) -> Result<Dataspace, Fieldgla
                 }
             }
         }
+        // HDF5 file format specification 4.0, IV.A.3.b "The Dataspace
+        // Message": versions 1 and 2 are defined; 0 is not a version.
         other => {
-            return Err(FieldglassError::Parse(format!(
-                "unsupported dataspace message version {other}"
-            )));
+            return Err(super::version_out_of_range(
+                "dataspace message",
+                other,
+                1,
+                2,
+            ));
         }
     };
 
@@ -184,9 +189,17 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_version() {
-        let err = decode(&[9u8, 0, 0, 0, 0, 0, 0, 0], 8).unwrap_err();
-        assert!(matches!(err, FieldglassError::Parse(_)));
+    fn a_dataspace_version_follows_the_specification() {
+        // Version 0 is not a version; 3 and above may be a newer edition.
+        let err = decode(&[0u8, 0, 0, 0, 0, 0, 0, 0], 8).unwrap_err();
+        assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
+        for v in [3u8, 9, 255] {
+            let err = decode(&[v, 0, 0, 0, 0, 0, 0, 0], 8).unwrap_err();
+            assert!(
+                matches!(err, FieldglassError::UnsupportedSection(_)),
+                "{v}: {err:?}"
+            );
+        }
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! `wasm32-wasip1` run reads it. The reader-level tests are
 //! `fieldglass-netcdf`'s `tests/hdf5_unsupported_filter.rs`.
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, LeftOutCause, Session};
 
 const LISTING: &[u8] =
@@ -60,7 +61,7 @@ fn a_field_on_an_undecodable_axis_decodes_source_only_and_says_why() {
             field.index,
             field.default_y_dim,
             field.default_x_dim,
-            &[0, 0],
+            &Selection::new(),
             &DecodeOptions::default(),
         )
         .expect("decodes");

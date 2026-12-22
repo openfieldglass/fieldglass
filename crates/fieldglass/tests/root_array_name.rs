@@ -10,6 +10,7 @@
 
 #![cfg(feature = "zarr")]
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, MemoryObjects, Session};
 
 /// The array folder `v3_v2keys/k`, as the objects a host would hand over.
@@ -30,7 +31,7 @@ fn a_named_root_array_is_listed_and_decodes_under_its_name() {
     assert_eq!(variables[0].name, "k");
     let v = &variables[0];
     let field = session
-        .decode_slice(v.index, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(v.index, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("decodes under the new name");
     assert!(field.ni > 0 && field.nj > 0);
 }

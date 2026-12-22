@@ -418,11 +418,11 @@ impl LocalTable {
 pub fn local_table(
     master_table_version: u8,
     local_table_version: u8,
-    center: u16,
-    sub_center: u16,
+    centre: u16,
+    sub_centre: u16,
 ) -> Option<&'static LocalTable> {
     let master = (master_table_version == 19).then_some(19);
-    let key = (master, local_table_version, center, sub_center);
+    let key = (master, local_table_version, centre, sub_centre);
     let keys = tables_local::KEYS;
     keys.binary_search_by_key(&key, |&(m, v, c, s, _)| (m, v, c, s))
         .ok()
@@ -465,8 +465,8 @@ pub(crate) enum Origin {
 #[cfg(feature = "wmo-tables")]
 impl Origin {
     /// "local table version 8 of center 78, sub-center 0".
-    pub(crate) fn text(center: u16, sub_center: u16, version: u8) -> String {
-        format!("local table version {version} of center {center}, sub-center {sub_center}")
+    pub(crate) fn text(centre: u16, sub_centre: u16, version: u8) -> String {
+        format!("local table version {version} of center {centre}, sub-center {sub_centre}")
     }
 }
 
@@ -539,8 +539,8 @@ impl<'t> Lookup<'t> {
                 }
                 (first, last) => format!("the tables messages {first} to {last} of this file"),
             },
-            (Source::Local, _, Origin::Named(center, sub_center, version)) => {
-                Origin::text(center, sub_center, version)
+            (Source::Local, _, Origin::Named(centre, sub_centre, version)) => {
+                Origin::text(centre, sub_centre, version)
             }
             (Source::Local, _, _) => LOCAL_TABLE.to_owned(),
             _ => format!("master table version {}", self.version),
@@ -565,10 +565,10 @@ impl<'t> Lookup<'t> {
             text += ": it is reserved for local use";
             if self.local.is_none() && self.file.is_none() {
                 match self.origin {
-                    Origin::Named(center, sub_center, version) => {
+                    Origin::Named(centre, sub_centre, version) => {
                         text += &format!(
                             ", and this reader has no {}",
-                            Origin::text(center, sub_center, version)
+                            Origin::text(centre, sub_centre, version)
                         );
                     }
                     Origin::Deferred => text += &format!(", and this reader has no {LOCAL_TABLE}"),

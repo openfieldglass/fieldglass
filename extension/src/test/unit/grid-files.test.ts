@@ -7,7 +7,7 @@ import * as os from "os";
 import * as path from "path";
 
 import { GRID_FILES_NAME, gridKey, RememberedGridFiles } from "../../grid-files";
-import { gridPublishedAt, unstructuredGridName } from "../../grid-names";
+import { filesToChoose, gridCoordinates, unstructuredGridName } from "../../grid-names";
 
 const D2 = {
   uuid: "c6b12daa-91ad-6404-5b26-c1b6452a2a20",
@@ -15,6 +15,7 @@ const D2 = {
   numberOfGridInReference: 1,
   points: 542040,
   model: "ICON-D2",
+  originatingCentreCode: 78,
 };
 
 function folder(): string {
@@ -126,13 +127,61 @@ suite("an ICON grid in the file page's words (#1987)", () => {
   });
 
   test("DWD's CLAT and CLON folders for each model it publishes, and none for another", () => {
-    assert.deepStrictEqual(gridPublishedAt("ICON-D2"), {
-      clat: "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/CLAT/",
-      clon: "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/CLON/",
+    const at = (model: string | null) => gridCoordinates({ ...D2, model }).publishedAt;
+    assert.deepStrictEqual(at("ICON-D2"), {
+      lat: "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/CLAT/",
+      lon: "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/CLON/",
     });
-    assert.strictEqual(gridPublishedAt("ICON-EU")?.clat, "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/CLAT/");
-    assert.strictEqual(gridPublishedAt("ICON")?.clon, "https://opendata.dwd.de/weather/nwp/v1/m/icon/p/CLON/");
-    assert.strictEqual(gridPublishedAt(null), null);
-    assert.strictEqual(gridPublishedAt("../x"), null);
+    assert.strictEqual(at("ICON-EU")?.lat, "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/CLAT/");
+    assert.strictEqual(at("ICON")?.lon, "https://opendata.dwd.de/weather/nwp/v1/m/icon/p/CLON/");
+    assert.strictEqual(at("ICON-ART-EU")?.lat, "https://opendata.dwd.de/weather/nwp/v1/m/icon-art-eu/p/CLAT/");
+    assert.strictEqual(at("ICON-EU-EPS")?.lon, "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu-eps/p/CLON/");
+    assert.strictEqual(at(null), null);
+    assert.strictEqual(at("../x"), null);
+    assert.strictEqual(at(""), null);
+  });
+
+  test("grid 39 is named ICON-EPS and found in its folder (#2209)", () => {
+    const eps = { ...D2, numberOfGridUsed: 39, model: "ICON-EPS" };
+    assert.strictEqual(unstructuredGridName(eps), "grid 39 (ICON-EPS)");
+    assert.deepStrictEqual(gridCoordinates(eps).publishedAt, {
+      lat: "https://opendata.dwd.de/weather/nwp/v1/m/icon-eps/p/CLAT/",
+      lon: "https://opendata.dwd.de/weather/nwp/v1/m/icon-eps/p/CLON/",
+    });
+  });
+
+  test("DWD's cell centers are its CLAT and CLON, which its grid file holds too", () => {
+    const c = gridCoordinates(D2);
+    assert.strictEqual(c.names, "CLAT and CLON");
+    assert.strictEqual(c.points, "cell");
+    assert.strictEqual(c.inGridFile, true);
+    assert.strictEqual(filesToChoose([D2], "its"), "its CLAT and CLON files, or its grid file");
+    assert.strictEqual(filesToChoose([D2], "the"), "the CLAT and CLON files, or the grid file");
+  });
+
+  test("DWD's edge midpoints are its ELAT and ELON, in their own folders, and no grid file holds them (#2258)", () => {
+    const edges = { ...D2, numberOfGridInReference: 3, points: 814128 };
+    const c = gridCoordinates(edges);
+    assert.strictEqual(c.names, "ELAT and ELON");
+    assert.strictEqual(c.points, "edge");
+    assert.strictEqual(c.inGridFile, false);
+    assert.deepStrictEqual(c.publishedAt, {
+      lat: "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/ELAT/",
+      lon: "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p/ELON/",
+    });
+    assert.strictEqual(filesToChoose([edges], "its"), "its ELAT and ELON files");
+    // Another of DWD's point sets has no files this build knows.
+    const other = gridCoordinates({ ...D2, numberOfGridInReference: 2 });
+    assert.deepStrictEqual(other, { names: null, points: null, inGridFile: false, publishedAt: null });
+  });
+
+  test("another center's coordinates get no DWD name, folder or grid file (#2256)", () => {
+    const ch2 = { ...D2, numberOfGridUsed: 2, points: 283876, model: "ICON-CH2", originatingCentreCode: 215 };
+    assert.deepStrictEqual(gridCoordinates(ch2), { names: null, points: null, inGridFile: false, publishedAt: null });
+    assert.strictEqual(filesToChoose([ch2], "its"), "the files that hold its latitudes and longitudes");
+    assert.strictEqual(filesToChoose([ch2], "the"), "the files that hold their latitudes and longitudes");
+    // A DWD model name from another center is no DWD folder.
+    assert.strictEqual(gridCoordinates({ ...D2, originatingCentreCode: 98 }).publishedAt, null);
+    assert.strictEqual(filesToChoose([D2, ch2], "the"), "the files that hold their latitudes and longitudes");
   });
 });

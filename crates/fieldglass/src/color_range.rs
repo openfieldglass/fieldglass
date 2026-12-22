@@ -43,6 +43,13 @@ use crate::api::{
 /// 8).
 pub const AUTO_CONTOUR_LEVELS: usize = 8;
 
+/// The most explicit levels `Session::contours` and `Session::contours_lonlat`
+/// trace, 2^20. More is refused as [`Error::InvalidOption`] before anything is
+/// copied or traced (#2276): each level is a pass over the whole grid, so a
+/// list this long is not a drawing, and a host that copied a far longer one
+/// ran out of memory.
+pub const MAX_CONTOUR_LEVELS: usize = 1 << 20;
+
 /// The present-cell range a **display** field is colored over: the full
 /// field's, from stats the caller supplies, checked (#1082).
 ///
@@ -117,8 +124,10 @@ pub fn full_field_extremes(
 /// `extremes` is the field's present-cell `(min, max)`, over finite values,
 /// before any warp — `Field::stats`, or `min_max_ignoring_mask` over the
 /// values a host decoded; `None` when no cell is present. `min`, `max` and
-/// `center` are the caller's, each `None` when not given. `log10` is whether
-/// the scale is logarithmic: what [`ScaleMode::is_logarithmic`] answers.
+/// `center` are the caller's, each `None` when not given. `scale` is the
+/// scale the range is painted on; a logarithmic one, as
+/// [`ScaleMode::is_logarithmic`] answers, takes the log10 rules. It was a
+/// `log10: bool` before #1075.
 ///
 /// [`ScaleMode::is_logarithmic`]: fieldglass_core::ScaleMode::is_logarithmic
 ///
@@ -134,8 +143,9 @@ pub fn color_range(
     min: Option<f64>,
     max: Option<f64>,
     center: Option<f64>,
-    log10: bool,
+    scale: fieldglass_core::ScaleMode,
 ) -> Result<ColorRange, Error> {
+    let log10 = scale.is_logarithmic();
     let refuse = |reason, end, given: Option<f64>, detail: String| Error::InvalidOption {
         detail,
         range_refusal: Some(RangeRefusal {
@@ -546,6 +556,7 @@ impl ColorRange {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fieldglass_core::ScaleMode;
 
     const DATA: Option<(f64, f64)> = Some((53502.3, 99919.6));
 
@@ -560,13 +571,13 @@ mod tests {
 
     #[test]
     fn an_empty_field_has_no_range_and_no_error() {
-        let r = color_range(None, None, None, None, false).unwrap();
+        let r = color_range(None, None, None, None, ScaleMode::Linear).unwrap();
         assert_eq!((r.used_min, r.used_max), (None, None));
         assert_eq!(r.range_source, RangeSource::Auto);
         assert_eq!(r.paint_domain(), (1.0, 10.0));
         // Under log10 too: there is no minimum to refuse.
         assert!(
-            color_range(None, None, None, None, true)
+            color_range(None, None, None, None, ScaleMode::Log10)
                 .unwrap()
                 .used()
                 .is_none()
@@ -575,17 +586,23 @@ mod tests {
 
     #[test]
     fn one_manual_end_takes_the_other_from_the_data() {
-        let r = color_range(DATA, Some(76711.0), None, None, false).unwrap();
+        let r = color_range(DATA, Some(76711.0), None, None, ScaleMode::Linear).unwrap();
         assert_eq!(r.used(), Some((76711.0, 99919.6)));
         assert_eq!(r.range_source, RangeSource::ManualMin);
-        let r = color_range(DATA, None, Some(60000.0), None, false).unwrap();
+        let r = color_range(DATA, None, Some(60000.0), None, ScaleMode::Linear).unwrap();
         assert_eq!(r.used(), Some((53502.3, 60000.0)));
         assert_eq!(r.range_source, RangeSource::ManualMax);
     }
 
     #[test]
     fn one_manual_end_past_the_data_says_where_the_other_came_from() {
-        let (r, msg) = refusal(color_range(DATA, Some(100000.0), None, None, false));
+        let (r, msg) = refusal(color_range(
+            DATA,
+            Some(100000.0),
+            None,
+            None,
+            ScaleMode::Linear,
+        ));
         assert_eq!(
             msg,
             "minimum 100000 is above the field's maximum 99920 (taken from the data); set a \
@@ -596,7 +613,13 @@ mod tests {
             (RangeRefusalReason::Inverted, RangeEnd::Min, Some(100000.0))
         );
         assert_eq!((r.field_min, r.field_max), (Some(53502.3), Some(99919.6)));
-        let (r, _) = refusal(color_range(DATA, None, Some(53502.3), None, false));
+        let (r, _) = refusal(color_range(
+            DATA,
+            None,
+            Some(53502.3),
+            None,
+            ScaleMode::Linear,
+        ));
         assert_eq!(
             (r.reason, r.end),
             (RangeRefusalReason::Inverted, RangeEnd::Max)
@@ -606,7 +629,13 @@ mod tests {
     #[test]
     fn an_inverted_or_zero_width_manual_range_is_refused_naming_both() {
         for (lo, hi) in [(5.0, 3.0), (4.0, 4.0)] {
-            let (r, msg) = refusal(color_range(DATA, Some(lo), Some(hi), None, false));
+            let (r, msg) = refusal(color_range(
+                DATA,
+                Some(lo),
+                Some(hi),
+                None,
+                ScaleMode::Linear,
+            ));
             assert_eq!(
                 (r.reason, r.end, r.given),
                 (RangeRefusalReason::Inverted, RangeEnd::Both, None)
@@ -617,7 +646,7 @@ mod tests {
             );
         }
         // A constant field's automatic range is zero-width and still paints.
-        let r = color_range(Some((7.0, 7.0)), None, None, None, false).unwrap();
+        let r = color_range(Some((7.0, 7.0)), None, None, None, ScaleMode::Linear).unwrap();
         assert_eq!(r.used(), Some((7.0, 7.0)));
     }
 
@@ -630,13 +659,33 @@ mod tests {
                 (Some(f64::NEG_INFINITY), None, RangeEnd::Min),
                 (None, Some(f64::INFINITY), RangeEnd::Max),
             ] {
-                let (r, _) = refusal(color_range(DATA, min, max, None, log10));
+                let (r, _) = refusal(color_range(
+                    DATA,
+                    min,
+                    max,
+                    None,
+                    if log10 {
+                        ScaleMode::Log10
+                    } else {
+                        ScaleMode::Linear
+                    },
+                ));
                 assert_eq!(
                     (r.reason, r.end, r.given),
                     (RangeRefusalReason::NotFinite, end, None)
                 );
             }
-            let (r, _) = refusal(color_range(DATA, None, None, Some(f64::NAN), log10));
+            let (r, _) = refusal(color_range(
+                DATA,
+                None,
+                None,
+                Some(f64::NAN),
+                if log10 {
+                    ScaleMode::Log10
+                } else {
+                    ScaleMode::Linear
+                },
+            ));
             assert_eq!(
                 (r.reason, r.end),
                 (RangeRefusalReason::NotFinite, RangeEnd::Center)
@@ -646,9 +695,21 @@ mod tests {
 
     #[test]
     fn a_nan_end_says_it_is_not_a_number_and_an_infinite_one_keeps_its_value() {
-        let (_, msg) = refusal(color_range(DATA, None, Some(f64::NAN), None, false));
+        let (_, msg) = refusal(color_range(
+            DATA,
+            None,
+            Some(f64::NAN),
+            None,
+            ScaleMode::Linear,
+        ));
         assert_eq!(msg, "the maximum is not a number; set a number or clear it");
-        let (_, msg) = refusal(color_range(DATA, Some(f64::INFINITY), None, None, false));
+        let (_, msg) = refusal(color_range(
+            DATA,
+            Some(f64::INFINITY),
+            None,
+            None,
+            ScaleMode::Linear,
+        ));
         assert_eq!(
             msg,
             "the minimum inf is not a finite number; set a finite minimum or clear it"
@@ -657,7 +718,7 @@ mod tests {
 
     #[test]
     fn log10_needs_a_positive_minimum_given_or_taken() {
-        let (r, msg) = refusal(color_range(DATA, Some(0.0), None, None, true));
+        let (r, msg) = refusal(color_range(DATA, Some(0.0), None, None, ScaleMode::Log10));
         assert_eq!(
             (r.reason, r.end, r.given),
             (
@@ -667,42 +728,73 @@ mod tests {
             )
         );
         assert!(msg.contains("set a minimum above 0"), "{msg}");
-        let (r, msg) = refusal(color_range(Some((-3.0, 9.0)), None, None, None, true));
+        let (r, msg) = refusal(color_range(
+            Some((-3.0, 9.0)),
+            None,
+            None,
+            None,
+            ScaleMode::Log10,
+        ));
         // Taken from the data, so nothing was given: the value is the field's own.
         assert_eq!(
             (r.end, r.given, r.field_min),
             (RangeEnd::Min, None, Some(-3.0))
         );
-        let (r, _) = refusal(color_range(Some((-3.0, 9.0)), None, Some(5.0), None, true));
+        let (r, _) = refusal(color_range(
+            Some((-3.0, 9.0)),
+            None,
+            Some(5.0),
+            None,
+            ScaleMode::Log10,
+        ));
         assert_eq!(
             (r.end, r.given, r.field_min),
             (RangeEnd::Min, None, Some(-3.0))
         );
         assert!(msg.contains("-3.000 (taken from the data)"), "{msg}");
         // A positive manual minimum over data that dips below zero paints.
-        assert!(color_range(Some((-3.0, 9.0)), Some(1.0), None, None, true).is_ok());
+        assert!(color_range(Some((-3.0, 9.0)), Some(1.0), None, None, ScaleMode::Log10).is_ok());
     }
 
     #[test]
     fn a_center_makes_the_range_symmetric() {
-        let r = color_range(Some((-2.0, 6.0)), None, None, Some(0.0), false).unwrap();
+        let r = color_range(Some((-2.0, 6.0)), None, None, Some(0.0), ScaleMode::Linear).unwrap();
         assert_eq!(r.used(), Some((-6.0, 6.0)));
         assert_eq!(r.center, Some(0.0));
-        let r = color_range(Some((-2.0, 6.0)), Some(-1.0), None, Some(0.0), false).unwrap();
+        let r = color_range(
+            Some((-2.0, 6.0)),
+            Some(-1.0),
+            None,
+            Some(0.0),
+            ScaleMode::Linear,
+        )
+        .unwrap();
         assert_eq!(r.used(), Some((-1.0, 1.0)));
         // Symmetric in log10: 1 is a decade below 10, so the top is a decade above.
-        let r = color_range(Some((1.0, 50.0)), None, None, Some(10.0), true).unwrap();
+        let r = color_range(Some((1.0, 50.0)), None, None, Some(10.0), ScaleMode::Log10).unwrap();
         let (lo, hi) = r.used().unwrap();
         assert!(
             (lo - 1.0).abs() < 1e-12 && (hi - 100.0).abs() < 1e-9,
             "{lo} {hi}"
         );
-        let (r, _) = refusal(color_range(DATA, Some(1.0), Some(2.0), Some(1.5), false));
+        let (r, _) = refusal(color_range(
+            DATA,
+            Some(1.0),
+            Some(2.0),
+            Some(1.5),
+            ScaleMode::Linear,
+        ));
         assert_eq!(
             (r.reason, r.end),
             (RangeRefusalReason::CenterWithBothEnds, RangeEnd::Center)
         );
-        let (r, _) = refusal(color_range(DATA, Some(5.0), None, Some(4.0), false));
+        let (r, _) = refusal(color_range(
+            DATA,
+            Some(5.0),
+            None,
+            Some(4.0),
+            ScaleMode::Linear,
+        ));
         assert_eq!(
             (r.reason, r.end, r.given),
             (
@@ -713,14 +805,26 @@ mod tests {
         );
         // A center so far out that mirroring overflows is refused rather than
         // handed on as an infinite end.
-        let (r, _) = refusal(color_range(DATA, Some(-1e308), None, Some(1e308), false));
+        let (r, _) = refusal(color_range(
+            DATA,
+            Some(-1e308),
+            None,
+            Some(1e308),
+            ScaleMode::Linear,
+        ));
         assert_eq!(
             (r.reason, r.end),
             (RangeRefusalReason::NotFinite, RangeEnd::Center)
         );
         // Under log10 the mirror `c² / max` can underflow to 0, a low end with
         // no logarithm: refused, not handed on as a `-inf` domain.
-        let (r, msg) = refusal(color_range(DATA, None, Some(1e200), Some(1e-200), true));
+        let (r, msg) = refusal(color_range(
+            DATA,
+            None,
+            Some(1e200),
+            Some(1e-200),
+            ScaleMode::Log10,
+        ));
         assert_eq!(
             (r.reason, r.end, r.given),
             (
@@ -730,7 +834,7 @@ mod tests {
             )
         );
         assert!(msg.contains("smallest number"), "{msg}");
-        let (r, _) = refusal(color_range(DATA, None, None, Some(-1.0), true));
+        let (r, _) = refusal(color_range(DATA, None, None, Some(-1.0), ScaleMode::Log10));
         assert_eq!(
             (r.reason, r.end),
             (RangeRefusalReason::Log10NotPositive, RangeEnd::Center)
@@ -739,7 +843,7 @@ mod tests {
 
     #[test]
     fn the_refusal_survives_the_wire() {
-        let e = color_range(DATA, Some(5.0), Some(3.0), None, false).unwrap_err();
+        let e = color_range(DATA, Some(5.0), Some(3.0), None, ScaleMode::Linear).unwrap_err();
         let json = serde_json::to_value(&e).unwrap();
         assert_eq!(json["code"], "invalid_option");
         assert_eq!(json["rangeRefusal"]["reason"], "inverted");
@@ -763,7 +867,7 @@ mod tests {
             Some(400.0),
             None,
             None,
-            false,
+            ScaleMode::Linear,
         ));
         assert_eq!(
             msg,
@@ -775,7 +879,7 @@ mod tests {
             None,
             Some(200.0),
             None,
-            false,
+            ScaleMode::Linear,
         ));
         assert_eq!(
             msg,
@@ -825,7 +929,7 @@ mod tests {
             Some(2_000_000.0),
             None,
             None,
-            false,
+            ScaleMode::Linear,
         ));
         assert!(
             msg.starts_with("minimum 2000000 is above the field's maximum 1972320 "),
@@ -836,7 +940,7 @@ mod tests {
             None,
             None,
             None,
-            true,
+            ScaleMode::Log10,
         ));
         assert!(
             msg.contains("the range starts at -1963536 (taken from the data)"),
@@ -848,7 +952,7 @@ mod tests {
             Some(1_800_000_000.0),
             None,
             None,
-            false,
+            ScaleMode::Linear,
         ));
         assert!(
             msg.starts_with("minimum 1800000000 is above the field's maximum 1700003600 "),
@@ -861,7 +965,7 @@ mod tests {
             Some(1_800_000_000.0),
             None,
             None,
-            false,
+            ScaleMode::Linear,
         ));
         assert!(
             msg.starts_with("minimum 1800000000 is above the field's maximum 1700000000.9 "),
@@ -872,7 +976,7 @@ mod tests {
             None,
             Some(1_600_000_000.0),
             None,
-            false,
+            ScaleMode::Linear,
         ));
         assert!(
             msg.starts_with("maximum 1600000000 is below the field's minimum 1700000000.6 "),
@@ -890,7 +994,7 @@ mod tests {
             Some(311.1),
             None,
             None,
-            false,
+            ScaleMode::Linear,
         ));
         assert!(
             msg.starts_with("minimum 311.1 is above the field's maximum 311.099 "),
@@ -902,14 +1006,20 @@ mod tests {
             Some(0.0),
             None,
             None,
-            false,
+            ScaleMode::Linear,
         ));
         assert!(
             msg.starts_with("minimum 0 is not below the field's maximum 0 "),
             "{msg}"
         );
         // Equal to the value typed: written as that value is.
-        let (_, msg) = refusal(color_range(Some((270.0, hi)), Some(hi), None, None, false));
+        let (_, msg) = refusal(color_range(
+            Some((270.0, hi)),
+            Some(hi),
+            None,
+            None,
+            ScaleMode::Linear,
+        ));
         assert!(
             msg.starts_with(
                 "minimum 311.0986328125 is not below the field's maximum 311.0986328125 "
@@ -921,7 +1031,7 @@ mod tests {
             None,
             Some(0.1234),
             None,
-            false,
+            ScaleMode::Linear,
         ));
         assert!(
             msg.starts_with("maximum 0.1234 is below the field's minimum 0.12345 "),
@@ -997,7 +1107,7 @@ mod tests {
             None,
             None,
             None,
-            true,
+            ScaleMode::Log10,
         ));
         assert!(
             msg.contains("starts at -inf (taken from the data)"),
@@ -1008,7 +1118,7 @@ mod tests {
             Some(0.0),
             None,
             None,
-            false,
+            ScaleMode::Linear,
         ));
         assert!(
             msg.starts_with("minimum 0 is above the field's maximum -inf "),

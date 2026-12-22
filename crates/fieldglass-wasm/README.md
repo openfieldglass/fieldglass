@@ -29,7 +29,7 @@ Code extension behave the same.
 ./build.sh nodejs   # CommonJS for Node        → pkg/nodejs
 ./build.sh web --simd    # the +simd128 variant → pkg/web-simd
 ./build.sh web --no-opt  # skip wasm-opt
-./build.sh web --features=fetchplan,zarr   # the full entry → pkg/web-fetchplan-zarr
+./build.sh web --features=fetchplan,zarr,bufr   # the full entry → pkg/web-fetchplan-zarr-bufr
 
 ./pack.sh           # the npm package, both entries → pkg/npm + a .tgz
 ```
@@ -77,7 +77,7 @@ The package ships the module built two ways, and a page loads one of them:
 | Import | Built with | What it has |
 |---|---|---|
 | `@fieldglass/wasm` | the default features | GRIB1, GRIB2 and NetCDF: open, decode, place, warp, paint, probe, contour, combine |
-| `@fieldglass/wasm/full` | `--features=fetchplan,zarr` | all of that, plus the fetch planner and Zarr stores |
+| `@fieldglass/wasm/full` | `--features=fetchplan,zarr,bufr` | all of that, plus the fetch planner, Zarr stores and BUFR reports with their code meanings |
 
 Each entry has its own `.wasm` file and its own `.d.ts` type file, which
 declares only what that entry has. Keeping `full` as its own import name also
@@ -150,8 +150,8 @@ test runs on every pull request except `parity.mjs` and `range_hosts.mjs`,
 which need the native addon built.
 
 `tests/node/fetchplan.mjs` checks the fetch planner against the full entry
-built for Node (`build.sh nodejs --features=fetchplan,zarr`, read from
-`pkg/nodejs-fetchplan-zarr`). It plans one GFS field from a committed `.idx`
+built for Node (`build.sh nodejs --features=fetchplan,zarr,bufr`, read from
+`pkg/nodejs-fetchplan-zarr-bufr`). It plans one GFS field from a committed `.idx`
 sidecar and checks the [`Range` header](https://www.rfc-editor.org/rfc/rfc9110.html#field.range) it makes. It checks the envelope of the
 bytes that range fetched, and uses `verifyMessage` to check they really are the
 field the sidecar line named. `verifyMessage` must refuse the record for
@@ -209,9 +209,9 @@ gzipped, which is what a browser actually downloads.
 
 | Build | `.wasm` bytes | gzipped bytes | Size (raw / gzipped) |
 |---|---:|---:|---:|
-| baseline | 2,505,978 | 988,644 | 2.51 MB / 0.99 MB |
-| `+simd128` | 2,488,679 | 983,740 | 2.49 MB / 0.98 MB |
-| full | 3,212,921 | 1,269,446 | 3.21 MB / 1.27 MB |
+| baseline | 2,769,649 | 1,098,444 | 2.77 MB / 1.10 MB |
+| `+simd128` | 2,750,097 | 1,092,401 | 2.75 MB / 1.09 MB |
+| full | 4,155,184 | 1,613,456 | 4.16 MB / 1.61 MB |
 
 These are 0.6.2's figures. Since 0.6.0, the first release with this package,
 the baseline build has grown from 1.69 MB to 2.15 MB (27%), or from 0.66 MB to

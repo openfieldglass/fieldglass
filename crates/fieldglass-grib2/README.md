@@ -3,7 +3,7 @@
 Reads [GRIB edition 2](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/) weather files in pure Rust: every message's metadata, its
 values for every registered packing, and where its grid sits on the Earth.
 This crate is usable on its own, and is part of
-[Fieldglass](https://github.com/D0ubleD0uble/fieldglass).
+[Fieldglass](https://github.com/openfieldglass/fieldglass).
 
 ## What it reads
 
@@ -20,7 +20,7 @@ themselves, and an end marker.
   contents without decoding any values.
 - It **decodes every packing** in [WMO's register](https://github.com/wmo-im/GRIB2), with no C libraries and no
   build flags. The [GRIB2 packing modes
-  table](https://github.com/D0ubleD0uble/fieldglass#grib2-packing-modes) shows
+  table](https://github.com/openfieldglass/fieldglass#grib2-packing-modes) shows
   each one and how it's checked. The compressed ones use pure-Rust decoders,
   so the crate cross-compiles anywhere Rust does.
 - It **places the grid on the Earth**: regular, reduced and rotated latitude

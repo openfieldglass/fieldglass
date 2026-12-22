@@ -1,7 +1,8 @@
 // The file page's script (#1809): the headers that stay at the top as the
 // page scrolls, and the dormant P1 edit boxes. The page is the editor's only
 // for a file with nothing to draw (#1055), so it has no Render buttons. Its
-// one button is Choose Grid File…, for an ICON field whose grid isn't open. It is
+// buttons are Choose Grid File…, for an ICON field whose grid isn't open, and
+// Open With…, for a file Fieldglass can't show (#1069). It is
 // bundled into `out/webview/editor.js` (`npm run compile`), which the page
 // written by `renderHtml` in provider.ts loads under its CSP nonce, and reads
 // that page's own data from the page.
@@ -118,11 +119,59 @@ const editable = DATA.editable;
   if (document.fonts) document.fonts.ready.then(size);
 })();
 
+// A table too wide for the page scrolls sideways in its box (#1059).
+// A pointer drags or wheels it; a keyboard scrolls only the box that
+// has the focus, and a table of text has nothing in it to focus. So a
+// box that overflows takes a place in the Tab order, as a region named
+// for its heading, and gives it up when the page is wide enough again.
+(function scrollByKeyboard() {
+  const wraps = Array.from(document.querySelectorAll<HTMLElement>('.table-scroll'));
+  if (wraps.length === 0) return;
+  // The heading the table sits under: the nearest h2 before its box.
+  function heading(wrap: HTMLElement): string {
+    for (let at = wrap.previousElementSibling; at; at = at.previousElementSibling) {
+      if (at.tagName === 'H2') return (at.textContent || '').trim();
+    }
+    return '';
+  }
+  function fit() {
+    for (const wrap of wraps) {
+      const wide = wrap.scrollWidth > wrap.clientWidth;
+      if (wide === wrap.hasAttribute('tabindex')) continue;
+      // A box holding the focus keeps its stop until the focus leaves,
+      // so a widened editor does not drop the focus onto the page.
+      if (!wide && document.activeElement === wrap) continue;
+      if (wide) {
+        wrap.tabIndex = 0;
+        wrap.setAttribute('role', 'region');
+        wrap.setAttribute('aria-label', (heading(wrap) || 'Table') + ', scrolls sideways');
+      } else {
+        wrap.removeAttribute('tabindex');
+        wrap.removeAttribute('role');
+        wrap.removeAttribute('aria-label');
+      }
+    }
+  }
+  fit();
+  if (typeof ResizeObserver === 'function') {
+    const watch = new ResizeObserver(fit);
+    for (const wrap of wraps) watch.observe(wrap);
+  }
+  for (const wrap of wraps) wrap.addEventListener('blur', fit);
+  window.addEventListener('resize', fit);
+  if (document.fonts) document.fonts.ready.then(fit);
+})();
+
 function attach() {
   // An ICON field whose grid isn't open (#1987): the provider asks which
   // files hold it.
   document.querySelectorAll<HTMLButtonElement>('button.choose-grid').forEach((el) => {
     el.addEventListener('click', () => post({ type: 'chooseGridFile' }));
+  });
+  // A file Fieldglass can't show (#1069): the provider opens VS Code's
+  // Reopen Editor With… on this editor.
+  document.querySelectorAll<HTMLButtonElement>('button.open-with').forEach((el) => {
+    el.addEventListener('click', () => post({ type: 'openWith' }));
   });
   if (editable) {
     // Forecast-period inputs send an edit on commit (Enter / blur).

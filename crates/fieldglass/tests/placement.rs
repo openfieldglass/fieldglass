@@ -10,6 +10,7 @@
 //! for. No producer in the corpus writes one, and the reader's own test builds
 //! the same shape (`fieldglass-grib1/tests/predefined_grid.rs`).
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Placement, Session};
 
 const G1: &str = "../fieldglass-grib1/tests/fixtures/";
@@ -180,7 +181,8 @@ fn a_coordinate_less_array_slice_is_unplaceable() {
         .expect("the fixture holds `chunked`");
     let rank = var.dims.len() as u32;
     assert!(rank >= 2, "a plane to slice");
-    let at = vec![0; var.dims.len()];
+    let at = Selection::from_indices(&var.dims, &[rank - 2, rank - 1], &vec![0; var.dims.len()])
+        .expect("one index per axis");
     let field = session
         .decode_slice(
             var.index,

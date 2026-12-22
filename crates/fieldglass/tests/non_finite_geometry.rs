@@ -21,6 +21,7 @@
 //! reaches say its geometry could not be built rather than calling a family
 //! this build supports unsupported (#843).
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, MessageInfo, Placement, Session};
 
 const G2: &str = "../fieldglass-grib2/tests/fixtures/";
@@ -453,7 +454,8 @@ fn slices(bytes: Vec<u8>) -> Vec<(String, fieldglass::Field)> {
         let (Some(y), Some(x)) = (var.detected_y_dim, var.detected_x_dim) else {
             continue;
         };
-        let fixed = vec![0u32; var.dims.len()];
+        let fixed = Selection::from_indices(&var.dims, &[y, x], &vec![0u32; var.dims.len()])
+            .expect("one index per axis");
         let field = session
             .decode_slice(var.index, y, x, &fixed, &DecodeOptions::default())
             .unwrap_or_else(|e| panic!("{}: {e:?}", var.name));
@@ -849,7 +851,7 @@ fn a_warp_of_a_slice_nothing_places_is_refused_with_or_without_a_window() {
         .position(|v| v.name == "a_8x8")
         .expect("the 8 x 8 dataset") as u32;
     let field = session
-        .decode_slice(variable, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(variable, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("decodes in grid coordinates");
     assert_eq!(field.georef.placement, Placement::Unplaceable);
     let cells: Vec<Option<f64>> = (0..field.mask.len())
@@ -1147,7 +1149,7 @@ fn a_declined_mapping_combines_across_containers_when_it_declares_the_same_grid(
             .expect("Rad")
             .index;
         session
-            .decode_slice(rad, 0, 1, &[0, 0], &DecodeOptions::default())
+            .decode_slice(rad, 0, 1, &Selection::new(), &DecodeOptions::default())
             .expect("decodes")
     };
     let same = zarr(0.0);
@@ -1493,7 +1495,7 @@ fn a_count_wrong_for_another_reason_is_still_refused_as_damaged() {
             refusal.message(),
             format!(
                 "parse error: reduced grid of 19 rows = 410 points disagree with the \
-                 GDS-declared {declared} data points (at message 0)"
+                 GDS-declared {declared} data points (at message 0, section 3, byte 37)"
             ),
             "{what}"
         );
@@ -1517,7 +1519,7 @@ fn a_count_wrong_for_another_reason_is_still_refused_as_damaged() {
     assert_eq!(
         refusal.message(),
         "parse error: reduced grid of 19 rows = 412 points disagree with the \
-         GDS-declared 125 data points (at message 0)"
+         GDS-declared 125 data points (at message 0, section 3, byte 37)"
     );
 
     // The GRIB2 area cut counting any number of points but the 1586 its
@@ -1531,7 +1533,7 @@ fn a_count_wrong_for_another_reason_is_still_refused_as_damaged() {
             refusal.message(),
             format!(
                 "parse error: reduced grid of 64 rows = 6114 points disagree with the \
-                 GDS-declared {declared} data points (at message 0)"
+                 GDS-declared {declared} data points (at message 0, section 3, byte 54)"
             ),
             "count {declared}"
         );

@@ -1105,7 +1105,6 @@ fn color(key: &str, v: &Option<String>) -> Result<(), Error> {
     }
 }
 
-/// Whether `selection` names a field a reader can find.
 /// Refuses an arrow component `field`, under `key`, that is a variable held
 /// anywhere but where the map's `selection` is (#1048): arrows are drawn at
 /// the map's slice, so any other would be drawn there all the same.
@@ -1149,6 +1148,7 @@ fn held_where_the_map_is(
     Ok(())
 }
 
+/// Whether `selection` names a field a reader can find.
 fn check_selection(key: &str, selection: &ViewSelection) -> Result<(), Error> {
     match selection {
         ViewSelection::Message { identity, .. } => check_identity(key, identity),

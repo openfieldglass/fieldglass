@@ -2,7 +2,7 @@
 
 Reads [GRIB edition 1](https://www.nco.ncep.noaa.gov/pmb/docs/on388/) weather files in pure Rust: every message's metadata, its
 values, and where its grid sits on the Earth. This crate is usable on its own,
-and is part of [Fieldglass](https://github.com/D0ubleD0uble/fieldglass).
+and is part of [Fieldglass](https://github.com/openfieldglass/fieldglass).
 
 ## What it reads
 

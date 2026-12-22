@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 300" role="img" aria-label="Fieldglass's editor: a world map of sea surface temperature, with the file's contents listed beside it">
+  <defs>
+    <linearGradient id="sst" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#440154"/>
+      <stop offset="0.18" stop-color="#3b528b"/>
+      <stop offset="0.34" stop-color="#21918c"/>
+      <stop offset="0.5" stop-color="#fde725"/>
+      <stop offset="0.66" stop-color="#21918c"/>
+      <stop offset="0.82" stop-color="#3b528b"/>
+      <stop offset="1" stop-color="#440154"/>
+    </linearGradient>
+  </defs>
+  <!-- The editor -->
+  <rect x="8" y="8" width="464" height="284" rx="6" fill="var(--vscode-editor-background)" stroke="var(--vscode-panel-border, var(--vscode-foreground))" stroke-width="1.5"/>
+  <rect x="8" y="8" width="180" height="30" rx="6" fill="var(--vscode-tab-activeBackground, var(--vscode-editor-background))" stroke="var(--vscode-panel-border, var(--vscode-foreground))" stroke-width="1"/>
+  <text x="22" y="28" font-family="sans-serif" font-size="13" fill="var(--vscode-foreground)">ersst_v5_2023_sst.nc</text>
+  <line x1="8" y1="38" x2="472" y2="38" stroke="var(--vscode-panel-border, var(--vscode-foreground))" stroke-width="1"/>
+  <!-- The map -->
+  <rect x="24" y="56" width="290" height="160" fill="url(#sst)"/>
+  <g fill="var(--vscode-editor-background)" stroke="var(--vscode-foreground)" stroke-width="1" opacity="0.95">
+    <path d="M58 70 l40 -4 l18 20 l-10 28 l-22 10 l-6 30 l-14 -4 l-8 -36 l-14 -18 z"/>
+    <path d="M150 72 l36 2 l8 18 l-18 6 l6 30 l-12 40 l-14 -6 l-2 -40 l-10 -12 z"/>
+    <path d="M196 70 l70 4 l10 26 l-30 8 l-10 18 l-26 -6 l-16 -22 z"/>
+    <path d="M250 150 l34 4 l4 18 l-30 6 z"/>
+    <path d="M24 206 h290 v10 h-290 z"/>
+  </g>
+  <rect x="24" y="56" width="290" height="160" fill="none" stroke="var(--vscode-foreground)" stroke-width="1"/>
+  <!-- The color bar -->
+  <rect x="24" y="230" width="290" height="10" fill="#21918c"/>
+  <rect x="24" y="230" width="58" height="10" fill="#440154"/>
+  <rect x="82" y="230" width="58" height="10" fill="#3b528b"/>
+  <rect x="198" y="230" width="58" height="10" fill="#5ec962"/>
+  <rect x="256" y="230" width="58" height="10" fill="#fde725"/>
+  <text x="24" y="258" font-family="sans-serif" font-size="12" fill="var(--vscode-descriptionForeground, var(--vscode-foreground))">−2</text>
+  <text x="290" y="258" font-family="sans-serif" font-size="12" fill="var(--vscode-descriptionForeground, var(--vscode-foreground))">34 °C</text>
+  <!-- The file's contents -->
+  <line x1="332" y1="38" x2="332" y2="292" stroke="var(--vscode-panel-border, var(--vscode-foreground))" stroke-width="1"/>
+  <text x="346" y="62" font-family="sans-serif" font-size="12" font-weight="bold" fill="var(--vscode-foreground)">Contents</text>
+  <rect x="342" y="74" width="122" height="24" rx="3" fill="var(--vscode-list-activeSelectionBackground, var(--vscode-focusBorder))" opacity="0.9"/>
+  <text x="350" y="91" font-family="sans-serif" font-size="12" fill="var(--vscode-list-activeSelectionForeground, var(--vscode-foreground))">sst</text>
+  <text x="350" y="120" font-family="sans-serif" font-size="11" fill="var(--vscode-descriptionForeground, var(--vscode-foreground))">time 4</text>
+  <text x="350" y="138" font-family="sans-serif" font-size="11" fill="var(--vscode-descriptionForeground, var(--vscode-foreground))">lat 89</text>
+  <text x="350" y="156" font-family="sans-serif" font-size="11" fill="var(--vscode-descriptionForeground, var(--vscode-foreground))">lon 180</text>
+</svg>

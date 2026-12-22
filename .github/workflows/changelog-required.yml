@@ -1,0 +1,79 @@
+name: CHANGELOG
+
+# A workflow of its own so that label changes re-run this check and nothing
+# else (#1908). In ci.yml, `labeled` and `unlabeled` would re-run all of CI,
+# about 25 minutes, on every label change.
+
+on:
+  pull_request:
+    # `labeled` and `unlabeled` re-run the check when `no-changelog` is added
+    # or removed. Every label change triggers it, not only that one: a job
+    # skipped by an `if:` on the label name would report success on the head
+    # commit and could hide an earlier failure.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  # The merge queue (#2077) tests each pull request merged onto the one ahead
+  # of it, and every required check must report on that run too, or the queue
+  # waits forever. The job below is skipped there; see its comment.
+  merge_group:
+
+permissions: {}
+
+# One run per PR at a time, in order, so an earlier run cannot finish after a
+# later one. A merge group has no PR number, so its group is its own queue
+# branch; without that, every merge group would share one group.
+#
+# A running run is never cancelled (#2234). Creating a PR with `--label` sends
+# `opened` and `labeled` within a second, and GitHub can give the cancelled
+# run the newer check suite; its CANCELLED result then blocks the PR until
+# someone re-runs it. The job takes about 10 seconds, so a later event waits
+# for it instead. GitHub keeps one waiting run per group and cancels an older
+# waiting one when a newer event arrives; a waiting run has no jobs yet, so
+# that leaves no check result, and the newest event's run still runs last.
+concurrency:
+  group: changelog-required-${{ github.event.pull_request.number }}${{ github.event.merge_group.head_ref }}
+  cancel-in-progress: false
+
+jobs:
+  # A pull request that touches a shipped file must change CHANGELOG.md's
+  # [Unreleased] section or carry the `no-changelog` label; Dependabot's are
+  # exempt (#1873). The script's docstring lists what counts as shipped.
+  #
+  # The labels are read from the API when the job runs, not from the event,
+  # so a run started by a push sees the labels the PR has at that moment.
+  #
+  # Pull requests only. A merge group has no labels to read. This is a
+  # required check (since 2026-12-16): the pull request's own run must pass
+  # before it can join the queue, and in the merge group the job is skipped,
+  # which GitHub counts as passing.
+  changelog-required:
+    name: CHANGELOG entry for shipped changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # Full history, for the merge base of the PR and its base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Self-test tools/check_changelog_required.py
+        run: python3 -I tools/test_check_changelog_required.py
+
+      - name: Check for an [Unreleased] entry or the no-changelog label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          labels=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '[.labels[].name]')
+          python3 -I tools/check_changelog_required.py \
+            --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --author "$PR_AUTHOR" --labels "$labels"

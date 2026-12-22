@@ -7,7 +7,7 @@ same questions the same way whatever the format: what is in the file, what are
 the values, where on the Earth do they sit, and what do they look like as a
 map. It is the library behind the Fieldglass VS Code extension and the
 `@fieldglass/wasm` browser package, and is part of
-[Fieldglass](https://github.com/D0ubleD0uble/fieldglass).
+[Fieldglass](https://github.com/openfieldglass/fieldglass).
 
 ## What it reads
 
@@ -20,7 +20,7 @@ through.
 | Format | Read by | Notes |
 |---|---|---|
 | [GRIB edition 1](https://www.nco.ncep.noaa.gov/pmb/docs/on388/) | [`fieldglass-grib1`](https://crates.io/crates/fieldglass-grib1) | Metadata for every message, and values for every packing it reads |
-| [GRIB edition 2](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/) | [`fieldglass-grib2`](https://crates.io/crates/fieldglass-grib2) | See the [packing table](https://github.com/D0ubleD0uble/fieldglass#grib2-packing-modes) for what decodes |
+| [GRIB edition 2](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/) | [`fieldglass-grib2`](https://crates.io/crates/fieldglass-grib2) | See the [packing table](https://github.com/openfieldglass/fieldglass#grib2-packing-modes) for what decodes |
 | NetCDF [classic](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#classic_format_spec) and [NetCDF-4](https://docs.unidata.ucar.edu/netcdf-c/current/file_format_specifications.html#netcdf_4_spec) ([HDF5](https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t3.html)) | [`fieldglass-netcdf`](https://crates.io/crates/fieldglass-netcdf) | Including compressed variables and groups |
 | Zarr [v2](https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html) and [v3](https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html) | [`fieldglass-zarr`](https://crates.io/crates/fieldglass-zarr) | From the bytes of a store you hand it |
 
@@ -60,10 +60,10 @@ in the repository.
 
 | Example | What it answers |
 |---|---|
-| [`what_is_in_this_file`](https://github.com/D0ubleD0uble/fieldglass/blob/master/crates/fieldglass/examples/what_is_in_this_file.rs) | What fields or variables are in this GRIB or NetCDF file? Start here. |
-| [`what_was_the_value_here`](https://github.com/D0ubleD0uble/fieldglass/blob/master/crates/fieldglass/examples/what_was_the_value_here.rs) | What is the value at one latitude and longitude, with its units? |
-| [`draw_it_as_a_picture`](https://github.com/D0ubleD0uble/fieldglass/blob/master/crates/fieldglass/examples/draw_it_as_a_picture.rs) | What does this field look like? Saves a colored picture you can open. |
-| [`how_do_two_fields_compare`](https://github.com/D0ubleD0uble/fieldglass/blob/master/crates/fieldglass/examples/how_do_two_fields_compare.rs) | How does one field differ from another on the same grid? |
+| [`what_is_in_this_file`](https://github.com/openfieldglass/fieldglass/blob/master/crates/fieldglass/examples/what_is_in_this_file.rs) | What fields or variables are in this GRIB or NetCDF file? Start here. |
+| [`what_was_the_value_here`](https://github.com/openfieldglass/fieldglass/blob/master/crates/fieldglass/examples/what_was_the_value_here.rs) | What is the value at one latitude and longitude, with its units? |
+| [`draw_it_as_a_picture`](https://github.com/openfieldglass/fieldglass/blob/master/crates/fieldglass/examples/draw_it_as_a_picture.rs) | What does this field look like? Saves a colored picture you can open. |
+| [`how_do_two_fields_compare`](https://github.com/openfieldglass/fieldglass/blob/master/crates/fieldglass/examples/how_do_two_fields_compare.rs) | How does one field differ from another on the same grid? |
 
 ## Feature flags
 

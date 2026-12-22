@@ -225,6 +225,35 @@ pub(crate) fn ensemble_member(pds: &ProductDefinition, octets: &[u8]) -> Option<
     }
 }
 
+/// The PDS fields [`ensemble_member`] read a member from, each as `(first
+/// octet, width)`: the member's number and, for ECMWF, the ensemble's size.
+/// Empty when it read no member, and for NCEP's control, which is 0 by its
+/// type (octet 42) and read from no octet. `pds` and `octets` are as
+/// [`ensemble_member`] takes them.
+///
+/// What a caller clears from the extension to compare two members of one
+/// ensemble for everything but which member each is and how large the
+/// ensemble says it is (#2292).
+pub(crate) fn ensemble_member_fields(pds: &ProductDefinition, octets: &[u8]) -> Vec<Field> {
+    if ensemble_member(pds, octets).is_none() {
+        return Vec::new();
+    }
+    if pds.originating_centre == CENTRE_ECMWF || pds.sub_centre == CENTRE_ECMWF {
+        octets
+            .get(40)
+            .and_then(|&definition| ecmwf_member_layout(definition))
+            .map(|(number, size, _)| vec![number, size])
+            .unwrap_or_default()
+    } else {
+        // NCEP: `ensemble_member` named a member, so octet 41 is 1, and the
+        // member is octet 43 for a perturbed forecast (types 2 and 3).
+        match octets.get(41) {
+            Some(2 | 3) => vec![(43, 1)],
+            _ => Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,5 +492,35 @@ mod tests {
         // Another center with NCEP's octets.
         let ukmo = extended(74, 2, 45, &[(41, 1), (42, 3), (43, 5)]);
         assert_eq!(member(&ukmo), None);
+    }
+
+    fn member_fields(bytes: &[u8]) -> Vec<Field> {
+        let pds = parse_product_definition(bytes).expect("PDS parses");
+        ensemble_member_fields(&pds, bytes)
+    }
+
+    /// The octets a member is read from are where its definition puts the
+    /// number and the ensemble size, one octet or two each, and NCEP's octet
+    /// 43 for a perturbed forecast; none where no member is read, or the
+    /// member is a control by its type (#2292).
+    #[test]
+    fn the_member_field_is_where_the_number_was_read() {
+        assert_eq!(
+            member_fields(&extended(98, 0, 52, &ecmwf_member(1, 11, 7, 50))),
+            [(50, 1), (51, 1)]
+        );
+        let sixteen = extended(98, 0, 64, &[(41, 16), (43, 11), (51, 9), (64, 51)]);
+        assert_eq!(member_fields(&sixteen), [(50, 2), (63, 2)]);
+        // The mean is no member, so nothing is cleared.
+        assert_eq!(
+            member_fields(&extended(98, 0, 52, &ecmwf_member(1, 17, 0, 50))),
+            []
+        );
+        let ncep =
+            |kind: u8, id: u8| member_fields(&extended(7, 2, 45, &[(41, 1), (42, kind), (43, id)]));
+        assert_eq!(ncep(3, 5), [(43, 1)]);
+        assert_eq!(ncep(2, 1), [(43, 1)]);
+        assert_eq!(ncep(1, 2), [], "a control's member is its type");
+        assert_eq!(ncep(4, 1), [], "a cluster");
     }
 }

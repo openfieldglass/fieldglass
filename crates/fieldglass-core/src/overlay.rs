@@ -64,6 +64,7 @@
 //! decides which edge a seam point lands on, and this decides where a line is
 //! cut. A correct overlay at high latitudes needs both.
 
+use crate::projection::RowOrder;
 use crate::projection::{GridIndex, GridResampling};
 use crate::spatial_index::unit_vector;
 use crate::warp::{ForwardMap, PIXEL_CENTER_OFFSET, SeamSplit, wrap_to_seam_span};
@@ -219,8 +220,8 @@ impl ProjectedPolylines {
 }
 
 /// Project `(lat, lon)` rings onto the raster described by `prepared`, of
-/// size `width × height`. When `flip_y` is set the output Y is flipped to
-/// match a vertically-flipped render (the `paint_grid_rgba` flip).
+/// size `width × height`. With [`RowOrder::Reversed`] the output Y is
+/// flipped to match a render painted that way (the `paint_grid_rgba` rows).
 ///
 /// The seam split is the target's own decision, read from
 /// [`ForwardMap::seam_split`] — geographic for the world and lat/lon-box targets,
@@ -234,7 +235,7 @@ pub fn project_polylines<P: ForwardMap + ?Sized>(
     prepared: &P,
     width: u32,
     height: u32,
-    flip_y: bool,
+    rows: RowOrder,
     latlon: &[f64],
     ring_lengths: &[u32],
 ) -> ProjectedPolylines {
@@ -251,7 +252,7 @@ pub fn project_polylines<P: ForwardMap + ?Sized>(
         // the `PixelHalfWidth` (source) target.
         wrap_threshold: w / 2.0,
         y_top: h - 1.0,
-        flip_y,
+        flip_y: rows.is_reversed(),
         offset: prepared.pixel_offset(),
         width,
         height,
@@ -616,7 +617,7 @@ mod tests {
         // Three points well inside the map.
         let latlon = [10.0, -20.0, 12.0, -18.0, 14.0, -16.0];
         let ring_lengths = [3u32];
-        let out = project_polylines(&prep, 361, 181, false, &latlon, &ring_lengths);
+        let out = project_polylines(&prep, 361, 181, RowOrder::AsGiven, &latlon, &ring_lengths);
         assert_eq!(out.seg_lengths, vec![3]);
         assert_eq!(out.xy.len(), 6);
         // First vertex must match the target's own forward map, drawn in the
@@ -631,7 +632,7 @@ mod tests {
         let prep = global_equirect(361, 181);
         // A segment hopping the antimeridian: lon 170 → -170 wraps edge-to-edge.
         let latlon = [0.0, 160.0, 0.0, 170.0, 0.0, -170.0, 0.0, -160.0];
-        let out = project_polylines(&prep, 361, 181, false, &latlon, &[4]);
+        let out = project_polylines(&prep, 361, 181, RowOrder::AsGiven, &latlon, &[4]);
         // The wrap breaks the 4-vertex ring into two 2-vertex runs.
         assert_eq!(out.seg_lengths, vec![2, 2]);
     }
@@ -643,13 +644,13 @@ mod tests {
         // like the lat/lon-box targets.
         let prep = Mollweide::new(360, 180, 0.0).prepare();
         let seam = [0.0, 160.0, 0.0, 170.0, 0.0, -170.0, 0.0, -160.0];
-        let out = project_polylines(&prep, 360, 180, false, &seam, &[4]);
+        let out = project_polylines(&prep, 360, 180, RowOrder::AsGiven, &seam, &[4]);
         assert_eq!(out.seg_lengths, vec![2, 2], "seam crossing must split");
         // A genuine 160°-wide equatorial segment (no seam crossing) spans less
         // than 180° of longitude, so it must stay one run rather than
         // false-split.
         let wide = [0.0, -80.0, 0.0, 80.0];
-        let out = project_polylines(&prep, 360, 180, false, &wide, &[2]);
+        let out = project_polylines(&prep, 360, 180, RowOrder::AsGiven, &wide, &[2]);
         assert_eq!(out.seg_lengths, vec![2], "wide visible run must not split");
     }
 
@@ -663,7 +664,7 @@ mod tests {
         let (w, h) = (2880u32, 1440u32);
         let prep = Mollweide::new(w, h, 0.0).prepare();
         let hop = [71.0, 178.0, 71.0, 179.0, 71.0, -179.0, 71.0, -178.0];
-        let out = project_polylines(&prep, w, h, false, &hop, &[4]);
+        let out = project_polylines(&prep, w, h, RowOrder::AsGiven, &hop, &[4]);
         assert_eq!(
             out.seg_lengths,
             vec![2, 2],
@@ -695,7 +696,7 @@ mod tests {
         let (w, h) = (2880u32, 1440u32);
         let prep = Mollweide::new(w, h, 90.0).prepare();
         let across = [75.0, -88.0, 75.0, -89.0, 75.0, -91.0, 75.0, -92.0];
-        let out = project_polylines(&prep, w, h, false, &across, &[4]);
+        let out = project_polylines(&prep, w, h, RowOrder::AsGiven, &across, &[4]);
         assert_eq!(
             out.seg_lengths,
             vec![2, 2],
@@ -703,7 +704,7 @@ mod tests {
         );
         // 10°→170° (center-relative −80°→+80°) never crosses the −90° seam.
         let wide = [0.0, 10.0, 0.0, 170.0];
-        let out = project_polylines(&prep, w, h, false, &wide, &[2]);
+        let out = project_polylines(&prep, w, h, RowOrder::AsGiven, &wide, &[2]);
         assert_eq!(
             out.seg_lengths,
             vec![2],
@@ -742,7 +743,7 @@ mod tests {
             ("antarctica +180° end", &antarctic_east[..], false),
         ] {
             let n = (ring.len() / 2) as u32;
-            let out = project_polylines(&prep, w, h, false, ring, &[n]);
+            let out = project_polylines(&prep, w, h, RowOrder::AsGiven, ring, &[n]);
             assert_eq!(
                 out.seg_lengths,
                 vec![n],
@@ -784,15 +785,15 @@ mod tests {
         let wide = [0.0, -80.0, 0.0, 80.0];
 
         let robin = Robinson::new(360, 180, 0.0).prepare();
-        let out = project_polylines(&robin, 360, 180, false, &seam, &[4]);
+        let out = project_polylines(&robin, 360, 180, RowOrder::AsGiven, &seam, &[4]);
         assert_eq!(out.seg_lengths, vec![2, 2], "Robinson seam must split");
-        let out = project_polylines(&robin, 360, 180, false, &wide, &[2]);
+        let out = project_polylines(&robin, 360, 180, RowOrder::AsGiven, &wide, &[2]);
         assert_eq!(out.seg_lengths, vec![2], "Robinson wide run must not split");
 
         let ee = EqualEarth::new(360, 180, 0.0).prepare();
-        let out = project_polylines(&ee, 360, 180, false, &seam, &[4]);
+        let out = project_polylines(&ee, 360, 180, RowOrder::AsGiven, &seam, &[4]);
         assert_eq!(out.seg_lengths, vec![2, 2], "Equal Earth seam must split");
-        let out = project_polylines(&ee, 360, 180, false, &wide, &[2]);
+        let out = project_polylines(&ee, 360, 180, RowOrder::AsGiven, &wide, &[2]);
         assert_eq!(
             out.seg_lengths,
             vec![2],
@@ -804,11 +805,11 @@ mod tests {
     fn flip_y_mirrors_the_output_row() {
         let prep = global_equirect(361, 181);
         let latlon = [45.0, 0.0];
-        let unflipped = project_polylines(&prep, 361, 181, false, &latlon, &[1]);
+        let unflipped = project_polylines(&prep, 361, 181, RowOrder::AsGiven, &latlon, &[1]);
         // A single-vertex run is dropped, so compare a 2-vertex run instead.
         let latlon2 = [45.0, 0.0, 45.0, 1.0];
-        let plain = project_polylines(&prep, 361, 181, false, &latlon2, &[2]);
-        let flipped = project_polylines(&prep, 361, 181, true, &latlon2, &[2]);
+        let plain = project_polylines(&prep, 361, 181, RowOrder::AsGiven, &latlon2, &[2]);
+        let flipped = project_polylines(&prep, 361, 181, RowOrder::Reversed, &latlon2, &[2]);
         assert!(unflipped.xy.is_empty(), "single-vertex run is dropped");
         // Row `y` becomes row `height - 1 - y`, and each is drawn in its
         // middle, so a drawn y mirrors about the raster's middle:
@@ -829,7 +830,7 @@ mod tests {
         let latlon = [0.0, -10.0, 0.0, 0.0, 0.0, 180.0, 0.0, 10.0, 0.0, 20.0];
         // Azimuthal target: `seam_split` is `None`, so runs break only on
         // leaving the disc (`None` pixel), never on distance.
-        let out = project_polylines(&prep, 101, 101, false, &latlon, &[5]);
+        let out = project_polylines(&prep, 101, 101, RowOrder::AsGiven, &latlon, &[5]);
         // The off-disc vertex splits the ring; the back side is dropped.
         // Front run #1 = 2 verts (lon -10, 0); front run #2 = 2 verts (lon 10, 20).
         assert_eq!(out.seg_lengths, vec![2, 2]);
@@ -850,21 +851,21 @@ mod tests {
         }
         .prepare();
         let asia = [35.0, 100.0, 36.0, 101.0, 37.0, 102.0];
-        let culled = project_polylines(&prep, 80, 40, false, &asia, &[3]);
+        let culled = project_polylines(&prep, 80, 40, RowOrder::AsGiven, &asia, &[3]);
         assert!(
             culled.xy.is_empty() && culled.seg_lengths.is_empty(),
             "off-window polyline should be culled"
         );
         // A polyline inside the window is still kept.
         let here = [40.0, -110.0, 41.0, -109.0, 42.0, -108.0];
-        let kept = project_polylines(&prep, 80, 40, false, &here, &[3]);
+        let kept = project_polylines(&prep, 80, 40, RowOrder::AsGiven, &here, &[3]);
         assert_eq!(kept.seg_lengths, vec![3]);
     }
 
     #[test]
     fn drops_runs_shorter_than_two_vertices() {
         let prep = global_equirect(361, 181);
-        let out = project_polylines(&prep, 361, 181, false, &[0.0, 0.0], &[1]);
+        let out = project_polylines(&prep, 361, 181, RowOrder::AsGiven, &[0.0, 0.0], &[1]);
         assert!(out.xy.is_empty() && out.seg_lengths.is_empty());
     }
 
@@ -884,7 +885,14 @@ mod tests {
         };
         let inverse = move |lat: f64, lon: f64| latlon_inverse(&p, lat, lon);
         let target = SourceOverlayTarget::new(&inverse, GridResampling::Any);
-        let out = project_polylines(&target, 361, 181, false, &[45.0, 0.0, 45.0, 10.0], &[2]);
+        let out = project_polylines(
+            &target,
+            361,
+            181,
+            RowOrder::AsGiven,
+            &[45.0, 0.0, 45.0, 10.0],
+            &[2],
+        );
         assert_eq!(out.seg_lengths, vec![2]);
         assert!((out.xy[0] - 180.5).abs() < 1e-6, "lon 0 → px {}", out.xy[0]);
         assert!((out.xy[1] - 45.5).abs() < 1e-6, "lat 45 → py {}", out.xy[1]);
@@ -921,7 +929,7 @@ mod tests {
             (geometry.cell_inverse_at(), 11.0),
         ] {
             let target = SourceOverlayTarget::new(inverse.as_ref(), GridResampling::Any);
-            let out = project_polylines(&target, 11, 11, false, &line, &[4]);
+            let out = project_polylines(&target, 11, 11, RowOrder::AsGiven, &line, &[4]);
             assert_eq!(out.seg_lengths, vec![3], "{:?}", out.xy);
             // The edge is where the segment's great circle crosses it, a
             // hair north of the parallel the vertices are on.
@@ -935,7 +943,7 @@ mod tests {
         let cells = geometry.cell_inverse_at();
         let target = SourceOverlayTarget::new(cells.as_ref(), GridResampling::Any);
         let back = [5.0, -3.0, 5.0, 2.0];
-        let out = project_polylines(&target, 11, 11, false, &back, &[2]);
+        let out = project_polylines(&target, 11, 11, RowOrder::AsGiven, &back, &[2]);
         assert_eq!(out.seg_lengths, vec![2], "{:?}", out.xy);
         assert!(
             out.xy[0].abs() < 1e-5 && (out.xy[2] - 2.5).abs() < 1e-9,
@@ -963,7 +971,7 @@ mod tests {
         let line = [0.0, 350.0, 0.0, 10.0];
         let target = SourceOverlayTarget::new(cells.as_ref(), GridResampling::Any).wrapping(true);
         assert_eq!(target.seam_split(), SeamSplit::PixelWrap);
-        let out = project_polylines(&target, 36, 19, false, &line, &[2]);
+        let out = project_polylines(&target, 36, 19, RowOrder::AsGiven, &line, &[2]);
         assert_eq!(out.seg_lengths, vec![2, 2], "{:?}", out.xy);
         let ends = out.xy.as_chunks::<2>().0;
         assert!((ends[0][0] - 35.5).abs() < 1e-9 && (ends[1][0] - 36.0).abs() < 1e-9);
@@ -973,7 +981,7 @@ mod tests {
         // Without the wrap the crossing is only a break, and each lone vertex
         // is dropped.
         let target = SourceOverlayTarget::new(cells.as_ref(), GridResampling::Any);
-        let out = project_polylines(&target, 36, 19, false, &line, &[2]);
+        let out = project_polylines(&target, 36, 19, RowOrder::AsGiven, &line, &[2]);
         assert!(out.seg_lengths.is_empty(), "{:?}", out.xy);
     }
 
@@ -1015,7 +1023,10 @@ mod tests {
             ),
             (
                 "polar_stereographic",
-                defaults(&crate::warp::PolarStereographic::new(101, 101, false, 0.0).prepare()),
+                defaults(
+                    &crate::warp::PolarStereographic::new(101, 101, crate::Hemisphere::North, 0.0)
+                        .prepare(),
+                ),
             ),
         ];
         for (name, answer) in warped {
@@ -1026,7 +1037,7 @@ mod tests {
             &globe,
             101,
             101,
-            false,
+            RowOrder::AsGiven,
             &[0.0, 0.0, 0.0, 60.0, 0.0, 120.0],
             &[3],
         );
@@ -1036,7 +1047,14 @@ mod tests {
     #[test]
     fn degenerate_raster_returns_empty() {
         let prep = global_equirect(0, 181);
-        let out = project_polylines(&prep, 0, 181, false, &[0.0, 0.0, 1.0, 1.0], &[2]);
+        let out = project_polylines(
+            &prep,
+            0,
+            181,
+            RowOrder::AsGiven,
+            &[0.0, 0.0, 1.0, 1.0],
+            &[2],
+        );
         assert_eq!(out, ProjectedPolylines::default());
     }
 
@@ -1065,7 +1083,7 @@ mod tests {
             crate::warp::WebMercator::new(16, 9, -80.0, 80.0, -180.0, 180.0, true).prepare();
         let maps: [(&str, &dyn ForwardMap); 2] = [("equirect", &equirect), ("mercator", &mercator)];
         for (name, map) in maps {
-            let out = project_polylines(map, 16, 9, false, &line, &[2]);
+            let out = project_polylines(map, 16, 9, RowOrder::AsGiven, &line, &[2]);
             assert_eq!(out.seg_lengths, vec![2], "{name}: {:?}", out.xy);
             assert!(
                 (out.xy[0] - 0.1).abs() < 1e-9,
@@ -1075,7 +1093,7 @@ mod tests {
             // The last column samples 180 - d and paints to 180 - d / 2: a
             // point 0.4 of a step east of its sample is drawn at 15.9, on it.
             let east = [0.0, 150.0, 0.0, 180.0 - 0.6 * d];
-            let out = project_polylines(map, 16, 9, false, &east, &[2]);
+            let out = project_polylines(map, 16, 9, RowOrder::AsGiven, &east, &[2]);
             assert_eq!(out.seg_lengths, vec![2], "{name}: {:?}", out.xy);
             assert!(
                 (out.xy[2] - 15.9).abs() < 1e-9,
@@ -1088,7 +1106,7 @@ mod tests {
             // height: the picture's two edges are one meridian (#1470).
             let across = [0.0, 160.0, 0.0, -175.0, 0.0, 160.0];
             assert_eq!(map.seam_split(), SeamSplit::PixelWrap, "{name}");
-            let out = project_polylines(map, 16, 9, false, &across, &[3]);
+            let out = project_polylines(map, 16, 9, RowOrder::AsGiven, &across, &[3]);
             assert_eq!(out.seg_lengths, vec![2, 3, 2], "{name}: {:?}", out.xy);
             let xs: Vec<f64> = out.xy.as_chunks::<2>().0.iter().map(|v| v[0]).collect();
             let want = [
@@ -1108,7 +1126,7 @@ mod tests {
             }
             // One segment across it, as a contour piece is: two runs, one
             // reaching each edge.
-            let out = project_polylines(map, 16, 9, false, &across[..4], &[2]);
+            let out = project_polylines(map, 16, 9, RowOrder::AsGiven, &across[..4], &[2]);
             assert_eq!(out.seg_lengths, vec![2, 2], "{name}: {:?}", out.xy);
             assert!(
                 (out.xy[2] - 16.0).abs() < 1e-9 && out.xy[4].abs() < 1e-9,
@@ -1156,7 +1174,7 @@ mod tests {
         }
         .prepare();
         let crossing = [40.0, -121.0, 40.0, -119.0];
-        let out = project_polylines(&prep, 80, 40, false, &crossing, &[2]);
+        let out = project_polylines(&prep, 80, 40, RowOrder::AsGiven, &crossing, &[2]);
         assert_eq!(out.seg_lengths, vec![2], "edge-crossing run must not split");
         assert!(
             out.xy[0] < 0.0,
@@ -1188,11 +1206,18 @@ mod tests {
         // `IdentityPixels` has no seam (`seam_split` defaults to `None`), so the
         // > w/2 jump isn't treated as a seam.
         let crossing = [50.0, -150.0, 50.0, 250.0];
-        let kept = project_polylines(&IdentityPixels, 100, 100, false, &crossing, &[2]);
+        let kept = project_polylines(
+            &IdentityPixels,
+            100,
+            100,
+            RowOrder::AsGiven,
+            &crossing,
+            &[2],
+        );
         assert_eq!(kept.seg_lengths, vec![2], "viewport-crossing chord kept");
         // A run entirely off to one side is still culled.
         let off = [50.0, 250.0, 50.0, 300.0];
-        let culled = project_polylines(&IdentityPixels, 100, 100, false, &off, &[2]);
+        let culled = project_polylines(&IdentityPixels, 100, 100, RowOrder::AsGiven, &off, &[2]);
         assert!(culled.xy.is_empty(), "run off to one side is culled");
     }
 
@@ -1204,7 +1229,7 @@ mod tests {
         // an antimeridian wrap (which would split + drop both as singletons).
         let prep = Orthographic::new(100, 100, 0.0, 0.0).prepare();
         let wide = [0.0, -80.0, 0.0, 80.0];
-        let out = project_polylines(&prep, 100, 100, false, &wide, &[2]);
+        let out = project_polylines(&prep, 100, 100, RowOrder::AsGiven, &wide, &[2]);
         assert_eq!(out.seg_lengths, vec![2]);
     }
 
@@ -1214,7 +1239,14 @@ mod tests {
         // The dangling `lat` (30.0) has no paired `lon`, so it is dropped rather
         // than fabricating a (30, 0) vertex on the prime meridian.
         let prep = global_equirect(361, 181);
-        let out = project_polylines(&prep, 361, 181, false, &[10.0, 20.0, 30.0], &[2]);
+        let out = project_polylines(
+            &prep,
+            361,
+            181,
+            RowOrder::AsGiven,
+            &[10.0, 20.0, 30.0],
+            &[2],
+        );
         assert!(
             out.xy.is_empty(),
             "truncated tail must not fabricate a vertex"
@@ -1251,7 +1283,14 @@ mod tests {
     #[test]
     fn a_lookup_grid_breaks_a_segment_that_jumps_its_fold() {
         let target = SourceOverlayTarget::new(&folded, GridResampling::NearestOnly);
-        let out = project_polylines(&target, 200, 10, false, &[5.0, -3.0, 5.0, 3.0], &[2]);
+        let out = project_polylines(
+            &target,
+            200,
+            10,
+            RowOrder::AsGiven,
+            &[5.0, -3.0, 5.0, 3.0],
+            &[2],
+        );
         let pieces = runs(&out);
         assert!(!pieces.is_empty(), "both sides of the fold still draw");
         for run in &pieces {
@@ -1272,7 +1311,14 @@ mod tests {
 
         // A raster grid is never folded, and keeps the one straight segment.
         let raster = SourceOverlayTarget::new(&folded, GridResampling::Any);
-        let out = project_polylines(&raster, 200, 10, false, &[5.0, -3.0, 5.0, 3.0], &[2]);
+        let out = project_polylines(
+            &raster,
+            200,
+            10,
+            RowOrder::AsGiven,
+            &[5.0, -3.0, 5.0, 3.0],
+            &[2],
+        );
         assert_eq!(out.seg_lengths, vec![2]);
     }
 
@@ -1288,7 +1334,14 @@ mod tests {
             })
         };
         let target = SourceOverlayTarget::new(&bent, GridResampling::NearestOnly);
-        let out = project_polylines(&target, 100, 60, false, &[0.0, -5.0, 0.0, 5.0], &[2]);
+        let out = project_polylines(
+            &target,
+            100,
+            60,
+            RowOrder::AsGiven,
+            &[0.0, -5.0, 0.0, 5.0],
+            &[2],
+        );
         let pieces = runs(&out);
         assert_eq!(pieces.len(), 1, "a bend is not a break: {pieces:?}");
         assert!(pieces[0].len() > 2, "the bend is followed: {pieces:?}");
@@ -1312,7 +1365,14 @@ mod tests {
             })
         };
         let target = SourceOverlayTarget::new(&gappy, GridResampling::NearestOnly);
-        let out = project_polylines(&target, 100, 20, false, &[0.0, -2.0, 0.0, 2.0], &[2]);
+        let out = project_polylines(
+            &target,
+            100,
+            20,
+            RowOrder::AsGiven,
+            &[0.0, -2.0, 0.0, 2.0],
+            &[2],
+        );
         assert!(out.xy.is_empty(), "the gap is not bridged: {:?}", out.xy);
     }
 
@@ -1327,8 +1387,8 @@ mod tests {
         };
         let target = SourceOverlayTarget::new(&bent, GridResampling::NearestOnly);
         let latlon = [0.0, -5.0, 0.0, 5.0];
-        let up = project_polylines(&target, 100, 60, false, &latlon, &[2]);
-        let down = project_polylines(&target, 100, 60, true, &latlon, &[2]);
+        let up = project_polylines(&target, 100, 60, RowOrder::AsGiven, &latlon, &[2]);
+        let down = project_polylines(&target, 100, 60, RowOrder::Reversed, &latlon, &[2]);
         assert_eq!(up.seg_lengths, down.seg_lengths);
         for (a, b) in up
             .xy

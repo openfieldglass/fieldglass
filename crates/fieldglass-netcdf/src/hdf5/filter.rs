@@ -256,10 +256,15 @@ fn walk(body: &[u8], mut each: impl FnMut(u16, &[u8])) -> Result<(), FieldglassE
     let version = *body
         .first()
         .ok_or_else(|| FieldglassError::Parse("empty filter pipeline message".into()))?;
+    // HDF5 file format specification 4.0, IV.A.3.l "The Data Storage - Filter
+    // Pipeline Message": versions 1 and 2 are defined; 0 is not a version.
     if version != 1 && version != 2 {
-        return Err(FieldglassError::Parse(format!(
-            "unsupported filter pipeline message version {version}"
-        )));
+        return Err(super::version_out_of_range(
+            "filter pipeline message",
+            version,
+            1,
+            2,
+        ));
     }
     let count = *body
         .get(1)
@@ -1019,6 +1024,20 @@ fn unzstd_bounded(data: &[u8], limit: Limit) -> Result<Vec<u8>, FieldglassError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Filter pipeline versions 1 and 2 are defined (IV.A.3.l); 0 is not a
+    /// version, and 3 and above may be a newer edition (#1061).
+    #[test]
+    fn a_filter_pipeline_version_follows_the_specification() {
+        let kind = |v: u8| match FilterPipeline::decode(&[v, 0, 0, 0, 0, 0, 0, 0]).unwrap_err() {
+            FieldglassError::Parse(_) => "decode",
+            FieldglassError::UnsupportedSection(_) => "unsupported",
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(kind(0), "decode");
+        assert_eq!(kind(3), "unsupported");
+        assert_eq!(kind(255), "unsupported");
+    }
 
     /// Build a version-2 filter pipeline body for the given filters.
     fn pipeline_v2(filters: &[(u16, &[u32])]) -> Vec<u8> {

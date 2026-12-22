@@ -456,7 +456,7 @@ impl SpatialIndex {
         if !meridians_have_a_real_gap(&mut lons) {
             return Some(LonLatBox::new(lat_min, lat_max, -180.0, 180.0));
         }
-        let (lon_min, lon_max) = crate::projection::enclosing_lon_arc(&mut lons);
+        let (lon_min, lon_max) = crate::projection::enclosing_lon_arc_of_samples(&mut lons);
         // The gap is the arc's complement, so its middle is half of it past
         // the arc's eastern end.
         let gap = 360.0 - (lon_max - lon_min);

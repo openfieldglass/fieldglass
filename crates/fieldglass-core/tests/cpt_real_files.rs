@@ -21,6 +21,7 @@
 use std::path::Path;
 
 use fieldglass_core::color_table::{ColorTable, parse_cpt};
+use fieldglass_core::colormap::RampOrder;
 
 fn text(name: &str) -> String {
     std::fs::read_to_string(Path::new("tests/fixtures/cpt").join(name))
@@ -130,7 +131,7 @@ fn every_table_paints_as_the_lookup_table_it_compiles_to() {
     for name in ["batlow.cpt", "balance.cpt", "vik.cpt"] {
         let parsed = table(name);
         let colormap = parsed.to_colormap(name, name);
-        assert_eq!(colormap.lut(false), parsed.lut(), "{name}");
+        assert_eq!(colormap.lut(RampOrder::Forward), parsed.lut(), "{name}");
         assert_eq!(colormap.name(), name);
     }
 }

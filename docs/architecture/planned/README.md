@@ -14,15 +14,14 @@ so these pages mark what shipped and keep what hasn't:
 
 | Milestone | Title | What it adds to the picture |
 | --- | --- | --- |
-| [7](https://github.com/D0ubleD0uble/fieldglass/milestone/7) | Formal verification of the decode kernel (Verus) | `fieldglass-verify` proofs over the decode arithmetic, outside the workspace. |
-| [10](https://github.com/D0ubleD0uble/fieldglass/milestone/10) | Grid geometry, local tables, and the byte-access seam | The spatial-index seam behind `SourceGrid`, with HEALPix ([§3.150](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp3-150.shtml)) and 2-D coordinate curvilinear grids as its first users. |
-| [11](https://github.com/D0ubleD0uble/fieldglass/milestone/11) | fieldglass-wasm: browser host surface | A second host (`fieldglass-wasm`); the `fieldglass` umbrella crate both hosts bind (ADR-0006), with its `Session`, `Error` and conformance suite; the `GridGeometry` type in core; `Palette` as the one color path (#485); `fieldglass-fetchplan`; and the Zarr store walker (#658) and its host command (#659). |
-| [12](https://github.com/D0ubleD0uble/fieldglass/milestone/12) | Cleanliness and refactor | The layered workspace of [ADR-0010](../../decisions/0010-a-common-array-model-and-containers-as-drivers.md): a common array model in `core` (#677, #678), `ObjectSource` beside `ByteSource` (#680, #681), the NetCDF view and HDF5 reader on those seams (#684, #682), one Zarr metadata parser (#686), `fetchplan` reshaped to take manifests in and hand a chunk plan out (#685, #687), and the Variables addressing mode under conformance (#679). |
-| [13](https://github.com/D0ubleD0uble/fieldglass/milestone/13) | Own the AEC decoder (CCSDS 121.0 / szip) | A codec crate, `fieldglass-aec` ([ADR-0012](../../decisions/0012-own-the-aec-decoder.md)), below the format crates and beside `core`. `grib2` takes it for [5.42](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-42.shtml) (#762), and `netcdf` for the szip filter (#421). |
+| [7](https://github.com/openfieldglass/fieldglass/milestone/7) | Formal verification of the decode kernel (Verus) | `fieldglass-verify` proofs over the decode arithmetic, outside the workspace. |
+| [10](https://github.com/openfieldglass/fieldglass/milestone/10) | Grid geometry, local tables, and the byte-access seam | The spatial-index seam behind `SourceGrid`, with HEALPix ([§3.150](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp3-150.shtml)) and 2-D coordinate curvilinear grids as its first users. |
+| [11](https://github.com/openfieldglass/fieldglass/milestone/11) | fieldglass-wasm: browser host surface | A second host (`fieldglass-wasm`); the `fieldglass` umbrella crate both hosts bind (ADR-0006), with its `Session`, `Error` and conformance suite; the `GridGeometry` type in core; `Palette` as the one color path (#485); `fieldglass-fetchplan`; and the Zarr store walker (#658) and its host command (#659). |
+| [12](https://github.com/openfieldglass/fieldglass/milestone/12) | Cleanliness and refactor | The layered workspace of [ADR-0010](../../decisions/0010-a-common-array-model-and-containers-as-drivers.md): a common array model in `core` (#677, #678), `ObjectSource` beside `ByteSource` (#680, #681), the NetCDF view and HDF5 reader on those seams (#684, #682), one Zarr metadata parser (#686), `fetchplan` reshaped to take manifests in and hand a chunk plan out (#685, #687), and the Variables addressing mode under conformance (#679). |
+| [13](https://github.com/openfieldglass/fieldglass/milestone/13) | Own the AEC decoder (CCSDS 121.0 / szip) | A codec crate, `fieldglass-aec` ([ADR-0012](../../decisions/0012-own-the-aec-decoder.md)), below the format crates and beside `core`. `grib2` takes it for [5.42](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-42.shtml) (#762), and `netcdf` for the szip filter (#421). |
 
 Later work is folded in where it changes these pictures, such as the shared
-JavaScript API (#1073) and the async names reserved for #1085, which is still
-open in 0.7.0.
+JavaScript API (#1073) and its async twins (#1085).
 
 ## Rules
 

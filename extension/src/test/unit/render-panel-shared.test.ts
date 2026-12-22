@@ -8,8 +8,14 @@
 import * as assert from "assert";
 
 import {
+  BUTTON_ACTIONS,
+  exportBackdrop,
+  EXPORT_BACKGROUNDS,
+  isExportBackground,
+  PANEL_ACTIONS,
   applyReprojectable,
   composeRangeText,
+  composeVectorMapNote,
   composeSubtitle,
   displayAspect,
   followSliceGrid,
@@ -208,5 +214,55 @@ suite("Render panel page logic, without Electron (#1809)", () => {
       '<li data-kind="structural">Projection, Contours: a &lt;reduced&gt; grid</li>',
     );
     assert.strictEqual(unavailableItemsHtml(undefined), "");
+  });
+});
+
+suite("The Vectors row's note on the arrows against the map (#2198, #2251)", () => {
+  test("says the level, time, run and member the arrows are at", () => {
+    assert.strictEqual(composeVectorMapNote(null), "");
+    assert.strictEqual(composeVectorMapNote({ time: null, run: null, ensemble: null, derivedForecast: null }), "");
+    assert.strictEqual(composeVectorMapNote({ time: ["+0h", "+24h"] }), "The arrows are for +0h and the map for +24h.");
+    assert.strictEqual(
+      composeVectorMapNote({
+        time: ["2012-03-02T06:00:00Z +24h", "2012-03-02T12:00:00Z +18h"],
+        run: ["2012-03-02T06:00:00Z", "2012-03-02T12:00:00Z"],
+        ensemble: ["1", "7"],
+        derivedForecast: ["the unweighted mean of all members", "member 7"],
+      }),
+      "The arrows and the map are from two runs. The arrows are for 2012-03-02T06:00:00Z +24h and the map for 2012-03-02T12:00:00Z +18h." +
+        " The arrows are member 1 and the map member 7." +
+        " The arrows are the unweighted mean of all members and the map member 7.",
+    );
+    // The level first, as the note on u against v says it (#2251).
+    assert.strictEqual(
+      composeVectorMapNote({ level: ["10 m above ground", "2 m above ground"], time: ["+24h", "18–24h max"] }),
+      "The arrows are at 10 m above ground and the map at 2 m above ground. The arrows are for +24h and the map for 18–24h max.",
+    );
+  });
+});
+
+suite("Export backgrounds and command actions (#1062)", () => {
+  test("theme keeps the PNG as it was: a white page, the map on the editor's background", () => {
+    assert.deepStrictEqual(exportBackdrop("theme", "#1e1e1e"), { page: "#ffffff", map: "#1e1e1e", halo: null, noData: "#1e1e1e" });
+  });
+
+  test("white is white throughout, with no ring round the text", () => {
+    assert.deepStrictEqual(exportBackdrop("white", "#1e1e1e"), { page: "#ffffff", map: "#ffffff", halo: null, noData: "#ffffff" });
+  });
+
+  test("transparent fills nothing and rings the text so it reads on any color", () => {
+    assert.deepStrictEqual(exportBackdrop("transparent", "#1e1e1e"), { page: null, map: null, halo: "#ffffff", noData: "rgba(0, 0, 0, 0)" });
+  });
+
+  test("only the three backgrounds are taken", () => {
+    for (const b of EXPORT_BACKGROUNDS) assert.ok(isExportBackground(b), b);
+    for (const no of ["", "Theme", "black", null, undefined, 1]) assert.ok(!isExportBackground(no), String(no));
+  });
+
+  test("every button action is an action, and names a button", () => {
+    for (const [action, spec] of Object.entries(BUTTON_ACTIONS)) {
+      assert.ok((PANEL_ACTIONS as readonly string[]).includes(action), action);
+      assert.ok(spec && spec.button && spec.missing, action);
+    }
   });
 });

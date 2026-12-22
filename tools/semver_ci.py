@@ -103,12 +103,17 @@ LABEL = "semver-change"
 
 # Every file that decides what the Public API check measures, or that judges
 # a change to one of them. This script is here because both workflows run it.
+# The npm API checker and its self-test are here too (#1913): that check is
+# required, and a PR could otherwise edit the script and its self-test and
+# pass the check it changed.
 GUARDED = (
     ".github/workflows/semver.yml",
     ".github/workflows/semver-guard.yml",
     "tools/semver-release-type",
     "tools/semver-baseline",
     "tools/semver_ci.py",
+    "tools/check_release_api.py",
+    "tools/test_check_release_api.py",
 )
 
 # The required checks on master, each with the one workflow that may define a

@@ -3,7 +3,7 @@
 Works out which bytes of a remote weather file to fetch, from the index
 published beside it: a wgrib2 `.idx`, an ECMWF `.index`, [kerchunk references](https://fsspec.github.io/kerchunk/spec.html) or
 Zarr metadata. This crate is usable on its own, and is part of
-[Fieldglass](https://github.com/D0ubleD0uble/fieldglass).
+[Fieldglass](https://github.com/openfieldglass/fieldglass).
 
 Depend on it directly if you're writing a program that fetches part of a remote
 GRIB file or Zarr store itself, such as a web page or a download tool, and

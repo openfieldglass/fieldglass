@@ -132,15 +132,20 @@ fn folded(name: &str) -> Vec<char> {
 }
 
 /// The one entry of `expected` nearest `given`, by the rule
-/// [`UnknownName::suggestion`] states.
-fn nearest(given: &str, expected: &[&'static str]) -> Option<&'static str> {
+/// [`UnknownName::suggestion`] states, or `None` when none is near or two
+/// are equally near.
+///
+/// For a list that is not a fixed vocabulary, such as a variable's own
+/// dimension names (#1075), where [`UnknownName`] takes only `'static` ones.
+#[must_use]
+pub fn nearest<'a>(given: &str, expected: &[&'a str]) -> Option<&'a str> {
     let given = folded(given);
     if given.is_empty() {
         return None;
     }
     // Ranked by distance, and at one distance a whole name before a word of
     // one: the key is `(distance, is_word)`.
-    let mut best: Option<((usize, bool), &'static str)> = None;
+    let mut best: Option<((usize, bool), &'a str)> = None;
     let mut tied = false;
     for &name in expected {
         let whole = std::iter::once((folded(name), false));

@@ -15,6 +15,7 @@
 
 #![cfg(all(feature = "netcdf", feature = "render"))]
 
+use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Field, Resampling, Session, WarpOptions, Warped};
 
 /// Big-endian `u32`, the unit a classic NetCDF header is written in.
@@ -107,7 +108,7 @@ fn open(lats: &[f64], lons: &[f64]) -> (Session, Field) {
         .find(|v| v.name == "t")
         .expect("t is listed");
     let field = session
-        .decode_slice(t.index, 0, 1, &[0, 0], &DecodeOptions::default())
+        .decode_slice(t.index, 0, 1, &Selection::new(), &DecodeOptions::default())
         .expect("decodes");
     assert_eq!(field.georef.kind, "lookup", "{:?}", field.georef.label);
     assert_eq!(field.georef.supports.source_view, Some(false));
