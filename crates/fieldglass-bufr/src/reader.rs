@@ -207,7 +207,7 @@ impl<S: ByteSource> BufrReader<S> {
     /// A list the scan didn't expand, such as one of a message refused
     /// before the scan reached its descriptors, spends what the scan left
     /// of that budget, which every such list shares; past it, the call
-    /// fails with the message's refusal.
+    /// fails with the message's refusal, or the scan's when it has none.
     ///
     /// A message whose list expands may still be refused: an element its
     /// tables don't define, an element its tables or operators make wider
