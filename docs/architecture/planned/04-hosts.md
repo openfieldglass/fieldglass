@@ -89,8 +89,9 @@ call returns, before it settles, rejects with `signal.reason`; work not yet
 started never runs, and work already started may stop early. When the promise
 settles is up to the host. The browser module's one exception: a value
 wasm-bindgen converts itself (a handle or field handle freed or not one, a
-number argument that can't be converted to a number, a `levels` that is not an
-array of numbers) may throw rather than reject. `tools/check_js_api.py` holds
+number argument that can't be converted to a number) may throw rather than
+reject. `levels` is the method's own to read, after `asyncOptions`, so one it
+can't read rejects (#2276). `tools/check_js_api.py` holds
 each twin's arguments to its synchronous call's, with `asyncOptions` last, and
 still fails `load` and any `*Async` name without a synchronous twin.
 
@@ -124,10 +125,10 @@ that has not started, which is why the flag is needed. The addon uses its own
 In the browser module the work runs on the page's one thread and can't be
 interrupted once started. A twin is an ordinary method that returns a
 promise, so it reads everything before it returns: first the parameters
-wasm-bindgen converts itself (a field handle, an index, a `levels` array; a
-freed field throws there, synchronously, whatever the signal), then
-`asyncOptions`, where an aborted signal rejects with `signal.reason`, then
-the option and request objects, as the synchronous method reads them. It
+wasm-bindgen converts itself (a field handle, an index; a freed field throws
+there, synchronously, whatever the signal), then `asyncOptions`, where an
+aborted signal rejects with `signal.reason`, then `levels` and the option and
+request objects, as the synchronous method reads them. It
 then waits one turn of the event loop and runs the call; an abort before the
 work starts rejects with `signal.reason` and the work never runs. Once
 started the work runs to its end, since no abort can land while it runs on

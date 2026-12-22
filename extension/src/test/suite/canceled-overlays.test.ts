@@ -307,13 +307,15 @@ suite("A canceled request leaves nothing of another step, pair or layer on the m
       () => vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(levels), "fieldglass.viewer"),
       "editor",
     );
+    // A step of the level slider, the message's group being UGRD (#2293).
     const pick = (index: number) => async () => {
       const from = panel.sent.length;
-      await panel.drive([{ selector: `#inventory button.inv-draw[data-message-index="${index}"]`, click: true }]);
+      await panel.drive([{ message: index }]);
       await panel.waitSent((m: Msg) => m && m.type === "gridReady" && m.messageIndex === index, from, `message ${index} drawn`);
     };
     try {
-      await pick(0)();
+      // The editor opens drawing its first field, UGRD 850 hPa (#2293).
+      await panel.waitSent((m: Msg) => m && m.type === "gridReady" && m.messageIndex === 0, 0, "message 0 drawn");
       const from = panel.sent.length;
       await panel.drive([
         { id: "color-vectors", value: ARROW_INK },

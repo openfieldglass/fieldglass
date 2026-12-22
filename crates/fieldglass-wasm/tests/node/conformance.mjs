@@ -38,6 +38,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { getEventListeners } from 'node:events';
 import { isDeepStrictEqual } from 'node:util';
+import vm from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
@@ -60,6 +61,19 @@ for (const [path, how] of [
   }
 }
 
+// The module's linear memory, which the bundle does not export: caught as
+// the glue instantiates it, so a test can see memory that a refused call
+// kept (#2276).
+let moduleMemory = null;
+{
+  const Instance = WebAssembly.Instance;
+  WebAssembly.Instance = function (module, imports) {
+    const instance = new Instance(module, imports);
+    moduleMemory ??= instance.exports.memory;
+    return instance;
+  };
+  WebAssembly.Instance.prototype = Instance.prototype;
+}
 const wasm = require(WASM);
 const suite = JSON.parse(readFileSync(SUITE, 'utf8'));
 
@@ -536,6 +550,8 @@ function withHandle(caseSpec, handle) {
     return wire(handle.findMessages(args.filter), `${current}: findMessages`);
   }
   if (op === 'variable') return wire(handle.variable(args.name), `${current}: variable`);
+  // A GRIB file's messages grouped into hypercubes (#2292), compared whole.
+  if (op === 'messageGroups') return wire(handle.messageGroups(), `${current}: messageGroups`);
   // A BUFR file's reports and points (#1997), on the full entry, each
   // compared whole.
   if (op === 'reportMessages') return wire(handle.reportMessages(), `${current}: reportMessages`);
@@ -827,8 +843,9 @@ for (const entry of suite.cases) {
 
 // Each of the suite's `wrong_addressing` cases was checked for its names: four
 // more on a build that reads BUFR, whose message and decode calls refuse a file
-// of reports, and whose report and points calls refuse a message stream.
-const wantWrongAddressing = READS_BUFR ? 12 : 8;
+// of reports, and whose report and points calls refuse a message stream. One
+// is `messageGroups` on a NetCDF file (#2292).
+const wantWrongAddressing = READS_BUFR ? 13 : 9;
 if (wrongAddressingCases !== wantWrongAddressing) {
   failures += 1;
   console.error(
@@ -852,6 +869,9 @@ if (typeof wasm.openStore === 'function' && !READS_BUFR) {
   }
 }
 
+// The suite's `messageGroups` cases (#2292).
+const MESSAGE_GROUPS_CASES = 4;
+
 // The ops that moved into the suite from files of their own (#1683), each with
 // its exact count, so a case that stops reaching this binding is noticed.
 for (const [op, want] of [
@@ -859,6 +879,7 @@ for (const [op, want] of [
   ['vectorMismatch', 41],
   ['findMessages', 29],
   ['variable', 10],
+  ['messageGroups', MESSAGE_GROUPS_CASES],
 ]) {
   if ((reached.get(op) ?? 0) !== want) {
     failures += 1;
@@ -1436,16 +1457,15 @@ let combinedCount = 0;
       }
     }
     // An exception the caller's own getter throws while the arguments are
-    // read is thrown, not turned into a rejection.
-    // On a handle of its own, never freed: the throw unwinds through wasm
-    // with the handle still borrowed, and `free()` then refuses it, as it
-    // does after the synchronous call (a separate defect).
+    // read is thrown, not turned into a rejection, and the handle is not
+    // left borrowed: `free()` afterwards succeeds (#2280).
     {
       const mine = new Error('my getter');
       const own = wasm.open(read('crates/fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2'));
       const threw = thrownBy(() => own.decodeAsync(0, { get dtype() { throw mine; } }));
       if (threw !== mine) lines.push(`a throwing getter: the twin threw ${String(threw)}`);
-      own.close();
+      const freed = thrownBy(() => own.free());
+      if (freed !== undefined) lines.push(`a throwing getter: free() afterwards threw ${freed?.message}`);
     }
     // A parameter wasm-bindgen converts itself comes before the signal: a
     // freed field throws, synchronously, even with an aborted signal. The
@@ -1459,17 +1479,30 @@ let combinedCount = 0;
         const { err } = await settled(promise);
         lines.push(`warpAsync on a freed field did not throw; it settled with ${String(err)}`);
       }
-      // The same for an object that is not a field, and a `levels` that
-      // cannot be copied: the twin throws what its synchronous call throws.
+      // The same for an object that is not a field, and a number argument
+      // that can't be converted: the twin throws what its synchronous call
+      // throws.
       for (const [name, sync, twin] of [
         ['warp({})', () => grib.warp({}), () => grib.warpAsync({}, null, { signal: AbortSignal.abort('stop') })],
-        ['contours(field, undefined)', () => grib.contours(field, undefined), () => grib.contoursAsync(field, undefined)],
         ['decode(1n)', () => grib.decode(1n), () => grib.decodeAsync(1n, null, { signal: AbortSignal.abort('stop') })],
       ]) {
         const want = thrownBy(sync);
         const got = thrownBy(twin);
         if (want === undefined || got?.message !== want.message) {
           lines.push(`${name}: the twin threw ${got?.message}, the synchronous call ${want?.message}`);
+        }
+      }
+      // `levels` is the twin's own to read (#2276): one it can't read is a
+      // refusal, so the twin rejects, with what the synchronous call throws.
+      {
+        const want = thrownBy(() => grib.contours(field, undefined));
+        let promise;
+        const threw = thrownBy(() => (promise = grib.contoursAsync(field, undefined)));
+        const { err } = threw === undefined ? await settled(promise) : {};
+        if (threw !== undefined || want === undefined || err?.message !== want.message) {
+          lines.push(
+            `contoursAsync(field, undefined): threw ${threw?.message}, rejected with ${err?.message}, not ${want?.message}`,
+          );
         }
       }
     }
@@ -1481,6 +1514,407 @@ let combinedCount = 0;
     grib.free();
     netcdf.free();
     winds.free();
+  }
+  if (lines.length) {
+    failures += 1;
+    console.error(`FAIL ${current}`);
+    for (const line of lines) console.error(`       ${line}`);
+  }
+}
+
+// The numeric array arguments (#2276): `levels` and every `bytes`. Each is
+// read by this binding rather than by wasm-bindgen's glue, which allocated
+// whatever `length` the value claimed and trapped with `unreachable` on
+// `{ length: -1 }` or `{ length: 1e12 }`. A length that is no whole number of
+// elements, one linear memory cannot hold, or a value that is no array, is
+// refused with `invalid_option`: thrown by the synchronous call, rejected by
+// its twin with the same error. So is a BigInt or Symbol element, and, for
+// `levels`, more than `MAX_CONTOUR_LEVELS` (2^20). An exception the caller's
+// own getter throws while the value is read is thrown unchanged by both
+// (#2280). The module answers as before afterwards, and
+// every array the glue read (a plain array, another typed array, an
+// array-like, a typed array from another realm) still reads the same.
+{
+  current = 'numeric array arguments (#2276)';
+  const lines = [];
+  const read = (path) => new Uint8Array(readFileSync(join(repoRoot, path)));
+  const gribBytes = read('crates/fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2');
+  const grib = wasm.open(gribBytes);
+  const thrownBy = (call) => {
+    try {
+      call();
+    } catch (e) {
+      return e;
+    }
+    return undefined;
+  };
+  const hostile = [
+    ['{ length: -1 }', { length: -1 }],
+    ['{ length: 1e12 }', { length: 1e12 }],
+    ['{ length: 2 ** 31 }', { length: 2 ** 31 }],
+    ['{ length: 2 ** 32 }', { length: 2 ** 32 }],
+    ['{ length: 2 ** 53 }', { length: 2 ** 53 }],
+    ['{ length: 1.5 }', { length: 1.5 }],
+    ['{ length: NaN }', { length: NaN }],
+    ['{ length: "3" }', { length: '3' }],
+    ['a number', 5],
+    ['a string', '280'],
+    ['null', null],
+    ['undefined', undefined],
+    ['a Set', new Set([280])],
+    ['a DataView', new DataView(new ArrayBuffer(8))],
+    ['a BigInt64Array', new BigInt64Array(1)],
+    ['an array holding a BigInt', [280, 1n]],
+    ['an array holding a Symbol', [Symbol('x')]],
+  ];
+  const noLength = new Error('no length');
+  const noElement = new Error('no element');
+  const throwing = [
+    ['a length that throws', { get length() { throw noLength; } }, (e) => e === noLength],
+    ['an element that throws', { length: 1, get 0() { throw noElement; } }, (e) => e === noElement],
+    ['a valueOf that throws', [{ valueOf() { throw noElement; } }], (e) => e === noElement],
+  ];
+  const refusedLike = (e) => e?.name === 'FieldglassError' && e.code === 'invalid_option';
+  try {
+    const field = grib.decode(0);
+    const levels = Float64Array.of(270, 280, 290);
+    const want = {
+      contours: JSON.stringify(grib.contours(field, levels)),
+      contoursLonLat: JSON.stringify(grib.contoursLonLat(field, levels)),
+    };
+    for (const [label, bad] of hostile) {
+      for (const name of ['contours', 'contoursLonLat']) {
+        const sync = thrownBy(() => grib[name](field, bad));
+        if (!refusedLike(sync)) {
+          lines.push(`${name}(${label}) threw ${sync?.name} ${sync?.code} ${sync?.message}, not invalid_option`);
+        }
+        let promise;
+        const threw = thrownBy(() => (promise = grib[`${name}Async`](field, bad)));
+        if (threw !== undefined) {
+          lines.push(`${name}Async(${label}) threw ${threw?.name} ${threw?.message} rather than rejected`);
+          continue;
+        }
+        let err;
+        try {
+          await promise;
+        } catch (e) {
+          err = e;
+        }
+        if (!refusedLike(err) || err.message !== sync?.message) {
+          lines.push(`${name}Async(${label}) rejected with ${err?.code} ${err?.message}, not what ${name} threw`);
+        }
+      }
+    }
+    for (const [label, bad, isIt] of throwing) {
+      for (const name of ['contours', 'contoursLonLat', 'contoursAsync', 'contoursLonLatAsync']) {
+        const e = thrownBy(() => grib[name](field, bad));
+        if (!isIt(e)) lines.push(`${name}(${label}) threw ${e?.name} ${e?.message}, not the exception it raised`);
+      }
+    }
+    // An element whose getter calls back into the module and grows its
+    // memory: `set` would then drop the elements after it in silence.
+    {
+      const growing = {
+        length: 3,
+        0: 270,
+        get 1() {
+          thrownBy(() => wasm.open(new Uint8Array(256 << 20)));
+          return 280;
+        },
+        2: 290,
+      };
+      const e = thrownBy(() => grib.contours(field, growing));
+      if (!refusedLike(e)) lines.push(`contours over a getter that grows memory: ${e?.code ?? 'answered'}`);
+    }
+    // The refusal says what was wrong with the value.
+    {
+      const big = thrownBy(() => grib.contours(field, new BigInt64Array(1)));
+      if (!/holds BigInts/.test(big?.message)) lines.push(`contours(field, a BigInt64Array) said: ${big?.message}`);
+      const e = thrownBy(() => grib.contours(field, 5));
+      if (!/must be an array or a typed array, not number/.test(e?.message)) lines.push(`contours(field, 5) said: ${e?.message}`);
+    }
+    // An aborted signal rejects with its reason before `levels` is refused.
+    {
+      let err;
+      try {
+        await grib.contoursAsync(field, { length: -1 }, null, { signal: AbortSignal.abort('stop') });
+      } catch (e) {
+        err = e;
+      }
+      if (err !== 'stop') lines.push(`contoursAsync({ length: -1 }) on an aborted signal: ${err?.code ?? String(err)}`);
+    }
+    // More levels than `MAX_CONTOUR_LEVELS` is refused before any memory is
+    // reserved for them, a real typed array too, and the field frees after.
+    for (const [label, many] of [
+      ['{ length: 2 ** 20 + 1 }', { length: 2 ** 20 + 1 }],
+      ['{ length: 2 ** 27 }', { length: 2 ** 27 }],
+      ['a Float64Array(2 ** 20 + 1)', new Float64Array(2 ** 20 + 1)],
+      ['a Float64Array(2 ** 27)', new Float64Array(2 ** 27)],
+    ]) {
+      const own = grib.decode(0);
+      const before = moduleMemory.buffer.byteLength;
+      for (const name of ['contours', 'contoursLonLat']) {
+        const e = thrownBy(() => grib[name](own, many));
+        if (!refusedLike(e) || !/contour levels asked for/.test(e.message)) {
+          lines.push(`${name}(${label}) threw ${e?.name} ${e?.message}, not the level cap`);
+        }
+      }
+      let err;
+      try {
+        await grib.contoursAsync(own, many);
+      } catch (e) {
+        err = e;
+      }
+      if (!refusedLike(err)) lines.push(`contoursAsync(${label}) rejected with ${err?.message ?? err}`);
+      if (moduleMemory.buffer.byteLength !== before) lines.push(`contours(${label}) grew memory`);
+      const freed = thrownBy(() => own.free());
+      if (freed !== undefined) lines.push(`free() after contours(${label}): ${freed.message}`);
+    }
+    // A read that throws partway keeps none of the memory reserved for it:
+    // repeated, it grows linear memory at most once. 100 reads of 8 MB each
+    // are more than any free space earlier tests left.
+    {
+      const partway = { length: 1e6, get 0() { throw noElement; } };
+      thrownBy(() => grib.contours(field, partway));
+      const after = moduleMemory.buffer.byteLength;
+      for (let k = 0; k < 100; k++) {
+        if (thrownBy(() => grib.contours(field, partway)) !== noElement) lines.push('a throwing element was not thrown');
+      }
+      if (moduleMemory.buffer.byteLength !== after) {
+        lines.push(`100 throwing reads grew memory from ${after} to ${moduleMemory.buffer.byteLength} bytes`);
+      }
+    }
+    // Still answering, and every array the glue took still reads the same.
+    const other = vm.runInNewContext('Float64Array.of(270, 280, 290)');
+    for (const [label, same] of [
+      ['the same Float64Array', levels],
+      ['a plain array', [270, 280, 290]],
+      ['a Float32Array', Float32Array.of(270, 280, 290)],
+      ['an array-like', { 0: 270, 1: 280, 2: 290, length: 3 }],
+      ['a Float64Array from another realm', other],
+      // `set` copies a typed array's own elements, whatever `length` says.
+      ['a Float64Array whose length getter lies', new (class extends Float64Array {
+        get length() { return -1; }
+      })([270, 280, 290])],
+    ]) {
+      for (const name of ['contours', 'contoursLonLat']) {
+        const got = thrownBy(() => {
+          if (JSON.stringify(grib[name](field, same)) !== want[name]) throw new Error('answered differently');
+        });
+        if (got !== undefined) lines.push(`${name}(${label}) after the refusals: ${got?.message}`);
+        const twin = JSON.stringify(await grib[`${name}Async`](field, same));
+        if (twin !== want[name]) lines.push(`${name}Async(${label}) after the refusals answered differently`);
+      }
+    }
+    // An empty array still asks for the levels the color range chooses.
+    if (grib.contours(field, []).length === 0) lines.push('contours(field, []) chose no levels');
+    field.free();
+
+    // Every `bytes`: the same refusals, then the same answers.
+    const byteCalls = [
+      ['open', (b) => wasm.open(b)],
+      ['validateGrib2', (b) => wasm.validateGrib2(b)],
+      ['decodeDisplayPrefix', (b) => wasm.decodeDisplayPrefix(b)],
+      ['attachGrid', (b) => grib.attachGrid(b)],
+    ];
+    for (const [label, bad] of hostile) {
+      for (const [name, call] of byteCalls) {
+        const e = thrownBy(() => call(bad));
+        if (!refusedLike(e)) lines.push(`${name}(${label}) threw ${e?.name} ${e?.code} ${e?.message}, not invalid_option`);
+      }
+    }
+    for (const [label, bad, isIt] of throwing) {
+      for (const [name, call] of byteCalls) {
+        const e = thrownBy(() => call(bad));
+        if (!isIt(e)) lines.push(`${name}(${label}) threw ${e?.name} ${e?.message}, not the exception it raised`);
+      }
+    }
+    const fieldOf = (handle) => {
+      const f = handle.decode(0);
+      const seen = JSON.stringify([f.ni(), f.nj(), Array.from(f.values())]);
+      f.free();
+      return seen;
+    };
+    const opened = fieldOf(grib);
+    for (const [label, same] of [
+      ['a Uint8Array', gribBytes],
+      ['a Buffer', readFileSync(join(repoRoot, 'crates/fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2'))],
+      ['a plain array', Array.from(gribBytes)],
+      ['a Uint8Array from another realm', vm.runInNewContext('(b) => new Uint8Array(b)')(Array.from(gribBytes))],
+    ]) {
+      const handle = thrownBy(() => {
+        const h = wasm.open(same);
+        try {
+          if (fieldOf(h) !== opened) throw new Error('decoded differently');
+        } finally {
+          h.free();
+        }
+      });
+      if (handle !== undefined) lines.push(`open(${label}) after the refusals: ${handle?.message}`);
+    }
+    if (wasm.validateGrib2(Array.from(gribBytes)).length !== wasm.validateGrib2(gribBytes).length) {
+      lines.push('validateGrib2(a plain array) found differently');
+    }
+  } catch (e) {
+    lines.push(`threw ${e?.stack ?? e}`);
+  } finally {
+    grib.free();
+  }
+  if (lines.length) {
+    failures += 1;
+    console.error(`FAIL ${current}`);
+    for (const line of lines) console.error(`       ${line}`);
+  }
+}
+
+// A caller's own getter or proxy that throws while a method reads its
+// arguments (#2280). Its exception reaches the caller unchanged, from a twin
+// too, synchronously; and the handle and the fields the call was handed can
+// still be freed afterwards. Unguarded, the exception unwound past the
+// method's own frames and left wasm-bindgen's borrow of each in place, so
+// `free()` threw "attempted to take ownership of Rust value while it was
+// borrowed".
+{
+  current = "a caller's exception while arguments are read (#2280)";
+  const lines = [];
+  const read = (path) => new Uint8Array(readFileSync(join(repoRoot, path)));
+  const gribBytes = read('crates/fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2');
+  const ncBytes = read('crates/fieldglass-netcdf/tests/fixtures/ersst_v5_187001_cdf1.nc');
+  const boom = new Error('the caller threw');
+  const trap = new Proxy(
+    {},
+    {
+      get() {
+        throw boom;
+      },
+      ownKeys() {
+        throw boom;
+      },
+      getOwnPropertyDescriptor() {
+        throw boom;
+      },
+    },
+  );
+  // Each argument is tried two ways: a proxy that throws on any access, and
+  // a plain object whose getter for one key the argument reads throws, which
+  // serde-wasm-bindgen reaches past the checks before it.
+  const getterOn = (key) =>
+    Object.defineProperty({}, key, {
+      enumerable: true,
+      get() {
+        throw boom;
+      },
+    });
+  const both = (key) => [
+    ['a proxy', trap],
+    [`a getter for ${key}`, getterOn(key)],
+  ];
+  const thrownBy = (call) => {
+    try {
+      call();
+    } catch (e) {
+      return e;
+    }
+    return undefined;
+  };
+  const expectBoom = (name, call) => {
+    const e = thrownBy(call);
+    if (e !== boom) lines.push(`${name}: threw ${e?.name} ${e?.code} ${e?.message ?? e}, not the caller's exception`);
+  };
+  const freed = (name, ...objects) => {
+    for (const o of objects) {
+      const e = thrownBy(() => o.free());
+      if (e !== undefined) lines.push(`${name}: free() afterwards threw ${e?.message ?? e}`);
+    }
+  };
+  try {
+    const onGrib = [
+      ['decode options', 'dtype', (g, f, d, bad) => g.decode(0, bad)],
+      ['decodeAsync options', 'dtype', (g, f, d, bad) => g.decodeAsync(0, bad)],
+      ['decodeAsync asyncOptions', 'signal', (g, f, d, bad) => g.decodeAsync(0, null, bad)],
+      ['decodeDisplay options', 'dtype', (g, f, d, bad) => g.decodeDisplay(0, bad)],
+      ['decodeDisplayAsync options', 'dtype', (g, f, d, bad) => g.decodeDisplayAsync(0, bad)],
+      ['findMessages', 'abbreviation', (g, f, d, bad) => g.findMessages(bad)],
+      ['warp', 'width', (g, f, d, bad) => g.warp(f, bad)],
+      ['warpAsync', 'width', (g, f, d, bad) => g.warpAsync(f, bad)],
+      ['warpDisplay', 'width', (g, f, d, bad) => g.warpDisplay(d, bad)],
+      ['warpDisplayAsync', 'width', (g, f, d, bad) => g.warpDisplayAsync(d, bad)],
+      ['palette', 'colormap', (g, f, d, bad) => g.palette(f, bad)],
+      ['paletteDisplay fullStats', 'min', (g, f, d, bad) => g.paletteDisplay(d, bad, null)],
+      ['paletteDisplay options', 'colormap', (g, f, d, bad) => g.paletteDisplay(d, null, bad)],
+      ['render', 'colormap', (g, f, d, bad) => g.render(f, bad, null)],
+      ['renderAsync', 'colormap', (g, f, d, bad) => g.renderAsync(f, bad, null)],
+      ['renderDisplay fullStats', 'min', (g, f, d, bad) => g.renderDisplay(d, bad, null, null)],
+      ['renderDisplayAsync options', 'colormap', (g, f, d, bad) => g.renderDisplayAsync(d, null, bad, null)],
+      ['contours levels', 'length', (g, f, d, bad) => g.contours(f, bad)],
+      ['contours options', 'min', (g, f, d, bad) => g.contours(f, [], bad)],
+      ['contoursAsync levels', 'length', (g, f, d, bad) => g.contoursAsync(f, bad)],
+      ['contoursAsync options', 'min', (g, f, d, bad) => g.contoursAsync(f, [], bad)],
+      ['contoursLonLat options', 'min', (g, f, d, bad) => g.contoursLonLat(f, [], bad)],
+      ['contoursLonLatAsync asyncOptions', 'signal', (g, f, d, bad) => g.contoursLonLatAsync(f, [], null, bad)],
+      ['shaderValues', 'colormap', (g, f, d, bad) => g.shaderValues(f, bad)],
+      ['shaderMask', 'colormap', (g, f, d, bad) => g.shaderMask(f, bad)],
+      ['attachGrid', 'length', (g, f, d, bad) => g.attachGrid(bad)],
+      ['vectorsLonLat', 'u', (g, f, d, bad) => g.vectorsLonLat(bad)],
+      ['vectorsLonLatAsync', 'u', (g, f, d, bad) => g.vectorsLonLatAsync(bad)],
+      ['vectorsLonLatAsync asyncOptions', 'signal', (g, f, d, bad) => g.vectorsLonLatAsync({ u: 0, v: 0 }, bad)],
+    ];
+    for (const [name, key, call] of onGrib) {
+      for (const [how, bad] of both(key)) {
+        const g = wasm.open(gribBytes);
+        const f = g.decode(0);
+        const d = g.decodeDisplay(0);
+        expectBoom(`${name} (${how})`, () => call(g, f, d, bad));
+        freed(`${name} (${how})`, f, d, g);
+      }
+    }
+    const nc = wasm.open(ncBytes);
+    const sst = nc.variables()[0];
+    nc.free();
+    const held = (skip) =>
+      Object.fromEntries(sst.dims.filter((_, i) => !skip.includes(i)).map((dim) => [dim.name, { index: 0 }]));
+    const slice = { variable: sst.index, yDim: 2, xDim: 3, selection: held([2, 3]) };
+    const line = { variable: sst.index, alongDim: 3, selection: held([3]) };
+    for (const [name, key, call] of [
+      ['decodeSlice', 'variable', (h, bad) => h.decodeSlice(bad)],
+      ['decodeSlice options', 'dtype', (h, bad) => h.decodeSlice(slice, bad)],
+      ['decodeSliceAsync', 'variable', (h, bad) => h.decodeSliceAsync(bad)],
+      ['decodeLine', 'variable', (h, bad) => h.decodeLine(bad)],
+      ['decodeLineAsync asyncOptions', 'signal', (h, bad) => h.decodeLineAsync(line, null, bad)],
+    ]) {
+      for (const [how, bad] of both(key)) {
+        const h = wasm.open(ncBytes);
+        expectBoom(`${name} (${how})`, () => call(h, bad));
+        freed(`${name} (${how})`, h);
+      }
+    }
+    if (READS_BUFR) {
+      const bufrBytes = read('crates/fieldglass-bufr/tests/fixtures/synop_compressed.bufr');
+      for (const [name, key, call] of [
+        ['points', 'element', (h, bad) => h.points(bad)],
+        ['pointsAsync', 'element', (h, bad) => h.pointsAsync(bad)],
+        ['reportAsync asyncOptions', 'signal', (h, bad) => h.reportAsync(0, 0, bad)],
+      ]) {
+        for (const [how, bad] of both(key)) {
+          const h = wasm.open(bufrBytes);
+          expectBoom(`${name} (${how})`, () => call(h, bad));
+          freed(`${name} (${how})`, h);
+        }
+      }
+    }
+    // Functions on no handle: nothing is borrowed, but the exception is the
+    // caller's all the same.
+    for (const [name, key, call] of [
+      ['open', 'length', (bad) => wasm.open(bad)],
+      ['validateGrib2', 'length', (bad) => wasm.validateGrib2(bad)],
+      ['decodeDisplayPrefix bytes', 'length', (bad) => wasm.decodeDisplayPrefix(bad)],
+      ['decodeDisplayPrefix options', 'dtype', (bad) => wasm.decodeDisplayPrefix(gribBytes, bad)],
+      ['defaultPalette', 'units', (bad) => wasm.defaultPalette(bad)],
+    ]) {
+      for (const [how, bad] of both(key)) expectBoom(`${name} (${how})`, () => call(bad));
+    }
+  } catch (e) {
+    lines.push(`threw ${e?.stack ?? e}`);
   }
   if (lines.length) {
     failures += 1;

@@ -487,6 +487,10 @@ export interface PanelSubject {
   drawn?(): { field: GridField; label: string; units: string | null } | null;
   /** What a list of maps names this one by: its file's name (#1070). */
   mapName?(): string;
+  /** The message or variable a `ready` or `rerenderRequest` draws, once
+   *  `render` has taken it in (#2293): a pick of the field an editor opens
+   *  on, while it is drawn, lets that draw finish rather than stop it. */
+  target?(req: RenderRequest): unknown;
   /** The arrows of a u/v pair. A GRIB panel's only. */
   vectors?(reader: Handle, req: VectorRequest, signal: AbortSignal): Promise<VectorResultReply>;
   /** The line through a probed cell. A slice panel's only. */

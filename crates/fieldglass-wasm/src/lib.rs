@@ -69,6 +69,7 @@ use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
+mod array_args;
 mod async_calls;
 
 #[cfg(feature = "fetchplan")]
@@ -223,6 +224,64 @@ fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
         .map_err(|e| js_sys::Error::new(&e.to_string()).into())
 }
 
+/// Why a caller's argument could not be read (#2280).
+pub(crate) enum ReadError {
+    /// The argument is refused: the error a synchronous call throws and an
+    /// `*Async` twin rejects with.
+    Refused(JsValue),
+    /// The caller's own getter or proxy threw this while the argument was
+    /// read. Thrown to the caller unchanged, by a twin too.
+    Thrown(JsValue),
+}
+
+impl From<JsValue> for ReadError {
+    fn from(e: JsValue) -> Self {
+        Self::Refused(e)
+    }
+}
+
+impl From<ReadError> for JsValue {
+    fn from(e: ReadError) -> Self {
+        match e {
+            ReadError::Refused(e) | ReadError::Thrown(e) => e,
+        }
+    }
+}
+
+/// Run `read`, which reads a caller's JavaScript objects, so that an
+/// exception their own getter or proxy throws comes back as
+/// [`ReadError::Thrown`] (#2280).
+///
+/// Unguarded, such an exception unwinds through every wasm frame up to the
+/// exported method, skipping its epilogue, so the borrow wasm-bindgen took of
+/// the handle (`&self`) or of a field handed in is never released, and a later
+/// `free()` on it throws. Here `read` runs as a JavaScript function called
+/// through a `catch` import: the exception unwinds only `read`'s own frames,
+/// and the method returns it as an ordinary `Err`, releasing the borrow on
+/// the way out. An error `read` returns is a refusal.
+///
+/// Inside `read`, a `catch` import whose error may be the caller's exception
+/// rethrows it (`wasm_bindgen::throw_val`) rather than returning it.
+pub(crate) fn guarded<T: 'static>(
+    read: impl FnOnce() -> Result<T, JsValue> + 'static,
+) -> Result<T, ReadError> {
+    let slot = Rc::new(RefCell::new(None));
+    let sink = Rc::clone(&slot);
+    let run = Closure::once(move || {
+        let answer = read();
+        *sink.borrow_mut() = Some(answer);
+    });
+    run.as_ref()
+        .unchecked_ref::<js_sys::Function>()
+        .call0(&JsValue::UNDEFINED)
+        .map_err(ReadError::Thrown)?;
+    // `call0` returned normally, so `read` ran to its end and filled the slot.
+    let answer = slot.borrow_mut().take();
+    answer
+        .unwrap_or_else(|| Err(js_sys::Error::new("an argument was not read").into()))
+        .map_err(ReadError::Refused)
+}
+
 #[wasm_bindgen]
 extern "C" {
     /// `Object.prototype.toString.call(value)`: `[object ArrayBuffer]`,
@@ -249,12 +308,18 @@ extern "C" {
 /// which no `SharedArrayBuffer` passes at all where the page is not
 /// cross-origin isolated, since the global is absent there. `Array.isArray` and
 /// `ArrayBuffer.isView` hold across realms already (#1242).
+///
+/// Called only inside [`guarded`]: an exception from the value's own
+/// `Symbol.toStringTag` getter or proxy is rethrown, to reach the caller as
+/// [`ReadError::Thrown`].
 fn refuse_non_object(value: &JsValue, what: &str) -> Result<(), JsValue> {
     if !value.is_object()
         || js_sys::Array::is_array(value)
         || js_sys::ArrayBuffer::is_view(value)
         || matches!(
-            object_brand(value)?.as_str(),
+            object_brand(value)
+                .unwrap_or_else(|e| wasm_bindgen::throw_val(e))
+                .as_str(),
             "[object ArrayBuffer]" | "[object SharedArrayBuffer]"
         )
     {
@@ -273,11 +338,16 @@ fn refuse_non_object(value: &JsValue, what: &str) -> Result<(), JsValue> {
 ///
 /// Shared by the planner's arguments and the Zarr window's (#1081, #1083).
 #[cfg(any(feature = "fetchplan", feature = "zarr", feature = "bufr"))]
-fn strict<T: serde::de::DeserializeOwned>(value: JsValue, what: &str) -> Result<T, JsValue> {
-    refuse_non_object(&value, what)?;
-    let json: serde_json::Value =
-        serde_wasm_bindgen::from_value(value).map_err(|e| unreadable(what, &e))?;
-    serde_json::from_value(json).map_err(|e| unreadable(what, &e))
+fn strict<T: serde::de::DeserializeOwned + 'static>(
+    value: JsValue,
+    what: &'static str,
+) -> Result<T, ReadError> {
+    guarded(move || {
+        refuse_non_object(&value, what)?;
+        let json: serde_json::Value =
+            serde_wasm_bindgen::from_value(value).map_err(|e| unreadable(what, &e))?;
+        serde_json::from_value(json).map_err(|e| unreadable(what, &e))
+    })
 }
 
 /// Read a slice or line request (#1073), refusing a key it does not take.
@@ -288,20 +358,22 @@ fn strict<T: serde::de::DeserializeOwned>(value: JsValue, what: &str) -> Result<
 /// serde-wasm-bindgen then reads the object and refuses one missing a field.
 /// The 0.6 `sliceIndices` is refused here, naming the `selection` that
 /// replaced it (#1075).
-fn request<T: serde::de::DeserializeOwned + Fields>(
+fn request<T: serde::de::DeserializeOwned + Fields + 'static>(
     value: JsValue,
-    what: &str,
-) -> Result<T, JsValue> {
-    refuse_non_object(&value, what)?;
-    let object: &js_sys::Object = value.unchecked_ref();
-    let keys = js_sys::Object::keys(object);
-    for key in keys.iter() {
-        let key = key.as_string().unwrap_or_default();
-        if !T::FIELDS.contains(&key.as_str()) {
-            return Err(throw(fieldglass::Error::unknown_option(&key, T::FIELDS)));
+    what: &'static str,
+) -> Result<T, ReadError> {
+    guarded(move || {
+        refuse_non_object(&value, what)?;
+        let object: &js_sys::Object = value.unchecked_ref();
+        let keys = js_sys::Object::keys(object);
+        for key in keys.iter() {
+            let key = key.as_string().unwrap_or_default();
+            if !T::FIELDS.contains(&key.as_str()) {
+                return Err(throw(fieldglass::Error::unknown_option(&key, T::FIELDS)));
+            }
         }
-    }
-    serde_wasm_bindgen::from_value(value).map_err(|e| unreadable(what, &e))
+        serde_wasm_bindgen::from_value(value).map_err(|e| unreadable(what, &e))
+    })
 }
 
 /// The keys a request object may hold, for [`request`]. Spelt as the wire
@@ -368,9 +440,9 @@ impl Fields for DisplayDecodeOptions {
 
 /// Read an options object, `undefined` and `null` being the defaults,
 /// refusing a key the type does not take by [`request`]'s check.
-fn strict_options<T: serde::de::DeserializeOwned + Default + Fields>(
+fn strict_options<T: serde::de::DeserializeOwned + Default + Fields + 'static>(
     value: JsValue,
-) -> Result<T, JsValue> {
+) -> Result<T, ReadError> {
     if value.is_undefined() || value.is_null() {
         return Ok(T::default());
     }
@@ -426,9 +498,10 @@ fn closed(what: &str) -> JsValue {
 /// edition there. The Node addon's `validateGrib2`.
 #[wasm_bindgen(js_name = validateGrib2, unchecked_return_type = "Finding[]")]
 pub fn validate_grib2(
-    #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: &[u8],
+    #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
 ) -> Result<JsValue, JsValue> {
-    to_js(&fieldglass::validate_grib2(bytes.to_vec()).map_err(throw)?)
+    let bytes = array_args::byte_array(&bytes, "bytes")?;
+    to_js(&fieldglass::validate_grib2(bytes).map_err(throw)?)
 }
 
 /// Every rule a finding can cite, by `id`, each once: its title and the
@@ -642,11 +715,19 @@ impl Handle {
 /// Read the pair `vectorsLonLat` takes, `{ u, v, over?, spacing?,
 /// componentFrame? }`, refusing a key it does not take, at the top or in a
 /// slice (#2201). Each field is a message index or a slice, a slice read as
-/// `decodeSlice` reads one, its `selection` included.
-pub(crate) fn read_vector_pair(value: JsValue) -> Result<fieldglass::VectorPair, JsValue> {
+/// `decodeSlice` reads one, its `selection` included. Read [`guarded`]: an
+/// exception from the caller's own getter or proxy is [`ReadError::Thrown`]
+/// (#2280).
+pub(crate) fn read_vector_pair(value: JsValue) -> Result<fieldglass::VectorPair, ReadError> {
+    guarded(move || read_vector_pair_object(&value))
+}
+
+/// [`read_vector_pair`]'s reading, run inside [`guarded`]: a caller's
+/// exception is rethrown rather than returned.
+fn read_vector_pair_object(value: &JsValue) -> Result<fieldglass::VectorPair, JsValue> {
     const KEYS: &[&str] = &["u", "v", "over", "spacing", "componentFrame"];
     const WHAT: &str = "vector pair";
-    refuse_non_object(&value, WHAT)?;
+    refuse_non_object(value, WHAT)?;
     let object: &js_sys::Object = value.unchecked_ref();
     for key in js_sys::Object::keys(object).iter() {
         let key = key.as_string().unwrap_or_default();
@@ -654,7 +735,10 @@ pub(crate) fn read_vector_pair(value: JsValue) -> Result<fieldglass::VectorPair,
             return Err(throw(fieldglass::Error::unknown_option(&key, KEYS)));
         }
     }
-    let get = |key: &str| js_sys::Reflect::get(object, &JsValue::from_str(key));
+    let get = |key: &str| {
+        js_sys::Reflect::get(object, &JsValue::from_str(key))
+            .unwrap_or_else(|e| wasm_bindgen::throw_val(e))
+    };
     let absent = |v: &JsValue| v.is_undefined() || v.is_null();
     let field = |key: &str, v: JsValue| -> Result<fieldglass::GridField, JsValue> {
         if let Some(n) = v.as_f64() {
@@ -669,7 +753,13 @@ pub(crate) fn read_vector_pair(value: JsValue) -> Result<fieldglass::VectorPair,
             };
         }
         if v.is_object() {
-            return request::<SliceRequest>(v, "slice").map(fieldglass::GridField::slice);
+            // Its own guard's answer, passed on: a caller's exception is
+            // rethrown to this one's.
+            return match request::<SliceRequest>(v, "slice") {
+                Ok(slice) => Ok(fieldglass::GridField::slice(slice)),
+                Err(ReadError::Refused(e)) => Err(e),
+                Err(ReadError::Thrown(e)) => wasm_bindgen::throw_val(e),
+            };
         }
         Err(unreadable(
             WHAT,
@@ -679,16 +769,16 @@ pub(crate) fn read_vector_pair(value: JsValue) -> Result<fieldglass::VectorPair,
             ),
         ))
     };
-    let (u, v) = (get("u")?, get("v")?);
+    let (u, v) = (get("u"), get("v"));
     if absent(&u) || absent(&v) {
         return Err(unreadable(WHAT, &"it needs both `u` and `v`"));
     }
     let mut pair = fieldglass::VectorPair::new(field("u", u)?, field("v", v)?);
-    let over = get("over")?;
+    let over = get("over");
     if !absent(&over) {
         pair = pair.with_over(field("over", over)?);
     }
-    let spacing = get("spacing")?;
+    let spacing = get("spacing");
     if !absent(&spacing) {
         let spacing = spacing
             .as_f64()
@@ -698,7 +788,7 @@ pub(crate) fn read_vector_pair(value: JsValue) -> Result<fieldglass::VectorPair,
         let spacing = spacing as u32;
         pair = pair.with_spacing(spacing);
     }
-    let frame = get("componentFrame")?;
+    let frame = get("componentFrame");
     if !absent(&frame) {
         let name = frame
             .as_string()
@@ -711,22 +801,26 @@ pub(crate) fn read_vector_pair(value: JsValue) -> Result<fieldglass::VectorPair,
     Ok(pair)
 }
 
-// The `unchecked_param_type` on each numeric slice parameter (`open`,
-// `decodeDisplayPrefix`, `verifyEnvelope`, `contours`, `contoursLonLat`) keeps
-// the declared type the typed array it was. wasm-bindgen 0.2.130 declares such
-// a slice as `Uint8Array | number[]`, which the glue accepts, but the published
-// type does not widen (#1965), and `open` and `decodeDisplayPrefix` keep the
-// signature the Node addon shares (`tools/check_js_api.py`).
+// Each numeric array parameter (`open`, `validateGrib2`, `decodeDisplayPrefix`,
+// `attachGrid`, `verifyEnvelope`, `contours`, `contoursLonLat` and the two
+// contour twins) crosses as a `JsValue` and is read by `array_args`, which
+// refuses a length the module cannot allocate rather than trapping (#2276).
+// The `unchecked_param_type` keeps the declared type the typed array it was:
+// the published type does not widen (#1965), and `open` and
+// `decodeDisplayPrefix` keep the signature the Node addon shares
+// (`tools/check_js_api.py`).
 
 /// Open a container from its bytes. The format is detected from the bytes.
 ///
 /// The buffer is copied into linear memory; the caller may reuse or free its
-/// own immediately.
+/// own immediately. Throws `invalid_option` for `bytes` with no `length`
+/// that is a whole number, such as a number or `null`, or with a `length`
+/// memory can't hold (#2276).
 #[wasm_bindgen]
 pub fn open(
-    #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: &[u8],
+    #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
 ) -> Result<Handle, JsValue> {
-    let session = Session::open(bytes.to_vec()).map_err(throw)?;
+    let session = Session::open(array_args::byte_array(&bytes, "bytes")?).map_err(throw)?;
     Ok(Handle::new(session))
 }
 
@@ -757,11 +851,12 @@ pub fn open(
 /// Free the field when you are done.
 #[wasm_bindgen(js_name = decodeDisplayPrefix)]
 pub fn decode_display_prefix(
-    #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: &[u8],
+    #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
     #[wasm_bindgen(unchecked_optional_param_type = "DisplayDecodeOptions | null")] options: JsValue,
 ) -> Result<WasmDisplayField, JsValue> {
+    let bytes = array_args::byte_array(&bytes, "bytes")?;
     let options: DisplayDecodeOptions = strict_options(options)?;
-    let field = Session::decode_display_prefix(bytes.to_vec(), &options).map_err(throw)?;
+    let field = Session::decode_display_prefix(bytes, &options).map_err(throw)?;
     Ok(WasmDisplayField::new(field))
 }
 
@@ -975,11 +1070,13 @@ impl Handle {
     #[wasm_bindgen(js_name = attachGrid)]
     pub fn attach_grid(
         &self,
-        #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: &[u8],
+        #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
     ) -> Result<(), JsValue> {
+        // Read before the borrow: reading it runs the caller's JavaScript.
+        let bytes = array_args::byte_array(&bytes, "bytes")?;
         let mut session = self.session.borrow_mut();
         let session = session.as_mut().ok_or_else(|| closed("handle"))?;
-        session.attach_grid(bytes.to_vec()).map_err(throw)
+        session.attach_grid(bytes).map_err(throw)
     }
 
     /// Whether `u` and `v` are the two components of one vector, by the
@@ -1034,6 +1131,19 @@ impl Handle {
     ) -> Result<JsValue, JsValue> {
         let filter: MessageFilter = request(filter, "filter")?;
         to_js(&self.session()?.find_messages(&filter).map_err(throw)?)
+    }
+
+    /// The file's messages grouped into hypercubes (#2292): one group per
+    /// parameter and level type, with the levels, forecast steps, ensemble
+    /// members and reference times it holds as its dimensions, and each
+    /// message as a cell a page decodes by its index.
+    ///
+    /// Every message is in exactly one group. A message the rule cannot
+    /// place is a group of its own whose `notGrouped` says why. Nothing is
+    /// decoded. A variable container throws `wrong_addressing`.
+    #[wasm_bindgen(js_name = messageGroups, unchecked_return_type = "MessageGroup[]")]
+    pub fn message_groups(&self) -> Result<JsValue, JsValue> {
+        to_js(&self.session()?.message_groups().map_err(throw)?)
     }
 
     /// The variable called `name`, as `variables()` lists it (#1071): a
@@ -1381,15 +1491,19 @@ impl Handle {
     /// center?, scale? }`, the range half of the options `render` takes, so
     /// pass the same values and the isolines follow the colors (#1155). A
     /// range `render` would refuse throws the same `invalid_option`, with
-    /// `e.rangeRefusal`.
+    /// `e.rangeRefusal`. `invalid_option` too for a `levels` with no `length`
+    /// that is a whole number, such as a number or `null`, for one holding a
+    /// BigInt or a Symbol, and for more than 1,048,576 (2^20) levels, the
+    /// `fieldglass::MAX_CONTOUR_LEVELS` cap (#2276).
     #[wasm_bindgen(unchecked_return_type = "Isoline[]")]
     pub fn contours(
         &self,
         field: &WasmField,
-        #[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: &[f64],
+        #[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "ContourOptions | null")] options: JsValue,
     ) -> Result<JsValue, JsValue> {
-        self.contours_with(field, levels, &strict_options(options)?)
+        let levels = array_args::levels(&levels)?;
+        self.contours_with(field, &levels, &strict_options(options)?)
     }
 
     /// The isolines `contours` traces, at the same levels and for the same
@@ -1415,10 +1529,11 @@ impl Handle {
     pub fn contours_lon_lat(
         &self,
         field: &WasmField,
-        #[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: &[f64],
+        #[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: JsValue,
         #[wasm_bindgen(unchecked_optional_param_type = "ContourOptions | null")] options: JsValue,
     ) -> Result<JsValue, JsValue> {
-        self.contours_lon_lat_with(field, levels, &strict_options(options)?)
+        let levels = array_args::levels(&levels)?;
+        self.contours_lon_lat_with(field, &levels, &strict_options(options)?)
     }
 
     /// Arrows from two fields, placed on the Earth (#2201): the browser's
@@ -1563,18 +1678,20 @@ fn palette_object(
 
 /// The full field's `Stats` a display drawing call takes, as a page passes it
 /// back from `field.stats()`: `null` or `undefined` is none.
-fn full_stats_from_js(value: JsValue) -> Result<Option<Stats>, JsValue> {
+fn full_stats_from_js(value: JsValue) -> Result<Option<Stats>, ReadError> {
     if value.is_undefined() || value.is_null() {
         return Ok(None);
     }
-    refuse_non_object(&value, "full-field stats")?;
-    serde_wasm_bindgen::from_value(value)
-        .map(Some)
-        .map_err(|e| {
-            throw(fieldglass::Error::invalid_option(format!(
-                "could not read the full-field stats: {e}"
-            )))
-        })
+    guarded(move || {
+        refuse_non_object(&value, "full-field stats")?;
+        serde_wasm_bindgen::from_value(value)
+            .map(Some)
+            .map_err(|e| {
+                throw(fieldglass::Error::invalid_option(format!(
+                    "could not read the full-field stats: {e}"
+                )))
+            })
+    })
 }
 
 /// One decoded field, owned by the caller. `FieldHandle` in JavaScript.

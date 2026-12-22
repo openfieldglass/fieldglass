@@ -262,7 +262,9 @@ suite("Views survive a window reload (#1065)", function () {
     );
     const editor = await open();
     const first = await editor.waitSent(drawnOrRefused, 0, "the editor's first answer");
-    assert.strictEqual(first.choose, true, "a file of many messages opens on its list");
+    // A file of many messages opens drawing its first (#2293).
+    assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
+    assert.strictEqual(first.messageIndex, 0);
     const from = editor.sent.length;
     await editor.drive([{ selector: `#inventory button.inv-draw[data-message-index="2"]`, click: true }]);
     await editor.waitSent(isType("gridReady"), from, "message 2 drawn");
@@ -332,7 +334,8 @@ suite("Views survive a window reload (#1065)", function () {
     );
     const editor = await open();
     const first = await editor.waitSent(drawnOrRefused, 0, "the editor's first answer");
-    assert.strictEqual(first.choose, true, "a file of many variables opens on its list");
+    // A file of many variables opens drawing its first (#2293).
+    assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
     const native = (await import("../../native")).loadNative();
     assert.ok(native, "native binding required");
     const u = native.open(fs.readFileSync(file)).variables().find((v) => v.name === "u");
@@ -551,10 +554,9 @@ suite("Views survive a window reload (#1065)", function () {
       () => vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), "fieldglass.viewer"),
       "editor",
     );
-    await editor.waitSent(drawnOrRefused, 0, "the editor's first answer");
-    let from = editor.sent.length;
-    await editor.drive([{ selector: `#inventory button.inv-draw[data-message-index="0"]`, click: true }]);
-    await editor.waitSent(isType("gridReady"), from, "message 0 drawn");
+    // The editor opens drawing message 0, its first (#2293).
+    const firstDrawn = await editor.waitSent(drawnOrRefused, 0, "the editor's first answer");
+    assert.strictEqual(firstDrawn.messageIndex, 0, "message 0 drawn");
     await settle(editor);
     // The next map is still being drawn: the pick of message 2 is asked
     // for, and its render waits until the test lets it go.
@@ -594,10 +596,10 @@ suite("Views survive a window reload (#1065)", function () {
       () => vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), "fieldglass.viewer"),
       "editor",
     );
-    await editor.waitSent(drawnOrRefused, 0, "the editor's first answer");
+    // The editor opens drawing message 0, its first (#2293).
+    const firstDrawn = await editor.waitSent(drawnOrRefused, 0, "the editor's first answer");
+    assert.strictEqual(firstDrawn.messageIndex, 0, "message 0 drawn");
     let from = editor.sent.length;
-    await editor.drive([{ selector: `#inventory button.inv-draw[data-message-index="0"]`, click: true }]);
-    await editor.waitSent(isType("gridReady"), from, "message 0 drawn");
     await settle(editor);
     const off = p.offThread;
     const run = off.run.bind(off);

@@ -22,7 +22,7 @@ import type { FieldglassEditorProvider } from "../../provider";
 import { combinedInUnitsOfA } from "../../compare-views";
 import type { FieldSummary } from "../../native";
 import { composeMapLabel, composeMapSummary } from "../../webview/render-panel/shared";
-import { classicNetcdf, extensionPath, isType, type Msg, openReal, provider, type RealPanel } from "./real-panel";
+import { classicNetcdf, extensionPath, holdCalls, isType, type Msg, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
 import { openAnimated, openFilePage, pageHasFocus } from "./themed-panel";
 import type { ThemeState } from "./theme-probe";
 
@@ -103,10 +103,8 @@ suite("A keyboard and a screen reader reach everything (#1059)", function () {
     const opened = await openFile(p, "two.grib2", Buffer.concat([field(0, 270), field(2, 5)]));
     const { panel } = opened;
     try {
-      await panel.waitSent(drawnOrRefused, 0, "the first answer");
-      const from = panel.sent.length;
-      await panel.drive([{ selector: '#inventory button.inv-draw[data-message-index="0"]', click: true }]);
-      const drawn = await panel.waitSent(drawnOrRefused, from, "message 0 drawn");
+      // The editor opens drawing message 0, its first (#2293).
+      const drawn = await panel.waitSent(drawnOrRefused, 0, "message 0 drawn");
       assert.strictEqual(drawn.type, "gridReady", `${drawn.error ?? ""}`);
       // A warped map, which has the zoom buttons and the bounds; then the
       // fields that show only while their toggle is on.
@@ -368,16 +366,20 @@ suite("A keyboard and a screen reader reach everything (#1059)", function () {
   test("a map with nothing drawn says so, and the summary follows the field the list draws", async () => {
     const p = await provider();
     // Temperature and potential temperature in K, and a lapse rate in K m-1.
+    // The first field's draw on open (#2293) is held, so nothing is drawn yet.
+    const hold = holdCalls(p, ["renderGrid"]);
     const opened = await openFile(p, "pick.grib2", Buffer.concat([field(0, 270), field(2, 5), field(8, 1)]));
     const { panel } = opened;
     try {
-      await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      await waitUntil(() => (hold.held() >= 1 ? true : undefined), "the first field's draw held");
       let state = await panel.theme({ dom: { canvas: "#canvas", summary: "#map-summary" } });
       assert.strictEqual(state.dom.canvas?.attrs["aria-label"], "Map: nothing drawn");
       assert.strictEqual(state.dom.summary?.text, "");
       const from = panel.sent.length;
       await panel.drive([{ selector: '#inventory button.inv-draw[data-message-index="1"]', click: true }]);
-      const drawn = await panel.waitSent(drawnOrRefused, from, "message 1 drawn");
+      await waitUntil(() => (hold.held() >= 2 ? true : undefined), "message 1's draw asked for");
+      hold.release();
+      const drawn = await panel.waitSent((m: Msg) => drawnOrRefused(m) && m.canceled !== true, from, "message 1 drawn");
       assert.strictEqual(drawn.type, "gridReady", `${drawn.error ?? ""}`);
       state = await panel.theme({ dom: { canvas: "#canvas", summary: "#map-summary" } });
       assert.strictEqual(state.dom.canvas?.attrs["aria-label"], `Map of ${drawn.titleLine}`);
@@ -413,6 +415,7 @@ suite("A keyboard and a screen reader reach everything (#1059)", function () {
       const mixed = (await panel.theme({ dom: { summary: "#map-summary" } })).dom.summary?.text ?? "";
       assert.match(mixed, /^All [\d,]+ grid points with a value are \u2212?[\d.]+\.$/, `K less K m-1 is said in no unit: ${mixed}`);
     } finally {
+      hold.release();
       await opened.close();
     }
   });

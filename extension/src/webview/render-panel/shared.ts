@@ -78,6 +78,176 @@ export interface PanelPageData {
   /** What the page starts from when it has no view of its own: the user's
    *  settings (#1062). */
   defaults: MapDefaults | null;
+  /** The editor's GRIB groups (#2293), the rows of its list, which the
+   *  page's sliders step through; `null` for any other page, and for a file
+   *  the reader could not group. */
+  groups: PageGroup[] | null;
+  /** Set on the editor's page of a file of many fields that opens drawing
+   *  its first (#2293): the page's saved view, after a window reload, names
+   *  the field to draw instead. */
+  opening: boolean;
+}
+
+/** A GRIB group as the editor's page holds it (#2292, #2293): Rust's
+ *  `MessageGroup`, with what the sliders need. */
+export interface PageGroup {
+  id: string;
+  label: string;
+  /** What varies, in Rust's order (member, reference time, forecast,
+   *  level), each with its values in order. */
+  dimensions: Array<{ kind: string; values: Array<{ label: string; number: number | null; time: string | null }> }>;
+  /** The values every message shares, as `dimensions` states them. */
+  fixed: Array<{ kind: string; values: Array<{ label: string; number: number | null; time: string | null }> }>;
+  /** The messages, each at its position along every dimension. Only the
+   *  cells a message fills. */
+  cells: Array<{ message: number; at: number[]; validTime: string | null }>;
+}
+
+/** Where a message sits among the editor's groups. */
+export interface GroupPlace {
+  group: number;
+  cell: number;
+}
+
+/** Every message's group and cell, by message index. */
+export function groupPlaces(groups: readonly PageGroup[]): Map<number, GroupPlace> {
+  const out = new Map<number, GroupPlace>();
+  groups.forEach((g, group) => g.cells.forEach((c, cell) => out.set(c.message, { group, cell })));
+  return out;
+}
+
+/** The cell of `g` at `at`, or `undefined` for one no message fills. */
+export function cellAt(g: PageGroup, at: readonly number[]): PageGroup["cells"][number] | undefined {
+  const want = at.join(",");
+  return g.cells.find((c) => c.at.length === at.length && c.at.join(",") === want);
+}
+
+/** A dimension's name on its slider (#2293). A kind a later release adds is
+ *  named as it is. */
+export function groupDimensionName(kind: string): string {
+  switch (kind) {
+    case "level": return "Level";
+    case "forecast": return "Forecast";
+    case "member": return "Member";
+    case "reference_time": return "Run";
+    default: return kind;
+  }
+}
+
+/** A valid time as the slider says it: `2026-12-18 00:00 UTC`. A time that
+ *  does not read as one is shown as written. */
+export function validTimeText(rfc3339: string): string {
+  const t = new Date(rfc3339);
+  if (Number.isNaN(t.getTime())) return rfc3339;
+  const iso = t.toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+}
+
+/** What a group's slider says at position `pos` along dimension `dim`,
+ *  with the other sliders where `at` holds them (#2293): the value as Rust
+ *  words it (`850 hPa`, `member 7`); a forecast with the valid time of the
+ *  message there, which depends on the run; and `missing` where no message
+ *  fills the cell. Never an index. */
+export function groupStepText(g: PageGroup, dim: number, pos: number, at: readonly number[]): { text: string; missing: boolean } {
+  const d = g.dimensions.find((_, i) => i === dim);
+  const value = d?.values.find((_, i) => i === pos);
+  if (!d || !value) return { text: "", missing: true };
+  const cell = cellAt(g, moved(at, dim, pos));
+  const valid = d.kind === "forecast" && cell?.validTime ? ` · ${validTimeText(cell.validTime)}` : "";
+  return cell ? { text: value.label + valid, missing: false } : { text: `${value.label} · missing`, missing: true };
+}
+
+/** Which positions along `dim` a message fills, with the other sliders
+ *  where `at` holds them: the slider marks the rest as missing (#2293). */
+export function groupPresence(g: PageGroup, dim: number, at: readonly number[]): boolean[] {
+  const d = g.dimensions.find((_, i) => i === dim);
+  if (!d) return [];
+  return d.values.map((_, pos) => cellAt(g, moved(at, dim, pos)) !== undefined);
+}
+
+/** `at` with position `dim` moved to `pos`. */
+function moved(at: readonly number[], dim: number, pos: number): number[] {
+  return at.map((v, i) => (i === dim ? pos : v));
+}
+
+/** One value of a group's dimension, as two groups can share it: a level,
+ *  forecast or member by its number, a run by its time. `null` for a value
+ *  with neither, which matches nothing. */
+function valueKey(kind: string, v: { number: number | null; time: string | null }): string | null {
+  if (v.time !== null) return `${kind}:t:${v.time}`;
+  if (v.number !== null) return `${kind}:n:${v.number}`;
+  return null;
+}
+
+type GroupValueOf = PageGroup["dimensions"][number]["values"][number];
+
+/** Whether two groups' values are one value. By number or time; a level by
+ *  its label as well, since a layer's number is only its first surface
+ *  (0–1000 m and 0–6000 m above ground are both 0), and Rust words a level
+ *  the same in every group of a file. Any other kind by its label as well
+ *  only where the number alone is `ambiguous`: a forecast's label words a
+ *  statistic ("18–24h average"), which a map at +24h still steps with. */
+function sameValue(kind: string, a: GroupValueOf, b: GroupValueOf, ambiguous: boolean): boolean {
+  const key = valueKey(kind, a);
+  return key !== null && key === valueKey(kind, b) && (!(ambiguous || kind === "level") || a.label === b.label);
+}
+
+/** Whether more than one of `values` has `value`'s number or time. */
+function sharesKey(kind: string, values: readonly GroupValueOf[], value: GroupValueOf): boolean {
+  const key = valueKey(kind, value);
+  return values.filter((v) => valueKey(kind, v) === key).length > 1;
+}
+
+/** The message a picked u or v component moves to when the map steps from
+ *  message `from` to `to` in one group (#2293): the message of the
+ *  component's own group at the component's position, with each dimension
+ *  the step moved set to the value stepped to. What moved is read from the
+ *  map's own positions, never from values, so two layers that share a first
+ *  surface are still a step. The value is found in the component's group by
+ *  `sameValue`, and must be found exactly once. `undefined` when the
+ *  component is in no group, the step moved a value the component's group
+ *  does not have, or its group has no message there. Then the caller hides
+ *  the arrows and says so, rather than keep a pair at another step. */
+export function followStep(
+  groups: readonly PageGroup[],
+  places: ReadonlyMap<number, GroupPlace>,
+  from: number,
+  to: number,
+  component: number,
+): number | undefined {
+  const a = places.get(from);
+  const b = places.get(to);
+  const c = places.get(component);
+  if (!a || !b || !c || a.group !== b.group) return undefined;
+  const g = groups.find((_, i) => i === a.group);
+  const own = groups.find((_, i) => i === c.group);
+  const before = g?.cells.find((_, i) => i === a.cell);
+  const after = g?.cells.find((_, i) => i === b.cell);
+  const mine = own?.cells.find((_, i) => i === c.cell);
+  if (!g || !own || !before || !after || !mine) return undefined;
+  const at = [...mine.at];
+  for (const [i, d] of g.dimensions.entries()) {
+    const was = before.at.find((_, j) => j === i);
+    const now = after.at.find((_, j) => j === i);
+    if (was === now) continue;
+    const value = d.values.find((_, j) => j === now);
+    if (!value) return undefined;
+    const ambiguous = sharesKey(d.kind, d.values, value);
+    const dim = own.dimensions.findIndex((o) => o.kind === d.kind);
+    const theirs = own.dimensions.find((_, j) => j === dim);
+    if (theirs) {
+      const either = ambiguous || sharesKey(d.kind, theirs.values, value);
+      const hits = theirs.values.flatMap((v, j) => (sameValue(d.kind, v, value, either) ? [j] : []));
+      if (hits.length !== 1) return undefined;
+      at.splice(dim, 1, hits[0]);
+      continue;
+    }
+    // A value the component's group holds fixed must be the one stepped
+    // to: a step to a level its group does not have finds nothing.
+    const fixed = own.fixed.find((f) => f.kind === d.kind)?.values[0];
+    if (!fixed || !sameValue(d.kind, fixed, value, ambiguous)) return undefined;
+  }
+  return cellAt(own, at)?.message;
 }
 
 /** What a newly opened map starts from, from the user's settings (#1062):
@@ -148,6 +318,21 @@ export const OPEN_IN_NEW_PANEL_TITLE =
 /** The status while the editor waits for a field to be picked from its list
  *  (#1055): a file of many fields opens with nothing drawn. */
 export const PICK_FROM_LIST = "Pick a field from the list to draw it.";
+
+/** The Vectors row's line for a picked pair a group step left with no
+ *  message at the step (#2293): its arrows are hidden, not drawn from
+ *  another step. */
+export const NO_U_AT_STEP = "No U component at this step; arrows hidden.";
+export const NO_V_AT_STEP = "No V component at this step; arrows hidden.";
+export const NO_PAIR_AT_STEP = "No U or V component at this step; arrows hidden.";
+
+/** What the editor of a file with nothing to draw says (#2293): only
+ *  coordinates, or only variables this build can't read. The list says why
+ *  for each. */
+export const NOTHING_DRAWABLE = "Nothing in this file can be drawn. The list says why for each array.";
+
+/** The Variable picker's one entry on such a file, disabled (#2293, #1058). */
+export const NO_VARIABLE_ENTRY = "No variable can be drawn";
 
 /** The heading of a GRIB panel whose message is gone from its changed file,
  *  while it waits for one to be picked (#959). */

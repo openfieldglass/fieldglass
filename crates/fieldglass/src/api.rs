@@ -52,8 +52,8 @@ macro_rules! api_type {
     };
 }
 // The BUFR session's wire types (#1997) live with the calls that return them,
-// in a module behind the `bufr` feature, and take the same derives.
-#[cfg(feature = "bufr")]
+// in a module behind the `bufr` feature, and take the same derives, as do the
+// message groups' (#2292).
 pub(crate) use api_type;
 
 api_type! {

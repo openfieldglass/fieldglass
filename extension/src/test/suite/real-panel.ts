@@ -377,6 +377,28 @@ export interface PageState {
   /** The editor's list of the file's contents (#1055), `null` on a page
    *  without one. */
   inventory: InventoryState | null;
+  /** A GRIB group's sliders in the editor (#2293), `null` on a page without
+   *  them. `marks` holds one per value, `gone` where the group has no
+   *  message with the other sliders where they are. */
+  groupSteppers: {
+    shown: boolean;
+    label: string;
+    note: string;
+    sliders: Array<{
+      name: string;
+      value: number | null;
+      max: number | null;
+      valueText: string | null;
+      label: string | null;
+      text: string;
+      missing: boolean;
+      place: string;
+      /** The `::after` content of its position: "none" for no separator. */
+      placeAfter: string;
+      marks: Array<"here" | "gone">;
+      focused: boolean;
+    }>;
+  } | null;
 }
 
 /** A disabled control as a user and a screen reader meet it (#1058). */
@@ -408,7 +430,7 @@ export interface InventoryState {
     meta: string;
     /** The row's button, `null` for a row that can't be drawn. `message` and
      *  `variable` are the index it draws. */
-    button: { tag: string; type: string; message: string | null; variable: string | null } | null;
+    button: { tag: string; type: string; message: string | null; variable: string | null; group?: string | null } | null;
     /** Marked as the field drawn (`aria-current`). */
     current: boolean;
     /** Why it can't be drawn, `null` for a row that can be. */
@@ -1423,6 +1445,58 @@ const DRIVER = `
         coastlineInk: layerInk('color-coastline'),
         graticuleInk: layerInk('color-graticule', 40),
         inventory: inventory(),
+        groupSteppers: groupSteppers(),
+      };
+    }
+    // Draw message \`n\` from the list: its own row, or its group's sliders
+    // when its group is the one drawn. Each slider but the last is moved as
+    // a drag moves it, and the last is let go, so one message is asked for.
+    function drawMessage(n) {
+      const row = document.querySelector('#inventory button.inv-draw[data-message-index="' + n + '"]');
+      const data = JSON.parse(document.querySelector('script[type="application/json"]#fieldglass-page-data').textContent);
+      const groups = data.groups || [];
+      let group = -1;
+      let cell = null;
+      groups.forEach((g, i) => g.cells.forEach((c) => { if (c.message === n) { group = i; cell = c; } }));
+      if (row) { row.click(); return; }
+      if (group < 0) throw new Error('no row and no group for message ' + n);
+      const shown = document.querySelector('#group-label');
+      if (!shown || shown.textContent !== groups[group].label) {
+        throw new Error('message ' + n + ' is in "' + groups[group].label + '", not the group drawn');
+      }
+      const sliders = Array.from(document.querySelectorAll('#group-dims input[data-gdim]'));
+      const moved = sliders.filter((s) => Number(s.value) !== cell.at[Number(s.dataset.gdim)]);
+      if (moved.length === 0) throw new Error('message ' + n + ' is drawn already');
+      moved.forEach((s, i) => {
+        s.value = String(cell.at[Number(s.dataset.gdim)]);
+        s.dispatchEvent(new Event(i === moved.length - 1 ? 'change' : 'input', { bubbles: true }));
+      });
+    }
+    // A GRIB group's sliders (#2293), \`null\` on a page without the row.
+    function groupSteppers() {
+      const row = byId('group-row');
+      if (!row) return null;
+      return {
+        shown: row.getClientRects().length > 0,
+        label: (byId('group-label') || {}).textContent || '',
+        note: (byId('group-note') || {}).textContent || '',
+        sliders: Array.from(row.querySelectorAll('#group-dims .group-index')).map((l) => {
+          const input = l.querySelector('input[type="range"]');
+          const coord = l.querySelector('.slice-coord');
+          return {
+            name: (l.querySelector('.slice-name') || {}).textContent || '',
+            value: input ? Number(input.value) : null,
+            max: input ? Number(input.max) : null,
+            valueText: input ? input.getAttribute('aria-valuetext') : null,
+            label: input ? input.getAttribute('aria-label') : null,
+            text: coord ? plain(coord.textContent) : '',
+            missing: !!coord && coord.classList.contains('missing'),
+            place: (l.querySelector('.slice-len') || {}).textContent || '',
+            placeAfter: l.querySelector('.slice-len') ? getComputedStyle(l.querySelector('.slice-len'), '::after').content : '',
+            marks: Array.from(l.querySelectorAll('.group-marks > i')).map((i) => (i.classList.contains('gone') ? 'gone' : 'here')),
+            focused: document.activeElement === input,
+          };
+        }),
       };
     }
     // The editor's list of the file's contents (#1055), \`null\` on a page
@@ -1451,7 +1525,7 @@ const DRIVER = `
             section: section ? section.dataset.section : null,
             name: squish((row.querySelector('.inv-name') || {}).textContent || ''),
             meta: squish((row.querySelector('.inv-meta') || {}).textContent || ''),
-            button: b ? { tag: b.tagName.toLowerCase(), type: b.type, message: b.dataset.messageIndex ?? null, variable: b.dataset.variableIndex ?? null } : null,
+            button: b ? { tag: b.tagName.toLowerCase(), type: b.type, message: b.dataset.messageIndex ?? null, variable: b.dataset.variableIndex ?? null, group: b.dataset.group ?? null } : null,
             current: !!b && b.getAttribute('aria-current') === 'true',
             reason: reason ? squish(reason.textContent) : null,
             details: Array.from(row.querySelectorAll('.inv-details dt')).map((dt) => [dt.textContent, squish(dt.nextElementSibling.textContent)]),
@@ -1846,6 +1920,8 @@ const DRIVER = `
       const failed = (e) => api.postMessage({ type: 'test:state', tag: m.tag, error: String((e && e.stack) || e) });
       try {
         for (const a of m.actions) {
+          // A GRIB message, drawn from the list as a user would (#2293).
+          if ('message' in a) { drawMessage(a.message); continue; }
           // A control with no id (a slice stepper) is named by a selector.
           const el = a.selector ? document.querySelector(a.selector) : a.id === 'body' ? document.body : byId(a.id);
           if (!el) throw new Error('no ' + (a.selector || '#' + a.id));
@@ -1994,6 +2070,10 @@ export interface RealPanel {
       width?: string;
       /** `none` takes it out of the layout, an empty string puts it back. */
       display?: string;
+      /** Draw GRIB message `n` from the editor's list as a user does
+       *  (#2293): its row's button when it has one of its own, or else the
+       *  sliders of its group, which must be the group drawn. */
+      message?: number;
     }>,
   ): Promise<PageState>;
   /** Click the middle of the image, as a user reads the value there, or the
@@ -2479,13 +2559,20 @@ export async function openStorePanel(p: FieldglassEditorProvider, store: vscode.
 
 /** Open the Zarr store at `store` as Open Zarr Store does, with the driver on
  *  its page, and draw `variable` (the store's first listed variable when not
- *  given) from the page's list as a user would. A store of one variable opens
- *  drawn; one of more opens on its list and draws nothing until a pick
- *  (#1055). */
+ *  given) from the page's list as a user would. A store opens drawing its
+ *  first variable (#2293); another is then picked from the list. A page that
+ *  opens asking for a pick (#1055) is answered with one. */
 export async function openStore(p: FieldglassEditorProvider, store: vscode.Uri, variable?: string): Promise<RealPanel> {
   const panel = await openReal(p, () => p.openZarrStore(store));
   const first = await panel.waitSent((m) => m && (m.type === "gridReady" || m.type === "gridError"), 0, "the store's first answer");
-  if (first.type === "gridError" && first.choose === true) {
+  const listed = (inventoryOf(panel.html())?.rows ?? []).filter((r) => r.draws !== null);
+  const other = variable !== undefined && first.type === "gridReady" &&
+    listed.find((r) => r.name === variable)?.draws !== first.slice?.variableIndex;
+  if (other) {
+    const index = listed.find((r) => r.name === variable)?.draws ?? undefined;
+    assert.ok(index !== undefined, `the store lists ${variable}`);
+    await panel.drive([{ selector: `#inventory button.inv-draw[data-variable-index="${index}"]`, click: true }]);
+  } else if (first.type === "gridError" && first.choose === true) {
     // Read from the page, not the reader: the packaged smoke test loads this
     // file beside the package, and nothing here may load the checkout's
     // modules (#1869). The variables are numbered in the store's order, so

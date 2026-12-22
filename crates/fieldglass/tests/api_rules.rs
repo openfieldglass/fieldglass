@@ -48,9 +48,11 @@ use fieldglass::{
     SurfaceCodes, TargetKind, Unreadable, UnstructuredGridInfo, ValueOrigin, Values, VariableInfo,
     VectorMismatch, VectorOptions, VectorPairing, Vertical, WarpOptions, WarpTarget, Warped,
 };
-// Arrows from two fields (#2201).
 use fieldglass::{Finding, Reference, Rule};
+// Arrows from two fields (#2201).
 use fieldglass::{FrameBasis, GridField, LonLatVectors, ResolvedVectorPair, VectorPair};
+// A GRIB file's messages grouped into hypercubes (#2292).
+use fieldglass::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, MessageGroup};
 // A view as a document (#1528), behind `view`, a default feature.
 use fieldglass::{
     MessageIdentity, ViewAnimation, ViewArrows, ViewCamera, ViewColormap, ViewCompare,
@@ -181,6 +183,12 @@ const CLASSIFICATION: &[(&str, Class, &str)] = &[
     // Whether those two fields are at one level and time, from one run and
     // one ensemble member (#1140).
     ("VectorMismatch", Class::Wire, ""),
+    // --- session/groups.rs: a GRIB file's messages as hypercubes (#2292) ---
+    ("MessageGroup", Class::Wire, ""),
+    ("GroupDimension", Class::Wire, ""),
+    ("GroupDimensionKind", Class::Wire, ""),
+    ("GroupValue", Class::Wire, ""),
+    ("GroupCell", Class::Wire, ""),
     // Arrows from two fields over an optional third, checked, framed and
     // paired in one order for every host (#2201).
     ("GridField", Class::Wire, ""),
@@ -777,6 +785,11 @@ fn every_wire_type_is_owned_and_round_trips() {
     is_wire_shaped::<DisplayField>();
     is_wire_shaped::<MessageInfo>();
     is_wire_shaped::<VectorMismatch>();
+    is_wire_shaped::<MessageGroup>();
+    is_wire_shaped::<GroupDimension>();
+    is_wire_shaped::<GroupDimensionKind>();
+    is_wire_shaped::<GroupValue>();
+    is_wire_shaped::<GroupCell>();
     is_wire_shaped::<GridField>();
     is_wire_shaped::<VectorPair>();
     is_wire_shaped::<LonLatVectors>();
@@ -1335,6 +1348,27 @@ fn every_wire_type_round_trips_through_json() {
         "VectorMismatch",
         r#"{"level":["10 m above ground","850 hPa"],"time":null,"run":["2012-03-02T06:00:00Z","2012-03-02T12:00:00Z"],"ensemble":["1","7"],"derivedForecast":["the unweighted mean of all members","member 7"]}"#,
     );
+    round_trip::<MessageGroup>(
+        "MessageGroup",
+        r#"{"id":"7355be9cf063d9c0","label":"Temperature · Isobaric surface (Pa)","parameter":"Temperature","abbreviation":"TMP","units":"K","levelType":"Isobaric surface (Pa)","dimensions":[{"kind":"level","values":[{"label":"1000 hPa","number":1000.0,"time":null},{"label":"850 hPa","number":850.0,"time":null}]}],"fixed":[{"kind":"reference_time","values":[{"label":"2026-12-16 00:00 UTC","number":null,"time":"2026-12-16T00:00:00Z"}]},{"kind":"forecast","values":[{"label":"+24h","number":24.0,"time":null}]}],"cells":[{"message":0,"at":[0],"validTime":"2026-12-17T00:00:00Z"},{"message":1,"at":[1],"validTime":"2026-12-17T00:00:00Z"}],"notGrouped":null}"#,
+    );
+    round_trip::<GroupDimension>(
+        "GroupDimension",
+        r#"{"kind":"member","values":[{"label":"member 1","number":1.0,"time":null}]}"#,
+    );
+    // Every variant, because the tag spelling is per variant.
+    round_trip::<GroupDimensionKind>("GroupDimensionKind", r#""member""#);
+    round_trip::<GroupDimensionKind>("GroupDimensionKind", r#""reference_time""#);
+    round_trip::<GroupDimensionKind>("GroupDimensionKind", r#""forecast""#);
+    round_trip::<GroupDimensionKind>("GroupDimensionKind", r#""level""#);
+    round_trip::<GroupValue>(
+        "GroupValue",
+        r#"{"label":"18–24h accum","number":24.0,"time":null}"#,
+    );
+    round_trip::<GroupCell>(
+        "GroupCell",
+        r#"{"message":7,"at":[1,0,4],"validTime":null}"#,
+    );
     round_trip::<LeftOutArray>(
         "LeftOutArray",
         r#"{"name":"PRODUCT/sst","reason":"unsupported: Zarr dtype \"<f2\"","cause":{"code":"unsupported_dtype","dtype":"<f2"}}"#,
@@ -1649,6 +1683,11 @@ const ROUND_TRIPPED: &[&str] = &[
     "Positive",
     "VectorPairing",
     "VectorMismatch",
+    "MessageGroup",
+    "GroupDimension",
+    "GroupDimensionKind",
+    "GroupValue",
+    "GroupCell",
     "GridField",
     "VectorPair",
     "LonLatVectors",
@@ -1822,6 +1861,11 @@ const MODULES: &[(&str, &str)] = &[
     (
         "session/lookup.rs",
         include_str!("../src/session/lookup.rs"),
+    ),
+    // A GRIB file's messages grouped into hypercubes (#2292).
+    (
+        "session/groups.rs",
+        include_str!("../src/session/groups.rs"),
     ),
     // Arrows from two fields (#2201).
     (
@@ -2960,6 +3004,11 @@ fn no_wire_schema_hides_an_optional_element_array() {
     check_schema::<Positive>("Positive");
     check_schema::<VectorPairing>("VectorPairing");
     check_schema::<VectorMismatch>("VectorMismatch");
+    check_schema::<MessageGroup>("MessageGroup");
+    check_schema::<GroupDimension>("GroupDimension");
+    check_schema::<GroupDimensionKind>("GroupDimensionKind");
+    check_schema::<GroupValue>("GroupValue");
+    check_schema::<GroupCell>("GroupCell");
     check_schema::<GridField>("GridField");
     check_schema::<VectorPair>("VectorPair");
     check_schema::<LonLatVectors>("LonLatVectors");
@@ -3095,6 +3144,11 @@ const SCHEMA_CHECKED: &[&str] = &[
     "Positive",
     "VectorPairing",
     "VectorMismatch",
+    "MessageGroup",
+    "GroupDimension",
+    "GroupDimensionKind",
+    "GroupValue",
+    "GroupCell",
     "GridField",
     "VectorPair",
     "LonLatVectors",
@@ -3459,6 +3513,7 @@ fn api_schema() -> (serde_json::Value, Vec<&'static str>, BTreeSet<String>) {
     register!(returned ["always"]:
         SourceFormat, Dtype, AxisUnits, Affine, Placement, GridSupport, Georef, Values, Stats, Field, DisplayField, Line,
         MessageInfo, MessageListing, ListedGrid, UnstructuredGridInfo, Identification, MessageFingerprint, SurfaceCodes, StatisticalStep, Addressing, DimensionInfo, VariableInfo, AxisValues, Vertical, Positive, VectorPairing, VectorMismatch, LeftOutArray, LeftOutCause, Unreadable,
+        MessageGroup, GroupDimension, GroupDimensionKind, GroupValue, GroupCell,
         LonLatVectors, FrameBasis,
         CombineOpInfo, Warped, Probe, MessageProbe, FullDetail, SpectralTruncation, Isoline, LonLatIsoline,
         ValueOrigin, ProbeMethod, ProbeSource, ProbeProvenance,

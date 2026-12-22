@@ -53,11 +53,17 @@ export class CanceledError extends Error {
   readonly code = "canceled";
   /** A newer request replaced this one: nobody is waiting for its answer. */
   readonly superseded: boolean;
+  /** The work is stopped, not left to run on. Always so for a cancel. For a
+   *  superseded call, only when the newer request reads something else, so
+   *  the work it would leave behind is of no use to it: a click on another
+   *  field during the field an editor opens on (#2293). */
+  readonly stops: boolean;
 
-  constructor(superseded = false) {
+  constructor(superseded = false, stops = !superseded) {
     super(superseded ? "replaced by a newer request" : "canceled");
     this.name = "CanceledError";
     this.superseded = superseded;
+    this.stops = stops;
   }
 }
 
@@ -69,6 +75,12 @@ export function isCanceled(err: unknown): boolean {
 /** Whether `err` says a newer request replaced the one it ends. */
 export function isSuperseded(err: unknown): boolean {
   return err instanceof CanceledError && err.superseded;
+}
+
+/** Whether the work a call given up for `reason` was doing is stopped:
+ *  anything but a supersede that lets it run on. */
+function stopsWork(reason: unknown): boolean {
+  return !isSuperseded(reason) || (reason as CanceledError).stops;
 }
 
 /** Whether `value` has a `then` method, as a promise does. */
@@ -197,7 +209,12 @@ interface Job {
  *  running call rejects it at once with `signal.reason` and, unless a newer
  *  call superseded it, stops the native work at its next row or chunk. A
  *  superseded call runs on, and its answer is dropped, until any later
- *  cancel, which stops it too. The next call waits for the native work to
+ *  cancel, which stops it too. One superseded by a request that reads
+ *  something else (`CanceledError.stops`) is stopped, and the next call
+ *  starts at once rather than wait for it: a decode stops only at its next
+ *  check, and a GRIB2 complex-packing decode has none until it ends (about
+ *  75 ms of HRRR's 1.9 million points), which the field clicked would
+ *  otherwise wait out (#2293). The next call waits for the native work to
  *  settle either way.
  *
  *  A refusal keeps the shape the synchronous call throws (`code`, `help`,
@@ -205,6 +222,9 @@ interface Job {
 export class AsyncOffThread<H extends AsyncHandle> implements OffThread<H> {
   private readonly waiting: Job[] = [];
   private running: Job | null = null;
+  /** Calls superseded and stopped that the queue no longer waits for, until
+   *  their native work settles. */
+  private readonly stopping = new Set<Job>();
   private disposed = false;
 
   register(): void {
@@ -283,22 +303,30 @@ export class AsyncOffThread<H extends AsyncHandle> implements OffThread<H> {
 
   /** Whether native work is still running, answered or not, for tests. */
   get busy(): boolean {
-    return this.running !== null;
+    return this.running !== null || this.stopping.size > 0;
   }
 
   private abort(job: Job, reason: unknown): void {
     // A cancel also ends work that a superseded call left running: its answer
     // is dropped all the same, and the user asked for the work to stop.
     const leftover = this.running;
-    if (!isSuperseded(reason) && leftover?.settled) leftover.stop.abort();
+    if (stopsWork(reason) && leftover?.settled) leftover.stop.abort();
     if (job.settled) return;
     const at = this.waiting.indexOf(job);
     if (at >= 0) this.waiting.splice(at, 1);
     else if (job !== this.running) return;
     this.settle(job, false, reason);
-    // Superseded: the work runs to its end, which `pump` waits for. Anything
-    // else stops it at its next row or chunk.
-    if (job === this.running && !isSuperseded(reason)) job.stop.abort();
+    // Superseded: the work runs to its end, which `pump` waits for, unless
+    // the newer request has no use for it. Anything else stops it at its
+    // next row or chunk.
+    if (job === this.running && stopsWork(reason)) {
+      job.stop.abort();
+      if (isSuperseded(reason)) {
+        this.stopping.add(job);
+        this.running = null;
+        this.pump();
+      }
+    }
   }
 
   private settle(job: Job, ok: boolean, value: unknown): void {
@@ -325,6 +353,7 @@ export class AsyncOffThread<H extends AsyncHandle> implements OffThread<H> {
     }
     const done = (ok: boolean, value: unknown) => {
       if (this.running === job) this.running = null;
+      this.stopping.delete(job);
       this.settle(job, ok, value);
       this.pump();
     };

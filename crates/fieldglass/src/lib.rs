@@ -287,7 +287,7 @@ pub use api::{PaletteDefault, PaletteReason};
 /// the contour level count both hosts space their automatic levels with, and
 /// the full-field range a display field is colored over (#1082).
 #[cfg(any(feature = "render", feature = "analysis"))]
-pub use color_range::{AUTO_CONTOUR_LEVELS, color_range, full_field_extremes};
+pub use color_range::{AUTO_CONTOUR_LEVELS, MAX_CONTOUR_LEVELS, color_range, full_field_extremes};
 #[cfg(feature = "analysis")]
 pub use combine::{
     CombineOp, CombinedFullDetail, combine_cell, combine_full_detail, combine_ops,
@@ -391,6 +391,9 @@ pub use session::{
     ReportElements, ReportEntry, ReportMessage, ReportRefusal, ReportTime, ReportValue,
     SkippedReports,
 };
+/// A GRIB file's messages grouped into hypercubes, from
+/// [`Session::message_groups`] (#2292).
+pub use session::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, MessageGroup};
 /// A where-clause over messages, for [`Session::find_messages`] (#1071).
 pub use session::{KeyCondition, MessageFilter};
 // Not advertised API: the napi host lists a NetCDF file's variables itself

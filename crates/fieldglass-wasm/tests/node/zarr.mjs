@@ -65,6 +65,9 @@ function check(name, condition, detail) {
   }
 }
 
+/** Whether the #2280 checks have run, on the first window decoded. */
+let callerThrowsChecked = false;
+
 function same(name, actual, expected) {
   check(
     name,
@@ -214,6 +217,37 @@ for (const store of ['window_v2', 'window_v3', 'window_s2n_v2', 'window_s2n_v3']
       await windowed.decodeWindowAsync(request, null, { signal: AbortSignal.abort('stop') }).then(() => 'answered', (e) => e),
       'stop',
     );
+    // A caller's own getter or proxy that throws while the request is read:
+    // its exception reaches the caller unchanged, thrown by the twin too, and
+    // the store can still be freed afterwards (#2280). Once, on the first
+    // window.
+    if (!callerThrowsChecked) {
+      callerThrowsChecked = true;
+      const boom = new Error('the caller threw');
+      const trap = new Proxy({}, { get() { throw boom; }, ownKeys() { throw boom; } });
+      // A getter serde-wasm-bindgen reaches past the checks before it.
+      const getter = Object.defineProperty({}, 'variable', { enumerable: true, get() { throw boom; } });
+      for (const [call, how] of [
+        ['planWindow, a getter', (h) => h.planWindow(getter)],
+        ['decodeWindow, a getter', (h) => h.decodeWindow(getter, null)],
+        ['decodeWindowAsync, a getter', (h) => h.decodeWindowAsync(getter, null)],
+        ['planWindow', (h) => h.planWindow(trap)],
+        ['decodeWindow', (h) => h.decodeWindow(trap, null)],
+        ['decodeWindow options', (h) => h.decodeWindow(request, trap)],
+        ['decodeWindowAsync', (h) => h.decodeWindowAsync(trap, null)],
+        ['decodeWindowAsync asyncOptions', (h) => h.decodeWindowAsync(request, null, trap)],
+      ]) {
+        const h = wasm.openStore(held);
+        let threw;
+        try {
+          how(h);
+        } catch (e) {
+          threw = e;
+        }
+        same(`${name}: ${call} throws the caller's exception`, threw === boom, true);
+        same(`${name}: ${call}, then free()`, messageOf(() => h.free()), 'did not throw');
+      }
+    }
     same(`${name}: nothing masked`, Array.from(field.mask()).every((m) => m === 1), true);
     same(`${name}: shape`, [field.ni(), field.nj()], [window.longitude.length, window.latitude.length]);
     same(`${name}: parameter`, field.parameter(), 't2m');

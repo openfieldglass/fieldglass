@@ -2455,6 +2455,13 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   them on committed fixtures against what `grib_ls -w` keeps, and the
   conformance suite's `find_messages` and `variable` cases replay them through
   the napi addon and the browser package.
+- **#2292, `messageGroups`.** API only: the extension does not call it
+  until its list and sliders (#2293), and nothing in its UI changes.
+  `tests/message_groups.rs` checks the groups of a committed GFS cut against
+  the WMO codes and cfgrib's split, and changes each code the rule compares
+  in a real message to show it keeps two messages apart; the conformance
+  suite's `message_groups` cases replay it through the napi addon and the
+  browser package.
 - **#2003, `Session::findings` and `fieldglass::rules()`.** API only: neither
   host binds them yet and the extension shows nothing new. `tests/findings.rs`
   holds each GeoTIFF finding to the problem `fieldglass-geotiff` reports on its
@@ -2875,11 +2882,34 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   renders the masked reduced 10° lat/lon fixture over the budget and checks
   its `maskedPixels` and RGBA against a draw off a kept plan. Section 33's
   swatch checks cover the ordinary path.
+- **#2276, a numeric array argument the browser module can't allocate.**
+  Nothing to see: the refusal is an `invalid_option` error in place of a
+  WebAssembly trap, for a value no page passes by accident.
+  `crates/fieldglass-wasm/tests/node/conformance.mjs` ("numeric array
+  arguments") passes hostile lengths and non-arrays to `contours`,
+  `contoursLonLat`, their twins, `open`, `validateGrib2`,
+  `decodeDisplayPrefix` and `attachGrid`, then checks every accepted form
+  still answers the same; `tests/node/fetchplan.mjs` does `verifyEnvelope`.
+- **#2280, freeing a browser-module handle after a caller's getter threw.**
+  Nothing to see: the case needs a getter written to throw.
+  `crates/fieldglass-wasm/tests/node/conformance.mjs` ("a caller's exception
+  while arguments are read") calls every method that reads a caller object,
+  each `*Async` twin too, with a throwing proxy and a throwing getter, checks
+  the exception is the caller's own, thrown, and then frees the handle and
+  its fields; `zarr.mjs` and `fetchplan.mjs` do the Zarr and planner calls.
 
 - **#2244, the BUFR and EPSG notices in the extension's and the npm package's
   NOTICE files.** The files are text, and
   `crates/fieldglass/tests/third_party_notices.rs` holds each to its credits
   and license texts and holds the list to the features each host builds.
+- **#2295, Compare With… and Copy Image to Clipboard keep the focus.** The
+  defect is a race between a command and the focus VS Code gives the map,
+  which by hand almost always lands in the order that already worked. In
+  `extension/src/test/suite/commands.test.ts`, "Compare With… keeps the
+  focus on Compare when the page gets the focus after it moved it" makes the
+  late focus happen on purpose, through VS Code, and checks that a press on
+  the map or a control put away ends it; "Copy Image to Clipboard leaves the
+  focus on the control that had it" covers the copy.
 
 ## Recording the outcome
 

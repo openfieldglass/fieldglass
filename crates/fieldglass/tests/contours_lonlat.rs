@@ -12,7 +12,8 @@
 //! (`wasmtime --dir=. --dir=..`) reads them too.
 
 use fieldglass::{
-    ContourOptions, DecodeOptions, Error, Field, Isoline, LonLatIsoline, RenderOptions, Session,
+    ContourOptions, DecodeOptions, Error, Field, Isoline, LonLatIsoline, MAX_CONTOUR_LEVELS,
+    RenderOptions, Session,
 };
 
 const G2: &str = "../fieldglass-grib2/tests/fixtures/";
@@ -378,4 +379,23 @@ fn a_grid_with_no_position_on_a_map_is_refused_as_the_addon_refuses_it() {
         .contours_lonlat(&field, &[], &inverted)
         .expect_err("refused");
     assert_eq!(err, addon);
+}
+
+/// More than `MAX_CONTOUR_LEVELS` levels is refused by both calls, before
+/// anything is traced (#2276).
+#[test]
+fn more_levels_than_the_cap_are_refused() {
+    let (session, field) = decoded(&format!("{G2}regular_latlon_surface.grib2"));
+    let options = ContourOptions::default();
+    let over = vec![f64::NAN; MAX_CONTOUR_LEVELS + 1];
+    for result in [
+        session.contours(&field, &over, &options).map(|_| ()),
+        session.contours_lonlat(&field, &over, &options).map(|_| ()),
+    ] {
+        let Err(e) = result else {
+            panic!("{} levels are refused", over.len());
+        };
+        assert!(matches!(e, Error::InvalidOption { .. }), "{e:?}");
+        assert!(e.to_string().contains("1048577 contour levels"), "{e}");
+    }
 }
