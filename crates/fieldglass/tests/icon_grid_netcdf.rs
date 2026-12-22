@@ -847,3 +847,151 @@ fn the_real_d2_grid_file_agrees_with_dwds_clat_and_clon() {
         read_bytes.load(std::sync::atomic::Ordering::Relaxed)
     );
 }
+
+/// The bytes a classic header stores a text attribute in: its name, the
+/// `NC_CHAR` type, the length, and the text padded to four octets.
+fn text_attribute(attribute: &str, value: &str) -> Vec<u8> {
+    let mut out = name(attribute);
+    out.resize(out.len().next_multiple_of(4), 0);
+    out.extend_from_slice(&2u32.to_be_bytes());
+    out.extend_from_slice(&name(value));
+    out.resize(out.len().next_multiple_of(4), 0);
+    out
+}
+
+/// `bytes` with each `(after, attribute, from, to)` text attribute rewritten.
+/// The values may change length, but the header as a whole may not, so every
+/// variable stays where the header says it is.
+fn retexted(bytes: &[u8], edits: &[(&str, &str, &str, &str)]) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    for (after, attribute, from, to) in edits {
+        let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).position(|w| w == needle);
+        let start = if after.is_empty() {
+            0
+        } else {
+            find(&out, &name(after)).expect("the anchor")
+        };
+        let old = text_attribute(attribute, from);
+        let at = start + find(&out[start..], &old).expect("the attribute");
+        out.splice(at..at + old.len(), text_attribute(attribute, to));
+    }
+    assert_eq!(out.len(), bytes.len(), "the variables have not moved");
+    out
+}
+
+/// The grid file with the `units` of `clat` and `clon` set to `lat` and
+/// `lon`, each at most 16 characters. Their `standard_name`, which is not
+/// read, takes up the difference.
+fn with_units(bytes: &[u8], lat: &str, lon: &str) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    for (var, standard, units) in [
+        ("clat", "grid_latitude", lat),
+        ("clon", "grid_longitude", lon),
+    ] {
+        // "radian" and either standard name take 8 and 16 padded octets.
+        let spare = "x".repeat(24 - units.len().next_multiple_of(4));
+        out = retexted(
+            &out,
+            &[
+                (var, "units", "radian", units),
+                (var, "standard_name", standard, &spare),
+            ],
+        );
+    }
+    out
+}
+
+/// #2259: each name of degrees and of radians the reader takes is read as it,
+/// the CF `degrees_north` and `degrees_east` among them.
+#[test]
+fn a_grid_file_is_read_in_every_spelling_of_degrees_and_radians() {
+    let good = grid_file();
+    let mut radians = field();
+    radians.attach_grid(good.clone()).expect("radians");
+    let want = centers(&radians);
+    let layout = layout(&good);
+    let mut in_degrees = good.clone();
+    for var in ["clat", "clon"] {
+        let range = &layout
+            .variables
+            .iter()
+            .find(|(n, _)| n == var)
+            .expect(var)
+            .1;
+        let (start, end) = (
+            usize::try_from(range.start).expect("fits"),
+            usize::try_from(range.end).expect("fits"),
+        );
+        for chunk in in_degrees[start..end].as_chunks_mut::<8>().0 {
+            *chunk = f64::from_be_bytes(*chunk).to_degrees().to_be_bytes();
+        }
+    }
+    for (values, lat, lon) in [
+        (&in_degrees, "degree", "degree"),
+        (&in_degrees, "degrees", "degrees"),
+        (&in_degrees, "degree_north", "degree_east"),
+        (&in_degrees, "degrees_north", "degrees_east"),
+        (&good, "radian", "radian"),
+        (&good, "radians", "radians"),
+        (&good, "rad", "rad"),
+    ] {
+        let mut session = field();
+        session
+            .attach_grid(with_units(values, lat, lon))
+            .unwrap_or_else(|e| panic!("{lat}, {lon}: {e}"));
+        for (k, ((a, b), (c, d))) in want.iter().zip(centers(&session)).enumerate() {
+            assert!(
+                (a - c).abs() < 1e-9 && (b - d).abs() < 1e-9,
+                "{lat}, {lon}: cell {k} at ({c}, {d}), not ({a}, {b})"
+            );
+        }
+    }
+}
+
+/// #2259: a `number_of_grid_used` with a fraction is no grid number, and is
+/// not cut down to the whole number that would match the field.
+#[test]
+fn a_grid_number_with_a_fraction_is_refused() {
+    // The attribute as a float rather than an int: type, one value, bytes.
+    let as_float = |number: f32| {
+        let int = [[0, 0, 0, 4], [0, 0, 0, 1], 900_i32.to_be_bytes()].concat();
+        let float = [[0, 0, 0, 5], [0, 0, 0, 1], number.to_be_bytes()].concat();
+        patched(&grid_file(), &name("number_of_grid_used"), &int, &float)
+    };
+    let mut session = field();
+    let err = session.attach_grid(as_float(900.5)).expect_err("refused");
+    assert_eq!(err.code(), "decode", "{}", err.message());
+    assert!(
+        err.message()
+            .contains("is [900.5], not a grid number from 0 to 16777215"),
+        "{}",
+        err.message()
+    );
+    assert_still_unresolved(&mut session);
+    // A whole number stored as a float is one.
+    field()
+        .attach_grid(as_float(900.0))
+        .expect("900.0 is grid 900");
+}
+
+/// #2259: white space around the `uuidOfHGrid` text is not part of the UUID.
+#[test]
+fn a_uuid_with_white_space_around_it_is_read() {
+    let uuid = "5e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+    let institution = "synthetic, for Fieldglass tests";
+    let padded = format!(" {uuid}\t\r\n");
+    // `institution`, which is not read, gives up the four octets.
+    let bytes = retexted(
+        &grid_file(),
+        &[
+            ("", "uuidOfHGrid", uuid, &padded),
+            ("", "institution", institution, &institution[..27]),
+        ],
+    );
+    let mut session = field();
+    session.attach_grid(bytes).expect("attaches");
+    assert_eq!(
+        session.message(0).expect("lists").placement,
+        Placement::Placed
+    );
+}
