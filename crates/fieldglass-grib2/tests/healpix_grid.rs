@@ -107,8 +107,10 @@ fn the_values_arrive_in_pixel_order() {
 }
 
 /// §3.150 is 28 octets of untrusted input, and two of its fields can describe a
-/// grid that does not exist. Both are refused at parse, where the bytes enter,
-/// rather than left to fail later as an empty render.
+/// grid that does not exist. An `Nside` of 0 or one past 2^24 is refused at
+/// parse, where the bytes enter, and NESTED on an `Nside` that is not a power
+/// of two where the grid is placed (#2279), rather than left to fail later as
+/// an empty render.
 #[test]
 fn a_malformed_healpix_section_is_refused() {
     let good = fixture!("healpix_n2_nested.grib2").to_vec();
@@ -150,7 +152,18 @@ fn a_malformed_healpix_section_is_refused() {
     // NESTED is a quadtree per face, so a non-power-of-two Nside describes no
     // ordering. Left unchecked, `nest2ring` refuses each pixel in turn and the
     // field renders empty instead of erroring.
-    assert!(patch(3).is_err(), "nested with Nside 3 must be refused");
+    let reader = patch(3).expect("the message is read (#2279)");
+    let refusal = reader.messages()[0]
+        .placement_refusal()
+        .expect("nested with Nside 3 must be refused");
+    assert!(
+        matches!(refusal.kind(), fieldglass_grib2::FieldglassError::Parse(_)),
+        "damage: {refusal}"
+    );
+    assert!(
+        reader.synthesize_message_global(0).is_err(),
+        "and nothing is drawn"
+    );
     // 12*Nside^2 passes u64::MAX above 2^31; these are four attacker-controlled
     // octets reachable from the parse fuzz target.
     assert!(patch(u32::MAX).is_err(), "an absurd Nside must be refused");

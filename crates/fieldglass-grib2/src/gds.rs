@@ -717,8 +717,18 @@ pub struct HealpixTemplate {
     /// Code table 3.8 — where in its cell a value sits. 4 is "at the centre",
     /// which is what HEALPix means and what every real message states.
     pub grid_point_position: u8,
-    /// `true` for NESTED, `false` for RING (code table 3.12).
+    /// `true` for NESTED (code table 3.12 code 1), `false` otherwise: RING
+    /// (code 0), or an ordering this build does not read, which
+    /// [`Self::placement_refusal`] refuses and [`Self::ordering`] holds. A
+    /// NESTED grid whose `Nside` is not a power of two is `true` here and
+    /// refused by [`Self::placement_refusal`] too.
     pub nested: bool,
+    /// The ordering as the message states it (code table 3.12, octet 41): 0
+    /// RING, 1 NESTED. Any other value is recorded rather than refused when
+    /// the message is read, so the file opens and its other messages are
+    /// readable; [`Self::placement_refusal`] says why such a grid is not
+    /// placed (#2279).
+    pub ordering: u8,
     /// Scanning-mode flags (Flag Table 3.13, HEALPix scanning mode), which fix
     /// the order of the points.
     pub scanning_mode: u8,
@@ -733,9 +743,14 @@ impl HealpixTemplate {
     /// Why the field cannot be placed, or `None` when it can (#2061).
     ///
     /// The values still decode either way; only where they land is refused.
-    /// Three statements of the template change where the pixels are, and each
+    /// Four statements of the template change where the pixels are, and each
     /// is refused rather than drawn as the standard grid would be:
     ///
+    /// - An ordering other than RING (0) or NESTED (1), code table 3.12. Codes
+    ///   192 to 254 are for local use, which is valid and not read here; the
+    ///   table reserves 2 to 191, and 255 is missing. NESTED with an `Nside`
+    ///   that is not a power of two is damage: that ordering exists only on
+    ///   such an `Nside` (#2279). This is checked first.
     /// - `Lo` coded missing (all ones, WMO Manual on Codes 92.1.4). Read as a
     ///   number it would turn the grid by about 4250°, which is a guess.
     /// - A grid point position other than 4, the pixel centers (code table
@@ -769,6 +784,9 @@ impl HealpixTemplate {
         // Why a value the known edition reserves may be valid here, if it may.
         let why = tables.reserved_may_be_defined();
         let version = Tables::KNOWN_VERSION;
+        if let Some(refusal) = self.ordering_refusal(why.as_deref()) {
+            return Some(refusal);
+        }
         if self.lon_first == U32_MISSING as f64 / 1.0e6 {
             return Some(
                 FieldglassError::Parse(
@@ -826,6 +844,52 @@ impl HealpixTemplate {
                 "GDS template 3.150 states scanning mode {m:#010b} (flag table 3.13); only \
                  0, the standard pixel order, can be placed"
             ))),
+        }
+    }
+
+    /// Why the ordering cannot be read, or `None` for RING and NESTED. `why`
+    /// is the reason a value the known tables reserve may be defined in the
+    /// message's own edition, if it may be.
+    fn ordering_refusal(&self, why: Option<&str>) -> Option<FieldglassError> {
+        match self.ordering {
+            // NESTED is a quadtree over each base face, so it exists only for
+            // a power-of-two Nside; RING works for any. Refused rather than
+            // left to fail pixel by pixel, which would render as an empty
+            // field rather than as a malformed message. The pixel count is
+            // still defined, so the values decode. The value 1 is one code
+            // table 3.12 defines, so the rule broken is not the code-table
+            // one but the template's: it allows NESTED only on such an Nside.
+            1 if !self.nside.is_power_of_two() => Some(
+                FieldglassError::Parse(format!(
+                    "GDS template 3.150 states nested ordering with Nside {}, which is not a \
+                     power of two",
+                    self.nside
+                ))
+                .citing(&crate::rules::SECTION_OTHER),
+            ),
+            0 | 1 => None,
+            // Code table 3.12 reserves 192 to 254 for local use: valid, and
+            // not read here (#1061).
+            local @ 192..=254 => Some(FieldglassError::UnsupportedSection(format!(
+                "GDS template 3.150 states ordering {local}, which code table 3.12 \
+                 reserves for local use; only ring (0) and nested (1) are read"
+            ))),
+            reserved @ 2..=191 if why.is_some() => {
+                Some(FieldglassError::UnsupportedSection(format!(
+                    "GDS template 3.150 states ordering {reserved}, reserved in code table \
+                     3.12 as of version {} of the GRIB2 tables; {}, and only ring (0) and \
+                     nested (1) are read",
+                    Tables::KNOWN_VERSION,
+                    why.unwrap_or_default()
+                )))
+            }
+            other => Some(
+                FieldglassError::Parse(format!(
+                    "GDS template 3.150 states ordering {other}, which is neither ring (0) nor \
+                     nested (1)"
+                ))
+                .citing(&crate::rules::CODE_TABLE),
+            ),
         }
     }
 
@@ -1877,14 +1941,13 @@ pub(crate) fn parse_grid_definition(
     bytes: &[u8],
 ) -> Result<GridDefinitionSection, FieldglassError> {
     let header = crate::section::parse_section_header(bytes)?;
-    parse_grid_definition_with_header(bytes, header, Tables::KNOWN)
+    parse_grid_definition_with_header(bytes, header)
 }
 
 /// Variant for callers that have already read the section header.
 pub(crate) fn parse_grid_definition_with_header(
     bytes: &[u8],
     header: SectionHeader,
-    tables: Tables,
 ) -> Result<GridDefinitionSection, FieldglassError> {
     if header.number != GDS_SECTION_NUMBER {
         return Err(FieldglassError::Parse(format!(
@@ -1946,7 +2009,7 @@ pub(crate) fn parse_grid_definition_with_header(
         // head (spectralType / N / M / truncation-type); only the discarded
         // projection tail differs, so one parser serves all three.
         61..=63 => GridTemplate::BiFourier(parse_template_3_bf(payload)?),
-        150 => GridTemplate::Healpix(parse_template_3_150(payload, tables)?),
+        150 => GridTemplate::Healpix(parse_template_3_150(payload)?),
         101 => GridTemplate::Unstructured(parse_template_3_101(payload, num_data_points)?),
         other => GridTemplate::Unsupported(other),
     };
@@ -2436,7 +2499,7 @@ fn parse_template_3_101(
 /// §3.150 (HEALPix). Payload after the 16-octet shape-of-the-earth block and
 /// the resolution flags: `Nside`, the first rhomboid's longitude, the point
 /// position, the ordering, and the scanning mode — 28 octets in all.
-fn parse_template_3_150(p: &[u8], tables: Tables) -> Result<HealpixTemplate, FieldglassError> {
+fn parse_template_3_150(p: &[u8]) -> Result<HealpixTemplate, FieldglassError> {
     if p.len() < 28 {
         return Err(FieldglassError::Parse(format!(
             "GDS template 3.150 needs 28 bytes of payload, got {}",
@@ -2444,19 +2507,30 @@ fn parse_template_3_150(p: &[u8], tables: Tables) -> Result<HealpixTemplate, Fie
         ))
         .citing(&crate::rules::SECTION_LENGTH));
     }
+    // The two `Nside` checks stay here, where the bytes enter, unlike the
+    // statements `placement_refusal` refuses: every holder of a
+    // `HealpixTemplate` sizes the grid from `Nside` (`npix`, the synthesis
+    // grid's spacing), and with these values that arithmetic overflows or
+    // divides by zero, so letting them through would need a guard at each.
     let nside = u32::from_be_bytes([p[17], p[18], p[19], p[20]]);
     if nside == 0 {
+        // No count is wrong here, so the rule is the section's own: the
+        // template allows no value of 0.
         return Err(FieldglassError::Parse(
             "GDS template 3.150 states Nside = 0, which is not a grid".to_string(),
-        ));
+        )
+        .citing(&crate::rules::SECTION_OTHER));
     }
     // `12·Nside²` passes `u64::MAX` above 2^31, and these are four untrusted
     // octets. The decode cap (`MAX_GRID_POINTS`) refuses anything remotely this
     // large anyway, so the only messages this turns away are malformed ones.
+    // Above 2^24 the grid has more than 12·2^48 points, which §3's four-octet
+    // number of data points cannot state, so the count rule is the one broken.
     if nside > (1 << 24) {
         return Err(FieldglassError::Parse(format!(
             "GDS template 3.150 states Nside {nside}, which implies more pixels than any grid holds"
-        )));
+        ))
+        .citing(&crate::rules::POINT_COUNT));
     }
     Ok(HealpixTemplate {
         shape_of_earth: p[0],
@@ -2464,45 +2538,12 @@ fn parse_template_3_150(p: &[u8], tables: Tables) -> Result<HealpixTemplate, Fie
         nside,
         lon_first: read_lon_degrees(&p[21..25]),
         grid_point_position: p[25],
-        // Code table 3.12: 0 ring, 1 nested. Anything else is a value the
-        // standard does not define; treating it as ring would silently
-        // reorder the field, so it is refused.
-        nested: match p[26] {
-            0 => false,
-            1 if nside.is_power_of_two() => true,
-            // NESTED is a quadtree over each base face, so it exists only for
-            // a power-of-two Nside; RING works for any. Refused here rather
-            // than left to fail pixel by pixel, which would render as an empty
-            // field rather than as a malformed message.
-            1 => {
-                return Err(FieldglassError::Parse(format!(
-                    "GDS template 3.150 states nested ordering with Nside {nside}, which is not a \
-                     power of two"
-                )));
-            }
-            // Code table 3.12 reserves 192 to 254 for local use: valid, and
-            // not read here (#1061).
-            local @ 192..=254 => {
-                return Err(FieldglassError::UnsupportedSection(format!(
-                    "GDS template 3.150 states ordering {local}, which code table 3.12 \
-                     reserves for local use; only ring (0) and nested (1) are read"
-                )));
-            }
-            reserved @ 2..=191 if tables.reserved_may_be_defined().is_some() => {
-                return Err(FieldglassError::UnsupportedSection(format!(
-                    "GDS template 3.150 states ordering {reserved}, reserved in code table \
-                     3.12 as of version {} of the GRIB2 tables; {}, and only ring (0) and \
-                     nested (1) are read",
-                    Tables::KNOWN_VERSION,
-                    tables.reserved_may_be_defined().unwrap_or_default()
-                )));
-            }
-            other => {
-                return Err(FieldglassError::Parse(format!(
-                    "GDS template 3.150 states ordering {other}, which is neither ring (0) nor nested (1)"
-                )));
-            }
-        },
+        // Code table 3.12: 0 ring, 1 nested. Any other value, and NESTED
+        // with an `Nside` that is not a power of two, is kept and refused
+        // where the grid is placed (`placement_refusal`), so the file still
+        // opens (#2279).
+        nested: p[26] == 1,
+        ordering: p[26],
         scanning_mode: p[27],
     })
 }
