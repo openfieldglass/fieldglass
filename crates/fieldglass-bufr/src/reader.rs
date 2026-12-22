@@ -111,7 +111,20 @@ impl<S: ByteSource> BufrReader<S> {
     /// Every `BUFR` found is listed, readable or not. A source with none
     /// opens with no messages. The only error is one the source returns.
     pub fn from_source(source: S) -> Result<Self, FieldglassError> {
-        let messages = scan(&source)?;
+        Self::from_source_starting_at(source, 0)
+    }
+
+    /// [`from_source`](Self::from_source), with the scan starting at byte
+    /// `start`: the bytes before it are not looked at, so a `BUFR` among
+    /// them is not listed. Message offsets are still the file's.
+    ///
+    /// For a host that knows where the first message starts from something
+    /// other than the scan, such as
+    /// [`Detection::message_start`](fieldglass_core::Detection::message_start)
+    /// after the bytes before it were read past as a repair (#2265). A
+    /// `start` at or past the end of the source finds no message.
+    pub fn from_source_starting_at(source: S, start: u64) -> Result<Self, FieldglassError> {
+        let messages = scan(&source, start)?;
         let walked = messages.iter().map(|_| OnceLock::new()).collect();
         Ok(Self {
             source,
@@ -493,11 +506,11 @@ fn subset_error(subset: usize, reason: &str, refusal: &Refusal) -> FieldglassErr
     refusal.to_error()
 }
 
-/// Every message in `source`, in order.
-fn scan<S: ByteSource + ?Sized>(source: &S) -> Result<Vec<Message>, FieldglassError> {
+/// Every message in `source` from byte `start` on, in order.
+fn scan<S: ByteSource + ?Sized>(source: &S, start: u64) -> Result<Vec<Message>, FieldglassError> {
     let mut messages = Vec::new();
     let mut scan = Scan::default();
-    let mut from = 0u64;
+    let mut from = start;
     while let Some(offset) = find_forward(source, from, 4, |w| w == b"BUFR")? {
         let (mut message, next) = read_message(source, offset, messages.len())?;
         scan.content(source, &mut message)?;

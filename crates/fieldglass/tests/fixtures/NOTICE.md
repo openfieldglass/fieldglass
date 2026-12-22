@@ -1148,6 +1148,25 @@ Regulation (EU) No 1159/2013), which allows redistribution with that
 attribution. Both are redistributed in the eccodes test data, as the other
 eccodes test files in this repository are.
 
+## Files with a decoy section 0 before their message (#2265)
+
+Built by `tools/build_decoy_section_0_fixtures.py`, for the conformance
+suite's `decoy_section_0/*` cases. Each is the five bytes `\0junk`, then a
+section 0 of the message's own edition whose stated length, 12, does not end
+on `7777`, then a committed one-message fixture byte for byte, whose SHA-256
+the builder checks. Detection skips the junk and the decoy as a repair
+(#2245), and the reader starts at the message.
+
+| File | Bytes | SHA-256 | Decoy | Message, at the byte given |
+|---|---|---|---|---|
+| `decoy_then_grib1.grib1` | 201 | `76bebeafa3905418762ad33a7e69f12ecca9b26445640821a3524cd976568ee5` | `GRIB`, length 12, edition 1 | `crates/fieldglass-grib1/tests/fixtures/j_consecutive_latlon.grib1`, at 13 |
+| `decoy_then_grib2.grib2` | 1120 | `f1034afd89c544355c3a4815d001d707046074843bf913a3c08d2e2868789f47` | `GRIB`, edition 2, length 12 | `crates/fieldglass-grib2/tests/fixtures/complex_regular_latlon.grib2`, at 21 |
+| `decoy_then_bufr.bufr` | 167 | `97c1fc7abe6e0bab06d84486046e5fe3e87639dfd2a7fab9a1e429bb78662d26` | `BUFR`, length 12, edition 3 | `crates/fieldglass-bufr/tests/fixtures/edition3_structure.bufr`, at 13 |
+
+The GRIB messages are ECMWF eccodes test data and samples (Apache 2.0), and
+the BUFR message is hand-built by `tools/build_bufr_fixtures.py`; their
+provenance is in the `NOTICE.md` of their directories. Modified as described.
+
 ## GFS messages for grouping into hypercubes (#2292)
 
 Real NCEP GFS 1-degree output, cut out of the `pgrb2` files of the

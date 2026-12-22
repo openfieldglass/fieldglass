@@ -525,3 +525,31 @@ fn a_spectral_truncation_inside_the_cap_still_decodes_at_zero_bit_width() {
         .expect("a constant-field spectral message decodes");
     assert_eq!(coeffs.coefficients.len(), 64 * 65);
 }
+
+/// A scan from `start` does not look at the bytes before it, so a `GRIB`
+/// among them whose length is wrong no longer stops it and names no edition
+/// (#2265). They are still outside any message, and one finding names them
+/// with the rest of the first gap. Offsets are still the file's, and a
+/// start past the end finds nothing.
+#[test]
+fn a_scan_from_a_start_does_not_read_what_is_before_it() {
+    let decoy = b"GRIB\0\0\0\x02\0\0\0\0\0\0\0\x0c";
+    let edition_1 = b"GRIB\0\0\x0c\x01";
+    let buf = [&b"\0junk"[..], decoy, edition_1, b"pad", FIXTURE].concat();
+    assert!(Grib2Reader::from_bytes(buf.clone()).is_err());
+    let at = (5 + decoy.len() + edition_1.len()) as u64;
+    let reader = Grib2Reader::from_source_starting_at(buf.clone(), at).expect("reads from at");
+    assert_eq!(reader.message_count(), 1);
+    assert_eq!(reader.messages()[0].byte_offset(), at + 3);
+    let found: Vec<_> = reader
+        .findings()
+        .iter()
+        .map(|f| (f.rule().id(), f.location().byte_offset, f.byte_length()))
+        .collect();
+    assert_eq!(
+        found,
+        [("fieldglass.grib2.outside-message", Some(0), Some(at + 3))]
+    );
+    let past = Grib2Reader::from_source_starting_at(buf.clone(), buf.len() as u64 + 1).unwrap();
+    assert_eq!(past.message_count(), 0);
+}

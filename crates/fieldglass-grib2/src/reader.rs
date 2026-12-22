@@ -480,8 +480,24 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// with a sidecar index rather than a scan. For that case see
     /// [`from_message_at`](Self::from_message_at).
     pub fn from_source(source: S) -> Result<Self, FieldglassError> {
+        Self::from_source_starting_at(source, 0)
+    }
+
+    /// [`from_source`](Self::from_source), with the scan starting at byte
+    /// `start`: the bytes before it are not looked at, so a `GRIB` among
+    /// them is not read and names no edition. They are still bytes outside
+    /// any message, and [`findings`](Self::findings) lists them with the
+    /// bytes up to the first message, as it lists the bytes before a
+    /// message from byte 0. Message offsets are still the file's.
+    ///
+    /// For a host that knows where the first message starts from something
+    /// other than the scan, such as
+    /// [`Detection::message_start`](fieldglass_core::Detection::message_start)
+    /// after the bytes before it were read past as a repair (#2265). A
+    /// `start` at or past the end of the source finds no message.
+    pub fn from_source_starting_at(source: S, start: u64) -> Result<Self, FieldglassError> {
         let mut store = FindingStore::default();
-        let messages = scan_messages(&source, &mut store, false)?;
+        let messages = scan_messages(&source, start, &mut store, false)?;
         Ok(Self::with_findings(source, messages, store))
     }
 
@@ -576,7 +592,7 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// or field this build does not read is never an error either.
     pub fn validate(source: S) -> Result<Vec<Finding>, FieldglassError> {
         let mut store = FindingStore::default();
-        let messages = scan_messages(&source, &mut store, true)?;
+        let messages = scan_messages(&source, 0, &mut store, true)?;
         let reader = Self::with_findings(source, messages, store);
         for index in 0..reader.messages.len() {
             match reader.decode_any(index) {
@@ -2160,8 +2176,9 @@ fn is_transport(e: &FieldglassError) -> bool {
     )
 }
 
-/// Every edition-2 message in `source`, with what the scan found wrong and
-/// read past recorded in `store`.
+/// Every edition-2 message in `source` from byte `start` on, with what the
+/// scan found wrong and read past recorded in `store`. The bytes before
+/// `start` are not searched, and are counted with the first gap's.
 ///
 /// Normally the first message that fails is the error. With `validate` set,
 /// a message that breaks a rule is recorded as a `fatal` finding instead and
@@ -2172,11 +2189,15 @@ fn is_transport(e: &FieldglassError) -> bool {
 /// checks are the same either way; only what follows a failure differs.
 fn scan_messages<S: ByteSource + ?Sized>(
     source: &S,
+    start: u64,
     store: &mut FindingStore,
     validate: bool,
 ) -> Result<Vec<Grib2Message>, FieldglassError> {
     let mut messages = Vec::new();
-    let mut from = 0u64;
+    let mut from = start;
+    // Where the bytes outside a message that the next gap names start:
+    // `from`, except that the first gap also holds those before `start`.
+    let mut gap_from = 0u64;
     // A refused message the scan could not find the end of: its finding
     // waits to say where the search for the next one led.
     let mut searching: Option<Finding> = None;
@@ -2215,8 +2236,8 @@ fn scan_messages<S: ByteSource + ?Sized>(
             store.keep(rebuild(&finding, message));
         } else {
             let gap_end = next.unwrap_or_else(|| source.size());
-            if gap_end > from {
-                store.push(&rules::OUTSIDE_MESSAGE, || outside(from, gap_end));
+            if gap_end > gap_from {
+                store.push(&rules::OUTSIDE_MESSAGE, || outside(gap_from, gap_end));
             }
         }
         let Some(offset) = next else { break };
@@ -2254,6 +2275,7 @@ fn scan_messages<S: ByteSource + ?Sized>(
             }
             Err(e) => return Err(e),
         }
+        gap_from = from;
     }
     Ok(messages)
 }
