@@ -4603,9 +4603,10 @@ impl Session {
     ///   of `0` or `1`, which cfgrib copies from the GRIB flag, and from its
     ///   CF `standard_name` (`x_wind` along the grid, `eastward_wind` east and
     ///   north). cfgrib names a u component `eastward_wind` from its parameter
-    ///   alone, so where the two disagree the GRIB attribute is followed and
-    ///   [`VectorFrame::note_on`](crate::VectorFrame::note_on) says so
-    ///   ([`FrameBasis::Repaired`](crate::FrameBasis::Repaired)).
+    ///   alone, so where the two disagree the GRIB attribute is followed, the
+    ///   basis is [`FrameBasis::Repaired`](crate::FrameBasis::Repaired), and
+    ///   [`VectorFrame::note_on`](crate::VectorFrame::note_on) says so on a
+    ///   grid where the frame is in question.
     ///
     /// A pair that states two different frames is refused, as
     /// [`component_frame`](crate::component_frame) refuses it, and a field
@@ -4617,7 +4618,9 @@ impl Session {
     /// ([`FrameBasis::Unstated`](crate::FrameBasis::Unstated)). Unless a
     /// frame is requested, both say so in
     /// [`VectorFrame::note_on`](crate::VectorFrame::note_on) on a grid where
-    /// the two frames draw different arrows. `requested`, when given,
+    /// the frame is in question, which is not a latitude/longitude grid or a
+    /// list of cells such as ICON's (`note_on` names the grids).
+    /// `requested`, when given,
     /// replaces the frame and leaves the basis as the file has it.
     ///
     /// # Errors

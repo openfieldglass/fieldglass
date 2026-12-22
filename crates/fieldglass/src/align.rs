@@ -277,8 +277,10 @@ pub fn component_frame(
 
 /// What a u/v pair's frame rests on (#2199): [`VectorFrame::basis`].
 ///
-/// The file's own answer, whatever a caller asked for, so a host can offer a
-/// choice of frame wherever the file does not settle it.
+/// The file's own answer, whatever a caller asked for. A host offers a choice
+/// of frame where the file does not state it plainly and
+/// [`VectorFrame::note_on`] has a note, which is where the frame is in
+/// question on the grid the arrows are drawn on (#1058).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -377,9 +379,10 @@ impl FrameStatement {
 ///
 /// [`frame`](Self::frame) is what goes into
 /// `render::VectorOptions::component_frame`. [`basis`](Self::basis) is the
-/// file's own answer, so a host knows when to offer the user a choice, and
-/// [`note_on`](Self::note_on) is what a host says beside arrows whose frame
-/// the file does not plainly state.
+/// file's own answer, and [`note_on`](Self::note_on) is what a host says
+/// beside arrows whose frame the file does not plainly state, where the
+/// frame is in question on their grid. A host offers the user a choice of
+/// frame where the basis is not [`FrameBasis::Stated`] and there is a note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct VectorFrame {
@@ -494,17 +497,24 @@ impl VectorFrame {
     /// which frame was taken and why, when the file does not plainly state
     /// it.
     ///
-    /// `Some` when u or v needed a repair (an attribute that disagrees with
-    /// another or cannot be read), and, unless the caller asked for a frame,
-    /// when the basis is [`FrameBasis::Convention`] or
-    /// [`FrameBasis::Unstated`]. `None` when the file states the frame
-    /// plainly, and on a grid whose axes run east and north (a
-    /// latitude/longitude, Gaussian or Mercator grid), where the two frames
-    /// draw the same arrows and nothing was guessed. Worded for a reader,
-    /// not for a caller to parse.
+    /// `None` on a latitude/longitude, Gaussian or Mercator grid and on a
+    /// list of cells (an unstructured grid, placed or not), whatever the
+    /// file states. On the first three the two frames draw the same arrows,
+    /// and a list of cells has no axes for u and v to run along. Other grids
+    /// where that holds may join them. A repair is not said there either;
+    /// [`basis`](Self::basis) still reports it as [`FrameBasis::Repaired`].
+    /// A grid this build cannot place keeps its note, though a host draws no
+    /// arrows there.
+    ///
+    /// On any other grid, `Some` when u or v needed a repair (an attribute
+    /// that disagrees with another or cannot be read), and, unless the
+    /// caller asked for a frame, when the basis is
+    /// [`FrameBasis::Convention`] or [`FrameBasis::Unstated`]; `None` when
+    /// the file states the frame plainly. Worded for a reader, not for a
+    /// caller to parse.
     #[must_use]
     pub fn note_on(&self, geometry: &GridGeometry) -> Option<&str> {
-        if axes_run_east_and_north(geometry) {
+        if frame_not_in_question(geometry) {
             return None;
         }
         self.note.as_deref()
@@ -527,13 +537,21 @@ fn drawn(frame: ComponentFrame, requested: bool) -> &'static str {
     }
 }
 
-/// Whether a grid's `x` runs east and its `y` north at every cell, so that a
-/// grid-relative pair and an earth-relative one draw the same arrows.
-fn axes_run_east_and_north(geometry: &GridGeometry) -> bool {
-    matches!(
-        geometry,
-        GridGeometry::LatLon(_) | GridGeometry::Gaussian(_) | GridGeometry::Mercator(_)
-    )
+/// Whether nothing about a pair's frame is worth saying on `geometry`: its
+/// `x` runs east and its `y` north at every cell, so that a grid-relative
+/// pair and an earth-relative one draw the same arrows, or it is a list of
+/// cells, whose indices run along no direction on the ground (#2299).
+fn frame_not_in_question(geometry: &GridGeometry) -> bool {
+    match geometry {
+        GridGeometry::LatLon(_)
+        | GridGeometry::Gaussian(_)
+        | GridGeometry::Mercator(_)
+        | GridGeometry::Unstructured(_) => true,
+        GridGeometry::Lookup(_) => geometry
+            .dims()
+            .is_some_and(|(ni, nj)| crate::render::lists_cells(geometry, ni, nj)),
+        _ => false,
+    }
 }
 
 /// How a grid that would not resolve is named in a refusal.
@@ -657,6 +675,52 @@ mod tests {
                 frame,
                 "{u:?}/{v:?}/{requested:?}"
             );
+        }
+    }
+
+    /// A repair is said beside arrows on a projected grid, and not on a grid
+    /// whose axes run east and north, where it changes no arrow; the basis
+    /// says it was repaired on both (#2299). The grids are built here: a
+    /// fixture from another crate is not in this one's published package.
+    #[test]
+    fn a_repair_is_said_only_where_the_frame_is_in_question() {
+        use fieldglass_core::{LambertParams, LatLonParams};
+        let latlon = GridGeometry::LatLon(LatLonParams {
+            ni: 8,
+            nj: 4,
+            lat_first: 40.0,
+            lon_first: 0.0,
+            lat_last: 20.0,
+            lon_last: 20.0,
+        });
+        let lambert = GridGeometry::Lambert(LambertParams {
+            earth_radius_m: 6_371_229.0,
+            ni: 8,
+            nj: 4,
+            lat_first: 20.0,
+            lon_first: -120.0,
+            lad: 25.0,
+            lov: -95.0,
+            dx_metres: 12_000.0,
+            dy_metres: 12_000.0,
+            latin1: 25.0,
+            latin2: 25.0,
+        });
+        let repaired = FrameStatement {
+            repair: Some("its GRIB_uvRelativeToGrid is not 0 or 1, and is not read.".into()),
+            ..FrameStatement::stated(E)
+        };
+        for requested in [None, G] {
+            let frame = VectorFrame::resolve(
+                (&repaired, &FrameStatement::default()),
+                ("u", "v"),
+                requested,
+            )
+            .expect("a frame");
+            assert_eq!(frame.basis(), FrameBasis::Repaired);
+            assert_eq!(frame.note_on(&latlon), None, "{requested:?}");
+            let said = frame.note_on(&lambert).expect("a note");
+            assert!(said.starts_with("u: its GRIB_uvRelativeToGrid"), "{said}");
         }
     }
 }
