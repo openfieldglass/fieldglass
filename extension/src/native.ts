@@ -294,7 +294,8 @@ export interface ProjectedVectors {
 /** What a u/v pair's own frame rests on (#2199): the file states it, WRF's
  *  convention gives it, an attribute stating it needed a repair, or nothing
  *  states it. The panel offers a choice of frame for anything but
- *  `"stated"`. */
+ *  `"stated"` where the answer has a note about the frame, and keeps it once
+ *  the user has picked one. */
 export type FrameBasis = ProjectedVectors["frameBasis"];
 
 export interface RenderedGrid {

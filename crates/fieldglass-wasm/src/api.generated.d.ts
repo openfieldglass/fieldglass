@@ -1127,7 +1127,9 @@ export interface Finding {
  * The file's own answer, whatever a caller asked for. A host offers a choice
  * of frame where the file does not state it plainly and
  * `VectorFrame::note_on` has a note, which is where the frame is in
- * question on the grid the arrows are drawn on (#1058).
+ * question on the grid the arrows are drawn on (#1058). It keeps the choice
+ * once its user has picked a frame: the answer to a requested frame has a
+ * note only where u or v needed a repair.
  */
 export type FrameBasis =
   /**
@@ -2107,7 +2109,9 @@ export interface LonLatVectors {
    * stated by the file, given by its model's convention, stated after a
    * repair, or not stated at all. A host offers a choice of frame where
    * it is not `stated` and `frame_note` is set, which is where the frame
-   * is in question on this grid.
+   * is in question on this grid. It keeps the choice once its user has
+   * picked a frame: the answer to a requested frame has a note only where
+   * u or v needed a repair.
    */
   frameBasis: FrameBasis;
   /**
@@ -4295,7 +4299,8 @@ export type Severity =
  */
 export interface SkippedCoordinates {
   /**
-   * Its index among the messages of the bytes given, from 0.
+   * Its entry index in the bytes given, from 0, as
+   * `Session::message` indexes it: each field of a message counts.
    */
   message: number;
   /**

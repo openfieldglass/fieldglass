@@ -76,7 +76,8 @@ api_type! {
     #[serde(rename_all = "camelCase")]
     #[cfg_attr(feature = "schema", schemars(rename_all = "camelCase"))]
     pub struct SkippedCoordinates {
-        /// Its index among the messages of the bytes given, from 0.
+        /// Its entry index in the bytes given, from 0, as
+        /// [`Session::message`] indexes it: each field of a message counts.
         pub message: u32,
         /// The grid it gives coordinates for, as its section 3 states it.
         pub grid: UnstructuredGridInfo,
