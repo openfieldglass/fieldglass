@@ -7239,11 +7239,12 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
 }
 
 /// Whether a GRIB2 surface of Code Table 4.5 type `kind`, which states its
-/// value in pascals, is shown in hectopascals (#2309): an isobaric surface
-/// (100) and a pressure difference from the ground (108).
+/// value in pascals, is shown in hectopascals (#2309): the departure level
+/// of a mixed-layer parcel (18), an isobaric surface (100) and a pressure
+/// difference from the ground (108), every type the table states in Pa.
 #[cfg(feature = "grib2")]
 pub(super) fn in_hectopascals(kind: u8) -> bool {
-    matches!(kind, 100 | 108)
+    matches!(kind, 18 | 100 | 108)
 }
 
 /// One GRIB2 surface as [`level_label`] words it, its value in the decimals
@@ -7260,6 +7261,11 @@ fn surface_label((kind, value): Surface) -> String {
         // Pa to hPa (#2309): no level reads in pascals.
         (100, Some((v, scale))) => format!("{} hPa", decimal(v, scale + 2)),
         (108, Some((v, scale))) => format!("{} hPa above ground", decimal(v, scale + 2)),
+        (18, Some((v, scale))) => format!(
+            "{} {}",
+            decimal(v, scale + 2),
+            name().replace("(Pa)", "(hPa)")
+        ),
         (103, Some((v, scale))) => format!("{} m above ground", decimal(v, scale)),
         (102, Some((v, scale))) => format!("{} m above sea level", decimal(v, scale)),
         (_, Some((v, scale))) => format!("{} {}", decimal(v, scale), name()),

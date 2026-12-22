@@ -1217,3 +1217,36 @@ fn a_pressure_difference_from_the_ground_reads_in_hectopascals() {
         "U-component of wind · 30 hPa above ground to 0 hPa above ground"
     );
 }
+
+/// A mixed-layer parcel's departure level (Code Table 4.5 type 18), the
+/// table's other surface stated in pascals, reads in hectopascals as well
+/// (#2309).
+#[test]
+fn a_parcel_departure_level_reads_in_hectopascals() {
+    let messages = split(GFS);
+    let level = |pa: u64| {
+        let mut message = messages[8].clone();
+        set2(&mut message, 4, 23, 1, 18);
+        set2(&mut message, 4, 24, 1, 0);
+        set2(&mut message, 4, 25, 4, pa);
+        set2(&mut message, 4, 29, 1, 255);
+        set2(&mut message, 4, 30, 1, 255);
+        set2(&mut message, 4, 31, 4, 0xFFFF_FFFF);
+        message
+    };
+    let groups = grouped(file(&[level(18_000), level(9_000)]));
+    assert_partition(&groups, 2);
+    let group = &groups[0];
+    assert!(!group.label.contains("(Pa)"), "{}", group.label);
+    assert_eq!(
+        labels(group, GroupDimensionKind::Level),
+        [
+            "90 Departure level of a mixed layer parcel of air with specified layer depth (hPa)",
+            "180 Departure level of a mixed layer parcel of air with specified layer depth (hPa)"
+        ]
+    );
+    assert_eq!(
+        numbers(group, GroupDimensionKind::Level),
+        [Some(90.0), Some(180.0)]
+    );
+}
