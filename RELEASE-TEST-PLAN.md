@@ -2432,6 +2432,14 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   `validateGrib2Async` to `validateGrib2`, to the bytes as they were when it
   was called, and to an abort's reason.
 
+- **#2314, complex fields checked by their groups when validating.** Library
+  only, like #2267: the extension does not validate. `crates/fieldglass-grib2/tests/validator.rs`
+  validates the GFS ice-pellet forecast (`gfs_cicep_f000_f099.grib2`) whole
+  and finds a broken field in it, and keeps `validation_budget_decoded.grib2`
+  at the budget; `reader.rs`'s `budget_tests` check every committed GRIB2
+  file without the values and decoded whole, with the same findings, and
+  `ds.rs` checks the group check against the decode on 20,000 crafted fields.
+
 - **#1997, BUFR through `Session`, the Node addon and `@fieldglass/wasm/full`.**
   API only: the extension has no BUFR page yet (#1998), so a BUFR file still
   opens nowhere in VS Code. `crates/fieldglass/tests/bufr_session.rs` checks

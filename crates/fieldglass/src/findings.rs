@@ -324,8 +324,12 @@ impl Finding {
 /// field, one value at every point, is checked without its values and counts
 /// only at the work its checks do on bytes that are not its own: a bit map
 /// reused from an earlier field, and the rows of a reduced grid's list. A
-/// file of many fields that are not constant can still reach the budget. `Grib2Reader::validate` in `fieldglass-grib2` says how a
-/// field is counted.
+/// field in complex packing (templates 5.2 and 5.3) is checked by its groups
+/// without its values, and counts at its number of groups in place of its
+/// points, or at what those two cost when that is more (#2314).
+/// A file of many fields that do decode can still reach the budget.
+/// `Grib2Reader::validate` in `fieldglass-grib2` says how a field is
+/// counted.
 ///
 /// That finding is not `fatal`, and it means the validation is incomplete:
 /// the result is clean only when it holds no `fatal` finding and no

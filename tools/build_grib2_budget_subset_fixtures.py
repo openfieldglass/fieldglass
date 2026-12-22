@@ -1,25 +1,32 @@
 #!/usr/bin/env python3
-"""Build the validation-budget subset fixture from public NCEP output (#2267).
+"""Build the validation-budget subset fixtures from public NCEP output (#2267, #2314).
 
 `Grib2Reader::validate` stops decoding values once the fields it has decoded
 state more points than the file's budget, 64 points for each byte of the file
 and at least 67,108,864. A file of one parameter across many forecast steps
 is small for its points when most of its fields are constant: a constant
 field packs to no bits a value, so a message of a 1.9 million point grid
-takes under 200 bytes. This file is that case, cut from real output, and the
-tests check that validation checks every field of it.
+takes under 200 bytes. These files are that case, cut from real output, and
+the tests check that validation checks every field of them.
 
 Each message is a whole record cut out of the operational file by HTTP range,
 using the `.idx` sidecar NCEP publishes beside it: a record runs from its
-offset to one byte before the next record's, unmodified. NOAA's HRRR output
-is in the public domain.
+offset to one byte before the next record's, unmodified. NOAA's HRRR and GFS
+output is in the public domain.
 
 `hrrr_ltng_f01_f48.grib2`: HRRR CONUS (3 km, 1799 x 1059 points), the
 2026-12-09 00Z run, `LTNG:entire atmosphere` (lightning threat) for each
 forecast hour from 1 to 48, in that order.
 
+`gfs_cicep_f000_f099.grib2`: GFS 0.25 degree (1440 x 721 points), the
+2026-12-09 00Z run, `CICEP:surface` (categorical ice pellets) for the
+analysis and each forecast hour from 1 to 99, in that order (#2314). NCEP
+packs most of these in complex packing with spatial differencing (5.3), a
+field of no ice pellets as one group 0 bits wide.
+
 Usage:  python3 tools/build_grib2_budget_subset_fixtures.py
-Needs:  network access to noaa-hrrr-bdp-pds.s3.amazonaws.com.
+Needs:  network access to noaa-hrrr-bdp-pds.s3.amazonaws.com and
+        noaa-gfs-bdp-pds.s3.amazonaws.com.
 """
 
 from __future__ import annotations
@@ -32,7 +39,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "crates" / "fieldglass-grib2" / "tests" / "validator_fixtures"
 
 HRRR = "https://noaa-hrrr-bdp-pds.s3.amazonaws.com/hrrr.20261209/conus"
-ALLOWED_HOST = "noaa-hrrr-bdp-pds.s3.amazonaws.com"
+GFS = "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.20261209/00/atmos"
+ALLOWED_HOSTS = ("noaa-hrrr-bdp-pds.s3.amazonaws.com", "noaa-gfs-bdp-pds.s3.amazonaws.com")
 
 
 def opener() -> urllib.request.OpenerDirector:
@@ -47,8 +55,8 @@ def opener() -> urllib.request.OpenerDirector:
 def fetch(url: str, first: int | None = None, last: int | None = None) -> bytes:
     """GET `url`, or its bytes `first` to `last` inclusive, or from `first`
     to its end when `last` is `None`."""
-    if not url.startswith(f"https://{ALLOWED_HOST}/"):
-        raise SystemExit(f"{url}: not on {ALLOWED_HOST}")
+    if not any(url.startswith(f"https://{host}/") for host in ALLOWED_HOSTS):
+        raise SystemExit(f"{url}: not on {' or '.join(ALLOWED_HOSTS)}")
     request = urllib.request.Request(url)
     if first is not None:
         request.add_header("Range", f"bytes={first}-{'' if last is None else last}")
@@ -83,6 +91,15 @@ def main() -> None:
     )
     (OUT / "hrrr_ltng_f01_f48.grib2").write_bytes(hrrr)
     print(f"wrote hrrr_ltng_f01_f48.grib2 (48 messages, {len(hrrr)} bytes)")
+    gfs = b"".join(
+        cut(
+            f"{GFS}/gfs.t00z.pgrb2.0p25.f{h:03}",
+            "CICEP:surface:anl:" if h == 0 else f"CICEP:surface:{h} hour fcst:",
+        )
+        for h in range(100)
+    )
+    (OUT / "gfs_cicep_f000_f099.grib2").write_bytes(gfs)
+    print(f"wrote gfs_cicep_f000_f099.grib2 (100 messages, {len(gfs)} bytes)")
 
 
 if __name__ == "__main__":

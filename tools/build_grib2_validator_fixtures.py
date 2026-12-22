@@ -191,27 +191,27 @@ def fixtures() -> dict[str, bytes]:
     )
     out["validation_budget"] = big * 8
     # fieldglass.grib2.validation-budget: C, complex packing, with Ni and Nj
-    # 8192 and both point counts 67,108,864, in one group of width 0 (§5
-    # octets 32-47: 1 group, width reference and width bits 0, length
-    # reference 0, increment 1, last group 67,108,864 long, length bits 0)
-    # whose reference takes 8 bits (§5 octet 20), so §7 is the group's one
-    # reference octet, 0. Each 223-byte message decodes to 67,108,864 values.
-    # Eight of them, 1,784 bytes, state 536,870,912 points; validation
-    # decodes the first and stops at the second.
+    # 8192 and both point counts 67,108,864, in 67,108,864 groups of one
+    # point and width 0 (§5 octets 32-47: 67,108,864 groups, width reference
+    # and width bits 0, length reference 1, increment 1, last group 1 long,
+    # length bits 0) whose references take 0 bits (§5 octet 20). No group
+    # table takes a byte, and §7 is one octet, 0, that nothing reads. Each
+    # 223-byte message decodes to 67,108,864 values, and a check of its
+    # groups steps through all 67,108,864 of them (#2314). Eight of them,
+    # 1,784 bytes, state 536,870,912 points; validation checks the first and
+    # stops at the second.
     c = base(C)
-    group = (
-        u32(1) + bytes([0, 0]) + u32(0) + bytes([1]) + u32(67_108_864) + bytes([0])
-    )
+    group = u32(67_108_864) + bytes([0, 0]) + u32(1) + bytes([1]) + u32(1) + bytes([0])
     c = put(put(put(c, 54 + 6, u32(67_108_864)), 54 + 30, u32(8192)), 54 + 34, u32(8192))
-    c = put(put(put(c, 160 + 5, u32(67_108_864)), 160 + 19, bytes([8])), 160 + 31, group)
+    c = put(put(put(c, 160 + 5, u32(67_108_864)), 160 + 19, bytes([0])), 160 + 31, group)
     decoded = c[:213] + u32(6) + bytes([7, 0]) + b"7777"
     decoded = put(bytearray(decoded), 8, u64(len(decoded)))
     out["validation_budget_decoded"] = decoded * 8
     # The budget reached without decoding anything: the same message with §3
     # stating a 10000 x 10000 grid of 100,000,000 points, past the
     # 67,108,864 a field may hold. Two of them, 446 bytes: each is refused
-    # before its values are read and counted at the cap, so validation stops
-    # at the second. What the conformance suite runs, so no host has to
+    # before its values are read and counted at the cap, which its
+    # 67,108,864 groups reach too, so validation stops at the second. What the conformance suite runs, so no host has to
     # decode 1 GiB.
     over = put(
         put(put(bytearray(decoded), 54 + 6, u32(100_000_000)), 54 + 30, u32(10_000)),
