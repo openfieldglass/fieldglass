@@ -901,7 +901,7 @@ fn with_units(bytes: &[u8], lat: &str, lon: &str) -> Vec<u8> {
     out
 }
 
-/// #2259: every spelling of degrees and of radians is read as what it says,
+/// #2259: each name of degrees and of radians the reader takes is read as it,
 /// the CF `degrees_north` and `degrees_east` among them.
 #[test]
 fn a_grid_file_is_read_in_every_spelling_of_degrees_and_radians() {
