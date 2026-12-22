@@ -8552,6 +8552,8 @@ pub use vectors::{GridField, LonLatVectors, ResolvedVectorPair, VectorPair};
 // Coordinates for GRIB2 §3.101 grids, which carry none (ADR-0019, #420).
 #[cfg(feature = "grib2")]
 mod unstructured;
+#[cfg(feature = "grib2")]
+pub use unstructured::{GridAttachment, SkippedCoordinates};
 #[cfg(feature = "zarr")]
 pub use window::{
     ChunkRef, IndexLocation, InnerChunkRef, ShardIndexRef, WindowPlan, WindowRequest,

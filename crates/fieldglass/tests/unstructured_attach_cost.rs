@@ -20,7 +20,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use fieldglass::{Error, Placement, Session};
+use fieldglass::{Error, GridAttachment, Placement, Session};
 
 const G2: &str = "../fieldglass-grib2/tests/fixtures/";
 const F: &str = "tests/fixtures/";
@@ -183,7 +183,7 @@ fn a_grid_file_past_the_decoded_limit_is_refused_before_its_centers_are_read() {
 fn a_regular_grid_whose_centers_deflate_below_a_bit_a_cell_places() {
     const CELLS: u32 = 512 * 512;
     let grid = read(format!("{F}icon_grid_regular_512_by_512.nc"));
-    let placed = |attach: &dyn Fn(&mut Session) -> Result<(), Error>| {
+    let placed = |attach: &dyn Fn(&mut Session) -> Result<GridAttachment, Error>| {
         let mut session = Session::open(t_2m_of(CELLS)).expect("the field opens");
         attach(&mut session)?;
         Ok::<_, Error>(session.message_listing(0).expect("lists").placement)

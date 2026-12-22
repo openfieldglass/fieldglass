@@ -1056,27 +1056,35 @@ impl Handle {
     /// `attachGrid`.
     ///
     /// The bytes are copied into linear memory, a grid file's too (ICON-D2's
-    /// is 342 MB). Each set of coordinates must match a message in this file
-    /// on its grid UUID, grid number, reference number and point count.
-    /// Throws `invalid_option` when one matches none (the detail names the
-    /// parts that differ), when the bytes hold no CLAT or CLON and are no
-    /// ICON grid file, or when this file already has that half of that grid
-    /// with other values; `unsupported` for a grid file from a center other
+    /// is 342 MB). Coordinates place the messages in this file that match
+    /// them on grid UUID, grid number, reference number and point count.
+    /// Throws `invalid_option` when none of them matches (the detail names
+    /// the parts that differ), when the bytes hold no CLAT or CLON and are no
+    /// ICON grid file, when they hold one half of a grid twice with other
+    /// values, or when this file already has that half of that grid with
+    /// other values (`Session::attach_grid` says when two copies agree);
+    /// `unsupported` for a grid file from a center other
     /// than DWD; `unsupported_format` for bytes that are neither GRIB2 nor
     /// NetCDF; `decode` for coordinates that are no positions; and
     /// `wrong_addressing` on a NetCDF file or a store. A call that throws
     /// keeps nothing. A half the file already has, given again with the same
-    /// values, changes nothing and does not throw.
-    #[wasm_bindgen(js_name = attachGrid)]
+    /// values, changes nothing and does not throw, and so do copies of one
+    /// half in the bytes that agree, such as two ICON-EPS members' (#2257).
+    ///
+    /// Returns the API's `GridAttachment`: in `skipped`, each CLAT or CLON
+    /// message in the bytes that matches no message here, passed over and
+    /// named, while the rest are attached (#2282). A message that matches
+    /// nothing makes the call throw only when none in the bytes matches.
+    #[wasm_bindgen(js_name = attachGrid, unchecked_return_type = "GridAttachment")]
     pub fn attach_grid(
         &self,
         #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
-    ) -> Result<(), JsValue> {
+    ) -> Result<JsValue, JsValue> {
         // Read before the borrow: reading it runs the caller's JavaScript.
         let bytes = array_args::byte_array(&bytes, "bytes")?;
         let mut session = self.session.borrow_mut();
         let session = session.as_mut().ok_or_else(|| closed("handle"))?;
-        session.attach_grid(bytes).map_err(throw)
+        to_js(&session.attach_grid(bytes).map_err(throw)?)
     }
 
     /// Whether `u` and `v` are the two components of one vector, by the
