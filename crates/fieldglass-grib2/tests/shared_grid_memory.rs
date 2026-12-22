@@ -1,7 +1,7 @@
 //! A §3 that many fields of one message inherit is held once, not once per
 //! field (#1840).
 //!
-//! Regulation 92.1.3 lets a message repeat sections 4 to 7 after one §3, and
+//! FM 92 code form, Note 4, lets a message repeat sections 4 to 7 after one §3, and
 //! every one of those fields is on that grid. A hostile message can make the
 //! §3 large (a reduced grid's `PL` list, one octet per row in the file and a
 //! `u32` per row once parsed) and repeat a small §4 to §7 hundreds of times
