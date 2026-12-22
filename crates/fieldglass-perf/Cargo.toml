@@ -20,7 +20,7 @@ serde_json = "1"
 miniz_oxide = "=0.9.1"
 png = "=0.18.1"
 ruzstd = "=0.9.1"
-rust-j2k = "=0.5.0"
+rust-j2k = "=0.6.0"
 
 # The native side only. The fuel guest (`src/bin/fuel_guest.rs`) is this crate
 # built for wasm32, and links neither.

@@ -209,9 +209,9 @@ gzipped, which is what a browser actually downloads.
 
 | Build | `.wasm` bytes | gzipped bytes | Size (raw / gzipped) |
 |---|---:|---:|---:|
-| baseline | 2,769,649 | 1,098,444 | 2.77 MB / 1.10 MB |
-| `+simd128` | 2,750,097 | 1,092,401 | 2.75 MB / 1.09 MB |
-| full | 4,155,184 | 1,613,456 | 4.16 MB / 1.61 MB |
+| baseline | 2,972,553 | 1,180,848 | 2.97 MB / 1.18 MB |
+| `+simd128` | 2,949,655 | 1,174,804 | 2.95 MB / 1.17 MB |
+| full | 4,355,215 | 1,695,782 | 4.36 MB / 1.70 MB |
 
 These are 0.6.2's figures. Since 0.6.0, the first release with this package,
 the baseline build has grown from 1.69 MB to 2.15 MB (27%), or from 0.66 MB to

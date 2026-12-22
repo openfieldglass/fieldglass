@@ -146,10 +146,39 @@ fn a_refusal_is_unsupported_and_damage_is_decode() {
 
 /// A codestream the codec does not decode is `unsupported` from a prefix as
 /// from the whole message (#1061): it is not a level more bytes would reach,
-/// so a host need not wait. Here the main header's COD sets code-block style
-/// bit 7 without bit 6, a style the codec refuses at every level.
+/// so a host need not wait. Here SIZ makes the component unsigned 32-bit, a
+/// depth ISO/IEC 15444-1 allows and the codec refuses at every level.
 #[test]
 fn a_codestream_the_codec_does_not_decode_is_unsupported_from_a_prefix() {
+    let mut rap = read(RAP);
+    // SIZ: Ssiz of component 0 at 42 from SOC, the depth less one.
+    assert_eq!(
+        rap[RAP_CODESTREAM + 42],
+        0x09,
+        "the premise: 10 bits unsigned"
+    );
+    rap[RAP_CODESTREAM + 42] = 0x1F;
+    for reduction in [0, 1, 5] {
+        let err = prefix(&rap, RAP_LEVEL_1, reduction).expect_err("a depth the codec refuses");
+        assert_eq!(err.code(), "unsupported", "reduction {reduction}: {err:?}");
+        assert!(
+            err.message().contains("depth 32"),
+            "reduction {reduction}: {err:?}"
+        );
+    }
+    let err = Session::open(rap)
+        .expect("the sections still frame")
+        .decode_display(0, &options(1))
+        .expect_err("the whole message too");
+    assert_eq!(err.code(), "unsupported", "{err:?}");
+}
+
+/// A reserved code-block style (bit 7 without bit 6: ITU-T T.800 Table A.19
+/// as amended by ISO/IEC 15444-15 (T.814) A.4) in the main header's COD is
+/// damage, `decode`, from a prefix as from the
+/// whole message: more bytes cannot change a main-header segment.
+#[test]
+fn a_reserved_code_block_style_is_damage_from_a_prefix() {
     let mut rap = read(RAP);
     // SOC, then `marker | Lseg | body` segments up to the COD; its style byte
     // is marker (2), Lcod (2), Scod (1), SGcod (4), NL, xcb, ycb, then style.
@@ -160,8 +189,8 @@ fn a_codestream_the_codec_does_not_decode_is_unsupported_from_a_prefix() {
     }
     rap[cod + 12] |= 0x80;
     for reduction in [0, 1, 5] {
-        let err = prefix(&rap, RAP_LEVEL_1, reduction).expect_err("a style the codec refuses");
-        assert_eq!(err.code(), "unsupported", "reduction {reduction}: {err:?}");
+        let err = prefix(&rap, RAP_LEVEL_1, reduction).expect_err("a reserved style");
+        assert_eq!(err.code(), "decode", "reduction {reduction}: {err:?}");
         assert!(
             err.message().contains("code-block style"),
             "reduction {reduction}: {err:?}"
@@ -171,7 +200,51 @@ fn a_codestream_the_codec_does_not_decode_is_unsupported_from_a_prefix() {
         .expect("the sections still frame")
         .decode_display(0, &options(1))
         .expect_err("the whole message too");
-    assert_eq!(err.code(), "unsupported", "{err:?}");
+    assert_eq!(err.code(), "decode", "{err:?}");
+}
+
+/// An `SOP` marker in the main header, where ISO/IEC 15444-1 A.8.1 allows it
+/// only in the bit stream, is damage, `decode`, from a prefix as from the
+/// whole message. rust-j2k 0.5 refused it as `Unsupported`, so this was
+/// `unsupported` until rust-j2k 0.6 named it a codestream fault. Here RAP's
+/// main-header `COM` gives up six bytes to an `SOP` before it, so no length
+/// in the message changes.
+#[test]
+fn an_sop_marker_in_the_main_header_is_damage() {
+    let mut rap = read(RAP);
+    let com = RAP_CODESTREAM + 45;
+    assert_eq!(
+        rap[com..com + 4],
+        [0xff, 0x64, 0, 35],
+        "the premise: a COM after SIZ"
+    );
+    // SOP (Lsop 4, Nsop 0), then the COM, 6 bytes shorter.
+    rap[com..com + 6].copy_from_slice(&[0xff, 0x91, 0, 4, 0, 0]);
+    rap[com + 6..com + 10].copy_from_slice(&[0xff, 0x64, 0, 29]);
+    rap[com + 10..com + 12].copy_from_slice(&[0, 1]);
+    for reduction in [0, 1, 5] {
+        let err = prefix(&rap, RAP_LEVEL_1, reduction).expect_err("SOP in the main header");
+        assert_eq!(err.code(), "decode", "reduction {reduction}: {err:?}");
+        assert!(
+            err.message().contains("SOP"),
+            "reduction {reduction}: {err:?}"
+        );
+    }
+    let session = Session::open(rap).expect("the sections still frame");
+    for reduction in [0, 1, 5] {
+        let err = session
+            .decode_display(0, &options(reduction))
+            .expect_err("the whole message too");
+        assert_eq!(err.code(), "decode", "reduction {reduction}: {err:?}");
+        assert!(
+            err.message().contains("SOP"),
+            "reduction {reduction}: {err:?}"
+        );
+    }
+    let err = session
+        .decode(0, &fieldglass::DecodeOptions::default())
+        .expect_err("the full decode too");
+    assert_eq!(err.code(), "decode", "{err:?}");
 }
 
 /// A prefix's field draws: any session's `render_display` paints it over the

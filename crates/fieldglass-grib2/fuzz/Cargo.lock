@@ -192,9 +192,9 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "rust-j2k"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f414f3b90506b1d12de2c31c98834726e288c865237a8cf72676a971dfd1e003"
+checksum = "137dbb2594a6bdeb25acec5c31df5294a7537e534d6544caeebe3ed21e99611f"
 
 [[package]]
 name = "shlex"
