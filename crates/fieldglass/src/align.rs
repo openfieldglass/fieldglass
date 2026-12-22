@@ -680,27 +680,32 @@ mod tests {
 
     /// A repair is said beside arrows on a projected grid, and not on a grid
     /// whose axes run east and north, where it changes no arrow; the basis
-    /// says it was repaired on both (#2299).
-    #[cfg(feature = "grib2")]
+    /// says it was repaired on both (#2299). The grids are built here: a
+    /// fixture from another crate is not in this one's published package.
     #[test]
     fn a_repair_is_said_only_where_the_frame_is_in_question() {
-        let geometry = |bytes: &[u8]| {
-            let session = crate::Session::open(bytes.to_vec()).expect("opens");
-            session
-                .message(0)
-                .expect("a message")
-                .grid
-                .expect("a grid")
-                .geometry
-        };
-        let latlon = geometry(include_bytes!(
-            "../../fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2"
-        ));
-        assert!(matches!(latlon, GridGeometry::LatLon(_)));
-        let lambert = geometry(include_bytes!(
-            "../../fieldglass-grib2/tests/fixtures/hrrr_complex_spd_lambert.grib2"
-        ));
-        assert!(matches!(lambert, GridGeometry::Lambert(_)));
+        use fieldglass_core::{LambertParams, LatLonParams};
+        let latlon = GridGeometry::LatLon(LatLonParams {
+            ni: 8,
+            nj: 4,
+            lat_first: 40.0,
+            lon_first: 0.0,
+            lat_last: 20.0,
+            lon_last: 20.0,
+        });
+        let lambert = GridGeometry::Lambert(LambertParams {
+            earth_radius_m: 6_371_229.0,
+            ni: 8,
+            nj: 4,
+            lat_first: 20.0,
+            lon_first: -120.0,
+            lad: 25.0,
+            lov: -95.0,
+            dx_metres: 12_000.0,
+            dy_metres: 12_000.0,
+            latin1: 25.0,
+            latin2: 25.0,
+        });
         let repaired = FrameStatement {
             repair: Some("its GRIB_uvRelativeToGrid is not 0 or 1, and is not read.".into()),
             ..FrameStatement::stated(E)
