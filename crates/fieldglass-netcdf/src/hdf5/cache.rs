@@ -39,6 +39,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use super::BtreeK;
 use super::group::GroupChild;
 use super::object_header::{self, HeaderChunks, ObjectHeader};
+use super::shared::SohmTable;
 use super::values::ChunkRecord;
 use fieldglass_core::FieldglassError;
 use fieldglass_core::bytes::{ByteSource, SourceIdentity};
@@ -175,6 +176,21 @@ struct HeaderStore {
     bytes: usize,
 }
 
+/// The superblock's answers, behind one lock: each is filled on its own
+/// first use, and one lock rather than three keeps the probe, which a reader
+/// holds inline, the size it was before the shared message table joined
+/// them (#2290; docs/performance.md counts the bytes of each open).
+#[derive(Debug, Default)]
+struct SuperblockMemo {
+    /// Root-group object-header address, from the superblock.
+    root: Option<u64>,
+    /// The B-tree "K" values, from the superblock or its extension.
+    btree_k: Option<BtreeK>,
+    /// The shared object header message table, read on the first shared
+    /// message found in its heap (#2290).
+    sohm: Option<Arc<SohmTable>>,
+}
+
 /// The memo itself. Every field is independently locked: the maps are filled on
 /// different call paths and never taken together.
 ///
@@ -183,10 +199,8 @@ struct HeaderStore {
 /// uncontended atomic.
 #[derive(Debug, Default)]
 pub(crate) struct Hdf5Cache {
-    /// Root-group object-header address, from the superblock.
-    root: Mutex<Option<u64>>,
-    /// The B-tree "K" values, from the superblock or its extension.
-    btree_k: Mutex<Option<BtreeK>>,
+    /// What the superblock and its extension say, each read once.
+    superblock: Mutex<SuperblockMemo>,
     /// Whole-file depth-first child list — the order that defines every
     /// dataset's decode index.
     children: Mutex<Option<Arc<Vec<GroupChild>>>>,
@@ -334,11 +348,11 @@ impl Hdf5Cache {
         if !self.usable(source) {
             return build();
         }
-        if let Some(hit) = *self.root.lock().expect("hdf5 root cache poisoned") {
+        if let Some(hit) = self.superblock().root {
             return Ok(hit);
         }
         let built = build()?;
-        *self.root.lock().expect("hdf5 root cache poisoned") = Some(built);
+        self.superblock().root = Some(built);
         Ok(built)
     }
 
@@ -354,12 +368,38 @@ impl Hdf5Cache {
         if !self.usable(source) {
             return build();
         }
-        if let Some(hit) = *self.btree_k.lock().expect("hdf5 B-tree K cache poisoned") {
+        if let Some(hit) = self.superblock().btree_k {
             return Ok(hit);
         }
         let built = build()?;
-        *self.btree_k.lock().expect("hdf5 B-tree K cache poisoned") = Some(built);
+        self.superblock().btree_k = Some(built);
         Ok(built)
+    }
+
+    /// The shared object header message table, read once (#2290).
+    pub(crate) fn sohm_table<S: ByteSource + ?Sized, F>(
+        &self,
+        source: &S,
+        build: F,
+    ) -> Result<Arc<SohmTable>, FieldglassError>
+    where
+        F: FnOnce() -> Result<Arc<SohmTable>, FieldglassError>,
+    {
+        if !self.usable(source) {
+            return build();
+        }
+        if let Some(hit) = &self.superblock().sohm {
+            return Ok(Arc::clone(hit));
+        }
+        let built = build()?;
+        Ok(Arc::clone(self.superblock().sohm.get_or_insert(built)))
+    }
+
+    /// The superblock memo, locked.
+    fn superblock(&self) -> std::sync::MutexGuard<'_, SuperblockMemo> {
+        self.superblock
+            .lock()
+            .expect("hdf5 superblock cache poisoned")
     }
 
     /// The chunk records behind one dataset's chunk index, collected once.

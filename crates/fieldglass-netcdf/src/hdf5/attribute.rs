@@ -21,7 +21,8 @@ use super::dataspace::{self, Dataspace};
 use super::datatype::{self, Datatype, DatatypeClass};
 use super::global_heap;
 use super::heap::{self, FractalHeap};
-use super::object_header::{self, read_uint_le};
+use super::object_header::{self, MSG_FLAG_SHARED, read_uint_le};
+use super::shared;
 use super::source::{ClaimedRanges, Cursor, Fields, MAX_METADATA_BYTES, charge_metadata};
 use crate::classic;
 use fieldglass_core::FieldglassError;
@@ -35,6 +36,18 @@ const MSG_ATTRIBUTE_INFO: u16 = 0x0015;
 /// Attribute-name B-tree v2 record: the fractal-heap ID comes first, followed
 /// by message flags, creation order, and a name hash.
 const ATTR_RECORD_HEAP_ID_OFFSET: usize = 0;
+
+/// Where a dense attribute record's message flags are: after its 8-byte heap
+/// ID, in both record types (8 and 9).
+const ATTR_RECORD_FLAGS_OFFSET: usize = 8;
+
+/// Attribute message flag bit 0 (versions 2 and 3): the datatype field holds
+/// a Shared Message record.
+const ATTR_DATATYPE_SHARED: u8 = 0x01;
+
+/// Attribute message flag bit 1 (versions 2 and 3): the dataspace field holds
+/// a Shared Message record.
+const ATTR_DATASPACE_SHARED: u8 = 0x02;
 
 /// Upper bound on attributes per object — guards a malformed dense count.
 const MAX_ATTRIBUTES: usize = 1 << 20;
@@ -239,7 +252,7 @@ pub(crate) fn list_attributes_with_unread<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
 ) -> Result<(Vec<Hdf5Attribute>, Option<UnreadAttributes>), FieldglassError> {
     let mut file = ClaimedRanges::default();
-    let bodies = message_bodies_in(source, object_header_address, probe, &mut file)?;
+    let mut bodies = message_bodies_in(source, object_header_address, probe, &mut file)?;
     let Listed { attributes, unread } = bodies.parse(&mut HeapText::new(source, probe))?;
     Ok((attributes, unread.map(|unread| unread.notes(false))))
 }
@@ -254,7 +267,7 @@ pub(crate) fn list_numeric_attributes<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
 ) -> Result<Vec<Hdf5Attribute>, FieldglassError> {
     let mut file = ClaimedRanges::default();
-    let bodies = message_bodies_in(source, object_header_address, probe, &mut file)?;
+    let mut bodies = message_bodies_in(source, object_header_address, probe, &mut file)?;
     // Only a string can pass the text budget or be damaged in the global
     // heap, and a value decode reads none, so what the listing reports left
     // out here is nothing it would have used. A dense message past the cap
@@ -334,6 +347,11 @@ enum Refusal {
     /// this build does not read (#1061): 0, which no edition defines, or one
     /// above the newest. The error says which.
     Version(FieldglassError),
+    /// The attribute message, or its datatype or dataspace, is shared, and
+    /// the message the Shared Message record names could not be read
+    /// (#2290): the record or what it names is damaged, or the record is of
+    /// a kind this build does not read. The error says which.
+    Shared(FieldglassError),
 }
 
 impl Refusal {
@@ -349,6 +367,12 @@ impl Refusal {
             // One line for each distinct text, so version 0 and version 9
             // are told apart.
             (Self::Version(a), Self::Version(b)) => a.to_string() == b.to_string(),
+            // Damage under one line, as above, since its detail names
+            // addresses; anything else by its text, which has none.
+            (Self::Shared(FieldglassError::Parse(_)), Self::Shared(FieldglassError::Parse(_))) => {
+                true
+            }
+            (Self::Shared(a), Self::Shared(b)) => a.to_string() == b.to_string(),
             _ => false,
         }
     }
@@ -365,6 +389,11 @@ impl std::fmt::Display for Refusal {
             }
             Self::Version(FieldglassError::UnsupportedSection(message)) => write!(f, "{message}"),
             Self::Version(err) => write!(f, "{err}"),
+            Self::Shared(FieldglassError::Parse(message)) => {
+                write!(f, "{SHARED_DAMAGED} ({message})")
+            }
+            Self::Shared(FieldglassError::UnsupportedSection(message)) => write!(f, "{message}"),
+            Self::Shared(err) => write!(f, "{err}"),
             // Neutral on where: the IDs inline in the attribute message, or
             // the global-heap objects they name. The error says which.
             Self::Damaged(err) => write!(f, "{DAMAGED} ({err})"),
@@ -379,6 +408,10 @@ const DAMAGED_VERSION: &str = "the file's record of the attribute's version is d
 /// What a damaged string entry is called, before the parse error that says
 /// where (#1569, #1604).
 const DAMAGED: &str = "the file's record of the text is damaged";
+
+/// What an attribute is called whose shared message could not be read
+/// through for damage, before the parse error that says where (#2290).
+const SHARED_DAMAGED: &str = "the file's record of a message the attribute shares is damaged";
 
 /// How many of the unread attributes [`Cut::reason`] names before it counts
 /// the rest.
@@ -481,6 +514,9 @@ impl Unread {
                     Refusal::Version(FieldglassError::Parse(_)) if !detail => {
                         DAMAGED_VERSION.to_string()
                     }
+                    Refusal::Shared(FieldglassError::Parse(_)) if !detail => {
+                        SHARED_DAMAGED.to_string()
+                    }
                     refusal => refusal.to_string(),
                 },
             })
@@ -498,11 +534,14 @@ impl Unread {
 /// attributes, which names at most eight attributes under each refusal and
 /// counts the rest. [`Self::names`] has every name.
 ///
-/// Four things leave an attribute out: string text past the 16 MiB one
+/// Five things leave an attribute out: string text past the 16 MiB one
 /// listing keeps (#1556), a string whose global-heap reference is damaged
 /// (#1569), a message or datatype version this build does not read (#1061),
-/// and a dense attribute message past the cap on one heap object (#997). That last one's name is in the part not read, so it is counted
-/// by [`Self::unnamed`] rather than named. An array of two or more
+/// a shared message that could not be read through (#2290), and a dense
+/// attribute message past the cap on one heap object (#997). That last one's
+/// name is in the part not read, so it is counted by [`Self::unnamed`]
+/// rather than named, as is a whole attribute message shared from elsewhere
+/// that could not be read. An array of two or more
 /// fixed-length strings that cannot be read whole, past the text budget or
 /// with less data than its elements need, is kept as its first element, the
 /// text 0.6.0 read for it, and named in [`Self::read_in_part`]. An attribute
@@ -679,6 +718,7 @@ pub(crate) fn parse_bodies<S: ByteSource + ?Sized>(
                 Err(NotRead::Refused(err)) => (Refusal::Cap(err), false),
                 Err(NotRead::Damaged(err)) => (Refusal::Damaged(err), false),
                 Err(NotRead::Version(err)) => (Refusal::Version(err), false),
+                Err(NotRead::Shared(err)) => (Refusal::Shared(err), false),
             };
         // The message split before its text was read, so it splits again. A
         // message whose own version is refused does not split, so its name is
@@ -717,12 +757,28 @@ enum NotRead {
     /// attribute is named as left out, with the version error as the reason
     /// (#1061).
     Version(FieldglassError),
+    /// A shared message that could not be read through: the attribute is
+    /// named as left out when its name is known, with the error as the
+    /// reason (#2290).
+    Shared(FieldglassError),
     /// A failed or short read of the source, which is not the file's fault:
     /// the listing fails.
     Io(FieldglassError),
 }
 
 impl NotRead {
+    /// An error met reading through a shared message (#2290): a source that
+    /// failed fails the listing, a cap is a cap, and anything else is the
+    /// shared message's.
+    fn in_shared(err: FieldglassError) -> Self {
+        match err {
+            FieldglassError::Io(_)
+            | FieldglassError::ShortRead { .. }
+            | FieldglassError::Array(ArrayError::ListingTooLarge { .. }) => err.into(),
+            other => Self::Shared(other),
+        }
+    }
+
     /// An error met reading a string's text from the global heap: one the
     /// file is at fault for is damage there.
     fn in_heap(err: FieldglassError) -> Self {
@@ -741,7 +797,11 @@ impl NotRead {
     fn into_error(self) -> FieldglassError {
         match self {
             Self::Skipped => FieldglassError::UnsupportedSection("attribute skipped".into()),
-            Self::Damaged(err) | Self::Refused(err) | Self::Version(err) | Self::Io(err) => err,
+            Self::Damaged(err)
+            | Self::Refused(err)
+            | Self::Version(err)
+            | Self::Shared(err)
+            | Self::Io(err) => err,
         }
     }
 }
@@ -768,17 +828,47 @@ pub(crate) struct Bodies {
     /// met (#997), as the `what` and `limit` of its `ListingTooLarge`. Its
     /// name is in the part not read.
     past_cap: Vec<(&'static str, u64)>,
+    /// Each attribute message that shares a message which could not be read
+    /// through (#2290), with its name when that was read, and why. Taken by
+    /// [`Self::parse`].
+    unshared: Vec<(Option<String>, Refusal)>,
+    /// Bytes of shared messages read through for this object, against
+    /// [`SHARED_BYTES`].
+    shared_bytes: u64,
 }
+
+/// What [`charge_metadata`] counts for the shared messages one object's
+/// attributes read through (#2290), against `MAX_METADATA_BYTES`.
+///
+/// Many attributes may share one message, which is what sharing is for, so
+/// the message is read once for each, and a header of many small records
+/// naming one large message would otherwise cost that message's size per
+/// record. Past the cap the rest are named as not read, without a read.
+const SHARED_BYTES: &str = "bytes of HDF5 shared messages one object's attributes read";
 
 impl Bodies {
     /// The attributes these messages hold, as [`parse_bodies`] lists them,
     /// with each message past the heap-object cap counted among the unread
-    /// (#1569).
+    /// (#1569), and each left out for a shared message named among them.
+    ///
+    /// The attributes left out for a shared message (#2290) are taken out,
+    /// so a second parse does not name them.
     pub(crate) fn parse<S: ByteSource + ?Sized>(
-        &self,
+        &mut self,
         heap: &mut HeapText<'_, S>,
     ) -> Result<Listed, FieldglassError> {
         let mut listed = parse_bodies(&self.messages, heap)?;
+        if !self.unshared.is_empty() {
+            let unread = listed
+                .unread
+                .get_or_insert_with(|| Unread { cuts: Vec::new() });
+            for (name, refusal) in std::mem::take(&mut self.unshared) {
+                unread.push(name, refusal, false);
+            }
+            for cut in &mut unread.cuts {
+                cut.names.sort();
+            }
+        }
         for &(what, limit) in &self.past_cap {
             let refusal = ArrayError::ListingTooLarge { what, limit };
             listed
@@ -1039,15 +1129,26 @@ pub(crate) fn message_bodies_in<S: ByteSource + ?Sized>(
 ) -> Result<Bodies, FieldglassError> {
     let header = probe.header(source, object_header_address)?;
 
-    let mut bodies = Bodies {
-        messages: header
-            .messages
-            .iter()
-            .filter(|m| m.msg_type == MSG_ATTRIBUTE)
-            .map(|m| m.body.clone())
-            .collect(),
-        past_cap: Vec::new(),
-    };
+    let mut bodies = Bodies::default();
+    for message in header
+        .messages
+        .iter()
+        .filter(|m| m.msg_type == MSG_ATTRIBUTE)
+    {
+        // A shared attribute message holds a Shared Message record (#2290).
+        let body = if message.is_shared() {
+            read_through(
+                source,
+                probe,
+                MSG_ATTRIBUTE,
+                &message.body,
+                &mut bodies.shared_bytes,
+            )
+        } else {
+            Ok(message.body.clone())
+        };
+        bodies.add(source, probe, body)?;
+    }
     if let Some(msg) = header
         .messages
         .iter()
@@ -1130,15 +1231,191 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
             .ok_or_else(|| {
                 FieldglassError::Parse("attribute record too small for a heap ID".into())
             })?;
+        let flags = *record.get(ATTR_RECORD_FLAGS_OFFSET).ok_or_else(|| {
+            FieldglassError::Parse("attribute record too small for its message flags".into())
+        })?;
+        // A shared attribute's record names it in the file's shared message
+        // heap, not in this one, by an ID of that heap (#2290; libhdf5
+        // `H5A__dense_build_table_cb` reads it from the shared heap).
+        if flags & MSG_FLAG_SHARED != 0 {
+            let id: &[u8; 8] = record
+                .get(ATTR_RECORD_HEAP_ID_OFFSET..ATTR_RECORD_HEAP_ID_OFFSET + 8)
+                .and_then(|id| id.try_into().ok())
+                .ok_or_else(|| {
+                    FieldglassError::Parse("attribute record too small for a heap ID".into())
+                })?;
+            let body = charged(&mut out.shared_bytes, || {
+                shared::sohm_message(source, probe, MSG_ATTRIBUTE, id)
+            });
+            out.add(source, probe, body)?;
+            continue;
+        }
         // An attribute past the heap-object cap is skipped, not the file
         // refused over it (#997), and counted so the listing can say an
         // attribute is missing (#1569). Its name is in the message not read.
         match heap.object_or_cap(source, id, &mut reads)? {
-            Ok(message) => out.messages.push(message),
+            Ok(message) => out.add(source, probe, Ok(message))?,
             Err(cap) => out.past_cap.push(cap),
         }
     }
     Ok(())
+}
+
+/// The message the Shared Message record `record` names, of type `msg_type`,
+/// or why it was not read (#2290): a record version this build does not read
+/// is a version refusal, as a datatype's is. Charged to `budget` by
+/// [`charged`].
+fn read_through<S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+    msg_type: u16,
+    record: &[u8],
+    budget: &mut u64,
+) -> Result<Vec<u8>, NotRead> {
+    if let Some(err) = shared::version_error(record) {
+        return Err(NotRead::Version(err));
+    }
+    charged(budget, || shared::resolve(source, probe, msg_type, record))
+}
+
+/// The shared message `read` reads, charged to `budget` against
+/// [`SHARED_BYTES`]. Once the budget is spent nothing more is read, and each
+/// later message is refused as past the cap.
+fn charged(
+    budget: &mut u64,
+    read: impl FnOnce() -> Result<Vec<u8>, FieldglassError>,
+) -> Result<Vec<u8>, NotRead> {
+    let past_cap = || {
+        NotRead::Refused(FieldglassError::Array(ArrayError::ListingTooLarge {
+            what: SHARED_BYTES,
+            limit: MAX_METADATA_BYTES,
+        }))
+    };
+    if *budget > MAX_METADATA_BYTES {
+        return Err(past_cap());
+    }
+    let message = read().map_err(NotRead::in_shared)?;
+    charge_metadata(budget, message.len() as u64, SHARED_BYTES).map_err(|_| past_cap())?;
+    Ok(message)
+}
+
+impl Bodies {
+    /// Keep one attribute message, `body`, with any datatype or dataspace it
+    /// shares read in ([`inline_shared_parts`]), or name it as left out
+    /// for a shared message that could not be read. Fails only for a failed
+    /// read of the source.
+    fn add<S: ByteSource + ?Sized>(
+        &mut self,
+        source: &S,
+        probe: &Hdf5Probe,
+        body: Result<Vec<u8>, NotRead>,
+    ) -> Result<(), FieldglassError> {
+        let (name, why) = match body
+            .map_err(|why| Box::new((None, why)))
+            .and_then(|body| inline_shared_parts(source, probe, body, &mut self.shared_bytes))
+        {
+            Ok(body) => {
+                self.messages.push(body);
+                return Ok(());
+            }
+            Err(failed) => *failed,
+        };
+        let refusal = match why {
+            NotRead::Io(err) => return Err(err),
+            NotRead::Refused(err) => Refusal::Cap(err),
+            NotRead::Version(err) => Refusal::Version(err),
+            NotRead::Shared(err) | NotRead::Damaged(err) => Refusal::Shared(err),
+            NotRead::Skipped => return Ok(()),
+        };
+        self.unshared.push((name, refusal));
+        Ok(())
+    }
+}
+
+/// Why [`inline_shared_parts`] did not return a message: the attribute's
+/// name when it was read, and why. Boxed, as it is rare and large.
+type NotInlined = Box<(Option<String>, NotRead)>;
+
+/// `body`, an attribute message, with the datatype and dataspace it shares
+/// read in (#2290). In versions 2 and 3, flag bit 0 says the datatype field
+/// holds a Shared Message record rather than a datatype message, and bit 1
+/// the same of the dataspace; version 1 has no flags. The message is rebuilt
+/// with each record replaced by the message it names and its flag cleared,
+/// so every reader of attribute messages reads it as one written inline.
+///
+/// A message too short for the fields it states is returned as it is, for
+/// the parse to refuse. On failure, the attribute's name when it was read,
+/// and why.
+fn inline_shared_parts<S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+    body: Vec<u8>,
+    budget: &mut u64,
+) -> Result<Vec<u8>, NotInlined> {
+    let (Some(&version), Some(&flags)) = (body.first(), body.get(1)) else {
+        return Ok(body);
+    };
+    let shares = flags & (ATTR_DATATYPE_SHARED | ATTR_DATASPACE_SHARED);
+    if !matches!(version, 2 | 3) || shares == 0 {
+        return Ok(body);
+    }
+    let size = |at: usize| {
+        body.get(at..at + 2)
+            .map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
+    };
+    let (Some(name_size), Some(datatype_size), Some(dataspace_size)) = (size(2), size(4), size(6))
+    else {
+        return Ok(body);
+    };
+    // Version 3 has a name character-set byte after the three sizes.
+    let fixed = if version == 3 { 9 } else { 8 };
+    let name_end = fixed + name_size;
+    let datatype_end = name_end + datatype_size;
+    let dataspace_end = datatype_end + dataspace_size;
+    if body.len() < dataspace_end {
+        return Ok(body);
+    }
+    let name = decode_name(&body[fixed..name_end]);
+    let mut part = |bit: u8, msg_type: u16, range: std::ops::Range<usize>| {
+        let field = &body[range];
+        if flags & bit == 0 {
+            return Ok(std::borrow::Cow::Borrowed(field));
+        }
+        read_through(source, probe, msg_type, field, budget).map(std::borrow::Cow::Owned)
+    };
+    let failed = |why: NotRead| Box::new((Some(name.clone()), why));
+    let datatype = part(
+        ATTR_DATATYPE_SHARED,
+        shared::MSG_DATATYPE,
+        name_end..datatype_end,
+    )
+    .map_err(failed)?;
+    let dataspace = part(
+        ATTR_DATASPACE_SHARED,
+        shared::MSG_DATASPACE,
+        datatype_end..dataspace_end,
+    )
+    .map_err(failed)?;
+    // A header message holds at most 65,535 bytes, so a committed message
+    // fits; one from the shared heap may not.
+    let width = |len: usize| {
+        u16::try_from(len).map_err(|_| {
+            failed(NotRead::Shared(FieldglassError::UnsupportedSection(
+                "an attribute shares a message longer than an attribute message can hold".into(),
+            )))
+        })
+    };
+    let (datatype_width, dataspace_width) = (width(datatype.len())?, width(dataspace.len())?);
+    let mut out = Vec::with_capacity(body.len() + datatype.len() + dataspace.len());
+    out.extend_from_slice(&[version, flags & !shares]);
+    out.extend_from_slice(&body[2..4]);
+    out.extend_from_slice(&datatype_width.to_le_bytes());
+    out.extend_from_slice(&dataspace_width.to_le_bytes());
+    out.extend_from_slice(&body[8..name_end]);
+    out.extend_from_slice(&datatype);
+    out.extend_from_slice(&dataspace);
+    out.extend_from_slice(&body[dataspace_end..]);
+    Ok(out)
 }
 
 /// The name + still-encoded sub-blocks of an Attribute message, borrowed from
@@ -1774,6 +2051,39 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Shared messages one object's attributes read through are held to
+    /// `MAX_METADATA_BYTES` together (#2290): the one that passes it is
+    /// refused as past the cap, and once it is passed nothing more is read.
+    #[test]
+    fn shared_messages_are_charged_to_one_budget() {
+        let past = |r: Result<Vec<u8>, NotRead>| {
+            matches!(
+                r,
+                Err(NotRead::Refused(FieldglassError::Array(
+                    ArrayError::ListingTooLarge {
+                        what: SHARED_BYTES,
+                        ..
+                    }
+                )))
+            )
+        };
+        let mut budget = 0;
+        assert_eq!(
+            charged(&mut budget, || Ok(vec![0; 8])).ok(),
+            Some(vec![0; 8])
+        );
+        assert_eq!(budget, 8);
+        let mut budget = MAX_METADATA_BYTES - 4;
+        assert!(past(charged(&mut budget, || Ok(vec![0; 8]))));
+        assert!(past(charged(&mut budget, || panic!("read past the cap"))));
+        // A failed read is the shared message's, not the budget's.
+        let mut budget = 0;
+        assert!(matches!(
+            charged(&mut budget, || Err(FieldglassError::Parse("x".into()))),
+            Err(NotRead::Shared(FieldglassError::Parse(_)))
+        ));
     }
 
     #[test]

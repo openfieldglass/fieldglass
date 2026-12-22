@@ -10,6 +10,7 @@ use super::datatype::{self, Datatype};
 use super::filter::FilterPipeline;
 use super::layout::{self, DataLayout};
 use super::object_header::ObjectHeader;
+use super::shared;
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::LeftOutCause;
 use fieldglass_core::bytes::ByteSource;
@@ -48,17 +49,17 @@ pub(crate) fn describe_with_header<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
 ) -> Result<(DatasetShape, Arc<ObjectHeader>), FieldglassError> {
     let header = probe.header(source, object_header_address)?;
+    // A shared message is read through to the one it names (#2290).
     let body = |msg_type: u16, label: &str| {
-        header
-            .messages
-            .iter()
-            .find(|m| m.msg_type == msg_type)
-            .map(|m| m.body.as_slice())
-            .ok_or_else(|| FieldglassError::Parse(format!("dataset has no {label} message")))
+        shared::find(source, probe, &header, msg_type).unwrap_or_else(|| {
+            Err(FieldglassError::Parse(format!(
+                "dataset has no {label} message"
+            )))
+        })
     };
 
-    let dataspace = dataspace::decode(body(MSG_DATASPACE, "dataspace")?, probe.length_size)?;
-    let datatype = datatype::decode(body(MSG_DATATYPE, "datatype")?)?;
+    let dataspace = dataspace::decode(&body(MSG_DATASPACE, "dataspace")?, probe.length_size)?;
+    let datatype = datatype::decode(&body(MSG_DATATYPE, "datatype")?)?;
     let shape = DatasetShape {
         dataspace,
         datatype,
@@ -78,25 +79,21 @@ pub(crate) fn storage<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
 ) -> Result<(Dataspace, DataLayout, FilterPipeline), FieldglassError> {
     let header = probe.header(source, object_header_address)?;
-    let body = |msg_type: u16| {
-        header
-            .messages
-            .iter()
-            .find(|m| m.msg_type == msg_type)
-            .map(|m| m.body.as_slice())
-    };
+    // A shared message is read through to the one it names (#2290). A data
+    // layout is never shared: the walker refuses one flagged so.
+    let body = |msg_type: u16| shared::find(source, probe, &header, msg_type).transpose();
     let dataspace = dataspace::decode(
-        body(MSG_DATASPACE)
+        &body(MSG_DATASPACE)?
             .ok_or_else(|| FieldglassError::Parse("dataset has no dataspace message".into()))?,
         probe.length_size,
     )?;
     let layout = layout::decode(
-        body(MSG_DATA_LAYOUT)
+        &body(MSG_DATA_LAYOUT)?
             .ok_or_else(|| FieldglassError::Parse("dataset has no data layout".into()))?,
         probe,
     )?;
-    let pipeline = match body(MSG_FILTER_PIPELINE) {
-        Some(b) => FilterPipeline::decode(b)?,
+    let pipeline = match body(MSG_FILTER_PIPELINE)? {
+        Some(b) => FilterPipeline::decode(&b)?,
         None => FilterPipeline::default(),
     };
     Ok((dataspace, layout, pipeline))
@@ -118,13 +115,10 @@ pub(crate) fn unsupported_cause<S: ByteSource + ?Sized>(
     refused: &FieldglassError,
 ) -> Option<LeftOutCause> {
     let header = probe.header(source, object_header_address).ok()?;
-    let message = header
-        .messages
-        .iter()
-        .find(|m| m.msg_type == MSG_DATATYPE)?;
-    let declined = datatype::decode(&message.body).err()?;
+    let body = shared::find(source, probe, &header, MSG_DATATYPE)?.ok()?;
+    let declined = datatype::decode(&body).err()?;
     if declined.to_string() != refused.to_string() {
         return None;
     }
-    datatype::unsupported_cause(&message.body)
+    datatype::unsupported_cause(&body)
 }

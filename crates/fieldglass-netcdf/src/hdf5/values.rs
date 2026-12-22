@@ -26,6 +26,7 @@ use super::cache::{ExpandedKey, MIN_KEPT_CHUNK_BYTES};
 use super::datatype::DatatypeClass;
 use super::layout::{ChunkIndex, ChunkedLayout, DataLayout};
 use super::object_header::{self, read_usize_le};
+use super::shared;
 use super::source::{Cursor, Fields, FileCursor, check_btree_v1_level, read_at, within_file};
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
 use crate::classic::NcType;
@@ -120,23 +121,19 @@ pub(crate) fn filter_refusal<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     extents: &[u64],
 ) -> Option<(FieldglassError, u16)> {
-    let body = |msg_type: u16| {
-        header
-            .messages
-            .iter()
-            .find(|m| m.msg_type == msg_type)
-            .map(|m| m.body.as_slice())
-    };
+    // A shared pipeline is read through to the one it names (#2290); one that
+    // cannot be is the read's to report.
+    let body = |msg_type: u16| shared::find(source, probe, header, msg_type)?.ok();
     // Most datasets carry no pipeline, or one that is all decoded, and those
     // are answered without an allocation (`may_refuse`), so an open of an
     // ordinary file costs what it did. Only a pipeline that may be refused is
     // decoded, and its layout read.
     let message = body(MSG_FILTER_PIPELINE)?;
-    if !FilterPipeline::may_refuse(message) || extents.contains(&0) {
+    if !FilterPipeline::may_refuse(&message) || extents.contains(&0) {
         return None;
     }
-    let pipeline = FilterPipeline::decode(message).ok()?;
-    let DataLayout::Chunked(chunked) = layout::decode(body(MSG_DATA_LAYOUT)?, probe).ok()? else {
+    let pipeline = FilterPipeline::decode(&message).ok()?;
+    let DataLayout::Chunked(chunked) = layout::decode(&body(MSG_DATA_LAYOUT)?, probe).ok()? else {
         return None;
     };
     let mask = match &chunked.index {
@@ -294,21 +291,16 @@ fn prepare<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
 ) -> Result<Prepared, FieldglassError> {
     let header = probe.header(source, object_header_address)?;
-    let body = |msg_type: u16| {
-        header
-            .messages
-            .iter()
-            .find(|m| m.msg_type == msg_type)
-            .map(|m| m.body.as_slice())
-    };
+    // A shared message is read through to the one it names (#2290).
+    let body = |msg_type: u16| shared::find(source, probe, &header, msg_type).transpose();
 
     let dataspace = dataspace::decode(
-        body(MSG_DATASPACE)
+        &body(MSG_DATASPACE)?
             .ok_or_else(|| FieldglassError::Parse("dataset has no dataspace".into()))?,
         probe.length_size,
     )?;
     let datatype = super::datatype::decode(
-        body(MSG_DATATYPE)
+        &body(MSG_DATATYPE)?
             .ok_or_else(|| FieldglassError::Parse("dataset has no datatype".into()))?,
     )?;
     if matches!(datatype.class, DatatypeClass::FixedLengthString)
@@ -319,16 +311,19 @@ fn prepare<S: ByteSource + ?Sized>(
         ));
     }
     let data_layout = layout::decode(
-        body(MSG_DATA_LAYOUT)
+        &body(MSG_DATA_LAYOUT)?
             .ok_or_else(|| FieldglassError::Parse("dataset has no data layout".into()))?,
         probe,
     )?;
-    let pipeline = match body(MSG_FILTER_PIPELINE) {
-        Some(b) => FilterPipeline::decode(b)?,
+    let pipeline = match body(MSG_FILTER_PIPELINE)? {
+        Some(b) => FilterPipeline::decode(&b)?,
         None => FilterPipeline::default(),
     };
-    let fill_default = body(MSG_FILL_VALUE)
-        .and_then(|b| fill_value_default(b).ok())
+    // A fill value that does not decode reads as none, as it did. One shared
+    // through a record that cannot be read through fails the read here, not
+    // taken for none.
+    let fill_default = body(MSG_FILL_VALUE)?
+        .and_then(|b| fill_value_default(&b).ok())
         .flatten();
     Ok(Prepared {
         _header: header,

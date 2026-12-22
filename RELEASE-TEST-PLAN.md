@@ -2911,6 +2911,19 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   the map or a control put away ends it; "Copy Image to Clipboard leaves the
   focus on the control that had it" covers the copy.
 
+- **#2290, an HDF5 file with a named datatype or shared messages opens.** No
+  sample in this plan has a committed datatype or a shared message heap,
+  and a fixed file only shows that it opens. The tests in
+  `crates/fieldglass-netcdf/tests/hdf5_shared_messages.rs` read the three
+  fixtures built by `tools/build_hdf5_shared_message_fixtures.py` against
+  h5py's values: a dataset and attributes of a committed datatype in the
+  earliest and latest file formats, and dataspaces, datatypes, fill values,
+  filter pipelines and attributes kept in the shared message heap. They
+  also patch the records to check that one of a version not read leaves
+  the dataset out, that a damaged one fails it, and that an attribute's
+  note names why it was left out. The fixtures are in the napi
+  characterization golden.
+
 ## Recording the outcome
 
 Note pass/fail per section in the release PR or issue, and keep the record in
