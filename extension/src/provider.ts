@@ -19,7 +19,7 @@ import { HandleLeases, HeldHandles } from "./handle-leases";
 import { CODICON_FONT_CSS, codiconContent } from "./codicons";
 import { BufrPages } from "./bufr-page";
 import { codiconStyles, escapeHtml, FOCUS_RING_CSS, nonce, PAGE_SCRIPT_ROOT, pageScriptTags, THEME_CONTROLS_CSS } from "./html";
-import { displayProjectionSummary, filesToChoose, gridCoordinates, gridFamilyName, type GridCoordinates, isUnmodeled, unstructuredGridName } from "./grid-names";
+import { chooseFilesTitle, displayProjectionSummary, filesToChoose, gridCoordinates, gridFamilyName, type GridCoordinates, isUnmodeled, unstructuredGridName } from "./grid-names";
 import { gridKey, RememberedGridFiles } from "./grid-files";
 import {
   ATTR_FULL_LIMIT,
@@ -1490,7 +1490,7 @@ export class FieldglassEditorProvider
         canSelectMany: true,
         defaultUri: vscode.Uri.joinPath(document.uri, ".."),
         openLabel: "Use as Grid",
-        title: `Choose ${what} for ${names}`,
+        title: chooseFilesTitle(what, names),
       });
       return uris?.filter((u) => u.scheme === "file").map((u) => u.fsPath);
     };
