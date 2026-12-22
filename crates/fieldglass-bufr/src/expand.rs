@@ -56,6 +56,20 @@ impl Expansion {
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
     }
+
+    /// How many nodes it holds, a replication's members included.
+    pub(crate) fn node_count(&self) -> u64 {
+        fn count(nodes: &[Node]) -> u64 {
+            nodes
+                .iter()
+                .map(|node| match node {
+                    Node::Replication(replication) => 1 + count(&replication.members),
+                    _ => 1,
+                })
+                .sum()
+        }
+        count(&self.nodes)
+    }
 }
 
 /// One descriptor of an [`Expansion`].

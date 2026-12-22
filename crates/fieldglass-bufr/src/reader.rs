@@ -1,6 +1,7 @@
 //! [`BufrReader`]: the message scan, sections 0 to 3, the descriptor
 //! expansion, and section 4's subsets.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -29,6 +30,18 @@ const SECTION_1_MIN: [u64; 2] = [17, 22];
 /// and the flags.
 const SECTION_3_MIN: u64 = 7;
 
+/// How many nodes the expansions a reader keeps may hold, for each of two
+/// shares (see [`Kept`]). At most 32 bytes a node, so the two hold at most
+/// 64 MiB. It is what one list may expand to,
+/// [`MAX_EXPANDED_DESCRIPTORS`](crate::MAX_EXPANDED_DESCRIPTORS), so the
+/// largest list a reader reads is kept when it is the first.
+const KEPT_NODES: u64 = 1 << 20;
+
+/// An expansion is costly for its size when its walk visited more than
+/// this many times its nodes: expanding it again would cost much more than
+/// reading it does.
+const COSTLY: u64 = 16;
+
 /// The data category of a message that carries BUFR tables (Table A).
 const TABLES_CATEGORY: u8 = 11;
 
@@ -55,16 +68,21 @@ pub struct BufrReader<S = Vec<u8>> {
     /// Each distinct descriptor list, by the tables it is read with.
     lists: Vec<List>,
     /// What the scan left of [`MAX_SCAN_DESCRIPTORS`], for expanding the
-    /// lists it didn't expand.
+    /// lists it didn't expand that read with a file's tables.
     left: Mutex<u64>,
+    /// The nodes of the expansions kept.
+    kept: Kept,
 }
 
 /// One distinct descriptor list, read with one set of tables, which the
 /// messages naming it share.
 #[derive(Debug)]
 struct List {
-    /// Whether the scan expanded it, against the file's budget.
-    scanned: bool,
+    /// Whether it is expanded within a budget of its own: the scan
+    /// expanded it, against the file's budget, or it reads with the bundled
+    /// tables alone, which no file can make costly. Otherwise it spends
+    /// what the scan left.
+    own_budget: bool,
     /// What the first read that asked for its expansion found.
     expansion: OnceLock<Expanded>,
 }
@@ -72,12 +90,49 @@ struct List {
 /// What expanding a list after the scan found.
 #[derive(Debug)]
 enum Expanded {
-    Done(Expansion),
+    /// The expansion, kept.
+    Kept(Expansion),
+    /// An expansion too large to keep, which is expanded again on each call
+    /// within the visits the first took.
+    Again(u64),
     /// Refused, with [`LOCAL_TABLE`] standing for the local table each
     /// message names.
     Refused(Refusal),
     /// The budget ran out.
     Spent,
+}
+
+/// The nodes of the expansions a reader keeps, in two shares of
+/// [`KEPT_NODES`]: one for any expansion, and one for those
+/// [`COSTLY`] to work out for their size, so a file of large lists that
+/// fills the first can't make a costly small one be expanded on every
+/// call. A file's tables are what make a list costly, and the lists that
+/// read with them visit at most [`MAX_SCAN_DESCRIPTORS`] in all, so the
+/// costly ones hold at most a sixteenth of that: the second share.
+#[derive(Debug, Default)]
+struct Kept {
+    /// The nodes held in each share: any, then costly.
+    held: Mutex<[u64; 2]>,
+}
+
+impl Kept {
+    /// Take `nodes` from a share, if one can hold them, and say which.
+    fn take(&self, nodes: u64, visits: u64) -> Option<usize> {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let costly = visits > nodes.saturating_mul(COSTLY);
+        let share = [0, 1]
+            .into_iter()
+            .filter(|&share| share == 0 || costly)
+            .find(|&share| held[share].saturating_add(nodes) <= KEPT_NODES)?;
+        held[share] += nodes;
+        Some(share)
+    }
+
+    /// Give `nodes` back to `share`.
+    fn give_back(&self, share: usize, nodes: u64) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        held[share] -= nodes;
+    }
 }
 
 /// What the first walk of a message's section 4 found.
@@ -143,14 +198,14 @@ impl<S: ByteSource> BufrReader<S> {
         let Scanned {
             messages,
             list_of,
-            scanned,
+            own_budget,
             left,
         } = scan(&source)?;
         let walked = messages.iter().map(|_| OnceLock::new()).collect();
-        let lists = scanned
+        let lists = own_budget
             .into_iter()
-            .map(|scanned| List {
-                scanned,
+            .map(|own_budget| List {
+                own_budget,
                 expansion: OnceLock::new(),
             })
             .collect();
@@ -161,6 +216,7 @@ impl<S: ByteSource> BufrReader<S> {
             list_of,
             lists,
             left: Mutex::new(left),
+            kept: Kept::default(),
         })
     }
 
@@ -218,7 +274,13 @@ impl<S: ByteSource> BufrReader<S> {
     /// The expansion is worked out on the first call for a message's list
     /// and tables, from this or from [`subset`](Self::subset) and
     /// [`each_subset`](Self::each_subset), and kept, so the messages that
-    /// share a list expand it once. Each call returns a copy.
+    /// share a list expand it once. Each call returns a copy. The reader
+    /// keeps a bounded number of expanded descriptors in all; a list read
+    /// after that is full is expanded again on each call, unless it costs
+    /// far more to expand than it holds. What a list the scan didn't expand
+    /// finds is kept too, refusal included, so whether such a list is
+    /// refused for the budget can depend on which lists were read before
+    /// it.
     pub fn expanded_descriptors(&self, index: usize) -> Result<Expansion, FieldglassError> {
         let message = self.message(index)?;
         let located = |e: FieldglassError| {
@@ -238,7 +300,7 @@ impl<S: ByteSource> BufrReader<S> {
             return Err(located(master_table_refusal(identification).to_error()));
         };
         self.expansion(index, identification, descriptors, lookup)
-            .cloned()
+            .map(Cow::into_owned)
             .map_err(|refusal| located(refusal.to_error()))
     }
 
@@ -395,24 +457,25 @@ impl<S: ByteSource> BufrReader<S> {
 
     /// Message `index`'s `descriptors` expanded with `lookup`, after the
     /// scan: worked out on the first call for its list and tables, and
-    /// kept, so the messages that share a list share one expansion.
+    /// kept while [`Kept`] can hold it, so the messages that share a list
+    /// share one expansion. One too large to keep is expanded again on each
+    /// call, as it costs about what reading it does.
     ///
     /// A message the scan refused for its budget is refused so again at
     /// once, since its expansion may be one that takes far longer than a
-    /// scan would spend on it. A list the scan expanded is expanded once
-    /// more, within a budget of its own, [`MAX_SCAN_DESCRIPTORS`] visits,
-    /// which is no less than the scan gave it. A list the scan didn't
-    /// expand spends what the scan left of that budget, which every such
-    /// list shares. Past either, the message's refusal is returned, which
-    /// the scan must have listed for a list it expanded, or the scan's
-    /// refusal when it listed none.
+    /// scan would spend on it. A list the scan expanded, or one read with
+    /// the bundled tables alone, is expanded within a budget of its own,
+    /// [`MAX_SCAN_DESCRIPTORS`] visits, which is no less than the scan gave
+    /// it. Any other list spends what the scan left of that budget, which
+    /// every such list shares. Past either, the message's refusal is
+    /// returned, or the scan's refusal when it has none.
     fn expansion(
         &self,
         index: usize,
         identification: &Identification,
         descriptors: &[Descriptor],
         lookup: Lookup<'_>,
-    ) -> Result<&Expansion, Refusal> {
+    ) -> Result<Cow<'_, Expansion>, Refusal> {
         let message = &self.messages[index];
         let spent = expand::scan_budget_spent();
         if message.refusal.as_ref() == Some(&spent) {
@@ -423,29 +486,83 @@ impl<S: ByteSource> BufrReader<S> {
         let Some(list) = self.list_of[index].map(|list| &self.lists[list]) else {
             return Err(Refusal::malformed("section 3 was not read"));
         };
-        let expanded = list.expansion.get_or_init(|| {
-            // The refusal is worked out once for the list, and names each
-            // message's own local table.
-            let mut lookup = lookup;
-            lookup.origin = Origin::Deferred;
-            let expand = |budget: &mut u64| match expand::expand(descriptors, lookup, budget) {
-                Ok((expansion, _)) => Expanded::Done(expansion),
-                Err(_) if *budget == 0 => Expanded::Spent,
-                Err(refusal) => Expanded::Refused(refusal),
-            };
-            if list.scanned {
-                let mut budget = MAX_SCAN_DESCRIPTORS;
-                expand(&mut budget)
-            } else {
-                let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
-                expand(&mut left)
-            }
-        });
+        // A refusal is worked out once for the list, and names each
+        // message's own local table.
+        let mut lookup = lookup;
+        lookup.origin = Origin::Deferred;
+        let (expanded, fresh) = match list.expansion.get() {
+            Some(expanded) => (expanded, None),
+            None => self.first(list, descriptors, lookup),
+        };
         match expanded {
-            Expanded::Done(expansion) => Ok(expansion),
+            Expanded::Kept(expansion) => Ok(Cow::Borrowed(expansion)),
+            Expanded::Again(visits) => match fresh {
+                Some(expansion) => Ok(Cow::Owned(expansion)),
+                None => {
+                    let mut budget = *visits;
+                    expand::expand(descriptors, lookup, &mut budget)
+                        .map(|(expansion, _)| Cow::Owned(expansion))
+                        .map_err(|refusal| named(refusal, identification))
+                }
+            },
             Expanded::Refused(refusal) => Err(named(refusal.clone(), identification)),
             Expanded::Spent => Err(message.refusal.clone().unwrap_or(spent)),
         }
+    }
+
+    /// The first expansion of `list`: what is stored for it, and the
+    /// expansion itself when it was worked out here and is too large to
+    /// keep.
+    fn first<'s>(
+        &'s self,
+        list: &'s List,
+        descriptors: &[Descriptor],
+        lookup: Lookup<'_>,
+    ) -> (&'s Expanded, Option<Expansion>) {
+        // Held while the list is expanded, so two first reads don't both
+        // spend from it.
+        let mut left =
+            (!list.own_budget).then(|| self.left.lock().unwrap_or_else(PoisonError::into_inner));
+        if let Some(expanded) = list.expansion.get() {
+            return (expanded, None);
+        }
+        let mut own = MAX_SCAN_DESCRIPTORS;
+        let budget: &mut u64 = match left.as_mut() {
+            Some(left) => left,
+            None => &mut own,
+        };
+        let before = *budget;
+        let mut taken = None;
+        let mut fresh = None;
+        let outcome = match expand::expand(descriptors, lookup, budget) {
+            Ok((expansion, _)) => {
+                let nodes = expansion.node_count();
+                match self.kept.take(nodes, before - *budget) {
+                    Some(share) => {
+                        taken = Some((share, nodes));
+                        Expanded::Kept(expansion)
+                    }
+                    None => {
+                        let visits = before - *budget;
+                        fresh = Some(expansion);
+                        Expanded::Again(visits)
+                    }
+                }
+            }
+            Err(_) if *budget == 0 => Expanded::Spent,
+            Err(refusal) => Expanded::Refused(refusal),
+        };
+        let mut stored = false;
+        let expanded = list.expansion.get_or_init(|| {
+            stored = true;
+            outcome
+        });
+        // Another read of the list stored its own first: give back what
+        // this one took.
+        if !stored && let Some((share, nodes)) = taken {
+            self.kept.give_back(share, nodes);
+        }
+        (expanded, fresh)
     }
 }
 
@@ -466,7 +583,7 @@ struct Prepared<'t> {
     index: usize,
     offset: u64,
     lookup: Lookup<'t>,
-    expansion: &'t Expansion,
+    expansion: Cow<'t, Expansion>,
     compressed: bool,
     count: usize,
     /// Section 4's data, after its header.
@@ -485,12 +602,12 @@ impl Prepared<'_> {
         if self.compressed {
             Walked::Compressed(check_compressed(
                 bytes,
-                self.expansion,
+                &self.expansion,
                 self.lookup,
                 self.count,
             ))
         } else {
-            Walked::Uncompressed(find_starts(bytes, self.expansion, self.lookup, self.count))
+            Walked::Uncompressed(find_starts(bytes, &self.expansion, self.lookup, self.count))
         }
     }
 
@@ -513,7 +630,7 @@ impl Prepared<'_> {
         // Each subset before this one walks as far.
         let spent = shared.walk.saturating_mul(subset as u64);
         Decoder::new(bytes, 0, layout, self.lookup, spent)
-            .subset::<true>(self.expansion)
+            .subset::<true>(&self.expansion)
             .map_err(|refusal| self.located(subset_error(subset, &refusal.reason, &refusal)))
     }
 
@@ -555,7 +672,7 @@ impl Prepared<'_> {
     ) -> Result<Subset, FieldglassError> {
         let spent = starts.at.get(subset).map_or(0, |&(_, spent)| spent);
         Decoder::new(bytes, at, Layout::Uncompressed, self.lookup, spent)
-            .subset::<true>(self.expansion)
+            .subset::<true>(&self.expansion)
             .map_err(|refusal| self.located(subset_error(subset, &refusal.reason, &refusal)))
     }
 }
@@ -620,8 +737,9 @@ struct Scanned {
     messages: Vec<Message>,
     /// Each message's descriptor list, as an index into `scanned`.
     list_of: Vec<Option<usize>>,
-    /// Each distinct list: whether the scan expanded it.
-    scanned: Vec<bool>,
+    /// Each distinct list: whether it is expanded within a budget of its
+    /// own (see [`List::own_budget`]).
+    own_budget: Vec<bool>,
     /// What the scan left of [`MAX_SCAN_DESCRIPTORS`].
     left: u64,
 }
@@ -642,7 +760,12 @@ fn scan<S: ByteSource + ?Sized>(source: &S) -> Result<Scanned, FieldglassError> 
     Ok(Scanned {
         messages,
         list_of,
-        scanned: scan.checked.iter().map(Option::is_some).collect(),
+        own_budget: scan
+            .checked
+            .iter()
+            .zip(&scan.bundled)
+            .map(|(checked, &bundled)| checked.is_some() || bundled)
+            .collect(),
         left: scan.budget,
     })
 }
@@ -654,6 +777,8 @@ struct Scan {
     /// What the scan's expansion of each distinct list found, when it
     /// expanded it: the refusal, if there is one.
     checked: Vec<Option<Option<Refusal>>>,
+    /// Whether each distinct list reads with the bundled tables alone.
+    bundled: Vec<bool>,
     /// The run of DX tables messages being read, while the messages are
     /// DX tables messages.
     run: Option<Run>,
@@ -668,6 +793,7 @@ impl Default for Scan {
         Self {
             lists: Lists::default(),
             checked: Vec::new(),
+            bundled: Vec::new(),
             run: None,
             tables: None,
             budget: MAX_SCAN_DESCRIPTORS,
@@ -698,6 +824,7 @@ impl Scan {
         }
         let list = self.checked.len();
         self.checked.push(None);
+        self.bundled.push(lookup.file.is_none());
         lists.insert(descriptors.to_vec(), list);
         list
     }

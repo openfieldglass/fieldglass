@@ -1105,6 +1105,29 @@ fn a_local_table_this_reader_lacks_is_named() {
     assert_eq!(entries(&reader, 0, 0)[0].value(), &Value::Number(5000.0));
 }
 
+/// A tables message's own list reads with the bundled tables alone, so it
+/// costs what its length does, and it is expanded with a budget of its own
+/// even when a data message has spent the whole file's: it still lists.
+#[test]
+fn a_tables_messages_list_expands_after_the_budget_is_spent() {
+    let reader = open(&[
+        empty_sequence_tree(),
+        message(7, 3, 0, 2, &[363000], 1, &Bits::default()),
+    ]);
+    assert_eq!(reader.message(0).unwrap().refusal(), None);
+    let listed = reader.message(1).unwrap().refusal().expect("refused");
+    assert!(
+        listed.reason().contains(&format!(
+            "more than {MAX_SCAN_DESCRIPTORS} descriptor visits"
+        )),
+        "{}",
+        listed.reason()
+    );
+    let expansion = reader.expanded_descriptors(0).unwrap();
+    assert!(!expansion.nodes().is_empty());
+    assert!(reader.subset(0, 0).is_ok());
+}
+
 /// Messages of different centers that share a list share its expansion,
 /// and a refusal of it still names each message's own local table.
 #[test]
@@ -1412,6 +1435,60 @@ fn messages_sharing_a_costly_list_expand_it_once() {
     }
     let reads = start.elapsed();
     // Master expanded the list again on each of the 3 x SHARING calls.
+    assert!(
+        reads < open * 4,
+        "the reads took {reads:?}, opening {open:?}"
+    );
+}
+
+/// A list that is costly for its size stays kept when large lists have
+/// filled what a reader keeps of any expansion: here one of 4^10 elements,
+/// read first, fills it, and the costly list of `costly_empty_sequence`
+/// still costs one expansion for all the messages that name it.
+#[test]
+fn a_costly_small_list_is_kept_after_large_ones_fill_the_cache() {
+    let mut names: Vec<String> = (0..=10).map(|k| format!("3620{k:02}")).collect();
+    let mut sequences: Vec<(String, Vec<String>)> = (0..10)
+        .map(|k| (names[k].clone(), vec![names[k + 1].clone(); 4]))
+        .collect();
+    sequences.push((names[10].clone(), vec!["063000".to_owned()]));
+    names = (0..=11).map(|k| format!("3630{k:02}")).collect();
+    sequences.extend((0..11).map(|k| (names[k].clone(), vec![names[k + 1].clone(); 4])));
+    sequences.push((names[11].clone(), vec![]));
+    let sequences: Vec<(&str, Vec<&str>)> = sequences
+        .iter()
+        .map(|(n, m)| (n.as_str(), m.iter().map(String::as_str).collect()))
+        .collect();
+    let sequences: Vec<(&str, &[&str])> =
+        sequences.iter().map(|(n, m)| (*n, m.as_slice())).collect();
+    let mut parts = vec![
+        tables_message(&[VALID], &sequences),
+        message(7, 3, 0, 2, &[362000], 1, &Bits::default()),
+    ];
+    for _ in 0..SHARING {
+        parts.push(message(
+            7,
+            3,
+            0,
+            2,
+            &[363000, 63000],
+            1,
+            &Bits::default().put(1234, 16),
+        ));
+    }
+    let start = Instant::now();
+    let reader = BufrReader::from_bytes(parts.concat()).unwrap();
+    let open = start.elapsed();
+    assert!(reader.messages().iter().all(|m| m.refusal().is_none()));
+    let start = Instant::now();
+    let large = reader.expanded_descriptors(1).unwrap();
+    assert_eq!(large.nodes().len(), 1 << 20);
+    drop(large);
+    for index in 2..2 + SHARING {
+        assert_eq!(reader.expanded_descriptors(index).unwrap().nodes().len(), 1);
+        assert!((number(&reader, index) - 113.4).abs() < 1e-9);
+    }
+    let reads = start.elapsed();
     assert!(
         reads < open * 4,
         "the reads took {reads:?}, opening {open:?}"
