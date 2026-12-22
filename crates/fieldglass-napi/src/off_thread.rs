@@ -742,15 +742,20 @@ impl Handle {
         let signal = match signal {
             Some(signal) => {
                 // A signal aborted already never fires `abort` again, so the
-                // work is canceled before it starts.
+                // work is canceled before it starts, and fails as `canceled`
+                // at its first check. napi is not given that signal: since
+                // 3.17 it rejects the task at once with an `AbortError` of
+                // its own, which has no `code`.
                 let aborted: Unknown = signal.coerce_to_object()?.get_named_property("aborted")?;
                 if aborted.get_type()? == ValueType::Boolean && bool::from_unknown(aborted)? {
                     flag.cancel();
+                    None
+                } else {
+                    let signal = AbortSignal::from_unknown(signal)?;
+                    let set = flag.clone();
+                    signal.on_abort(move || set.cancel());
+                    Some(signal)
                 }
-                let signal = AbortSignal::from_unknown(signal)?;
-                let set = flag.clone();
-                signal.on_abort(move || set.cancel());
-                Some(signal)
             }
             None => None,
         };
