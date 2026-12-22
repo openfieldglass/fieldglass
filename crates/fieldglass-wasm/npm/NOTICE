@@ -23,7 +23,7 @@ published under. Where a crate offers a choice, the choice is the user's.
 Codecs, and what reads them:
 
   png              0.18.1   MIT OR Apache-2.0    GRIB2 §5.41 PNG packing
-  rust-j2k         0.5.0    MIT OR Apache-2.0    GRIB2 §5.40 JPEG 2000 packing
+  rust-j2k         0.6.0    MIT OR Apache-2.0    GRIB2 §5.40 JPEG 2000 packing
   ruzstd           0.9.1    MIT                  NetCDF-4 zstd filter (32015)
   twox-hash        2.1.3    MIT                  ruzstd's frame checksums
   flate2           1.1.9    MIT OR Apache-2.0    NetCDF-4 deflate filter, and
@@ -263,7 +263,7 @@ Code ported into rust-j2k
 
 rust-j2k, listed above, contains code ported from two MIT-licensed projects,
 and that code is linked in through it. Their copyright and permission notices
-follow, as rust-j2k 0.5.0 quotes them in its source.
+follow, as rust-j2k 0.6.0 quotes them in its source.
 
 Little CMS 2.14, ported in rust-j2k's src/jp2/lcms.rs (MIT)
 The COPYING file at tag lcms2.14 of github.com/mm2/Little-CMS:
