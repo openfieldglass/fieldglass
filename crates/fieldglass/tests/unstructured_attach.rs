@@ -596,13 +596,14 @@ fn attach_grid_refuses_what_is_no_coordinate_it_can_use() {
     let e = session.attach_grid(t_2m()).expect_err("refused");
     assert_eq!(e.code(), "invalid_option", "{e}");
     assert!(e.to_string().contains("no CLAT or CLON"), "{e}");
-    // The same half twice in one file: which to keep is a guess, so neither.
+    // The same half twice in one file with other values: which to keep is
+    // a guess, so neither (#2257).
     let e = session
-        .attach_grid(concat(&[clat(), clat()]))
+        .attach_grid(concat(&[clat(), other_clat()]))
         .expect_err("refused");
     assert_eq!(e.code(), "invalid_option", "{e}");
     assert!(e.to_string().contains("the CLAT of grid 47"), "{e}");
-    assert!(e.to_string().contains("twice"), "{e}");
+    assert!(e.to_string().contains("twice, with other values"), "{e}");
     // A half the session already has, with other values.
     session.attach_grid(clat()).expect("attaches");
     let e = session.attach_grid(other_clat()).expect_err("refused");
@@ -1070,11 +1071,13 @@ fn a_longitude_off_the_sphere_and_a_grid_of_one_place_are_refused() {
     );
 }
 
-/// F7: two CLATs for one grid in the session's own file are a guess, as two
-/// in one attached file are, so neither is used; an attached one is taken.
+/// F7: two CLATs with other values for one grid in the session's own file
+/// are a guess, as two in one attached file are, so neither is used; an
+/// attached one is taken.
 #[test]
 fn two_of_one_half_in_the_file_are_a_guess() {
-    let mut session = Session::open(concat(&[clat(), clat(), clon(), t_2m()])).expect("opens");
+    let mut session =
+        Session::open(concat(&[clat(), other_clat(), clon(), t_2m()])).expect("opens");
     assert_eq!(
         session.message(3).expect("message").placement,
         Placement::GridUnresolved
@@ -1300,4 +1303,300 @@ fn ieee(name: &str, values: &[Option<f64>]) -> Vec<u8> {
     let mut s5 = vec![0, 0, 0, 12, 5, 0, 0, 0, 0, 0, 4, 1];
     s5[5..9].copy_from_slice(&n.to_be_bytes());
     rebuilt(name, n, s5, None, &data)
+}
+
+/// `bytes`, a one-message file on product template 4.0, as one member of an
+/// ensemble: template 4.1, which is 4.0 and three octets more, the type of
+/// ensemble forecast (code table 4.6, 3: a positively perturbed forecast),
+/// the perturbation number `member` and the number of members, 40. That is
+/// how two ICON-EPS members' CLATs differ (#2257): one octet of §4.
+fn member(bytes: &[u8], member: u8) -> Vec<u8> {
+    let s4 = section(bytes, 4);
+    let len = u32::from_be_bytes(bytes[s4..s4 + 4].try_into().expect("4")) as usize;
+    assert_eq!(
+        u16::from_be_bytes([bytes[s4 + 7], bytes[s4 + 8]]),
+        0,
+        "template 4.0"
+    );
+    let mut four = bytes[s4..s4 + len].to_vec();
+    four[7..9].copy_from_slice(&1u16.to_be_bytes());
+    four.extend_from_slice(&[3, member, 40]);
+    four[0..4].copy_from_slice(&((len + 3) as u32).to_be_bytes());
+    let mut out = [&bytes[..s4], &four[..], &bytes[s4 + len..]].concat();
+    let total = out.len() as u64;
+    out[8..16].copy_from_slice(&total.to_be_bytes());
+    out
+}
+
+/// #2257: DWD publishes a CLAT and a CLON for each ICON-EPS member, which
+/// differ only in the member's number. A file of T_2M and two members' CLAT
+/// and CLON is placed, opened or attached: copies of one half that agree
+/// are one.
+#[test]
+fn two_members_clat_and_clon_in_one_file_place_the_field() {
+    let members = || {
+        concat(&[
+            member(&clat(), 1),
+            member(&clon(), 1),
+            member(&clat(), 39),
+            member(&clon(), 39),
+        ])
+    };
+    let opened = Session::open(concat(&[members(), t_2m()])).expect("opens");
+    assert_placed(&opened, 4);
+
+    let single = attached();
+    let mut session = Session::open(t_2m()).expect("opens");
+    let attachment = session
+        .attach_grid(members())
+        .expect("two members' coordinates attach");
+    assert!(attachment.skipped.is_empty(), "{attachment:?}");
+    assert_placed(&session, 0);
+    // The members agree bit for bit with the CLAT and CLON alone, so the
+    // cells are where the single pair puts them.
+    let center = |s: &Session| {
+        let field = s.decode(0, &DecodeOptions::default()).expect("decodes");
+        format!("{:?}", s.probe(&field, 50.0, 10.0).expect("probes"))
+    };
+    assert_eq!(center(&session), center(&single));
+}
+
+/// #2257: two copies of one half whose values differ by more than their
+/// packings store are still a guess, in the session's own file and in an
+/// attached one, and the attach keeps nothing.
+#[test]
+fn two_copies_of_one_half_with_other_values_are_still_a_guess() {
+    let session = Session::open(concat(&[
+        member(&clat(), 1),
+        member(&clon(), 1),
+        member(&other_clat(), 39),
+        t_2m(),
+    ]))
+    .expect("opens");
+    assert_eq!(
+        session.message(3).expect("message").placement,
+        Placement::GridUnresolved
+    );
+    let mut session = Session::open(t_2m()).expect("opens");
+    let e = session
+        .attach_grid(concat(&[clat(), clon(), other_clat()]))
+        .expect_err("refused");
+    assert_eq!(e.code(), "invalid_option", "{e}");
+    assert!(
+        e.to_string()
+            .contains("these bytes hold the CLAT of grid 47, reference 1"),
+        "{e}"
+    );
+    assert!(e.to_string().contains("twice, with other values"), "{e}");
+    assert_eq!(
+        session.message(0).expect("message").placement,
+        Placement::GridUnresolved,
+        "the refused call kept its CLON"
+    );
+}
+
+/// `values`, one coordinate of a grid of their count, packed by simple
+/// packing at a step of `2^exponent`: each value rounded to the nearest
+/// step from the smallest, in 24 bits.
+fn packed(name: &str, values: &[f64], exponent: i16) -> Vec<u8> {
+    let reference = values.iter().copied().fold(f64::INFINITY, f64::min) as f32;
+    let step = 2f64.powi(i32::from(exponent));
+    let data: Vec<u8> = values
+        .iter()
+        .flat_map(|v| {
+            let x = ((v - f64::from(reference)) / step).round() as u32;
+            x.to_be_bytes()[1..].to_vec()
+        })
+        .collect();
+    let s5 = simple(values.len() as u32, reference, exponent, 24);
+    rebuilt(name, values.len() as u32, s5, None, &data)
+}
+
+/// A grid of 4 × 4 cells 0.004° apart, finer than the fixed 0.01° limit,
+/// as MeteoSwiss's ICON-CH1 (0.006°) is: its latitudes and longitudes.
+fn fine_grid() -> (Vec<f64>, Vec<f64>) {
+    (0..16)
+        .map(|k| {
+            (
+                46.0 + f64::from(k / 4) * 0.004,
+                8.0 + f64::from(k % 4) * 0.004,
+            )
+        })
+        .unzip()
+}
+
+/// #2257: on a grid finer than 0.01°, two copies of one half agree only to
+/// within half the grid's spacing as well as their steps. A copy packed at
+/// 2^-7° (0.0078°) that puts every cell a whole cell, 0.004°, further north
+/// is within the two steps, and was taken as the same before the spacing
+/// bounded it; it is other values. The same positions packed at 2^-10° are
+/// within half a cell, so they agree.
+#[test]
+fn a_coarse_copy_a_cell_off_on_a_fine_grid_is_other_values() {
+    let (lat, lon) = fine_grid();
+    let north: Vec<f64> = lat.iter().map(|v| v + 0.004).collect();
+    let fine = || packed("icon_d2_clat.grib2", &lat, -16);
+    let a_cell_off = || packed("icon_d2_clat.grib2", &north, -7);
+    let coarse = || packed("icon_d2_clat.grib2", &lat, -10);
+    let lons = || packed("icon_d2_clon.grib2", &lon, -16);
+    let field = || constant("icon_d2_t_2m.grib2", 16, 280.0);
+
+    // Attached after the grid is placed.
+    let mut session = Session::open(field()).expect("opens");
+    session.attach_grid(fine()).expect("CLAT");
+    session.attach_grid(lons()).expect("CLON");
+    assert_eq!(
+        session.message(0).expect("message").placement,
+        Placement::Placed
+    );
+    let e = session
+        .attach_grid(a_cell_off())
+        .expect_err("a cell off is other values");
+    assert!(e.to_string().contains("other values for the CLAT"), "{e}");
+    session
+        .attach_grid(coarse())
+        .expect("within half a cell, the same CLAT");
+
+    // Attached before the CLON, with both halves in one call: the spacing
+    // is measured over what the call brings.
+    let mut session = Session::open(field()).expect("opens");
+    session.attach_grid(fine()).expect("CLAT");
+    let e = session
+        .attach_grid(concat(&[lons(), a_cell_off()]))
+        .expect_err("a cell off is other values");
+    assert!(e.to_string().contains("other values for the CLAT"), "{e}");
+
+    // Two copies in one attached file, and in the session's own.
+    let mut session = Session::open(field()).expect("opens");
+    let e = session
+        .attach_grid(concat(&[fine(), lons(), a_cell_off()]))
+        .expect_err("a guess");
+    assert!(e.to_string().contains("twice, with other values"), "{e}");
+    session
+        .attach_grid(concat(&[fine(), lons(), coarse()]))
+        .expect("copies within half a cell are one");
+    assert_eq!(
+        session.message(0).expect("message").placement,
+        Placement::Placed
+    );
+    let unresolved =
+        Session::open(concat(&[fine(), a_cell_off(), lons(), field()])).expect("opens");
+    assert_eq!(
+        unresolved.message(3).expect("message").placement,
+        Placement::GridUnresolved
+    );
+    let placed = Session::open(concat(&[fine(), coarse(), lons(), field()])).expect("opens");
+    assert_eq!(
+        placed.message(3).expect("message").placement,
+        Placement::Placed
+    );
+}
+
+/// `bytes` on the grid's point set `reference` (§3 octet 19): DWD's edge
+/// midpoints are 3, and ECMWF numbers its ocean grids' point sets 1 to 7.
+fn on_reference(mut bytes: Vec<u8>, reference: u8) -> Vec<u8> {
+    let s3 = section(&bytes, 3);
+    bytes[s3 + 18] = reference;
+    bytes
+}
+
+/// #2282: a file of coordinates for several of a grid's point sets, as
+/// ECMWF's ocean grids have, attaches the ones a field here is on and
+/// names the others, rather than refusing them all. Only a file none of
+/// whose coordinates match is refused.
+#[test]
+fn coordinates_for_a_point_set_no_field_is_on_are_skipped_and_named() {
+    let file = || concat(&[clat(), clon(), on_reference(clat(), 3)]);
+    let mut session = Session::open(t_2m()).expect("opens");
+    let attached = session
+        .attach_grid(file())
+        .expect("the matching pair attaches");
+    assert_placed(&session, 0);
+    assert_eq!(attached.skipped.len(), 1, "{attached:?}");
+    let skipped = &attached.skipped[0];
+    assert_eq!(skipped.message, 2);
+    assert_eq!(skipped.grid.number_of_grid_used, 47);
+    assert_eq!(skipped.grid.number_of_grid_in_reference, 3);
+    assert_eq!(skipped.grid.points, D2_CELLS);
+    assert_eq!(skipped.grid.originating_centre_code, 78);
+    assert!(
+        skipped.reason.contains("grid 47, reference 3")
+            && skipped
+                .reason
+                .contains("no message in this session is on that grid")
+            && skipped
+                .reason
+                .contains("differs in numberOfGridInReference"),
+        "{}",
+        skipped.reason
+    );
+    // The same bytes in the field's own file place it too.
+    assert_placed(&Session::open(concat(&[file(), t_2m()])).expect("opens"), 3);
+
+    // Both halves of the other point set, in either order with the pair.
+    let mut session = Session::open(t_2m()).expect("opens");
+    let attached = session
+        .attach_grid(concat(&[
+            on_reference(clon(), 3),
+            clat(),
+            on_reference(clat(), 3),
+            clon(),
+        ]))
+        .expect("attaches");
+    assert_placed(&session, 0);
+    let skipped: Vec<u32> = attached.skipped.iter().map(|s| s.message).collect();
+    assert_eq!(skipped, [0, 2]);
+
+    // Attached again, the pair changes nothing, and the rest is still named.
+    let again = session.attach_grid(file()).expect("again");
+    assert_eq!(again.skipped.len(), 1);
+
+    // None matching: refused, naming the first, and nothing kept.
+    let mut session = Session::open(t_2m()).expect("opens");
+    let e = session
+        .attach_grid(concat(&[on_reference(clat(), 3), on_reference(clon(), 3)]))
+        .expect_err("none matches");
+    assert_eq!(e.code(), "invalid_option", "{e}");
+    assert!(e.to_string().contains("grid 47, reference 3"), "{e}");
+    // A refusal of what does match still keeps nothing, the skipped ones
+    // included: the matching CLAT with other values for one it has.
+    session.attach_grid(clat()).expect("CLAT");
+    let e = session
+        .attach_grid(concat(&[on_reference(clat(), 3), other_clat()]))
+        .expect_err("other values");
+    assert!(e.to_string().contains("other values for the CLAT"), "{e}");
+}
+
+/// A file of a great many coordinates for grids no field is on lists the
+/// first of them and counts the rest, so a host is handed a list a person
+/// can read, and each grid's reason is worked out once (#2282 review).
+#[test]
+fn a_great_many_skipped_coordinates_are_listed_in_part_and_counted() {
+    const FIXTURES: &str = "tests/fixtures/";
+    let read = |name: &str| std::fs::read(format!("{FIXTURES}{name}")).expect("fixture");
+    let pair = read("icon_synthetic_clat_clon.grib2");
+    // The point set the field is not on: the last two messages.
+    let other = read("icon_synthetic_two_point_sets.grib2")[pair.len()..].to_vec();
+    let mut file = pair.clone();
+    for _ in 0..300 {
+        file.extend_from_slice(&other);
+    }
+    let mut session = Session::open(read("icon_synthetic_t.grib2")).expect("opens");
+    let attached = session.attach_grid(file).expect("the pair attaches");
+    assert_eq!(
+        session.message(0).expect("message").placement,
+        Placement::Placed
+    );
+    assert_eq!(attached.skipped_count, 600);
+    assert_eq!(attached.skipped.len(), 256);
+    let messages: Vec<u32> = attached.skipped.iter().map(|s| s.message).collect();
+    assert_eq!(messages, (2..258).collect::<Vec<u32>>());
+    assert!(
+        attached
+            .skipped
+            .iter()
+            .all(|s| s.reason == attached.skipped[0].reason && s.grid == attached.skipped[0].grid),
+        "{:?}",
+        attached.skipped[0]
+    );
 }

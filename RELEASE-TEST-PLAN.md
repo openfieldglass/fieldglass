@@ -2372,6 +2372,17 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   `x_and_y_winds_are_drawn_along_a_lambert_grid` checks a calm pair's
   `componentFrame` through the addon.
 
+- **#2279, a HEALPix ordering Fieldglass doesn't read no longer refuses the
+  file at open.** No sample has a HEALPix message whose ordering is neither
+  ring nor nested: each needs §3 octet 41 changed by hand. The one thing a
+  screen would show is the row reason the #2103 check already covers for a
+  grid point position. `a_refused_healpix_grid_reports_its_placement` and
+  `a_healpix_ordering_this_build_does_not_read_leaves_the_file_open`
+  (`crates/fieldglass/tests/synthesized_grids.rs`) check the placement, the
+  reason and the decode refusal through `Session`, with the file's other
+  messages decoding, and `validator.rs` checks the validator walks the rest
+  of the message.
+
 - **#2210, `attachGridFile`'s `readLimit` past 4 GiB.** The extension's one
   limit is 64 MiB, so no screen can reach a wrapped value. The napi tests
   `a_limit_past_four_gib_is_applied_as_given` and
@@ -2854,6 +2865,17 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   `icon-grid-files.test.ts` opens the field with all three beside it, in
   either name order, and checks that it is placed and drawn with nothing to
   choose.
+
+- **#2257 and #2282, CLAT and CLON for several members or point sets in one
+  file.** DWD publishes its ICON-EPS coordinates per member and per point set,
+  and no sample in this plan holds two members' or two point sets' in one
+  file. The synthetic ones the tests use are made for it.
+  `crates/fieldglass/tests/unstructured_attach.rs` opens and attaches two
+  members' copies and checks the field is placed, refuses copies with other
+  values, refuses a coarse copy one cell off on a fine grid, and checks that
+  coordinates for a point set no field is on are named in `skipped` while the
+  rest are attached. The Electron test `icon-grid-files.test.ts` opens a field
+  with each such file beside it and checks that it is placed.
 
 - **#2143, a canceled message pick in the GRIB editor.** Pressing Cancel
   while a picked message is being drawn depends on the machine's speed, so a

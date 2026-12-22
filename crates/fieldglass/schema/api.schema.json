@@ -1654,6 +1654,29 @@
       ],
       "type": "object"
     },
+    "GridAttachment": {
+      "description": "What [`Session::attach_grid`] did with the coordinates it was given,\npast keeping them.",
+      "properties": {
+        "skipped": {
+          "description": "The first of the coordinate messages in the bytes that match no\nfield in this session, in the order of the file, each with why\n(#2282). None of them is read, and the session keeps nothing of\nthem. Empty when every one matched a field, and for a grid NetCDF\nfile, whose cell centers are one set: it is refused when they\nmatch none.\n\nIt lists the first ones only, up to a number this reader may\nchange (256 today, many times the halves any published file\nholds for grids other than its fields'), so a file of thousands\nof coordinates costs a host no more than the list a person\nreads. [`skipped_count`](Self::skipped_count) says how many\nthere were in all.",
+          "items": {
+            "$ref": "#/$defs/SkippedCoordinates"
+          },
+          "type": "array"
+        },
+        "skippedCount": {
+          "description": "How many coordinate messages were skipped, which can be more\nthan [`skipped`](Self::skipped) lists.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "skipped",
+        "skippedCount"
+      ],
+      "type": "object"
+    },
     "GridField": {
       "anyOf": [
         {
@@ -5547,6 +5570,31 @@
       ],
       "type": "object"
     },
+    "SkippedCoordinates": {
+      "description": "A coordinate message [`Session::attach_grid`] passed over because no\nfield in the session is on its grid.",
+      "properties": {
+        "grid": {
+          "$ref": "#/$defs/UnstructuredGridInfo",
+          "description": "The grid it gives coordinates for, as its section 3 states it."
+        },
+        "message": {
+          "description": "Its index among the messages of the bytes given, from 0.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "description": "Why, in words: the grid, and the field here nearest it with the\nparts of the key that differ (ADR-0019 D3). Worded for display.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message",
+        "grid",
+        "reason"
+      ],
+      "type": "object"
+    },
     "SkippedReports": {
       "description": "Reports a whole-file call couldn't read, and why.",
       "properties": {
@@ -7500,6 +7548,7 @@
       "FrameBasis",
       "FullDetail",
       "Georef",
+      "GridAttachment",
       "GridField",
       "GridSupport",
       "GroupCell",
@@ -7547,6 +7596,7 @@
       "RenderOptions",
       "Rule",
       "Selection",
+      "SkippedCoordinates",
       "SliceRequest",
       "SourceFormat",
       "SpectralTruncation",

@@ -504,9 +504,13 @@ function run(caseSpec, bytes) {
   try {
     // The files the case attaches, in order, as a page hands over a grid's
     // CLAT and CLON (#420).
+    // What the last returns is the observation of an `attachGrid` case
+    // (#2282).
+    let attached = null;
     for (const more of caseSpec.args.attach ?? []) {
-      handle.attachGrid(new Uint8Array(readFileSync(join(repoRoot, 'crates', more))));
+      attached = handle.attachGrid(new Uint8Array(readFileSync(join(repoRoot, 'crates', more))));
     }
+    if (caseSpec.op === 'attachGrid') return wire(attached, `${current}: attachGrid`);
     // A call on a handle the caller closed (#1203).
     if (caseSpec.args.closed === true) handle.close();
     return withHandle(caseSpec, handle);
@@ -880,6 +884,7 @@ for (const [op, want] of [
   ['findMessages', 29],
   ['variable', 10],
   ['messageGroups', MESSAGE_GROUPS_CASES],
+  ['attachGrid', 1],
 ]) {
   if ((reached.get(op) ?? 0) !== want) {
     failures += 1;

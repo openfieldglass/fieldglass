@@ -26,7 +26,7 @@ import { nativeNotLoaded, reportProblem } from "./problems";
 
 export { nativeBinaryName } from "./native-path";
 
-import type { Addressing, AxisValues, ColorRange, ComponentFrame, DecodeOptions, DimensionInfo, DisplayDecodeOptions, FeatureType, Finding, Georef, GridSupport, LeftOutArray, LineRequest, MessageFilter, MessageGroup, MessageInfo, MessageListing, PaletteDefault, PaletteSubject, Placement, PointFeatures, PointsRequest, ProbeProvenance, Report, ReportElements, ReportMessage, Rule, SliceRequest, SourceFormat, Stats, Unreadable, VariableInfo, VectorMismatch, VectorPairing, Vertical, ViewSpec } from "./api.generated";
+import type { Addressing, AxisValues, ColorRange, ComponentFrame, DecodeOptions, DimensionInfo, DisplayDecodeOptions, FeatureType, Finding, Georef, GridAttachment, GridSupport, LeftOutArray, LineRequest, MessageFilter, MessageGroup, MessageInfo, MessageListing, PaletteDefault, PaletteSubject, Placement, PointFeatures, PointsRequest, ProbeProvenance, Report, ReportElements, ReportMessage, Rule, SliceRequest, SourceFormat, Stats, Unreadable, VariableInfo, VectorMismatch, VectorPairing, Vertical, ViewSpec } from "./api.generated";
 
 export type {
   Addressing,
@@ -618,12 +618,14 @@ export interface Handle {
    *  O1280 grid. */
   messageListing(index: number): MessageListing;
   /** Give the session a GRIB2 file of grid coordinates, a CLAT or CLON for
-   *  an ICON grid from any center (#420, #2256). Each must match a field's grid by UUID, number,
-   *  reference and point count; once both halves are there the field is
-   *  placed. Throws, keeping nothing, when they match no field, are not GRIB2,
-   *  or the session already has other values for them. The same file again
-   *  changes nothing (#1987). */
-  attachGrid(bytes: Uint8Array): void;
+   *  an ICON grid from any center (#420, #2256). They place the fields whose
+   *  grid they match by UUID, number, reference and point count; once both
+   *  halves are there the field is placed. Coordinates that match no field
+   *  are passed over and named in the result's `skipped` (#2282). Throws,
+   *  keeping nothing, when none matches a field, when they are not GRIB2, or
+   *  when they hold one half twice, or one the session has, with other
+   *  values. The same file again changes nothing (#1987). */
+  attachGrid(bytes: Uint8Array): GridAttachment;
   /** {@link attachGrid} from the file at `path`, read by range (#1987): a
    *  file that holds no coordinates for this file is refused from its
    *  headers, and a grid NetCDF file is read for its `clat` and `clon` only.
@@ -632,8 +634,9 @@ export interface Handle {
    *  be read into more than `readLimit` bytes (16 a point, asked from its
    *  headers, #2206), or when reading it panicked. `readLimit` is a whole
    *  number of bytes from 0 to `Number.MAX_SAFE_INTEGER`; anything else
-   *  throws `invalid_option` (#2210). */
-  attachGridFile(path: string, readLimit?: number | null): void;
+   *  throws `invalid_option` (#2210). Returns what {@link attachGrid}
+   *  returns. */
+  attachGridFile(path: string, readLimit?: number | null): GridAttachment;
   /** The variables a slice can be drawn from, as the browser package lists
    *  them (#1073): `index` is the position every slice request names, and
    *  `units` is the file's own spelling, which {@link FieldglassNative.typesetUnits}
