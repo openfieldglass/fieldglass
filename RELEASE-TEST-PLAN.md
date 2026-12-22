@@ -2876,6 +2876,16 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   rest are attached. The Electron test `icon-grid-files.test.ts` opens a field
   with each such file beside it and checks that it is placed.
 
+- **#2316, coordinates that reuse one bitmap.** Only a crafted file asks
+  for a pass over millions of cells in a few bytes; DWD's and MeteoSwiss's
+  coordinates carry no bitmap, so no sample can show it, and a manual check
+  would be a timing. `crates/fieldglass/tests/unstructured_attach.rs` builds
+  the issue's file in memory: 400 copies encoded as the first attach and,
+  in the open file, place the field; copies a step off are refused on an
+  attach and leave the field unresolved in the open file; and a hundred grids
+  that reuse one bitmap are refused on an attach, while in the open file only
+  the first two are placed.
+
 - **#2143, a canceled message pick in the GRIB editor.** Pressing Cancel
   while a picked message is being drawn depends on the machine's speed, so a
   manual check would pass or fail by timing. `canceled-pick.test.ts` holds the

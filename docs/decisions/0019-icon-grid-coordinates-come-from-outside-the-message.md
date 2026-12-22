@@ -169,6 +169,17 @@ publishes a CLAT and a CLON for every ICON-EPS member, which differ only in
 the member's number, so a file of several members holds each half several
 times.
 
+Reading a coordinate passes over every point of its grid, and a message that
+reuses an earlier message's bitmap (§6 indicator 254) asks for that pass in
+a few bytes of its own. So the reader counts what it reads that the bytes
+don't pay for, one for each point past the bits of the message's own §7,
+over one attach or over the session's own file, and stops past a limit it
+may change in any release (#2316; today 2^25 points). An attached file is
+then refused, and a half in the session's own file is passed over as one
+that does not decode. A copy whose §5, bitmap and §7 are those of the first
+is the same coordinate, and is not decoded again. Halves with a bitmap of their
+own, or none, pay for their reading and count nothing.
+
 Two copies of one half are the same coordinate when they give values to the
 same points and differ at each by no more than their two packings store,
 one step of each one's stored integers or 32-bit floats. Values stated

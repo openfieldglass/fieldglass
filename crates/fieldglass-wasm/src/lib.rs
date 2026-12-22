@@ -1065,11 +1065,14 @@ impl Handle {
     /// other values (`Session::attach_grid` says when two copies agree);
     /// `unsupported` for a grid file from a center other
     /// than DWD; `unsupported_format` for bytes that are neither GRIB2 nor
-    /// NetCDF; `decode` for coordinates that are no positions; and
+    /// NetCDF; `decode` for coordinates that are no positions, or whose
+    /// reading passes the limit `Session::attach_grid` names on points read
+    /// that their messages' own bytes do not pay for (#2316); and
     /// `wrong_addressing` on a NetCDF file or a store. A call that throws
     /// keeps nothing. A half the file already has, given again with the same
     /// values, changes nothing and does not throw, and so do copies of one
-    /// half in the bytes that agree, such as two ICON-EPS members' (#2257).
+    /// half in the bytes that agree, such as two ICON-EPS members' (#2257),
+    /// within that limit.
     ///
     /// Returns the API's `GridAttachment`: in `skipped`, each CLAT or CLON
     /// message in the bytes that matches no message here, passed over and
