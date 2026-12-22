@@ -184,7 +184,8 @@ def fixtures() -> dict[str, bytes]:
     # with the PNG signature.
     g = base(G)
     out["data_packing"] = put(g, section_at(g, 7) + 5, b"XPNG")
-    # A message this build does not read, between two it does (#2266): H with
+    # A HEALPix grid this build does not place, between two messages it reads
+    # (#2266, #2279): H with
     # its ordering (§3 octet 41, Code Table 3.12) 200, which the table
     # reserves for local use, so the file may be valid. Around it, a message
     # with a stale §5 count (repaired on open) and one whose point count is
