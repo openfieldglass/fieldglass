@@ -7,7 +7,7 @@ import * as os from "os";
 import * as path from "path";
 
 import { GRID_FILES_NAME, gridKey, RememberedGridFiles } from "../../grid-files";
-import { filesToChoose, gridCoordinates, unstructuredGridName } from "../../grid-names";
+import { chooseFilesTitle, filesToChoose, gridCoordinates, unstructuredGridName } from "../../grid-names";
 
 const D2 = {
   uuid: "c6b12daa-91ad-6404-5b26-c1b6452a2a20",
@@ -157,6 +157,15 @@ suite("an ICON grid in the file page's words (#1987)", () => {
     assert.strictEqual(c.inGridFile, true);
     assert.strictEqual(filesToChoose([D2], "its"), "its CLAT and CLON files, or its grid file");
     assert.strictEqual(filesToChoose([D2], "the"), "the CLAT and CLON files, or the grid file");
+    // The dialog's title closes the alternative with a comma (#2281 review).
+    assert.strictEqual(
+      chooseFilesTitle(filesToChoose([D2], "the"), "grid 47 (ICON-D2)"),
+      "Choose the CLAT and CLON files, or the grid file, for grid 47 (ICON-D2)",
+    );
+    assert.strictEqual(
+      chooseFilesTitle("the ELAT and ELON files", "grid 47 (ICON-D2)"),
+      "Choose the ELAT and ELON files for grid 47 (ICON-D2)",
+    );
   });
 
   test("DWD's edge midpoints are its ELAT and ELON, in their own folders, and no grid file holds them (#2258)", () => {

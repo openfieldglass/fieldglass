@@ -391,6 +391,10 @@ pub use session::{
     ReportElements, ReportEntry, ReportMessage, ReportRefusal, ReportTime, ReportValue,
     SkippedReports,
 };
+/// What [`Session::attach_grid`] did with coordinates it was given, past
+/// keeping them: the ones that match no field here, passed over (#2282).
+#[cfg(feature = "grib2")]
+pub use session::{GridAttachment, SkippedCoordinates};
 /// A GRIB file's messages grouped into hypercubes, from
 /// [`Session::message_groups`] (#2292).
 pub use session::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, MessageGroup};

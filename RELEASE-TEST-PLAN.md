@@ -2844,6 +2844,17 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   either name order, and checks that it is placed and drawn with nothing to
   choose.
 
+- **#2257 and #2282, CLAT and CLON for several members or point sets in one
+  file.** DWD publishes its ICON-EPS coordinates per member and per point set,
+  and no sample in this plan holds two members' or two point sets' in one
+  file. The synthetic ones the tests use are made for it.
+  `crates/fieldglass/tests/unstructured_attach.rs` opens and attaches two
+  members' copies and checks the field is placed, refuses copies with other
+  values, refuses a coarse copy one cell off on a fine grid, and checks that
+  coordinates for a point set no field is on are named in `skipped` while the
+  rest are attached. The Electron test `icon-grid-files.test.ts` opens a field
+  with each such file beside it and checks that it is placed.
+
 - **#2143, a canceled message pick in the GRIB editor.** Pressing Cancel
   while a picked message is being drawn depends on the machine's speed, so a
   manual check would pass or fail by timing. `canceled-pick.test.ts` holds the

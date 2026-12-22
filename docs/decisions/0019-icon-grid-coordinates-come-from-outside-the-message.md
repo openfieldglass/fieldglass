@@ -161,9 +161,29 @@ must place at least one point that has both a latitude and a longitude, and
 the points must not all share one place. Halves from step 1 that don't, such
 as an all-masked CLAT or a CLAT and CLON whose masks don't overlap, are passed
 over, and halves attached in step 2 are taken in their place. Two messages
-for one half in one source are a guess, so neither is used: the session's
-own file then falls through to step 2, and an attached file is refused (this
-record's call, from the review of #2049).
+for one half in one source with other values are a guess, so neither is
+used: the session's own file then falls through to step 2, and an attached
+file is refused (this record's call, from the review of #2049). Two that
+are the same coordinate are one, and the first is used (#2257): DWD
+publishes a CLAT and a CLON for every ICON-EPS member, which differ only in
+the member's number, so a file of several members holds each half several
+times.
+
+Two copies of one half are the same coordinate when they give values to the
+same points and differ at each by no more than their two packings store,
+one step of each one's stored integers or 32-bit floats. Values stated
+exactly (a grid file's, 64-bit floats) or packed with no stated bound (lossy
+JPEG 2000) must be equal, and longitudes are compared around the circle. The reader also caps the difference and may tighten the cap in any
+release; that cap is not part of the rule (owner decision on #2257,
+2026-12-17). Today it is 0.01°, or half the spacing the reader measures
+between the grid's cells where that is less. Half the spacing, because
+packings coarse enough to store a cell's position as its neighbor's would
+otherwise let a copy a cell off agree with the real one: MeteoSwiss's
+ICON-CH1 has cells about 0.006° apart, closer than 0.01°. The spacing is
+measured only when both halves of the grid are at hand: in the session, or
+in the bytes being attached. A half attached before its other half gets
+0.01° alone, so the same bytes split across two calls can attach copies
+that one call refuses.
 
 A small table from grid number to model name, keyed by center as well (for
 center 78: 47 is ICON-D2, 62 the EU nest, 26 global; keying it by center is
@@ -187,8 +207,11 @@ set of points. Coordinates answer for a field when all four agree:
 
 A mismatch on any of the four refuses the pair, with a reason naming the field
 that differs. On `attach_grid`, coordinates that match no field in the
-session return an error naming the field of the key that differs, and the
-messages stay `grid_unresolved`.
+session are passed over and named in the result, with the field of the key
+that differs, and the others in the same file are attached; a file none of
+whose coordinates match is refused with that reason, and the messages stay
+`grid_unresolved` (#2282). So a file of coordinates for several of a grid's
+point sets, as ECMWF's ocean grids have, attaches the sets a field is on.
 
 CLAT and CLON are recognized from any center (owner decision on #2256,
 2026-12-17). This replaces the first release's rule, which read them only

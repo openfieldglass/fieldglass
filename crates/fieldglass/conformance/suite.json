@@ -60684,13 +60684,13 @@
       }
     },
     {
-      "id": "attach_grid/one_half_twice_in_a_file",
-      "fixture": "fieldglass-grib2/tests/fixtures/icon_d2_t_2m.grib2",
+      "id": "attach_grid/one_half_twice_in_a_file_with_other_values",
+      "fixture": "fieldglass/tests/fixtures/icon_synthetic_t.grib2",
       "op": "open",
       "args": {
         "index": 0,
         "attach": [
-          "fieldglass/tests/fixtures/icon_d2_clat_twice.grib2"
+          "fieldglass/tests/fixtures/icon_synthetic_clat_twice_other_values.grib2"
         ],
         "indexV": 0,
         "truncate": null,
@@ -61554,6 +61554,390 @@
           "originatingCentreCode": 78,
           "points": 542040,
           "uuid": "c6b12daa-91ad-6404-5b26-c1b6452a2a20"
+        },
+        "uvRelativeToGrid": null
+      }
+    },
+    {
+      "id": "attach_grid/two_members_in_a_file",
+      "fixture": "fieldglass/tests/fixtures/icon_synthetic_t.grib2",
+      "op": "message",
+      "args": {
+        "index": 0,
+        "attach": [
+          "fieldglass/tests/fixtures/icon_synthetic_two_members.grib2"
+        ],
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "abbreviation": "TMP",
+        "countsDisagree": null,
+        "derivedForecast": null,
+        "ensembleMember": null,
+        "fieldInMessage": 1,
+        "fingerprint": {
+          "dataPoints": 400,
+          "derivedForecast": null,
+          "dimensions": [
+            400,
+            1
+          ],
+          "discipline": 0,
+          "edition": "grib2",
+          "ensembleMember": null,
+          "ensembleType": null,
+          "firstSurface": {
+            "scaleFactor": 0,
+            "scaledValue": 2,
+            "surfaceType": 103
+          },
+          "forecastTime": 0,
+          "forecastTimeUnit": 0,
+          "gridTemplate": 101,
+          "localCentre": null,
+          "parameterCategory": 0,
+          "parameterNumber": 0,
+          "productOctets": null,
+          "productTemplate": 0,
+          "rangeEnd": null,
+          "referenceTime": "2026-12-12T00:00:00Z",
+          "secondSurface": {
+            "scaleFactor": null,
+            "scaledValue": null,
+            "surfaceType": 255
+          },
+          "statistics": []
+        },
+        "forecast": "+0h",
+        "forecastHours": 0,
+        "grid": {
+          "affine": null,
+          "boundsLonlat": [
+            43.01874923706055,
+            57.98115158081055,
+            -4.0,
+            19.9716796875
+          ],
+          "corners": null,
+          "kind": "lookup",
+          "label": "unstructured_grid",
+          "ni": 400,
+          "nj": 1,
+          "periodicX": false,
+          "placement": "placed",
+          "pointsPerRow": null,
+          "proj4": "+proj=longlat +R=6371229 +no_defs",
+          "reprojectable": true,
+          "scan": {
+            "iNegative": false,
+            "jConsecutive": false,
+            "jPositive": false
+          },
+          "supports": {
+            "bilinear": false,
+            "contours": false,
+            "longCsv": true,
+            "sourceView": false,
+            "vectors": false,
+            "zonalMean": false
+          }
+        },
+        "gridTurned": null,
+        "identification": {
+          "dataType": "Forecast products",
+          "discipline": "Meteorological products",
+          "edition": "grib2",
+          "productionStatus": "Operational products"
+        },
+        "index": 0,
+        "level": "2",
+        "levelType": "Specified height above ground (m)",
+        "offsetBytes": 0,
+        "originatingCentre": "Offenbach (RSMC) - DWD",
+        "originatingCentreCode": 78,
+        "packing": "simple",
+        "parameter": "Temperature",
+        "placement": "placed",
+        "placementRefusal": null,
+        "referenceTime": "2026-12-12T00:00:00Z",
+        "reprojectable": true,
+        "sizeLabel": null,
+        "subCentre": "Sub-center 255",
+        "subCentreCode": 255,
+        "supports": {
+          "bilinear": false,
+          "contours": false,
+          "longCsv": true,
+          "sourceView": false,
+          "vectors": false,
+          "zonalMean": false
+        },
+        "totalLengthBytes": 969,
+        "truncation": null,
+        "units": "K",
+        "unstructuredGrid": {
+          "model": null,
+          "numberOfGridInReference": 1,
+          "numberOfGridUsed": 900,
+          "originatingCentreCode": 78,
+          "points": 400,
+          "uuid": "5e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
+        },
+        "uvRelativeToGrid": null
+      }
+    },
+    {
+      "id": "attach_grid/another_point_set_skipped",
+      "fixture": "fieldglass/tests/fixtures/icon_synthetic_t.grib2",
+      "op": "attachGrid",
+      "args": {
+        "index": 0,
+        "attach": [
+          "fieldglass/tests/fixtures/icon_synthetic_two_point_sets.grib2"
+        ],
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "skipped": [
+          {
+            "grid": {
+              "model": null,
+              "numberOfGridInReference": 3,
+              "numberOfGridUsed": 900,
+              "originatingCentreCode": 78,
+              "points": 400,
+              "uuid": "5e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
+            },
+            "message": 2,
+            "reason": "the coordinates are for grid 900, reference 3, 400 points, UUID 5e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b, and no message in this session is on that grid: the nearest, message 0, is on grid 900, reference 1, 400 points, UUID 5e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b and differs in numberOfGridInReference"
+          },
+          {
+            "grid": {
+              "model": null,
+              "numberOfGridInReference": 3,
+              "numberOfGridUsed": 900,
+              "originatingCentreCode": 78,
+              "points": 400,
+              "uuid": "5e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
+            },
+            "message": 3,
+            "reason": "the coordinates are for grid 900, reference 3, 400 points, UUID 5e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b, and no message in this session is on that grid: the nearest, message 0, is on grid 900, reference 1, 400 points, UUID 5e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b and differs in numberOfGridInReference"
+          }
+        ],
+        "skippedCount": 2
+      }
+    },
+    {
+      "id": "attach_grid/another_point_set_skipped/placed",
+      "fixture": "fieldglass/tests/fixtures/icon_synthetic_t.grib2",
+      "op": "message",
+      "args": {
+        "index": 0,
+        "attach": [
+          "fieldglass/tests/fixtures/icon_synthetic_two_point_sets.grib2"
+        ],
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "abbreviation": "TMP",
+        "countsDisagree": null,
+        "derivedForecast": null,
+        "ensembleMember": null,
+        "fieldInMessage": 1,
+        "fingerprint": {
+          "dataPoints": 400,
+          "derivedForecast": null,
+          "dimensions": [
+            400,
+            1
+          ],
+          "discipline": 0,
+          "edition": "grib2",
+          "ensembleMember": null,
+          "ensembleType": null,
+          "firstSurface": {
+            "scaleFactor": 0,
+            "scaledValue": 2,
+            "surfaceType": 103
+          },
+          "forecastTime": 0,
+          "forecastTimeUnit": 0,
+          "gridTemplate": 101,
+          "localCentre": null,
+          "parameterCategory": 0,
+          "parameterNumber": 0,
+          "productOctets": null,
+          "productTemplate": 0,
+          "rangeEnd": null,
+          "referenceTime": "2026-12-12T00:00:00Z",
+          "secondSurface": {
+            "scaleFactor": null,
+            "scaledValue": null,
+            "surfaceType": 255
+          },
+          "statistics": []
+        },
+        "forecast": "+0h",
+        "forecastHours": 0,
+        "grid": {
+          "affine": null,
+          "boundsLonlat": [
+            43.01874923706055,
+            57.98115158081055,
+            -4.0,
+            19.9716796875
+          ],
+          "corners": null,
+          "kind": "lookup",
+          "label": "unstructured_grid",
+          "ni": 400,
+          "nj": 1,
+          "periodicX": false,
+          "placement": "placed",
+          "pointsPerRow": null,
+          "proj4": "+proj=longlat +R=6371229 +no_defs",
+          "reprojectable": true,
+          "scan": {
+            "iNegative": false,
+            "jConsecutive": false,
+            "jPositive": false
+          },
+          "supports": {
+            "bilinear": false,
+            "contours": false,
+            "longCsv": true,
+            "sourceView": false,
+            "vectors": false,
+            "zonalMean": false
+          }
+        },
+        "gridTurned": null,
+        "identification": {
+          "dataType": "Forecast products",
+          "discipline": "Meteorological products",
+          "edition": "grib2",
+          "productionStatus": "Operational products"
+        },
+        "index": 0,
+        "level": "2",
+        "levelType": "Specified height above ground (m)",
+        "offsetBytes": 0,
+        "originatingCentre": "Offenbach (RSMC) - DWD",
+        "originatingCentreCode": 78,
+        "packing": "simple",
+        "parameter": "Temperature",
+        "placement": "placed",
+        "placementRefusal": null,
+        "referenceTime": "2026-12-12T00:00:00Z",
+        "reprojectable": true,
+        "sizeLabel": null,
+        "subCentre": "Sub-center 255",
+        "subCentreCode": 255,
+        "supports": {
+          "bilinear": false,
+          "contours": false,
+          "longCsv": true,
+          "sourceView": false,
+          "vectors": false,
+          "zonalMean": false
+        },
+        "totalLengthBytes": 969,
+        "truncation": null,
+        "units": "K",
+        "unstructuredGrid": {
+          "model": null,
+          "numberOfGridInReference": 1,
+          "numberOfGridUsed": 900,
+          "originatingCentreCode": 78,
+          "points": 400,
+          "uuid": "5e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
         },
         "uvRelativeToGrid": null
       }

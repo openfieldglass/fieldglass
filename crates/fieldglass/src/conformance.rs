@@ -251,6 +251,11 @@ pub enum Op {
     /// hypercubes, each group whole (#2292). Both hosts bind it as
     /// `messageGroups()`.
     MessageGroups,
+    /// [`Session::attach_grid`] of each file of [`Args::attach`], in order:
+    /// what the last returns, whole, its passed-over coordinates included
+    /// (#2282). `null` for a case that attaches nothing. Both hosts bind it
+    /// as `attachGrid(bytes)`.
+    AttachGrid,
     /// [`Session::findings`]: what the reader found wrong in the file and
     /// read anyway, each with its rule, place and what the reader did
     /// (ADR-0022, #2003). Bound as `findings()` on both hosts (#2004).
@@ -2583,6 +2588,38 @@ pub fn cases() -> Vec<Case> {
             },
         });
     }
+    // Two ensemble members' CLAT and CLON in one file agree, so they are one
+    // pair and place the field (#2257); and a file holding a second point
+    // set no field is on attaches the first and names the second (#2282),
+    // what `attachGrid` returns compared whole.
+    let synthetic = "fieldglass/tests/fixtures/icon_synthetic_t.grib2".to_string();
+    for (id, file, op) in [
+        (
+            "two_members_in_a_file",
+            "icon_synthetic_two_members.grib2",
+            Op::Message,
+        ),
+        (
+            "another_point_set_skipped",
+            "icon_synthetic_two_point_sets.grib2",
+            Op::AttachGrid,
+        ),
+        (
+            "another_point_set_skipped/placed",
+            "icon_synthetic_two_point_sets.grib2",
+            Op::Message,
+        ),
+    ] {
+        out.push(Case {
+            id: format!("attach_grid/{id}"),
+            fixture: synthetic.clone(),
+            op,
+            args: Args {
+                attach: Some(vec![format!("fieldglass/tests/fixtures/{file}")]),
+                ..Args::default()
+            },
+        });
+    }
     out.extend(view_cases());
     out.extend(bufr_cases());
     out.extend(validator_cases());
@@ -3082,11 +3119,12 @@ fn attach_refusal_cases() -> Vec<Case> {
             t_2m.clone(),
             vec![format!("{F}icon_d2_clat_other_grid.grib2")],
         ),
-        // One file holding the CLAT twice: invalid_option.
+        // One file holding the CLAT twice with other values: invalid_option.
+        // Copies that agree are one (#2257): see `two_members_in_a_file`.
         (
-            "one_half_twice_in_a_file",
-            t_2m.clone(),
-            vec![format!("{F}icon_d2_clat_twice.grib2")],
+            "one_half_twice_in_a_file_with_other_values",
+            synthetic.clone(),
+            vec![format!("{F}icon_synthetic_clat_twice_other_values.grib2")],
         ),
         // The CLAT, then other values for it: invalid_option. The same CLAT
         // again is no refusal (#1987): see `one_half_attached_twice`.
@@ -3956,8 +3994,9 @@ fn run(bytes: &[u8], attached: &[Vec<u8>], case: &Case) -> Result<Value, Error> 
         })?,
         None => Session::open(truncated.to_vec())?,
     };
+    let mut last_attached = None;
     for more in attached {
-        session.attach_grid(more.clone())?;
+        last_attached = Some(session.attach_grid(more.clone())?);
     }
     let session = session;
 
@@ -4186,6 +4225,7 @@ fn run(bytes: &[u8], attached: &[Vec<u8>], case: &Case) -> Result<Value, Error> 
             value_of(&session.variable(name)?)
         }
         Op::MessageGroups => value_of(&session.message_groups()?),
+        Op::AttachGrid => value_of(&last_attached),
         Op::ReportMessages => value_of(&session.report_messages()?),
         Op::Report => {
             let subset = case.args.subset.ok_or_else(|| {
