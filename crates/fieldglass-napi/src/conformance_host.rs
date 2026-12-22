@@ -31,6 +31,7 @@
 //! | `find_messages` | `findMessages(filter)` | the indices it keeps, in order (#1071) |
 //! | `variable` | `variable(name)` | the whole `VariableInfo`, key for key, with no projection, or the refusal's code (#1071) |
 //! | `message_groups` | `messageGroups()` | every `MessageGroup`, key for key, with no projection (#2292) |
+//! | `attach_grid` | `attachGrid(bytes)` of each attached file | the last one's whole `GridAttachment`, key for key, with no projection (#2282) |
 //! | `decode_display` | `decodeDisplay(i, { reduction })` | raster shape, reduction, the derived `Georef`, value count, mask sum, the sampled cells (#1082) |
 //! | `decode_display` with `truncate` | `decodeDisplayPrefix(bytes, { reduction })` | as `decode_display` (#1785) |
 //! | `render_display` | `renderDisplayGrid(display, stats, …)` with `projection: "source"`, the stats `decode` returns | as `render` |
@@ -127,6 +128,8 @@ const COMPARED: &[Op] = &[
     Op::Variable,
     // A GRIB file's messages grouped into hypercubes (#2292).
     Op::MessageGroups,
+    // What an attach passed over (#2282).
+    Op::AttachGrid,
     // A field decoded to draw (#1082): `decodeDisplay`, and its render through
     // `renderDisplayGrid` in the source projection.
     Op::DecodeDisplay,
@@ -162,6 +165,7 @@ const UNPROJECTED: &[Op] = &[
     Op::FindMessages,
     Op::Variable,
     Op::MessageGroups,
+    Op::AttachGrid,
     Op::ReadView,
     Op::ViewInPng,
     Op::PngWithView,
@@ -400,9 +404,12 @@ fn observe(case: &Case) -> Option<Value> {
     let mut handle = handle;
     // The files the case attaches, in order, as a host hands over a grid's
     // CLAT and CLON (#420).
+    // What the last returns, as the addon hands it to JavaScript (#2282).
+    let mut last_attached = Value::Null;
     for more in case.args.attach.iter().flatten() {
-        if let Err(e) = handle.attach_grid(read(more)) {
-            return Some(refusal(&e));
+        match handle.attach_grid(read(more)) {
+            Ok(attached) => last_attached = attached,
+            Err(e) => return Some(refusal(&e)),
         }
     }
     // A call on a handle the caller closed (#1203).
@@ -485,6 +492,7 @@ fn observe(case: &Case) -> Option<Value> {
         Op::Variable => handle.variable(args.name.as_deref().expect("a variable case names it")),
         // Exactly as the addon hands it to JavaScript (#2292).
         Op::MessageGroups => handle.message_groups(),
+        Op::AttachGrid => Ok(last_attached),
         // A BUFR file's (#1997), each exactly as the addon hands it to
         // JavaScript, and the points request as JavaScript sends it.
         Op::ReportMessages => handle.report_messages(),
@@ -1085,6 +1093,7 @@ fn this_host_agrees_with_the_conformance_suite() {
         ("FindMessages", 29),
         ("Variable", 10),
         ("MessageGroups", 4),
+        ("AttachGrid", 1),
     ] {
         assert_eq!(
             reached.get(op).copied().unwrap_or(0),

@@ -41,10 +41,40 @@ use fieldglass_grib2::{GridDefinitionSection, GridTemplate};
 
 use super::{Bytes, Reader, Session, detect_source};
 use crate::api::{
-    Georef, Placement, UnstructuredGridInfo, describe_unstructured as describe,
+    Georef, Placement, UnstructuredGridInfo, api_type, describe_unstructured as describe,
     unstructured_differences as differences,
 };
 use crate::error::Error;
+
+api_type! {
+    /// What [`Session::attach_grid`] did with the coordinates it was given,
+    /// past keeping them.
+    #[serde(rename_all = "camelCase")]
+    #[cfg_attr(feature = "schema", schemars(rename_all = "camelCase"))]
+    pub struct GridAttachment {
+        /// The coordinate messages in the bytes that match no field in this
+        /// session, in the order of the file, each with why (#2282). None
+        /// of them is read, and the session keeps nothing of them. Empty
+        /// when every one matched a field, and for a grid NetCDF file,
+        /// whose cell centers are one set: it is refused when they match
+        /// none.
+        pub skipped: Vec<SkippedCoordinates>,
+    }
+
+    /// A coordinate message [`Session::attach_grid`] passed over because no
+    /// field in the session is on its grid.
+    #[serde(rename_all = "camelCase")]
+    #[cfg_attr(feature = "schema", schemars(rename_all = "camelCase"))]
+    pub struct SkippedCoordinates {
+        /// Its index among the messages of the bytes given, from 0.
+        pub message: u32,
+        /// The grid it gives coordinates for, as its section 3 states it.
+        pub grid: UnstructuredGridInfo,
+        /// Why, in words: the grid, and the field here nearest it with the
+        /// parts of the key that differ (ADR-0019 D3). Worded for display.
+        pub reason: String,
+    }
+}
 
 /// DWD's center number: a grid NetCDF file is read only for its grids
 /// (ADR-0019 D3).
@@ -397,39 +427,121 @@ impl Coordinate {
         self.values.len()
     }
 
-    /// Whether `other` gives the same points the same positions, to within
-    /// what the two packings store: the same coordinate attached again, or
-    /// from another source (#2208).
+    /// How `other`, the same half of the same grid, compares with this one:
+    /// the same coordinate attached again, a second copy in one file, or the
+    /// same positions from another source (#1987, #2208, #2257).
     ///
     /// Each value lies within its coordinate's [`step`](Self::step) of the
     /// position it was packed from, so two values for one position differ
-    /// by at most the two steps together, and never by more than
-    /// [`AGREEMENT_LIMIT_DEG`]. Values that differ by more are other
-    /// positions. Two coordinates whose steps are both 0, as two grid files'
-    /// are, are compared bit for bit.
-    fn agrees_with(&self, other: &Self) -> bool {
-        // `min` takes the limit for a step that is no number, too.
-        let within = (self.step + other.step).min(AGREEMENT_LIMIT_DEG);
-        self.cells == other.cells
-            && self.values.len() == other.values.len()
-            && self.values.iter().zip(other.values.iter()).all(|(a, b)| {
-                a.to_bits() == b.to_bits() || (within > 0.0 && (a - b).abs() <= within)
-            })
+    /// by at most the two steps together. Values that differ by more are
+    /// other positions. Two coordinates whose steps are both 0, as two grid
+    /// files' are, are compared bit for bit. Longitudes are compared around
+    /// the circle, so -180° and 180° are one meridian.
+    fn agreement(&self, other: &Self, axis: UnstructuredAxis) -> Agreement {
+        if self.cells != other.cells || self.values.len() != other.values.len() {
+            return Agreement::Differ;
+        }
+        // A step that is no number allows what the cap allows, as an
+        // infinite one does: the cap is applied wherever this is.
+        let steps = match self.step + other.step {
+            s if s.is_nan() => f64::INFINITY,
+            s => s,
+        };
+        let mut most: Option<f64> = None;
+        for (a, b) in self.values.iter().zip(other.values.iter()) {
+            if a.to_bits() == b.to_bits() {
+                continue;
+            }
+            let gap = match axis {
+                UnstructuredAxis::Latitude => (a - b).abs(),
+                _ => {
+                    let d = (a - b).abs() % 360.0;
+                    d.min(360.0 - d)
+                }
+            };
+            // A gap that is no number is other values too.
+            if steps <= 0.0 || gap.is_nan() || gap > steps {
+                return Agreement::Differ;
+            }
+            most = Some(most.map_or(gap, |m| m.max(gap)));
+        }
+        most.map_or(Agreement::Same, Agreement::Within)
     }
 }
 
-/// The most two coordinates of one grid may differ by and still agree, in
-/// degrees, whatever their packings' steps: a hundredth of a degree. That is
-/// more than one step of any 16-bit CLAT or CLON on the sphere (a CLON over
-/// 360° steps by 2^-7, 0.0078°, at most) and about 60% of the smallest
-/// spacing between the cell centers of any grid DWD runs: ICON-D2's R19B07,
-/// whose 2.08 km is the square root of its mean cell area, has centers about
-/// 1.8 km, 0.016°, apart. A packing coarser than that can't tell DWD's cells
-/// apart, and a crafted binary or decimal scale factor can't make every
-/// position agree. MeteoSwiss's ICON-CH1 is finer: its nearest centers are
-/// 0.65 km, 0.006°, apart (#2256), so there the limit is more than the
-/// spacing. Its own 16-bit CLAT and CLON step by under 0.0003°, and two of
-/// them agree only to within their two steps.
+/// How two copies of one half of a grid compare ([`Coordinate::agreement`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Agreement {
+    /// The same value at every point, bit for bit.
+    Same,
+    /// The same points, and every value within what the two packings store
+    /// of the other's: the most any one differs by, in degrees.
+    Within(f64),
+    /// Other points, or a value further from the other's than the two
+    /// packings store.
+    Differ,
+}
+
+impl Agreement {
+    /// Whether the two copies are one coordinate: the same, or within what
+    /// their packings store and within `cap`, the most this reader lets two
+    /// copies differ by ([`agreement_cap`]). `cap` is asked only for copies
+    /// that are not the same bit for bit, since measuring it can cost an
+    /// index.
+    fn agrees(self, cap: impl FnOnce() -> f64) -> bool {
+        match self {
+            Self::Same => true,
+            Self::Within(most) => most <= cap(),
+            Self::Differ => false,
+        }
+    }
+}
+
+/// The most two copies of one half of a grid may differ by at any point and
+/// still be one coordinate, in degrees, whatever their packings' steps: the
+/// smaller of [`AGREEMENT_LIMIT_DEG`] and half the spacing between the
+/// grid's cells, measured over `index` when the grid's halves build one
+/// (#2257).
+///
+/// Packings coarse enough to store a cell's position as its neighbor's
+/// would otherwise let a copy a cell off agree with the real one, so the
+/// spacing bounds what any packing is allowed. The spacing is the index's
+/// own: the 95th percentile of the distance from a sampled cell to its
+/// nearest neighbor ([`SpatialIndex::max_chord`] is twice it), so half of
+/// it stays under the nearest spacing of a grid whose cells vary in size by
+/// less than double, as ICON's do. Without an index the fixed limit alone
+/// applies.
+fn agreement_cap(index: Option<&SpatialIndex>) -> f64 {
+    let half_spacing = index.map_or(f64::INFINITY, |index| {
+        // A chord on the unit sphere, as an angle; past the diameter (a
+        // grid of one searchable cell has an infinite one) it is half a
+        // turn.
+        let chord = (index.max_chord() / 2.0).min(2.0);
+        let spacing = 2.0 * (chord / 2.0).asin().to_degrees();
+        spacing / 2.0
+    });
+    AGREEMENT_LIMIT_DEG.min(half_spacing)
+}
+
+/// [`agreement_cap`] for `grid`, measured over the first pair of `lats` and
+/// `lons` that places it, or the fixed limit when none does.
+fn spacing_cap(grid: &UnstructuredGrid, lats: &[Arc<Coordinate>], lons: &[Arc<Coordinate>]) -> f64 {
+    match first_placing(grid, lats, lons) {
+        Some(Ok(index)) => agreement_cap(Some(&index)),
+        _ => agreement_cap(None),
+    }
+}
+
+/// The most two copies of one grid's half may differ by and still agree, in
+/// degrees, whatever their packings' steps and the grid's spacing: a
+/// hundredth of a degree. That is more than one step of any 16-bit CLAT or
+/// CLON on the sphere (a CLON over 360° steps by 2^-7, 0.0078°, at most)
+/// and about 60% of the smallest spacing between the cell centers of any
+/// grid DWD runs: ICON-D2's R19B07, whose 2.08 km is the square root of its
+/// mean cell area, has centers about 1.8 km, 0.016°, apart. MeteoSwiss's
+/// ICON-CH1 is finer: its nearest centers are 0.65 km, 0.006°, apart
+/// (#2256), which is why the grid's own spacing bounds it too
+/// ([`agreement_cap`]). This reader may tighten it in any release.
 const AGREEMENT_LIMIT_DEG: f64 = 0.01;
 
 /// Longitudes past this many degrees either way are no position on the
@@ -597,7 +709,7 @@ fn packed_bits(template: &fieldglass_grib2::DataRepresentationTemplate) -> Optio
 ///
 /// Every other packing states no bound, and is 0: its values are taken as
 /// stated. What a step allows is capped where it is used
-/// ([`Coordinate::agrees_with`]), so a crafted `E` or `D` can't widen it.
+/// ([`agreement_cap`]), so a crafted `E` or `D` can't widen it.
 fn packing_step(template: &fieldglass_grib2::DataRepresentationTemplate, largest: f64) -> f64 {
     use fieldglass_core::unpacking::{binary_factor, decimal_factor};
     use fieldglass_grib2::DataRepresentationTemplate as T;
@@ -845,22 +957,44 @@ impl Session {
     /// field's value there is never drawn, and the other points keep their
     /// places (#2211).
     ///
-    /// Every set of coordinates must match a field already in this session on
-    /// all four numbers of the grid key: `uuidOfHGrid`, `numberOfGridUsed`,
-    /// `numberOfGridInReference` and the point count (D3). Once both halves
-    /// of a grid are here, every message on it is placed: list it again, and
-    /// its placement reads `placed`. A call that is refused keeps nothing it
-    /// was given.
+    /// Coordinates place the fields in this session that match them on all
+    /// four numbers of the grid key: `uuidOfHGrid`, `numberOfGridUsed`,
+    /// `numberOfGridInReference` and the point count (D3). A CLAT or CLON
+    /// message in `bytes` that matches no field is passed over and named in
+    /// the returned [`GridAttachment::skipped`], and the rest are attached,
+    /// so a file of coordinates for several of a grid's point sets attaches
+    /// the ones a field here is on (#2282). Bytes none of whose coordinates
+    /// match are refused. Once both halves of a grid are here, every message
+    /// on it is placed: list it again, and its placement reads `placed`. A
+    /// call that is refused keeps nothing it was given.
+    ///
+    /// Two copies of one half of a grid, from one file or two, are the same
+    /// coordinate when they give values to the same points and, at each
+    /// point, differ by no more than the two packings store them to, and by
+    /// no more than a cap. What a packing stores a value to is one step of
+    /// its stored integers or 32-bit floats, and nothing for values stated
+    /// exactly, as a grid file's are, so two such copies must be equal bit
+    /// for bit. Where the packings allow a difference, longitudes are
+    /// compared around the circle, so -180° and 180° differ by nothing. The
+    /// cap is this reader's, and it may tighten it in any release: today it
+    /// is 0.01°, or half the spacing the reader measures between the grid's
+    /// cells when that is less and it has both halves of the grid to
+    /// measure it from (#2208, #2257). Copies that are not the same
+    /// coordinate have other values.
     ///
     /// A session keeps the first coordinates it has for a grid: CLAT and CLON
     /// in its own file come before any attached, and a half already attached
-    /// is not replaced. A half it already has, given again with the same
-    /// value at every point, changes nothing and is not refused (#1987), so
-    /// a host may attach the same file twice. A half in its own file that gives no positions, alone
-    /// or with any other half the session has or is given, is passed over,
-    /// and one attached is taken in its place. So are two messages in its
-    /// own file for one half, as two in `bytes` are refused: which to keep
-    /// would be a guess.
+    /// is not replaced. A half it already has, given again as the same
+    /// coordinate, changes nothing and is not refused (#1987), so a host may
+    /// attach the same file twice. A half in its own file that gives no
+    /// positions, alone or with any other half the session has or is given,
+    /// is passed over, and one attached is taken in its place. Several copies
+    /// of one half in its own file, or in `bytes`, that are the same
+    /// coordinate are one, and the first is used: a file holding the CLAT and
+    /// CLON of two ICON-EPS members, which DWD publishes for each member,
+    /// places its fields (#2257). Copies with other values are a guess: in
+    /// its own file none of them is used, nor any copy of a half one of
+    /// whose copies gives no positions, and in `bytes` they are refused.
     ///
     /// # Errors
     ///
@@ -871,13 +1005,11 @@ impl Session {
     /// feature), and what opening them refuses with otherwise.
     /// [`Error::InvalidOption`] when they hold no CLAT or CLON message, or
     /// are a NetCDF file that is no ICON grid file (it lacks `clat`, `clon`,
-    /// or the `uuidOfHGrid` or `number_of_grid_used` attribute); when their
-    /// coordinates match no message in this session, naming the nearest and
-    /// the parts of the key that differ; when they hold one half of a grid
-    /// twice; and when this session already has that half of that grid with
-    /// other values: values that differ by more than the two packings store
-    /// them to, one step of each one's stored integers or 32-bit floats, or
-    /// by more than 0.01° at any point (#2208).
+    /// or the `uuidOfHGrid` or `number_of_grid_used` attribute); when none of
+    /// their coordinates match a message in this session, naming the nearest
+    /// to the first and the parts of the key that differ; when they hold one
+    /// half of a grid twice with other values; and when this session already
+    /// has that half of that grid with other values (#2208).
     /// [`Error::Unsupported`] for a grid file whose `centre` attribute is
     /// missing or not DWD's (78). [`Error::Decode`] when a coordinate
     /// message marks no point present, stores less than one bit a present
@@ -889,7 +1021,7 @@ impl Session {
     /// turn (360°) from the prime meridian, an infinite one included;
     /// and when the grid's two halves, once these bytes complete it, place
     /// nothing: no point has both, or the points all share their places.
-    pub fn attach_grid(&mut self, bytes: Vec<u8>) -> Result<(), Error> {
+    pub fn attach_grid(&mut self, bytes: Vec<u8>) -> Result<GridAttachment, Error> {
         self.attach_grid_source(bytes)
     }
 
@@ -931,7 +1063,7 @@ impl Session {
     pub fn attach_grid_source<S: ByteSource + Send + Sync + 'static>(
         &mut self,
         source: S,
-    ) -> Result<(), Error> {
+    ) -> Result<GridAttachment, Error> {
         self.attach_grid_source_limited(source, None)
     }
 
@@ -961,7 +1093,7 @@ impl Session {
         &mut self,
         source: S,
         decoded_limit: u64,
-    ) -> Result<(), Error> {
+    ) -> Result<GridAttachment, Error> {
         self.attach_grid_source_limited(source, Some(decoded_limit))
     }
 
@@ -971,7 +1103,7 @@ impl Session {
         &mut self,
         source: S,
         decoded_limit: Option<u64>,
-    ) -> Result<(), Error> {
+    ) -> Result<GridAttachment, Error> {
         // Asked first, as `message` asks it: a container of variables has no
         // message for coordinates to place, whatever the bytes hold.
         #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
@@ -1001,7 +1133,7 @@ impl Session {
                 repair.message()
             )));
         }
-        let staged = match detection.format() {
+        let (staged, skipped) = match detection.format() {
             CoreFormat::Grib2 => {
                 let theirs = fieldglass_grib2::Grib2Reader::from_source(source)?;
                 self.stage_messages(&theirs, decoded_limit)?
@@ -1010,20 +1142,26 @@ impl Session {
             CoreFormat::NetCdf => {
                 let reader = fieldglass_netcdf::NetcdfReader::from_source(source)?;
                 let arrays = fieldglass_netcdf::NetcdfArrays::open(reader)?;
-                self.stage_grid_file(&arrays, decoded_limit)?
+                (self.stage_grid_file(&arrays, decoded_limit)?, Vec::new())
             }
             other => return Err(no_coordinate_format(other)),
         };
-        self.keep(staged)
+        self.keep(staged)?;
+        Ok(GridAttachment { skipped })
     }
 
-    /// The CLAT and CLON messages in `theirs`, read and checked, or why they
+    /// The CLAT and CLON messages in `theirs` that match a field here, read
+    /// and checked, and the ones that match none, passed over; or why they
     /// are refused.
+    ///
+    /// Copies of one half of one grid that agree are one (#2257): the first
+    /// is staged, and each other is decoded, compared and let go. Copies
+    /// that disagree are a guess, and refused.
     fn stage_messages(
         &self,
         theirs: &fieldglass_grib2::Grib2Reader<Bytes>,
         decoded_limit: Option<u64>,
-    ) -> Result<Staged, Error> {
+    ) -> Result<(Staged, Vec<SkippedCoordinates>), Error> {
         let found: Vec<_> = theirs
             .messages()
             .iter()
@@ -1039,13 +1177,57 @@ impl Session {
             });
         }
         let fields = self.unstructured_fields();
-        for (k, (_, axis, grid)) in found.iter().enumerate() {
-            if !fields.iter().any(|(_, f)| f == grid) {
-                return Err(no_field_matches(grid, &fields));
-            }
-            if found[..k].iter().any(|(_, a, g)| g == grid && a == axis) {
-                return Err(twice("these bytes hold", *axis, grid));
-            }
+        // Looked up once a message, so a file of many costs what it holds.
+        let on_a_field: std::collections::HashSet<UnstructuredGrid> =
+            fields.iter().map(|(_, f)| *f).collect();
+        // Coordinates for a grid no field is on are passed over and named,
+        // so a file of several point sets places the ones that are here
+        // (#2282); only a file none of whose coordinates are here is
+        // refused, naming the first.
+        let (found, unmatched): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|(_, _, grid)| on_a_field.contains(grid));
+        if found.is_empty() {
+            let (_, _, grid) = &unmatched[0];
+            return Err(no_field_matches(grid, &fields));
+        }
+        let skipped = unmatched
+            .iter()
+            .map(|(j, _, grid)| {
+                let msg = &theirs.messages()[*j];
+                SkippedCoordinates {
+                    // Under the reader's message count, which
+                    // `Session::count` gives as a `u32`.
+                    message: u32::try_from(*j).unwrap_or(u32::MAX),
+                    // As `MessageInfo::unstructured_grid` reports it; the
+                    // message is on §3.101, so `info` gives it.
+                    grid: info(msg.ids().centre, msg.gds()).unwrap_or_else(|| {
+                        UnstructuredGridInfo {
+                            uuid: grid.uuid_text(),
+                            number_of_grid_used: grid.number_of_grid_used(),
+                            number_of_grid_in_reference: grid.number_of_grid_in_reference(),
+                            points: grid.points(),
+                            model: None,
+                            originating_centre_code: msg.ids().centre,
+                        }
+                    }),
+                    reason: match no_field_matches(grid, &fields) {
+                        Error::InvalidOption { detail, .. } => detail,
+                        other => other.to_string(),
+                    },
+                }
+            })
+            .collect();
+        // The first copy of each half of each grid, in file order; the rest
+        // are compared with it once it is read.
+        let half_of = |axis: &UnstructuredAxis, grid: &UnstructuredGrid| {
+            (*grid, *axis == UnstructuredAxis::Latitude)
+        };
+        let mut seen = std::collections::HashSet::new();
+        let (firsts, copies): (Vec<_>, Vec<_>) = found
+            .iter()
+            .partition(|(_, axis, grid)| seen.insert(half_of(axis, grid)));
+        for (_, _, grid) in &firsts {
             if let Some(refusal) = past_decoded_limit(grid, decoded_limit) {
                 return Err(refusal);
             }
@@ -1054,7 +1236,7 @@ impl Session {
         // A pair in these bytes that would be its grid's only one: when §5
         // and §6 already say it places nothing, refuse it as the decode
         // would, without decoding.
-        for (j_lat, _, grid) in found
+        for (j_lat, _, grid) in firsts
             .iter()
             .filter(|(_, a, _)| *a == UnstructuredAxis::Latitude)
         {
@@ -1066,7 +1248,7 @@ impl Session {
             if in_mine || self.grids.attached.contains_key(grid) {
                 continue;
             }
-            if let Some((j_lon, _, _)) = found
+            if let Some((j_lon, _, _)) = firsts
                 .iter()
                 .find(|(_, a, g)| *a == UnstructuredAxis::Longitude && g == grid)
                 && let Some(reason) = crowded_before_decoding(theirs, *j_lat, *j_lon, grid)
@@ -1075,11 +1257,33 @@ impl Session {
             }
         }
         let mut staged = Staged::new();
-        for (j, axis, grid) in found {
-            let values = coordinate_values(theirs, j, axis, &grid)?;
-            staged.push((grid, axis, values));
+        let mut first_of = HashMap::new();
+        for (j, axis, grid) in &firsts {
+            let values = coordinate_values(theirs, *j, *axis, grid)?;
+            first_of.insert(half_of(axis, grid), staged.len());
+            staged.push((*grid, *axis, values));
         }
-        Ok(staged)
+        let mut caps: HashMap<UnstructuredGrid, f64> = HashMap::new();
+        for half in &copies {
+            let (j, axis, grid) = *half;
+            let copy = coordinate_values(theirs, j, axis, &grid)?;
+            // The one first copy of this half, staged above.
+            let agrees = first_of
+                .get(&half_of(&axis, &grid))
+                .map(|&k| &staged[k].2)
+                .into_iter()
+                .all(|first| {
+                    first.agreement(&copy, axis).agrees(|| {
+                        *caps
+                            .entry(grid)
+                            .or_insert_with(|| self.agreement_cap_for(mine, &grid, &staged))
+                    })
+                });
+            if !agrees {
+                return Err(twice("these bytes hold", axis, &grid));
+            }
+        }
+        Ok((staged, skipped))
     }
 
     /// The cell centers of the ICON grid NetCDF file `file`, read and
@@ -1126,18 +1330,29 @@ impl Session {
     /// (#1987, #2208), and the session keeps the first it was given.
     fn keep(&mut self, staged: Staged) -> Result<(), Error> {
         let mine = self.own_messages();
+        // Measured once a grid, and only for a grid whose copies need it.
+        let caps: std::cell::RefCell<HashMap<UnstructuredGrid, f64>> = Default::default();
+        let cap_of = |grid: &UnstructuredGrid, staged: &[_]| {
+            let known = caps.borrow().get(grid).copied();
+            known.unwrap_or_else(|| {
+                let cap = self.agreement_cap_for(mine, grid, staged);
+                caps.borrow_mut().insert(*grid, cap);
+                cap
+            })
+        };
         let mut repeated = vec![false; staged.len()];
         for (k, (grid, axis, values)) in staged.iter().enumerate() {
             let other = other_axis(*axis);
             let attached = self.grids.attached.get(grid);
+            let cap = || cap_of(grid, &staged);
             // A half this session holds is kept: one already attached, or
             // one in its own file that gives positions with some other half
             // it has or is given here. A half in the file that places
             // nothing with any of them is passed over, and this one taken.
             let held = attached.and_then(|h| h.get(*axis)).cloned().or_else(|| {
-                let in_file = mine.and_then(|r| in_file_half(r, grid, *axis))?;
+                let in_file = mine.and_then(|r| in_file_half(r, grid, *axis, &cap))?;
                 let others: Vec<Arc<Coordinate>> = mine
-                    .and_then(|r| in_file_half(r, grid, other))
+                    .and_then(|r| in_file_half(r, grid, other, &cap))
                     .into_iter()
                     .chain(attached.and_then(|h| h.get(other)).cloned())
                     .chain(
@@ -1156,7 +1371,7 @@ impl Session {
             });
             match held {
                 None => {}
-                Some(held) if held.agrees_with(values) => repeated[k] = true,
+                Some(held) if held.agreement(values, *axis).agrees(cap) => repeated[k] = true,
                 Some(_) => {
                     return Err(Error::InvalidOption {
                         detail: format!(
@@ -1188,8 +1403,9 @@ impl Session {
                 continue;
             }
             asked.push(*grid);
+            let cap = || cap_of(grid, &staged);
             let half = |axis| -> Vec<Arc<Coordinate>> {
-                mine.and_then(|r| in_file_half(r, grid, axis))
+                mine.and_then(|r| in_file_half(r, grid, axis, &cap))
                     .into_iter()
                     .chain(
                         self.grids
@@ -1250,6 +1466,46 @@ impl Session {
         }
     }
 
+    /// [`agreement_cap`] for `grid`: over the index of its placement when it
+    /// has one, and otherwise over the first pair that places it of the
+    /// halves at hand, the first copy of each in `mine`, the session's own
+    /// file, then those attached, then `staged`.
+    fn agreement_cap_for(
+        &self,
+        mine: Option<&fieldglass_grib2::Grib2Reader<Bytes>>,
+        grid: &UnstructuredGrid,
+        staged: &[(UnstructuredGrid, UnstructuredAxis, Arc<Coordinate>)],
+    ) -> f64 {
+        if let Some(Some(placed)) = self.grids.placed().get(grid)
+            && let GridGeometry::Lookup(index) = &placed.geometry
+        {
+            return agreement_cap(Some(index));
+        }
+        let half = |axis| -> Vec<Arc<Coordinate>> {
+            mine.and_then(|r| in_file_first(r, grid, axis))
+                .into_iter()
+                .chain(
+                    self.grids
+                        .attached
+                        .get(grid)
+                        .and_then(|h| h.get(axis))
+                        .cloned(),
+                )
+                .chain(
+                    staged
+                        .iter()
+                        .filter(|(g, a, _)| g == grid && *a == axis)
+                        .map(|(_, _, v)| v.clone()),
+                )
+                .collect()
+        };
+        spacing_cap(
+            grid,
+            &half(UnstructuredAxis::Latitude),
+            &half(UnstructuredAxis::Longitude),
+        )
+    }
+
     /// The placement of message `i`'s §3.101 grid, when this session has
     /// coordinates for it that place something: built the first time a grid
     /// is asked about, or by the attach that completes it, and kept
@@ -1281,7 +1537,8 @@ impl Session {
     /// place. So a half in the file that does not decode, or that places
     /// nothing with the other, is passed over for one attached, which
     /// [`Session::attach_grid`] accepts in its place. Two messages in the
-    /// file for one half are a guess, and neither is used.
+    /// file for one half are one when they agree, and otherwise a guess, and
+    /// neither is used ([`in_file_half`]).
     ///
     /// `None` when no pair places the grid: it stays `grid_unresolved`.
     fn place_unstructured(
@@ -1291,17 +1548,19 @@ impl Session {
     ) -> Option<Georef> {
         // With nothing attached, the file's own pair is the only one, so
         // when §5 and §6 already say it places nothing, nothing is decoded.
+        // The half in the file is its first copy, so the first copies say.
         if !self.grids.attached.contains_key(grid)
             && let (Some(j_lat), Some(j_lon)) = (
-                in_file_message(reader, grid, UnstructuredAxis::Latitude),
-                in_file_message(reader, grid, UnstructuredAxis::Longitude),
+                in_file_messages(reader, grid, UnstructuredAxis::Latitude).next(),
+                in_file_messages(reader, grid, UnstructuredAxis::Longitude).next(),
             )
             && crowded_before_decoding(reader, j_lat, j_lon, grid).is_some()
         {
             return None;
         }
+        let cap = || self.agreement_cap_for(Some(reader), grid, &[]);
         let half = |axis| -> Vec<Arc<Coordinate>> {
-            in_file_half(reader, grid, axis)
+            in_file_half(reader, grid, axis, &cap)
                 .into_iter()
                 .chain(
                     self.grids
@@ -1338,35 +1597,67 @@ fn placement_over(grid: &UnstructuredGrid, index: SpatialIndex) -> Georef {
     )
 }
 
-/// The `axis` coordinate of `grid` in `reader`'s file, when it holds exactly
-/// one message for it and that message decodes to positions.
+/// The `axis` coordinate of `grid` in `reader`'s file, when it holds one
+/// message for it, or several that are one coordinate, and that message
+/// decodes to positions.
 ///
-/// Two are refused as [`Session::attach_grid`] refuses two in one attached
-/// file: which to keep would be a guess (ADR-0019 D3), so neither is.
+/// DWD publishes a CLAT and a CLON for each ICON-EPS member, which differ
+/// only in the member's number, so a file of several members' holds each
+/// half several times (#2257). Copies that agree ([`Coordinate::agreement`],
+/// within `cap`, which is asked only of copies not the same bit for bit)
+/// are one coordinate, and the first is used. Copies that disagree are a
+/// guess, as [`Session::attach_grid`] refuses two such in one attached
+/// file (ADR-0019 D2), so none is used; so is a file where one copy does
+/// not decode to positions.
+///
+/// Each copy after the first is decoded, compared and let go in turn, so
+/// at most two are held at once.
 fn in_file_half(
     reader: &fieldglass_grib2::Grib2Reader<Bytes>,
     grid: &UnstructuredGrid,
     axis: UnstructuredAxis,
+    cap: &dyn Fn() -> f64,
 ) -> Option<Arc<Coordinate>> {
-    let j = in_file_message(reader, grid, axis)?;
-    coordinate_values(reader, j, axis, grid).ok()
+    let mut copies = in_file_messages(reader, grid, axis);
+    let first = coordinate_values(reader, copies.next()?, axis, grid).ok()?;
+    let mut measured = None;
+    for j in copies {
+        let copy = coordinate_values(reader, j, axis, grid).ok()?;
+        if !first
+            .agreement(&copy, axis)
+            .agrees(|| *measured.get_or_insert_with(cap))
+        {
+            return None;
+        }
+    }
+    Some(first)
 }
 
-/// The one message in `reader`'s file for the `axis` coordinate of `grid`;
-/// `None` for none, or for two.
-fn in_file_message(
+/// The first message in `reader`'s file for the `axis` coordinate of
+/// `grid` that decodes to positions, whatever the others say: what the
+/// grid's spacing is measured from before its copies are compared
+/// ([`agreement_cap`]).
+fn in_file_first(
     reader: &fieldglass_grib2::Grib2Reader<Bytes>,
     grid: &UnstructuredGrid,
     axis: UnstructuredAxis,
-) -> Option<usize> {
-    let mut matching = reader
+) -> Option<Arc<Coordinate>> {
+    in_file_messages(reader, grid, axis).find_map(|j| coordinate_values(reader, j, axis, grid).ok())
+}
+
+/// The messages in `reader`'s file for the `axis` coordinate of `grid`, in
+/// file order.
+fn in_file_messages<'a>(
+    reader: &'a fieldglass_grib2::Grib2Reader<Bytes>,
+    grid: &'a UnstructuredGrid,
+    axis: UnstructuredAxis,
+) -> impl Iterator<Item = usize> + 'a {
+    reader
         .messages()
         .iter()
         .enumerate()
-        .filter(|(_, m)| coordinate_of(m).is_some_and(|(a, g)| a == axis && g == *grid))
-        .map(|(j, _)| j);
-    let j = matching.next()?;
-    matching.next().is_none().then_some(j)
+        .filter(move |(_, m)| coordinate_of(m).is_some_and(|(a, g)| a == axis && g == *grid))
+        .map(|(j, _)| j)
 }
 
 /// The index of the first pair of halves that places `grid`, latitudes
@@ -1413,11 +1704,12 @@ fn in_order<'a>(
     }
 }
 
-/// The refusal for one half of `grid` given twice where it must be once.
+/// The refusal for one half of `grid` given twice with other values, where
+/// copies must agree to be one.
 fn twice(source: &str, axis: UnstructuredAxis, grid: &UnstructuredGrid) -> Error {
     Error::InvalidOption {
         detail: format!(
-            "{source} the {} of {} twice, and which to keep would be a guess",
+            "{source} the {} of {} twice, with other values, and which to keep would be a guess",
             half_name(axis, grid),
             describe(grid)
         ),
@@ -1678,7 +1970,19 @@ mod netcdf_compiled_out {
 
 #[cfg(test)]
 mod same_coordinate {
-    use super::Coordinate;
+    use super::{Agreement, Coordinate, UnstructuredAxis, agreement_cap};
+
+    /// Whether two latitudes are one coordinate with no index to measure
+    /// the grid's spacing over: under the fixed limit alone.
+    trait Agrees {
+        fn agrees_with(&self, other: &Coordinate) -> bool;
+    }
+    impl Agrees for Coordinate {
+        fn agrees_with(&self, other: &Coordinate) -> bool {
+            self.agreement(other, UnstructuredAxis::Latitude)
+                .agrees(|| agreement_cap(None))
+        }
+    }
 
     /// The same values on other points are another coordinate: attaching one
     /// after the other is no repeat (#1987).
@@ -1729,6 +2033,80 @@ mod same_coordinate {
         // At other points, the step does not help.
         let elsewhere = Coordinate::of(vec![None, Some(1.0), Some(2.0)], None);
         assert!(!packed(2.0, STEP).agrees_with(&elsewhere.packed_to(STEP)));
+    }
+
+    /// The same values bit for bit are the same whatever the cap, which is
+    /// then never measured; values that differ within the steps ask it, and
+    /// agree only within it (#2257).
+    #[test]
+    fn the_cap_is_asked_only_of_values_that_differ() {
+        let a = Coordinate::of(vec![Some(1.0), Some(2.0)], None).packed_to(0.5);
+        let same = Coordinate::of(vec![Some(1.0), Some(2.0)], None).packed_to(0.5);
+        assert_eq!(
+            a.agreement(&same, UnstructuredAxis::Latitude),
+            Agreement::Same
+        );
+        assert!(
+            a.agreement(&same, UnstructuredAxis::Latitude)
+                .agrees(|| panic!("measured"))
+        );
+        let off = Coordinate::of(vec![Some(1.0), Some(2.25)], None).packed_to(0.5);
+        let compared = a.agreement(&off, UnstructuredAxis::Latitude);
+        assert_eq!(compared, Agreement::Within(0.25));
+        assert!(compared.agrees(|| 0.25));
+        assert!(!compared.agrees(|| 0.125));
+        // Past both steps is other values, whatever the cap.
+        let far = Coordinate::of(vec![Some(1.0), Some(3.5)], None).packed_to(0.5);
+        assert_eq!(
+            a.agreement(&far, UnstructuredAxis::Latitude),
+            Agreement::Differ
+        );
+    }
+
+    /// Longitudes are compared around the circle: -180° and 180° are one
+    /// meridian, and so are 359.999° and 0.001° to within their steps.
+    /// Latitudes are not.
+    #[test]
+    fn longitudes_agree_across_the_antimeridian() {
+        const STEP: f64 = 1.0 / 256.0;
+        let lon = |v: f64| Coordinate::of(vec![Some(v)], None).packed_to(STEP);
+        let compare = |a: f64, b: f64, axis| lon(a).agreement(&lon(b), axis);
+        assert_eq!(
+            compare(-180.0, 180.0, UnstructuredAxis::Longitude),
+            Agreement::Within(0.0)
+        );
+        assert!(matches!(
+            compare(-180.0 + STEP, 180.0, UnstructuredAxis::Longitude),
+            Agreement::Within(d) if (d - STEP).abs() < 1e-12
+        ));
+        assert!(matches!(
+            compare(360.0 - STEP, 0.0, UnstructuredAxis::Longitude),
+            Agreement::Within(d) if (d - STEP).abs() < 1e-12
+        ));
+        assert_eq!(
+            compare(-180.0, 180.0, UnstructuredAxis::Latitude),
+            Agreement::Differ
+        );
+        assert_eq!(
+            compare(-179.0, 180.0, UnstructuredAxis::Longitude),
+            Agreement::Differ
+        );
+    }
+
+    /// The cap is the fixed limit with no index, and half the spacing an
+    /// index measures when that is less (#2257). Four points 0.004° apart
+    /// along the equator measure 0.004°, so the cap is 0.002°; 0.1° apart,
+    /// the limit.
+    #[test]
+    fn the_cap_is_half_the_spacing_of_a_fine_grid() {
+        let row = |spacing: f64| {
+            let lons: Vec<f64> = (0..4).map(|k| f64::from(k) * spacing).collect();
+            fieldglass_core::SpatialIndex::new(4, 1, &[0.0; 4], &lons).expect("an index")
+        };
+        assert_eq!(agreement_cap(None), super::AGREEMENT_LIMIT_DEG);
+        let fine = agreement_cap(Some(&row(0.004)));
+        assert!((fine - 0.002).abs() < 1e-9, "{fine}");
+        assert_eq!(agreement_cap(Some(&row(0.1))), super::AGREEMENT_LIMIT_DEG);
     }
 }
 

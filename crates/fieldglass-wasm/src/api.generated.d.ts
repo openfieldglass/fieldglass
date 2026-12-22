@@ -1380,6 +1380,22 @@ export interface Georef {
 }
 
 /**
+ * What `Session::attach_grid` did with the coordinates it was given,
+ * past keeping them.
+ */
+export interface GridAttachment {
+  /**
+   * The coordinate messages in the bytes that match no field in this
+   * session, in the order of the file, each with why (#2282). None
+   * of them is read, and the session keeps nothing of them. Empty
+   * when every one matched a field, and for a grid NetCDF file,
+   * whose cell centers are one set: it is refused when they match
+   * none.
+   */
+  skipped: SkippedCoordinates[];
+}
+
+/**
  * One field of a container, as a vector operation names it: a message of a
  * GRIB file, or one slice of a variable of a NetCDF file, a Zarr store or a
  * GeoTIFF (#2201).
@@ -4245,6 +4261,26 @@ export type Severity =
    * The input breaks a rule but was read as written.
    */
   | "suspicious";
+
+/**
+ * A coordinate message `Session::attach_grid` passed over because no
+ * field in the session is on its grid.
+ */
+export interface SkippedCoordinates {
+  /**
+   * Its index among the messages of the bytes given, from 0.
+   */
+  message: number;
+  /**
+   * The grid it gives coordinates for, as its section 3 states it.
+   */
+  grid: UnstructuredGridInfo;
+  /**
+   * Why, in words: the grid, and the field here nearest it with the
+   * parts of the key that differ (ADR-0019 D3). Worded for display.
+   */
+  reason: string;
+}
 
 /**
  * Which slice of a variable a host asks for: the variable, its two image axes,

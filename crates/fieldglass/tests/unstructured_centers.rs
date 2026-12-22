@@ -151,9 +151,18 @@ fn a_refusal_on_another_point_set_names_the_reference_not_clat_and_clon() {
     assert_eq!(id.number_of_grid_in_reference, 3);
     assert_eq!(id.originating_centre_code, 78);
 
-    // One half twice in one file.
+    // The latitudes a tenth of a degree further north: other values.
+    let shifted = || {
+        let mut shifted = lat();
+        let s5 = section(&shifted, 5);
+        let reference = f32::from_be_bytes(shifted[s5 + 11..s5 + 15].try_into().expect("4"));
+        shifted[s5 + 11..s5 + 15].copy_from_slice(&(reference + 0.1).to_be_bytes());
+        shifted
+    };
+
+    // One half twice in one file, with other values (#2257).
     let e = session
-        .attach_grid([lat(), lat()].concat())
+        .attach_grid([lat(), shifted()].concat())
         .expect_err("refused");
     let text = e.to_string();
     assert!(
@@ -164,12 +173,8 @@ fn a_refusal_on_another_point_set_names_the_reference_not_clat_and_clon() {
 
     // Other values for a half the session has.
     session.attach_grid(lat()).expect("attaches");
-    let mut shifted = lat();
-    let s5 = section(&shifted, 5);
-    let reference = f32::from_be_bytes(shifted[s5 + 11..s5 + 15].try_into().expect("4"));
-    shifted[s5 + 11..s5 + 15].copy_from_slice(&(reference + 0.1).to_be_bytes());
     let text = session
-        .attach_grid(shifted)
+        .attach_grid(shifted())
         .expect_err("refused")
         .to_string();
     assert!(

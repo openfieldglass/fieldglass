@@ -1259,20 +1259,32 @@ impl Handle {
     /// `placement` reads `"placed"`. The same call as the browser module's
     /// `attachGrid`.
     ///
-    /// The bytes are copied, a grid file's too. Each set of coordinates must
-    /// match a message in this file on its grid UUID, grid number, reference
-    /// number and point count. Throws with `code: "invalid_option"` when one
-    /// matches none (the detail names the parts that differ), when the bytes
-    /// hold no CLAT or CLON and are no ICON grid file, or when this file
-    /// already has that half of that grid with other values; with
+    /// The bytes are copied, a grid file's too. Coordinates place the
+    /// messages in this file that match them on grid UUID, grid number,
+    /// reference number and point count. Throws with
+    /// `code: "invalid_option"` when none of them matches (the detail names
+    /// the parts that differ), when the bytes hold no CLAT or CLON and are no
+    /// ICON grid file, when they hold one half of a grid twice with other
+    /// values, or when this file already has that half of that grid with
+    /// other values (`Session::attach_grid` says when two copies agree); with
     /// `"unsupported"` for a grid file from a center other than DWD; with
     /// `"unsupported_format"` for bytes that are neither GRIB2 nor NetCDF;
     /// with `"decode"` for coordinates that are no positions; and with
     /// `"wrong_addressing"` on a NetCDF file or a store. A call that throws
     /// keeps nothing. A half this file already has, given again with the same
-    /// values, changes nothing and does not throw.
-    #[napi(js_name = "attachGrid")]
-    pub fn attach_grid_for_js(&mut self, env: Env, bytes: Uint8Array) -> napi::Result<()> {
+    /// values, changes nothing and does not throw, and so do copies of one
+    /// half in the bytes that agree, such as two ICON-EPS members' (#2257).
+    ///
+    /// Returns the API's `GridAttachment`: in `skipped`, each CLAT or CLON
+    /// message in the bytes that matches no message here, passed over and
+    /// named, while the rest are attached (#2282). A message that matches
+    /// nothing makes the call throw only when none in the bytes matches.
+    #[napi(js_name = "attachGrid", ts_return_type = "GridAttachment")]
+    pub fn attach_grid_for_js(
+        &mut self,
+        env: Env,
+        bytes: Uint8Array,
+    ) -> napi::Result<serde_json::Value> {
         self.attach_grid(bytes.to_vec()).map_err(|e| e.throw(&env))
     }
 
@@ -1302,14 +1314,15 @@ impl Handle {
     /// `readLimit`), when its coordinates would be read into more than
     /// `readLimit` bytes, or when reading it panicked: this reads files the user
     /// never opened, so a panic is the file's refusal, not the host's crash.
-    /// The file is read during the call and not kept open.
-    #[napi(js_name = "attachGridFile")]
+    /// The file is read during the call and not kept open. Returns what
+    /// `attachGrid` returns.
+    #[napi(js_name = "attachGridFile", ts_return_type = "GridAttachment")]
     pub fn attach_grid_file_for_js(
         &mut self,
         env: Env,
         path: String,
         read_limit: Option<f64>,
-    ) -> napi::Result<()> {
+    ) -> napi::Result<serde_json::Value> {
         self.attach_grid_file_within(std::path::Path::new(&path), read_limit)
             .map_err(|e| e.throw(&env))
     }
@@ -1893,7 +1906,7 @@ impl Handle {
     }
 
     /// See `attach_grid_for_js`.
-    pub(crate) fn attach_grid(&mut self, bytes: Vec<u8>) -> Result<(), RenderError> {
+    pub(crate) fn attach_grid(&mut self, bytes: Vec<u8>) -> Result<serde_json::Value, RenderError> {
         self.attach_grid_from(|| Ok(bytes), None)
     }
 
@@ -1903,7 +1916,7 @@ impl Handle {
         &mut self,
         path: &std::path::Path,
         read_limit: Option<f64>,
-    ) -> Result<(), RenderError> {
+    ) -> Result<serde_json::Value, RenderError> {
         self.attach_grid_file(path, read_limit.map(byte_limit).transpose()?)
     }
 
@@ -1912,7 +1925,7 @@ impl Handle {
         &mut self,
         path: &std::path::Path,
         read_limit: Option<u64>,
-    ) -> Result<(), RenderError> {
+    ) -> Result<serde_json::Value, RenderError> {
         let attach = std::panic::AssertUnwindSafe(|| {
             self.attach_grid_from(
                 || {
@@ -1950,7 +1963,7 @@ impl Handle {
         &mut self,
         open: impl FnOnce() -> Result<S, RenderError>,
         decoded_limit: Option<u64>,
-    ) -> Result<(), RenderError> {
+    ) -> Result<serde_json::Value, RenderError> {
         let shared = self.inner()?;
         // The one writer, and a rare one. From JS it cannot overlap a
         // `runOffThread` call: napi-rs refuses `&mut self` while one runs.
@@ -1968,11 +1981,11 @@ impl Handle {
             }
         };
         let source = open()?;
-        match decoded_limit {
+        let attached = match decoded_limit {
             Some(limit) => stream.session.attach_grid_source_within(source, limit)?,
             None => stream.session.attach_grid_source(source)?,
-        }
-        Ok(())
+        };
+        to_js(serde_json::to_value(attached))
     }
 
     /// See `message_listing_for_js`.

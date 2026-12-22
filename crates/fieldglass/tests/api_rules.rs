@@ -53,6 +53,8 @@ use fieldglass::{Finding, Reference, Rule};
 use fieldglass::{FrameBasis, GridField, LonLatVectors, ResolvedVectorPair, VectorPair};
 // A GRIB file's messages grouped into hypercubes (#2292).
 use fieldglass::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, MessageGroup};
+// What an attach of grid coordinates passed over (#2282).
+use fieldglass::{GridAttachment, SkippedCoordinates};
 // A view as a document (#1528), behind `view`, a default feature.
 use fieldglass::{
     MessageIdentity, ViewAnimation, ViewArrows, ViewCamera, ViewColormap, ViewCompare,
@@ -183,6 +185,9 @@ const CLASSIFICATION: &[(&str, Class, &str)] = &[
     // Whether those two fields are at one level and time, from one run and
     // one ensemble member (#1140).
     ("VectorMismatch", Class::Wire, ""),
+    // --- session/unstructured.rs: what `attach_grid` passed over (#2282) ---
+    ("GridAttachment", Class::Wire, ""),
+    ("SkippedCoordinates", Class::Wire, ""),
     // --- session/groups.rs: a GRIB file's messages as hypercubes (#2292) ---
     ("MessageGroup", Class::Wire, ""),
     ("GroupDimension", Class::Wire, ""),
@@ -785,6 +790,8 @@ fn every_wire_type_is_owned_and_round_trips() {
     is_wire_shaped::<DisplayField>();
     is_wire_shaped::<MessageInfo>();
     is_wire_shaped::<VectorMismatch>();
+    is_wire_shaped::<GridAttachment>();
+    is_wire_shaped::<SkippedCoordinates>();
     is_wire_shaped::<MessageGroup>();
     is_wire_shaped::<GroupDimension>();
     is_wire_shaped::<GroupDimensionKind>();
@@ -1303,6 +1310,15 @@ fn every_wire_type_round_trips_through_json() {
     );
     round_trip::<ListedGrid>("ListedGrid", LISTED_GRID_JSON);
     round_trip::<UnstructuredGridInfo>("UnstructuredGridInfo", UNSTRUCTURED_GRID_JSON);
+    let skipped_coordinates = format!(
+        r#"{{"message":2,"grid":{},"reason":"the coordinates are for grid 47, reference 3"}}"#,
+        UNSTRUCTURED_GRID_JSON
+    );
+    round_trip::<SkippedCoordinates>("SkippedCoordinates", &skipped_coordinates);
+    round_trip::<GridAttachment>(
+        "GridAttachment",
+        &format!(r#"{{"skipped":[{skipped_coordinates}]}}"#),
+    );
     // The same message as a listing (#811): every `MessageInfo` key, its grid
     // without `geometry` and `pointsPerRow`.
     round_trip::<MessageListing>(
@@ -1683,6 +1699,8 @@ const ROUND_TRIPPED: &[&str] = &[
     "Positive",
     "VectorPairing",
     "VectorMismatch",
+    "GridAttachment",
+    "SkippedCoordinates",
     "MessageGroup",
     "GroupDimension",
     "GroupDimensionKind",
@@ -1866,6 +1884,12 @@ const MODULES: &[(&str, &str)] = &[
     (
         "session/groups.rs",
         include_str!("../src/session/groups.rs"),
+    ),
+    // Coordinates for unstructured grids, and what an attach passed over
+    // (#2282).
+    (
+        "session/unstructured.rs",
+        include_str!("../src/session/unstructured.rs"),
     ),
     // Arrows from two fields (#2201).
     (
@@ -3004,6 +3028,8 @@ fn no_wire_schema_hides_an_optional_element_array() {
     check_schema::<Positive>("Positive");
     check_schema::<VectorPairing>("VectorPairing");
     check_schema::<VectorMismatch>("VectorMismatch");
+    check_schema::<GridAttachment>("GridAttachment");
+    check_schema::<SkippedCoordinates>("SkippedCoordinates");
     check_schema::<MessageGroup>("MessageGroup");
     check_schema::<GroupDimension>("GroupDimension");
     check_schema::<GroupDimensionKind>("GroupDimensionKind");
@@ -3144,6 +3170,8 @@ const SCHEMA_CHECKED: &[&str] = &[
     "Positive",
     "VectorPairing",
     "VectorMismatch",
+    "GridAttachment",
+    "SkippedCoordinates",
     "MessageGroup",
     "GroupDimension",
     "GroupDimensionKind",
@@ -3514,6 +3542,7 @@ fn api_schema() -> (serde_json::Value, Vec<&'static str>, BTreeSet<String>) {
         SourceFormat, Dtype, AxisUnits, Affine, Placement, GridSupport, Georef, Values, Stats, Field, DisplayField, Line,
         MessageInfo, MessageListing, ListedGrid, UnstructuredGridInfo, Identification, MessageFingerprint, SurfaceCodes, StatisticalStep, Addressing, DimensionInfo, VariableInfo, AxisValues, Vertical, Positive, VectorPairing, VectorMismatch, LeftOutArray, LeftOutCause, Unreadable,
         MessageGroup, GroupDimension, GroupDimensionKind, GroupValue, GroupCell,
+        GridAttachment, SkippedCoordinates,
         LonLatVectors, FrameBasis,
         CombineOpInfo, Warped, Probe, MessageProbe, FullDetail, SpectralTruncation, Isoline, LonLatIsoline,
         ValueOrigin, ProbeMethod, ProbeSource, ProbeProvenance,
