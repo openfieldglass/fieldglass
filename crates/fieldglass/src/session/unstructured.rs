@@ -349,10 +349,10 @@ fn unpaid_points(msg: &fieldglass_grib2::Grib2Message, grid: &UnstructuredGrid) 
     u64::from(grid.points()).saturating_sub(paid)
 }
 
-/// Whether the §6 whose bitmap applies to `msg` is its own: the one just
-/// before its §7. One of indicator 254 points at an earlier message's.
+/// Whether the §6 whose bitmap applies to `msg` is its own, rather than an
+/// earlier message's that a §6 of indicator 254 points at.
 fn owns_bitmap(msg: &fieldglass_grib2::Grib2Message) -> bool {
-    msg.bms_range().start.saturating_add(msg.bms_range().len) == msg.ds_range().start
+    !msg.reuses_a_bitmap()
 }
 
 /// What the decode of the first copy of a half was made from, held so a

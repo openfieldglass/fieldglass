@@ -239,10 +239,14 @@ impl Grib2Message {
         self.bms_range
     }
 
-    /// Whether the bit map this field's checks unpack is not in its own §6:
-    /// a §6 of indicator 254 pointing at an earlier one, which costs the
-    /// field a few bytes of its own for a bit map of every point.
-    fn reuses_a_bitmap(&self) -> bool {
+    /// Whether the bit map that applies to this field is not in its own §6:
+    /// a §6 of indicator 254 pointing at an earlier one
+    /// ([`bms_range`](Self::bms_range)). Such a field holds a few bytes of
+    /// its own for a bit map of every point, so work over that bit map is
+    /// not paid for by the field's own bytes. `false` for a 254 with no
+    /// earlier bit map to point at, which keeps its own §6.
+    #[must_use]
+    pub fn reuses_a_bitmap(&self) -> bool {
         self.bms_range.start.saturating_add(self.bms_range.len) != self.ds_range.start
     }
 
