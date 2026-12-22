@@ -501,8 +501,9 @@ fn a_codestream_the_codec_does_not_decode_is_unsupported_at_every_level() {
         .expect("the last level the pyramid carries");
 }
 
-/// Code-block style bit 7 without bit 6 is reserved (ITU-T T.800 Table
-/// A.19), so no valid codestream sets it: the reply is `decode`, damage, at
+/// Code-block style bit 7 without bit 6 is reserved (ITU-T T.800 Table A.19
+/// as amended by ISO/IEC 15444-15 (T.814) A.4), so no valid codestream sets
+/// it: the reply is `decode`, damage, at
 /// every level, as for any other malformed marker segment (#1061). rust-j2k
 /// 0.5 refused it as `Unsupported`, and fieldglass replied `unsupported`
 /// until rust-j2k 0.6 named it a malformed `COD`.

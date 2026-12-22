@@ -173,8 +173,9 @@ fn a_codestream_the_codec_does_not_decode_is_unsupported_from_a_prefix() {
     assert_eq!(err.code(), "unsupported", "{err:?}");
 }
 
-/// A reserved code-block style (bit 7 without bit 6, ITU-T T.800 Table A.19)
-/// in the main header's COD is damage, `decode`, from a prefix as from the
+/// A reserved code-block style (bit 7 without bit 6: ITU-T T.800 Table A.19
+/// as amended by ISO/IEC 15444-15 (T.814) A.4) in the main header's COD is
+/// damage, `decode`, from a prefix as from the
 /// whole message: more bytes cannot change a main-header segment.
 #[test]
 fn a_reserved_code_block_style_is_damage_from_a_prefix() {
@@ -199,6 +200,50 @@ fn a_reserved_code_block_style_is_damage_from_a_prefix() {
         .expect("the sections still frame")
         .decode_display(0, &options(1))
         .expect_err("the whole message too");
+    assert_eq!(err.code(), "decode", "{err:?}");
+}
+
+/// An `SOP` marker in the main header, where ISO/IEC 15444-1 A.8.1 allows it
+/// only in the bit stream, is damage, `decode`, from a prefix as from the
+/// whole message. rust-j2k 0.5 refused it as `Unsupported`, so this was
+/// `unsupported` until rust-j2k 0.6 named it a codestream fault. Here RAP's
+/// main-header `COM` gives up six bytes to an `SOP` before it, so no length
+/// in the message changes.
+#[test]
+fn an_sop_marker_in_the_main_header_is_damage() {
+    let mut rap = read(RAP);
+    let com = RAP_CODESTREAM + 45;
+    assert_eq!(
+        rap[com..com + 4],
+        [0xff, 0x64, 0, 35],
+        "the premise: a COM after SIZ"
+    );
+    // SOP (Lsop 4, Nsop 0), then the COM, 6 bytes shorter.
+    rap[com..com + 6].copy_from_slice(&[0xff, 0x91, 0, 4, 0, 0]);
+    rap[com + 6..com + 10].copy_from_slice(&[0xff, 0x64, 0, 29]);
+    rap[com + 10..com + 12].copy_from_slice(&[0, 1]);
+    for reduction in [0, 1, 5] {
+        let err = prefix(&rap, RAP_LEVEL_1, reduction).expect_err("SOP in the main header");
+        assert_eq!(err.code(), "decode", "reduction {reduction}: {err:?}");
+        assert!(
+            err.message().contains("SOP"),
+            "reduction {reduction}: {err:?}"
+        );
+    }
+    let session = Session::open(rap).expect("the sections still frame");
+    for reduction in [0, 1, 5] {
+        let err = session
+            .decode_display(0, &options(reduction))
+            .expect_err("the whole message too");
+        assert_eq!(err.code(), "decode", "reduction {reduction}: {err:?}");
+        assert!(
+            err.message().contains("SOP"),
+            "reduction {reduction}: {err:?}"
+        );
+    }
+    let err = session
+        .decode(0, &fieldglass::DecodeOptions::default())
+        .expect_err("the full decode too");
     assert_eq!(err.code(), "decode", "{err:?}");
 }
 

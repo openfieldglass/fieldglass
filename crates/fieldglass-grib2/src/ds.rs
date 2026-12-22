@@ -4527,8 +4527,10 @@ mod reduced_jpeg2000_tests {
             );
         }
 
-        // Code-block style bit 7 without bit 6: MIXED with no HT coder, which
-        // ITU-T T.800 Table A.19 reserves, so no valid codestream sets it.
+        // Code-block style bit 7 without bit 6: MIXED with no HT coder. ITU-T
+        // T.800 Table A.19 reserves bits 6 and 7, and ISO/IEC 15444-15 (T.814)
+        // A.4 gives bit 7 a meaning only with bit 6, so no valid codestream
+        // sets it alone.
         // rust-j2k 0.5 refused it as `Unsupported`; 0.6 refuses it as a
         // malformed `COD` (`Marker`), and the reader reports damage at every
         // level. (Bit 6, HTJ2K, the reader refuses itself, see
