@@ -92,8 +92,9 @@ api_type! {
         /// A group of one that is not grouped adds `-` and its message's
         /// index, so its id moves with that message. Where its codes were
         /// read, the hash is that of the group it would have joined: of two
-        /// exact copies of a message, the first in the file is grouped and
-        /// keeps the plain id, and the other gains `-` and its index. That
+        /// messages that would take the same cell, such as two exact copies,
+        /// the first in the file is grouped and keeps the plain id, and the
+        /// other gains `-` and its index. That
         /// group may since have moved into a series of windows, under the
         /// series' id, so the prefix need not be another listed id. Two
         /// groups of one listing never share an id: on a hash collision the

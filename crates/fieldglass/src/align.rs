@@ -277,8 +277,10 @@ pub fn component_frame(
 
 /// What a u/v pair's frame rests on (#2199): [`VectorFrame::basis`].
 ///
-/// The file's own answer, whatever a caller asked for, so a host can offer a
-/// choice of frame wherever the file does not settle it.
+/// The file's own answer, whatever a caller asked for. A host offers a choice
+/// of frame where the file does not state it plainly and
+/// [`VectorFrame::note_on`] has a note, which is where the frame is in
+/// question on the grid the arrows are drawn on (#1058).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -377,9 +379,10 @@ impl FrameStatement {
 ///
 /// [`frame`](Self::frame) is what goes into
 /// `render::VectorOptions::component_frame`. [`basis`](Self::basis) is the
-/// file's own answer, so a host knows when to offer the user a choice, and
-/// [`note_on`](Self::note_on) is what a host says beside arrows whose frame
-/// the file does not plainly state.
+/// file's own answer, and [`note_on`](Self::note_on) is what a host says
+/// beside arrows whose frame the file does not plainly state, where the
+/// frame is in question on their grid. A host offers the user a choice of
+/// frame where the basis is not [`FrameBasis::Stated`] and there is a note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct VectorFrame {
@@ -495,11 +498,12 @@ impl VectorFrame {
     /// it.
     ///
     /// `None` on a grid where the frame is not in question, whatever the
-    /// file states: one whose axes run east and north (a latitude/longitude,
-    /// Gaussian or Mercator grid), where the two frames draw the same
-    /// arrows, and a list of cells (an unstructured grid, placed or not),
-    /// which has no axes for u and v to run along. A repair is not said
-    /// there either; [`basis`](Self::basis) still reports it as
+    /// file states: one where the two frames draw the same arrows because
+    /// its axes run east and north, and one with no axes for u and v to run
+    /// along. Today those are a latitude/longitude, Gaussian or Mercator
+    /// grid and a list of cells (an unstructured grid, placed or not); other
+    /// grids that meet the rule may join them. A repair is not said there
+    /// either; [`basis`](Self::basis) still reports it as
     /// [`FrameBasis::Repaired`].
     ///
     /// On any other grid, `Some` when u or v needed a repair (an attribute

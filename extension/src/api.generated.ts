@@ -1446,8 +1446,10 @@ export interface Finding {
 /**
  * What a u/v pair's frame rests on (#2199): `VectorFrame::basis`.
  *
- * The file's own answer, whatever a caller asked for, so a host can offer a
- * choice of frame wherever the file does not settle it.
+ * The file's own answer, whatever a caller asked for. A host offers a choice
+ * of frame where the file does not state it plainly and
+ * `VectorFrame::note_on` has a note, which is where the frame is in
+ * question on the grid the arrows are drawn on (#1058).
  */
 export type FrameBasis =
   /**
@@ -2476,15 +2478,16 @@ export interface LonLatVectors {
    * What the pair's own frame rests on, whatever was asked for (#2199):
    * stated by the file, given by its model's convention, stated after a
    * repair, or not stated at all. A host offers a choice of frame where
-   * it is not `stated`.
+   * it is not `stated` and `frame_note` is set, which is where the frame
+   * is in question on this grid.
    */
   frameBasis: FrameBasis;
   /**
    * What a host says beside the arrows about their frame, or none: set
    * when the file does not plainly state it and the frame is in question
-   * on `u`'s grid, which is neither one whose axes run east and north nor
-   * a list of cells (#2199). Worded for a reader, not for a caller to
-   * parse.
+   * on `u`'s grid: not one where the two frames draw the same arrows, nor
+   * one with no axes for u and v to run along (#2199). Worded for a
+   * reader, not for a caller to parse.
    */
   frameNote: string | null;
   /**
@@ -2867,8 +2870,9 @@ export interface MessageGroup {
    * A group of one that is not grouped adds `-` and its message's
    * index, so its id moves with that message. Where its codes were
    * read, the hash is that of the group it would have joined: of two
-   * exact copies of a message, the first in the file is grouped and
-   * keeps the plain id, and the other gains `-` and its index. That
+   * messages that would take the same cell, such as two exact copies,
+   * the first in the file is grouped and keeps the plain id, and the
+   * other gains `-` and its index. That
    * group may since have moved into a series of windows, under the
    * series' id, so the prefix need not be another listed id. Two
    * groups of one listing never share an id: on a hash collision the

@@ -243,13 +243,14 @@ pub struct LonLatVectors {
     /// What the pair's own frame rests on, whatever was asked for (#2199):
     /// stated by the file, given by its model's convention, stated after a
     /// repair, or not stated at all. A host offers a choice of frame where
-    /// it is not `stated`.
+    /// it is not `stated` and `frame_note` is set, which is where the frame
+    /// is in question on this grid.
     frame_basis: FrameBasis,
     /// What a host says beside the arrows about their frame, or none: set
     /// when the file does not plainly state it and the frame is in question
-    /// on `u`'s grid, which is neither one whose axes run east and north nor
-    /// a list of cells (#2199). Worded for a reader, not for a caller to
-    /// parse.
+    /// on `u`'s grid: not one where the two frames draw the same arrows, nor
+    /// one with no axes for u and v to run along (#2199). Worded for a
+    /// reader, not for a caller to parse.
     frame_note: Option<String>,
     /// Whether the two are the components of one vector. The arrows are drawn
     /// whichever it is.
