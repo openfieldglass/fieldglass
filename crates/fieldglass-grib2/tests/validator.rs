@@ -671,6 +671,15 @@ fn every_committed_fixture_that_decodes_gives_no_fatal_finding() {
                 .ok()
                 .is_some_and(|r| (0..r.message_count()).all(|i| decodes(&r, i)));
             let found = Grib2Reader::validate(bytes).expect("in memory");
+            // No committed file but the one built for it reaches the budget
+            // of decoded points (#2267).
+            assert_eq!(
+                found
+                    .iter()
+                    .any(|f| f.rule().id() == "fieldglass.grib2.validation-budget"),
+                name.ends_with("/validation_budget.grib2"),
+                "{name}"
+            );
             let fatal: Vec<&Finding> = found.iter().filter(|f| severity(f) == "fatal").collect();
             if decodes {
                 clean += 1;
@@ -857,12 +866,140 @@ fn a_packed_stream_that_does_not_decode_is_refused_at_section_7() {
     );
 }
 
+/// The validation budget (#2267): eight constant fields of 67,108,864
+/// points in 1,528 bytes. The first is decoded and the second is where
+/// decoding stops, with one reader-limit finding at its §7, so the other
+/// seven are never decoded (2.5 s on master in a release build, 0.3 s here).
+#[test]
+fn a_file_that_states_more_points_than_its_budget_stops_decoding_at_the_field_past_it() {
+    let found = validate("validation_budget");
+    let f = one(&found, "fieldglass.grib2.validation-budget");
+    assert_eq!(f.action(), ReaderAction::Ignored);
+    assert_eq!(severity(f), "repaired");
+    assert_eq!(f.location().message_index, Some(1));
+    assert_eq!(f.location().section, Some(7));
+    assert_eq!(
+        range(f),
+        dump_section(&dump("validation_budget"), 2, 191, 7)
+    );
+    // The two fields counted, against one field of the cap: 1,528 bytes buy
+    // fewer than that.
+    assert_eq!(f.found(), Some("134217728"));
+    assert_eq!(f.expected(), Some("67108864"));
+    assert!(f.message().contains("6 fields after it"), "{}", f.message());
+    assert_eq!(found.len(), 1, "{found:#?}");
+}
+
+/// A budget is one field of the cap at least: the first field of the
+/// budget fixture alone, a message of the most points a field may hold, is
+/// decoded whole and gives no finding.
+#[test]
+fn one_field_of_the_cap_fits_the_budget_of_any_file() {
+    let first = fixture("validation_budget")[..191].to_vec();
+    let found = Grib2Reader::validate(first).expect("in memory");
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// The budget grows with the file, at 64 points a byte: the same eight
+/// fields followed by enough bytes for 134,217,728 points are decoded two
+/// fields deep, and the third is where decoding stops.
+#[test]
+fn the_budget_is_64_points_for_each_byte_of_the_file() {
+    let mut file = fixture("validation_budget");
+    file.resize(2 * fieldglass_core::MAX_FIELD_POINTS / 64, 0);
+    let found = Grib2Reader::validate(file).expect("in memory");
+    let f = one(&found, "fieldglass.grib2.validation-budget");
+    assert_eq!(f.location().message_index, Some(2));
+    assert_eq!(f.expected(), Some("134217728"));
+    assert_eq!(f.found(), Some("201326592"));
+    // One byte fewer buys one field.
+    let mut file = fixture("validation_budget");
+    file.resize(2 * fieldglass_core::MAX_FIELD_POINTS / 64 - 1, 0);
+    let found = Grib2Reader::validate(file).expect("in memory");
+    let f = one(&found, "fieldglass.grib2.validation-budget");
+    assert_eq!(f.location().message_index, Some(1));
+}
+
+/// Past the budget, no field's values are decoded, so a field whose §7 is
+/// short is not refused; the check a session makes before the values still
+/// runs, so a HEALPix grid that cannot be placed still is.
+#[test]
+fn past_the_budget_the_values_are_not_decoded_and_the_placement_is_still_checked() {
+    let mut file = fixture("validation_budget");
+    file.extend_from_slice(&read("tests/fixtures/healpix_n4_ring_refused.grib2"));
+    file.extend_from_slice(&fixture("data_short"));
+    let found = Grib2Reader::validate(file).expect("in memory");
+    let f = one(&found, "fieldglass.grib2.validation-budget");
+    assert_eq!(f.location().message_index, Some(1));
+    // Six more of the budget fixture's, the three of the HEALPix file and
+    // the short one.
+    assert!(
+        f.message().contains("10 fields after it"),
+        "{}",
+        f.message()
+    );
+    let placed: Vec<Option<usize>> = found
+        .iter()
+        .filter(|f| f.rule().id() == "grib2.code-table.value")
+        .map(|f| f.location().message_index)
+        .collect();
+    assert_eq!(placed, [Some(8), Some(9)], "{found:#?}");
+    assert!(
+        found.iter().all(|f| f.rule().id() != "grib2.data.values"),
+        "{found:#?}"
+    );
+    // Validated on its own, that last field is refused at decode.
+    one(&validate("data_short"), "grib2.data.values");
+}
+
+/// A field counts at what its sections state whether or not it decodes:
+/// one stated past the cap is counted at the cap and refused, and then the
+/// next field is past the budget of a small file.
+#[test]
+fn a_refused_field_counts_against_the_budget() {
+    let mut file = fixture("point_limit");
+    file.extend_from_slice(&fixture("validation_budget")[..191]);
+    let found = Grib2Reader::validate(file).expect("in memory");
+    let f = one(&found, "fieldglass.grib2.point-limit");
+    assert_eq!(f.location().message_index, Some(0));
+    let f = one(&found, "fieldglass.grib2.validation-budget");
+    assert_eq!(f.location().message_index, Some(1));
+}
+
+/// A validation canceled through `fieldglass_core::cancel` stops between
+/// fields, here where no decode checks at all: each field's §3 states a
+/// point count that is not Ni x Nj, refused before the values are read.
+#[test]
+fn a_canceled_validation_stops_between_fields() {
+    use fieldglass_core::cancel::{self, CancelFlag};
+    let mut file = Vec::new();
+    for _ in 0..3 {
+        file.extend_from_slice(&fixture("point_count"));
+    }
+    let run = |flag: &CancelFlag| cancel::scope(flag, || Grib2Reader::validate(file.clone()));
+    let found = run(&CancelFlag::new()).expect("in memory");
+    let refused = found
+        .iter()
+        .filter(|f| f.rule().id() == "grib2.grid.point-count")
+        .count();
+    assert_eq!(refused, 3, "{found:#?}");
+    for n in 0..3 {
+        let e = run(&CancelFlag::after_checks(n)).expect_err("canceled");
+        assert!(
+            matches!(e, fieldglass_grib2::FieldglassError::Canceled),
+            "{e}"
+        );
+    }
+    assert!(run(&CancelFlag::after_checks(3)).is_ok());
+}
+
 /// Each rule in the table has a fixture in this file that breaks it.
 #[test]
 fn every_rule_has_a_fixture() {
     let covered = [
         "fieldglass.grib2.outside-message",
         "fieldglass.grib2.point-limit",
+        "fieldglass.grib2.validation-budget",
         "grib2.bitmap.length",
         "grib2.bitmap.previous",
         "grib2.code-table.value",

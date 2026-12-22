@@ -296,7 +296,8 @@ impl Finding {
 }
 
 /// What is wrong in `bytes`, read as a GRIB2 file, with every message read
-/// and each field decoded (ADR-0022, #2004): the findings a
+/// and each field decoded, up to a budget (ADR-0022, #2004, #2267): the
+/// findings a
 /// [`Session`](crate::Session) gives for the file, and the refusal of each
 /// message or field it could not read, as a `fatal` finding, where a session
 /// refuses the file at the first.
@@ -315,11 +316,23 @@ impl Finding {
 /// The same checks as the session's, and the same caps: no message or field
 /// is read here that a session would not read.
 ///
+/// The values decoded have a budget, so a small file cannot make this
+/// decode without end: 64 points for each byte of `bytes`, and at least
+/// 67,108,864, one field of the most a session decodes. The fields are
+/// decoded in turn while they fit it, and at the first that does not, a
+/// `fieldglass.grib2.validation-budget` finding at its section 7 says that
+/// decoding stopped there; no later field's values are decoded. A file of
+/// real data stays far under it. `Grib2Reader::validate` in
+/// `fieldglass-grib2` says how a field is counted.
+///
 /// # Errors
 ///
-/// Never, today: `bytes` is in memory and the reader's refusals are
-/// findings. A later source that can fail to read is why this is a
-/// `Result`.
+/// [`Error::Canceled`] when the call runs under a
+/// [`cancel`](crate::cancel) flag that is set, as the Node addon's
+/// `validateGrib2Async` runs it: the validation stops between one field and
+/// the next, or inside a decode. Nothing else, today: `bytes` is in memory
+/// and the reader's refusals are findings. A later source that can fail to
+/// read is another reason this is a `Result`.
 #[cfg(feature = "grib2")]
 pub fn validate_grib2(bytes: Vec<u8>) -> Result<Vec<Finding>, Error> {
     let found = fieldglass_grib2::Grib2Reader::validate(bytes)?;

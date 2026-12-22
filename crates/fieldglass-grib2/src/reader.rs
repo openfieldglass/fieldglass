@@ -504,7 +504,7 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// values against the points a bit map sets. A refusal is not here: the
     /// open or the decode returned it as an error.
     /// [`validate`](Self::validate) reports every message's refusals as well,
-    /// and decodes every field.
+    /// and decodes each field, up to its budget.
     ///
     /// At most [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a
     /// rule; the last of those counts the rest in [`Finding::unlisted`].
@@ -522,8 +522,8 @@ impl<S: ByteSource> Grib2Reader<S> {
 
     /// Validate every message in `source`: what
     /// [`from_source`](Self::from_source) checks, continued past a message it
-    /// refuses, and a decode of every field (ADR-0022 decisions 4 and 6,
-    /// #2004).
+    /// refuses, and a decode of each field, up to a budget (ADR-0022
+    /// decisions 4 and 6, #2004, #2267).
     ///
     /// The checks are the reader's own, so the rules this reports are the
     /// rules the reader enforces. A message the scan refuses is one `fatal`
@@ -539,7 +539,26 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// gives no entry, and the rest of it past the section that states the
     /// value is not checked (#2266). With them
     /// come the repairs and oddities [`findings`](Self::findings) lists, from
-    /// the scan and from the decode of every field.
+    /// the scan and from the decode of each field.
+    ///
+    /// The decodes have a budget, so that a small file cannot make a
+    /// validation decode without end (#2267). The fields are decoded in turn
+    /// while the points they count add up to no more than 64 for each byte
+    /// of `source`, or 67,108,864 when that is more, which is one field of
+    /// the most a session decodes. A field counts at the larger of §3's
+    /// number of data points and §5's number of values, at most 67,108,864,
+    /// whether it decodes or is refused, or at the values it decoded to when
+    /// those are more. So the field that takes the count past the budget can
+    /// be one whose sections understate it, decoded whole. The first field
+    /// that would take the count past the budget gets a
+    /// `fieldglass.grib2.validation-budget` finding at its §7, and neither
+    /// its values nor those of any field after it are decoded. Those fields
+    /// still get the placement check a session makes before their values,
+    /// and the scan has read every message's sections. A file of real data
+    /// holds a few points for each byte, and never reaches the budget.
+    ///
+    /// A call canceled through [`fieldglass_core::cancel`] stops between one
+    /// field and the next, as well as inside a decode.
     ///
     /// In the order of the reader's passes, not of file position: the scan's
     /// findings first, then each field's decode in turn, its repairs and then
@@ -569,23 +588,56 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// broken file is reported as findings, never as an error, and a message
     /// or field this build does not read is never an error either.
     pub fn validate(source: S) -> Result<Vec<Finding>, FieldglassError> {
+        let budget = validation_budget(source.size());
+        Self::validate_within(source, budget)
+    }
+
+    /// [`validate`](Self::validate), decoding values within `budget`
+    /// points: a test's budget can be smaller than any file's.
+    fn validate_within(source: S, budget: u64) -> Result<Vec<Finding>, FieldglassError> {
         let mut store = FindingStore::default();
         let messages = scan_messages(&source, &mut store, true)?;
         let reader = Self::with_findings(source, messages, store);
+        // The points the fields tried so far are counted at, and whether the
+        // budget stopped the decodes.
+        let mut spent: u64 = 0;
+        let mut stopped = false;
         for index in 0..reader.messages.len() {
-            match reader.decode_any(index) {
+            // Between fields, so a canceled validation stops even where no
+            // decode runs, or where one is refused before its own first
+            // check (#2267).
+            fieldglass_core::cancel::check()?;
+            let msg = &reader.messages[index];
+            let stated = stated_points(msg);
+            if !stopped && spent.saturating_add(stated) > budget {
+                stopped = true;
+                let left = reader.messages.len() - index;
+                reader
+                    .store()
+                    .keep(budget_finding(msg, spent, stated, budget, left));
+            }
+            let tried = if stopped {
+                reader.placement_check(index).map(|()| 0)
+            } else {
+                reader.decode_any(index)
+            };
+            let decoded = match tried {
+                Ok(decoded) => decoded,
                 Err(e) if rules::is_finding(&e) => {
                     // After the repairs this decode pushed, so in the order
                     // met.
                     let refusal = rules::refused(&e, &reader.source);
-                    reader
-                        .findings
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .keep(refusal);
+                    reader.store().keep(refusal);
+                    0
                 }
                 Err(e) if is_transport(&e) => return Err(e),
-                _ => {}
+                Err(_) => 0,
+            };
+            // A field counts at what its sections state, decoded or refused,
+            // since a refusal can come after the values are unpacked; and at
+            // what it decoded to, when that is more.
+            if !stopped {
+                spent = spent.saturating_add(stated.max(decoded));
             }
         }
         let store = reader
@@ -598,31 +650,40 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// Decode entry `index` by the route its kind of field takes, for
     /// [`validate`](Self::validate): coefficients for spherical harmonics and
     /// bi-Fourier, the matrix for template 5.1 with matrix bit maps, values
-    /// for every other grid.
-    fn decode_any(&self, index: usize) -> Result<(), FieldglassError> {
-        let msg = &self.messages[index];
-        // A HEALPix grid whose template places the pixels some way it must
-        // not is refused where a session places it, before its values.
-        if let Some(e) = msg.placement_refusal()
-            && rules::is_finding(&e)
-        {
-            return Err(
-                rules::in_section(e, GDS_SECTION_NUMBER, msg.gds.section_offset)
-                    .at(msg.grid_location()),
-            );
-        }
-        if msg.gds.spherical_harmonic().is_some() {
-            self.decode_spectral_message(index).map(drop)
-        } else if msg.gds.bifourier().is_some() {
-            self.decode_bifourier_message(index).map(drop)
-        } else if msg
+    /// for every other grid. How many values it decoded to: coefficients, or
+    /// cells of the matrix, or points.
+    fn decode_any(&self, index: usize) -> Result<u64, FieldglassError> {
+        self.placement_check(index)?;
+        let len = if self.messages[index].gds.spherical_harmonic().is_some() {
+            self.decode_spectral_message(index)?.coefficients.len()
+        } else if self.messages[index].gds.bifourier().is_some() {
+            self.decode_bifourier_message(index)?.len()
+        } else if self.messages[index]
             .drs
             .matrix_simple()
             .is_some_and(|t| t.matrix_bitmaps_present != 0)
         {
-            self.decode_matrix_message(index).map(drop)
+            self.decode_matrix_message(index)?.values.len()
         } else {
-            self.decode_message_values(index).map(drop)
+            self.decode_message_values(index)?.len()
+        };
+        Ok(len as u64)
+    }
+
+    /// The check of entry `index` that [`validate`](Self::validate) makes
+    /// before its values, and still makes once the budget has stopped the
+    /// decodes: a HEALPix grid whose template places the pixels some way it
+    /// must not is refused where a session places it.
+    fn placement_check(&self, index: usize) -> Result<(), FieldglassError> {
+        let msg = &self.messages[index];
+        match msg.placement_refusal() {
+            Some(e) if rules::is_finding(&e) => {
+                Err(
+                    rules::in_section(e, GDS_SECTION_NUMBER, msg.gds.section_offset)
+                        .at(msg.grid_location()),
+                )
+            }
+            _ => Ok(()),
         }
     }
 
@@ -2141,6 +2202,60 @@ fn is_edition_2_indicator(window: &[u8]) -> bool {
     &window[..4] == b"GRIB" && window[7] == GRIB2_EDITION
 }
 
+/// The budget of points one [`Grib2Reader::validate`] call decodes for a
+/// source of `size` bytes (#2267): 64 for each byte, and never fewer than
+/// one field of [`MAX_GRID_POINTS`], the most a session decodes.
+///
+/// A real file holds a few points for each byte (GFS at 0.25 degrees about
+/// 1.5) and stays far under it, while a constant field of 67,108,864 points
+/// is about 190 bytes, so a file of nothing but those reaches it at its
+/// second field. Archive readers bound a decompression bomb by the same
+/// kind of ratio.
+fn validation_budget(size: u64) -> u64 {
+    const POINTS_PER_BYTE: u64 = 64;
+    size.saturating_mul(POINTS_PER_BYTE)
+        .max(MAX_GRID_POINTS as u64)
+}
+
+/// The points a field's sections state, as [`Grib2Reader::validate`] counts
+/// it against its budget: the larger of §3's number of data points and §5's
+/// number of values, but no more than [`MAX_GRID_POINTS`]. A grid stated
+/// past the cap is refused before anything is decoded, so it is counted at
+/// the cap and still fits a budget no decode has yet spent.
+fn stated_points(msg: &Grib2Message) -> u64 {
+    u64::from(msg.gds.num_data_points.max(msg.drs.num_data_points)).min(MAX_GRID_POINTS as u64)
+}
+
+/// The finding that [`Grib2Reader::validate`] stopped decoding at `msg`, the
+/// first of the `left` entries it did not decode: at that entry's §7, the
+/// values not decoded.
+fn budget_finding(
+    msg: &Grib2Message,
+    spent: u64,
+    stated: u64,
+    budget: u64,
+    left: usize,
+) -> Finding {
+    let after = left - 1;
+    let fields = if after == 1 { "field" } else { "fields" };
+    Finding::new(
+        &rules::VALIDATION_BUDGET,
+        ReaderAction::Ignored,
+        msg.data_location(),
+        format!(
+            "validation stopped decoding values at this field: the fields before it count \
+             {spent} points and it states {stated} more, past the {budget} points one \
+             validation of this file decodes (64 for each byte of the file, and at least \
+             {MAX_GRID_POINTS}). The values of this field and of the {after} {fields} \
+             after it are not decoded; every message's sections were read and checked \
+             before any field was decoded"
+        ),
+    )
+    .with_byte_length(msg.ds_range.len)
+    .with_found(spent.saturating_add(stated).to_string())
+    .with_expected(budget.to_string())
+}
+
 /// Whether `e` is the source failing rather than the file: a validating scan
 /// stops on these, since what follows cannot be read either.
 fn is_transport(e: &FieldglassError) -> bool {
@@ -3082,4 +3197,63 @@ fn stale_value_count(
         .with_expected(points.to_string())
         .with_used(points.to_string()),
     )
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::Grib2Reader;
+
+    /// A field counts at the values it decoded to when those are more than
+    /// its sections state (#2267): a matrix field of 496 points of 1 x 2
+    /// values each states 496 and decodes to 992 cells, so a budget of 1,000
+    /// holds the first of three and stops at the second. Counted at what
+    /// they state, two would fit.
+    #[test]
+    fn a_field_counts_at_the_values_it_decoded_to_when_more() {
+        let one = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/matrix_reshape_16x31.grib2"
+        ))
+        .expect("fixture");
+        let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
+        assert_eq!(super::stated_points(&reader.messages[0]), 496);
+        let cells = reader
+            .decode_matrix_message(0)
+            .expect("decodes")
+            .values
+            .len();
+        assert_eq!(cells, 992);
+        let found = Grib2Reader::validate_within(one.repeat(3), 1000).expect("in memory");
+        let stopped: Vec<Option<usize>> = found
+            .iter()
+            .filter(|f| f.rule().id() == "fieldglass.grib2.validation-budget")
+            .map(|f| f.location().message_index)
+            .collect();
+        assert_eq!(stopped, [Some(1)], "{found:#?}");
+    }
+
+    /// A field counts at §5's number of values when that is more than §3's
+    /// number of points, since some decodes size by it (bi-Fourier's): a
+    /// constant field of 496 points whose §5 states 1,000 values counts at
+    /// 1,000, so a budget of 1,500 holds the first of two.
+    #[test]
+    fn a_field_counts_at_the_larger_of_its_two_stated_counts() {
+        let mut one = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/rotated_latlon_surface.grib2"
+        ))
+        .expect("fixture");
+        // §5 starts at 155; octets 6-9 are its number of values.
+        one[160..164].copy_from_slice(&1000u32.to_be_bytes());
+        let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
+        assert_eq!(reader.messages[0].gds.num_data_points, 496);
+        assert_eq!(super::stated_points(&reader.messages[0]), 1000);
+        let found = Grib2Reader::validate_within(one.repeat(2), 1500).expect("in memory");
+        let stopped: Vec<Option<usize>> = found
+            .iter()
+            .filter(|f| f.rule().id() == "fieldglass.grib2.validation-budget")
+            .map(|f| f.location().message_index)
+            .collect();
+        assert_eq!(stopped, [Some(1)], "{found:#?}");
+    }
 }

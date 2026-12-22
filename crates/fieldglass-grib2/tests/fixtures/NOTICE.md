@@ -1503,6 +1503,15 @@ each edit beside the rule it breaks. The bases are
 `multi_field_repeat_4_7.grib2`; `first_field_base.grib2` is the first field
 of `multi_field_bitmap_254.grib2` as a message of its own, unedited.
 
+`validation_budget.grib2` (#2267) breaks no GRIB2 rule: it is eight copies
+of `rotated_latlon_surface.grib2` with Ni and Nj (§3 octets 31-38) 8192 and
+both point counts (§3 octets 7-10, §5 octets 6-9) 67,108,864, so each is a
+constant field of the most points a field may hold, in 191 bytes. The file is
+1,528 bytes and states 536,870,912 points. eccodes dumps all eight messages
+(exit 0) without decoding them. It is the reproduction in #2267, byte for
+byte, and holds the validator to its budget of decoded points: it decodes the
+first field and stops at the second.
+
 Three of them test the validating scan rather than one rule (#2266, #2268):
 
 - `unread_between.grib2`: `healpix_n4_ring.grib2` with its ordering (§3

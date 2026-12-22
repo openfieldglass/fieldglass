@@ -2410,6 +2410,17 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   and the conformance case `grib2_rule/0/decode` holds both hosts to the
   thrown error's `rule`.
 
+- **#2267, the validation budget and `validateGrib2Async`.** Library only,
+  like #2004: the extension calls neither. `crates/fieldglass-grib2/tests/validator.rs`
+  validates the issue's 1,528-byte reproduction (`validation_budget.grib2`)
+  and pins the budget's size, how a field is counted, and the placement check
+  past it; `crates/fieldglass/tests/cancel.rs` counts the check between
+  fields; the conformance case `validator/validation_budget/validate` holds
+  both hosts to the finding; `extension/src/test/suite/async-variants.test.ts`
+  and `crates/fieldglass-wasm/tests/node/conformance.mjs` hold each host's
+  `validateGrib2Async` to `validateGrib2`, to the bytes as they were when it
+  was called, and to an abort's reason.
+
 - **#1997, BUFR through `Session`, the Node addon and `@fieldglass/wasm/full`.**
   API only: the extension has no BUFR page yet (#1998), so a BUFR file still
   opens nowhere in VS Code. `crates/fieldglass/tests/bufr_session.rs` checks

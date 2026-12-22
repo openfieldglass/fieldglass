@@ -176,6 +176,17 @@ def fixtures() -> dict[str, bytes]:
     out["point_limit"] = put(
         put(put(r(), 37 + 6, u32(100_000_000)), 37 + 30, u32(10_000)), 37 + 34, u32(10_000)
     )
+    # fieldglass.grib2.validation-budget (#2267): R with Ni and Nj (§3 octets
+    # 31-38) 8192 and both point counts (§3 octets 7-10, §5 octets 6-9)
+    # 67,108,864, a constant field of the most points a field may hold in 191
+    # bytes. Eight of them, 1,528 bytes, state 536,870,912 points; validation
+    # decodes the first and stops at the second.
+    big = put(
+        put(put(put(r(), 37 + 6, u32(67_108_864)), 37 + 30, u32(8192)), 37 + 34, u32(8192)),
+        155 + 5,
+        u32(67_108_864),
+    )
+    out["validation_budget"] = big * 8
     # grib2.section.other: HEALPix (template 3.150) Nside (§3 octets 32-35)
     # 0, which is no grid.
     h = base(H)

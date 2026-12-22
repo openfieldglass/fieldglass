@@ -2631,6 +2631,14 @@ fn validator_cases() -> Vec<Case> {
             Op::ValidateGrib2,
         ),
         case("data_short/validate", v("data_short"), Op::ValidateGrib2),
+        // A file that states more points than one validation decodes: the
+        // first field is decoded and the reader-limit finding names the
+        // second (#2267).
+        case(
+            "validation_budget/validate",
+            v("validation_budget"),
+            Op::ValidateGrib2,
+        ),
         // Bytes outside any message, and a file that decodes cleanly.
         case(
             "outside_message/validate",
