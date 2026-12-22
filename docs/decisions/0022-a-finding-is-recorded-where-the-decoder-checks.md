@@ -267,9 +267,10 @@ Its decodes stop at a budget sized by the file, 64 points for each byte and at
 least one field of that most, and a `fieldglass.grib2.validation-budget`
 finding names the field where they stopped (owner decision on #2267,
 2026-12-17). The finding is not fatal, and a validation that gives it is
-incomplete. A constant field is checked without its values and counts at
-nothing, unless §6 reuses an earlier field's bit map, which its checks still
-unpack. So a file of mostly constant fields, such as a forecast of
+incomplete. A constant field is checked without its values and counts only
+at the work its checks do on bytes that are not its own: a bit map §6 reuses
+from an earlier field, and the rows of a reduced grid's list, which every
+field's checks walk. So a file of mostly constant fields, such as a forecast of
 lightning, is checked whole. A host that runs it off its thread can cancel it
 between fields.
 

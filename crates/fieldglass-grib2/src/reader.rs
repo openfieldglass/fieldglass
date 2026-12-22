@@ -587,8 +587,14 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// the field's own §6 is paid for by its own bytes, at most 8 points a
     /// byte, well inside the budget's 64. One that §6 indicator 254 reuses
     /// from an earlier field is not, so a constant field with a reused bit
-    /// map counts at its points like any other. A field of one group 0 bits
-    /// wide is not constant either, and counts. So a file of mostly constant
+    /// map counts at its points like any other. So does any field, constant
+    /// or not, count at least at the rows of its grid's list of points per
+    /// row, which every check of a reduced grid walks and which a §3 shared
+    /// by repeated fields does not pay for. Those are all the walks a check
+    /// makes over bytes that are not the field's own: §2 and §4's
+    /// coordinate values are not read, and no other grid template's checks
+    /// depend on its size. A field of one group 0 bits wide is not constant
+    /// either, and counts. So a file of mostly constant
     /// fields is validated whole, but a file of many fields that are not
     /// constant can reach the budget: 100 hours of GFS ice pellets on its
     /// 0.25 degree grid, 1,038,240 points a field in about 230 bytes, stops
@@ -649,13 +655,18 @@ impl<S: ByteSource> Grib2Reader<S> {
             // check (#2267).
             fieldglass_core::cancel::check()?;
             let msg = &reader.messages[index];
-            // A constant field is checked without filling in its values, so
-            // it counts at nothing, unless its bit map is another field's.
-            let stated = if reader.is_constant_grid_field(index) && !msg.reuses_a_bitmap() {
+            // A field counts at the work its checks and decode do over bytes
+            // that are not its own. A constant field is checked without
+            // filling in its values, so it counts at nothing for them, unless
+            // its bit map is another field's. Every field's checks walk its
+            // grid's list of points per row, which a §3 shared by repeated
+            // fields does not pay for, so a field counts at its rows at least.
+            let points = if reader.is_constant_grid_field(index) && !msg.reuses_a_bitmap() {
                 0
             } else {
                 stated_points(msg)
             };
+            let stated = points.max(listed_rows(msg));
             if !stopped && spent.saturating_add(stated) > budget {
                 stopped = true;
                 let left = reader.messages.len() - index;
@@ -2306,6 +2317,12 @@ fn validation_budget(size: u64) -> u64 {
         .max(MAX_GRID_POINTS as u64)
 }
 
+/// The rows of the list of points per row a field's grid states, which
+/// every check of the field walks: none for a grid without one.
+fn listed_rows(msg: &Grib2Message) -> u64 {
+    msg.gds.points_per_row().map_or(0, |pl| pl.len() as u64)
+}
+
 /// The points a field's sections state, as [`Grib2Reader::validate`] counts
 /// it against its budget: the larger of §3's number of data points and §5's
 /// number of values, but no more than [`MAX_GRID_POINTS`], so the first
@@ -3392,6 +3409,60 @@ mod budget_tests {
         assert!(reader.messages[1].reuses_a_bitmap());
         assert_eq!(stopped(reused), [Some(3)]);
         assert_eq!(stopped(bitmapped_constant_fields(6, true)), []);
+    }
+
+    /// A message of `fields` constant fields that repeat §4 to §7 over one
+    /// reduced lat/lon §3 of `rows` rows of `width` points each, no bit map.
+    fn reduced_constant_fields(fields: usize, rows: u32, width: u16) -> Vec<u8> {
+        let p = include_bytes!("../tests/fixtures/reduced_latlon_10deg.grib2");
+        // §3 at 37 (its list of 2-octet row widths from octet 73), §4 at 147,
+        // §5 at 181, §6 at 202, §7 at 260.
+        let points = rows * u32::from(width);
+        let mut gds = p[37..109].to_vec();
+        gds[0..4].copy_from_slice(&(72 + 2 * rows).to_be_bytes());
+        gds[6..10].copy_from_slice(&points.to_be_bytes());
+        gds[34..38].copy_from_slice(&rows.to_be_bytes());
+        for _ in 0..rows {
+            gds.extend_from_slice(&width.to_be_bytes());
+        }
+        let mut drs = p[181..202].to_vec();
+        drs[5..9].copy_from_slice(&points.to_be_bytes());
+        drs[19] = 0;
+        let mut m = p[..37].to_vec();
+        m.extend_from_slice(&gds);
+        for _ in 0..fields {
+            m.extend_from_slice(&p[147..181]);
+            m.extend_from_slice(&drs);
+            m.extend_from_slice(&[0, 0, 0, 6, 6, 255, 0, 0, 0, 5, 7]);
+        }
+        m.extend_from_slice(b"7777");
+        let total = m.len() as u64;
+        m[8..16].copy_from_slice(&total.to_be_bytes());
+        m
+    }
+
+    /// Every field counts at least at the rows of its grid's list of points
+    /// per row, which its checks walk whether or not it is constant, and
+    /// which a §3 shared by repeated fields does not pay for (#2267). Six
+    /// constant fields of 500 rows of 4 points count at 500 each, so a budget
+    /// of 1,200 stops at the third. Counted at nothing they never would, and
+    /// counted at their 2,000 points the first would not fit.
+    #[test]
+    fn a_field_counts_at_least_at_the_rows_of_its_list() {
+        let file = reduced_constant_fields(6, 500, 4);
+        let reader = Grib2Reader::from_bytes(file.clone()).expect("opens");
+        assert_eq!(reader.message_count(), 6);
+        assert_eq!(
+            reader.decode_message_values(5).expect("decodes").len(),
+            2000
+        );
+        let found = Grib2Reader::validate_within(file.clone(), 1200).expect("in memory");
+        let stopped: Vec<Option<usize>> =
+            found.iter().map(|f| f.location().message_index).collect();
+        assert_eq!(stopped, [Some(2)], "{found:#?}");
+        assert_eq!(found[0].rule().id(), "fieldglass.grib2.validation-budget");
+        // A file's own budget holds every one of them.
+        assert!(Grib2Reader::validate(file).expect("in memory").is_empty());
     }
 
     /// A constant field gets every check its decode makes (#2267), the

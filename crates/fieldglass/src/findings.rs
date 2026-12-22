@@ -322,8 +322,9 @@ impl Finding {
 /// `fieldglass.grib2.validation-budget` finding at its section 7 says that
 /// decoding stopped there; no later field's values are decoded. A constant
 /// field, one value at every point, is checked without its values and counts
-/// at nothing unless its bit map is an earlier field's, but a file of many
-/// fields that are not constant can still reach the budget. `Grib2Reader::validate` in `fieldglass-grib2` says how a
+/// only at the work its checks do on bytes that are not its own: a bit map
+/// reused from an earlier field, and the rows of a reduced grid's list. A
+/// file of many fields that are not constant can still reach the budget. `Grib2Reader::validate` in `fieldglass-grib2` says how a
 /// field is counted.
 ///
 /// That finding is not `fatal`, and it means the validation is incomplete:
