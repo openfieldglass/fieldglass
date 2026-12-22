@@ -2354,6 +2354,50 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
 
 ---
 
+## 43. The grouped list reads as the owner judged it (#2309)
+
+`extension/src/test/suite/grib-groups.test.ts` holds the row names, the
+Details' message number, the absent hint line, the disabled exports and the
+sliders' boxes (three in at most 220 px, each slider under its name).
+`crates/fieldglass/tests/message_groups.rs` holds the hPa labels and the
+frame words. What no test judges is how the compact sliders look, which is
+what the owner asked for.
+
+**`F: crates/fieldglass/tests/fixtures/gfs_1p00_groups.grib2`**, 37 GFS
+messages: RH from 1 hPa up to 0.04 hPa over four forecasts and two runs,
+and TMP at 2 m in one message.
+
+- [ ] **Compact sliders.** Open the file and click the *Relative humidity ·
+      Isobaric surface (hPa)* row. The Data section has three sliders, Run,
+      Forecast and Level, each with its name and value on one line and the
+      slider across the line under it, the three about 120 px tall in all.
+      Failure looks like a slider squeezed beside its name or a gap of
+      empty lines between them.
+- [ ] **hPa everywhere.** Step Level to its last value. The slider, the
+      line above the map and the Details read `0.04 hPa`. Failure looks like
+      `4 Isobaric surface (Pa)` or any `Pa` without the `h`.
+- [ ] **One row style.** The *Temperature · 2 m above ground* row reads that
+      over `TMP · +24h`, like the group rows. Its Details start with
+      `Message #4`. No row starts with `#`, and nothing above the list says
+      "Pick a field to draw it here."
+
+**`F: samples/oisst.nc`**, OISST's `sst` on `time`, `zlev`, `lat` and `lon`.
+
+- [ ] **The NetCDF steppers match.** Draw `sst`. The `time` and `zlev`
+      steppers have the same two-line look as the GRIB sliders, the number
+      box on the name's line.
+
+**`F:` a NetCDF file of only coordinates** (`extension/src/test/suite/grib-groups.test.ts`
+builds one; any file whose rows all say "Can't be drawn" will do).
+
+- [ ] **Exports disabled.** Its map page opens with Export PNG…, Export
+      CSV…, Copy View as JSON and Save View… dimmed. Hovering one says
+      "Nothing is drawn to export" or "Nothing is drawn to make a view of".
+      Failure looks like the buttons gone, or a status line only after a
+      click.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
