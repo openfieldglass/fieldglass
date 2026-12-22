@@ -1402,9 +1402,9 @@ pub struct ProjectedVectors {
     #[napi(ts_type = "\"stated\" | \"convention\" | \"repaired\" | \"unstated\"")]
     pub frame_basis: String,
     /// What to say beside the arrows about their frame, when the file does
-    /// not plainly state it and the frame is in question on this grid: not
-    /// one where the two frames draw the same arrows, nor one with no axes
-    /// for u and v to run along. `fieldglass::VectorFrame::note_on`. `null`
+    /// not plainly state it and the frame is in question on this grid,
+    /// which is not one such as a latitude/longitude grid or ICON's list of
+    /// cells (`fieldglass::VectorFrame::note_on` names the grids). `null`
     /// otherwise.
     pub frame_note: Option<String>,
 }

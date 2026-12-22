@@ -4618,9 +4618,9 @@ impl Session {
     /// ([`FrameBasis::Unstated`](crate::FrameBasis::Unstated)). Unless a
     /// frame is requested, both say so in
     /// [`VectorFrame::note_on`](crate::VectorFrame::note_on) on a grid where
-    /// the frame is in question: not one where the two frames draw the same
-    /// arrows, nor one with no axes for u and v to run along (`note_on` names
-    /// today's grids). `requested`, when given,
+    /// the frame is in question, which is not a latitude/longitude grid or a
+    /// list of cells such as ICON's (`note_on` names the grids).
+    /// `requested`, when given,
     /// replaces the frame and leaves the basis as the file has it.
     ///
     /// # Errors

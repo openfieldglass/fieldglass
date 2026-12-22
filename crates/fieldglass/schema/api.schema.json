@@ -2519,7 +2519,7 @@
           "description": "What the pair's own frame rests on, whatever was asked for (#2199):\nstated by the file, given by its model's convention, stated after a\nrepair, or not stated at all. A host offers a choice of frame where\nit is not `stated` and `frame_note` is set, which is where the frame\nis in question on this grid."
         },
         "frameNote": {
-          "description": "What a host says beside the arrows about their frame, or none: set\nwhen the file does not plainly state it and the frame is in question\non `u`'s grid: not one where the two frames draw the same arrows, nor\none with no axes for u and v to run along (#2199). Worded for a\nreader, not for a caller to parse.",
+          "description": "What a host says beside the arrows about their frame, or none: set\nwhen the file does not plainly state it and the frame is in question\non `u`'s grid, which is not one such as a latitude/longitude grid or\nICON's list of cells, where nothing is said\n([`VectorFrame::note_on`](crate::VectorFrame::note_on) names the\ngrids) (#2199). Worded for a reader, not for a caller to parse.",
           "type": [
             "string",
             "null"

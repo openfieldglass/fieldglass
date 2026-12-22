@@ -497,14 +497,14 @@ impl VectorFrame {
     /// which frame was taken and why, when the file does not plainly state
     /// it.
     ///
-    /// `None` on a grid where the frame is not in question, whatever the
-    /// file states: one where the two frames draw the same arrows because
-    /// its axes run east and north, and one with no axes for u and v to run
-    /// along. Today those are a latitude/longitude, Gaussian or Mercator
-    /// grid and a list of cells (an unstructured grid, placed or not); other
-    /// grids that meet the rule may join them. A repair is not said there
-    /// either; [`basis`](Self::basis) still reports it as
-    /// [`FrameBasis::Repaired`].
+    /// `None` on a latitude/longitude, Gaussian or Mercator grid and on a
+    /// list of cells (an unstructured grid, placed or not), whatever the
+    /// file states. On the first three the two frames draw the same arrows,
+    /// and a list of cells has no axes for u and v to run along. Other grids
+    /// where that holds may join them. A repair is not said there either;
+    /// [`basis`](Self::basis) still reports it as [`FrameBasis::Repaired`].
+    /// A grid this build cannot place keeps its note, though a host draws no
+    /// arrows there.
     ///
     /// On any other grid, `Some` when u or v needed a repair (an attribute
     /// that disagrees with another or cannot be read), and, unless the

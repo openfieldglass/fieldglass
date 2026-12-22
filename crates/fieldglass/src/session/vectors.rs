@@ -248,9 +248,10 @@ pub struct LonLatVectors {
     frame_basis: FrameBasis,
     /// What a host says beside the arrows about their frame, or none: set
     /// when the file does not plainly state it and the frame is in question
-    /// on `u`'s grid: not one where the two frames draw the same arrows, nor
-    /// one with no axes for u and v to run along (#2199). Worded for a
-    /// reader, not for a caller to parse.
+    /// on `u`'s grid, which is not one such as a latitude/longitude grid or
+    /// ICON's list of cells, where nothing is said
+    /// ([`VectorFrame::note_on`](crate::VectorFrame::note_on) names the
+    /// grids) (#2199). Worded for a reader, not for a caller to parse.
     frame_note: Option<String>,
     /// Whether the two are the components of one vector. The arrows are drawn
     /// whichever it is.
