@@ -294,13 +294,12 @@ suite("Slice coordinates (#1041)", () => {
       assert.notStrictEqual(s.fieldBStyle, s.mainStyle, "Field B's steppers are set apart from Field A's");
       assert.match(s.fieldBStyle, /^solid /, `Field B's steppers carry a rule: ${s.fieldBStyle}`);
 
-      // Two steppers side by side are spaced and separated, not `0–11level`.
+      // Each stepper has lines of its own, one under the other, so none
+      // runs into the next as `0–11level` (#2309): no dot is needed
+      // between them.
       const [first, second] = [stepper(s.fieldB, 0), stepper(s.fieldB, 1)];
-      assert.match(first.after, /·/, "a dot ends the first stepper's range");
-      assert.ok(!/·/.test(second.after), "and none ends the last");
-      if (Math.abs(first.box.top - second.box.top) < 1) {
-        assert.ok(second.box.left - first.box.right >= 8, `room between the steppers: ${second.box.left - first.box.right} px`);
-      }
+      assert.ok(second.box.top >= first.box.bottom, `the second stepper is under the first: ${first.box.bottom} → ${second.box.top}`);
+      assert.ok(!/·/.test(first.after) && !/·/.test(second.after), "and no dot ends a range");
       assert.strictEqual(state.breadcrumb, `${source} › ${state.sliceVariable} › time ${LTM_JANUARY} › level 500 millibar · Field B at level 850 millibar`);
 
       // A narrow panel breaks a stepper between its name and its controls,

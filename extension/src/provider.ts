@@ -2321,7 +2321,19 @@ export class FieldglassEditorProvider
     // The editor's list is one row per group of messages (#2293), and its
     // sliders step through a group's. Read with the listing, from the same
     // file. `null` for a panel of its own, which has no list.
-    let groups: MessageGroup[] | null = viewer ? groupsOf(handle, listed.length) : null;
+    let groups: MessageGroup[] | null = null;
+    // Each message's level as its group words it, which the heading's line
+    // and the pickers name it by (#2309), in a panel of its own too.
+    let levels = new Map<number, string>();
+    const regroup = (current: Handle, count: number): void => {
+      const all = groupsOf(current, count);
+      groups = viewer ? all : null;
+      levels = groupLevelLabels(all);
+    };
+    regroup(handle, listed.length);
+    // A message as the page names it: with its level in its group's words.
+    const named = (m: MessageListing): MessageListing & Pick<PanelField, "levelLabel"> =>
+      ({ ...m, levelLabel: levels.get(m.index) ?? null });
     // Set until the editor's first render: a file of many fields opens on
     // its first, and its page's saved view, after a window reload, names the
     // one it drew instead (#2293).
@@ -2361,7 +2373,9 @@ export class FieldglassEditorProvider
     const fieldsOf = (messages: MessageListing[]): CompareFieldOption[] =>
       messages.map((m) => ({
         index: m.index,
-        label: gribFieldLabel(m),
+        // The level as the group words it (#2309), `1000 hPa`, not the
+        // pascals a GRIB2 isobaric surface is stated in.
+        label: gribFieldLabel({ ...m, level: levels.get(m.index) ?? m.level }),
         key: messageKey(m),
         // The frame the message states, which the Vectors row's note follows
         // for the pair's u (#1048).
@@ -2394,7 +2408,7 @@ export class FieldglassEditorProvider
       const startU = pair?.u ?? shown.index;
       panel.webview.html = renderImagePanelHtml(
         panel.webview,
-        shown,
+        named(shown),
         describeProjection(shown),
         colormapRegistry(),
         combineOpRegistry(),
@@ -2486,7 +2500,7 @@ export class FieldglassEditorProvider
       // changed file, still waiting for a pick (#1055).
       if (choosing && !(again && sameMessages(listed, next))) {
         listed = next;
-        groups = viewer ? groupsOf(current, next.length) : null;
+        regroup(current, next.length);
         drawnMessage = null;
         shown = next[0] ?? shown;
         compareFields = fieldsOf(next);
@@ -2496,7 +2510,7 @@ export class FieldglassEditorProvider
       }
       if (again && sameMessages(listed, next)) {
         listed = next;
-        groups = viewer ? groupsOf(current, next.length) : null;
+        regroup(current, next.length);
         // The message drawn, read from the new listing.
         if (drawnMessage) drawnMessage = next.find((m) => m.index === drawnMessage!.index) ?? null;
         shown = again;
@@ -2504,7 +2518,7 @@ export class FieldglassEditorProvider
         return true;
       }
       listed = next;
-      groups = viewer ? groupsOf(current, next.length) : null;
+      regroup(current, next.length);
       compareFields = fieldsOf(next);
       const wanted = messageKey(shown);
       const found = picking ? [] : next.filter((m) => messageKey(m) === wanted);
@@ -2636,8 +2650,8 @@ export class FieldglassEditorProvider
       return {
         index: m.index,
         key: messageKey(m),
-        subBase: composeSubBase(m, source),
-        crumbBase: gribCrumbBase(m, source),
+        subBase: composeSubBase(named(m), source),
+        crumbBase: gribCrumbBase(named(m), source),
         gridTurned: m.gridTurned ?? null,
         uvRelativeToGrid: startU.uvRelativeToGrid === true,
         pairSearchCapped: search.capped,
@@ -7172,21 +7186,65 @@ export function groupSpan(g: Pick<MessageGroup, "dimensions" | "fixed">): string
   return [counts, forecast].filter((x) => !!x).join(" · ");
 }
 
+/** Each grouped message's level as its group words it (#2309), by message
+ *  index: the value its level slider shows at the message's cell, or the
+ *  one level the group is at, such as `1000 hPa` or `2 m above ground`. So
+ *  one level reads one way on the screen, in hectopascals where it is a
+ *  pressure, wherever the editor names it (owner decision on #2293,
+ *  question 3). A message whose group has no level (a surface that names a
+ *  place, such as `Mean sea level`) is not in the map. */
+export function groupLevelLabels(groups: readonly MessageGroup[] | null): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const g of groups ?? []) {
+    const d = g.dimensions.findIndex((x) => x.kind === "level");
+    const values = g.dimensions.find((x) => x.kind === "level")?.values ?? [];
+    const fixed = g.fixed.find((x) => x.kind === "level")?.values[0]?.label;
+    for (const c of g.cells) {
+      // `groupsOf` checked each position is inside its dimension.
+      const [at] = c.at.slice(d, d + 1);
+      const [value] = d >= 0 && at !== undefined ? values.slice(at, at + 1) : [];
+      const label = d >= 0 ? value?.label : fixed;
+      if (label) out.set(c.message, label);
+    }
+  }
+  return out;
+}
+
+/** Message `m`'s level as the editor names it: its group's words
+ *  ({@link groupLevelLabels}) where `levels` has them, else the level and
+ *  level type as the reader gives them. */
+function messageLevelText(m: Pick<MessageListing, "index" | "level" | "levelType">, levels: ReadonlyMap<number, string>): string | null {
+  return levels.get(m.index) ?? levelPhrase(m);
+}
+
+/** Message `m`'s level type as its Details show it: as the reader gives it,
+ *  but in hectopascals where its level is shown in them (#2309), as the
+ *  group label words it, since a GRIB2 isobaric surface or pressure
+ *  difference from the ground is stated in pascals. */
+function levelTypeText(m: Pick<MessageListing, "levelType" | "fingerprint">): string | null {
+  const fp = m.fingerprint;
+  const kind = fp.edition === "grib2" ? fp.firstSurface?.surfaceType : undefined;
+  return kind === 100 || kind === 108 ? (m.levelType?.replace("(Pa)", "(hPa)") ?? null) : m.levelType;
+}
+
 /** A message in a group's Details: its level, forecast and member. */
-function cellLine(m: MessageListing): string {
-  return [levelPhrase(m), m.forecast, memberLabel(m), derivedLabel(m)].filter((x) => !!x).join(" · ") || "—";
+function cellLine(m: MessageListing, levels: ReadonlyMap<number, string>): string {
+  return [messageLevelText(m, levels), m.forecast, memberLabel(m), derivedLabel(m)].filter((x) => !!x).join(" · ") || "—";
 }
 
 /** The editor's list of a GRIB file (#1055). With `groups` (#2293), one row
- *  per group in the reader's order: a group of several messages names what
- *  it spans and draws its first message, and its Details list its
- *  messages; a group of one is the message's own row, as before groups.
- *  Without, every message in file order. A row that can be drawn is a
- *  button, one that cannot says why (#1525). A message's details hold every
- *  column of the message table the editor showed before, so nothing it
- *  showed is lost. */
+ *  per group in the reader's order, each in one style (owner decision on
+ *  #2293, question 8): the group's label, `Name · level type` or `Name ·
+ *  level`, over its short name and what it spans, `TMP · 31 levels · +24h`
+ *  or, for a group of one, `TMP · +24h`. A row draws its group's first
+ *  message, and its Details list its messages by number. Without groups,
+ *  every message in file order, named by its number. A row that can be
+ *  drawn is a button, one that cannot says why (#1525). A message's details
+ *  hold every column of the message table the editor showed before, so
+ *  nothing it showed is lost. */
 export function gribInventory(messages: MessageListing[], groups: MessageGroup[] | null = null): Inventory {
-  const rows = messageRows(messages);
+  const levels = groupLevelLabels(groups);
+  const rows = messageRows(messages, levels);
   const edition = messages[0]?.identification.edition;
   const count = messages.length === 1 ? "1 message" : `${messages.length} messages`;
   // `edition` is the API's closed union, "grib1" or "grib2".
@@ -7198,21 +7256,41 @@ export function gribInventory(messages: MessageListing[], groups: MessageGroup[]
     const members = g.cells.map((c) => c.message);
     const first = messages[byIndex.get(members[0]) ?? -1];
     const own = rows[byIndex.get(members[0]) ?? -1];
-    if (members.length === 1 || !first || !own) {
-      // A group of one is its message's row. One the reader did not group
-      // says why in its Details.
-      const details = g.notGrouped ? [...own.details, ["Not grouped", g.notGrouped] as [string, string]] : own.details;
-      return { ...own, details, group: { ordinal, messages: members } };
+    if (!first || !own) return { ...own, group: { ordinal, messages: members } };
+    if (members.length === 1) {
+      // A group of one: its message's Details, its number first, as a group
+      // of several lists its messages by number. One the reader did not
+      // group says why.
+      const details: InventoryRow["details"] = [
+        ["Message", `#${first.index}`],
+        ...own.details,
+        ...(g.notGrouped ? [["Not grouped", g.notGrouped] as const] : []),
+      ];
+      return {
+        ...own,
+        name: g.label,
+        // What the message's own row said beside its level and time stays:
+        // a spectral message drawn by its truncation (#2062) and a HEALPix
+        // grid drawn turned (#2103).
+        meta: [
+          first.abbreviation,
+          groupSpan(g),
+          first.countsDisagree != null ? "counts disagree" : null,
+          first.gridTurned != null ? "grid turned" : null,
+        ].filter((x) => !!x).join(" · "),
+        details,
+        group: { ordinal, messages: members },
+      };
     }
     const details: Array<[string, string]> = [
       ["Parameter", first.parameter ?? "—"],
       ["Short name", first.abbreviation ?? "—"],
       ["Units", first.units ?? "—"],
-      ["Level type", first.levelType ?? "—"],
+      ["Level type", levelTypeText(first) ?? "—"],
       ["Spans", groupSpan(g)],
       ...g.cells.map((c): [string, string] => {
         const m = messages[byIndex.get(c.message) ?? -1];
-        return [`#${c.message}`, m ? cellLine(m) : "—"];
+        return [`#${c.message}`, m ? cellLine(m, levels) : "—"];
       }),
     ];
     return {
@@ -7227,8 +7305,9 @@ export function gribInventory(messages: MessageListing[], groups: MessageGroup[]
   return { label, note: null, sections: [{ id: "messages", title: "Fields", rows: grouped }] };
 }
 
-/** One row per message, in file order: the list before groups (#1055). */
-function messageRows(messages: MessageListing[]): InventoryRow[] {
+/** One row per message, in file order: the list before groups (#1055). Each
+ *  level reads as `levels` words it, where it has the message. */
+function messageRows(messages: MessageListing[], levels: ReadonlyMap<number, string>): InventoryRow[] {
   const native = loadNative();
   const corner = (v: number | null | undefined) => (v != null ? formatCorner(v) : "—");
   return messages.map((m) => {
@@ -7238,8 +7317,8 @@ function messageRows(messages: MessageListing[]): InventoryRow[] {
       ["Parameter", m.parameter ?? "—"],
       ["Short name", m.abbreviation ?? "—"],
       ["Units", m.units ?? "—"],
-      ["Level", m.level ?? "—"],
-      ["Level type", m.levelType ?? "—"],
+      ["Level", levels.get(m.index) ?? m.level ?? "—"],
+      ["Level type", levelTypeText(m) ?? "—"],
       ["Reference time", m.referenceTime],
       ["Forecast", m.forecast ?? "—"],
     ];
@@ -7266,7 +7345,7 @@ function messageRows(messages: MessageListing[]): InventoryRow[] {
       name: `#${m.index}` + (named ? ` ${named}` : ""),
       meta: [
         m.abbreviation && m.parameter ? m.parameter : null,
-        levelPhrase(m),
+        messageLevelText(m, levels),
         m.forecast,
         memberLabel(m),
         derivedLabel(m),

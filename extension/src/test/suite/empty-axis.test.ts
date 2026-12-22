@@ -16,6 +16,7 @@ import * as path from "path";
 
 import { loadNative } from "../../native";
 import {
+  assertExports,
   assertNothingActs,
   extensionPath,
   isType,
@@ -38,15 +39,16 @@ const noCells = (m: Msg, index: number) =>
   m.type === "gridError" && m.messageIndex === index && m.nothingToDraw === true;
 
 /** The page shows `name`'s refusal as a plain status, with nothing drawn and
- *  no color bar, and Export PNG does not call it a failed render. */
+ *  no color bar, and Export PNG, disabled, does not call it a failed render
+ *  (#2309). */
 async function assertPlain(panel: RealPanel, name: string, what: string) {
   const state = await panel.drive([{ id: "export-png", click: true }]);
   assert.strictEqual(state.status, refusal(name), `${what}: the status says why, not Rendering…`);
   assert.ok(!state.status.includes("Error") && !state.status.includes("render failed"), state.status);
   assert.strictEqual(state.canvasPainted, false, `${what}: nothing is drawn`);
   assert.strictEqual(state.colorbarShown, false, `${what}: so there is no color bar`);
-  assert.ok(!state.exportStatus.includes("failed"), `${what}: ${state.exportStatus}`);
-  assert.ok(state.exportStatus.startsWith("Nothing to export"), `${what}: ${state.exportStatus}`);
+  assertExports(state, false, what);
+  assert.strictEqual(state.exportStatus, "", `${what}: a disabled Export PNG says nothing when pressed`);
   // Nothing that acts on a picture is offered either (#1426), but what leads
   // out of an empty axis is: the axis pickers, the Variable picker and
   // Compare, which may be what reached it.

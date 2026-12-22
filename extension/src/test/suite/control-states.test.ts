@@ -18,7 +18,7 @@ import * as os from "os";
 import * as path from "path";
 
 import { loadNative } from "../../native";
-import { type ControlFacts, controlStates } from "../../render-panel";
+import { type ControlFacts, controlStates, NOTHING_DRAWN_FOR_VIEW, NOTHING_DRAWN_TO_EXPORT } from "../../render-panel";
 import { extensionPath, goneMessagePanel, isType, type Msg, openEditor, openReal, provider, type RealPanel } from "./real-panel";
 import { withPageScript } from "./fake-webview";
 
@@ -30,6 +30,7 @@ function facts(over: Partial<ControlFacts> = {}): ControlFacts {
     noFieldNamed: false,
     nothingDrawn: false,
     noPicture: false,
+    nothingToExport: false,
     awaitingPick: false,
     messagesOffered: false,
     projection: "equirectangular",
@@ -167,6 +168,20 @@ suite("controlStates: one function decides which controls show (#1054)", () => {
       shows: [],
     });
     assert.deepStrictEqual(delta(facts(), facts({ lineAxes: false })), { hides: ["line-control"], shows: [] }, "a variable with no axis to plot along");
+  });
+
+  test("with nothing drawn to export, the exports and views stay on screen, disabled, saying why (#2309)", () => {
+    const ids = ["export-png", "export-csv", "copy-view", "save-view"];
+    const off = controlStates(facts({ nothingToExport: true }));
+    assert.deepStrictEqual(ids.map((id) => off[id]), [
+      { hidden: false, disabled: true, reason: NOTHING_DRAWN_TO_EXPORT },
+      { hidden: false, disabled: true, reason: NOTHING_DRAWN_TO_EXPORT },
+      { hidden: false, disabled: true, reason: NOTHING_DRAWN_FOR_VIEW },
+      { hidden: false, disabled: true, reason: NOTHING_DRAWN_FOR_VIEW },
+    ]);
+    const on = controlStates(facts());
+    assert.deepStrictEqual(ids.map((id) => on[id].disabled), [false, false, false, false], "usable once a field is drawn");
+    assert.deepStrictEqual(delta(facts(), facts({ nothingToExport: true })), { hides: [], shows: [] }, "and hide nothing");
   });
 
   test("a pick awaited puts away the axes, the steppers and Animate, and disables Play", () => {

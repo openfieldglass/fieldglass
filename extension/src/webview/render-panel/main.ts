@@ -672,6 +672,9 @@ function controlFacts() {
     noFieldNamed: namesNoField(),
     nothingDrawn: nothing,
     noPicture: !lastPayload && (nothing || mountAnswered),
+    // Before the first answer the picture is on its way, and an export
+    // pressed then waits for it (#2142), so that is not "nothing drawn".
+    nothingToExport: (!lastPayload && (nothing || mountAnswered)) || drawnNoCells,
     awaitingPick: !!SLICE && awaitingPick,
     // The editor picks a message from its list, not from a second picker
     // (#1055).
