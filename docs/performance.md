@@ -215,13 +215,13 @@ lost to the next regression.
 | `grib2-5.3-S/decode` | 16,380 | 4 | 18,586 | 18,782 | 1 | 18 | 475,038 | 3,892,231 | 5,347,451 | 2,293,760 | 2,293,760 |
 | `grib2-5.3-S/place` | 0 | — | 0 | 783 | 0 | 4 | 70 | 3,605 | 13,808 | — | — |
 | `grib2-5.40-L/open` | 0 | — | 403 | 757 | 7 | 5 | 3,040 | 6,513 | 27,194 | 1,835,008 | 1,835,008 |
-| `grib2-5.40-L/decode` | 65,160 | 4 | 14,681 | 14,851 | 1 | 359 | 1,889,658 | 29,909,533 | 40,498,649 | 4,128,768 | 4,128,768 |
+| `grib2-5.40-L/decode` | 65,160 | 4 | 14,681 | 14,851 | 1 | 395 | 1,889,658 | 29,217,840 | 39,562,719 | 4,128,768 | 4,128,768 |
 | `grib2-5.40-L/place` | 0 | — | 0 | 757 | 0 | 4 | 70 | 3,605 | 13,914 | — | — |
-| `grib2-5.40-L/codec` | 65,160 | — | — | — | — | 343 | 532,804 | 25,116,875 | 32,813,610 | — | — |
+| `grib2-5.40-L/codec` | 65,160 | — | — | — | — | 379 | 523,844 | 24,496,204 | 31,952,932 | — | — |
 | `grib2-5.40-S/open` | 0 | — | 403 | 757 | 7 | 5 | 3,040 | 6,513 | 27,194 | 1,835,008 | 1,835,008 |
-| `grib2-5.40-S/decode` | 16,380 | 4 | 6,278 | 6,448 | 1 | 298 | 475,038 | 10,406,506 | 13,937,238 | 2,490,368 | 2,490,368 |
+| `grib2-5.40-S/decode` | 16,380 | 4 | 6,278 | 6,448 | 1 | 319 | 475,038 | 10,243,560 | 13,726,822 | 2,490,368 | 2,490,368 |
 | `grib2-5.40-S/place` | 0 | — | 0 | 757 | 0 | 4 | 70 | 3,605 | 13,804 | — | — |
-| `grib2-5.40-S/codec` | 16,380 | — | — | — | — | 282 | 139,204 | 9,193,000 | 12,033,263 | — | — |
+| `grib2-5.40-S/codec` | 16,380 | — | — | — | — | 303 | 133,604 | 9,049,050 | 11,842,467 | — | — |
 | `grib2-5.41-L/open` | 0 | — | 424 | 755 | 7 | 5 | 3,040 | 6,511 | 27,370 | 2,031,616 | 2,031,616 |
 | `grib2-5.41-L/decode` | 65,160 | 4 | 80,490 | 80,658 | 1 | 25 | 1,898,632 | 11,608,071 | 16,979,814 | 3,932,160 | 3,932,160 |
 | `grib2-5.41-L/place` | 0 | — | 0 | 755 | 0 | 4 | 70 | 3,607 | 13,842 | — | — |
@@ -410,9 +410,9 @@ that the count does not change.
 | `grib2-5.3/decode` | 18 | 18 | holds |
 | `grib2-5.3/place` | 4 | 4 | holds |
 | `grib2-5.40/open` | 5 | 5 | holds |
-| `grib2-5.40/decode` | 298 | 359 | grows +61 |
+| `grib2-5.40/decode` | 319 | 395 | grows +76 |
 | `grib2-5.40/place` | 4 | 4 | holds |
-| `grib2-5.40/codec` | 282 | 343 | grows +61 |
+| `grib2-5.40/codec` | 303 | 379 | grows +76 |
 | `grib2-5.41/open` | 5 | 5 | holds |
 | `grib2-5.41/decode` | 25 | 25 | holds |
 | `grib2-5.41/place` | 4 | 4 | holds |
@@ -546,8 +546,8 @@ Instructions at `L` over `S`. Proportional work is a ratio of about 4
 | `grib2-5.0/render` | 1,614,650 | 6,238,717 | 3.86 |
 | `grib2-5.0/contours` | 3,941,846 | 15,213,996 | 3.86 |
 | `grib2-5.3/decode` | 3,892,231 | 14,807,880 | 3.80 |
-| `grib2-5.40/decode` | 10,406,506 | 29,909,533 | 2.87 |
-| `grib2-5.40/codec` | 9,193,000 | 25,116,875 | 2.73 |
+| `grib2-5.40/decode` | 10,243,560 | 29,217,840 | 2.85 |
+| `grib2-5.40/codec` | 9,049,050 | 24,496,204 | 2.71 |
 | `grib2-5.41/decode` | 3,100,862 | 11,608,071 | 3.74 |
 | `grib2-5.41/codec` | 1,545,833 | 5,496,422 | 3.56 |
 | `grib2-5.42/decode` | 2,481,126 | 9,808,298 | 3.95 |
@@ -581,8 +581,8 @@ the same bytes. What is left once the codec's ceiling is taken out.
 
 | Input | Decode | Codec alone | Outside the codec |
 |---|---:|---:|---:|
-| `grib2-5.40-L` | 29,909,533 | 25,116,875 | 16% |
-| `grib2-5.40-S` | 10,406,506 | 9,193,000 | 12% |
+| `grib2-5.40-L` | 29,217,840 | 24,496,204 | 16% |
+| `grib2-5.40-S` | 10,243,560 | 9,049,050 | 12% |
 | `grib2-5.41-L` | 11,608,071 | 5,496,422 | 53% |
 | `grib2-5.41-S` | 3,100,862 | 1,545,833 | 50% |
 | `grib2-5.42-L` | 9,808,298 | 5,071,913 | 48% |
@@ -701,10 +701,10 @@ moves a count does not also rewrite a README that ships to npm.
 | `grib2-5.200-S/decode` | 121,562 | 45,823 | 2.65 |
 | `grib2-5.3-L/decode` | 36,348,147 | 14,807,880 | 2.45 |
 | `grib2-5.3-S/decode` | 9,468,122 | 3,892,231 | 2.43 |
-| `grib2-5.40-L/decode` | 85,662,173 | 29,909,533 | 2.86 |
-| `grib2-5.40-L/codec` | 71,758,312 | 25,116,875 | 2.86 |
-| `grib2-5.40-S/decode` | 27,280,656 | 10,406,506 | 2.62 |
-| `grib2-5.40-S/codec` | 23,769,611 | 9,193,000 | 2.59 |
+| `grib2-5.40-L/decode` | 85,903,695 | 29,217,840 | 2.94 |
+| `grib2-5.40-L/codec` | 71,935,653 | 24,496,204 | 2.94 |
+| `grib2-5.40-S/decode` | 27,362,293 | 10,243,560 | 2.67 |
+| `grib2-5.40-S/codec` | 23,836,472 | 9,049,050 | 2.63 |
 | `grib2-5.41-L/decode` | 42,222,751 | 11,608,071 | 3.64 |
 | `grib2-5.41-L/codec` | 24,020,573 | 5,496,422 | 4.37 |
 | `grib2-5.41-S/decode` | 11,029,391 | 3,100,862 | 3.56 |
@@ -980,7 +980,7 @@ Resolved.
    instructions at `L` (5,249,124 against 23,764,511) and the whole decode 32%
    (9,788,554 against 30,573,243), because samples now scale straight into the
    output instead of passing through a byte buffer.
-4. **JPEG 2000's cost is the codec's.** 82–87% of a [5.40](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-40.shtml) decode's instructions
+4. **JPEG 2000's cost is the codec's.** 84–88% of a [5.40](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-40.shtml) decode's instructions
    are in `rust_j2k` 0.6.0, which also allocates more as the grid grows (303 → 379;
    0.5.0 made 282 → 343 for about 2.5% more instructions at `L`, and 0.4.0 made
    300 → 392 for the same instructions as 0.5.0, give or take 0.2%).
