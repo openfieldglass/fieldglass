@@ -802,6 +802,10 @@ fn every_committed_fixture_that_decodes_gives_no_fatal_finding() {
 /// The committed fixtures the reader refuses, as the directory walk names
 /// them, sorted.
 const REFUSED_FIXTURES: &[&str] = &[
+    // Its decoy section 0 is skipped only by a session, which starts the
+    // reader where detection found the message (#2265); a reader handed the
+    // whole file stops at the decoy.
+    "../fieldglass/tests/fixtures/decoy_then_grib2.grib2",
     "../fieldglass/tests/fixtures/error_classes.grib2",
     "tests/fixtures/healpix_n4_ring_refused.grib2",
     "tests/fixtures/spectral_complex_t63_data_short.grib2",
