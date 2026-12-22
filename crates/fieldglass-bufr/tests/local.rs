@@ -1105,6 +1105,38 @@ fn a_local_table_this_reader_lacks_is_named() {
     assert_eq!(entries(&reader, 0, 0)[0].value(), &Value::Number(5000.0));
 }
 
+/// Messages of different centers that share a list share its expansion,
+/// and a refusal of it still names each message's own local table.
+#[test]
+fn a_shared_lists_refusal_names_each_local_table() {
+    let cases = [(78, 0, 9), (78, 999, 8), (254, 0, 1)];
+    let parts: Vec<_> = cases
+        .iter()
+        .map(|&(centre, sub_centre, version)| {
+            message(
+                centre,
+                sub_centre,
+                version,
+                0,
+                &[363255],
+                1,
+                &Bits::default(),
+            )
+        })
+        .collect();
+    let reader = open(&parts);
+    for (index, (centre, sub_centre, version)) in cases.into_iter().enumerate() {
+        let error = reader.expanded_descriptors(index).unwrap_err().to_string();
+        let expected =
+            format!("no local table version {version} of center {centre}, sub-center {sub_centre}");
+        assert!(error.contains(&expected), "{error}");
+        assert!(
+            error.contains("363255") || error.contains("3 63 255"),
+            "{error}"
+        );
+    }
+}
+
 // ---- empty sequences under replication (#2243) -----------------------------
 
 /// `message`, with section 3's compressed flag set.
@@ -1289,8 +1321,8 @@ fn expanded_descriptors_returns_the_scans_refusal_at_once() {
 
 /// A message refused before the scan expands it, here because a tables
 /// message of its run can't be read, still has a list `expanded_descriptors`
-/// expands: the same tree. Each call has a budget of its own, and past it
-/// returns the message's refusal.
+/// expands: the same tree. It spends what the scan left of the file's
+/// budget, and past it returns the message's refusal.
 #[test]
 fn expanded_descriptors_is_bounded_when_the_scan_did_not_expand() {
     let mut broken = tables_message(&[VALID], &[]);
@@ -1314,6 +1346,134 @@ fn expanded_descriptors_is_bounded_when_the_scan_did_not_expand() {
         error.to_string().contains("tables message 1 can't be read"),
         "{error}"
     );
+}
+
+// ---- one expansion per distinct list (#2289) --------------------------------
+
+/// 3 63 000 to 3 63 010 each naming the next four times, and 3 63 011 with
+/// no members: 3 63 000 takes about 5.6 million visits to expand, well
+/// inside the scan's budget, and holds nothing.
+fn costly_empty_sequence() -> Vec<u8> {
+    let names: Vec<String> = (0..=11).map(|k| format!("3630{k:02}")).collect();
+    let mut sequences: Vec<(&str, Vec<&str>)> = (0..11)
+        .map(|k| (names[k].as_str(), vec![names[k + 1].as_str(); 4]))
+        .collect();
+    sequences.push((names[11].as_str(), vec![]));
+    let sequences: Vec<(&str, &[&str])> =
+        sequences.iter().map(|(n, m)| (*n, m.as_slice())).collect();
+    tables_message(&[VALID], &sequences)
+}
+
+/// How many messages the tests below give one list.
+const SHARING: usize = 20;
+
+/// `SHARING` messages name two lists that are costly to expand, together
+/// two thirds of the scan's budget. The scan expands each once, and every
+/// later read of every message shares one expansion of its list: listing,
+/// reading every subset, and reading one subset each cost about one
+/// expansion of each in all, not one per message per call. Each list is
+/// expanded again within a budget of its own, not what the scan left,
+/// which is less than one of them costs.
+#[test]
+fn messages_sharing_a_costly_list_expand_it_once() {
+    let mut parts = vec![costly_empty_sequence()];
+    for index in 0..SHARING {
+        let (list, bits): (&[u32], _) = if index % 2 == 0 {
+            (&[363000, 63000], Bits::default().put(1234, 16))
+        } else {
+            (
+                &[363000, 63000, 63000],
+                Bits::default().put(1234, 16).put(1234, 16),
+            )
+        };
+        parts.push(message(7, 3, 0, 2, list, 1, &bits));
+    }
+    let bytes = parts.concat();
+    let start = Instant::now();
+    let reader = BufrReader::from_bytes(bytes).unwrap();
+    let open = start.elapsed();
+    assert!(reader.messages().iter().all(|m| m.refusal().is_none()));
+
+    let start = Instant::now();
+    for index in 1..=SHARING {
+        let expansion = reader.expanded_descriptors(index).unwrap();
+        let elements = 1 + (index + 1) % 2;
+        assert_eq!(expansion.nodes().len(), elements, "message {index}");
+        let mut read = 0;
+        reader
+            .each_subset(index, |_, subset| {
+                assert_eq!(subset.entries().len(), elements);
+                read += 1;
+                std::ops::ControlFlow::Continue(())
+            })
+            .unwrap();
+        assert_eq!(read, 1);
+        assert!((number(&reader, index) - 113.4).abs() < 1e-9);
+    }
+    let reads = start.elapsed();
+    // Master expanded the list again on each of the 3 x SHARING calls.
+    assert!(
+        reads < open * 4,
+        "the reads took {reads:?}, opening {open:?}"
+    );
+}
+
+/// Messages a hostile list puts past the file's budget are refused once,
+/// by the scan, and every read of each returns that refusal at once.
+#[test]
+fn messages_sharing_a_list_past_the_budget_are_refused_at_once() {
+    let mut parts = vec![empty_sequence_tree()];
+    for _ in 0..SHARING {
+        parts.push(message(7, 3, 0, 2, &[363000], 1, &Bits::default()));
+    }
+    let reader = open(&parts);
+    let scan = format!(
+        "opening the file takes more than {MAX_SCAN_DESCRIPTORS} descriptor visits to expand its descriptor lists and read its tables messages, this reader's limit"
+    );
+    at_once("every read", || {
+        for index in 1..=SHARING {
+            let listed = reader.message(index).unwrap().refusal().expect("refused");
+            assert_eq!(listed.reason(), scan);
+            let error = reader.expanded_descriptors(index).unwrap_err();
+            assert!(error.to_string().contains(&scan), "{error}");
+            let error = reader.subset(index, 0).unwrap_err();
+            assert!(error.to_string().contains(&scan), "{error}");
+        }
+    });
+}
+
+/// Messages the scan didn't expand, because a tables message of their run
+/// can't be read, share what the scan left of the file's budget: the first
+/// `expanded_descriptors` of a hostile list spends it and returns the
+/// message's refusal, and every later call returns it at once, for that
+/// list and for the other lists, each the hostile one and a few elements
+/// more.
+#[test]
+fn messages_the_scan_did_not_expand_share_what_it_left() {
+    let mut broken = tables_message(&[VALID], &[]);
+    let end = broken.len() - 1;
+    broken[end] = b'8';
+    let mut parts = vec![empty_sequence_tree(), broken, tables_message(&[VALID], &[])];
+    for index in 0..SHARING {
+        let mut list = vec![363000];
+        list.extend(std::iter::repeat_n(63000, index / 2));
+        parts.push(message(7, 3, 0, 2, &list, 1, &Bits::default()));
+    }
+    let reader = open(&parts);
+    let error = reader.expanded_descriptors(3).unwrap_err();
+    assert!(
+        error.to_string().contains("tables message 1 can't be read"),
+        "{error}"
+    );
+    at_once("the later calls", || {
+        for index in 3..3 + SHARING {
+            let error = reader.expanded_descriptors(index).unwrap_err();
+            assert!(
+                error.to_string().contains("tables message 1 can't be read"),
+                "{error}"
+            );
+        }
+    });
 }
 
 /// The bytes of the fuzz seed `empty_sequence.bufr`, under both

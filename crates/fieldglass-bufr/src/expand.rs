@@ -28,7 +28,10 @@ pub const MAX_EXPANDED_DESCRIPTORS: u64 = 1 << 20;
 /// 11). Each distinct list is expanded once for the tables it is read with.
 /// A file's own tables can define sequences that expand to far more than
 /// their size, so the work is bounded for the whole file; a message the
-/// scan reaches after the budget is spent is refused as unsupported.
+/// scan reaches after the budget is spent is refused as unsupported. What
+/// the scan leaves is what expanding the lists it didn't expand may spend
+/// later, in all (see
+/// [`BufrReader::expanded_descriptors`](crate::BufrReader::expanded_descriptors)).
 ///
 /// The limit may rise in a later release, never fall: a file read today
 /// stays readable.

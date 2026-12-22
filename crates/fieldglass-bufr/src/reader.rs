@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::ops::ControlFlow;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use fieldglass_core::bytes::{FileCursor, find_forward, read_at, read_head};
 use fieldglass_core::{ByteRange, ByteSource, FieldglassError, FieldglassErrorLocation};
@@ -49,6 +49,35 @@ pub struct BufrReader<S = Vec<u8>> {
     /// What the first read of one of each message's subsets found
     /// (ADR-0020 decision 5).
     walked: Vec<OnceLock<Walked>>,
+    /// Each message's descriptor list, as an index into `lists`, when its
+    /// tables can be looked up.
+    list_of: Vec<Option<usize>>,
+    /// Each distinct descriptor list, by the tables it is read with.
+    lists: Vec<List>,
+    /// What the scan left of [`MAX_SCAN_DESCRIPTORS`], for expanding the
+    /// lists it didn't expand.
+    left: Mutex<u64>,
+}
+
+/// One distinct descriptor list, read with one set of tables, which the
+/// messages naming it share.
+#[derive(Debug)]
+struct List {
+    /// Whether the scan expanded it, against the file's budget.
+    scanned: bool,
+    /// What the first read that asked for its expansion found.
+    expansion: OnceLock<Expanded>,
+}
+
+/// What expanding a list after the scan found.
+#[derive(Debug)]
+enum Expanded {
+    Done(Expansion),
+    /// Refused, with [`LOCAL_TABLE`] standing for the local table each
+    /// message names.
+    Refused(Refusal),
+    /// The budget ran out.
+    Spent,
 }
 
 /// What the first walk of a message's section 4 found.
@@ -111,12 +140,27 @@ impl<S: ByteSource> BufrReader<S> {
     /// Every `BUFR` found is listed, readable or not. A source with none
     /// opens with no messages. The only error is one the source returns.
     pub fn from_source(source: S) -> Result<Self, FieldglassError> {
-        let messages = scan(&source)?;
+        let Scanned {
+            messages,
+            list_of,
+            scanned,
+            left,
+        } = scan(&source)?;
         let walked = messages.iter().map(|_| OnceLock::new()).collect();
+        let lists = scanned
+            .into_iter()
+            .map(|scanned| List {
+                scanned,
+                expansion: OnceLock::new(),
+            })
+            .collect();
         Ok(Self {
             source,
             messages,
             walked,
+            list_of,
+            lists,
+            left: Mutex::new(left),
         })
     }
 
@@ -157,9 +201,13 @@ impl<S: ByteSource> BufrReader<S> {
     /// doesn't complete, or a size past [`MAX_NESTING`](crate::MAX_NESTING) or
     /// [`MAX_EXPANDED_DESCRIPTORS`](crate::MAX_EXPANDED_DESCRIPTORS). A
     /// message the scan refused for [`MAX_SCAN_DESCRIPTORS`] fails with that
-    /// refusal, without being expanded again, and each call visits at most
-    /// [`MAX_SCAN_DESCRIPTORS`] descriptors, Table D sequences included, as
-    /// many as the scan could have spent on the message.
+    /// refusal, without being expanded again. Otherwise a list the scan
+    /// expanded is expanded again within [`MAX_SCAN_DESCRIPTORS`] visits,
+    /// Table D sequences included, which is no less than the scan gave it.
+    /// A list the scan didn't expand, such as one of a message refused
+    /// before the scan reached its descriptors, spends what the scan left
+    /// of that budget, which every such list shares; past it, the call
+    /// fails with the message's refusal.
     ///
     /// A message whose list expands may still be refused: an element its
     /// tables don't define, an element its tables or operators make wider
@@ -167,7 +215,10 @@ impl<S: ByteSource> BufrReader<S> {
     /// expansion is returned, and [`Message::refusal`] says why it can't be
     /// decoded.
     ///
-    /// The expansion is worked out again on each call.
+    /// The expansion is worked out on the first call for a message's list
+    /// and tables, from this or from [`subset`](Self::subset) and
+    /// [`each_subset`](Self::each_subset), and kept, so the messages that
+    /// share a list expand it once. Each call returns a copy.
     pub fn expanded_descriptors(&self, index: usize) -> Result<Expansion, FieldglassError> {
         let message = self.message(index)?;
         let located = |e: FieldglassError| {
@@ -186,7 +237,9 @@ impl<S: ByteSource> BufrReader<S> {
         let Some(lookup) = lookup(identification, message.file_tables.as_deref()) else {
             return Err(located(master_table_refusal(identification).to_error()));
         };
-        expand_listed(message, descriptors, lookup).map_err(|refusal| located(refusal.to_error()))
+        self.expansion(index, identification, descriptors, lookup)
+            .cloned()
+            .map_err(|refusal| located(refusal.to_error()))
     }
 
     /// Subset `subset` of message `index`, counting both from 0: one
@@ -325,7 +378,8 @@ impl<S: ByteSource> BufrReader<S> {
                 "section 3 was not read".into(),
             )));
         };
-        let expansion = expand_listed(message, descriptors, lookup)
+        let expansion = self
+            .expansion(index, identification, descriptors, lookup)
             .map_err(|refusal| located(refusal.to_error()))?;
         Ok(Prepared {
             index,
@@ -338,6 +392,73 @@ impl<S: ByteSource> BufrReader<S> {
             data: ByteRange::new(data.start + 4, data.len.saturating_sub(4)),
         })
     }
+
+    /// Message `index`'s `descriptors` expanded with `lookup`, after the
+    /// scan: worked out on the first call for its list and tables, and
+    /// kept, so the messages that share a list share one expansion.
+    ///
+    /// A message the scan refused for its budget is refused so again at
+    /// once, since its expansion may be one that takes far longer than a
+    /// scan would spend on it. A list the scan expanded is expanded once
+    /// more, within a budget of its own, [`MAX_SCAN_DESCRIPTORS`] visits,
+    /// which is no less than the scan gave it. A list the scan didn't
+    /// expand spends what the scan left of that budget, which every such
+    /// list shares. Past either, the message's refusal is returned, which
+    /// the scan must have listed for a list it expanded, or the scan's
+    /// refusal when it listed none.
+    fn expansion(
+        &self,
+        index: usize,
+        identification: &Identification,
+        descriptors: &[Descriptor],
+        lookup: Lookup<'_>,
+    ) -> Result<&Expansion, Refusal> {
+        let message = &self.messages[index];
+        let spent = expand::scan_budget_spent();
+        if message.refusal.as_ref() == Some(&spent) {
+            return Err(spent);
+        }
+        // Every message with an identification, descriptors and tables to
+        // look them up in has a list.
+        let Some(list) = self.list_of[index].map(|list| &self.lists[list]) else {
+            return Err(Refusal::malformed("section 3 was not read"));
+        };
+        let expanded = list.expansion.get_or_init(|| {
+            // The refusal is worked out once for the list, and names each
+            // message's own local table.
+            let mut lookup = lookup;
+            lookup.origin = Origin::Deferred;
+            let expand = |budget: &mut u64| match expand::expand(descriptors, lookup, budget) {
+                Ok((expansion, _)) => Expanded::Done(expansion),
+                Err(_) if *budget == 0 => Expanded::Spent,
+                Err(refusal) => Expanded::Refused(refusal),
+            };
+            if list.scanned {
+                let mut budget = MAX_SCAN_DESCRIPTORS;
+                expand(&mut budget)
+            } else {
+                let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+                expand(&mut left)
+            }
+        });
+        match expanded {
+            Expanded::Done(expansion) => Ok(expansion),
+            Expanded::Refused(refusal) => Err(named(refusal.clone(), identification)),
+            Expanded::Spent => Err(message.refusal.clone().unwrap_or(spent)),
+        }
+    }
+}
+
+/// `refusal`, worked out with [`Origin::Deferred`], naming the local table
+/// `identification` names.
+fn named(mut refusal: Refusal, identification: &Identification) -> Refusal {
+    let named = Origin::text(
+        identification.centre,
+        identification.sub_centre,
+        identification.local_table_version,
+    );
+    refusal.reason = refusal.reason.replace(LOCAL_TABLE, &named);
+    refusal
 }
 
 /// What [`BufrReader::prepare`] found: a message whose subsets can be read.
@@ -345,7 +466,7 @@ struct Prepared<'t> {
     index: usize,
     offset: u64,
     lookup: Lookup<'t>,
-    expansion: Expansion,
+    expansion: &'t Expansion,
     compressed: bool,
     count: usize,
     /// Section 4's data, after its header.
@@ -364,12 +485,12 @@ impl Prepared<'_> {
         if self.compressed {
             Walked::Compressed(check_compressed(
                 bytes,
-                &self.expansion,
+                self.expansion,
                 self.lookup,
                 self.count,
             ))
         } else {
-            Walked::Uncompressed(find_starts(bytes, &self.expansion, self.lookup, self.count))
+            Walked::Uncompressed(find_starts(bytes, self.expansion, self.lookup, self.count))
         }
     }
 
@@ -392,7 +513,7 @@ impl Prepared<'_> {
         // Each subset before this one walks as far.
         let spent = shared.walk.saturating_mul(subset as u64);
         Decoder::new(bytes, 0, layout, self.lookup, spent)
-            .subset::<true>(&self.expansion)
+            .subset::<true>(self.expansion)
             .map_err(|refusal| self.located(subset_error(subset, &refusal.reason, &refusal)))
     }
 
@@ -434,7 +555,7 @@ impl Prepared<'_> {
     ) -> Result<Subset, FieldglassError> {
         let spent = starts.at.get(subset).map_or(0, |&(_, spent)| spent);
         Decoder::new(bytes, at, Layout::Uncompressed, self.lookup, spent)
-            .subset::<true>(&self.expansion)
+            .subset::<true>(self.expansion)
             .map_err(|refusal| self.located(subset_error(subset, &refusal.reason, &refusal)))
     }
 }
@@ -493,30 +614,51 @@ fn subset_error(subset: usize, reason: &str, refusal: &Refusal) -> FieldglassErr
     refusal.to_error()
 }
 
-/// Every message in `source`, in order.
-fn scan<S: ByteSource + ?Sized>(source: &S) -> Result<Vec<Message>, FieldglassError> {
+/// What the scan found.
+struct Scanned {
+    /// Every message, in order.
+    messages: Vec<Message>,
+    /// Each message's descriptor list, as an index into `scanned`.
+    list_of: Vec<Option<usize>>,
+    /// Each distinct list: whether the scan expanded it.
+    scanned: Vec<bool>,
+    /// What the scan left of [`MAX_SCAN_DESCRIPTORS`].
+    left: u64,
+}
+
+/// Every message in `source`, in order, and the distinct lists they name.
+fn scan<S: ByteSource + ?Sized>(source: &S) -> Result<Scanned, FieldglassError> {
     let mut messages = Vec::new();
+    let mut list_of = Vec::new();
     let mut scan = Scan::default();
     let mut from = 0u64;
     while let Some(offset) = find_forward(source, from, 4, |w| w == b"BUFR")? {
         let (mut message, next) = read_message(source, offset, messages.len())?;
         scan.content(source, &mut message)?;
+        list_of.push(scan.list_of(&message));
         messages.push(message);
         from = next;
     }
-    Ok(messages)
+    Ok(Scanned {
+        messages,
+        list_of,
+        scanned: scan.checked.iter().map(Option::is_some).collect(),
+        left: scan.budget,
+    })
 }
 
 /// What the scan carries from one message to the next.
 struct Scan {
-    expanded: Expanded,
+    /// Each distinct list, by its tables, as an index into `checked`.
+    lists: Lists,
+    /// What the scan's expansion of each distinct list found, when it
+    /// expanded it: the refusal, if there is one.
+    checked: Vec<Option<Option<Refusal>>>,
     /// The run of DX tables messages being read, while the messages are
     /// DX tables messages.
     run: Option<Run>,
-    /// The tables of the latest run that ended, and its number among the
-    /// runs, which the cache keys on.
-    tables: Option<(Arc<FileTables>, usize)>,
-    runs: usize,
+    /// The tables of the latest run that ended.
+    tables: Option<Arc<FileTables>>,
     /// What the scan may still visit, of [`MAX_SCAN_DESCRIPTORS`].
     budget: u64,
 }
@@ -524,10 +666,10 @@ struct Scan {
 impl Default for Scan {
     fn default() -> Self {
         Self {
-            expanded: Expanded::default(),
+            lists: Lists::default(),
+            checked: Vec::new(),
             run: None,
             tables: None,
-            runs: 0,
             budget: MAX_SCAN_DESCRIPTORS,
         }
     }
@@ -538,9 +680,35 @@ impl Scan {
     /// BUFRLIB clears its tables when a run starts.
     fn close(&mut self) {
         if let Some(run) = self.run.take() {
-            self.runs += 1;
-            self.tables = Some((Arc::new(run.tables()), self.runs));
+            self.tables = Some(Arc::new(run.tables()));
         }
+    }
+
+    /// The index of `descriptors` read with `lookup`'s tables among the
+    /// distinct lists, which is added when it is new.
+    fn list(&mut self, lookup: &Lookup<'_>, descriptors: &[Descriptor]) -> usize {
+        let key = (
+            lookup.version,
+            lookup.local.map(|local| std::ptr::from_ref(local) as usize),
+            lookup.file.map(|file| std::ptr::from_ref(file) as usize),
+        );
+        let lists = self.lists.entry(key).or_default();
+        if let Some(&list) = lists.get(descriptors) {
+            return list;
+        }
+        let list = self.checked.len();
+        self.checked.push(None);
+        lists.insert(descriptors.to_vec(), list);
+        list
+    }
+
+    /// The list `message` names, read with its tables, when they can be
+    /// looked up: the one [`BufrReader::expansion`] expands.
+    fn list_of(&mut self, message: &Message) -> Option<usize> {
+        let identification = message.identification.as_ref()?;
+        let descriptors = message.description.as_ref()?.descriptors()?;
+        let lookup = lookup(identification, message.file_tables.as_deref())?;
+        Some(self.list(&lookup, descriptors))
     }
 
     /// What a message whose sections were read shows: whether anything in
@@ -629,8 +797,8 @@ impl Scan {
             return Ok(());
         }
         let file = self.tables.as_ref();
-        message.file_tables = file.map(|(tables, _)| Arc::clone(tables));
-        if let Some((tables, _)) = file
+        message.file_tables = file.map(Arc::clone);
+        if let Some(tables) = file
             && let Some(refused) = tables.refused
         {
             let (first, last) = tables.messages;
@@ -646,56 +814,17 @@ impl Scan {
         // The refusal is worked out once for the tables, and names the
         // message's own local table.
         lookup.origin = Origin::Deferred;
-        let key = (
-            lookup.version,
-            lookup.local.map(|local| std::ptr::from_ref(local) as usize),
-            file.map(|&(_, run)| run),
-        );
-        let lists = self.expanded.entry(key).or_default();
-        let refusal = match lists.get(descriptors) {
+        let list = self.list(&lookup, descriptors);
+        let refusal = match &self.checked[list] {
             Some(refusal) => refusal.clone(),
             None => {
                 let refusal = expand::check(descriptors, lookup, &mut self.budget);
-                lists.insert(descriptors.to_vec(), refusal.clone());
+                self.checked[list] = Some(refusal.clone());
                 refusal
             }
         };
-        let named = Origin::text(
-            identification.centre,
-            identification.sub_centre,
-            identification.local_table_version,
-        );
-        message.refusal = refusal.map(|mut refusal| {
-            refusal.reason = refusal.reason.replace(LOCAL_TABLE, &named);
-            refusal
-        });
+        message.refusal = refusal.map(|refusal| named(refusal, &identification));
         Ok(())
-    }
-}
-
-/// Expand `message`'s `descriptors` with `lookup` again, after the scan.
-///
-/// A message the scan refused for its budget is refused so again at once,
-/// since its expansion may be one that takes far longer than a scan would
-/// spend on it. Any other expansion is bounded by a budget of its own,
-/// [`MAX_SCAN_DESCRIPTORS`] visits, which is no less than the scan gave it,
-/// so a list the scan expanded expands again. Past that bound, the message's
-/// refusal is returned, which the scan must have listed, or the scan's
-/// refusal when it listed none.
-fn expand_listed(
-    message: &Message,
-    descriptors: &[Descriptor],
-    lookup: Lookup<'_>,
-) -> Result<Expansion, Refusal> {
-    let spent = expand::scan_budget_spent();
-    if message.refusal.as_ref() == Some(&spent) {
-        return Err(spent);
-    }
-    let mut budget = MAX_SCAN_DESCRIPTORS;
-    match expand::expand(descriptors, lookup, &mut budget) {
-        Ok((expansion, _)) => Ok(expansion),
-        Err(_) if budget == 0 => Err(message.refusal.clone().unwrap_or(spent)),
-        Err(refusal) => Err(refusal),
     }
 }
 
@@ -1090,12 +1219,13 @@ fn identification(s: &[u8], edition: u8) -> Identification {
     }
 }
 
-/// What expanding a descriptor list found, by the tables it was read with
-/// (the master table version used, the bundled local table by address, and
-/// the run of the file's tables) and then the list, kept for the scan: a
-/// file's messages mostly share one list, so it is walked once.
-type Expanded =
-    HashMap<(u8, Option<usize>, Option<usize>), HashMap<Vec<Descriptor>, Option<Refusal>>>;
+/// The distinct descriptor lists, by the tables they are read with (the
+/// master table version used, the bundled local table and the file's
+/// tables, by address) and then the list: a file's messages mostly share
+/// one list, so it is walked once. Each file's tables are held by the
+/// messages that read with them, which outlive the scan, so no address is
+/// reused while this is kept.
+type Lists = HashMap<(u8, Option<usize>, Option<usize>), HashMap<Vec<Descriptor>, usize>>;
 
 fn master_table_refusal(identification: &Identification) -> Refusal {
     Refusal::unsupported(format!(
