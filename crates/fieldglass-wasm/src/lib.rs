@@ -498,7 +498,10 @@ fn closed(what: &str) -> JsValue {
 /// `fatal` finding. The decodes have a budget of 64 points for each byte of
 /// `bytes`, and at least 67,108,864 (#2267): at the first field past it, a
 /// `fieldglass.grib2.validation-budget` finding says decoding stopped there,
-/// and no later field's values are decoded. Bytes that hold no edition-2
+/// and no later field's values are decoded. A constant field counts at
+/// nothing. That finding is not `fatal`, and it means the validation is
+/// incomplete: the result is clean only when it holds no `fatal` finding and
+/// no `fieldglass.grib2.validation-budget` finding. Bytes that hold no edition-2
 /// message give a finding for the bytes outside any message, and one for
 /// each GRIB header of another edition there. The Node addon's `validateGrib2`, and
 /// `validateGrib2Async` beside it.

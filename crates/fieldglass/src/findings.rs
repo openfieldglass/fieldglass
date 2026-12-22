@@ -321,9 +321,15 @@ impl Finding {
 /// 67,108,864, one field of the most a session decodes. The fields are
 /// decoded in turn while they fit it, and at the first that does not, a
 /// `fieldglass.grib2.validation-budget` finding at its section 7 says that
-/// decoding stopped there; no later field's values are decoded. A file of
-/// real data stays far under it. `Grib2Reader::validate` in
-/// `fieldglass-grib2` says how a field is counted.
+/// decoding stopped there; no later field's values are decoded. A constant
+/// field, one value at every point, is checked without its values and counts
+/// at nothing, but a file of many fields that are not constant can still
+/// reach the budget. `Grib2Reader::validate` in `fieldglass-grib2` says how a
+/// field is counted.
+///
+/// That finding is not `fatal`, and it means the validation is incomplete:
+/// the result is clean only when it holds no `fatal` finding and no
+/// `fieldglass.grib2.validation-budget` finding.
 ///
 /// # Errors
 ///

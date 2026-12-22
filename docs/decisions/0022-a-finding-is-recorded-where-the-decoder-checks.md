@@ -266,7 +266,11 @@ most points a field may hold is about 190 bytes, so a 1.5 KB file took 2.8 s.
 Its decodes stop at a budget sized by the file, 64 points for each byte and at
 least one field of that most, and a `fieldglass.grib2.validation-budget`
 finding names the field where they stopped (owner decision on #2267,
-2026-12-17). A host that runs it off its thread can cancel it between fields.
+2026-12-17). The finding is not fatal, and a validation that gives it is
+incomplete. A constant field is checked without its values and counts at
+nothing, so a file of mostly constant fields, such as a forecast of
+lightning, is checked whole. A host that runs it off its thread can cancel it
+between fields.
 
 ### 7. How a repair can't be missed
 

@@ -1183,7 +1183,9 @@ pub fn project_points_overlay_async<'env>(
 /// `validateGrib2`, run on a libuv pool thread (#2267). The bytes are copied
 /// when it is called. Resolves to what `validateGrib2` returns, and rejects
 /// with what it throws; an abort stops the validation between one field and
-/// the next, or inside a decode. See `AsyncOptions` for `signal`.
+/// the next, or inside a decode. As with `validateGrib2`, a
+/// `fieldglass.grib2.validation-budget` finding means the validation is
+/// incomplete. See `AsyncOptions` for `signal`.
 #[napi(
     js_name = "validateGrib2Async",
     ts_args_type = "bytes: Uint8Array, asyncOptions?: AsyncOptions | null",

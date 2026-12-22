@@ -504,7 +504,8 @@ impl Handle {
 /// `validateGrib2` as a promise (#2267); see `AsyncOptions`. `bytes` is
 /// copied when it is called. A module function, so there is no handle to
 /// close: the call settles with its findings, or with what `validateGrib2`
-/// throws.
+/// throws. As with `validateGrib2`, a `fieldglass.grib2.validation-budget`
+/// finding means the validation is incomplete.
 #[wasm_bindgen(js_name = validateGrib2Async, unchecked_return_type = "Promise<Finding[]>")]
 pub fn validate_grib2_async(
     #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
