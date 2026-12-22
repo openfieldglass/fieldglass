@@ -34,6 +34,10 @@ use crate::error::Error;
 /// allocating the file again costs the same as the copy a host would make
 /// itself.
 ///
+/// The messages are those [`Session::open`](crate::Session::open) lists for
+/// the same bytes: after bytes detection skips as a repair, the scan starts
+/// at the message it found (#2265).
+///
 /// The file is re-indexed to find the octet, which is why this takes bytes
 /// rather than hanging off an open [`Session`](crate::Session): a session is a
 /// read-only view, and an edit that invalidated it would have to say so. Bytes
@@ -48,7 +52,11 @@ pub fn with_p1_octet(bytes: &[u8], index: u32, value: u32) -> Result<Vec<u8>, Er
     let octet = u8::try_from(value).map_err(|_| {
         Error::invalid_option(format!("`P1` is one octet, so 0..=255; {value} was given"))
     })?;
-    let reader = fieldglass_grib1::Grib1Reader::from_bytes(bytes.to_vec())?;
+    // From where a session's reader starts (#2265), so the edit indexes the
+    // messages a session opened over the same bytes lists.
+    let detection = fieldglass_core::detection_from_bytes(bytes);
+    let start = crate::session::scan_start(&detection, fieldglass_core::Format::Grib1);
+    let reader = fieldglass_grib1::Grib1Reader::from_source_starting_at(bytes.to_vec(), start)?;
     let count = u32::try_from(reader.messages().len()).unwrap_or(u32::MAX);
     let message = reader
         .messages()

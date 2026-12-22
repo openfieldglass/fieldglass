@@ -1141,6 +1141,23 @@ fn detect_source(source: &Bytes) -> Result<fieldglass_core::Detection, Error> {
     Ok(fieldglass_core::detection_from_source(source)?)
 }
 
+/// Where a GRIB or BUFR reader of `format` starts its scan, by `detection`:
+/// where the message detection found as a repair starts, when it found one
+/// of that format (#2265), and otherwise byte 0.
+///
+/// Every place in this crate that builds a GRIB or BUFR reader over a whole
+/// file starts it here, so none stops at a `GRIB` or `BUFR` among the bytes
+/// detection skipped: the session readers and `grib1::with_p1_octet` (not
+/// linked: it is behind the `grib1` feature).
+#[cfg(any(feature = "grib1", feature = "grib2", feature = "bufr"))]
+pub(crate) fn scan_start(detection: &fieldglass_core::Detection, format: CoreFormat) -> u64 {
+    if detection.format() == format {
+        detection.message_start().unwrap_or(0)
+    } else {
+        0
+    }
+}
+
 /// One slice's placement: the grid, its storage order, and its raster shape.
 ///
 /// What [`Session::place_slice`] hands back, and what
@@ -3312,7 +3329,7 @@ impl Session {
             CoreFormat::Grib1 => Reader::Grib1(Box::new(
                 fieldglass_grib1::Grib1Reader::from_source_starting_at(
                     source,
-                    detection.message_start().unwrap_or(0),
+                    scan_start(&detection, CoreFormat::Grib1),
                 )?,
             )),
             #[cfg(not(feature = "grib1"))]
@@ -3326,7 +3343,7 @@ impl Session {
             CoreFormat::Grib2 => Reader::Grib2(Box::new(
                 fieldglass_grib2::Grib2Reader::from_source_starting_at(
                     source,
-                    detection.message_start().unwrap_or(0),
+                    scan_start(&detection, CoreFormat::Grib2),
                 )?,
             )),
             #[cfg(not(feature = "grib2"))]
@@ -3375,7 +3392,7 @@ impl Session {
             CoreFormat::Bufr => Reader::Bufr(Box::new(
                 fieldglass_bufr::BufrReader::from_source_starting_at(
                     source,
-                    detection.message_start().unwrap_or(0),
+                    scan_start(&detection, CoreFormat::Bufr),
                 )?,
             )),
             #[cfg(not(feature = "bufr"))]

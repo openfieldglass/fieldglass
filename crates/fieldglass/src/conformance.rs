@@ -2632,6 +2632,8 @@ pub fn cases() -> Vec<Case> {
 /// both as a repair (#2245), and every host's reader starts at the message,
 /// so each opens as its bare message does, with the one repair listed first
 /// in its findings. Built by `tools/build_decoy_section_0_fixtures.py`.
+/// The BUFR cases are `bufr/decoy_section_0/*`, the GRIB ones
+/// `decoy_section_0/{grib1,grib2}/*`.
 fn decoy_cases() -> Vec<Case> {
     let mut out = Vec::new();
     for (tag, file) in [
@@ -2641,7 +2643,13 @@ fn decoy_cases() -> Vec<Case> {
     ] {
         let mut push = |suffix: &str, op: Op, args: Args| {
             out.push(Case {
-                id: format!("decoy_section_0/{tag}/{suffix}"),
+                // A BUFR case's id starts `bufr/`, so a host whose build
+                // reads no BUFR skips it as it skips the other BUFR cases.
+                id: if tag == "bufr" {
+                    format!("bufr/decoy_section_0/{suffix}")
+                } else {
+                    format!("decoy_section_0/{tag}/{suffix}")
+                },
                 fixture: format!("fieldglass/tests/fixtures/{file}"),
                 op,
                 args,

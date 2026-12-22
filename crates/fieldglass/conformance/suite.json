@@ -72400,7 +72400,7 @@
       }
     },
     {
-      "id": "decoy_section_0/bufr/open",
+      "id": "bufr/decoy_section_0/open",
       "fixture": "fieldglass/tests/fixtures/decoy_then_bufr.bufr",
       "op": "open",
       "args": {
@@ -72444,7 +72444,7 @@
       }
     },
     {
-      "id": "decoy_section_0/bufr/findings",
+      "id": "bufr/decoy_section_0/findings",
       "fixture": "fieldglass/tests/fixtures/decoy_then_bufr.bufr",
       "op": "findings",
       "args": {
@@ -72505,7 +72505,7 @@
       ]
     },
     {
-      "id": "decoy_section_0/bufr/messages",
+      "id": "bufr/decoy_section_0/messages",
       "fixture": "fieldglass/tests/fixtures/decoy_then_bufr.bufr",
       "op": "reportMessages",
       "args": {
