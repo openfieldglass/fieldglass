@@ -19,7 +19,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import type { MessageGroup } from "../../native";
-import { type FieldglassEditorProvider, gribInventory } from "../../provider";
+import { type FieldglassEditorProvider, gribInventory, levelInHectopascals } from "../../provider";
 import { NO_VARIABLE_ENTRY, NOTHING_DRAWABLE } from "../../render-panel";
 import { loadNative } from "../../native";
 import {
@@ -891,6 +891,25 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     } finally {
       await opened.close();
     }
+  });
+
+  test("without groups, a level stated in pascals still reads in hPa, its type with it (#2309)", () => {
+    const h = loadNative()!.open(fs.readFileSync(GFS));
+    const listings = [0, 18, 30].map((i) => h.messageListing(i));
+    const rows = gribInventory(listings, null).sections[0].rows;
+    const level = (r: (typeof rows)[number]) => {
+      const d = new Map(r.details.map(([k, v]) => [k, v]));
+      return [d.get("Level"), d.get("Level type")];
+    };
+    assert.deepStrictEqual(rows.map(level), [
+      ["1000", "Isobaric surface (hPa)"],
+      ["1", "Isobaric surface (hPa)"],
+      ["Ground or water surface", "Ground or water surface"],
+    ]);
+    // A type stays in Pa where its value is not converted, so the two agree.
+    const noValue = { ...listings[0], level: null };
+    assert.deepStrictEqual(levelInHectopascals(noValue), noValue);
+    assert.strictEqual(levelInHectopascals({ ...listings[0], level: "7" }).level, "0.07");
   });
 
   test("a group of one ensemble member keeps its member on the line under its name (#2309)", () => {

@@ -3280,9 +3280,11 @@ function setNothingDrawn(on: boolean) {
 // laid out when blit sizes it.
 //
 // Focus on a control that goes moves to what stays to act on: the
-// Variable or Message picker, else Export PNG, as the "Not available"
-// line takes the focus of a control the grid rules out
-// (applyUnavailable).
+// Variable or Message picker, else Export PNG, else Compare, else the
+// drawer's own button, as the "Not available" line takes the focus of a
+// control the grid rules out (applyUnavailable). A disabled control is
+// passed over: Export PNG is disabled while nothing is drawn (#2309), and
+// focus() on it would leave the focus on the page.
 function syncNothingDrawn() {
   const focused = document.activeElement;
   applyUnavailable(unavailable);
@@ -3292,9 +3294,9 @@ function syncNothingDrawn() {
   const now = document.activeElement;
   if (focused && focused !== document.body && focused.getClientRects().length === 0
     && (!now || now === focused || now === document.body)) {
-    const next = ['slice-variable', 'message-pick', 'export-png']
+    const next = ['slice-variable', 'message-pick', 'export-png', 'compare-op', 'drawer-toggle']
       .map((id) => document.getElementById(id))
-      .find((el) => el && el.getClientRects().length > 0);
+      .find((el) => el && el.getClientRects().length > 0 && !(el as HTMLButtonElement).disabled);
     if (next) next.focus();
   }
 }
