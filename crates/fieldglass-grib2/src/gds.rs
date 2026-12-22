@@ -719,7 +719,9 @@ pub struct HealpixTemplate {
     pub grid_point_position: u8,
     /// `true` for NESTED (code table 3.12 code 1), `false` otherwise: RING
     /// (code 0), or an ordering this build does not read, which
-    /// [`Self::placement_refusal`] refuses and [`Self::ordering`] holds.
+    /// [`Self::placement_refusal`] refuses and [`Self::ordering`] holds. A
+    /// NESTED grid whose `Nside` is not a power of two is `true` here and
+    /// refused by [`Self::placement_refusal`] too.
     pub nested: bool,
     /// The ordering as the message states it (code table 3.12, octet 41): 0
     /// RING, 1 NESTED. Any other value is recorded rather than refused when
@@ -746,8 +748,9 @@ impl HealpixTemplate {
     ///
     /// - An ordering other than RING (0) or NESTED (1), code table 3.12. Codes
     ///   192 to 254 are for local use, which is valid and not read here; the
-    ///   table reserves 2 to 191, and 255 is missing (#2279). This is checked
-    ///   first.
+    ///   table reserves 2 to 191, and 255 is missing. NESTED with an `Nside`
+    ///   that is not a power of two is damage: that ordering exists only on
+    ///   such an `Nside` (#2279). This is checked first.
     /// - `Lo` coded missing (all ones, WMO Manual on Codes 92.1.4). Read as a
     ///   number it would turn the grid by about 4250°, which is a guess.
     /// - A grid point position other than 4, the pixel centers (code table
@@ -849,6 +852,21 @@ impl HealpixTemplate {
     /// message's own edition, if it may be.
     fn ordering_refusal(&self, why: Option<&str>) -> Option<FieldglassError> {
         match self.ordering {
+            // NESTED is a quadtree over each base face, so it exists only for
+            // a power-of-two Nside; RING works for any. Refused rather than
+            // left to fail pixel by pixel, which would render as an empty
+            // field rather than as a malformed message. The pixel count is
+            // still defined, so the values decode. The value 1 is one code
+            // table 3.12 defines, so the rule broken is not the code-table
+            // one but the template's: it allows NESTED only on such an Nside.
+            1 if !self.nside.is_power_of_two() => Some(
+                FieldglassError::Parse(format!(
+                    "GDS template 3.150 states nested ordering with Nside {}, which is not a \
+                     power of two",
+                    self.nside
+                ))
+                .citing(&crate::rules::SECTION_OTHER),
+            ),
             0 | 1 => None,
             // Code table 3.12 reserves 192 to 254 for local use: valid, and
             // not read here (#1061).
@@ -2489,19 +2507,30 @@ fn parse_template_3_150(p: &[u8]) -> Result<HealpixTemplate, FieldglassError> {
         ))
         .citing(&crate::rules::SECTION_LENGTH));
     }
+    // The two `Nside` checks stay here, where the bytes enter, unlike the
+    // statements `placement_refusal` refuses: every holder of a
+    // `HealpixTemplate` sizes the grid from `Nside` (`npix`, the synthesis
+    // grid's spacing), and with these values that arithmetic overflows or
+    // divides by zero, so letting them through would need a guard at each.
     let nside = u32::from_be_bytes([p[17], p[18], p[19], p[20]]);
     if nside == 0 {
+        // No count is wrong here, so the rule is the section's own: the
+        // template allows no value of 0.
         return Err(FieldglassError::Parse(
             "GDS template 3.150 states Nside = 0, which is not a grid".to_string(),
-        ));
+        )
+        .citing(&crate::rules::SECTION_OTHER));
     }
     // `12·Nside²` passes `u64::MAX` above 2^31, and these are four untrusted
     // octets. The decode cap (`MAX_GRID_POINTS`) refuses anything remotely this
     // large anyway, so the only messages this turns away are malformed ones.
+    // Above 2^24 the grid has more than 12·2^48 points, which §3's four-octet
+    // number of data points cannot state, so the count rule is the one broken.
     if nside > (1 << 24) {
         return Err(FieldglassError::Parse(format!(
             "GDS template 3.150 states Nside {nside}, which implies more pixels than any grid holds"
-        )));
+        ))
+        .citing(&crate::rules::POINT_COUNT));
     }
     Ok(HealpixTemplate {
         shape_of_earth: p[0],
@@ -2509,23 +2538,11 @@ fn parse_template_3_150(p: &[u8]) -> Result<HealpixTemplate, FieldglassError> {
         nside,
         lon_first: read_lon_degrees(&p[21..25]),
         grid_point_position: p[25],
-        // Code table 3.12: 0 ring, 1 nested. Any other value is kept in
-        // `ordering` and refused where the grid is placed
-        // (`placement_refusal`), so the file still opens (#2279).
-        nested: match p[26] {
-            1 if nside.is_power_of_two() => true,
-            // NESTED is a quadtree over each base face, so it exists only for
-            // a power-of-two Nside; RING works for any. Refused here rather
-            // than left to fail pixel by pixel, which would render as an empty
-            // field rather than as a malformed message.
-            1 => {
-                return Err(FieldglassError::Parse(format!(
-                    "GDS template 3.150 states nested ordering with Nside {nside}, which is not a \
-                     power of two"
-                )));
-            }
-            _ => false,
-        },
+        // Code table 3.12: 0 ring, 1 nested. Any other value, and NESTED
+        // with an `Nside` that is not a power of two, is kept and refused
+        // where the grid is placed (`placement_refusal`), so the file still
+        // opens (#2279).
+        nested: p[26] == 1,
         ordering: p[26],
         scanning_mode: p[27],
     })

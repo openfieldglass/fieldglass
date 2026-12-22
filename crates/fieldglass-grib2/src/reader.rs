@@ -197,10 +197,15 @@ impl Grib2Message {
     /// answered for the tables edition this message's §1 states: a value that
     /// edition may define, reserved in the one this build knows, is
     /// [`FieldglassError::UnsupportedSection`] rather than damage (#1061).
+    ///
+    /// The refusal is located at this field's §3, so an error built from it
+    /// says where the statement is, as one from the open does.
     #[must_use]
     pub fn placement_refusal(&self) -> Option<FieldglassError> {
         match &self.gds.template {
-            GridTemplate::Healpix(t) => t.placement_refusal_in(self.tables()),
+            GridTemplate::Healpix(t) => t
+                .placement_refusal_in(self.tables())
+                .map(|e| e.at(self.grid_location())),
             _ => None,
         }
     }
@@ -1868,8 +1873,9 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// is not finite, cannot arise either: `lon_first` is four octets over a
     /// million. As for the count:
     /// [`decode_message_values`](Self::decode_message_values) already
-    /// cross-checks `12·Nside²` against §3's own point count, and §3.150 parsing
-    /// refuses `Nside = 0` and a non-power-of-two `Nside` under NESTED.
+    /// cross-checks `12·Nside²` against §3's own point count, §3.150 parsing
+    /// refuses `Nside = 0`, and the placement refusal checked first refuses a
+    /// non-power-of-two `Nside` under NESTED.
     ///
     /// [`decode_message_raster`]: Self::decode_message_raster
     pub fn synthesize_message_global(

@@ -551,6 +551,34 @@ fn healpix_with(ordering: u8, edit: Edit<'_>) -> Vec<u8> {
     bytes
 }
 
+/// The `Nside` refusals name the rule each breaks (#2279): NESTED on an
+/// `Nside` that is not a power of two, and 0, break what the template allows
+/// (`grib2.section.other`); an `Nside` past 2^24 implies more points than
+/// §3's four-octet count can state (`grib2.grid.point-count`). The first is
+/// refused where the grid is placed, so the RING message before it is still
+/// validated as entry 0.
+#[test]
+fn a_healpix_nside_refusal_names_its_rule() {
+    let nside = |ordering: u8, value: u32| healpix_with(ordering, (3, 32, &value.to_be_bytes()));
+    for (what, bytes, rule, entry) in [
+        ("nested on Nside 3", nside(1, 3), "grib2.section.other", 1),
+        ("Nside 0", nside(0, 0), "grib2.section.other", 1),
+        ("Nside 2^30", nside(0, 1 << 30), "grib2.grid.point-count", 1),
+    ] {
+        let mut file = read("tests/fixtures/healpix_n4_ring.grib2");
+        let start = file.len() as u64;
+        file.extend_from_slice(&bytes);
+        let found = Grib2Reader::validate(file).expect("in memory");
+        let fatal: Vec<&Finding> = found.iter().filter(|f| severity(f) == "fatal").collect();
+        assert_eq!(fatal.len(), 1, "{what}: {found:#?}");
+        let f = fatal[0];
+        assert_eq!(f.rule().id(), rule, "{what}: {f:#?}");
+        assert_eq!(f.location().section, Some(3), "{what}");
+        assert!(f.location().byte_offset.expect("placed") >= start, "{what}");
+        assert_eq!(f.location().message_index, Some(entry), "{what}");
+    }
+}
+
 /// A HEALPix ordering this build does not read leaves the rest of its
 /// message checked (#2279): each fault after it gives the findings it gives
 /// on the RING message, with ordering 200 (local use) as with 0. Before, the

@@ -349,6 +349,15 @@ fn pixel_zero_lands_at_the_stated_longitude() {
 
 /// The standard Nside 4 ring fixture with `patch` written into its section 3
 /// at octet `at`, counted from one at the section's start.
+/// Where §3 starts in `healpix_n4_ring.grib2`.
+fn healpix_s3() -> u64 {
+    let bytes =
+        std::fs::read("../fieldglass-grib2/tests/fixtures/healpix_n4_ring.grib2").expect("fixture");
+    16 + u64::from(u32::from_be_bytes(
+        bytes[16..20].try_into().expect("4 octets"),
+    ))
+}
+
 fn healpix_edited(at: usize, patch: &[u8]) -> Session {
     let mut bytes =
         std::fs::read("../fieldglass-grib2/tests/fixtures/healpix_n4_ring.grib2").expect("fixture");
@@ -445,6 +454,14 @@ fn a_refused_healpix_grid_reports_its_placement() {
             .decode(0, &DecodeOptions::default())
             .expect_err(what);
         assert!(err.message().contains(why), "{what}: {err} / {why}");
+        // Every placement refusal says where the statement is: §3, as an
+        // error from the open does (#2279).
+        let at = err.location().expect("located");
+        assert_eq!(
+            (at.message_index, at.section, at.byte_offset),
+            (Some(0), Some(3), Some(healpix_s3())),
+            "{what}"
+        );
     }
     // The octets as the fixture states them place as before, and say nothing.
     for (at, patch) in [(40, &[4u8][..]), (41, &[1][..]), (42, &[0][..])] {
@@ -498,6 +515,56 @@ fn a_healpix_ordering_this_build_does_not_read_leaves_the_file_open() {
         .expect_err("not drawn");
     assert_eq!(err.code(), "unsupported", "{err}");
     assert!(err.message().contains(why), "{err}");
+    let at = err
+        .location()
+        .expect("located at §3, as the open's error was");
+    let latlon = read("regular_latlon_surface.grib2").len() as u64;
+    assert_eq!(
+        (at.message_index, at.section, at.byte_offset),
+        (Some(1), Some(3), Some(latlon + s3 as u64))
+    );
+}
+
+/// NESTED on an `Nside` that is not a power of two describes no pixel order,
+/// and the pixel count is still defined, so it too refuses only its own
+/// message, as damage, where it is placed (#2279).
+#[test]
+fn a_nested_grid_on_an_nside_not_a_power_of_two_leaves_the_file_open() {
+    let read = |p: &str| std::fs::read(format!("../fieldglass-grib2/tests/fixtures/{p}")).unwrap();
+    let ring = read("healpix_n4_ring.grib2");
+    let mut nested = read("healpix_n2_nested.grib2");
+    let s1 = u32::from_be_bytes(nested[16..20].try_into().expect("4 octets")) as usize;
+    let s3 = 16 + s1;
+    assert_eq!(nested[s3 + 4], 3, "section 3 starts here");
+    assert_eq!(nested[s3 + 40], 1, "octet 41 is the ordering, NESTED");
+    // Nside, octets 32-35.
+    assert_eq!(nested[s3 + 31..s3 + 35], 2u32.to_be_bytes());
+    nested[s3 + 31..s3 + 35].copy_from_slice(&3u32.to_be_bytes());
+    let mut file = ring.clone();
+    file.extend_from_slice(&nested);
+    let session = Session::open(file).expect("the file opens");
+    assert_eq!(session.count(), 2);
+    session
+        .decode(0, &DecodeOptions::default())
+        .expect("the ring message decodes");
+    let info = session.message(1).expect("listed");
+    assert_eq!(info.placement, fieldglass::Placement::Refused);
+    let why = info.placement_refusal.as_deref().expect("says why");
+    assert_eq!(
+        why,
+        "GDS template 3.150 states nested ordering with Nside 3, which is not a power of two"
+    );
+    let err = session
+        .decode(1, &DecodeOptions::default())
+        .expect_err("not drawn");
+    assert_eq!(err.code(), "decode", "{err}");
+    assert!(err.message().contains(why), "{err}");
+    assert_eq!(err.rule(), Some("grib2.section.other"), "{err}");
+    let at = err.location().expect("located");
+    assert_eq!(
+        (at.message_index, at.section, at.byte_offset),
+        (Some(1), Some(3), Some((ring.len() + s3) as u64))
+    );
 }
 
 /// The committed refused fixture, through `Session` (#2119): a `Lo` coded
