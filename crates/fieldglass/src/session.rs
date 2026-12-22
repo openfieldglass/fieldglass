@@ -3617,8 +3617,8 @@ impl Session {
     ///
     /// An entry is one field. A GRIB1 message, and most GRIB2 messages, carry
     /// one field and are one entry. A GRIB2 message that repeats its sections
-    /// 2 to 7, 3 to 7 or 4 to 7 (WMO FM 92 regulation 92.1.3) carries a field
-    /// per repeat and is that many entries, in the order they appear in it,
+    /// 2 to 7, 3 to 7 or 4 to 7 (WMO FM 92 GRIB code form, Note 4) carries a
+    /// field per repeat and is that many entries, in the order they appear in it,
     /// each with its own index (#1840). Before 0.7.0 such a message was one
     /// entry, its first field. [`MessageInfo::field_in_message`] says which
     /// field of its message an entry is, and

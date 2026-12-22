@@ -3,7 +3,7 @@
 
     python3 tools/build_grib2_multi_field_fixtures.py
 
-WMO FM 92 GRIB edition 2, regulation 92.1.3, lets one message carry several
+WMO FM 92 GRIB edition 2, code form, Note 4, lets one message carry several
 fields: the sequence of sections 2 to 7, 3 to 7 or 4 to 7 may repeat before the
 end section, and a section that is not repeated stays in effect for the fields
 after it. Section 6 can also say, with bit-map indicator 254 (Code Table 6.0),

@@ -2968,8 +2968,8 @@ export interface MessageInfo {
    * `k` of a wgrib2 sidecar's `N.k` counts it (#1840).
    *
    * A GRIB2 message may carry several fields, repeating its sections 2
-   * to 7, 3 to 7 or 4 to 7 (WMO FM 92 regulation 92.1.3), and each field
-   * is its own entry, with its own `index`. NCEP's RAP
+   * to 7, 3 to 7 or 4 to 7 (WMO FM 92 GRIB code form, Note 4), and each
+   * field is its own entry, with its own `index`. NCEP's RAP
    * writes the U and V winds at a level this way. The entries of one
    * message share `offset_bytes` and
    * `total_length_bytes`, so a host holding
