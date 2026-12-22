@@ -7270,11 +7270,13 @@ export function gribInventory(messages: MessageListing[], groups: MessageGroup[]
         ...own,
         name: g.label,
         // What the message's own row said beside its level and time stays:
-        // a spectral message drawn by its truncation (#2062) and a HEALPix
-        // grid drawn turned (#2103).
+        // its member and derived forecast where the label does not say them
+        // (#1395, #1850), a spectral message drawn by its truncation (#2062)
+        // and a HEALPix grid drawn turned (#2103).
         meta: [
           first.abbreviation,
           groupSpan(g),
+          ...[memberLabel(first), derivedLabel(first)].filter((x) => x && !g.label.includes(x)),
           first.countsDisagree != null ? "counts disagree" : null,
           first.gridTurned != null ? "grid turned" : null,
         ].filter((x) => !!x).join(" · "),

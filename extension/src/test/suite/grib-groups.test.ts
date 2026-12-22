@@ -18,7 +18,8 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 
-import type { FieldglassEditorProvider } from "../../provider";
+import type { MessageGroup } from "../../native";
+import { type FieldglassEditorProvider, gribInventory } from "../../provider";
 import { NO_VARIABLE_ENTRY, NOTHING_DRAWABLE } from "../../render-panel";
 import { loadNative } from "../../native";
 import {
@@ -890,6 +891,19 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     } finally {
       await opened.close();
     }
+  });
+
+  test("a group of one ensemble member keeps its member on the line under its name (#2309)", () => {
+    const listing = { ...loadNative()!.open(fs.readFileSync(GFS)).messageListing(4), ensembleMember: 7 };
+    const group = {
+      id: "g", label: "Temperature · 2 m above ground", dimensions: [], notGrouped: null,
+      fixed: [{ kind: "forecast", values: [{ label: "+24h", number: 24, time: null }] }],
+      cells: [{ message: 4, at: [], validTime: null }],
+    } as unknown as MessageGroup;
+    const row = gribInventory([listing], [group]).sections[0].rows[0];
+    assert.deepStrictEqual([row.name, row.meta], ["Temperature · 2 m above ground", "TMP · +24h · member 7"]);
+    const named = { ...group, label: "Temperature · 2 m above ground · member 7" } as MessageGroup;
+    assert.strictEqual(gribInventory([listing], [named]).sections[0].rows[0].meta, "TMP · +24h", "not said twice");
   });
 
   test("a NetCDF file's dimension steppers are compact, each its name and value over its slider (#2309)", async () => {
