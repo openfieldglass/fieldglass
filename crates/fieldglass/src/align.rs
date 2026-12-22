@@ -499,8 +499,8 @@ impl VectorFrame {
     /// Gaussian or Mercator grid), where the two frames draw the same
     /// arrows, and a list of cells (an unstructured grid, placed or not),
     /// which has no axes for u and v to run along. A repair is not said
-    /// there either, since it changes no arrow; [`basis`](Self::basis) is
-    /// still [`FrameBasis::Repaired`].
+    /// there either; [`basis`](Self::basis) still reports it as
+    /// [`FrameBasis::Repaired`].
     ///
     /// On any other grid, `Some` when u or v needed a repair (an attribute
     /// that disagrees with another or cannot be read), and, unless the

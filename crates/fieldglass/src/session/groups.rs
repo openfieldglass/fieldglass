@@ -84,10 +84,10 @@ api_type! {
     pub struct MessageGroup {
         /// Names the group among the file's groups, for a host to keep in a
         /// saved view: 16 hex digits, a hash of the codes its messages share
-        /// in a versioned byte encoding. In the same build, a group of
-        /// messages that were grouped keeps its id whatever the order of the
-        /// messages or of the grids in the file, but for the hash collision
-        /// below.
+        /// in a versioned byte encoding. In the same build, a group's id
+        /// does not change with the order of the messages or of the grids in
+        /// the file, except for a group of one that is not grouped and on a
+        /// hash collision, both below.
         ///
         /// A group of one that is not grouped adds `-` and its message's
         /// index, so its id moves with that message. Where its codes were

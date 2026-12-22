@@ -2482,8 +2482,8 @@ export interface LonLatVectors {
   /**
    * What a host says beside the arrows about their frame, or none: set
    * when the file does not plainly state it and the frame is in question
-   * on `u`'s grid, which is any grid but one whose axes run east and north
-   * and a list of cells (#2199). Worded for a reader, not for a caller to
+   * on `u`'s grid, which is neither one whose axes run east and north nor
+   * a list of cells (#2199). Worded for a reader, not for a caller to
    * parse.
    */
   frameNote: string | null;
@@ -2859,10 +2859,10 @@ export interface MessageGroup {
   /**
    * Names the group among the file's groups, for a host to keep in a
    * saved view: 16 hex digits, a hash of the codes its messages share
-   * in a versioned byte encoding. In the same build, a group of
-   * messages that were grouped keeps its id whatever the order of the
-   * messages or of the grids in the file, but for the hash collision
-   * below.
+   * in a versioned byte encoding. In the same build, a group's id
+   * does not change with the order of the messages or of the grids in
+   * the file, except for a group of one that is not grouped and on a
+   * hash collision, both below.
    *
    * A group of one that is not grouped adds `-` and its message's
    * index, so its id moves with that message. Where its codes were

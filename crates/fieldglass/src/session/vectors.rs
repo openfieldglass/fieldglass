@@ -247,8 +247,8 @@ pub struct LonLatVectors {
     frame_basis: FrameBasis,
     /// What a host says beside the arrows about their frame, or none: set
     /// when the file does not plainly state it and the frame is in question
-    /// on `u`'s grid, which is any grid but one whose axes run east and north
-    /// and a list of cells (#2199). Worded for a reader, not for a caller to
+    /// on `u`'s grid, which is neither one whose axes run east and north nor
+    /// a list of cells (#2199). Worded for a reader, not for a caller to
     /// parse.
     frame_note: Option<String>,
     /// Whether the two are the components of one vector. The arrows are drawn
