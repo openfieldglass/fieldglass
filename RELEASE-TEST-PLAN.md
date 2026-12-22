@@ -2801,6 +2801,16 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   read, and reads each at 64 bits. The fuzz seed `wide_element.bufr` keeps
   the inputs.
 
+- **#2289, BUFR messages sharing one costly descriptor list.** Only a
+  hand-built DX tables message makes a list cost millions of visits, and no
+  fixture of a manual pass has one; a real file reads as before, a little
+  faster. `crates/fieldglass-bufr/tests/local.rs` builds 20 messages naming
+  two such lists and checks that listing and reading them all costs less
+  than four times opening the file, that messages past the file's budget are
+  refused at once with the scan's refusal, that messages the scan didn't
+  expand share what it left, and that a shared refusal names each message's
+  own local table.
+
 - **A chunk B-tree read once per node** (#2126). Only a damaged or
   hand-built index has a node named twice or at the wrong level, and no
   fixture of a manual pass has one; a valid file reads as before.
