@@ -677,7 +677,8 @@ fn every_committed_fixture_that_decodes_gives_no_fatal_finding() {
                 found
                     .iter()
                     .any(|f| f.rule().id() == "fieldglass.grib2.validation-budget"),
-                name.ends_with("/validation_budget.grib2"),
+                name.ends_with("/validation_budget.grib2")
+                    || name.ends_with("/validation_budget_refused.grib2"),
                 "{name}"
             );
             let fatal: Vec<&Finding> = found.iter().filter(|f| severity(f) == "fatal").collect();
@@ -735,6 +736,7 @@ const REFUSED_FIXTURES: &[&str] = &[
     "tests/validator_fixtures/total_length_past_end.grib2",
     "tests/validator_fixtures/total_length_too_small.grib2",
     "tests/validator_fixtures/unread_between.grib2",
+    "tests/validator_fixtures/validation_budget_refused.grib2",
 ];
 
 /// Whether entry `i` decodes, or is refused only as a template this build
@@ -954,7 +956,9 @@ fn past_the_budget_the_values_are_not_decoded_and_the_placement_is_still_checked
 
 /// A field counts at what its sections state whether or not it decodes:
 /// one stated past the cap is counted at the cap and refused, and then the
-/// next field is past the budget of a small file.
+/// next field is past the budget of a small file. Then a field that would
+/// decode, and the fixture the conformance suite runs: two refused alike,
+/// the second not reached.
 #[test]
 fn a_refused_field_counts_against_the_budget() {
     let mut file = fixture("point_limit");
@@ -964,6 +968,16 @@ fn a_refused_field_counts_against_the_budget() {
     assert_eq!(f.location().message_index, Some(0));
     let f = one(&found, "fieldglass.grib2.validation-budget");
     assert_eq!(f.location().message_index, Some(1));
+    let found = validate("validation_budget_refused");
+    let f = one(&found, "fieldglass.grib2.point-limit");
+    assert_eq!(f.location().message_index, Some(0));
+    let f = one(&found, "fieldglass.grib2.validation-budget");
+    assert_eq!(f.location().message_index, Some(1));
+    assert_eq!(
+        range(f),
+        dump_section(&dump("validation_budget_refused"), 2, 191, 7)
+    );
+    assert_eq!(found.len(), 2, "{found:#?}");
 }
 
 /// A validation canceled through `fieldglass_core::cancel` stops between

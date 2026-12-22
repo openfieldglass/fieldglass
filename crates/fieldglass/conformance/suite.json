@@ -70954,7 +70954,7 @@
     },
     {
       "id": "validator/validation_budget/validate",
-      "fixture": "fieldglass-grib2/tests/validator_fixtures/validation_budget.grib2",
+      "fixture": "fieldglass-grib2/tests/validator_fixtures/validation_budget_refused.grib2",
       "op": "validateGrib2",
       "args": {
         "index": 0,
@@ -70992,6 +70992,26 @@
       },
       "expect": [
         {
+          "action": "refused",
+          "byteLength": 84,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 37,
+            "fieldInMessage": null,
+            "messageIndex": 0,
+            "section": 3,
+            "template": null,
+            "variable": null
+          },
+          "message": "parse error: grid dimensions 10000×10000 = 100000000 points exceeds cap of 67108864",
+          "object": null,
+          "rule": "fieldglass.grib2.point-limit",
+          "severity": "fatal",
+          "unlisted": 0,
+          "used": null
+        },
+        {
           "action": "ignored",
           "byteLength": 5,
           "expected": "67108864",
@@ -71004,7 +71024,7 @@
             "template": "5.0",
             "variable": null
           },
-          "message": "validation stopped decoding values at this field: the fields before it count 67108864 points and it states 67108864 more, past the 67108864 points one validation of this file decodes (64 for each byte of the file, and at least 67108864). The values of this field and of the 6 fields after it are not decoded; every message's sections were read and checked before any field was decoded",
+          "message": "validation stopped decoding values at this field: the fields before it count 67108864 points and it states 67108864 more, past the 67108864 points one validation of this file decodes (64 for each byte of the file, and at least 67108864). The values of this field and of the 0 fields after it are not decoded; every message's sections were read and checked before any field was decoded",
           "object": null,
           "rule": "fieldglass.grib2.validation-budget",
           "severity": "repaired",

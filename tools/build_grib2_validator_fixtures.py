@@ -187,6 +187,11 @@ def fixtures() -> dict[str, bytes]:
         u32(67_108_864),
     )
     out["validation_budget"] = big * 8
+    # The same budget reached without decoding anything: two point_limit
+    # messages, each refused before its values are read and counted at the
+    # 67,108,864-point cap, so a 382-byte file's budget stops at the second.
+    # What the conformance suite runs, so no host has to decode 1 GiB.
+    out["validation_budget_refused"] = out["point_limit"] * 2
     # grib2.section.other: HEALPix (template 3.150) Nside (§3 octets 32-35)
     # 0, which is no grid.
     h = base(H)

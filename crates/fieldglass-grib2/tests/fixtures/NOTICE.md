@@ -1511,6 +1511,11 @@ constant field of the most points a field may hold, in 191 bytes. The file is
 (exit 0) without decoding them. It is the reproduction in #2267, byte for
 byte, and holds the validator to its budget of decoded points: it decodes the
 first field and stops at the second.
+`validation_budget_refused.grib2` reaches the same budget without decoding
+anything: it is `point_limit.grib2` twice. The first message is refused
+before its values are read and counts at the cap, so the 382-byte file's
+budget stops at the second. It is what the conformance suite runs, so that no
+host decodes 1 GiB there.
 
 Three of them test the validating scan rather than one rule (#2266, #2268):
 
