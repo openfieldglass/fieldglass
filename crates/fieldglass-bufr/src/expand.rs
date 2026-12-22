@@ -70,6 +70,19 @@ impl Expansion {
         }
         count(&self.nodes)
     }
+
+    /// Let go of every list's spare capacity, before it is kept.
+    pub(crate) fn shrink(&mut self) {
+        fn shrink(nodes: &mut Vec<Node>) {
+            nodes.shrink_to_fit();
+            for node in nodes {
+                if let Node::Replication(replication) = node {
+                    shrink(&mut replication.members);
+                }
+            }
+        }
+        shrink(&mut self.nodes);
+    }
 }
 
 /// One descriptor of an [`Expansion`].

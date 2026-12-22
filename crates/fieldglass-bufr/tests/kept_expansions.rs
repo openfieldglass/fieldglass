@@ -172,7 +172,7 @@ fn a_file_of_many_large_lists_keeps_a_bounded_share() {
         assert!(first == again, "message {index}");
     }
     let kept = HELD.load(Ordering::Relaxed).saturating_sub(before);
-    // Two shares of 2^20 nodes, at most 32 bytes each on a 64-bit target,
-    // and room for the counting itself.
-    assert!(kept < 70 << 20, "the reader keeps {kept} bytes");
+    // Two of the lists fit in 2^21 nodes, 32 bytes each on a 64-bit
+    // target with no spare capacity: 48 MiB, and a little for the rest.
+    assert!(kept < 56 << 20, "the reader keeps {kept} bytes");
 }

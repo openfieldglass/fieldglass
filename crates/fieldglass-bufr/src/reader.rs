@@ -1,9 +1,9 @@
 //! [`BufrReader`]: the message scan, sections 0 to 3, the descriptor
 //! expansion, and section 4's subsets.
 
-use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use fieldglass_core::bytes::{FileCursor, find_forward, read_at, read_head};
@@ -30,17 +30,12 @@ const SECTION_1_MIN: [u64; 2] = [17, 22];
 /// and the flags.
 const SECTION_3_MIN: u64 = 7;
 
-/// How many nodes the expansions a reader keeps may hold, for each of two
-/// shares (see [`Kept`]). At most 32 bytes a node, so the two hold at most
-/// 64 MiB. It is what one list may expand to,
-/// [`MAX_EXPANDED_DESCRIPTORS`](crate::MAX_EXPANDED_DESCRIPTORS), so the
-/// largest list a reader reads is kept when it is the first.
-const KEPT_NODES: u64 = 1 << 20;
-
-/// An expansion is costly for its size when its walk visited more than
-/// this many times its nodes: expanding it again would cost much more than
-/// reading it does.
-const COSTLY: u64 = 16;
+/// How many nodes the expansions a reader keeps may hold in all: twice
+/// what one list may expand to,
+/// [`MAX_EXPANDED_DESCRIPTORS`](crate::MAX_EXPANDED_DESCRIPTORS). A kept
+/// expansion holds no spare capacity, so at 32 bytes a node on a 64-bit
+/// target (20 on wasm32) they hold at most 64 MiB (40 MiB).
+const KEPT_NODES: u64 = 1 << 21;
 
 /// The data category of a message that carries BUFR tables (Table A).
 const TABLES_CATEGORY: u8 = 11;
@@ -85,16 +80,18 @@ struct List {
     own_budget: bool,
     /// What the first read that asked for its expansion found.
     expansion: OnceLock<Expanded>,
+    /// Whether [`Kept`] had no room for its expansion, so it isn't offered
+    /// again.
+    turned_away: AtomicBool,
 }
 
 /// What expanding a list after the scan found.
 #[derive(Debug)]
 enum Expanded {
-    /// The expansion, kept.
-    Kept(Expansion),
-    /// An expansion too large to keep, which is expanded again on each call
-    /// within the visits the first took.
-    Again(u64),
+    /// It expands, in this many visits. The expansion is in [`Kept`] when
+    /// it is kept, and is otherwise expanded again on each call, within the
+    /// same visits.
+    Done(u64),
     /// Refused, with [`LOCAL_TABLE`] standing for the local table each
     /// message names.
     Refused(Refusal),
@@ -102,36 +99,86 @@ enum Expanded {
     Spent,
 }
 
-/// The nodes of the expansions a reader keeps, in two shares of
-/// [`KEPT_NODES`]: one for any expansion, and one for those
-/// [`COSTLY`] to work out for their size, so a file of large lists that
-/// fills the first can't make a costly small one be expanded on every
-/// call. A file's tables are what make a list costly, and the lists that
-/// read with them visit at most [`MAX_SCAN_DESCRIPTORS`] in all, so the
-/// costly ones hold at most a sixteenth of that: the second share.
-#[derive(Debug, Default)]
+/// The expansions a reader keeps, at most [`KEPT_NODES`] nodes of them.
+///
+/// Each is kept by its worth: the visits its walk took, for each of its
+/// nodes, which is what expanding it again would cost for the size of what
+/// a read returns. When a new one doesn't fit, it takes the place of kept
+/// ones worth less, if letting them go makes room. So a list that isn't
+/// kept is worth no more than those that fill the shelf. The lists read
+/// with a file's tables, the only tables a file can make costly, visit at
+/// most [`MAX_SCAN_DESCRIPTORS`] in all; if such lists fill the shelf, one
+/// that isn't kept is worth at most that over [`KEPT_NODES`], 8 visits a
+/// node.
+#[derive(Debug)]
 struct Kept {
-    /// The nodes held in each share: any, then costly.
-    held: Mutex<[u64; 2]>,
+    shelf: Mutex<Shelf>,
+    /// [`KEPT_NODES`], but in tests.
+    capacity: u64,
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Self {
+            shelf: Mutex::default(),
+            capacity: KEPT_NODES,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Shelf {
+    /// The nodes kept.
+    nodes: u64,
+    /// Each kept list's worth, its nodes, and its expansion, by its index
+    /// among the reader's lists.
+    lists: HashMap<usize, (u64, u64, Arc<Expansion>)>,
+    /// The kept lists by worth, least first.
+    by_worth: BTreeSet<(u64, usize)>,
 }
 
 impl Kept {
-    /// Take `nodes` from a share, if one can hold them, and say which.
-    fn take(&self, nodes: u64, visits: u64) -> Option<usize> {
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        let costly = visits > nodes.saturating_mul(COSTLY);
-        let share = [0, 1]
-            .into_iter()
-            .filter(|&share| share == 0 || costly)
-            .find(|&share| held[share].saturating_add(nodes) <= KEPT_NODES)?;
-        held[share] += nodes;
-        Some(share)
+    /// List `list`'s expansion, when it is kept.
+    fn get(&self, list: usize) -> Option<Arc<Expansion>> {
+        let shelf = self.shelf.lock().unwrap_or_else(PoisonError::into_inner);
+        shelf.lists.get(&list).map(|(_, _, kept)| Arc::clone(kept))
     }
 
-    /// Give `nodes` back to `share`.
-    fn give_back(&self, share: usize, nodes: u64) {
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        held[share] -= nodes;
+    /// Keep `expansion`, list `list`'s, which took `visits` to walk, if it
+    /// fits once the kept lists worth less are let go: the expansion, and
+    /// whether it is kept.
+    fn offer(&self, list: usize, mut expansion: Expansion, visits: u64) -> (Arc<Expansion>, bool) {
+        let nodes = expansion.node_count();
+        let mut shelf = self.shelf.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, _, kept)) = shelf.lists.get(&list) {
+            return (Arc::clone(kept), true);
+        }
+        // Visits a node, in sixteenths.
+        let worth = visits.saturating_mul(16) / nodes.max(1);
+        let mut room = self.capacity.saturating_sub(shelf.nodes);
+        let mut out = Vec::new();
+        for &(less, other) in &shelf.by_worth {
+            if room >= nodes || less >= worth {
+                break;
+            }
+            room += shelf.lists.get(&other).map_or(0, |&(_, held, _)| held);
+            out.push((less, other));
+        }
+        if room < nodes {
+            return (Arc::new(expansion), false);
+        }
+        for (less, other) in out {
+            shelf.by_worth.remove(&(less, other));
+            if let Some((_, held, _)) = shelf.lists.remove(&other) {
+                shelf.nodes -= held;
+            }
+        }
+        expansion.shrink();
+        let kept = Arc::new(expansion);
+        shelf.nodes += nodes;
+        shelf.lists.insert(list, (worth, nodes, Arc::clone(&kept)));
+        shelf.by_worth.insert((worth, list));
+        (kept, true)
     }
 }
 
@@ -207,6 +254,7 @@ impl<S: ByteSource> BufrReader<S> {
             .map(|own_budget| List {
                 own_budget,
                 expansion: OnceLock::new(),
+                turned_away: AtomicBool::new(false),
             })
             .collect();
         Ok(Self {
@@ -275,9 +323,10 @@ impl<S: ByteSource> BufrReader<S> {
     /// and tables, from this or from [`subset`](Self::subset) and
     /// [`each_subset`](Self::each_subset), and kept, so the messages that
     /// share a list expand it once. Each call returns a copy. The reader
-    /// keeps a bounded number of expanded descriptors in all; a list read
-    /// after that is full is expanded again on each call, unless it costs
-    /// far more to expand than it holds. What a list the scan didn't expand
+    /// keeps a bounded number of expanded descriptors in all. When that is
+    /// full, a list that costs more to expand for its size takes the place
+    /// of kept ones that cost less, and one that doesn't is expanded again
+    /// on each call. What a list the scan didn't expand
     /// finds is kept too, refusal included, so whether such a list is
     /// refused for the budget can depend on which lists were read before
     /// it.
@@ -300,7 +349,7 @@ impl<S: ByteSource> BufrReader<S> {
             return Err(located(master_table_refusal(identification).to_error()));
         };
         self.expansion(index, identification, descriptors, lookup)
-            .map(Cow::into_owned)
+            .map(Arc::unwrap_or_clone)
             .map_err(|refusal| located(refusal.to_error()))
     }
 
@@ -457,9 +506,9 @@ impl<S: ByteSource> BufrReader<S> {
 
     /// Message `index`'s `descriptors` expanded with `lookup`, after the
     /// scan: worked out on the first call for its list and tables, and
-    /// kept while [`Kept`] can hold it, so the messages that share a list
-    /// share one expansion. One too large to keep is expanded again on each
-    /// call, as it costs about what reading it does.
+    /// kept while [`Kept`] has room for it, so the messages that share a
+    /// list share one expansion. One that isn't kept is expanded again on
+    /// each call.
     ///
     /// A message the scan refused for its budget is refused so again at
     /// once, since its expansion may be one that takes far longer than a
@@ -475,7 +524,7 @@ impl<S: ByteSource> BufrReader<S> {
         identification: &Identification,
         descriptors: &[Descriptor],
         lookup: Lookup<'_>,
-    ) -> Result<Cow<'_, Expansion>, Refusal> {
+    ) -> Result<Arc<Expansion>, Refusal> {
         let message = &self.messages[index];
         let spent = expand::scan_budget_spent();
         if message.refusal.as_ref() == Some(&spent) {
@@ -483,42 +532,57 @@ impl<S: ByteSource> BufrReader<S> {
         }
         // Every message with an identification, descriptors and tables to
         // look them up in has a list.
-        let Some(list) = self.list_of[index].map(|list| &self.lists[list]) else {
+        let Some((at, list)) = self.list_of[index].map(|at| (at, &self.lists[at])) else {
             return Err(Refusal::malformed("section 3 was not read"));
         };
         // A refusal is worked out once for the list, and names each
         // message's own local table.
         let mut lookup = lookup;
         lookup.origin = Origin::Deferred;
-        let (expanded, fresh) = match list.expansion.get() {
-            Some(expanded) => (expanded, None),
-            None => self.first(list, descriptors, lookup),
+        let expanded = match list.expansion.get() {
+            Some(expanded) => expanded,
+            None => match self.first(at, list, descriptors, lookup) {
+                (_, Some(expansion)) => return Ok(expansion),
+                (expanded, None) => expanded,
+            },
         };
         match expanded {
-            Expanded::Kept(expansion) => Ok(Cow::Borrowed(expansion)),
-            Expanded::Again(visits) => match fresh {
-                Some(expansion) => Ok(Cow::Owned(expansion)),
-                None => {
-                    let mut budget = *visits;
-                    expand::expand(descriptors, lookup, &mut budget)
-                        .map(|(expansion, _)| Cow::Owned(expansion))
-                        .map_err(|refusal| named(refusal, identification))
+            Expanded::Done(visits) => {
+                if let Some(kept) = self.kept.get(at) {
+                    return Ok(kept);
                 }
-            },
+                let mut budget = *visits;
+                let (expansion, _) = expand::expand(descriptors, lookup, &mut budget)
+                    .map_err(|refusal| named(refusal, identification))?;
+                Ok(self.offer(at, list, expansion, *visits))
+            }
             Expanded::Refused(refusal) => Err(named(refusal.clone(), identification)),
             Expanded::Spent => Err(message.refusal.clone().unwrap_or(spent)),
         }
     }
 
-    /// The first expansion of `list`: what is stored for it, and the
-    /// expansion itself when it was worked out here and is too large to
-    /// keep.
+    /// `expansion` of list `at`, `list`, offered to [`Kept`] unless it has
+    /// turned it away before.
+    fn offer(&self, at: usize, list: &List, expansion: Expansion, visits: u64) -> Arc<Expansion> {
+        if list.turned_away.load(Ordering::Relaxed) {
+            return Arc::new(expansion);
+        }
+        let (expansion, kept) = self.kept.offer(at, expansion, visits);
+        if !kept {
+            list.turned_away.store(true, Ordering::Relaxed);
+        }
+        expansion
+    }
+
+    /// The first expansion of list `at`, `list`: what is stored for it, and
+    /// the expansion when it was worked out here.
     fn first<'s>(
         &'s self,
+        at: usize,
         list: &'s List,
         descriptors: &[Descriptor],
         lookup: Lookup<'_>,
-    ) -> (&'s Expanded, Option<Expansion>) {
+    ) -> (&'s Expanded, Option<Arc<Expansion>>) {
         // Held while the list is expanded, so two first reads don't both
         // spend from it.
         let mut left =
@@ -532,37 +596,19 @@ impl<S: ByteSource> BufrReader<S> {
             None => &mut own,
         };
         let before = *budget;
-        let mut taken = None;
-        let mut fresh = None;
-        let outcome = match expand::expand(descriptors, lookup, budget) {
+        let expanded = expand::expand(descriptors, lookup, budget);
+        let (outcome, done) = match expanded {
             Ok((expansion, _)) => {
-                let nodes = expansion.node_count();
-                match self.kept.take(nodes, before - *budget) {
-                    Some(share) => {
-                        taken = Some((share, nodes));
-                        Expanded::Kept(expansion)
-                    }
-                    None => {
-                        let visits = before - *budget;
-                        fresh = Some(expansion);
-                        Expanded::Again(visits)
-                    }
-                }
+                let visits = before - *budget;
+                (Expanded::Done(visits), Some((expansion, visits)))
             }
-            Err(_) if *budget == 0 => Expanded::Spent,
-            Err(refusal) => Expanded::Refused(refusal),
+            Err(_) if *budget == 0 => (Expanded::Spent, None),
+            Err(refusal) => (Expanded::Refused(refusal), None),
         };
-        let mut stored = false;
-        let expanded = list.expansion.get_or_init(|| {
-            stored = true;
-            outcome
-        });
-        // Another read of the list stored its own first: give back what
-        // this one took.
-        if !stored && let Some((share, nodes)) = taken {
-            self.kept.give_back(share, nodes);
-        }
-        (expanded, fresh)
+        let stored = list.expansion.get_or_init(|| outcome);
+        drop(left);
+        let fresh = done.map(|(expansion, visits)| self.offer(at, list, expansion, visits));
+        (stored, fresh)
     }
 }
 
@@ -583,7 +629,7 @@ struct Prepared<'t> {
     index: usize,
     offset: u64,
     lookup: Lookup<'t>,
-    expansion: Cow<'t, Expansion>,
+    expansion: Arc<Expansion>,
     compressed: bool,
     count: usize,
     /// Section 4's data, after its header.
@@ -1374,6 +1420,42 @@ fn checked(len: u64) -> Result<usize, FieldglassError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An expansion of `nodes` elements, 0 01 001 each.
+    fn elements(nodes: usize) -> Expansion {
+        let list = vec![Descriptor::from_fxxyyy(1001).expect("valid"); nodes];
+        let mut budget = MAX_SCAN_DESCRIPTORS;
+        expand::expand(&list, Lookup::master(38), &mut budget)
+            .expect("expands")
+            .0
+    }
+
+    /// What [`Kept`] lets go to make room: only lists worth less than the
+    /// one offered, least first, and nothing when that isn't enough.
+    #[test]
+    fn a_kept_list_gives_way_only_to_one_worth_more() {
+        let kept = Kept {
+            shelf: Mutex::default(),
+            capacity: 10,
+        };
+        // Worth 10 and 20 visits a node; the shelf is full.
+        assert!(kept.offer(0, elements(5), 50).1);
+        assert!(kept.offer(1, elements(5), 100).1);
+        // Worth 5: nothing worth less to let go.
+        assert!(!kept.offer(2, elements(3), 15).1);
+        assert!(kept.get(0).is_some() && kept.get(1).is_some());
+        // Worth 15: list 0, worth 10, makes room, and list 1 stays.
+        assert!(kept.offer(3, elements(3), 45).1);
+        assert!(kept.get(0).is_none());
+        assert!(kept.get(1).is_some() && kept.get(3).is_some());
+        // Worth 18: letting go of list 3, worth 15, leaves too little
+        // room, and list 1 is worth more, so nothing is let go.
+        assert!(!kept.offer(4, elements(10), 180).1);
+        assert!(kept.get(1).is_some() && kept.get(3).is_some());
+        // An offer of a kept list returns the kept one.
+        let again = kept.offer(1, elements(5), 100);
+        assert!(again.1 && Arc::ptr_eq(&again.0, &kept.get(1).expect("kept")));
+    }
 
     /// Every committed fixture, by name.
     const FIXTURES: &[(&str, &[u8])] = &[

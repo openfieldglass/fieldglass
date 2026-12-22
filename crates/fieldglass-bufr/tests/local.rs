@@ -1441,12 +1441,11 @@ fn messages_sharing_a_costly_list_expand_it_once() {
     );
 }
 
-/// A list that is costly for its size stays kept when large lists have
-/// filled what a reader keeps of any expansion: here one of 4^10 elements,
-/// read first, fills it, and the costly list of `costly_empty_sequence`
-/// still costs one expansion for all the messages that name it.
-#[test]
-fn a_costly_small_list_is_kept_after_large_ones_fill_the_cache() {
+/// 3 62 000 to 3 62 009 each naming the next four times and 3 62 010
+/// naming 0 63 000, so 3 62 000 expands to 4^10 elements in about 2.4
+/// million visits and 3 62 001 to 4^9; and the chain of
+/// `costly_empty_sequence`, 3 63 000 to 3 63 011, which holds nothing.
+fn two_chains() -> Vec<u8> {
     let mut names: Vec<String> = (0..=10).map(|k| format!("3620{k:02}")).collect();
     let mut sequences: Vec<(String, Vec<String>)> = (0..10)
         .map(|k| (names[k].clone(), vec![names[k + 1].clone(); 4]))
@@ -1461,8 +1460,70 @@ fn a_costly_small_list_is_kept_after_large_ones_fill_the_cache() {
         .collect();
     let sequences: Vec<(&str, &[&str])> =
         sequences.iter().map(|(n, m)| (*n, m.as_slice())).collect();
+    tables_message(&[VALID], &sequences)
+}
+
+/// `SHARING` messages naming `list`, after `before`, take under four times
+/// opening the file to list, read twice through after `before` is: a list
+/// read again doesn't push out one worth more.
+fn listing_costs_about_one_expansion(before: &[&[u32]], list: &[u32], nodes: usize) {
+    let mut parts = vec![two_chains()];
+    for list in before {
+        parts.push(message(7, 3, 0, 2, list, 1, &Bits::default()));
+    }
+    for _ in 0..SHARING {
+        parts.push(message(7, 3, 0, 2, list, 1, &Bits::default()));
+    }
+    let start = Instant::now();
+    let reader = BufrReader::from_bytes(parts.concat()).unwrap();
+    let open = start.elapsed();
+    assert!(reader.messages().iter().all(|m| m.refusal().is_none()));
+    let start = Instant::now();
+    for _ in 0..2 {
+        for index in 1..=before.len() {
+            drop(reader.expanded_descriptors(index).unwrap());
+        }
+        for index in 1 + before.len()..parts.len() {
+            assert_eq!(
+                reader.expanded_descriptors(index).unwrap().nodes().len(),
+                nodes
+            );
+        }
+    }
+    let reads = start.elapsed();
+    assert!(
+        reads < open * 4,
+        "the reads took {reads:?}, opening {open:?}"
+    );
+}
+
+/// A large list that costs about 13 visits a node, after one of 4^10
+/// elements has been read, is still kept: what a reader keeps holds both.
+#[test]
+fn a_large_list_costly_for_its_size_is_kept_after_another() {
+    listing_costs_about_one_expansion(&[&[362000]], &[363000, 363000, 362000], 1 << 20);
+}
+
+/// When lists that cost little for their size have filled what a reader
+/// keeps, a list that costs more for its size takes the place of one of
+/// them.
+#[test]
+fn a_costly_list_takes_the_place_of_a_cheap_one() {
+    listing_costs_about_one_expansion(
+        &[&[362000], &[362001, 362001, 362001, 63000]],
+        &[363000, 363000, 362001],
+        1 << 18,
+    );
+}
+
+/// A list that is costly for its size is kept beside a large one: here
+/// one of 4^10 elements is read first, and the costly list of
+/// `costly_empty_sequence` still costs one expansion for all the messages
+/// that name it.
+#[test]
+fn a_costly_small_list_is_kept_after_large_ones_fill_the_cache() {
     let mut parts = vec![
-        tables_message(&[VALID], &sequences),
+        two_chains(),
         message(7, 3, 0, 2, &[362000], 1, &Bits::default()),
     ];
     for _ in 0..SHARING {
