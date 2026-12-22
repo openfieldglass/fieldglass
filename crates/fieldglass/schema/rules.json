@@ -23,6 +23,22 @@
       "title": "Reader limit, not a GRIB2 rule: this reader decodes a grid of at most 67,108,864 points, where GRIB2 states a count in four octets"
     },
     {
+      "id": "fieldglass.grib2.validation-budget",
+      "references": [
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, regulations 92.2.1 and 92.2.3: Section 0 is 16 octets and states the edition and the length of the whole message",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        },
+        {
+          "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+          "label": "FM 92 GRIB edition 2, Section 3, octets 7-10: number of data points",
+          "url": "https://library.wmo.int/idurl/4/35625"
+        }
+      ],
+      "title": "Reader limit, not a GRIB2 rule: one validation decodes the values of a file's fields up to a total of 64 points for each byte of the file, and at least 67,108,864 points, where GRIB2 limits neither the number of fields nor their points. A validation that gives this finding did not check every field's values, so it is incomplete"
+    },
+    {
       "id": "fieldglass.tiff.ifd-limit",
       "references": [
         {

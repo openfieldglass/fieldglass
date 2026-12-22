@@ -222,6 +222,29 @@ fn grib2_checks_once_a_decode_and_once_a_run_of_values() {
     );
 }
 
+/// `validate_grib2` checks once between fields as well as inside each
+/// decode (#2267): three copies of a message whose decode makes one check
+/// pass six, and three whose field is refused before its values are read,
+/// and so before its decode's own check, pass three.
+#[test]
+fn validate_grib2_checks_once_a_field() {
+    let three = |path: &str| fixture(path).repeat(3);
+    let clean = three("fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2");
+    assert_eq!(
+        message("fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2").0,
+        1
+    );
+    let n = checks("validate_grib2 of three messages", || {
+        fieldglass::validate_grib2(clean.clone())
+    });
+    assert_eq!(n, 3 + 3, "a check a field and one in each decode");
+    let refused = three("fieldglass-grib2/tests/validator_fixtures/point_count.grib2");
+    let n = checks("validate_grib2 of three refused fields", || {
+        fieldglass::validate_grib2(refused.clone())
+    });
+    assert_eq!(n, 3, "a check a field");
+}
+
 #[test]
 fn grib1_checks_once_a_row() {
     let at = |name: &str| format!("fieldglass-grib1/tests/fixtures/{name}");

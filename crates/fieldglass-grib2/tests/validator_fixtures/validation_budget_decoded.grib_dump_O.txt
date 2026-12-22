@@ -1,0 +1,986 @@
+# grib_dump -O validation_budget_decoded.grib2 (eccodes 2.34.1), exit 0
+***** FILE: validation_budget_decoded.grib2
+#==============   MESSAGE 1 ( length=223 )                 ==============
+1-4       identifier = GRIB
+5-6       reserved = MISSING
+7         discipline = 0 [Meteorological products (grib2/tables/5/0.0.table) ]
+8         editionNumber = 2
+9-16      totalLength = 223
+======================   SECTION_1 ( length=21, padding=0 )    ======================
+1-4       section1Length = 21
+5         numberOfSection = 1
+6-7       centre = 98 [European Centre for Medium-Range Weather Forecasts (common/c-11.table) ]
+8-9       subCentre = 0
+10        tablesVersion = 5 [Version implemented on 4 November 2009 (grib2/tables/1.0.table) ]
+11        localTablesVersion = 0 [Local tables not used (grib2/tables/local/ecmf/1.1.table) ]
+12        significanceOfReferenceTime = 1 [Start of forecast (grib2/tables/5/1.2.table) ]
+13-14     year = 2008
+15        month = 2
+16        day = 6
+17        hour = 12
+18        minute = 0
+19        second = 0
+20        productionStatusOfProcessedData = 0 [Operational products (grib2/tables/5/1.3.table) ]
+21        typeOfProcessedData = 255 [Missing (grib2/tables/5/1.4.table) ]
+======================   SECTION_2 ( length=17, padding=0 )    ======================
+1-4       section2Length = 17
+5         numberOfSection = 2
+6-7       grib2LocalSectionNumber = 1 [MARS labelling (grib2/grib2LocalSectionNumber.98.table) ]
+8-9       marsClass = 1 [Operational archive (mars/class.table) ]
+10-11     marsType = 2 [Analysis (mars/type.table) ]
+12-13     marsStream = 1025 [Atmospheric model (mars/stream.table) ]
+14-17     experimentVersionNumber = 0001
+======================   SECTION_3 ( length=72, padding=0 )    ======================
+1-4       section3Length = 72
+5         numberOfSection = 3
+6         sourceOfGridDefinition = 0 [Specified in Code table 3.1 (grib2/tables/5/3.0.table) ]
+7-10      numberOfDataPoints = 67108864
+11        numberOfOctectsForNumberOfPoints = 0
+12        interpretationOfNumberOfPoints = 0 [There is no appended list (grib2/tables/5/3.11.table) ]
+13-14     gridDefinitionTemplateNumber = 0 [Latitude/longitude (Also called equidistant cylindrical, or Plate Carree)  (grib2/tables/5/3.1.table) ]
+15        shapeOfTheEarth = 6 [Earth assumed spherical with radius of 6,371,229.0 m (grib2/tables/5/3.2.table) ]
+16        scaleFactorOfRadiusOfSphericalEarth = MISSING
+17-20     scaledValueOfRadiusOfSphericalEarth = MISSING
+21        scaleFactorOfEarthMajorAxis = MISSING
+22-25     scaledValueOfEarthMajorAxis = MISSING
+26        scaleFactorOfEarthMinorAxis = MISSING
+27-30     scaledValueOfEarthMinorAxis = MISSING
+31-34     Ni = 8192
+35-38     Nj = 8192
+39-42     basicAngleOfTheInitialProductionDomain = 0
+43-46     subdivisionsOfBasicAngle = MISSING
+47-50     latitudeOfFirstGridPoint = 60000000
+51-54     longitudeOfFirstGridPoint = 0
+55        resolutionAndComponentFlags = 48 [00110000 (grib2/tables/5/3.3.table) ]
+56-59     latitudeOfLastGridPoint = 0
+60-63     longitudeOfLastGridPoint = 30000000
+64-67     iDirectionIncrement = 2000000
+68-71     jDirectionIncrement = 2000000
+72        scanningMode = 0 [00000000 (grib2/tables/5/3.4.table) ]
+======================   SECTION_4 ( length=34, padding=0 )    ======================
+1-4       section4Length = 34
+5         numberOfSection = 4
+6-7       NV = 0
+8-9       productDefinitionTemplateNumber = 0 [Analysis or forecast at a horizontal level or in a horizontal layer at a point in time (grib2/tables/5/4.0.table) ]
+10        parameterCategory = 0 [Temperature (grib2/tables/5/4.1.0.table) ]
+11        parameterNumber = 0 [Temperature (K)  (grib2/tables/5/4.2.0.0.table) ]
+12        typeOfGeneratingProcess = 0 [Analysis (grib2/tables/5/4.3.table) ]
+13        backgroundProcess = 255
+14        generatingProcessIdentifier = 130
+15-16     hoursAfterDataCutoff = MISSING
+17        minutesAfterDataCutoff = MISSING
+18        indicatorOfUnitOfTimeRange = 1 [Hour (grib2/tables/5/4.4.table) ]
+19-22     forecastTime = 0
+23        typeOfFirstFixedSurface = 103 [Specified height level above ground (m)  (grib2/tables/5/4.5.table) ]
+24        scaleFactorOfFirstFixedSurface = 0
+25-28     scaledValueOfFirstFixedSurface = 2
+29        typeOfSecondFixedSurface = 255 [Missing (grib2/tables/5/4.5.table) ]
+30        scaleFactorOfSecondFixedSurface = MISSING
+31-34     scaledValueOfSecondFixedSurface = MISSING
+======================   SECTION_5 ( length=47, padding=0 )    ======================
+1-4       section5Length = 47
+5         numberOfSection = 5
+6-9       numberOfValues = 67108864
+10-11     dataRepresentationTemplateNumber = 2 [Grid point data - complex packing (grib2/tables/5/5.0.table) ]
+12-15     referenceValue = 270.467
+16-17     binaryScaleFactor = -10
+18-19     decimalScaleFactor = 0
+20        bitsPerValue = 8
+21        typeOfOriginalFieldValues = 0 [Floating point (grib2/tables/5/5.1.table) ]
+22        groupSplittingMethodUsed = 1 [General group splitting (grib2/tables/5/5.4.table) ]
+23        missingValueManagementUsed = 0 [No explicit missing values included within data values (grib2/tables/5/5.5.table) ]
+24-27     primaryMissingValueSubstitute = 1649987994
+28-31     secondaryMissingValueSubstitute = 0
+32-35     numberOfGroupsOfDataValues = 1
+36        referenceForGroupWidths = 0
+37        numberOfBitsUsedForTheGroupWidths = 0
+38-41     referenceForGroupLengths = 0
+42        lengthIncrementForTheGroupLengths = 1
+43-46     trueLengthOfLastGroup = 67108864
+47        numberOfBitsForScaledGroupLengths = 0
+======================   SECTION_6 ( length=6, padding=0 )     ======================
+1-4       section6Length = 6
+5         numberOfSection = 6
+6         bitMapIndicator = 255 [A bit map does not apply to this product (grib2/tables/5/6.0.table) ]
+======================   SECTION_7 ( length=6, padding=0 )     ======================
+1-4       section7Length = 6
+5         numberOfSection = 7
+6           codedValues = (67108864,1) {
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02
+... 67108764 more values
+} # data_g22order_packing codedValues
+======================   SECTION_8 ( length=4, padding=0 )     ======================
+1-4       7777 = 7777
+#==============   MESSAGE 2 ( length=223 )                 ==============
+1-4       identifier = GRIB
+5-6       reserved = MISSING
+7         discipline = 0 [Meteorological products (grib2/tables/5/0.0.table) ]
+8         editionNumber = 2
+9-16      totalLength = 223
+======================   SECTION_1 ( length=21, padding=0 )    ======================
+1-4       section1Length = 21
+5         numberOfSection = 1
+6-7       centre = 98 [European Centre for Medium-Range Weather Forecasts (common/c-11.table) ]
+8-9       subCentre = 0
+10        tablesVersion = 5 [Version implemented on 4 November 2009 (grib2/tables/1.0.table) ]
+11        localTablesVersion = 0 [Local tables not used (grib2/tables/local/ecmf/1.1.table) ]
+12        significanceOfReferenceTime = 1 [Start of forecast (grib2/tables/5/1.2.table) ]
+13-14     year = 2008
+15        month = 2
+16        day = 6
+17        hour = 12
+18        minute = 0
+19        second = 0
+20        productionStatusOfProcessedData = 0 [Operational products (grib2/tables/5/1.3.table) ]
+21        typeOfProcessedData = 255 [Missing (grib2/tables/5/1.4.table) ]
+======================   SECTION_2 ( length=17, padding=0 )    ======================
+1-4       section2Length = 17
+5         numberOfSection = 2
+6-7       grib2LocalSectionNumber = 1 [MARS labelling (grib2/grib2LocalSectionNumber.98.table) ]
+8-9       marsClass = 1 [Operational archive (mars/class.table) ]
+10-11     marsType = 2 [Analysis (mars/type.table) ]
+12-13     marsStream = 1025 [Atmospheric model (mars/stream.table) ]
+14-17     experimentVersionNumber = 0001
+======================   SECTION_3 ( length=72, padding=0 )    ======================
+1-4       section3Length = 72
+5         numberOfSection = 3
+6         sourceOfGridDefinition = 0 [Specified in Code table 3.1 (grib2/tables/5/3.0.table) ]
+7-10      numberOfDataPoints = 67108864
+11        numberOfOctectsForNumberOfPoints = 0
+12        interpretationOfNumberOfPoints = 0 [There is no appended list (grib2/tables/5/3.11.table) ]
+13-14     gridDefinitionTemplateNumber = 0 [Latitude/longitude (Also called equidistant cylindrical, or Plate Carree)  (grib2/tables/5/3.1.table) ]
+15        shapeOfTheEarth = 6 [Earth assumed spherical with radius of 6,371,229.0 m (grib2/tables/5/3.2.table) ]
+16        scaleFactorOfRadiusOfSphericalEarth = MISSING
+17-20     scaledValueOfRadiusOfSphericalEarth = MISSING
+21        scaleFactorOfEarthMajorAxis = MISSING
+22-25     scaledValueOfEarthMajorAxis = MISSING
+26        scaleFactorOfEarthMinorAxis = MISSING
+27-30     scaledValueOfEarthMinorAxis = MISSING
+31-34     Ni = 8192
+35-38     Nj = 8192
+39-42     basicAngleOfTheInitialProductionDomain = 0
+43-46     subdivisionsOfBasicAngle = MISSING
+47-50     latitudeOfFirstGridPoint = 60000000
+51-54     longitudeOfFirstGridPoint = 0
+55        resolutionAndComponentFlags = 48 [00110000 (grib2/tables/5/3.3.table) ]
+56-59     latitudeOfLastGridPoint = 0
+60-63     longitudeOfLastGridPoint = 30000000
+64-67     iDirectionIncrement = 2000000
+68-71     jDirectionIncrement = 2000000
+72        scanningMode = 0 [00000000 (grib2/tables/5/3.4.table) ]
+======================   SECTION_4 ( length=34, padding=0 )    ======================
+1-4       section4Length = 34
+5         numberOfSection = 4
+6-7       NV = 0
+8-9       productDefinitionTemplateNumber = 0 [Analysis or forecast at a horizontal level or in a horizontal layer at a point in time (grib2/tables/5/4.0.table) ]
+10        parameterCategory = 0 [Temperature (grib2/tables/5/4.1.0.table) ]
+11        parameterNumber = 0 [Temperature (K)  (grib2/tables/5/4.2.0.0.table) ]
+12        typeOfGeneratingProcess = 0 [Analysis (grib2/tables/5/4.3.table) ]
+13        backgroundProcess = 255
+14        generatingProcessIdentifier = 130
+15-16     hoursAfterDataCutoff = MISSING
+17        minutesAfterDataCutoff = MISSING
+18        indicatorOfUnitOfTimeRange = 1 [Hour (grib2/tables/5/4.4.table) ]
+19-22     forecastTime = 0
+23        typeOfFirstFixedSurface = 103 [Specified height level above ground (m)  (grib2/tables/5/4.5.table) ]
+24        scaleFactorOfFirstFixedSurface = 0
+25-28     scaledValueOfFirstFixedSurface = 2
+29        typeOfSecondFixedSurface = 255 [Missing (grib2/tables/5/4.5.table) ]
+30        scaleFactorOfSecondFixedSurface = MISSING
+31-34     scaledValueOfSecondFixedSurface = MISSING
+======================   SECTION_5 ( length=47, padding=0 )    ======================
+1-4       section5Length = 47
+5         numberOfSection = 5
+6-9       numberOfValues = 67108864
+10-11     dataRepresentationTemplateNumber = 2 [Grid point data - complex packing (grib2/tables/5/5.0.table) ]
+12-15     referenceValue = 270.467
+16-17     binaryScaleFactor = -10
+18-19     decimalScaleFactor = 0
+20        bitsPerValue = 8
+21        typeOfOriginalFieldValues = 0 [Floating point (grib2/tables/5/5.1.table) ]
+22        groupSplittingMethodUsed = 1 [General group splitting (grib2/tables/5/5.4.table) ]
+23        missingValueManagementUsed = 0 [No explicit missing values included within data values (grib2/tables/5/5.5.table) ]
+24-27     primaryMissingValueSubstitute = 1649987994
+28-31     secondaryMissingValueSubstitute = 0
+32-35     numberOfGroupsOfDataValues = 1
+36        referenceForGroupWidths = 0
+37        numberOfBitsUsedForTheGroupWidths = 0
+38-41     referenceForGroupLengths = 0
+42        lengthIncrementForTheGroupLengths = 1
+43-46     trueLengthOfLastGroup = 67108864
+47        numberOfBitsForScaledGroupLengths = 0
+======================   SECTION_6 ( length=6, padding=0 )     ======================
+1-4       section6Length = 6
+5         numberOfSection = 6
+6         bitMapIndicator = 255 [A bit map does not apply to this product (grib2/tables/5/6.0.table) ]
+======================   SECTION_7 ( length=6, padding=0 )     ======================
+1-4       section7Length = 6
+5         numberOfSection = 7
+6           codedValues = (67108864,1) {
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02
+... 67108764 more values
+} # data_g22order_packing codedValues
+======================   SECTION_8 ( length=4, padding=0 )     ======================
+1-4       7777 = 7777
+#==============   MESSAGE 3 ( length=223 )                 ==============
+1-4       identifier = GRIB
+5-6       reserved = MISSING
+7         discipline = 0 [Meteorological products (grib2/tables/5/0.0.table) ]
+8         editionNumber = 2
+9-16      totalLength = 223
+======================   SECTION_1 ( length=21, padding=0 )    ======================
+1-4       section1Length = 21
+5         numberOfSection = 1
+6-7       centre = 98 [European Centre for Medium-Range Weather Forecasts (common/c-11.table) ]
+8-9       subCentre = 0
+10        tablesVersion = 5 [Version implemented on 4 November 2009 (grib2/tables/1.0.table) ]
+11        localTablesVersion = 0 [Local tables not used (grib2/tables/local/ecmf/1.1.table) ]
+12        significanceOfReferenceTime = 1 [Start of forecast (grib2/tables/5/1.2.table) ]
+13-14     year = 2008
+15        month = 2
+16        day = 6
+17        hour = 12
+18        minute = 0
+19        second = 0
+20        productionStatusOfProcessedData = 0 [Operational products (grib2/tables/5/1.3.table) ]
+21        typeOfProcessedData = 255 [Missing (grib2/tables/5/1.4.table) ]
+======================   SECTION_2 ( length=17, padding=0 )    ======================
+1-4       section2Length = 17
+5         numberOfSection = 2
+6-7       grib2LocalSectionNumber = 1 [MARS labelling (grib2/grib2LocalSectionNumber.98.table) ]
+8-9       marsClass = 1 [Operational archive (mars/class.table) ]
+10-11     marsType = 2 [Analysis (mars/type.table) ]
+12-13     marsStream = 1025 [Atmospheric model (mars/stream.table) ]
+14-17     experimentVersionNumber = 0001
+======================   SECTION_3 ( length=72, padding=0 )    ======================
+1-4       section3Length = 72
+5         numberOfSection = 3
+6         sourceOfGridDefinition = 0 [Specified in Code table 3.1 (grib2/tables/5/3.0.table) ]
+7-10      numberOfDataPoints = 67108864
+11        numberOfOctectsForNumberOfPoints = 0
+12        interpretationOfNumberOfPoints = 0 [There is no appended list (grib2/tables/5/3.11.table) ]
+13-14     gridDefinitionTemplateNumber = 0 [Latitude/longitude (Also called equidistant cylindrical, or Plate Carree)  (grib2/tables/5/3.1.table) ]
+15        shapeOfTheEarth = 6 [Earth assumed spherical with radius of 6,371,229.0 m (grib2/tables/5/3.2.table) ]
+16        scaleFactorOfRadiusOfSphericalEarth = MISSING
+17-20     scaledValueOfRadiusOfSphericalEarth = MISSING
+21        scaleFactorOfEarthMajorAxis = MISSING
+22-25     scaledValueOfEarthMajorAxis = MISSING
+26        scaleFactorOfEarthMinorAxis = MISSING
+27-30     scaledValueOfEarthMinorAxis = MISSING
+31-34     Ni = 8192
+35-38     Nj = 8192
+39-42     basicAngleOfTheInitialProductionDomain = 0
+43-46     subdivisionsOfBasicAngle = MISSING
+47-50     latitudeOfFirstGridPoint = 60000000
+51-54     longitudeOfFirstGridPoint = 0
+55        resolutionAndComponentFlags = 48 [00110000 (grib2/tables/5/3.3.table) ]
+56-59     latitudeOfLastGridPoint = 0
+60-63     longitudeOfLastGridPoint = 30000000
+64-67     iDirectionIncrement = 2000000
+68-71     jDirectionIncrement = 2000000
+72        scanningMode = 0 [00000000 (grib2/tables/5/3.4.table) ]
+======================   SECTION_4 ( length=34, padding=0 )    ======================
+1-4       section4Length = 34
+5         numberOfSection = 4
+6-7       NV = 0
+8-9       productDefinitionTemplateNumber = 0 [Analysis or forecast at a horizontal level or in a horizontal layer at a point in time (grib2/tables/5/4.0.table) ]
+10        parameterCategory = 0 [Temperature (grib2/tables/5/4.1.0.table) ]
+11        parameterNumber = 0 [Temperature (K)  (grib2/tables/5/4.2.0.0.table) ]
+12        typeOfGeneratingProcess = 0 [Analysis (grib2/tables/5/4.3.table) ]
+13        backgroundProcess = 255
+14        generatingProcessIdentifier = 130
+15-16     hoursAfterDataCutoff = MISSING
+17        minutesAfterDataCutoff = MISSING
+18        indicatorOfUnitOfTimeRange = 1 [Hour (grib2/tables/5/4.4.table) ]
+19-22     forecastTime = 0
+23        typeOfFirstFixedSurface = 103 [Specified height level above ground (m)  (grib2/tables/5/4.5.table) ]
+24        scaleFactorOfFirstFixedSurface = 0
+25-28     scaledValueOfFirstFixedSurface = 2
+29        typeOfSecondFixedSurface = 255 [Missing (grib2/tables/5/4.5.table) ]
+30        scaleFactorOfSecondFixedSurface = MISSING
+31-34     scaledValueOfSecondFixedSurface = MISSING
+======================   SECTION_5 ( length=47, padding=0 )    ======================
+1-4       section5Length = 47
+5         numberOfSection = 5
+6-9       numberOfValues = 67108864
+10-11     dataRepresentationTemplateNumber = 2 [Grid point data - complex packing (grib2/tables/5/5.0.table) ]
+12-15     referenceValue = 270.467
+16-17     binaryScaleFactor = -10
+18-19     decimalScaleFactor = 0
+20        bitsPerValue = 8
+21        typeOfOriginalFieldValues = 0 [Floating point (grib2/tables/5/5.1.table) ]
+22        groupSplittingMethodUsed = 1 [General group splitting (grib2/tables/5/5.4.table) ]
+23        missingValueManagementUsed = 0 [No explicit missing values included within data values (grib2/tables/5/5.5.table) ]
+24-27     primaryMissingValueSubstitute = 1649987994
+28-31     secondaryMissingValueSubstitute = 0
+32-35     numberOfGroupsOfDataValues = 1
+36        referenceForGroupWidths = 0
+37        numberOfBitsUsedForTheGroupWidths = 0
+38-41     referenceForGroupLengths = 0
+42        lengthIncrementForTheGroupLengths = 1
+43-46     trueLengthOfLastGroup = 67108864
+47        numberOfBitsForScaledGroupLengths = 0
+======================   SECTION_6 ( length=6, padding=0 )     ======================
+1-4       section6Length = 6
+5         numberOfSection = 6
+6         bitMapIndicator = 255 [A bit map does not apply to this product (grib2/tables/5/6.0.table) ]
+======================   SECTION_7 ( length=6, padding=0 )     ======================
+1-4       section7Length = 6
+5         numberOfSection = 7
+6           codedValues = (67108864,1) {
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02
+... 67108764 more values
+} # data_g22order_packing codedValues
+======================   SECTION_8 ( length=4, padding=0 )     ======================
+1-4       7777 = 7777
+#==============   MESSAGE 4 ( length=223 )                 ==============
+1-4       identifier = GRIB
+5-6       reserved = MISSING
+7         discipline = 0 [Meteorological products (grib2/tables/5/0.0.table) ]
+8         editionNumber = 2
+9-16      totalLength = 223
+======================   SECTION_1 ( length=21, padding=0 )    ======================
+1-4       section1Length = 21
+5         numberOfSection = 1
+6-7       centre = 98 [European Centre for Medium-Range Weather Forecasts (common/c-11.table) ]
+8-9       subCentre = 0
+10        tablesVersion = 5 [Version implemented on 4 November 2009 (grib2/tables/1.0.table) ]
+11        localTablesVersion = 0 [Local tables not used (grib2/tables/local/ecmf/1.1.table) ]
+12        significanceOfReferenceTime = 1 [Start of forecast (grib2/tables/5/1.2.table) ]
+13-14     year = 2008
+15        month = 2
+16        day = 6
+17        hour = 12
+18        minute = 0
+19        second = 0
+20        productionStatusOfProcessedData = 0 [Operational products (grib2/tables/5/1.3.table) ]
+21        typeOfProcessedData = 255 [Missing (grib2/tables/5/1.4.table) ]
+======================   SECTION_2 ( length=17, padding=0 )    ======================
+1-4       section2Length = 17
+5         numberOfSection = 2
+6-7       grib2LocalSectionNumber = 1 [MARS labelling (grib2/grib2LocalSectionNumber.98.table) ]
+8-9       marsClass = 1 [Operational archive (mars/class.table) ]
+10-11     marsType = 2 [Analysis (mars/type.table) ]
+12-13     marsStream = 1025 [Atmospheric model (mars/stream.table) ]
+14-17     experimentVersionNumber = 0001
+======================   SECTION_3 ( length=72, padding=0 )    ======================
+1-4       section3Length = 72
+5         numberOfSection = 3
+6         sourceOfGridDefinition = 0 [Specified in Code table 3.1 (grib2/tables/5/3.0.table) ]
+7-10      numberOfDataPoints = 67108864
+11        numberOfOctectsForNumberOfPoints = 0
+12        interpretationOfNumberOfPoints = 0 [There is no appended list (grib2/tables/5/3.11.table) ]
+13-14     gridDefinitionTemplateNumber = 0 [Latitude/longitude (Also called equidistant cylindrical, or Plate Carree)  (grib2/tables/5/3.1.table) ]
+15        shapeOfTheEarth = 6 [Earth assumed spherical with radius of 6,371,229.0 m (grib2/tables/5/3.2.table) ]
+16        scaleFactorOfRadiusOfSphericalEarth = MISSING
+17-20     scaledValueOfRadiusOfSphericalEarth = MISSING
+21        scaleFactorOfEarthMajorAxis = MISSING
+22-25     scaledValueOfEarthMajorAxis = MISSING
+26        scaleFactorOfEarthMinorAxis = MISSING
+27-30     scaledValueOfEarthMinorAxis = MISSING
+31-34     Ni = 8192
+35-38     Nj = 8192
+39-42     basicAngleOfTheInitialProductionDomain = 0
+43-46     subdivisionsOfBasicAngle = MISSING
+47-50     latitudeOfFirstGridPoint = 60000000
+51-54     longitudeOfFirstGridPoint = 0
+55        resolutionAndComponentFlags = 48 [00110000 (grib2/tables/5/3.3.table) ]
+56-59     latitudeOfLastGridPoint = 0
+60-63     longitudeOfLastGridPoint = 30000000
+64-67     iDirectionIncrement = 2000000
+68-71     jDirectionIncrement = 2000000
+72        scanningMode = 0 [00000000 (grib2/tables/5/3.4.table) ]
+======================   SECTION_4 ( length=34, padding=0 )    ======================
+1-4       section4Length = 34
+5         numberOfSection = 4
+6-7       NV = 0
+8-9       productDefinitionTemplateNumber = 0 [Analysis or forecast at a horizontal level or in a horizontal layer at a point in time (grib2/tables/5/4.0.table) ]
+10        parameterCategory = 0 [Temperature (grib2/tables/5/4.1.0.table) ]
+11        parameterNumber = 0 [Temperature (K)  (grib2/tables/5/4.2.0.0.table) ]
+12        typeOfGeneratingProcess = 0 [Analysis (grib2/tables/5/4.3.table) ]
+13        backgroundProcess = 255
+14        generatingProcessIdentifier = 130
+15-16     hoursAfterDataCutoff = MISSING
+17        minutesAfterDataCutoff = MISSING
+18        indicatorOfUnitOfTimeRange = 1 [Hour (grib2/tables/5/4.4.table) ]
+19-22     forecastTime = 0
+23        typeOfFirstFixedSurface = 103 [Specified height level above ground (m)  (grib2/tables/5/4.5.table) ]
+24        scaleFactorOfFirstFixedSurface = 0
+25-28     scaledValueOfFirstFixedSurface = 2
+29        typeOfSecondFixedSurface = 255 [Missing (grib2/tables/5/4.5.table) ]
+30        scaleFactorOfSecondFixedSurface = MISSING
+31-34     scaledValueOfSecondFixedSurface = MISSING
+======================   SECTION_5 ( length=47, padding=0 )    ======================
+1-4       section5Length = 47
+5         numberOfSection = 5
+6-9       numberOfValues = 67108864
+10-11     dataRepresentationTemplateNumber = 2 [Grid point data - complex packing (grib2/tables/5/5.0.table) ]
+12-15     referenceValue = 270.467
+16-17     binaryScaleFactor = -10
+18-19     decimalScaleFactor = 0
+20        bitsPerValue = 8
+21        typeOfOriginalFieldValues = 0 [Floating point (grib2/tables/5/5.1.table) ]
+22        groupSplittingMethodUsed = 1 [General group splitting (grib2/tables/5/5.4.table) ]
+23        missingValueManagementUsed = 0 [No explicit missing values included within data values (grib2/tables/5/5.5.table) ]
+24-27     primaryMissingValueSubstitute = 1649987994
+28-31     secondaryMissingValueSubstitute = 0
+32-35     numberOfGroupsOfDataValues = 1
+36        referenceForGroupWidths = 0
+37        numberOfBitsUsedForTheGroupWidths = 0
+38-41     referenceForGroupLengths = 0
+42        lengthIncrementForTheGroupLengths = 1
+43-46     trueLengthOfLastGroup = 67108864
+47        numberOfBitsForScaledGroupLengths = 0
+======================   SECTION_6 ( length=6, padding=0 )     ======================
+1-4       section6Length = 6
+5         numberOfSection = 6
+6         bitMapIndicator = 255 [A bit map does not apply to this product (grib2/tables/5/6.0.table) ]
+======================   SECTION_7 ( length=6, padding=0 )     ======================
+1-4       section7Length = 6
+5         numberOfSection = 7
+6           codedValues = (67108864,1) {
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02
+... 67108764 more values
+} # data_g22order_packing codedValues
+======================   SECTION_8 ( length=4, padding=0 )     ======================
+1-4       7777 = 7777
+#==============   MESSAGE 5 ( length=223 )                 ==============
+1-4       identifier = GRIB
+5-6       reserved = MISSING
+7         discipline = 0 [Meteorological products (grib2/tables/5/0.0.table) ]
+8         editionNumber = 2
+9-16      totalLength = 223
+======================   SECTION_1 ( length=21, padding=0 )    ======================
+1-4       section1Length = 21
+5         numberOfSection = 1
+6-7       centre = 98 [European Centre for Medium-Range Weather Forecasts (common/c-11.table) ]
+8-9       subCentre = 0
+10        tablesVersion = 5 [Version implemented on 4 November 2009 (grib2/tables/1.0.table) ]
+11        localTablesVersion = 0 [Local tables not used (grib2/tables/local/ecmf/1.1.table) ]
+12        significanceOfReferenceTime = 1 [Start of forecast (grib2/tables/5/1.2.table) ]
+13-14     year = 2008
+15        month = 2
+16        day = 6
+17        hour = 12
+18        minute = 0
+19        second = 0
+20        productionStatusOfProcessedData = 0 [Operational products (grib2/tables/5/1.3.table) ]
+21        typeOfProcessedData = 255 [Missing (grib2/tables/5/1.4.table) ]
+======================   SECTION_2 ( length=17, padding=0 )    ======================
+1-4       section2Length = 17
+5         numberOfSection = 2
+6-7       grib2LocalSectionNumber = 1 [MARS labelling (grib2/grib2LocalSectionNumber.98.table) ]
+8-9       marsClass = 1 [Operational archive (mars/class.table) ]
+10-11     marsType = 2 [Analysis (mars/type.table) ]
+12-13     marsStream = 1025 [Atmospheric model (mars/stream.table) ]
+14-17     experimentVersionNumber = 0001
+======================   SECTION_3 ( length=72, padding=0 )    ======================
+1-4       section3Length = 72
+5         numberOfSection = 3
+6         sourceOfGridDefinition = 0 [Specified in Code table 3.1 (grib2/tables/5/3.0.table) ]
+7-10      numberOfDataPoints = 67108864
+11        numberOfOctectsForNumberOfPoints = 0
+12        interpretationOfNumberOfPoints = 0 [There is no appended list (grib2/tables/5/3.11.table) ]
+13-14     gridDefinitionTemplateNumber = 0 [Latitude/longitude (Also called equidistant cylindrical, or Plate Carree)  (grib2/tables/5/3.1.table) ]
+15        shapeOfTheEarth = 6 [Earth assumed spherical with radius of 6,371,229.0 m (grib2/tables/5/3.2.table) ]
+16        scaleFactorOfRadiusOfSphericalEarth = MISSING
+17-20     scaledValueOfRadiusOfSphericalEarth = MISSING
+21        scaleFactorOfEarthMajorAxis = MISSING
+22-25     scaledValueOfEarthMajorAxis = MISSING
+26        scaleFactorOfEarthMinorAxis = MISSING
+27-30     scaledValueOfEarthMinorAxis = MISSING
+31-34     Ni = 8192
+35-38     Nj = 8192
+39-42     basicAngleOfTheInitialProductionDomain = 0
+43-46     subdivisionsOfBasicAngle = MISSING
+47-50     latitudeOfFirstGridPoint = 60000000
+51-54     longitudeOfFirstGridPoint = 0
+55        resolutionAndComponentFlags = 48 [00110000 (grib2/tables/5/3.3.table) ]
+56-59     latitudeOfLastGridPoint = 0
+60-63     longitudeOfLastGridPoint = 30000000
+64-67     iDirectionIncrement = 2000000
+68-71     jDirectionIncrement = 2000000
+72        scanningMode = 0 [00000000 (grib2/tables/5/3.4.table) ]
+======================   SECTION_4 ( length=34, padding=0 )    ======================
+1-4       section4Length = 34
+5         numberOfSection = 4
+6-7       NV = 0
+8-9       productDefinitionTemplateNumber = 0 [Analysis or forecast at a horizontal level or in a horizontal layer at a point in time (grib2/tables/5/4.0.table) ]
+10        parameterCategory = 0 [Temperature (grib2/tables/5/4.1.0.table) ]
+11        parameterNumber = 0 [Temperature (K)  (grib2/tables/5/4.2.0.0.table) ]
+12        typeOfGeneratingProcess = 0 [Analysis (grib2/tables/5/4.3.table) ]
+13        backgroundProcess = 255
+14        generatingProcessIdentifier = 130
+15-16     hoursAfterDataCutoff = MISSING
+17        minutesAfterDataCutoff = MISSING
+18        indicatorOfUnitOfTimeRange = 1 [Hour (grib2/tables/5/4.4.table) ]
+19-22     forecastTime = 0
+23        typeOfFirstFixedSurface = 103 [Specified height level above ground (m)  (grib2/tables/5/4.5.table) ]
+24        scaleFactorOfFirstFixedSurface = 0
+25-28     scaledValueOfFirstFixedSurface = 2
+29        typeOfSecondFixedSurface = 255 [Missing (grib2/tables/5/4.5.table) ]
+30        scaleFactorOfSecondFixedSurface = MISSING
+31-34     scaledValueOfSecondFixedSurface = MISSING
+======================   SECTION_5 ( length=47, padding=0 )    ======================
+1-4       section5Length = 47
+5         numberOfSection = 5
+6-9       numberOfValues = 67108864
+10-11     dataRepresentationTemplateNumber = 2 [Grid point data - complex packing (grib2/tables/5/5.0.table) ]
+12-15     referenceValue = 270.467
+16-17     binaryScaleFactor = -10
+18-19     decimalScaleFactor = 0
+20        bitsPerValue = 8
+21        typeOfOriginalFieldValues = 0 [Floating point (grib2/tables/5/5.1.table) ]
+22        groupSplittingMethodUsed = 1 [General group splitting (grib2/tables/5/5.4.table) ]
+23        missingValueManagementUsed = 0 [No explicit missing values included within data values (grib2/tables/5/5.5.table) ]
+24-27     primaryMissingValueSubstitute = 1649987994
+28-31     secondaryMissingValueSubstitute = 0
+32-35     numberOfGroupsOfDataValues = 1
+36        referenceForGroupWidths = 0
+37        numberOfBitsUsedForTheGroupWidths = 0
+38-41     referenceForGroupLengths = 0
+42        lengthIncrementForTheGroupLengths = 1
+43-46     trueLengthOfLastGroup = 67108864
+47        numberOfBitsForScaledGroupLengths = 0
+======================   SECTION_6 ( length=6, padding=0 )     ======================
+1-4       section6Length = 6
+5         numberOfSection = 6
+6         bitMapIndicator = 255 [A bit map does not apply to this product (grib2/tables/5/6.0.table) ]
+======================   SECTION_7 ( length=6, padding=0 )     ======================
+1-4       section7Length = 6
+5         numberOfSection = 7
+6           codedValues = (67108864,1) {
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02
+... 67108764 more values
+} # data_g22order_packing codedValues
+======================   SECTION_8 ( length=4, padding=0 )     ======================
+1-4       7777 = 7777
+#==============   MESSAGE 6 ( length=223 )                 ==============
+1-4       identifier = GRIB
+5-6       reserved = MISSING
+7         discipline = 0 [Meteorological products (grib2/tables/5/0.0.table) ]
+8         editionNumber = 2
+9-16      totalLength = 223
+======================   SECTION_1 ( length=21, padding=0 )    ======================
+1-4       section1Length = 21
+5         numberOfSection = 1
+6-7       centre = 98 [European Centre for Medium-Range Weather Forecasts (common/c-11.table) ]
+8-9       subCentre = 0
+10        tablesVersion = 5 [Version implemented on 4 November 2009 (grib2/tables/1.0.table) ]
+11        localTablesVersion = 0 [Local tables not used (grib2/tables/local/ecmf/1.1.table) ]
+12        significanceOfReferenceTime = 1 [Start of forecast (grib2/tables/5/1.2.table) ]
+13-14     year = 2008
+15        month = 2
+16        day = 6
+17        hour = 12
+18        minute = 0
+19        second = 0
+20        productionStatusOfProcessedData = 0 [Operational products (grib2/tables/5/1.3.table) ]
+21        typeOfProcessedData = 255 [Missing (grib2/tables/5/1.4.table) ]
+======================   SECTION_2 ( length=17, padding=0 )    ======================
+1-4       section2Length = 17
+5         numberOfSection = 2
+6-7       grib2LocalSectionNumber = 1 [MARS labelling (grib2/grib2LocalSectionNumber.98.table) ]
+8-9       marsClass = 1 [Operational archive (mars/class.table) ]
+10-11     marsType = 2 [Analysis (mars/type.table) ]
+12-13     marsStream = 1025 [Atmospheric model (mars/stream.table) ]
+14-17     experimentVersionNumber = 0001
+======================   SECTION_3 ( length=72, padding=0 )    ======================
+1-4       section3Length = 72
+5         numberOfSection = 3
+6         sourceOfGridDefinition = 0 [Specified in Code table 3.1 (grib2/tables/5/3.0.table) ]
+7-10      numberOfDataPoints = 67108864
+11        numberOfOctectsForNumberOfPoints = 0
+12        interpretationOfNumberOfPoints = 0 [There is no appended list (grib2/tables/5/3.11.table) ]
+13-14     gridDefinitionTemplateNumber = 0 [Latitude/longitude (Also called equidistant cylindrical, or Plate Carree)  (grib2/tables/5/3.1.table) ]
+15        shapeOfTheEarth = 6 [Earth assumed spherical with radius of 6,371,229.0 m (grib2/tables/5/3.2.table) ]
+16        scaleFactorOfRadiusOfSphericalEarth = MISSING
+17-20     scaledValueOfRadiusOfSphericalEarth = MISSING
+21        scaleFactorOfEarthMajorAxis = MISSING
+22-25     scaledValueOfEarthMajorAxis = MISSING
+26        scaleFactorOfEarthMinorAxis = MISSING
+27-30     scaledValueOfEarthMinorAxis = MISSING
+31-34     Ni = 8192
+35-38     Nj = 8192
+39-42     basicAngleOfTheInitialProductionDomain = 0
+43-46     subdivisionsOfBasicAngle = MISSING
+47-50     latitudeOfFirstGridPoint = 60000000
+51-54     longitudeOfFirstGridPoint = 0
+55        resolutionAndComponentFlags = 48 [00110000 (grib2/tables/5/3.3.table) ]
+56-59     latitudeOfLastGridPoint = 0
+60-63     longitudeOfLastGridPoint = 30000000
+64-67     iDirectionIncrement = 2000000
+68-71     jDirectionIncrement = 2000000
+72        scanningMode = 0 [00000000 (grib2/tables/5/3.4.table) ]
+======================   SECTION_4 ( length=34, padding=0 )    ======================
+1-4       section4Length = 34
+5         numberOfSection = 4
+6-7       NV = 0
+8-9       productDefinitionTemplateNumber = 0 [Analysis or forecast at a horizontal level or in a horizontal layer at a point in time (grib2/tables/5/4.0.table) ]
+10        parameterCategory = 0 [Temperature (grib2/tables/5/4.1.0.table) ]
+11        parameterNumber = 0 [Temperature (K)  (grib2/tables/5/4.2.0.0.table) ]
+12        typeOfGeneratingProcess = 0 [Analysis (grib2/tables/5/4.3.table) ]
+13        backgroundProcess = 255
+14        generatingProcessIdentifier = 130
+15-16     hoursAfterDataCutoff = MISSING
+17        minutesAfterDataCutoff = MISSING
+18        indicatorOfUnitOfTimeRange = 1 [Hour (grib2/tables/5/4.4.table) ]
+19-22     forecastTime = 0
+23        typeOfFirstFixedSurface = 103 [Specified height level above ground (m)  (grib2/tables/5/4.5.table) ]
+24        scaleFactorOfFirstFixedSurface = 0
+25-28     scaledValueOfFirstFixedSurface = 2
+29        typeOfSecondFixedSurface = 255 [Missing (grib2/tables/5/4.5.table) ]
+30        scaleFactorOfSecondFixedSurface = MISSING
+31-34     scaledValueOfSecondFixedSurface = MISSING
+======================   SECTION_5 ( length=47, padding=0 )    ======================
+1-4       section5Length = 47
+5         numberOfSection = 5
+6-9       numberOfValues = 67108864
+10-11     dataRepresentationTemplateNumber = 2 [Grid point data - complex packing (grib2/tables/5/5.0.table) ]
+12-15     referenceValue = 270.467
+16-17     binaryScaleFactor = -10
+18-19     decimalScaleFactor = 0
+20        bitsPerValue = 8
+21        typeOfOriginalFieldValues = 0 [Floating point (grib2/tables/5/5.1.table) ]
+22        groupSplittingMethodUsed = 1 [General group splitting (grib2/tables/5/5.4.table) ]
+23        missingValueManagementUsed = 0 [No explicit missing values included within data values (grib2/tables/5/5.5.table) ]
+24-27     primaryMissingValueSubstitute = 1649987994
+28-31     secondaryMissingValueSubstitute = 0
+32-35     numberOfGroupsOfDataValues = 1
+36        referenceForGroupWidths = 0
+37        numberOfBitsUsedForTheGroupWidths = 0
+38-41     referenceForGroupLengths = 0
+42        lengthIncrementForTheGroupLengths = 1
+43-46     trueLengthOfLastGroup = 67108864
+47        numberOfBitsForScaledGroupLengths = 0
+======================   SECTION_6 ( length=6, padding=0 )     ======================
+1-4       section6Length = 6
+5         numberOfSection = 6
+6         bitMapIndicator = 255 [A bit map does not apply to this product (grib2/tables/5/6.0.table) ]
+======================   SECTION_7 ( length=6, padding=0 )     ======================
+1-4       section7Length = 6
+5         numberOfSection = 7
+6           codedValues = (67108864,1) {
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02
+... 67108764 more values
+} # data_g22order_packing codedValues
+======================   SECTION_8 ( length=4, padding=0 )     ======================
+1-4       7777 = 7777
+#==============   MESSAGE 7 ( length=223 )                 ==============
+1-4       identifier = GRIB
+5-6       reserved = MISSING
+7         discipline = 0 [Meteorological products (grib2/tables/5/0.0.table) ]
+8         editionNumber = 2
+9-16      totalLength = 223
+======================   SECTION_1 ( length=21, padding=0 )    ======================
+1-4       section1Length = 21
+5         numberOfSection = 1
+6-7       centre = 98 [European Centre for Medium-Range Weather Forecasts (common/c-11.table) ]
+8-9       subCentre = 0
+10        tablesVersion = 5 [Version implemented on 4 November 2009 (grib2/tables/1.0.table) ]
+11        localTablesVersion = 0 [Local tables not used (grib2/tables/local/ecmf/1.1.table) ]
+12        significanceOfReferenceTime = 1 [Start of forecast (grib2/tables/5/1.2.table) ]
+13-14     year = 2008
+15        month = 2
+16        day = 6
+17        hour = 12
+18        minute = 0
+19        second = 0
+20        productionStatusOfProcessedData = 0 [Operational products (grib2/tables/5/1.3.table) ]
+21        typeOfProcessedData = 255 [Missing (grib2/tables/5/1.4.table) ]
+======================   SECTION_2 ( length=17, padding=0 )    ======================
+1-4       section2Length = 17
+5         numberOfSection = 2
+6-7       grib2LocalSectionNumber = 1 [MARS labelling (grib2/grib2LocalSectionNumber.98.table) ]
+8-9       marsClass = 1 [Operational archive (mars/class.table) ]
+10-11     marsType = 2 [Analysis (mars/type.table) ]
+12-13     marsStream = 1025 [Atmospheric model (mars/stream.table) ]
+14-17     experimentVersionNumber = 0001
+======================   SECTION_3 ( length=72, padding=0 )    ======================
+1-4       section3Length = 72
+5         numberOfSection = 3
+6         sourceOfGridDefinition = 0 [Specified in Code table 3.1 (grib2/tables/5/3.0.table) ]
+7-10      numberOfDataPoints = 67108864
+11        numberOfOctectsForNumberOfPoints = 0
+12        interpretationOfNumberOfPoints = 0 [There is no appended list (grib2/tables/5/3.11.table) ]
+13-14     gridDefinitionTemplateNumber = 0 [Latitude/longitude (Also called equidistant cylindrical, or Plate Carree)  (grib2/tables/5/3.1.table) ]
+15        shapeOfTheEarth = 6 [Earth assumed spherical with radius of 6,371,229.0 m (grib2/tables/5/3.2.table) ]
+16        scaleFactorOfRadiusOfSphericalEarth = MISSING
+17-20     scaledValueOfRadiusOfSphericalEarth = MISSING
+21        scaleFactorOfEarthMajorAxis = MISSING
+22-25     scaledValueOfEarthMajorAxis = MISSING
+26        scaleFactorOfEarthMinorAxis = MISSING
+27-30     scaledValueOfEarthMinorAxis = MISSING
+31-34     Ni = 8192
+35-38     Nj = 8192
+39-42     basicAngleOfTheInitialProductionDomain = 0
+43-46     subdivisionsOfBasicAngle = MISSING
+47-50     latitudeOfFirstGridPoint = 60000000
+51-54     longitudeOfFirstGridPoint = 0
+55        resolutionAndComponentFlags = 48 [00110000 (grib2/tables/5/3.3.table) ]
+56-59     latitudeOfLastGridPoint = 0
+60-63     longitudeOfLastGridPoint = 30000000
+64-67     iDirectionIncrement = 2000000
+68-71     jDirectionIncrement = 2000000
+72        scanningMode = 0 [00000000 (grib2/tables/5/3.4.table) ]
+======================   SECTION_4 ( length=34, padding=0 )    ======================
+1-4       section4Length = 34
+5         numberOfSection = 4
+6-7       NV = 0
+8-9       productDefinitionTemplateNumber = 0 [Analysis or forecast at a horizontal level or in a horizontal layer at a point in time (grib2/tables/5/4.0.table) ]
+10        parameterCategory = 0 [Temperature (grib2/tables/5/4.1.0.table) ]
+11        parameterNumber = 0 [Temperature (K)  (grib2/tables/5/4.2.0.0.table) ]
+12        typeOfGeneratingProcess = 0 [Analysis (grib2/tables/5/4.3.table) ]
+13        backgroundProcess = 255
+14        generatingProcessIdentifier = 130
+15-16     hoursAfterDataCutoff = MISSING
+17        minutesAfterDataCutoff = MISSING
+18        indicatorOfUnitOfTimeRange = 1 [Hour (grib2/tables/5/4.4.table) ]
+19-22     forecastTime = 0
+23        typeOfFirstFixedSurface = 103 [Specified height level above ground (m)  (grib2/tables/5/4.5.table) ]
+24        scaleFactorOfFirstFixedSurface = 0
+25-28     scaledValueOfFirstFixedSurface = 2
+29        typeOfSecondFixedSurface = 255 [Missing (grib2/tables/5/4.5.table) ]
+30        scaleFactorOfSecondFixedSurface = MISSING
+31-34     scaledValueOfSecondFixedSurface = MISSING
+======================   SECTION_5 ( length=47, padding=0 )    ======================
+1-4       section5Length = 47
+5         numberOfSection = 5
+6-9       numberOfValues = 67108864
+10-11     dataRepresentationTemplateNumber = 2 [Grid point data - complex packing (grib2/tables/5/5.0.table) ]
+12-15     referenceValue = 270.467
+16-17     binaryScaleFactor = -10
+18-19     decimalScaleFactor = 0
+20        bitsPerValue = 8
+21        typeOfOriginalFieldValues = 0 [Floating point (grib2/tables/5/5.1.table) ]
+22        groupSplittingMethodUsed = 1 [General group splitting (grib2/tables/5/5.4.table) ]
+23        missingValueManagementUsed = 0 [No explicit missing values included within data values (grib2/tables/5/5.5.table) ]
+24-27     primaryMissingValueSubstitute = 1649987994
+28-31     secondaryMissingValueSubstitute = 0
+32-35     numberOfGroupsOfDataValues = 1
+36        referenceForGroupWidths = 0
+37        numberOfBitsUsedForTheGroupWidths = 0
+38-41     referenceForGroupLengths = 0
+42        lengthIncrementForTheGroupLengths = 1
+43-46     trueLengthOfLastGroup = 67108864
+47        numberOfBitsForScaledGroupLengths = 0
+======================   SECTION_6 ( length=6, padding=0 )     ======================
+1-4       section6Length = 6
+5         numberOfSection = 6
+6         bitMapIndicator = 255 [A bit map does not apply to this product (grib2/tables/5/6.0.table) ]
+======================   SECTION_7 ( length=6, padding=0 )     ======================
+1-4       section7Length = 6
+5         numberOfSection = 7
+6           codedValues = (67108864,1) {
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02
+... 67108764 more values
+} # data_g22order_packing codedValues
+======================   SECTION_8 ( length=4, padding=0 )     ======================
+1-4       7777 = 7777
+#==============   MESSAGE 8 ( length=223 )                 ==============
+1-4       identifier = GRIB
+5-6       reserved = MISSING
+7         discipline = 0 [Meteorological products (grib2/tables/5/0.0.table) ]
+8         editionNumber = 2
+9-16      totalLength = 223
+======================   SECTION_1 ( length=21, padding=0 )    ======================
+1-4       section1Length = 21
+5         numberOfSection = 1
+6-7       centre = 98 [European Centre for Medium-Range Weather Forecasts (common/c-11.table) ]
+8-9       subCentre = 0
+10        tablesVersion = 5 [Version implemented on 4 November 2009 (grib2/tables/1.0.table) ]
+11        localTablesVersion = 0 [Local tables not used (grib2/tables/local/ecmf/1.1.table) ]
+12        significanceOfReferenceTime = 1 [Start of forecast (grib2/tables/5/1.2.table) ]
+13-14     year = 2008
+15        month = 2
+16        day = 6
+17        hour = 12
+18        minute = 0
+19        second = 0
+20        productionStatusOfProcessedData = 0 [Operational products (grib2/tables/5/1.3.table) ]
+21        typeOfProcessedData = 255 [Missing (grib2/tables/5/1.4.table) ]
+======================   SECTION_2 ( length=17, padding=0 )    ======================
+1-4       section2Length = 17
+5         numberOfSection = 2
+6-7       grib2LocalSectionNumber = 1 [MARS labelling (grib2/grib2LocalSectionNumber.98.table) ]
+8-9       marsClass = 1 [Operational archive (mars/class.table) ]
+10-11     marsType = 2 [Analysis (mars/type.table) ]
+12-13     marsStream = 1025 [Atmospheric model (mars/stream.table) ]
+14-17     experimentVersionNumber = 0001
+======================   SECTION_3 ( length=72, padding=0 )    ======================
+1-4       section3Length = 72
+5         numberOfSection = 3
+6         sourceOfGridDefinition = 0 [Specified in Code table 3.1 (grib2/tables/5/3.0.table) ]
+7-10      numberOfDataPoints = 67108864
+11        numberOfOctectsForNumberOfPoints = 0
+12        interpretationOfNumberOfPoints = 0 [There is no appended list (grib2/tables/5/3.11.table) ]
+13-14     gridDefinitionTemplateNumber = 0 [Latitude/longitude (Also called equidistant cylindrical, or Plate Carree)  (grib2/tables/5/3.1.table) ]
+15        shapeOfTheEarth = 6 [Earth assumed spherical with radius of 6,371,229.0 m (grib2/tables/5/3.2.table) ]
+16        scaleFactorOfRadiusOfSphericalEarth = MISSING
+17-20     scaledValueOfRadiusOfSphericalEarth = MISSING
+21        scaleFactorOfEarthMajorAxis = MISSING
+22-25     scaledValueOfEarthMajorAxis = MISSING
+26        scaleFactorOfEarthMinorAxis = MISSING
+27-30     scaledValueOfEarthMinorAxis = MISSING
+31-34     Ni = 8192
+35-38     Nj = 8192
+39-42     basicAngleOfTheInitialProductionDomain = 0
+43-46     subdivisionsOfBasicAngle = MISSING
+47-50     latitudeOfFirstGridPoint = 60000000
+51-54     longitudeOfFirstGridPoint = 0
+55        resolutionAndComponentFlags = 48 [00110000 (grib2/tables/5/3.3.table) ]
+56-59     latitudeOfLastGridPoint = 0
+60-63     longitudeOfLastGridPoint = 30000000
+64-67     iDirectionIncrement = 2000000
+68-71     jDirectionIncrement = 2000000
+72        scanningMode = 0 [00000000 (grib2/tables/5/3.4.table) ]
+======================   SECTION_4 ( length=34, padding=0 )    ======================
+1-4       section4Length = 34
+5         numberOfSection = 4
+6-7       NV = 0
+8-9       productDefinitionTemplateNumber = 0 [Analysis or forecast at a horizontal level or in a horizontal layer at a point in time (grib2/tables/5/4.0.table) ]
+10        parameterCategory = 0 [Temperature (grib2/tables/5/4.1.0.table) ]
+11        parameterNumber = 0 [Temperature (K)  (grib2/tables/5/4.2.0.0.table) ]
+12        typeOfGeneratingProcess = 0 [Analysis (grib2/tables/5/4.3.table) ]
+13        backgroundProcess = 255
+14        generatingProcessIdentifier = 130
+15-16     hoursAfterDataCutoff = MISSING
+17        minutesAfterDataCutoff = MISSING
+18        indicatorOfUnitOfTimeRange = 1 [Hour (grib2/tables/5/4.4.table) ]
+19-22     forecastTime = 0
+23        typeOfFirstFixedSurface = 103 [Specified height level above ground (m)  (grib2/tables/5/4.5.table) ]
+24        scaleFactorOfFirstFixedSurface = 0
+25-28     scaledValueOfFirstFixedSurface = 2
+29        typeOfSecondFixedSurface = 255 [Missing (grib2/tables/5/4.5.table) ]
+30        scaleFactorOfSecondFixedSurface = MISSING
+31-34     scaledValueOfSecondFixedSurface = MISSING
+======================   SECTION_5 ( length=47, padding=0 )    ======================
+1-4       section5Length = 47
+5         numberOfSection = 5
+6-9       numberOfValues = 67108864
+10-11     dataRepresentationTemplateNumber = 2 [Grid point data - complex packing (grib2/tables/5/5.0.table) ]
+12-15     referenceValue = 270.467
+16-17     binaryScaleFactor = -10
+18-19     decimalScaleFactor = 0
+20        bitsPerValue = 8
+21        typeOfOriginalFieldValues = 0 [Floating point (grib2/tables/5/5.1.table) ]
+22        groupSplittingMethodUsed = 1 [General group splitting (grib2/tables/5/5.4.table) ]
+23        missingValueManagementUsed = 0 [No explicit missing values included within data values (grib2/tables/5/5.5.table) ]
+24-27     primaryMissingValueSubstitute = 1649987994
+28-31     secondaryMissingValueSubstitute = 0
+32-35     numberOfGroupsOfDataValues = 1
+36        referenceForGroupWidths = 0
+37        numberOfBitsUsedForTheGroupWidths = 0
+38-41     referenceForGroupLengths = 0
+42        lengthIncrementForTheGroupLengths = 1
+43-46     trueLengthOfLastGroup = 67108864
+47        numberOfBitsForScaledGroupLengths = 0
+======================   SECTION_6 ( length=6, padding=0 )     ======================
+1-4       section6Length = 6
+5         numberOfSection = 6
+6         bitMapIndicator = 255 [A bit map does not apply to this product (grib2/tables/5/6.0.table) ]
+======================   SECTION_7 ( length=6, padding=0 )     ======================
+1-4       section7Length = 6
+5         numberOfSection = 7
+6           codedValues = (67108864,1) {
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02,
+2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02, 2.7046679688e+02
+... 67108764 more values
+} # data_g22order_packing codedValues
+======================   SECTION_8 ( length=4, padding=0 )     ======================
+1-4       7777 = 7777

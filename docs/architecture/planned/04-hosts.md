@@ -105,7 +105,8 @@ no file is opened or held twice: `decodeAsync`, `decodeSliceAsync`,
 `reportAsync`, `reportElementsAsync`, `featureTypesAsync` and `pointsAsync`.
 The station map's two module functions have twins as well,
 `pointsMapAsync` and `projectPointsOverlayAsync`; they read no file and copy
-their points when called. The handle holds its container behind
+their points when called. So does `validateGrib2` (#2267):
+`validateGrib2Async` copies its bytes when called. The handle holds its container behind
 an `Arc<RwLock<…>>`, and a call takes the read lock once. napi-rs holds a
 borrow of the handle until an `AsyncTask` settles, and a `&mut self` method
 throws during it. So `close` takes `&self`: it lets go of the handle's share
@@ -116,7 +117,8 @@ the synchronous method reads them, and a refusal rejects with the fields the
 synchronous call throws. An abort sets a `fieldglass_core::cancel` flag the
 Rust work runs under: every format's decode checks it once a row, chunk,
 record, tile or strip, the warp, contour, arrow, zonal mean and CSV loops
-once a row, and a BUFR read once a message, so the work stops soon after. The promise then rejects with
+once a row, a BUFR read once a message, and a GRIB2 validation once a field
+as well as inside each decode, so the work stops soon after. The promise then rejects with
 `signal.reason`, once the work has stopped. napi itself cancels only work
 that has not started, which is why the flag is needed. The addon uses its own
 `abort` listener rather than napi-rs's `AbortSignal`, which replaces
@@ -136,7 +138,8 @@ the page's thread; that is how this host keeps the contract today, not part
 of it. Its twins are `decodeAsync`,
 `decodeSliceAsync`, `decodeLineAsync`, `decodeDisplayAsync`, `warpAsync`,
 `warpDisplayAsync`, `renderAsync`, `renderDisplayAsync`, `contoursAsync`,
-`contoursLonLatAsync` and `vectorsLonLatAsync`, and in the full entry
+`contoursLonLatAsync` and `vectorsLonLatAsync`, the module function
+`validateGrib2Async`, and in the full entry
 `decodeWindowAsync` and the five BUFR reads' twins. The handle and each
 field hold their value behind a shared cell, and the call keeps its own
 reference: a `close()` while a twin waits empties the cell, so the call

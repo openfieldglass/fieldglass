@@ -1655,6 +1655,137 @@ fn a_great_many_skipped_coordinates_are_listed_in_part_and_counted() {
     );
 }
 
+/// #2259: a latitude may read up to 0.01° past a pole, for the packing
+/// error of a pole cell, and no further, at either pole.
+#[test]
+fn a_latitude_just_past_a_pole_is_taken_and_one_past_the_slack_refused() {
+    let (lat, lon) = spread(16);
+    let field = || Session::open(constant("icon_d2_t_2m.grib2", 16, 280.0)).expect("opens");
+    // Either side of 90.01 on the packing's steps of 2^-10.
+    let (within, past) = (90.0 + 10.0 / 1024.0, 90.0 + 11.0 / 1024.0);
+    for pole in [1.0, -1.0] {
+        let mut at = lat.clone();
+        at[3] = Some(pole * within);
+        let mut session = field();
+        session
+            .attach_grid(coordinate("icon_d2_clat.grib2", &at))
+            .unwrap_or_else(|e| panic!("a latitude of {} is taken: {e}", pole * within));
+        session
+            .attach_grid(coordinate("icon_d2_clon.grib2", &lon))
+            .expect("CLON attaches");
+        assert_eq!(
+            session.message(0).expect("message").placement,
+            Placement::Placed
+        );
+
+        at[3] = Some(pole * past);
+        let e = field()
+            .attach_grid(coordinate("icon_d2_clat.grib2", &at))
+            .expect_err("refused");
+        assert_eq!(e.code(), "decode", "{e}");
+        assert!(
+            e.to_string().contains(&format!(
+                "point 3 a latitude of {}, which is past a pole",
+                pole * past
+            )),
+            "{e}"
+        );
+    }
+}
+
+/// `name` on a grid of `points` points in 1-bit simple packing: each present
+/// point is `reference` or one more, as its bit of `data` says.
+fn one_bit(
+    name: &str,
+    points: u32,
+    reference: f32,
+    bitmap: Option<&[bool]>,
+    data: &[u8],
+) -> Vec<u8> {
+    let present = bitmap.map_or(points, |b| {
+        b.iter().take(points as usize).filter(|p| **p).count() as u32
+    });
+    rebuilt(name, points, simple(present, reference, 0, 1), bitmap, data)
+}
+
+/// #2259: a pair that §5 and §6 already say places nothing is refused before
+/// it is decoded only when it would be its grid's only pair. A session that
+/// has coordinates for the grid, in its own file or attached, is asked what
+/// it keeps first, so the same pair is refused as other values for them.
+#[test]
+fn a_crowded_pair_for_a_grid_with_coordinates_is_refused_as_other_values() {
+    // One bit a value: at most 2 latitudes and 2 longitudes for 16 points.
+    let crowded = concat(&[
+        one_bit("icon_d2_clat.grib2", 16, 50.0, None, &[0x55, 0x55]),
+        one_bit("icon_d2_clon.grib2", 16, 10.0, None, &[0x33, 0x33]),
+    ]);
+    let (lat, lon) = spread(16);
+    let own = concat(&[
+        coordinate("icon_d2_clat.grib2", &lat),
+        coordinate("icon_d2_clon.grib2", &lon),
+    ]);
+    let field = constant("icon_d2_t_2m.grib2", 16, 280.0);
+
+    let mut bare = Session::open(field.clone()).expect("opens");
+    let e = bare.attach_grid(crowded.clone()).expect_err("refused");
+    assert_eq!(e.code(), "decode", "{e}");
+    assert!(
+        e.to_string().contains("fewer than one place a point"),
+        "{e}"
+    );
+
+    let in_file = Session::open(concat(&[own.clone(), field.clone()])).expect("opens");
+    let mut attached = Session::open(field).expect("opens");
+    attached.attach_grid(own).expect("attaches");
+    for mut session in [in_file, attached] {
+        let e = session.attach_grid(crowded.clone()).expect_err("refused");
+        assert_eq!(e.code(), "invalid_option", "{e}");
+        assert!(
+            e.to_string()
+                .contains("already has other values for the CLAT"),
+            "{e}"
+        );
+    }
+}
+
+/// #2259: the bits that pad a bitmap to a whole octet are no points, even
+/// when a file sets them: they neither make a message with no present point
+/// give one, nor count towards the points a pair must tell apart.
+#[test]
+fn a_bitmaps_padding_bits_are_no_points() {
+    // Twelve points, so four padding bits, all set.
+    let padding = |k: usize| k >= 12;
+    let field = constant("icon_d2_t_2m.grib2", 12, 280.0);
+
+    let none: Vec<bool> = (0..16).map(padding).collect();
+    let masked = rebuilt(
+        "icon_d2_clat.grib2",
+        12,
+        simple(0, 50.0, 0, 8),
+        Some(&none),
+        &[],
+    );
+    let e = Session::open(field.clone())
+        .expect("opens")
+        .attach_grid(masked)
+        .expect_err("refused");
+    assert_eq!(e.code(), "decode", "{e}");
+    assert!(e.to_string().contains("marks none"), "{e}");
+
+    // Four present points at one bit a value have four places, one each.
+    let four: Vec<bool> = (0..16).map(|k| k < 4 || padding(k)).collect();
+    let pair = concat(&[
+        one_bit("icon_d2_clat.grib2", 12, 50.0, Some(&four), &[0x50]),
+        one_bit("icon_d2_clon.grib2", 12, 10.0, Some(&four), &[0x30]),
+    ]);
+    let mut session = Session::open(field).expect("opens");
+    session.attach_grid(pair).expect("four points, four places");
+    assert_eq!(
+        session.message(0).expect("message").placement,
+        Placement::Placed
+    );
+}
+
 /// The cell count of the #2316 repro: ICON-D2's §3 at 4 Mi points, the most
 /// the extension's 64 MiB decoded limit lets a grid have (16 bytes a point).
 const REUSE_POINTS: u32 = 4 * 1024 * 1024;

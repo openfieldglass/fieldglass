@@ -48,7 +48,7 @@ use fieldglass::{
 
 use crate::{
     Handle, ReadError, WasmDisplayField, WasmField, array_args, full_stats_from_js, guarded,
-    read_orientation, read_vector_pair, request, strict_options, throw,
+    read_orientation, read_vector_pair, request, strict_options, throw, to_js,
 };
 
 /// The interface `asyncOptions` is declared as.
@@ -499,4 +499,27 @@ impl Handle {
             }))
         })
     }
+}
+
+/// `validateGrib2` as a promise (#2267); see `AsyncOptions`. `bytes` is
+/// copied when it is called. A module function, so there is no handle to
+/// close: the call settles with its findings, or with what `validateGrib2`
+/// throws. As with `validateGrib2`, a `fieldglass.grib2.validation-budget`
+/// finding means the validation is incomplete.
+#[wasm_bindgen(js_name = validateGrib2Async, unchecked_return_type = "Promise<Finding[]>")]
+pub fn validate_grib2_async(
+    #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,
+    #[wasm_bindgen(
+        js_name = "asyncOptions",
+        unchecked_optional_param_type = "AsyncOptions | null"
+    )]
+    async_options: JsValue,
+) -> Result<Promise, JsValue> {
+    later(|| {
+        let signal = Signal::read(async_options)?.unless_aborted()?;
+        let bytes = array_args::byte_array(&bytes, "bytes")?;
+        Ok((signal, move || {
+            to_js(&fieldglass::validate_grib2(bytes).map_err(throw)?)
+        }))
+    })
 }
