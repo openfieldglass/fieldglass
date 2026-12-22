@@ -69,6 +69,24 @@ re-encoded 5.3 fixtures and the first real order-2 case on a Lambert grid. NOAA
 NCEP output is U.S. government work in the public domain.
 `hrrr_complex_spd_lambert_expected.json` is its eccodes 2.34.1 value+§5 oracle.
 
+## `../validator_fixtures/hrrr_ltng_f01_f48.grib2`
+
+Real NOAA/NCEP HRRR output (#2267), built by
+`tools/build_grib2_budget_subset_fixtures.py` from the public
+`noaa-hrrr-bdp-pds` AWS Open Data bucket: the `LTNG:entire atmosphere`
+(lightning threat) record of each of
+`hrrr.20261209/conus/hrrr.t00z.wrfsfcf01.grib2` to `...f48.grib2`, cut by
+byte range from the `.idx` sidecar and joined unmodified, in forecast order.
+48 messages on the 1799×1059 3-km CONUS Lambert grid (1,905,141 points),
+204,792 bytes. 36 are constant fields, simple packing (5.0) at 0 bits a
+value in 188 bytes; the other 12 (entries 12, 24, 32, 34, 35, 36 and 42 to
+47) hold data in complex packing with spatial differencing (5.3). The
+constant fields state 68,585,076 points, more than the file's validation
+budget of 67,108,864, so before constant fields were counted at nothing the
+validator stopped at entry 35 and never decoded the last eight fields of
+data. eccodes 2.34.1 reads all 48 (`grib_ls`, exit 0). NOAA NCEP output is
+U.S. government work in the public domain.
+
 ## `rap_jpeg2000_lambert.grib2`
 
 Real NOAA/NCEP RAP surface-temperature message, promoted from the operational
@@ -1509,13 +1527,24 @@ both point counts (§3 octets 7-10, §5 octets 6-9) 67,108,864, so each is a
 constant field of the most points a field may hold, in 191 bytes. The file is
 1,528 bytes and states 536,870,912 points. eccodes dumps all eight messages
 (exit 0) without decoding them. It is the reproduction in #2267, byte for
-byte, and holds the validator to its budget of decoded points: it decodes the
-first field and stops at the second.
+byte. The validator checks a constant field without filling in its values and
+counts it at nothing, so it checks all eight and never reaches its budget.
+`validation_budget_decoded.grib2` breaks no GRIB2 rule either, and holds the
+validator to its budget of decoded points: it is eight copies of
+`complex_regular_latlon.grib2` (complex packing, template 5.2) with Ni and Nj
+8192, both point counts 67,108,864, and its values in one group 0 bits wide
+(§5 octets 32-47: 1 group, group width reference and width bits 0, length
+reference 0, increment 1, last group 67,108,864 long, length bits 0) whose
+reference takes 8 bits (§5 octet 20). §7 is that one reference octet, 0, so
+each message is 223 bytes and the file 1,784. eccodes 2.34.1 decodes each to
+67,108,864 values of 270.467 (`grib_ls -p numberOfValues,max,min`). The
+validator decodes the first field and stops at the second.
 `validation_budget_refused.grib2` reaches the same budget without decoding
-anything: it is `point_limit.grib2` twice. The first message is refused
-before its values are read and counts at the cap, so the 382-byte file's
-budget stops at the second. It is what the conformance suite runs, so that no
-host decodes 1 GiB there.
+anything: it is the first message of `validation_budget_decoded.grib2` with
+§3 stating a 10000 x 10000 grid of 100,000,000 points, twice. eccodes dumps
+both (exit 0). The first message is refused before its values are read and
+counts at the cap, so the 446-byte file's budget stops at the second. It is
+what the conformance suite runs, so that no host decodes 1 GiB there.
 
 Three of them test the validating scan rather than one rule (#2266, #2268):
 

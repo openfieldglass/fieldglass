@@ -64,6 +64,40 @@ pub(crate) fn parse_data_section_body(
     Ok(&bytes[SECTION_HEADER_LEN..len])
 }
 
+/// Whether `template` describes a constant field: one that
+/// [`decode_values`] fills with one value at every point the bit map sets,
+/// read from §5 alone, without reading §7 or expanding anything §7 states.
+///
+/// Those are the templates whose decode takes that branch: 0 bits a value in
+/// simple packing (5.0), in matrix packing without matrix bit maps (5.1,
+/// which decodes as 5.0), in simple packing with logarithmic pre-processing
+/// (5.61), in JPEG 2000 (5.40), in PNG (5.41) and in CCSDS (5.42); and no
+/// groups in complex packing (5.2, 5.3), as eccodes decodes it (ECC-2095), and
+/// in second-order packing (5.50001, 5.50002). A complex field of one group 0
+/// bits wide is not one: its values come from expanding the groups §7 states,
+/// whatever they turn out to be.
+pub(crate) fn is_constant_field(template: &DataRepresentationTemplate) -> bool {
+    match template {
+        DataRepresentationTemplate::Simple(t) => t.bits_per_value == 0,
+        DataRepresentationTemplate::MatrixSimple(t) => {
+            t.matrix_bitmaps_present == 0 && t.bits_per_value == 0
+        }
+        DataRepresentationTemplate::LogPreprocessing(t) => t.bits_per_value == 0,
+        DataRepresentationTemplate::Jpeg2000(t) => t.bits_per_value == 0,
+        DataRepresentationTemplate::Png(t) => t.bits_per_value == 0,
+        DataRepresentationTemplate::Ccsds(t) => t.bits_per_value == 0,
+        DataRepresentationTemplate::Complex(t) => t.num_groups == 0,
+        DataRepresentationTemplate::ComplexSpatialDiff(t) => t.complex.num_groups == 0,
+        DataRepresentationTemplate::SecondOrder(t) => t.num_groups == 0,
+        DataRepresentationTemplate::Ieee(_)
+        | DataRepresentationTemplate::RunLength(_)
+        | DataRepresentationTemplate::SpectralSimple(_)
+        | DataRepresentationTemplate::SpectralComplex(_)
+        | DataRepresentationTemplate::BiFourier(_)
+        | DataRepresentationTemplate::Unsupported(_) => false,
+    }
+}
+
 /// Decode the §7 packed bytes for a message using the dispatch already
 /// captured in the §5 DRS. Returns one entry per grid point in scan order:
 /// `Some(value)` for present points, `None` for points masked out by the
@@ -4217,6 +4251,64 @@ mod tests {
         let before = v.clone();
         undo_second_order_boustrophedonic(&mut v, &template, StoredRuns::Uniform(2));
         assert_eq!(v, before);
+    }
+
+    /// [`is_constant_field`] names exactly the templates whose decode reads
+    /// nothing from §7 (#2267): each it names decodes an empty §7 to one value
+    /// at every point, and each it does not, given the same empty §7, is
+    /// refused or is not constant. A complex field of one group 0 bits wide
+    /// is among the second: its one value comes from the group §7 states.
+    #[test]
+    fn a_constant_field_is_one_whose_decode_reads_nothing_from_section_7() {
+        let complex = |num_groups| ComplexPackingTemplate {
+            num_groups,
+            ..complex_template_base()
+        };
+        let constant = [
+            simple_template(7.0, 0, 1, 0),
+            matrix_template(0, 0),
+            log_template(1.0, 0, 0, 0, 0.0),
+            jpeg2000_template(7.0, 0, 0, 0),
+            png_template(7.0, 0, 1, 0),
+            ccsds_template(7.0, 0, 0, 0),
+            DataRepresentationTemplate::Complex(complex(0)),
+            spd_template(complex(0), 2, 2),
+            DataRepresentationTemplate::SecondOrder(second_order_template(0, false)),
+        ];
+        for template in constant {
+            assert!(is_constant_field(&template), "{template:?}");
+            let values = decode_values(&[], template.clone(), None, 5).expect("decodes");
+            assert_eq!(values.len(), 5, "{template:?}");
+            assert!(
+                values.iter().all(|v| v.is_some() && *v == values[0]),
+                "{template:?}"
+            );
+        }
+        let not_constant = [
+            simple_template(7.0, 0, 1, 8),
+            matrix_template(1, 0),
+            log_template(1.0, 0, 0, 8, 0.0),
+            jpeg2000_template(7.0, 0, 0, 8),
+            png_template(7.0, 0, 1, 8),
+            ccsds_template(7.0, 0, 0, 8),
+            DataRepresentationTemplate::Complex(ComplexPackingTemplate {
+                group_width_bits: 0,
+                group_length_bits: 0,
+                group_length_last: 5,
+                ..complex(1)
+            }),
+            spd_template(complex(1), 2, 2),
+            DataRepresentationTemplate::SecondOrder(second_order_template(1, false)),
+            ieee_template(1),
+            run_length_template(8, 1, vec![0, 1], 0),
+            DataRepresentationTemplate::Unsupported(7),
+        ];
+        for template in not_constant {
+            assert!(!is_constant_field(&template), "{template:?}");
+            let filled = decode_values(&[], template.clone(), None, 5)
+                .is_ok_and(|v| v.iter().all(|x| x.is_some() && *x == v[0]));
+            assert!(!filled, "{template:?}");
+        }
     }
 }
 

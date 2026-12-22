@@ -36,7 +36,7 @@
           "url": "https://library.wmo.int/idurl/4/35625"
         }
       ],
-      "title": "Reader limit, not a GRIB2 rule: one validation decodes the values of a file's fields up to a total of 64 points for each byte of the file, and at least 67,108,864 points, where GRIB2 limits neither the number of fields nor their points"
+      "title": "Reader limit, not a GRIB2 rule: one validation decodes the values of a file's fields up to a total of 64 points for each byte of the file, and at least 67,108,864 points, where GRIB2 limits neither the number of fields nor their points. A validation that gives this finding did not check every field's values, so it is incomplete"
     },
     {
       "id": "fieldglass.tiff.ifd-limit",

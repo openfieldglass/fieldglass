@@ -353,6 +353,16 @@ fn j_consecutive(gds: &GridDefinitionSection) -> bool {
         .is_some_and(|sm| sm & SCAN_J_CONSECUTIVE != 0)
 }
 
+/// Whether a decode fills in the values of a constant field, which
+/// [`Grib2Reader::validate`] checks without them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fill {
+    /// Every field's values.
+    Always,
+    /// Every field's but a constant one's.
+    NotConstant,
+}
+
 /// Refuse a grid that alternates its rows *and* stores columns.
 ///
 /// §3 Flag Table 3.4 bit 3 makes the stored run a column, so the reversal bit 4
@@ -554,8 +564,21 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// `fieldglass.grib2.validation-budget` finding at its §7, and neither
     /// its values nor those of any field after it are decoded. Those fields
     /// still get the placement check a session makes before their values,
-    /// and the scan has read every message's sections. A file of real data
-    /// holds a few points for each byte and stays far under the budget.
+    /// and the scan has read every message's sections.
+    ///
+    /// A constant field counts at nothing: one whose §5 gives its one value,
+    /// at 0 bits a value in simple, matrix, logarithmic, JPEG 2000, PNG or
+    /// CCSDS packing, or in no groups in complex or second-order packing. It
+    /// gets every check its decode makes, and its values are not filled in.
+    /// A field of one group 0 bits wide is not one, and counts. So a file
+    /// of mostly constant fields is validated whole, but a file of many
+    /// fields that are not constant can reach the budget: 100 hours of GFS
+    /// ice pellets on its 0.25 degree grid, 1,038,240 points a field in
+    /// about 230 bytes, stops at its 76th field.
+    ///
+    /// The budget finding is not `fatal`, and a validation that gives it is
+    /// incomplete: the list is clean only when it holds no `fatal` finding
+    /// and no `fieldglass.grib2.validation-budget` finding.
     ///
     /// A call canceled through [`fieldglass_core::cancel`] stops between one
     /// field and the next, as well as inside a decode.
@@ -608,7 +631,13 @@ impl<S: ByteSource> Grib2Reader<S> {
             // check (#2267).
             fieldglass_core::cancel::check()?;
             let msg = &reader.messages[index];
-            let stated = stated_points(msg);
+            // A constant field is checked without filling in its values, so
+            // it costs nothing to check and counts at nothing.
+            let stated = if reader.is_constant_grid_field(index) {
+                0
+            } else {
+                stated_points(msg)
+            };
             if !stopped && spent.saturating_add(stated) > budget {
                 stopped = true;
                 let left = reader.messages.len() - index;
@@ -647,11 +676,23 @@ impl<S: ByteSource> Grib2Reader<S> {
         Ok(store.findings())
     }
 
+    /// Whether entry `index` is a field of values on a grid, decoded by
+    /// [`decode_message_values`](Self::decode_message_values), whose values
+    /// are constant ([`crate::ds::is_constant_field`]).
+    fn is_constant_grid_field(&self, index: usize) -> bool {
+        let msg = &self.messages[index];
+        msg.gds.spherical_harmonic().is_none()
+            && msg.gds.bifourier().is_none()
+            && crate::ds::is_constant_field(&msg.drs.template)
+    }
+
     /// Decode entry `index` by the route its kind of field takes, for
     /// [`validate`](Self::validate): coefficients for spherical harmonics and
     /// bi-Fourier, the matrix for template 5.1 with matrix bit maps, values
-    /// for every other grid. How many values it decoded to: coefficients, or
-    /// cells of the matrix, or points.
+    /// for every other grid, of which a constant field gets the checks of its
+    /// decode and not its values. How many values it decoded to:
+    /// coefficients, or cells of the matrix, or points, none for a constant
+    /// field.
     fn decode_any(&self, index: usize) -> Result<u64, FieldglassError> {
         self.placement_check(index)?;
         let len = if self.messages[index].gds.spherical_harmonic().is_some() {
@@ -665,7 +706,8 @@ impl<S: ByteSource> Grib2Reader<S> {
         {
             self.decode_matrix_message(index)?.values.len()
         } else {
-            self.decode_message_values(index)?.len()
+            self.values_or_constant(index, Fill::NotConstant)?
+                .map_or(0, |values| values.len())
         };
         Ok(len as u64)
     }
@@ -813,6 +855,21 @@ impl<S: ByteSource> Grib2Reader<S> {
         &self,
         message_index: usize,
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
+        match self.values_or_constant(message_index, Fill::Always)? {
+            Some(values) => Ok(values),
+            None => unreachable!("`Fill::Always` decodes the values of every field"),
+        }
+    }
+
+    /// [`decode_message_values`](Self::decode_message_values), or under
+    /// [`Fill::NotConstant`] only the checks it makes when the field is
+    /// constant ([`crate::ds::is_constant_field`]): `None` for such a field,
+    /// whose every check passed and whose values were not filled in.
+    fn values_or_constant(
+        &self,
+        message_index: usize,
+        fill: Fill,
+    ) -> Result<Option<Vec<Option<f64>>>, FieldglassError> {
         let msg = self
             .messages
             .get(message_index)
@@ -995,6 +1052,19 @@ impl<S: ByteSource> Grib2Reader<S> {
         let ds_header = parse_section_header(&ds_bytes).map_err(|e| msg.data_refusal(e))?;
         let ds_payload =
             parse_data_section_body(&ds_bytes, ds_header).map_err(|e| msg.data_refusal(e))?;
+        // A constant field's values are one number at every point the bit map
+        // sets, read from §5 alone, so every check its decode makes is above,
+        // but for the scanning-mode refusal below, which this makes too.
+        if fill == Fill::NotConstant && crate::ds::is_constant_field(&msg.drs.template) {
+            let has_rows = msg.gds.points_per_row().is_some() || raster_dims.is_some();
+            if let Some(sm) = msg.gds.scanning_mode()
+                && sm & SCAN_ALTERNATE_ROWS != 0
+                && has_rows
+            {
+                reject_j_consecutive(sm)?;
+            }
+            return Ok(None);
+        }
         // The DRS template is small for every packing except run-length, whose
         // level table is heap-allocated; `decode_message_values` runs once per
         // message render (not per point), so the clone is not on any hot path.
@@ -1075,7 +1145,7 @@ impl<S: ByteSource> Grib2Reader<S> {
                 }
             }
         }
-        Ok(values)
+        Ok(Some(values))
     }
 
     /// Decode one message onto the raster
@@ -3232,13 +3302,13 @@ mod budget_tests {
 
     /// A field counts at §5's number of values when that is more than §3's
     /// number of points, since some decodes size by it (bi-Fourier's): a
-    /// constant field of 496 points whose §5 states 1,000 values counts at
-    /// 1,000, so a budget of 1,500 holds the first of two.
+    /// complex-packed field of 496 points whose §5 states 1,000 values counts
+    /// at 1,000, so a budget of 1,500 holds the first of two.
     #[test]
     fn a_field_counts_at_the_larger_of_its_two_stated_counts() {
-        let mut one = include_bytes!("../tests/fixtures/rotated_latlon_surface.grib2").to_vec();
-        // §5 starts at 155; octets 6-9 are its number of values.
-        one[160..164].copy_from_slice(&1000u32.to_be_bytes());
+        let mut one = include_bytes!("../tests/fixtures/complex_regular_latlon.grib2").to_vec();
+        // §5 starts at 160; octets 6-9 are its number of values.
+        one[165..169].copy_from_slice(&1000u32.to_be_bytes());
         let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
         assert_eq!(reader.messages[0].gds.num_data_points, 496);
         assert_eq!(super::stated_points(&reader.messages[0]), 1000);
@@ -3249,5 +3319,24 @@ mod budget_tests {
             .map(|f| f.location().message_index)
             .collect();
         assert_eq!(stopped, [Some(1)], "{found:#?}");
+    }
+
+    /// A constant field gets every check its decode makes (#2267), the
+    /// scanning-mode refusal after the values included: alternate rows (§3
+    /// Flag Table 3.4 bit 4) with j-consecutive points (bit 3).
+    #[test]
+    fn a_constant_field_is_refused_where_its_decode_is() {
+        use super::Fill;
+        let mut one = include_bytes!("../tests/fixtures/rotated_latlon_surface.grib2").to_vec();
+        let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
+        assert!(matches!(
+            reader.values_or_constant(0, Fill::NotConstant),
+            Ok(None)
+        ));
+        // §3 starts at 37; octet 72 is its scanning mode.
+        one[37 + 71] = 0x30;
+        let reader = Grib2Reader::from_bytes(one).expect("opens");
+        assert!(reader.decode_message_values(0).is_err());
+        assert!(reader.values_or_constant(0, Fill::NotConstant).is_err());
     }
 }

@@ -265,13 +265,17 @@ suite("The *Async methods on the real addon (#1085)", function () {
     const running = native.validateGrib2Async(broken);
     broken.fill(0);
     assert.deepStrictEqual(await running, want);
-    // The budget's finding crosses as the synchronous call's does.
-    const budget = validator("validation_budget.grib2");
+    // The budget's finding crosses as the synchronous call's does: two
+    // fields past the point cap, each refused and counted at it.
+    const budget = validator("validation_budget_refused.grib2");
     const limited = await native.validateGrib2Async(budget);
     assert.deepStrictEqual(limited, native.validateGrib2(budget));
     assert.deepStrictEqual(
       limited.map((f) => [f.rule, f.location.messageIndex]),
-      [["fieldglass.grib2.validation-budget", 1]],
+      [
+        ["fieldglass.grib2.point-limit", 0],
+        ["fieldglass.grib2.validation-budget", 1],
+      ],
     );
     // A signal already aborted starts nothing.
     await assert.rejects(native.validateGrib2Async(broken, { signal: AbortSignal.abort("gone") }), (e: unknown) => e === "gone");

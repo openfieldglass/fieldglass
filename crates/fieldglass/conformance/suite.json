@@ -70993,11 +70993,11 @@
       "expect": [
         {
           "action": "refused",
-          "byteLength": 84,
+          "byteLength": 72,
           "expected": null,
           "found": null,
           "location": {
-            "byteOffset": 37,
+            "byteOffset": 54,
             "fieldInMessage": null,
             "messageIndex": 0,
             "section": 3,
@@ -71013,15 +71013,15 @@
         },
         {
           "action": "ignored",
-          "byteLength": 5,
+          "byteLength": 6,
           "expected": "67108864",
           "found": "134217728",
           "location": {
-            "byteOffset": 373,
+            "byteOffset": 436,
             "fieldInMessage": null,
             "messageIndex": 1,
             "section": 7,
-            "template": "5.0",
+            "template": "5.2",
             "variable": null
           },
           "message": "validation stopped decoding values at this field: the fields before it count 67108864 points and it states 67108864 more, past the 67108864 points one validation of this file decodes (64 for each byte of the file, and at least 67108864). The values of this field and of the 0 fields after it are not decoded; every message's sections were read and checked before any field was decoded",
@@ -71229,7 +71229,7 @@
               "url": "https://library.wmo.int/idurl/4/35625"
             }
           ],
-          "title": "Reader limit, not a GRIB2 rule: one validation decodes the values of a file's fields up to a total of 64 points for each byte of the file, and at least 67,108,864 points, where GRIB2 limits neither the number of fields nor their points"
+          "title": "Reader limit, not a GRIB2 rule: one validation decodes the values of a file's fields up to a total of 64 points for each byte of the file, and at least 67,108,864 points, where GRIB2 limits neither the number of fields nor their points. A validation that gives this finding did not check every field's values, so it is incomplete"
         },
         {
           "id": "fieldglass.tiff.ifd-limit",

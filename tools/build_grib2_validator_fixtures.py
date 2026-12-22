@@ -17,6 +17,8 @@ in `FIXTURES` below, each with the rule it breaks. The bases:
 - `png_eta_lambert.grib2`: PNG packing (template 5.41).
 - `multi_field_bitmap_254.grib2`: one message of three fields (FM 92 code form
   Note 4). Field 2 begins with §4 at 195.
+- `complex_regular_latlon.grib2`: complex packing (template 5.2), no bitmap.
+  Sections at 0, 16, 37, 54, 126, 160, 207, 213, 1095.
 - `multi_field_repeat_4_7.grib2`: one message of two fields, the second a
   repeat of §4 to §7. Field 2's §4 at 199, §5 at 233, §6 at 254.
 
@@ -91,6 +93,7 @@ M = "multi_field_bitmap_254.grib2"
 H = "healpix_n4_ring.grib2"
 F = "multi_field_repeat_4_7.grib2"
 G = "png_eta_lambert.grib2"
+C = "complex_regular_latlon.grib2"
 
 
 def section_at(buf: bytes, number: int) -> int:
@@ -176,22 +179,46 @@ def fixtures() -> dict[str, bytes]:
     out["point_limit"] = put(
         put(put(r(), 37 + 6, u32(100_000_000)), 37 + 30, u32(10_000)), 37 + 34, u32(10_000)
     )
-    # fieldglass.grib2.validation-budget (#2267): R with Ni and Nj (§3 octets
-    # 31-38) 8192 and both point counts (§3 octets 7-10, §5 octets 6-9)
-    # 67,108,864, a constant field of the most points a field may hold in 191
-    # bytes. Eight of them, 1,528 bytes, state 536,870,912 points; validation
-    # decodes the first and stops at the second.
+    # The issue's file (#2267): R with Ni and Nj (§3 octets 31-38) 8192 and
+    # both point counts (§3 octets 7-10, §5 octets 6-9) 67,108,864, a
+    # constant field of the most points a field may hold in 191 bytes, eight
+    # times. Validation checks each without filling in its values, so it
+    # never reaches the budget.
     big = put(
         put(put(put(r(), 37 + 6, u32(67_108_864)), 37 + 30, u32(8192)), 37 + 34, u32(8192)),
         155 + 5,
         u32(67_108_864),
     )
     out["validation_budget"] = big * 8
-    # The same budget reached without decoding anything: two point_limit
-    # messages, each refused before its values are read and counted at the
-    # 67,108,864-point cap, so a 382-byte file's budget stops at the second.
-    # What the conformance suite runs, so no host has to decode 1 GiB.
-    out["validation_budget_refused"] = out["point_limit"] * 2
+    # fieldglass.grib2.validation-budget: C, complex packing, with Ni and Nj
+    # 8192 and both point counts 67,108,864, in one group of width 0 (§5
+    # octets 32-47: 1 group, width reference and width bits 0, length
+    # reference 0, increment 1, last group 67,108,864 long, length bits 0)
+    # whose reference takes 8 bits (§5 octet 20), so §7 is the group's one
+    # reference octet, 0. Each 223-byte message decodes to 67,108,864 values.
+    # Eight of them, 1,784 bytes, state 536,870,912 points; validation
+    # decodes the first and stops at the second.
+    c = base(C)
+    group = (
+        u32(1) + bytes([0, 0]) + u32(0) + bytes([1]) + u32(67_108_864) + bytes([0])
+    )
+    c = put(put(put(c, 54 + 6, u32(67_108_864)), 54 + 30, u32(8192)), 54 + 34, u32(8192))
+    c = put(put(put(c, 160 + 5, u32(67_108_864)), 160 + 19, bytes([8])), 160 + 31, group)
+    decoded = c[:213] + u32(6) + bytes([7, 0]) + b"7777"
+    decoded = put(bytearray(decoded), 8, u64(len(decoded)))
+    out["validation_budget_decoded"] = decoded * 8
+    # The budget reached without decoding anything: the same message with §3
+    # stating a 10000 x 10000 grid of 100,000,000 points, past the
+    # 67,108,864 a field may hold. Two of them, 446 bytes: each is refused
+    # before its values are read and counted at the cap, so validation stops
+    # at the second. What the conformance suite runs, so no host has to
+    # decode 1 GiB.
+    over = put(
+        put(put(bytearray(decoded), 54 + 6, u32(100_000_000)), 54 + 30, u32(10_000)),
+        54 + 34,
+        u32(10_000),
+    )
+    out["validation_budget_refused"] = over * 2
     # grib2.section.other: HEALPix (template 3.150) Nside (§3 octets 32-35)
     # 0, which is no grid.
     h = base(H)

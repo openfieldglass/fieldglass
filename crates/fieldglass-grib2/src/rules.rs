@@ -220,7 +220,8 @@ pub(crate) static VALIDATION_BUDGET: Rule = Rule::new(
     "fieldglass.grib2.validation-budget",
     "Reader limit, not a GRIB2 rule: one validation decodes the values of a file's fields up \
      to a total of 64 points for each byte of the file, and at least 67,108,864 points, where \
-     GRIB2 limits neither the number of fields nor their points",
+     GRIB2 limits neither the number of fields nor their points. A validation that gives this \
+     finding did not check every field's values, so it is incomplete",
     &[REG_92_2, SECTION_3_COUNT],
 );
 
