@@ -1456,7 +1456,7 @@
       "type": "object"
     },
     "FrameBasis": {
-      "description": "What a u/v pair's frame rests on (#2199): [`VectorFrame::basis`].\n\nThe file's own answer, whatever a caller asked for, so a host can offer a\nchoice of frame wherever the file does not settle it.",
+      "description": "What a u/v pair's frame rests on (#2199): [`VectorFrame::basis`].\n\nThe file's own answer, whatever a caller asked for. A host offers a choice\nof frame where the file does not state it plainly and\n[`VectorFrame::note_on`] has a note, which is where the frame is in\nquestion on the grid the arrows are drawn on (#1058).",
       "oneOf": [
         {
           "const": "stated",
@@ -2539,10 +2539,10 @@
         },
         "frameBasis": {
           "$ref": "#/$defs/FrameBasis",
-          "description": "What the pair's own frame rests on, whatever was asked for (#2199):\nstated by the file, given by its model's convention, stated after a\nrepair, or not stated at all. A host offers a choice of frame where\nit is not `stated`."
+          "description": "What the pair's own frame rests on, whatever was asked for (#2199):\nstated by the file, given by its model's convention, stated after a\nrepair, or not stated at all. A host offers a choice of frame where\nit is not `stated` and `frame_note` is set, which is where the frame\nis in question on this grid."
         },
         "frameNote": {
-          "description": "What a host says beside the arrows about their frame, or none: set\nwhen the file does not plainly state it and the two frames draw\ndifferent arrows on `u`'s grid (#2199). Worded for a reader, not for\na caller to parse.",
+          "description": "What a host says beside the arrows about their frame, or none: set\nwhen the file does not plainly state it and the frame is in question\non `u`'s grid, which is not one such as a latitude/longitude grid or\nICON's list of cells, where nothing is said\n([`VectorFrame::note_on`](crate::VectorFrame::note_on) names the\ngrids) (#2199). Worded for a reader, not for a caller to parse.",
           "type": [
             "string",
             "null"
@@ -2995,7 +2995,7 @@
           "type": "array"
         },
         "id": {
-          "description": "Names the group among the file's groups, for a host to keep in a\nsaved view: 16 hex digits, a hash of the codes its messages share\nin a versioned byte encoding, followed for a group of one that is\nnot grouped by `-` and its message's index. Two groups of one\nlisting never share it (on a hash collision the later gains `-`\nand its first message's index). The same build and the same\ncontent give the same id, whatever the order of the messages or\nof the grids in the file. Another version may give other ids, so\na host that finds no group by a saved id falls back to the\nmessage it saved.",
+          "description": "Names the group among the file's groups, for a host to keep in a\nsaved view: 16 hex digits, a hash of the codes its messages share\nin a versioned byte encoding. In the same build, a group's id\ndoes not change with the order of the messages or of the grids in\nthe file, except for a group of one that is not grouped and on a\nhash collision, both below.\n\nA group of one that is not grouped adds `-` and its message's\nindex, so its id moves with that message. Where its codes were\nread, the hash is that of the group it would have joined: of two\nmessages that would take the same cell, such as two exact copies,\nthe first in the file is grouped and keeps the plain id, and the\nother gains `-` and its index. That\ngroup may since have moved into a series of windows, under the\nseries' id, so the prefix need not be another listed id. Two\ngroups of one listing never share an id: on a hash collision the\nlater gains `-` and its first message's index.\n\nAnother version may give other ids, so a host that finds no group\nby a saved id falls back to the message it saved.",
           "type": "string"
         },
         "label": {
@@ -3090,7 +3090,7 @@
         },
         "fieldInMessage": {
           "default": null,
-          "description": "Which field of its message this entry is, counting from 1, as the\n`k` of a wgrib2 sidecar's `N.k` counts it (#1840).\n\nA GRIB2 message may carry several fields, repeating its sections 2\nto 7, 3 to 7 or 4 to 7 (WMO FM 92 regulation 92.1.3), and each field\nis its own entry, with its own [`index`](Self::index). NCEP's RAP\nwrites the U and V winds at a level this way. The entries of one\nmessage share [`offset_bytes`](Self::offset_bytes) and\n[`total_length_bytes`](Self::total_length_bytes), so a host holding\nthat message's bytes alone (`Session::open_message_at`) decodes\nfield `k` as its entry `k - 1`. `1` for a message of one field,\nwhich every GRIB1 message is.\n\nAdded in 0.7.0, after `MessageInfo` shipped, and a host passes a\n`MessageInfo` back to `verifyMessage`: so the key may be absent on\nthe way in, and the declarations make it optional, as with\n[`originating_centre_code`](Self::originating_centre_code). Every `MessageInfo` this\nversion returns carries it.",
+          "description": "Which field of its message this entry is, counting from 1, as the\n`k` of a wgrib2 sidecar's `N.k` counts it (#1840).\n\nA GRIB2 message may carry several fields, repeating its sections 2\nto 7, 3 to 7 or 4 to 7 (WMO FM 92 GRIB code form, Note 4), and each\nfield is its own entry, with its own [`index`](Self::index). NCEP's RAP\nwrites the U and V winds at a level this way. The entries of one\nmessage share [`offset_bytes`](Self::offset_bytes) and\n[`total_length_bytes`](Self::total_length_bytes), so a host holding\nthat message's bytes alone (`Session::open_message_at`) decodes\nfield `k` as its entry `k - 1`. `1` for a message of one field,\nwhich every GRIB1 message is.\n\nAdded in 0.7.0, after `MessageInfo` shipped, and a host passes a\n`MessageInfo` back to `verifyMessage`: so the key may be absent on\nthe way in, and the declarations make it optional, as with\n[`originating_centre_code`](Self::originating_centre_code). Every `MessageInfo` this\nversion returns carries it.",
           "format": "uint32",
           "minimum": 0,
           "type": [

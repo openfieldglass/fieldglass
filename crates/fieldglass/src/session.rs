@@ -3617,8 +3617,8 @@ impl Session {
     ///
     /// An entry is one field. A GRIB1 message, and most GRIB2 messages, carry
     /// one field and are one entry. A GRIB2 message that repeats its sections
-    /// 2 to 7, 3 to 7 or 4 to 7 (WMO FM 92 regulation 92.1.3) carries a field
-    /// per repeat and is that many entries, in the order they appear in it,
+    /// 2 to 7, 3 to 7 or 4 to 7 (WMO FM 92 GRIB code form, Note 4) carries a
+    /// field per repeat and is that many entries, in the order they appear in it,
     /// each with its own index (#1840). Before 0.7.0 such a message was one
     /// entry, its first field. [`MessageInfo::field_in_message`] says which
     /// field of its message an entry is, and
@@ -4603,9 +4603,10 @@ impl Session {
     ///   of `0` or `1`, which cfgrib copies from the GRIB flag, and from its
     ///   CF `standard_name` (`x_wind` along the grid, `eastward_wind` east and
     ///   north). cfgrib names a u component `eastward_wind` from its parameter
-    ///   alone, so where the two disagree the GRIB attribute is followed and
-    ///   [`VectorFrame::note_on`](crate::VectorFrame::note_on) says so
-    ///   ([`FrameBasis::Repaired`](crate::FrameBasis::Repaired)).
+    ///   alone, so where the two disagree the GRIB attribute is followed, the
+    ///   basis is [`FrameBasis::Repaired`](crate::FrameBasis::Repaired), and
+    ///   [`VectorFrame::note_on`](crate::VectorFrame::note_on) says so on a
+    ///   grid where the frame is in question.
     ///
     /// A pair that states two different frames is refused, as
     /// [`component_frame`](crate::component_frame) refuses it, and a field
@@ -4617,7 +4618,9 @@ impl Session {
     /// ([`FrameBasis::Unstated`](crate::FrameBasis::Unstated)). Unless a
     /// frame is requested, both say so in
     /// [`VectorFrame::note_on`](crate::VectorFrame::note_on) on a grid where
-    /// the two frames draw different arrows. `requested`, when given,
+    /// the frame is in question, which is not a latitude/longitude grid or a
+    /// list of cells such as ICON's (`note_on` names the grids).
+    /// `requested`, when given,
     /// replaces the frame and leaves the basis as the file has it.
     ///
     /// # Errors
