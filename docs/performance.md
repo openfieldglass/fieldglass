@@ -981,8 +981,9 @@ Resolved.
    (9,788,554 against 30,573,243), because samples now scale straight into the
    output instead of passing through a byte buffer.
 4. **JPEG 2000's cost is the codec's.** 82–87% of a [5.40](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-40.shtml) decode's instructions
-   are in `rust_j2k` 0.5.0, which also allocates more as the grid grows (282 → 343;
-   0.4.0 made 300 → 392 for the same instructions, give or take 0.2%).
+   are in `rust_j2k` 0.6.0, which also allocates more as the grid grows (303 → 379;
+   0.5.0 made 282 → 343 for about 2.5% more instructions at `L`, and 0.4.0 made
+   300 → 392 for the same instructions as 0.5.0, give or take 0.2%).
    With rust-j2k 0.3.0 it was 95–96%, allocating 413 → 551, and 3.7× eccodes
    (OpenJPEG) at 1°; that ratio has not been measured again since. This
    answers the issue's question: the ceiling is the codec's, not the decode path's.
