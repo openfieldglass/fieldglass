@@ -392,7 +392,25 @@ fn a_healpix_grid_with_no_lo_is_not_placed() {
 fn a_refused_healpix_grid_reports_its_placement() {
     use fieldglass::Placement::{Refused, Unsupported};
     // (what, octet of §3, bytes, placement, what the reason must name)
-    let cases: [(&str, usize, &[u8], fieldglass::Placement, &str); 5] = [
+    let cases: [(&str, usize, &[u8], fieldglass::Placement, &str); 8] = [
+        // An ordering (code table 3.12) other than RING or NESTED is refused
+        // here too, not when the file is opened (#2279): local use is valid
+        // and not read, reserved and missing are damage.
+        (
+            "ordering 200",
+            41,
+            &[200],
+            Unsupported,
+            "ordering 200, which code table 3.12 reserves for local use",
+        ),
+        (
+            "ordering 7",
+            41,
+            &[7],
+            Refused,
+            "ordering 7, which is neither ring (0) nor nested (1)",
+        ),
+        ("ordering 255", 41, &[255], Refused, "ordering 255"),
         ("Lo missing", 36, &[0xFF; 4], Refused, "codes Lo"),
         ("position 0", 40, &[0], Unsupported, "position 0"),
         ("position 255", 40, &[255], Refused, "position 255"),
@@ -429,11 +447,57 @@ fn a_refused_healpix_grid_reports_its_placement() {
         assert!(err.message().contains(why), "{what}: {err} / {why}");
     }
     // The octets as the fixture states them place as before, and say nothing.
-    for (at, patch) in [(40, &[4u8][..]), (42, &[0][..])] {
+    for (at, patch) in [(40, &[4u8][..]), (41, &[1][..]), (42, &[0][..])] {
         let info = healpix_edited(at, patch).message(0).expect("listed");
         assert_eq!(info.placement, fieldglass::Placement::Placed);
         assert_eq!(info.placement_refusal, None);
     }
+}
+
+/// A HEALPix ordering this build does not read refuses only its own message
+/// (#2279). It used to be refused while the file was read, so `Session::open`
+/// refused the whole file as `unsupported` and the messages around it were
+/// lost. Now the file opens, the other messages decode, and the HEALPix one
+/// is listed `unsupported` and refused when it is decoded, for the reason the
+/// open gave.
+#[test]
+fn a_healpix_ordering_this_build_does_not_read_leaves_the_file_open() {
+    let read = |p: &str| std::fs::read(format!("../fieldglass-grib2/tests/fixtures/{p}")).unwrap();
+    let ring = read("healpix_n4_ring.grib2");
+    let mut local = ring.clone();
+    let s1 = u32::from_be_bytes(local[16..20].try_into().expect("4 octets")) as usize;
+    let s3 = 16 + s1;
+    assert_eq!(local[s3 + 4], 3, "section 3 starts here");
+    assert_eq!(local[s3 + 40], 0, "octet 41 is the ordering, RING");
+    local[s3 + 40] = 200;
+    let mut file = read("regular_latlon_surface.grib2");
+    file.extend_from_slice(&local);
+    file.extend_from_slice(&ring);
+    let session = Session::open(file).expect("the file opens");
+    assert_eq!(session.count(), 3);
+    for i in [0, 2] {
+        assert_eq!(
+            session.message(i).expect("listed").placement,
+            fieldglass::Placement::Placed,
+            "#{i}"
+        );
+        session
+            .decode(i, &DecodeOptions::default())
+            .unwrap_or_else(|e| panic!("#{i} decodes: {e}"));
+    }
+    let info = session.message(1).expect("listed");
+    assert_eq!(info.placement, fieldglass::Placement::Unsupported);
+    let why = info.placement_refusal.as_deref().expect("says why");
+    assert_eq!(
+        why,
+        "GDS template 3.150 states ordering 200, which code table 3.12 reserves for \
+         local use; only ring (0) and nested (1) are read"
+    );
+    let err = session
+        .decode(1, &DecodeOptions::default())
+        .expect_err("not drawn");
+    assert_eq!(err.code(), "unsupported", "{err}");
+    assert!(err.message().contains(why), "{err}");
 }
 
 /// The committed refused fixture, through `Session` (#2119): a `Lo` coded

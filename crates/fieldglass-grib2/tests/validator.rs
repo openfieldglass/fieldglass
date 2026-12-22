@@ -464,26 +464,29 @@ fn an_undelimited_broken_message_is_searched_past() {
 }
 
 /// A message whose §3 states a value this build does not read, the HEALPix
-/// ordering 200 that Code Table 3.12 reserves for local use, is stepped over
-/// with no finding, as a template the build does not decode is: the file
-/// breaks no rule, and eccodes 2.34.1 reads all three messages. The messages
-/// around it are still read and their fields decoded: the first's stale §5
-/// count is repaired, and the third's point count is refused at decode
-/// (#2266).
+/// ordering 200 that Code Table 3.12 reserves for local use, is read and
+/// gives no finding, as a template the build does not decode is: the file
+/// breaks no rule, and eccodes 2.34.1 reads all three messages. The ordering
+/// is refused where the grid is placed, not when the message is read (#2279),
+/// so the normal open lists all three. The messages around it are read and
+/// their fields decoded: the first's stale §5 count is repaired, and the
+/// third's point count is refused at decode (#2266).
 #[test]
-fn a_message_this_build_does_not_read_is_stepped_over_and_the_rest_validated() {
+fn a_healpix_ordering_this_build_does_not_read_gives_no_finding() {
     let d = dump("unread_between");
     assert!(d.starts_with("# grib_dump -O unread_between.grib2 (eccodes 2.34.1), exit 0"));
     assert!(d.contains("ordering = 200"), "{d}");
-    // The normal open refuses the file as one it does not read, not as
-    // broken.
-    let err = Grib2Reader::from_bytes(fixture("unread_between")).expect_err("unread");
+    let reader = Grib2Reader::from_bytes(fixture("unread_between")).expect("opens");
+    assert_eq!(reader.messages().len(), 3);
+    let refusal = reader.messages()[1]
+        .placement_refusal()
+        .expect("the ordering is refused where the grid is placed");
     assert!(
         matches!(
-            err.kind(),
+            refusal.kind(),
             fieldglass_grib2::FieldglassError::UnsupportedSection(_)
         ),
-        "{err}"
+        "{refusal}"
     );
     let found = validate("unread_between");
     assert_eq!(found.len(), 3, "{found:#?}");
@@ -503,19 +506,88 @@ fn a_message_this_build_does_not_read_is_stepped_over_and_the_rest_validated() {
             ("repaired", Some(0), dump_key(&d, 1, 0, 5, "numberOfValues")),
             (
                 "repaired",
-                Some(1),
+                Some(2),
                 dump_key(&d, 3, third, 5, "numberOfValues")
             ),
         ]
     );
     let refused = one(&found, "grib2.grid.point-count");
     assert_eq!(severity(refused), "fatal");
-    // The unread message is no entry, so the third message is entry 1.
-    assert_eq!(refused.location().message_index, Some(1));
+    assert_eq!(refused.location().message_index, Some(2));
     assert_eq!(
         range(refused),
         dump_key(&d, 3, third, 3, "numberOfDataPoints")
     );
+}
+
+/// An edit of a message: the section, the octet in it (from 1), and the
+/// bytes written there.
+type Edit<'a> = (u8, usize, &'a [u8]);
+
+/// A finding as these tests compare it: the rule, the severity, the entry,
+/// the bytes covered and the text.
+type Seen = (String, &'static str, Option<usize>, (u64, u64), String);
+
+/// `healpix_n4_ring.grib2` with its ordering (§3 octet 41) set to `ordering`
+/// and `edit` applied.
+fn healpix_with(ordering: u8, edit: Edit<'_>) -> Vec<u8> {
+    let mut bytes = read("tests/fixtures/healpix_n4_ring.grib2");
+    let start_of = |bytes: &[u8], n: u8| {
+        let mut at = 16;
+        loop {
+            assert_ne!(&bytes[at..at + 4], b"7777", "no section {n}");
+            if bytes[at + 4] == n {
+                return at;
+            }
+            at += u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        }
+    };
+    let s3 = start_of(&bytes, 3);
+    assert_eq!(bytes[s3 + 40], 0, "the fixture is RING");
+    let (section, octet, value) = edit;
+    let at = start_of(&bytes, section) + octet - 1;
+    bytes[at..at + value.len()].copy_from_slice(value);
+    bytes[s3 + 40] = ordering;
+    bytes
+}
+
+/// A HEALPix ordering this build does not read leaves the rest of its
+/// message checked (#2279): each fault after it gives the findings it gives
+/// on the RING message, with ordering 200 (local use) as with 0. Before, the
+/// ordering was refused while §3 was read, so the walk stopped there and
+/// none of these was found.
+#[test]
+fn a_healpix_ordering_this_build_does_not_read_leaves_its_message_checked() {
+    let edits: [(&str, Edit<'_>); 5] = [
+        ("§4 number 6", (4, 5, &[6])),
+        ("§5 length 99", (5, 1, &99u32.to_be_bytes())),
+        ("§6 number 7", (6, 5, &[7])),
+        ("§7 length 9999", (7, 1, &9999u32.to_be_bytes())),
+        ("§3 point count 5", (3, 7, &5u32.to_be_bytes())),
+    ];
+    let seen = |bytes: Vec<u8>| -> Vec<Seen> {
+        Grib2Reader::validate(bytes)
+            .expect("in memory")
+            .iter()
+            .map(|f| {
+                (
+                    f.rule().id().to_string(),
+                    severity(f),
+                    f.location().message_index,
+                    range(f),
+                    f.message().to_string(),
+                )
+            })
+            .collect()
+    };
+    for (what, edit) in edits {
+        let ring = seen(healpix_with(0, edit));
+        assert!(
+            ring.iter().any(|f| f.1 == "fatal"),
+            "{what}: a fatal finding on the RING message: {ring:#?}"
+        );
+        assert_eq!(seen(healpix_with(200, edit)), ring, "{what}");
+    }
 }
 
 /// §1 stating a length shorter than its own 5-octet header is refused at

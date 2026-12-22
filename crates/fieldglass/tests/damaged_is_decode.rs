@@ -534,10 +534,11 @@ fn healpix(octet: usize, value: u8, version: u8) -> Vec<u8> {
 /// The HEALPix placement refusals follow the same rule: a grid point position
 /// (Code Table 3.8) or scanning bits (Flag Table 3.13) reserved in version 37
 /// are `refused` there and `unsupported` under a newer edition, the
-/// experimental tables or local tables only. An ordering (Code Table 3.12)
-/// refuses the message when it is read: reserved is damage from version 1 to
-/// 37, and local use is valid and not read. 255 is that table's own missing,
-/// damage under any version.
+/// experimental tables or local tables only. So is an ordering (Code Table
+/// 3.12), which is refused where the grid is placed and not when the file is
+/// opened (#2279): reserved is damage from version 1 to 37, and local use is
+/// valid and not read. 255 is that table's own missing, damage under any
+/// version.
 #[test]
 fn a_reserved_healpix_value_follows_the_tables_edition() {
     use fieldglass::Placement::{Refused, Unsupported};
@@ -552,6 +553,13 @@ fn a_reserved_healpix_value_follows_the_tables_edition() {
         ("scan bit 8", 42, 0x01, 38, Unsupported),
         ("scan bit 8", 42, 0x01, 0, Unsupported),
         ("scan bit 8", 42, 0x01, 255, Unsupported),
+        ("ordering 7", 41, 7, 37, Refused),
+        ("ordering 255", 41, 255, 38, Refused),
+        ("ordering 255", 41, 255, 255, Refused),
+        ("ordering 7", 41, 7, 38, Unsupported),
+        ("ordering 7", 41, 7, 0, Unsupported),
+        ("ordering 7", 41, 7, 255, Unsupported),
+        ("ordering 200", 41, 200, 37, Unsupported),
     ] {
         let session = Session::open(healpix(octet, value, version)).expect("opens");
         let info = session.message(0).expect("listed");
@@ -565,23 +573,6 @@ fn a_reserved_healpix_value_follows_the_tables_edition() {
             "unsupported"
         };
         assert_eq!(err.code(), code, "{what} under version {version}: {err}");
-    }
-    for (ordering, version, code) in [
-        (7, 37, "decode"),
-        (255, 38, "decode"),
-        (255, 255, "decode"),
-        (7, 38, "unsupported"),
-        (7, 0, "unsupported"),
-        (7, 255, "unsupported"),
-        (200, 37, "unsupported"),
-    ] {
-        let err = Session::open(healpix(41, ordering, version))
-            .expect_err("the ordering is refused when the message is read");
-        assert_eq!(
-            err.code(),
-            code,
-            "ordering {ordering} under version {version}: {err}"
-        );
     }
 }
 

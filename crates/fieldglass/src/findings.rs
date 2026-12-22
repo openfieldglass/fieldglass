@@ -306,10 +306,9 @@ impl Finding {
 /// its `7777` is there, and otherwise at the next `GRIB` found after its
 /// start, which the finding says. A field the build does not decode, such
 /// as a packing it has no decoder for, gives no finding: the file broke no
-/// rule. Nor does a message whose sections state something the build does
-/// not read, such as a HEALPix ordering left to local use: it is stepped
-/// over to its end, the rest of it past that section is not checked, and
-/// the messages after it are read. Bytes before,
+/// rule, and nor does a HEALPix grid stated some way the build does not
+/// place, such as an ordering left to local use: its message is read and
+/// checked, and only placing it is refused (#2279). Bytes before,
 /// between or after the messages are a finding each.
 ///
 /// The same checks as the session's, and the same caps: no message or field

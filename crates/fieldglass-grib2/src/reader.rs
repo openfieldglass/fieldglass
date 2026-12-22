@@ -532,12 +532,13 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// the next `GRIB`, and the finding says where that led: the letters
     /// `GRIB` inside packed data can be found that way. A field whose decode
     /// the reader refuses is one `fatal` finding. A template this build does
-    /// not decode is not a finding, since the file breaks no rule; nor is a
-    /// message whose sections state something this build does not read, such
-    /// as a HEALPix ordering Code Table 3.12 leaves to local use. That
-    /// message is stepped over to its end, as a refused message is, and
-    /// gives no entry, and the rest of it past the section that states the
-    /// value is not checked (#2266). With them
+    /// not decode is not a finding, since the file breaks no rule, and nor
+    /// is a HEALPix grid stated some way this build does not place, such as
+    /// an ordering Code Table 3.12 leaves to local use: its message is read
+    /// and its sections checked, and only placing the grid is refused
+    /// (#2279). Should a section ever state something the scan cannot read
+    /// past, that message is stepped over to its end with no finding, as a
+    /// refused message is, and gives no entry (#2266). With them
     /// come the repairs and oddities [`findings`](Self::findings) lists, from
     /// the scan and from the decode of every field.
     ///
@@ -2233,13 +2234,15 @@ fn scan_messages<S: ByteSource + ?Sized>(
                     from = offset + 1;
                 }
             }
-            // A message whose sections state something this build does not
-            // read, such as a HEALPix ordering a code table leaves to local
-            // use (#2266), breaks no rule: it is stepped over with no
-            // finding, and what follows that section is not checked. Every such
-            // statement is checked after the message's length and its
-            // `7777`, so its end is known; were it not, the search from its
-            // second byte names what it passes as not read.
+            // A message whose sections state something this build cannot
+            // read past breaks no rule: it is stepped over with no finding,
+            // and what follows that section is not checked (#2266). No section
+            // parser returns such an error today; a HEALPix ordering the build
+            // does not read, which once did, is refused where the grid is
+            // placed (#2279). Every section is read after the message's length
+            // and its `7777` are checked, so its end is known; were it not,
+            // the search from its second byte names what it passes as not
+            // read.
             Err(e) if validate && !is_transport(&e) => {
                 from = delimited_end(source, offset).unwrap_or(offset + 1);
             }
@@ -2759,7 +2762,7 @@ fn read_field<S: ByteSource + ?Sized>(
                 ),
             ));
         }
-        let mut gds = parse_grid_definition_with_header(section_bytes(cursor, next)?, next, tables)
+        let mut gds = parse_grid_definition_with_header(section_bytes(cursor, next)?, next)
             .map_err(|e| rules::in_section(e, GDS_SECTION_NUMBER, at))?;
         gds.section_offset = at;
         if let Some(f) = reserved_template(tables, GDS_SECTION_NUMBER, at, gds.template_number) {

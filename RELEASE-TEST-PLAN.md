@@ -2372,6 +2372,17 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   `x_and_y_winds_are_drawn_along_a_lambert_grid` checks a calm pair's
   `componentFrame` through the addon.
 
+- **#2279, a HEALPix ordering Fieldglass doesn't read no longer refuses the
+  file at open.** No sample has a HEALPix message whose ordering is neither
+  ring nor nested: each needs §3 octet 41 changed by hand. The one thing a
+  screen would show is the row reason the #2103 check already covers for a
+  grid point position. `a_refused_healpix_grid_reports_its_placement` and
+  `a_healpix_ordering_this_build_does_not_read_leaves_the_file_open`
+  (`crates/fieldglass/tests/synthesized_grids.rs`) check the placement, the
+  reason and the decode refusal through `Session`, with the file's other
+  messages decoding, and `validator.rs` checks the validator walks the rest
+  of the message.
+
 - **#2210, `attachGridFile`'s `readLimit` past 4 GiB.** The extension's one
   limit is 64 MiB, so no screen can reach a wrapped value. The napi tests
   `a_limit_past_four_gib_is_applied_as_given` and
