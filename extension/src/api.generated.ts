@@ -1919,10 +1919,11 @@ export interface GroupValue {
    * hours from the reference time to where the forecast ends (an
    * instant's lead, a statistic's end); for a level, GRIB2's first
    * surface in the unit its label states (hectopascals on a pressure
-   * level), and GRIB1's level as eccodes' `level` reads it, a layer's
-   * first octet. `None` for a reference time, a forecast
-   * whose end is not a whole number of seconds from the reference time
-   * (a step in months), and a level with no value.
+   * level and on a pressure difference from the ground), and GRIB1's
+   * level as eccodes' `level` reads it, a layer's first octet. `None`
+   * for a reference time, a forecast whose end is not a whole number
+   * of seconds from the reference time (a step in months), and a
+   * level with no value.
    */
   number: number | null;
   /**

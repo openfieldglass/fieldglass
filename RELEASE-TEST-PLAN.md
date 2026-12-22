@@ -364,8 +364,8 @@ small, and it is *not* a substitute for the per-feature sections below it.
       is unlimited with no records. Click Render on `AGC_1202`: the status
       reads `nothing to draw: "time" (dimension 0 of "AGC_1202") has
       length 0`, with no `Error:` in front, no picture and no color bar.
-      Export PNG says `Nothing to export: …`, not that the last render
-      failed. The axis pickers and Compare stay; the empty frame, the Line
+      Export PNG is disabled, its tooltip `Nothing is drawn to export`, not
+      a word about a failed render (#2309). The axis pickers and Compare stay; the empty frame, the Line
       plot box, Flip Y axis and the Colors, Color Range and Overlay rows are
       hidden (#1426). Fail: the panel stays on `Rendering…`, or calls it an
       error.

@@ -1821,7 +1821,7 @@
           "type": "string"
         },
         "number": {
-          "description": "The value as a number, where it has one: the member's number; the\nhours from the reference time to where the forecast ends (an\ninstant's lead, a statistic's end); for a level, GRIB2's first\nsurface in the unit its label states (hectopascals on a pressure\nlevel), and GRIB1's level as eccodes' `level` reads it, a layer's\nfirst octet. `None` for a reference time, a forecast\nwhose end is not a whole number of seconds from the reference time\n(a step in months), and a level with no value.",
+          "description": "The value as a number, where it has one: the member's number; the\nhours from the reference time to where the forecast ends (an\ninstant's lead, a statistic's end); for a level, GRIB2's first\nsurface in the unit its label states (hectopascals on a pressure\nlevel and on a pressure difference from the ground), and GRIB1's\nlevel as eccodes' `level` reads it, a layer's first octet. `None`\nfor a reference time, a forecast whose end is not a whole number\nof seconds from the reference time (a step in months), and a\nlevel with no value.",
           "format": "double",
           "type": [
             "number",
