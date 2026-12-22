@@ -29,7 +29,6 @@ use super::source::{ClaimedRanges, read_at};
 use fieldglass_core::FieldglassError;
 use fieldglass_core::bytes::ByteSource;
 use std::borrow::Cow;
-use std::sync::{Arc, OnceLock};
 
 /// Dataspace message type.
 pub(crate) const MSG_DATASPACE: u16 = 0x0001;
@@ -239,29 +238,13 @@ pub(crate) fn resolve<S: ByteSource + ?Sized>(
 }
 
 /// One index of the SOHM master table, as far as a read needs it.
+#[derive(Debug)]
 struct SohmIndex {
     /// The message types the index tracks, as libhdf5 writes them: bit `t`
     /// set for message type `t` (see [`type_flag`]).
     types: u16,
     /// The address of the index's fractal heap.
     heap_address: u64,
-    /// The heap, parsed on its first use.
-    heap: OnceLock<Arc<FractalHeap>>,
-}
-
-/// The file's SOHM master table: what the probe's memo keeps, so a file whose
-/// every dataset shares its dataspace reads the table and each heap's header
-/// once rather than once a dataset.
-pub(crate) struct SohmTable {
-    indexes: Vec<SohmIndex>,
-}
-
-impl std::fmt::Debug for SohmTable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list()
-            .entries(self.indexes.iter().map(|i| (i.types, i.heap_address)))
-            .finish()
-    }
 }
 
 /// The bit of the master table's message type flags for `msg_type`.
@@ -290,12 +273,14 @@ pub(crate) fn sohm_message<S: ByteSource + ?Sized>(
     id: &[u8; SOHM_HEAP_ID_BYTES],
 ) -> Result<Vec<u8>, FieldglassError> {
     let name = message_name(msg_type);
-    let table = probe
-        .cache()
-        .sohm_table(source, || read_sohm_table(source, probe).map(Arc::new))?;
+    // Read for each message rather than memoized in the probe: the memo's
+    // field made the probe 8 bytes larger on wasm32, which moved a gated
+    // scrub's peak by a page (docs/performance.md), for files few writers
+    // make. The table is one small checksummed block, and the superblock
+    // extension's header that locates it is memoized.
+    let indexes = read_sohm_table(source, probe)?;
     let flag = type_flag(msg_type).unwrap_or(0);
-    let index = table
-        .indexes
+    let index = indexes
         .iter()
         .find(|index| index.types & flag != 0)
         .ok_or_else(|| {
@@ -304,38 +289,32 @@ pub(crate) fn sohm_message<S: ByteSource + ?Sized>(
                  of the file's shared message table tracks {name} messages"
             ))
         })?;
-    let heap = match index.heap.get() {
-        Some(heap) => Arc::clone(heap),
-        None => {
-            if object_header::is_undefined_address(index.heap_address, probe.offset_size) {
-                return Err(FieldglassError::Parse(format!(
-                    "the shared message index for {name} messages has no heap"
-                )));
-            }
-            // Claimed in a set of its own: the heap is the file's, not one
-            // listing's, and every object that shares a message reads it.
-            let parsed = Arc::new(FractalHeap::parse(
-                source,
-                index.heap_address,
-                probe.offset_size,
-                probe.length_size,
-                &mut ClaimedRanges::default(),
-            )?);
-            Arc::clone(index.heap.get_or_init(|| parsed))
-        }
-    };
+    if object_header::is_undefined_address(index.heap_address, probe.offset_size) {
+        return Err(FieldglassError::Parse(format!(
+            "the shared message index for {name} messages has no heap"
+        )));
+    }
+    // Claimed in a set of its own: the heap is the file's, not one
+    // listing's, and every object that shares a message reads it.
+    let heap = FractalHeap::parse(
+        source,
+        index.heap_address,
+        probe.offset_size,
+        probe.length_size,
+        &mut ClaimedRanges::default(),
+    )?;
     // Each read claims only its own object: many objects name one message,
     // which is what the heap is for.
     let mut file = ClaimedRanges::default();
     heap.object(source, id, &mut HeapReads::new(&mut file))
 }
 
-/// Read the SOHM master table the superblock extension's Shared Message
-/// Table message locates.
+/// Read the indexes of the SOHM master table the superblock extension's
+/// Shared Message Table message locates.
 fn read_sohm_table<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
-) -> Result<SohmTable, FieldglassError> {
+) -> Result<Vec<SohmIndex>, FieldglassError> {
     super::superblock_at_base(source)?;
     let no_table = || {
         FieldglassError::Parse(
@@ -381,18 +360,16 @@ fn read_sohm_table<S: ByteSource + ?Sized>(
             "HDF5 shared message table at {address} fails its checksum"
         )));
     }
-    let indexes = (0..count)
+    (0..count)
         .map(|i| {
             let at = 4 + i * entry;
             super::check_version("shared message index", bytes[at], 0, 0)?;
             Ok(SohmIndex {
                 types: read_uint_le(&bytes, at + 2, 2)? as u16,
                 heap_address: read_uint_le(&bytes, at + INDEX_FIXED_BYTES + o, o)?,
-                heap: OnceLock::new(),
             })
         })
-        .collect::<Result<_, FieldglassError>>()?;
-    Ok(SohmTable { indexes })
+        .collect()
 }
 
 #[cfg(test)]
