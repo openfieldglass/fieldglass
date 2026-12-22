@@ -3211,11 +3211,8 @@ mod budget_tests {
     /// they state, two would fit.
     #[test]
     fn a_field_counts_at_the_values_it_decoded_to_when_more() {
-        let one = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/matrix_reshape_16x31.grib2"
-        ))
-        .expect("fixture");
+        // Embedded, since a wasm32 test run reads no absolute path.
+        let one = include_bytes!("../tests/fixtures/matrix_reshape_16x31.grib2").to_vec();
         let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
         assert_eq!(super::stated_points(&reader.messages[0]), 496);
         let cells = reader
@@ -3239,11 +3236,7 @@ mod budget_tests {
     /// 1,000, so a budget of 1,500 holds the first of two.
     #[test]
     fn a_field_counts_at_the_larger_of_its_two_stated_counts() {
-        let mut one = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/rotated_latlon_surface.grib2"
-        ))
-        .expect("fixture");
+        let mut one = include_bytes!("../tests/fixtures/rotated_latlon_surface.grib2").to_vec();
         // §5 starts at 155; octets 6-9 are its number of values.
         one[160..164].copy_from_slice(&1000u32.to_be_bytes());
         let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
