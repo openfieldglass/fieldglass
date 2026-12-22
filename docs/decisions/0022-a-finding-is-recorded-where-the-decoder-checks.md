@@ -260,6 +260,19 @@ validating read reports the bad one and goes on:
 Each validating entry point keeps the same caps the normal reader keeps
 (message counts, listing caps, the chain's 65,536 IFDs), so validation is
 never the cheaper way to make a reader do unbounded work.
+Where validation does work a normal open does not, it has a cap of its own.
+GRIB2's decodes every field, which no open does, and a constant field of the
+most points a field may hold is about 190 bytes, so a 1.5 KB file took 2.8 s.
+Its decodes stop at a budget sized by the file, 64 points for each byte and at
+least one field of that most, and a `fieldglass.grib2.validation-budget`
+finding names the field where they stopped (owner decision on #2267,
+2026-12-17). The finding is not fatal, and a validation that gives it is
+incomplete. A constant field is checked without its values and counts only
+at the work its checks do on bytes that are not its own: a bit map §6 reuses
+from an earlier field, and the rows of a reduced grid's list, which every
+field's checks walk. So a file of mostly constant fields, such as a forecast of
+lightning, is checked whole. A host that runs it off its thread can cancel it
+between fields.
 
 ### 7. How a repair can't be missed
 

@@ -253,6 +253,54 @@ suite("The *Async methods on the real addon (#1085)", function () {
     }
   });
 
+  test("validateGrib2Async answers as validateGrib2 does, and an abort stops it between fields (#2267)", async () => {
+    const native = addon();
+    const validator = (name: string) =>
+      fs.readFileSync(path.join(EXTENSION, "..", "crates", "fieldglass-grib2", "tests", "validator_fixtures", name));
+    // A file `open` refuses, read past, from the bytes as they were when the
+    // call was made.
+    const broken = validator("resume_after_delimited.grib2");
+    const want = native.validateGrib2(broken);
+    assert.ok(want.some((f) => f.severity === "fatal"), JSON.stringify(want));
+    const running = native.validateGrib2Async(broken);
+    broken.fill(0);
+    assert.deepStrictEqual(await running, want);
+    // The budget's finding crosses as the synchronous call's does: two
+    // fields past the point cap, each refused and counted at it.
+    const budget = validator("validation_budget_refused.grib2");
+    const limited = await native.validateGrib2Async(budget);
+    assert.deepStrictEqual(limited, native.validateGrib2(budget));
+    assert.deepStrictEqual(
+      limited.map((f) => [f.rule, f.location.messageIndex]),
+      [
+        ["fieldglass.grib2.point-limit", 0],
+        ["fieldglass.grib2.validation-budget", 1],
+      ],
+    );
+    // A signal already aborted starts nothing.
+    await assert.rejects(native.validateGrib2Async(broken, { signal: AbortSignal.abort("gone") }), (e: unknown) => e === "gone");
+
+    // NBM 20 times over: 20 fields of real data, far under the budget, so
+    // the whole file is decoded. An abort after 20 ms rejects with its
+    // reason once the validation has stopped at its next field.
+    const many = Buffer.concat(Array.from({ length: 20 }, () => NBM()));
+    const whole = performance.now();
+    const all = await native.validateGrib2Async(many);
+    const wholeMs = performance.now() - whole;
+    assert.ok(all.every((f) => f.rule !== "fieldglass.grib2.validation-budget"), JSON.stringify(all.slice(0, 3)));
+    const controller = new AbortController();
+    const reason = new Error("closed the page");
+    const start = performance.now();
+    const validating = outcome(native.validateGrib2Async(many, { signal: controller.signal }));
+    setTimeout(() => controller.abort(reason), 20);
+    const { err } = await validating;
+    const stoppedMs = performance.now() - start;
+    assert.strictEqual(err, reason);
+    console.log(`      validateGrib2 of NBM x20: whole ${wholeMs.toFixed(0)} ms; aborted after 20 ms, rejected at ${stoppedMs.toFixed(0)} ms`);
+    assert.ok(stoppedMs < wholeMs / 2, `the validation stopped: rejected at ${stoppedMs} ms of ${wholeMs}`);
+    assert.strictEqual(getEventListeners(controller.signal, "abort").length, 0, "no listener left");
+  });
+
   test("104,000 reports: the host's thread keeps running, and an abort stops the read at its next message", async () => {
     const native = addon();
     const bufr = native.open(MANY_STATIONS());

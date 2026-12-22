@@ -239,6 +239,13 @@ impl Grib2Message {
         self.bms_range
     }
 
+    /// Whether the bit map this field's checks unpack is not in its own §6:
+    /// a §6 of indicator 254 pointing at an earlier one, which costs the
+    /// field a few bytes of its own for a bit map of every point.
+    fn reuses_a_bitmap(&self) -> bool {
+        self.bms_range.start.saturating_add(self.bms_range.len) != self.ds_range.start
+    }
+
     /// Byte range of the Data Section (Section 7) within the file.
     #[must_use]
     pub fn ds_range(&self) -> ByteRange {
@@ -356,6 +363,16 @@ impl Grib2Message {
 fn j_consecutive(gds: &GridDefinitionSection) -> bool {
     gds.scanning_mode()
         .is_some_and(|sm| sm & SCAN_J_CONSECUTIVE != 0)
+}
+
+/// Whether a decode fills in the values of a constant field, which
+/// [`Grib2Reader::validate`] checks without them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fill {
+    /// Every field's values.
+    Always,
+    /// Every field's but a constant one's.
+    NotConstant,
 }
 
 /// Refuse a grid that alternates its rows *and* stores columns.
@@ -509,7 +526,7 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// values against the points a bit map sets. A refusal is not here: the
     /// open or the decode returned it as an error.
     /// [`validate`](Self::validate) reports every message's refusals as well,
-    /// and decodes every field.
+    /// and decodes each field, up to its budget.
     ///
     /// At most [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a
     /// rule; the last of those counts the rest in [`Finding::unlisted`].
@@ -527,8 +544,8 @@ impl<S: ByteSource> Grib2Reader<S> {
 
     /// Validate every message in `source`: what
     /// [`from_source`](Self::from_source) checks, continued past a message it
-    /// refuses, and a decode of every field (ADR-0022 decisions 4 and 6,
-    /// #2004).
+    /// refuses, and a decode of each field, up to a budget (ADR-0022
+    /// decisions 4 and 6, #2004, #2267).
     ///
     /// The checks are the reader's own, so the rules this reports are the
     /// rules the reader enforces. A message the scan refuses is one `fatal`
@@ -545,7 +562,50 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// past, that message is stepped over to its end with no finding, as a
     /// refused message is, and gives no entry (#2266). With them
     /// come the repairs and oddities [`findings`](Self::findings) lists, from
-    /// the scan and from the decode of every field.
+    /// the scan and from the decode of each field.
+    ///
+    /// The decodes have a budget, so that a small file cannot make a
+    /// validation decode without end (#2267). The fields are decoded in turn
+    /// while the points they count add up to no more than 64 for each byte
+    /// of `source`, or 67,108,864 when that is more, which is one field of
+    /// the most a session decodes. A field counts at the larger of §3's
+    /// number of data points and §5's number of values, at most 67,108,864,
+    /// whether it decodes or is refused, or at the values it decoded to when
+    /// those are more. So the field that takes the count past the budget can
+    /// be one whose sections understate it, decoded whole. The first field
+    /// that would take the count past the budget gets a
+    /// `fieldglass.grib2.validation-budget` finding at its §7, and neither
+    /// its values nor those of any field after it are decoded. Those fields
+    /// still get the placement check a session makes before their values,
+    /// and the scan has read every message's sections.
+    ///
+    /// A constant field counts at nothing: one whose §5 gives its one value,
+    /// at 0 bits a value in simple, matrix, logarithmic, JPEG 2000, PNG or
+    /// CCSDS packing, or in no groups in complex or second-order packing. It
+    /// gets every check its decode makes, and its values are not filled in.
+    /// Those checks still unpack its bit map, one bit a point. A bit map in
+    /// the field's own §6 is paid for by its own bytes, at most 8 points a
+    /// byte, well inside the budget's 64. One that §6 indicator 254 reuses
+    /// from an earlier field is not, so a constant field with a reused bit
+    /// map counts at its points like any other. So does any field, constant
+    /// or not, count at least at the rows of its grid's list of points per
+    /// row, which every check of a reduced grid walks and which a §3 shared
+    /// by repeated fields does not pay for. Those are all the walks a check
+    /// makes over bytes that are not the field's own: §2 and §4's
+    /// coordinate values are not read, and no other grid template's checks
+    /// depend on its size. A field of one group 0 bits wide is not constant
+    /// either, and counts. So a file of mostly constant
+    /// fields is validated whole, but a file of many fields that are not
+    /// constant can reach the budget: 100 hours of GFS ice pellets on its
+    /// 0.25 degree grid, 1,038,240 points a field in about 230 bytes, stops
+    /// part-way through.
+    ///
+    /// The budget finding is not `fatal`, and a validation that gives it is
+    /// incomplete: the list is clean only when it holds no `fatal` finding
+    /// and no `fieldglass.grib2.validation-budget` finding.
+    ///
+    /// A call canceled through [`fieldglass_core::cancel`] stops between one
+    /// field and the next, as well as inside a decode.
     ///
     /// In the order of the reader's passes, not of file position: the scan's
     /// findings first, then each field's decode in turn, its repairs and then
@@ -575,23 +635,67 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// broken file is reported as findings, never as an error, and a message
     /// or field this build does not read is never an error either.
     pub fn validate(source: S) -> Result<Vec<Finding>, FieldglassError> {
+        let budget = validation_budget(source.size());
+        Self::validate_within(source, budget)
+    }
+
+    /// [`validate`](Self::validate), decoding values within `budget`
+    /// points: a test's budget can be smaller than any file's.
+    fn validate_within(source: S, budget: u64) -> Result<Vec<Finding>, FieldglassError> {
         let mut store = FindingStore::default();
         let messages = scan_messages(&source, &mut store, true)?;
         let reader = Self::with_findings(source, messages, store);
+        // The points the fields tried so far are counted at, and whether the
+        // budget stopped the decodes.
+        let mut spent: u64 = 0;
+        let mut stopped = false;
         for index in 0..reader.messages.len() {
-            match reader.decode_any(index) {
+            // Between fields, so a canceled validation stops even where no
+            // decode runs, or where one is refused before its own first
+            // check (#2267).
+            fieldglass_core::cancel::check()?;
+            let msg = &reader.messages[index];
+            // A field counts at the work its checks and decode do over bytes
+            // that are not its own. A constant field is checked without
+            // filling in its values, so it counts at nothing for them, unless
+            // its bit map is another field's. Every field's checks walk its
+            // grid's list of points per row, which a §3 shared by repeated
+            // fields does not pay for, so a field counts at its rows at least.
+            let points = if reader.is_constant_grid_field(index) && !msg.reuses_a_bitmap() {
+                0
+            } else {
+                stated_points(msg)
+            };
+            let stated = points.max(listed_rows(msg));
+            if !stopped && spent.saturating_add(stated) > budget {
+                stopped = true;
+                let left = reader.messages.len() - index;
+                reader
+                    .store()
+                    .keep(budget_finding(msg, spent, stated, budget, left));
+            }
+            let tried = if stopped {
+                reader.placement_check(index).map(|()| 0)
+            } else {
+                reader.decode_any(index)
+            };
+            let decoded = match tried {
+                Ok(decoded) => decoded,
                 Err(e) if rules::is_finding(&e) => {
                     // After the repairs this decode pushed, so in the order
                     // met.
                     let refusal = rules::refused(&e, &reader.source);
-                    reader
-                        .findings
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .keep(refusal);
+                    reader.store().keep(refusal);
+                    0
                 }
                 Err(e) if is_transport(&e) => return Err(e),
-                _ => {}
+                Err(_) => 0,
+            };
+            // A field counts at what its sections state, decoded or refused,
+            // since a refusal can come after the values are unpacked; and at
+            // what it decoded to, when that is more.
+            if !stopped {
+                spent = spent.saturating_add(stated.max(decoded));
             }
         }
         let store = reader
@@ -601,34 +705,56 @@ impl<S: ByteSource> Grib2Reader<S> {
         Ok(store.findings())
     }
 
+    /// Whether entry `index` is a field of values on a grid, decoded by
+    /// [`decode_message_values`](Self::decode_message_values), whose values
+    /// are constant ([`crate::ds::is_constant_field`]).
+    fn is_constant_grid_field(&self, index: usize) -> bool {
+        let msg = &self.messages[index];
+        msg.gds.spherical_harmonic().is_none()
+            && msg.gds.bifourier().is_none()
+            && crate::ds::is_constant_field(&msg.drs.template)
+    }
+
     /// Decode entry `index` by the route its kind of field takes, for
     /// [`validate`](Self::validate): coefficients for spherical harmonics and
     /// bi-Fourier, the matrix for template 5.1 with matrix bit maps, values
-    /// for every other grid.
-    fn decode_any(&self, index: usize) -> Result<(), FieldglassError> {
-        let msg = &self.messages[index];
-        // A HEALPix grid whose template places the pixels some way it must
-        // not is refused where a session places it, before its values.
-        if let Some(e) = msg.placement_refusal()
-            && rules::is_finding(&e)
-        {
-            return Err(
-                rules::in_section(e, GDS_SECTION_NUMBER, msg.gds.section_offset)
-                    .at(msg.grid_location()),
-            );
-        }
-        if msg.gds.spherical_harmonic().is_some() {
-            self.decode_spectral_message(index).map(drop)
-        } else if msg.gds.bifourier().is_some() {
-            self.decode_bifourier_message(index).map(drop)
-        } else if msg
+    /// for every other grid, of which a constant field gets the checks of its
+    /// decode and not its values. How many values it decoded to:
+    /// coefficients, or cells of the matrix, or points, none for a constant
+    /// field.
+    fn decode_any(&self, index: usize) -> Result<u64, FieldglassError> {
+        self.placement_check(index)?;
+        let len = if self.messages[index].gds.spherical_harmonic().is_some() {
+            self.decode_spectral_message(index)?.coefficients.len()
+        } else if self.messages[index].gds.bifourier().is_some() {
+            self.decode_bifourier_message(index)?.len()
+        } else if self.messages[index]
             .drs
             .matrix_simple()
             .is_some_and(|t| t.matrix_bitmaps_present != 0)
         {
-            self.decode_matrix_message(index).map(drop)
+            self.decode_matrix_message(index)?.values.len()
         } else {
-            self.decode_message_values(index).map(drop)
+            self.values_or_constant(index, Fill::NotConstant)?
+                .map_or(0, |values| values.len())
+        };
+        Ok(len as u64)
+    }
+
+    /// The check of entry `index` that [`validate`](Self::validate) makes
+    /// before its values, and still makes once the budget has stopped the
+    /// decodes: a HEALPix grid whose template places the pixels some way it
+    /// must not is refused where a session places it.
+    fn placement_check(&self, index: usize) -> Result<(), FieldglassError> {
+        let msg = &self.messages[index];
+        match msg.placement_refusal() {
+            Some(e) if rules::is_finding(&e) => {
+                Err(
+                    rules::in_section(e, GDS_SECTION_NUMBER, msg.gds.section_offset)
+                        .at(msg.grid_location()),
+                )
+            }
+            _ => Ok(()),
         }
     }
 
@@ -758,6 +884,21 @@ impl<S: ByteSource> Grib2Reader<S> {
         &self,
         message_index: usize,
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
+        match self.values_or_constant(message_index, Fill::Always)? {
+            Some(values) => Ok(values),
+            None => unreachable!("`Fill::Always` decodes the values of every field"),
+        }
+    }
+
+    /// [`decode_message_values`](Self::decode_message_values), or under
+    /// [`Fill::NotConstant`] only the checks it makes when the field is
+    /// constant ([`crate::ds::is_constant_field`]): `None` for such a field,
+    /// whose every check passed and whose values were not filled in.
+    fn values_or_constant(
+        &self,
+        message_index: usize,
+        fill: Fill,
+    ) -> Result<Option<Vec<Option<f64>>>, FieldglassError> {
         let msg = self
             .messages
             .get(message_index)
@@ -940,6 +1081,19 @@ impl<S: ByteSource> Grib2Reader<S> {
         let ds_header = parse_section_header(&ds_bytes).map_err(|e| msg.data_refusal(e))?;
         let ds_payload =
             parse_data_section_body(&ds_bytes, ds_header).map_err(|e| msg.data_refusal(e))?;
+        // A constant field's values are one number at every point the bit map
+        // sets, read from §5 alone, so every check its decode makes is above,
+        // but for the scanning-mode refusal below, which this makes too.
+        if fill == Fill::NotConstant && crate::ds::is_constant_field(&msg.drs.template) {
+            let has_rows = msg.gds.points_per_row().is_some() || raster_dims.is_some();
+            if let Some(sm) = msg.gds.scanning_mode()
+                && sm & SCAN_ALTERNATE_ROWS != 0
+                && has_rows
+            {
+                reject_j_consecutive(sm)?;
+            }
+            return Ok(None);
+        }
         // The DRS template is small for every packing except run-length, whose
         // level table is heap-allocated; `decode_message_values` runs once per
         // message render (not per point), so the clone is not on any hot path.
@@ -1020,7 +1174,7 @@ impl<S: ByteSource> Grib2Reader<S> {
                 }
             }
         }
-        Ok(values)
+        Ok(Some(values))
     }
 
     /// Decode one message onto the raster
@@ -2148,6 +2302,67 @@ fn is_edition_2_indicator(window: &[u8]) -> bool {
     &window[..4] == b"GRIB" && window[7] == GRIB2_EDITION
 }
 
+/// The budget of points one [`Grib2Reader::validate`] call decodes for a
+/// source of `size` bytes (#2267): 64 for each byte, and never fewer than
+/// one field of [`MAX_GRID_POINTS`], the most a session decodes.
+///
+/// A real file holds a few points for each byte (GFS at 0.25 degrees about
+/// 1.5) and stays far under it, while a constant field of 67,108,864 points
+/// is about 190 bytes, so a file of nothing but those reaches it at its
+/// second field. Archive readers bound a decompression bomb by the same
+/// kind of ratio.
+fn validation_budget(size: u64) -> u64 {
+    const POINTS_PER_BYTE: u64 = 64;
+    size.saturating_mul(POINTS_PER_BYTE)
+        .max(MAX_GRID_POINTS as u64)
+}
+
+/// The rows of the list of points per row a field's grid states, which
+/// every check of the field walks: none for a grid without one.
+fn listed_rows(msg: &Grib2Message) -> u64 {
+    msg.gds.points_per_row().map_or(0, |pl| pl.len() as u64)
+}
+
+/// The points a field's sections state, as [`Grib2Reader::validate`] counts
+/// it against its budget: the larger of §3's number of data points and §5's
+/// number of values, but no more than [`MAX_GRID_POINTS`], so the first
+/// field always fits a budget no decode has yet spent. A grid stated past the
+/// cap is refused before its values are read; a field that decodes to more
+/// values than this, by a sizing of its own, counts at what it decoded to.
+fn stated_points(msg: &Grib2Message) -> u64 {
+    u64::from(msg.gds.num_data_points.max(msg.drs.num_data_points)).min(MAX_GRID_POINTS as u64)
+}
+
+/// The finding that [`Grib2Reader::validate`] stopped decoding at `msg`, the
+/// first of the `left` entries it did not decode: at that entry's §7, the
+/// values not decoded.
+fn budget_finding(
+    msg: &Grib2Message,
+    spent: u64,
+    stated: u64,
+    budget: u64,
+    left: usize,
+) -> Finding {
+    let after = left - 1;
+    let fields = if after == 1 { "field" } else { "fields" };
+    Finding::new(
+        &rules::VALIDATION_BUDGET,
+        ReaderAction::Ignored,
+        msg.data_location(),
+        format!(
+            "validation stopped decoding values at this field: the fields before it count \
+             {spent} points and it states {stated} more, past the {budget} points one \
+             validation of this file decodes (64 for each byte of the file, and at least \
+             {MAX_GRID_POINTS}). The values of this field and of the {after} {fields} \
+             after it are not decoded; every message's sections were read and checked \
+             before any field was decoded"
+        ),
+    )
+    .with_byte_length(msg.ds_range.len)
+    .with_found(spent.saturating_add(stated).to_string())
+    .with_expected(budget.to_string())
+}
+
 /// Whether `e` is the source failing rather than the file: a validating scan
 /// stops on these, since what follows cannot be read either.
 fn is_transport(e: &FieldglassError) -> bool {
@@ -3091,4 +3306,181 @@ fn stale_value_count(
         .with_expected(points.to_string())
         .with_used(points.to_string()),
     )
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::Grib2Reader;
+
+    /// A field counts at the values it decoded to when those are more than
+    /// its sections state (#2267): a matrix field of 496 points of 1 x 2
+    /// values each states 496 and decodes to 992 cells, so a budget of 1,000
+    /// holds the first of three and stops at the second. Counted at what
+    /// they state, two would fit.
+    #[test]
+    fn a_field_counts_at_the_values_it_decoded_to_when_more() {
+        // Embedded, since a wasm32 test run reads no absolute path.
+        let one = include_bytes!("../tests/fixtures/matrix_reshape_16x31.grib2").to_vec();
+        let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
+        assert_eq!(super::stated_points(&reader.messages[0]), 496);
+        let cells = reader
+            .decode_matrix_message(0)
+            .expect("decodes")
+            .values
+            .len();
+        assert_eq!(cells, 992);
+        let found = Grib2Reader::validate_within(one.repeat(3), 1000).expect("in memory");
+        let stopped: Vec<Option<usize>> = found
+            .iter()
+            .filter(|f| f.rule().id() == "fieldglass.grib2.validation-budget")
+            .map(|f| f.location().message_index)
+            .collect();
+        assert_eq!(stopped, [Some(1)], "{found:#?}");
+    }
+
+    /// A field counts at §5's number of values when that is more than §3's
+    /// number of points, since some decodes size by it (bi-Fourier's): a
+    /// complex-packed field of 496 points whose §5 states 1,000 values counts
+    /// at 1,000, so a budget of 1,500 holds the first of two.
+    #[test]
+    fn a_field_counts_at_the_larger_of_its_two_stated_counts() {
+        let mut one = include_bytes!("../tests/fixtures/complex_regular_latlon.grib2").to_vec();
+        // §5 starts at 160; octets 6-9 are its number of values.
+        one[165..169].copy_from_slice(&1000u32.to_be_bytes());
+        let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
+        assert_eq!(reader.messages[0].gds.num_data_points, 496);
+        assert_eq!(super::stated_points(&reader.messages[0]), 1000);
+        let found = Grib2Reader::validate_within(one.repeat(2), 1500).expect("in memory");
+        let stopped: Vec<Option<usize>> = found
+            .iter()
+            .filter(|f| f.rule().id() == "fieldglass.grib2.validation-budget")
+            .map(|f| f.location().message_index)
+            .collect();
+        assert_eq!(stopped, [Some(1)], "{found:#?}");
+    }
+
+    /// A message of `fields` constant fields of 496 points, all with a bit
+    /// map setting every point: the first's in its own §6, and each later
+    /// one's in its own §6 too when `own` holds, or reused from the first by
+    /// a §6 of indicator 254 when it does not.
+    fn bitmapped_constant_fields(fields: usize, own: bool) -> Vec<u8> {
+        let r = include_bytes!("../tests/fixtures/rotated_latlon_surface.grib2");
+        // §4 at 121, §5 at 155, §6 at 176 (indicator 255), §7 at 182, §8 at 187.
+        let mut inline = 68u32.to_be_bytes().to_vec();
+        inline.extend_from_slice(&[6, 0]);
+        inline.extend_from_slice(&[0xFF; 62]);
+        let reused = [0, 0, 0, 6, 6, 254];
+        let mut m = r[..176].to_vec();
+        m.extend_from_slice(&inline);
+        m.extend_from_slice(&r[182..187]);
+        for _ in 1..fields {
+            m.extend_from_slice(&r[121..176]);
+            m.extend_from_slice(if own { &inline } else { &reused });
+            m.extend_from_slice(&r[182..187]);
+        }
+        m.extend_from_slice(b"7777");
+        let total = m.len() as u64;
+        m[8..16].copy_from_slice(&total.to_be_bytes());
+        m
+    }
+
+    /// A constant field whose bit map is reused from an earlier field by §6
+    /// indicator 254 counts at its points, since its checks unpack a bit map
+    /// of every point for the six bytes of its own §6 (#2267): with a budget
+    /// of 1,000, the fourth field of 496 points is where decoding stops. One
+    /// whose bit map is its own counts at nothing, so the same fields with
+    /// a bit map each never reach it.
+    #[test]
+    fn a_constant_field_with_a_reused_bitmap_counts_at_its_points() {
+        let stopped = |file: Vec<u8>| -> Vec<Option<usize>> {
+            let found = Grib2Reader::validate_within(file, 1000).expect("in memory");
+            assert!(
+                found
+                    .iter()
+                    .all(|f| f.rule().id() == "fieldglass.grib2.validation-budget"),
+                "{found:#?}"
+            );
+            found.iter().map(|f| f.location().message_index).collect()
+        };
+        let reused = bitmapped_constant_fields(6, false);
+        let reader = Grib2Reader::from_bytes(reused.clone()).expect("opens");
+        assert_eq!(reader.message_count(), 6);
+        assert!(!reader.messages[0].reuses_a_bitmap());
+        assert!(reader.messages[1].reuses_a_bitmap());
+        assert_eq!(stopped(reused), [Some(3)]);
+        assert_eq!(stopped(bitmapped_constant_fields(6, true)), []);
+    }
+
+    /// A message of `fields` constant fields that repeat §4 to §7 over one
+    /// reduced lat/lon §3 of `rows` rows of `width` points each, no bit map.
+    fn reduced_constant_fields(fields: usize, rows: u32, width: u16) -> Vec<u8> {
+        let p = include_bytes!("../tests/fixtures/reduced_latlon_10deg.grib2");
+        // §3 at 37 (its list of 2-octet row widths from octet 73), §4 at 147,
+        // §5 at 181, §6 at 202, §7 at 260.
+        let points = rows * u32::from(width);
+        let mut gds = p[37..109].to_vec();
+        gds[0..4].copy_from_slice(&(72 + 2 * rows).to_be_bytes());
+        gds[6..10].copy_from_slice(&points.to_be_bytes());
+        gds[34..38].copy_from_slice(&rows.to_be_bytes());
+        for _ in 0..rows {
+            gds.extend_from_slice(&width.to_be_bytes());
+        }
+        let mut drs = p[181..202].to_vec();
+        drs[5..9].copy_from_slice(&points.to_be_bytes());
+        drs[19] = 0;
+        let mut m = p[..37].to_vec();
+        m.extend_from_slice(&gds);
+        for _ in 0..fields {
+            m.extend_from_slice(&p[147..181]);
+            m.extend_from_slice(&drs);
+            m.extend_from_slice(&[0, 0, 0, 6, 6, 255, 0, 0, 0, 5, 7]);
+        }
+        m.extend_from_slice(b"7777");
+        let total = m.len() as u64;
+        m[8..16].copy_from_slice(&total.to_be_bytes());
+        m
+    }
+
+    /// Every field counts at least at the rows of its grid's list of points
+    /// per row, which its checks walk whether or not it is constant, and
+    /// which a §3 shared by repeated fields does not pay for (#2267). Six
+    /// constant fields of 500 rows of 4 points count at 500 each, so a budget
+    /// of 1,200 stops at the third. Counted at nothing they never would, and
+    /// counted at their 2,000 points the first would not fit.
+    #[test]
+    fn a_field_counts_at_least_at_the_rows_of_its_list() {
+        let file = reduced_constant_fields(6, 500, 4);
+        let reader = Grib2Reader::from_bytes(file.clone()).expect("opens");
+        assert_eq!(reader.message_count(), 6);
+        assert_eq!(
+            reader.decode_message_values(5).expect("decodes").len(),
+            2000
+        );
+        let found = Grib2Reader::validate_within(file.clone(), 1200).expect("in memory");
+        let stopped: Vec<Option<usize>> =
+            found.iter().map(|f| f.location().message_index).collect();
+        assert_eq!(stopped, [Some(2)], "{found:#?}");
+        assert_eq!(found[0].rule().id(), "fieldglass.grib2.validation-budget");
+        // A file's own budget holds every one of them.
+        assert!(Grib2Reader::validate(file).expect("in memory").is_empty());
+    }
+
+    /// A constant field gets every check its decode makes (#2267), the
+    /// scanning-mode refusal after the values included: alternate rows (§3
+    /// Flag Table 3.4 bit 4) with j-consecutive points (bit 3).
+    #[test]
+    fn a_constant_field_is_refused_where_its_decode_is() {
+        use super::Fill;
+        let mut one = include_bytes!("../tests/fixtures/rotated_latlon_surface.grib2").to_vec();
+        let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
+        assert!(matches!(
+            reader.values_or_constant(0, Fill::NotConstant),
+            Ok(None)
+        ));
+        // §3 starts at 37; octet 72 is its scanning mode.
+        one[37 + 71] = 0x30;
+        let reader = Grib2Reader::from_bytes(one).expect("opens");
+        assert!(reader.decode_message_values(0).is_err());
+        assert!(reader.values_or_constant(0, Fill::NotConstant).is_err());
+    }
 }

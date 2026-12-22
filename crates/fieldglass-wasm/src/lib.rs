@@ -72,6 +72,8 @@ use wasm_bindgen::prelude::*;
 mod array_args;
 mod async_calls;
 
+pub use async_calls::validate_grib2_async;
+
 #[cfg(feature = "fetchplan")]
 mod fetchplan;
 
@@ -492,10 +494,17 @@ fn closed(what: &str) -> JsValue {
 /// refuses (ADR-0022, #2004): `fieldglass::validate_grib2`. For a file
 /// `open` refuses at its first bad message. A message refused at its
 /// structure is stepped over to the next, and the finding says where reading
-/// resumed; every field is decoded, and a field the reader refuses is a
-/// `fatal` finding. Bytes that hold no edition-2 message give a finding for
-/// the bytes outside any message, and one for each GRIB header of another
-/// edition there. The Node addon's `validateGrib2`.
+/// resumed; each field is decoded, and a field the reader refuses is a
+/// `fatal` finding. The decodes have a budget of 64 points for each byte of
+/// `bytes`, and at least 67,108,864 (#2267): at the first field past it, a
+/// `fieldglass.grib2.validation-budget` finding says decoding stopped there,
+/// and no later field's values are decoded. A constant field counts only at
+/// the work its checks do on bytes that are not its own. That finding is not `fatal`, and it means the validation is
+/// incomplete: the result is clean only when it holds no `fatal` finding and
+/// no `fieldglass.grib2.validation-budget` finding. Bytes that hold no edition-2
+/// message give a finding for the bytes outside any message, and one for
+/// each GRIB header of another edition there. The Node addon's `validateGrib2`, and
+/// `validateGrib2Async` beside it.
 #[wasm_bindgen(js_name = validateGrib2, unchecked_return_type = "Finding[]")]
 pub fn validate_grib2(
     #[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue,

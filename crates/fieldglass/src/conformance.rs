@@ -2668,6 +2668,16 @@ fn validator_cases() -> Vec<Case> {
             Op::ValidateGrib2,
         ),
         case("data_short/validate", v("data_short"), Op::ValidateGrib2),
+        // A file that states more points than one validation decodes, and
+        // the reader-limit finding that names where decoding stopped
+        // (#2267). Its first field is refused before its values are read and
+        // still counts, so no host decodes anything; the fixture of eight
+        // constant fields that decodes 1 GiB first is the reader's test.
+        case(
+            "validation_budget/validate",
+            v("validation_budget_refused"),
+            Op::ValidateGrib2,
+        ),
         // Bytes outside any message, and a file that decodes cleanly.
         case(
             "outside_message/validate",

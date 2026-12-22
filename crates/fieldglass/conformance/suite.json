@@ -71337,6 +71337,87 @@
       ]
     },
     {
+      "id": "validator/validation_budget/validate",
+      "fixture": "fieldglass-grib2/tests/validator_fixtures/validation_budget_refused.grib2",
+      "op": "validateGrib2",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "action": "refused",
+          "byteLength": 72,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 54,
+            "fieldInMessage": null,
+            "messageIndex": 0,
+            "section": 3,
+            "template": null,
+            "variable": null
+          },
+          "message": "parse error: grid dimensions 10000×10000 = 100000000 points exceeds cap of 67108864",
+          "object": null,
+          "rule": "fieldglass.grib2.point-limit",
+          "severity": "fatal",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "ignored",
+          "byteLength": 6,
+          "expected": "67108864",
+          "found": "134217728",
+          "location": {
+            "byteOffset": 436,
+            "fieldInMessage": null,
+            "messageIndex": 1,
+            "section": 7,
+            "template": "5.2",
+            "variable": null
+          },
+          "message": "validation stopped decoding values at this field: the fields before it count 67108864 points and it states 67108864 more, past the 67108864 points one validation of this file decodes (64 for each byte of the file, and at least 67108864). The values of this field and of the 0 fields after it are not decoded; every message's sections were read and checked before any field was decoded",
+          "object": null,
+          "rule": "fieldglass.grib2.validation-budget",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        }
+      ]
+    },
+    {
       "id": "validator/outside_message/validate",
       "fixture": "fieldglass-grib2/tests/validator_fixtures/outside_message.grib2",
       "op": "validateGrib2",
@@ -71517,6 +71598,22 @@
             }
           ],
           "title": "Reader limit, not a GRIB2 rule: this reader decodes a grid of at most 67,108,864 points, where GRIB2 states a count in four octets"
+        },
+        {
+          "id": "fieldglass.grib2.validation-budget",
+          "references": [
+            {
+              "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+              "label": "FM 92 GRIB edition 2, regulations 92.2.1 and 92.2.3: Section 0 is 16 octets and states the edition and the length of the whole message",
+              "url": "https://library.wmo.int/idurl/4/35625"
+            },
+            {
+              "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+              "label": "FM 92 GRIB edition 2, Section 3, octets 7-10: number of data points",
+              "url": "https://library.wmo.int/idurl/4/35625"
+            }
+          ],
+          "title": "Reader limit, not a GRIB2 rule: one validation decodes the values of a file's fields up to a total of 64 points for each byte of the file, and at least 67,108,864 points, where GRIB2 limits neither the number of fields nor their points. A validation that gives this finding did not check every field's values, so it is incomplete"
         },
         {
           "id": "fieldglass.tiff.ifd-limit",
