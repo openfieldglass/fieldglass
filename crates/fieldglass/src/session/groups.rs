@@ -84,14 +84,23 @@ api_type! {
     pub struct MessageGroup {
         /// Names the group among the file's groups, for a host to keep in a
         /// saved view: 16 hex digits, a hash of the codes its messages share
-        /// in a versioned byte encoding, followed for a group of one that is
-        /// not grouped by `-` and its message's index. Two groups of one
-        /// listing never share it (on a hash collision the later gains `-`
-        /// and its first message's index). The same build and the same
-        /// content give the same id, whatever the order of the messages or
-        /// of the grids in the file. Another version may give other ids, so
-        /// a host that finds no group by a saved id falls back to the
-        /// message it saved.
+        /// in a versioned byte encoding. In the same build, a group of
+        /// messages that were grouped keeps its id whatever the order of the
+        /// messages or of the grids in the file, but for the hash collision
+        /// below.
+        ///
+        /// A group of one that is not grouped adds `-` and its message's
+        /// index, so its id moves with that message. Where its codes were
+        /// read, the hash is that of the group it would have joined: of two
+        /// exact copies of a message, the first in the file is grouped and
+        /// keeps the plain id, and the other gains `-` and its index. That
+        /// group may since have moved into a series of windows, under the
+        /// series' id, so the prefix need not be another listed id. Two
+        /// groups of one listing never share an id: on a hash collision the
+        /// later gains `-` and its first message's index.
+        ///
+        /// Another version may give other ids, so a host that finds no group
+        /// by a saved id falls back to the message it saved.
         pub id: String,
         /// The group as a list shows it: the parameter, then the level (its
         /// type when the level is a dimension, else the one level), then

@@ -627,6 +627,33 @@ fn ids_are_stable() {
     assert_eq!(ids, reversed_ids);
 }
 
+/// A group of one that is not grouped is named by its message's place, as
+/// `MessageGroup::id` says (#2299): of three exact copies of one message, the
+/// first in the file is grouped and keeps the plain id, and each other copy
+/// gains its own index, whichever copy comes first.
+#[test]
+fn exact_copies_are_named_by_their_place_in_the_file() {
+    let message = split(GFS).swap_remove(0);
+    let groups = grouped(file(&[message.clone(), message.clone(), message]));
+    assert_eq!(members(&groups), [vec![0], vec![1], vec![2]]);
+    let plain = &groups[0].id;
+    assert_eq!(plain.len(), 16, "{plain}");
+    assert_eq!(groups[0].not_grouped, None);
+    for (at, group) in groups.iter().enumerate().skip(1) {
+        assert_eq!(group.id, format!("{plain}-{at}"));
+        assert!(group.not_grouped.is_some(), "{group:?}");
+    }
+    // Another message's own group keeps its id beside the copies.
+    let others = split(GFS);
+    let alone = grouped(others[1].clone());
+    let beside = grouped(file(&[
+        others[0].clone(),
+        others[1].clone(),
+        others[0].clone(),
+    ]));
+    assert!(beside.iter().any(|g| g.id == alone[0].id), "{beside:?}");
+}
+
 // ---- grids, products, ensembles ----------------------------------------------
 
 /// The same parameter on two grids is two groups, each labeled with its grid.

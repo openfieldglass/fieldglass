@@ -2519,7 +2519,7 @@
           "description": "What the pair's own frame rests on, whatever was asked for (#2199):\nstated by the file, given by its model's convention, stated after a\nrepair, or not stated at all. A host offers a choice of frame where\nit is not `stated`."
         },
         "frameNote": {
-          "description": "What a host says beside the arrows about their frame, or none: set\nwhen the file does not plainly state it and the two frames draw\ndifferent arrows on `u`'s grid (#2199). Worded for a reader, not for\na caller to parse.",
+          "description": "What a host says beside the arrows about their frame, or none: set\nwhen the file does not plainly state it and the frame is in question\non `u`'s grid, which is any grid but one whose axes run east and north\nand a list of cells (#2199). Worded for a reader, not for a caller to\nparse.",
           "type": [
             "string",
             "null"
@@ -2972,7 +2972,7 @@
           "type": "array"
         },
         "id": {
-          "description": "Names the group among the file's groups, for a host to keep in a\nsaved view: 16 hex digits, a hash of the codes its messages share\nin a versioned byte encoding, followed for a group of one that is\nnot grouped by `-` and its message's index. Two groups of one\nlisting never share it (on a hash collision the later gains `-`\nand its first message's index). The same build and the same\ncontent give the same id, whatever the order of the messages or\nof the grids in the file. Another version may give other ids, so\na host that finds no group by a saved id falls back to the\nmessage it saved.",
+          "description": "Names the group among the file's groups, for a host to keep in a\nsaved view: 16 hex digits, a hash of the codes its messages share\nin a versioned byte encoding. In the same build, a group of\nmessages that were grouped keeps its id whatever the order of the\nmessages or of the grids in the file, but for the hash collision\nbelow.\n\nA group of one that is not grouped adds `-` and its message's\nindex, so its id moves with that message. Where its codes were\nread, the hash is that of the group it would have joined: of two\nexact copies of a message, the first in the file is grouped and\nkeeps the plain id, and the other gains `-` and its index. That\ngroup may since have moved into a series of windows, under the\nseries' id, so the prefix need not be another listed id. Two\ngroups of one listing never share an id: on a hash collision the\nlater gains `-` and its first message's index.\n\nAnother version may give other ids, so a host that finds no group\nby a saved id falls back to the message it saved.",
           "type": "string"
         },
         "label": {

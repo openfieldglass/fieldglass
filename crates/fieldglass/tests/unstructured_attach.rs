@@ -1301,3 +1301,57 @@ fn ieee(name: &str, values: &[Option<f64>]) -> Vec<u8> {
     s5[5..9].copy_from_slice(&n.to_be_bytes());
     rebuilt(name, n, s5, None, &data)
 }
+
+/// A list of cells has no axes for u and v to run along, so nothing is said
+/// beside its arrows about which way they run, as on a grid whose axes run
+/// east and north (#2299). The pair still reports that the file states no
+/// frame. A curvilinear grid with rows has axes, and keeps its note.
+#[test]
+fn a_list_of_cells_puts_no_frame_note_beside_its_arrows() {
+    use fieldglass::{FrameBasis, GridField, VectorPair};
+
+    // Placed by its CLAT and CLON, through the call a host makes.
+    let session = attached();
+    let pair = VectorPair::new(GridField::message(0), GridField::message(0));
+    let resolved = session.resolve_vector_pair(&pair).expect("resolves");
+    assert_eq!(resolved.frame_basis(), FrameBasis::Unstated);
+    assert_eq!(resolved.frame_note(), None);
+
+    // Not placed, on the grid's identity alone.
+    let alone = Session::open(t_2m()).expect("opens");
+    let frame = alone.vector_frame(0, 0, None).expect("a frame");
+    assert_eq!(frame.basis(), FrameBasis::Unstated);
+    let info = alone.message(0).expect("message");
+    let geometry = &info.grid.as_ref().expect("grid").geometry;
+    assert!(matches!(
+        geometry,
+        fieldglass::GridGeometry::Unstructured(_)
+    ));
+    assert_eq!(frame.note_on(geometry), None);
+
+    // A swath on 2-D coordinates is a lookup grid too, with rows.
+    let bytes = std::fs::read("../fieldglass-netcdf/tests/fixtures/mirs_swath_n21.nc")
+        .expect("the MiRS swath");
+    let swath = Session::open(bytes).expect("opens");
+    let variable = swath
+        .variables()
+        .into_iter()
+        .find(|v| v.dims.len() >= 2)
+        .expect("a variable to draw");
+    let rank = u32::try_from(variable.dims.len()).expect("a handful of axes");
+    let placed = swath
+        .place_slice(variable.index, rank - 2, rank - 1)
+        .expect("places");
+    assert!(matches!(
+        placed.geometry(),
+        fieldglass::GridGeometry::Lookup(_)
+    ));
+    let frame = swath
+        .vector_frame(variable.index, variable.index, None)
+        .expect("a frame");
+    assert_eq!(frame.basis(), FrameBasis::Unstated);
+    let said = frame
+        .note_on(placed.geometry())
+        .expect("a note on a grid with axes");
+    assert!(said.contains("along the grid's axes"), "{said}");
+}

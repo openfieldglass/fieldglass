@@ -207,9 +207,9 @@ impl ResolvedVectorPair {
     }
 
     /// What a host says beside the arrows about their frame, when the file
-    /// does not plainly state it and it changes them on `u`'s grid (#2199):
-    /// [`VectorFrame::note_on`](crate::VectorFrame::note_on). Worded for a
-    /// reader, not for a caller to parse.
+    /// does not plainly state it and the frame is in question on `u`'s grid
+    /// (#2199): [`VectorFrame::note_on`](crate::VectorFrame::note_on). Worded
+    /// for a reader, not for a caller to parse.
     #[must_use]
     pub fn frame_note(&self) -> Option<&str> {
         self.frame_note.as_deref()
@@ -246,9 +246,10 @@ pub struct LonLatVectors {
     /// it is not `stated`.
     frame_basis: FrameBasis,
     /// What a host says beside the arrows about their frame, or none: set
-    /// when the file does not plainly state it and the two frames draw
-    /// different arrows on `u`'s grid (#2199). Worded for a reader, not for
-    /// a caller to parse.
+    /// when the file does not plainly state it and the frame is in question
+    /// on `u`'s grid, which is any grid but one whose axes run east and north
+    /// and a list of cells (#2199). Worded for a reader, not for a caller to
+    /// parse.
     frame_note: Option<String>,
     /// Whether the two are the components of one vector. The arrows are drawn
     /// whichever it is.
@@ -440,7 +441,8 @@ impl Session {
         let frame =
             self.vector_frame(index_of(&pair.u), index_of(&pair.v), pair.component_frame)?;
         // The note is said of the grid the arrows are drawn on, `u`'s: on one
-        // whose axes run east and north the two frames draw the same arrows.
+        // whose axes run east and north the two frames draw the same arrows,
+        // and a list of cells has no axes to run along.
         let frame_note = placed_u
             .source()
             .geometry

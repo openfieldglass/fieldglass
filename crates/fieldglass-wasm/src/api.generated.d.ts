@@ -2081,9 +2081,10 @@ export interface LonLatVectors {
   frameBasis: FrameBasis;
   /**
    * What a host says beside the arrows about their frame, or none: set
-   * when the file does not plainly state it and the two frames draw
-   * different arrows on `u`'s grid (#2199). Worded for a reader, not for
-   * a caller to parse.
+   * when the file does not plainly state it and the frame is in question
+   * on `u`'s grid, which is any grid but one whose axes run east and north
+   * and a list of cells (#2199). Worded for a reader, not for a caller to
+   * parse.
    */
   frameNote: string | null;
   /**
@@ -2458,14 +2459,23 @@ export interface MessageGroup {
   /**
    * Names the group among the file's groups, for a host to keep in a
    * saved view: 16 hex digits, a hash of the codes its messages share
-   * in a versioned byte encoding, followed for a group of one that is
-   * not grouped by `-` and its message's index. Two groups of one
-   * listing never share it (on a hash collision the later gains `-`
-   * and its first message's index). The same build and the same
-   * content give the same id, whatever the order of the messages or
-   * of the grids in the file. Another version may give other ids, so
-   * a host that finds no group by a saved id falls back to the
-   * message it saved.
+   * in a versioned byte encoding. In the same build, a group of
+   * messages that were grouped keeps its id whatever the order of the
+   * messages or of the grids in the file, but for the hash collision
+   * below.
+   *
+   * A group of one that is not grouped adds `-` and its message's
+   * index, so its id moves with that message. Where its codes were
+   * read, the hash is that of the group it would have joined: of two
+   * exact copies of a message, the first in the file is grouped and
+   * keeps the plain id, and the other gains `-` and its index. That
+   * group may since have moved into a series of windows, under the
+   * series' id, so the prefix need not be another listed id. Two
+   * groups of one listing never share an id: on a hash collision the
+   * later gains `-` and its first message's index.
+   *
+   * Another version may give other ids, so a host that finds no group
+   * by a saved id falls back to the message it saved.
    */
   id: string;
   /**
