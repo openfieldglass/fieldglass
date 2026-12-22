@@ -18,7 +18,14 @@ import * as os from "os";
 import * as path from "path";
 
 import { loadNative } from "../../native";
-import { type ControlFacts, controlStates, NOTHING_DRAWN_FOR_VIEW, NOTHING_DRAWN_TO_EXPORT } from "../../render-panel";
+import {
+  type ControlFacts,
+  controlStates,
+  FOCUS_FALLBACK_IDS,
+  focusFallback,
+  NOTHING_DRAWN_FOR_VIEW,
+  NOTHING_DRAWN_TO_EXPORT,
+} from "../../render-panel";
 import { extensionPath, goneMessagePanel, isType, type Msg, openEditor, openReal, provider, type RealPanel } from "./real-panel";
 import { withPageScript } from "./fake-webview";
 
@@ -182,6 +189,26 @@ suite("controlStates: one function decides which controls show (#1054)", () => {
     const on = controlStates(facts());
     assert.deepStrictEqual(ids.map((id) => on[id].disabled), [false, false, false, false], "usable once a field is drawn");
     assert.deepStrictEqual(delta(facts(), facts({ nothingToExport: true })), { hides: [], shows: [] }, "and hide nothing");
+  });
+
+  test("focus put away while nothing is drawn passes over a disabled Export PNG (#2309)", () => {
+    const page = (on: Record<string, { shown: boolean; disabled: boolean }>) => (id: string) => on[id] ?? null;
+    // A GRIB panel with nothing drawn: no Variable picker, no Message
+    // picker offered, Export PNG disabled, Compare put away.
+    const nothing = page({
+      "message-pick": { shown: false, disabled: false },
+      "export-png": { shown: true, disabled: true },
+      "compare-op": { shown: false, disabled: false },
+      "drawer-toggle": { shown: true, disabled: false },
+    });
+    assert.strictEqual(focusFallback(FOCUS_FALLBACK_IDS, nothing), "drawer-toggle");
+    // Export PNG enabled takes it, as before.
+    const drawable = page({ "export-png": { shown: true, disabled: false }, "drawer-toggle": { shown: true, disabled: false } });
+    assert.strictEqual(focusFallback(FOCUS_FALLBACK_IDS, drawable), "export-png");
+    // A picker on screen comes first.
+    const picking = page({ "message-pick": { shown: true, disabled: false }, "drawer-toggle": { shown: true, disabled: false } });
+    assert.strictEqual(focusFallback(FOCUS_FALLBACK_IDS, picking), "message-pick");
+    assert.strictEqual(focusFallback(FOCUS_FALLBACK_IDS, page({})), null);
   });
 
   test("a pick awaited puts away the axes, the steppers and Animate, and disables Play", () => {

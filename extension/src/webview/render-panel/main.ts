@@ -12,9 +12,11 @@
 import { readPageData } from "../page-data";
 import { Channels, firstId } from "./channels";
 import {
+  FOCUS_FALLBACK_IDS,
   NO_VARIABLE_ENTRY,
   NOTHING_DRAWABLE,
   cellAt,
+  focusFallback,
   followStep,
   groupDimensionName,
   groupPlaces,
@@ -3294,10 +3296,11 @@ function syncNothingDrawn() {
   const now = document.activeElement;
   if (focused && focused !== document.body && focused.getClientRects().length === 0
     && (!now || now === focused || now === document.body)) {
-    const next = ['slice-variable', 'message-pick', 'export-png', 'compare-op', 'drawer-toggle']
-      .map((id) => document.getElementById(id))
-      .find((el) => el && el.getClientRects().length > 0 && !(el as HTMLButtonElement).disabled);
-    if (next) next.focus();
+    const id = focusFallback(FOCUS_FALLBACK_IDS, (key) => {
+      const el = document.getElementById(key);
+      return el ? { shown: el.getClientRects().length > 0, disabled: (el as HTMLButtonElement).disabled === true } : null;
+    });
+    if (id) document.getElementById(id)?.focus();
   }
 }
 

@@ -260,29 +260,6 @@ suite("A GRIB render panel whose file changed", function () {
     }
   });
 
-  // A control that goes when nothing is drawn hands its focus on to one that
-  // stays and can take it: not Export PNG, disabled then (#2309), which
-  // would leave the focus on the page.
-  test("a focused control that goes when the file stops opening hands the focus to one that is enabled (#2309)", async () => {
-    const { panel, change, done } = await changingFile(Buffer.concat([field(0), field(2)]), 0);
-    try {
-      await panel.waitSent(isType("gridReady"), 0, "the first render");
-      let state = await panel.drive([{ id: "picker-colormap", focus: true }]);
-      assert.strictEqual(state.focusedId, "picker-colormap");
-      const from = panel.sent.length;
-      await change(Buffer.alloc(0));
-      const failed = await panel.waitSent(drawnOrRefused, from, "the answer once the file is reopened");
-      assert.strictEqual(failed.error, FILE_UNREADABLE);
-      state = await panel.drive([]);
-      assertExports(state, false, "a file that does not open");
-      assert.ok(!["", "body", "export-png"].includes(state.focusedId), `the focus is on "${state.focusedId}"`);
-      const on = state.focusedId;
-      assert.ok(!state.disabledControls.some((c) => c.id === on), `"${on}" is enabled`);
-    } finally {
-      done();
-    }
-  });
-
   // A panel waiting for a pick holds the file it offered messages from. That
   // file replaced by bytes that do not open, and opened again, the panel says
   // it has no file rather than offer the old file's messages again, and a

@@ -463,6 +463,26 @@ export const NOTHING_DRAWN_TO_EXPORT = "Nothing is drawn to export";
  *  drawn (#2309). */
 export const NOTHING_DRAWN_FOR_VIEW = "Nothing is drawn to make a view of";
 
+/** Where the focus goes when the control holding it is put away because
+ *  nothing is drawn (#1426): the first of `ids` that is on screen and
+ *  enabled, `null` for none. A disabled control can't take the focus, and
+ *  Export PNG is disabled while nothing is drawn (#2309), so it is passed
+ *  over rather than leave the focus on the page. */
+export function focusFallback(
+  ids: readonly string[],
+  byId: (id: string) => { shown: boolean; disabled: boolean } | null,
+): string | null {
+  return ids.find((id) => {
+    const el = byId(id);
+    return !!el && el.shown && !el.disabled;
+  }) ?? null;
+}
+
+/** What takes the focus of a control put away while nothing is drawn, in
+ *  order: the Variable or Message picker, Export PNG, Compare, and the
+ *  drawer's own button, which is always there. */
+export const FOCUS_FALLBACK_IDS = ["slice-variable", "message-pick", "export-png", "compare-op", "drawer-toggle"] as const;
+
 /** Why Cancel is disabled once pressed, while the busy line is still up
  *  (#1058). */
 export const CANCELING_REASON = "Canceling: waiting for the drawing to stop";
