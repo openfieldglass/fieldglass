@@ -175,7 +175,7 @@ api_type! {
         /// hours from the reference time to where the forecast ends (an
         /// instant's lead, a statistic's end); for a level, GRIB2's first
         /// surface in the unit its label states (hectopascals on a pressure
-        /// level), and GRIB1's level as eccodes' `level` reads it, a layer's
+        /// level and on a pressure difference from the ground), and GRIB1's level as eccodes' `level` reads it, a layer's
         /// first octet. `None` for a reference time, a forecast
         /// whose end is not a whole number of seconds from the reference time
         /// (a step in months), and a level with no value.
@@ -249,6 +249,8 @@ mod rule {
     use fieldglass_core::GridFingerprint;
     use fieldglass_core::cf::time::{Calendar, CfTime};
 
+    #[cfg(feature = "grib2")]
+    use super::super::in_hectopascals;
     use super::super::{LevelCodes, Reader, level_label_of};
     use super::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, HashMap, MessageGroup};
     use crate::api::MessageFingerprint;
@@ -381,7 +383,8 @@ mod rule {
     #[derive(Default)]
     struct Describe {
         pressure: bool,
-        /// A GRIB2 pressure level, whose values read in hectopascals.
+        /// A GRIB2 pressure level or pressure difference from the ground,
+        /// whose values read in hectopascals.
         hectopascals: bool,
         statistic: Option<String>,
         qualifiers: Vec<String>,
@@ -535,8 +538,8 @@ mod rule {
         let frame = |f: Option<u8>| f.map(|f| f & 0x08 != 0);
         if others.iter().any(|&o| frame(o) != frame(flags)) {
             return match frame(flags) {
-                Some(true) => "components along the grid".into(),
-                Some(false) => "components east and north".into(),
+                Some(true) => "grid-relative winds".into(),
+                Some(false) => "earth-relative winds".into(),
                 None => "no component frame".into(),
             };
         }
@@ -662,13 +665,18 @@ mod rule {
             Reader::Grib2(r) => {
                 let msg = &r.messages()[index];
                 let common = msg.pds().common();
-                // A pressure level's number is in hectopascals, as its label.
+                // A pressure level's number, and a pressure difference from
+                // the ground's, is in hectopascals, as its label.
                 let level_number = common.and_then(|c| {
                     let first = &c.first_surface;
                     if fieldglass_grib2::is_named_surface(first.surface_type) {
                         return None;
                     }
-                    let shift = if first.surface_type == 100 { 2 } else { 0 };
+                    let shift = if in_hectopascals(first.surface_type) {
+                        2
+                    } else {
+                        0
+                    };
                     decimal(first.scaled_value?, i32::from(first.scale_factor?) + shift)
                 });
                 Described {
@@ -865,8 +873,9 @@ mod rule {
         if let Some(level) = level_fixed {
             label.push(level);
         } else if let Some(kind) = &level_type {
-            // The values of a GRIB2 pressure level read in hectopascals, so
-            // the level type does too.
+            // The values of a GRIB2 pressure level, or of a pressure
+            // difference from the ground, read in hectopascals, so the level
+            // type does too.
             label.push(if group.describe.hectopascals {
                 kind.replace("(Pa)", "(hPa)")
             } else {
@@ -1157,7 +1166,7 @@ mod rule {
         };
 
         describe.pressure = first.surface_type == 100;
-        describe.hectopascals = describe.pressure;
+        describe.hectopascals = in_hectopascals(first.surface_type);
         describe.grid = Some(msg.gds().fingerprint);
         describe.flags = msg.gds().resolution_flags();
         if let Some(kind) = ensemble_type {

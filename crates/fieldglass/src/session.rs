@@ -7193,7 +7193,8 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 }
 
 /// A message's level as a note words it. Pressure and height read plainly:
-/// `850 hPa`, `10 m above ground`, `2 m above sea level`. Every other level
+/// `850 hPa`, `30 hPa above ground`, `10 m above ground`, `2 m above sea
+/// level`. Every other level
 /// reads as the message panel's heading words it, the value then the level
 /// type, and a surface that names a place reads as its name. A GRIB2 layer
 /// is its first surface `to` its second.
@@ -7237,6 +7238,14 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
     }
 }
 
+/// Whether a GRIB2 surface of Code Table 4.5 type `kind`, which states its
+/// value in pascals, is shown in hectopascals (#2309): an isobaric surface
+/// (100) and a pressure difference from the ground (108).
+#[cfg(feature = "grib2")]
+pub(super) fn in_hectopascals(kind: u8) -> bool {
+    matches!(kind, 100 | 108)
+}
+
 /// One GRIB2 surface as [`level_label`] words it, its value in the decimals
 /// its codes give it, as the message list prints a level.
 #[cfg(feature = "grib2")]
@@ -7248,8 +7257,9 @@ fn surface_label((kind, value): Surface) -> String {
     };
     match (kind, value) {
         (_, None) => name(),
-        // Pa to hPa.
+        // Pa to hPa (#2309): no level reads in pascals.
         (100, Some((v, scale))) => format!("{} hPa", decimal(v, scale + 2)),
+        (108, Some((v, scale))) => format!("{} hPa above ground", decimal(v, scale + 2)),
         (103, Some((v, scale))) => format!("{} m above ground", decimal(v, scale)),
         (102, Some((v, scale))) => format!("{} m above sea level", decimal(v, scale)),
         (_, Some((v, scale))) => format!("{} {}", decimal(v, scale), name()),
