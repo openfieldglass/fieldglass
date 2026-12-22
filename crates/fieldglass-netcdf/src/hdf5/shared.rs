@@ -168,9 +168,10 @@ pub(crate) fn message_data<'m, S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
     message: &'m HeaderMessage,
+    reads: &mut SharedReads,
 ) -> Result<Cow<'m, [u8]>, FieldglassError> {
     if message.is_shared() {
-        resolve(source, probe, message.msg_type, &message.body).map(Cow::Owned)
+        resolve(source, probe, message.msg_type, &message.body, reads).map(Cow::Owned)
     } else {
         Ok(Cow::Borrowed(&message.body))
     }
@@ -183,12 +184,13 @@ pub(crate) fn find<'h, S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     header: &'h ObjectHeader,
     msg_type: u16,
+    reads: &mut SharedReads,
 ) -> Option<Result<Cow<'h, [u8]>, FieldglassError>> {
     header
         .messages
         .iter()
         .find(|m| m.msg_type == msg_type)
-        .map(|m| message_data(source, probe, m))
+        .map(|m| message_data(source, probe, m, reads))
 }
 
 /// The message of type `msg_type` that the Shared Message record `record`
@@ -207,12 +209,13 @@ pub(crate) fn resolve<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     msg_type: u16,
     record: &[u8],
+    reads: &mut SharedReads,
 ) -> Result<Vec<u8>, FieldglassError> {
     let name = message_name(msg_type);
     let mut record = Cow::Borrowed(record);
     for _ in 0..MAX_HOPS {
         match decode_record(&record, probe.offset_size, probe.length_size)? {
-            Location::Heap(id) => return sohm_message(source, probe, msg_type, &id),
+            Location::Heap(id) => return sohm_message(source, probe, msg_type, &id, reads),
             Location::Committed(address) => {
                 let header = probe.header(source, address)?;
                 let message = header
@@ -238,13 +241,46 @@ pub(crate) fn resolve<S: ByteSource + ?Sized>(
 }
 
 /// One index of the SOHM master table, as far as a read needs it.
-#[derive(Debug)]
 struct SohmIndex {
     /// The message types the index tracks, as libhdf5 writes them: bit `t`
     /// set for message type `t` (see [`type_flag`]).
     types: u16,
     /// The address of the index's fractal heap.
     heap_address: u64,
+    /// The heap, parsed on its first use in this traversal.
+    heap: Option<FractalHeap>,
+}
+
+/// What one traversal has read through shared messages (#2290): the bytes
+/// its attributes have charged, and the SOHM master table and each of its
+/// heaps, parsed once for the traversal rather than once a message.
+///
+/// Held by the traversal, on its stack, beside its claimed file ranges
+/// ([`ClaimedRanges::shared`]), rather than in the probe's memo: a field
+/// there made the probe 8 bytes larger on wasm32, which moved a gated
+/// scrub's peak by a page (docs/performance.md). A file of 80,000 shared
+/// attributes read the table and parsed its heap once each, 6 s for a
+/// listing that takes 0.24 s with them read once.
+#[derive(Default)]
+pub(crate) struct SharedReads {
+    /// Bytes of shared messages attributes read through, against
+    /// `attribute::SHARED_BYTES`.
+    pub(crate) bytes: u64,
+    /// The SOHM master table's indexes, read on the first message in its
+    /// heap.
+    table: Option<Vec<SohmIndex>>,
+    /// How many heaps this traversal parsed.
+    #[cfg(test)]
+    heap_parses: usize,
+}
+
+impl std::fmt::Debug for SharedReads {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedReads")
+            .field("bytes", &self.bytes)
+            .field("table", &self.table.as_ref().map(Vec::len))
+            .finish()
+    }
 }
 
 /// The bit of the master table's message type flags for `msg_type`.
@@ -271,17 +307,16 @@ pub(crate) fn sohm_message<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     msg_type: u16,
     id: &[u8; SOHM_HEAP_ID_BYTES],
+    reads: &mut SharedReads,
 ) -> Result<Vec<u8>, FieldglassError> {
     let name = message_name(msg_type);
-    // Read for each message rather than memoized in the probe: the memo's
-    // field made the probe 8 bytes larger on wasm32, which moved a gated
-    // scrub's peak by a page (docs/performance.md), for files few writers
-    // make. The table is one small checksummed block, and the superblock
-    // extension's header that locates it is memoized.
-    let indexes = read_sohm_table(source, probe)?;
+    let indexes = match &mut reads.table {
+        Some(indexes) => indexes,
+        slot @ None => slot.insert(read_sohm_table(source, probe)?),
+    };
     let flag = type_flag(msg_type).unwrap_or(0);
     let index = indexes
-        .iter()
+        .iter_mut()
         .find(|index| index.types & flag != 0)
         .ok_or_else(|| {
             FieldglassError::Parse(format!(
@@ -294,15 +329,24 @@ pub(crate) fn sohm_message<S: ByteSource + ?Sized>(
             "the shared message index for {name} messages has no heap"
         )));
     }
-    // Claimed in a set of its own: the heap is the file's, not one
-    // listing's, and every object that shares a message reads it.
-    let heap = FractalHeap::parse(
-        source,
-        index.heap_address,
-        probe.offset_size,
-        probe.length_size,
-        &mut ClaimedRanges::default(),
-    )?;
+    let heap = match &mut index.heap {
+        Some(heap) => heap,
+        slot @ None => {
+            #[cfg(test)]
+            {
+                reads.heap_parses += 1;
+            }
+            // Claimed in a set of its own: the heap is the file's, not one
+            // listing's, and every object that shares a message reads it.
+            slot.insert(FractalHeap::parse(
+                source,
+                index.heap_address,
+                probe.offset_size,
+                probe.length_size,
+                &mut ClaimedRanges::default(),
+            )?)
+        }
+    };
     // Each read claims only its own object: many objects name one message,
     // which is what the heap is for.
     let mut file = ClaimedRanges::default();
@@ -367,6 +411,7 @@ fn read_sohm_table<S: ByteSource + ?Sized>(
             Ok(SohmIndex {
                 types: read_uint_le(&bytes, at + 2, 2)? as u16,
                 heap_address: read_uint_le(&bytes, at + INDEX_FIXED_BYTES + o, o)?,
+                heap: None,
             })
         })
         .collect()
@@ -421,6 +466,40 @@ mod tests {
             decode_record(&short, 8, 8),
             Err(FieldglassError::Parse(_))
         ));
+    }
+
+    /// A traversal reads the shared message table and parses each of its
+    /// heaps once, however many messages it reads from them (#2290): every
+    /// dataset of `hdf5_sohm.h5` shares its dataspace, datatype, fill value,
+    /// pipeline and attributes through its one index's heap, and a listing
+    /// of all of them, its describes and its attribute reads, parses that
+    /// heap once. Parsed once a message, a file of 80,000 shared attributes
+    /// took 6 s to list rather than 0.24 s.
+    #[test]
+    fn a_traversal_parses_each_shared_heap_once() {
+        let file: &[u8] = include_bytes!("../../tests/fixtures/hdf5_sohm.h5");
+        let probe = crate::hdf5::probe(file).unwrap();
+        let children = crate::hdf5::group::all_children(file, &probe).unwrap();
+        let mut ranges = ClaimedRanges::default();
+        let mut read = 0;
+        for child in children.iter() {
+            let address = child.object_header_address;
+            let described =
+                crate::hdf5::dataset::describe_with_header(file, address, &probe, ranges.shared());
+            if described.is_ok() {
+                read += 1;
+            }
+            let bodies =
+                crate::hdf5::attribute::message_bodies_in(file, address, &probe, &mut ranges)
+                    .unwrap();
+            read += usize::from(!bodies.messages.is_empty());
+        }
+        // Seven datasets described, and `v0` to `v2` with attributes.
+        assert_eq!(read, 10);
+        let shared = ranges.shared();
+        assert_eq!(shared.heap_parses, 1);
+        assert_eq!(shared.table.as_ref().map(Vec::len), Some(1));
+        assert!(shared.bytes > 0);
     }
 
     #[test]
@@ -500,7 +579,14 @@ mod tests {
     fn a_committed_message_reads_the_named_objects_message() {
         let file = header_with(MSG_DATATYPE, 0x01, &[0x11, 0, 0, 0, 4, 0, 0, 0]);
         let probe = Hdf5Probe::new(0, 8, 8);
-        let got = resolve(file.as_slice(), &probe, MSG_DATATYPE, &committed_at(0)).unwrap();
+        let got = resolve(
+            file.as_slice(),
+            &probe,
+            MSG_DATATYPE,
+            &committed_at(0),
+            &mut SharedReads::default(),
+        )
+        .unwrap();
         assert_eq!(got[..8], [0x11, 0, 0, 0, 4, 0, 0, 0]);
     }
 
@@ -509,7 +595,14 @@ mod tests {
     fn a_committed_object_without_the_message_is_damage() {
         let file = header_with(MSG_DATASPACE, 0, &[1, 0, 0, 0, 0, 0, 0, 0]);
         let probe = Hdf5Probe::new(0, 8, 8);
-        let err = resolve(file.as_slice(), &probe, MSG_DATATYPE, &committed_at(0)).unwrap_err();
+        let err = resolve(
+            file.as_slice(),
+            &probe,
+            MSG_DATATYPE,
+            &committed_at(0),
+            &mut SharedReads::default(),
+        )
+        .unwrap_err();
         assert!(
             matches!(&err, FieldglassError::Parse(m) if m.contains("has no datatype message")),
             "{err:?}"
@@ -531,7 +624,14 @@ mod tests {
         file.resize(128, 0);
         file.extend_from_slice(&header_with(MSG_DATATYPE, 0, &[0x11, 0, 0, 0, 4, 0, 0, 0]));
         let probe = Hdf5Probe::new(0, 8, 8);
-        let got = resolve(file.as_slice(), &probe, MSG_DATATYPE, &committed_at(0)).unwrap();
+        let got = resolve(
+            file.as_slice(),
+            &probe,
+            MSG_DATATYPE,
+            &committed_at(0),
+            &mut SharedReads::default(),
+        )
+        .unwrap();
         assert_eq!(got[..8], [0x11, 0, 0, 0, 4, 0, 0, 0]);
     }
 
@@ -541,7 +641,14 @@ mod tests {
     fn a_loop_of_committed_messages_is_refused() {
         let file = header_with(MSG_DATATYPE, MSG_SHARED_FLAG, &committed_at(0));
         let probe = Hdf5Probe::new(0, 8, 8);
-        let err = resolve(file.as_slice(), &probe, MSG_DATATYPE, &committed_at(0)).unwrap_err();
+        let err = resolve(
+            file.as_slice(),
+            &probe,
+            MSG_DATATYPE,
+            &committed_at(0),
+            &mut SharedReads::default(),
+        )
+        .unwrap_err();
         assert!(
             matches!(&err, FieldglassError::Parse(m) if m.contains("more than 8 committed")),
             "{err:?}"
@@ -560,6 +667,7 @@ mod tests {
             &probe,
             MSG_DATASPACE,
             &record(3, 1, &[0; 8]),
+            &mut SharedReads::default(),
         )
         .unwrap_err();
         assert!(

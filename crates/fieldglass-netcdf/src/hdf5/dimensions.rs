@@ -773,9 +773,12 @@ fn describe<S: ByteSource + ?Sized>(
     child: group::GroupChild,
     (file, text): (&mut ClaimedRanges, &mut HeapText<'_, S>),
 ) -> Result<Described, FieldglassError> {
+    // The listing's shared message reads (#2290), so the table and heaps a
+    // file shares its messages through are read once for the listing.
     let (shape, header) =
-        dataset::describe_with_header(source, child.object_header_address, probe)?;
-    let refused = values::filter_refusal(source, &header, probe, &shape.dataspace.dims);
+        dataset::describe_with_header(source, child.object_header_address, probe, file.shared())?;
+    let refused =
+        values::filter_refusal(source, &header, probe, &shape.dataspace.dims, file.shared());
     drop(header);
     let mut bodies =
         attribute::message_bodies_in(source, child.object_header_address, probe, file)?;

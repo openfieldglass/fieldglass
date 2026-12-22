@@ -10,7 +10,7 @@ use super::datatype::{self, Datatype};
 use super::filter::FilterPipeline;
 use super::layout::{self, DataLayout};
 use super::object_header::ObjectHeader;
-use super::shared;
+use super::shared::{self, SharedReads};
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::LeftOutCause;
 use fieldglass_core::bytes::ByteSource;
@@ -36,22 +36,30 @@ pub(crate) fn describe<S: ByteSource + ?Sized>(
     object_header_address: u64,
     probe: &Hdf5Probe,
 ) -> Result<DatasetShape, FieldglassError> {
-    describe_with_header(source, object_header_address, probe).map(|(shape, _)| shape)
+    describe_with_header(
+        source,
+        object_header_address,
+        probe,
+        &mut SharedReads::default(),
+    )
+    .map(|(shape, _)| shape)
 }
 
 /// [`describe`], with the object header it read, so a caller that wants
 /// another of its messages (the listing's filter check, #1855) need not read
 /// the header again: a source that gives no identity is not served from the
-/// probe's memo, and would be walked twice.
+/// probe's memo, and would be walked twice. A shared message is read
+/// through `shared`, the traversal's (#2290).
 pub(crate) fn describe_with_header<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    shared: &mut SharedReads,
 ) -> Result<(DatasetShape, Arc<ObjectHeader>), FieldglassError> {
     let header = probe.header(source, object_header_address)?;
     // A shared message is read through to the one it names (#2290).
-    let body = |msg_type: u16, label: &str| {
-        shared::find(source, probe, &header, msg_type).unwrap_or_else(|| {
+    let mut body = |msg_type: u16, label: &str| {
+        shared::find(source, probe, &header, msg_type, shared).unwrap_or_else(|| {
             Err(FieldglassError::Parse(format!(
                 "dataset has no {label} message"
             )))
@@ -81,7 +89,9 @@ pub(crate) fn storage<S: ByteSource + ?Sized>(
     let header = probe.header(source, object_header_address)?;
     // A shared message is read through to the one it names (#2290). A data
     // layout is never shared: the walker refuses one flagged so.
-    let body = |msg_type: u16| shared::find(source, probe, &header, msg_type).transpose();
+    let mut reads = SharedReads::default();
+    let mut body =
+        |msg_type: u16| shared::find(source, probe, &header, msg_type, &mut reads).transpose();
     let dataspace = dataspace::decode(
         &body(MSG_DATASPACE)?
             .ok_or_else(|| FieldglassError::Parse("dataset has no dataspace message".into()))?,
@@ -115,7 +125,14 @@ pub(crate) fn unsupported_cause<S: ByteSource + ?Sized>(
     refused: &FieldglassError,
 ) -> Option<LeftOutCause> {
     let header = probe.header(source, object_header_address).ok()?;
-    let body = shared::find(source, probe, &header, MSG_DATATYPE)?.ok()?;
+    let body = shared::find(
+        source,
+        probe,
+        &header,
+        MSG_DATATYPE,
+        &mut SharedReads::default(),
+    )?
+    .ok()?;
     let declined = datatype::decode(&body).err()?;
     if declined.to_string() != refused.to_string() {
         return None;

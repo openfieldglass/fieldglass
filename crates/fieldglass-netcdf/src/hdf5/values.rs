@@ -26,7 +26,7 @@ use super::cache::{ExpandedKey, MIN_KEPT_CHUNK_BYTES};
 use super::datatype::DatatypeClass;
 use super::layout::{ChunkIndex, ChunkedLayout, DataLayout};
 use super::object_header::{self, read_usize_le};
-use super::shared;
+use super::shared::{self, SharedReads};
 use super::source::{Cursor, Fields, FileCursor, check_btree_v1_level, read_at, within_file};
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
 use crate::classic::NcType;
@@ -120,10 +120,12 @@ pub(crate) fn filter_refusal<S: ByteSource + ?Sized>(
     header: &object_header::ObjectHeader,
     probe: &Hdf5Probe,
     extents: &[u64],
+    shared: &mut SharedReads,
 ) -> Option<(FieldglassError, u16)> {
-    // A shared pipeline is read through to the one it names (#2290); one that
-    // cannot be is the read's to report.
-    let body = |msg_type: u16| shared::find(source, probe, header, msg_type)?.ok();
+    // A shared pipeline is read through to the one it names, through the
+    // traversal's `shared` (#2290); one that cannot be is the read's to
+    // report.
+    let mut body = |msg_type: u16| shared::find(source, probe, header, msg_type, shared)?.ok();
     // Most datasets carry no pipeline, or one that is all decoded, and those
     // are answered without an allocation (`may_refuse`), so an open of an
     // ordinary file costs what it did. Only a pipeline that may be refused is
@@ -292,7 +294,11 @@ fn prepare<S: ByteSource + ?Sized>(
 ) -> Result<Prepared, FieldglassError> {
     let header = probe.header(source, object_header_address)?;
     // A shared message is read through to the one it names (#2290).
-    let body = |msg_type: u16| shared::find(source, probe, &header, msg_type).transpose();
+    // One table and heap read for all of them, in a file whose messages
+    // are in the shared message heap.
+    let mut reads = SharedReads::default();
+    let mut body =
+        |msg_type: u16| shared::find(source, probe, &header, msg_type, &mut reads).transpose();
 
     let dataspace = dataspace::decode(
         &body(MSG_DATASPACE)?

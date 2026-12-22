@@ -22,7 +22,7 @@ use super::datatype::{self, Datatype, DatatypeClass};
 use super::global_heap;
 use super::heap::{self, FractalHeap};
 use super::object_header::{self, MSG_FLAG_SHARED, read_uint_le};
-use super::shared;
+use super::shared::{self, SharedReads};
 use super::source::{ClaimedRanges, Cursor, Fields, MAX_METADATA_BYTES, charge_metadata};
 use crate::classic;
 use fieldglass_core::FieldglassError;
@@ -1138,17 +1138,11 @@ pub(crate) fn message_bodies_in<S: ByteSource + ?Sized>(
     {
         // A shared attribute message holds a Shared Message record (#2290).
         let body = if message.is_shared() {
-            read_through(
-                source,
-                probe,
-                MSG_ATTRIBUTE,
-                &message.body,
-                file.shared_bytes(),
-            )
+            read_through(source, probe, MSG_ATTRIBUTE, &message.body, file.shared())
         } else {
             Ok(message.body.clone())
         };
-        bodies.add(source, probe, body, file.shared_bytes())?;
+        bodies.add(source, probe, body, file.shared())?;
     }
     if let Some(msg) = header
         .messages
@@ -1245,17 +1239,17 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
                 .ok_or_else(|| {
                     FieldglassError::Parse("attribute record too small for a heap ID".into())
                 })?;
-            let body = charged(reads.listing().shared_bytes(), || {
-                shared::sohm_message(source, probe, MSG_ATTRIBUTE, id)
+            let body = charged(reads.listing().shared(), |shared| {
+                shared::sohm_message(source, probe, MSG_ATTRIBUTE, id, shared)
             });
-            out.add(source, probe, body, reads.listing().shared_bytes())?;
+            out.add(source, probe, body, reads.listing().shared())?;
             continue;
         }
         // An attribute past the heap-object cap is skipped, not the file
         // refused over it (#997), and counted so the listing can say an
         // attribute is missing (#1569). Its name is in the message not read.
         match heap.object_or_cap(source, id, &mut reads)? {
-            Ok(message) => out.add(source, probe, Ok(message), reads.listing().shared_bytes())?,
+            Ok(message) => out.add(source, probe, Ok(message), reads.listing().shared())?,
             Err(cap) => out.past_cap.push(cap),
         }
     }
@@ -1265,13 +1259,13 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
 /// The message the Shared Message record `record` names, of type `msg_type`,
 /// or why it was not read (#2290): a newer record version is a version
 /// refusal, as a datatype's is, and version 0 is damage to the record.
-/// Charged to `budget` by [`charged`].
+/// Charged to `reads` by [`charged`].
 fn read_through<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
     msg_type: u16,
     record: &[u8],
-    budget: &mut u64,
+    reads: &mut SharedReads,
 ) -> Result<Vec<u8>, NotRead> {
     // A newer version is one this build does not read; version 0 is not a
     // version, so the record is damaged, as any other damage to it is.
@@ -1280,15 +1274,17 @@ fn read_through<S: ByteSource + ?Sized>(
         Some(err) => return Err(NotRead::Version(err)),
         None => {}
     }
-    charged(budget, || shared::resolve(source, probe, msg_type, record))
+    charged(reads, |reads| {
+        shared::resolve(source, probe, msg_type, record, reads)
+    })
 }
 
-/// The shared message `read` reads, charged to `budget` against
-/// [`SHARED_BYTES`]. Once the budget is spent nothing more is read, and each
-/// later message is refused as past the cap.
+/// The shared message `read` reads, through `reads`, charged to its bytes
+/// against [`SHARED_BYTES`]. Once the budget is spent nothing more is read,
+/// and each later message is refused as past the cap.
 fn charged(
-    budget: &mut u64,
-    read: impl FnOnce() -> Result<Vec<u8>, FieldglassError>,
+    reads: &mut SharedReads,
+    read: impl FnOnce(&mut SharedReads) -> Result<Vec<u8>, FieldglassError>,
 ) -> Result<Vec<u8>, NotRead> {
     let past_cap = || {
         NotRead::Refused(FieldglassError::Array(ArrayError::ListingTooLarge {
@@ -1296,11 +1292,12 @@ fn charged(
             limit: MAX_METADATA_BYTES,
         }))
     };
-    if *budget > MAX_METADATA_BYTES {
+    if reads.bytes > MAX_METADATA_BYTES {
         return Err(past_cap());
     }
-    let message = read().map_err(NotRead::in_shared)?;
-    charge_metadata(budget, message.len() as u64, SHARED_BYTES).map_err(|_| past_cap())?;
+    let message = read(reads).map_err(NotRead::in_shared)?;
+    charge_metadata(&mut reads.bytes, message.len() as u64, SHARED_BYTES)
+        .map_err(|_| past_cap())?;
     Ok(message)
 }
 
@@ -1308,17 +1305,17 @@ impl Bodies {
     /// Keep one attribute message, `body`, with any datatype or dataspace it
     /// shares read in ([`inline_shared_parts`]), or name it as left out
     /// for a shared message that could not be read. What it reads in is
-    /// charged to `budget`. Fails only for a failed read of the source.
+    /// charged to `reads`. Fails only for a failed read of the source.
     fn add<S: ByteSource + ?Sized>(
         &mut self,
         source: &S,
         probe: &Hdf5Probe,
         body: Result<Vec<u8>, NotRead>,
-        budget: &mut u64,
+        reads: &mut SharedReads,
     ) -> Result<(), FieldglassError> {
         let (name, why) = match body
             .map_err(|why| Box::new((None, why)))
-            .and_then(|body| inline_shared_parts(source, probe, body, budget))
+            .and_then(|body| inline_shared_parts(source, probe, body, reads))
         {
             Ok(body) => {
                 self.messages.push(body);
@@ -1356,7 +1353,7 @@ fn inline_shared_parts<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
     body: Vec<u8>,
-    budget: &mut u64,
+    reads: &mut SharedReads,
 ) -> Result<Vec<u8>, NotInlined> {
     let (Some(&version), Some(&flags)) = (body.first(), body.get(1)) else {
         return Ok(body);
@@ -1387,7 +1384,7 @@ fn inline_shared_parts<S: ByteSource + ?Sized>(
         if flags & bit == 0 {
             return Ok(std::borrow::Cow::Borrowed(field));
         }
-        read_through(source, probe, msg_type, field, budget).map(std::borrow::Cow::Owned)
+        read_through(source, probe, msg_type, field, reads).map(std::borrow::Cow::Owned)
     };
     let failed = |why: NotRead| Box::new((Some(name.clone()), why));
     let datatype = part(
@@ -2075,19 +2072,19 @@ mod tests {
                 )))
             )
         };
-        let mut budget = 0;
+        let mut budget = SharedReads::default();
         assert_eq!(
-            charged(&mut budget, || Ok(vec![0; 8])).ok(),
+            charged(&mut budget, |_| Ok(vec![0; 8])).ok(),
             Some(vec![0; 8])
         );
-        assert_eq!(budget, 8);
-        let mut budget = MAX_METADATA_BYTES - 4;
-        assert!(past(charged(&mut budget, || Ok(vec![0; 8]))));
-        assert!(past(charged(&mut budget, || panic!("read past the cap"))));
+        assert_eq!(budget.bytes, 8);
+        budget.bytes = MAX_METADATA_BYTES - 4;
+        assert!(past(charged(&mut budget, |_| Ok(vec![0; 8]))));
+        assert!(past(charged(&mut budget, |_| panic!("read past the cap"))));
         // A failed read is the shared message's, not the budget's.
-        let mut budget = 0;
+        let mut budget = SharedReads::default();
         assert!(matches!(
-            charged(&mut budget, || Err(FieldglassError::Parse("x".into()))),
+            charged(&mut budget, |_| Err(FieldglassError::Parse("x".into()))),
             Err(NotRead::Shared(FieldglassError::Parse(_)))
         ));
     }
