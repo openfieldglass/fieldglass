@@ -45,7 +45,7 @@ mod across;
 // (#1073).
 mod handle;
 mod off_thread;
-pub use off_thread::{points_map_async, project_points_overlay_async};
+pub use off_thread::{points_map_async, project_points_overlay_async, validate_grib2_async};
 // The station map of a BUFR file's points (#1998).
 mod points_map;
 pub use handle::{
@@ -1027,10 +1027,14 @@ pub struct CombineOpInfo {
 /// refuses (ADR-0022, #2004): `fieldglass::validate_grib2`. For a file
 /// `open` refuses at its first bad message. A message refused at its
 /// structure is stepped over to the next, and the finding says where reading
-/// resumed; every field is decoded, and a field the reader refuses is a
-/// `fatal` finding. Bytes that hold no edition-2 message give a finding for
-/// the bytes outside any message, and one for each GRIB header of another
-/// edition there. The browser module's `validateGrib2`.
+/// resumed; each field is decoded, and a field the reader refuses is a
+/// `fatal` finding. The decodes have a budget of 64 points for each byte of
+/// `bytes`, and at least 67,108,864 (#2267): at the first field past it, a
+/// `fieldglass.grib2.validation-budget` finding says decoding stopped there,
+/// and no later field's values are decoded. Bytes that hold no edition-2
+/// message give a finding for the bytes outside any message, and one for
+/// each GRIB header of another edition there. The browser module's `validateGrib2`, and
+/// `validateGrib2Async` beside it.
 #[napi(js_name = "validateGrib2", ts_return_type = "Finding[]")]
 pub fn validate_grib2_for_js(
     env: Env,

@@ -1286,6 +1286,42 @@ let combinedCount = 0;
       got.free();
     }
 
+    // The module function's twin (#2267): what `validateGrib2` answers, from
+    // the bytes as they were when it was called; a refusal of them rejects
+    // with what it throws; an aborted signal, or an abort before the work,
+    // rejects with the reason.
+    {
+      const broken = read('crates/fieldglass-grib2/tests/validator_fixtures/resume_after_delimited.grib2');
+      const want = wasm.validateGrib2(broken);
+      const running = wasm.validateGrib2Async(broken);
+      broken.fill(0);
+      const { value, err } = await settled(running);
+      if (err !== undefined) lines.push(`validateGrib2Async rejected: ${err?.message ?? err}`);
+      else if (!isDeepStrictEqual(value, want)) lines.push('validateGrib2Async answered differently from validateGrib2');
+      if (!want.some((f) => f.severity === 'fatal')) lines.push('validateGrib2 found nothing fatal in a refused file');
+      const bad = { length: -1 };
+      const past = thrownBy(() => wasm.validateGrib2(bad));
+      let promise;
+      const threw = thrownBy(() => (promise = wasm.validateGrib2Async(bad)));
+      if (threw !== undefined) lines.push('validateGrib2Async threw rather than rejected');
+      else {
+        const rejected = await settled(promise);
+        if (rejected.err?.code === undefined || rejected.err.code !== past?.code) {
+          lines.push(`validateGrib2Async of ${JSON.stringify(bad)} rejected with ${rejected.err?.code}, not ${past?.code}`);
+        }
+      }
+      const gone = await settled(wasm.validateGrib2Async(broken, { signal: AbortSignal.abort('gone') }));
+      if (gone.err !== 'gone') lines.push(`validateGrib2Async on an aborted signal: ${gone.err}`);
+      const controller = new AbortController();
+      const reason = new Error('canceled');
+      const waiting = wasm.validateGrib2Async(broken, { signal: controller.signal });
+      await null;
+      controller.abort(reason);
+      const stopped = await settled(waiting);
+      if (stopped.err !== reason) lines.push(`validateGrib2Async aborted before the work: ${stopped.err?.code ?? String(stopped.err)}`);
+      if (getEventListeners(controller.signal, 'abort').length) lines.push('validateGrib2Async kept its listener');
+    }
+
     // A refusal rejects, rather than throws, with the same error.
     for (const [name, sync, twin] of [
       ['decode(99)', () => grib.decode(99), () => grib.decodeAsync(99)],

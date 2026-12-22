@@ -162,16 +162,22 @@ enum OffThreadCall {
         latlon: Vec<f64>,
         ring_lengths: Vec<u32>,
     },
+    /// A GRIB2 file validated (#2267), which no handle holds: the bytes are
+    /// copied when the call is made.
+    ValidateGrib2 {
+        bytes: Vec<u8>,
+    },
 }
 
 /// What one call answers. The typed results cross as the synchronous
-/// methods return them; a BUFR read's JSON and a station map are made into
+/// methods return them; JSON (a BUFR read's, or a validation's findings) and
+/// a station map are made into
 /// JavaScript values on the host's thread, through the same conversion the
 /// synchronous method's return goes through.
 pub enum Answer {
     /// The typed results, boxed: the largest is several hundred bytes.
     Typed(Box<OffThreadResult>),
-    /// A BUFR read.
+    /// A BUFR read, or a GRIB2 file's findings.
     Json(serde_json::Value),
     /// A station map, boxed as the typed results are.
     PointsMap(Box<PointsMap>),
@@ -326,6 +332,9 @@ impl OffThreadCall {
                     options: options(1)?,
                 }
             }
+            "validateGrib2" => Self::ValidateGrib2 {
+                bytes: Uint8Array::from_unknown(arg(env, args, 0)?)?.to_vec(),
+            },
             "projectPointsOverlay" => {
                 let points: MapPoints<'_> = object_arg(env, arg(env, args, 0)?, "points")?;
                 let options = options(1)?;
@@ -348,7 +357,8 @@ impl OffThreadCall {
     }
 
     /// Run the call through its Rust twin, on `handle` for a call that reads
-    /// a file and on none for the station map's two.
+    /// a file a handle holds and on none for the module functions: the
+    /// station map's two and `validateGrib2`.
     fn run(self, handle: Option<&Handle>) -> Result<Answer, RenderError> {
         use Either8 as R;
         let file = || handle.ok_or_else(|| RenderError::from(Error::closed("handle")));
@@ -360,6 +370,9 @@ impl OffThreadCall {
             Self::ReportElements => return Ok(Answer::Json(file()?.report_elements()?)),
             Self::FeatureTypes => return Ok(Answer::Json(file()?.feature_types()?)),
             Self::Points { request } => return Ok(Answer::Json(file()?.points(request)?)),
+            Self::ValidateGrib2 { bytes } => {
+                return Ok(Answer::Json(crate::validate_grib2(bytes)?));
+            }
             Self::PointsMap {
                 lat,
                 lon,
@@ -440,7 +453,8 @@ impl OffThreadCall {
             | Self::FeatureTypes
             | Self::Points { .. }
             | Self::PointsMap { .. }
-            | Self::PointsOverlay { .. } => unreachable!("answered above"),
+            | Self::PointsOverlay { .. }
+            | Self::ValidateGrib2 { .. } => unreachable!("answered above"),
         })))
     }
 }
@@ -449,8 +463,8 @@ impl OffThreadCall {
 #[derive(Debug)]
 pub struct OffThread {
     /// The handle's container, shared: a `close` while this runs frees
-    /// nothing under it. `None` for the station map's calls, which read no
-    /// file.
+    /// nothing under it. `None` for the module functions, which read no
+    /// handle's file.
     handle: Option<Handle>,
     call: Option<OffThreadCall>,
     flag: CancelFlag,
@@ -566,7 +580,7 @@ fn read_signal<'env>(
 }
 
 // A `ScopedTask` rather than a `Task`, so `resolve` can hand back a value
-// made on the host's thread: a BUFR read's JSON and a station map.
+// made on the host's thread: JSON and a station map.
 impl<'task> ScopedTask<'task> for OffThread {
     type Output = Result<Answer, RenderError>;
     type JsValue = Either<OffThreadResult, Unknown<'task>>;
@@ -1166,6 +1180,23 @@ pub fn project_points_overlay_async<'env>(
     )
 }
 
+/// `validateGrib2`, run on a libuv pool thread (#2267). The bytes are copied
+/// when it is called. Resolves to what `validateGrib2` returns, and rejects
+/// with what it throws; an abort stops the validation between one field and
+/// the next, or inside a decode. See `AsyncOptions` for `signal`.
+#[napi(
+    js_name = "validateGrib2Async",
+    ts_args_type = "bytes: Uint8Array, asyncOptions?: AsyncOptions | null",
+    ts_return_type = "Promise<Finding[]>"
+)]
+pub fn validate_grib2_async<'env>(
+    env: &'env Env,
+    bytes: Unknown<'env>,
+    async_options: Option<Unknown<'env>>,
+) -> napi::Result<Started<'env>> {
+    start(env, "validateGrib2", &[bytes], async_options, || Ok(None))
+}
+
 /// Run a call as the pool thread would, for a test: read nothing from
 /// JavaScript, and give back what `compute` hands to `resolve`.
 #[cfg(test)]
@@ -1260,6 +1291,42 @@ mod tests {
         handle
             .render_grid(serde_json::json!(0), equirect())
             .unwrap();
+    }
+
+    /// `validateGrib2Async`'s task (#2267): it answers what `validateGrib2`
+    /// does, and runs under the flag an abort sets.
+    #[test]
+    fn a_validation_task_answers_as_the_twin_does_and_stops_when_canceled() {
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fieldglass-grib2/tests/validator_fixtures/point_count.grib2"
+        ))
+        .expect("fixture")
+        .repeat(3);
+        let run = |flag: &CancelFlag| {
+            let mut task = OffThread {
+                handle: None,
+                call: Some(OffThreadCall::ValidateGrib2 {
+                    bytes: bytes.clone(),
+                }),
+                flag: flag.clone(),
+                watch: None,
+            };
+            task.compute().expect("compute never fails itself")
+        };
+        let Answer::Json(found) = run(&CancelFlag::new()).expect("findings") else {
+            panic!("findings answer as JSON");
+        };
+        assert_eq!(
+            found,
+            crate::validate_grib2(bytes.clone()).expect("findings")
+        );
+        // Where between the fields a validation stops is the umbrella's
+        // `tests/cancel.rs`; here, that the task runs under its flag.
+        let flag = CancelFlag::new();
+        flag.cancel();
+        let e = run(&flag).expect_err("canceled");
+        assert_eq!(code(&e), Some("canceled"));
     }
 
     #[test]

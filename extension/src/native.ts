@@ -910,6 +910,9 @@ export interface FieldglassNative {
   /** Every finding a GRIB2 file gives, read past each message the reader
    *  refuses (#2004), for a file `open` refuses at its first bad message. */
   validateGrib2(bytes: Uint8Array): Finding[];
+  /** `validateGrib2` on a libuv pool thread; the bytes are copied when it is
+   *  called, and an abort stops it between fields (#2267). */
+  validateGrib2Async(bytes: Uint8Array, asyncOptions?: AsyncOptions | null): Promise<Finding[]>;
   /** Every rule a finding can cite, by `id`, with its title and references. */
   rules(): Rule[];
   /** The palette a field is drawn with when the user has chosen none, or
