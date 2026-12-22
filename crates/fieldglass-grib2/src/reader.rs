@@ -555,7 +555,7 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// its values nor those of any field after it are decoded. Those fields
     /// still get the placement check a session makes before their values,
     /// and the scan has read every message's sections. A file of real data
-    /// holds a few points for each byte, and never reaches the budget.
+    /// holds a few points for each byte and stays far under the budget.
     ///
     /// A call canceled through [`fieldglass_core::cancel`] stops between one
     /// field and the next, as well as inside a decode.
@@ -2219,9 +2219,10 @@ fn validation_budget(size: u64) -> u64 {
 
 /// The points a field's sections state, as [`Grib2Reader::validate`] counts
 /// it against its budget: the larger of §3's number of data points and §5's
-/// number of values, but no more than [`MAX_GRID_POINTS`]. A grid stated
-/// past the cap is refused before anything is decoded, so it is counted at
-/// the cap and still fits a budget no decode has yet spent.
+/// number of values, but no more than [`MAX_GRID_POINTS`], so the first
+/// field always fits a budget no decode has yet spent. A grid stated past the
+/// cap is refused before its values are read; a field that decodes to more
+/// values than this, by a sizing of its own, counts at what it decoded to.
 fn stated_points(msg: &Grib2Message) -> u64 {
     u64::from(msg.gds.num_data_points.max(msg.drs.num_data_points)).min(MAX_GRID_POINTS as u64)
 }
