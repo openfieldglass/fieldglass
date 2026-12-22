@@ -1396,13 +1396,16 @@ pub struct ProjectedVectors {
     /// `fieldglass::FrameBasis`: `"stated"` when the file states it,
     /// `"convention"` when WRF's convention gives it, `"repaired"` when an
     /// attribute that states it disagrees with another or can't be read, and
-    /// `"unstated"` when nothing does. A host offers a choice of frame for
-    /// anything but `"stated"`.
+    /// `"unstated"` when nothing does. A host offers a choice of frame where
+    /// it is not `"stated"` and `frameNote` is set, which is where the frame
+    /// is in question on this grid.
     #[napi(ts_type = "\"stated\" | \"convention\" | \"repaired\" | \"unstated\"")]
     pub frame_basis: String,
     /// What to say beside the arrows about their frame, when the file does
-    /// not plainly state it and the two frames draw different arrows on this
-    /// grid: `fieldglass::VectorFrame::note_on`. `null` otherwise.
+    /// not plainly state it and the frame is in question on this grid,
+    /// which is not one such as a latitude/longitude grid or ICON's list of
+    /// cells (`fieldglass::VectorFrame::note_on` names the grids). `null`
+    /// otherwise.
     pub frame_note: Option<String>,
 }
 

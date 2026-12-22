@@ -55,8 +55,8 @@ const MAX_GRID_POINTS: usize = fieldglass_core::MAX_FIELD_POINTS;
 /// and §7 (DS) live behind byte ranges so the reader doesn't eagerly decode
 /// payloads.
 ///
-/// **One entry per field, not per message** (#1840). WMO FM 92 regulation
-/// 92.1.3 lets a message repeat sections 2 to 7, 3 to 7 or 4 to 7 before its
+/// **One entry per field, not per message** (#1840). WMO FM 92 GRIB code
+/// form, Note 4, lets a message repeat sections 2 to 7, 3 to 7 or 4 to 7 before its
 /// end section, each repeat a further field, and a section a repeat leaves out
 /// stays in effect from the last one seen. So every entry carries the §2, §3,
 /// §4 and §5 that apply to its field, and the §6 whose bitmap applies (see
@@ -709,7 +709,7 @@ impl<S: ByteSource> Grib2Reader<S> {
     }
 
     /// How many entries the scan found: one per field, so a message that
-    /// carries several fields (FM 92 regulation 92.1.3) counts once for each
+    /// carries several fields (FM 92 code form, Note 4) counts once for each
     /// (#1840). Entry indices run `0..this`.
     pub fn message_count(&self) -> usize {
         self.messages.len()
@@ -2416,7 +2416,7 @@ fn read_message<S: ByteSource + ?Sized>(
 }
 
 /// The sections that stay in effect from one field of a message to the next
-/// (FM 92 regulation 92.1.3): a repeat that leaves one out inherits the last
+/// (FM 92 code form, Note 4): a repeat that leaves one out inherits the last
 /// one seen.
 struct Inherited {
     /// §2, when the message has had one.
@@ -2549,7 +2549,7 @@ fn read_sections<S: ByteSource + ?Sized>(
     // bytes left in the message, so each skip stays inside it.
     cursor.skip(ids_header.length as usize)?;
 
-    // FM 92 regulation 92.1.3: sections 2 to 7, 3 to 7 or 4 to 7 may repeat
+    // FM 92 code form, Note 4: sections 2 to 7, 3 to 7 or 4 to 7 may repeat
     // before §8, each repeat a further field, and a section a repeat leaves out
     // stays in effect. So the walk reads one field at a time, carrying what the
     // next one inherits, until §8 is where the next section would start.
@@ -2684,7 +2684,7 @@ struct FieldRead {
 /// Without this a repeat that stops after its §5, say, reads the `7777` as the
 /// start of a section header and fails on whatever that makes of it, or reads
 /// a half field as a whole one. A repeat carries every section up to §7
-/// (regulation 92.1.3), so reaching §8 first is a truncated message, and said
+/// (code form, Note 4), so reaching §8 first is a truncated message, and said
 /// to be one.
 fn repeat_header<S: ByteSource + ?Sized>(
     cursor: &mut FileCursor<'_, S>,

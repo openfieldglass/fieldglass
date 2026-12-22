@@ -759,7 +759,7 @@ fn a_malformed_message_in_a_chunk_is_refused() {
     let (said, _) = refusal(&doc, REGULAR.grib, "t2m");
     assert!(!said.is_empty());
 
-    // A message of several fields (FM 92 regulation 92.1.3): which one the
+    // A message of several fields (FM 92 code form, Note 4): which one the
     // chunk is, nothing says.
     let multi =
         include_bytes!("../../fieldglass-grib2/tests/fixtures/multi_field_repeat_4_7.grib2");

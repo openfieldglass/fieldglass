@@ -1124,8 +1124,10 @@ export interface Finding {
 /**
  * What a u/v pair's frame rests on (#2199): `VectorFrame::basis`.
  *
- * The file's own answer, whatever a caller asked for, so a host can offer a
- * choice of frame wherever the file does not settle it.
+ * The file's own answer, whatever a caller asked for. A host offers a choice
+ * of frame where the file does not state it plainly and
+ * `VectorFrame::note_on` has a note, which is where the frame is in
+ * question on the grid the arrows are drawn on (#1058).
  */
 export type FrameBasis =
   /**
@@ -2104,14 +2106,17 @@ export interface LonLatVectors {
    * What the pair's own frame rests on, whatever was asked for (#2199):
    * stated by the file, given by its model's convention, stated after a
    * repair, or not stated at all. A host offers a choice of frame where
-   * it is not `stated`.
+   * it is not `stated` and `frame_note` is set, which is where the frame
+   * is in question on this grid.
    */
   frameBasis: FrameBasis;
   /**
    * What a host says beside the arrows about their frame, or none: set
-   * when the file does not plainly state it and the two frames draw
-   * different arrows on `u`'s grid (#2199). Worded for a reader, not for
-   * a caller to parse.
+   * when the file does not plainly state it and the frame is in question
+   * on `u`'s grid, which is not one such as a latitude/longitude grid or
+   * ICON's list of cells, where nothing is said
+   * (`VectorFrame::note_on` names the
+   * grids) (#2199). Worded for a reader, not for a caller to parse.
    */
   frameNote: string | null;
   /**
@@ -2486,14 +2491,24 @@ export interface MessageGroup {
   /**
    * Names the group among the file's groups, for a host to keep in a
    * saved view: 16 hex digits, a hash of the codes its messages share
-   * in a versioned byte encoding, followed for a group of one that is
-   * not grouped by `-` and its message's index. Two groups of one
-   * listing never share it (on a hash collision the later gains `-`
-   * and its first message's index). The same build and the same
-   * content give the same id, whatever the order of the messages or
-   * of the grids in the file. Another version may give other ids, so
-   * a host that finds no group by a saved id falls back to the
-   * message it saved.
+   * in a versioned byte encoding. In the same build, a group's id
+   * does not change with the order of the messages or of the grids in
+   * the file, except for a group of one that is not grouped and on a
+   * hash collision, both below.
+   *
+   * A group of one that is not grouped adds `-` and its message's
+   * index, so its id moves with that message. Where its codes were
+   * read, the hash is that of the group it would have joined: of two
+   * messages that would take the same cell, such as two exact copies,
+   * the first in the file is grouped and keeps the plain id, and the
+   * other gains `-` and its index. That
+   * group may since have moved into a series of windows, under the
+   * series' id, so the prefix need not be another listed id. Two
+   * groups of one listing never share an id: on a hash collision the
+   * later gains `-` and its first message's index.
+   *
+   * Another version may give other ids, so a host that finds no group
+   * by a saved id falls back to the message it saved.
    */
   id: string;
   /**
@@ -2953,8 +2968,8 @@ export interface MessageInfo {
    * `k` of a wgrib2 sidecar's `N.k` counts it (#1840).
    *
    * A GRIB2 message may carry several fields, repeating its sections 2
-   * to 7, 3 to 7 or 4 to 7 (WMO FM 92 regulation 92.1.3), and each field
-   * is its own entry, with its own `index`. NCEP's RAP
+   * to 7, 3 to 7 or 4 to 7 (WMO FM 92 GRIB code form, Note 4), and each
+   * field is its own entry, with its own `index`. NCEP's RAP
    * writes the U and V winds at a level this way. The entries of one
    * message share `offset_bytes` and
    * `total_length_bytes`, so a host holding

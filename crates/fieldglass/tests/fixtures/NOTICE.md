@@ -965,7 +965,7 @@ up to 1,000 and a stride through a larger field. That decode is eccodes'.
   `Session::open_store` this field's values are right and their placement is
   as wrong as kerchunk's coordinates; `Session::open` on the GRIB places it
   correctly.
-- A GRIB2 message of several fields (FM 92 regulation 92.1.3) is refused,
+- A GRIB2 message of several fields (FM 92 code form, Note 4) is refused,
   where kerchunk's codec decodes the first field and drops the rest. The
   codec's contract is one field per chunk, and its options name no field, so
   a message of several is ambiguous: reading the first would be a guess.

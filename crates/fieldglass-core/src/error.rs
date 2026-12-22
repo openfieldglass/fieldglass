@@ -246,7 +246,7 @@ pub struct FieldglassErrorLocation {
     /// `from_message_at` or a GRIB2 `MessagePrefix`, that is that message,
     /// so 0, not its index in the file.
     ///
-    /// A GRIB2 message that carries several fields (FM 92 regulation 92.1.3)
+    /// A GRIB2 message that carries several fields (FM 92 code form, Note 4)
     /// is one entry per field, and this is the entry's index: the index a
     /// caller decodes it by. [`field_in_message`](Self::field_in_message)
     /// then says which field of its message that entry is.
