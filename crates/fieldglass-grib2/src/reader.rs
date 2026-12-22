@@ -239,6 +239,13 @@ impl Grib2Message {
         self.bms_range
     }
 
+    /// Whether the bit map this field's checks unpack is not in its own §6:
+    /// a §6 of indicator 254 pointing at an earlier one, which costs the
+    /// field a few bytes of its own for a bit map of every point.
+    fn reuses_a_bitmap(&self) -> bool {
+        self.bms_range.start.saturating_add(self.bms_range.len) != self.ds_range.start
+    }
+
     /// Byte range of the Data Section (Section 7) within the file.
     #[must_use]
     pub fn ds_range(&self) -> ByteRange {
@@ -576,11 +583,16 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// at 0 bits a value in simple, matrix, logarithmic, JPEG 2000, PNG or
     /// CCSDS packing, or in no groups in complex or second-order packing. It
     /// gets every check its decode makes, and its values are not filled in.
-    /// A field of one group 0 bits wide is not one, and counts. So a file
-    /// of mostly constant fields is validated whole, but a file of many
-    /// fields that are not constant can reach the budget: 100 hours of GFS
-    /// ice pellets on its 0.25 degree grid, 1,038,240 points a field in
-    /// about 230 bytes, stops at its 76th field.
+    /// Those checks still unpack its bit map, one bit a point. A bit map in
+    /// the field's own §6 is paid for by its own bytes, at most 8 points a
+    /// byte, well inside the budget's 64. One that §6 indicator 254 reuses
+    /// from an earlier field is not, so a constant field with a reused bit
+    /// map counts at its points like any other. A field of one group 0 bits
+    /// wide is not constant either, and counts. So a file of mostly constant
+    /// fields is validated whole, but a file of many fields that are not
+    /// constant can reach the budget: 100 hours of GFS ice pellets on its
+    /// 0.25 degree grid, 1,038,240 points a field in about 230 bytes, stops
+    /// part-way through.
     ///
     /// The budget finding is not `fatal`, and a validation that gives it is
     /// incomplete: the list is clean only when it holds no `fatal` finding
@@ -638,8 +650,8 @@ impl<S: ByteSource> Grib2Reader<S> {
             fieldglass_core::cancel::check()?;
             let msg = &reader.messages[index];
             // A constant field is checked without filling in its values, so
-            // it costs nothing to check and counts at nothing.
-            let stated = if reader.is_constant_grid_field(index) {
+            // it counts at nothing, unless its bit map is another field's.
+            let stated = if reader.is_constant_grid_field(index) && !msg.reuses_a_bitmap() {
                 0
             } else {
                 stated_points(msg)
@@ -3328,6 +3340,58 @@ mod budget_tests {
             .map(|f| f.location().message_index)
             .collect();
         assert_eq!(stopped, [Some(1)], "{found:#?}");
+    }
+
+    /// A message of `fields` constant fields of 496 points, all with a bit
+    /// map setting every point: the first's in its own §6, and each later
+    /// one's in its own §6 too when `own` holds, or reused from the first by
+    /// a §6 of indicator 254 when it does not.
+    fn bitmapped_constant_fields(fields: usize, own: bool) -> Vec<u8> {
+        let r = include_bytes!("../tests/fixtures/rotated_latlon_surface.grib2");
+        // §4 at 121, §5 at 155, §6 at 176 (indicator 255), §7 at 182, §8 at 187.
+        let mut inline = 68u32.to_be_bytes().to_vec();
+        inline.extend_from_slice(&[6, 0]);
+        inline.extend_from_slice(&[0xFF; 62]);
+        let reused = [0, 0, 0, 6, 6, 254];
+        let mut m = r[..176].to_vec();
+        m.extend_from_slice(&inline);
+        m.extend_from_slice(&r[182..187]);
+        for _ in 1..fields {
+            m.extend_from_slice(&r[121..176]);
+            m.extend_from_slice(if own { &inline } else { &reused });
+            m.extend_from_slice(&r[182..187]);
+        }
+        m.extend_from_slice(b"7777");
+        let total = m.len() as u64;
+        m[8..16].copy_from_slice(&total.to_be_bytes());
+        m
+    }
+
+    /// A constant field whose bit map is reused from an earlier field by §6
+    /// indicator 254 counts at its points, since its checks unpack a bit map
+    /// of every point for the six bytes of its own §6 (#2267): with a budget
+    /// of 1,000, the fourth field of 496 points is where decoding stops. One
+    /// whose bit map is its own counts at nothing, so the same fields with
+    /// a bit map each never reach it.
+    #[test]
+    fn a_constant_field_with_a_reused_bitmap_counts_at_its_points() {
+        let stopped = |file: Vec<u8>| -> Vec<Option<usize>> {
+            let found = Grib2Reader::validate_within(file, 1000).expect("in memory");
+            assert!(
+                found
+                    .iter()
+                    .all(|f| f.rule().id() == "fieldglass.grib2.validation-budget"),
+                "{found:#?}"
+            );
+            found.iter().map(|f| f.location().message_index).collect()
+        };
+        let reused = bitmapped_constant_fields(6, false);
+        let reader = Grib2Reader::from_bytes(reused.clone()).expect("opens");
+        assert_eq!(reader.message_count(), 6);
+        assert!(!reader.messages[0].reuses_a_bitmap());
+        assert!(reader.messages[1].reuses_a_bitmap());
+        assert_eq!(stopped(reused), [Some(3)]);
+        assert_eq!(stopped(bitmapped_constant_fields(6, true)), []);
     }
 
     /// A constant field gets every check its decode makes (#2267), the

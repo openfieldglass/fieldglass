@@ -45,12 +45,13 @@ def opener() -> urllib.request.OpenerDirector:
 
 
 def fetch(url: str, first: int | None = None, last: int | None = None) -> bytes:
-    """GET `url`, or its bytes `first` to `last` inclusive."""
+    """GET `url`, or its bytes `first` to `last` inclusive, or from `first`
+    to its end when `last` is `None`."""
     if not url.startswith(f"https://{ALLOWED_HOST}/"):
         raise SystemExit(f"{url}: not on {ALLOWED_HOST}")
     request = urllib.request.Request(url)
     if first is not None:
-        request.add_header("Range", f"bytes={first}-{last}")
+        request.add_header("Range", f"bytes={first}-{'' if last is None else last}")
     # Bound to a name of its own: this opens a URL, not a text file.
     open_url = opener().open
     with open_url(request, timeout=120) as response:
