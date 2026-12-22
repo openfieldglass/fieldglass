@@ -1317,7 +1317,7 @@ fn every_wire_type_round_trips_through_json() {
     round_trip::<SkippedCoordinates>("SkippedCoordinates", &skipped_coordinates);
     round_trip::<GridAttachment>(
         "GridAttachment",
-        &format!(r#"{{"skipped":[{skipped_coordinates}]}}"#),
+        &format!(r#"{{"skipped":[{skipped_coordinates}],"skippedCount":1}}"#),
     );
     // The same message as a listing (#811): every `MessageInfo` key, its grid
     // without `geometry` and `pointsPerRow`.

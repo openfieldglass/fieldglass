@@ -1658,15 +1658,22 @@
       "description": "What [`Session::attach_grid`] did with the coordinates it was given,\npast keeping them.",
       "properties": {
         "skipped": {
-          "description": "The coordinate messages in the bytes that match no field in this\nsession, in the order of the file, each with why (#2282). None\nof them is read, and the session keeps nothing of them. Empty\nwhen every one matched a field, and for a grid NetCDF file,\nwhose cell centers are one set: it is refused when they match\nnone.",
+          "description": "The first of the coordinate messages in the bytes that match no\nfield in this session, in the order of the file, each with why\n(#2282). None of them is read, and the session keeps nothing of\nthem. Empty when every one matched a field, and for a grid NetCDF\nfile, whose cell centers are one set: it is refused when they\nmatch none.\n\nIt lists the first ones only, up to a number this reader may\nchange (256 today, many times the halves any published file\nholds for grids other than its fields'), so a file of thousands\nof coordinates costs a host no more than the list a person\nreads. [`skipped_count`](Self::skipped_count) says how many\nthere were in all.",
           "items": {
             "$ref": "#/$defs/SkippedCoordinates"
           },
           "type": "array"
+        },
+        "skippedCount": {
+          "description": "How many coordinate messages were skipped, which can be more\nthan [`skipped`](Self::skipped) lists.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
-        "skipped"
+        "skipped",
+        "skippedCount"
       ],
       "type": "object"
     },

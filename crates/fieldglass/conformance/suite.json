@@ -61781,7 +61781,8 @@
             "message": 3,
             "reason": "the coordinates are for grid 900, reference 3, 400 points, UUID 5e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b, and no message in this session is on that grid: the nearest, message 0, is on grid 900, reference 1, 400 points, UUID 5e1f0a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b and differs in numberOfGridInReference"
           }
-        ]
+        ],
+        "skippedCount": 2
       }
     },
     {

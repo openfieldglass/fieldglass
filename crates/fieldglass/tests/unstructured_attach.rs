@@ -1566,3 +1566,37 @@ fn coordinates_for_a_point_set_no_field_is_on_are_skipped_and_named() {
         .expect_err("other values");
     assert!(e.to_string().contains("other values for the CLAT"), "{e}");
 }
+
+/// A file of a great many coordinates for grids no field is on lists the
+/// first of them and counts the rest, so a host is handed a list a person
+/// can read, and each grid's reason is worked out once (#2282 review).
+#[test]
+fn a_great_many_skipped_coordinates_are_listed_in_part_and_counted() {
+    const FIXTURES: &str = "tests/fixtures/";
+    let read = |name: &str| std::fs::read(format!("{FIXTURES}{name}")).expect("fixture");
+    let pair = read("icon_synthetic_clat_clon.grib2");
+    // The point set the field is not on: the last two messages.
+    let other = read("icon_synthetic_two_point_sets.grib2")[pair.len()..].to_vec();
+    let mut file = pair.clone();
+    for _ in 0..300 {
+        file.extend_from_slice(&other);
+    }
+    let mut session = Session::open(read("icon_synthetic_t.grib2")).expect("opens");
+    let attached = session.attach_grid(file).expect("the pair attaches");
+    assert_eq!(
+        session.message(0).expect("message").placement,
+        Placement::Placed
+    );
+    assert_eq!(attached.skipped_count, 600);
+    assert_eq!(attached.skipped.len(), 256);
+    let messages: Vec<u32> = attached.skipped.iter().map(|s| s.message).collect();
+    assert_eq!(messages, (2..258).collect::<Vec<u32>>());
+    assert!(
+        attached
+            .skipped
+            .iter()
+            .all(|s| s.reason == attached.skipped[0].reason && s.grid == attached.skipped[0].grid),
+        "{:?}",
+        attached.skipped[0]
+    );
+}

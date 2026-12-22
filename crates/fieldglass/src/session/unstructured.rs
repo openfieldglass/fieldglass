@@ -52,13 +52,23 @@ api_type! {
     #[serde(rename_all = "camelCase")]
     #[cfg_attr(feature = "schema", schemars(rename_all = "camelCase"))]
     pub struct GridAttachment {
-        /// The coordinate messages in the bytes that match no field in this
-        /// session, in the order of the file, each with why (#2282). None
-        /// of them is read, and the session keeps nothing of them. Empty
-        /// when every one matched a field, and for a grid NetCDF file,
-        /// whose cell centers are one set: it is refused when they match
-        /// none.
+        /// The first of the coordinate messages in the bytes that match no
+        /// field in this session, in the order of the file, each with why
+        /// (#2282). None of them is read, and the session keeps nothing of
+        /// them. Empty when every one matched a field, and for a grid NetCDF
+        /// file, whose cell centers are one set: it is refused when they
+        /// match none.
+        ///
+        /// It lists the first ones only, up to a number this reader may
+        /// change (256 today, many times the halves any published file
+        /// holds for grids other than its fields'), so a file of thousands
+        /// of coordinates costs a host no more than the list a person
+        /// reads. [`skipped_count`](Self::skipped_count) says how many
+        /// there were in all.
         pub skipped: Vec<SkippedCoordinates>,
+        /// How many coordinate messages were skipped, which can be more
+        /// than [`skipped`](Self::skipped) lists.
+        pub skipped_count: u32,
     }
 
     /// A coordinate message [`Session::attach_grid`] passed over because no
@@ -75,6 +85,12 @@ api_type! {
         pub reason: String,
     }
 }
+
+/// The most skipped coordinate messages a [`GridAttachment`] lists. Each
+/// carries a reason worded for display, and a host turns each into an
+/// object, so a crafted file of tens of thousands would cost both more than
+/// any reader of the list could use.
+const MAX_SKIPPED_LISTED: usize = 256;
 
 /// DWD's center number: a grid NetCDF file is read only for its grids
 /// (ADR-0019 D3).
@@ -435,7 +451,7 @@ impl Coordinate {
     /// position it was packed from, so two values for one position differ
     /// by at most the two steps together. Values that differ by more are
     /// other positions. Two coordinates whose steps are both 0, as two grid
-    /// files' are, are compared bit for bit. Longitudes are compared around
+    /// files' are, must be equal at every point (0 and -0 are). Longitudes are compared around
     /// the circle, so -180° and 180° are one meridian.
     fn agreement(&self, other: &Self, axis: UnstructuredAxis) -> Agreement {
         if self.cells != other.cells || self.values.len() != other.values.len() {
@@ -449,7 +465,9 @@ impl Coordinate {
         };
         let mut most: Option<f64> = None;
         for (a, b) in self.values.iter().zip(other.values.iter()) {
-            if a.to_bits() == b.to_bits() {
+            // `==` too, so 0 and -0 are one value even where no step
+            // allows a difference.
+            if a.to_bits() == b.to_bits() || a == b {
                 continue;
             }
             let gap = match axis {
@@ -472,7 +490,7 @@ impl Coordinate {
 /// How two copies of one half of a grid compare ([`Coordinate::agreement`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Agreement {
-    /// The same value at every point, bit for bit.
+    /// The same value at every point (0 and -0 are one).
     Same,
     /// The same points, and every value within what the two packings store
     /// of the other's: the most any one differs by, in degrees.
@@ -972,15 +990,20 @@ impl Session {
     /// coordinate when they give values to the same points and, at each
     /// point, differ by no more than the two packings store them to, and by
     /// no more than a cap. What a packing stores a value to is one step of
-    /// its stored integers or 32-bit floats, and nothing for values stated
-    /// exactly, as a grid file's are, so two such copies must be equal bit
-    /// for bit. Where the packings allow a difference, longitudes are
-    /// compared around the circle, so -180° and 180° differ by nothing. The
-    /// cap is this reader's, and it may tighten it in any release: today it
-    /// is 0.01°, or half the spacing the reader measures between the grid's
-    /// cells when that is less and it has both halves of the grid to
-    /// measure it from (#2208, #2257). Copies that are not the same
-    /// coordinate have other values.
+    /// its stored integers or 32-bit floats. It is nothing for values stated
+    /// exactly, as a grid file's and 64-bit floats are, and for values packed
+    /// lossily or by a packing that states no bound, such as JPEG 2000 that
+    /// §5 does not call lossless: two such copies must be equal at every
+    /// point. Where the packings allow a difference, longitudes are compared
+    /// around the circle, so -180° and 180° differ by nothing. The cap is
+    /// this reader's, and it may tighten it in any release: today it is
+    /// 0.01°, or half the spacing the reader measures between the grid's
+    /// cells when that is less and it has both halves of the grid to measure
+    /// it from (#2208, #2257). It has both halves when the session has the
+    /// grid's other half or these bytes hold it; a half attached before its
+    /// other half, and compared then, gets 0.01° alone. So bytes split across
+    /// two calls can attach copies that one call with all of them refuses.
+    /// Copies that are not the same coordinate have other values.
     ///
     /// A session keeps the first coordinates it has for a grid: CLAT and CLON
     /// in its own file come before any attached, and a half already attached
@@ -1133,7 +1156,7 @@ impl Session {
                 repair.message()
             )));
         }
-        let (staged, skipped) = match detection.format() {
+        let (staged, attachment) = match detection.format() {
             CoreFormat::Grib2 => {
                 let theirs = fieldglass_grib2::Grib2Reader::from_source(source)?;
                 self.stage_messages(&theirs, decoded_limit)?
@@ -1142,12 +1165,18 @@ impl Session {
             CoreFormat::NetCdf => {
                 let reader = fieldglass_netcdf::NetcdfReader::from_source(source)?;
                 let arrays = fieldglass_netcdf::NetcdfArrays::open(reader)?;
-                (self.stage_grid_file(&arrays, decoded_limit)?, Vec::new())
+                (
+                    self.stage_grid_file(&arrays, decoded_limit)?,
+                    GridAttachment {
+                        skipped: Vec::new(),
+                        skipped_count: 0,
+                    },
+                )
             }
             other => return Err(no_coordinate_format(other)),
         };
         self.keep(staged)?;
-        Ok(GridAttachment { skipped })
+        Ok(attachment)
     }
 
     /// The CLAT and CLON messages in `theirs` that match a field here, read
@@ -1161,7 +1190,7 @@ impl Session {
         &self,
         theirs: &fieldglass_grib2::Grib2Reader<Bytes>,
         decoded_limit: Option<u64>,
-    ) -> Result<(Staged, Vec<SkippedCoordinates>), Error> {
+    ) -> Result<(Staged, GridAttachment), Error> {
         let found: Vec<_> = theirs
             .messages()
             .iter()
@@ -1191,33 +1220,48 @@ impl Session {
             let (_, _, grid) = &unmatched[0];
             return Err(no_field_matches(grid, &fields));
         }
+        // Listed up to `MAX_SKIPPED_LISTED`, and each grid's description and
+        // reason are worked out once, however many of its messages there
+        // are: what a field here is nearest it costs a pass over the fields.
+        let mut described: HashMap<(UnstructuredGrid, u16), (UnstructuredGridInfo, String)> =
+            HashMap::new();
         let skipped = unmatched
             .iter()
+            .take(MAX_SKIPPED_LISTED)
             .map(|(j, _, grid)| {
                 let msg = &theirs.messages()[*j];
+                let centre = msg.ids().centre;
+                let (grid_info, reason) = described
+                    .entry((*grid, centre))
+                    .or_insert_with(|| {
+                        // As `MessageInfo::unstructured_grid` reports it;
+                        // the message is on §3.101, so `info` gives it.
+                        let grid_info =
+                            info(centre, msg.gds()).unwrap_or_else(|| UnstructuredGridInfo {
+                                uuid: grid.uuid_text(),
+                                number_of_grid_used: grid.number_of_grid_used(),
+                                number_of_grid_in_reference: grid.number_of_grid_in_reference(),
+                                points: grid.points(),
+                                model: None,
+                                originating_centre_code: centre,
+                            });
+                        let reason = match no_field_matches(grid, &fields) {
+                            Error::InvalidOption { detail, .. } => detail,
+                            other => other.to_string(),
+                        };
+                        (grid_info, reason)
+                    })
+                    .clone();
                 SkippedCoordinates {
                     // Under the reader's message count, which
                     // `Session::count` gives as a `u32`.
                     message: u32::try_from(*j).unwrap_or(u32::MAX),
-                    // As `MessageInfo::unstructured_grid` reports it; the
-                    // message is on §3.101, so `info` gives it.
-                    grid: info(msg.ids().centre, msg.gds()).unwrap_or_else(|| {
-                        UnstructuredGridInfo {
-                            uuid: grid.uuid_text(),
-                            number_of_grid_used: grid.number_of_grid_used(),
-                            number_of_grid_in_reference: grid.number_of_grid_in_reference(),
-                            points: grid.points(),
-                            model: None,
-                            originating_centre_code: msg.ids().centre,
-                        }
-                    }),
-                    reason: match no_field_matches(grid, &fields) {
-                        Error::InvalidOption { detail, .. } => detail,
-                        other => other.to_string(),
-                    },
+                    grid: grid_info,
+                    reason,
                 }
             })
             .collect();
+        let skipped_count = u32::try_from(unmatched.len()).unwrap_or(u32::MAX);
         // The first copy of each half of each grid, in file order; the rest
         // are compared with it once it is read.
         let half_of = |axis: &UnstructuredAxis, grid: &UnstructuredGrid| {
@@ -1283,7 +1327,13 @@ impl Session {
                 return Err(twice("these bytes hold", axis, &grid));
             }
         }
-        Ok((staged, skipped))
+        Ok((
+            staged,
+            GridAttachment {
+                skipped,
+                skipped_count,
+            },
+        ))
     }
 
     /// The cell centers of the ICON grid NetCDF file `file`, read and
@@ -2004,12 +2054,20 @@ mod same_coordinate {
         assert!(!masked.agrees_with(&all));
     }
 
-    /// Values are compared bit for bit: a sign of zero counts.
+    /// Values stated exactly must be equal, and nothing nearer will do; 0
+    /// and -0 are equal, a latitude or longitude of either being the
+    /// equator or the prime meridian.
     #[test]
-    fn values_are_compared_bit_for_bit() {
+    fn values_stated_exactly_must_be_equal() {
         let a = Coordinate::of(vec![Some(0.0), Some(1.0)], None);
         let b = Coordinate::of(vec![Some(-0.0), Some(1.0)], None);
-        assert!(!a.agrees_with(&b));
+        assert!(a.agrees_with(&b));
+        assert_eq!(
+            a.agreement(&b, UnstructuredAxis::Longitude),
+            Agreement::Same
+        );
+        let near = Coordinate::of(vec![Some(0.0), Some(1.0 + f64::EPSILON)], None);
+        assert!(!a.agrees_with(&near));
     }
 
     /// A packed coordinate agrees with another to within the two steps

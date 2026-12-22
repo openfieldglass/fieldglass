@@ -171,15 +171,19 @@ times.
 
 Two copies of one half are the same coordinate when they give values to the
 same points and differ at each by no more than their two packings store,
-one step of each one's stored integers or 32-bit floats; values a grid file
-states exactly must be equal, and longitudes are compared around the
-circle. The reader also caps the difference and may tighten the cap in any
+one step of each one's stored integers or 32-bit floats. Values stated
+exactly (a grid file's, 64-bit floats) or packed with no stated bound (lossy
+JPEG 2000) must be equal, and longitudes are compared around the circle. The reader also caps the difference and may tighten the cap in any
 release; that cap is not part of the rule (owner decision on #2257,
 2026-12-17). Today it is 0.01°, or half the spacing the reader measures
 between the grid's cells where that is less. Half the spacing, because
 packings coarse enough to store a cell's position as its neighbor's would
 otherwise let a copy a cell off agree with the real one: MeteoSwiss's
-ICON-CH1 has cells about 0.006° apart, closer than 0.01°.
+ICON-CH1 has cells about 0.006° apart, closer than 0.01°. The spacing is
+measured only when both halves of the grid are at hand: in the session, or
+in the bytes being attached. A half attached before its other half gets
+0.01° alone, so the same bytes split across two calls can attach copies
+that one call refuses.
 
 A small table from grid number to model name, keyed by center as well (for
 center 78: 47 is ICON-D2, 62 the EU nest, 26 global; keying it by center is

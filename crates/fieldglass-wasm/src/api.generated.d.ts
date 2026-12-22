@@ -1385,14 +1385,26 @@ export interface Georef {
  */
 export interface GridAttachment {
   /**
-   * The coordinate messages in the bytes that match no field in this
-   * session, in the order of the file, each with why (#2282). None
-   * of them is read, and the session keeps nothing of them. Empty
-   * when every one matched a field, and for a grid NetCDF file,
-   * whose cell centers are one set: it is refused when they match
-   * none.
+   * The first of the coordinate messages in the bytes that match no
+   * field in this session, in the order of the file, each with why
+   * (#2282). None of them is read, and the session keeps nothing of
+   * them. Empty when every one matched a field, and for a grid NetCDF
+   * file, whose cell centers are one set: it is refused when they
+   * match none.
+   *
+   * It lists the first ones only, up to a number this reader may
+   * change (256 today, many times the halves any published file
+   * holds for grids other than its fields'), so a file of thousands
+   * of coordinates costs a host no more than the list a person
+   * reads. `skipped_count` says how many
+   * there were in all.
    */
   skipped: SkippedCoordinates[];
+  /**
+   * How many coordinate messages were skipped, which can be more
+   * than `skipped` lists.
+   */
+  skippedCount: number;
 }
 
 /**
