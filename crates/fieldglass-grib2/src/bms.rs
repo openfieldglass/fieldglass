@@ -8,7 +8,7 @@
 //! - `1..=253` — predefined bitmap (rare; not used by NCEP / ECMWF
 //!   operational products).
 //! - `254` — a bitmap defined earlier in the same message applies, which a
-//!   message that carries several fields uses (FM 92 regulation 92.1.3). The
+//!   message that carries several fields uses (FM 92 code form, Note 4). The
 //!   reader resolves it when it scans the message, pointing the field's
 //!   `bms_range` at the §6 that defined the bitmap (#1840), so this module
 //!   sees that section. A 254 the reader could not resolve reaches the parser

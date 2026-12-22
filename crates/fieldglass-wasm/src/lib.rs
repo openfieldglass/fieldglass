@@ -1560,9 +1560,11 @@ impl Handle {
     /// turned to east and north, so draw every arrow along its own bearing
     /// with your map's camera; `componentFrame` says which frame the pair
     /// was read in. `frameBasis` says what that frame rests on (`stated`,
-    /// `convention`, `repaired` or `unstated`), so a page can offer a choice
-    /// where the file does not settle it, and `frameNote`, when not `null`,
-    /// is a sentence to show beside the arrows saying how it was read.
+    /// `convention`, `repaired` or `unstated`), and `frameNote`, when not
+    /// `null`, is a sentence to show beside the arrows saying how it was
+    /// read. A page offers a choice of frame where `frameBasis` is not
+    /// `stated` and `frameNote` is set, which is where the frame is in
+    /// question on the pair's grid.
     /// `pairing` is `vectorPairing`'s answer: the arrows are drawn whichever
     /// it is, and a page says so beside them. One arrow every `spacing`
     /// cells, about 24 across the grid when it is left out or `0`, less a

@@ -1258,7 +1258,7 @@ fixtures: the display golden's corpus walk must not record them.
 ## `multi_field_*.grib2` (+ `*_expected.json`) (#1840)
 
 GRIB2 messages that carry several fields (WMO FM 92 GRIB edition 2,
-regulation 92.1.3: sections 2 to 7, 3 to 7 or 4 to 7 may repeat before the end
+code form, Note 4: sections 2 to 7, 3 to 7 or 4 to 7 may repeat before the end
 section, and a section a repeat leaves out stays in effect). Built by
 `tools/build_grib2_multi_field_fixtures.py`. eccodes cannot write a
 multi-field message, so each field is encoded as a message of its own by the
