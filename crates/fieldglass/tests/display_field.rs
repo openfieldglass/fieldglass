@@ -465,31 +465,31 @@ fn rap_with_cod_style(bits: u8) -> Vec<u8> {
 }
 
 /// The codec reports `Unsupported` for more than a reduction past the pyramid
-/// (#1182): here the COD's code-block style sets bit 7 without bit 6, a style
-/// it does not decode at any level. (Until rust-j2k 0.5 the HTJ2K bit 6 was
-/// refused the same way; see the next test.) The codec's `Unsupported` is a
-/// feature it does not decode, not damage, so the reply is `unsupported` at
-/// every level, reduction zero and `decode` included (#1061), and a level the
-/// codestream does carry is not blamed on the level.
+/// (#1182): here SIZ makes the component unsigned 32-bit, a depth ISO/IEC
+/// 15444-1 Table A.11 allows and the codec does not decode at any level. The
+/// codec's `Unsupported` is a feature it does not decode, not damage, so the
+/// reply is `unsupported` at every level, reduction zero and `decode`
+/// included (#1061), and a level the codestream does carry is not blamed on
+/// the level.
 #[test]
 fn a_codestream_the_codec_does_not_decode_is_unsupported_at_every_level() {
-    let session = Session::open(rap_with_cod_style(0x80)).expect("the sections still frame");
+    let session = Session::open(rap_with_codestream(|cs| {
+        // SIZ: Ssiz of component 0 at 42, the depth less one.
+        assert_eq!(cs[42], 0x09, "the premise: an unsigned 10-bit component");
+        cs[42] = 0x1F;
+    }))
+    .expect("the sections still frame");
     let err = session
         .decode(0, &DecodeOptions::default())
-        .expect_err("a code-block style the codec does not decode");
+        .expect_err("a depth the codec does not decode");
     assert_eq!(err.code(), "unsupported", "decode: {err:?}");
     for reduce in [0, 1, 5] {
         let err = session
             .decode_display(0, &DisplayDecodeOptions::new(reduce))
-            .expect_err("a code-block style the codec does not decode");
+            .expect_err("a depth the codec does not decode");
         assert_eq!(err.code(), "unsupported", "reduce {reduce}: {err:?}");
-        // The premise: the codec's refusal is the style bit, not a damaged
-        // header or the reader's HTJ2K refusal.
-        assert!(err.message().contains("code-block style"), "{err:?}");
-        assert!(
-            !err.message().contains("HTJ2K (ISO/IEC 15444-15)"),
-            "{err:?}"
-        );
+        // The premise: the codec's refusal is the depth, not a level.
+        assert!(err.message().contains("depth 32"), "{err:?}");
     }
     // The same message, intact, still tells a caller the pyramid's depth.
     let err = open(RAP)
@@ -499,6 +499,33 @@ fn a_codestream_the_codec_does_not_decode_is_unsupported_at_every_level() {
     open(RAP)
         .decode_display(0, &DisplayDecodeOptions::new(5))
         .expect("the last level the pyramid carries");
+}
+
+/// Code-block style bit 7 without bit 6 is reserved (ITU-T T.800 Table
+/// A.19), so no valid codestream sets it: the reply is `decode`, damage, at
+/// every level, as for any other malformed marker segment (#1061). rust-j2k
+/// 0.5 refused it as `Unsupported`, and fieldglass replied `unsupported`
+/// until rust-j2k 0.6 named it a malformed `COD`.
+#[test]
+fn a_reserved_code_block_style_is_damage_at_every_level() {
+    let session = Session::open(rap_with_cod_style(0x80)).expect("the sections still frame");
+    let err = session
+        .decode(0, &DecodeOptions::default())
+        .expect_err("a reserved code-block style");
+    assert_eq!(err.code(), "decode", "decode: {err:?}");
+    for reduce in [0, 1, 5] {
+        let err = session
+            .decode_display(0, &DisplayDecodeOptions::new(reduce))
+            .expect_err("a reserved code-block style");
+        assert_eq!(err.code(), "decode", "reduce {reduce}: {err:?}");
+        // The premise: the codec's refusal is the style bit, not the
+        // reader's HTJ2K refusal.
+        assert!(err.message().contains("code-block style"), "{err:?}");
+        assert!(
+            !err.message().contains("HTJ2K (ISO/IEC 15444-15)"),
+            "{err:?}"
+        );
+    }
 }
 
 /// The RAP message with its codestream's component sub-sampled by 128 on

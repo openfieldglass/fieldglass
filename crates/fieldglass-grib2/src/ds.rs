@@ -1184,14 +1184,14 @@ fn marker_segment(codestream: &[u8], at: usize) -> Option<(u16, &[u8], usize)> {
 /// the codec's `i32` samples (#1879).
 ///
 /// rust-j2k 0.4 refused a larger image by default. 0.5 raised its default to
-/// 2^29 and has no setting below it (`WorkLimit::Raised(n)` is `n × 2^29`), so
+/// 2^29, and 0.6 to the larger of 2^29 and 8 samples per byte of input, so
 /// the reader holds SIZ to this bound itself before every decode, and a 5.40
 /// field takes no more memory than it did. On a whole message the component
 /// is also held to the §3 grid, under `MAX_FIELD_POINTS`, but the codec counts
 /// the image area too, and a sub-sampled component leaves the area unbounded
 /// by the grid: a 4000 × 4000 grid whose SIZ states 20000 × 20000 at
 /// `XRsiz = YRsiz = 5` asks for 4 × 10^8 samples, over this limit and under
-/// rust-j2k 0.5's. A prefix is probed before its level is chosen, so there SIZ
+/// rust-j2k's. A prefix is probed before its level is chosen, so there SIZ
 /// meets no grid at all.
 const J2K_SAMPLE_LIMIT: u64 = 1 << 28;
 
@@ -4497,29 +4497,64 @@ mod reduced_jpeg2000_tests {
             "{err:?}"
         );
 
-        // Code-block style bit 7 without bit 6: MIXED with no HT coder, a
-        // reserved Part 1 style. rust-j2k 0.5 refuses it as `Unsupported`, at
-        // any level. (Until 0.5, bit 6, HTJ2K, was refused the same way; the
-        // reader now refuses that one itself, see
-        // `an_htj2k_codestream_is_refused_before_the_codec_decodes_it`.)
+        // An unsigned 32-bit component, which ISO/IEC 15444-1 Table A.11
+        // allows (depths up to 38 bits) and rust-j2k does not decode: its
+        // `Unsupported`, at any level.
         let mut patched = payload.clone();
-        patched[cod_style_offset(&payload)] |= 0x80;
-        // The premise: the codec refuses it as `Unsupported`, and it is not
-        // the reader's HTJ2K refusal.
-        assert_eq!(check_not_htj2k(&patched), Ok(()));
+        assert_eq!(
+            payload[42], 0x09,
+            "the premise: an unsigned 10-bit component"
+        );
+        patched[42] = 0x1F;
         let refusal = rust_j2k::decode(&patched).map(|_| ());
         assert!(
             matches!(&refusal, Err(rust_j2k::Error::Unsupported(_))),
-            "expected the style refusal, got {refusal:?}"
+            "expected the depth refusal, got {refusal:?}"
         );
         // The codec's `Unsupported` is `UnsupportedSection` at every level, as
         // at reduction 0 (#1061).
-        let err = decode_jpeg2000_reduced(&patched, &template, 1, 226, 169)
-            .expect_err("a feature the codec does not decode");
+        for reduction in [0, 1] {
+            let (ni, nj) = if reduction == 0 {
+                (451, 337)
+            } else {
+                (226, 169)
+            };
+            let err = decode_jpeg2000_reduced(&patched, &template, reduction, ni, nj)
+                .expect_err("a feature the codec does not decode");
+            assert!(
+                matches!(&err, FieldglassError::UnsupportedSection(m) if m.contains("depth 32")),
+                "reduction {reduction}: {err:?}"
+            );
+        }
+
+        // Code-block style bit 7 without bit 6: MIXED with no HT coder, which
+        // ITU-T T.800 Table A.19 reserves, so no valid codestream sets it.
+        // rust-j2k 0.5 refused it as `Unsupported`; 0.6 refuses it as a
+        // malformed `COD` (`Marker`), and the reader reports damage at every
+        // level. (Bit 6, HTJ2K, the reader refuses itself, see
+        // `an_htj2k_codestream_is_refused_before_the_codec_decodes_it`.)
+        let mut patched = payload.clone();
+        patched[cod_style_offset(&payload)] |= 0x80;
+        // The premise: it is not the reader's HTJ2K refusal.
+        assert_eq!(check_not_htj2k(&patched), Ok(()));
+        let refusal = rust_j2k::decode(&patched).map(|_| ());
         assert!(
-            matches!(err, FieldglassError::UnsupportedSection(_)),
-            "{err:?}"
+            matches!(&refusal, Err(rust_j2k::Error::Marker(_))),
+            "expected the style refusal, got {refusal:?}"
         );
+        for reduction in [0, 1] {
+            let (ni, nj) = if reduction == 0 {
+                (451, 337)
+            } else {
+                (226, 169)
+            };
+            let err = decode_jpeg2000_reduced(&patched, &template, reduction, ni, nj)
+                .expect_err("a reserved code-block style");
+            assert!(
+                matches!(&err, FieldglassError::Parse(m) if m.contains("code-block style")),
+                "reduction {reduction}: {err:?}"
+            );
+        }
     }
 
     /// Where the code-block style byte of the main header's COD sits: walk

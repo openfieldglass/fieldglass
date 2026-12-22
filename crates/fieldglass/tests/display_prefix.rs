@@ -146,10 +146,38 @@ fn a_refusal_is_unsupported_and_damage_is_decode() {
 
 /// A codestream the codec does not decode is `unsupported` from a prefix as
 /// from the whole message (#1061): it is not a level more bytes would reach,
-/// so a host need not wait. Here the main header's COD sets code-block style
-/// bit 7 without bit 6, a style the codec refuses at every level.
+/// so a host need not wait. Here SIZ makes the component unsigned 32-bit, a
+/// depth ISO/IEC 15444-1 allows and the codec refuses at every level.
 #[test]
 fn a_codestream_the_codec_does_not_decode_is_unsupported_from_a_prefix() {
+    let mut rap = read(RAP);
+    // SIZ: Ssiz of component 0 at 42 from SOC, the depth less one.
+    assert_eq!(
+        rap[RAP_CODESTREAM + 42],
+        0x09,
+        "the premise: 10 bits unsigned"
+    );
+    rap[RAP_CODESTREAM + 42] = 0x1F;
+    for reduction in [0, 1, 5] {
+        let err = prefix(&rap, RAP_LEVEL_1, reduction).expect_err("a depth the codec refuses");
+        assert_eq!(err.code(), "unsupported", "reduction {reduction}: {err:?}");
+        assert!(
+            err.message().contains("depth 32"),
+            "reduction {reduction}: {err:?}"
+        );
+    }
+    let err = Session::open(rap)
+        .expect("the sections still frame")
+        .decode_display(0, &options(1))
+        .expect_err("the whole message too");
+    assert_eq!(err.code(), "unsupported", "{err:?}");
+}
+
+/// A reserved code-block style (bit 7 without bit 6, ITU-T T.800 Table A.19)
+/// in the main header's COD is damage, `decode`, from a prefix as from the
+/// whole message: more bytes cannot change a main-header segment.
+#[test]
+fn a_reserved_code_block_style_is_damage_from_a_prefix() {
     let mut rap = read(RAP);
     // SOC, then `marker | Lseg | body` segments up to the COD; its style byte
     // is marker (2), Lcod (2), Scod (1), SGcod (4), NL, xcb, ycb, then style.
@@ -160,8 +188,8 @@ fn a_codestream_the_codec_does_not_decode_is_unsupported_from_a_prefix() {
     }
     rap[cod + 12] |= 0x80;
     for reduction in [0, 1, 5] {
-        let err = prefix(&rap, RAP_LEVEL_1, reduction).expect_err("a style the codec refuses");
-        assert_eq!(err.code(), "unsupported", "reduction {reduction}: {err:?}");
+        let err = prefix(&rap, RAP_LEVEL_1, reduction).expect_err("a reserved style");
+        assert_eq!(err.code(), "decode", "reduction {reduction}: {err:?}");
         assert!(
             err.message().contains("code-block style"),
             "reduction {reduction}: {err:?}"
@@ -171,7 +199,7 @@ fn a_codestream_the_codec_does_not_decode_is_unsupported_from_a_prefix() {
         .expect("the sections still frame")
         .decode_display(0, &options(1))
         .expect_err("the whole message too");
-    assert_eq!(err.code(), "unsupported", "{err:?}");
+    assert_eq!(err.code(), "decode", "{err:?}");
 }
 
 /// A prefix's field draws: any session's `render_display` paints it over the
