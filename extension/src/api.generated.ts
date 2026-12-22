@@ -1704,6 +1704,34 @@ export interface Georef {
 }
 
 /**
+ * What `Session::attach_grid` did with the coordinates it was given,
+ * past keeping them.
+ */
+export interface GridAttachment {
+  /**
+   * The first of the coordinate messages in the bytes that match no
+   * field in this session, in the order of the file, each with why
+   * (#2282). None of them is read, and the session keeps nothing of
+   * them. Empty when every one matched a field, and for a grid NetCDF
+   * file, whose cell centers are one set: it is refused when they
+   * match none.
+   *
+   * It lists the first ones only, up to a number this reader may
+   * change (256 today, many times the halves any published file
+   * holds for grids other than its fields'), so a file of thousands
+   * of coordinates costs a host no more than the list a person
+   * reads. `skipped_count` says how many
+   * there were in all.
+   */
+  skipped: SkippedCoordinates[];
+  /**
+   * How many coordinate messages were skipped, which can be more
+   * than `skipped` lists.
+   */
+  skippedCount: number;
+}
+
+/**
  * One field of a container, as a vector operation names it: a message of a
  * GRIB file, or one slice of a variable of a NetCDF file, a Zarr store or a
  * GeoTIFF (#2201).
@@ -5307,6 +5335,26 @@ export interface ShardIndexRef {
    * The index's length in bytes.
    */
   length: number;
+}
+
+/**
+ * A coordinate message `Session::attach_grid` passed over because no
+ * field in the session is on its grid.
+ */
+export interface SkippedCoordinates {
+  /**
+   * Its index among the messages of the bytes given, from 0.
+   */
+  message: number;
+  /**
+   * The grid it gives coordinates for, as its section 3 states it.
+   */
+  grid: UnstructuredGridInfo;
+  /**
+   * Why, in words: the grid, and the field here nearest it with the
+   * parts of the key that differ (ADR-0019 D3). Worded for display.
+   */
+  reason: string;
 }
 
 /**

@@ -171,3 +171,10 @@ export function filesToChoose(grids: readonly Parameters<typeof gridCoordinates>
   );
   return each.size === 1 ? [...each][0] : "the files that hold their latitudes and longitudes";
 }
+
+/** The file dialog's title for choosing `what`, as {@link filesToChoose}
+ *  words it, for the grids named `names`. An alternative ("…, or the grid
+ *  file") is closed by a comma before the grids are named. */
+export function chooseFilesTitle(what: string, names: string): string {
+  return `Choose ${what}${what.includes(", or ") ? "," : ""} for ${names}`;
+}

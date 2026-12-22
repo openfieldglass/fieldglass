@@ -322,7 +322,7 @@ const CASES_THAT_RECORD_A_FAILURE: &[&str] = &[
     "attach_grid/no_coordinates",
     "attach_grid/no_matching_field",
     "attach_grid/one_half_attached_twice_with_other_values",
-    "attach_grid/one_half_twice_in_a_file",
+    "attach_grid/one_half_twice_in_a_file_with_other_values",
     "attach_grid/places_nothing",
     // BUFR (#1997): a message or field call on a session of reports, and a
     // report call on a GRIB one; a points request with a key no host

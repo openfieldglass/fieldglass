@@ -807,7 +807,6 @@ conformance suite's `attach_grid/*` cases attach them to
 | File | Messages | Refused as | Bytes | SHA-256 |
 |---|---|---|---|---|
 | `icon_d2_clat_other_grid.grib2` | CLAT, last byte of `uuidOfHGrid` inverted | `invalid_option`, no field on its grid | 169 | `6cebf980c05fafdcc9fa0d37264d5b750065e85ed41534e86740325c4be9b332` |
-| `icon_d2_clat_twice.grib2` | CLAT, twice | `invalid_option`, one half twice | 338 | `089cd5a6d6fe36771ef5b1617440aa848006046023b79df993fbc27f1c622282` |
 | `icon_d2_coordinates_constant.grib2` | CLAT and CLON | `decode`, one place for every point | 338 | `dde6cc3e0887310a9b453683a62ecc8f2eda6112f7d8432aeed029e2c9c44eeb` |
 | `icon_d2_clat_other_values.grib2` | CLAT, 10° N at one bit a value, every bit zero | `invalid_option`, after the real CLAT: other values for it (#1987) | 67,924 | `8abbbd65efbc657331e6d58e4a6557464ecb9d599538a47975868ce1cbabac8c` |
 
@@ -1009,10 +1008,24 @@ bits, no bitmap, as DWD packs CLAT and CLON. eccodes 2.34.1 `grib_ls` reads
 57.9812 and `tlon` from -4 to 19.9717. The tests check the centers a grid
 file places against those CLAT and CLON, to within one 16-bit step.
 
+The three files after the CLAT and CLON are those two messages with one or
+two octets changed, by `tools/build_icon_attach_refusal_fixtures.py`, for the
+conformance suite's `attach_grid/*` cases: §4 turned into product template
+4.1 with perturbation numbers 1 and 39, as DWD's ICON-EPS members' CLATs
+differ; the §5 reference value raised by 1.0; and §3's
+`numberOfGridInReference` set to 3. eccodes 2.34.1 `grib_ls` reads the
+members as `tlat` and `tlon`, template 1, perturbation numbers 1 and 39, with
+the ranges above; the raised CLAT as `tlat` from 44.0187 to 58.9812; and the
+reference-3 pair as `vlat` and `vlon`, the names its ocean-grid concepts give
+reference 3, with the ranges above.
+
 | File | What it is | Bytes | SHA-256 |
 |---|---|---|---|
 | `icon_synthetic_t.grib2` | A field on the grid | 969 | `5af99a2a65429cb58ae57b25d2db2c90fa244f696d2c3c9a6f4c58230801b505` |
 | `icon_synthetic_clat_clon.grib2` | Its CLAT and CLON | 1938 | `85d3a42b42ab224dba52b6fb5591a896cdc4718ad3a69f83df5bc2deacd6a879` |
+| `icon_synthetic_two_members.grib2` | Its CLAT and CLON as ensemble members 1 and 39 (#2257) | 3888 | `3f010f9466b5ec4f15506ab043ef51f56551203a1f05f860d62880252b0bc2c9` |
+| `icon_synthetic_clat_twice_other_values.grib2` | Its CLAT, then its CLAT 1° further north (#2257) | 1938 | `79b56472152ed8f416114707b3ff74d442bfed8c8baaf6e8518b93ef4c09c642` |
+| `icon_synthetic_two_point_sets.grib2` | Its CLAT and CLON, then both on reference 3 (#2282) | 3876 | `c21c1d4d5e972e89162279b6571c9f73ee80128820c8c79c80ab474129591b36` |
 | `icon_synthetic_grid.nc` | The grid NetCDF, with vertices | 32996 | `268a5d985603f9616bf82accd43fdf7bed01b94a2ede2ef96a9b1a03fad366c1` |
 | `icon_synthetic_grid_other_uuid.nc` | Last byte of `uuidOfHGrid` inverted | 10344 | `9e8b7ce01a39733477d8c7361c8a9a5cf35fde3714697d4f12fbc45606ba835e` |
 | `icon_synthetic_grid_other_count.nc` | One more cell | 10368 | `b545c0695351bd6201757930c237c0d705c74ced5abd03d55b41d8ce645568ab` |

@@ -285,6 +285,47 @@ suite("An ICON field whose grid isn't open (#1987)", () => {
     }
   });
 
+  test("a file beside it with two members' CLAT and CLON, or with another point set's coordinates too, places it (#2257, #2282)", async () => {
+    const p = await provider();
+    const synthetic = (name: string): Buffer => Buffer.from(fs.readFileSync(path.join(GRID_FILES, name)));
+    // Two ensemble members' CLAT and CLON in one file; the cell centers'
+    // pair with the reference-3 pair, which no field here is on.
+    for (const coordinates of ["icon_synthetic_two_members.grib2", "icon_synthetic_two_point_sets.grib2"]) {
+      const dir = folder({
+        "t.grib2": synthetic("icon_synthetic_t.grib2"),
+        "coordinates.grib2": synthetic(coordinates),
+      });
+      const file = path.join(dir, "t.grib2");
+      const dialogs = stubDialogs({});
+      const editor = await openEditor(p, file);
+      try {
+        assert.strictEqual(handleOf(p, file).messageListing(0).placement, "placed", coordinates);
+        assert.ok(!editor.html().includes("choose-grid"), `${coordinates}: nothing to choose`);
+        assert.deepStrictEqual(dialogs.warnings, []);
+      } finally {
+        dialogs.restore();
+        editor.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    // What the addon returns names the point set it passed over.
+    const native = loadNative();
+    assert.ok(native, "the addon loads");
+    const handle = native.open(synthetic("icon_synthetic_t.grib2"));
+    try {
+      const attached = handle.attachGrid(synthetic("icon_synthetic_two_point_sets.grib2"));
+      assert.deepStrictEqual(
+        attached.skipped.map((s) => [s.message, s.grid.numberOfGridInReference]),
+        [
+          [2, 3],
+          [3, 3],
+        ],
+      );
+    } finally {
+      handle.close();
+    }
+  });
+
   test("its CLAT and CLON and its grid file beside it agree to within the CLAT's packing, so it renders in either order (#2208)", async function () {
     this.timeout(60_000);
     const p = await provider();
