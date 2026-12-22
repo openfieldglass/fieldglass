@@ -18,6 +18,7 @@ use fieldglass_core::array::LeftOutCause;
 use fieldglass_netcdf::{Hdf5Metadata, NetcdfReader};
 
 const COMMITTED: &[u8] = include_bytes!("fixtures/hdf5_committed_datatype.h5");
+const COMMITTED_V1: &[u8] = include_bytes!("fixtures/hdf5_committed_datatype_v1.h5");
 const COMMITTED_LATEST: &[u8] = include_bytes!("fixtures/hdf5_committed_datatype_latest.h5");
 const SOHM: &[u8] = include_bytes!("fixtures/hdf5_sohm.h5");
 
@@ -216,19 +217,39 @@ fn patched(at: usize, bytes: &[u8]) -> Vec<u8> {
     file
 }
 
-/// A dataset whose datatype is shared by a record this build does not read
-/// (a version above 3, which a newer edition may define, or version 1, whose
-/// layout the specification and libhdf5 disagree on) is left out as
-/// unsupported, and the rest of the file is read.
+/// A version-1 Shared Message record, as libhdf5 1.4.5 to 1.6.2 wrote it,
+/// is read through: its address follows six reserved bytes and a link name
+/// offset of "Size of Lengths" bytes (specification 4.0, IV.A.2). h5py
+/// reads the same values from the file.
+#[test]
+fn a_dataset_shared_by_a_version_1_record_reads_through_to_it() {
+    let (meta, unread) = reader(COMMITTED_V1)
+        .hdf5_metadata_with_unread()
+        .expect("resolves");
+    assert_eq!(unread.variables().count(), 0, "{unread:?}");
+    let left_out: Vec<&str> = meta.unsupported.iter().map(|u| u.name.as_str()).collect();
+    assert_eq!(left_out, ["pairs"]);
+    let committed = meta
+        .variables
+        .iter()
+        .find(|v| v.name == "committed")
+        .unwrap();
+    assert_eq!(committed.nc_type, fieldglass_netcdf::NcType::Float);
+    assert_eq!(
+        values_of(COMMITTED_V1, &meta, "committed"),
+        some([0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+    );
+    assert_eq!(attrs_of(&meta, "committed")["scale"], "2.5");
+}
+
+/// A dataset whose datatype is shared by a record of a version above 3,
+/// which a newer edition may define, is left out as unsupported, and the
+/// rest of the file is read.
 #[test]
 fn a_dataset_shared_by_a_record_not_read_is_left_out_alone() {
-    for (version, why) in [
-        (
-            4u8,
-            "HDF5 shared message version 4 is above the highest this build knows",
-        ),
-        (1, "HDF5 shared message version 1 is not read"),
-    ] {
+    for version in [4u8, 255] {
+        let why =
+            format!("HDF5 shared message version {version} is above the highest this build knows");
         let file = patched(dataset_record(), &[version]);
         let (meta, unread) = reader(&file).hdf5_metadata_with_unread().expect("resolves");
         let left_out: Vec<(&str, &str)> = meta
@@ -239,7 +260,7 @@ fn a_dataset_shared_by_a_record_not_read_is_left_out_alone() {
             .collect();
         assert_eq!(left_out.len(), 1, "{left_out:?}");
         assert_eq!(left_out[0].0, "committed");
-        assert!(left_out[0].1.contains(why), "{version}: {}", left_out[0].1);
+        assert!(left_out[0].1.contains(&why), "{version}: {}", left_out[0].1);
         let names: Vec<&str> = meta.variables.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(names, ["plain"]);
         assert_eq!(values_of(&file, &meta, "plain"), some([0.0, 1.0, 2.0, 3.0]));
@@ -270,8 +291,8 @@ fn a_dataset_shared_by_a_damaged_record_is_damage() {
 
 /// An attribute whose shared datatype cannot be read through is named as
 /// not read, with why, and the file opens with everything else: a newer
-/// record version is valid and not read, version 0 is a damaged version,
-/// and a type the version does not define is a damaged record.
+/// record version is valid and not read, and version 0, which is not a
+/// version, and a type the version does not define are a damaged record.
 #[test]
 fn an_attribute_shared_by_a_record_not_read_is_named() {
     let at = attribute_record();
@@ -283,8 +304,8 @@ fn an_attribute_shared_by_a_record_not_read_is_named() {
         ),
         (
             vec![0u8],
-            "attribute \"committed_attr\" not read: the file's record of the attribute's \
-             version is damaged.",
+            "attribute \"committed_attr\" not read: the file's record of a message the \
+             attribute shares is damaged.",
         ),
         (
             vec![2u8, 1],
@@ -319,4 +340,32 @@ fn a_shared_fill_value_fills_what_was_not_written() {
             "{name}"
         );
     }
+}
+
+const SHARED_BUDGET: &[u8] = include_bytes!("fixtures/hdf5_shared_budget.h5");
+
+/// The shared messages a listing's attributes read through are held to one
+/// budget across the file, not one per object (#2290): `big_t`'s datatype
+/// message is about 34 KB, and 800 attributes over eight datasets name it,
+/// 100 each. Each dataset alone is well under the budget; together they
+/// are 27 MB from a 70 KB file. The attributes past the budget are named as
+/// not read, from the 494th on, and every dataset is still read.
+#[test]
+fn shared_messages_are_held_to_one_budget_across_the_listing() {
+    let started = std::time::Instant::now();
+    let (meta, unread) = reader(SHARED_BUDGET)
+        .hdf5_metadata_with_unread()
+        .expect("resolves");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    let names: Vec<&str> = meta.variables.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names, ["d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"]);
+    let past: Vec<&str> = unread.variables().map(|(name, _)| name).collect();
+    assert_eq!(past, ["d4", "d5", "d6", "d7"]);
+    for (_, note) in unread.variables() {
+        assert!(
+            note.contains("bytes of HDF5 shared messages one listing's attributes read"),
+            "{note}"
+        );
+    }
+    assert_eq!(values_of(SHARED_BUDGET, &meta, "d7"), some([0.0, 1.0, 2.0]));
 }

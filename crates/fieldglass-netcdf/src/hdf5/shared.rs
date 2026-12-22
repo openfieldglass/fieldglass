@@ -53,6 +53,10 @@ const INDEX_FIXED_BYTES: usize = 14;
 /// type 1 holds.
 const SOHM_HEAP_ID_BYTES: usize = 8;
 
+/// The bytes of a version-1 Shared Message record before its link name
+/// offset: version, type and six reserved.
+const V1_FIXED_BYTES: usize = 8;
+
 /// How many committed messages one read follows before it refuses the chain.
 /// libhdf5 never writes a committed message that names another: a named
 /// datatype's own datatype message is the type. A record that leads to one is
@@ -105,14 +109,17 @@ pub(crate) fn version_error(record: &[u8]) -> Option<FieldglassError> {
 /// (type 1) there; its types 0 and 3 say the message is not shared, which a
 /// record under the shared flag contradicts.
 ///
-/// Version 1 is refused as unsupported. libhdf5 has not written it since
-/// 1.6.1, and the specification and libhdf5 disagree on its layout: the
-/// specification puts the address 8 bytes in, after the version, type and six
-/// reserved bytes, and libhdf5 (`H5O__shared_decode`) reads past a further
-/// "Size of Lengths" field first, the name offset of the symbol table entry
-/// version 1 once stored. With no file to tell which is right, neither is
-/// guessed.
-fn decode_record(record: &[u8], offset_size: u8) -> Result<Location, FieldglassError> {
+/// Version 1, which libhdf5 1.4.5 to 1.6.2 wrote, holds the version, a type,
+/// six reserved bytes, a link name offset of "Size of Lengths" bytes, unused,
+/// and then the address (HDF5 file format specification 4.0, IV.A.2 "Data
+/// Object Header Shared Message Encoding"; libhdf5 `H5O__shared_decode` reads it the same way). Its
+/// type byte is not read, as libhdf5 does not read it: every version-1
+/// record names a committed message.
+fn decode_record(
+    record: &[u8],
+    offset_size: u8,
+    length_size: u8,
+) -> Result<Location, FieldglassError> {
     if let Some(err) = version_error(record) {
         return Err(err);
     }
@@ -123,8 +130,8 @@ fn decode_record(record: &[u8], offset_size: u8) -> Result<Location, FieldglassE
         FieldglassError::Parse("HDF5 shared message ends after its version".into())
     })?;
     let o = usize::from(offset_size);
-    let committed = || -> Result<Location, FieldglassError> {
-        let address = read_uint_le(record, 2, o).map_err(|_| {
+    let committed = |at: usize| -> Result<Location, FieldglassError> {
+        let address = read_uint_le(record, at, o).map_err(|_| {
             FieldglassError::Parse("HDF5 shared message ends before its address".into())
         })?;
         if object_header::is_undefined_address(address, offset_size) {
@@ -135,12 +142,8 @@ fn decode_record(record: &[u8], offset_size: u8) -> Result<Location, FieldglassE
         Ok(Location::Committed(address))
     };
     match (version, kind) {
-        (1, _) => Err(FieldglassError::UnsupportedSection(
-            "HDF5 shared message version 1 is not read: the format specification and \
-             libhdf5 disagree on where its address is"
-                .into(),
-        )),
-        (2, 0 | 2) | (3, 2) => committed(),
+        (1, _) => committed(V1_FIXED_BYTES + usize::from(length_size)),
+        (2, 0 | 2) | (3, 2) => committed(2),
         (3, 1) => {
             let id = record
                 .get(2..2 + SOHM_HEAP_ID_BYTES)
@@ -209,7 +212,7 @@ pub(crate) fn resolve<S: ByteSource + ?Sized>(
     let name = message_name(msg_type);
     let mut record = Cow::Borrowed(record);
     for _ in 0..MAX_HOPS {
-        match decode_record(&record, probe.offset_size)? {
+        match decode_record(&record, probe.offset_size, probe.length_size)? {
             Location::Heap(id) => return sohm_message(source, probe, msg_type, &id),
             Location::Committed(address) => {
                 let header = probe.header(source, address)?;
@@ -409,35 +412,56 @@ mod tests {
         // Version 2 type 2 is what libhdf5 writes; see `decode_record`.
         for (version, kind) in [(2u8, 0u8), (2, 2), (3, 2)] {
             assert_eq!(
-                decode_record(&record(version, kind, &address), 8).unwrap(),
+                decode_record(&record(version, kind, &address), 8, 8).unwrap(),
                 Location::Committed(0x1234),
                 "version {version}"
             );
         }
         // At a 4-byte offset size.
         assert_eq!(
-            decode_record(&record(2, 0, &[7, 0, 0, 0]), 4).unwrap(),
+            decode_record(&record(2, 0, &[7, 0, 0, 0]), 4, 8).unwrap(),
             Location::Committed(7)
         );
+    }
+
+    /// Version 1 puts the address after six reserved bytes and a link name
+    /// offset of "Size of Lengths" bytes, and any type byte names a committed
+    /// message (specification 4.0; libhdf5 `H5O__shared_decode`).
+    #[test]
+    fn a_version_1_record_names_its_object_header_past_the_name_offset() {
+        for (kind, offset_size, length_size) in [(0u8, 8u8, 8u8), (1, 8, 4), (0, 4, 8), (2, 4, 4)] {
+            let mut rest = vec![0xaa; 6 + usize::from(length_size)];
+            rest.extend_from_slice(&0x1234u64.to_le_bytes()[..usize::from(offset_size)]);
+            assert_eq!(
+                decode_record(&record(1, kind, &rest), offset_size, length_size).unwrap(),
+                Location::Committed(0x1234),
+                "type {kind}, offsets {offset_size}, lengths {length_size}"
+            );
+        }
+        // One byte short of its address.
+        let short = record(1, 0, &[0; 6 + 8 + 7]);
+        assert!(matches!(
+            decode_record(&short, 8, 8),
+            Err(FieldglassError::Parse(_))
+        ));
     }
 
     #[test]
     fn a_heap_record_names_its_heap_id() {
         let id = [1, 2, 3, 4, 5, 6, 7, 8];
         assert_eq!(
-            decode_record(&record(3, 1, &id), 8).unwrap(),
+            decode_record(&record(3, 1, &id), 8, 8).unwrap(),
             Location::Heap(id)
         );
     }
 
-    /// Versions 1 to 3 are defined: 0 is damage, 4 and above may be a newer
-    /// edition's, and version 1 is refused as unsupported (see
-    /// [`decode_record`]).
+    /// Versions 1 to 3 are defined: 0 is damage, and 4 and above may be a
+    /// newer edition's.
     #[test]
     fn a_record_version_follows_the_specification() {
         let rest = [0u8; 14];
-        for (version, damaged) in [(0u8, true), (1, false), (4, false), (255, false)] {
-            let err = decode_record(&record(version, 0, &rest), 8).unwrap_err();
+        for (version, damaged) in [(0u8, true), (4, false), (255, false)] {
+            let err = decode_record(&record(version, 0, &rest), 8, 8).unwrap_err();
             assert_eq!(
                 matches!(err, FieldglassError::Parse(_)),
                 damaged,
@@ -464,7 +488,7 @@ mod tests {
     fn a_record_type_outside_its_version_is_damage() {
         let rest = [1u8; 8];
         for (version, kind) in [(2u8, 1u8), (2, 3), (3, 0), (3, 3), (3, 4), (3, 255)] {
-            let err = decode_record(&record(version, kind, &rest), 8).unwrap_err();
+            let err = decode_record(&record(version, kind, &rest), 8, 8).unwrap_err();
             assert!(
                 matches!(err, FieldglassError::Parse(_)),
                 "{version}/{kind}: {err:?}"
@@ -577,7 +601,7 @@ mod tests {
             record(2, 0, &[0xff; 8]),
             record(3, 2, &[0xff; 8]),
         ] {
-            let err = decode_record(&bad, 8).unwrap_err();
+            let err = decode_record(&bad, 8, 8).unwrap_err();
             assert!(matches!(err, FieldglassError::Parse(_)), "{bad:?}: {err:?}");
         }
     }

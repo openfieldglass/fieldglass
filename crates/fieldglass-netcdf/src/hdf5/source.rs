@@ -332,12 +332,23 @@ pub(crate) struct ClaimedRanges {
     /// Start → end (exclusive) and store kind of every range past the inline
     /// ones.
     ranges: std::collections::BTreeMap<u64, (u64, Option<&'static str>)>,
+    /// Bytes of shared header messages the traversal's attributes have read
+    /// through (#2290). They are not file ranges to claim, as sharing is
+    /// many records naming one message, but they are what the traversal
+    /// read, and held to one budget across it as its ranges are.
+    shared_bytes: u64,
 }
 
 /// Ranges [`ClaimedRanges`] holds before it allocates.
 const CLAIMS_INLINE: usize = 4;
 
 impl ClaimedRanges {
+    /// The bytes of shared messages this traversal has read through, for
+    /// the attribute reader to charge (#2290).
+    pub(crate) fn shared_bytes(&mut self) -> &mut u64 {
+        &mut self.shared_bytes
+    }
+
     /// Claim `len` bytes at `start` for `what`, refusing them if they overlap
     /// any range already claimed. An empty range claims its one address, so a
     /// zero-length block named twice is still caught.

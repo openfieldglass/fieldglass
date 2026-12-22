@@ -119,6 +119,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_committed_datatype_latest.h5"),
     ),
     (
+        "hdf5_committed_datatype_v1.h5",
+        include_bytes!("fixtures/hdf5_committed_datatype_v1.h5"),
+    ),
+    (
         "hdf5_conflicting_chunk_records.h5",
         include_bytes!("fixtures/hdf5_conflicting_chunk_records.h5"),
     ),
@@ -217,6 +221,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "hdf5_shared_attribute_storage.h5",
         include_bytes!("fixtures/hdf5_shared_attribute_storage.h5"),
+    ),
+    (
+        "hdf5_shared_budget.h5",
+        include_bytes!("fixtures/hdf5_shared_budget.h5"),
     ),
     (
         "hdf5_shared_chunk_records.h5",

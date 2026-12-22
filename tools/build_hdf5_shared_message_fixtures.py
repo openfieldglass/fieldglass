@@ -15,10 +15,25 @@ itself, so a dataset with a committed datatype failed the whole file.
   shared datatype as attribute message version 2, with flag bit 0 set.
   ``pair_t`` is a committed compound type and ``pairs`` a dataset of it, which
   the reader leaves out for its compound type, read through the record.
+* ``hdf5_committed_datatype_v1.h5``: the earliest file with the record of
+  ``committed``'s datatype rewritten as a version-1 Shared Message record,
+  which libhdf5 1.4.5 to 1.6.2 wrote and no current libhdf5 does: version,
+  type, six reserved bytes, a link name offset of "Size of Lengths" bytes and
+  then the address (specification 4.0, IV.A.2). The record is 24 bytes
+  where version 2's is 16 with padding, so it takes the room of the fill
+  value message after it, whose 8-byte remainder becomes a null message.
+  h5py reads ``committed`` through it, as it reads every other object.
 * ``hdf5_committed_datatype_latest.h5``: the same with ``libver="latest"``
   (version-2 object headers, attribute message version 3), and ten more
   attributes ``a0`` to ``a9`` of the committed type on ``committed``, which
   move its attributes into dense storage.
+* ``hdf5_shared_budget.h5``: earliest file format. ``big_t`` is a committed
+  compound type of 500 ``<f8`` members, whose datatype message is about
+  30 KB, and ``d0`` to ``d7`` are ``<f4`` datasets of ``arange(3)``, each
+  with 100 attributes ``a000`` to ``a099`` of type ``big_t`` and a null
+  dataspace. Each attribute's record names the one message, so the 70 KB
+  file has 24 MB of attribute datatypes to read through, more than one
+  listing's budget for shared messages.
 * ``hdf5_sohm.h5``: a file whose creation property list turns on one SOHM
   index for every shareable message type (dataspace, datatype, fill value,
   filter pipeline, attribute) at a minimum size of 1 byte. h5py has no API for
@@ -53,7 +68,10 @@ from h5py import h5f, h5p
 FIXTURES = Path("crates/fieldglass-netcdf/tests/fixtures")
 COMMITTED = FIXTURES / "hdf5_committed_datatype.h5"
 COMMITTED_LATEST = FIXTURES / "hdf5_committed_datatype_latest.h5"
+COMMITTED_V1 = FIXTURES / "hdf5_committed_datatype_v1.h5"
 SOHM = FIXTURES / "hdf5_sohm.h5"
+SHARED_BUDGET = FIXTURES / "hdf5_shared_budget.h5"
+BIG_T = np.dtype([(f"member_{i:04d}", "<f8") for i in range(500)])
 
 # H5O_SHMESG_ALL_FLAG: dataspace, datatype, fill value, pipeline and
 # attribute, each `1 << message type` as libhdf5's public header defines it.
@@ -90,6 +108,64 @@ def check_committed(path: Path, dense: bool) -> None:
         assert d.attrs["units"] == "m"
         if dense:
             assert [d.attrs[f"a{k}"] for k in range(10)] == list(range(10))
+
+
+def write_v1_record(source: Path, path: Path) -> None:
+    """Rewrite ``committed``'s datatype record in ``source`` as version 1."""
+    data = bytearray(source.read_bytes())
+    name = b"committed_attr\0"
+    # The root attribute's record names ``mytype`` as ``committed``'s does.
+    at = data.index(name) + len(name)
+    record = bytes(data[at : at + 10])
+    assert record[:2] == bytes([2, 2]), record.hex()
+    address = record[2:10]
+    # Datatype message, 16 bytes, constant and shared, then the fill value
+    # message of 8 bytes after it.
+    old_head = bytes([3, 0, 16, 0, 3, 0, 0, 0]) + record + bytes(6)
+    start = data.index(old_head)
+    assert data.count(old_head) == 1
+    fill = start + len(old_head)
+    assert data[fill : fill + 4] == bytes([5, 0, 8, 0]), data[fill : fill + 8].hex()
+    end = fill + 16
+    new = (
+        bytes([3, 0, 24, 0, 3, 0, 0, 0])
+        + bytes([1, 0])
+        + bytes(6)
+        + bytes(8)  # link name offset, unused
+        + address
+        + bytes([0, 0, 0, 0, 0, 0, 0, 0])  # null message, no body
+    )
+    assert len(new) == end - start
+    data[start:end] = new
+    path.write_bytes(bytes(data))
+
+
+def check_v1(path: Path) -> None:
+    with h5py.File(path, "r") as f:
+        d = f["committed"]
+        assert d.id.get_type().committed()
+        assert d[()].tolist() == [[0, 1, 2], [3, 4, 5]]
+        assert d.attrs["scale"] == np.float32(2.5)
+        assert f["plain"][()].tolist() == [0, 1, 2, 3]
+
+
+def write_shared_budget(path: Path) -> None:
+    with h5py.File(path, "w", libver="earliest") as f:
+        f["big_t"] = BIG_T
+        for i in range(8):
+            d = f.create_dataset(f"d{i}", data=np.arange(3, dtype="<f4"))
+            for k in range(100):
+                d.attrs.create(f"a{k:03d}", data=h5py.Empty(BIG_T), dtype=f["big_t"])
+
+
+def check_shared_budget(path: Path) -> None:
+    with h5py.File(path, "r") as f:
+        for i in range(8):
+            d = f[f"d{i}"]
+            assert d[()].tolist() == [0, 1, 2]
+            assert len(d.attrs) == 100
+            assert d.attrs.get_id("a099").get_type().committed()
+            assert isinstance(d.attrs["a099"], h5py.Empty)
 
 
 def hdf5_library() -> ctypes.CDLL:
@@ -162,11 +238,15 @@ def check_sohm(path: Path) -> None:
 def main() -> None:
     write_committed(COMMITTED, "earliest", dense=False)
     check_committed(COMMITTED, dense=False)
+    write_v1_record(COMMITTED, COMMITTED_V1)
+    check_v1(COMMITTED_V1)
     write_committed(COMMITTED_LATEST, "latest", dense=True)
     check_committed(COMMITTED_LATEST, dense=True)
     write_sohm(SOHM)
     check_sohm(SOHM)
-    for path in (COMMITTED, COMMITTED_LATEST, SOHM):
+    write_shared_budget(SHARED_BUDGET)
+    check_shared_budget(SHARED_BUDGET)
+    for path in (COMMITTED, COMMITTED_V1, COMMITTED_LATEST, SOHM, SHARED_BUDGET):
         print(f"wrote {path} ({path.stat().st_size} bytes)")
 
 

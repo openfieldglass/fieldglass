@@ -832,19 +832,20 @@ pub(crate) struct Bodies {
     /// through (#2290), with its name when that was read, and why. Taken by
     /// [`Self::parse`].
     unshared: Vec<(Option<String>, Refusal)>,
-    /// Bytes of shared messages read through for this object, against
-    /// [`SHARED_BYTES`].
-    shared_bytes: u64,
 }
 
-/// What [`charge_metadata`] counts for the shared messages one object's
-/// attributes read through (#2290), against `MAX_METADATA_BYTES`.
+/// What [`charge_metadata`] counts for the shared messages the attributes of
+/// one listing read through (#2290), against `MAX_METADATA_BYTES`. The count
+/// is kept in the listing's [`ClaimedRanges`], so it spans every object the
+/// listing reads.
 ///
 /// Many attributes may share one message, which is what sharing is for, so
-/// the message is read once for each, and a header of many small records
+/// the message is read once for each, and a file of many small records
 /// naming one large message would otherwise cost that message's size per
-/// record. Past the cap the rest are named as not read, without a read.
-const SHARED_BYTES: &str = "bytes of HDF5 shared messages one object's attributes read";
+/// record: 25,000 attributes of one 60 KB committed type are 1.5 GB to read
+/// and parse from a 1.4 MB file. Past the cap the rest are named as not
+/// read, without a read.
+const SHARED_BYTES: &str = "bytes of HDF5 shared messages one listing's attributes read";
 
 impl Bodies {
     /// The attributes these messages hold, as [`parse_bodies`] lists them,
@@ -1142,12 +1143,12 @@ pub(crate) fn message_bodies_in<S: ByteSource + ?Sized>(
                 probe,
                 MSG_ATTRIBUTE,
                 &message.body,
-                &mut bodies.shared_bytes,
+                file.shared_bytes(),
             )
         } else {
             Ok(message.body.clone())
         };
-        bodies.add(source, probe, body)?;
+        bodies.add(source, probe, body, file.shared_bytes())?;
     }
     if let Some(msg) = header
         .messages
@@ -1244,17 +1245,17 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
                 .ok_or_else(|| {
                     FieldglassError::Parse("attribute record too small for a heap ID".into())
                 })?;
-            let body = charged(&mut out.shared_bytes, || {
+            let body = charged(reads.listing().shared_bytes(), || {
                 shared::sohm_message(source, probe, MSG_ATTRIBUTE, id)
             });
-            out.add(source, probe, body)?;
+            out.add(source, probe, body, reads.listing().shared_bytes())?;
             continue;
         }
         // An attribute past the heap-object cap is skipped, not the file
         // refused over it (#997), and counted so the listing can say an
         // attribute is missing (#1569). Its name is in the message not read.
         match heap.object_or_cap(source, id, &mut reads)? {
-            Ok(message) => out.add(source, probe, Ok(message))?,
+            Ok(message) => out.add(source, probe, Ok(message), reads.listing().shared_bytes())?,
             Err(cap) => out.past_cap.push(cap),
         }
     }
@@ -1262,9 +1263,9 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
 }
 
 /// The message the Shared Message record `record` names, of type `msg_type`,
-/// or why it was not read (#2290): a record version this build does not read
-/// is a version refusal, as a datatype's is. Charged to `budget` by
-/// [`charged`].
+/// or why it was not read (#2290): a newer record version is a version
+/// refusal, as a datatype's is, and version 0 is damage to the record.
+/// Charged to `budget` by [`charged`].
 fn read_through<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
@@ -1272,8 +1273,12 @@ fn read_through<S: ByteSource + ?Sized>(
     record: &[u8],
     budget: &mut u64,
 ) -> Result<Vec<u8>, NotRead> {
-    if let Some(err) = shared::version_error(record) {
-        return Err(NotRead::Version(err));
+    // A newer version is one this build does not read; version 0 is not a
+    // version, so the record is damaged, as any other damage to it is.
+    match shared::version_error(record) {
+        Some(err @ FieldglassError::Parse(_)) => return Err(NotRead::Shared(err)),
+        Some(err) => return Err(NotRead::Version(err)),
+        None => {}
     }
     charged(budget, || shared::resolve(source, probe, msg_type, record))
 }
@@ -1302,17 +1307,18 @@ fn charged(
 impl Bodies {
     /// Keep one attribute message, `body`, with any datatype or dataspace it
     /// shares read in ([`inline_shared_parts`]), or name it as left out
-    /// for a shared message that could not be read. Fails only for a failed
-    /// read of the source.
+    /// for a shared message that could not be read. What it reads in is
+    /// charged to `budget`. Fails only for a failed read of the source.
     fn add<S: ByteSource + ?Sized>(
         &mut self,
         source: &S,
         probe: &Hdf5Probe,
         body: Result<Vec<u8>, NotRead>,
+        budget: &mut u64,
     ) -> Result<(), FieldglassError> {
         let (name, why) = match body
             .map_err(|why| Box::new((None, why)))
-            .and_then(|body| inline_shared_parts(source, probe, body, &mut self.shared_bytes))
+            .and_then(|body| inline_shared_parts(source, probe, body, budget))
         {
             Ok(body) => {
                 self.messages.push(body);

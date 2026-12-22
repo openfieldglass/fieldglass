@@ -38,9 +38,9 @@ pub(crate) const MSG_FLAG_SHARED: u8 = 0x02;
 /// fill value, datatype, filter pipeline and attribute.
 const SHAREABLE_TYPES: [u16; 6] = [0x0001, 0x0003, 0x0004, 0x0005, 0x000B, 0x000C];
 
-/// The highest message type the format specification defines (File Space
-/// Info).
-const LAST_DEFINED_TYPE: u16 = 0x0017;
+/// The highest message type the format specification defines (Metadata
+/// Cache Image, specification 4.0, IV.A.3.y).
+const LAST_DEFINED_TYPE: u16 = 0x0018;
 
 /// Version-2 object-header chunk-0 signature.
 const OHDR_SIGNATURE: &[u8; 4] = b"OHDR";
@@ -812,14 +812,16 @@ mod tests {
     #[test]
     fn the_shared_flag_is_refused_on_a_type_never_shared() {
         for msg_type in [
-            0x0001u16, 0x0003, 0x0004, 0x0005, 0x000B, 0x000C, 0x0018, 0x00ff,
+            0x0001u16, 0x0003, 0x0004, 0x0005, 0x000B, 0x000C, 0x0019, 0x00ff,
         ] {
             assert!(
                 walks_v1_chunk0_messages_flagged(&[(msg_type, MSG_FLAG_SHARED)]).is_ok(),
                 "{msg_type:#x}"
             );
         }
-        for msg_type in [0x0000u16, 0x0002, 0x0006, 0x0008, 0x0011, 0x0015, 0x0017] {
+        for msg_type in [
+            0x0000u16, 0x0002, 0x0006, 0x0008, 0x0011, 0x0015, 0x0017, 0x0018,
+        ] {
             let err = walks_v1_chunk0_messages_flagged(&[(msg_type, MSG_FLAG_SHARED | 0x01)])
                 .unwrap_err();
             assert!(
