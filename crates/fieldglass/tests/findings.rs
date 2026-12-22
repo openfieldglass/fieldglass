@@ -372,15 +372,20 @@ fn findings_of_caps_a_source_that_returns_too_many() {
     assert_eq!(last.message(), format!("fault {}", FINDINGS_PER_RULE - 1));
 }
 
-/// A message the GRIB2 reader does not read, a HEALPix ordering Code Table
-/// 3.12 leaves to local use, between two it does: `validate_grib2` steps
-/// over it with no finding and validates the messages around it, where a
-/// session refuses the file as unsupported (#2266).
+/// A HEALPix message whose ordering Code Table 3.12 leaves to local use,
+/// between two messages that break rules. A session opens the file and lists
+/// all three (#2279); `validate_grib2` gives the HEALPix message no finding,
+/// since it breaks no rule, and validates the messages around it, which are
+/// entries 0 and 2.
 #[test]
-fn validate_grib2_steps_over_a_message_the_build_does_not_read() {
+fn validate_grib2_reads_a_message_whose_healpix_ordering_is_not_read() {
     let bytes =
         include_bytes!("../../fieldglass-grib2/tests/validator_fixtures/unread_between.grib2");
-    let err = Session::open(bytes.to_vec()).expect_err("unsupported");
+    let session = Session::open(bytes.to_vec()).expect("opens");
+    assert_eq!(session.count(), 3);
+    let err = session
+        .decode(1, &fieldglass::DecodeOptions::default())
+        .expect_err("not drawn");
     assert_eq!(err.code(), "unsupported", "{err}");
     let found = fieldglass::validate_grib2(bytes.to_vec()).expect("never an error today");
     let seen: Vec<(String, Severity, Option<u32>)> = found
@@ -397,11 +402,11 @@ fn validate_grib2_steps_over_a_message_the_build_does_not_read() {
         seen,
         vec![
             ("grib2.data.count".to_string(), Severity::Repaired, Some(0)),
-            ("grib2.data.count".to_string(), Severity::Repaired, Some(1)),
+            ("grib2.data.count".to_string(), Severity::Repaired, Some(2)),
             (
                 "grib2.grid.point-count".to_string(),
                 Severity::Fatal,
-                Some(1)
+                Some(2)
             ),
         ],
         "{found:#?}"

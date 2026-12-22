@@ -1509,8 +1509,9 @@ Three of them test the validating scan rather than one rule (#2266, #2268):
   octet 41) 200, which Code Table 3.12 reserves for local use, between a
   `rotated_latlon_surface.grib2` with §5 stating 495 values and one with §3
   stating 495 points. eccodes reads all three messages (exit 0, the
-  ordering "Unknown code table entry"). The reader does not read the
-  HEALPix message and steps over it with no finding.
+  ordering "Unknown code table entry"). The reader reads all three too, and
+  refuses only to place the HEALPix grid (#2279); before that it stepped over
+  the HEALPix message with no finding.
 - `section_1_length_short.grib2`: `rotated_latlon_surface.grib2` with §1's
   length 3. eccodes dumps `section1Length = 3` at §1 octets 1-4 and then
   aborts.
