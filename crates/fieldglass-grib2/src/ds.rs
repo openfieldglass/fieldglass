@@ -399,6 +399,51 @@ fn decode_complex_spatial_diff(
         return Ok(constant);
     }
 
+    let mut reader = BitReader::new(ds_payload);
+    let descriptors = read_spd_descriptors(&mut reader, t, tables)?;
+    let mut vals = decode_complex_groups(
+        &mut reader,
+        ds_payload,
+        descriptors.groups_at,
+        &t.complex,
+        present_count,
+        tables,
+    )?;
+
+    // Reverse the differencing. Missing slots take no part: the seeds land on
+    // the first `order` present slots and each later present value recurses on
+    // the nearest present values before it, mirroring eccodes' post-process. A
+    // field with fewer present points than `order` just seeds what exists. The
+    // arithmetic wraps, as eccodes' does, so a malformed descriptor cannot
+    // overflow and panic.
+    let order = usize::from(descriptors.order);
+    apply_spd_inverse_skipping_missing(&mut vals, &descriptors.seeds[..order], descriptors.bias)?;
+
+    complex_scaled_to_values(&t.complex, vals, bitmap, expected_count)
+}
+
+/// The spatial-differencing extra descriptors of a 5.3 §7, which come ahead
+/// of its group blocks: the first `order` original scaled values, the overall
+/// minimum difference, and the byte of §7 where the group references start.
+struct SpdDescriptors {
+    /// Code Table 5.6: 1 or 2.
+    order: u8,
+    /// The first `order` original scaled values; the second is 0 at order 1.
+    seeds: [i64; 2],
+    /// The overall minimum difference, added back at every step.
+    bias: i64,
+    /// The byte of §7 the group references start at.
+    groups_at: usize,
+}
+
+/// Check a 5.3 §5's three code-table fields and its descriptor width, and
+/// read §7's extra descriptors with `reader`, which stands at the start of
+/// §7 and is left at the start of the group references.
+fn read_spd_descriptors(
+    reader: &mut BitReader,
+    t: &ComplexSpatialDiffTemplate,
+    tables: Tables,
+) -> Result<SpdDescriptors, FieldglassError> {
     // Code Table 5.6 defines first (1) and second (2) order, both decoded.
     // Anything else is reserved or missing, which is damage, or local use,
     // which is not read here (#1061). The order is checked with the two
@@ -424,8 +469,6 @@ fn decode_complex_spatial_diff(
     }
     let descriptor_bits = octets * 8;
 
-    let mut reader = BitReader::new(ds_payload);
-
     // Spatial-differencing extra descriptors, ahead of the group blocks: the
     // first `order` original scaled values (unsigned), then the overall
     // minimum difference (sign-magnitude). Each occupies `descriptor_bits`,
@@ -440,25 +483,12 @@ fn decode_complex_spatial_diff(
 
     // The group blocks start after the `order + 1` whole-octet descriptors.
     let groups_at = (usize::from(order) + 1) * usize::from(octets);
-    let mut vals = decode_complex_groups(
-        &mut reader,
-        ds_payload,
+    Ok(SpdDescriptors {
+        order,
+        seeds: [ival1, ival2],
+        bias,
         groups_at,
-        &t.complex,
-        present_count,
-        tables,
-    )?;
-
-    // Reverse the differencing. Missing slots take no part: the seeds land on
-    // the first `order` present slots and each later present value recurses on
-    // the nearest present values before it, mirroring eccodes' post-process. A
-    // field with fewer present points than `order` just seeds what exists. The
-    // arithmetic wraps, as eccodes' does, so a malformed descriptor cannot
-    // overflow and panic.
-    let seeds = [ival1, ival2];
-    apply_spd_inverse_skipping_missing(&mut vals, &seeds[..order as usize], bias)?;
-
-    complex_scaled_to_values(&t.complex, vals, bitmap, expected_count)
+    })
 }
 
 /// Check the code-table fields of a complex-packed §5: group splitting
@@ -554,7 +584,14 @@ fn decode_complex_groups(
     tables: Tables,
 ) -> Result<Vec<Option<i64>>, FieldglassError> {
     check_complex_code_tables(t, None, tables)?;
-    let layout = ComplexGroupLayout {
+    let layout = complex_group_layout(t);
+    check_complex_groups(ds_payload, groups_at, &layout, present_count)?;
+    expand_complex_groups(reader, &layout, present_count)
+}
+
+/// The group table a complex-packed §5 describes.
+fn complex_group_layout(t: &ComplexPackingTemplate) -> ComplexGroupLayout {
+    ComplexGroupLayout {
         num_groups: t.num_groups,
         reference_bits: t.bits_per_value,
         width_bits: t.group_width_bits,
@@ -564,9 +601,7 @@ fn decode_complex_groups(
         length_increment: t.group_length_increment,
         length_last: t.group_length_last,
         missing_value_management: t.missing_value_management,
-    };
-    check_complex_groups(ds_payload, groups_at, &layout, present_count)?;
-    expand_complex_groups(reader, &layout, present_count)
+    }
 }
 
 /// Refuse a complex-packing §7 that cannot fill what its §5 states, before
@@ -671,6 +706,163 @@ fn check_complex_groups(
         .citing(&crate::rules::DATA_VALUES));
     }
     Ok(())
+}
+
+/// Whether [`decode_values`] decodes a field packed by complex packing
+/// (template 5.2) or complex packing with spatial differencing (5.3), found
+/// without expanding its groups: `Ok(true)` exactly when that decode returns
+/// its values, and `Ok(false)` when it refuses them, or for any other
+/// template.
+///
+/// What [`Grib2Reader::validate`](crate::Grib2Reader::validate) checks a
+/// complex field by (#2314). Every condition those decoders refuse is in the
+/// field's §5 and the group structure §7 states: the bit map against the
+/// point count, the three code tables (5.4, 5.5, 5.6), 5.3's extra
+/// descriptors, and then what [`check_complex_groups`] and
+/// [`expand_complex_groups`] refuse, which [`complex_groups_expand`] checks
+/// in one pass over the group widths and lengths (the first refuses
+/// nothing the second does not). Nothing after the groups
+/// can refuse: the inverse spatial differencing refuses only an order above
+/// 3, which Code Table 5.6 has already ruled out, and its arithmetic wraps,
+/// as eccodes' does, so no value it rebuilds is checked; the expanded values
+/// are as many as the present points, as the bit map needs. So the work is
+/// one step for each group, and none for each point.
+///
+/// Checks for cancellation as the decode does, once at the start, and then
+/// every [`STRIDE`](fieldglass_core::cancel::STRIDE) groups.
+///
+/// # Errors
+///
+/// [`FieldglassError::Canceled`], and nothing else.
+pub(crate) fn complex_structure_holds(
+    ds_payload: &[u8],
+    template: &DataRepresentationTemplate,
+    bitmap: Option<&[bool]>,
+    expected_count: usize,
+    tables: Tables,
+) -> Result<bool, FieldglassError> {
+    let (t, spd) = match template {
+        DataRepresentationTemplate::Complex(t) => (t, None),
+        DataRepresentationTemplate::ComplexSpatialDiff(t) => (&t.complex, Some(t)),
+        _ => return Ok(false),
+    };
+    fieldglass_core::cancel::check()?;
+    let Ok(present_count) = check_bitmap_present_count(bitmap, expected_count) else {
+        return Ok(false);
+    };
+    // The constant field of no groups, which both decoders take before any
+    // other check.
+    if t.num_groups == 0 {
+        return Ok(true);
+    }
+    let groups_at = match spd {
+        None => 0,
+        Some(spd) => match read_spd_descriptors(&mut BitReader::new(ds_payload), spd, tables) {
+            Ok(descriptors) => descriptors.groups_at,
+            Err(_) => return Ok(false),
+        },
+    };
+    if check_complex_code_tables(t, None, tables).is_err() {
+        return Ok(false);
+    }
+    complex_groups_expand(
+        ds_payload,
+        groups_at,
+        &complex_group_layout(t),
+        present_count,
+    )
+}
+
+/// Whether [`expand_complex_groups`] expands `layout`'s groups from
+/// `ds_payload` to `present_count` values, with its reader at byte
+/// `groups_at`: each condition it refuses, checked without storing a table
+/// or reading an offset.
+///
+/// Those are: a field over 32 bits; no groups, or more than the present
+/// points; a reference, width or length block that runs past §7; a group
+/// length that overflows `usize`, or lengths whose sum overflows it or is
+/// not `present_count`; a group wider than 32 bits; and offsets that run past
+/// §7. One pass over the width and length blocks, which checks for
+/// cancellation every [`STRIDE`](fieldglass_core::cancel::STRIDE) groups.
+fn complex_groups_expand(
+    ds_payload: &[u8],
+    groups_at: usize,
+    layout: &ComplexGroupLayout,
+    present_count: usize,
+) -> Result<bool, FieldglassError> {
+    let (reference_bits, width_bits, length_bits) =
+        (layout.reference_bits, layout.width_bits, layout.length_bits);
+    if reference_bits > 32 || width_bits > 32 || length_bits > 32 {
+        return Ok(false);
+    }
+    let num_groups = layout.num_groups as usize;
+    if num_groups == 0 || num_groups > present_count {
+        return Ok(false);
+    }
+    let held = (ds_payload.len() as u64).saturating_mul(8);
+    // The blocks in the order the kernel reads them, each from the octet
+    // after the last. Each starts where the one before it ends or later, so
+    // §7 holds every one of them exactly when it holds the end of the
+    // offsets, the last.
+    let span = |bits: u8| (num_groups as u64).saturating_mul(u64::from(bits));
+    let octet = |bit: u64| bit.div_ceil(8).saturating_mul(8);
+    let widths_at = octet(
+        (groups_at as u64)
+            .saturating_mul(8)
+            .saturating_add(span(reference_bits)),
+    );
+    let lengths_at = octet(widths_at.saturating_add(span(width_bits)));
+    let mut offsets_end = octet(lengths_at.saturating_add(span(length_bits)));
+    // A block of 0-bit fields reads no byte, so it may start past §7.
+    let from = |bit: u64| {
+        usize::try_from(bit / 8)
+            .ok()
+            .and_then(|at| ds_payload.get(at..))
+            .unwrap_or(&[])
+    };
+    let mut widths = BitReader::new(from(widths_at));
+    let mut lengths = BitReader::new(from(lengths_at));
+    // A field of 0 bits is 0 without a call, which is most of the work in a
+    // table that takes no bytes.
+    let read = |reader: &mut BitReader, bits: u8| {
+        if bits == 0 {
+            Ok(0)
+        } else {
+            reader.read_bits(bits)
+        }
+    };
+    let mut sum = Some(0usize);
+    let mut too_wide = false;
+    for g in 0..num_groups {
+        if g > 0 {
+            fieldglass_core::cancel::check_every(g)?;
+        }
+        let (Ok(width), Ok(stored)) = (
+            read(&mut widths, width_bits),
+            read(&mut lengths, length_bits),
+        ) else {
+            return Ok(false);
+        };
+        let width = u64::from(layout.width_reference) + u64::from(width);
+        // Every stored length is scaled, the last one's too, before the last
+        // group's is replaced by its true length.
+        let Some(length) = (stored as usize)
+            .checked_mul(usize::from(layout.length_increment))
+            .and_then(|scaled| scaled.checked_add(layout.length_reference as usize))
+        else {
+            return Ok(false);
+        };
+        let length = if g + 1 == num_groups {
+            layout.length_last as usize
+        } else {
+            length
+        };
+        sum = sum.and_then(|sum| sum.checked_add(length));
+        // A group 0 bits wide stores no offsets, whatever its length.
+        too_wide |= width > 32;
+        offsets_end = offsets_end.saturating_add((length as u64).saturating_mul(width));
+    }
+    Ok(!too_wide && sum == Some(present_count) && offsets_end <= held)
 }
 
 /// Decode IEEE floating-point packing (template 5.4). Each present grid point
@@ -3229,6 +3421,233 @@ mod tests {
         let mut out = extras.to_vec();
         out.extend(pack_blocks(blocks));
         out
+    }
+
+    /// A small deterministic generator (xorshift64*), so the sweep below
+    /// needs no dependency and fails the same way every run.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+
+        /// A value in `0..n`.
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n.max(1)
+        }
+
+        fn chance(&mut self, in_n: u64) -> bool {
+            self.below(in_n) == 0
+        }
+    }
+
+    /// A complex-packed field (5.2, or 5.3 of order 1 or 2) whose groups
+    /// hold, then often one octet of §5 or §7 changed, so both outcomes are
+    /// common: its template, §7 payload, bit map and point count.
+    fn complex_case(
+        rng: &mut Rng,
+    ) -> (
+        DataRepresentationTemplate,
+        Vec<u8>,
+        Option<Vec<bool>>,
+        usize,
+    ) {
+        let present = rng.below(40) as usize;
+        let bitmap = rng.chance(3).then(|| {
+            let mut b = vec![true; present];
+            for _ in 0..rng.below(6) {
+                b.insert(rng.below(b.len() as u64 + 1) as usize, false);
+            }
+            b
+        });
+        // Now and then a bit map that does not cover the grid.
+        let expected = bitmap.as_ref().map_or(present, Vec::len) + usize::from(rng.chance(20));
+        let num_groups = (1 + rng.below(8) as usize).min(present.max(1));
+        // Split the present points into the groups' lengths.
+        let mut lengths = vec![0usize; num_groups];
+        for _ in 0..present {
+            lengths[rng.below(num_groups as u64) as usize] += 1;
+        }
+        let reference_bits = rng.below(9) as u8;
+        let widths: Vec<u32> = (0..num_groups).map(|_| rng.below(6) as u32).collect();
+        let width_bits = 3;
+        let length_reference = lengths[..num_groups - 1].iter().copied().min().unwrap_or(0);
+        let length_bits = 6;
+        let mut t = complex_template_base();
+        t.bits_per_value = reference_bits;
+        t.num_groups = num_groups as u32;
+        t.group_width_bits = width_bits;
+        t.group_length_bits = length_bits;
+        t.group_length_reference = length_reference as u32;
+        t.group_length_last = lengths[num_groups - 1] as u32;
+        t.missing_value_management = rng.below(3) as u8;
+        let mask = |bits: u8| ((1u64 << bits) - 1) as u32;
+        let refs: Vec<(u32, u8)> = (0..num_groups)
+            .map(|_| (rng.next() as u32 & mask(reference_bits), reference_bits))
+            .collect();
+        let width_block: Vec<(u32, u8)> = widths.iter().map(|&w| (w, width_bits)).collect();
+        let length_block: Vec<(u32, u8)> = lengths
+            .iter()
+            .map(|&l| ((l - length_reference.min(l)) as u32, length_bits))
+            .collect();
+        let offsets: Vec<(u32, u8)> = widths
+            .iter()
+            .zip(&lengths)
+            .flat_map(|(&w, &l)| (0..l).map(move |_| w))
+            .map(|w| (rng.next() as u32 & mask(w as u8), w as u8))
+            .collect();
+        let blocks: [&[(u32, u8)]; 4] = [&refs, &width_block, &length_block, &offsets];
+        let order = rng.below(3) as u8;
+        let (template, mut payload) = if order == 0 {
+            (DataRepresentationTemplate::Complex(t), pack_blocks(&blocks))
+        } else {
+            let octets = 1 + rng.below(2) as u8;
+            let extras: Vec<u8> = (0..(usize::from(order) + 1) * usize::from(octets))
+                .map(|_| rng.next() as u8)
+                .collect();
+            (spd_template(t, order, octets), pack_spd(&extras, &blocks))
+        };
+        let mut template = template;
+        // Up to two changes, about half the time: a §5 octet of the group
+        // table, or a byte of §7, or §7 cut short or grown.
+        let changes = [0, 0, 1, 2][rng.below(4) as usize];
+        for _ in 0..changes {
+            let complex = match &mut template {
+                DataRepresentationTemplate::Complex(t) => t,
+                DataRepresentationTemplate::ComplexSpatialDiff(t) => &mut t.complex,
+                _ => unreachable!(),
+            };
+            let v = rng.next();
+            match rng.below(15) {
+                0 => complex.num_groups = (v % 12) as u32,
+                1 => complex.bits_per_value = (v % 36) as u8,
+                2 => complex.group_width_bits = (v % 36) as u8,
+                3 => complex.group_length_bits = (v % 36) as u8,
+                4 => complex.group_width_reference = (v % 40) as u8,
+                5 => complex.group_length_reference = (v % 6) as u32,
+                6 => complex.group_length_increment = (v % 4) as u8,
+                7 => complex.group_length_last = (v % 12) as u32,
+                8 => complex.missing_value_management = (v % 4) as u8,
+                9 => complex.group_splitting_method = [0, 1, 2, 255][(v % 4) as usize],
+                10 => {
+                    if let DataRepresentationTemplate::ComplexSpatialDiff(t) = &mut template {
+                        t.spatial_diff_order = (v % 4) as u8;
+                    }
+                }
+                11 => {
+                    if let DataRepresentationTemplate::ComplexSpatialDiff(t) = &mut template {
+                        t.extra_descriptor_octets = (v % 6) as u8;
+                    }
+                }
+                12 => {
+                    let cut = (v as usize) % (payload.len() + 1);
+                    payload.truncate(payload.len() - cut.min(3));
+                }
+                13 if v.is_multiple_of(2) => {
+                    payload.resize(payload.len() + (v >> 8) as usize % 300, 0)
+                }
+                _ => {
+                    if payload.is_empty() || v.is_multiple_of(3) {
+                        payload.push(v as u8);
+                    } else {
+                        let at = (v as usize >> 8) % payload.len();
+                        payload[at] = (v >> 32) as u8;
+                    }
+                }
+            }
+        }
+        (template, payload, bitmap, expected)
+    }
+
+    /// The check of a complex field's groups that validation makes without
+    /// expanding them says exactly what the decode says (#2314): `true` when
+    /// the decode returns values, `false` when it refuses them. Over 20,000
+    /// fields of 5.2 and 5.3, half of them with one octet of §5 or §7
+    /// changed, both outcomes common.
+    #[test]
+    fn the_check_of_a_complex_fields_groups_agrees_with_its_decode() {
+        let mut rng = Rng(0x2314_2314_2314_2314);
+        let (mut held, mut refused) = (0, 0);
+        for case in 0..20_000 {
+            let (template, payload, bitmap, expected) = complex_case(&mut rng);
+            let decoded = super::decode_values(
+                &payload,
+                template.clone(),
+                bitmap.as_deref(),
+                expected,
+                Tables::KNOWN,
+            );
+            let checked = complex_structure_holds(
+                &payload,
+                &template,
+                bitmap.as_deref(),
+                expected,
+                Tables::KNOWN,
+            )
+            .expect("no cancel scope");
+            assert_eq!(
+                checked,
+                decoded.is_ok(),
+                "case {case}: {template:?}, §7 {payload:02x?}, bit map {bitmap:?}, \
+                 {expected} points: {decoded:?}"
+            );
+            if checked {
+                held += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        assert!(
+            held > 5_000 && refused > 2_000,
+            "{held} held, {refused} refused"
+        );
+    }
+
+    /// A group is at most 32 bits wide (FM 92 5.2, and the decode's limit),
+    /// whether it holds values or not: two groups of width reference 32,
+    /// the first stored 1 wider by a 1-bit width, so 33 bits wide or 32, at
+    /// length 0 or 1, the second 32 wide and 2 long (a field has no more
+    /// groups than points). The check and the
+    /// decode agree on each, and §7 holds every offset the field states.
+    #[test]
+    fn a_group_of_33_bits_is_refused_and_one_of_32_is_not() {
+        for first_length in [0, 1] {
+            for (first_width, holds) in [(32, true), (33, false)] {
+                let t = ComplexPackingTemplate {
+                    bits_per_value: 0,
+                    num_groups: 2,
+                    group_width_reference: 32,
+                    group_width_bits: 1,
+                    group_length_reference: first_length,
+                    group_length_last: 2,
+                    group_length_bits: 0,
+                    ..complex_template_base()
+                };
+                let template = DataRepresentationTemplate::Complex(t);
+                let points = first_length as usize + 2;
+                let mut payload = vec![if first_width == 33 { 0x80 } else { 0 }];
+                payload.extend_from_slice(&[0; 12]);
+                let decoded =
+                    super::decode_values(&payload, template.clone(), None, points, Tables::KNOWN);
+                let checked =
+                    complex_structure_holds(&payload, &template, None, points, Tables::KNOWN)
+                        .expect("no cancel scope");
+                let case = format!("width {first_width}, length {first_length}: {decoded:?}");
+                assert_eq!(checked, holds, "{case}");
+                assert_eq!(decoded.is_ok(), holds, "{case}");
+            }
+        }
+    }
+
+    /// Every other packing is left to its decode.
+    #[test]
+    fn only_complex_packing_is_checked_by_its_groups() {
+        let simple = simple_template(0.0, 0, 0, 8);
+        assert!(!complex_structure_holds(&[1, 2], &simple, None, 2, Tables::KNOWN).unwrap());
     }
 
     #[test]

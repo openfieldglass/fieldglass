@@ -369,14 +369,42 @@ fn j_consecutive(gds: &GridDefinitionSection) -> bool {
         .is_some_and(|sm| sm & SCAN_J_CONSECUTIVE != 0)
 }
 
-/// Whether a decode fills in the values of a constant field, which
+/// Whether a decode fills in the values of a field that
 /// [`Grib2Reader::validate`] checks without them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fill {
     /// Every field's values.
     Always,
-    /// Every field's but a constant one's.
-    NotConstant,
+    /// Only the values a check needs: none for a constant field, and none
+    /// for a complex-packed one (5.2, 5.3) whose groups hold, both of which
+    /// are [`Checked::WithoutValues`]. A complex field whose groups do not
+    /// hold is [`Checked::NeedsValues`], so that its refusal comes from its
+    /// decode, once the budget has room for that.
+    ForChecks,
+}
+
+/// What [`Grib2Reader::values_or_constant`] made of a field.
+#[derive(Debug)]
+enum Checked {
+    /// Its values.
+    Values(Vec<Option<f64>>),
+    /// Every check its decode makes passed, and its values were not filled
+    /// in.
+    WithoutValues,
+    /// A complex field whose groups do not hold: its decode refuses it, and
+    /// has not run.
+    NeedsValues,
+}
+
+/// What [`Grib2Reader::decode_any`] did with an entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Decoded {
+    /// Decoded it, to this many values.
+    Values(u64),
+    /// Checked it without filling in its values.
+    WithoutValues,
+    /// Left it for its decode, as [`Checked::NeedsValues`].
+    NeedsValues,
 }
 
 /// Refuse a grid that alternates its rows *and* stores columns.
@@ -585,7 +613,7 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// the scan and from the decode of each field.
     ///
     /// The decodes have a budget, so that a small file cannot make a
-    /// validation decode without end (#2267). The fields are decoded in turn
+    /// validation decode without end (#2267). The fields are checked in turn
     /// while the points they count add up to no more than 64 for each byte
     /// of `source`, or 67,108,864 when that is more, which is one field of
     /// the most a session decodes. A field counts at the larger of §3's
@@ -594,31 +622,42 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// those are more. So the field that takes the count past the budget can
     /// be one whose sections understate it, decoded whole. The first field
     /// that would take the count past the budget gets a
-    /// `fieldglass.grib2.validation-budget` finding at its §7, and neither
-    /// its values nor those of any field after it are decoded. Those fields
+    /// `fieldglass.grib2.validation-budget` finding at its §7, and from it
+    /// on no field's values are decoded or checked. Those fields
     /// still get the placement check a session makes before their values,
     /// and the scan has read every message's sections.
     ///
-    /// A constant field counts at nothing: one whose §5 gives its one value,
-    /// at 0 bits a value in simple, matrix, logarithmic, JPEG 2000, PNG or
-    /// CCSDS packing, or in no groups in complex or second-order packing. It
-    /// gets every check its decode makes, and its values are not filled in.
-    /// Those checks still unpack its bit map, one bit a point. A bit map in
-    /// the field's own §6 is paid for by its own bytes, at most 8 points a
-    /// byte, well inside the budget's 64. One that §6 indicator 254 reuses
-    /// from an earlier field is not, so a constant field with a reused bit
-    /// map counts at its points like any other. So does any field, constant
-    /// or not, count at least at the rows of its grid's list of points per
-    /// row, which every check of a reduced grid walks and which a §3 shared
-    /// by repeated fields does not pay for. Those are all the walks a check
-    /// makes over bytes that are not the field's own: §2 and §4's
-    /// coordinate values are not read, and no other grid template's checks
-    /// depend on its size. A field of one group 0 bits wide is not constant
-    /// either, and counts. So a file of mostly constant
-    /// fields is validated whole, but a file of many fields that are not
-    /// constant can reach the budget: 100 hours of GFS ice pellets on its
-    /// 0.25 degree grid, 1,038,240 points a field in about 230 bytes, stops
-    /// part-way through.
+    /// Two kinds of field are checked without filling in their values, and
+    /// count at the work that check does instead. A constant field counts at
+    /// nothing: one whose §5 gives its one value, at 0 bits a value in
+    /// simple, matrix, logarithmic, JPEG 2000, PNG or CCSDS packing, or in no
+    /// groups in complex or second-order packing. A field in complex packing
+    /// (5.2) or complex packing with spatial differencing (5.3) counts at its
+    /// number of groups, at most its points (#2314): its check reads each
+    /// group's width and length and nothing for each point, since a group 0
+    /// bits wide has nothing to unpack and every other group's offsets need
+    /// only fit §7. Nothing a complex field's decode refuses depends on its
+    /// values: the inverse spatial differencing refuses only an order Code
+    /// Table 5.6 does not define, which §5's check has refused already, so
+    /// it does not run. Either kind of field gets every check its decode
+    /// makes. A complex field whose groups do not hold is decoded, so that
+    /// it is refused as its decode refuses it, and counts at its points: it
+    /// is checked only while those fit the budget.
+    ///
+    /// Those checks still unpack a field's bit map, one bit a point. A bit
+    /// map in the field's own §6 is paid for by its own bytes, at most 8
+    /// points a byte, well inside the budget's 64. One that §6 indicator 254
+    /// reuses from an earlier field is not, so a field with a reused bit map
+    /// counts at its points like any other. So does any field count at least
+    /// at the rows of its grid's list of points per row, which every check of
+    /// a reduced grid walks and which a §3 shared by repeated fields does not
+    /// pay for. Those are all the walks a check makes over bytes that are not
+    /// the field's own: §2 and §4's coordinate values are not read, and no
+    /// other grid template's checks depend on its size. So a file of mostly
+    /// constant or complex-packed fields, as NCEP writes a forecast of one
+    /// parameter, is validated whole, while a file of many fields that do
+    /// decode, or of complex fields that state as many groups as points, can
+    /// reach the budget.
     ///
     /// The budget finding is not `fatal`, and a validation that gives it is
     /// incomplete: the list is clean only when it holds no `fatal` finding
@@ -662,6 +701,18 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// [`validate`](Self::validate), decoding values within `budget`
     /// points: a test's budget can be smaller than any file's.
     fn validate_within(source: S, budget: u64) -> Result<Vec<Finding>, FieldglassError> {
+        Self::validate_filling(source, budget, Fill::ForChecks)
+    }
+
+    /// [`validate_within`](Self::validate_within), filling in the values
+    /// `fill` says to: [`Fill::Always`] is a test's, which decodes every
+    /// field whole, to show that checking some without their values finds
+    /// the same.
+    fn validate_filling(
+        source: S,
+        budget: u64,
+        fill: Fill,
+    ) -> Result<Vec<Finding>, FieldglassError> {
         let mut store = FindingStore::default();
         let messages = scan_messages(&source, 0, &mut store, true)?;
         let reader = Self::with_findings(source, messages, store);
@@ -669,54 +720,85 @@ impl<S: ByteSource> Grib2Reader<S> {
         // budget stopped the decodes.
         let mut spent: u64 = 0;
         let mut stopped = false;
-        for index in 0..reader.messages.len() {
+        let count = reader.messages.len();
+        // Stop the decodes at entry `index`, which would count `more`.
+        let stop = |index: usize, spent: u64, more: u64| {
+            let msg = &reader.messages[index];
+            reader
+                .store()
+                .keep(budget_finding(msg, spent, more, budget, count - index));
+        };
+        // Keep a refusal, after the repairs its decode pushed, so in the
+        // order met; give back the error that stops the validation.
+        let refused = |e: FieldglassError| -> Result<(), FieldglassError> {
+            if rules::is_finding(&e) {
+                reader.store().keep(rules::refused(&e, &reader.source));
+            } else if is_transport(&e) {
+                return Err(e);
+            }
+            Ok(())
+        };
+        for index in 0..count {
             // Between fields, so a canceled validation stops even where no
             // decode runs, or where one is refused before its own first
             // check (#2267).
             fieldglass_core::cancel::check()?;
             let msg = &reader.messages[index];
+            let rows = listed_rows(msg);
             // A field counts at the work its checks and decode do over bytes
             // that are not its own. A constant field is checked without
-            // filling in its values, so it counts at nothing for them, unless
-            // its bit map is another field's. Every field's checks walk its
-            // grid's list of points per row, which a §3 shared by repeated
-            // fields does not pay for, so a field counts at its rows at least.
+            // filling in its values, so it counts at nothing for them, and a
+            // complex one whose groups hold at its groups, which its check
+            // steps through (#2314), unless its bit map is another field's.
+            // Every field's checks walk its grid's list of points per row,
+            // which a §3 shared by repeated fields does not pay for, so a
+            // field counts at its rows at least.
             let points = if reader.is_constant_grid_field(index) && !msg.reuses_a_bitmap() {
                 0
             } else {
                 stated_points(msg)
             };
-            let stated = points.max(listed_rows(msg));
-            if !stopped && spent.saturating_add(stated) > budget {
+            // Decoded or refused, a field counts at what its sections state,
+            // since a refusal can come after the values are unpacked.
+            let stated = points.max(rows);
+            let checked = match complex_groups(msg) {
+                Some(groups) if !msg.reuses_a_bitmap() => u64::from(groups).min(points).max(rows),
+                _ => stated,
+            };
+            if !stopped && spent.saturating_add(checked) > budget {
                 stopped = true;
-                let left = reader.messages.len() - index;
-                reader
-                    .store()
-                    .keep(budget_finding(msg, spent, stated, budget, left));
+                stop(index, spent, checked);
             }
-            let tried = if stopped {
-                reader.placement_check(index).map(|()| 0)
-            } else {
-                reader.decode_any(index)
-            };
-            let decoded = match tried {
-                Ok(decoded) => decoded,
-                Err(e) if rules::is_finding(&e) => {
-                    // After the repairs this decode pushed, so in the order
-                    // met.
-                    let refusal = rules::refused(&e, &reader.source);
-                    reader.store().keep(refusal);
-                    0
+            if stopped {
+                if let Err(e) = reader.placement_check(index) {
+                    refused(e)?;
                 }
-                Err(e) if is_transport(&e) => return Err(e),
-                Err(_) => 0,
-            };
-            // A field counts at what its sections state, decoded or refused,
-            // since a refusal can come after the values are unpacked; and at
-            // what it decoded to, when that is more.
-            if !stopped {
-                spent = spent.saturating_add(stated.max(decoded));
+                continue;
             }
+            let spend = match reader.decode_any(index, fill) {
+                Ok(Decoded::Values(decoded)) => stated.max(decoded),
+                Ok(Decoded::WithoutValues) => checked,
+                // A complex field whose groups do not hold, decoded for its
+                // refusal when the budget has room for its points.
+                Ok(Decoded::NeedsValues) if spent.saturating_add(stated) > budget => {
+                    stopped = true;
+                    stop(index, spent, stated);
+                    continue;
+                }
+                Ok(Decoded::NeedsValues) => match reader.values_or_constant(index, Fill::Always) {
+                    Ok(Checked::Values(values)) => stated.max(values.len() as u64),
+                    Ok(_) => stated,
+                    Err(e) => {
+                        refused(e)?;
+                        stated
+                    }
+                },
+                Err(e) => {
+                    refused(e)?;
+                    stated
+                }
+            };
+            spent = spent.saturating_add(spend);
         }
         let store = reader
             .findings
@@ -742,7 +824,7 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// decode and not its values. How many values it decoded to:
     /// coefficients, or cells of the matrix, or points, none for a constant
     /// field.
-    fn decode_any(&self, index: usize) -> Result<u64, FieldglassError> {
+    fn decode_any(&self, index: usize, fill: Fill) -> Result<Decoded, FieldglassError> {
         self.placement_check(index)?;
         let len = if self.messages[index].gds.spherical_harmonic().is_some() {
             self.decode_spectral_message(index)?.coefficients.len()
@@ -755,10 +837,13 @@ impl<S: ByteSource> Grib2Reader<S> {
         {
             self.decode_matrix_message(index)?.values.len()
         } else {
-            self.values_or_constant(index, Fill::NotConstant)?
-                .map_or(0, |values| values.len())
+            match self.values_or_constant(index, fill)? {
+                Checked::Values(values) => values.len(),
+                Checked::WithoutValues => return Ok(Decoded::WithoutValues),
+                Checked::NeedsValues => return Ok(Decoded::NeedsValues),
+            }
         };
-        Ok(len as u64)
+        Ok(Decoded::Values(len as u64))
     }
 
     /// The check of entry `index` that [`validate`](Self::validate) makes
@@ -905,20 +990,25 @@ impl<S: ByteSource> Grib2Reader<S> {
         message_index: usize,
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         match self.values_or_constant(message_index, Fill::Always)? {
-            Some(values) => Ok(values),
-            None => unreachable!("`Fill::Always` decodes the values of every field"),
+            Checked::Values(values) => Ok(values),
+            Checked::WithoutValues | Checked::NeedsValues => {
+                unreachable!("`Fill::Always` decodes the values of every field")
+            }
         }
     }
 
     /// [`decode_message_values`](Self::decode_message_values), or under
-    /// [`Fill::NotConstant`] only the checks it makes when the field is
-    /// constant ([`crate::ds::is_constant_field`]): `None` for such a field,
-    /// whose every check passed and whose values were not filled in.
+    /// [`Fill::ForChecks`] only the checks it makes when the field is
+    /// constant ([`crate::ds::is_constant_field`]) or complex-packed with
+    /// groups that hold ([`crate::ds::complex_structure_holds`]):
+    /// [`Checked::WithoutValues`] for such a field, whose every check passed
+    /// and whose values were not filled in, and [`Checked::NeedsValues`] for
+    /// a complex field whose groups do not hold, whose decode did not run.
     fn values_or_constant(
         &self,
         message_index: usize,
         fill: Fill,
-    ) -> Result<Option<Vec<Option<f64>>>, FieldglassError> {
+    ) -> Result<Checked, FieldglassError> {
         let msg = self
             .messages
             .get(message_index)
@@ -1103,16 +1193,31 @@ impl<S: ByteSource> Grib2Reader<S> {
             parse_data_section_body(&ds_bytes, ds_header).map_err(|e| msg.data_refusal(e))?;
         // A constant field's values are one number at every point the bit map
         // sets, read from §5 alone, so every check its decode makes is above,
-        // but for the scanning-mode refusal below, which this makes too.
-        if fill == Fill::NotConstant && crate::ds::is_constant_field(&msg.drs.template) {
-            let has_rows = msg.gds.points_per_row().is_some() || raster_dims.is_some();
-            if let Some(sm) = msg.gds.scanning_mode()
-                && sm & SCAN_ALTERNATE_ROWS != 0
-                && has_rows
-            {
-                reject_j_consecutive(sm)?;
+        // but for the scanning-mode refusal below, which this makes too. A
+        // complex field's decode refuses nothing its groups do not state
+        // (#2314), so when they hold, so does every check of its decode.
+        if fill == Fill::ForChecks {
+            let checked = crate::ds::is_constant_field(&msg.drs.template)
+                || crate::ds::complex_structure_holds(
+                    ds_payload,
+                    &msg.drs.template,
+                    bitmap,
+                    expected_count,
+                    msg.tables(),
+                )?;
+            if !checked && complex_groups(msg).is_some() {
+                return Ok(Checked::NeedsValues);
             }
-            return Ok(None);
+            if checked {
+                let has_rows = msg.gds.points_per_row().is_some() || raster_dims.is_some();
+                if let Some(sm) = msg.gds.scanning_mode()
+                    && sm & SCAN_ALTERNATE_ROWS != 0
+                    && has_rows
+                {
+                    reject_j_consecutive(sm)?;
+                }
+                return Ok(Checked::WithoutValues);
+            }
         }
         // The DRS template is small for every packing except run-length, whose
         // level table is heap-allocated; `decode_message_values` runs once per
@@ -1194,7 +1299,7 @@ impl<S: ByteSource> Grib2Reader<S> {
                 }
             }
         }
-        Ok(Some(values))
+        Ok(Checked::Values(values))
     }
 
     /// Decode one message onto the raster
@@ -2337,6 +2442,17 @@ fn validation_budget(size: u64) -> u64 {
         .max(MAX_GRID_POINTS as u64)
 }
 
+/// The number of groups §5 states for a field in complex packing (5.2) or
+/// complex packing with spatial differencing (5.3), or `None` for any other
+/// packing.
+fn complex_groups(msg: &Grib2Message) -> Option<u32> {
+    match &msg.drs.template {
+        crate::drs::DataRepresentationTemplate::Complex(t) => Some(t.num_groups),
+        crate::drs::DataRepresentationTemplate::ComplexSpatialDiff(t) => Some(t.complex.num_groups),
+        _ => None,
+    }
+}
+
 /// The rows of the list of points per row a field's grid states, which
 /// every check of the field walks: none for a grid without one.
 fn listed_rows(msg: &Grib2Message) -> u64 {
@@ -2371,7 +2487,7 @@ fn budget_finding(
         msg.data_location(),
         format!(
             "validation stopped decoding values at this field: the fields before it count \
-             {spent} points and it states {stated} more, past the {budget} points one \
+             {spent} points and it counts {stated} more, past the {budget} points one \
              validation of this file decodes (64 for each byte of the file, and at least \
              {MAX_GRID_POINTS}). The values of this field and of the {after} {fields} \
              after it are not decoded; every message's sections were read and checked \
@@ -3336,7 +3452,75 @@ fn stale_value_count(
 
 #[cfg(test)]
 mod budget_tests {
-    use super::Grib2Reader;
+    use super::{Fill, Grib2Reader};
+
+    /// Checking a constant field, or a complex one's groups, without
+    /// filling in the values finds what decoding every field whole finds
+    /// (#2314): the same findings, in the same order, for every committed
+    /// GRIB2 file, with no budget to stop either. A file of one message
+    /// repeated is checked by its first copy, which is what the others
+    /// would give; the budget fixtures are eight copies of fields that fill
+    /// a gigabyte each.
+    #[test]
+    fn checking_without_the_values_finds_what_decoding_them_finds() {
+        let mut dirs = vec![
+            "tests/fixtures",
+            "tests/validator_fixtures",
+            "tests/fuzz_seeds",
+            "../fieldglass/tests/fixtures",
+            "../fieldglass-grib1/tests/other_edition",
+        ];
+        if cfg!(not(target_family = "wasm")) {
+            dirs.push("../../extension/src/test/fixtures");
+        }
+        // The floors count only this crate's own folders, which a published
+        // `.crate` carries too; the sibling folders are checked when present.
+        let (mut files, mut checked) = (0, 0);
+        for dir in dirs {
+            let own = !dir.starts_with("..");
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                assert!(dir.starts_with(".."), "{dir} is not readable");
+                continue;
+            };
+            let mut paths: Vec<_> = entries.map(|e| e.expect("entry").path()).collect();
+            paths.sort();
+            for path in paths {
+                let name = path.display().to_string();
+                if !(name.ends_with(".grib2") || name.ends_with(".grb2")) {
+                    continue;
+                }
+                let mut bytes = std::fs::read(&path).expect("reads");
+                if let Ok(reader) = Grib2Reader::from_bytes(bytes.clone())
+                    && let Some(first) = reader.messages.first()
+                {
+                    let len = first.is.total_length as usize;
+                    if first.byte_offset == 0
+                        && len > 0
+                        && len < bytes.len()
+                        && bytes.len().is_multiple_of(len)
+                        && bytes.chunks(len).all(|m| m == &bytes[..len])
+                    {
+                        bytes.truncate(len);
+                    }
+                }
+                let without =
+                    Grib2Reader::validate_filling(bytes.clone(), u64::MAX, Fill::ForChecks)
+                        .expect("in memory");
+                let with = Grib2Reader::validate_filling(bytes, u64::MAX, Fill::Always)
+                    .expect("in memory");
+                assert_eq!(format!("{without:#?}"), format!("{with:#?}"), "{name}");
+                if own {
+                    files += 1;
+                    checked += without.len();
+                }
+            }
+        }
+        assert!(files > 120, "only {files} of this crate's files");
+        assert!(
+            checked > 40,
+            "only {checked} findings compared in this crate's files"
+        );
+    }
 
     /// A field counts at the values it decoded to when those are more than
     /// its sections state (#2267): a matrix field of 496 points of 1 x 2
@@ -3365,12 +3549,13 @@ mod budget_tests {
     }
 
     /// A field counts at §5's number of values when that is more than §3's
-    /// number of points, since some decodes size by it (bi-Fourier's): a
-    /// complex-packed field of 496 points whose §5 states 1,000 values counts
-    /// at 1,000, so a budget of 1,500 holds the first of two.
+    /// number of points, since some decodes size by it (bi-Fourier's): an
+    /// IEEE-packed field of 496 points whose §5 states 1,000 values counts
+    /// at 1,000, so a budget of 1,500 holds the first of two. (A complex
+    /// field would count at its groups, #2314.)
     #[test]
     fn a_field_counts_at_the_larger_of_its_two_stated_counts() {
-        let mut one = include_bytes!("../tests/fixtures/complex_regular_latlon.grib2").to_vec();
+        let mut one = include_bytes!("../tests/fixtures/ieee32_regular_latlon.grib2").to_vec();
         // §5 starts at 160; octets 6-9 are its number of values.
         one[165..169].copy_from_slice(&1000u32.to_be_bytes());
         let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
@@ -3392,17 +3577,24 @@ mod budget_tests {
     fn bitmapped_constant_fields(fields: usize, own: bool) -> Vec<u8> {
         let r = include_bytes!("../tests/fixtures/rotated_latlon_surface.grib2");
         // §4 at 121, §5 at 155, §6 at 176 (indicator 255), §7 at 182, §8 at 187.
+        bitmapped_fields(r, [121, 176, 182, 187], fields, own)
+    }
+
+    /// [`bitmapped_constant_fields`] of a one-field message of 496 points
+    /// whose §4, §6 (indicator 255), §7 and §8 start at the octets `at`.
+    fn bitmapped_fields(base: &[u8], at: [usize; 4], fields: usize, own: bool) -> Vec<u8> {
+        let [s4, s6, s7, s8] = at;
         let mut inline = 68u32.to_be_bytes().to_vec();
         inline.extend_from_slice(&[6, 0]);
         inline.extend_from_slice(&[0xFF; 62]);
         let reused = [0, 0, 0, 6, 6, 254];
-        let mut m = r[..176].to_vec();
+        let mut m = base[..s6].to_vec();
         m.extend_from_slice(&inline);
-        m.extend_from_slice(&r[182..187]);
+        m.extend_from_slice(&base[s7..s8]);
         for _ in 1..fields {
-            m.extend_from_slice(&r[121..176]);
+            m.extend_from_slice(&base[s4..s6]);
             m.extend_from_slice(if own { &inline } else { &reused });
-            m.extend_from_slice(&r[182..187]);
+            m.extend_from_slice(&base[s7..s8]);
         }
         m.extend_from_slice(b"7777");
         let total = m.len() as u64;
@@ -3437,12 +3629,178 @@ mod budget_tests {
         assert_eq!(stopped(bitmapped_constant_fields(6, true)), []);
     }
 
+    /// `complex_regular_latlon.grib2`: 496 points in complex packing (5.2)
+    /// in 15 groups, its §5 at 160 and §7 at 213, `copies` times over.
+    fn complex_fields(copies: usize) -> Vec<u8> {
+        include_bytes!("../tests/fixtures/complex_regular_latlon.grib2").repeat(copies)
+    }
+
+    /// Where budget findings land when `file` is validated within `budget`.
+    fn stops(file: Vec<u8>, budget: u64) -> Vec<Option<usize>> {
+        Grib2Reader::validate_within(file, budget)
+            .expect("in memory")
+            .iter()
+            .filter(|f| f.rule().id() == "fieldglass.grib2.validation-budget")
+            .map(|f| f.location().message_index)
+            .collect()
+    }
+
+    /// A complex field whose groups hold is checked without its values and
+    /// counts at its groups (#2314): eight fields of 496 points in 15 groups
+    /// count at 15 each, so a budget of 100 holds six and stops at the
+    /// seventh. Counted at their points, not even the first would fit.
+    #[test]
+    fn a_complex_field_counts_at_its_groups() {
+        let reader = Grib2Reader::from_bytes(complex_fields(1)).expect("opens");
+        assert_eq!(super::complex_groups(&reader.messages[0]), Some(15));
+        assert_eq!(super::stated_points(&reader.messages[0]), 496);
+        assert_eq!(stops(complex_fields(8), 100), [Some(6)]);
+        assert_eq!(stops(complex_fields(8), 120), []);
+    }
+
+    /// A complex field (5.2) of `points` points in one group 0 bits wide,
+    /// whose references take no bits: its §5, from `complex_regular_latlon`'s.
+    fn one_group_complex_drs(points: u32) -> Vec<u8> {
+        let mut drs = complex_fields(1)[160..207].to_vec();
+        drs[5..9].copy_from_slice(&points.to_be_bytes());
+        drs[19] = 0;
+        drs[31..35].copy_from_slice(&1u32.to_be_bytes());
+        drs[35] = 0;
+        drs[36] = 0;
+        drs[37..41].copy_from_slice(&0u32.to_be_bytes());
+        drs[41] = 1;
+        drs[42..46].copy_from_slice(&points.to_be_bytes());
+        drs[46] = 0;
+        drs
+    }
+
+    /// A complex field counts at least at the rows of its grid's list too:
+    /// six fields of one group over a shared §3 of 500 rows of 4 points
+    /// count at 500 each, so a budget of 1,200 stops at the third, as for
+    /// constant fields.
+    #[test]
+    fn a_complex_field_counts_at_least_at_the_rows_of_its_list() {
+        let file = reduced_fields(6, 500, 4, &one_group_complex_drs(2000), &[0, 0, 0, 5, 7]);
+        let reader = Grib2Reader::from_bytes(file.clone()).expect("opens");
+        assert_eq!(super::complex_groups(&reader.messages[5]), Some(1));
+        assert_eq!(
+            reader.decode_message_values(5).expect("decodes").len(),
+            2000
+        );
+        assert_eq!(stops(file.clone(), 1200), [Some(2)]);
+        assert!(Grib2Reader::validate(file).expect("in memory").is_empty());
+    }
+
+    /// A complex field counts at its groups only up to its points: one that
+    /// states 4,000,000,000 groups (§5 octets 32-35) is refused at its
+    /// decode, as more groups than points, and not stopped by the budget.
+    #[test]
+    fn a_complex_field_counts_at_no_more_than_its_points() {
+        let mut file = complex_fields(1);
+        file[191..195].copy_from_slice(&4_000_000_000u32.to_be_bytes());
+        let found = Grib2Reader::validate(file).expect("in memory");
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].severity().name(), "fatal");
+        assert_eq!(found[0].location().message_index, Some(0));
+    }
+
+    /// A complex field whose groups do not hold is decoded, for the refusal
+    /// its decode gives, and counts at its points, so it is decoded only
+    /// when those fit the budget (#2314). Its last group's length (§5 octets
+    /// 43-46) one more than the field holds: between two that hold, with a
+    /// budget of 520, it is refused and counts at 496, and the third (15
+    /// more) is past the budget; with a budget of 500 it is past it itself.
+    #[test]
+    fn a_complex_field_whose_groups_do_not_hold_counts_at_its_points() {
+        let good = complex_fields(1);
+        let mut bad = good.clone();
+        let last = u32::from_be_bytes(bad[202..206].try_into().expect("4 octets"));
+        bad[202..206].copy_from_slice(&(last + 1).to_be_bytes());
+        let alone = Grib2Reader::validate(bad.clone()).expect("in memory");
+        assert_eq!(alone.len(), 1, "{alone:#?}");
+        let file = [good.clone(), bad, good].concat();
+        let found = Grib2Reader::validate_within(file.clone(), 520).expect("in memory");
+        let at: Vec<(&str, Option<usize>)> = found
+            .iter()
+            .map(|f| (f.rule().id(), f.location().message_index))
+            .collect();
+        assert_eq!(
+            at,
+            [
+                (alone[0].rule().id(), Some(1)),
+                ("fieldglass.grib2.validation-budget", Some(2))
+            ],
+            "{found:#?}"
+        );
+        assert_eq!(stops(file.clone(), 500), [Some(1)]);
+        assert_eq!(stops(file, 530), []);
+    }
+
+    /// A complex field refused before its groups are read counts at its
+    /// points, as any refused field does: with §3 stating 495 points (octets
+    /// 7-10), not 31 x 16, it is refused at 496 (and §5's 496 values are
+    /// repaired on open), and the field after it (15 more) is past a budget
+    /// of 500.
+    #[test]
+    fn a_refused_complex_field_counts_at_its_points() {
+        let good = complex_fields(1);
+        let mut bad = good.clone();
+        bad[60..64].copy_from_slice(&495u32.to_be_bytes());
+        let found = Grib2Reader::validate_within([bad, good].concat(), 500).expect("in memory");
+        let at: Vec<(&str, Option<usize>)> = found
+            .iter()
+            .filter(|f| f.rule().id() != "grib2.data.count")
+            .map(|f| (f.rule().id(), f.location().message_index))
+            .collect();
+        assert_eq!(
+            at,
+            [
+                ("grib2.grid.point-count", Some(0)),
+                ("fieldglass.grib2.validation-budget", Some(1))
+            ],
+            "{found:#?}"
+        );
+    }
+
+    /// A complex field whose bit map §6 indicator 254 reuses from an earlier
+    /// field counts at its points, since its checks unpack a bit map of
+    /// every point that it does not pay for: four fields of 496 points in a
+    /// message, the first with its own bit map, count at 15 and then 496
+    /// each, so a budget of 1,000 stops at the third. With a bit map of
+    /// their own, all four count at 15.
+    #[test]
+    fn a_complex_field_with_a_reused_bitmap_counts_at_its_points() {
+        let c = complex_fields(1);
+        // §4 at 126, §6 at 207 (indicator 255), §7 at 213, §8 at 1095.
+        let reused = bitmapped_fields(&c, [126, 207, 213, 1095], 4, false);
+        let reader = Grib2Reader::from_bytes(reused.clone()).expect("opens");
+        assert_eq!(reader.message_count(), 4);
+        assert!(reader.messages[1].reuses_a_bitmap());
+        assert!(
+            Grib2Reader::validate(reused.clone())
+                .expect("in memory")
+                .is_empty()
+        );
+        assert_eq!(stops(reused, 1000), [Some(2)]);
+        let own = bitmapped_fields(&c, [126, 207, 213, 1095], 4, true);
+        assert_eq!(stops(own, 1000), []);
+    }
+
     /// A message of `fields` constant fields that repeat §4 to §7 over one
     /// reduced lat/lon §3 of `rows` rows of `width` points each, no bit map.
     fn reduced_constant_fields(fields: usize, rows: u32, width: u16) -> Vec<u8> {
         let p = include_bytes!("../tests/fixtures/reduced_latlon_10deg.grib2");
-        // §3 at 37 (its list of 2-octet row widths from octet 73), §4 at 147,
-        // §5 at 181, §6 at 202, §7 at 260.
+        // §5 at 181, §6 at 202.
+        let mut drs = p[181..202].to_vec();
+        drs[5..9].copy_from_slice(&(rows * u32::from(width)).to_be_bytes());
+        drs[19] = 0;
+        reduced_fields(fields, rows, width, &drs, &[0, 0, 0, 5, 7])
+    }
+
+    /// [`reduced_constant_fields`] packed by the §5 `drs` and §7 `ds` given.
+    fn reduced_fields(fields: usize, rows: u32, width: u16, drs: &[u8], ds: &[u8]) -> Vec<u8> {
+        let p = include_bytes!("../tests/fixtures/reduced_latlon_10deg.grib2");
+        // §3 at 37 (its list of 2-octet row widths from octet 73), §4 at 147.
         let points = rows * u32::from(width);
         let mut gds = p[37..109].to_vec();
         gds[0..4].copy_from_slice(&(72 + 2 * rows).to_be_bytes());
@@ -3451,15 +3809,13 @@ mod budget_tests {
         for _ in 0..rows {
             gds.extend_from_slice(&width.to_be_bytes());
         }
-        let mut drs = p[181..202].to_vec();
-        drs[5..9].copy_from_slice(&points.to_be_bytes());
-        drs[19] = 0;
         let mut m = p[..37].to_vec();
         m.extend_from_slice(&gds);
         for _ in 0..fields {
             m.extend_from_slice(&p[147..181]);
-            m.extend_from_slice(&drs);
-            m.extend_from_slice(&[0, 0, 0, 6, 6, 255, 0, 0, 0, 5, 7]);
+            m.extend_from_slice(drs);
+            m.extend_from_slice(&[0, 0, 0, 6, 6, 255]);
+            m.extend_from_slice(ds);
         }
         m.extend_from_slice(b"7777");
         let total = m.len() as u64;
@@ -3500,13 +3856,13 @@ mod budget_tests {
         let mut one = include_bytes!("../tests/fixtures/rotated_latlon_surface.grib2").to_vec();
         let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
         assert!(matches!(
-            reader.values_or_constant(0, Fill::NotConstant),
-            Ok(None)
+            reader.values_or_constant(0, Fill::ForChecks),
+            Ok(super::Checked::WithoutValues)
         ));
         // §3 starts at 37; octet 72 is its scanning mode.
         one[37 + 71] = 0x30;
         let reader = Grib2Reader::from_bytes(one).expect("opens");
         assert!(reader.decode_message_values(0).is_err());
-        assert!(reader.values_or_constant(0, Fill::NotConstant).is_err());
+        assert!(reader.values_or_constant(0, Fill::ForChecks).is_err());
     }
 }
