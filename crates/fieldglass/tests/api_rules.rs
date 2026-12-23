@@ -1790,6 +1790,7 @@ fn the_error_codes_are_the_ones_the_suite_pins() {
         Error::ambiguous_variable(String::new(), Vec::new()),
         Error::Canceled,
         Error::invalid_view(String::new()),
+        Error::busy(String::new()),
     ];
     let mut codes: Vec<String> = every_variant.iter().map(|e| e.code().to_string()).collect();
     codes.sort();
@@ -1828,6 +1829,7 @@ fn the_error_codes_are_the_ones_the_suite_pins() {
                 | Error::AmbiguousVariable { .. }
                 | Error::Canceled
                 | Error::InvalidView { .. }
+                | Error::Busy { .. }
         );
         assert!(named, "an Error variant this test does not name: {e:?}");
     }

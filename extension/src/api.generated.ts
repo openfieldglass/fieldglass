@@ -1123,6 +1123,24 @@ export type ApiError =
      * of range among them.
      */
     newerWriter: string | null;
+  }
+  /**
+   * A call that would change something an `*Async` call still reads,
+   * such as `attachGrid` on a handle with a call made on it, or handed
+   * it, that has not settled (#2329).
+   *
+   * Like `Closed`, the library has no such state: a
+   * `Session` is changed through `&mut`, which no call can hold
+   * while another reads it. A host that runs calls in the background
+   * does, and refuses the change rather than let a call see it halfway.
+   * The same call made once those calls have settled can succeed.
+   */
+  | {
+    code: "busy";
+    /**
+     * What the calls read, as a noun for the message: `handle`.
+     */
+    what: string;
   };
 
 /**

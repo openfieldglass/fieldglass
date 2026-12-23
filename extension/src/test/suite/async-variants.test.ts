@@ -30,6 +30,8 @@ const TEMPERATURE = { descriptor: 12101, rank: 1 };
 const NBM = () =>
   fs.readFileSync(path.join(EXTENSION, "..", "crates", "fieldglass", "tests", "fixtures", "nbm_core_co_apcp.grib2"));
 /** ECMWF AIFS cloud cover, 1,038,240 points in CCSDS packing: a field whose validation decodes its values. */
+const GRIB2 = (name: string) =>
+  fs.readFileSync(path.join(EXTENSION, "..", "crates", "fieldglass-grib2", "tests", "fixtures", name));
 const CCSDS = () =>
   fs.readFileSync(path.join(EXTENSION, "..", "crates", "fieldglass", "tests", "fixtures", "ecmwf_aifs_single_0p25_mcc.grib2"));
 
@@ -846,6 +848,161 @@ suite("The *Async methods on the real addon (#1085)", function () {
       armed = false;
       assert.deepStrictEqual(settled.map(({ err }) => err), ["A", "own1"]);
       assert.doesNotThrow(() => handle.abortCalls("later"));
+    } finally {
+      handle.close();
+    }
+  });
+
+  // A call that changes the handle while a call reads it (#2329): refused
+  // with `busy`, as in the browser module, so no call sees a grid attached
+  // after it was made.
+  test("attachGrid and attachGridFile throw busy while a call made on the handle has not settled, and run once it has (#2329)", async () => {
+    const native = addon();
+    const handle = native.open(GRIB2("icon_d2_t_2m.grib2"));
+    const clat = path.join(EXTENSION, "..", "crates", "fieldglass-grib2", "tests", "fixtures", "icon_d2_clat.grib2");
+    try {
+      const pending = handle.decodeAsync(0);
+      assert.strictEqual(thrown(() => handle.attachGrid(GRIB2("icon_d2_clat.grib2"))).code, "busy");
+      assert.strictEqual(thrown(() => handle.attachGridFile(clat)).code, "busy");
+      assert.strictEqual(handle.messageListing(0).placement, "grid_unresolved", "nothing was attached");
+      await pending;
+      assert.deepStrictEqual(handle.attachGrid(GRIB2("icon_d2_clat.grib2")).skipped, []);
+      // A call stopped by abortCalls lets go too, once it has settled.
+      const stopped = handle.decodeAsync(0);
+      handle.abortCalls("stop");
+      assert.strictEqual(thrown(() => handle.attachGridFile(clat)).code, "busy");
+      assert.strictEqual((await outcome(stopped)).err, "stop");
+      assert.doesNotThrow(() => handle.attachGridFile(clat));
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("attachGrid throws busy on a handle handed as fileB while the call reads it (#2329)", async () => {
+    const native = addon();
+    const a = native.open(NBM());
+    const b = native.open(NBM());
+    try {
+      const running = a.renderGridAsync({ a: 0, b: 0, op: "a_minus_b", fileB: b }, SLOW);
+      assert.strictEqual(thrown(() => b.attachGrid(GRIB2("icon_d2_clat.grib2"))).code, "busy");
+      assert.ok((await running).width > 0);
+      // Idle again: refused for the bytes, not for a call.
+      assert.strictEqual(thrown(() => b.attachGrid(GRIB2("icon_d2_clat.grib2"))).code, "invalid_option");
+    } finally {
+      a.close();
+      b.close();
+    }
+  });
+
+  // Signals of the caller's own that no real AbortSignal can be (#2342).
+  test("abortCalls throws the value a getter threw, a number or an object whose toString throws, unchanged (#2342)", async () => {
+    const native = addon();
+    const handle = native.open(fixture("regular_latlon_surface.grib2"));
+    try {
+      const unprintable = { toString: () => { throw new Error("no text"); } };
+      for (const value of [42, "text", unprintable]) {
+        let armed = false;
+        const signal = {
+          get aborted() {
+            if (armed) throw value;
+            return false;
+          },
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        } as unknown as AbortSignal;
+        const calls = [handle.decodeAsync(0, null, { signal }), handle.decodeAsync(0)];
+        armed = true;
+        let threw: unknown = "nothing";
+        try {
+          handle.abortCalls("A");
+        } catch (e) {
+          threw = e;
+        }
+        armed = false;
+        assert.strictEqual(threw, value, `abortCalls threw what the getter threw (${typeof value})`);
+        const settled = await Promise.all(calls.map((call) => outcome(call)));
+        assert.deepStrictEqual(settled.map(({ err }) => err), ["A", "A"]);
+      }
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("a call whose own signal aborted keeps its reason when the signal later says it has not (#2342)", async () => {
+    const native = addon();
+    const handle = native.open(NBM());
+    try {
+      // Read by abortCalls: aborted the third time `aborted` is read (after
+      // the call's own two reads), and never again; its reason is the one
+      // read then.
+      let reads = 0;
+      let reasons = 0;
+      const once = {
+        get aborted() {
+          reads += 1;
+          return reads === 3;
+        },
+        get reason() {
+          reasons += 1;
+          return reasons === 1 ? "own" : "later";
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      } as unknown as AbortSignal;
+      const read = handle.renderGridAsync(0, SLOW, { signal: once });
+      handle.abortCalls("handle");
+      assert.strictEqual((await outcome(read)).err, "own");
+      // Heard by the call's own listener, then reporting not aborted.
+      let listener: (() => void) | undefined;
+      const heard = {
+        aborted: false,
+        reason: "heard",
+        addEventListener: (_: string, l: () => void) => (listener = l),
+        removeEventListener: () => {},
+      };
+      const call = handle.renderGridAsync(0, SLOW, { signal: heard as unknown as AbortSignal });
+      heard.aborted = true;
+      listener!();
+      heard.aborted = false;
+      assert.strictEqual((await outcome(call)).err, "heard");
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("a signal's reason getter that throws: its own abort rejects with the value, and during abortCalls it is thrown and the handle's reason stands (#2342)", async () => {
+    const native = addon();
+    const handle = native.open(NBM());
+    try {
+      let listener: (() => void) | undefined;
+      const own = {
+        aborted: false,
+        get reason(): unknown {
+          throw 13;
+        },
+        addEventListener: (_: string, l: () => void) => (listener = l),
+        removeEventListener: () => {},
+      };
+      const call = handle.renderGridAsync(0, SLOW, { signal: own as unknown as AbortSignal });
+      own.aborted = true;
+      listener!();
+      assert.strictEqual((await outcome(call)).err, 13);
+      let armed = false;
+      const during = {
+        get aborted() {
+          return armed;
+        },
+        get reason(): unknown {
+          throw 21;
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      } as unknown as AbortSignal;
+      const stopped = handle.decodeAsync(0, null, { signal: during });
+      armed = true;
+      assert.strictEqual(thrown(() => handle.abortCalls("H")), 21);
+      armed = false;
+      assert.strictEqual((await outcome(stopped)).err, "H");
     } finally {
       handle.close();
     }

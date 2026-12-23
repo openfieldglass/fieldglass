@@ -263,6 +263,13 @@ fn every_error_code_is_both_listed_and_reachable() {
     // through the addon by `fieldglass-napi`'s `off_thread.rs` tests (#1527).
     const CODES_NEEDING_A_CANCEL: [&str; 1] = ["canceled"];
     seen.extend(CODES_NEEDING_A_CANCEL.map(str::to_string));
+    // `busy` needs a host call that changes a handle while an `*Async` call
+    // made on it has not settled, and a `Session` has no such state: its one
+    // change takes `&mut`. It is proved reachable through the addon by
+    // `extension/src/test/suite/async-variants.test.ts` and through the
+    // browser module by `conformance.mjs`'s `abortCalls` block (#2329).
+    const CODES_NEEDING_A_PENDING_CALL: [&str; 1] = ["busy"];
+    seen.extend(CODES_NEEDING_A_PENDING_CALL.map(str::to_string));
     seen.sort();
     seen.dedup();
     assert_eq!(

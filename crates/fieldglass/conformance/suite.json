@@ -5,6 +5,7 @@
   },
   "errorCodes": [
     "ambiguous_variable",
+    "busy",
     "canceled",
     "closed",
     "decode",
