@@ -379,6 +379,12 @@ export interface ControlFacts {
   nothingDrawn: boolean;
   /** No picture on screen, once the panel has had an answer (#1426). */
   noPicture: boolean;
+  /** No field is drawn to export (#2309): no picture is on screen once the
+   *  panel has had an answer, or the field drawn has no cells. A picture
+   *  drawn earlier, shown while another is on its way, still counts as
+   *  drawn, and so does the first picture on its way, which an export
+   *  waits for (#2142). */
+  nothingToExport: boolean;
   /** A slice panel is waiting for a variable to be picked (#1388). */
   awaitingPick: boolean;
   /** A GRIB panel offers the messages of a changed file to pick from (#959). */
@@ -449,6 +455,34 @@ export function singleSliceReason(dimName: string): string {
   return "Nothing to step: " + dimName + " has only one slice";
 }
 
+/** Why Export PNG… and Export CSV… are disabled while no field is drawn
+ *  (#2309, owner decision on #2293 question 5). */
+export const NOTHING_DRAWN_TO_EXPORT = "Nothing is drawn to export";
+
+/** Why Copy View as JSON and Save View… are disabled while no field is
+ *  drawn (#2309). */
+export const NOTHING_DRAWN_FOR_VIEW = "Nothing is drawn to make a view of";
+
+/** Where the focus goes when the control holding it is put away because
+ *  nothing is drawn (#1426): the first of `ids` that is on screen and
+ *  enabled, `null` for none. A disabled control can't take the focus, and
+ *  Export PNG is disabled while nothing is drawn (#2309), so it is passed
+ *  over rather than leave the focus on the page. */
+export function focusFallback(
+  ids: readonly string[],
+  byId: (id: string) => { shown: boolean; disabled: boolean } | null,
+): string | null {
+  return ids.find((id) => {
+    const el = byId(id);
+    return !!el && el.shown && !el.disabled;
+  }) ?? null;
+}
+
+/** What takes the focus of a control put away while nothing is drawn, in
+ *  order: the Variable or Message picker, Export PNG, Compare, and the
+ *  drawer's own button, which is always there. */
+export const FOCUS_FALLBACK_IDS = ["slice-variable", "message-pick", "export-png", "compare-op", "drawer-toggle"] as const;
+
 /** Why Cancel is disabled once pressed, while the busy line is still up
  *  (#1058). */
 export const CANCELING_REASON = "Canceling: waiting for the drawing to stop";
@@ -494,6 +528,15 @@ export function controlStates(f: ControlFacts): Record<string, ControlState> {
   const field = (id: string, hidden: boolean) => put(id, hidden || f.nothingDrawn);
   // What acts on a picture, and goes while none is on screen (#1426).
   const picture = (id: string, hidden: boolean) => put(id, hidden || f.noPicture);
+
+  // The exports and views act on the field drawn, and are disabled while
+  // none is (#2309). They stay on screen, saying why: the map page is kept
+  // for a file with nothing drawable, and the buttons are where the user
+  // looks for them once a field is drawn.
+  put("export-png", false, f.nothingToExport, f.nothingToExport ? NOTHING_DRAWN_TO_EXPORT : null);
+  put("export-csv", false, f.nothingToExport, f.nothingToExport ? NOTHING_DRAWN_TO_EXPORT : null);
+  put("copy-view", false, f.nothingToExport, f.nothingToExport ? NOTHING_DRAWN_FOR_VIEW : null);
+  put("save-view", false, f.nothingToExport, f.nothingToExport ? NOTHING_DRAWN_FOR_VIEW : null);
 
   picture("render-area", false);
   picture("zonal-control", ruledOut("zonal"));

@@ -135,8 +135,10 @@ suite("The file page in each format's own words (#1053)", function () {
     try {
       const html = editor.html();
       // The file can be drawn, so its messages are listed beside the map
-      // (#1055), with the hint the list gives.
-      assert.ok(html.includes('id="inventory-hint"'), "the list has its hint");
+      // (#1055), with no hint line over them (owner decision on #2293
+      // question 4, #2309).
+      assert.ok(html.includes('id="inventory"'), "the list is beside the map");
+      assert.ok(!html.includes('id="inventory-hint"') && !html.includes("Pick a field to draw it here."), "with no hint line");
       assert.ok(!html.includes("no map reprojection"), "no claim that there is no reprojection");
     } finally {
       editor.close();

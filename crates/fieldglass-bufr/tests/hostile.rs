@@ -301,6 +301,22 @@ fn a_wrong_length_hides_no_message_after_it() {
     }
 }
 
+/// A scan from `start` does not look at the bytes before it, so a `BUFR`
+/// among them whose length is wrong is not listed (#2265). Offsets are still
+/// the file's, and a start past the end finds nothing.
+#[test]
+fn a_scan_from_a_start_does_not_read_what_is_before_it() {
+    let good = message(&Spec::default());
+    let bytes = [&b"\0junkBUFR\0\0\x0c\x04"[..], &good].concat();
+    assert_eq!(open(bytes.clone()).message_count(), 2);
+    let reader = BufrReader::from_source_starting_at(bytes.clone(), 13).expect("reads from 13");
+    assert_eq!(reader.message_count(), 1);
+    assert_eq!(reader.messages()[0].offset(), 13);
+    assert_eq!(reader.messages()[0].refusal(), None);
+    let past = BufrReader::from_source_starting_at(bytes.clone(), bytes.len() as u64 + 1).unwrap();
+    assert_eq!(past.message_count(), 0);
+}
+
 /// A length that overlaps the next message and happens to end on its
 /// `7777` doesn't swallow it: the sections don't add up to that length, so
 /// the scan goes on from inside the first message, not from where the

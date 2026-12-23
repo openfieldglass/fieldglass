@@ -72015,6 +72015,660 @@
           "title": "Predictor is 1 unless the blocks are compressed with a scheme it applies to"
         }
       ]
+    },
+    {
+      "id": "decoy_section_0/grib1/open",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_grib1.grib1",
+      "op": "open",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "addressing": "messages",
+        "count": 1,
+        "format": "grib1"
+      }
+    },
+    {
+      "id": "decoy_section_0/grib1/findings",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_grib1.grib1",
+      "op": "findings",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "action": "ignored",
+          "byteLength": 13,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the 13 bytes before the GRIB edition 1 message at byte 13 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message",
+          "object": null,
+          "rule": "gts.message.start",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        }
+      ]
+    },
+    {
+      "id": "decoy_section_0/grib1/decode",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_grib1.grib1",
+      "op": "decode",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": "auto",
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "dtype": "f32",
+        "georef": {
+          "affine": {
+            "dx": 5.0,
+            "dy": -5.0,
+            "units": "degrees",
+            "x0": 0.0,
+            "y0": 60.0
+          },
+          "boundsLonlat": [
+            40.0,
+            60.0,
+            0.0,
+            35.0
+          ],
+          "corners": [
+            60.0,
+            0.0,
+            40.0,
+            35.0
+          ],
+          "kind": "latlon",
+          "label": "latlon",
+          "ni": 8,
+          "nj": 5,
+          "periodicX": false,
+          "placement": "placed",
+          "pointsPerRow": null,
+          "proj4": "+proj=longlat +R=6371229 +no_defs",
+          "reprojectable": true,
+          "scan": {
+            "iNegative": false,
+            "jConsecutive": false,
+            "jPositive": false
+          },
+          "supports": {
+            "bilinear": true,
+            "contours": true,
+            "longCsv": true,
+            "sourceView": true,
+            "vectors": true,
+            "zonalMean": true
+          }
+        },
+        "len": 40,
+        "maskLen": 40,
+        "maskOnes": 40,
+        "ni": 8,
+        "nj": 5,
+        "parameter": "2 metre temperature",
+        "samples": [
+          {
+            "i": 0,
+            "m": 1,
+            "v": 0.0
+          },
+          {
+            "i": 10,
+            "m": 1,
+            "v": 12.0
+          },
+          {
+            "i": 20,
+            "m": 1,
+            "v": 24.0
+          },
+          {
+            "i": 30,
+            "m": 1,
+            "v": 36.0
+          },
+          {
+            "i": 39,
+            "m": 1,
+            "v": 47.0
+          }
+        ],
+        "stats": {
+          "max": 47.0,
+          "min": 0.0,
+          "validCount": 40
+        },
+        "truncation": null,
+        "units": "K"
+      }
+    },
+    {
+      "id": "decoy_section_0/grib2/open",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_grib2.grib2",
+      "op": "open",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "addressing": "messages",
+        "count": 1,
+        "format": "grib2"
+      }
+    },
+    {
+      "id": "decoy_section_0/grib2/findings",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_grib2.grib2",
+      "op": "findings",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "action": "ignored",
+          "byteLength": 21,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the 21 bytes before the GRIB edition 2 message at byte 21 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message",
+          "object": null,
+          "rule": "gts.message.start",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "ignored",
+          "byteLength": 21,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "21 bytes from byte 0 are not part of an edition-2 GRIB message and were not read",
+          "object": null,
+          "rule": "fieldglass.grib2.outside-message",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        }
+      ]
+    },
+    {
+      "id": "decoy_section_0/grib2/decode",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_grib2.grib2",
+      "op": "decode",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": "auto",
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "dtype": "f32",
+        "georef": {
+          "affine": {
+            "dx": 2.0,
+            "dy": -2.0,
+            "units": "degrees",
+            "x0": 0.0,
+            "y0": 60.0
+          },
+          "boundsLonlat": [
+            0.0,
+            60.0,
+            0.0,
+            30.0
+          ],
+          "corners": [
+            60.0,
+            0.0,
+            0.0,
+            30.0
+          ],
+          "kind": "latlon",
+          "label": "latlon",
+          "ni": 16,
+          "nj": 31,
+          "periodicX": false,
+          "placement": "placed",
+          "pointsPerRow": null,
+          "proj4": "+proj=longlat +R=6371229 +no_defs",
+          "reprojectable": true,
+          "scan": {
+            "iNegative": false,
+            "jConsecutive": false,
+            "jPositive": false
+          },
+          "supports": {
+            "bilinear": true,
+            "contours": true,
+            "longCsv": true,
+            "sourceView": true,
+            "vectors": true,
+            "zonalMean": true
+          }
+        },
+        "len": 496,
+        "maskLen": 496,
+        "maskOnes": 496,
+        "ni": 16,
+        "nj": 31,
+        "parameter": "Temperature",
+        "samples": [
+          {
+            "i": 0,
+            "m": 1,
+            "v": 279.0
+          },
+          {
+            "i": 124,
+            "m": 1,
+            "v": 283.3017578125
+          },
+          {
+            "i": 248,
+            "m": 1,
+            "v": 289.1650390625
+          },
+          {
+            "i": 372,
+            "m": 1,
+            "v": 302.1474609375
+          },
+          {
+            "i": 495,
+            "m": 1,
+            "v": 300.8818359375
+          }
+        ],
+        "stats": {
+          "max": 311.0986328125,
+          "min": 270.466796875,
+          "validCount": 496
+        },
+        "truncation": null,
+        "units": "K"
+      }
+    },
+    {
+      "id": "bufr/decoy_section_0/open",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_bufr.bufr",
+      "op": "open",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "addressing": "features",
+        "count": 0,
+        "format": "bufr"
+      }
+    },
+    {
+      "id": "bufr/decoy_section_0/findings",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_bufr.bufr",
+      "op": "findings",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "action": "ignored",
+          "byteLength": 13,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the 13 bytes before the BUFR message at byte 13 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message",
+          "object": null,
+          "rule": "gts.message.start",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        }
+      ]
+    },
+    {
+      "id": "bufr/decoy_section_0/messages",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_bufr.bufr",
+      "op": "reportMessages",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "centre": 98,
+          "compressed": false,
+          "dataCategory": 2,
+          "edition": 3,
+          "index": 0,
+          "internationalSubcategory": null,
+          "lengthBytes": 154,
+          "localSubcategory": 1,
+          "localTableVersion": 0,
+          "masterTable": 0,
+          "masterTableVersion": 12,
+          "masterTableVersionUsed": 13,
+          "observed": true,
+          "offsetBytes": 13,
+          "refusal": null,
+          "subCentre": 0,
+          "subsetCount": 2,
+          "typicalTime": {
+            "day": 11,
+            "hour": 6,
+            "minute": 30,
+            "month": 12,
+            "second": null,
+            "year": null,
+            "yearOfCentury": 26
+          }
+        }
+      ]
     }
   ]
 }

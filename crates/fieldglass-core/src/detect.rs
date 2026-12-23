@@ -84,6 +84,9 @@
 //! names GRIB or BUFR has no such section 0, so it is never taken. The bytes
 //! read past are named in a [`Detection`]'s findings, under [`MESSAGE_START`],
 //! and a host lists them with what the reader found.
+//! [`Detection::message_start`] says where the message starts, so a reader
+//! can scan from there and not stop at a section 0 the search passed over
+//! (#2265).
 //!
 //! [`detect_from_source`] does the same over a [`ByteSource`] with a few small
 //! reads: the first eight bytes, the HDF5 offsets, the window when neither
@@ -241,6 +244,8 @@ pub fn detection_from_source<S: ByteSource + ?Sized>(
 pub struct Detection {
     format: Format,
     findings: Vec<Finding>,
+    /// Where the message found as a repair starts.
+    message_start: Option<u64>,
 }
 
 impl Detection {
@@ -249,6 +254,7 @@ impl Detection {
         Self {
             format,
             findings: Vec::new(),
+            message_start: None,
         }
     }
 
@@ -274,6 +280,21 @@ impl Detection {
     #[must_use]
     pub fn into_findings(self) -> Vec<Finding> {
         self.findings
+    }
+
+    /// The byte the message detection found as a repair starts at, when it
+    /// read past other bytes to find it: [`Some`] exactly when
+    /// [`findings`](Self::findings) is not empty, and [`None`] when the
+    /// format's signature is at byte 0 or the message sits behind bulletin
+    /// framing that was read.
+    ///
+    /// A reader that should agree with detection about those bytes starts
+    /// its scan here (#2265). Scanning from byte 0 instead can stop at a
+    /// `GRIB` or `BUFR` marker among the bytes read past, one whose stated
+    /// length does not end on `7777`, which the repair stepped over.
+    #[must_use]
+    pub fn message_start(&self) -> Option<u64> {
+        self.message_start
     }
 }
 
@@ -402,6 +423,7 @@ fn detection_with<E>(
         Some((at, format)) => Detection {
             format,
             findings: vec![skipped(from, at, format)],
+            message_start: Some(at as u64),
         },
         None => Detection::plain(Format::Unknown),
     })
@@ -1713,6 +1735,12 @@ mod tests {
             panic!("one finding: {:?}", detection.findings());
         };
         assert_eq!(finding.rule(), &MESSAGE_START);
+        // The message starts where the bytes the finding names end.
+        let from = finding.location().byte_offset.expect("an offset");
+        assert_eq!(
+            detection.message_start(),
+            Some(from + finding.byte_length().unwrap_or(0))
+        );
         (
             finding.location().byte_offset,
             finding.byte_length(),
@@ -1751,11 +1779,10 @@ mod tests {
         // Framing as the Manual gives it reads with no finding.
         let framed = then_bufr(b"ISMD01 EDZW 110000\r\r\n");
         assert!(detection_from_bytes(&framed).findings().is_empty());
-        assert!(
-            detection_from_bytes(b"GRIB\0\0\0\x02")
-                .findings()
-                .is_empty()
-        );
+        assert_eq!(detection_from_bytes(&framed).message_start(), None);
+        let bare = detection_from_bytes(b"GRIB\0\0\0\x02");
+        assert!(bare.findings().is_empty());
+        assert_eq!(bare.message_start(), None);
     }
 
     /// A bulletin whose text starts as text, a printable character or a line

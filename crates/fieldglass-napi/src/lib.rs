@@ -1405,7 +1405,9 @@ pub struct ProjectedVectors {
     /// attribute that states it disagrees with another or can't be read, and
     /// `"unstated"` when nothing does. A host offers a choice of frame where
     /// it is not `"stated"` and `frameNote` is set, which is where the frame
-    /// is in question on this grid.
+    /// is in question on this grid. It keeps the choice once its user has
+    /// picked a frame: the answer to a requested frame has a note only where
+    /// u or v needed a repair.
     #[napi(ts_type = "\"stated\" | \"convention\" | \"repaired\" | \"unstated\"")]
     pub frame_basis: String,
     /// What to say beside the arrows about their frame, when the file does

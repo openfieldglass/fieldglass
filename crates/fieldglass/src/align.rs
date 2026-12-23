@@ -280,7 +280,9 @@ pub fn component_frame(
 /// The file's own answer, whatever a caller asked for. A host offers a choice
 /// of frame where the file does not state it plainly and
 /// [`VectorFrame::note_on`] has a note, which is where the frame is in
-/// question on the grid the arrows are drawn on (#1058).
+/// question on the grid the arrows are drawn on (#1058). It keeps the choice
+/// once its user has picked a frame: the answer to a requested frame has a
+/// note only where u or v needed a repair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -382,7 +384,9 @@ impl FrameStatement {
 /// file's own answer, and [`note_on`](Self::note_on) is what a host says
 /// beside arrows whose frame the file does not plainly state, where the
 /// frame is in question on their grid. A host offers the user a choice of
-/// frame where the basis is not [`FrameBasis::Stated`] and there is a note.
+/// frame where the basis is not [`FrameBasis::Stated`] and there is a note,
+/// and keeps the choice once the user has picked a frame: the answer to a
+/// requested frame has a note only where u or v needed a repair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct VectorFrame {

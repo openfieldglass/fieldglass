@@ -364,8 +364,8 @@ small, and it is *not* a substitute for the per-feature sections below it.
       is unlimited with no records. Click Render on `AGC_1202`: the status
       reads `nothing to draw: "time" (dimension 0 of "AGC_1202") has
       length 0`, with no `Error:` in front, no picture and no color bar.
-      Export PNG says `Nothing to export: …`, not that the last render
-      failed. The axis pickers and Compare stay; the empty frame, the Line
+      Export PNG is disabled, its tooltip `Nothing is drawn to export`, not
+      a word about a failed render (#2309). The axis pickers and Compare stay; the empty frame, the Line
       plot box, Flip Y axis and the Colors, Color Range and Overlay rows are
       hidden (#1426). Fail: the panel stays on `Rendering…`, or calls it an
       error.
@@ -2354,6 +2354,50 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
 
 ---
 
+## 43. The grouped list reads as the owner judged it (#2309)
+
+`extension/src/test/suite/grib-groups.test.ts` holds the row names, the
+Details' message number, the absent hint line, the disabled exports and the
+sliders' boxes (three in at most 220 px, each slider under its name).
+`crates/fieldglass/tests/message_groups.rs` holds the hPa labels and the
+frame words. What no test judges is how the compact sliders look, which is
+what the owner asked for.
+
+**`F: crates/fieldglass/tests/fixtures/gfs_1p00_groups.grib2`**, 37 GFS
+messages: RH from 1 hPa up to 0.04 hPa over four forecasts and two runs,
+and TMP at 2 m in one message.
+
+- [ ] **Compact sliders.** Open the file and click the *Relative humidity ·
+      Isobaric surface (hPa)* row. The Data section has three sliders, Run,
+      Forecast and Level, each with its name and value on one line and the
+      slider across the line under it, the three about 120 px tall in all.
+      Failure looks like a slider squeezed beside its name or a gap of
+      empty lines between them.
+- [ ] **hPa everywhere.** Step Level to its last value. The slider, the
+      line above the map and the Details read `0.04 hPa`. Failure looks like
+      `4 Isobaric surface (Pa)` or any `Pa` without the `h`.
+- [ ] **One row style.** The *Temperature · 2 m above ground* row reads that
+      over `TMP · +24h`, like the group rows. Its Details start with
+      `Message #4`. No row starts with `#`, and nothing above the list says
+      "Pick a field to draw it here."
+
+**`F: samples/oisst.nc`**, OISST's `sst` on `time`, `zlev`, `lat` and `lon`.
+
+- [ ] **The NetCDF steppers match.** Draw `sst`. The `time` and `zlev`
+      steppers have the same two-line look as the GRIB sliders, the number
+      box on the name's line.
+
+**`F:` a NetCDF file of only coordinates** (`extension/src/test/suite/grib-groups.test.ts`
+builds one; any file whose rows all say "Can't be drawn" will do).
+
+- [ ] **Exports disabled.** Its map page opens with Export PNG…, Export
+      CSV…, Copy View as JSON and Save View… dimmed. Hovering one says
+      "Nothing is drawn to export" or "Nothing is drawn to make a view of".
+      Failure looks like the buttons gone, or a status line only after a
+      click.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
@@ -2371,6 +2415,16 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   four ways nothing is drawn keeps the grid-relative frame, and the napi test
   `x_and_y_winds_are_drawn_along_a_lambert_grid` checks a calm pair's
   `componentFrame` through the addon.
+
+- **#2265, a broken GRIB or BUFR header among the bytes skipped before a
+  message no longer stops the reader.** No sample has one: each is built by
+  hand, and the extension doesn't show findings yet, so a screen shows only
+  that the file opens. `crates/fieldglass/tests/bulletin_leading_bytes.rs`
+  opens GRIB1, GRIB2 and BUFR behind one decoy, two, and a decoy after a
+  heading, through `Session::open` and `Session::open_source`, and checks
+  each reads as its bare message with the one repair; it also holds a decoy
+  between two messages and a cut download to their old behavior. The
+  conformance suite's `decoy_section_0/*` cases hold both hosts to the same.
 
 - **#2279, a HEALPix ordering Fieldglass doesn't read no longer refuses the
   file at open.** No sample has a HEALPix message whose ordering is neither

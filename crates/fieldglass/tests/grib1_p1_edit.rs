@@ -82,3 +82,26 @@ fn it_refuses_an_index_past_the_end_and_a_value_past_an_octet() {
         "no messages to edit, and the count says so: {err:?}"
     );
 }
+
+/// Junk and a decoy section 0 before the message, which a session reads
+/// past as a repair (#2265): the edit indexes the same message the session
+/// lists, sets its octet, and leaves every other byte, the skipped ones
+/// included, as it was.
+#[test]
+fn the_edit_reads_past_a_decoy_section_0_as_a_session_does() {
+    let before = std::fs::read("tests/fixtures/decoy_then_grib1.grib1").expect("the fixture");
+    let session = Session::open(before.clone()).expect("opens");
+    assert_eq!(session.count(), 1);
+    let after = with_p1_octet(&before, 0, 7).expect("the edit");
+    assert_eq!(after.len(), before.len());
+    let changed: Vec<usize> = (0..before.len())
+        .filter(|&i| before[i] != after[i])
+        .collect();
+    // §1 starts after the 13 skipped bytes and the 8-byte indicator; P1 is
+    // its octet 19.
+    assert_eq!(changed, [13 + 8 + 18]);
+    assert_eq!(after[13 + 8 + 18], 7);
+    assert_eq!(&after[..13], &before[..13]);
+    let reread = Session::open(after).expect("the edit opens");
+    assert_eq!(reread.count(), 1);
+}

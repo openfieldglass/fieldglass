@@ -1141,6 +1141,23 @@ fn detect_source(source: &Bytes) -> Result<fieldglass_core::Detection, Error> {
     Ok(fieldglass_core::detection_from_source(source)?)
 }
 
+/// Where a GRIB or BUFR reader of `format` starts its scan, by `detection`:
+/// where the message detection found as a repair starts, when it found one
+/// of that format (#2265), and otherwise byte 0.
+///
+/// Every place in this crate that builds a GRIB or BUFR reader over a whole
+/// file starts it here, so none stops at a `GRIB` or `BUFR` among the bytes
+/// detection skipped: the session readers and `grib1::with_p1_octet` (not
+/// linked: it is behind the `grib1` feature).
+#[cfg(any(feature = "grib1", feature = "grib2", feature = "bufr"))]
+pub(crate) fn scan_start(detection: &fieldglass_core::Detection, format: CoreFormat) -> u64 {
+    if detection.format() == format {
+        detection.message_start().unwrap_or(0)
+    } else {
+        0
+    }
+}
+
 /// One slice's placement: the grid, its storage order, and its raster shape.
 ///
 /// What [`Session::place_slice`] hands back, and what
@@ -3274,17 +3291,22 @@ impl Session {
     ///
     /// A GRIB or BUFR message found after bytes that are not bulletin
     /// framing names the format, as a repair, and [`Session::findings`]
-    /// names the bytes read past (#2245). The reader then reads the file as
-    /// any other of that format, so a broken section 0 in front of the
-    /// message can still make it refuse.
+    /// names the bytes read past (#2245). The reader then reads the file
+    /// from that message (#2265), so a broken section 0 among those bytes is
+    /// skipped with the rest. A GRIB2 session also lists them in its
+    /// reader's own finding for bytes outside any message.
     pub fn open(bytes: Vec<u8>) -> Result<Self, Error> {
         let detection = fieldglass_core::detection_from_bytes(&bytes);
-        let mut session = Self::from_detected(detection.format(), Box::new(bytes))?;
-        session.detected = detection.into_findings();
-        Ok(session)
+        Self::from_detected(detection, Box::new(bytes))
     }
 
-    /// The reader a detected format asks for, over a source.
+    /// The reader a detected format asks for, over a source, and what
+    /// detection read past to find it.
+    ///
+    /// A GRIB or BUFR reader scans from where detection found the message,
+    /// when it read past other bytes to find it (#2265), so the two agree
+    /// about those bytes: a `GRIB` or `BUFR` among them that the repair
+    /// stepped over is not read as a message.
     ///
     /// Shared by [`Session::open`] and [`Session::open_source`], so the two
     /// build the same readers and a build without an edition refuses it in the
@@ -3301,11 +3323,14 @@ impl Session {
         )),
         allow(unused_variables, unreachable_code)
     )]
-    fn from_detected(format: CoreFormat, source: Bytes) -> Result<Self, Error> {
-        let reader = match format {
+    fn from_detected(detection: fieldglass_core::Detection, source: Bytes) -> Result<Self, Error> {
+        let reader = match detection.format() {
             #[cfg(feature = "grib1")]
             CoreFormat::Grib1 => Reader::Grib1(Box::new(
-                fieldglass_grib1::Grib1Reader::from_source(source)?,
+                fieldglass_grib1::Grib1Reader::from_source_starting_at(
+                    source,
+                    scan_start(&detection, CoreFormat::Grib1),
+                )?,
             )),
             #[cfg(not(feature = "grib1"))]
             CoreFormat::Grib1 => {
@@ -3316,7 +3341,10 @@ impl Session {
             }
             #[cfg(feature = "grib2")]
             CoreFormat::Grib2 => Reader::Grib2(Box::new(
-                fieldglass_grib2::Grib2Reader::from_source(source)?,
+                fieldglass_grib2::Grib2Reader::from_source_starting_at(
+                    source,
+                    scan_start(&detection, CoreFormat::Grib2),
+                )?,
             )),
             #[cfg(not(feature = "grib2"))]
             CoreFormat::Grib2 => {
@@ -3361,9 +3389,12 @@ impl Session {
             // Every message listed from sections 0 to 3 here; the data is
             // read when a report or the points ask for it (#1997).
             #[cfg(feature = "bufr")]
-            CoreFormat::Bufr => {
-                Reader::Bufr(Box::new(fieldglass_bufr::BufrReader::from_source(source)?))
-            }
+            CoreFormat::Bufr => Reader::Bufr(Box::new(
+                fieldglass_bufr::BufrReader::from_source_starting_at(
+                    source,
+                    scan_start(&detection, CoreFormat::Bufr),
+                )?,
+            )),
             #[cfg(not(feature = "bufr"))]
             CoreFormat::Bufr => {
                 return Err(Error::UnsupportedFormat {
@@ -3408,7 +3439,7 @@ impl Session {
             reduced_hover: ReducedHover::default(),
             #[cfg(feature = "grib2")]
             grids: unstructured::UnstructuredGrids::default(),
-            detected: Vec::new(),
+            detected: detection.into_findings(),
         })
     }
 
@@ -3431,8 +3462,9 @@ impl Session {
     /// GRIB or BUFR message behind a bulletin heading or other bytes, and then
     /// four bytes where each section 0 after other bytes says its message ends. The
     /// first that ends on `7777` names the format, as a repair, which
-    /// [`Session::findings`] names (#2245). Opening costs those small reads
-    /// and not the file.
+    /// [`Session::findings`] names (#2245), and the reader reads from that
+    /// message, as [`Session::open`]'s does (#2265). Opening costs those
+    /// small reads and not the file.
     ///
     /// # Files, not stores
     ///
@@ -3477,9 +3509,7 @@ impl Session {
     pub fn open_source<S: ByteSource + Send + Sync + 'static>(source: S) -> Result<Self, Error> {
         let source: Bytes = Box::new(source);
         let detection = detect_source(&source)?;
-        let mut session = Self::from_detected(detection.format(), source)?;
-        session.detected = detection.into_findings();
-        Ok(session)
+        Self::from_detected(detection, source)
     }
 
     /// Open the single message at `offset` in `source`, without scanning for it.
@@ -7196,7 +7226,8 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 }
 
 /// A message's level as a note words it. Pressure and height read plainly:
-/// `850 hPa`, `10 m above ground`, `2 m above sea level`. Every other level
+/// `850 hPa`, `30 hPa above ground`, `10 m above ground`, `2 m above sea
+/// level`. Every other level
 /// reads as the message panel's heading words it, the value then the level
 /// type, and a surface that names a place reads as its name. A GRIB2 layer
 /// is its first surface `to` its second.
@@ -7240,6 +7271,15 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
     }
 }
 
+/// Whether a GRIB2 surface of Code Table 4.5 type `kind`, which states its
+/// value in pascals, is shown in hectopascals (#2309): the departure level
+/// of a mixed-layer parcel (18), an isobaric surface (100) and a pressure
+/// difference from the ground (108), every type the table states in Pa.
+#[cfg(feature = "grib2")]
+pub(super) fn in_hectopascals(kind: u8) -> bool {
+    matches!(kind, 18 | 100 | 108)
+}
+
 /// One GRIB2 surface as [`level_label`] words it, its value in the decimals
 /// its codes give it, as the message list prints a level.
 #[cfg(feature = "grib2")]
@@ -7251,8 +7291,14 @@ fn surface_label((kind, value): Surface) -> String {
     };
     match (kind, value) {
         (_, None) => name(),
-        // Pa to hPa.
+        // Pa to hPa (#2309): no level reads in pascals.
         (100, Some((v, scale))) => format!("{} hPa", decimal(v, scale + 2)),
+        (108, Some((v, scale))) => format!("{} hPa above ground", decimal(v, scale + 2)),
+        (18, Some((v, scale))) => format!(
+            "{} {}",
+            decimal(v, scale + 2),
+            name().replace("(Pa)", "(hPa)")
+        ),
         (103, Some((v, scale))) => format!("{} m above ground", decimal(v, scale)),
         (102, Some((v, scale))) => format!("{} m above sea level", decimal(v, scale)),
         (_, Some((v, scale))) => format!("{} {}", decimal(v, scale), name()),

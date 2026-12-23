@@ -20,9 +20,10 @@ import * as os from "os";
 import * as path from "path";
 
 import { loadNative } from "../../native";
-import { FILE_UNREADABLE, gribFieldLabel, MESSAGE_GONE } from "../../provider";
+import { FILE_UNREADABLE, gribFieldLabel, groupLevelLabels, MESSAGE_GONE } from "../../provider";
 import { NO_FIELD_HEADING, NO_MESSAGE_HEADING } from "../../render-panel";
 import {
+  assertExports,
   assertNothingActs,
   type Editor,
   extensionPath,
@@ -68,12 +69,17 @@ function member(number: number): Buffer {
   return bytes;
 }
 
-/** The labels the panel lists `bytes`' messages under. */
+/** The labels the panel lists `bytes`' messages under, each level as its
+ *  group words it (#2309). */
 function labels(bytes: Buffer): string[] {
   const native = loadNative();
   assert.ok(native, "native binding required");
   const h = native.open(bytes);
-  return Array.from({ length: h.count() }, (_, i) => gribFieldLabel(h.message(i)));
+  const levels = groupLevelLabels(h.messageGroups());
+  return Array.from({ length: h.count() }, (_, i) => {
+    const m = h.message(i);
+    return gribFieldLabel({ ...m, level: levels.get(i) ?? m.level });
+  });
 }
 
 /** The heading the panel draws message `index` of `bytes` under. */
@@ -512,11 +518,11 @@ suite("A GRIB render panel whose file changed", function () {
       asked = panel.received.length;
       state = await panel.drive([{ id: "export-csv", click: true }]);
       assert.ok(!panel.received.slice(asked).some(isType("exportCsv")), "no CSV of a message nobody picked");
-      assert.match(state.exportStatus, /^Pick a message to draw before exporting CSV/);
       asked = panel.received.length;
       state = await panel.drive([{ id: "export-png", click: true }]);
       assert.ok(!panel.received.slice(asked).some(isType("exportPng")), "nor a PNG");
-      assert.match(state.exportStatus, /^Pick a message to draw before exporting a PNG/);
+      // Both are disabled while nothing is drawn, saying why (#2309).
+      assertExports(state, false, "a message nobody picked");
 
       asked = panel.received.length;
       from = panel.sent.length;
