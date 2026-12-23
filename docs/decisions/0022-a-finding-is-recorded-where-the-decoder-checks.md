@@ -270,8 +270,12 @@ finding names the field where they stopped (owner decision on #2267,
 incomplete. A constant field is checked without its values and counts only
 at the work its checks do on bytes that are not its own: a bit map §6 reuses
 from an earlier field, and the rows of a reduced grid's list, which every
-field's checks walk. So a file of mostly constant fields, such as a forecast of
-lightning, is checked whole. A host that runs it off its thread can cancel it
+field's checks walk. A field in complex packing (templates 5.2 and 5.3) is
+checked by its groups without its values, and counts at its number of groups
+in place of its points, since nothing its decode refuses depends on the values (owner
+decision on #2267, 2026-12-22; #2314). So a file of mostly constant or
+complex-packed fields, such as a forecast of lightning or of ice pellets, is
+checked whole. A host that runs it off its thread can cancel it
 between fields.
 
 ### 7. How a repair can't be missed
