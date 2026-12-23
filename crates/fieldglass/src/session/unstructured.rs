@@ -40,7 +40,7 @@ use fieldglass_core::{Format as CoreFormat, GridGeometry, Scan, SpatialIndex, Un
 use fieldglass_grib2::UnstructuredAxis;
 use fieldglass_grib2::{GridDefinitionSection, GridTemplate};
 
-use super::{Bytes, Reader, Session, detect_source};
+use super::{Bytes, Reader, Session, detect_source, passed_over};
 use crate::api::{
     Georef, Placement, UnstructuredGridInfo, api_type, describe_unstructured as describe,
     unstructured_differences as differences,
@@ -1999,19 +1999,6 @@ fn in_file_first(
         }
     }
     Ok(None)
-}
-
-/// A half's read, as a placement takes it: `Some` for its values, `None` for
-/// a refusal, which the placement passes over as a half that does not
-/// decode. A cancel is no refusal of the half, and is passed up, so a build
-/// canceled partway keeps nothing rather than a grid it left unresolved
-/// (#2324).
-fn passed_over<T>(read: Result<T, Error>) -> Result<Option<T>, Error> {
-    match read {
-        Ok(found) => Ok(Some(found)),
-        Err(Error::Canceled) => Err(Error::Canceled),
-        Err(_) => Ok(None),
-    }
 }
 
 /// The messages in `reader`'s file for the `axis` coordinate of `grid`, in

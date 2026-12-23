@@ -2332,14 +2332,15 @@ export class FieldglassEditorProvider
     };
     regroup(handle, listed.length);
     // A message as the page names it: with its level in its group's words,
-    // and in hectopascals where it has no group (#2309).
+    // and as the reader shows it where it has no group, in hectopascals where
+    // it is stated in pascals (#2309, #2328).
     const named = (m: MessageListing): MessageListing & Pick<PanelField, "levelLabel"> =>
-      ({ ...levelInHectopascals(m), levelLabel: levels.get(m.index) ?? null });
+      ({ ...shownLevel(m), levelLabel: levels.get(m.index) ?? null });
     // A message as a picker names it, its level worded as the list words it
     // (#2309): `1000 hPa`, not the pascals a GRIB2 isobaric surface is
     // stated in.
     const pickerLabel = (m: MessageListing): string =>
-      gribFieldLabel({ ...m, level: levels.get(m.index) ?? levelInHectopascals(m).level });
+      gribFieldLabel({ ...m, level: levels.get(m.index) ?? m.displayLevel });
     // Set until the editor's first render: a file of many fields opens on
     // its first, and its page's saved view, after a window reload, names the
     // one it drew instead (#2293).
@@ -7216,38 +7217,19 @@ export function groupLevelLabels(groups: readonly MessageGroup[] | null): Map<nu
 
 /** Message `m`'s level as the editor names it: its group's words
  *  ({@link groupLevelLabels}) where `levels` has them, else the level and
- *  level type as the reader gives them. */
-function messageLevelText(m: Pick<MessageListing, "index" | "level" | "levelType" | "fingerprint">, levels: ReadonlyMap<number, string>): string | null {
-  return levels.get(m.index) ?? levelPhrase(levelInHectopascals(m));
+ *  level type as the reader shows them. */
+function messageLevelText(m: Pick<MessageListing, "index" | "level" | "levelType" | "displayLevel" | "displayLevelType">, levels: ReadonlyMap<number, string>): string | null {
+  return levels.get(m.index) ?? levelPhrase(shownLevel(m));
 }
 
-/** The GRIB2 surfaces of Code Table 4.5 stated in pascals: a mixed-layer
- *  parcel's departure level (18), an isobaric surface (100) and a pressure
- *  difference from the ground (108). The extension shows each in
- *  hectopascals, as the group labels do (#2309). */
-const PASCAL_SURFACES: ReadonlySet<number> = new Set([18, 100, 108]);
-
-/** Message `m` with its level and level type in hectopascals where the
- *  message states its level in pascals (#2309, owner decision on #2293
- *  question 3): `85000` and `Isobaric surface (Pa)` read `850` and
- *  `Isobaric surface (hPa)`. The type's unit changes only with the value, so
- *  the two never disagree; a level that is not a number is left as it is. */
-export function levelInHectopascals<T extends Pick<MessageListing, "level" | "levelType" | "fingerprint">>(m: T): T {
-  const fp = m.fingerprint;
-  const kind = fp.edition === "grib2" ? fp.firstSurface?.surfaceType : undefined;
-  const pa = m.level != null && m.level.trim() !== "" ? Number(m.level) : Number.NaN;
-  if (kind === undefined || !PASCAL_SURFACES.has(kind) || !Number.isFinite(pa)) return m;
-  // toPrecision drops the float noise of the division: 7 Pa is 0.07 hPa.
-  const level = String(Number((pa / 100).toPrecision(12)));
-  return { ...m, level, levelType: m.levelType?.replace("(Pa)", "(hPa)") ?? m.levelType };
-}
-
-/** Message `m`'s level type as a group's Details show it: in hectopascals
- *  where its levels are, since a group words its levels so (#2309). */
-function levelTypeText(m: Pick<MessageListing, "levelType" | "fingerprint">): string | null {
-  const fp = m.fingerprint;
-  const kind = fp.edition === "grib2" ? fp.firstSurface?.surfaceType : undefined;
-  return kind !== undefined && PASCAL_SURFACES.has(kind) ? (m.levelType?.replace("(Pa)", "(hPa)") ?? null) : m.levelType;
+/** Message `m` with its level and level type as the reader shows them,
+ *  `MessageListing.displayLevel` and `displayLevelType` (#2328): in
+ *  hectopascals where GRIB2 states the level in pascals (#2309, owner
+ *  decision on #2293 question 3), so `85000` and `Isobaric surface (Pa)` read
+ *  `850` and `Isobaric surface (hPa)`. Rust converts, from the message's
+ *  codes, so the extension keeps no list of the types stated in pascals. */
+export function shownLevel<T extends Pick<MessageListing, "level" | "levelType" | "displayLevel" | "displayLevelType">>(m: T): T {
+  return { ...m, level: m.displayLevel, levelType: m.displayLevelType };
 }
 
 /** A message in a group's Details: its level, forecast and member. */
@@ -7311,7 +7293,7 @@ export function gribInventory(messages: MessageListing[], groups: MessageGroup[]
       ["Parameter", first.parameter ?? "—"],
       ["Short name", first.abbreviation ?? "—"],
       ["Units", first.units ?? "—"],
-      ["Level type", levelTypeText(first) ?? "—"],
+      ["Level type", first.displayLevelType ?? "—"],
       ["Spans", groupSpan(g)],
       ...g.cells.map((c): [string, string] => {
         const m = messages[byIndex.get(c.message) ?? -1];
@@ -7339,8 +7321,8 @@ function messageRows(messages: MessageListing[], levels: ReadonlyMap<number, str
     const corners = m.grid?.corners;
     const named = m.abbreviation ?? m.parameter;
     // The level in hectopascals where the message states it in pascals
-    // (#2309), its group's words over that where it has a group.
-    const hpa = levelInHectopascals(m);
+    // (#2309, #2328), its group's words over that where it has a group.
+    const hpa = shownLevel(m);
     const details: Array<[string, string]> = [
       ["Parameter", m.parameter ?? "—"],
       ["Short name", m.abbreviation ?? "—"],
@@ -7621,8 +7603,8 @@ export function renderHtml(
         <td>${escapeHtml(m.parameter ?? "")}</td>
         <td>${escapeHtml(m.abbreviation ?? "")}</td>
         <td>${escapeHtml(m.units ?? "")}</td>
-        <td>${escapeHtml(levelInHectopascals(m).level ?? "—")}</td>
-        <td>${escapeHtml(levelInHectopascals(m).levelType ?? "—")}</td>
+        <td>${escapeHtml(m.displayLevel ?? "—")}</td>
+        <td>${escapeHtml(m.displayLevelType ?? "—")}</td>
         <td>${escapeHtml(m.referenceTime ?? "")}</td>
         <td>${fcstCell}</td>${hasMember ? `
         <td>${escapeHtml(String(m.ensembleMember ?? "—"))}</td>` : ""}${hasDerived ? `

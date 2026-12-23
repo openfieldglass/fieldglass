@@ -211,7 +211,10 @@ pub(crate) fn decode_reference(body: &[u8]) -> Result<ReferenceDatatype, Fieldgl
         0 => ReferenceKind::Object,
         1 => ReferenceKind::DatasetRegion,
         // The revised references of HDF5 1.12 (object, dataset region and
-        // attribute): valid, and not read here (#1061).
+        // attribute): valid, and not read here (#1061). The specification's
+        // own table for datatype version 4 lists only type 2, but its text on
+        // the version field, and libhdf5's `H5R_type_t`, define 2, 3 and 4;
+        // all three are taken as defined.
         kind @ 2..=4 => {
             return Err(FieldglassError::UnsupportedSection(format!(
                 "HDF5 reference type {kind} (a revised reference, HDF5 1.12) is not read"
@@ -219,7 +222,7 @@ pub(crate) fn decode_reference(body: &[u8]) -> Result<ReferenceDatatype, Fieldgl
         }
         other => {
             return Err(FieldglassError::Parse(format!(
-                "unsupported reference type {other}"
+                "HDF5 reference type {other} is not one the format defines (0 to 4)"
             )));
         }
     };
@@ -1332,7 +1335,11 @@ mod tests {
             );
         }
         let err = decode_reference(&structural(CLASS_REFERENCE, 5, 8, &[])).unwrap_err();
-        assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
+        assert!(
+            matches!(&err, FieldglassError::Parse(m)
+                if m == "HDF5 reference type 5 is not one the format defines (0 to 4)"),
+            "{err:?}"
+        );
     }
 
     #[test]

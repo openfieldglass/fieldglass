@@ -316,8 +316,9 @@ impl Finding {
 /// is read here that a session would not read.
 ///
 /// The values decoded have a budget, so a small file cannot make this
-/// decode without end: 64 points for each byte of `bytes`, and at least
-/// 67,108,864, one field of the most a session decodes. The fields are
+/// decode without end. The budget is the reader's, and a release may change
+/// it: today 64 points for each byte of `bytes`, and at least 67,108,864,
+/// one field of the most a session decodes. The fields are
 /// decoded in turn while they fit it, and at the first that does not, a
 /// `fieldglass.grib2.validation-budget` finding at its section 7 says that
 /// decoding stopped there; no later field's values are decoded. A constant
