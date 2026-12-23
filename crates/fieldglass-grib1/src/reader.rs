@@ -182,8 +182,6 @@ impl Grib1Message {
 /// and the reasoning for it live: every reader that materializes one field is
 /// held to the same bar, and three crates used to state it separately with two
 /// of them disagreeing (#707). The name stays because it is public API.
-///
-/// Today's value, which a release may change.
 pub const MAX_GRID_POINTS: usize = fieldglass_core::MAX_FIELD_POINTS;
 
 /// Which decode entry point a message routes to.
@@ -927,8 +925,8 @@ impl<S: ByteSource> Grib1Reader<S> {
     /// - The message is not spherical-harmonic, or its coefficients do not
     ///   decode ([`decode_spectral_message`](Self::decode_spectral_message)).
     /// - The band limit and the grid together cost more than
-    ///   [`MAX_SYNTHESIS_WORK`](fieldglass_core::sht::MAX_SYNTHESIS_WORK) (today
-    ///   the full sum at T8192 on a 720 × 361 grid, about thirty seconds), or the
+    ///   [`MAX_SYNTHESIS_WORK`](fieldglass_core::sht::MAX_SYNTHESIS_WORK) (the
+    ///   full sum at T8192 on a 720 × 361 grid, about thirty seconds), or the
     ///   transform's tables for that grid exceed
     ///   [`MAX_SYNTHESIS_CELLS`](fieldglass_core::sht::MAX_SYNTHESIS_CELLS)
     ///   (the output raster plus the phase tables, `(2(L+1)+1)·nlon`, and the

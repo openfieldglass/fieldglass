@@ -161,7 +161,7 @@ use crate::global_grid::{GlobalGrid, SYNTHESIS_NI, SYNTHESIS_NJ};
 /// `fieldglass-napi` calls `Grib{1,2}Reader::synthesize_message_global`
 /// directly, as may any consumer of the published format crates.
 ///
-/// Today's value, which a release may change.
+/// The limit may rise in a later release, never fall.
 pub const MAX_TRUNCATION: u32 = 8_192;
 
 /// The largest coefficient array any spectral family may declare — the value
@@ -173,7 +173,7 @@ pub const MAX_TRUNCATION: u32 = 8_192;
 /// for all of them keeps a single number to reason about rather than one per
 /// packing template.
 ///
-/// Today's value, which a release may change.
+/// The limit may rise in a later release, never fall.
 pub const MAX_COEFFICIENTS: usize = (MAX_TRUNCATION as usize + 1) * (MAX_TRUNCATION as usize + 2);
 
 /// Stored value count (real *and* imaginary parts) of a triangular truncation
@@ -304,7 +304,7 @@ pub const MAX_MAP_SYNTHESIS_CELLS: u64 = {
 /// Before #637 the map was charged against this budget too; the two are
 /// separate because the map's grid is pinned and a caller's is not.
 ///
-/// Today's value, which a release may change.
+/// The limit may rise in a later release, never fall.
 pub const MAX_SYNTHESIS_WORK: u64 = {
     let (ni, nj) = spectral_render_dims(MAX_TRUNCATION);
     synthesis_work(MAX_TRUNCATION, nj, ni)
@@ -318,8 +318,6 @@ pub const MAX_SYNTHESIS_WORK: u64 = {
 /// (see [`synthesis_cells`]), so on any grid near square this is in effect a
 /// bound on the output raster, the same bound every reader's decode is held
 /// to; the full sum at the cap on the pinned grid allocates 18.0 M values.
-///
-/// Today's value, which a release may change.
 pub const MAX_SYNTHESIS_CELLS: u64 = crate::MAX_FIELD_POINTS as u64;
 
 /// Choose the global regular lat/lon grid to synthesize a spectral field onto.

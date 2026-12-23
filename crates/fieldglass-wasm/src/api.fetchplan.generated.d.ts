@@ -453,9 +453,10 @@ export interface SourceSpec {
    * How many cycles back to offer, newest first. A host walks them until a
    * fetch succeeds, which is what covers a late or skipped run.
    *
-   * At most `MAX_CANDIDATES` (today 1024, which a release may change);
-   * a larger value is refused by `validate`, and so by
-   * `candidates`, with an `invalid_option` error.
+   * At most `MAX_CANDIDATES` (1024; the limit may rise in a later
+   * release, never fall); a larger value is refused by
+   * `validate`, and so by `candidates`, with an
+   * `invalid_option` error.
    */
   maxCandidates: number;
 }

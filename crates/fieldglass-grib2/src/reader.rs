@@ -646,20 +646,20 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// it is refused as its decode refuses it, and counts at its points: it
     /// is checked only while those fit the budget.
     ///
-    /// Those checks still unpack a field's bit map, one bit a point. A bit
-    /// map in the field's own §6 is paid for by its own bytes, at most 8
-    /// points a byte, well inside the 64 a byte the budget allows today. One
-    /// that §6 indicator 254 reuses from an earlier field is not, so a field
-    /// with a reused bit map counts at its points like any other. So does any field count at least
-    /// at the rows of its grid's list of points per row, which every check of
-    /// a reduced grid walks and which a §3 shared by repeated fields does not
-    /// pay for. Those are all the walks a check makes over bytes that are not
-    /// the field's own: §2 and §4's coordinate values are not read, and no
-    /// other grid template's checks depend on its size. So a file of mostly
-    /// constant or complex-packed fields, as NCEP writes a forecast of one
-    /// parameter, is validated whole, while a file of many fields that do
-    /// decode, or of complex fields that state as many groups as points, can
-    /// reach the budget.
+    /// Those checks still unpack a field's bit map, one bit a point. A bit map
+    /// in the field's own §6 is paid for by its own bytes, at most 8 points a
+    /// byte, well inside the 64 a byte the budget allows today. One that §6
+    /// indicator 254 reuses from an earlier field is not, so a field with a
+    /// reused bit map counts at its points like any other. So does any field
+    /// count at least at the rows of its grid's list of points per row, which
+    /// every check of a reduced grid walks and which a §3 shared by repeated
+    /// fields does not pay for. Those are all the walks a check makes over
+    /// bytes that are not the field's own: §2 and §4's coordinate values are
+    /// not read, and no other grid template's checks depend on its size. So a
+    /// file of mostly constant or complex-packed fields, as NCEP writes a
+    /// forecast of one parameter, is validated whole, while a file of many
+    /// fields that do decode, or of complex fields that state as many groups
+    /// as points, can reach the budget.
     ///
     /// The budget finding is not `fatal`, and a validation that gives it is
     /// incomplete: the list is clean only when it holds no `fatal` finding
@@ -1910,8 +1910,8 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// - The message is not spherical-harmonic, or its coefficients do not
     ///   decode ([`decode_spectral_message`](Self::decode_spectral_message)).
     /// - The band limit and the grid together cost more than
-    ///   [`MAX_SYNTHESIS_WORK`](fieldglass_core::sht::MAX_SYNTHESIS_WORK) (today
-    ///   the full sum at T8192 on a 720 × 361 grid, about thirty seconds), or the
+    ///   [`MAX_SYNTHESIS_WORK`](fieldglass_core::sht::MAX_SYNTHESIS_WORK) (the
+    ///   full sum at T8192 on a 720 × 361 grid, about thirty seconds), or the
     ///   transform's tables for that grid exceed
     ///   [`MAX_SYNTHESIS_CELLS`](fieldglass_core::sht::MAX_SYNTHESIS_CELLS)
     ///   (the output raster plus the phase tables, `(2(L+1)+1)·nlon`, and the

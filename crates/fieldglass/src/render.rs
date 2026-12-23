@@ -1597,8 +1597,6 @@ pub const MIN_REPROJECTED_LONG_EDGE: u32 = 720;
 ///
 /// A size the caller names is not held to it: that is the caller's budget,
 /// checked only for being allocatable.
-///
-/// Today's value, which a release may change.
 #[cfg(feature = "render")]
 pub const MAX_DERIVED_RASTER_PIXELS: u64 = fieldglass_core::MAX_FIELD_POINTS as u64;
 
@@ -3777,9 +3775,9 @@ fn cut_at_antimeridian(ends: [(f64, f64); 2], out: &mut Vec<[f64; 4]>) {
 /// # Errors
 ///
 /// A range the render refuses, refused with the same error; an `interval`
-/// that would draw more levels over the range than the cap (today 2000,
-/// which a release may change), as
-/// [`Error::InvalidOption`] naming the interval and the count (#1484); a
+/// that would draw more than 2000 levels over the range (a limit that may
+/// rise in a later release, never fall), as [`Error::InvalidOption`] naming
+/// the interval and the count (#1484); a
 /// grid with no position on a map; and [`Error::Unsupported`] for a grid with a
 /// single row or column, which has no cells to join (#1986).
 #[cfg(all(feature = "render", feature = "analysis"))]

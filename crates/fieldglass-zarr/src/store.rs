@@ -85,8 +85,6 @@ use crate::metadata::{ArrayMetadata, check_edition, stated_version};
 /// document somebody else wrote, so they are allocation instructions an attacker
 /// controls, and one field of them is what a reader materializes. The name stays
 /// because it is public API. `u64` because the products compared against it are.
-///
-/// Today's value, which a release may change.
 pub const MAX_REGION_ELEMENTS: u64 = fieldglass_core::MAX_FIELD_POINTS as u64;
 
 /// The documents a store's root may hold, prefetched as one batch before the

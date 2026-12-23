@@ -240,8 +240,8 @@ pub fn verify_message(
 
 /// Check a catalog entry before it is used. Throws `invalid_option` naming what
 /// is wrong: no cycle hours, an hour past 23, hours out of order, a
-/// `maxCandidates` above the planner's cap (today 1024, which a release may
-/// change), or a key placeholder the planner does not know.
+/// `maxCandidates` above the planner's cap (1024, which may rise in a later
+/// release, never fall), or a key placeholder the planner does not know.
 #[wasm_bindgen(js_name = validateSource)]
 pub fn validate_source(
     #[wasm_bindgen(unchecked_param_type = "SourceSpec")] source: JsValue,
@@ -259,7 +259,7 @@ pub fn validate_source(
 ///
 /// Validates `source` first, as `validateSource` does, and throws
 /// `invalid_option` for the same reasons, including a `maxCandidates` above
-/// the planner's cap (today 1024, which a release may change).
+/// the planner's cap (1024, which may rise in a later release, never fall).
 #[wasm_bindgen(unchecked_return_type = "Candidate[]")]
 pub fn candidates(
     #[wasm_bindgen(unchecked_param_type = "SourceSpec")] source: JsValue,

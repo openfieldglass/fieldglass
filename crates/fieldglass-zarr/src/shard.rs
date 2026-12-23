@@ -41,7 +41,7 @@ const EMPTY: u64 = u64::MAX;
 /// Spelled out rather than re-exported from core, which would put a core name
 /// in this crate's public surface; a test holds the two equal.
 ///
-/// Today's value, which a release may change.
+/// The limit may rise in a later release, never fall.
 pub const MAX_SHARD_ENTRIES: u64 = 1 << 20;
 
 /// A shard's extent in the sharding codec's stored axis order (#1368): what

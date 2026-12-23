@@ -214,11 +214,12 @@ pub enum Action {
     /// says what it would without the tag (`None`, or 1 for the predictor),
     /// or what the tag's first entry says. GDAL ignores the tag too.
     TagIgnored,
-    /// The IFD's next-IFD offset leads to nothing this reader can read: an
-    /// IFD that can't be read, one already read (a loop), or one past this
-    /// release's limit of 65,536 a chain may hold. The chain ends at this IFD and every IFD
-    /// before it is kept. GDAL stops at the same place, except at the cap:
-    /// libtiff's limit on IFDs is higher, so GDAL reads on past 65,536.
+    /// The IFD's next-IFD offset leads to nothing this reader can read: an IFD
+    /// that can't be read, one already read (a loop), or one past this
+    /// release's limit of 65,536 a chain may hold. The chain ends at this IFD
+    /// and every IFD before it is kept. GDAL stops at the same place, except
+    /// at the cap: libtiff's limit on IFDs is higher, so GDAL reads on past
+    /// 65,536.
     ChainEnded,
     /// The IFD has one strip or tile per plane and no byte counts for them,
     /// or one strip whose stored count libtiff judges wrong (0; or,

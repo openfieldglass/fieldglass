@@ -201,11 +201,12 @@ pub struct Hdf5Metadata {
 /// describes, each named with why (#1604).
 ///
 /// A NetCDF-4 string attribute can be lost to a damaged global-heap entry, to
-/// the string text one listing keeps (today 16 MiB), or to the cap on one
-/// heap object (#1556, #1569). A release may change either limit. The variable is still listed, without what it lost,
-/// as [`UnsupportedVariable`] promises: only a datatype outside the decoded
-/// subset leaves a variable out (#1681). So are the global attributes that
-/// did fit. This is where those losses are named, so a host can say what it
+/// the string text one listing keeps (today 16 MiB), or to the cap on one heap
+/// object (#1556, #1569). A release may change either limit. The variable is
+/// still listed, without what it lost, as [`UnsupportedVariable`] promises:
+/// only a datatype outside the decoded subset leaves a variable out (#1681).
+/// So are the global attributes that did fit. This is where those losses are
+/// named, so a host can say what it
 /// shows the file without. A lost `units`, `calendar`, `_FillValue` or
 /// `DIMENSION_LIST` changes what is drawn, so a host should show the note
 /// beside the variable. A `DIMENSION_LIST` whose references are damaged is

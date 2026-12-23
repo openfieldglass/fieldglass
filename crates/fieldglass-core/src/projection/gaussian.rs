@@ -368,11 +368,11 @@ impl ReducedRow {
 /// A row is one haversine; a pixel usually measures one or two.
 ///
 /// The walk also stops a fixed number of rows out each way (today 32, so a
-/// pixel measures at most 65 rows; a release may change it) (#1781). No
-/// standard grid comes near that, so on them the answer is still the nearest point on the sphere. On a crafted
-/// list whose rows are far shorter than their circles, it is the nearest
-/// point on the rows within reach: still a grid point at least as near as the
-/// one the widened column shows.
+/// pixel measures at most 65 rows, and a release may change it; #1781). No
+/// standard grid comes near that, so on them the answer is still the nearest
+/// point on the sphere. On a crafted list whose rows are far shorter than
+/// their circles, it is the nearest point on the rows within reach: still a
+/// grid point at least as near as the one the widened column shows.
 ///
 /// A row with no points (the ice caps of a reduced lat/lon wave grid) holds
 /// nothing to be nearest, and its cells are masked. A point whose nearest row

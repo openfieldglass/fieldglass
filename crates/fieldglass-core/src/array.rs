@@ -90,7 +90,7 @@ use std::ops::Range;
 /// a different problem than this cap, and a viewer asking for a region that
 /// touches a million chunks has asked for the whole archive.
 ///
-/// Today's value, which a release may change.
+/// The limit may rise in a later release, never fall.
 pub const MAX_PLANNED_CHUNKS: u64 = 1 << 20;
 
 /// The most points one decoded **field** holds: a GRIB message's grid, a Zarr
@@ -107,8 +107,6 @@ pub const MAX_PLANNED_CHUNKS: u64 = 1 << 20;
 /// materializes for a single call and what a viewer draws. Three caps in three
 /// crates used to state this number, two of them disagreeing while their doc
 /// comments claimed to match (#707).
-///
-/// Today's value, which a release may change.
 pub const MAX_FIELD_POINTS: usize = 64 * 1024 * 1024;
 
 /// The most memory one **whole-variable** read may hold at once: a NetCDF
@@ -144,8 +142,6 @@ pub const MAX_FIELD_POINTS: usize = 64 * 1024 * 1024;
 /// A real variable this refuses — more than about 107 M four-byte elements —
 /// is read a slice at a time, as a region, which this bound does not apply to
 /// (#939).
-///
-/// Today's value, which a release may change.
 pub const MAX_VARIABLE_BYTES: u64 = 2 << 30;
 
 /// Bytes one element of a whole-variable read's output takes: an
@@ -164,8 +160,6 @@ const DECODED_ELEMENT_BYTES: u64 = std::mem::size_of::<Option<f64>>() as u64;
 /// Larger than [`MAX_FIELD_POINTS`] because it is a larger question. A
 /// reanalysis variable is routinely an order of magnitude bigger than any one
 /// slice of it.
-///
-/// Today's value, which a release may change.
 pub const MAX_VARIABLE_ELEMENTS: usize =
     (MAX_VARIABLE_BYTES / (DECODED_ELEMENT_BYTES + 1)) as usize;
 

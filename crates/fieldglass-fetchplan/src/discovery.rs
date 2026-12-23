@@ -54,9 +54,10 @@ pub struct SourceSpec {
     /// How many cycles back to offer, newest first. A host walks them until a
     /// fetch succeeds, which is what covers a late or skipped run.
     ///
-    /// At most [`MAX_CANDIDATES`] (today 1024, which a release may change);
-    /// a larger value is refused by [`validate`](Self::validate), and so by
-    /// `candidates`, with an `invalid_option` error.
+    /// At most [`MAX_CANDIDATES`] (1024; the limit may rise in a later
+    /// release, never fall); a larger value is refused by
+    /// [`validate`](Self::validate), and so by `candidates`, with an
+    /// `invalid_option` error.
     pub max_candidates: u32,
 }
 
@@ -68,7 +69,7 @@ pub struct SourceSpec {
 /// keys, more for a long `key_pattern`) rather than the four billion keys a
 /// `u32` would allow.
 ///
-/// Today's value, which a release may change.
+/// The limit may rise in a later release, never fall.
 pub const MAX_CANDIDATES: u32 = 1024;
 
 impl SourceSpec {
