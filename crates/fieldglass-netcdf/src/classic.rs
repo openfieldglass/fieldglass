@@ -23,7 +23,7 @@ use std::ops::Range;
 use fieldglass_core::array::ArrayError;
 use fieldglass_core::bits::{f64_to_half, half_to_f32, half_to_f64};
 use fieldglass_core::bytes::{FileCursor, checked_usize, read_exact, read_head};
-use fieldglass_core::{ByteRange, ByteSource, FieldglassError};
+use fieldglass_core::{ByteRange, ByteSource, FieldglassError, FieldglassErrorLocation};
 
 // The length and offset arithmetic of the data section, proved with Verus
 // (#204): see its own docs and `docs/verification.md`.
@@ -1210,6 +1210,13 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
         self.cursor.position()
     }
 
+    /// `read`'s result, with an error placed at `at`, where the field it
+    /// read or checked starts (#2286). An error that already says where it
+    /// is keeps its own offset.
+    fn at<T>(at: u64, read: Result<T, FieldglassError>) -> Result<T, FieldglassError> {
+        read.map_err(|e| e.at(FieldglassErrorLocation::default().at_offset(at)))
+    }
+
     /// Take the next `n` bytes, refusing with the header's own message when
     /// the file ends first.
     fn take(&mut self, n: usize) -> Result<&[u8], FieldglassError> {
@@ -1385,28 +1392,40 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
         Ok(atts)
     }
 
+    /// One attribute. An error is placed at the field it is about: the
+    /// name, the `nc_type`, the element count, or the value.
     fn read_attribute(&mut self) -> Result<ClassicAttribute, FieldglassError> {
-        let name = self.read_name()?;
-        let type_code = self.read_u32_be()?;
-        let nc_type = NcType::from_code(type_code, self.version)?;
-        let nelems = self.read_nonneg()?;
+        let at = self.pos();
+        let name = Self::at(at, self.read_name())?;
+        let at = self.pos();
+        let type_code = Self::at(at, self.read_u32_be())?;
+        let nc_type = Self::at(at, NcType::from_code(type_code, self.version))?;
+        let at = self.pos();
+        let nelems = Self::at(at, self.read_nonneg())?;
 
-        let nelems_usize = checked_usize(nelems, "NetCDF attribute element count")?;
-        let total_bytes = nelems_usize
-            .checked_mul(nc_type.element_size())
-            .ok_or_else(|| {
-                FieldglassError::Parse(format!(
-                    "attribute {name} declares element count {nelems} that overflows usize",
-                    name = quoted(&name)
-                ))
-            })?;
+        let nelems_usize = Self::at(at, checked_usize(nelems, "NetCDF attribute element count"))?;
+        let total_bytes = Self::at(
+            at,
+            nelems_usize
+                .checked_mul(nc_type.element_size())
+                .ok_or_else(|| {
+                    FieldglassError::Parse(format!(
+                        "attribute {name} declares element count {nelems} that overflows usize",
+                        name = quoted(&name)
+                    ))
+                }),
+        )?;
         if total_bytes as u64 > self.size {
-            return Err(FieldglassError::Parse(format!(
-                "attribute {name} value ({total_bytes} bytes) exceeds file size",
-                name = quoted(&name)
-            )));
+            return Self::at(
+                at,
+                Err(FieldglassError::Parse(format!(
+                    "attribute {name} value ({total_bytes} bytes) exceeds file size",
+                    name = quoted(&name)
+                ))),
+            );
         }
-        let raw = self.read_bytes_padded(total_bytes)?;
+        let at = self.pos();
+        let raw = Self::at(at, self.read_bytes_padded(total_bytes))?;
 
         let value = match nc_type {
             NcType::Char => {
@@ -1453,35 +1472,59 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
         Ok(vars)
     }
 
+    /// One variable. An error after its name is read names it, as the
+    /// variable its location is in, and is placed at the field it is about
+    /// (#2286): the dimension count, a dimension id, an attribute's field,
+    /// the `nc_type`, `vsize` or `begin`.
     fn read_variable(&mut self, num_dims: usize) -> Result<ClassicVariable, FieldglassError> {
-        let name = self.read_name()?;
-        let dimensionality = self.read_nonneg()?;
+        let at = self.pos();
+        let name = Self::at(at, self.read_name())?;
+        let named = |e: FieldglassError| e.at(FieldglassErrorLocation::variable(&name));
+        let at = self.pos();
+        let dimensionality = Self::at(at, self.read_nonneg()).map_err(named)?;
         if dimensionality > MAX_VAR_DIMS {
-            return Err(FieldglassError::Parse(format!(
-                "variable {name} declares {dimensionality} dimensions, exceeds cap of {MAX_VAR_DIMS}",
-                name = quoted(&name)
-            )));
+            return Self::at(
+                at,
+                Err(FieldglassError::Parse(format!(
+                    "variable {name} declares {dimensionality} dimensions, exceeds cap of {MAX_VAR_DIMS}",
+                    name = quoted(&name)
+                ))),
+            )
+            .map_err(named);
         }
-        let dimensionality = checked_usize(dimensionality, "NetCDF variable dimensionality")?;
+        let dimensionality = Self::at(
+            at,
+            checked_usize(dimensionality, "NetCDF variable dimensionality"),
+        )
+        .map_err(named)?;
         let mut dim_ids = Vec::with_capacity(dimensionality);
         for _ in 0..dimensionality {
             // `dimid` is `NON_NEG`: 4 bytes for CDF-1/2, 8 bytes for CDF-5
             // (matching what `libnetcdf` and PnetCDF write — verified against
             // a CDF-5 file produced by the canonical `netCDF4` Python writer).
-            let raw = self.read_nonneg()?;
+            let at = self.pos();
+            let raw = Self::at(at, self.read_nonneg()).map_err(named)?;
             if raw >= num_dims as u64 {
-                return Err(FieldglassError::Parse(format!(
-                    "variable {name} references dim id {raw} but only {num_dims} dimensions exist",
-                    name = quoted(&name)
-                )));
+                return Self::at(
+                    at,
+                    Err(FieldglassError::Parse(format!(
+                        "variable {name} references dim id {raw} but only {num_dims} dimensions exist",
+                        name = quoted(&name)
+                    ))),
+                )
+                .map_err(named);
             }
             dim_ids.push(raw as u32);
         }
-        let attributes = self.read_att_list()?;
-        let type_code = self.read_u32_be()?;
-        let nc_type = NcType::from_code(type_code, self.version)?;
-        let vsize = self.read_nonneg()?;
-        let begin = self.read_offset()?;
+        let at = self.pos();
+        let attributes = Self::at(at, self.read_att_list()).map_err(named)?;
+        let at = self.pos();
+        let type_code = Self::at(at, self.read_u32_be()).map_err(named)?;
+        let nc_type = Self::at(at, NcType::from_code(type_code, self.version)).map_err(named)?;
+        let at = self.pos();
+        let vsize = Self::at(at, self.read_nonneg()).map_err(named)?;
+        let at = self.pos();
+        let begin = Self::at(at, self.read_offset()).map_err(named)?;
         Ok(ClassicVariable {
             name,
             dim_ids,

@@ -448,10 +448,17 @@ fn a_header_past_its_cap_is_refused_before_it_is_read() {
     });
     let err = NetcdfReader::from_source(&source).expect_err("past the cap");
     // The cap is the classic header's own ceiling, which the refusal names.
+    // The refusal is placed at the attribute's value (#2286), so its kind is
+    // under the location.
+    assert_eq!(
+        err.location().and_then(|l| l.byte_offset),
+        Some(40),
+        "the value follows the element count: {err}"
+    );
     let &FieldglassError::Array(ArrayError::ListingTooLarge {
         limit: max_header_bytes,
         ..
-    }) = &err
+    }) = err.kind()
     else {
         panic!("{err}");
     };
@@ -470,10 +477,14 @@ fn a_header_past_its_cap_is_refused_before_it_is_read() {
         held: header(past),
         size: 1 << 31,
     };
-    assert!(matches!(
-        NetcdfReader::from_source(source),
-        Err(FieldglassError::Array(ArrayError::ListingTooLarge { .. }))
-    ));
+    let err = NetcdfReader::from_source(source).expect_err("past the cap");
+    assert!(
+        matches!(
+            err.kind(),
+            FieldglassError::Array(ArrayError::ListingTooLarge { .. })
+        ),
+        "{err}"
+    );
     let mut small = header(4);
     small.extend_from_slice(b"\x01\x02\x03\x04");
     small.extend_from_slice(&[0; 8]); // var_list ABSENT
