@@ -36,6 +36,7 @@ import { loadNative } from "../../native";
 import { FILE_UNREADABLE, PanelHandleGate } from "../../provider";
 import { formatReading, NO_FIELD_HEADING, NO_VARIABLE_HEADING, typesetMinus, UNPLACED_REASON } from "../../render-panel";
 import {
+  assertExports,
   assertNothingActs,
   classicNetcdf,
   type Editor,
@@ -519,11 +520,11 @@ suite("The render panel's own script", function () {
       let asked = panel.received.length;
       state = await panel.drive([{ id: "export-csv", click: true }]);
       assert.ok(!panel.received.slice(asked).some(isType("exportSliceCsv")), "no CSV of a variable nobody picked");
-      assert.match(state.exportStatus, /^Pick a variable to draw before exporting CSV/);
       asked = panel.received.length;
       state = await panel.drive([{ id: "export-png", click: true }]);
       assert.ok(!panel.received.slice(asked).some(isType("exportPng")), "nor a PNG");
-      assert.match(state.exportStatus, /^Pick a variable to draw before exporting a PNG/);
+      // Both are disabled while nothing is drawn, saying why (#2309).
+      assertExports(state, false, "a variable nobody picked");
       // Nothing is chosen, so any variable picked is a change, the first one
       // included; until then no other control asks for a render.
       assert.strictEqual(state.sliceVariable, "", "the picker has nothing chosen");
@@ -955,7 +956,7 @@ suite("The render panel's own script", function () {
       const asked = panel.received.length;
       state = await panel.drive([{ id: "export-csv", click: true }]);
       assert.ok(!panel.received.slice(asked).some(isType("exportSliceCsv")), "no CSV of a field not drawn");
-      assert.strictEqual(state.exportStatus, "Export failed: the last render failed or was canceled; see the status line.");
+      assertExports(state, false, "no picture on screen (#2309)");
 
       // A page written again names the last one too.
       const from = panel.sent.length;

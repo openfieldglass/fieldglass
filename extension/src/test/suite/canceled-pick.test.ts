@@ -20,6 +20,7 @@ import type { ViewSpec } from "../../api.generated";
 import { loadNative } from "../../native";
 import { KEPT_PICTURE_NOTE, PICK_FROM_LIST } from "../../render-panel";
 import {
+  assertExports,
   cancelDuring,
   classicNetcdf,
   extensionPath,
@@ -880,7 +881,7 @@ suite("Copy View and Save View wait for the picture and refuse where Export PNG 
     }
   });
 
-  test("on a field with no cells, Copy View and Save View refuse as Export PNG does", async () => {
+  test("on a field with no cells, Copy View and Save View are disabled as Export PNG is (#2309)", async () => {
     const fixture = path.join(extensionPath(), "src", "test", "fixtures", "netcdf_classic_dummy.nc");
     const agc = loadNative()!.open(fs.readFileSync(fixture)).variables().find((v) => v.name === "AGC_1202");
     assert.ok(agc, "AGC_1202 is offered for rendering");
@@ -890,15 +891,16 @@ suite("Copy View and Save View wait for the picture and refuse where Export PNG 
     try {
       const first = await panel.waitSent(isType("gridError"), 0, "the refused first render");
       assert.strictEqual(first.nothingToDraw, true, "a field with no cells");
+      // Nothing is drawn, so all four are disabled and say why (owner
+      // decision on #2293 question 5, #2309), rather than refusing once
+      // pressed.
       const exported = await panel.drive([{ id: "export-png", click: true }]);
-      const refusal = exported.exportStatus;
-      assert.ok(refusal.startsWith("Nothing to export"), `Export PNG: ${refusal}`);
-      assert.strictEqual(exported.exportStatusFailed, false, "a plain status, not styled as a failure (#1425)");
+      assertExports(exported, false, "a field with no cells");
+      assert.strictEqual(exported.exportStatus, "", "Export PNG, disabled, says nothing when pressed");
       const from = panel.received.length;
       for (const button of VIEW_BUTTONS) {
         const state = await panel.drive([{ id: button.id, click: true }]);
-        assert.strictEqual(state.exportStatus, refusal, `${button.id}: Export PNG's refusal`);
-        assert.strictEqual(state.exportStatusFailed, false, `${button.id}: a plain status, as Export PNG's`);
+        assert.strictEqual(state.exportStatus, "", `${button.id}: nothing said, as Export PNG`);
       }
       assert.deepStrictEqual(viewsSent(panel, from), [], "no view is copied or saved");
     } finally {

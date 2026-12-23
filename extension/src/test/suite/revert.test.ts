@@ -38,11 +38,14 @@ function tableRows(html: string): string[] {
   return inv.rows.map((r) => `${r.draws} ${r.name}`);
 }
 
-/** What the list would show for `bytes`. */
+/** What the list would show for `bytes`: a row per group, named by its
+ *  label (#2293, #2309), drawing its first message. */
 function rowsOf(bytes: Buffer): string[] {
   const native = loadNative();
   assert.ok(native, "native binding required");
-  return listMessages(native.open(bytes)).map((m) => `${m.index} #${m.index} ${m.abbreviation ?? m.parameter}`);
+  const h = native.open(bytes);
+  assert.strictEqual(listMessages(h).length, h.count(), "every message is listed");
+  return h.messageGroups().map((g) => `${g.cells[0].message} ${g.label}`);
 }
 
 async function revert(p: FieldglassEditorProvider, doc: Parameters<FieldglassEditorProvider["revertCustomDocument"]>[0]) {

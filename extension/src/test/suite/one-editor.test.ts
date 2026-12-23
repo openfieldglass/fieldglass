@@ -171,10 +171,11 @@ suite("One editor per file: the list beside the map (#1055)", function () {
       // The Bi-Fourier message says why it can't be drawn, in its row (#1525).
       assert.strictEqual(inv.rows[1].button, null);
       assert.strictEqual(inv.rows[1].reason, "Can't be drawn: Bi-Fourier synthesis isn't supported, so these coefficients can't be drawn.");
-      // Every column of the old message table is in a message's details.
+      // Every column of the old message table is in a message's details,
+      // its number first, which the row no longer leads with (#2309).
       assert.deepStrictEqual(
         inv.rows[0].details.map(([k]) => k),
-        ["Parameter", "Short name", "Units", "Level", "Level type", "Reference time", "Forecast", "Grid", "Size", "Bounds (lat,lon)", "Packing", "Center"],
+        ["Message", "Parameter", "Short name", "Units", "Level", "Level type", "Reference time", "Forecast", "Grid", "Size", "Bounds (lat,lon)", "Packing", "Center"],
       );
       // One tab: the editor. No render panel was opened beside it.
       assert.deepStrictEqual(tabKinds(), ["custom:fieldglass.viewer"]);
