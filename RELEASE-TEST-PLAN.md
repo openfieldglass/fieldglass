@@ -2485,6 +2485,20 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `zarr_format_follows_the_edition_rule`, `a_missing_version_is_read_and_noted`
   and `refuses_a_header_that_is_not_blosc` unit tests in `fieldglass-zarr`.
 
+- **#2323, a scalar or null HDF5 dataspace that states a rank is damage.**
+  No sample, and no file a writer makes, has one: libhdf5 never writes it,
+  and the damage is built by rewriting one byte range. What the editor shows
+  is what `Session` returns. `crates/fieldglass/tests/dimensionless_dataspace_rank.rs`
+  rewrites `hdf5_no_userblock_earliest.h5` and opens it through
+  `Session::open`: the file fails with `decode` for a dataset's or a
+  scale's dataspace, a damaged `DIMENSION_LIST` dataspace leaves `v` on
+  anonymous axes with the damaged-list note, and a damaged attribute
+  dataspace names the attribute in `v`'s note. The decoder's rule is
+  `a_scalar_or_null_dataspace_that_states_a_rank_is_damage`
+  (`crates/fieldglass-netcdf/src/hdf5/dataspace.rs`), and the attribute
+  note's wording `an_attribute_whose_dataspace_does_not_parse_is_named`
+  (`crates/fieldglass-netcdf/src/hdf5/attribute.rs`).
+
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass
   could not see a wrong step. The Electron tests in

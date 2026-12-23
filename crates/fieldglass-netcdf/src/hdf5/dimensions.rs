@@ -34,7 +34,8 @@
 //!   (#1556, #1604, #1681).
 //! - A `DIMENSION_LIST` that cannot be read for certain, such as a reference
 //!   two global-heap objects answer to, one in a collection that overlaps
-//!   another, or a list that is not a vlen of object references: the variable is kept on anonymous `phony_dim_N` axes rather
+//!   another, a list that is not a vlen of object references, or one whose
+//!   own dataspace does not parse (#2323): the variable is kept on anonymous `phony_dim_N` axes rather
 //!   than misread onto the wrong ones, and [`AttributesNotRead`] says its
 //!   dimension list is damaged (#1695). A list that names a scale this build
 //!   did not read is kept so too, with a note that does not call it damaged
@@ -1193,13 +1194,19 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
             ));
         }
     };
+    // A list whose dataspace does not parse is a damaged list, and its
+    // variable is kept on anonymous axes (#1695, #2323).
+    let dataspace = raw
+        .dataspace
+        .as_ref()
+        .map_err(|message| FieldglassError::Parse(message.clone()))?;
     let o = probe.offset_size as usize;
     // One axis per dataspace element, each one global-heap ID.
-    let axes = if raw.dataspace.is_scalar {
+    let axes = if dataspace.is_scalar {
         1
     } else {
         checked_usize(
-            raw.dataspace.dims.first().copied().unwrap_or(0),
+            dataspace.dims.first().copied().unwrap_or(0),
             "HDF5 dimension-list length",
         )?
     };
@@ -1407,11 +1414,11 @@ mod tests {
         let raw = attribute::RawAttribute {
             name: "DIMENSION_LIST".into(),
             datatype_bytes: datatype,
-            dataspace: Dataspace {
+            dataspace: Ok(Dataspace {
                 is_scalar: false,
                 dims: vec![1],
                 max_dims: vec![Some(1)],
-            },
+            }),
             data,
         };
         let scales = Scales {
