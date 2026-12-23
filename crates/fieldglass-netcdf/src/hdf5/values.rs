@@ -112,7 +112,8 @@ pub(crate) fn read_dataset_region<S: ByteSource + ?Sized>(
 /// B-tree, a paged fixed array, an extensible array with no chunk in its
 /// index block) is taken to have run every filter. An implicit index carrying a pipeline is
 /// malformed, which the read reports, and a header, layout, pipeline or index
-/// that does not parse is the read's to report too. Only an
+/// that does not parse, or whose index states a version the read refuses,
+/// is the read's to report too: the variable is not named (#2291). Only an
 /// [`FieldglassError::UnsupportedSection`] is returned, with the id of the
 /// filter it names (#1136).
 pub(crate) fn filter_refusal<S: ByteSource + ?Sized>(
@@ -143,7 +144,8 @@ pub(crate) fn filter_refusal<S: ByteSource + ?Sized>(
         ChunkIndex::BTreeV1(Some(_))
         | ChunkIndex::FixedArray(Some(_))
         | ChunkIndex::ExtensibleArray(Some(_))
-        | ChunkIndex::V2Btree(Some(_)) => first_block_mask(source, &chunked, probe).unwrap_or(0),
+        // An index a read refuses is the read's to report (#2291).
+        | ChunkIndex::V2Btree(Some(_)) => first_block_mask(source, &chunked, probe).ok()?.unwrap_or(0),
         ChunkIndex::Implicit(_)
         | ChunkIndex::SingleChunk(None)
         | ChunkIndex::BTreeV1(None)
@@ -162,19 +164,25 @@ pub(crate) fn filter_refusal<S: ByteSource + ?Sized>(
 /// one of those chunks skipped that filter. The block is the leftmost leaf of
 /// a version-1 B-tree, the data block of an unpaged fixed array, or the index
 /// block of an extensible array, so this reads no more than one path of the
-/// index. `None` when there is no such block (a version-2 B-tree, a paged
-/// fixed array), it holds no allocated chunk, or the index does not parse.
+/// index. `Ok(None)` when there is no such block (a version-2 B-tree, a paged
+/// fixed array) or it holds no allocated chunk. `Err` when the index is not
+/// one a read takes: it does not parse, or a header or block states a version
+/// other than the one the specification defines (#2291). The read refuses
+/// such an index before it meets a filter, so its refusal, not a filter's, is
+/// the one to give.
 fn first_block_mask<S: ByteSource + ?Sized>(
     source: &S,
     chunked: &ChunkedLayout,
     probe: &Hdf5Probe,
-) -> Option<u32> {
+) -> Result<Option<u32>, FieldglassError> {
     let o = probe.offset_size as usize;
     let l = probe.length_size as usize;
     let defined = |addr: u64| !object_header::is_undefined_address(addr, probe.offset_size);
     // The AND of the masks of the allocated elements `next` yields, `None`
-    // when none is allocated or one does not parse.
-    let and_of = |count: u64, next: &mut dyn FnMut() -> Option<ChunkElement>| {
+    // when none is allocated.
+    let and_of = |count: u64,
+                  next: &mut dyn FnMut() -> Result<ChunkElement, FieldglassError>|
+     -> Result<Option<u32>, FieldglassError> {
         let mut mask: Option<u32> = None;
         for _ in 0..count.min(MAX_BTREE_NODES as u64) {
             let elem = next()?;
@@ -182,7 +190,7 @@ fn first_block_mask<S: ByteSource + ?Sized>(
                 mask = Some(mask.map_or(elem.filter_mask, |m| m & elem.filter_mask));
             }
         }
-        mask
+        Ok(mask)
     };
     match chunked.index {
         // Down the leftmost path; every key of the leaf is an allocated chunk.
@@ -190,23 +198,27 @@ fn first_block_mask<S: ByteSource + ?Sized>(
             let rank = chunked.chunk_dims.len();
             let mut node = root;
             for _ in 0..64 {
-                let mut cur = FileCursor::at(source, node).ok()?;
-                cur.tag(SIG_BTREE_V1).ok()?;
-                if cur.byte().ok()? != 1 {
-                    return None;
+                let mut cur = FileCursor::at(source, node)?;
+                cur.tag(SIG_BTREE_V1)?;
+                // The node type, not a version: 1 is a tree of raw data
+                // chunks.
+                if cur.byte()? != 1 {
+                    return Err(FieldglassError::Parse(
+                        "a chunk index B-tree node is not of raw data chunks".into(),
+                    ));
                 }
-                let level = cur.byte().ok()?;
-                let entries = cur.u16().ok()?;
+                let level = cur.byte()?;
+                let entries = cur.u16()?;
                 if entries == 0 {
-                    return None;
+                    return Ok(None);
                 }
-                cur.skip(2 * o).ok()?; // left + right siblings
-                let mut key = || -> Option<ChunkElement> {
-                    cur.skip(4).ok()?; // chunk size
-                    let filter_mask = cur.uint(4).ok()? as u32;
-                    cur.skip(8 * (rank + 1)).ok()?;
-                    let addr = cur.uint(o).ok()?;
-                    Some(ChunkElement {
+                cur.skip(2 * o)?; // left + right siblings
+                let mut key = || -> Result<ChunkElement, FieldglassError> {
+                    cur.skip(4)?; // chunk size
+                    let filter_mask = cur.uint(4)? as u32;
+                    cur.skip(8 * (rank + 1))?;
+                    let addr = cur.uint(o)?;
+                    Ok(ChunkElement {
                         addr,
                         size: 0,
                         filter_mask,
@@ -217,58 +229,82 @@ fn first_block_mask<S: ByteSource + ?Sized>(
                 }
                 node = key()?.addr;
             }
-            None
+            Err(FieldglassError::Parse(
+                "a chunk index B-tree is deeper than 64 levels".into(),
+            ))
         }
         ChunkIndex::FixedArray(Some(header)) => {
-            let mut h = FileCursor::at(source, header).ok()?;
-            h.tag(SIG_FIXED_ARRAY_HEADER).ok()?;
-            if h.byte().ok()? != 0 {
-                return None;
-            }
-            let client = h.byte().ok()?;
+            let mut h = FileCursor::at(source, header)?;
+            h.tag(SIG_FIXED_ARRAY_HEADER)?;
+            // HDF5 file format specification 4.0, VII.C: only version 0, as
+            // the read holds it to.
+            h.version("Fixed Array header", 0, 0)?;
+            let client = h.byte()?;
             if client != 1 {
-                // Unfiltered elements carry no mask: every filter ran.
-                return (client == 0).then_some(0);
+                // Unfiltered elements carry no mask: every filter ran. Any
+                // other client is the read's to refuse.
+                return if client == 0 {
+                    Ok(Some(0))
+                } else {
+                    Err(FieldglassError::Parse(format!(
+                        "unsupported Fixed Array client id {client} (expected 0 or 1)"
+                    )))
+                };
             }
-            let entry_size = h.byte().ok()? as usize;
-            let page_bits = h.byte().ok()?;
-            let entries = h.uint(l).ok()?;
-            let dblock = h.uint(o).ok()?;
+            let entry_size = h.byte()? as usize;
+            let page_bits = h.byte()?;
+            let entries = h.uint(l)?;
+            let dblock = h.uint(o)?;
             if entries > 1u64.checked_shl(u32::from(page_bits)).unwrap_or(u64::MAX) {
-                return None;
+                return Ok(None);
             }
-            let width = filtered_element_width(entry_size, o, true, "Fixed Array").ok()?;
-            let mut d = FileCursor::at(source, dblock).ok()?;
-            d.tag(SIG_FIXED_ARRAY_DBLOCK).ok()?;
-            d.skip(2 + o).ok()?; // version, client id, header back-pointer
+            let width = filtered_element_width(entry_size, o, true, "Fixed Array")?;
+            let mut d = FileCursor::at(source, dblock)?;
+            d.tag(SIG_FIXED_ARRAY_DBLOCK)?;
+            d.version("Fixed Array data block", 0, 0)?;
+            // The block's client id must be its header's, as the read
+            // holds it (#2291).
+            if d.byte()? != client {
+                return Err(FieldglassError::Parse(
+                    "Fixed Array data block client id disagrees with its header".into(),
+                ));
+            }
+            d.skip(o)?; // header back-pointer
             and_of(entries, &mut || {
-                read_chunk_element(&mut d, o, true, width, 0).ok()
+                read_chunk_element(&mut d, o, true, width, 0)
             })
         }
         ChunkIndex::ExtensibleArray(Some(header)) => {
-            let mut h = FileCursor::at(source, header).ok()?;
-            h.tag(SIG_EXT_ARRAY_HEADER).ok()?;
-            if h.byte().ok()? != 0 {
-                return None;
-            }
-            let client = h.byte().ok()?;
+            let mut h = FileCursor::at(source, header)?;
+            h.tag(SIG_EXT_ARRAY_HEADER)?;
+            // HDF5 file format specification 4.0, VII.D: only version 0, as
+            // the read holds it to.
+            h.version("Extensible Array header", 0, 0)?;
+            let client = h.byte()?;
             if client != 1 {
-                return (client == 0).then_some(0);
+                return if client == 0 {
+                    Ok(Some(0))
+                } else {
+                    Err(FieldglassError::Parse(format!(
+                        "unsupported Extensible Array client id {client} (expected 0 or 1)"
+                    )))
+                };
             }
-            let element_size = h.byte().ok()? as usize;
-            h.skip(1).ok()?; // max-nelmts bits
-            let in_index_block = h.byte().ok()?;
-            h.skip(3 + 6 * l).ok()?; // three block parameters, six statistics
-            let index_block = h.uint(o).ok()?;
-            let width = filtered_element_width(element_size, o, true, "Extensible Array").ok()?;
-            let mut ib = FileCursor::at(source, index_block).ok()?;
-            ib.tag(SIG_EXT_ARRAY_INDEX).ok()?;
-            ib.skip(2 + o).ok()?; // version, client id, header back-pointer
+            let element_size = h.byte()? as usize;
+            h.skip(1)?; // max-nelmts bits
+            let in_index_block = h.byte()?;
+            h.skip(3 + 6 * l)?; // three block parameters, six statistics
+            let index_block = h.uint(o)?;
+            let width = filtered_element_width(element_size, o, true, "Extensible Array")?;
+            let mut ib = FileCursor::at(source, index_block)?;
+            ib.tag(SIG_EXT_ARRAY_INDEX)?;
+            ib.version("Extensible Array index block", 0, 0)?;
+            ib.skip(1 + o)?; // client id, header back-pointer
             and_of(u64::from(in_index_block), &mut || {
-                read_chunk_element(&mut ib, o, true, width, 0).ok()
+                read_chunk_element(&mut ib, o, true, width, 0)
             })
         }
-        _ => None,
+        _ => Ok(None),
     }
 }
 

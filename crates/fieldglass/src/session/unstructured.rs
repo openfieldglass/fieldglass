@@ -115,10 +115,12 @@ pub(super) struct UnstructuredGrids {
     attached: HashMap<UnstructuredGrid, Halves>,
     /// The placement of each grid asked about, `None` where it has no
     /// coordinates or they place nothing. Cleared for a grid when more of its
-    /// coordinates are attached.
+    /// coordinates are attached. A build canceled partway keeps no entry
+    /// (#2324).
     placed: Mutex<HashMap<UnstructuredGrid, Option<Arc<Georef>>>>,
     /// The unpaid points read so far from the coordinates in the session's
-    /// own file, over all its grids ([`Budget`]).
+    /// own file, over all its grids ([`Budget`]), less those a canceled
+    /// build gave back.
     own_unpaid: AtomicU64,
 }
 
@@ -280,6 +282,9 @@ const MAX_UNPAID_POINTS: u64 = 1 << 25;
 /// shared by every read the call makes.
 struct Budget<'a> {
     spent: &'a AtomicU64,
+    /// What this budget has added to `spent`, so a build canceled partway
+    /// can give it back ([`Self::refund`]).
+    added: std::cell::Cell<u64>,
     /// Where the points are counted, as a refusal names it.
     scope: &'static str,
 }
@@ -289,6 +294,7 @@ impl<'a> Budget<'a> {
     fn for_attach(spent: &'a AtomicU64) -> Self {
         Self {
             spent,
+            added: std::cell::Cell::new(0),
             scope: "one attach",
         }
     }
@@ -298,8 +304,16 @@ impl<'a> Budget<'a> {
     fn for_own_file(spent: &'a AtomicU64) -> Self {
         Self {
             spent,
+            added: std::cell::Cell::new(0),
             scope: "the session's own file",
         }
+    }
+
+    /// Give back everything this budget charged, for a build canceled
+    /// partway that keeps nothing (#2324): the points it read are read
+    /// again by the next call that builds what it did not.
+    fn refund(&self) {
+        self.spent.fetch_sub(self.added.take(), Ordering::Relaxed);
     }
 
     /// Charge reading message `msg`, the `axis` half of `grid`, at its
@@ -318,6 +332,7 @@ impl<'a> Budget<'a> {
         // At most 2^32 a charge, and a few charges a message each call, so
         // the sum can't wrap before 2^32 of them.
         let before = self.spent.fetch_add(unpaid, Ordering::Relaxed);
+        self.added.set(self.added.get().saturating_add(unpaid));
         if before.saturating_add(unpaid) <= MAX_UNPAID_POINTS {
             return Ok(());
         }
@@ -671,13 +686,13 @@ impl Agreement {
     /// their packings store and within `cap`, the most this reader lets two
     /// copies differ by ([`agreement_cap`]). `cap` is asked only for copies
     /// that are not the same bit for bit, since measuring it can cost an
-    /// index.
-    fn agrees(self, cap: impl FnOnce() -> f64) -> bool {
-        match self {
+    /// index; an error measuring it, a cancel (#2324), is passed up.
+    fn agrees(self, cap: impl FnOnce() -> Result<f64, Error>) -> Result<bool, Error> {
+        Ok(match self {
             Self::Same => true,
-            Self::Within(most) => most <= cap(),
+            Self::Within(most) => most <= cap()?,
             Self::Differ => false,
-        }
+        })
     }
 }
 
@@ -1242,6 +1257,8 @@ impl Session {
     /// nothing: no point has both, or the points all share their places;
     /// and when reading the coordinates would pass the limit above on
     /// points read that their messages' own bytes do not pay for.
+    /// [`Error::Canceled`] under a set cancel flag, and then nothing is
+    /// kept (#2324).
     pub fn attach_grid(&mut self, bytes: Vec<u8>) -> Result<GridAttachment, Error> {
         self.attach_grid_source(bytes)
     }
@@ -1531,10 +1548,13 @@ impl Session {
             }
             let copy = coordinate_values(theirs, j, axis, &grid, budget)?;
             let agrees = staged[k].2.agreement(&copy, axis).agrees(|| {
-                *caps
-                    .entry(grid)
-                    .or_insert_with(|| self.agreement_cap_for(mine, &grid, &staged, budget))
-            });
+                if let Some(&cap) = caps.get(&grid) {
+                    return Ok(cap);
+                }
+                let cap = self.agreement_cap_for(mine, &grid, &staged, budget)?;
+                caps.insert(grid, cap);
+                Ok(cap)
+            })?;
             if !agrees {
                 return Err(twice("these bytes hold", axis, &grid));
             }
@@ -1595,13 +1615,14 @@ impl Session {
         let mine = self.own_messages();
         // Measured once a grid, and only for a grid whose copies need it.
         let caps: std::cell::RefCell<HashMap<UnstructuredGrid, f64>> = Default::default();
-        let cap_of = |grid: &UnstructuredGrid, staged: &[_]| {
+        let cap_of = |grid: &UnstructuredGrid, staged: &[_]| -> Result<f64, Error> {
             let known = caps.borrow().get(grid).copied();
-            known.unwrap_or_else(|| {
-                let cap = self.agreement_cap_for(mine, grid, staged, budget);
-                caps.borrow_mut().insert(*grid, cap);
-                cap
-            })
+            if let Some(cap) = known {
+                return Ok(cap);
+            }
+            let cap = self.agreement_cap_for(mine, grid, staged, budget)?;
+            caps.borrow_mut().insert(*grid, cap);
+            Ok(cap)
         };
         let mut repeated = vec![false; staged.len()];
         for (k, (grid, axis, values)) in staged.iter().enumerate() {
@@ -1612,10 +1633,12 @@ impl Session {
             // one in its own file that gives positions with some other half
             // it has or is given here. A half in the file that places
             // nothing with any of them is passed over, and this one taken.
-            let held = attached.and_then(|h| h.get(*axis)).cloned().or_else(|| {
-                let in_file = mine.and_then(|r| in_file_half(r, grid, *axis, &cap, budget))?;
-                let others: Vec<Arc<Coordinate>> = mine
-                    .and_then(|r| in_file_half(r, grid, other, &cap, budget))
+            let mut held = attached.and_then(|h| h.get(*axis)).cloned();
+            if held.is_none()
+                && let Some(r) = mine
+                && let Some(in_file) = in_file_half(r, grid, *axis, &cap, budget)?
+            {
+                let others: Vec<Arc<Coordinate>> = in_file_half(r, grid, other, &cap, budget)?
                     .into_iter()
                     .chain(attached.and_then(|h| h.get(other)).cloned())
                     .chain(
@@ -1630,12 +1653,10 @@ impl Session {
                         let (lat, lon) = in_order(*axis, &in_file, o);
                         build_index(grid, lat, lon).is_ok()
                     });
-                places.then_some(in_file)
-            });
-            match held {
-                None => {}
-                Some(held) if held.agreement(values, *axis).agrees(cap) => repeated[k] = true,
-                Some(_) => {
+                held = places.then_some(in_file);
+            }
+            if let Some(held) = held {
+                if !held.agreement(values, *axis).agrees(cap)? {
                     return Err(Error::InvalidOption {
                         detail: format!(
                             "this session already has other values for the {} of {}, and \
@@ -1646,6 +1667,7 @@ impl Session {
                         range_refusal: None,
                     });
                 }
+                repeated[k] = true;
             }
         }
         let staged: Staged = staged
@@ -1667,8 +1689,12 @@ impl Session {
             }
             asked.push(*grid);
             let cap = || cap_of(grid, &staged);
-            let half = |axis| -> Vec<Arc<Coordinate>> {
-                mine.and_then(|r| in_file_half(r, grid, axis, &cap, budget))
+            let half = |axis| -> Result<Vec<Arc<Coordinate>>, Error> {
+                let in_file = match mine {
+                    Some(r) => in_file_half(r, grid, axis, &cap, budget)?,
+                    None => None,
+                };
+                Ok(in_file
                     .into_iter()
                     .chain(
                         self.grids
@@ -1683,12 +1709,12 @@ impl Session {
                             .filter(|(g, a, _)| g == grid && *a == axis)
                             .map(|(_, _, v)| v.clone()),
                     )
-                    .collect()
+                    .collect())
             };
             match first_placing(
                 grid,
-                &half(UnstructuredAxis::Latitude),
-                &half(UnstructuredAxis::Longitude),
+                &half(UnstructuredAxis::Latitude)?,
+                &half(UnstructuredAxis::Longitude)?,
             ) {
                 Some(Err(reason)) => return Err(Error::decode(reason)),
                 Some(Ok(index)) => placements.push((*grid, index)),
@@ -1733,21 +1759,25 @@ impl Session {
     /// has one, and otherwise over the first pair that places it of the
     /// halves at hand, the first copy of each in `mine`, the session's own
     /// file, then those attached, then `staged`. What it reads of `mine` is
-    /// charged to `budget`.
+    /// charged to `budget`. An error only for a cancel (#2324).
     fn agreement_cap_for(
         &self,
         mine: Option<&fieldglass_grib2::Grib2Reader<Bytes>>,
         grid: &UnstructuredGrid,
         staged: &[(UnstructuredGrid, UnstructuredAxis, Arc<Coordinate>)],
         budget: &Budget<'_>,
-    ) -> f64 {
+    ) -> Result<f64, Error> {
         if let Some(Some(placed)) = self.grids.placed().get(grid)
             && let GridGeometry::Lookup(index) = &placed.geometry
         {
-            return agreement_cap(Some(index));
+            return Ok(agreement_cap(Some(index)));
         }
-        let half = |axis| -> Vec<Arc<Coordinate>> {
-            mine.and_then(|r| in_file_first(r, grid, axis, budget))
+        let half = |axis| -> Result<Vec<Arc<Coordinate>>, Error> {
+            let in_file = match mine {
+                Some(r) => in_file_first(r, grid, axis, budget)?,
+                None => None,
+            };
+            Ok(in_file
                 .into_iter()
                 .chain(
                     self.grids
@@ -1762,27 +1792,35 @@ impl Session {
                         .filter(|(g, a, _)| g == grid && *a == axis)
                         .map(|(_, _, v)| v.clone()),
                 )
-                .collect()
+                .collect())
         };
-        spacing_cap(
+        Ok(spacing_cap(
             grid,
-            &half(UnstructuredAxis::Latitude),
-            &half(UnstructuredAxis::Longitude),
-        )
+            &half(UnstructuredAxis::Latitude)?,
+            &half(UnstructuredAxis::Longitude)?,
+        ))
     }
 
     /// The placement of message `i`'s §3.101 grid, when this session has
     /// coordinates for it that place something: built the first time a grid
     /// is asked about, or by the attach that completes it, and kept
     /// (ADR-0019 D5). `None` for any other template.
+    ///
+    /// A build canceled partway (#2324) is an error, `canceled`, and keeps
+    /// nothing: the grid is built again by the next call that asks about
+    /// it, and what the canceled build charged to the session's budget for
+    /// its own file is given back. Until then a build on another thread can
+    /// find those points spent.
     pub(super) fn unstructured_placement(
         &self,
         reader: &fieldglass_grib2::Grib2Reader<Bytes>,
         i: usize,
-    ) -> Option<Arc<Georef>> {
-        let grid = identity(reader.messages()[i].gds())?;
+    ) -> Result<Option<Arc<Georef>>, Error> {
+        let Some(grid) = identity(reader.messages()[i].gds()) else {
+            return Ok(None);
+        };
         if let Some(kept) = self.grids.placed().get(&grid) {
-            return kept.clone();
+            return Ok(kept.clone());
         }
         // Built with the lock released, so a slow build on one thread does
         // not hold up another's lookup of a grid already placed. Two threads
@@ -1791,9 +1829,16 @@ impl Session {
         // (`MAX_UNPAID_POINTS`): only a file whose coordinates reuse a
         // bitmap spends it, and there one build can place the grid and the
         // other leave it unresolved, whichever is inserted last kept.
-        let built = self.place_unstructured(reader, &grid).map(Arc::new);
+        let budget = Budget::for_own_file(&self.grids.own_unpaid);
+        let built = match self.place_unstructured(reader, &grid, &budget) {
+            Ok(built) => built.map(Arc::new),
+            Err(e) => {
+                budget.refund();
+                return Err(e);
+            }
+        };
         self.grids.placed().insert(grid, built.clone());
-        built
+        Ok(built)
     }
 
     /// `grid`'s placement from the first coordinates this session has for it
@@ -1816,12 +1861,15 @@ impl Session {
     /// that would pass it is passed over as one that does not decode is, so
     /// a file whose grids reuse one bitmap places the first grids asked
     /// about and leaves the rest unresolved.
+    ///
+    /// An error only for a cancel: a decode canceled partway is no half
+    /// that does not decode, and is passed up rather than over (#2324).
     fn place_unstructured(
         &self,
         reader: &fieldglass_grib2::Grib2Reader<Bytes>,
         grid: &UnstructuredGrid,
-    ) -> Option<Georef> {
-        let budget = Budget::for_own_file(&self.grids.own_unpaid);
+        budget: &Budget<'_>,
+    ) -> Result<Option<Georef>, Error> {
         // With nothing attached, the file's own pair is the only one, so
         // when §5 and §6 already say it places nothing, nothing is decoded.
         // The half in the file is its first copy, so the first copies say.
@@ -1830,13 +1878,13 @@ impl Session {
                 in_file_messages(reader, grid, UnstructuredAxis::Latitude).next(),
                 in_file_messages(reader, grid, UnstructuredAxis::Longitude).next(),
             )
-            && crowded_before_decoding(reader, j_lat, j_lon, grid, &budget).is_some()
+            && crowded_before_decoding(reader, j_lat, j_lon, grid, budget).is_some()
         {
-            return None;
+            return Ok(None);
         }
-        let cap = || self.agreement_cap_for(Some(reader), grid, &[], &budget);
-        let half = |axis| -> Vec<Arc<Coordinate>> {
-            in_file_half(reader, grid, axis, &cap, &budget)
+        let cap = || self.agreement_cap_for(Some(reader), grid, &[], budget);
+        let half = |axis| -> Result<Vec<Arc<Coordinate>>, Error> {
+            Ok(in_file_half(reader, grid, axis, &cap, budget)?
                 .into_iter()
                 .chain(
                     self.grids
@@ -1845,15 +1893,14 @@ impl Session {
                         .and_then(|h| h.get(axis))
                         .cloned(),
                 )
-                .collect()
+                .collect())
         };
-        let index = first_placing(
-            grid,
-            &half(UnstructuredAxis::Latitude),
-            &half(UnstructuredAxis::Longitude),
-        )?
-        .ok()?;
-        Some(placement_over(grid, index))
+        let lats = half(UnstructuredAxis::Latitude)?;
+        let lons = half(UnstructuredAxis::Longitude)?;
+        Ok(match first_placing(grid, &lats, &lons) {
+            Some(Ok(index)) => Some(placement_over(grid, index)),
+            _ => None,
+        })
     }
 }
 
@@ -1890,16 +1937,23 @@ fn placement_over(grid: &UnstructuredGrid, index: SpatialIndex) -> Georef {
 /// at most two are held at once; a copy encoded as the first is
 /// ([`Encoding`]) agrees without being decoded. What is read is charged to
 /// `budget`, and a half that would pass it is not used.
+///
+/// A cancel in a decode, or in measuring `cap`, is an error rather than a
+/// half that is not used (#2324).
 fn in_file_half(
     reader: &fieldglass_grib2::Grib2Reader<Bytes>,
     grid: &UnstructuredGrid,
     axis: UnstructuredAxis,
-    cap: &dyn Fn() -> f64,
+    cap: &dyn Fn() -> Result<f64, Error>,
     budget: &Budget<'_>,
-) -> Option<Arc<Coordinate>> {
+) -> Result<Option<Arc<Coordinate>>, Error> {
     let mut copies = in_file_messages(reader, grid, axis);
-    let j_first = copies.next()?;
-    let first = coordinate_values(reader, j_first, axis, grid, budget).ok()?;
+    let Some(j_first) = copies.next() else {
+        return Ok(None);
+    };
+    let Some(first) = passed_over(coordinate_values(reader, j_first, axis, grid, budget))? else {
+        return Ok(None);
+    };
     let mut measured = None;
     let mut encoding = None;
     for j in copies {
@@ -1910,29 +1964,54 @@ fn in_file_half(
         {
             continue;
         }
-        let copy = coordinate_values(reader, j, axis, grid, budget).ok()?;
-        if !first
-            .agreement(&copy, axis)
-            .agrees(|| *measured.get_or_insert_with(cap))
-        {
-            return None;
+        let Some(copy) = passed_over(coordinate_values(reader, j, axis, grid, budget))? else {
+            return Ok(None);
+        };
+        let agrees = first.agreement(&copy, axis).agrees(|| {
+            if let Some(cap) = measured {
+                return Ok(cap);
+            }
+            let cap = cap()?;
+            measured = Some(cap);
+            Ok(cap)
+        })?;
+        if !agrees {
+            return Ok(None);
         }
     }
-    Some(first)
+    Ok(Some(first))
 }
 
 /// The first message in `reader`'s file for the `axis` coordinate of
 /// `grid` that decodes to positions, whatever the others say: what the
 /// grid's spacing is measured from before its copies are compared
-/// ([`agreement_cap`]). What is read is charged to `budget`.
+/// ([`agreement_cap`]). What is read is charged to `budget`. An error only
+/// for a cancel (#2324).
 fn in_file_first(
     reader: &fieldglass_grib2::Grib2Reader<Bytes>,
     grid: &UnstructuredGrid,
     axis: UnstructuredAxis,
     budget: &Budget<'_>,
-) -> Option<Arc<Coordinate>> {
-    in_file_messages(reader, grid, axis)
-        .find_map(|j| coordinate_values(reader, j, axis, grid, budget).ok())
+) -> Result<Option<Arc<Coordinate>>, Error> {
+    for j in in_file_messages(reader, grid, axis) {
+        if let Some(found) = passed_over(coordinate_values(reader, j, axis, grid, budget))? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// A half's read, as a placement takes it: `Some` for its values, `None` for
+/// a refusal, which the placement passes over as a half that does not
+/// decode. A cancel is no refusal of the half, and is passed up, so a build
+/// canceled partway keeps nothing rather than a grid it left unresolved
+/// (#2324).
+fn passed_over<T>(read: Result<T, Error>) -> Result<Option<T>, Error> {
+    match read {
+        Ok(found) => Ok(Some(found)),
+        Err(Error::Canceled) => Err(Error::Canceled),
+        Err(_) => Ok(None),
+    }
 }
 
 /// The messages in `reader`'s file for the `axis` coordinate of `grid`, in
@@ -2270,7 +2349,8 @@ mod same_coordinate {
     impl Agrees for Coordinate {
         fn agrees_with(&self, other: &Coordinate) -> bool {
             self.agreement(other, UnstructuredAxis::Latitude)
-                .agrees(|| agreement_cap(None))
+                .agrees(|| Ok(agreement_cap(None)))
+                .expect("no cancel")
         }
     }
 
@@ -2347,12 +2427,13 @@ mod same_coordinate {
         assert!(
             a.agreement(&same, UnstructuredAxis::Latitude)
                 .agrees(|| panic!("measured"))
+                .expect("no cancel")
         );
         let off = Coordinate::of(vec![Some(1.0), Some(2.25)], None).packed_to(0.5);
         let compared = a.agreement(&off, UnstructuredAxis::Latitude);
         assert_eq!(compared, Agreement::Within(0.25));
-        assert!(compared.agrees(|| 0.25));
-        assert!(!compared.agrees(|| 0.125));
+        assert!(compared.agrees(|| Ok(0.25)).expect("no cancel"));
+        assert!(!compared.agrees(|| Ok(0.125)).expect("no cancel"));
         // Past both steps is other values, whatever the cap.
         let far = Coordinate::of(vec![Some(1.0), Some(3.5)], None).packed_to(0.5);
         assert_eq!(

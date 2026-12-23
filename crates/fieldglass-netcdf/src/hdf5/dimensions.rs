@@ -34,7 +34,8 @@
 //!   (#1556, #1604, #1681).
 //! - A `DIMENSION_LIST` that cannot be read for certain, such as a reference
 //!   two global-heap objects answer to, one in a collection that overlaps
-//!   another, or a list that is not a vlen of object references: the variable is kept on anonymous `phony_dim_N` axes rather
+//!   another, a list that is not a vlen of object references, or one whose
+//!   own dataspace does not parse (#2323): the variable is kept on anonymous `phony_dim_N` axes rather
 //!   than misread onto the wrong ones, and [`AttributesNotRead`] says its
 //!   dimension list is damaged (#1695). A list that names a scale this build
 //!   did not read is kept so too, with a note that does not call it damaged
@@ -528,19 +529,19 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                     seen.insert(child.object_header_address, Ok(decode_index));
                     // A `CLASS` left out for a version this build does not
                     // read may make the dataset a dimension scale (#2260).
-                    if info.scale.is_none()
-                        && cut
-                            .as_ref()
-                            .is_some_and(|cut| cut.may_lack_for_newer_version("CLASS"))
-                    {
-                        scales.unread_for_version.insert(info.address);
-                    } else if info.scale.is_none()
-                        && cut.as_ref().is_some_and(|cut| cut.may_lack_unread("CLASS"))
-                    {
-                        // Left out for a listing cap, or a shared message of a
-                        // kind not read, it may make the dataset a scale too
-                        // (#2273).
-                        scales.not_read.insert(info.address);
+                    // Left out for a listing cap, or a shared message of a
+                    // kind not read, it may make the dataset a scale too
+                    // (#2273).
+                    if info.scale.is_none() {
+                        match unread_class(&info.attributes, cut.as_ref()) {
+                            Declined::Newer => {
+                                scales.unread_for_version.insert(info.address);
+                            }
+                            Declined::NotRead => {
+                                scales.not_read.insert(info.address);
+                            }
+                            Declined::NotAScale | Declined::Scale(_) => {}
+                        }
                     }
                     // A pipeline a read cannot undo names the variable
                     // undecodable, with the read's own refusal, and leaves
@@ -943,11 +944,25 @@ fn declined_scale<S: ByteSource + ?Sized>(
             Err(e) => classed(e),
         };
     }
-    Ok(match unread {
+    Ok(unread_class(&attributes, unread.as_ref()))
+}
+
+/// Whether a dataset that is not a dimension scale by the attributes read,
+/// `attributes`, may be one by a `CLASS` the listing left out, `cut` naming
+/// what it left out. A `CLASS` that was read decides: an object holds one
+/// attribute of a name, so an attribute left out unnamed beside it is not a
+/// second `CLASS` (#2291). Otherwise one left out for a newer version is
+/// [`Declined::Newer`], and one left out for a cap or a shared message of a
+/// kind not read is [`Declined::NotRead`]. Never [`Declined::Scale`].
+fn unread_class(attributes: &[Hdf5Attribute], cut: Option<&attribute::Unread>) -> Declined {
+    if attributes.iter().any(|a| a.name == "CLASS") {
+        return Declined::NotAScale;
+    }
+    match cut {
         Some(cut) if cut.may_lack_for_newer_version("CLASS") => Declined::Newer,
         Some(cut) if cut.may_lack_unread("CLASS") => Declined::NotRead,
         _ => Declined::NotAScale,
-    })
+    }
 }
 
 impl DatasetInfo {
@@ -1128,7 +1143,9 @@ enum ListFault {
 /// listing cap or a structure this build declines: that inner `Err` is
 /// `UnsupportedSection` with [`UNREAD_SCALE`] (#2273). A scale left out as a
 /// variable for its type, such as a string coordinate variable, is a scale
-/// all the same, and the reference names it.
+/// all the same, and the reference names it. Every axis is read before a
+/// list is classed, so one that names such a dataset and is damaged on
+/// another axis is damage, whichever comes first (#2291).
 /// A failed read of the source and a listing cap are not the file's
 /// damage, and still fail it, as they fail an attribute listing.
 fn decode_dimension_list<S: ByteSource + ?Sized>(
@@ -1177,13 +1194,19 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
             ));
         }
     };
+    // A list whose dataspace does not parse is a damaged list, and its
+    // variable is kept on anonymous axes (#1695, #2323).
+    let dataspace = raw
+        .dataspace
+        .as_ref()
+        .map_err(|message| FieldglassError::Parse(message.clone()))?;
     let o = probe.offset_size as usize;
     // One axis per dataspace element, each one global-heap ID.
-    let axes = if raw.dataspace.is_scalar {
+    let axes = if dataspace.is_scalar {
         1
     } else {
         checked_usize(
-            raw.dataspace.dims.first().copied().unwrap_or(0),
+            dataspace.dims.first().copied().unwrap_or(0),
             "HDF5 dimension-list length",
         )?
     };
@@ -1195,6 +1218,22 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
     let elem_width = global_heap::HeapId::width(o);
 
     let mut names = Vec::with_capacity(axes);
+    // A reference that is not damage and not read, held until every axis is
+    // read, so damage on a later axis is still found and called so, whatever
+    // order the axes come in (#2291). Of those, one in a newer version wins
+    // over one not read for a cap or a declined structure ([`UNREAD_SCALE`]),
+    // also whatever the order: a newer edition is the more telling reason,
+    // the one a newer Fieldglass may lift. Between two of a kind, the first
+    // in axis order is kept; both read the same to the listing.
+    let mut not_read: Option<FieldglassError> = None;
+    fn hold(refusal: FieldglassError, held: &mut Option<FieldglassError>) {
+        let unread_scale = |e: &FieldglassError| matches!(e, FieldglassError::UnsupportedSection(m) if m == UNREAD_SCALE);
+        match held {
+            Some(e) if unread_scale(e) && !unread_scale(&refusal) => *held = Some(refusal),
+            Some(_) => {}
+            None => *held = Some(refusal),
+        }
+    }
     for axis in 0..axes {
         let base = axis * elem_width;
         let id = global_heap::HeapId::parse_at(&raw.data, base, o)?;
@@ -1209,43 +1248,60 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
         // object's size is a malformed ID, refused rather than read short or
         // past (#1557), as libhdf5 refuses it ("Expected global heap object
         // size does not match").
-        let object = collections.locate_id(
-            source,
-            &id,
-            probe.length_size,
-            id.len().checked_mul(u64::from(reference.size)),
-            &AXIS_ID,
-        )?;
-        // Only the first reference is read below, so this read is not what
-        // the cap guards. It stays so a global-heap object past 16 MiB is
-        // refused as too large wherever it is named (ADR-0016 decision 5).
-        object.checked_size()?;
-        // netCDF-4 attaches exactly one scale per axis; take the first
-        // reference, and read only that: many variables may name one large
-        // object, and each would read all of it (#1569).
-        let referenced = read_uint_le(&object.read_prefix(source, o)?, 0, o)?;
-        let name = scales.names.get(&referenced).ok_or_else(|| {
-            if scales.not_read.contains(&referenced) {
-                FieldglassError::UnsupportedSection(UNREAD_SCALE.into())
-            } else if scales.unread_for_version.contains(&referenced) {
-                // It, or its `CLASS`, is valid and in a version this build
-                // does not read, so whether it is a scale is not known; the
-                // file is not called damaged for it (#2260).
-                FieldglassError::UnsupportedSection(
-                    "DIMENSION_LIST references an object that is, or whose CLASS attribute \
-                     is, in a version this build does not read"
-                        .into(),
-                )
-            } else {
-                FieldglassError::Parse(
-                    "DIMENSION_LIST references an object that is not a known dimension scale"
-                        .into(),
-                )
+        let mut first_reference = || -> Result<u64, FieldglassError> {
+            let object = collections.locate_id(
+                source,
+                &id,
+                probe.length_size,
+                id.len().checked_mul(u64::from(reference.size)),
+                &AXIS_ID,
+            )?;
+            // Only the first reference is read below, so this read is not
+            // what the cap guards. It stays so a global-heap object past 16
+            // MiB is refused as too large wherever it is named (ADR-0016
+            // decision 5).
+            object.checked_size()?;
+            // netCDF-4 attaches exactly one scale per axis; take the first
+            // reference, and read only that: many variables may name one
+            // large object, and each would read all of it (#1569).
+            read_uint_le(&object.read_prefix(source, o)?, 0, o)
+        };
+        let referenced = match first_reference() {
+            Ok(referenced) => referenced,
+            // A collection in a newer version is held as a reference to a
+            // scale in one is, so damage on another axis still wins.
+            Err(e @ FieldglassError::UnsupportedSection(_)) => {
+                hold(e, &mut not_read);
+                continue;
             }
-        })?;
-        names.push(name.clone());
+            Err(e) => return Err(e),
+        };
+        if let Some(name) = scales.names.get(&referenced) {
+            names.push(name.clone());
+            continue;
+        }
+        let refusal = if scales.not_read.contains(&referenced) {
+            FieldglassError::UnsupportedSection(UNREAD_SCALE.into())
+        } else if scales.unread_for_version.contains(&referenced) {
+            // It, or its `CLASS`, is valid and in a version this build
+            // does not read, so whether it is a scale is not known; the
+            // file is not called damaged for it (#2260).
+            FieldglassError::UnsupportedSection(
+                "DIMENSION_LIST references an object that is, or whose CLASS attribute \
+                 is, in a version this build does not read"
+                    .into(),
+            )
+        } else {
+            return Err(FieldglassError::Parse(
+                "DIMENSION_LIST references an object that is not a known dimension scale".into(),
+            ));
+        };
+        hold(refusal, &mut not_read);
     }
-    Ok(names)
+    match not_read {
+        Some(refusal) => Err(refusal),
+        None => Ok(names),
+    }
 }
 
 /// One group as [`group_listing`] reads it: its full path, its user
@@ -1358,11 +1414,11 @@ mod tests {
         let raw = attribute::RawAttribute {
             name: "DIMENSION_LIST".into(),
             datatype_bytes: datatype,
-            dataspace: Dataspace {
+            dataspace: Ok(Dataspace {
                 is_scalar: false,
                 dims: vec![1],
                 max_dims: vec![Some(1)],
-            },
+            }),
             data,
         };
         let scales = Scales {
