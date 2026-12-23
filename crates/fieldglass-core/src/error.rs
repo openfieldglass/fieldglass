@@ -229,7 +229,7 @@ fn name_keys(keys: &[String]) -> String {
 /// (#1072).
 ///
 /// Every field is optional because each format knows different things: a GRIB
-/// reader knows the message, the section and its byte offset, and for a data
+/// reader knows the message, the section and a byte offset, and for a data
 /// section the template it decodes; an array reader knows the variable. The
 /// fields are the ones a host can act on or show. A validator's finding says
 /// where it is with these fields too, and adds beside them how many bytes it
@@ -255,12 +255,20 @@ pub struct FieldglassErrorLocation {
     /// as wgrib2's `N.k` does (#1840). `None` for a message of one field, and
     /// for every format that has no such thing.
     pub field_in_message: Option<u32>,
-    /// Where the failing part starts, within the bytes the reader was given:
-    /// the section's first byte when [`section`](Self::section) is known,
-    /// else the message's. For a reader opened on one message it counts from
-    /// that message's start, not the file's. In a [`Finding`] it is the first
-    /// byte of what the finding covers, which may lie within the section,
-    /// such as the octets of the one value it is about.
+    /// The first byte of what this location is about, within the bytes the
+    /// reader was given. For a reader opened on one message it counts from
+    /// that message's start, not the file's.
+    ///
+    /// In a [`Finding`] it is the first byte the finding covers, which may
+    /// lie within the section, such as the octets of the one value it is
+    /// about; the finding's byte length says how many. In an error that is a
+    /// GRIB2 reader's refusal it is where the `fatal` finding for it starts,
+    /// so the two agree (#2286): the first of the octets the check is about
+    /// when that finding covers only those, such as section 0's length or a
+    /// section header's number, and else the section's first byte. In any
+    /// other error it is the section's first byte when
+    /// [`section`](Self::section) is known. With no section known, it is the
+    /// message's first byte.
     pub byte_offset: Option<u64>,
     /// The section's number in its edition's own numbering: GRIB2 sections 0
     /// to 8, GRIB1 sections 0 to 5.
@@ -290,7 +298,8 @@ impl FieldglassErrorLocation {
         }
     }
 
-    /// Section `number`, starting at byte `offset`.
+    /// Section `number`, at byte `offset`: where the section starts, or the
+    /// first byte within it that the location is about.
     #[must_use]
     pub fn section(number: u8, offset: u64) -> Self {
         Self {

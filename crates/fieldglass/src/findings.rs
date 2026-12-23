@@ -272,9 +272,11 @@ impl Finding {
     /// transport or the call fell short, not that the file broke a rule; and
     /// a `decode` error naming no rule has none to cite.
     ///
-    /// It says nothing of how many bytes the finding covers, which the error
-    /// does not carry; `validate_grib2`'s findings do (not linked: it is
-    /// behind the `grib2` feature).
+    /// For a GRIB2 refusal its location, byte offset included, is the one
+    /// `validate_grib2` gives the same refusal's finding (#2286). It says
+    /// nothing of how many bytes the finding covers, which the error does
+    /// not carry; `validate_grib2`'s findings do (not linked: it is behind
+    /// the `grib2` feature).
     #[must_use]
     pub fn refused(error: &Error) -> Option<Self> {
         let rule = error.rule()?;

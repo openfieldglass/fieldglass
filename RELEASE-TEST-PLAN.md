@@ -2527,6 +2527,18 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   (`crates/fieldglass/tests/dimensionless_dataspace_rank.rs`) pin the
   exact text and the error's variable.
 
+- **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
+  starts.** A byte offset is a number in an error's location; the extension
+  shows no difference a person could check by eye. The samples open, so none
+  is refused. `every_refusal_is_the_validators_fatal_finding`
+  (`crates/fieldglass/tests/refusal_is_its_finding.rs`) opens and decodes
+  every committed GRIB2 fixture through `Session` and holds
+  `Finding::refused` of each refusal to the `validate_grib2` finding for the
+  same message and rule, whole location included;
+  `padding_before_the_end_marker_is_refused_at_its_section_number` pins the
+  case the issues were found on. The conformance case `error/decode` records
+  the offset both hosts give.
+
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass
   could not see a wrong step. The Electron tests in

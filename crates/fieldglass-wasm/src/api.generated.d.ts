@@ -920,7 +920,7 @@ export type ApiError =
  * Where an error happened, as the hosts carry it (#1072).
  *
  * Every field is `null` when nothing said: a GRIB reader knows the message,
- * the section and its byte offset, and for a data section the template it
+ * the section and a byte offset, and for a data section the template it
  * unpacks; a session reading arrays knows the variable. A
  * `Finding` says where it is with these fields too, and
  * adds a byte length and an object beside them (ADR-0022). Built from the
@@ -950,10 +950,18 @@ export interface ErrorLocation {
    */
   fieldInMessage: number | null;
   /**
-   * Where the failing part starts, within the bytes the reader was given:
-   * the section's first byte when `section` is known,
-   * else the message's. For a reader opened on one message it counts from
+   * The first byte of what this location is about, within the bytes the
+   * reader was given. For a reader opened on one message it counts from
    * that message's start, not the file's.
+   *
+   * On a `Finding`, the first byte the finding covers,
+   * and its byte length says how many. On an error that is a GRIB2
+   * reader's refusal, where the `fatal` finding for it starts, so the two
+   * agree (#2286): the first of the octets the check is about when that
+   * finding covers only those, such as section 0's length or a section
+   * header's number, and else the section's first byte. On any other
+   * error, the section's first byte when `section` is
+   * known. With no section known, the message's first byte.
    */
   byteOffset: number | null;
   /**
