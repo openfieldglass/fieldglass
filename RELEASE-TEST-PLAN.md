@@ -2416,6 +2416,16 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `x_and_y_winds_are_drawn_along_a_lambert_grid` checks a calm pair's
   `componentFrame` through the addon.
 
+- **#2265, a broken GRIB or BUFR header among the bytes skipped before a
+  message no longer stops the reader.** No sample has one: each is built by
+  hand, and the extension doesn't show findings yet, so a screen shows only
+  that the file opens. `crates/fieldglass/tests/bulletin_leading_bytes.rs`
+  opens GRIB1, GRIB2 and BUFR behind one decoy, two, and a decoy after a
+  heading, through `Session::open` and `Session::open_source`, and checks
+  each reads as its bare message with the one repair; it also holds a decoy
+  between two messages and a cut download to their old behavior. The
+  conformance suite's `decoy_section_0/*` cases hold both hosts to the same.
+
 - **#2279, a HEALPix ordering Fieldglass doesn't read no longer refuses the
   file at open.** No sample has a HEALPix message whose ordering is neither
   ring nor nested: each needs §3 octet 41 changed by hand. The one thing a

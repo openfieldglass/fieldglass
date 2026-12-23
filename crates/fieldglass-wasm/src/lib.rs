@@ -1589,7 +1589,9 @@ impl Handle {
     /// `null`, is a sentence to show beside the arrows saying how it was
     /// read. A page offers a choice of frame where `frameBasis` is not
     /// `stated` and `frameNote` is set, which is where the frame is in
-    /// question on the pair's grid.
+    /// question on the pair's grid. It keeps the choice once its user has
+    /// picked a frame: the answer to a requested frame has a `frameNote` only
+    /// where `u` or `v` needed a repair.
     /// `pairing` is `vectorPairing`'s answer: the arrows are drawn whichever
     /// it is, and a page says so beside them. One arrow every `spacing`
     /// cells, about 24 across the grid when it is left out or `0`, less a

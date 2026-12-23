@@ -2623,6 +2623,53 @@ pub fn cases() -> Vec<Case> {
     out.extend(view_cases());
     out.extend(bufr_cases());
     out.extend(validator_cases());
+    out.extend(decoy_cases());
+    out
+}
+
+/// A file of each edition that holds junk, then a section 0 whose stated
+/// length misses its `7777`, then a whole message (#2265). Detection skips
+/// both as a repair (#2245), and every host's reader starts at the message,
+/// so each opens as its bare message does, with the one repair listed first
+/// in its findings. Built by `tools/build_decoy_section_0_fixtures.py`.
+/// The BUFR cases are `bufr/decoy_section_0/*`, the GRIB ones
+/// `decoy_section_0/{grib1,grib2}/*`.
+fn decoy_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (tag, file) in [
+        ("grib1", "decoy_then_grib1.grib1"),
+        ("grib2", "decoy_then_grib2.grib2"),
+        ("bufr", "decoy_then_bufr.bufr"),
+    ] {
+        let mut push = |suffix: &str, op: Op, args: Args| {
+            out.push(Case {
+                // A BUFR case's id starts `bufr/`, so a host whose build
+                // reads no BUFR skips it as it skips the other BUFR cases.
+                id: if tag == "bufr" {
+                    format!("bufr/decoy_section_0/{suffix}")
+                } else {
+                    format!("decoy_section_0/{tag}/{suffix}")
+                },
+                fixture: format!("fieldglass/tests/fixtures/{file}"),
+                op,
+                args,
+            });
+        };
+        push("open", Op::Open, Args::default());
+        push("findings", Op::Findings, Args::default());
+        if tag == "bufr" {
+            push("messages", Op::ReportMessages, Args::default());
+        } else {
+            push(
+                "decode",
+                Op::Decode,
+                Args {
+                    dtype: Some(Dtype::Auto),
+                    ..Args::default()
+                },
+            );
+        }
+    }
     out
 }
 
