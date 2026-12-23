@@ -19,7 +19,8 @@
 # It runs nothing and exits 2 when DISPLAY is unset, when xprop or the window
 # manager can't be found, when the display already has a window manager, or
 # when the window manager exits or doesn't manage the display within
-# FIELDGLASS_WM_WAIT seconds (default 10). A run that would go on without a
+# FIELDGLASS_WM_WAIT seconds (default 30: Fluxbox took about 9 s to start on
+# a fresh Ubuntu 24.04). A run that would go on without a
 # window manager is the failure this exists to prevent, so it never falls
 # back to the bare display. It also exits 2 if the window manager is gone by
 # the time the command ends. Otherwise it exits with the command's status.
@@ -33,7 +34,7 @@ shift
 [ -n "${DISPLAY:-}" ] || die "DISPLAY is not set; run this inside xvfb-run"
 command -v xprop >/dev/null || die "xprop not found (Debian and Ubuntu: apt install x11-utils)"
 command -v "$wm" >/dev/null || die "window manager '$wm' not found"
-wait_s="${FIELDGLASS_WM_WAIT:-10}"
+wait_s="${FIELDGLASS_WM_WAIT:-30}"
 case "$wait_s" in
   '' | *[!0-9]*) die "FIELDGLASS_WM_WAIT must be a whole number of seconds, not '$wait_s'" ;;
 esac
