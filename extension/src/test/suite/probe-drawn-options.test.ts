@@ -10,7 +10,7 @@
 import * as assert from "assert";
 import * as path from "path";
 
-import { extensionPath, isType, type Msg, openEditor, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
+import { answerToRender, marked, extensionPath, isType, type Msg, openEditor, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
 
 /** The options that put an image's pixels on the field. */
 const GEOMETRY = [
@@ -121,14 +121,16 @@ suite("A click reads the image drawn, not the pickers (#1339)", function () {
       await panel.waitSent(isType("gridReady"), sent0, "the render on Manual");
       const before = await click(panel, "before the band");
       assert.ok(before.read, "the click lands on the grid");
-      const sent = panel.sent.length;
+      const band = marked(panel);
       await panel.drive([
         { id: "bounds-lat-min", value: 86 },
         { id: "bounds-lat-max", value: 89 },
         { id: "bounds-lon-min", value: -20 },
         { id: "bounds-lon-max", value: 20 },
       ]);
-      const refusal = await panel.waitSent(isType("gridError"), sent, "the refusal of the band");
+      // Each bound asks for a render: take the last's answer, not the first (#2349).
+      const refusal = await answerToRender(panel, band, "the refusal of the band");
+      assert.strictEqual(refusal.type, "gridError");
       assert.ok(refusal.error, "the band is refused in words");
       const drawn = lastDrawn(panel);
       assert.notStrictEqual(drawn.options.boundsLatMin, 86, "the band asked for was not drawn");
