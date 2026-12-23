@@ -130,7 +130,17 @@ cd extension
 npm test
 ```
 
-The tests need a display. CI runs them under `xvfb-run -a npm test`.
+The tests need a display, and the window needs a window manager to get the
+keyboard focus. CI runs them under Xvfb with Openbox:
+
+```sh
+xvfb-run -a ../tools/with-window-manager.sh openbox npm test
+```
+
+The script starts the window manager you name (Openbox, Fluxbox, Metacity or
+another that follows the EWMH spec), waits until it manages the display, and
+fails without running the tests if it doesn't. It needs `xprop`
+(`x11-utils` on Debian and Ubuntu).
 
 ### ecCodes reference snapshots
 
