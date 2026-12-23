@@ -961,8 +961,13 @@ export interface ErrorLocation {
    * finding covers only those, such as section 0's length or a section
    * header's number, and else the section's first byte. On any other
    * error, the section's first byte when `section` is
-   * known; on an error in a classic NetCDF variable or attribute, the first
-   * byte of the field it fails on; else the message's first byte.
+   * known; on an error in a classic NetCDF header's lists of dimensions,
+   * attributes and variables, the first byte of the field it fails on;
+   * else the first byte of the message the error is in, when the reader
+   * knows one (a TIFF's IFD counts as a message, and an error in its
+   * header is at byte 0). `null` when the reader knows no byte: an HDF5 or
+   * NetCDF-4 error, a Zarr error, and a classic NetCDF error outside those
+   * lists.
    */
   byteOffset: number | null;
   /**
