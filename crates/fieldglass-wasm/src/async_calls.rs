@@ -262,17 +262,20 @@ impl Handle {
 
     /// The signal of the handle's current `AbortController`, made the first
     /// time it is asked for after `abortCalls`.
+    ///
+    /// No borrow of the cell is held while JavaScript runs: the global
+    /// `AbortController` may be the caller's own, whose constructor calls
+    /// back into the handle (#2325). One made meanwhile is the one kept.
     fn calls_signal(&self) -> Result<JsValue, JsValue> {
-        let mut calls = self.calls.borrow_mut();
-        let controller = match &*calls {
-            Some(controller) => controller.clone(),
+        let kept = self.calls.borrow().clone();
+        let controller = match kept {
+            Some(controller) => controller,
             None => {
                 let global = js_sys::global();
                 let make: Function =
                     Reflect::get(&global, &"AbortController".into())?.dyn_into()?;
-                let controller = Reflect::construct(&make, &js_sys::Array::new())?;
-                *calls = Some(controller.clone());
-                controller
+                let made = Reflect::construct(&make, &js_sys::Array::new())?;
+                self.calls.borrow_mut().get_or_insert(made).clone()
             }
         };
         Reflect::get(&controller, &"signal".into())

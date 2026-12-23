@@ -12,6 +12,7 @@
 // (`npx mocha --ui tdd out/test/suite/async-variants.test.js`).
 
 import * as assert from "assert";
+import { execFile } from "child_process";
 import { getEventListeners } from "events";
 import * as fs from "fs";
 import * as path from "path";
@@ -81,6 +82,117 @@ async function hostGaps(during: () => Promise<unknown>): Promise<{ longestGapMs:
 }
 
 const coded = (code: string) => (e: unknown) => (e as { code?: unknown }).code === code;
+
+/** The re-entry cases of #2325, run in a child process by `reentry`: each
+ *  prints what its calls settled with as JSON. */
+const REENTRY_CHILD = String.raw`
+const fs = require("fs");
+const native = require(process.env.FG_ADDON);
+const handle = native.open(fs.readFileSync(process.env.FG_FIXTURE));
+const settle = (p) => p.then((value) => ({ value }), (err) => ({ err }));
+const told = (s) => (s === undefined ? "none" : s.err !== undefined ? String(s.err) : s.value.values.length);
+/** A signal of the caller's own whose aborted getter runs once(), the
+ *  first time it is read after armed(). */
+function duck(once) {
+  let armed = false;
+  const signal = {
+    get aborted() {
+      if (armed) {
+        armed = false;
+        once();
+      }
+      return false;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  return { signal, arm: () => (armed = true) };
+}
+const cases = {
+  // abortCalls reads the getter; the getter makes another call on the handle.
+  async "getter starts a call"() {
+    let inner;
+    const { signal, arm } = duck(() => (inner = handle.decodeAsync(0)));
+    const call = handle.decodeAsync(0, null, { signal });
+    arm();
+    handle.abortCalls("stop");
+    return { outer: told(await settle(call)), inner: told(inner && (await settle(inner))) };
+  },
+  // abortCalls reads the getter; the getter calls abortCalls.
+  async "getter calls abortCalls"() {
+    const { signal, arm } = duck(() => handle.abortCalls("inner"));
+    const call = handle.decodeAsync(0, null, { signal });
+    arm();
+    handle.abortCalls("stop");
+    return { outer: told(await settle(call)) };
+  },
+  // The call reads the reason of the signal abortCalls made, from a global
+  // AbortSignal of the caller's; its getter calls abortCalls and makes a call.
+  async "reason getter calls abortCalls"() {
+    const real = AbortSignal.abort;
+    let armed = true;
+    let inner;
+    AbortSignal.abort = (reason) => ({
+      aborted: true,
+      get reason() {
+        if (armed) {
+          armed = false;
+          handle.abortCalls("again");
+          inner = handle.decodeAsync(0);
+        }
+        return reason;
+      },
+    });
+    const call = handle.decodeAsync(0);
+    handle.abortCalls("stop");
+    AbortSignal.abort = real;
+    return { outer: told(await settle(call)), inner: told(inner && (await settle(inner))) };
+  },
+};
+cases[process.env.FG_CASE]()
+  .then(async (seen) => {
+    seen.after = told(await settle(handle.decodeAsync(0)));
+    process.stdout.write(JSON.stringify(seen));
+  })
+  .catch((e) => {
+    process.stderr.write(String(e && e.stack));
+    process.exitCode = 1;
+  });
+`;
+
+/** Run one of `REENTRY_CHILD`'s cases on the addon in a child process, and
+ *  what it printed. A deadlock holds the host's thread, where no timer of a
+ *  test's own can fire, so the child is killed after `timeoutMs` and the
+ *  test fails as hung. */
+function reentry(name: string, timeoutMs = 20_000): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      process.execPath,
+      ["-e", REENTRY_CHILD],
+      {
+        // Under the extension host `execPath` is Electron, run as Node.
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: "1",
+          FG_ADDON: nativeModulePath(),
+          FG_FIXTURE: path.join(EXTENSION, "src", "test", "fixtures", "regular_latlon_surface.grib2"),
+          FG_CASE: name,
+        },
+        timeout: timeoutMs,
+        killSignal: "SIGKILL",
+      },
+      (err, stdout, stderr) => {
+        if (err && (err as { killed?: boolean }).killed) {
+          reject(new Error(`"${name}" hung: killed after ${timeoutMs} ms`));
+        } else if (err) {
+          reject(new Error(`"${name}" failed: ${stderr || err.message}`));
+        } else {
+          resolve(JSON.parse(stdout) as Record<string, unknown>);
+        }
+      },
+    );
+  });
+}
 
 suite("The *Async methods on the real addon (#1085)", function () {
   this.timeout(120_000);
@@ -644,6 +756,45 @@ suite("The *Async methods on the real addon (#1085)", function () {
     dispose.call(handle);
     assert.doesNotThrow(() => handle.abortCalls(reason));
     assert.strictEqual((await outcome(running)).err, reason);
+  });
+
+  // A getter of the caller's that abortCalls runs, which calls back into the
+  // handle (#2325). Each ran with a lock held, and hung the host's thread.
+  test("a signal's aborted getter that starts a call while abortCalls runs: the call it started is not stopped (#2325)", async () => {
+    assert.deepStrictEqual(await reentry("getter starts a call"), { outer: "stop", inner: 16 * 31, after: 16 * 31 });
+  });
+
+  test("a signal's aborted getter that calls abortCalls while abortCalls runs: the first abortCalls wins (#2325)", async () => {
+    assert.deepStrictEqual(await reentry("getter calls abortCalls"), { outer: "stop", after: 16 * 31 });
+  });
+
+  test("an abort reason's getter that calls abortCalls and starts a call while the call settles (#2325)", async () => {
+    assert.deepStrictEqual(await reentry("reason getter calls abortCalls"), { outer: "stop", inner: 16 * 31, after: 16 * 31 });
+  });
+
+  test("a signal's aborted getter that throws while abortCalls runs: every call is stopped, then the error is thrown (#2325)", async () => {
+    const native = addon();
+    const handle = native.open(fixture("regular_latlon_surface.grib2"));
+    try {
+      const mine = new Error("my getter");
+      let armed = false;
+      const signal = {
+        get aborted() {
+          if (armed) throw mine;
+          return false;
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      } as unknown as AbortSignal;
+      const calls = [handle.decodeAsync(0, null, { signal }), handle.decodeAsync(0), handle.decodeAsync(0, null, { signal })];
+      armed = true;
+      assert.strictEqual(thrown(() => handle.abortCalls("stop")), mine);
+      armed = false;
+      const settled = await Promise.all(calls.map((call) => outcome(call)));
+      settled.forEach(({ err }, i) => assert.strictEqual(err, "stop", `call ${i} rejected with the reason`));
+    } finally {
+      handle.close();
+    }
   });
 
   for (const how of ["close()", "[Symbol.dispose]()"] as const) {

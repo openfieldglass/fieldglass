@@ -1578,6 +1578,80 @@ let combinedCount = 0;
       if (thrownBy(() => handle.abortCalls('late')) !== undefined) lines.push('abortCalls with nothing waiting threw');
       if (done.ni() !== 16) lines.push('a settled call changed after abortCalls');
       done.free();
+      // A getter of the caller's that runs while `abortCalls` does, and calls
+      // back into the handle (#2325): the Node addon hung on each, and the
+      // two hosts answer alike. A call made from there is not stopped by the
+      // `abortCalls` that ran the getter, and an `abortCalls` made from there
+      // does not replace its reason. Each settles within a second.
+      {
+        const within = (promise, what) =>
+          Promise.race([
+            settled(promise),
+            new Promise((resolve) => setTimeout(() => resolve({ err: `${what} did not settle` }), 1000)),
+          ]);
+        const duck = (once) => {
+          let armed = false;
+          const signal = {
+            get aborted() {
+              if (armed) {
+                armed = false;
+                once();
+              }
+              return false;
+            },
+            addEventListener() {},
+            removeEventListener() {},
+          };
+          return { signal, arm: () => (armed = true) };
+        };
+        let inner;
+        const starts = duck(() => (inner = handle.decodeAsync(0)));
+        const outer = handle.decodeAsync(0, null, { signal: starts.signal });
+        starts.arm();
+        handle.abortCalls('stop');
+        const outerErr = (await within(outer, 'the call')).err;
+        if (outerErr !== 'stop') lines.push(`a getter that made a call during abortCalls: the call settled with ${String(outerErr)}`);
+        const made = inner === undefined ? { err: 'no call made' } : await within(inner, 'the call the getter made');
+        if (made.err !== undefined || made.value?.ni() !== 16) lines.push(`the call a getter made during abortCalls: ${String(made.err)}`);
+        made.value?.free();
+        const aborts = duck(() => handle.abortCalls('inner'));
+        const nestedAbort = handle.decodeAsync(0, null, { signal: aborts.signal });
+        aborts.arm();
+        handle.abortCalls('stop');
+        const nestedAbortErr = (await within(nestedAbort, 'the call')).err;
+        if (nestedAbortErr !== 'stop') lines.push(`a getter that called abortCalls during abortCalls: the call settled with ${String(nestedAbortErr)}`);
+        // The handle's own `AbortController`, made by a global of the caller's
+        // whose constructor calls `abortCalls` and makes a call on the handle:
+        // both calls listen to one controller, which the next `abortCalls`
+        // aborts.
+        const Real = globalThis.AbortController;
+        let made2;
+        let once = true;
+        globalThis.AbortController = class extends Real {
+          constructor() {
+            super();
+            if (once) {
+              once = false;
+              handle.abortCalls('in the constructor');
+              made2 = handle.decodeAsync(0);
+            }
+          }
+        };
+        let first;
+        try {
+          first = handle.decodeAsync(0);
+        } finally {
+          globalThis.AbortController = Real;
+        }
+        handle.abortCalls('both');
+        for (const [what, call] of [['the call', first], ['the call the constructor made', made2]]) {
+          const { err } = call === undefined ? { err: 'no call made' } : await within(call, what);
+          if (err !== 'both') lines.push(`an AbortController whose constructor calls back: ${what} settled with ${String(err)}`);
+        }
+        const after = await within(handle.decodeAsync(0), 'a call after');
+        if (after.err !== undefined || after.value?.ni() !== 16) lines.push(`a call after the re-entries: ${String(after.err)}`);
+        after.value?.free();
+      }
       // Closed and aborted, in either order: the calls made before reject
       // with the reason, and a call made after rejects with `closed`.
       for (const order of ['close, abort', 'abort, close']) {

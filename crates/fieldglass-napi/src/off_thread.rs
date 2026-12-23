@@ -498,24 +498,38 @@ impl Calls {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Arc<CallStop>>> {
-        // Nothing panics while it is held: it only pushes, removes and
-        // copies pointers, and sets flags.
+        // Nothing panics while it is held, and no JavaScript runs: it only
+        // pushes, removes and copies pointers (#2325).
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Stop every call on the list, unless something stopped it first:
     /// `signal` is the aborted signal whose `reason` each rejects with.
+    ///
+    /// The list is copied first, and each call stopped with no lock held,
+    /// since stopping one reads its signal's `aborted`, which may be a
+    /// getter of the caller's that calls back into the handle (#2325). A
+    /// call made from there is not on the copy, and is not stopped. An error
+    /// that getter throws is thrown once every call is stopped.
     pub(crate) fn abort(&self, env: &Env, signal: &Object<'_>) -> napi::Result<()> {
-        for stop in self.lock().iter() {
-            stop.by_handle(env, signal)?;
+        let stops = self.lock().clone();
+        let mut first_error = Ok(());
+        for stop in &stops {
+            if let Err(e) = stop.by_handle(env, signal) {
+                first_error = first_error.and(Err(e));
+            }
         }
-        Ok(())
+        first_error
     }
 }
 
 /// How one call is stopped: the flag its work runs under, and which abort
 /// came first, its own signal's or its handle's, so it rejects with that
 /// one's reason.
+///
+/// Neither lock is held while JavaScript runs: a getter of the caller's may
+/// call back into the handle, and a lock taken again on the host's thread
+/// would hang it (#2325).
 pub(crate) struct CallStop {
     flag: CancelFlag,
     by: Mutex<Option<StoppedBy>>,
@@ -557,9 +571,13 @@ impl CallStop {
         self.flag.cancel();
     }
 
+    fn own(&self) -> std::sync::MutexGuard<'_, Option<ObjectRef<false>>> {
+        self.own.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Keep the call's own `signal`, for [`by_handle`](Self::by_handle).
     fn watching(&self, signal: &Object<'_>) -> napi::Result<()> {
-        *self.own.lock().unwrap_or_else(PoisonError::into_inner) = Some(signal.create_ref()?);
+        *self.own() = Some(signal.create_ref()?);
         Ok(())
     }
 
@@ -567,51 +585,65 @@ impl CallStop {
     /// call's own signal aborted already, whose listener may not have run
     /// yet: a listener of the caller's own on that signal that calls
     /// `abortCalls` runs before it, and the signal's abort came first.
+    ///
+    /// The handle's abort is recorded before the call's own signal is read,
+    /// so an `abortCalls` that the signal's `aborted` getter makes finds it,
+    /// and the first `abortCalls` wins, as it does in the browser module.
+    /// The call is stopped even when that getter throws, whose error is
+    /// returned.
     fn by_handle(&self, env: &Env, signal: &Object<'_>) -> napi::Result<()> {
-        let own_aborted = match &*self.own.lock().unwrap_or_else(PoisonError::into_inner) {
-            Some(own) => is_aborted(&own.get_value(env)?)?,
-            None => false,
-        };
-        let mut by = self.by();
-        if by.is_none() {
-            *by = Some(if own_aborted {
-                StoppedBy::Signal
-            } else {
-                StoppedBy::Handle(signal.create_ref()?)
-            });
+        {
+            let mut by = self.by();
+            if by.is_some() {
+                self.flag.cancel();
+                return Ok(());
+            }
+            *by = Some(StoppedBy::Handle(signal.create_ref()?));
         }
         self.flag.cancel();
+        // The call's own signal, read with no lock held.
+        let own = self
+            .own()
+            .as_ref()
+            .map(|own| own.get_value(env))
+            .transpose()?;
+        if own.as_ref().map(is_aborted).transpose()? == Some(true) {
+            let handle = self.by().replace(StoppedBy::Signal);
+            if let Some(StoppedBy::Handle(handle)) = handle {
+                handle.unref(env)?;
+            }
+        }
         Ok(())
     }
 
     /// The reason the call rejects with, when an abort stopped it: its
-    /// handle's, or else its own signal's.
+    /// handle's, or else its own signal's. Read with no lock held.
     fn reason<'env>(
         &self,
         env: &'env Env,
         watch: Option<&SignalWatch>,
     ) -> napi::Result<Option<Unknown<'env>>> {
-        if let Some(StoppedBy::Handle(signal)) = &*self.by() {
-            return Ok(Some(signal.get_value(env)?.get_named_property("reason")?));
+        let handle = match &*self.by() {
+            Some(StoppedBy::Handle(signal)) => Some(signal.get_value(env)?),
+            _ => None,
+        };
+        match handle {
+            Some(signal) => Ok(Some(signal.get_named_property("reason")?)),
+            None => watch.map_or(Ok(None), |watch| watch.reason(env)),
         }
-        watch.map_or(Ok(None), |watch| watch.reason(env))
     }
 
     /// Let go of the handle's signal and the call's own, once the call has
-    /// settled.
+    /// settled. Both are taken out, and released with no lock held.
     fn end(&self, env: &Env) -> napi::Result<()> {
-        if let Some(own) = self
-            .own
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            own.unref(env)?;
-        }
-        match self.by().take() {
+        let own = self.own().take();
+        let by = self.by().take();
+        let released = own.map_or(Ok(()), |own| own.unref(env));
+        let by = match by {
             Some(StoppedBy::Handle(signal)) => signal.unref(env),
             _ => Ok(()),
-        }
+        };
+        released.and(by)
     }
 }
 
