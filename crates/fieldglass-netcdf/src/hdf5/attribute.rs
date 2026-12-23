@@ -2080,9 +2080,43 @@ mod tests {
         vec![1u8, 0, 0, 0, 0, 0, 0, 0]
     }
 
+    /// A line that joins damaged attributes whatever their parse errors
+    /// gives the error only when it holds one attribute (#2340): for two,
+    /// it would give the first one's reason for both. Each kind that joins
+    /// so: a damaged string, shape, or shared message.
+    #[test]
+    fn a_line_of_several_damaged_attributes_gives_no_one_reason() {
+        // Each kind, what its line says, and how it gives the error.
+        type Kind = fn(FieldglassError) -> Refusal;
+        let kinds: [(Kind, &str, &str); 3] = [
+            (Refusal::Damaged, DAMAGED, "parse error: first"),
+            (Refusal::Shape, SHAPE_DAMAGED, "parse error: first"),
+            (Refusal::Shared, SHARED_DAMAGED, "first"),
+        ];
+        for (refusal, said, detail) in kinds {
+            let damage = |m: &str| refusal(FieldglassError::Parse(m.into()));
+            let mut one = Unread { cuts: Vec::new() };
+            one.push(Some("a".into()), damage("first"), false);
+            assert_eq!(
+                one.reason(),
+                format!("attribute \"a\" not read: {said} ({detail}).")
+            );
+            let mut two = Unread { cuts: Vec::new() };
+            two.push(Some("a".into()), damage("first"), false);
+            two.push(Some("b".into()), damage("second"), false);
+            two.push(None, damage("third"), false);
+            assert_eq!(two.cuts.len(), 1, "{said}: one line");
+            assert_eq!(
+                two.reason(),
+                format!("attributes \"a\", \"b\" and 1 more not read: {said}.")
+            );
+            assert_eq!(two.reason(), two.brief_reason());
+        }
+    }
+
     /// An attribute whose dataspace does not parse is named as left out,
     /// under one refusal for all of them, with the parse error in the
-    /// detailed reason (#2323). A dataspace version above the newest is named
+    /// detailed reason when it is the only one (#2323, #2340). A dataspace version above the newest is named
     /// as not read. A null dataspace, valid and holding no value, is left out
     /// without a word, as before.
     #[test]
