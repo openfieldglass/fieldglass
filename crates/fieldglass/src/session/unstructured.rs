@@ -814,10 +814,22 @@ fn both_present(
         (bms.get(INDICATOR) == Some(&0)).then(|| &bms[INDICATOR + 1..])
     }
     let (a, b) = (bitmap(&a), bitmap(&b));
+    if a.is_none() && b.is_none() {
+        return Ok(u64::from(points));
+    }
     let byte = |m: Option<&[u8]>, k: usize| m.map_or(0xff, |m| m.get(k).copied().unwrap_or(0));
     let bytes = points.div_ceil(8) as usize;
     let rest = points % 8;
-    Ok((0..bytes)
+    // Past the end of the shorter bitmap the two mark nothing in common, so
+    // the walk stops there: a bitmap shorter than its grid, which the decode
+    // refuses, costs the bytes it holds, not a pass over §3's points.
+    let walked = [a, b]
+        .into_iter()
+        .flatten()
+        .map(<[u8]>::len)
+        .min()
+        .map_or(bytes, |shorter| shorter.min(bytes));
+    Ok((0..walked)
         .map(|k| {
             let mut v = byte(a, k) & byte(b, k);
             if k + 1 == bytes && rest > 0 {
@@ -1773,7 +1785,11 @@ impl Session {
         }
         // Built with the lock released, so a slow build on one thread does
         // not hold up another's lookup of a grid already placed. Two threads
-        // that miss the same grid each build it, and both builds are equal.
+        // that miss the same grid each build it. The builds are equal unless
+        // the session's one budget for its own file runs out between them
+        // (`MAX_UNPAID_POINTS`): only a file whose coordinates reuse a
+        // bitmap spends it, and there one build can place the grid and the
+        // other leave it unresolved, whichever is inserted last kept.
         let built = self.place_unstructured(reader, &grid).map(Arc::new);
         self.grids.placed().insert(grid, built.clone());
         built

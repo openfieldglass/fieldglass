@@ -2044,3 +2044,93 @@ fn distinct_grids_that_reuse_one_bitmap_share_one_budget() {
     // 32 Mi budget, and the third grid's decode passes it.
     assert_eq!(placed, [0, 1], "asked in order, the first grids are placed");
 }
+
+/// #2316 review: two CLATs with the same §5 and §7, whose bitmaps of their
+/// own mark other points, are other values: a copy is skipped only when its
+/// bitmap is the first's too.
+#[test]
+fn copies_with_the_same_values_on_other_points_are_other_values() {
+    let points = 16;
+    let marked =
+        |from: usize| -> Vec<bool> { (0..16).map(|k| (from..from + 4).contains(&k)).collect() };
+    // Four 16-bit values at a step of 2^-10 from 50°.
+    let data = [0, 0, 0, 1, 0, 2, 0, 3];
+    let lat = |from: usize| {
+        rebuilt(
+            "icon_d2_clat.grib2",
+            points,
+            simple(4, 50.0, -10, 16),
+            Some(&marked(from)),
+            &data,
+        )
+    };
+    let (_, lons) = spread(16);
+    let lon = coordinate("icon_d2_clon.grib2", &lons);
+    let field = constant("icon_d2_t_2m.grib2", points, 280.0);
+
+    let mut session = Session::open(field.clone()).expect("opens");
+    let e = session
+        .attach_grid(concat(&[lat(0), lat(4)]))
+        .expect_err("the same values on other points");
+    assert_eq!(e.code(), "invalid_option", "{e}");
+    assert!(e.to_string().contains("twice, with other values"), "{e}");
+
+    let session = Session::open(concat(&[lat(0), lat(4), lon, field])).expect("opens");
+    assert_eq!(
+        session.message_listing(3).expect("lists").placement,
+        Placement::GridUnresolved
+    );
+}
+
+/// `bytes`, one message on §3.101, with its grid number set to `number`.
+fn renumbered(mut bytes: Vec<u8>, number: u32) -> Vec<u8> {
+    let s3 = section(&bytes, 3);
+    bytes[s3 + 15..s3 + 18].copy_from_slice(&number.to_be_bytes()[1..]);
+    bytes
+}
+
+/// #2316 review: a bitmap of a message's own that is far shorter than its
+/// grid cost a pass over all of §3's points in the check of §5 and §6, before
+/// the decode refuses it. A CLAT and CLON of one-byte bitmaps on 2^32 - 8
+/// points, with a field, are about half a kilobyte; 50 such grids took 21 s
+/// to list in a release build. The check now walks only the bitmaps' own
+/// bytes, and none when neither half has a bitmap.
+#[test]
+fn a_bitmap_far_shorter_than_its_grid_costs_its_own_bytes() {
+    let points = u32::MAX - 7;
+    let started = std::time::Instant::now();
+    let two = [true, true, false, false, false, false, false, false];
+    let half = |name: &str, number: u32, reference: f32, bitmap: Option<&[bool]>| {
+        renumbered(
+            rebuilt(
+                name,
+                points,
+                simple(2, reference, 0, 16),
+                bitmap,
+                &[0, 0, 0, 1],
+            ),
+            number,
+        )
+    };
+    // Fifty grids whose halves carry a one-byte bitmap, then fifty with none.
+    let file: Vec<u8> = (0..100)
+        .flat_map(|k| {
+            let bitmap = (k < 50).then_some(&two[..]);
+            concat(&[
+                half("icon_d2_clat.grib2", 100 + k, 50.0, bitmap),
+                half("icon_d2_clon.grib2", 100 + k, 10.0, bitmap),
+                on_grid("icon_d2_t_2m.grib2", 100 + k, 1, points),
+            ])
+        })
+        .collect();
+    let session = Session::open(file).expect("opens");
+    for k in 0..100 {
+        assert_eq!(
+            session.message_listing(3 * k + 2).expect("lists").placement,
+            Placement::GridUnresolved
+        );
+    }
+    // In an unoptimized build, and the grids with a bitmap alone took 21 s
+    // in an optimized one before the fix.
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+}
