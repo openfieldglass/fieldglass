@@ -332,6 +332,46 @@ fn of_several_chunks_an_optional_filter_that_ran_is_named() {
     }
 }
 
+/// A fixed or extensible array whose header or first block states a version
+/// above the one the specification defines is not one a read takes: the read
+/// refuses it before it meets a filter, so the listing does not name the
+/// variable for one, and the read's refusal names the structure (#2291).
+/// Before, the probe read the block's masks past the version byte as if it
+/// were version 0, and the listing named the variable with a filter refusal
+/// the read never gives.
+#[test]
+fn an_index_in_a_newer_version_is_left_to_the_read() {
+    // `LZ4`'s version bytes, each after its four-byte signature: the fixed
+    // array (`lz4`) and the extensible array (`lz4_unlimited`).
+    for (at, name, what) in [
+        (447 + 4, "lz4", "Fixed Array header"),
+        (475 + 4, "lz4", "Fixed Array data block"),
+        (2476 + 4, "lz4_unlimited", "Extensible Array header"),
+        (2548 + 4, "lz4_unlimited", "Extensible Array index block"),
+    ] {
+        for version in [1, 255] {
+            let mut file = LZ4.to_vec();
+            assert_eq!(file[at], 0, "{what}'s version");
+            file[at] = version;
+            let r = reader(&file);
+            let named = undecodable_names(&r);
+            let others: Vec<&str> = ["lz4", "lz4_btree", "lz4_unlimited"]
+                .into_iter()
+                .filter(|n| *n != name)
+                .collect();
+            assert_eq!(named, others, "{what} {version}");
+            let err = r
+                .decode_variable_raw(decode_index(&r, &file, name))
+                .expect_err("the read refuses it");
+            assert!(
+                matches!(&err, fieldglass_core::FieldglassError::UnsupportedSection(m)
+                    if m.contains(what) && m.contains(&format!("version {version}"))),
+                "{what} {version}: {err:?}"
+            );
+        }
+    }
+}
+
 /// A field on an axis whose coordinate a read cannot decode is placed as if
 /// the axis had no coordinate when the host passes the listing's undecodable
 /// names: source-only, so it still renders (#1855). The coordinate asked of

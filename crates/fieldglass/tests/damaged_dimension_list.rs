@@ -186,6 +186,57 @@ fn a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged() {
     }
 }
 
+/// A list that names a scale in a newer version on one axis and is damaged
+/// on another is damage, whichever axis comes first (#2291). So is a
+/// reference to a dataset whose `CLASS` was read and is not a scale, though
+/// another of its attributes is in a newer version and its name unread: an
+/// object holds one `CLASS`, so the one read decides.
+#[test]
+fn a_damaged_list_is_not_called_newer_for_what_it_also_names() {
+    // `v` is on `y` then `x`. Each scale's datatype (class 1, version 1) is
+    // at 1456 (`y`) and 6312 (`x`): version 6 leaves it out whole, as one
+    // that may be a scale. Its `CLASS` value, `DIMENSION_SCALE`, is at 1568
+    // (`y`) and 6424 (`x`): `XIMENSION_SCALE` is no scale. `x`'s `NAME`
+    // attribute message (version 1) is at 6448: version 4 is not split, so
+    // its name is not read.
+    type Patch = (usize, u8, u8);
+    let rows: [(&[Patch], &str); 4] = [
+        // `y` newer, `x` not a scale.
+        (&[(1456, 0x11, 0x61), (6424, b'D', b'X')], DAMAGED_NOTE),
+        // The other order: `y` not a scale, `x` newer.
+        (&[(1568, b'D', b'X'), (6312, 0x11, 0x61)], DAMAGED_NOTE),
+        // `x`'s `CLASS` read and not a scale, its `NAME` unnamed and newer.
+        (&[(6424, b'D', b'X'), (6448, 0x01, 0x04)], DAMAGED_NOTE),
+        // With its `CLASS` intact, `x` is a scale and `v` keeps its axes;
+        // the newer `NAME` is named on `x` alone.
+        (&[(6448, 0x01, 0x04)], ""),
+    ];
+    for (patches, note) in rows {
+        let mut file = EARLIEST.to_vec();
+        for &(at, was, byte) in patches {
+            assert_eq!(file[at], was, "the fixture's byte at {at}");
+            file[at] = byte;
+        }
+        let session = Session::open(file).expect("the file opens");
+        let v = session
+            .variables()
+            .into_iter()
+            .find(|v| v.name == "v")
+            .expect("v is listed");
+        let dims: Vec<(&str, u64)> = v.dims.iter().map(|d| (d.name.as_str(), d.length)).collect();
+        if note.is_empty() {
+            assert_eq!(v.attributes_not_read, None, "{patches:?}");
+            assert_eq!(dims, [("y", 4), ("x", 5)], "{patches:?}");
+        } else {
+            assert_eq!(v.attributes_not_read.as_deref(), Some(note), "{patches:?}");
+            assert!(
+                dims.iter().all(|(name, _)| name.starts_with("phony_dim_")),
+                "{patches:?}: {dims:?}"
+            );
+        }
+    }
+}
+
 /// A `DIMENSION_LIST` whose datatype message is version 6 is named once, by
 /// the attribute listing, with its own reason; the dimension scales add
 /// neither a second name nor a "damaged" note.
