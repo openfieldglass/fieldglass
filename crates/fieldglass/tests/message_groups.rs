@@ -31,6 +31,7 @@ const NCEP_MEMBERS: &[u8] =
     include_bytes!("../../fieldglass-grib1/tests/fixtures/ensemble_member_ncep.grib1");
 const GRIB1_BASE: &[u8] =
     include_bytes!("../../fieldglass-grib1/tests/fixtures/j_consecutive_latlon.grib1");
+const MESSAGE_FILTER1: &[u8] = include_bytes!("fixtures/message_filter.grib1");
 const UV_FRAMES: &[u8] = include_bytes!("fixtures/uv_frames.grib2");
 const NETCDF: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/ersst_v5_187001_cdf1.nc");
@@ -1727,4 +1728,21 @@ fn a_grib1_group_in_pascals_or_kilopascals_reads_in_hectopascals() {
         "{}",
         groups[0].label
     );
+
+    // A committed message eccodes wrote: `message_filter.grib1` message 8,
+    // ECMWF type 210 at 5000 Pa (`fixtures/NOTICE.md`).
+    let session = Session::open(MESSAGE_FILTER1.to_vec()).expect("the file opens");
+    let info = session.message(8).expect("message 8");
+    assert_eq!(info.level.as_deref(), Some("5000"));
+    assert_eq!(info.display_level.as_deref(), Some("50"));
+    assert_eq!(
+        info.display_level_type.as_deref(),
+        Some("(hPa) Isobaric surface")
+    );
+    let groups = session.message_groups().expect("a file of messages");
+    let group = groups
+        .iter()
+        .find(|g| g.cells.iter().any(|c| c.message == 8))
+        .expect("message 8 is grouped");
+    assert!(group.label.ends_with(" · 50 hPa"), "{}", group.label);
 }

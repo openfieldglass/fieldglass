@@ -132,10 +132,10 @@ api_type! {
         /// level, type 18, an isobaric surface, 100, and a pressure
         /// difference from the ground, 108), its `(Pa)` reads `(hPa)`, so
         /// `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`, and for
-        /// the GRIB1 types Code Table 3 states in pascals or kilopascals
-        /// (an isobaric surface, type 210 at every center but NCEP and
-        /// NCEP's 126, and a layer between two isobaric levels, 101) its
-        /// `(Pa)` or `(kPa)` does. Every other level type is `level_type`
+        /// a GRIB1 level Code Table 3 states in pascals or kilopascals at
+        /// the message's center (for example an isobaric surface in Pa,
+        /// type 210 from ECMWF, or a layer between two isobaric levels in
+        /// kPa, 101) its `(Pa)` or `(kPa)` does. Every other level type is `level_type`
         /// unchanged. `None` exactly when `level_type` is.
         pub display_level_type: Option<String>,
         /// What varies across the group, each with two or more values, in
@@ -203,9 +203,9 @@ api_type! {
         /// departure level, type 18, an isobaric surface, 100, and a
         /// pressure difference from the ground, 108), and GRIB1's level as
         /// eccodes' `level` reads it, a layer's first octet, in hectopascals
-        /// on each type Code Table 3 states in pascals or kilopascals (an
-        /// isobaric surface, type 210 at every center but NCEP and NCEP's
-        /// 126, and a layer between two isobaric levels, 101). `None`
+        /// on a level Code Table 3 states in pascals or kilopascals at the
+        /// message's center (for example type 210 from ECMWF, or 101).
+        /// `None`
         /// for a reference time, a forecast whose end is not a whole number
         /// of seconds from the reference time (a step in months), and a
         /// level with no value.

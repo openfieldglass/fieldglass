@@ -1475,14 +1475,13 @@ api_type! {
         /// out from the message's codes as `level` is, with no binary
         /// rounding. Such a surface with no value is named, as in `level`,
         /// with the unit in its name in hectopascals. A GRIB1 level that
-        /// Code Table 3, as it applies at the message's center, states in
-        /// pascals or kilopascals reads in hectopascals too (#2354): an
-        /// isobaric surface in pascals (type 210 at every center but NCEP,
-        /// and NCEP's type 126), so `"0.5"` for 50 Pa, and both surfaces of
-        /// a layer between two isobaric levels in kilopascals (type 101), so
+        /// Code Table 3 states in pascals or kilopascals at the message's
+        /// center reads in hectopascals too (#2354), each surface of a
+        /// layer converted. For example an isobaric surface in pascals
+        /// (type 210 from ECMWF) reads `"0.5"` for 50 Pa, and a layer
+        /// between two isobaric levels in kilopascals (type 101) reads
         /// `"500 – 1000"` for 50 to 100 kPa. Every other level is `level`
-        /// unchanged, since GRIB1 states every other pressure in
-        /// hectopascals. `None` exactly when `level` is.
+        /// unchanged. `None` exactly when `level` is.
         ///
         /// Added in 0.7.0, after `MessageInfo` shipped, and a host passes a
         /// `MessageInfo` back to `verifyMessage`: so the key may be absent on
@@ -1496,8 +1495,8 @@ api_type! {
         /// [`display_level`](Self::display_level) states (#2328): for the
         /// three GRIB2 types stated in pascals, its `(Pa)` reads `(hPa)`, so
         /// `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`, and for
-        /// the GRIB1 types stated in pascals or kilopascals its `(Pa)` or
-        /// `(kPa)` does, so `"(kPa) Layer between two isobaric levels"` is
+        /// a GRIB1 level Code Table 3 states in pascals or kilopascals at
+        /// the message's center its `(Pa)` or `(kPa)` does, so `"(kPa) Layer between two isobaric levels"` is
         /// `"(hPa) Layer between two isobaric levels"`. Every other level
         /// type is `level_type` unchanged. `None` exactly when `level_type`
         /// is.
