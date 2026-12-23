@@ -2550,6 +2550,19 @@ export interface MessageGroup {
    */
   levelType: string | null;
   /**
+   * `level_type` in the unit the group's labels
+   * and level numbers state, as
+   * `MessageInfo::display_level_type` gives it for every
+   * message of the group (#2328): for the three GRIB2 types Code
+   * Table 4.5 states in pascals (a mixed-layer parcel's departure
+   * level, type 18, an isobaric surface, 100, and a pressure
+   * difference from the ground, 108), its `(Pa)` reads `(hPa)`, so
+   * `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`. Every
+   * other level type is `level_type` unchanged. `None` exactly when
+   * `level_type` is.
+   */
+  displayLevelType: string | null;
+  /**
    * What varies across the group, each with two or more values, in
    * the order member, reference time, forecast, level, leaving out any
    * that does not vary. Empty for a group of one message.

@@ -7330,6 +7330,9 @@ fn surface_label((kind, value): Surface) -> String {
             .map_or_else(|| format!("Fixed surface {kind}"), str::to_string)
     };
     match (kind, value) {
+        // A surface stated in pascals is named in hectopascals, as its value
+        // would read (#2328).
+        (_, None) if in_hectopascals(kind) => hectopascal_name(&name()),
         (_, None) => name(),
         // Pa to hPa (#2309): no level reads in pascals.
         (100, Some((v, scale))) => format!("{} hPa", decimal(v, scale + 2)),
@@ -7722,6 +7725,28 @@ mod tests {
         assert_eq!(hpa(1, -5), "1000 hPa");
         assert_eq!(hpa(5, 0), "0.05 hPa");
         assert_eq!(hpa(-25, 1), "-0.025 hPa");
+    }
+
+    /// A surface stated in pascals with no value is named in hectopascals, as
+    /// `MessageInfo::display_level` and the group labels name it (#2328);
+    /// every other surface with no value keeps its own name.
+    #[cfg(feature = "grib2")]
+    #[test]
+    fn a_surface_stated_in_pascals_is_named_in_hectopascals_without_a_value() {
+        assert_eq!(surface_label((100, None)), "Isobaric surface (hPa)");
+        assert_eq!(
+            surface_label((108, None)),
+            "Level at specified pressure difference from ground (hPa)"
+        );
+        assert_eq!(
+            surface_label((18, None)),
+            "Departure level of a mixed layer parcel of air with specified layer depth (hPa)"
+        );
+        assert_eq!(
+            surface_label((103, None)),
+            "Specified height above ground (m)"
+        );
+        assert_eq!(surface_label((1, None)), "Ground or water surface");
     }
 
     /// `palette_with_range` and its display twin build the palette once each,

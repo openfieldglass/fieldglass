@@ -2636,6 +2636,30 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     );
   });
 
+  // The message table's Level and Level type cells show the reader's level,
+  // in hPa where GRIB2 states it in Pa (#2328), not the stated value.
+  test("the metadata table shows a level stated in pascals in hPa, as the reader shows it", () => {
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const gfs = path.join(
+      vscode.extensions.getExtension(EXT_ID)!.extensionPath, "..", "crates", "fieldglass", "tests", "fixtures",
+      "gfs_1p00_groups.grib2",
+    );
+    const messages = listMessages(native.open(fs.readFileSync(gfs)));
+    const html = renderHtml(fakeWebview(), "grib2", "/tmp/example.grib2", messages, undefined, undefined, false);
+    const rows = [...html.matchAll(/<tr class="msg-row"[^>]*>([\s\S]*?)<\/tr>/g)].map((row) =>
+      [...row[1].matchAll(/<td>([\s\S]*?)<\/td>/g)].map((m) => m[1].trim()));
+    assert.strictEqual(rows.length, messages.length);
+    // index, parameter, abbreviation, units, level, levelType: message 0 is
+    // stated as 100000 Pa, message 12 as 4 Pa, message 4 at 2 m.
+    assert.deepStrictEqual([0, 12, 4].map((i) => [rows[i][4], rows[i][5]]), [
+      ["1000", "Isobaric surface (hPa)"],
+      ["0.04", "Isobaric surface (hPa)"],
+      ["2", "Specified height above ground (m)"],
+    ]);
+    assert.strictEqual(messages[0].level, "100000", "the message states pascals");
+  });
+
   // A code no table names arrives as its number (#774), and the Center cell
   // shows it rather than dropping it; only the table's own "Missing" is left
   // out of the cell.

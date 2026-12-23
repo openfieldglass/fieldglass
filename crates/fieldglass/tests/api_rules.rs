@@ -1366,7 +1366,7 @@ fn every_wire_type_round_trips_through_json() {
     );
     round_trip::<MessageGroup>(
         "MessageGroup",
-        r#"{"id":"7355be9cf063d9c0","label":"Temperature · Isobaric surface (Pa)","parameter":"Temperature","abbreviation":"TMP","units":"K","levelType":"Isobaric surface (Pa)","dimensions":[{"kind":"level","values":[{"label":"1000 hPa","number":1000.0,"time":null},{"label":"850 hPa","number":850.0,"time":null}]}],"fixed":[{"kind":"reference_time","values":[{"label":"2026-12-16 00:00 UTC","number":null,"time":"2026-12-16T00:00:00Z"}]},{"kind":"forecast","values":[{"label":"+24h","number":24.0,"time":null}]}],"cells":[{"message":0,"at":[0],"validTime":"2026-12-17T00:00:00Z"},{"message":1,"at":[1],"validTime":"2026-12-17T00:00:00Z"}],"notGrouped":null}"#,
+        r#"{"id":"7355be9cf063d9c0","label":"Temperature · Isobaric surface (Pa)","parameter":"Temperature","abbreviation":"TMP","units":"K","levelType":"Isobaric surface (Pa)","displayLevelType":"Isobaric surface (hPa)","dimensions":[{"kind":"level","values":[{"label":"1000 hPa","number":1000.0,"time":null},{"label":"850 hPa","number":850.0,"time":null}]}],"fixed":[{"kind":"reference_time","values":[{"label":"2026-12-16 00:00 UTC","number":null,"time":"2026-12-16T00:00:00Z"}]},{"kind":"forecast","values":[{"label":"+24h","number":24.0,"time":null}]}],"cells":[{"message":0,"at":[0],"validTime":"2026-12-17T00:00:00Z"},{"message":1,"at":[1],"validTime":"2026-12-17T00:00:00Z"}],"notGrouped":null}"#,
     );
     round_trip::<GroupDimension>(
         "GroupDimension",

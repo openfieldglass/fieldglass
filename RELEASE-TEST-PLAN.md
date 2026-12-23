@@ -2416,17 +2416,24 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `x_and_y_winds_are_drawn_along_a_lambert_grid` checks a calm pair's
   `componentFrame` through the addon.
 
-- **#2328, `MessageInfo.displayLevel` and `displayLevelType`.** Nothing on
-  screen changes: the extension showed the same hPa levels before, converted
-  by its own copy of the rule, and now shows the reader's. Section 43's
-  "hPa everywhere" check still covers what a reader sees.
+- **#2328, `MessageInfo.displayLevel` and `displayLevelType`, and
+  `MessageGroup.displayLevelType`.** The extension showed the same hPa levels
+  before, converted by its own copy of the rule, and now shows the reader's.
+  One thing on screen changes: a pressure surface (types 18, 100, 108) whose
+  message states no value used to read "Isobaric surface (Pa)" in a row's
+  Level and Level type, where the old copy left a level with no number alone,
+  and now reads "Isobaric surface (hPa)". No sample has one; each is built
+  by hand. Section 43's "hPa everywhere" check still covers what a reader
+  sees.
   `a_level_stated_in_pascals_is_shown_in_hectopascals`
   (`crates/fieldglass/tests/message_groups.rs`) holds the two fields for
   types 18, 100 and 108, a negative scale factor, a surface with no value and
   the levels left alone, GRIB1 included, and the conformance suite holds
-  both hosts to them. `grib-groups.test.ts` checks a parcel's departure level
-  and a pressure difference in the list's Details, and that every level the
-  list shows across three GRIB fixtures is the reader's own.
+  both hosts to them. `a_group_states_its_level_type_as_shown_beside_it_as_stated`
+  holds the group's field. `grib-groups.test.ts` checks a parcel's departure
+  level and a pressure difference in the list's Details, that every level
+  the list shows across three GRIB fixtures is the reader's own, and the
+  message table's Level and Level type cells.
 
 - **#2265, a broken GRIB or BUFR header among the bytes skipped before a
   message no longer stops the reader.** No sample has one: each is built by

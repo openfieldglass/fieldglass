@@ -2987,6 +2987,13 @@
           },
           "type": "array"
         },
+        "displayLevelType": {
+          "description": "[`level_type`](Self::level_type) in the unit the group's labels\nand level numbers state, as\n[`crate::MessageInfo::display_level_type`] gives it for every\nmessage of the group (#2328): for the three GRIB2 types Code\nTable 4.5 states in pascals (a mixed-layer parcel's departure\nlevel, type 18, an isobaric surface, 100, and a pressure\ndifference from the ground, 108), its `(Pa)` reads `(hPa)`, so\n`\"Isobaric surface (Pa)\"` is `\"Isobaric surface (hPa)\"`. Every\nother level type is `level_type` unchanged. `None` exactly when\n`level_type` is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "fixed": {
           "description": "What every message of the group shares, among the four: each with\nits one value, in the same order. A message that states no level\n(a surface, or the whole atmosphere) or names no ensemble member\nhas no level or member here or in `dimensions`.",
           "items": {
@@ -3038,6 +3045,7 @@
         "abbreviation",
         "units",
         "levelType",
+        "displayLevelType",
         "dimensions",
         "fixed",
         "cells",

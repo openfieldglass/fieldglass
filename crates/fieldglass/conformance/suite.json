@@ -44101,6 +44101,7 @@
               ]
             }
           ],
+          "displayLevelType": "Isobaric surface (hPa)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44140,6 +44141,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44214,6 +44216,7 @@
               ]
             }
           ],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44253,6 +44256,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44292,6 +44296,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44341,6 +44346,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44415,6 +44421,7 @@
               ]
             }
           ],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44481,6 +44488,7 @@
               ]
             }
           ],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44703,6 +44711,7 @@
               ]
             }
           ],
+          "displayLevelType": "Isobaric surface (hPa)",
           "fixed": [],
           "id": "0e9e8233ab06ccee",
           "label": "Relative humidity · Isobaric surface (hPa)",
@@ -44789,6 +44798,7 @@
               ]
             }
           ],
+          "displayLevelType": "Ground or water surface",
           "fixed": [],
           "id": "8b5e5b5b352cd5f6",
           "label": "Categorical Ice Pellets · Ground or water surface",
@@ -44862,6 +44872,7 @@
               ]
             }
           ],
+          "displayLevelType": "Ground or water surface",
           "fixed": [],
           "id": "db19ab9f679c805b",
           "label": "Categorical Ice Pellets · Ground or water surface · average over 6h",
@@ -44880,6 +44891,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44919,6 +44931,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44999,6 +45012,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "member",
@@ -45083,6 +45097,7 @@
               ]
             }
           ],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -45173,6 +45188,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "member",
@@ -45222,6 +45238,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "member",
@@ -45271,6 +45288,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "member",
@@ -45345,6 +45363,7 @@
               ]
             }
           ],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -45384,6 +45403,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -45423,6 +45443,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -45462,6 +45483,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",

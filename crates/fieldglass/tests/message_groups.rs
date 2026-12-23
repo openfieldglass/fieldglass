@@ -1409,3 +1409,60 @@ fn a_level_stated_in_pascals_is_shown_in_hectopascals() {
     assert_eq!(info.display_level, info.level);
     assert_eq!(info.display_level_type, info.level_type);
 }
+
+/// `MessageGroup::display_level_type` (#2328): the level type in the unit the
+/// group's labels and level numbers state, hectopascals for the GRIB2 types
+/// stated in pascals, beside `level_type` as the messages state it. It is
+/// what `MessageInfo::display_level_type` says of each message of the group.
+#[test]
+fn a_group_states_its_level_type_as_shown_beside_it_as_stated() {
+    let messages = split(GFS);
+    let parcel = |pa: u64| {
+        let mut message = messages[8].clone();
+        set2(&mut message, 4, 23, 1, 18);
+        set2(&mut message, 4, 24, 1, 0);
+        set2(&mut message, 4, 25, 4, pa);
+        set2(&mut message, 4, 29, 1, 255);
+        set2(&mut message, 4, 30, 1, 255);
+        set2(&mut message, 4, 31, 4, 0xFFFF_FFFF);
+        message
+    };
+    let cases: [(Vec<u8>, &str, &str); 4] = [
+        // GFS's own: isobaric temperature, then 2 m and the ground.
+        (
+            GFS.to_vec(),
+            "Isobaric surface (Pa)",
+            "Isobaric surface (hPa)",
+        ),
+        (
+            file(&[messages[4].clone()]),
+            "Specified height above ground (m)",
+            "Specified height above ground (m)",
+        ),
+        (
+            file(&[messages[7].clone()]),
+            "Ground or water surface",
+            "Ground or water surface",
+        ),
+        (
+            file(&[parcel(18_000), parcel(9_000)]),
+            "Departure level of a mixed layer parcel of air with specified layer depth (Pa)",
+            "Departure level of a mixed layer parcel of air with specified layer depth (hPa)",
+        ),
+    ];
+    for (bytes, stated, shown) in cases {
+        let session = Session::open(bytes).expect("the file opens");
+        let groups = session.message_groups().expect("a file of messages");
+        let group = &groups[0];
+        assert_eq!(group.level_type.as_deref(), Some(stated));
+        assert_eq!(group.display_level_type.as_deref(), Some(shown));
+        assert!(!group.label.contains("(Pa)"), "{}", group.label);
+        for cell in &group.cells {
+            let info = session.message(cell.message).expect("listed");
+            assert_eq!(info.display_level_type, group.display_level_type);
+        }
+    }
+    // GRIB1 states pressure in hectopascals already.
+    let groups = grouped(GRIB1_BASE.to_vec());
+    assert_eq!(groups[0].display_level_type, groups[0].level_type);
+}
