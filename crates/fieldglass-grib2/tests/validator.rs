@@ -767,7 +767,10 @@ fn every_committed_fixture_that_decodes_gives_no_fatal_finding() {
                 continue;
             }
             let bytes = read(&name);
-            let decodes = Grib2Reader::from_bytes(bytes.clone())
+            // A file of one message repeated decodes when its first copy
+            // does: the budget fixtures are eight copies of a field that
+            // fills a gigabyte.
+            let decodes = Grib2Reader::from_bytes(first_of_copies(&bytes).to_vec())
                 .ok()
                 .is_some_and(|r| (0..r.message_count()).all(|i| decodes(&r, i)));
             let found = Grib2Reader::validate(bytes).expect("in memory");
@@ -807,6 +810,23 @@ fn every_committed_fixture_that_decodes_gives_no_fatal_finding() {
         .filter(|f| dirs.iter().any(|d| f.starts_with(&format!("{d}/"))))
         .collect();
     assert_eq!(refused, pinned);
+}
+
+/// The first message of `bytes` when `bytes` is that message repeated, and
+/// otherwise all of `bytes`.
+fn first_of_copies(bytes: &[u8]) -> &[u8] {
+    let Some(len) = bytes
+        .get(8..16)
+        .and_then(|l| usize::try_from(u64::from_be_bytes(l.try_into().ok()?)).ok())
+    else {
+        return bytes;
+    };
+    let copies = bytes.starts_with(b"GRIB")
+        && len > 16
+        && len < bytes.len()
+        && bytes.len().is_multiple_of(len)
+        && bytes.chunks(len).all(|m| m == &bytes[..len]);
+    if copies { &bytes[..len] } else { bytes }
 }
 
 /// The committed fixtures the reader refuses, as the directory walk names
@@ -973,10 +993,11 @@ fn a_packed_stream_that_does_not_decode_is_refused_at_section_7() {
 }
 
 /// The validation budget (#2267): eight complex-packed fields of 67,108,864
-/// points in 1,784 bytes, each one group of width 0 that decodes to that many
-/// values. The first is decoded, so a budget is one field of the cap at
-/// least, and the second is where decoding stops, with one reader-limit
-/// finding at its §7, so the other seven are never decoded.
+/// points in 1,784 bytes, each 67,108,864 groups of one point and width 0,
+/// which decode to that many values and whose check steps through that many
+/// groups (#2314). The first is checked, so a budget is one field of the cap
+/// at least, and the second is where checking stops, with one reader-limit
+/// finding at its §7, so the other seven are never checked.
 #[test]
 fn a_file_that_states_more_points_than_its_budget_stops_decoding_at_the_field_past_it() {
     let found = validate("validation_budget_decoded");
@@ -1151,6 +1172,70 @@ fn a_forecast_of_mostly_constant_fields_is_validated_whole() {
         Grib2Reader::validate(broken[message_start(&broken, 47)..].to_vec()).expect("in memory");
     assert_eq!(field.len(), 1, "{field:#?}");
     assert_eq!(field[0].rule().id(), fatal[0].rule().id());
+}
+
+/// Entry `entry`'s §5 template number and number of groups, for complex
+/// packing.
+fn groups_of(file: &[u8], entry: usize) -> (u16, u32) {
+    let s5 = section_5_of(file, entry);
+    let template = u16::from_be_bytes(file[s5 + 9..s5 + 11].try_into().expect("2 octets"));
+    let groups = u32::from_be_bytes(file[s5 + 31..s5 + 35].try_into().expect("4 octets"));
+    (template, groups)
+}
+
+/// One parameter at every step of a forecast, cut from real output
+/// (`tools/build_grib2_budget_subset_fixtures.py`, #2314): GFS 0.25 degree
+/// ice pellets, analysis and hours 1 to 99, 100 fields of 1,038,240 points in
+/// 23,267 bytes. 88 are complex packing with spatial differencing (5.3) of
+/// at most 30 groups, 20 of them one group 0 bits wide, and 12 are constant.
+/// The 88 state about 91 million points, past the file's budget of
+/// 67,108,864; checked by their groups, they count at a few hundred.
+#[test]
+fn a_forecast_of_complex_fields_is_validated_whole() {
+    let file = fixture("gfs_cicep_f000_f099");
+    let entries = Grib2Reader::from_bytes(file.clone())
+        .expect("opens")
+        .message_count();
+    assert_eq!(entries, 100);
+    let complex: Vec<(usize, u32)> = (0..entries)
+        .filter_map(|i| match groups_of(&file, i) {
+            (3, groups) => Some((i, groups)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(complex.len(), 88);
+    assert_eq!(complex.iter().filter(|(_, g)| *g == 1).count(), 20);
+    let found = Grib2Reader::validate(file.clone()).expect("in memory");
+    assert!(found.is_empty(), "{found:#?}");
+    // A fault in one of them is found, as it is in that field alone: the
+    // last field of many groups with its last group (§5 octets 43-46) one
+    // point longer, so the lengths do not sum, or its group widths' reference
+    // (§5 octet 36) 200, a width no field may have; and the last field of
+    // one group 0 bits wide with that group one point short.
+    let many = complex.iter().rev().find(|(_, g)| *g > 1).expect("one").0;
+    let one = complex.iter().rev().find(|(_, g)| *g == 1).expect("one").0;
+    for (entry, octet, change) in [(many, 43, 1), (many, 36, 0), (one, 43, -1)] {
+        let mut broken = file.clone();
+        let at = section_5_of(&broken, entry) + octet - 1;
+        if octet == 36 {
+            broken[at] = 200;
+        } else {
+            let last = u32::from_be_bytes(broken[at..at + 4].try_into().expect("4 octets"));
+            let changed = last.checked_add_signed(change).expect("a length");
+            broken[at..at + 4].copy_from_slice(&changed.to_be_bytes());
+        }
+        let found = Grib2Reader::validate(broken.clone()).expect("in memory");
+        assert_eq!(found.len(), 1, "entry {entry}: {found:#?}");
+        assert_eq!(severity(&found[0]), "fatal");
+        assert_eq!(found[0].location().message_index, Some(entry));
+        assert_eq!(found[0].location().section, Some(7));
+        let start = message_start(&broken, entry);
+        let end = message_start(&broken, entry + 1);
+        let field = Grib2Reader::validate(broken[start..end].to_vec()).expect("in memory");
+        assert_eq!(field.len(), 1, "{field:#?}");
+        assert_eq!(field[0].rule().id(), found[0].rule().id());
+        assert_eq!(field[0].message(), found[0].message());
+    }
 }
 
 /// A validation canceled through `fieldglass_core::cancel` stops between

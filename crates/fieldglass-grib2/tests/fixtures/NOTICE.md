@@ -87,6 +87,24 @@ validator stopped at entry 35 and never decoded the last eight fields of
 data. eccodes 2.34.1 reads all 48 (`grib_ls`, exit 0). NOAA NCEP output is
 U.S. government work in the public domain.
 
+## `../validator_fixtures/gfs_cicep_f000_f099.grib2`
+
+Real NOAA/NCEP GFS output (#2314), built by
+`tools/build_grib2_budget_subset_fixtures.py` from the public
+`noaa-gfs-bdp-pds` AWS Open Data bucket: the `CICEP:surface` (categorical
+ice pellets) record of each of
+`gfs.20261209/00/atmos/gfs.t00z.pgrb2.0p25.f000` to `...f099` (the analysis,
+then hours 1 to 99), cut by byte range from the `.idx` sidecar and joined
+unmodified, in forecast order. 100 messages on the 0.25 degree global grid
+(1440 x 721, 1,038,240 points), 23,267 bytes. 12 are constant fields, simple
+packing (5.0) at 0 bits a value; the other 88 are complex packing with
+spatial differencing (5.3) of 1 to 30 groups, 20 of them one group 0 bits
+wide (a field of no ice pellets). The 88 state 91,365,120 points, more than
+the file's validation budget of 67,108,864, so before complex fields were
+checked by their groups the validator stopped at entry 75 and left the last
+25 fields unchecked. eccodes 2.34.1 reads all 100 (`grib_ls`, exit 0). NOAA
+NCEP output is U.S. government work in the public domain.
+
 ## `rap_jpeg2000_lambert.grib2`
 
 Real NOAA/NCEP RAP surface-temperature message, promoted from the operational
@@ -1532,19 +1550,24 @@ counts it at nothing, so it checks all eight and never reaches its budget.
 `validation_budget_decoded.grib2` breaks no GRIB2 rule either, and holds the
 validator to its budget of decoded points: it is eight copies of
 `complex_regular_latlon.grib2` (complex packing, template 5.2) with Ni and Nj
-8192, both point counts 67,108,864, and its values in one group 0 bits wide
-(§5 octets 32-47: 1 group, group width reference and width bits 0, length
-reference 0, increment 1, last group 67,108,864 long, length bits 0) whose
-reference takes 8 bits (§5 octet 20). §7 is that one reference octet, 0, so
-each message is 223 bytes and the file 1,784. eccodes 2.34.1 decodes each to
-67,108,864 values of 270.467 (`grib_ls -p numberOfValues,max,min`). The
-validator decodes the first field and stops at the second.
+8192, both point counts 67,108,864, and its values in 67,108,864 groups of
+one point, each 0 bits wide (§5 octets 32-47: 67,108,864 groups, group width
+reference and width bits 0, length reference 1, increment 1, last group 1
+long, length bits 0), whose references take 0 bits (§5 octet 20). No group
+table takes a byte; §7 is one octet, 0, that nothing reads, so each message
+is 223 bytes and the file 1,784. eccodes 2.34.1 decodes each to 67,108,864
+values of 270.467 (`grib_ls -p numberOfValues,max,min,average`). The
+validator checks a complex field by its groups without its values (#2314),
+so each field's check steps through 67,108,864 groups and counts at that:
+it checks the first field and stops at the second. (Until #2314 its fields
+were one group 67,108,864 points long, with an 8-bit reference.)
 `validation_budget_refused.grib2` reaches the same budget without decoding
 anything: it is the first message of `validation_budget_decoded.grib2` with
 §3 stating a 10000 x 10000 grid of 100,000,000 points, twice. eccodes dumps
 both (exit 0). The first message is refused before its values are read and
-counts at the cap, so the 446-byte file's budget stops at the second. It is
-what the conformance suite runs, so that no host decodes 1 GiB there.
+counts at the cap, as its groups do too, so the 446-byte file's budget stops
+at the second. It is what the conformance suite runs, so that no host
+decodes 1 GiB there.
 
 Three of them test the validating scan rather than one rule (#2266, #2268):
 
