@@ -2267,7 +2267,8 @@ export interface RealPanel {
    *  Copy Image that doesn't depend on the display giving the window the
    *  focus. `install` puts them in place (once; again starts over) with the
    *  focus as `focused`; `focus` gives the page the focus now; `record`
-   *  only reads. Resolves to what the stand-in saw. */
+   *  only reads. Resolves to what the stand-in saw, read in the same task
+   *  as the op, so after `focus` it holds no write the focus led to. */
   clipboard(op: ClipboardStandInOp): Promise<ClipboardStandInRecord>;
   /** What the page draws in the current theme (#1056): see \`themeProbe\`. */
   theme(spec: ThemeSpec): Promise<ThemeState>;
