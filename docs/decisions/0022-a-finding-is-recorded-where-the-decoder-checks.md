@@ -351,7 +351,8 @@ Each later step adds to that and changes none of it:
   on the error, a validating scan that steps to the next message, and the
   entry point that runs it on bytes a `Session` could not open.
 - GRIB1, Zarr, NetCDF and HDF5: their rules and inventories, in #1971's
-  order. Zarr's `metadata_repairs` becomes findings there.
+  order. Zarr's `metadata_repairs` became findings in #2338: the store
+  walk's repairs, and a ZIP archive's through `ObjectSource::findings`.
 - The extension's findings panel and section map. The hosts' bindings came
   with #2004.
 

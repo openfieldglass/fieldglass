@@ -425,6 +425,22 @@ const READS_BUFR = typeof wasm.Handle.prototype.reportMessages === 'function';
 /** The suite's `bufr/` cases, each compared on a build that reads BUFR. */
 const BUFR_CASES = suite.cases.filter((c) => c.id.startsWith('bufr/')).length;
 
+/** Whether this build reads Zarr (#2338): the full entry, the one with
+ *  `openStore`, does, and the default one leaves Zarr out (#1083). A default
+ *  build skips the suite's `zarr/` cases, which open zipped stores, and its
+ *  rule table holds none of the rules the Zarr reader cites, so the `rules`
+ *  case is compared there without them. */
+const READS_ZARR = typeof wasm.openStore === 'function';
+
+/** The suite's `zarr/` cases, each compared on a build that reads Zarr. */
+const ZARR_CASES = suite.cases.filter((c) => c.id.startsWith('zarr/')).length;
+
+/** Whether a rule is one only the Zarr reader cites: its own and a ZIP
+ *  archive's, which a build reads only as a zipped store. */
+function isZarrRule(rule) {
+  return rule.id.startsWith('zarr.') || rule.id.startsWith('zip.');
+}
+
 /** The listed ops `handle` has a method for: each one is a skip that should
  *  have become a comparison. */
 function listedButBound(handle) {
@@ -435,6 +451,7 @@ function listedButBound(handle) {
 function comparable(caseSpec) {
   if (OPS_THIS_BINDING_DOES_NOT_BIND.has(caseSpec.op)) return false;
   if (!READS_BUFR && caseSpec.id.startsWith('bufr/')) return false;
+  if (!READS_ZARR && caseSpec.id.startsWith('zarr/')) return false;
   return caseSpec.args.shortRead === null || caseSpec.args.shortRead === undefined;
 }
 
@@ -848,10 +865,14 @@ for (const entry of suite.cases) {
     }
   }
   // A display field answers only the keys `DISPLAY_FIELD_KEYS` names.
-  const expected =
+  // A build without Zarr cites none of its rules (`READS_ZARR`).
+  let expected =
     caseSpec.op === 'decodeDisplay' && !expect.error
       ? Object.fromEntries(DISPLAY_FIELD_KEYS.map((k) => [k, expect[k]]))
       : expect;
+  if (caseSpec.op === 'rules' && !READS_ZARR && Array.isArray(expect)) {
+    expected = expect.filter((rule) => !isZarrRule(rule));
+  }
   const lines = compare(expected, observed, suite.tolerance);
   if (lines.length) {
     failures += 1;
@@ -886,6 +907,23 @@ if (typeof wasm.openStore === 'function' && !READS_BUFR) {
   if (bufrReached !== want || (READS_BUFR && BUFR_CASES === 0)) {
     failures += 1;
     console.error(`FAIL bufr: ${bufrReached} of the suite's ${BUFR_CASES} bufr/ cases compared, not ${want}`);
+  }
+}
+
+// Every `zarr/` case reached a build that reads Zarr, and none reached one
+// that does not; and the suite's rule table names the Zarr reader's rules, so
+// filtering them on a default build drops something (#2338).
+{
+  const zarrReached = suite.cases.filter((c) => c.id.startsWith('zarr/') && comparable(c)).length;
+  const want = READS_ZARR ? ZARR_CASES : 0;
+  if (zarrReached !== want || ZARR_CASES === 0) {
+    failures += 1;
+    console.error(`FAIL zarr: ${zarrReached} of the suite's ${ZARR_CASES} zarr/ cases compared, not ${want}`);
+  }
+  const table = suite.cases.find((c) => c.op === 'rules');
+  if (!table || !Array.isArray(table.expect) || !table.expect.some(isZarrRule)) {
+    failures += 1;
+    console.error("FAIL zarr: the suite's rule table holds none of the Zarr reader's rules");
   }
 }
 
