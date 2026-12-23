@@ -187,7 +187,10 @@ pub(crate) struct RawAttribute {
     pub datatype_bytes: Vec<u8>,
     /// The attribute's decoded shape — the one message this path does decode,
     /// because the element count is what the caller needs to walk `data`.
-    pub dataspace: Dataspace,
+    /// A dataspace that does not parse is the parse error's text: damage to
+    /// this attribute, for the caller to refuse it with, rather than to the
+    /// object that carries it (#2323).
+    pub dataspace: Result<Dataspace, String>,
     /// The attribute's raw value bytes.
     pub data: Vec<u8>,
 }
@@ -352,6 +355,9 @@ enum Refusal {
     /// (#2290): the record or what it names is damaged, or the record is of
     /// a kind this build does not read. The error says which.
     Shared(FieldglassError),
+    /// The attribute's dataspace does not parse (#2323): its shape, so the
+    /// count of its values, is not known. The error says why.
+    Shape(FieldglassError),
 }
 
 impl Refusal {
@@ -363,7 +369,7 @@ impl Refusal {
             // Each damaged reference has its own detail, the object index
             // among it; one line for all of them keeps an object with a
             // million damaged attributes to one comparison each.
-            (Self::Damaged(_), Self::Damaged(_)) => true,
+            (Self::Damaged(_), Self::Damaged(_)) | (Self::Shape(_), Self::Shape(_)) => true,
             // One line for each distinct text, so version 0 and version 9
             // are told apart.
             (Self::Version(a), Self::Version(b)) => a.to_string() == b.to_string(),
@@ -397,6 +403,7 @@ impl std::fmt::Display for Refusal {
             // Neutral on where: the IDs inline in the attribute message, or
             // the global-heap objects they name. The error says which.
             Self::Damaged(err) => write!(f, "{DAMAGED} ({err})"),
+            Self::Shape(err) => write!(f, "{SHAPE_DAMAGED} ({err})"),
         }
     }
 }
@@ -412,6 +419,10 @@ const DAMAGED: &str = "the file's record of the text is damaged";
 /// What an attribute is called whose shared message could not be read
 /// through for damage, before the parse error that says where (#2290).
 const SHARED_DAMAGED: &str = "the file's record of a message the attribute shares is damaged";
+
+/// What an attribute is called whose dataspace does not parse, before the
+/// parse error that says why (#2323).
+const SHAPE_DAMAGED: &str = "the file's record of the attribute's shape is damaged";
 
 /// How many of the unread attributes [`Cut::reason`] names before it counts
 /// the rest.
@@ -526,6 +537,7 @@ impl Unread {
                 partial: cut.partial,
                 refusal: match &cut.refusal {
                     Refusal::Damaged(_) if !detail => DAMAGED.to_string(),
+                    Refusal::Shape(_) if !detail => SHAPE_DAMAGED.to_string(),
                     Refusal::Version(FieldglassError::Parse(_)) if !detail => {
                         DAMAGED_VERSION.to_string()
                     }
@@ -709,7 +721,8 @@ pub(crate) fn parse_bodies<S: ByteSource + ?Sized>(
     // it is an attribute that is fine, which the caller has to say is
     // missing. So is a string whose global-heap reference is damaged
     // (#1569): it is an attribute the file has, such as a `calendar`, and
-    // dropped without a word it read as absent.
+    // dropped without a word it read as absent. So is one whose dataspace
+    // does not parse, or is in a newer version (#2323).
     //
     // An array of fixed-length strings not read whole is kept as its first
     // element, as 0.6.0 read it, and named as read in part (#1689).
@@ -732,6 +745,7 @@ pub(crate) fn parse_bodies<S: ByteSource + ?Sized>(
                 Err(NotRead::Skipped) => continue,
                 Err(NotRead::Refused(err)) => (Refusal::Cap(err), false),
                 Err(NotRead::Damaged(err)) => (Refusal::Damaged(err), false),
+                Err(NotRead::Shape(err)) => (Refusal::Shape(err), false),
                 Err(NotRead::Version(err)) => (Refusal::Version(err), false),
                 Err(NotRead::Shared(err)) => (Refusal::Shared(err), false),
             };
@@ -765,6 +779,9 @@ enum NotRead {
     /// A string whose global-heap reference is damaged: the attribute is
     /// named as left out, and the file blamed (#1569).
     Damaged(FieldglassError),
+    /// A dataspace that does not parse: the attribute is named as left out,
+    /// and the file blamed (#2323).
+    Shape(FieldglassError),
     /// A listing cap: the attribute is named as left out, and the file is
     /// fine (#1556).
     Refused(FieldglassError),
@@ -806,6 +823,19 @@ impl NotRead {
         }
     }
 
+    /// An error met decoding the attribute's dataspace (#2323): damage is
+    /// the attribute's shape, and named. A version above the newest is
+    /// named as not read, as an attribute message's own version is (#1061).
+    /// Anything else, the null dataspace among it, which holds no value, is
+    /// skipped as before.
+    fn in_dataspace(err: FieldglassError) -> Self {
+        match err {
+            FieldglassError::Parse(_) => Self::Shape(err),
+            err if super::is_newer_version(&err) => Self::Version(err),
+            other => other.into(),
+        }
+    }
+
     /// The error, for a test; a skipped attribute keeps none, so it gets a
     /// stand-in.
     #[cfg(test)]
@@ -813,6 +843,7 @@ impl NotRead {
         match self {
             Self::Skipped => FieldglassError::UnsupportedSection("attribute skipped".into()),
             Self::Damaged(err)
+            | Self::Shape(err)
             | Self::Refused(err)
             | Self::Version(err)
             | Self::Shared(err)
@@ -1124,7 +1155,11 @@ pub(crate) fn raw_in_bodies(
         if split.name != name {
             continue;
         }
-        let dataspace = dataspace::decode(split.dataspace_bytes, length_size)?;
+        let dataspace = match dataspace::decode(split.dataspace_bytes, length_size) {
+            Ok(dataspace) => Ok(dataspace),
+            Err(FieldglassError::Parse(message)) => Err(message),
+            Err(other) => return Err(other),
+        };
         return Ok(Some(RawAttribute {
             name: split.name,
             datatype_bytes: split.datatype_bytes.to_vec(),
@@ -1470,7 +1505,9 @@ impl Bodies {
             NotRead::Io(err) => return Err(err),
             NotRead::Refused(err) => Refusal::Cap(err),
             NotRead::Version(err) => Refusal::Version(err),
-            NotRead::Shared(err) | NotRead::Damaged(err) => Refusal::Shared(err),
+            NotRead::Shared(err) | NotRead::Damaged(err) | NotRead::Shape(err) => {
+                Refusal::Shared(err)
+            }
             NotRead::Skipped => return Ok(()),
         };
         self.unshared.push((name, refusal));
@@ -1644,7 +1681,8 @@ fn parse_attribute_message<S: ByteSource + ?Sized>(
         Some(datatype) => (datatype, true),
         None => (datatype::decode(split.datatype_bytes)?, false),
     };
-    let dataspace = dataspace::decode(split.dataspace_bytes, length_size)?;
+    let dataspace =
+        dataspace::decode(split.dataspace_bytes, length_size).map_err(NotRead::in_dataspace)?;
     if vlen_text {
         // A listing of numbers only shows no text, and says nothing of it.
         if !heap.reads_text {
@@ -2019,6 +2057,45 @@ mod tests {
     }
     fn ds_scalar() -> Vec<u8> {
         vec![1u8, 0, 0, 0, 0, 0, 0, 0]
+    }
+
+    /// An attribute whose dataspace does not parse is named as left out,
+    /// under one refusal for all of them, with the parse error in the
+    /// detailed reason (#2323). A dataspace version above the newest is named
+    /// as not read. A null dataspace, valid and holding no value, is left out
+    /// without a word, as before.
+    #[test]
+    fn an_attribute_whose_dataspace_does_not_parse_is_named() {
+        let int = |name: &str, dataspace: &[u8]| {
+            attr_v1(name, &dt_int(4), dataspace, &5i32.to_le_bytes())
+        };
+        // Scalar and null, each stating rank 1, and a dataspace version 3.
+        let bodies = [
+            int("a", &[2, 1, 0, 0, 0, 0, 0, 0]),
+            int("b", &[2, 1, 0, 2, 0, 0, 0, 0]),
+            int("c", &[3, 0, 0, 0, 0, 0, 0, 0]),
+            int("d", &[2, 0, 0, 2]),
+            int("e", &ds_scalar()),
+        ];
+        let got = listing(&[], &bodies);
+        let names: Vec<&str> = got.attributes.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["e"]);
+        let unread = got.unread.expect("attributes left out");
+        assert_eq!(
+            unread.reason(),
+            "attributes \"a\", \"b\" not read: the file's record of the attribute's \
+             shape is damaged (parse error: HDF5 scalar dataspace states rank 1; a scalar or \
+             null dataspace has no dimensions); attribute \"c\" not read: HDF5 dataspace \
+             message version 3 is above the highest this build knows (2), so it may come \
+             from a newer edition of the format."
+        );
+        assert_eq!(
+            unread.brief_reason(),
+            "attributes \"a\", \"b\" not read: the file's record of the attribute's \
+             shape is damaged; attribute \"c\" not read: HDF5 dataspace message version 3 \
+             is above the highest this build knows (2), so it may come from a newer edition \
+             of the format."
+        );
     }
 
     #[test]
