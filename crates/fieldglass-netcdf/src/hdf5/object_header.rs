@@ -30,6 +30,18 @@ use std::collections::VecDeque;
 /// Object-header continuation message (points at the next chunk of messages).
 pub(crate) const MSG_CONTINUATION: u16 = 0x0010;
 
+/// Header message flag bit 1: the message data is a Shared Message record
+/// naming where the message is, not the message (#2290).
+pub(crate) const MSG_FLAG_SHARED: u8 = 0x02;
+
+/// The message types a header may flag as shared: dataspace, the old and new
+/// fill value, datatype, filter pipeline and attribute.
+const SHAREABLE_TYPES: [u16; 6] = [0x0001, 0x0003, 0x0004, 0x0005, 0x000B, 0x000C];
+
+/// The highest message type the format specification defines (Metadata
+/// Cache Image, specification 4.0, IV.A.3.y).
+const LAST_DEFINED_TYPE: u16 = 0x0018;
+
 /// Version-2 object-header chunk-0 signature.
 const OHDR_SIGNATURE: &[u8; 4] = b"OHDR";
 /// Version-2 object-header continuation-chunk signature.
@@ -67,8 +79,17 @@ pub(crate) struct HeaderMessage {
     pub msg_type: u16,
     /// Message flags byte.
     pub flags: u8,
-    /// Raw message-data bytes.
+    /// Raw message-data bytes: for a shared message, the Shared Message
+    /// record ([`super::shared`] reads the message it names).
     pub body: Vec<u8>,
+}
+
+impl HeaderMessage {
+    /// Whether the body is a Shared Message record rather than the message
+    /// (flag bit 1).
+    pub(crate) fn is_shared(&self) -> bool {
+        self.flags & MSG_FLAG_SHARED != 0
+    }
 }
 
 /// How much of a header is read before its version is known.
@@ -215,6 +236,7 @@ fn parse_v1<S: ByteSource + ?Sized>(
                         "v1 header message data ({data_size} bytes) overruns its chunk"
                     ))
                 })?;
+            refuse_unshareable(msg_type, flags)?;
             if msg_type == MSG_CONTINUATION {
                 enqueue_continuation(
                     &run[body_start..body_end],
@@ -391,6 +413,7 @@ fn parse_v2_run(
                     "v2 header message data ({data_size} bytes) overruns its chunk"
                 ))
             })?;
+        refuse_unshareable(msg_type, flags)?;
         if msg_type == MSG_CONTINUATION {
             enqueue_continuation(&run[body_start..body_end], offset_size, length_size, queue)?;
         }
@@ -423,6 +446,28 @@ fn enqueue_continuation(
     }
     queue.push_back((address, length));
     Ok(())
+}
+
+/// Refuse a message the header flags as shared (flag bit 1) when its type is
+/// one the format defines as never shared (#2290). HDF5 file format
+/// specification 3.0, III.I: "The types of messages that can be shared are:
+/// Dataspace, Datatype, Fill Value, Filter Pipeline and Attribute". libhdf5
+/// shares the old fill value message (`0x0004`) too, and refuses the header
+/// over any other ("message of unshareable class flagged as shareable").
+/// A type the format does not define is left alone, as the reader ignores
+/// such a message.
+fn refuse_unshareable(msg_type: u16, flags: u8) -> Result<(), FieldglassError> {
+    if flags & MSG_FLAG_SHARED == 0
+        || SHAREABLE_TYPES.contains(&msg_type)
+        || msg_type > LAST_DEFINED_TYPE
+    {
+        return Ok(());
+    }
+    Err(FieldglassError::Parse(format!(
+        "HDF5 header message of type {msg_type:#06x} is flagged as shared, which the \
+         format allows only for dataspace, datatype, fill value, filter pipeline and \
+         attribute messages"
+    )))
 }
 
 /// Append a message, enforcing the total-message cap.
@@ -743,6 +788,53 @@ mod tests {
         let checksum = checksum_lookup3(&buf);
         buf.extend_from_slice(&checksum.to_le_bytes());
         buf
+    }
+
+    fn walks_v1_chunk0_messages_flagged(
+        messages: &[(u16, u8)],
+    ) -> Result<ObjectHeader, FieldglassError> {
+        let mut bytes = v1_header(
+            &messages
+                .iter()
+                .map(|&(t, _)| (t, vec![0u8; 16]))
+                .collect::<Vec<_>>(),
+        );
+        // Each message header's flags byte, 16 + 4 + 24 * i in.
+        for (i, &(_, flags)) in messages.iter().enumerate() {
+            bytes[16 + 4 + 24 * i] = flags;
+        }
+        walk(&bytes[..], 0, 8, 8)
+    }
+
+    /// The shared flag on a type the format never shares is damage, and the
+    /// header is refused; on a shareable type, or one the format does not
+    /// define, it is not (#2290).
+    #[test]
+    fn the_shared_flag_is_refused_on_a_type_never_shared() {
+        for msg_type in [
+            0x0001u16, 0x0003, 0x0004, 0x0005, 0x000B, 0x000C, 0x0019, 0x00ff,
+        ] {
+            assert!(
+                walks_v1_chunk0_messages_flagged(&[(msg_type, MSG_FLAG_SHARED)]).is_ok(),
+                "{msg_type:#x}"
+            );
+        }
+        for msg_type in [
+            0x0000u16, 0x0002, 0x0006, 0x0008, 0x0011, 0x0015, 0x0017, 0x0018,
+        ] {
+            let err = walks_v1_chunk0_messages_flagged(&[(msg_type, MSG_FLAG_SHARED | 0x01)])
+                .unwrap_err();
+            assert!(
+                matches!(&err, FieldglassError::Parse(m) if m.contains("flagged as shared")),
+                "{msg_type:#x}: {err:?}"
+            );
+            // Without the flag, the same message is fine.
+            assert!(walks_v1_chunk0_messages_flagged(&[(msg_type, 0x01)]).is_ok());
+        }
+        // A continuation flagged as shared is refused before it is followed.
+        let err =
+            walks_v1_chunk0_messages_flagged(&[(MSG_CONTINUATION, MSG_FLAG_SHARED)]).unwrap_err();
+        assert!(matches!(&err, FieldglassError::Parse(m) if m.contains("flagged as shared")));
     }
 
     #[test]
