@@ -1821,7 +1821,7 @@
           "type": "string"
         },
         "number": {
-          "description": "The value as a number, where it has one: the member's number; the\nhours from the reference time to where the forecast ends (an\ninstant's lead, a statistic's end); for a level, GRIB2's first\nsurface in the unit its label states (hectopascals on a pressure\nlevel and on a pressure difference from the ground), and GRIB1's\nlevel as eccodes' `level` reads it, a layer's first octet. `None`\nfor a reference time, a forecast whose end is not a whole number\nof seconds from the reference time (a step in months), and a\nlevel with no value.",
+          "description": "The value as a number, where it has one: the member's number; the\nhours from the reference time to where the forecast ends (an\ninstant's lead, a statistic's end); for a level, GRIB2's first\nsurface in the unit its label states, so in hectopascals on each\ntype Code Table 4.5 states in pascals (a mixed-layer parcel's\ndeparture level, type 18, an isobaric surface, 100, and a\npressure difference from the ground, 108), and GRIB1's level as\neccodes' `level` reads it, a layer's first octet. `None`\nfor a reference time, a forecast whose end is not a whole number\nof seconds from the reference time (a step in months), and a\nlevel with no value.",
           "format": "double",
           "type": [
             "number",
@@ -2987,6 +2987,13 @@
           },
           "type": "array"
         },
+        "displayLevelType": {
+          "description": "[`level_type`](Self::level_type) in the unit the group's labels\nand level numbers state, as\n[`crate::MessageInfo::display_level_type`] gives it for every\nmessage of the group (#2328): for the three GRIB2 types Code\nTable 4.5 states in pascals (a mixed-layer parcel's departure\nlevel, type 18, an isobaric surface, 100, and a pressure\ndifference from the ground, 108), its `(Pa)` reads `(hPa)`, so\n`\"Isobaric surface (Pa)\"` is `\"Isobaric surface (hPa)\"`. Every\nother level type is `level_type` unchanged. `None` exactly when\n`level_type` is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "fixed": {
           "description": "What every message of the group shares, among the four: each with\nits one value, in the same order. A message that states no level\n(a surface, or the whole atmosphere) or names no ensemble member\nhas no level or member here or in `dimensions`.",
           "items": {
@@ -3038,6 +3045,7 @@
         "abbreviation",
         "units",
         "levelType",
+        "displayLevelType",
         "dimensions",
         "fixed",
         "cells",
@@ -3077,6 +3085,24 @@
             "null"
           ],
           "x-fieldglass-added-in": "0.6.2"
+        },
+        "displayLevel": {
+          "default": null,
+          "description": "[`level`](Self::level) as a host shows it, in the unit\n[`display_level_type`](Self::display_level_type) names (#2328). A\nGRIB2 level that Code Table 4.5 states in pascals reads in\nhectopascals: a mixed-layer parcel's departure level (type 18), an\nisobaric surface (100) and a pressure difference from the ground\n(108). So `\"850\"` for an isobaric surface at 85000 Pa, `\"180\"` for\na pressure difference of 18000 Pa, and `\"0.07\"` for 7 Pa, written\nout from the message's codes as `level` is, with no binary\nrounding. Such a surface with no value is named, as in `level`,\nwith the unit in its name in hectopascals. Every other level is\n`level` unchanged, a GRIB1 one included, since GRIB1 states\npressure in hectopascals. `None` exactly when `level` is.\n\nAdded in 0.7.0, after `MessageInfo` shipped, and a host passes a\n`MessageInfo` back to `verifyMessage`: so the key may be absent on\nthe way in, and the declarations make it optional, as with\n[`originating_centre_code`](Self::originating_centre_code). Every\n`MessageInfo` this version returns carries it.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-fieldglass-added-in": "0.7.0"
+        },
+        "displayLevelType": {
+          "default": null,
+          "description": "[`level_type`](Self::level_type) in the unit\n[`display_level`](Self::display_level) states (#2328): for the\nthree GRIB2 types stated in pascals, its `(Pa)` reads `(hPa)`, so\n`\"Isobaric surface (Pa)\"` is `\"Isobaric surface (hPa)\"`. Every\nother level type is `level_type` unchanged. `None` exactly when\n`level_type` is.\n\nAdded in 0.7.0, as [`display_level`](Self::display_level).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-fieldglass-added-in": "0.7.0"
         },
         "ensembleMember": {
           "description": "Which member of an ensemble the message is: the perturbation number\nof GRIB2 templates 4.1 and 4.11 (§4 octet 36) and of the chemistry\nand aerosol members 4.41, 4.43, 4.45 and 4.47 (#1395). Two members\nof one field can differ in nothing else, so a message list shows it.\nFor GRIB2, the same number as [`MessageFingerprint`]'s\n`ensemble_member`, and `None` for any other template.\n\nGRIB1 has no octet for the member in FM 92, so it is read from the\ntwo center extensions that carry one (#1793), as\n`fieldglass_grib1::Grib1Reader::ensemble_member` reads it.\n\nECMWF's local definitions (center 98, or sub-center 98): the\nperturbation number (eccodes `number`), where the local definition\ncarries a perturbation number and an ensemble size above 0, as\neccodes maps it to GRIB2 template 4.1 or 4.11. The control is 0.\nThe exceptions: definitions 15, 18, 26, 30 and 218 are a member at\nany ensemble size; 13 (wave spectra), 19 (the extreme forecast index\nand shift of tails, whose number is a quantile) and 192 are `None`;\nthe ensemble mean or standard deviation (MARS type `em` or `es`) is\n`None` in every definition; and a perturbation number above 255 is\n`None`, as it does not fit this field.\n\nNCEP's ensemble extension (octets 41 to 43): a control is 0, a\nperturbed forecast its identification number.\n\n`None` for a GRIB1 message with no such extension, an extension from\nanother center, or one that names no member, such as an analysis.\nBefore 0.7.0 it was `None` for every GRIB1 message.",
@@ -3346,6 +3372,20 @@
             "null"
           ]
         },
+        "displayLevel": {
+          "description": "As [`MessageInfo::display_level`]. Added in 0.7.0.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "displayLevelType": {
+          "description": "As [`MessageInfo::display_level_type`]. Added in 0.7.0.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "ensembleMember": {
           "description": "As [`MessageInfo::ensemble_member`].",
           "format": "uint8",
@@ -3559,6 +3599,8 @@
         "units",
         "level",
         "levelType",
+        "displayLevel",
+        "displayLevelType",
         "referenceTime",
         "forecast",
         "packing",

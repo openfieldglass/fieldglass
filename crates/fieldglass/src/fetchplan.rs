@@ -2647,6 +2647,8 @@ mod tests {
             // sidecar's wording must not be compared with as text.
             level: Some(first.2.to_string()),
             level_type: Some(format!("Surface type {}", first.0)),
+            display_level: Some(first.2.to_string()),
+            display_level_type: Some(format!("Surface type {}", first.0)),
             reference_time: "2026-09-04T00:00:00Z".into(),
             forecast: Some("analysis".into()),
             packing: Some("grid_simple".into()),
