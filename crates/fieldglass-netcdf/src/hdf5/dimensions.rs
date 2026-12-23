@@ -63,9 +63,9 @@ use super::{Hdf5Probe, root_group_address};
 use crate::classic::NcType;
 // The netCDF-C naming rule for anonymous axes, in core since #704 so the Zarr
 // walker names an unnamed axis the same way.
-use fieldglass_core::FieldglassError;
 use fieldglass_core::array::{ArrayError, LeftOutCause, PhonyDimensions, UnreadAttributeNames};
 use fieldglass_core::bytes::{ByteSource, checked_usize};
+use fieldglass_core::{FieldglassError, FieldglassErrorLocation};
 
 /// The `NAME` prefix netCDF-4 writes on a dimension scale that has **no**
 /// coordinate variable. The real attribute appends padding and the dimension
@@ -201,11 +201,12 @@ pub struct Hdf5Metadata {
 /// describes, each named with why (#1604).
 ///
 /// A NetCDF-4 string attribute can be lost to a damaged global-heap entry, to
-/// the 16 MiB of string text one listing keeps, or to the cap on one heap
-/// object (#1556, #1569). The variable is still listed, without what it lost,
-/// as [`UnsupportedVariable`] promises: only a datatype outside the decoded
-/// subset leaves a variable out (#1681). So are the global attributes that
-/// did fit. This is where those losses are named, so a host can say what it
+/// the string text one listing keeps (today 16 MiB), or to the cap on one heap
+/// object (#1556, #1569). A release may change either limit. The variable is
+/// still listed, without what it lost, as [`UnsupportedVariable`] promises:
+/// only a datatype outside the decoded subset leaves a variable out (#1681).
+/// So are the global attributes that did fit. This is where those losses are
+/// named, so a host can say what it
 /// shows the file without. A lost `units`, `calendar`, `_FillValue` or
 /// `DIMENSION_LIST` changes what is drawn, so a host should show the note
 /// beside the variable. A `DIMENSION_LIST` whose references are damaged is
@@ -325,7 +326,8 @@ impl AttributesNotRead {
 
     /// Each variable listed without some of its attributes, in name order,
     /// with which attributes and why: the note [`Self::variable`] gives,
-    /// which names at most eight under each reason.
+    /// which names a limited number under each reason (today eight, which a
+    /// release may change).
     pub fn variables(&self) -> impl Iterator<Item = (&str, &str)> {
         self.variables
             .iter()
@@ -508,6 +510,9 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
         // The slot the push of `datasets` below fills, which a dataset left
         // out keeps.
         let decode_index = datasets.len();
+        // An error that fails the file on this dataset's header names the
+        // dataset, by its path, so the reader learns which one (#2340).
+        let named = |e: FieldglassError| e.at(FieldglassErrorLocation::variable(&child.name));
         let described = match seen.get(&child.object_header_address) {
             Some(Ok(first)) => datasets[*first]
                 .clone()
@@ -575,7 +580,9 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                             .unread_for_version
                             .insert(child.object_header_address);
                     } else {
-                        match declined_scale(source, probe, child, (&mut file, &mut text))? {
+                        match declined_scale(source, probe, child, (&mut file, &mut text))
+                            .map_err(named)?
+                        {
                             Declined::Scale(scale) => declined_scales.push((
                                 decode_index,
                                 child.object_header_address,
@@ -601,7 +608,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                     });
                     None
                 }
-                Err(other) => return Err(other),
+                Err(other) => return Err(named(other)),
             },
         };
         datasets.push(described);

@@ -143,7 +143,7 @@ fn reads_of(source: &Recording<&[u8]>, len: u64) -> usize {
 /// A block named by two objects is refused as corrupt: libhdf5 refuses it too.
 fn refused_as_corrupt(result: Result<impl std::fmt::Debug, FieldglassError>, what: &str) {
     let err = result.expect_err("a block named by two objects is refused");
-    assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
+    assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err:?}");
     assert!(err.to_string().contains(what), "{err}");
 }
 
@@ -151,7 +151,7 @@ fn refused_as_corrupt(result: Result<impl std::fmt::Debug, FieldglassError>, wha
 /// file is valid and the class says so (#987).
 fn refused_by_policy(result: Result<impl std::fmt::Debug, FieldglassError>, store: &str) {
     let err = result.expect_err("a store named by two objects is refused");
-    match &err {
+    match err.kind() {
         FieldglassError::Array(ArrayError::SharedStorage { what }) => assert_eq!(*what, store),
         other => panic!("expected SharedStorage, got {other:?}"),
     }
@@ -222,10 +222,10 @@ fn groups_sharing_one_dense_link_store_are_refused() {
 fn a_btree_named_in_two_roles_is_corrupt_not_shared() {
     let reader = NetcdfReader::from_bytes(TWO_ROLES.to_vec()).unwrap();
     let err = reader.hdf5_metadata().expect_err("one tree in two roles");
-    assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
+    assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err:?}");
     assert!(
         err.to_string()
-            .contains("unsupported B-tree v2 type 1 for attributes"),
+            .contains("B-tree v2 type 1 is not one the format uses for attributes (8 or 9)"),
         "{err}"
     );
 }
