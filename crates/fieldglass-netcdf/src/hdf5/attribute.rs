@@ -847,6 +847,12 @@ pub(crate) struct Bodies {
     /// through (#2290), with its name when that was read, and why. Taken by
     /// [`Self::parse`].
     unshared: Vec<(Option<String>, Refusal)>,
+    /// The only attributes kept, when not every one is wanted (#2273). A
+    /// message whose name is read and not among them is passed over before
+    /// any message it shares is read through, so it costs the listing
+    /// nothing. One whose name is not known until it is read, a whole
+    /// shared attribute message, is read and then kept only if named.
+    only: Option<&'static [&'static str]>,
 }
 
 /// What [`charge_metadata`] counts for the shared messages the attributes of
@@ -863,18 +869,6 @@ pub(crate) struct Bodies {
 const SHARED_BYTES: &str = "bytes of HDF5 shared messages one listing's attributes read";
 
 impl Bodies {
-    /// Keep only the attributes named in `names`, and every one whose name
-    /// was not read, which may be one of them. For an object whose other
-    /// attributes nothing shows (#2273), so their text is not read or
-    /// charged to the listing's budget.
-    pub(crate) fn retain_named(&mut self, names: &[&str]) {
-        self.messages.retain(|body| {
-            split_attribute_message(body).map_or(true, |split| names.contains(&split.name.as_str()))
-        });
-        self.unshared
-            .retain(|(name, _)| name.as_deref().is_none_or(|name| names.contains(&name)));
-    }
-
     /// The attributes these messages hold, as [`parse_bodies`] lists them,
     /// with each message past the heap-object cap counted among the unread
     /// (#1569), and each left out for a shared message named among them.
@@ -1155,9 +1149,44 @@ pub(crate) fn message_bodies_in<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     file: &mut ClaimedRanges,
 ) -> Result<Bodies, FieldglassError> {
+    bodies_in(
+        source,
+        object_header_address,
+        probe,
+        file,
+        Bodies::default(),
+    )
+}
+
+/// [`message_bodies_in`], keeping only the attributes named in `names`
+/// (#2273): one whose name is read and not among them is passed over before
+/// any message it shares is read through or charged to the listing. One
+/// whose name is not read is kept, as it may be among them.
+pub(crate) fn message_bodies_named_in<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    file: &mut ClaimedRanges,
+    names: &'static [&'static str],
+) -> Result<Bodies, FieldglassError> {
+    let bodies = Bodies {
+        only: Some(names),
+        ..Bodies::default()
+    };
+    bodies_in(source, object_header_address, probe, file, bodies)
+}
+
+/// The attribute messages of the object at `object_header_address`, added
+/// to `bodies` as [`Bodies::add`] keeps them.
+fn bodies_in<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    file: &mut ClaimedRanges,
+    mut bodies: Bodies,
+) -> Result<Bodies, FieldglassError> {
     let header = probe.header(source, object_header_address)?;
 
-    let mut bodies = Bodies::default();
     for message in header
         .messages
         .iter()
@@ -1340,6 +1369,13 @@ impl Bodies {
         body: Result<Vec<u8>, NotRead>,
         reads: &mut SharedReads,
     ) -> Result<(), FieldglassError> {
+        // Passed over by name before anything it shares is read (#2273). A
+        // message whose name cannot be split is kept: it may be one wanted.
+        if let (Some(only), Ok(body)) = (self.only, &body)
+            && split_attribute_message(body).is_ok_and(|split| !only.contains(&split.name.as_str()))
+        {
+            return Ok(());
+        }
         let (name, why) = match body
             .map_err(|why| Box::new((None, why)))
             .and_then(|body| inline_shared_parts(source, probe, body, reads))

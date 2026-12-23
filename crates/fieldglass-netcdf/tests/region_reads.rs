@@ -211,6 +211,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_outside_chunk_record.h5"),
     ),
     (
+        "hdf5_null_dataspace_scale.h5",
+        include_bytes!("fixtures/hdf5_null_dataspace_scale.h5"),
+    ),
+    (
         "hdf5_oversized_chunk.h5",
         include_bytes!("fixtures/hdf5_oversized_chunk.h5"),
     ),
@@ -225,6 +229,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "hdf5_shared_budget.h5",
         include_bytes!("fixtures/hdf5_shared_budget.h5"),
+    ),
+    (
+        "hdf5_shared_budget_declined.h5",
+        include_bytes!("fixtures/hdf5_shared_budget_declined.h5"),
     ),
     (
         "hdf5_shared_chunk_records.h5",

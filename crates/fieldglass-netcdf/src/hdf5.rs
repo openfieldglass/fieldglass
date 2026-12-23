@@ -2012,6 +2012,91 @@ mod declared_tests {
         assert_eq!(outcomes, ["fails", "opens"]);
     }
 
+    /// Each scale's version-2 object header in `STRING_COORDINATE`, its
+    /// chunk's checksum, and where its Attribute Info message's version
+    /// byte is: `station` first, then `x`. Each message holds its fractal
+    /// heap's address at the version's offset + 4, after the flags and the
+    /// maximum creation index.
+    const SCALE_HEADERS: [(usize, usize, usize, u64); 2] =
+        [(239, 766, 357, 770), (1624, 2036, 1706, 7282)];
+
+    /// A string coordinate variable whose attributes are in a version above
+    /// the newest may be a scale, so the variable named on it is on anonymous
+    /// axes with a note that does not call the file damaged (#2273), as it
+    /// is for `x`, which a newer version leaves out whole (#2260).
+    #[test]
+    fn a_declined_scale_whose_attributes_are_newer_is_not_called_damaged() {
+        for (header, checksum, version, heap) in SCALE_HEADERS {
+            let mut file = STRING_COORDINATE.to_vec();
+            assert_eq!(&file[header..header + 4], b"OHDR");
+            assert_eq!(
+                checksum_lookup3(&file[header..checksum]),
+                u32_at(&file, checksum)
+            );
+            assert_eq!(u64_at(&file, version + 4), heap);
+            assert_eq!(file[version], 0, "the Attribute Info message version");
+            file[version] = 1;
+            let sum = checksum_lookup3(&file[header..checksum]);
+            put(&mut file, checksum, &sum.to_le_bytes());
+            let (meta, unread) = metadata_declared(&file);
+            let v = meta.variables.iter().find(|v| v.name == "v").unwrap();
+            assert!(v.dimensions.iter().all(|d| d.starts_with("phony_dim_")));
+            assert_eq!(
+                unread.variable("v"),
+                Some(
+                    "attribute \"DIMENSION_LIST\" not read: the file's record of the variable's \
+                     dimensions is written in a version Fieldglass doesn't read, so its axes \
+                     are unnamed."
+                ),
+                "{header}"
+            );
+        }
+    }
+
+    /// `file`, whose reads of the bytes at `failing` fail as a transport
+    /// failure would.
+    struct Failing<'a> {
+        file: &'a [u8],
+        failing: u64,
+    }
+
+    impl fieldglass_core::bytes::ByteSource for Failing<'_> {
+        fn size(&self) -> u64 {
+            self.file.len() as u64
+        }
+
+        fn read(
+            &self,
+            range: fieldglass_core::bytes::ByteRange,
+        ) -> Result<std::borrow::Cow<'_, [u8]>, FieldglassError> {
+            if range.start <= self.failing && range.end().is_none_or(|end| end > self.failing) {
+                return Err(FieldglassError::Io(std::io::Error::other(
+                    "the read failed",
+                )));
+            }
+            self.file.read(range)
+        }
+    }
+
+    /// A read of the source that fails while a declined scale's attributes
+    /// are read fails the listing, as it does for a described scale (#2273):
+    /// the file is not at fault, and nothing is guessed about the scale.
+    #[test]
+    fn a_failed_read_of_a_declined_scales_attributes_fails_the_listing() {
+        for (header, _, _, heap) in SCALE_HEADERS {
+            let source = Failing {
+                file: STRING_COORDINATE,
+                failing: heap,
+            };
+            let resolved =
+                NetcdfReader::from_source(&source).and_then(|r| r.hdf5_metadata_with_unread());
+            assert!(
+                matches!(resolved, Err(FieldglassError::Io(_))),
+                "{header}: {resolved:?}"
+            );
+        }
+    }
+
     /// A huge object whose record claims more than the cap and runs past the
     /// end of a buffer is corrupt, not oversized, so it is a parse error
     /// rather than skipped (#997).

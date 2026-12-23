@@ -902,8 +902,9 @@ const SCALE_ATTRIBUTES: [&str; 3] = ["CLASS", "NAME", "_Netcdf4Dimid"];
 /// coordinate variable is one: declined for its type, its dimension is
 /// still the one its variables name.
 ///
-/// Only the attributes [`scale_of`] asks for are parsed, through the
-/// listing's `text`; the rest are never shown, so their text is not read.
+/// Only the attributes [`scale_of`] asks for are read, their text through
+/// the listing's `text`; the rest are never shown, so neither their text
+/// nor any message they share is read or charged to the listing.
 /// Dense storage is claimed in `file`, and shared messages charged to it,
 /// as any other object's are. A failed read of the source fails the listing,
 /// as it does for a described dataset; anything else is kept to the dataset.
@@ -920,11 +921,11 @@ fn declined_scale<S: ByteSource + ?Sized>(
         FieldglassError::Parse(_) => Ok(Declined::NotAScale),
         _ => Ok(Declined::NotRead),
     };
-    let mut bodies = match attribute::message_bodies_in(source, address, probe, file) {
-        Ok(bodies) => bodies,
-        Err(e) => return classed(e),
-    };
-    bodies.retain_named(&SCALE_ATTRIBUTES);
+    let mut bodies =
+        match attribute::message_bodies_named_in(source, address, probe, file, &SCALE_ATTRIBUTES) {
+            Ok(bodies) => bodies,
+            Err(e) => return classed(e),
+        };
     let attribute::Listed { attributes, unread } = match bodies.parse(text) {
         Ok(listed) => listed,
         Err(e) => return classed(e),

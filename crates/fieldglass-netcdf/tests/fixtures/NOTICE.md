@@ -687,8 +687,9 @@ The reader declines a variable-length string dataset for its type. Before
 #2273 it then read `v`'s `DIMENSION_LIST` reference to `station` as damage.
 The sibling `netcdf4_string_coordinate.nc.oracle.json` is what netCDF4-python
 reads back: dimensions `station` (3) and `x` (4), and `v` on `station` and
-`x`. `crates/fieldglass/tests/damaged_dimension_list.rs` checks `Session`
-against it.
+`x`. `crates/fieldglass/tests/damaged_dimension_list.rs` checks the same
+axes and lengths through `Session`, written out in the test rather than read
+from the JSON.
 
 ## NetCDF-4 nested-group fixture (`netcdf4_grouped.nc`)
 
@@ -2132,3 +2133,30 @@ Message):
   the width of a shared message index's "Number of Messages" field unclear;
   libhdf5 (`H5SM__cache_table_deserialize`) reads 2 bytes, and so does
   Fieldglass. Only the index's heap address and message types are used.
+
+## Declined dimension-scale fixtures (`hdf5_shared_budget_declined.h5`, `hdf5_null_dataspace_scale.h5`)
+
+Two small HDF5 files for the dimension scales the reader leaves out (#2273),
+written by h5py 3.16.0 (libhdf5 2.0.0, from the h5py wheel), earliest file
+format. Built by `tools/build_hdf5_declined_scale_fixtures.py` (run from the
+repo root under a memory limit; needs `h5py`). Both rebuild byte for byte.
+
+- `hdf5_shared_budget_declined.h5`: the committed compound type `big_t` of 500
+  `<f8` members, as in `hdf5_shared_budget.h5`; `a0` to `a7`, variable-length
+  string datasets of length 2, each with 100 attributes `b000` to `b099` of
+  type `big_t` on the null dataspace; and `z`, a `<f4` 2 x 3 dataset of zeros
+  with `units = "m"` and one attribute `big` of type `big_t`. The reader leaves
+  the string datasets out for their type and reads only the attributes that
+  say whether each is a dimension scale, so their 24 MB of shared datatypes do
+  not spend the listing's budget for shared messages, and `z`'s `big` is read.
+  `tests/hdf5_shared_messages.rs` checks it. h5py reads all 800 attributes.
+- `hdf5_null_dataspace_scale.h5`: `y`, a dimension scale on the null
+  dataspace (`h5py.Empty("<f8")`, `make_scale`); `x`, a scale of `arange(5)`;
+  and `v`, a `<f4` 4 x 5 dataset of `arange(20)` with `y` attached to its
+  first axis and `x` to its second. libhdf5 accepts the attachment, and h5py
+  reads `v`'s dimensions back as `/y` and `/x`. netCDF-C 4.9.3
+  (netCDF4-python 1.7.4) crashes opening the file, so there is no netCDF
+  oracle. The reader declines the null dataspace, so `v` is on anonymous axes
+  with a note that a dimension was not read;
+  `crates/fieldglass/tests/damaged_dimension_list.rs` checks it through
+  `Session`.

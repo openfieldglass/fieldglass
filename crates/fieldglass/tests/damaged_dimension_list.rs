@@ -131,8 +131,7 @@ const NOT_READ_NOTE: &str = "attribute \"DIMENSION_LIST\" not read: a dimension 
 /// anonymous axes with a note that does not call the file damaged (#2260).
 /// So may a scale left out whole for a version above the newest. A `CLASS` of
 /// datatype version 0, which no edition defines, is damage. A scale left out
-/// for its type is still a scale, and its axis keeps its name (#2273); one
-/// left out for a dataspace this build declines is named as not read.
+/// for its type is still a scale, and its axis keeps its name (#2273).
 #[test]
 fn a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged() {
     // `y`'s `CLASS`: an attribute message of version 1 at 1536, its string
@@ -141,15 +140,13 @@ fn a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged() {
     // own datatype, class 1 and version 1, is at 1456: in version 6 `y` is
     // left out whole, and may be a scale too. In the time class, which this
     // build declines, it is left out for its type, and its `CLASS` is still
-    // read. `y`'s dataspace, version 1 and rank 1, is at 1424: as version 2
-    // of class 2 (1427) it is the null dataspace, which this build declines
-    // in a version it reads. Left out for its type, with its `CLASS` of
+    // read. Left out for its type, with its `CLASS` of
     // datatype version 0 it is damage, and of version 6 it may be a scale,
     // as the `CLASS` alone is and may.
     // Each row: the bytes to patch (offset, the fixture's byte, the new
     // byte), and the note `v` then carries, if any.
     type Patch = (usize, u8, u8);
-    let rows: [(&[Patch], Option<&str>); 8] = [
+    let rows: [(&[Patch], Option<&str>); 7] = [
         (&[(1552, 0x13, 0x63)], Some(NEWER_NOTE)),
         (&[(1536, 0x01, 0x04)], Some(NEWER_NOTE)),
         (&[(1456, 0x11, 0x61)], Some(NEWER_NOTE)),
@@ -160,10 +157,6 @@ fn a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged() {
             Some(DAMAGED_NOTE),
         ),
         (&[(1456, 0x11, 0x12), (1552, 0x13, 0x63)], Some(NEWER_NOTE)),
-        (
-            &[(1424, 0x01, 0x02), (1427, 0x00, 0x02)],
-            Some(NOT_READ_NOTE),
-        ),
     ];
     for (patches, note) in rows {
         let mut file = EARLIEST.to_vec();
@@ -245,4 +238,32 @@ fn a_string_coordinate_variable_keeps_its_axis_name() {
     let left_out: Vec<String> = session.left_out().into_iter().map(|l| l.name).collect();
     assert_eq!(left_out, ["station"]);
     assert_eq!(session.global_attributes_not_read(), None);
+}
+
+/// `y` a dimension scale on the null dataspace, as h5py writes one, and `v`
+/// on `y` and `x` (`tools/build_hdf5_declined_scale_fixtures.py`).
+const NULL_DATASPACE_SCALE: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_null_dataspace_scale.h5");
+
+/// A dimension scale on the null dataspace is valid HDF5 that this build
+/// declines, so the variable attached to it is on anonymous axes with a note
+/// that says a dimension was not read, not that the file is damaged
+/// (#2273).
+#[test]
+fn a_scale_on_the_null_dataspace_is_not_called_damaged() {
+    let session = Session::open(NULL_DATASPACE_SCALE.to_vec()).expect("the file opens");
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    assert_eq!(v.attributes_not_read.as_deref(), Some(NOT_READ_NOTE));
+    let dims: Vec<(&str, u64)> = v.dims.iter().map(|d| (d.name.as_str(), d.length)).collect();
+    assert!(
+        dims.iter().all(|(name, _)| name.starts_with("phony_dim_")),
+        "{dims:?}"
+    );
+    assert_eq!(dims.iter().map(|d| d.1).collect::<Vec<_>>(), [4, 5]);
+    let left_out: Vec<String> = session.left_out().into_iter().map(|l| l.name).collect();
+    assert_eq!(left_out, ["y"]);
 }
