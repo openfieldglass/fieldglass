@@ -262,7 +262,14 @@ fn first_block_mask<S: ByteSource + ?Sized>(
             let mut d = FileCursor::at(source, dblock)?;
             d.tag(SIG_FIXED_ARRAY_DBLOCK)?;
             d.version("Fixed Array data block", 0, 0)?;
-            d.skip(1 + o)?; // client id, header back-pointer
+            // The block's client id must be its header's, as the read
+            // holds it (#2291).
+            if d.byte()? != client {
+                return Err(FieldglassError::Parse(
+                    "Fixed Array data block client id disagrees with its header".into(),
+                ));
+            }
+            d.skip(o)?; // header back-pointer
             and_of(entries, &mut || {
                 read_chunk_element(&mut d, o, true, width, 0)
             })

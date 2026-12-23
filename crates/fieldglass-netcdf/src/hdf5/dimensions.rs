@@ -1211,10 +1211,22 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
     let elem_width = global_heap::HeapId::width(o);
 
     let mut names = Vec::with_capacity(axes);
-    // The first reference that is not damage and not read: held until every
-    // axis is read, so damage on a later axis is still found and called so,
-    // whatever order the axes come in (#2291).
+    // A reference that is not damage and not read, held until every axis is
+    // read, so damage on a later axis is still found and called so, whatever
+    // order the axes come in (#2291). Of those, one in a newer version wins
+    // over one not read for a cap or a declined structure ([`UNREAD_SCALE`]),
+    // also whatever the order: a newer edition is the more telling reason,
+    // the one a newer Fieldglass may lift. Between two of a kind, the first
+    // in axis order is kept; both read the same to the listing.
     let mut not_read: Option<FieldglassError> = None;
+    fn hold(refusal: FieldglassError, held: &mut Option<FieldglassError>) {
+        let unread_scale = |e: &FieldglassError| matches!(e, FieldglassError::UnsupportedSection(m) if m == UNREAD_SCALE);
+        match held {
+            Some(e) if unread_scale(e) && !unread_scale(&refusal) => *held = Some(refusal),
+            Some(_) => {}
+            None => *held = Some(refusal),
+        }
+    }
     for axis in 0..axes {
         let base = axis * elem_width;
         let id = global_heap::HeapId::parse_at(&raw.data, base, o)?;
@@ -1252,7 +1264,7 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
             // A collection in a newer version is held as a reference to a
             // scale in one is, so damage on another axis still wins.
             Err(e @ FieldglassError::UnsupportedSection(_)) => {
-                not_read.get_or_insert(e);
+                hold(e, &mut not_read);
                 continue;
             }
             Err(e) => return Err(e),
@@ -1277,7 +1289,7 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
                 "DIMENSION_LIST references an object that is not a known dimension scale".into(),
             ));
         };
-        not_read.get_or_insert(refusal);
+        hold(refusal, &mut not_read);
     }
     match not_read {
         Some(refusal) => Err(refusal),

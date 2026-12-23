@@ -739,13 +739,15 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
     let attrs = br#"{"title": "kept"}"#;
     // Each stated value (`None`: no `zarr_format`), and whether it is damage,
     // for a v2 and a v3 document. The other edition's number is damage.
+    // A v2 `.zgroup` stating none is damage too; a `zarr.json` stating none
+    // is read as 3, below.
     let rows: [(Option<&str>, Option<&str>, bool); 9] = [
         (Some("0"), Some("0"), true),
         (Some("1"), Some("1"), true),
         (Some("4"), Some("4"), false),
         (Some("255"), Some("255"), false),
         (Some("3"), Some("2"), true),
-        (None, None, true),
+        (None, Some("null"), true),
         (Some(r#""2""#), Some(r#""3""#), true),
         (Some("2.5"), Some("3.5"), true),
         (Some("-2"), Some("-3"), true),
@@ -853,6 +855,25 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
     let store = ZarrStore::open(&whole).expect("3.0 is 3");
     assert_eq!(store.group().groups[0].attributes.len(), 1);
     assert_eq!(store.group().attributes.len(), 1);
+
+    // A `zarr.json` that states no `zarr_format` is read as 3, which its
+    // name fixes, root, group and array alike, keeping its attributes and
+    // its arrays (orchestrator decision under the owner's repair rule).
+    let v3_array_without = std::str::from_utf8(v3_array)
+        .unwrap()
+        .replace(r#""zarr_format": 3, "#, "");
+    assert!(!v3_array_without.contains("zarr_format"));
+    let without = MemoryObjects::from_iter([
+        ("zarr.json".to_string(), v3_group(None).into_bytes()),
+        ("g/zarr.json".to_string(), v3_group(None).into_bytes()),
+        ("g/a/zarr.json".to_string(), v3_array_without.into_bytes()),
+    ]);
+    let store = ZarrStore::open(&without).expect("read as v3");
+    assert_eq!(store.group().attributes.len(), 1);
+    let g = &store.group().groups[0];
+    assert_eq!(g.attributes.len(), 1);
+    assert_eq!(g.arrays.len(), 1);
+    assert!(store.left_out().is_empty());
 }
 
 /// A v2 store whose root and `g` groups state `zarr_format` as `stated`.
@@ -872,8 +893,9 @@ fn walked_ok(array: &[u8], attrs: &[u8], stated: &str) -> MemoryObjects {
 }
 
 /// A `.zmetadata` states the version of the consolidated format, of which
-/// only 1 is defined (#2291): 0, an absent or a non-numeric one is damage,
-/// and one above 1 may be newer and is not read. Either refuses the open.
+/// only 1 is defined (#2291): 0 or a non-numeric one is damage, and one
+/// above 1 may be newer and is not read. Either refuses the open. One that
+/// is absent is read as 1.
 /// Before, it was never read.
 #[test]
 fn a_consolidated_formats_version_follows_the_rule() {
@@ -890,10 +912,12 @@ fn a_consolidated_formats_version_follows_the_rule() {
             doc.into_bytes(),
         )]))
     };
-    for stated in ["1", "1.0"] {
+    // Absent, it is read as 1, the only version (orchestrator decision under
+    // the owner's repair rule).
+    for stated in ["1", "1.0", ""] {
         assert!(store(stated).is_ok(), "{stated}");
     }
-    for stated in ["0", "", r#""1""#, "0.5", "null"] {
+    for stated in ["0", r#""1""#, "0.5", "null"] {
         assert!(
             matches!(store(stated), Err(FieldglassError::Parse(_))),
             "{stated}"

@@ -322,3 +322,23 @@ fn a_scale_on_the_null_dataspace_is_not_called_damaged() {
     let left_out: Vec<String> = session.left_out().into_iter().map(|l| l.name).collect();
     assert_eq!(left_out, ["y"]);
 }
+
+/// A list naming one scale not read (`y`, on the null dataspace) and one in
+/// a newer version is called newer, whichever axis each is on: the newer
+/// edition is the more telling reason (#2291). `x`'s datatype (class 1,
+/// version 1) is at 1456; version 6 leaves `x` out whole for a newer version.
+/// `v` is on `y` then `x`, so the reason not read comes first.
+#[test]
+fn a_newer_scale_wins_over_one_not_read() {
+    let mut file = NULL_DATASPACE_SCALE.to_vec();
+    assert_eq!(file[1456], 0x11, "x's datatype");
+    file[1456] = 0x61;
+    let session = Session::open(file).expect("the file opens");
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    assert_eq!(v.attributes_not_read.as_deref(), Some(NEWER_NOTE));
+    assert!(v.dims.iter().all(|d| d.name.starts_with("phony_dim_")));
+}

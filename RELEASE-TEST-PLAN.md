@@ -2473,16 +2473,17 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale
   in a newer version and is damaged too, which now says "damaged".
-  `a_damaged_list_is_not_called_newer_for_what_it_also_names`
-  (`crates/fieldglass/tests/damaged_dimension_list.rs`) checks it through
+  `a_damaged_list_is_not_called_newer_for_what_it_also_names` and
+  `a_newer_scale_wins_over_one_not_read`
+  (`crates/fieldglass/tests/damaged_dimension_list.rs`) check it through
   `Session`. The rest are
-  `an_index_in_a_newer_version_is_left_to_the_read`
+  `an_index_the_read_refuses_is_left_to_it`
   (`crates/fieldglass-netcdf/tests/hdf5_unsupported_filter.rs`),
   `a_group_documents_zarr_format_follows_the_edition_rule` and
   `a_consolidated_formats_version_follows_the_rule`
   (`crates/fieldglass-zarr/tests/stores.rs`), and the
-  `zarr_format_follows_the_edition_rule` and
-  `refuses_a_header_that_is_not_blosc` unit tests in `fieldglass-zarr`.
+  `zarr_format_follows_the_edition_rule`, `a_missing_version_is_read_and_noted`
+  and `refuses_a_header_that_is_not_blosc` unit tests in `fieldglass-zarr`.
 
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass
