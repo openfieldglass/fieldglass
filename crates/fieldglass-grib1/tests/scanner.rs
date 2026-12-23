@@ -86,3 +86,19 @@ fn rejects_truncated_message_shorter_than_declared_length() {
         "error should mention the length mismatch; got: {msg}",
     );
 }
+
+/// A scan from `start` does not look at the bytes before it, so a `GRIB`
+/// among them whose length is wrong no longer stops it (#2265), and the
+/// offsets are still the file's. A start past the end finds nothing.
+#[test]
+fn a_scan_from_a_start_does_not_read_what_is_before_it() {
+    let decoy = b"GRIB\0\0\x0c\x01";
+    let buf = [&b"\0junk"[..], decoy, FIXTURE].concat();
+    assert!(Grib1Reader::from_bytes(buf.clone()).is_err());
+    let at = (5 + decoy.len()) as u64;
+    let reader = Grib1Reader::from_source_starting_at(buf.clone(), at).expect("reads from at");
+    assert_eq!(reader.message_count(), 1);
+    assert_eq!(reader.messages()[0].byte_offset(), at);
+    let past = Grib1Reader::from_source_starting_at(buf.clone(), buf.len() as u64 + 1).unwrap();
+    assert_eq!(past.message_count(), 0);
+}
