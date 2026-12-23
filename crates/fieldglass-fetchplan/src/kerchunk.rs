@@ -252,8 +252,20 @@ impl KerchunkRefs {
     /// Read one array's metadata for addressing.
     ///
     /// Both editions are looked for under `name`, so a caller need not know
-    /// which one wrote the store.
+    /// which one wrote the store. The document's own `zarr_format` says
+    /// which edition it is. One that states none is read as the edition its
+    /// key fixes, 2 for a `.zarray` and 3 for a `zarr.json`, as a
+    /// `ZarrStore` over the same objects reads it (#2338), and
+    /// [`findings`](Self::findings) lists the repair.
     pub fn array(&self, name: &str) -> Result<ArrayMetadata, FetchPlanError> {
+        self.array_read(name).map(|(meta, _)| meta)
+    }
+
+    /// One array's metadata, and the repair its document needed, if any.
+    fn array_read(
+        &self,
+        name: &str,
+    ) -> Result<(ArrayMetadata, Option<fieldglass_core::Finding>), FetchPlanError> {
         for document in [V2_ARRAY_METADATA, V3_METADATA] {
             let key = join(name, document);
             if let Some(bytes) = self.inline(&key) {
@@ -261,15 +273,35 @@ impl KerchunkRefs {
                     dialect: Dialect::ZarrMetadata,
                     detail: format!("{key}: {e}", key = quoted(&key)),
                 })?;
-                return ArrayMetadata::parse(text).map_err(|e| FetchPlanError::Metadata {
-                    key: key.clone(),
-                    detail: e.to_string(),
+                return ArrayMetadata::parse_stored(&key, text).map_err(|e| {
+                    FetchPlanError::Metadata {
+                        key: key.clone(),
+                        detail: e.to_string(),
+                    }
                 });
             }
         }
         Err(FetchPlanError::NoSuchArray {
             name: name.to_string(),
         })
+    }
+
+    /// What [`array`](Self::array) repairs in the documents of
+    /// [`arrays`](Self::arrays), in their order, each with the rule it broke
+    /// (ADR-0022): an array document that states no `zarr_format`, read as
+    /// the edition its key fixes. Each names its key as its `object`.
+    /// Worked out on each call by reading every array's document again, so
+    /// a caller that wants them more than once keeps the list. Empty when
+    /// none needed a repair. At most [`fieldglass_core::FINDINGS_PER_RULE`]
+    /// of each rule are listed, the last counting the rest in
+    /// [`Finding::unlisted`](fieldglass_core::Finding::unlisted).
+    pub fn findings(&self) -> Vec<fieldglass_core::Finding> {
+        fieldglass_core::capped(
+            self.arrays()
+                .iter()
+                .filter_map(|name| self.array_read(name).ok()?.1)
+                .collect(),
+        )
     }
 
     /// The fetch for one chunk of one array.
@@ -838,6 +870,51 @@ mod tests {
         assert_eq!(
             addresses,
             vec![chunk("", 0), chunk("g", 1), chunk("g/t", 0)]
+        );
+    }
+
+    /// An inline `zarr.json` or `.zarray` that states no `zarr_format` is read
+    /// as the edition its key fixes, as a store over the same objects reads
+    /// it, and `findings` names the repair (#2338). One that states it is no
+    /// repair.
+    #[test]
+    fn an_inline_document_with_no_version_is_its_keys_edition() {
+        let v3 = r#"{\"node_type\":\"array\",\"shape\":[4],\"data_type\":\"float32\",\"chunk_grid\":{\"name\":\"regular\",\"configuration\":{\"chunk_shape\":[2]}},\"codecs\":[]}"#;
+        let v2 = r#"{\"shape\":[4],\"chunks\":[2],\"dtype\":\"<f4\"}"#;
+        let ok = r#"{\"zarr_format\":2,\"shape\":[4],\"chunks\":[2],\"dtype\":\"<f4\"}"#;
+        let doc = format!(
+            r#"{{"version": 1, "refs": {{"a/zarr.json": "{v3}", "b/.zarray": "{v2}",
+                "c/.zarray": "{ok}"}}}}"#
+        );
+        let refs = KerchunkRefs::parse(&doc).unwrap();
+        assert_eq!(refs.arrays(), ["a", "b", "c"]);
+        assert_eq!(refs.array("a").unwrap().zarr_format(), 3);
+        assert_eq!(refs.array("b").unwrap().zarr_format(), 2);
+        let findings = refs.findings();
+        let found: Vec<_> = findings
+            .iter()
+            .map(|f| (f.rule().id(), f.object(), f.used()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("zarr.metadata.zarr-format", Some("a/zarr.json"), Some("3")),
+                ("zarr.metadata.zarr-format", Some("b/.zarray"), Some("2")),
+            ]
+        );
+
+        // Past the cap the rest are counted, not listed.
+        let many: Vec<String> = (0..fieldglass_core::FINDINGS_PER_RULE + 5)
+            .map(|i| format!(r#""a{i}/.zarray": "{v2}""#))
+            .collect();
+        let doc = format!(r#"{{"version": 1, "refs": {{{}}}}}"#, many.join(","));
+        let findings = KerchunkRefs::parse(&doc).unwrap().findings();
+        assert_eq!(findings.len(), fieldglass_core::FINDINGS_PER_RULE);
+        assert_eq!(findings.last().unwrap().unlisted(), 5);
+        assert!(
+            findings[..findings.len() - 1]
+                .iter()
+                .all(|f| f.unlisted() == 0)
         );
     }
 

@@ -1,0 +1,288 @@
+//! The rules of Zarr this reader repairs or reads past, each declared once,
+//! and the findings it keeps for them (ADR-0022, #2338).
+//!
+//! Every repair the metadata walk makes is pushed here, where it makes it, as
+//! a [`Finding`] naming its rule: a document that states no version read as
+//! the edition its file name fixes, a v2 consolidated key with a leading `/`,
+//! attributes that are not an object, and the rest of [`RULES`]. A store
+//! whose documents break none of them keeps nothing.
+//!
+//! The rules cite the Zarr storage specification, version 2, and the Zarr
+//! core specification, version 3.0. `.zmetadata` is no specification's:
+//! zarr-python 2 writes it, so its rule cites zarr-python's documentation.
+
+use fieldglass_core::{FINDINGS_PER_RULE, FieldglassErrorLocation, Finding, Reference, Rule};
+use fieldglass_core::{ReaderAction, quoted};
+
+/// The edition of the Zarr storage specification the v2 rules cite.
+const V2: &str = "Zarr storage specification version 2";
+/// The edition of the Zarr core specification the v3 rules cite.
+const V3: &str = "Zarr core specification version 3.0";
+
+const V2_ARRAY_METADATA: Reference = Reference::new(
+    "Zarr v2, Arrays, Metadata: the keys a .zarray must hold, zarr_format among them",
+    V2,
+    "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-array-metadata",
+);
+const V2_GROUPS: Reference = Reference::new(
+    "Zarr v2, Hierarchies, Groups: a .zgroup holds zarr_format",
+    V2,
+    "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-hierarchy-groups",
+);
+const V2_PATHS: Reference = Reference::new(
+    "Zarr v2, Hierarchies, Logical storage paths: a path is normalized, with no leading /",
+    V2,
+    "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-hierarchy-paths",
+);
+const V2_ATTRIBUTES: Reference = Reference::new(
+    "Zarr v2, Attributes: a .zattrs is a JSON object",
+    V2,
+    "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-attrs",
+);
+const V3_ZARR_FORMAT: Reference = Reference::new(
+    "Zarr v3 core, Array metadata, zarr_format (mandatory, must be 3)",
+    V3,
+    "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#array-metadata-zarr-format",
+);
+const V3_NODE_TYPE: Reference = Reference::new(
+    "Zarr v3 core, Array metadata, node_type (mandatory, must be array)",
+    V3,
+    "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#array-metadata-node-type",
+);
+const V3_GROUP: Reference = Reference::new(
+    "Zarr v3 core, Group metadata: zarr_format 3 and node_type group are mandatory, and \
+     attributes must be an object",
+    V3,
+    "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#group-metadata",
+);
+const V3_ATTRIBUTES: Reference = Reference::new(
+    "Zarr v3 core, Array metadata, attributes: the value must be an object",
+    V3,
+    "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#array-metadata-attributes",
+);
+const V3_PATHS: Reference = Reference::new(
+    "Zarr v3 core, Concepts, Path: each node has one path, and a non-root path names a node",
+    V3,
+    "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#paths",
+);
+
+/// A metadata document states `zarr_format`, the edition its file name is
+/// written by: 2 for a `.zarray` or `.zgroup`, 3 for a `zarr.json`.
+///
+/// Repaired when the document states none: the file name fixes the edition,
+/// so it is read as that one (#2291, #2338). Ignored for a group whose
+/// stated version is damaged (0, 1, the other edition's number, or not a
+/// number): the group, the root included, is listed without its attributes.
+/// A version newer than 3 is [`EDITION_LIMIT`]'s.
+pub(crate) static ZARR_FORMAT: Rule = Rule::new(
+    "zarr.metadata.zarr-format",
+    "A metadata document states zarr_format, the edition its file name is written by: 2 for \
+     a .zarray or .zgroup, 3 for a zarr.json",
+    &[V2_ARRAY_METADATA, V2_GROUPS, V3_ZARR_FORMAT, V3_GROUP],
+);
+
+/// A group whose document states a `zarr_format` newer than 3, an edition
+/// this reader does not read. Zarr breaks no rule there, so this is a reader
+/// limit (ADR-0022): the group is listed without its attributes, and the
+/// references are where each edition fixes its own number.
+pub(crate) static EDITION_LIMIT: Rule = Rule::new(
+    "fieldglass.zarr.edition",
+    "Reader limit, not a Zarr rule: this reader reads Zarr editions 2 and 3, and a group \
+     whose document states a newer zarr_format is listed without its attributes",
+    &[V2_GROUPS, V3_GROUP],
+);
+
+/// A v2 `.zmetadata` states `zarr_consolidated_format` 1. Repaired, read as
+/// 1, when it states none.
+pub(crate) static CONSOLIDATED_FORMAT: Rule = Rule::new(
+    "zarr.consolidated.format",
+    "A Zarr v2 .zmetadata states zarr_consolidated_format 1, the one version zarr-python \
+     defines",
+    &[Reference::new(
+        "zarr-python, zarr.convenience.consolidate_metadata, which writes .zmetadata with \
+         zarr_consolidated_format 1 (no Zarr specification defines the document)",
+        "zarr-python 2.18.3",
+        "https://zarr.readthedocs.io/en/v2.18.3/api/convenience.html\
+         #zarr.convenience.consolidate_metadata",
+    )],
+);
+
+/// A store key is a path from the store's root, normalized as v2 says, and
+/// names one node once.
+///
+/// Repaired for a v2 consolidated key with a leading `/`, which is read
+/// without it (#1970). Ignored for a key that names no node once its slashes
+/// are gone, and for one that names a node an earlier key already gave.
+pub(crate) static KEY_PATH: Rule = Rule::new(
+    "zarr.key.path",
+    "A metadata key is a path from the store's root: normalized, with no leading / in v2, \
+     and naming one node, once",
+    &[V2_PATHS, V3_PATHS],
+);
+
+/// A node's attributes (a v2 `.zattrs`, a v3 `attributes`) are a JSON
+/// object. Ignored when they are not: the node is listed without them.
+pub(crate) static ATTRIBUTES: Rule = Rule::new(
+    "zarr.attributes.object",
+    "A node's attributes, a v2 .zattrs or a v3 attributes, are a JSON object",
+    &[V2_ATTRIBUTES, V3_ATTRIBUTES],
+);
+
+/// A v3 `zarr.json` states `node_type` `array` or `group`. Repaired when it
+/// states neither: the node is read as a group, so the arrays under it are
+/// still listed.
+pub(crate) static NODE_TYPE: Rule = Rule::new(
+    "zarr.v3.node-type",
+    "A Zarr v3 zarr.json states node_type, array or group",
+    &[V3_NODE_TYPE, V3_GROUP],
+);
+
+/// Every rule this crate's findings can cite, each once.
+pub static RULES: &[&Rule] = &[
+    &ZARR_FORMAT,
+    &EDITION_LIMIT,
+    &CONSOLIDATED_FORMAT,
+    &KEY_PATH,
+    &ATTRIBUTES,
+    &NODE_TYPE,
+    #[cfg(feature = "zip")]
+    &crate::zip::NAME_SEPARATOR,
+];
+
+/// A repair or loss the walk met, at the store key `key`, with what the
+/// document had and what the reader read in its place.
+pub(crate) fn finding(
+    rule: &'static Rule,
+    action: ReaderAction,
+    key: &str,
+    message: impl Into<String>,
+) -> Finding {
+    Finding::new(rule, action, FieldglassErrorLocation::default(), message).with_object(key)
+}
+
+/// The findings a walk kept: at most [`FINDINGS_PER_RULE`] of each rule, in
+/// the order they were met, and a count of the rest (ADR-0022). None of
+/// them is a refusal, so one cap per rule covers them.
+#[derive(Debug, Default)]
+pub(crate) struct Found {
+    kept: Vec<Finding>,
+    /// For each rule met: how many were kept, and how many more were not.
+    counts: Vec<(&'static Rule, usize, u64)>,
+}
+
+impl Found {
+    /// Keep `finding`, or count it when its rule already has the most kept.
+    pub(crate) fn push(&mut self, finding: Finding) {
+        let rule = finding.rule();
+        let at = match self
+            .counts
+            .iter()
+            .position(|(r, ..)| std::ptr::eq(*r, rule))
+        {
+            Some(at) => at,
+            None => {
+                self.counts.push((rule, 0, 0));
+                self.counts.len() - 1
+            }
+        };
+        let (_, kept, more) = &mut self.counts[at];
+        if *kept < FINDINGS_PER_RULE {
+            *kept += 1;
+            self.kept.push(finding);
+        } else {
+            *more += 1;
+        }
+    }
+
+    /// Whether nothing was met.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+
+    /// The kept findings, the last of each rule counting those not kept.
+    pub(crate) fn findings(&self) -> Vec<Finding> {
+        let mut out = self.kept.clone();
+        for &(rule, _, more) in &self.counts {
+            if more == 0 {
+                continue;
+            }
+            if let Some(last) = out.iter_mut().rev().find(|f| std::ptr::eq(f.rule(), rule)) {
+                *last = last.clone().with_unlisted(more);
+            }
+        }
+        out
+    }
+}
+
+/// The finding for a document under `key` that states no `zarr_format`, read
+/// as `edition`, which its file name fixes.
+pub(crate) fn no_zarr_format(key: &str, edition: u8) -> Finding {
+    let file = key.rsplit('/').next().unwrap_or(key);
+    finding(
+        &ZARR_FORMAT,
+        ReaderAction::Repaired,
+        key,
+        format!(
+            "{key} states no zarr_format; read as {edition}, the only edition that writes a \
+             {file}",
+            key = quoted(key)
+        ),
+    )
+    .with_expected(edition.to_string())
+    .with_used(edition.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ids are unique, lowercase and start with the format; every rule cites
+    /// a document, with an edition and an https link.
+    #[test]
+    fn every_rule_is_cited_and_named_once() {
+        let mut ids: Vec<&str> = RULES.iter().map(|r| r.id()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), RULES.len(), "an id is listed twice");
+        for rule in RULES {
+            // A reader limit is this reader's, and says so (ADR-0022 §2).
+            let limit = rule.id().starts_with("fieldglass.zarr.");
+            assert!(
+                limit || rule.id().starts_with("zarr.") || rule.id().starts_with("zip."),
+                "{}",
+                rule.id()
+            );
+            assert_eq!(
+                limit,
+                rule.title().starts_with("Reader limit"),
+                "{}",
+                rule.id()
+            );
+            assert_eq!(rule.id(), rule.id().to_lowercase());
+            assert!(!rule.references().is_empty(), "{}", rule.id());
+            for r in rule.references() {
+                assert!(!r.edition().is_empty() && r.url().starts_with("https://"));
+            }
+        }
+    }
+
+    /// Past the cap a finding is counted, on the last one kept of its rule,
+    /// and another rule's are kept on.
+    #[test]
+    fn findings_past_the_cap_are_counted_not_kept() {
+        let mut found = Found::default();
+        for i in 0..FINDINGS_PER_RULE + 3 {
+            found.push(no_zarr_format(&format!("{i}/zarr.json"), 3));
+        }
+        found.push(finding(&KEY_PATH, ReaderAction::Ignored, "/", "x"));
+        let out = found.findings();
+        assert_eq!(out.len(), FINDINGS_PER_RULE + 1);
+        assert_eq!(out[FINDINGS_PER_RULE - 1].unlisted(), 3);
+        assert_eq!(out[FINDINGS_PER_RULE].unlisted(), 0);
+        assert!(
+            out[..FINDINGS_PER_RULE - 1]
+                .iter()
+                .all(|f| f.unlisted() == 0)
+        );
+    }
+}

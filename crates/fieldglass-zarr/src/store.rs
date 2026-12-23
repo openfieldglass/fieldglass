@@ -76,7 +76,11 @@ use fieldglass_core::bytes::ObjectSource;
 use serde_json::{Map, Value};
 
 use crate::dtype::{DType, ScalarKind};
-use crate::metadata::{ArrayMetadata, check_edition, stated_version};
+use crate::metadata::{ArrayMetadata, check_edition, stated_edition, stated_version};
+use crate::rules::{
+    ATTRIBUTES, CONSOLIDATED_FORMAT, EDITION_LIMIT, Found, KEY_PATH, NODE_TYPE, ZARR_FORMAT,
+};
+use fieldglass_core::ReaderAction;
 
 /// The most elements one region read — or one chunk it decodes — will hold.
 ///
@@ -179,11 +183,9 @@ struct Notes {
     /// The same for the root group, which is what
     /// [`ArraySource::global_attributes_not_read`] is about.
     global: Option<String>,
-    /// The same for every other group, by path. Kept, but no host shows it
-    /// until #2003's findings channel carries it.
-    groups: BTreeMap<String, String>,
-    /// Metadata keys the walk repaired or ignored, likewise.
-    repairs: Vec<String>,
+    /// What the walk repaired or read past, each with its rule (#2338),
+    /// which [`ArraySource::findings`] returns.
+    found: Found,
 }
 
 #[cfg(feature = "codecs")]
@@ -217,6 +219,10 @@ enum Node {
         /// Why `attributes` is empty when the document held something that
         /// is not an attributes object.
         unread: Option<String>,
+        /// Why the node is also listed as an array left out: a v3 document
+        /// with an unknown `node_type` that holds an array's keys, read as a
+        /// group so the arrays under it are listed (#2338).
+        array_like: Option<String>,
     },
     Array {
         document: Value,
@@ -229,7 +235,7 @@ enum Node {
 /// What [`open_named`](ZarrStore::open_named) read before building the tree.
 struct Walked {
     nodes: BTreeMap<String, Node>,
-    repairs: Vec<String>,
+    found: Found,
 }
 
 impl<O: ObjectSource> ZarrStore<O> {
@@ -239,16 +245,21 @@ impl<O: ObjectSource> ZarrStore<O> {
     ///
     /// A root that holds none of `zarr.json`, `.zmetadata`, `.zgroup` or
     /// `.zarray`, a root document that is not JSON, or a failure of the
-    /// source. A root group, or a `.zmetadata`, whose `zarr_format` or
-    /// `zarr_consolidated_format` is not one this crate reads is refused as
-    /// [`FieldglassError::Parse`] when no edition defines it for that
-    /// document (a `zarr.json` stating 2 included, as a `.zgroup` stating 3
-    /// is) and [`FieldglassError::UnsupportedSection`] when it may be a newer
-    /// one. A `zarr.json` that states no `zarr_format` is read as 3, and a
-    /// `.zmetadata` that states no `zarr_consolidated_format` as 1.
-    /// A malformed *array* is not an error here: it is left out and named in
-    /// [`ArraySource::left_out`]. A group below the root whose version is
-    /// refused is listed without its attributes.
+    /// source. A `.zmetadata` whose `zarr_consolidated_format` is not 1 is
+    /// refused as [`FieldglassError::Parse`] when no version defines it (0,
+    /// or not a whole number) and [`FieldglassError::UnsupportedSection`]
+    /// when it may be a newer one.
+    ///
+    /// What is not an error: a malformed *array* is left out and named in
+    /// [`ArraySource::left_out`]. A group, the root's included, whose
+    /// `.zgroup` or `zarr.json` states a `zarr_format` this crate does not
+    /// read for it is listed without its attributes, and the arrays under it
+    /// are read, since each states its own (#2338). A v3 root read so also
+    /// has its `consolidated_metadata` left unread, and the store is walked.
+    /// A `.zarray`, `.zgroup` or `zarr.json` that states no `zarr_format` is
+    /// read as the edition its file name fixes, and a `.zmetadata` that
+    /// states no `zarr_consolidated_format` as 1. Each of these is listed in
+    /// [`ArraySource::findings`].
     pub fn open(objects: O) -> Result<Self, FieldglassError> {
         Self::open_named(objects, "")
     }
@@ -331,25 +342,6 @@ impl<O: ObjectSource> ZarrStore<O> {
         #[cfg(feature = "codecs")]
         let held = held.map(|decoder| &**decoder);
         held
-    }
-
-    /// The metadata keys the walk repaired or ignored, each as a sentence
-    /// saying which and why (#1970). Empty for nearly every store.
-    ///
-    /// A consolidated v2 key that begins with `/`, such as `/v/.zarray`, is
-    /// read as `v/.zarray`, so the array's name, its entry and its chunk keys
-    /// agree, and the repair is listed here. A key that names a document an
-    /// earlier key already named, once the `/` is gone, is ignored, and that
-    /// is listed here too. Not public: no host shows it until #2003.
-    #[allow(dead_code)] // read by the tests, and by #2003's findings channel
-    pub(crate) fn metadata_repairs(&self) -> &[String] {
-        self.notes.as_ref().map_or(&[], |n| &n.repairs)
-    }
-
-    /// Why a group other than the root opened without its attributes.
-    #[allow(dead_code)] // likewise
-    pub(crate) fn group_attributes_not_read(&self, path: &str) -> Option<&str> {
-        self.notes.as_ref()?.groups.get(path).map(String::as_str)
     }
 
     /// The source the store reads from.
@@ -462,6 +454,32 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
             .clone()
     }
 
+    /// What the walk repaired or read past in the store's metadata, each with
+    /// the rule it broke (ADR-0022, #2338), after what the source itself
+    /// repaired ([`ObjectSource::findings`], such as a ZIP archive's names):
+    /// a `.zarray`, `.zgroup` or `zarr.json` that states no `zarr_format`,
+    /// read as the edition its file name fixes; a `.zmetadata` that states no
+    /// `zarr_consolidated_format`, read as 1; a v2 consolidated key with a
+    /// leading `/`, read without it, and a key ignored because it names no
+    /// node or one another key gave; attributes that are not an object, not
+    /// read; a group whose stated version is refused, listed without its
+    /// attributes; and a v3 node with no `node_type`, or one v3 does not
+    /// have, read as a group. Each names, as its `object`, the key of the
+    /// document, as the store or its consolidated metadata names it.
+    ///
+    /// At most [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a
+    /// rule from the walk, the last counting the rest. Empty for a store
+    /// whose metadata breaks none of these. What this crate does not yet
+    /// check, such as a required key of an array's document left out, is not
+    /// listed.
+    fn findings(&self) -> Vec<fieldglass_core::Finding> {
+        let mut out = self.objects.findings();
+        if let Some(notes) = &self.notes {
+            out.extend(notes.found.findings());
+        }
+        out
+    }
+
     /// Why an array opened without its attributes: its `.zattrs` or its
     /// `zarr.json` `attributes` holds something that is not an object, which
     /// both editions require (#1970). The array is kept, since its data is
@@ -470,8 +488,8 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
         self.notes.as_ref()?.unread.get(array).cloned()
     }
 
-    /// The same for the root group. Another group's is kept, but not shown
-    /// until #2003.
+    /// The same for the root group. Another group's is in
+    /// [`findings`](ArraySource::findings).
     fn global_attributes_not_read(&self) -> Option<String> {
         self.notes.as_ref()?.global.clone()
     }
@@ -550,16 +568,101 @@ fn object(value: Option<&Value>, what: &str) -> (Map<String, Value>, Option<Stri
     }
 }
 
-/// One v3 node's `zarr.json`, as a [`Node`].
-fn v3_node(document: Value) -> Node {
-    let is_array = document.get("node_type").and_then(Value::as_str) == Some("array");
-    if !is_array && let Err(why) = check_edition(&document, 3) {
-        return refused_group(&why, "zarr.json");
+/// What a JSON value is, in words, for a finding about one that should have
+/// been an object.
+fn kind_of(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "a list",
+        Value::Object(_) => "an object",
+    }
+}
+
+/// The finding for attributes under `key` that are `value`, not an object,
+/// and were not read (#1970, #2338).
+fn attributes_unread(found: &mut Found, key: &str, value: Option<&Value>) {
+    let kind = value.map_or("absent", kind_of);
+    found.push(
+        crate::rules::finding(
+            &ATTRIBUTES,
+            ReaderAction::Ignored,
+            key,
+            format!(
+                "the attributes in {} are {kind}, not an object, so none of them were read",
+                quoted(key)
+            ),
+        )
+        .with_found(kind)
+        .with_expected("an object"),
+    );
+}
+
+/// `file` under the node `dir`: `dir/file`, or `file` at the root.
+fn key_in(dir: &str, file: &str) -> String {
+    let dir = dir.trim_end_matches('/');
+    if dir.is_empty() {
+        file.to_string()
+    } else {
+        format!("{dir}/{file}")
+    }
+}
+
+/// One v3 node's `zarr.json`, as a [`Node`]. `key` names the document for
+/// a finding, and is called only when there is one.
+fn v3_node(document: Value, key: impl Fn() -> String, found: &mut Found) -> Node {
+    let node_type = document.get("node_type");
+    let is_array = node_type.and_then(Value::as_str) == Some("array");
+    let mut array_like = None;
+    if !is_array {
+        if let Err(why) = check_edition(&document, 3, "zarr.json") {
+            return refused_group(&why, &key(), found);
+        }
+        // A node that says nothing, or names a type v3 does not have, is not
+        // a valid document. Reading it as an empty group lists the arrays
+        // under it rather than refusing them for their parent's sake, and
+        // the finding says so (#2338).
+        if node_type.and_then(Value::as_str) != Some("group") {
+            let mut finding = crate::rules::finding(
+                &NODE_TYPE,
+                ReaderAction::Repaired,
+                &key(),
+                format!(
+                    "{} states {}; read as a group",
+                    quoted(&key()),
+                    node_type
+                        .map_or_else(|| "no node_type".to_string(), |t| format!("node_type {t}"))
+                ),
+            )
+            .with_expected("array or group")
+            .with_used("group");
+            if let Some(t) = node_type {
+                finding = finding.with_found(t.to_string());
+            }
+            found.push(finding);
+            // Read as a group, an array's description would be lost without
+            // a word in a list a host shows today, so it is left out too.
+            if document.get("shape").is_some() || document.get("data_type").is_some() {
+                array_like = Some(format!(
+                    "its zarr.json describes an array but states {}, so it is read as a \
+                     group",
+                    node_type.map_or_else(
+                        || "no node_type".to_string(),
+                        |t| format!("node_type {t}, not \"array\"")
+                    )
+                ));
+            }
+        }
     }
     let (attributes, unread) = object(
         document.get("attributes"),
         "the `attributes` of its zarr.json",
     );
+    if unread.is_some() {
+        attributes_unread(found, &key(), document.get("attributes"));
+    }
     if is_array {
         Node::Array {
             document,
@@ -568,51 +671,57 @@ fn v3_node(document: Value) -> Node {
             edition: 3,
         }
     } else {
-        // A group, or a node that says nothing. The latter is not a valid
-        // v3 document, but reading it as an empty group lists the arrays
-        // under it rather than refusing them for their parent's sake.
-        Node::Group { attributes, unread }
+        Node::Group {
+            attributes,
+            unread,
+            array_like,
+        }
     }
 }
 
 /// A v3 node's `document`, read as `zarr_format` 3 when it states none
 /// (#2291): the key it sits under is `zarr.json`, which only v3 writes, so
-/// the edition is not in doubt. The repair is noted in `repairs`, naming
-/// `key`, and the node keeps its attributes, and an array its data. A
-/// `zarr_format` that is present and wrong is not repaired; it is refused
-/// as before. zarr-python 3.3.0 reads such a group without a word.
-///
-/// `key` is called only for that note, so a store whose documents all state
-/// their edition builds no name for it (the perf gate counts allocations).
-fn stated_v3(
-    mut document: Value,
-    key: impl FnOnce() -> String,
-    repairs: &mut Vec<String>,
-) -> Value {
-    if let Value::Object(fields) = &mut document
-        && !fields.contains_key("zarr_format")
-    {
-        fields.insert("zarr_format".to_string(), Value::from(3));
-        repairs.push(format!(
-            "read {key} as zarr_format 3: it states no `zarr_format`, and a zarr.json is v3's",
-            key = key()
-        ));
+/// the edition is not in doubt. The repair is a finding naming `key`, and
+/// the node keeps its attributes, and an array its data. A `zarr_format`
+/// that is present and wrong is not repaired. zarr-python 3.3.0 reads such
+/// a group without a word.
+fn stated_v3(mut document: Value, key: impl FnOnce() -> String, found: &mut Found) -> Value {
+    if let Some(finding) = stated_edition(&mut document, 3, key) {
+        found.push(finding);
     }
     document
 }
 
-/// A group below the root whose `document` (`zarr.json` or `.zgroup`) is
-/// refused for the `zarr_format` it states, `why` (#2291). Its attributes
-/// are not read, and the group's note says so. An array states its own
-/// `zarr_format` and is held to it, so the arrays under the group are read
-/// or left out on their own. The root's document is checked before the walk
-/// instead, and refuses the open: it is the store's edition.
-fn refused_group(why: &FieldglassError, document: &str) -> Node {
+/// A group whose `document`, stored under `key`, is refused for the
+/// `zarr_format` it states, `why` (#2291, #2338). Its attributes are not
+/// read, and a finding says so. An array states its own `zarr_format` and
+/// is held to it, so the arrays under the group are read or left out on
+/// their own. The root's group is read the same way, and its note is the
+/// global one.
+fn refused_group(why: &FieldglassError, key: &str, found: &mut Found) -> Node {
+    // A version this reader does not read breaks no Zarr rule; every other
+    // refusal is a document at odds with its edition (ADR-0022 §2, §5).
+    let rule = if matches!(why, FieldglassError::UnsupportedSection(_)) {
+        &EDITION_LIMIT
+    } else {
+        &ZARR_FORMAT
+    };
+    found.push(crate::rules::finding(
+        rule,
+        ReaderAction::Ignored,
+        key,
+        format!(
+            "{} is not read ({why}), so the group is listed without its attributes",
+            quoted(key)
+        ),
+    ));
+    let file = key.rsplit('/').next().unwrap_or(key);
     Node::Group {
         attributes: Map::new(),
         unread: Some(format!(
-            "its {document} is not read ({why}), so none of its attributes were read"
+            "its {file} is not read ({why}), so none of its attributes were read"
         )),
+        array_like: None,
     }
 }
 
@@ -620,20 +729,26 @@ fn refused_group(why: &FieldglassError, document: &str) -> Node {
 /// has one, and by descending the store when it does not.
 fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, FieldglassError> {
     let mut nodes = BTreeMap::new();
-    let mut repairs = Vec::new();
-    let root = stated_v3(root, || "zarr.json".to_string(), &mut repairs);
-    // The root states the store's edition. A root array is held to it as
-    // any array is, and left out; a root group that is refused leaves
-    // nothing to read (#2291).
-    if root.get("node_type").and_then(Value::as_str) != Some("array") {
-        check_edition(&root, 3)?;
-    }
-    let consolidated = root
-        .get("consolidated_metadata")
-        .and_then(|c| c.get("metadata"))
-        .and_then(Value::as_object)
-        .cloned();
-    nodes.insert(String::new(), v3_node(root));
+    let mut found = Found::default();
+    let root = stated_v3(root, || "zarr.json".to_string(), &mut found);
+    // A root group whose version is refused is read as any group is: listed
+    // without its attributes (#2338). Its `consolidated_metadata` is the same
+    // document's, so it is not read either, and the store is walked. A root
+    // array is held to its version as any array is, and left out.
+    let refused = root.get("node_type").and_then(Value::as_str) != Some("array")
+        && check_edition(&root, 3, "zarr.json").is_err();
+    let consolidated = (!refused)
+        .then(|| {
+            root.get("consolidated_metadata")
+                .and_then(|c| c.get("metadata"))
+                .and_then(Value::as_object)
+                .cloned()
+        })
+        .flatten();
+    nodes.insert(
+        String::new(),
+        v3_node(root, || "zarr.json".to_string(), &mut found),
+    );
 
     if let Some(entries) = consolidated {
         // The v3 core spec writes a node's path with a leading `/`, so `/v` is
@@ -646,28 +761,24 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
             if path.starts_with('/') {
                 slashed.push((path, document));
             } else {
-                let document = stated_v3(
-                    document,
-                    || format!("consolidated_metadata entry {}", quoted(&path)),
-                    &mut repairs,
-                );
-                nodes.insert(path, v3_node(document));
+                let key = || key_in(&path, "zarr.json");
+                let document = stated_v3(document, key, &mut found);
+                let node = v3_node(document, key, &mut found);
+                nodes.insert(path, node);
             }
         }
         for (path, document) in slashed {
-            let Some(path) = unslashed(path, "consolidated_metadata", false, &mut repairs, |p| {
+            let Some(path) = unslashed(path, "consolidated_metadata", false, &mut found, |p| {
                 nodes.contains_key(p)
             }) else {
                 continue;
             };
-            let document = stated_v3(
-                document,
-                || format!("consolidated_metadata entry {}", quoted(&path)),
-                &mut repairs,
-            );
-            nodes.insert(path, v3_node(document));
+            let key = || key_in(&path, "zarr.json");
+            let document = stated_v3(document, key, &mut found);
+            let node = v3_node(document, key, &mut found);
+            nodes.insert(path, node);
         }
-        return Ok(Walked { nodes, repairs });
+        return Ok(Walked { nodes, found });
     }
 
     // Unconsolidated: descend, rather than listing the store. See `Walk`.
@@ -684,14 +795,15 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
                 continue;
             };
             let path = dir.trim_end_matches('/').to_string();
-            let node = v3_node(stated_v3(document, || key.clone(), &mut repairs));
+            let document = stated_v3(document, || key.clone(), &mut found);
+            let node = v3_node(document, || key.clone(), &mut found);
             if matches!(node, Node::Array { .. }) {
                 arrays.insert(path.clone());
             }
             nodes.insert(path, node);
         }
     }
-    Ok(Walked { nodes, repairs })
+    Ok(Walked { nodes, found })
 }
 
 /// A metadata key without its leading slashes (#1970).
@@ -699,44 +811,59 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
 /// Zarr's node paths are relative to the store root, so `/v` and `v` name the
 /// same node, and a walk that kept the slash listed the node as `v` while its
 /// chunk prefix stayed `/v/`. v3 writes its paths with the slash, so there it
-/// is read without one silently; a v2 key has none (zarr-python's
-/// `normalize_storage_path` strips it too), and with `note` the repair is
-/// noted in `repairs`.
+/// is read without one silently. A v2 key has none: the spec's logical
+/// paths are normalized, so a stored key with a leading `/` is not a normal
+/// path, and with `note` the repair is a finding in `found`.
 ///
-/// `None`, with a note in `repairs`, for a key that names no node of its own
+/// `None`, with a finding in `found`, for a key that names no node of its own
 /// once the slashes are gone, or one `taken` says an earlier key already
 /// gave, which is ignored rather than replacing the earlier one.
 fn unslashed(
     key: String,
     from: &str,
     note: bool,
-    repairs: &mut Vec<String>,
+    found: &mut Found,
     taken: impl Fn(&str) -> bool,
 ) -> Option<String> {
+    let finding = |action, message: String| {
+        crate::rules::finding(&KEY_PATH, action, &key, message).with_found(key.clone())
+    };
     let bare = key.trim_start_matches('/');
     if bare.is_empty() {
-        repairs.push(format!(
-            "ignored the {from} key {key}: it names no node of its own",
-            key = quoted(&key)
+        found.push(finding(
+            ReaderAction::Ignored,
+            format!(
+                "ignored the {from} key {key}: it names no node of its own",
+                key = quoted(&key)
+            ),
         ));
         return None;
     }
     let bare = bare.to_string();
     if taken(&bare) {
-        repairs.push(format!(
-            "ignored the {from} key {key}: with its leading `/` removed it names {bare}, \
-             which another key already gave",
-            key = quoted(&key),
-            bare = quoted(&bare)
+        found.push(finding(
+            ReaderAction::Ignored,
+            format!(
+                "ignored the {from} key {key}: with its leading `/` removed it names {bare}, \
+                 which another key already gave",
+                key = quoted(&key),
+                bare = quoted(&bare)
+            ),
         ));
         return None;
     }
     if note {
-        repairs.push(format!(
-            "read the {from} key {key} as {bare}: a store path does not begin with `/`",
-            key = quoted(&key),
-            bare = quoted(&bare)
-        ));
+        found.push(
+            finding(
+                ReaderAction::Repaired,
+                format!(
+                    "read the {from} key {key} as {bare}: a store path does not begin with `/`",
+                    key = quoted(&key),
+                    bare = quoted(&bare)
+                ),
+            )
+            .with_used(bare.clone()),
+        );
     }
     Some(bare)
 }
@@ -818,8 +945,11 @@ fn prefetch_keys<O: ObjectSource>(objects: &O, keys: &[String]) -> Result<(), Fi
 }
 
 /// A v2 node from the documents its directory holds.
-fn v2_node(zarray: Option<Value>, zattrs: Option<&Value>) -> Node {
+fn v2_node(dir: &str, zarray: Option<Value>, zattrs: Option<&Value>, found: &mut Found) -> Node {
     let (attributes, unread) = object(zattrs, "its .zattrs");
+    if unread.is_some() {
+        attributes_unread(found, &key_in(dir, ".zattrs"), zattrs);
+    }
     match zarray {
         Some(document) => Node::Array {
             document,
@@ -827,7 +957,11 @@ fn v2_node(zarray: Option<Value>, zattrs: Option<&Value>) -> Node {
             unread,
             edition: 2,
         },
-        None => Node::Group { attributes, unread },
+        None => Node::Group {
+            attributes,
+            unread,
+            array_like: None,
+        },
     }
 }
 
@@ -852,14 +986,12 @@ fn v2_slot(file: &str) -> usize {
 /// The three documents of each v2 directory, gathered from `(key, document)`
 /// pairs.
 ///
-/// A key with a leading `/` is read without it (#1970), which `repairs` notes.
+/// A key with a leading `/` is read without it (#1970), with a finding in
+/// `found`, which holds what the caller met before.
 /// Those are held back until the plain keys are in, so a plain key wins a
 /// collision, and a store with none gathers nothing extra.
-fn v2_gather(
-    documents: impl IntoIterator<Item = (String, Value)>,
-) -> Result<Walked, FieldglassError> {
+fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>, mut found: Found) -> Walked {
     let mut dirs: BTreeMap<String, [Option<Value>; 3]> = BTreeMap::new();
-    let mut repairs = Vec::new();
     let mut slashed = Vec::new();
     for (key, value) in documents {
         if key.starts_with('/') {
@@ -869,7 +1001,7 @@ fn v2_gather(
         }
     }
     for (key, value) in slashed {
-        let key = unslashed(key, ".zmetadata", true, &mut repairs, |bare| {
+        let key = unslashed(key, ".zmetadata", true, &mut found, |bare| {
             v2_split(bare).is_some_and(|(dir, file)| {
                 dirs.get(dir).is_some_and(|d| d[v2_slot(file)].is_some())
             })
@@ -880,21 +1012,33 @@ fn v2_gather(
         }
     }
     let mut nodes = BTreeMap::new();
-    for (dir, [zgroup, zarray, zattrs]) in dirs {
-        // A group's `.zgroup` states the edition, as an array's `.zarray`
-        // does (#2291). The root's is the store's, and refuses the open.
+    for (dir, [mut zgroup, mut zarray, zattrs]) in dirs {
+        // The document that makes the node, `.zarray` before `.zgroup`, states
+        // the edition (#2291). One that states none is read as 2, which its
+        // file name fixes, and the finding says so (#2338).
+        let stating = match (&mut zarray, &mut zgroup) {
+            (Some(zarray), _) => Some((zarray, ".zarray")),
+            (None, Some(zgroup)) => Some((zgroup, ".zgroup")),
+            (None, None) => None,
+        };
+        if let Some((document, file)) = stating
+            && let Some(finding) = stated_edition(document, 2, || key_in(&dir, file))
+        {
+            found.push(finding);
+        }
+        // A group's `.zgroup` is held to it as an array's `.zarray` is. The
+        // root's is read as any group's (#2338).
         let refused = match (&zgroup, &zarray) {
-            (Some(zgroup), None) => check_edition(zgroup, 2).err(),
+            (Some(zgroup), None) => check_edition(zgroup, 2, ".zgroup").err(),
             _ => None,
         };
         let node = match refused {
-            Some(why) if dir.is_empty() => return Err(why),
-            Some(why) => refused_group(&why, ".zgroup"),
-            None => v2_node(zarray, zattrs.as_ref()),
+            Some(why) => refused_group(&why, &key_in(&dir, ".zgroup"), &mut found),
+            None => v2_node(&dir, zarray, zattrs.as_ref(), &mut found),
         };
         nodes.insert(dir, node);
     }
-    Ok(Walked { nodes, repairs })
+    Walked { nodes, found }
 }
 
 /// Every node of a consolidated v2 store, out of its `.zmetadata`.
@@ -930,15 +1074,20 @@ fn v2_consolidated_nodes(zmetadata: &Value) -> Result<Walked, FieldglassError> {
         .ok_or_else(|| {
             FieldglassError::Parse(".zmetadata holds no `metadata` object".to_string())
         })?;
-    let mut walked = v2_gather(entries.clone())?;
+    let mut found = Found::default();
     if absent {
-        walked.repairs.push(
-            "read .zmetadata as zarr_consolidated_format 1: it states none, and 1 is the only \
-             version"
-                .to_string(),
+        found.push(
+            crate::rules::finding(
+                &CONSOLIDATED_FORMAT,
+                ReaderAction::Repaired,
+                ".zmetadata",
+                "\".zmetadata\" states no zarr_consolidated_format; read as 1, the only version",
+            )
+            .with_expected("1")
+            .with_used("1"),
         );
     }
-    Ok(walked)
+    Ok(v2_gather(entries.clone(), found))
 }
 
 /// Every node of an unconsolidated v2 store, found by descending it.
@@ -958,7 +1107,7 @@ fn v2_listed_nodes<O: ObjectSource>(objects: &O) -> Result<Walked, FieldglassErr
     while let Some(dirs) = walk.next_level(objects, &arrays)? {
         read_v2_level(objects, &dirs, &mut documents, &mut arrays)?;
     }
-    v2_gather(documents)
+    Ok(v2_gather(documents, Found::default()))
 }
 
 /// The metadata documents of every directory in one level, in one batch.
@@ -1053,9 +1202,9 @@ fn build(
     Vec<LeftOut>,
     Option<Box<Notes>>,
 ) {
-    let Walked { nodes, repairs } = walked;
+    let Walked { nodes, found } = walked;
     let mut notes = Notes {
-        repairs,
+        found,
         ..Notes::default()
     };
     let mut groups: BTreeMap<String, GroupParts> = BTreeMap::new();
@@ -1067,13 +1216,29 @@ fn build(
     ensure_groups(&mut groups, "");
 
     for (path, node) in &nodes {
-        if let Node::Group { attributes, unread } = node {
-            if let Some(why) = unread {
-                if path.is_empty() {
-                    notes.global = Some(why.clone());
+        if let Node::Group {
+            attributes,
+            unread,
+            array_like,
+        } = node
+        {
+            if let Some(reason) = array_like {
+                let name = if path.is_empty() {
+                    leaf(root_name.trim_end_matches('/'))
                 } else {
-                    notes.groups.insert(path.clone(), why.clone());
-                }
+                    path
+                };
+                problems.push(LeftOut {
+                    name: name.to_string(),
+                    reason: reason.clone(),
+                    cause: LeftOutCause::UnreadableMetadata,
+                });
+            }
+            // Another group's is in the walk's findings, which name it.
+            if let Some(why) = unread
+                && path.is_empty()
+            {
+                notes.global = Some(why.clone());
             }
             ensure_groups(&mut groups, path);
             if let Some(parts) = groups.get_mut(path) {
@@ -1188,11 +1353,8 @@ fn build(
         );
     }
 
-    let notes = (notes.global.is_some()
-        || !notes.groups.is_empty()
-        || !notes.unread.is_empty()
-        || !notes.repairs.is_empty())
-    .then(|| Box::new(notes));
+    let notes = (notes.global.is_some() || !notes.unread.is_empty() || !notes.found.is_empty())
+        .then(|| Box::new(notes));
     (assemble("", &mut groups), arrays, problems, notes)
 }
 
@@ -1783,98 +1945,257 @@ mod tests {
         )])
     }
 
-    /// The notes of a v2 slash repair: what was read as what, and the key
-    /// that collides, ignored. Nothing for a key spelled as the specs spell it.
+    /// Each finding as `(rule, action, object)`, the three a test holds a
+    /// repair to.
+    fn found<O: ObjectSource>(store: &ZarrStore<O>) -> Vec<(&'static str, &'static str, String)> {
+        store
+            .findings()
+            .iter()
+            .map(|f| {
+                (
+                    f.rule().id(),
+                    f.action().name(),
+                    f.object().unwrap_or_default().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn open_with(documents: &[(&str, &str)]) -> ZarrStore<fieldglass_core::bytes::MemoryObjects> {
+        ZarrStore::open(fieldglass_core::bytes::MemoryObjects::from_iter(
+            documents
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), v.as_bytes().to_vec())),
+        ))
+        .expect("opens")
+    }
+
+    /// A v2 slash repair is a finding of what was read as what, and a key
+    /// that collides is ignored with one. Nothing for a key spelled as the
+    /// specs spell it.
     #[test]
-    fn a_v2_leading_slash_is_noted_and_a_collision_is_ignored_with_a_reason() {
+    fn a_v2_leading_slash_is_a_finding_and_a_collision_is_ignored_with_one() {
         let store = ZarrStore::open(consolidated(&["/v/.zarray"])).unwrap();
-        let repairs = store.metadata_repairs();
-        assert_eq!(repairs.len(), 1, "{repairs:?}");
-        assert!(
-            repairs[0].contains("\"/v/.zarray\"") && repairs[0].contains("\"v/.zarray\""),
-            "{repairs:?}"
+        assert_eq!(
+            found(&store),
+            [("zarr.key.path", "repaired", "/v/.zarray".into())]
         );
+        let f = &store.findings()[0];
+        assert_eq!(
+            (f.found(), f.used()),
+            (Some("/v/.zarray"), Some("v/.zarray"))
+        );
+        assert!(f.message().contains("\"v/.zarray\""), "{}", f.message());
 
         let store = ZarrStore::open(consolidated(&["/v/.zarray", "v/.zarray"])).unwrap();
-        let repairs = store.metadata_repairs();
-        assert_eq!(repairs.len(), 1, "{repairs:?}");
-        assert!(
-            repairs[0].contains("ignored") && repairs[0].contains("\"/v/.zarray\""),
-            "{repairs:?}"
+        assert_eq!(
+            found(&store),
+            [("zarr.key.path", "ignored", "/v/.zarray".into())]
         );
+        assert!(store.findings()[0].message().contains("ignored"));
 
         let store = ZarrStore::open(consolidated(&["v/.zarray"])).unwrap();
-        assert!(store.metadata_repairs().is_empty());
+        assert!(store.findings().is_empty());
     }
 
-    /// A key that is only slashes names nothing: one reason, not a note that
-    /// it was read as the empty name followed by dropping it.
+    /// A key that is only slashes names nothing: one finding, not one that it
+    /// was read as the empty name followed by one dropping it.
     #[test]
-    fn a_key_of_only_slashes_is_ignored_with_one_reason() {
+    fn a_key_of_only_slashes_is_ignored_with_one_finding() {
         let store = ZarrStore::open(consolidated(&["v/.zarray", "/"])).unwrap();
-        let repairs = store.metadata_repairs();
-        assert_eq!(repairs.len(), 1, "{repairs:?}");
+        assert_eq!(found(&store), [("zarr.key.path", "ignored", "/".into())]);
         assert!(
-            repairs[0].contains("names no node of its own"),
-            "{repairs:?}"
+            store.findings()[0]
+                .message()
+                .contains("names no node of its own")
         );
     }
 
-    /// A `zarr.json` that states no `zarr_format` is read as 3, and a
-    /// `.zmetadata` that states no `zarr_consolidated_format` as 1, each
-    /// noted as a repair naming the key (#2291). One that states it is no
-    /// repair.
+    /// A `zarr.json`, `.zgroup` or `.zarray` that states no `zarr_format` is
+    /// read as the edition its file name fixes, and a `.zmetadata` that
+    /// states no `zarr_consolidated_format` as 1, each a repair naming the
+    /// key (#2291, #2338), whether the walk read the document from the store,
+    /// from v3 consolidated metadata under a plain or a slashed path (#2338
+    /// item 4), or from `.zmetadata`. One that states it is no repair.
     #[test]
-    fn a_missing_version_is_read_and_noted() {
-        let with = |documents: &[(&str, &str)]| {
-            let store = ZarrStore::open(fieldglass_core::bytes::MemoryObjects::from_iter(
-                documents
-                    .iter()
-                    .map(|(k, v)| ((*k).to_string(), v.as_bytes().to_vec())),
-            ))
-            .expect("opens");
-            store.metadata_repairs().to_vec()
-        };
-        let walked = with(&[
+    fn a_missing_version_is_read_and_is_a_finding() {
+        let format = |key: &str| ("zarr.metadata.zarr-format", "repaired", key.to_string());
+        let walked = open_with(&[
             ("zarr.json", r#"{"node_type": "group"}"#),
             ("g/zarr.json", r#"{"node_type": "group"}"#),
         ]);
-        assert_eq!(
-            walked,
-            [
-                "read zarr.json as zarr_format 3: it states no `zarr_format`, and a zarr.json \
-                 is v3's",
-                "read g/zarr.json as zarr_format 3: it states no `zarr_format`, and a \
-                 zarr.json is v3's",
-            ]
-        );
-        let consolidated = with(&[(
+        assert_eq!(found(&walked), [format("zarr.json"), format("g/zarr.json")]);
+        let f = &walked.findings()[0];
+        assert_eq!((f.expected(), f.used()), (Some("3"), Some("3")));
+
+        let consolidated = open_with(&[(
             "zarr.json",
             r#"{"zarr_format": 3, "node_type": "group", "consolidated_metadata":
                 {"kind": "inline", "must_understand": false,
-                 "metadata": {"g": {"node_type": "group"}}}}"#,
+                 "metadata": {"g": {"node_type": "group"}, "/h": {"node_type": "group"}}}}"#,
         )]);
-        assert_eq!(consolidated.len(), 1, "{consolidated:?}");
-        assert!(consolidated[0].contains("entry \"g\""), "{consolidated:?}");
-        let zmetadata = with(&[(
+        assert_eq!(
+            found(&consolidated),
+            [format("g/zarr.json"), format("h/zarr.json")]
+        );
+
+        let zarray = r#"{"shape": [2], "chunks": [2], "dtype": "<i2", "fill_value": 0,
+            "compressor": null, "filters": null, "order": "C"}"#;
+        let v2 = open_with(&[
+            (".zgroup", "{}"),
+            ("g/.zgroup", "{}"),
+            ("g/a/.zarray", zarray),
+        ]);
+        assert_eq!(
+            found(&v2),
+            [
+                format(".zgroup"),
+                format("g/.zgroup"),
+                format("g/a/.zarray")
+            ]
+        );
+        assert_eq!(v2.group().arrays_qualified()[0].0, "g/a");
+        assert_eq!(v2.findings()[0].used(), Some("2"));
+
+        let zmetadata = open_with(&[(
             ".zmetadata",
             r#"{"metadata": {".zgroup": {"zarr_format": 2}}}"#,
         )]);
         assert_eq!(
-            zmetadata,
-            [
-                "read .zmetadata as zarr_consolidated_format 1: it states none, and 1 is the \
-              only version"
-            ]
+            found(&zmetadata),
+            [("zarr.consolidated.format", "repaired", ".zmetadata".into())]
         );
-        assert!(with(&[("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#)]).is_empty());
         assert!(
-            with(&[(
+            open_with(&[("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#)])
+                .findings()
+                .is_empty()
+        );
+        assert!(
+            open_with(&[(
                 ".zmetadata",
                 r#"{"zarr_consolidated_format": 1, "metadata": {".zgroup": {"zarr_format": 2}}}"#
             )])
+            .findings()
             .is_empty()
         );
+    }
+
+    /// A root group whose `zarr_format` is refused is read as any group is
+    /// (#2338): listed without its attributes, with a finding naming the
+    /// document, and the arrays under it read, since each states its own. A
+    /// v3 root's consolidated metadata is its document too, so the store is
+    /// walked instead.
+    #[test]
+    fn a_refused_root_group_is_listed_without_its_attributes() {
+        let zarray = zarray().to_string();
+        let v2 = open_with(&[
+            (".zgroup", r#"{"zarr_format": 3}"#),
+            (".zattrs", r#"{"title": "t"}"#),
+            ("a/.zarray", &zarray),
+        ]);
+        assert_eq!(
+            found(&v2),
+            [("zarr.metadata.zarr-format", "ignored", ".zgroup".into())]
+        );
+        assert!(
+            v2.findings()[0]
+                .message()
+                .contains("this .zgroup states zarr_format 3")
+        );
+        assert_eq!(v2.group().arrays_qualified()[0].0, "a");
+        assert!(v2.group().attributes.is_empty());
+        assert!(v2.global_attributes_not_read().is_some());
+
+        let array = serde_json::json!({"zarr_format": 3, "node_type": "array",
+            "shape": [2], "data_type": "int16",
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [2]}},
+            "chunk_key_encoding": {"name": "default"}, "fill_value": 0,
+            "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}]})
+        .to_string();
+        let v3 = open_with(&[
+            (
+                "zarr.json",
+                r#"{"zarr_format": 4, "node_type": "group", "consolidated_metadata":
+                    {"kind": "inline", "must_understand": false, "metadata": {"x": {}}}}"#,
+            ),
+            ("a/zarr.json", &array),
+        ]);
+        assert_eq!(
+            found(&v3),
+            [("fieldglass.zarr.edition", "ignored", "zarr.json".into())]
+        );
+        assert_eq!(v3.group().arrays_qualified().len(), 1);
+        assert_eq!(v3.group().arrays_qualified()[0].0, "a");
+    }
+
+    /// A v3 node with no `node_type`, or one v3 does not have, is read as a
+    /// group, and the finding says what it stated (#2338).
+    #[test]
+    fn an_unknown_node_type_is_read_as_a_group_with_a_finding() {
+        let store = open_with(&[
+            ("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("a/zarr.json", r#"{"zarr_format": 3, "node_type": "Array"}"#),
+            ("b/zarr.json", r#"{"zarr_format": 3}"#),
+        ]);
+        assert_eq!(
+            found(&store),
+            [
+                ("zarr.v3.node-type", "repaired", "a/zarr.json".into()),
+                ("zarr.v3.node-type", "repaired", "b/zarr.json".into()),
+            ]
+        );
+        let f = store.findings();
+        assert_eq!(
+            (f[0].found(), f[0].used()),
+            (Some("\"Array\""), Some("group"))
+        );
+        assert_eq!(f[1].found(), None);
+        // Neither holds an array's keys, so nothing is left out.
+        assert!(store.left_out().is_empty());
+
+        // One that does is also left out by name, so a host's list of what
+        // it could not show names it (#2338); the root's under its name.
+        let array = r#"{"zarr_format": 3, "node_type": "Array", "shape": [2],
+            "data_type": "int16"}"#;
+        let store = open_with(&[
+            ("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("a/zarr.json", array),
+            (
+                "a/b/zarr.json",
+                r#"{"zarr_format": 3, "data_type": "int16"}"#,
+            ),
+            ("c/zarr.json", r#"{"zarr_format": 3, "node_type": "Array"}"#),
+        ]);
+        assert_eq!(found(&store).len(), 3);
+        let left_out = store.left_out();
+        let left: Vec<_> = left_out
+            .iter()
+            .map(|l| (l.name.as_str(), l.cause.clone(), l.reason.as_str()))
+            .collect();
+        assert_eq!(
+            left,
+            [
+                (
+                    "a",
+                    LeftOutCause::UnreadableMetadata,
+                    "its zarr.json describes an array but states node_type \"Array\", not \
+                     \"array\", so it is read as a group"
+                ),
+                (
+                    "a/b",
+                    LeftOutCause::UnreadableMetadata,
+                    "its zarr.json describes an array but states no node_type, so it is read \
+                     as a group"
+                ),
+            ]
+        );
+        assert_eq!(store.group().groups[0].name, "a");
+        let objects = fieldglass_core::bytes::MemoryObjects::from_iter([(
+            "zarr.json".to_string(),
+            array.as_bytes().to_vec(),
+        )]);
+        let named = ZarrStore::open_named(&objects, "s.zarr").expect("opens");
+        assert_eq!(named.left_out()[0].name, "s.zarr");
     }
 
     /// A v3 path is written with its slash, so reading it is no repair.
@@ -1893,27 +2214,51 @@ mod tests {
             root.to_string().into_bytes(),
         )]);
         let store = ZarrStore::open(objects).unwrap();
-        assert!(store.metadata_repairs().is_empty());
+        assert!(store.findings().is_empty());
         assert_eq!(store.group().arrays_qualified()[0].0, "v");
     }
 
-    /// The root group's note is the global one; another group's is kept apart.
+    /// The root group's note is the global one; another group's, and an
+    /// array's, are findings naming the document, as the root's is too.
     #[test]
-    fn a_non_root_groups_note_is_not_the_global_one() {
-        let objects = fieldglass_core::bytes::MemoryObjects::from_iter([
+    fn attributes_that_are_not_an_object_are_findings() {
+        let store = open_with(&[
             (
                 "zarr.json",
-                br#"{"zarr_format": 3, "node_type": "group", "attributes": {}}"#.to_vec(),
+                r#"{"zarr_format": 3, "node_type": "group", "attributes": {}}"#,
             ),
             (
                 "g/zarr.json",
-                br#"{"zarr_format": 3, "node_type": "group", "attributes": []}"#.to_vec(),
+                r#"{"zarr_format": 3, "node_type": "group", "attributes": []}"#,
             ),
         ]);
-        let store = ZarrStore::open(objects).unwrap();
         assert_eq!(store.global_attributes_not_read(), None);
-        assert!(store.group_attributes_not_read("g").is_some());
-        assert_eq!(store.group_attributes_not_read(""), None);
+        assert_eq!(
+            found(&store),
+            [("zarr.attributes.object", "ignored", "g/zarr.json".into())]
+        );
+        let f = &store.findings()[0];
+        assert_eq!(
+            (f.found(), f.expected()),
+            (Some("a list"), Some("an object"))
+        );
+
+        let v2 = open_with(&[
+            (".zgroup", r#"{"zarr_format": 2}"#),
+            (".zattrs", "7"),
+            ("v/.zarray", &zarray().to_string()),
+            ("v/.zattrs", "null"),
+        ]);
+        assert!(v2.global_attributes_not_read().is_some());
+        assert!(v2.attributes_not_read("v").is_some());
+        assert_eq!(
+            found(&v2),
+            [
+                ("zarr.attributes.object", "ignored", ".zattrs".into()),
+                ("zarr.attributes.object", "ignored", "v/.zattrs".into()),
+            ]
+        );
+        assert_eq!(v2.findings()[1].found(), Some("null"));
     }
 
     /// `unread_attribute_names` is `Some` exactly when `attributes_not_read`

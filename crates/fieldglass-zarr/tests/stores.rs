@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
 
+use fieldglass_core::ReaderAction;
 use fieldglass_core::array::{
     ArraySource, AttributeValue, ElementType, Group, LeftOutCause, PhonyDimensions,
 };
@@ -721,14 +722,14 @@ fn an_array_documents_zarr_format_follows_the_edition_rule() {
 }
 
 /// A group's document states the edition too, and is held to the rule its
-/// arrays are (#2291). A root group's is the store's: refused, the open is,
-/// as damage (`Parse`) or as an edition not read (`UnsupportedSection`). A
-/// group below the root is listed with no attributes, and the arrays under
-/// it, which state their own edition, are read. Before, a group's
+/// arrays are (#2291). A group whose stated version is refused, the root's
+/// included (#2338), is listed with no attributes and a finding naming its
+/// document, and the arrays under it, which state their own edition, are
+/// read. One that states none is read as the edition its file name fixes,
+/// with a finding, and keeps its attributes (#2338). Before #2291 a group's
 /// `zarr_format` was never read, and every one of these opened as a group.
 #[test]
 fn a_group_documents_zarr_format_follows_the_edition_rule() {
-    use fieldglass_core::FieldglassError;
     let v2_array = br#"{"zarr_format": 2, "shape": [4], "chunks": [4], "dtype": "<f4",
         "fill_value": 0, "compressor": null, "filters": null, "order": "C"}"#;
     let v3_array = br#"{"zarr_format": 3, "node_type": "array", "shape": [4],
@@ -739,8 +740,8 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
     let attrs = br#"{"title": "kept"}"#;
     // Each stated value (`None`: no `zarr_format`), and whether it is damage,
     // for a v2 and a v3 document. The other edition's number is damage.
-    // A v2 `.zgroup` stating none is damage too; a `zarr.json` stating none
-    // is read as 3, below.
+    // A `.zgroup` stating none is read as 2, and a `zarr.json` stating none
+    // as 3, below.
     let rows: [(Option<&str>, Option<&str>, bool); 9] = [
         (Some("0"), Some("0"), true),
         (Some("1"), Some("1"), true),
@@ -765,7 +766,8 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
     let consolidated = |root: &str, nested: &str| {
         let doc = format!(
             r#"{{"zarr_consolidated_format": 1, "metadata": {{
-                ".zgroup": {root}, "g/.zgroup": {nested}, "g/.zattrs": {{"title": "kept"}},
+                ".zgroup": {root}, ".zattrs": {{"title": "kept"}},
+                "g/.zgroup": {nested}, "g/.zattrs": {{"title": "kept"}},
                 "g/a/.zarray": {array}}}}}"#,
             array = std::str::from_utf8(v2_array).unwrap()
         );
@@ -774,24 +776,11 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
     let good2 = Some("2");
     let good3 = Some("3");
     for (v2, v3, damaged) in rows {
-        let class = |r: Result<_, FieldglassError>, what: &str| {
-            let err = r
-                .err()
-                .unwrap_or_else(|| panic!("{what}: the root refuses the open"));
-            if damaged {
-                assert!(matches!(err, FieldglassError::Parse(_)), "{what}: {err:?}");
-            } else {
-                assert!(
-                    matches!(err, FieldglassError::UnsupportedSection(_)),
-                    "{what}: {err:?}"
-                );
-            }
-        };
         let label = format!("{v2:?}/{v3:?}");
-        // The root group of each layout.
         let walked2 = |root: Option<&str>, nested: Option<&str>| {
             MemoryObjects::from_iter([
                 (".zgroup".to_string(), v2_group(root).into_bytes()),
+                (".zattrs".to_string(), attrs.to_vec()),
                 ("g/.zgroup".to_string(), v2_group(nested).into_bytes()),
                 ("g/.zattrs".to_string(), attrs.to_vec()),
                 ("g/a/.zarray".to_string(), v2_array.to_vec()),
@@ -804,38 +793,70 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
                 ("g/a/zarr.json".to_string(), v3_array.to_vec()),
             ])
         };
-        class(
-            ZarrStore::open(&walked2(v2, good2)).map(|_| ()),
-            &format!(".zgroup {label}"),
-        );
-        class(
-            ZarrStore::open(&consolidated(&v2_group(v2), &v2_group(good2))).map(|_| ()),
-            &format!("consolidated .zgroup {label}"),
-        );
-        class(
-            ZarrStore::open(&walked3(v3, good3)).map(|_| ()),
-            &format!("zarr.json {label}"),
-        );
-        // A group below the root: listed, without its attributes, and the
-        // array under it read.
-        for (what, objects) in [
-            ("g/.zgroup", walked2(good2, v2)),
+        // The root group, then a group below it, in each layout: listed,
+        // the refused one without its attributes, and g/a read.
+        let cases = [
+            (".zgroup", true, v2, walked2(v2, good2)),
             (
-                "consolidated g/.zgroup",
+                ".zgroup",
+                true,
+                v2,
+                consolidated(&v2_group(v2), &v2_group(good2)),
+            ),
+            ("zarr.json", true, v3, walked3(v3, good3)),
+            ("g/.zgroup", false, v2, walked2(good2, v2)),
+            (
+                "g/.zgroup",
+                false,
+                v2,
                 consolidated(&v2_group(good2), &v2_group(v2)),
             ),
-            ("g/zarr.json", walked3(good3, v3)),
-        ] {
-            let store = ZarrStore::open(&objects).unwrap_or_else(|e| panic!("{what} {label}: {e}"));
-            let g = &store.group().groups[0];
-            assert_eq!(g.name, "g", "{what} {label}");
-            assert!(
-                g.attributes.is_empty(),
-                "{what} {label}: {:?}",
-                g.attributes
+            ("g/zarr.json", false, v3, walked3(good3, v3)),
+        ];
+        for (key, root, stated, objects) in cases {
+            let what = format!("{key} {label}");
+            let store = ZarrStore::open(&objects).unwrap_or_else(|e| panic!("{what}: {e}"));
+            let group = if root {
+                store.group()
+            } else {
+                &store.group().groups[0]
+            };
+            let findings = store.findings();
+            assert_eq!(findings.len(), 1, "{what}: {findings:?}");
+            let f = &findings[0];
+            // Damage breaks the edition's rule; a version newer than this
+            // reader reads breaks none, and is the reader's limit.
+            let rule = if damaged {
+                "zarr.metadata.zarr-format"
+            } else {
+                "fieldglass.zarr.edition"
+            };
+            assert_eq!(f.rule().id(), rule, "{what}");
+            assert_eq!(f.object(), Some(key), "{what}");
+            if stated.is_none() {
+                // Read as 2, which `.zgroup` fixes, keeping its attributes.
+                assert_eq!(f.action(), ReaderAction::Repaired, "{what}");
+                assert_eq!(group.attributes.len(), 1, "{what}");
+            } else {
+                assert_eq!(f.action(), ReaderAction::Ignored, "{what}");
+                assert!(
+                    f.message().contains("zarr_format"),
+                    "{what}: {}",
+                    f.message()
+                );
+                assert!(
+                    group.attributes.is_empty(),
+                    "{what}: {:?}",
+                    group.attributes
+                );
+                assert_eq!(store.global_attributes_not_read().is_some(), root, "{what}");
+            }
+            assert_eq!(
+                store.group().arrays_qualified().len(),
+                1,
+                "{what}: g/a is read"
             );
-            assert_eq!(g.arrays.len(), 1, "{what} {label}: g/a is read");
-            assert!(store.left_out().is_empty(), "{what} {label}");
+            assert!(store.left_out().is_empty(), "{what}");
         }
     }
     // Each layout with every document right keeps the group's attributes, and

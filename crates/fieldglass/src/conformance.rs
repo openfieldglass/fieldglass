@@ -659,6 +659,9 @@ const SUBJECTS_NC: &[(&str, &str, u32, [u32; 2], &str)] = &[
 /// GeoTIFF fixtures, relative to `crates/`.
 const TIF: &str = "fieldglass-geotiff/tests/fixtures/";
 
+/// Zipped Zarr stores, relative to `crates/`.
+const ZIPS: &str = "fieldglass-zarr/tests/fixtures/zips/";
+
 /// The GeoTIFF subjects (#1980), with how many bands the first image holds.
 /// Each is one variable, `band_data` on `(band, y, x)`, placed by the file's
 /// own tags.
@@ -1970,6 +1973,26 @@ pub fn cases() -> Vec<Case> {
         ),
         ("latlon/findings", &stream, Op::Findings),
         ("unsupported_type/findings", &unsupported, Op::Findings),
+        // A zipped Zarr store's repairs (#2338), hand-built
+        // (`tools/build_zarr_repair_fixtures.py`): every v2 repair in one
+        // archive whose names use `\`, every v3 one in another, and an
+        // archive zarr-python wrote, which gives none. `zarr/` ids, so the
+        // browser module's default entry, which reads no Zarr, skips them.
+        (
+            "zarr/repairs_v2/findings",
+            &format!("{ZIPS}repairs_v2.zarr.zip"),
+            Op::Findings,
+        ),
+        (
+            "zarr/repairs_v3/findings",
+            &format!("{ZIPS}repairs_v3.zarr.zip"),
+            Op::Findings,
+        ),
+        (
+            "zarr/written_v3/findings",
+            &format!("{ZIPS}written_v3.zarr.zip"),
+            Op::Findings,
+        ),
         // Dimensions are shared names over arrays: a NetCDF-4 file that leaves
         // arrays out still lists them, and a message stream has none (#1205).
         ("unsupported_type/dimensions", &unsupported, Op::Dimensions),
