@@ -89,6 +89,8 @@ use std::ops::Range;
 /// A million is far past any real plan. A host issuing a million requests has
 /// a different problem than this cap, and a viewer asking for a region that
 /// touches a million chunks has asked for the whole archive.
+///
+/// The limit may rise in a later release, never fall.
 pub const MAX_PLANNED_CHUNKS: u64 = 1 << 20;
 
 /// The most points one decoded **field** holds: a GRIB message's grid, a Zarr

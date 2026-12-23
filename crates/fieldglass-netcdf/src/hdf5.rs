@@ -507,7 +507,7 @@ fn read_root_group_address<S: ByteSource + ?Sized>(
     }
     if o == 0 || o > 8 {
         return Err(FieldglassError::Parse(format!(
-            "unsupported HDF5 offset size {o}"
+            "HDF5 offset size {o} is not one the format defines"
         )));
     }
     // Lengths take the same widths, and are checked the same way, before a
@@ -520,7 +520,7 @@ fn read_root_group_address<S: ByteSource + ?Sized>(
     }
     if l == 0 || l > 8 {
         return Err(FieldglassError::Parse(format!(
-            "unsupported HDF5 length size {l}"
+            "HDF5 length size {l} is not one the format defines"
         )));
     }
     // Offsets are from the superblock signature, at 0. Layouts:
@@ -811,7 +811,8 @@ mod tests {
         for o in [0, 9, 12] {
             let err = read_root_group_address(&bytes, &Hdf5Probe::new(2, o, 8)).unwrap_err();
             assert!(
-                matches!(err, FieldglassError::Parse(_)),
+                matches!(&err, FieldglassError::Parse(m)
+                    if *m == format!("HDF5 offset size {o} is not one the format defines")),
                 "size {o}: {err:?}"
             );
         }
@@ -832,7 +833,8 @@ mod tests {
         for l in [0, 9, 12] {
             let err = read_root_group_address(&bytes, &Hdf5Probe::new(0, 8, l)).unwrap_err();
             assert!(
-                matches!(&err, FieldglassError::Parse(m) if m.contains("length size")),
+                matches!(&err, FieldglassError::Parse(m)
+                    if *m == format!("HDF5 length size {l} is not one the format defines")),
                 "size {l}: {err:?}"
             );
         }
@@ -1836,7 +1838,13 @@ mod declared_tests {
         let (outcome, _) = open_declared(&dimension_list_past_the_cap(false));
         let err = outcome.expect_err("a shared huge object");
         assert!(
-            matches!(&err, FieldglassError::Parse(m) if m.contains("overlaps one already read")),
+            matches!(err.kind(), FieldglassError::Parse(m) if m.contains("overlaps one already read")),
+            "{err:?}"
+        );
+        // The dataset whose header it was met in (#2340).
+        assert_eq!(
+            err.location().and_then(|l| l.variable.as_deref()),
+            Some("t"),
             "{err:?}"
         );
     }
@@ -2002,7 +2010,10 @@ mod declared_tests {
                     assert!(meta.dimensions.iter().any(|d| d.name == "x"));
                     "opens"
                 }
-                Err(FieldglassError::Parse(m)) if m.contains("overlaps one already read") => {
+                Err(err)
+                    if matches!(err.kind(), FieldglassError::Parse(m)
+                        if m.contains("overlaps one already read")) =>
+                {
                     "fails"
                 }
                 Err(err) => panic!("{which}: {err:?}"),
@@ -2083,16 +2094,24 @@ mod declared_tests {
     /// the file is not at fault, and nothing is guessed about the scale.
     #[test]
     fn a_failed_read_of_a_declined_scales_attributes_fails_the_listing() {
-        for (header, _, _, heap) in SCALE_HEADERS {
+        // `station` is declined for its type, `x` is described; either way
+        // the error names the dataset whose header it was reading (#2340).
+        for ((header, _, _, heap), name) in SCALE_HEADERS.into_iter().zip(["station", "x"]) {
             let source = Failing {
                 file: STRING_COORDINATE,
                 failing: heap,
             };
             let resolved =
                 NetcdfReader::from_source(&source).and_then(|r| r.hdf5_metadata_with_unread());
+            let err = resolved.expect_err("the read fails");
             assert!(
-                matches!(resolved, Err(FieldglassError::Io(_))),
-                "{header}: {resolved:?}"
+                matches!(err.kind(), FieldglassError::Io(_)),
+                "{header}: {err:?}"
+            );
+            assert_eq!(
+                err.location().and_then(|l| l.variable.as_deref()),
+                Some(name),
+                "{header}: {err:?}"
             );
         }
     }

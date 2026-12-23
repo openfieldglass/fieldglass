@@ -106,6 +106,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -2409,6 +2411,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -4696,6 +4700,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "1000",
+        "displayLevelType": "Isobaric surface (hPa)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -7605,6 +7611,8 @@
         "abbreviation": "MSLET",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Mean sea level",
+        "displayLevelType": "Mean sea level",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -9912,6 +9920,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -12200,6 +12210,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -14445,6 +14457,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -16427,6 +16441,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -18782,6 +18798,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -21127,6 +21145,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -23030,6 +23050,8 @@
         "abbreviation": "2t",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": null,
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -25298,6 +25320,8 @@
         "abbreviation": "WIND",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "300",
+        "displayLevelType": "(hPa) Isobaric level",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -27587,6 +27611,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -29723,6 +29749,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -36814,6 +36842,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -36972,6 +37002,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -37130,6 +37162,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "1000",
+        "displayLevelType": "Isobaric surface (hPa)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -37288,6 +37322,8 @@
         "abbreviation": "MSLET",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Mean sea level",
+        "displayLevelType": "Mean sea level",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -37446,6 +37482,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -37604,6 +37642,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -37762,6 +37802,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -37904,6 +37946,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -38043,6 +38087,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -38182,6 +38228,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -38331,6 +38379,8 @@
         "abbreviation": "2t",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": null,
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -38477,6 +38527,8 @@
         "abbreviation": "WIND",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "300",
+        "displayLevelType": "(hPa) Isobaric level",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -38626,6 +38678,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -38782,6 +38836,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -38936,6 +38992,8 @@
         "abbreviation": "TMP",
         "countsDisagree": "§5 declares 4160 values where truncation T383 holds 147840. The coefficients were read by the truncation.",
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -39078,6 +39136,8 @@
         "abbreviation": "VGRD",
         "countsDisagree": null,
         "derivedForecast": "Spread of all members",
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -39236,6 +39296,8 @@
         "abbreviation": "VGRD",
         "countsDisagree": null,
         "derivedForecast": "Derived forecast, kind missing",
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -41037,6 +41099,8 @@
         "abbreviation": "10v",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": null,
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": 7,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -41184,6 +41248,8 @@
         "abbreviation": "VGRD",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": null,
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": 5,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -44036,6 +44102,7 @@
               ]
             }
           ],
+          "displayLevelType": "Isobaric surface (hPa)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44075,6 +44142,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44149,6 +44217,7 @@
               ]
             }
           ],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44188,6 +44257,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44227,6 +44297,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44276,6 +44347,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44350,6 +44422,7 @@
               ]
             }
           ],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44416,6 +44489,7 @@
               ]
             }
           ],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44638,6 +44712,7 @@
               ]
             }
           ],
+          "displayLevelType": "Isobaric surface (hPa)",
           "fixed": [],
           "id": "0e9e8233ab06ccee",
           "label": "Relative humidity · Isobaric surface (hPa)",
@@ -44724,6 +44799,7 @@
               ]
             }
           ],
+          "displayLevelType": "Ground or water surface",
           "fixed": [],
           "id": "8b5e5b5b352cd5f6",
           "label": "Categorical Ice Pellets · Ground or water surface",
@@ -44797,6 +44873,7 @@
               ]
             }
           ],
+          "displayLevelType": "Ground or water surface",
           "fixed": [],
           "id": "db19ab9f679c805b",
           "label": "Categorical Ice Pellets · Ground or water surface · average over 6h",
@@ -44815,6 +44892,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44854,6 +44932,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -44934,6 +45013,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "member",
@@ -45018,6 +45098,7 @@
               ]
             }
           ],
+          "displayLevelType": "Specified height above ground (m)",
           "fixed": [
             {
               "kind": "reference_time",
@@ -45108,6 +45189,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "member",
@@ -45157,6 +45239,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "member",
@@ -45206,6 +45289,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "member",
@@ -45280,6 +45364,7 @@
               ]
             }
           ],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -45319,6 +45404,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -45358,6 +45444,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -45397,6 +45484,7 @@
             }
           ],
           "dimensions": [],
+          "displayLevelType": "Ground or water surface",
           "fixed": [
             {
               "kind": "reference_time",
@@ -45520,6 +45608,8 @@
         "abbreviation": "TMP",
         "countsDisagree": "§5 declares 4160 values where truncation T383 holds 147840. The coefficients were read by the truncation.",
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -46057,6 +46147,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -46197,6 +46289,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -46336,6 +46430,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -46476,6 +46572,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -46615,6 +46713,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -46755,6 +46855,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -46950,6 +47052,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -47090,6 +47194,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -47285,6 +47391,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -47425,6 +47533,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -57537,6 +57647,8 @@
         "abbreviation": "2t",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": null,
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -57684,6 +57796,8 @@
         "abbreviation": "2t",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": null,
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -57831,6 +57945,8 @@
         "abbreviation": null,
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "Ground or water surface",
+        "displayLevelType": "Ground or water surface",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -61292,6 +61408,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -61446,6 +61564,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -61603,6 +61723,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -61830,6 +61952,8 @@
         "abbreviation": "TMP",
         "countsDisagree": null,
         "derivedForecast": null,
+        "displayLevel": "2",
+        "displayLevelType": "Specified height above ground (m)",
         "ensembleMember": null,
         "fieldInMessage": 1,
         "fingerprint": {
@@ -71409,7 +71533,7 @@
             "template": "5.2",
             "variable": null
           },
-          "message": "validation stopped decoding values at this field: the fields before it count 67108864 points and it counts 67108864 more, past the 67108864 points one validation of this file decodes (64 for each byte of the file, and at least 67108864). The values of this field and of the 0 fields after it are not decoded; every message's sections were read and checked before any field was decoded",
+          "message": "validation stopped decoding values at this field: the fields before it count 67108864 and it counts 67108864 more, past the budget of 67108864 one validation of this file has (64 for each byte of the file, and at least 67108864). A field counts at its points, or, when it is checked without its values, at what that check reads instead: its groups in complex packing, and nothing when it is constant; never at fewer than the rows of its grid's list. The values of this field and of the 0 fields after it are not decoded; every message's sections were read and checked before any field was decoded",
           "object": null,
           "rule": "fieldglass.grib2.validation-budget",
           "severity": "repaired",
@@ -71457,6 +71581,26 @@
         "name": null
       },
       "expect": [
+        {
+          "action": "ignored",
+          "byteLength": 14,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the 14 bytes before the GRIB edition 2 message at byte 14 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message",
+          "object": null,
+          "rule": "gts.message.start",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
         {
           "action": "ignored",
           "byteLength": 14,
@@ -72248,6 +72392,107 @@
       }
     },
     {
+      "id": "decoy_section_0/grib1/validate",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_grib1.grib1",
+      "op": "validateGrib2",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "action": "ignored",
+          "byteLength": 1,
+          "expected": "2",
+          "found": "1",
+          "location": {
+            "byteOffset": 12,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the GRIB message at byte 5 states edition 1 in Section 0 octet 8, so this edition-2 reader does not read it",
+          "object": null,
+          "rule": "grib2.message.edition",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "ignored",
+          "byteLength": 1,
+          "expected": "2",
+          "found": "1",
+          "location": {
+            "byteOffset": 20,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the GRIB message at byte 13 states edition 1 in Section 0 octet 8, so this edition-2 reader does not read it",
+          "object": null,
+          "rule": "grib2.message.edition",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "ignored",
+          "byteLength": 201,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "201 bytes from byte 0 are not part of an edition-2 GRIB message and were not read",
+          "object": null,
+          "rule": "fieldglass.grib2.outside-message",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        }
+      ]
+    },
+    {
       "id": "decoy_section_0/grib2/open",
       "fixture": "fieldglass/tests/fixtures/decoy_then_grib2.grib2",
       "op": "open",
@@ -72496,6 +72741,87 @@
         "truncation": null,
         "units": "K"
       }
+    },
+    {
+      "id": "decoy_section_0/grib2/validate",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_grib2.grib2",
+      "op": "validateGrib2",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "action": "ignored",
+          "byteLength": 21,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the 21 bytes before the GRIB edition 2 message at byte 21 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message",
+          "object": null,
+          "rule": "gts.message.start",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "ignored",
+          "byteLength": 21,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "21 bytes from byte 0 are not part of an edition-2 GRIB message and were not read",
+          "object": null,
+          "rule": "fieldglass.grib2.outside-message",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        }
+      ]
     },
     {
       "id": "bufr/decoy_section_0/open",

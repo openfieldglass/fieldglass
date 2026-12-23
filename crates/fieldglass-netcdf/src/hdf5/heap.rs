@@ -1575,7 +1575,7 @@ mod tests {
                 Ok(())
             } else {
                 Err(FieldglassError::Parse(format!(
-                    "unsupported B-tree v2 type {t} for attributes"
+                    "B-tree v2 type {t} is not one the format uses for attributes (8 or 9)"
                 )))
             }
         };
@@ -1597,7 +1597,11 @@ mod tests {
         );
         // A role that refuses the type: refused on the type, not the claim.
         let err = read(BTreeRole::Attributes, &attributes, &mut claimed).unwrap_err();
-        assert!(err.to_string().contains("type 1 for attributes"), "{err:?}");
+        assert!(
+            err.to_string()
+                .contains("type 1 is not one the format uses for attributes"),
+            "{err:?}"
+        );
         // A role whose check passes it: the claim's role refuses it.
         let err = read(BTreeRole::Links, &any, &mut claimed).unwrap_err();
         assert!(

@@ -353,7 +353,8 @@ pub struct AttributeMeta {
     /// file stores them, with no quotes or escapes (#1733); empty for any
     /// other attribute, whose `value` is its text or numbers. What the
     /// metadata page shows one element at a time, so a comma, a quote, a
-    /// newline or a tab in one reads as part of it. At most the first 512;
+    /// newline or a tab in one reads as part of it. Only the first ones are
+    /// sent (today at most 512, which a release may change);
     /// `element_count` says how many there are in all.
     pub elements: Vec<String>,
     /// How many strings the attribute holds when it holds two or more, which
@@ -1025,11 +1026,19 @@ pub struct CombineOpInfo {
 
 /// Every finding a GRIB2 file gives, read past each message the reader
 /// refuses (ADR-0022, #2004): `fieldglass::validate_grib2`. For a file
-/// `open` refuses at its first bad message. A message refused at its
+/// `open` refuses at its first bad message. The read starts where `open`
+/// starts (#2326). If `open` skips bytes before the first GRIB2 message as
+/// a repair, the read starts at that message, and the `gts.message.start`
+/// repair is the first finding, as in the opened file's `findings()`. If
+/// `open` refuses the file because the bytes match no container, and they
+/// hold an edition-2 `GRIB` after byte 0, the first finding is a `fatal`
+/// `gts.message.start` refusal with that reason. Otherwise the read starts
+/// at byte 0. A message refused at its
 /// structure is stepped over to the next, and the finding says where reading
 /// resumed; each field is decoded, and a field the reader refuses is a
-/// `fatal` finding. The decodes have a budget of 64 points for each byte of
-/// `bytes`, and at least 67,108,864 (#2267): at the first field past it, a
+/// `fatal` finding. The decodes have a budget, which a release may change:
+/// today 64 points for each byte of `bytes`, and at least 67,108,864
+/// (#2267). At the first field past it, a
 /// `fieldglass.grib2.validation-budget` finding says decoding stopped there,
 /// and no later field's values are decoded. A constant field counts only at
 /// the work its checks do on bytes that are not its own. That finding is not `fatal`, and it means the validation is
@@ -7406,6 +7415,33 @@ mod netcdf_slice_tests {
             validate_grib2(b"plain text, and no message in it".to_vec()).expect("findings");
         assert_eq!(outside[0]["rule"], "fieldglass.grib2.outside-message");
         assert_eq!(outside.as_array().map(Vec::len), Some(1));
+    }
+
+    /// `validateGrib2` reads a repaired file from where `open` reads it
+    /// (#2326): the decoy section 0 among the bytes detection skipped is not
+    /// refused, and the findings are the opened handle's, the repair first.
+    #[test]
+    fn validate_grib2_starts_where_open_does() {
+        let decoy = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fieldglass/tests/fixtures/decoy_then_grib2.grib2"
+        ))
+        .expect("fixture");
+        let found = validate_grib2(decoy.clone()).expect("findings");
+        let opened = crate::handle::Handle::from_vec(decoy)
+            .expect("opens")
+            .findings()
+            .expect("findings");
+        assert_eq!(found, opened);
+        assert_eq!(found[0]["rule"], "gts.message.start");
+        assert!(
+            found
+                .as_array()
+                .expect("an array")
+                .iter()
+                .all(|f| f["severity"] != "fatal"),
+            "{found}"
+        );
     }
 
     /// The wire vocabulary reaches this host from `fieldglass`, so an op the

@@ -1574,6 +1574,8 @@ fn world_raster_dims(ni: u32, nj: u32, aspect: f64) -> (u32, u32) {
 /// against it. The source projection is deliberately excluded: it never reaches
 /// a warp target at all, and there blocky is the honest view of the
 /// data.
+///
+/// Today's value, which a release may change.
 #[cfg(feature = "render")]
 pub const MIN_REPROJECTED_LONG_EDGE: u32 = 720;
 
@@ -2491,6 +2493,8 @@ impl WarpMemo {
     /// than holding a gigabyte between draws.
     /// The plan kept before such a request stays allocated, so that warp's peak
     /// heap can include it; returning to the kept plan's options is free.
+    ///
+    /// Today's value, which a release may change.
     pub const MAX_PLAN_BYTES: u64 = 256 << 20;
 
     /// The kept plan when it serves this warp, and otherwise a new one, kept;
@@ -3771,8 +3775,9 @@ fn cut_at_antimeridian(ends: [(f64, f64); 2], out: &mut Vec<[f64; 4]>) {
 /// # Errors
 ///
 /// A range the render refuses, refused with the same error; an `interval`
-/// that would draw more than 2000 levels over the range, as
-/// [`Error::InvalidOption`] naming the interval and the count (#1484); a
+/// that would draw more than 2000 levels over the range (a limit that may
+/// rise in a later release, never fall), as [`Error::InvalidOption`] naming
+/// the interval and the count (#1484); a
 /// grid with no position on a map; and [`Error::Unsupported`] for a grid with a
 /// single row or column, which has no cells to join (#1986).
 #[cfg(all(feature = "render", feature = "analysis"))]

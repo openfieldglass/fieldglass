@@ -659,6 +659,153 @@ fn a_message_of_section_0_and_8_alone_is_refused_at_its_length() {
     assert_eq!(err.rule().map(Rule::id), Some("grib2.message.length"));
 }
 
+/// A message whose §0 states 21 to 24 octets leaves fewer than the five of
+/// §1's header between §0 and §8, so §1's length or number would be read
+/// from the `7777`. It is refused at its length, as one of 20 is, and not as
+/// a §1 that breaks a rule of its own (#2272). From 25 octets §1's header is
+/// the file's own bytes, and a §1 that states more than is left is refused
+/// at its length octets.
+#[test]
+fn a_message_with_no_room_for_section_1s_header_is_refused_at_its_length() {
+    let total_length = dump_key(&dump(R), 1, 0, 0, "totalLength");
+    for len in 20u64..=26 {
+        let mut bytes = fixture("section_1_length_short")[..16].to_vec();
+        bytes[8..16].copy_from_slice(&len.to_be_bytes());
+        // As much of a §1 of 21 octets as fits before the `7777`.
+        let head = [0, 0, 0, 21, 1];
+        let room = len as usize - 20;
+        bytes.extend_from_slice(&head[..room.min(5)]);
+        bytes.resize(len as usize - 4, 0);
+        bytes.extend_from_slice(b"7777");
+        let found = Grib2Reader::validate(bytes.clone()).expect("in memory");
+        assert_eq!(found.len(), 1, "{len}: {found:#?}");
+        let f = &found[0];
+        assert_eq!(severity(f), "fatal", "{len}");
+        if len < 25 {
+            assert_eq!(f.rule().id(), "grib2.message.length", "{len}: {f:#?}");
+            assert_eq!(f.location().section, Some(0), "{len}");
+            assert_eq!(range(f), total_length, "{len}");
+        } else {
+            assert_eq!(f.rule().id(), "grib2.section.length", "{len}: {f:#?}");
+            assert_eq!(f.location().section, Some(1), "{len}");
+            assert_eq!(range(f), (16, 4), "{len}");
+        }
+        let err = Grib2Reader::from_bytes(bytes).expect_err("no section 1");
+        assert_eq!(err.rule().map(Rule::id), Some(f.rule().id()), "{len}");
+    }
+}
+
+/// A refused message whose §0 states an end inside the file that is not a
+/// `7777` has no end to step to: the scan searches on from its second byte,
+/// and finds the message its stated length overlaps (#2272). Here the first
+/// copy of `values_count_no_bitmap` states 10 octets more than it has, so its
+/// stated end is inside the second copy, whose stale §5 count is repaired.
+#[test]
+fn a_stated_end_that_is_not_a_7777_is_searched_past() {
+    let message = fixture("values_count_no_bitmap");
+    let len = message.len() as u64;
+    let mut file = message.clone();
+    file[8..16].copy_from_slice(&(len + 10).to_be_bytes());
+    file.extend_from_slice(&message);
+    assert_ne!(&file[len as usize + 6..len as usize + 10], b"7777");
+    let found = Grib2Reader::validate(file).expect("in memory");
+    assert_eq!(found.len(), 2, "{found:#?}");
+    let refused = &found[0];
+    assert_eq!(severity(refused), "fatal");
+    assert_eq!(refused.location().message_index, Some(0));
+    assert!(
+        refused.message().contains(&format!(
+            "searched on from byte 1 for the next `GRIB` and resumed at byte {len}"
+        )),
+        "{}",
+        refused.message()
+    );
+    let repaired = one(&found, "grib2.data.count");
+    assert_eq!(repaired.location().message_index, Some(0));
+    let d = dump("values_count_no_bitmap");
+    let (at, n) = dump_key(&d, 1, 0, 5, "numberOfValues");
+    assert_eq!(range(repaired), (len + at, n));
+}
+
+/// The search past a refused message only steps through its bytes: a `GRIB`
+/// of another edition inside them is not named, as it is between messages
+/// (`an_edition_other_than_2_is_named_at_its_octet`) (#2272).
+#[test]
+fn an_other_edition_inside_a_refused_message_is_not_named() {
+    let message = fixture("values_count_no_bitmap");
+    let mut file = message.clone();
+    // A length below §0 and §8 has no end to step to, so the scan searches.
+    file[8..16].copy_from_slice(&8u64.to_be_bytes());
+    // A GRIB1 indicator in the refused message's §7.
+    let s7 = 182;
+    let mut grib1 = b"GRIB\0\0(\x01".to_vec();
+    grib1.resize(8, 0);
+    file.splice(s7..s7, grib1);
+    let start = file.len() as u64;
+    file.extend_from_slice(&message);
+    let found = Grib2Reader::validate(file).expect("in memory");
+    assert!(
+        found
+            .iter()
+            .all(|f| f.rule().id() != "grib2.message.edition"),
+        "{found:#?}"
+    );
+    let refused = one(&found, "grib2.message.length");
+    assert!(
+        refused
+            .message()
+            .contains(&format!("resumed at byte {start}")),
+        "{}",
+        refused.message()
+    );
+    // The message after it is read.
+    assert_eq!(
+        one(&found, "grib2.data.count").location().byte_offset,
+        Some(start + 155 + 5)
+    );
+}
+
+/// The scan holds §5's count of values to §3's points only where §6 says no
+/// bit map applies (indicator 255). A field that reuses the bit map before
+/// it (254) carries a §5 count of the points that bit map sets, which is
+/// held to the bit map when it is read, so the open repairs nothing (#2272).
+#[test]
+fn a_reused_bitmap_leaves_the_section_5_count_to_the_decode() {
+    let reader = Grib2Reader::from_bytes(read("tests/fixtures/multi_field_bitmap_254.grib2"))
+        .expect("opens");
+    // Entry 1 reuses entry 0's bit map, and its §5 counts 9 of the 12 points.
+    let msg = reader.message(1).expect("entry 1");
+    assert_eq!(
+        (msg.drs().num_data_points, msg.gds().num_data_points),
+        (9, 12)
+    );
+    assert!(reader.findings().is_empty(), "{:#?}", reader.findings());
+    let found = Grib2Reader::validate(read("tests/fixtures/multi_field_bitmap_254.grib2"))
+        .expect("in memory");
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// Template 5.1's count of values is not held to §3's points: a matrix at
+/// each point holds more than one value, so the two differ on a valid
+/// field (#2272). `matrix_reshape_16x31` with its §5 count changed gives no
+/// repair of it, on open or when validated.
+#[test]
+fn a_matrix_fields_section_5_count_is_not_repaired() {
+    let mut bytes = read("tests/fixtures/matrix_reshape_16x31.grib2");
+    let s5 = 143;
+    assert_eq!(bytes[s5 + 4], 5);
+    assert_eq!(u16::from_be_bytes([bytes[s5 + 9], bytes[s5 + 10]]), 1);
+    bytes[s5 + 5..s5 + 9].copy_from_slice(&495u32.to_be_bytes());
+    let reader = Grib2Reader::from_bytes(bytes.clone()).expect("opens");
+    assert_eq!(reader.message(0).expect("entry").drs().num_data_points, 495);
+    assert!(reader.findings().is_empty(), "{:#?}", reader.findings());
+    let found = Grib2Reader::validate(bytes).expect("in memory");
+    assert!(
+        found.iter().all(|f| f.rule().id() != "grib2.data.count"),
+        "{found:#?}"
+    );
+}
+
 /// A repeat that reaches §8 before its §6 is refused at §8, the four octets
 /// `7777`, and not at the byte after the message. Its `message_index` is
 /// the entry field 2 would have been, 1, as the normal open's error says
@@ -725,7 +872,8 @@ fn a_refusal_names_the_rule_its_fatal_finding_cites() {
 /// decodes without a refusal gives no `fatal` finding (#2004's acceptance),
 /// and every one it refuses gives at least one, which cites its rule. The
 /// fixtures the reader refuses are pinned, so a clean fixture that starts
-/// being refused fails here rather than being counted as broken.
+/// being refused fails here rather than being counted as broken, and so are
+/// the findings of the clean ones, by rule and count.
 ///
 /// The other crates' fixtures are read when they are there. A published
 /// `.crate` carries only this crate's own, so there the sweep is of those;
@@ -756,6 +904,7 @@ fn every_committed_fixture_that_decodes_gives_no_fatal_finding() {
     }
     let mut clean = 0;
     let mut refused = Vec::new();
+    let mut noted = Vec::new();
     for &dir in &dirs {
         let Ok(entries) = std::fs::read_dir(dir) else {
             panic!("{dir} is not readable");
@@ -788,6 +937,11 @@ fn every_committed_fixture_that_decodes_gives_no_fatal_finding() {
             if decodes {
                 clean += 1;
                 assert!(fatal.is_empty(), "{name}: {fatal:#?}");
+                let file = path.file_name().expect("file").to_string_lossy();
+                let kinds = rule_counts(&found);
+                if !kinds.is_empty() {
+                    noted.push((format!("{dir}/{file}"), kinds));
+                }
             } else {
                 assert!(
                     !fatal.is_empty(),
@@ -810,7 +964,116 @@ fn every_committed_fixture_that_decodes_gives_no_fatal_finding() {
         .filter(|f| dirs.iter().any(|d| f.starts_with(&format!("{d}/"))))
         .collect();
     assert_eq!(refused, pinned);
+    // And what the clean ones give that is not fatal, so that a check which
+    // starts or stops repairing or naming something on a valid file fails
+    // here (#2272).
+    noted.sort();
+    let pinned: Vec<(String, Vec<(String, usize)>)> = CLEAN_FIXTURE_FINDINGS
+        .iter()
+        .filter(|(f, _)| dirs.iter().any(|d| f.starts_with(&format!("{d}/"))))
+        .map(|(f, kinds)| {
+            let kinds = kinds.iter().map(|&(r, n)| (r.to_string(), n)).collect();
+            ((*f).to_string(), kinds)
+        })
+        .collect();
+    assert_eq!(noted, pinned);
 }
+
+/// How many findings of each rule `found` holds, by rule.
+fn rule_counts(found: &[Finding]) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for f in found {
+        match out.iter_mut().find(|(r, _)| r == f.rule().id()) {
+            Some((_, n)) => *n += 1,
+            None => out.push((f.rule().id().to_string(), 1)),
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The findings of each committed fixture that decodes, by rule, for every
+/// such fixture that has any, sorted as the directory walk names them. None
+/// is `fatal`. The spectral fixtures were built for their count repairs, the
+/// two local templates are numbers Code Table 5.0 reserves, and the
+/// validator fixtures each break the rule they are named for.
+const CLEAN_FIXTURE_FINDINGS: &[(&str, &[(&str, usize)])] = &[
+    (
+        "../../extension/src/test/fixtures/spectral_simple_t383.grib2",
+        &[("grib2.data.count", 1)],
+    ),
+    (
+        "tests/fixtures/jpeg2000_local_40000.grib2",
+        &[("grib2.template.number", 1)],
+    ),
+    (
+        "tests/fixtures/png_local_40010.grib2",
+        &[("grib2.template.number", 1)],
+    ),
+    (
+        "tests/fixtures/spectral_complex_t63_data_long.grib2",
+        &[("grib2.data.count", 1)],
+    ),
+    (
+        "tests/fixtures/spectral_complex_t63_points_100.grib2",
+        &[("grib2.data.count", 1)],
+    ),
+    (
+        "tests/fixtures/spectral_complex_t63_ts_100.grib2",
+        &[("grib2.data.count", 1)],
+    ),
+    (
+        "tests/fixtures/spectral_complex_t63_values_100.grib2",
+        &[("grib2.data.count", 1)],
+    ),
+    (
+        "tests/fixtures/spectral_complex_t63_values_9999.grib2",
+        &[("grib2.data.count", 1)],
+    ),
+    (
+        "tests/fixtures/spectral_simple_t383.grib2",
+        &[("grib2.data.count", 1)],
+    ),
+    (
+        "tests/fixtures/spectral_simple_t63_data_long.grib2",
+        &[("grib2.data.count", 1)],
+    ),
+    (
+        "tests/fixtures/spectral_simple_t63_values_100.grib2",
+        &[("grib2.data.count", 1)],
+    ),
+    (
+        "tests/validator_fixtures/data_section_over_end.grib2",
+        &[("grib2.section.length", 1)],
+    ),
+    (
+        "tests/validator_fixtures/edition_3.grib2",
+        &[
+            ("fieldglass.grib2.outside-message", 1),
+            ("grib2.message.edition", 1),
+        ],
+    ),
+    (
+        "tests/validator_fixtures/outside_message.grib2",
+        &[("fieldglass.grib2.outside-message", 2)],
+    ),
+    (
+        "tests/validator_fixtures/templates_reserved.grib2",
+        &[("grib2.template.number", 3)],
+    ),
+    (
+        "tests/validator_fixtures/validation_budget_decoded.grib2",
+        &[("fieldglass.grib2.validation-budget", 1)],
+    ),
+    (
+        "tests/validator_fixtures/values_count_bitmap.grib2",
+        &[("grib2.data.count", 1)],
+    ),
+    (
+        "tests/validator_fixtures/values_count_no_bitmap.grib2",
+        &[("grib2.data.count", 1)],
+    ),
+];
 
 /// The first message of `bytes` when `bytes` is that message repeated, and
 /// otherwise all of `bytes`.
@@ -833,8 +1096,9 @@ fn first_of_copies(bytes: &[u8]) -> &[u8] {
 /// them, sorted.
 const REFUSED_FIXTURES: &[&str] = &[
     // Its decoy section 0 is skipped only by a session, which starts the
-    // reader where detection found the message (#2265); a reader handed the
-    // whole file stops at the decoy.
+    // reader where detection found the message (#2265), and by
+    // `validate_starting_at` from there (#2326); `validate`, which reads
+    // from byte 0, stops at the decoy.
     "../fieldglass/tests/fixtures/decoy_then_grib2.grib2",
     "../fieldglass/tests/fixtures/error_classes.grib2",
     "tests/fixtures/healpix_n4_ring_refused.grib2",
@@ -1291,4 +1555,46 @@ fn every_rule_has_a_fixture() {
     ];
     let ids: Vec<&str> = RULES.iter().map(|r| r.id()).collect();
     assert_eq!(ids, covered);
+}
+
+/// `validate_starting_at` reads from its start (#2326): 5 bytes of junk, a
+/// 16-byte section 0 stating 12 bytes, and a whole message, as the
+/// `fieldglass` crate's `decoy_then_grib2.grib2` holds them. Built here, so
+/// the test reads only this crate's own fixtures. From byte 0 the decoy is
+/// refused, and from byte 21, where the whole message starts, the file reads
+/// as that message alone does, with the 21 bytes before it one finding for
+/// bytes outside any message.
+#[test]
+fn validate_starting_at_does_not_read_what_is_before_its_start() {
+    let message = read("tests/fixtures/complex_regular_latlon.grib2");
+    let decoy = [&b"GRIB\0\0\0\x02"[..], &12u64.to_be_bytes()].concat();
+    let file = [&b"\0junk"[..], &decoy, &message].concat();
+    assert_eq!(file.len(), 21 + message.len());
+    let at_0 = Grib2Reader::validate(file.clone()).expect("in memory");
+    let decoy = one(&at_0, "grib2.message.length");
+    assert_eq!(severity(decoy), "fatal");
+    assert_eq!(
+        at_0,
+        Grib2Reader::validate_starting_at(file.clone(), 0).expect("in memory")
+    );
+
+    let past = Grib2Reader::validate_starting_at(file.clone(), 21).expect("in memory");
+    let outside = one(&past, "fieldglass.grib2.outside-message");
+    assert_eq!(outside.location().byte_offset, Some(0));
+    assert_eq!(outside.byte_length(), Some(21));
+    let bare = Grib2Reader::validate(message).expect("in memory");
+    assert!(bare.is_empty(), "{bare:#?}");
+    assert_eq!(past.len(), 1, "{past:#?}");
+
+    // A start inside the decoy still reads the decoy's bytes after it as
+    // outside any message, and a start past the end finds nothing but them.
+    let inside = Grib2Reader::validate_starting_at(file.clone(), 6).expect("in memory");
+    assert_eq!(inside, past);
+    let len = file.len() as u64;
+    for start in [len, len + 1, u64::MAX] {
+        let none = Grib2Reader::validate_starting_at(file.clone(), start).expect("in memory");
+        let outside = one(&none, "fieldglass.grib2.outside-message");
+        assert_eq!(outside.byte_length(), Some(len), "{start}");
+        assert_eq!(none.len(), 1, "{none:#?}");
+    }
 }

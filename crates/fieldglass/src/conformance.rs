@@ -2634,6 +2634,11 @@ pub fn cases() -> Vec<Case> {
 /// in its findings. Built by `tools/build_decoy_section_0_fixtures.py`.
 /// The BUFR cases are `bufr/decoy_section_0/*`, the GRIB ones
 /// `decoy_section_0/{grib1,grib2}/*`.
+///
+/// Each GRIB file is validated as GRIB2 as well (#2326). The GRIB2 one
+/// reads from where its session reads, so it gives the session's findings
+/// and nothing `fatal`. The GRIB1 one is read from byte 0, as a file
+/// detection opens as another format is, and lists no repair.
 fn decoy_cases() -> Vec<Case> {
     let mut out = Vec::new();
     for (tag, file) in [
@@ -2668,6 +2673,7 @@ fn decoy_cases() -> Vec<Case> {
                     ..Args::default()
                 },
             );
+            push("validate", Op::ValidateGrib2, Args::default());
         }
     }
     out
