@@ -2533,11 +2533,14 @@ fn budget_finding(
         msg.data_location(),
         format!(
             "validation stopped decoding values at this field: the fields before it count \
-             {spent} points and it counts {stated} more, past the {budget} points one \
-             validation of this file decodes (64 for each byte of the file, and at least \
-             {MAX_GRID_POINTS}). The values of this field and of the {after} {fields} \
-             after it are not decoded; every message's sections were read and checked \
-             before any field was decoded"
+             {spent} and it counts {stated} more, past the budget of {budget} one \
+             validation of this file has (64 for each byte of the file, and at least \
+             {MAX_GRID_POINTS}). A field counts at its points, or, when it is checked \
+             without its values, at what that check reads instead: its groups in complex \
+             packing, and nothing when it is constant; never at fewer than the rows of its \
+             grid's list. The values of this field and of the {after} {fields} after it \
+             are not decoded; every message's sections were read and checked before any \
+             field was decoded"
         ),
     )
     .with_byte_length(msg.ds_range.len)

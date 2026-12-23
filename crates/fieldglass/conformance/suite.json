@@ -71408,7 +71408,7 @@
             "template": "5.2",
             "variable": null
           },
-          "message": "validation stopped decoding values at this field: the fields before it count 67108864 points and it counts 67108864 more, past the 67108864 points one validation of this file decodes (64 for each byte of the file, and at least 67108864). The values of this field and of the 0 fields after it are not decoded; every message's sections were read and checked before any field was decoded",
+          "message": "validation stopped decoding values at this field: the fields before it count 67108864 and it counts 67108864 more, past the budget of 67108864 one validation of this file has (64 for each byte of the file, and at least 67108864). A field counts at its points, or, when it is checked without its values, at what that check reads instead: its groups in complex packing, and nothing when it is constant; never at fewer than the rows of its grid's list. The values of this field and of the 0 fields after it are not decoded; every message's sections were read and checked before any field was decoded",
           "object": null,
           "rule": "fieldglass.grib2.validation-budget",
           "severity": "repaired",
