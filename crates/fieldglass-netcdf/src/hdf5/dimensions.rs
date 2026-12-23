@@ -1229,21 +1229,34 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
         // object's size is a malformed ID, refused rather than read short or
         // past (#1557), as libhdf5 refuses it ("Expected global heap object
         // size does not match").
-        let object = collections.locate_id(
-            source,
-            &id,
-            probe.length_size,
-            id.len().checked_mul(u64::from(reference.size)),
-            &AXIS_ID,
-        )?;
-        // Only the first reference is read below, so this read is not what
-        // the cap guards. It stays so a global-heap object past 16 MiB is
-        // refused as too large wherever it is named (ADR-0016 decision 5).
-        object.checked_size()?;
-        // netCDF-4 attaches exactly one scale per axis; take the first
-        // reference, and read only that: many variables may name one large
-        // object, and each would read all of it (#1569).
-        let referenced = read_uint_le(&object.read_prefix(source, o)?, 0, o)?;
+        let mut first_reference = || -> Result<u64, FieldglassError> {
+            let object = collections.locate_id(
+                source,
+                &id,
+                probe.length_size,
+                id.len().checked_mul(u64::from(reference.size)),
+                &AXIS_ID,
+            )?;
+            // Only the first reference is read below, so this read is not
+            // what the cap guards. It stays so a global-heap object past 16
+            // MiB is refused as too large wherever it is named (ADR-0016
+            // decision 5).
+            object.checked_size()?;
+            // netCDF-4 attaches exactly one scale per axis; take the first
+            // reference, and read only that: many variables may name one
+            // large object, and each would read all of it (#1569).
+            read_uint_le(&object.read_prefix(source, o)?, 0, o)
+        };
+        let referenced = match first_reference() {
+            Ok(referenced) => referenced,
+            // A collection in a newer version is held as a reference to a
+            // scale in one is, so damage on another axis still wins.
+            Err(e @ FieldglassError::UnsupportedSection(_)) => {
+                not_read.get_or_insert(e);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         if let Some(name) = scales.names.get(&referenced) {
             names.push(name.clone());
             continue;

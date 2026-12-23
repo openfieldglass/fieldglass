@@ -186,8 +186,9 @@ fn a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged() {
     }
 }
 
-/// A list that names a scale in a newer version on one axis and is damaged
-/// on another is damage, whichever axis comes first (#2291). So is a
+/// A list that names a scale in a newer version on one axis, or is held in a
+/// collection of a newer version there, and is damaged on another is damage,
+/// whichever axis comes first (#2291). So is a
 /// reference to a dataset whose `CLASS` was read and is not a scale, though
 /// another of its attributes is in a newer version and its name unread: an
 /// object holds one `CLASS`, so the one read decides.
@@ -200,7 +201,10 @@ fn a_damaged_list_is_not_called_newer_for_what_it_also_names() {
     // attribute message (version 1) is at 6448: version 4 is not split, so
     // its name is not read.
     type Patch = (usize, u8, u8);
-    let rows: [(&[Patch], &str); 4] = [
+    let rows: [(&[Patch], &str); 5] = [
+        // The one global-heap collection, at 2160, in version 2 (newer), and
+        // `v`'s second heap ID, at 1776 + 16, counting no reference.
+        (&[(2160 + 4, 1, 2), (1792, 1, 0)], DAMAGED_NOTE),
         // `y` newer, `x` not a scale.
         (&[(1456, 0x11, 0x61), (6424, b'D', b'X')], DAMAGED_NOTE),
         // The other order: `y` not a scale, `x` newer.
