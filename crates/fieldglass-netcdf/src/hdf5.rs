@@ -109,6 +109,7 @@ pub(crate) mod group;
 pub(crate) mod heap;
 pub(crate) mod layout;
 pub(crate) mod object_header;
+pub(crate) mod shared;
 pub(crate) mod source;
 pub(crate) mod values;
 
@@ -628,6 +629,24 @@ pub(crate) fn btree_k<S: ByteSource + ?Sized>(
         .btree_k(source, || read_btree_k(source, probe))
 }
 
+/// The address of the superblock extension's object header, or `None` when
+/// the file has none: a version-0 or -1 superblock never does, and a version-2
+/// or -3 one states an undefined address.
+pub(crate) fn superblock_extension<S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+) -> Result<Option<u64>, FieldglassError> {
+    if !matches!(probe.superblock_version, 2 | 3) {
+        return Ok(None);
+    }
+    // Twelve fixed bytes, the base address, then the superblock extension's
+    // address.
+    let o = probe.offset_size;
+    let field = source::read_at(source, 12 + u64::from(o), usize::from(o))?;
+    let extension = object_header::read_uint_le(&field, 0, usize::from(o))?;
+    Ok((!object_header::is_undefined_address(extension, o)).then_some(extension))
+}
+
 fn read_btree_k<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
@@ -650,14 +669,9 @@ fn read_btree_k<S: ByteSource + ?Sized>(
             }
         }
         2 | 3 => {
-            // Twelve fixed bytes, the base address, then the superblock
-            // extension's address.
-            let o = probe.offset_size;
-            let field = source::read_at(source, 12 + u64::from(o), usize::from(o))?;
-            let extension = object_header::read_uint_le(&field, 0, usize::from(o))?;
-            if object_header::is_undefined_address(extension, o) {
+            let Some(extension) = superblock_extension(source, probe)? else {
                 return Ok(BtreeK::default());
-            }
+            };
             let header = probe.header(source, extension)?;
             let Some(message) = header.messages.iter().find(|m| m.msg_type == MSG_BTREE_K) else {
                 return Ok(BtreeK::default());
