@@ -11,9 +11,9 @@ use crate::ds::{
     jpeg2000_prefix_level, parse_data_section_body, undo_second_order_boustrophedonic,
 };
 use crate::gds::{
-    GDS_SECTION_NUMBER, GridDefinitionSection, GridTemplate, HealpixTemplate, SCAN_ALTERNATE_ROWS,
-    SCAN_J_CONSECUTIVE, UnstructuredTemplate, parse_grid_definition_with_header,
-    undo_alternate_reduced_rows, undo_alternate_rows,
+    GDS_SECTION_NUMBER, GridDefinitionSection, GridTemplate, HealpixTemplate, ListChecks,
+    SCAN_ALTERNATE_ROWS, SCAN_J_CONSECUTIVE, UnstructuredTemplate,
+    parse_grid_definition_with_header, undo_alternate_reduced_rows, undo_alternate_rows,
 };
 use crate::ids::{IDS_SECTION_NUMBER, IdentificationSection, parse_identification_with_header};
 use crate::is::{
@@ -39,6 +39,7 @@ use fieldglass_core::{
     StoredRuns, SynthesizedField,
 };
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 /// Hard cap on `ni · nj` for `decode_message_values`.
@@ -383,6 +384,30 @@ enum Fill {
     ForChecks,
 }
 
+/// [`GridDefinitionSection::list_checks`] for the §3 last asked about, so
+/// that the fields sharing one §3, which hold the same `Arc` and follow one
+/// another, walk its list once between them (#2312).
+#[derive(Default)]
+struct SharedLists {
+    last: RefCell<Option<(Arc<GridDefinitionSection>, Option<ListChecks>)>>,
+}
+
+impl SharedLists {
+    /// The list checks of `gds`, walked only when it is not the §3 asked
+    /// about last.
+    fn of(&self, gds: &Arc<GridDefinitionSection>) -> Option<ListChecks> {
+        let mut last = self.last.borrow_mut();
+        if let Some((seen, checks)) = last.as_ref()
+            && Arc::ptr_eq(seen, gds)
+        {
+            return *checks;
+        }
+        let checks = gds.list_checks();
+        *last = Some((Arc::clone(gds), checks));
+        checks
+    }
+}
+
 /// What [`Grib2Reader::values_or_constant`] made of a field.
 #[derive(Debug)]
 enum Checked {
@@ -649,11 +674,13 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// points a byte, well inside the budget's 64. One that §6 indicator 254
     /// reuses from an earlier field is not, so a field with a reused bit map
     /// counts at its points like any other. So does any field count at least
-    /// at the rows of its grid's list of points per row, which every check of
-    /// a reduced grid walks and which a §3 shared by repeated fields does not
-    /// pay for. Those are all the walks a check makes over bytes that are not
-    /// the field's own: §2 and §4's coordinate values are not read, and no
-    /// other grid template's checks depend on its size. So a file of mostly
+    /// at the rows of its grid's list of points per row, which a §3 shared by
+    /// repeated fields does not pay for. The checks walk that list once for
+    /// each §3, however many fields share it (#2312), so for every field but
+    /// the first the count is a guard rather than work done. A reused bit map
+    /// and that list are all a check reads that is not the field's own: §2
+    /// and §4's coordinate values are not read, and no other grid template's
+    /// checks depend on its size. So a file of mostly
     /// constant or complex-packed fields, as NCEP writes a forecast of one
     /// parameter, is validated whole, while a file of many fields that do
     /// decode, or of complex fields that state as many groups as points, can
@@ -721,6 +748,7 @@ impl<S: ByteSource> Grib2Reader<S> {
         let mut spent: u64 = 0;
         let mut stopped = false;
         let count = reader.messages.len();
+        let lists = SharedLists::default();
         // Stop the decodes at entry `index`, which would count `more`.
         let stop = |index: usize, spent: u64, more: u64| {
             let msg = &reader.messages[index];
@@ -750,9 +778,10 @@ impl<S: ByteSource> Grib2Reader<S> {
             // filling in its values, so it counts at nothing for them, and a
             // complex one whose groups hold at its groups, which its check
             // steps through (#2314), unless its bit map is another field's.
-            // Every field's checks walk its grid's list of points per row,
-            // which a §3 shared by repeated fields does not pay for, so a
-            // field counts at its rows at least.
+            // A field counts at its grid's list's rows at least, which a §3
+            // shared by repeated fields does not pay for. Their checks walk
+            // the list once, the first field's (`SharedLists`, #2312), so for
+            // the others this is a guard.
             let points = if reader.is_constant_grid_field(index) && !msg.reuses_a_bitmap() {
                 0
             } else {
@@ -775,7 +804,7 @@ impl<S: ByteSource> Grib2Reader<S> {
                 }
                 continue;
             }
-            let spend = match reader.decode_any(index, fill) {
+            let spend = match reader.decode_any(index, fill, &lists) {
                 Ok(Decoded::Values(decoded)) => stated.max(decoded),
                 Ok(Decoded::WithoutValues) => checked,
                 // A complex field whose groups do not hold, decoded for its
@@ -785,14 +814,16 @@ impl<S: ByteSource> Grib2Reader<S> {
                     stop(index, spent, stated);
                     continue;
                 }
-                Ok(Decoded::NeedsValues) => match reader.values_or_constant(index, Fill::Always) {
-                    Ok(Checked::Values(values)) => stated.max(values.len() as u64),
-                    Ok(_) => stated,
-                    Err(e) => {
-                        refused(e)?;
-                        stated
+                Ok(Decoded::NeedsValues) => {
+                    match reader.values_or_constant(index, Fill::Always, &lists) {
+                        Ok(Checked::Values(values)) => stated.max(values.len() as u64),
+                        Ok(_) => stated,
+                        Err(e) => {
+                            refused(e)?;
+                            stated
+                        }
                     }
-                },
+                }
                 Err(e) => {
                     refused(e)?;
                     stated
@@ -824,7 +855,12 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// decode and not its values. How many values it decoded to:
     /// coefficients, or cells of the matrix, or points, none for a constant
     /// field.
-    fn decode_any(&self, index: usize, fill: Fill) -> Result<Decoded, FieldglassError> {
+    fn decode_any(
+        &self,
+        index: usize,
+        fill: Fill,
+        lists: &SharedLists,
+    ) -> Result<Decoded, FieldglassError> {
         self.placement_check(index)?;
         let len = if self.messages[index].gds.spherical_harmonic().is_some() {
             self.decode_spectral_message(index)?.coefficients.len()
@@ -837,7 +873,7 @@ impl<S: ByteSource> Grib2Reader<S> {
         {
             self.decode_matrix_message(index)?.values.len()
         } else {
-            match self.values_or_constant(index, fill)? {
+            match self.values_or_constant(index, fill, lists)? {
                 Checked::Values(values) => values.len(),
                 Checked::WithoutValues => return Ok(Decoded::WithoutValues),
                 Checked::NeedsValues => return Ok(Decoded::NeedsValues),
@@ -989,7 +1025,7 @@ impl<S: ByteSource> Grib2Reader<S> {
         &self,
         message_index: usize,
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
-        match self.values_or_constant(message_index, Fill::Always)? {
+        match self.values_or_constant(message_index, Fill::Always, &SharedLists::default())? {
             Checked::Values(values) => Ok(values),
             Checked::WithoutValues | Checked::NeedsValues => {
                 unreachable!("`Fill::Always` decodes the values of every field")
@@ -1004,10 +1040,13 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// [`Checked::WithoutValues`] for such a field, whose every check passed
     /// and whose values were not filled in, and [`Checked::NeedsValues`] for
     /// a complex field whose groups do not hold, whose decode did not run.
+    /// The checks of a reduced grid's list are asked of `lists`, so that
+    /// fields sharing a §3 walk it once.
     fn values_or_constant(
         &self,
         message_index: usize,
         fill: Fill,
+        lists: &SharedLists,
     ) -> Result<Checked, FieldglassError> {
         let msg = self
             .messages
@@ -1035,6 +1074,10 @@ impl<S: ByteSource> Grib2Reader<S> {
             ));
         }
 
+        // A reduced grid's list, walked once for the fields that share its
+        // §3 when they share `lists`, as `validate`'s do.
+        let list = lists.of(&msg.gds);
+
         // How many values the grid layout says the message holds. Rasters get
         // it from `ni × nj`; HEALPix has no raster shape but states `Nside`,
         // and `12·Nside²` is the same fact by a different route. Either way it
@@ -1060,19 +1103,21 @@ impl<S: ByteSource> Grib2Reader<S> {
             // the storage layout; widening to that raster happens in
             // `decode_message_raster` below, which is the one boundary that
             // does it, in both format crates (#543).
-            _ if msg.gds.points_per_row().is_some() => {
-                let pl = msg.gds.points_per_row().expect("just matched");
-                let stored = pl.iter().map(|&n| n as usize).sum::<usize>();
+            _ if list.is_some() => {
+                let list = list.expect("just matched");
+                let rows = msg.gds.points_per_row().map_or(0, <[u32]>::len);
+                // Past `usize`, which only a 32-bit platform reaches, is past
+                // the cap.
+                let stored = usize::try_from(list.stored).unwrap_or(usize::MAX);
                 // The raster is what a consumer allocates after expanding, and
                 // it can be far larger than the stored field: one wide row
                 // among a million narrow ones is a small file describing a
                 // 10^14-point rectangle. Cap it here, where the shape is known,
                 // rather than at the allocation.
-                let width = fieldglass_core::reduced_raster_width(pl) as usize;
-                let raster = width.checked_mul(pl.len()).ok_or_else(|| {
+                let width = list.width as usize;
+                let raster = width.checked_mul(rows).ok_or_else(|| {
                     FieldglassError::Parse(format!(
-                        "reduced grid raster {width}×{} overflows usize",
-                        pl.len()
+                        "reduced grid raster {width}×{rows} overflows usize"
                     ))
                     .at(msg.grid_location())
                     .citing(&rules::POINT_LIMIT)
@@ -1087,7 +1132,7 @@ impl<S: ByteSource> Grib2Reader<S> {
                 }
                 // No single column count: the rows are of differing width, so
                 // the boustrophedonic undo below has nothing uniform to act on.
-                (format!("reduced grid of {} rows", pl.len()), stored, None)
+                (format!("reduced grid of {rows} rows"), stored, None)
             }
             _ => {
                 // A count coded missing is named as what it is, never as the
@@ -1133,7 +1178,7 @@ impl<S: ByteSource> Grib2Reader<S> {
         // valid and this build cannot decode
         // it yet (#1773), so it says that rather than calling the message
         // malformed (#1967).
-        if msg.gds.lists_full_circles_over_part_of_one() {
+        if list.is_some_and(|l| l.full_circles_over_part_of_one) {
             return Err(FieldglassError::UnsupportedSection(format!(
                 "the {:?} grid covers only part of a circle of latitude, and this build \
                  cannot yet decode a reduced grid that does when its list counts each full \
@@ -2453,8 +2498,9 @@ fn complex_groups(msg: &Grib2Message) -> Option<u32> {
     }
 }
 
-/// The rows of the list of points per row a field's grid states, which
-/// every check of the field walks: none for a grid without one.
+/// The rows of the list of points per row a field's grid states, the least
+/// [`Grib2Reader::validate`] counts the field at: none for a grid without
+/// one.
 fn listed_rows(msg: &Grib2Message) -> u64 {
     msg.gds.points_per_row().map_or(0, |pl| pl.len() as u64)
 }
@@ -3833,9 +3879,35 @@ mod budget_tests {
         m
     }
 
+    /// A reduced grid is capped at the raster its rows expand into, its widest
+    /// row by its rows, not at the points it stores: 1,100 rows of 1 point and
+    /// one of 65,535 store 66,635 and expand to 72,154,035, past the cap of
+    /// 67,108,864, so the field is refused, constant though it is. Its list's
+    /// width is one of the checks [`super::SharedLists`] keeps for a §3.
+    #[test]
+    fn a_reduced_grid_past_the_cap_as_a_raster_is_refused() {
+        let mut file = reduced_constant_fields(1, 1101, 1);
+        // §3 at 37, its number of points at octets 7-10 and its list from
+        // octet 73; §5 at 2,345, its number of values at octets 6-9.
+        let stored = 1100 + 65_535u32;
+        file[43..47].copy_from_slice(&stored.to_be_bytes());
+        file[109 + 2 * 1100..109 + 2 * 1101].copy_from_slice(&u16::MAX.to_be_bytes());
+        assert_eq!(file[2345 + 4], 5);
+        file[2350..2354].copy_from_slice(&stored.to_be_bytes());
+        let found = Grib2Reader::validate(file).expect("in memory");
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].rule().id(), "fieldglass.grib2.point-limit");
+        assert!(
+            found[0].message().contains("raster of 72154035 points"),
+            "{}",
+            found[0].message()
+        );
+    }
+
     /// Every field counts at least at the rows of its grid's list of points
-    /// per row, which its checks walk whether or not it is constant, and
-    /// which a §3 shared by repeated fields does not pay for (#2267). Six
+    /// per row, whether or not it is constant, which a §3 shared by repeated
+    /// fields does not pay for (#2267). The checks walk the list once for
+    /// all of them (#2312), and the count stays as a guard. Six
     /// constant fields of 500 rows of 4 points count at 500 each, so a budget
     /// of 1,200 stops at the third. Counted at nothing they never would, and
     /// counted at their 2,000 points the first would not fit.
@@ -3857,6 +3929,108 @@ mod budget_tests {
         assert!(Grib2Reader::validate(file).expect("in memory").is_empty());
     }
 
+    /// The fields that share one §3 walk its list of points per row once
+    /// between them, not once each (#2312): six fields over one §3 of 500
+    /// rows are one walk, the same fields in two messages are two, and they
+    /// give the same findings as before. A session decoding a field asks for
+    /// its own.
+    #[test]
+    fn fields_that_share_a_section_3_walk_its_list_once() {
+        use crate::gds::LIST_WALKS;
+        let walks = |run: &dyn Fn()| {
+            LIST_WALKS.with(|n| n.set(0));
+            run();
+            LIST_WALKS.with(std::cell::Cell::get)
+        };
+        let one = reduced_constant_fields(6, 500, 4);
+        let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
+        assert!(std::sync::Arc::ptr_eq(
+            &reader.messages[0].gds,
+            &reader.messages[5].gds
+        ));
+        let validate = |file: &[u8]| Grib2Reader::validate(file.to_vec()).expect("in memory");
+        assert_eq!(walks(&|| assert!(validate(&one).is_empty())), 1);
+        let two = [one.clone(), one.clone()].concat();
+        assert_eq!(walks(&|| assert!(validate(&two).is_empty())), 2);
+        // The guard still counts each field at its rows.
+        assert_eq!(stops(one.clone(), 1200), [Some(2)]);
+        assert_eq!(
+            walks(&|| {
+                reader.decode_message_values(0).expect("decodes");
+                reader.decode_message_values(1).expect("decodes");
+            }),
+            2
+        );
+        // An area cut whose list counts full circles, which this build
+        // refuses as unsupported, is walked once too: its check is the
+        // costliest walk of a list.
+        let cut = sub_area_constant_fields(6, 500, 4);
+        let reader = Grib2Reader::from_bytes(cut.clone()).expect("opens");
+        let list = reader.messages[0].gds.list_checks().expect("a list");
+        assert!(list.full_circles_over_part_of_one);
+        assert!(matches!(
+            reader.decode_message_values(5),
+            Err(crate::FieldglassError::UnsupportedSection(_))
+        ));
+        assert_eq!(walks(&|| assert!(validate(&cut).is_empty())), 1);
+    }
+
+    /// A message of `fields` constant fields over one §3 of template 3.40,
+    /// a reduced Gaussian grid of `rows` rows from 0° to 90° east, whose
+    /// list counts the `per_row` points of each full circle (Code Table 3.11
+    /// code 1) and whose §3 counts the points inside the corners: the area
+    /// cut this build refuses as unsupported (#1773), and whose check walks
+    /// the list row by row (`reduced_gaussian_sub_area_points`).
+    fn sub_area_constant_fields(fields: usize, rows: u32, per_row: u16) -> Vec<u8> {
+        let p = include_bytes!("../tests/fixtures/reduced_latlon_10deg.grib2");
+        let pl = vec![u32::from(per_row); rows as usize];
+        let stored = fieldglass_core::reduced_gaussian_sub_area_points(0.0, 90.0, &pl, 1e-6)
+            .and_then(|n| u32::try_from(n).ok())
+            .expect("an area cut");
+        // §3 header, then template 3.40 from octet 15, then the list.
+        let mut g = Vec::new();
+        g.extend_from_slice(&(72 + 2 * rows).to_be_bytes());
+        g.extend_from_slice(&[3, 0]);
+        g.extend_from_slice(&stored.to_be_bytes());
+        g.push(2); // list octet size
+        g.push(1); // the list counts full circles
+        g.extend_from_slice(&40u16.to_be_bytes());
+        g.push(6); // a sphere of radius 6,371,229 m
+        g.extend_from_slice(&[0xFF; 15]); // its radius and axes, missing
+        g.extend_from_slice(&u32::MAX.to_be_bytes()); // Ni missing
+        g.extend_from_slice(&rows.to_be_bytes()); // Nj
+        g.extend_from_slice(&0u32.to_be_bytes()); // basic angle
+        g.extend_from_slice(&u32::MAX.to_be_bytes()); // its subdivisions
+        g.extend_from_slice(&89_000_000u32.to_be_bytes()); // La1
+        g.extend_from_slice(&0u32.to_be_bytes()); // Lo1
+        g.push(48); // resolution and component flags
+        g.extend_from_slice(&(0x8000_0000u32 | 89_000_000).to_be_bytes()); // La2
+        g.extend_from_slice(&90_000_000u32.to_be_bytes()); // Lo2
+        g.extend_from_slice(&u32::MAX.to_be_bytes()); // Di
+        g.extend_from_slice(&(rows / 2).to_be_bytes()); // N
+        g.push(0); // scanning mode
+        assert_eq!(g.len(), 72);
+        for _ in 0..rows {
+            g.extend_from_slice(&per_row.to_be_bytes());
+        }
+        // §0 and §1, then §4 to §7 of 0-bit simple packing with no bit map.
+        let mut drs = p[181..202].to_vec();
+        drs[5..9].copy_from_slice(&stored.to_be_bytes());
+        drs[19] = 0;
+        let mut m = p[..37].to_vec();
+        m.extend_from_slice(&g);
+        for _ in 0..fields {
+            m.extend_from_slice(&p[147..181]);
+            m.extend_from_slice(&drs);
+            m.extend_from_slice(&[0, 0, 0, 6, 6, 255]);
+            m.extend_from_slice(&[0, 0, 0, 5, 7]);
+        }
+        m.extend_from_slice(b"7777");
+        let total = m.len() as u64;
+        m[8..16].copy_from_slice(&total.to_be_bytes());
+        m
+    }
+
     /// A constant field gets every check its decode makes (#2267), the
     /// scanning-mode refusal after the values included: alternate rows (§3
     /// Flag Table 3.4 bit 4) with j-consecutive points (bit 3).
@@ -3866,13 +4040,17 @@ mod budget_tests {
         let mut one = include_bytes!("../tests/fixtures/rotated_latlon_surface.grib2").to_vec();
         let reader = Grib2Reader::from_bytes(one.clone()).expect("opens");
         assert!(matches!(
-            reader.values_or_constant(0, Fill::ForChecks),
+            reader.values_or_constant(0, Fill::ForChecks, &super::SharedLists::default()),
             Ok(super::Checked::WithoutValues)
         ));
         // §3 starts at 37; octet 72 is its scanning mode.
         one[37 + 71] = 0x30;
         let reader = Grib2Reader::from_bytes(one).expect("opens");
         assert!(reader.decode_message_values(0).is_err());
-        assert!(reader.values_or_constant(0, Fill::ForChecks).is_err());
+        assert!(
+            reader
+                .values_or_constant(0, Fill::ForChecks, &super::SharedLists::default())
+                .is_err()
+        );
     }
 }
