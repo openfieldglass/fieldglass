@@ -25,6 +25,7 @@
 use super::source::{ClaimedRanges, charge_metadata, read_at, within_file};
 use fieldglass_core::FieldglassError;
 use fieldglass_core::bytes::{ByteSource, checked_usize, read_head};
+use fieldglass_core::error::counted;
 use std::collections::VecDeque;
 
 /// Object-header continuation message (points at the next chunk of messages).
@@ -233,7 +234,8 @@ fn parse_v1<S: ByteSource + ?Sized>(
                 .filter(|&e| e <= run_len)
                 .ok_or_else(|| {
                     FieldglassError::Parse(format!(
-                        "v1 header message data ({data_size} bytes) overruns its chunk"
+                        "v1 header message data ({counted_a}) overruns its chunk",
+                        counted_a = counted(data_size, "byte")
                     ))
                 })?;
             refuse_unshareable(msg_type, flags)?;
@@ -410,7 +412,8 @@ fn parse_v2_run(
             .filter(|&e| e <= run_len)
             .ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "v2 header message data ({data_size} bytes) overruns its chunk"
+                    "v2 header message data ({counted_a}) overruns its chunk",
+                    counted_a = counted(data_size, "byte")
                 ))
             })?;
         refuse_unshareable(msg_type, flags)?;
@@ -666,8 +669,9 @@ fn slice(bytes: &[u8], at: usize, len: usize) -> Result<&[u8], FieldglassError> 
         .ok_or_else(|| FieldglassError::Parse("offset + length overflow".into()))?;
     bytes.get(at..end).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "read of {len} bytes at {at} runs past end of the {} bytes in hand",
-            bytes.len()
+            "read of {counted_a} at {at} runs past end of the {counted_b} in hand",
+            counted_a = counted(len, "byte"),
+            counted_b = counted(bytes.len(), "byte")
         ))
     })
 }

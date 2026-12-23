@@ -36,6 +36,7 @@ use crate::classic::NcType;
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::LeftOutCause;
 use fieldglass_core::bits::half_to_f64;
+use fieldglass_core::error::counted;
 
 /// Byte order of a numeric datatype.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -352,7 +353,8 @@ pub(crate) fn decode(body: &[u8]) -> Result<Datatype, FieldglassError> {
                 8 => NcType::Double,
                 other => {
                     return Err(FieldglassError::UnsupportedSection(format!(
-                        "HDF5 floating-point datatype of {other} bytes"
+                        "HDF5 floating-point datatype of {counted_a}",
+                        counted_a = counted(other, "byte")
                     )));
                 }
             };

@@ -33,6 +33,7 @@ use crate::spectral::{
 use fieldglass_core::bytes::{
     ByteRange, ByteSource, FileCursor, find_forward, read_at, read_exact, read_head,
 };
+use fieldglass_core::error::counted;
 use fieldglass_core::sht::SpectralTruncation;
 use fieldglass_core::{
     FieldglassError, FieldglassErrorLocation, Finding, GlobalGrid, GridGeometry, ReaderAction,
@@ -2739,9 +2740,18 @@ fn outside(from: u64, to: u64) -> Finding {
         ReaderAction::Ignored,
         FieldglassErrorLocation::default().at_offset(from),
         format!(
-            "{} bytes from byte {from} are not part of an edition-2 GRIB message and were not \
-             read",
-            to - from
+            "{counted_a} from byte {from} {verb_a} of an edition-2 GRIB message and {verb_b}",
+            counted_a = counted(to - from, "byte"),
+            verb_a = if to - from == 1 {
+                "is not part"
+            } else {
+                "are not part"
+            },
+            verb_b = if to - from == 1 {
+                "was not read"
+            } else {
+                "were not read"
+            }
         ),
     )
     .with_byte_length(to - from)
@@ -3419,9 +3429,9 @@ fn read_field<S: ByteSource + ?Sized>(
                 ReaderAction::ReadAsWritten,
                 FieldglassErrorLocation::section(DS_SECTION_NUMBER, ds_offset),
                 format!(
-                    "section 7 states {ds_len} octets, which run {} octets into section 8's \
+                    "section 7 states {ds_len} octets, which run {counted_a} into section 8's \
                      7777; the data are read as section 7 states",
-                    ds_end - end_section
+                    counted_a = counted(ds_end - end_section, "octet")
                 ),
             )
             .with_byte_length(4)

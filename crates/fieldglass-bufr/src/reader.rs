@@ -1,6 +1,7 @@
 //! [`BufrReader`]: the message scan, sections 0 to 3, the descriptor
 //! expansion, and section 4's subsets.
 
+use fieldglass_core::error::counted;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1167,8 +1168,8 @@ fn read_message<S: ByteSource + ?Sized>(
     let head = read_head(source, offset, SECTION_0_LEN)?;
     if head.len() < SECTION_0_LEN {
         message.refusal = Some(Refusal::malformed(format!(
-            "the source ends {} bytes after `BUFR`, inside section 0",
-            head.len() - 4
+            "the source ends {counted_a} after `BUFR`, inside section 0",
+            counted_a = counted(head.len() - 4, "byte")
         )));
         return Ok((message, resync));
     }
@@ -1194,7 +1195,15 @@ fn read_message<S: ByteSource + ?Sized>(
                 size - offset
             )
         } else {
-            format!("the {length} bytes section 0 states don't end in `7777`")
+            format!(
+                "the {counted_a} section 0 states {verb_a} in `7777`",
+                counted_a = counted(length, "byte"),
+                verb_a = if length == 1 {
+                    "doesn't end"
+                } else {
+                    "don't end"
+                }
+            )
         }));
     }
     let next = if ends_in_marker { end } else { resync };
@@ -1304,8 +1313,8 @@ fn read_sections<S: ByteSource + ?Sized>(
     }
     if cursor.remaining() != 0 {
         return Ok(Some(Refusal::malformed(format!(
-            "sections 0 to 5 add up to {} bytes less than the length section 0 states",
-            cursor.remaining()
+            "sections 0 to 5 add up to {counted_a} less than the length section 0 states",
+            counted_a = counted(cursor.remaining(), "byte")
         ))));
     }
     Ok(None)
@@ -1328,7 +1337,8 @@ fn section_length<S: ByteSource + ?Sized>(
     let len = u64::from(u24(cursor.peek_up_to(3)?));
     Ok(if len < min {
         Err(Refusal::malformed(format!(
-            "section {number} states a length of {len} bytes, shorter than its {min}"
+            "section {number} states a length of {counted_a}, shorter than its {min}",
+            counted_a = counted(len, "byte")
         )))
     } else if len > left {
         Err(Refusal::malformed(format!(

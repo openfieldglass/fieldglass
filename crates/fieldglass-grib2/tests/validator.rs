@@ -423,6 +423,31 @@ fn a_section_7_over_the_end_marker_is_read_as_written_and_named() {
     assert_eq!(range(f), dump_key(&d, 1, 0, 7, "section7Length"));
 }
 
+/// The repair counts the octets of the `7777` that section 7 runs into, in
+/// the singular for one.
+#[test]
+fn a_section_7_over_the_end_marker_counts_the_octets_it_runs_over() {
+    let good = fixture("data_section_over_end");
+    let d = dump("data_section_over_end");
+    let (at, _) = dump_key(&d, 1, 0, 7, "section7Length");
+    let at = at as usize;
+    let room = (good.len() - 4 - at) as u32;
+    for (over, octets) in [(1, "1 octet"), (2, "2 octets")] {
+        let mut bytes = good.clone();
+        let stated = room + over;
+        bytes[at..at + 4].copy_from_slice(&stated.to_be_bytes());
+        let reader = Grib2Reader::from_bytes(bytes).expect("opens");
+        let found = reader.findings();
+        assert_eq!(
+            one(&found, "grib2.section.length").message(),
+            format!(
+                "section 7 states {stated} octets, which run {octets} into section 8's \
+                 7777; the data are read as section 7 states"
+            )
+        );
+    }
+}
+
 #[test]
 fn bytes_outside_any_message_are_named_with_their_range() {
     let reader = Grib2Reader::from_bytes(fixture("outside_message")).expect("opens");

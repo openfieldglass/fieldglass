@@ -44,6 +44,7 @@
 //!   point.
 
 use fieldglass_core::bitmap::{count_present, unpack_bitmap};
+use fieldglass_core::error::counted;
 use fieldglass_core::unpacking::unpack_simple;
 use fieldglass_core::{FieldglassError, StoredRuns};
 
@@ -368,7 +369,8 @@ pub(crate) fn decode_matrix_of_values(
     })?;
     if section_len < sec_end {
         return Err(FieldglassError::Parse(format!(
-            "grid_simple_matrix secondary bitmaps ({sec_bytes} bytes) overrun the section"
+            "grid_simple_matrix secondary bitmaps ({counted_a}) overrun the section",
+            counted_a = counted(sec_bytes, "byte")
         )));
     }
     let secondary = unpack_bitmap(&bds[matrix.data_offset..sec_end], sec_count).ok_or_else(|| {

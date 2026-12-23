@@ -6,6 +6,7 @@
 //! - `n` of -128: nothing.
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 
 /// Decode one PackBits block to at most `limit` bytes.
 pub(super) fn decode(data: &[u8], limit: usize) -> Result<Vec<u8>, FieldglassError> {
@@ -28,7 +29,8 @@ pub(super) fn decode(data: &[u8], limit: usize) -> Result<Vec<u8>, FieldglassErr
         if literal {
             let bytes = data.get(at..at + run).ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "TIFF: a PackBits block ends inside a literal run of {run} bytes"
+                    "TIFF: a PackBits block ends inside a literal run of {counted_a}",
+                    counted_a = counted(run, "byte")
                 ))
             })?;
             out.extend_from_slice(bytes);

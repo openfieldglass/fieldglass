@@ -17,6 +17,7 @@
 use crate::drs::{MatrixSimplePackingTemplate, packing_scaling};
 use fieldglass_core::FieldglassError;
 use fieldglass_core::bitmap::{count_present, unpack_bitmap};
+use fieldglass_core::error::counted;
 use fieldglass_core::unpacking::unpack_simple;
 
 /// Decode the §7 payload of a template-5.1 `matrixBitmapsPresent = 1` message
@@ -79,8 +80,9 @@ pub(crate) fn decode_matrix_of_values(
     let sec_bytes = sec_count.div_ceil(8);
     if ds_payload.len() < sec_bytes {
         return Err(FieldglassError::Parse(format!(
-            "grid_simple_matrix secondary bitmaps ({sec_bytes} bytes) overrun the {}-byte §7",
-            ds_payload.len()
+            "grid_simple_matrix secondary bitmaps ({counted_a}) overrun the {}-byte §7",
+            ds_payload.len(),
+            counted_a = counted(sec_bytes, "byte")
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
