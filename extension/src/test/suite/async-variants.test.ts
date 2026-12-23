@@ -28,6 +28,9 @@ const MANY_STATIONS = () => Buffer.concat(Array.from({ length: 8000 }, () => BUF
 const TEMPERATURE = { descriptor: 12101, rank: 1 };
 const NBM = () =>
   fs.readFileSync(path.join(EXTENSION, "..", "crates", "fieldglass", "tests", "fixtures", "nbm_core_co_apcp.grib2"));
+/** ECMWF AIFS cloud cover, 1,038,240 points in CCSDS packing: a field whose validation decodes its values. */
+const CCSDS = () =>
+  fs.readFileSync(path.join(EXTENSION, "..", "crates", "fieldglass", "tests", "fixtures", "ecmwf_aifs_single_0p25_mcc.grib2"));
 
 /** The whole NBM field reprojected onto a world map: about a second. */
 const SLOW: RenderOptions = { projection: "mollweide", resampling: "bilinear", orientation: "north_up" } as RenderOptions;
@@ -280,10 +283,12 @@ suite("The *Async methods on the real addon (#1085)", function () {
     // A signal already aborted starts nothing.
     await assert.rejects(native.validateGrib2Async(broken, { signal: AbortSignal.abort("gone") }), (e: unknown) => e === "gone");
 
-    // NBM 20 times over: 20 fields of real data, far under the budget, so
-    // the whole file is decoded. An abort after 20 ms rejects with its
-    // reason once the validation has stopped at its next field.
-    const many = Buffer.concat(Array.from({ length: 20 }, () => NBM()));
+    // A CCSDS field 40 times over: 40 fields of real data, far under the
+    // budget, so the whole file is decoded. (NBM's complex fields are checked
+    // by their groups without their values, #2314, which takes too little
+    // time to abort.) An abort after 20 ms rejects with its reason once the
+    // validation has stopped at its next field.
+    const many = Buffer.concat(Array.from({ length: 40 }, () => CCSDS()));
     const whole = performance.now();
     const all = await native.validateGrib2Async(many);
     const wholeMs = performance.now() - whole;
@@ -296,7 +301,7 @@ suite("The *Async methods on the real addon (#1085)", function () {
     const { err } = await validating;
     const stoppedMs = performance.now() - start;
     assert.strictEqual(err, reason);
-    console.log(`      validateGrib2 of NBM x20: whole ${wholeMs.toFixed(0)} ms; aborted after 20 ms, rejected at ${stoppedMs.toFixed(0)} ms`);
+    console.log(`      validateGrib2 of CCSDS x40: whole ${wholeMs.toFixed(0)} ms; aborted after 20 ms, rejected at ${stoppedMs.toFixed(0)} ms`);
     assert.ok(stoppedMs < wholeMs / 2, `the validation stopped: rejected at ${stoppedMs} ms of ${wholeMs}`);
     assert.strictEqual(getEventListeners(controller.signal, "abort").length, 0, "no listener left");
   });
