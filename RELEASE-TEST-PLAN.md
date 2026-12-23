@@ -2577,6 +2577,13 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   file without the values and decoded whole, with the same findings, and
   `ds.rs` checks the group check against the decode on 20,000 crafted fields.
 
+- **#2312, a shared Section 3's list checked once when validating.** Library
+  only, like #2267: the extension does not validate. `reader.rs`'s
+  `budget_tests` count the walks of a reduced grid's list (one for six fields
+  over one Section 3, two for two messages, one for an area cut of a reduced
+  Gaussian grid), and the corpus sweep in `tests/validator.rs` pins every
+  committed file's findings.
+
 - **#1997, BUFR through `Session`, the Node addon and `@fieldglass/wasm/full`.**
   API only: the extension has no BUFR page yet (#1998), so a BUFR file still
   opens nowhere in VS Code. `crates/fieldglass/tests/bufr_session.rs` checks
