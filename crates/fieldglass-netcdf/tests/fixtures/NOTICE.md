@@ -668,6 +668,29 @@ variable (`false` for the compound and vlen ones) and the `time` /
 (`"compound"`, `"vlen"`, `"enum"`) where a plain variable reports its netCDF
 type name.
 
+## NetCDF-4 string-coordinate fixture (`netcdf4_string_coordinate.nc`)
+
+A small NetCDF-4 station file written with the canonical Unidata `netCDF4`
+library (netCDF4-python 1.7.4, netCDF-C 4.9.3, HDF5 1.14.6), the target for
+#2273. Built by `tools/build_netcdf4_string_coordinate_fixture.py` (run from
+the repo root; needs `netCDF4`). It rebuilds byte for byte.
+
+It carries `station(station)`, a variable-length string coordinate variable
+holding three station names; `x(x)`, a `float` coordinate variable of length
+4; and `v(station, x)`, a `float` data variable. `station` and `x` each have
+ten attributes besides the dimension-scale ones, the last a 5,000-byte
+`comment`, so their attributes are in dense storage with the comment a huge
+heap object. The reader's tests in `src/hdf5.rs` repoint a scale's `CLASS`
+record at that object to reach the heap-object cap.
+
+The reader declines a variable-length string dataset for its type. Before
+#2273 it then read `v`'s `DIMENSION_LIST` reference to `station` as damage.
+The sibling `netcdf4_string_coordinate.nc.oracle.json` is what netCDF4-python
+reads back: dimensions `station` (3) and `x` (4), and `v` on `station` and
+`x`. `crates/fieldglass/tests/damaged_dimension_list.rs` checks the same
+axes and lengths through `Session`, written out in the test rather than read
+from the JSON.
+
 ## NetCDF-4 nested-group fixture (`netcdf4_grouped.nc`)
 
 A small grouped NetCDF-4 file written with the canonical Unidata `netCDF4`
@@ -2110,3 +2133,44 @@ Message):
   the width of a shared message index's "Number of Messages" field unclear;
   libhdf5 (`H5SM__cache_table_deserialize`) reads 2 bytes, and so does
   Fieldglass. Only the index's heap address and message types are used.
+
+## Declined dimension-scale fixtures (`hdf5_shared_budget_declined.h5`, `hdf5_null_dataspace_scale.h5`, `hdf5_sohm_declined.h5`)
+
+Two small HDF5 files for the dimension scales the reader leaves out (#2273),
+written by h5py 3.16.0 (libhdf5 2.0.0, from the h5py wheel), earliest file
+format unless noted. Built by `tools/build_hdf5_declined_scale_fixtures.py`
+(run from the repo root under a memory limit; needs `h5py`). The first two
+rebuild byte for byte.
+
+- `hdf5_shared_budget_declined.h5`: the committed compound type `big_t` of 500
+  `<f8` members, as in `hdf5_shared_budget.h5`; `a0` to `a7`, variable-length
+  string datasets of length 2, each with 100 attributes `b000` to `b099` of
+  type `big_t` on the null dataspace; and `z`, a `<f4` 2 x 3 dataset of zeros
+  with `units = "m"` and one attribute `big` of type `big_t`. The reader leaves
+  the string datasets out for their type and reads only the attributes that
+  say whether each is a dimension scale, so their 24 MB of shared datatypes do
+  not spend the listing's budget for shared messages, and `z`'s `big` is read.
+  `tests/hdf5_shared_messages.rs` checks it. h5py reads all 800 attributes.
+- `hdf5_null_dataspace_scale.h5`: `y`, a dimension scale on the null
+  dataspace (`h5py.Empty("<f8")`, `make_scale`); `x`, a scale of `arange(5)`;
+  and `v`, a `<f4` 4 x 5 dataset of `arange(20)` with `y` attached to its
+  first axis and `x` to its second. libhdf5 accepts the attachment, and h5py
+  reads `v`'s dimensions back as `/y` and `/x`. netCDF-C 4.9.3
+  (netCDF4-python 1.7.4) crashes opening the file, so there is no netCDF
+  oracle. The reader declines the null dataspace, so `v` is on anonymous axes
+  with a note that a dimension was not read;
+  `crates/fieldglass/tests/damaged_dimension_list.rs` checks it through
+  `Session`.
+- `hdf5_sohm_declined.h5`: a file whose creation property list has one shared
+  object header message index, for attribute messages at a minimum size of 1
+  byte, set through ctypes into the libhdf5 h5py loaded, as for
+  `hdf5_sohm.h5`. `a0000` to `a0399` are variable-length string datasets of
+  length 2, each with `big`, 7,000 `<f8` ones, so all 400 share one 56 KB
+  attribute message in the shared message heap. `z` is a `<f4` 2 x 3 dataset
+  of zeros with `units = "m"` and `zbig`, 7,000 `<f8` minus ones. The reader
+  reads the shared message once for the datasets it leaves out, charged apart
+  from what `z` reads, so `z`'s attributes are all read;
+  `tests/hdf5_shared_messages.rs` and `src/hdf5/attribute.rs` check it. h5py
+  reads every attribute back. Object header timestamps are turned off, but
+  libhdf5 still writes them in the superblock extension's header, so a
+  rebuild differs in those four timestamps and that header's checksum.

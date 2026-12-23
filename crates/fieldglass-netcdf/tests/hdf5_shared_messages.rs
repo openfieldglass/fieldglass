@@ -369,3 +369,50 @@ fn shared_messages_are_held_to_one_budget_across_the_listing() {
     }
     assert_eq!(values_of(SHARED_BUDGET, &meta, "d7"), some([0.0, 1.0, 2.0]));
 }
+
+/// `hdf5_shared_budget_declined.h5`: eight string datasets, which the
+/// reader leaves out for their type, each with 100 attributes of the 30 KB
+/// committed type `big_t`, and `z` with `units` and one attribute `big` of
+/// it. See `tools/build_hdf5_declined_scale_fixtures.py`.
+const SHARED_BUDGET_DECLINED: &[u8] = include_bytes!("fixtures/hdf5_shared_budget_declined.h5");
+
+/// A dataset left out for its type has only the attributes that say whether
+/// it is a dimension scale read (#2273), so the messages its other
+/// attributes share are not read through, and do not spend the listing's
+/// budget for shared messages on what nothing shows: `z`'s `big` is read.
+#[test]
+fn a_declined_datasets_other_attributes_spend_no_shared_budget() {
+    let (meta, unread) = reader(SHARED_BUDGET_DECLINED)
+        .hdf5_metadata_with_unread()
+        .expect("resolves");
+    let left_out: Vec<&str> = meta.unsupported.iter().map(|u| u.name.as_str()).collect();
+    assert_eq!(left_out, ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"]);
+    assert_eq!(unread.variable("z"), None);
+    // `big`, of a compound type, is read and then not listed, as on master.
+    let names: Vec<String> = attrs_of(&meta, "z").into_keys().collect();
+    assert_eq!(names, ["units"]);
+}
+
+/// `hdf5_sohm_declined.h5`: 400 string datasets, which the reader leaves
+/// out for their type, sharing one 56 KB attribute message `big` in the
+/// SOHM heap, and `z` with `units` and `zbig`, shared too. See
+/// `tools/build_hdf5_declined_scale_fixtures.py`.
+const SOHM_DECLINED: &[u8] = include_bytes!("fixtures/hdf5_sohm_declined.h5");
+
+/// A whole attribute message in the SOHM heap, on datasets left out, is
+/// read once for the listing and charged apart from what a listed dataset
+/// reads (#2273): `z`'s attributes are all read, and the listing reads about
+/// the file once, where 400 reads of `big` would be 22 MB.
+#[test]
+fn a_shared_attribute_message_on_declined_datasets_is_read_once_apart() {
+    let source = fieldglass_core::testing::Recording::new(SOHM_DECLINED);
+    let (meta, unread) = NetcdfReader::from_source(&source)
+        .and_then(|r| r.hdf5_metadata_with_unread())
+        .expect("resolves");
+    assert_eq!(meta.unsupported.len(), 400);
+    assert_eq!(unread.variable("z"), None);
+    let names: Vec<String> = attrs_of(&meta, "z").into_keys().collect();
+    assert_eq!(names, ["units", "zbig"]);
+    let read: u64 = source.reads().iter().map(|r| r.len).sum();
+    assert!(read < 4 * SOHM_DECLINED.len() as u64, "read {read} bytes");
+}

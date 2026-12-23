@@ -2458,6 +2458,17 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `a_version_byte_follows_the_specification` and
   `a_directory_version_of_0_is_damaged`.
 
+- **#2273, a variable on a string coordinate variable keeps its axis
+  names.** The editor's row for such a variable shows what `Session`
+  returns, and no sample has a string coordinate variable.
+  `a_string_coordinate_variable_keeps_its_axis_name`
+  (`crates/fieldglass/tests/damaged_dimension_list.rs`) opens the committed
+  `netcdf4_string_coordinate.nc` through `Session::open` and checks the axes
+  and dimensions netCDF4-python reads, with no note. The notes for a
+  dimension not read are pinned by
+  `a_scale_whose_class_is_past_the_cap_is_not_called_damaged`
+  (`crates/fieldglass-netcdf/src/hdf5.rs`).
+
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass
   could not see a wrong step. The Electron tests in

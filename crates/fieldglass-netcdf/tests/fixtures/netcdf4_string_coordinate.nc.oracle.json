@@ -1,0 +1,42 @@
+{
+  "source": "netCDF4 1.7.4 (libnetcdf 4.9.3, HDF5 1.14.6)",
+  "format": "NETCDF4",
+  "dimensions": [
+    {
+      "name": "station",
+      "length": 3,
+      "unlimited": false
+    },
+    {
+      "name": "x",
+      "length": 4,
+      "unlimited": false
+    }
+  ],
+  "variables": [
+    {
+      "name": "station",
+      "dimensions": [
+        "station"
+      ]
+    },
+    {
+      "name": "x",
+      "dimensions": [
+        "x"
+      ]
+    },
+    {
+      "name": "v",
+      "dimensions": [
+        "station",
+        "x"
+      ]
+    }
+  ],
+  "station": [
+    "alpha",
+    "bravo",
+    "charlie"
+  ]
+}

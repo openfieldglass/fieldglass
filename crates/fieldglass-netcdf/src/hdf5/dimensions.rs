@@ -36,7 +36,10 @@
 //!   two global-heap objects answer to, one in a collection that overlaps
 //!   another, or a list that is not a vlen of object references: the variable is kept on anonymous `phony_dim_N` axes rather
 //!   than misread onto the wrong ones, and [`AttributesNotRead`] says its
-//!   dimension list is damaged (#1695).
+//!   dimension list is damaged (#1695). A list that names a scale this build
+//!   did not read is kept so too, with a note that does not call it damaged
+//!   (#2260, #2273). A scale left out as a variable for its type, such as a
+//!   string coordinate variable, is still read as a dimension (#2273).
 //!
 //! Anything else that does not parse still fails the file with a clear error,
 //! as does a failed read of the source or a listing cap.
@@ -48,6 +51,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::attribute::{self, Hdf5Attribute, HeapText};
 use super::dataset;
+use super::dataspace::Dataspace;
 use super::datatype::{self, VlenBase};
 use super::global_heap;
 use super::group::{self, ChildKind};
@@ -206,7 +210,10 @@ pub struct Hdf5Metadata {
 /// beside the variable. A `DIMENSION_LIST` whose references are damaged is
 /// named here too, and its variable is kept on anonymous axes (#1695). Its
 /// note is the same whatever the damage, and says the variable's axes are
-/// unnamed.
+/// unnamed. So is one that names a dimension scale not read for a newer
+/// version (#2260) or for another reason that is not damage, such as a
+/// listing cap (#2273), with a note that says which and does not call the
+/// file damaged.
 ///
 /// The text is for the file's reader: a damaged entry reads "the file's
 /// record of the text is damaged", without the parse error that says where
@@ -471,6 +478,12 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // The dimension scales, by address, and the datasets that may be scales
     // whose `CLASS` was not read for its version (#2260).
     let mut scales = Scales::default();
+    // The dimension scales left out as variables for their type, such as a
+    // string coordinate variable (#2273), each with its slot and address, in
+    // slot order. Its dimension is still the file's, under the name of the
+    // first link it is reached by. Empty, and unallocated, for a file that
+    // has none.
+    let mut declined_scales: Vec<(usize, u64, DimScale)> = Vec::new();
     let children = group::all_children(source, probe)?;
     // The global attributes first, so they are charged to the text budget
     // before any variable is. One the budget leaves out is dropped, named in
@@ -521,6 +534,13 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                             .is_some_and(|cut| cut.may_lack_for_newer_version("CLASS"))
                     {
                         scales.unread_for_version.insert(info.address);
+                    } else if info.scale.is_none()
+                        && cut.as_ref().is_some_and(|cut| cut.may_lack_unread("CLASS"))
+                    {
+                        // Left out for a listing cap, or a shared message of a
+                        // kind not read, it may make the dataset a scale too
+                        // (#2273).
+                        scales.not_read.insert(info.address);
                     }
                     // A pipeline a read cannot undo names the variable
                     // undecodable, with the read's own refusal, and leaves
@@ -546,13 +566,30 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                     seen.insert(child.object_header_address, Err(reason.clone()));
                     // Left out for a version above the newest, it may be a
                     // dimension scale, which a reference to it then cannot
-                    // be called damaged for (#2260). A dataset declined for
-                    // its type, or for anything but a newer version, is not
-                    // admitted: its refusal does not have that wording.
+                    // be called damaged for (#2260). Left out for anything
+                    // else, such as its type, it may be a scale all the same,
+                    // and its `CLASS` says (#2273).
                     if super::is_newer_version(&e) {
                         scales
                             .unread_for_version
                             .insert(child.object_header_address);
+                    } else {
+                        match declined_scale(source, probe, child, (&mut file, &mut text))? {
+                            Declined::Scale(scale) => declined_scales.push((
+                                decode_index,
+                                child.object_header_address,
+                                scale,
+                            )),
+                            Declined::Newer => {
+                                scales
+                                    .unread_for_version
+                                    .insert(child.object_header_address);
+                            }
+                            Declined::NotRead => {
+                                scales.not_read.insert(child.object_header_address);
+                            }
+                            Declined::NotAScale => {}
+                        }
                     }
                     declined.insert(child.object_header_address, cause.clone());
                     unsupported.push(UnsupportedVariable {
@@ -576,10 +613,8 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
 
     // Pass 1: a table from each scale's object-header address to its name, plus
     // the ordered dimension list.
-    for d in datasets.iter().flatten() {
-        if let Some(scale) = &d.scale {
-            scales.names.insert(d.address, scale.name.clone());
-        }
+    for (address, scale) in scales_in_order(&datasets, &declined_scales) {
+        scales.names.insert(address, scale.name.clone());
     }
     // Pass 2: resolve every dataset's ordered dimension names, walking in *name*
     // order rather than the depth-first order `datasets` arrives in. Only the
@@ -622,6 +657,9 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                 // A version or a structure a newer edition may define is not
                 // damage, and the note does not call it so.
                 let fault = match fault {
+                    FieldglassError::UnsupportedSection(m) if m == UNREAD_SCALE => {
+                        ListFault::NotRead
+                    }
                     FieldglassError::UnsupportedSection(_) => ListFault::Newer,
                     _ => ListFault::Damaged,
                 };
@@ -659,7 +697,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
         dimension_names[index] = phony.axes_for(&d.extents, &d.unlimited_axes);
     }
 
-    let dimensions = build_dimensions(&datasets, &phony);
+    let dimensions = build_dimensions(scales_in_order(&datasets, &declined_scales), &phony);
 
     // Pass 3: classify each dataset. `datasets` is
     // in the same whole-file depth-first order `decode_variable_raw` indexes
@@ -703,6 +741,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
             Some(_) if named => None,
             Some(ListFault::Damaged) => Some(DAMAGED_LIST),
             Some(ListFault::Newer) => Some(NEWER_LIST),
+            Some(ListFault::NotRead) => Some(NOT_READ_LIST),
             None => None,
         };
         let note = match (lost, list_note) {
@@ -783,23 +822,8 @@ fn describe<S: ByteSource + ?Sized>(
     let mut bodies =
         attribute::message_bodies_in(source, child.object_header_address, probe, file)?;
     let attribute::Listed { attributes, unread } = bodies.parse(text)?;
-    let attr = |name: &str| attributes.iter().find(|a| a.name == name);
 
-    let is_scale = attr("CLASS").is_some_and(|a| a.value == "DIMENSION_SCALE");
-    let scale = is_scale.then(|| {
-        let placeholder =
-            attr("NAME").is_some_and(|a| a.value.starts_with(PURE_DIMENSION_NAME_PREFIX));
-        DimScale {
-            name: child.name.clone(),
-            // A dimension scale is 1-D; fall back to 0 for a malformed scalar.
-            length: shape.dataspace.dims.first().copied().unwrap_or(0),
-            is_unlimited: shape.dataspace.max_dims.iter().any(Option::is_none),
-            dimid: attr("_Netcdf4Dimid")
-                .and_then(|a| a.first_value())
-                .map(|v| v as i64),
-            has_coordinate_values: !placeholder,
-        }
-    });
+    let scale = scale_of(&child.name, &shape.dataspace, &attributes);
     // A coordinate variable's axis is itself; any other reads its list.
     let dimension_list = if scale.is_none() {
         attribute::raw_in_bodies(&bodies.messages, "DIMENSION_LIST", probe.length_size)?
@@ -832,6 +856,100 @@ fn describe<S: ByteSource + ?Sized>(
     Ok((info, unread, refused))
 }
 
+/// The dimension scale a dataset named `name` is, from its dataspace and
+/// attributes: one whose `CLASS` is `DIMENSION_SCALE`, or `None`.
+fn scale_of(name: &str, dataspace: &Dataspace, attributes: &[Hdf5Attribute]) -> Option<DimScale> {
+    let attr = |name: &str| attributes.iter().find(|a| a.name == name);
+    let is_scale = attr("CLASS").is_some_and(|a| a.value == "DIMENSION_SCALE");
+    is_scale.then(|| {
+        let placeholder =
+            attr("NAME").is_some_and(|a| a.value.starts_with(PURE_DIMENSION_NAME_PREFIX));
+        DimScale {
+            name: name.to_string(),
+            // A dimension scale is 1-D; fall back to 0 for a malformed scalar.
+            length: dataspace.dims.first().copied().unwrap_or(0),
+            is_unlimited: dataspace.max_dims.iter().any(Option::is_none),
+            dimid: attr("_Netcdf4Dimid")
+                .and_then(|a| a.first_value())
+                .map(|v| v as i64),
+            has_coordinate_values: !placeholder,
+        }
+    })
+}
+
+/// What a dataset [`describe`] declined, for anything but a version above
+/// the newest, is as a dimension scale (#2273).
+enum Declined {
+    /// Its `CLASS` says it is one, and its dataspace was read, so its
+    /// dimension is the file's.
+    Scale(DimScale),
+    /// It may be one, and what would say so is in a version above the
+    /// newest this build reads.
+    Newer,
+    /// It may be one, and what would say so was not read for a reason that is
+    /// not damage: a listing cap, or a structure this build declines, such
+    /// as a scale's null dataspace.
+    NotRead,
+    /// Its `CLASS` says it is not one, or its attributes are damaged.
+    NotAScale,
+}
+
+/// The attributes [`declined_scale`] reads: those [`scale_of`] asks for.
+const SCALE_ATTRIBUTES: [&str; 3] = ["CLASS", "NAME", "_Netcdf4Dimid"];
+
+/// Whether the dataset `child`, which [`describe`] declined for something
+/// other than a newer version, is a dimension scale (#2273). A string
+/// coordinate variable is one: declined for its type, its dimension is
+/// still the one its variables name.
+///
+/// Only the attributes [`scale_of`] asks for are read, their text through
+/// the listing's `text`; the rest are never shown, so neither their text
+/// nor any message they share is read or charged to the listing.
+/// Dense storage is claimed in `file`, and shared messages charged to it,
+/// as any other object's are. A failed read of the source fails the listing,
+/// as it does for a described dataset; anything else is kept to the dataset.
+fn declined_scale<S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+    child: &group::GroupChild,
+    (file, text): (&mut ClaimedRanges, &mut HeapText<'_, S>),
+) -> Result<Declined, FieldglassError> {
+    let address = child.object_header_address;
+    let classed = |e: FieldglassError| match e {
+        FieldglassError::Io(_) | FieldglassError::ShortRead { .. } => Err(e),
+        e if super::is_newer_version(&e) => Ok(Declined::Newer),
+        FieldglassError::Parse(_) => Ok(Declined::NotAScale),
+        _ => Ok(Declined::NotRead),
+    };
+    let mut bodies =
+        match attribute::message_bodies_named_in(source, address, probe, file, &SCALE_ATTRIBUTES) {
+            Ok(bodies) => bodies,
+            Err(e) => return classed(e),
+        };
+    let attribute::Listed { attributes, unread } = match bodies.parse(text) {
+        Ok(listed) => listed,
+        Err(e) => return classed(e),
+    };
+    let is_scale = attributes
+        .iter()
+        .any(|a| a.name == "CLASS" && a.value == "DIMENSION_SCALE");
+    if is_scale {
+        return match dataset::dataspace_of(source, address, probe, file.shared()) {
+            Ok(dataspace) => Ok(scale_of(&child.name, &dataspace, &attributes)
+                .map_or(Declined::NotAScale, Declined::Scale)),
+            // A scale on a dataspace this build declines, such as the null
+            // dataspace, is a dimension it does not read; one whose
+            // dataspace is damaged is damage.
+            Err(e) => classed(e),
+        };
+    }
+    Ok(match unread {
+        Some(cut) if cut.may_lack_for_newer_version("CLASS") => Declined::Newer,
+        Some(cut) if cut.may_lack_unread("CLASS") => Declined::NotRead,
+        _ => Declined::NotAScale,
+    })
+}
+
 impl DatasetInfo {
     /// Whether this is a variable: anything but the pure-dimension
     /// placeholder, which is a dimension only.
@@ -854,14 +972,12 @@ impl DatasetInfo {
 /// Build the dimension list, ordered by `_Netcdf4Dimid` (falling back to
 /// discovery order for scales an older writer left without one), then the
 /// anonymous dimensions invented for datasets that declared none.
-fn build_dimensions(
-    datasets: &[Option<DatasetInfo>],
+fn build_dimensions<'a>(
+    in_order: impl Iterator<Item = (u64, &'a DimScale)>,
     phony: &PhonyDimensions,
 ) -> Vec<Hdf5Dimension> {
-    let mut scales: Vec<(i64, Hdf5Dimension)> = datasets
-        .iter()
-        .flatten()
-        .filter_map(|d| d.scale.as_ref())
+    let mut scales: Vec<(i64, Hdf5Dimension)> = in_order
+        .map(|(_, s)| s)
         .enumerate()
         .map(|(discovery, s)| {
             (
@@ -886,6 +1002,24 @@ fn build_dimensions(
         is_unlimited: d.unlimited,
     }));
     dimensions
+}
+
+/// Every dimension scale, with its address, in slot order: the described
+/// ones in `datasets` and the declined ones in `declined`, which is in slot
+/// order too. No slot holds both.
+fn scales_in_order<'a>(
+    datasets: &'a [Option<DatasetInfo>],
+    declined: &'a [(usize, u64, DimScale)],
+) -> impl Iterator<Item = (u64, &'a DimScale)> {
+    let mut declined = declined.iter().peekable();
+    datasets.iter().enumerate().filter_map(move |(slot, d)| {
+        let left_out = declined
+            .next_if(|(at, ..)| *at == slot)
+            .map(|(_, address, scale)| (*address, scale));
+        d.as_ref()
+            .and_then(|d| d.scale.as_ref().map(|scale| (d.address, scale)))
+            .or(left_out)
+    })
 }
 
 /// Resolve a variable's ordered dimension names. A coordinate variable's single
@@ -930,9 +1064,15 @@ struct Scales {
     /// The datasets that may be scales but were not read for a version above
     /// the newest this build reads, by address (#2260): one whose `CLASS`
     /// attribute was left out so, or one left out whole so. A reference to one
-    /// is a list in a newer version, not damage. A dataset left out for its
-    /// type is not here. Empty, and unallocated, for a file that has none.
+    /// is a list in a newer version, not damage. Empty, and unallocated, for
+    /// a file that has none.
     unread_for_version: HashSet<u64>,
+    /// The datasets that may be scales but were not read for a reason that
+    /// is not damage and not a newer version (#2273): a `CLASS` left out for
+    /// a listing cap, or a scale left out for a structure this build
+    /// declines. A reference to one is a list not read, not damage. Empty,
+    /// and unallocated, for a file that has none.
+    not_read: HashSet<u64>,
 }
 
 /// The note on a variable whose `DIMENSION_LIST` is damaged (#1695). Worded
@@ -949,6 +1089,18 @@ const NEWER_LIST: &str = "attribute \"DIMENSION_LIST\" not read: the file's reco
     of the variable's dimensions is written in a version Fieldglass doesn't read, so its \
     axes are unnamed.";
 
+/// The note on a variable whose `DIMENSION_LIST` names a dimension scale
+/// this build did not read, for a reason that is neither damage nor a newer
+/// version (#2273).
+const NOT_READ_LIST: &str = "attribute \"DIMENSION_LIST\" not read: a dimension it names \
+    was not read, so its axes are unnamed.";
+
+/// What [`read_dimension_list`] refuses a reference to a dataset in
+/// [`Scales::not_read`] with, which the listing tells from a newer version
+/// by it.
+const UNREAD_SCALE: &str = "DIMENSION_LIST references an object that may be a dimension scale \
+    this build did not read";
+
 /// Why a variable's `DIMENSION_LIST` is not read.
 #[derive(Clone, Copy)]
 enum ListFault {
@@ -956,6 +1108,8 @@ enum ListFault {
     Damaged,
     /// The file's record is valid and not read here.
     Newer,
+    /// A dimension it names was not read, for neither reason (#2273).
+    NotRead,
 }
 
 /// Decode a `DIMENSION_LIST` attribute (a vlen of object references) into the
@@ -970,6 +1124,11 @@ enum ListFault {
 /// axes other than the variable's rank or a reference to no known dimension
 /// scale. A reference to a dataset left out, or whose `CLASS` was left out,
 /// for a newer version is not damage: that inner `Err` is `UnsupportedSection` (#2260).
+/// Nor is one to a dataset that may be a scale and was not read for a
+/// listing cap or a structure this build declines: that inner `Err` is
+/// `UnsupportedSection` with [`UNREAD_SCALE`] (#2273). A scale left out as a
+/// variable for its type, such as a string coordinate variable, is a scale
+/// all the same, and the reference names it.
 /// A failed read of the source and a listing cap are not the file's
 /// damage, and still fail it, as they fail an attribute listing.
 fn decode_dimension_list<S: ByteSource + ?Sized>(
@@ -1066,7 +1225,9 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
         // object, and each would read all of it (#1569).
         let referenced = read_uint_le(&object.read_prefix(source, o)?, 0, o)?;
         let name = scales.names.get(&referenced).ok_or_else(|| {
-            if scales.unread_for_version.contains(&referenced) {
+            if scales.not_read.contains(&referenced) {
+                FieldglassError::UnsupportedSection(UNREAD_SCALE.into())
+            } else if scales.unread_for_version.contains(&referenced) {
                 // It, or its `CLASS`, is valid and in a version this build
                 // does not read, so whether it is a scale is not known; the
                 // file is not called damaged for it (#2260).

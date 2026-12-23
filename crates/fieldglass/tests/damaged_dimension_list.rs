@@ -121,32 +121,42 @@ fn a_dimension_list_in_a_newer_collection_is_not_called_damaged() {
     assert!(v.dims.iter().all(|d| d.name.starts_with("phony_dim_")));
 }
 
+/// What the row says for a `DIMENSION_LIST` that names a dimension scale
+/// this build did not read for a reason that is not damage (#2273).
+const NOT_READ_NOTE: &str = "attribute \"DIMENSION_LIST\" not read: a dimension it names \
+    was not read, so its axes are unnamed.";
+
 /// A dimension scale whose `CLASS` attribute has a datatype version above
 /// the newest may still be a scale, so the variable that names it is on
 /// anonymous axes with a note that does not call the file damaged (#2260).
 /// So may a scale left out whole for a version above the newest. A `CLASS` of
-/// datatype version 0, which no edition defines, is damage, and so is a
-/// reference to a dataset left out for anything but a newer version.
+/// datatype version 0, which no edition defines, is damage. A scale left out
+/// for its type is still a scale, and its axis keeps its name (#2273).
 #[test]
 fn a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged() {
-    // `x`'s `CLASS`: an attribute message of version 1 at 1536, its string
+    // `y`'s `CLASS`: an attribute message of version 1 at 1536, its string
     // datatype, class 3 and version 1, at 1552. A message of version 4 is
     // not split, so its name is not read, and it may be the `CLASS`. `y`'s
     // own datatype, class 1 and version 1, is at 1456: in version 6 `y` is
     // left out whole, and may be a scale too. In the time class, which this
-    // build declines, it is left out for its type. `y`'s dataspace, version 1
-    // and rank 1, is at 1424: as version 2 of class 2 (1427) it is the null
-    // dataspace, which this build declines in a version it reads.
+    // build declines, it is left out for its type, and its `CLASS` is still
+    // read. Left out for its type, with its `CLASS` of
+    // datatype version 0 it is damage, and of version 6 it may be a scale,
+    // as the `CLASS` alone is and may.
     // Each row: the bytes to patch (offset, the fixture's byte, the new
-    // byte), and the note `v` then carries.
+    // byte), and the note `v` then carries, if any.
     type Patch = (usize, u8, u8);
-    let rows: [(&[Patch], &str); 6] = [
-        (&[(1552, 0x13, 0x63)], NEWER_NOTE),
-        (&[(1536, 0x01, 0x04)], NEWER_NOTE),
-        (&[(1456, 0x11, 0x61)], NEWER_NOTE),
-        (&[(1552, 0x13, 0x03)], DAMAGED_NOTE),
-        (&[(1456, 0x11, 0x12)], DAMAGED_NOTE),
-        (&[(1424, 0x01, 0x02), (1427, 0x00, 0x02)], DAMAGED_NOTE),
+    let rows: [(&[Patch], Option<&str>); 7] = [
+        (&[(1552, 0x13, 0x63)], Some(NEWER_NOTE)),
+        (&[(1536, 0x01, 0x04)], Some(NEWER_NOTE)),
+        (&[(1456, 0x11, 0x61)], Some(NEWER_NOTE)),
+        (&[(1552, 0x13, 0x03)], Some(DAMAGED_NOTE)),
+        (&[(1456, 0x11, 0x12)], None),
+        (
+            &[(1456, 0x11, 0x12), (1552, 0x13, 0x03)],
+            Some(DAMAGED_NOTE),
+        ),
+        (&[(1456, 0x11, 0x12), (1552, 0x13, 0x63)], Some(NEWER_NOTE)),
     ];
     for (patches, note) in rows {
         let mut file = EARLIEST.to_vec();
@@ -160,12 +170,19 @@ fn a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged() {
             .into_iter()
             .find(|v| v.name == "v")
             .expect("v is listed");
-        assert_eq!(v.attributes_not_read.as_deref(), Some(note), "{patches:?}");
-        assert!(
-            v.dims.iter().all(|d| d.name.starts_with("phony_dim_")),
-            "{patches:?}: {:?}",
-            v.dims
-        );
+        assert_eq!(v.attributes_not_read.as_deref(), note, "{patches:?}");
+        let dims: Vec<(&str, u64)> = v.dims.iter().map(|d| (d.name.as_str(), d.length)).collect();
+        if note.is_some() {
+            assert!(
+                dims.iter().all(|(name, _)| name.starts_with("phony_dim_")),
+                "{patches:?}: {dims:?}"
+            );
+        } else {
+            // `y` is left out as a variable, and is still `v`'s axis.
+            assert_eq!(dims, [("y", 4), ("x", 5)], "{patches:?}");
+            let left_out: Vec<String> = session.left_out().into_iter().map(|l| l.name).collect();
+            assert_eq!(left_out, ["y"], "{patches:?}");
+        }
     }
 }
 
@@ -188,4 +205,65 @@ fn a_dimension_list_with_a_newer_datatype_version_is_named_once() {
          the highest this build knows (5), so it may come from a newer edition of the format."
     );
     assert!(!note.contains("damaged"), "{note}");
+}
+
+/// A string coordinate variable, as netCDF4-python writes one (#2273).
+const STRING_COORDINATE: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_string_coordinate.nc");
+
+/// A variable attached to a string coordinate variable keeps that axis's
+/// name, as netCDF4-python reads it, with no note calling its dimensions
+/// damaged (#2273). The string variable itself is still left out for its
+/// type, and its dimension is listed.
+#[test]
+fn a_string_coordinate_variable_keeps_its_axis_name() {
+    let session = Session::open(STRING_COORDINATE.to_vec()).expect("the file opens");
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    let dims: Vec<(&str, u64)> = v.dims.iter().map(|d| (d.name.as_str(), d.length)).collect();
+    assert_eq!(dims, [("station", 3), ("x", 4)]);
+    assert_eq!(v.attributes_not_read, None);
+    let dimensions: Vec<(String, u64)> = session
+        .dimensions()
+        .into_iter()
+        .map(|d| (d.name, d.length))
+        .collect();
+    assert_eq!(
+        dimensions,
+        [("station".to_string(), 3), ("x".to_string(), 4)]
+    );
+    let left_out: Vec<String> = session.left_out().into_iter().map(|l| l.name).collect();
+    assert_eq!(left_out, ["station"]);
+    assert_eq!(session.global_attributes_not_read(), None);
+}
+
+/// `y` a dimension scale on the null dataspace, as h5py writes one, and `v`
+/// on `y` and `x` (`tools/build_hdf5_declined_scale_fixtures.py`).
+const NULL_DATASPACE_SCALE: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_null_dataspace_scale.h5");
+
+/// A dimension scale on the null dataspace is valid HDF5 that this build
+/// declines, so the variable attached to it is on anonymous axes with a note
+/// that says a dimension was not read, not that the file is damaged
+/// (#2273).
+#[test]
+fn a_scale_on_the_null_dataspace_is_not_called_damaged() {
+    let session = Session::open(NULL_DATASPACE_SCALE.to_vec()).expect("the file opens");
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    assert_eq!(v.attributes_not_read.as_deref(), Some(NOT_READ_NOTE));
+    let dims: Vec<(&str, u64)> = v.dims.iter().map(|d| (d.name.as_str(), d.length)).collect();
+    assert!(
+        dims.iter().all(|(name, _)| name.starts_with("phony_dim_")),
+        "{dims:?}"
+    );
+    assert_eq!(dims.iter().map(|d| d.1).collect::<Vec<_>>(), [4, 5]);
+    let left_out: Vec<String> = session.left_out().into_iter().map(|l| l.name).collect();
+    assert_eq!(left_out, ["y"]);
 }

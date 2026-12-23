@@ -272,6 +272,26 @@ pub(crate) struct SharedReads {
     /// How many heaps this traversal parsed.
     #[cfg(test)]
     heap_parses: usize,
+    /// What the attributes of datasets the listing leaves out read through
+    /// (#2273), kept apart so they never spend what a listed one may read.
+    pub(crate) declined: DeclinedReads,
+}
+
+/// The shared messages read for the datasets a listing leaves out, whose
+/// attributes are read only to learn whether each is a dimension scale
+/// (#2273).
+#[derive(Default)]
+pub(crate) struct DeclinedReads {
+    /// Whether the reads now under way are for such a dataset, and charged
+    /// here rather than to [`SharedReads::bytes`].
+    pub(crate) active: bool,
+    /// Bytes read for them, against the same cap as the listing's own.
+    pub(crate) bytes: u64,
+    /// The name of each whole attribute message read from the SOHM heap for
+    /// them, by heap ID, or `None` where it could not be split, so a message
+    /// many of them share is read once. Empty, and unallocated, for a file
+    /// that has none.
+    pub(crate) names: std::collections::HashMap<[u8; SOHM_HEAP_ID_BYTES], Option<String>>,
 }
 
 impl std::fmt::Debug for SharedReads {
@@ -297,6 +317,15 @@ fn type_flag(msg_type: u16) -> Option<u16> {
     match msg_type {
         0x0004 => Some(1 << 0x0005),
         MSG_DATASPACE | MSG_DATATYPE | 0x0005 | 0x000B | MSG_ATTRIBUTE => Some(1 << msg_type),
+        _ => None,
+    }
+}
+
+/// The SOHM heap ID a Shared Message record names, or `None` for a record
+/// that names a committed message or does not decode.
+pub(crate) fn heap_id(record: &[u8], probe: &Hdf5Probe) -> Option<[u8; SOHM_HEAP_ID_BYTES]> {
+    match decode_record(record, probe.offset_size, probe.length_size) {
+        Ok(Location::Heap(id)) => Some(id),
         _ => None,
     }
 }

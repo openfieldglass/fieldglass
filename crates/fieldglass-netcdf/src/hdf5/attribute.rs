@@ -481,6 +481,21 @@ impl Unread {
         })
     }
 
+    /// Whether the attribute `name` may have been left out for a reason that
+    /// is not damage to the file and not a newer version: a listing cap, or a
+    /// shared message of a kind this build does not read (#2273). Named
+    /// under such a refusal, or left out unnamed by one, it may be there.
+    pub(crate) fn may_lack_unread(&self, name: &str) -> bool {
+        self.cuts.iter().any(|cut| {
+            !cut.partial
+                && matches!(
+                    cut.refusal,
+                    Refusal::Cap(_) | Refusal::Shared(FieldglassError::UnsupportedSection(_))
+                )
+                && (cut.unnamed > 0 || cut.names.iter().any(|n| n == name))
+        })
+    }
+
     /// The names alone, for a caller that decides from them (#1687): those
     /// left out, those kept in part, and the count of unnamed ones, without
     /// the refusals.
@@ -832,6 +847,12 @@ pub(crate) struct Bodies {
     /// through (#2290), with its name when that was read, and why. Taken by
     /// [`Self::parse`].
     unshared: Vec<(Option<String>, Refusal)>,
+    /// The only attributes kept, when not every one is wanted (#2273). A
+    /// message whose name is read and not among them is passed over before
+    /// any message it shares is read through, so it costs the listing
+    /// nothing. One whose name is not known until it is read, a whole
+    /// shared attribute message, is read and then kept only if named.
+    only: Option<&'static [&'static str]>,
 }
 
 /// What [`charge_metadata`] counts for the shared messages the attributes of
@@ -1128,21 +1149,67 @@ pub(crate) fn message_bodies_in<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     file: &mut ClaimedRanges,
 ) -> Result<Bodies, FieldglassError> {
+    bodies_in(
+        source,
+        object_header_address,
+        probe,
+        file,
+        Bodies::default(),
+    )
+}
+
+/// [`message_bodies_in`], keeping only the attributes named in `names`
+/// (#2273): one whose name is read and not among them is passed over before
+/// any message it shares is read through or charged to the listing. One
+/// whose name is not read is kept, as it may be among them.
+pub(crate) fn message_bodies_named_in<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    file: &mut ClaimedRanges,
+    names: &'static [&'static str],
+) -> Result<Bodies, FieldglassError> {
+    let bodies = Bodies {
+        only: Some(names),
+        ..Bodies::default()
+    };
+    // What these reads charge is kept apart from the listing's own budget,
+    // so they never leave a listed object's attributes unread.
+    file.shared().declined.active = true;
+    let read = bodies_in(source, object_header_address, probe, file, bodies);
+    file.shared().declined.active = false;
+    read
+}
+
+/// The attribute messages of the object at `object_header_address`, added
+/// to `bodies` as [`Bodies::add`] keeps them.
+fn bodies_in<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    file: &mut ClaimedRanges,
+    mut bodies: Bodies,
+) -> Result<Bodies, FieldglassError> {
     let header = probe.header(source, object_header_address)?;
 
-    let mut bodies = Bodies::default();
     for message in header
         .messages
         .iter()
         .filter(|m| m.msg_type == MSG_ATTRIBUTE)
     {
         // A shared attribute message holds a Shared Message record (#2290).
-        let body = if message.is_shared() {
-            read_through(source, probe, MSG_ATTRIBUTE, &message.body, file.shared())
+        if message.is_shared() {
+            let id = shared::heap_id(&message.body, probe);
+            bodies.add_whole_shared(
+                source,
+                probe,
+                id,
+                |reads| read_through(source, probe, MSG_ATTRIBUTE, &message.body, reads),
+                file.shared(),
+            )?;
         } else {
-            Ok(message.body.clone())
-        };
-        bodies.add(source, probe, body, file.shared())?;
+            bodies.add(source, probe, Ok(message.body.clone()), file.shared())?;
+        }
     }
     if let Some(msg) = header
         .messages
@@ -1239,10 +1306,17 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
                 .ok_or_else(|| {
                     FieldglassError::Parse("attribute record too small for a heap ID".into())
                 })?;
-            let body = charged(reads.listing().shared(), |shared| {
-                shared::sohm_message(source, probe, MSG_ATTRIBUTE, id, shared)
-            });
-            out.add(source, probe, body, reads.listing().shared())?;
+            out.add_whole_shared(
+                source,
+                probe,
+                Some(*id),
+                |shared| {
+                    charged(shared, |shared| {
+                        shared::sohm_message(source, probe, MSG_ATTRIBUTE, id, shared)
+                    })
+                },
+                reads.listing().shared(),
+            )?;
             continue;
         }
         // An attribute past the heap-object cap is skipped, not the file
@@ -1286,22 +1360,84 @@ fn charged(
     reads: &mut SharedReads,
     read: impl FnOnce(&mut SharedReads) -> Result<Vec<u8>, FieldglassError>,
 ) -> Result<Vec<u8>, NotRead> {
+    let what = if reads.declined.active {
+        DECLINED_SHARED_BYTES
+    } else {
+        SHARED_BYTES
+    };
     let past_cap = || {
         NotRead::Refused(FieldglassError::Array(ArrayError::ListingTooLarge {
-            what: SHARED_BYTES,
+            what,
             limit: MAX_METADATA_BYTES,
         }))
     };
-    if reads.bytes > MAX_METADATA_BYTES {
+    if *shared_counter(reads) > MAX_METADATA_BYTES {
         return Err(past_cap());
     }
     let message = read(reads).map_err(NotRead::in_shared)?;
-    charge_metadata(&mut reads.bytes, message.len() as u64, SHARED_BYTES)
-        .map_err(|_| past_cap())?;
+    charge_metadata(shared_counter(reads), message.len() as u64, what).map_err(|_| past_cap())?;
     Ok(message)
 }
 
+/// The count [`charged`] charges: the listing's own, or, while a declined
+/// dataset's attributes are read, theirs (#2273).
+fn shared_counter(reads: &mut SharedReads) -> &mut u64 {
+    if reads.declined.active {
+        &mut reads.declined.bytes
+    } else {
+        &mut reads.bytes
+    }
+}
+
+/// What [`charge_metadata`] counts for the shared messages read for the
+/// datasets a listing leaves out, whose attributes are read only to learn
+/// whether each is a dimension scale (#2273): apart from [`SHARED_BYTES`], so
+/// a file of many such datasets never leaves a listed one's attributes
+/// unread. Past it, the rest are not read, and a reference to one that may
+/// be a scale is named as not read.
+const DECLINED_SHARED_BYTES: &str =
+    "bytes of HDF5 shared messages one listing reads for the variables it leaves out";
+
+/// What [`Bodies::add_whole_shared`] charges for remembering one message's
+/// name, beyond the bytes read for it: so the names held stay within the
+/// budget, however small the messages.
+const NAME_ENTRY_BYTES: u64 = 64;
+
 impl Bodies {
+    /// Keep one whole attribute message that is shared, which `read` reads
+    /// through, as [`Self::add`] keeps it. For a dataset left out, whose
+    /// attributes are read only to learn whether it is a dimension scale
+    /// (#2273), a message under a SOHM heap ID `id` whose name was read
+    /// before, and is not wanted, is passed over without a read, so a
+    /// message many such datasets share is read once in a listing.
+    fn add_whole_shared<S: ByteSource + ?Sized>(
+        &mut self,
+        source: &S,
+        probe: &Hdf5Probe,
+        id: Option<[u8; 8]>,
+        read: impl FnOnce(&mut SharedReads) -> Result<Vec<u8>, NotRead>,
+        reads: &mut SharedReads,
+    ) -> Result<(), FieldglassError> {
+        let id = id.filter(|_| self.only.is_some());
+        if let (Some(only), Some(id)) = (self.only, &id)
+            && let Some(Some(name)) = reads.declined.names.get(id)
+            && !only.contains(&name.as_str())
+        {
+            return Ok(());
+        }
+        let body = read(reads);
+        if let (Some(id), Ok(body)) = (id, &body)
+            && !reads.declined.names.contains_key(&id)
+        {
+            let name = split_attribute_message(body).ok().map(|split| split.name);
+            let cost = NAME_ENTRY_BYTES + name.as_ref().map_or(0, |n| n.len() as u64);
+            if charge_metadata(&mut reads.declined.bytes, cost, DECLINED_SHARED_BYTES).is_ok() {
+                reads.declined.names.insert(id, name);
+            }
+        }
+        self.add(source, probe, body, reads)
+    }
+
     /// Keep one attribute message, `body`, with any datatype or dataspace it
     /// shares read in ([`inline_shared_parts`]), or name it as left out
     /// for a shared message that could not be read. What it reads in is
@@ -1313,6 +1449,13 @@ impl Bodies {
         body: Result<Vec<u8>, NotRead>,
         reads: &mut SharedReads,
     ) -> Result<(), FieldglassError> {
+        // Passed over by name before anything it shares is read (#2273). A
+        // message whose name cannot be split is kept: it may be one wanted.
+        if let (Some(only), Ok(body)) = (self.only, &body)
+            && split_attribute_message(body).is_ok_and(|split| !only.contains(&split.name.as_str()))
+        {
+            return Ok(());
+        }
         let (name, why) = match body
             .map_err(|why| Box::new((None, why)))
             .and_then(|body| inline_shared_parts(source, probe, body, reads))
@@ -2087,6 +2230,83 @@ mod tests {
             charged(&mut budget, |_| Err(FieldglassError::Parse("x".into()))),
             Err(NotRead::Shared(FieldglassError::Parse(_)))
         ));
+    }
+
+    /// While a declined dataset's attributes are read (#2273), shared
+    /// messages are charged to their own count, not the listing's: one spent
+    /// does not refuse the other.
+    #[test]
+    fn a_declined_datasets_shared_reads_are_charged_apart() {
+        let past = |r: Result<Vec<u8>, NotRead>, what: &str| {
+            matches!(
+                r,
+                Err(NotRead::Refused(FieldglassError::Array(
+                    ArrayError::ListingTooLarge { what: w, .. }
+                ))) if w == what
+            )
+        };
+        let mut budget = SharedReads::default();
+        budget.bytes = MAX_METADATA_BYTES + 1;
+        budget.declined.active = true;
+        assert_eq!(
+            charged(&mut budget, |_| Ok(vec![0; 8])).ok(),
+            Some(vec![0; 8])
+        );
+        assert_eq!(budget.declined.bytes, 8);
+        assert_eq!(budget.bytes, MAX_METADATA_BYTES + 1);
+        budget.declined.bytes = MAX_METADATA_BYTES - 4;
+        assert!(past(
+            charged(&mut budget, |_| Ok(vec![0; 8])),
+            DECLINED_SHARED_BYTES
+        ));
+        budget.declined.active = false;
+        budget.bytes = 0;
+        assert!(charged(&mut budget, |_| Ok(vec![0; 8])).is_ok());
+        assert_eq!(budget.bytes, 8);
+    }
+
+    /// A declined dataset's attributes are read with their own budget
+    /// (#2273): with the listing's budget for shared messages spent, the
+    /// shared `big` of a dataset left out is still read, and charged apart.
+    #[test]
+    fn a_declined_dataset_reads_with_its_own_budget() {
+        let file: &[u8] = include_bytes!("../../tests/fixtures/hdf5_sohm_declined.h5");
+        let probe = crate::hdf5::probe(file).unwrap();
+        let children = crate::hdf5::group::all_children(file, &probe).unwrap();
+        let address = children
+            .iter()
+            .find(|c| c.name == "a0000")
+            .unwrap()
+            .object_header_address;
+        let mut ranges = ClaimedRanges::default();
+        ranges.shared().bytes = MAX_METADATA_BYTES + 1;
+        let mut bodies =
+            message_bodies_named_in(file, address, &probe, &mut ranges, &["big"]).unwrap();
+        let listed = bodies.parse(&mut HeapText::new(file, &probe)).unwrap();
+        assert!(listed.unread.is_none());
+        assert_eq!(listed.attributes.len(), 1);
+        assert_eq!(ranges.shared().bytes, MAX_METADATA_BYTES + 1);
+        assert!(ranges.shared().declined.bytes > 56_000);
+        assert!(!ranges.shared().declined.active);
+    }
+
+    /// A body kept for its name (#2273): one named and not wanted is passed
+    /// over, and one whose name cannot be split is kept, as it may be wanted.
+    #[test]
+    fn only_the_wanted_names_are_kept() {
+        let probe = Hdf5Probe::new(0, 8, 8);
+        let mut reads = SharedReads::default();
+        let mut bodies = Bodies {
+            only: Some(&["CLASS"]),
+            ..Bodies::default()
+        };
+        let source: &[u8] = &[];
+        let wanted = attr_v3("CLASS", &dt_int(4), &ds_scalar(), &[1, 0, 0, 0]);
+        let unwanted = attr_v3("units", &dt_int(4), &ds_scalar(), &[1, 0, 0, 0]);
+        for body in [wanted.clone(), unwanted, vec![9]] {
+            bodies.add(source, &probe, Ok(body), &mut reads).unwrap();
+        }
+        assert_eq!(bodies.messages, [wanted, vec![9]]);
     }
 
     #[test]

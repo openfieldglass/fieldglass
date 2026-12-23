@@ -75,6 +75,27 @@ pub(crate) fn describe_with_header<S: ByteSource + ?Sized>(
     Ok((shape, header))
 }
 
+/// The dataspace of the dataset at `object_header_address`, its shared
+/// message read through `shared` (#2290), for a dataset [`describe`]
+/// declined after reading it: one whose datatype is outside the subset may
+/// still be a dimension scale, which a dimension takes its length from
+/// (#2273).
+pub(crate) fn dataspace_of<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    shared: &mut SharedReads,
+) -> Result<Dataspace, FieldglassError> {
+    let header = probe.header(source, object_header_address)?;
+    let body =
+        shared::find(source, probe, &header, MSG_DATASPACE, shared).unwrap_or_else(|| {
+            Err(FieldglassError::Parse(
+                "dataset has no dataspace message".into(),
+            ))
+        })?;
+    dataspace::decode(&body, probe.length_size)
+}
+
 /// The dataset's storage, read from its header alone (#2059): its dataspace,
 /// its data layout, and its filter pipeline, empty when it has none.
 ///
