@@ -103,6 +103,12 @@ impl ObjectSource for Counting {
     fn list(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
         self.inner.list(prefix)
     }
+
+    // A wrapper forwards what the source it wraps found, such as a ZIP
+    // archive's names, so the store's findings still list it.
+    fn findings(&self) -> Vec<fieldglass_zarr::Finding> {
+        self.inner.findings()
+    }
 }
 
 /// Every file in a folder and its subfolders, named by its path inside the folder.
