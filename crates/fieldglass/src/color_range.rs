@@ -48,6 +48,8 @@ pub const AUTO_CONTOUR_LEVELS: usize = 8;
 /// copied or traced (#2276): each level is a pass over the whole grid, so a
 /// list this long is not a drawing, and a host that copied a far longer one
 /// ran out of memory.
+///
+/// Today's value, which a release may change.
 pub const MAX_CONTOUR_LEVELS: usize = 1 << 20;
 
 /// The present-cell range a **display** field is colored over: the full

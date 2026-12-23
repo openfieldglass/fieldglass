@@ -613,11 +613,13 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// the scan and from the decode of each field.
     ///
     /// The decodes have a budget, so that a small file cannot make a
-    /// validation decode without end (#2267). The fields are checked in turn
-    /// while the points they count add up to no more than 64 for each byte
-    /// of `source`, or 67,108,864 when that is more, which is one field of
-    /// the most a session decodes. A field counts at the larger of §3's
-    /// number of data points and §5's number of values, at most 67,108,864,
+    /// validation decode without end (#2267). The budget is this reader's,
+    /// and a release may change it: today 64 points for each byte of
+    /// `source`, or 67,108,864 when that is more, which is one field of the
+    /// most a session decodes. The fields are checked in turn while the
+    /// points they count add up to no more than the budget. A field counts
+    /// at the larger of §3's number of data points and §5's number of
+    /// values, at most the most a session decodes (today 67,108,864),
     /// whether it decodes or is refused, or at the values it decoded to when
     /// those are more. So the field that takes the count past the budget can
     /// be one whose sections understate it, decoded whole. The first field
@@ -646,7 +648,7 @@ impl<S: ByteSource> Grib2Reader<S> {
     ///
     /// Those checks still unpack a field's bit map, one bit a point. A bit
     /// map in the field's own §6 is paid for by its own bytes, at most 8
-    /// points a byte, well inside the budget's 64. One that §6 indicator 254
+    /// points a byte, well inside the budget's 64 today. One that §6 indicator 254
     /// reuses from an earlier field is not, so a field with a reused bit map
     /// counts at its points like any other. So does any field count at least
     /// at the rows of its grid's list of points per row, which every check of
@@ -1908,8 +1910,8 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// - The message is not spherical-harmonic, or its coefficients do not
     ///   decode ([`decode_spectral_message`](Self::decode_spectral_message)).
     /// - The band limit and the grid together cost more than
-    ///   [`MAX_SYNTHESIS_WORK`](fieldglass_core::sht::MAX_SYNTHESIS_WORK) (the
-    ///   full sum at T8192 on a 720 × 361 grid, about thirty seconds), or the
+    ///   [`MAX_SYNTHESIS_WORK`](fieldglass_core::sht::MAX_SYNTHESIS_WORK) (today
+    ///   the full sum at T8192 on a 720 × 361 grid, about thirty seconds), or the
     ///   transform's tables for that grid exceed
     ///   [`MAX_SYNTHESIS_CELLS`](fieldglass_core::sht::MAX_SYNTHESIS_CELLS)
     ///   (the output raster plus the phase tables, `(2(L+1)+1)·nlon`, and the

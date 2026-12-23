@@ -160,6 +160,8 @@ use crate::global_grid::{GlobalGrid, SYNTHESIS_NI, SYNTHESIS_NJ};
 /// strictly before the transform or the session sees a value, and
 /// `fieldglass-napi` calls `Grib{1,2}Reader::synthesize_message_global`
 /// directly, as may any consumer of the published format crates.
+///
+/// Today's value, which a release may change.
 pub const MAX_TRUNCATION: u32 = 8_192;
 
 /// The largest coefficient array any spectral family may declare — the value
@@ -170,6 +172,8 @@ pub const MAX_TRUNCATION: u32 = 8_192;
 /// packing counts `4·NI·NJ` over a rectangle, ellipse or diamond. One envelope
 /// for all of them keeps a single number to reason about rather than one per
 /// packing template.
+///
+/// Today's value, which a release may change.
 pub const MAX_COEFFICIENTS: usize = (MAX_TRUNCATION as usize + 1) * (MAX_TRUNCATION as usize + 2);
 
 /// Stored value count (real *and* imaginary parts) of a triangular truncation
@@ -269,6 +273,8 @@ pub const fn synthesis_cells(truncation: u32, nlat: usize, nlon: usize) -> u64 {
 /// [`synthesize_map`] is charged against it. Every map fits by construction,
 /// since every truncation's band limit is at most the cap's; the budget is
 /// what makes that a checked fact rather than a comment.
+///
+/// Today's value, which a release may change.
 pub const MAX_MAP_SYNTHESIS_WORK: u64 = {
     let (ni, nj) = spectral_render_dims(MAX_TRUNCATION);
     synthesis_work(spectral_render_band_limit(MAX_TRUNCATION), nj, ni)
@@ -276,6 +282,8 @@ pub const MAX_MAP_SYNTHESIS_WORK: u64 = {
 
 /// Ceiling on [`synthesis_cells`] for a map, defined as
 /// [`MAX_MAP_SYNTHESIS_WORK`] is: 1,041,124 values, 8.3 MB.
+///
+/// Today's value, which a release may change.
 pub const MAX_MAP_SYNTHESIS_CELLS: u64 = {
     let (ni, nj) = spectral_render_dims(MAX_TRUNCATION);
     synthesis_cells(spectral_render_band_limit(MAX_TRUNCATION), nj, ni)
@@ -295,6 +303,8 @@ pub const MAX_MAP_SYNTHESIS_CELLS: u64 = {
 ///
 /// Before #637 the map was charged against this budget too; the two are
 /// separate because the map's grid is pinned and a caller's is not.
+///
+/// Today's value, which a release may change.
 pub const MAX_SYNTHESIS_WORK: u64 = {
     let (ni, nj) = spectral_render_dims(MAX_TRUNCATION);
     synthesis_work(MAX_TRUNCATION, nj, ni)
@@ -308,6 +318,8 @@ pub const MAX_SYNTHESIS_WORK: u64 = {
 /// (see [`synthesis_cells`]), so on any grid near square this is in effect a
 /// bound on the output raster, the same bound every reader's decode is held
 /// to; the full sum at the cap on the pinned grid allocates 18.0 M values.
+///
+/// Today's value, which a release may change.
 pub const MAX_SYNTHESIS_CELLS: u64 = crate::MAX_FIELD_POINTS as u64;
 
 /// Choose the global regular lat/lon grid to synthesize a spectral field onto.
@@ -403,6 +415,8 @@ pub const fn grid_band_limit(ni: usize, nj: usize) -> u32 {
 /// shape: about 4 M values short of it for a square set, but four polar-band
 /// latitudes × 300,000 longitudes, admitted at T0 with 2.1 M values, now
 /// needs 78 M and is refused.
+///
+/// Today's value, which a release may change.
 pub const POINT_LIST_BAND_LIMIT: u32 = 127;
 
 /// How far an axis's steps may differ and still count as evenly spaced in

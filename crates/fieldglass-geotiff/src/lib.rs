@@ -63,8 +63,8 @@
 //! - Compression: none, LZW, Deflate (8 and 32946), PackBits and ZSTD. The
 //!   four compressed ones need the `codecs` feature, which is on by default;
 //!   without it only uncompressed blocks decode, and this crate depends on
-//!   `fieldglass-core` alone. A ZSTD block may state a window of up to
-//!   128 MiB, as libzstd allows and GDAL writes at its highest levels, and
+//!   `fieldglass-core` alone. In this release a ZSTD block may state a
+//!   window of up to 128 MiB, as libzstd allows and GDAL writes at its highest levels, and
 //!   decoding it then holds that much memory however small the block.
 //! - Predictor: none, horizontal differencing (2), and floating point (3),
 //!   on LZW, Deflate and ZSTD blocks. Under any compression libtiff runs no
@@ -159,7 +159,7 @@
 //! file, fewer block addresses than the image has blocks, a block past the
 //! end of the file. So are two limits on memory, wherever in the chain they
 //! are reached: IFDs that overlap or share their values so much that reading
-//! them would take more than twice the file's size, which is how a small file
+//! them would take more than this release allows (twice the file's size), which is how a small file
 //! could otherwise ask for a great deal of memory, and an IFD with more
 //! block addresses than this release keeps (2^24), which is
 //! [`FieldglassError::UnsupportedSection`]. A file shorter than its header

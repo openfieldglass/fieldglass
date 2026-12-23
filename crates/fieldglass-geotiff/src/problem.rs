@@ -215,8 +215,8 @@ pub enum Action {
     /// or what the tag's first entry says. GDAL ignores the tag too.
     TagIgnored,
     /// The IFD's next-IFD offset leads to nothing this reader can read: an
-    /// IFD that can't be read, one already read (a loop), or one past the
-    /// 65,536 a chain may hold. The chain ends at this IFD and every IFD
+    /// IFD that can't be read, one already read (a loop), or one past this
+    /// release's limit of 65,536 a chain may hold. The chain ends at this IFD and every IFD
     /// before it is kept. GDAL stops at the same place, except at the cap:
     /// libtiff's limit on IFDs is higher, so GDAL reads on past 65,536.
     ChainEnded,
