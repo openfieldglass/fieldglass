@@ -74,6 +74,11 @@ impl ObjectSource for SharedObjects {
     fn unfetched(&self, keys: &[&str]) -> Vec<String> {
         self.0.unfetched(keys)
     }
+
+    // Forwarded, as `ObjectSource::findings` asks of every wrapper (#2338).
+    fn findings(&self) -> Vec<fieldglass_core::Finding> {
+        self.0.findings()
+    }
 }
 
 /// A range recording, whatever it wraps.

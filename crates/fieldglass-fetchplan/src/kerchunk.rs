@@ -290,13 +290,18 @@ impl KerchunkRefs {
     /// [`arrays`](Self::arrays), in their order, each with the rule it broke
     /// (ADR-0022): an array document that states no `zarr_format`, read as
     /// the edition its key fixes. Each names its key as its `object`.
-    /// Worked out when asked, by reading each array's document; empty when
-    /// none needed a repair.
+    /// Worked out on each call by reading every array's document again, so
+    /// a caller that wants them more than once keeps the list. Empty when
+    /// none needed a repair. At most [`fieldglass_core::FINDINGS_PER_RULE`]
+    /// of each rule are listed, the last counting the rest in
+    /// [`Finding::unlisted`](fieldglass_core::Finding::unlisted).
     pub fn findings(&self) -> Vec<fieldglass_core::Finding> {
-        self.arrays()
-            .iter()
-            .filter_map(|name| self.array_read(name).ok()?.1)
-            .collect()
+        fieldglass_core::capped(
+            self.arrays()
+                .iter()
+                .filter_map(|name| self.array_read(name).ok()?.1)
+                .collect(),
+        )
     }
 
     /// The fetch for one chunk of one array.
@@ -896,6 +901,20 @@ mod tests {
                 ("zarr.metadata.zarr-format", Some("a/zarr.json"), Some("3")),
                 ("zarr.metadata.zarr-format", Some("b/.zarray"), Some("2")),
             ]
+        );
+
+        // Past the cap the rest are counted, not listed.
+        let many: Vec<String> = (0..fieldglass_core::FINDINGS_PER_RULE + 5)
+            .map(|i| format!(r#""a{i}/.zarray": "{v2}""#))
+            .collect();
+        let doc = format!(r#"{{"version": 1, "refs": {{{}}}}}"#, many.join(","));
+        let findings = KerchunkRefs::parse(&doc).unwrap().findings();
+        assert_eq!(findings.len(), fieldglass_core::FINDINGS_PER_RULE);
+        assert_eq!(findings.last().unwrap().unlisted(), 5);
+        assert!(
+            findings[..findings.len() - 1]
+                .iter()
+                .all(|f| f.unlisted() == 0)
         );
     }
 

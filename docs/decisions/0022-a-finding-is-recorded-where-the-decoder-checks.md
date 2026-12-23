@@ -41,8 +41,9 @@ What the readers do today, measured on master at `197829f0`:
 - **Zarr records three repairs as strings, also inside the decoder**, and
   keeps them crate-private until this design exists
   (`ZarrStore::metadata_repairs`, `crates/fieldglass-zarr/src/store.rs`, from
-  #1970): a v2 consolidated key with a leading `/` is stripped, as
-  zarr-python's `normalize_storage_path` does; of two consolidated keys that
+  #1970): a v2 consolidated key with a leading `/` is stripped, since the
+  spec's path normalization makes such a stored key non-normal; of two
+  consolidated keys that
   collide, the plain spelling wins and the slashed one is ignored; a non-root
   group whose attributes are not a JSON object opens with its attributes
   unread. Two more losses are silent (#2028's review): a v3 node whose

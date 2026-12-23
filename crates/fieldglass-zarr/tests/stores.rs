@@ -775,7 +775,7 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
     };
     let good2 = Some("2");
     let good3 = Some("3");
-    for (v2, v3, _damaged) in rows {
+    for (v2, v3, damaged) in rows {
         let label = format!("{v2:?}/{v3:?}");
         let walked2 = |root: Option<&str>, nested: Option<&str>| {
             MemoryObjects::from_iter([
@@ -824,7 +824,14 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
             let findings = store.findings();
             assert_eq!(findings.len(), 1, "{what}: {findings:?}");
             let f = &findings[0];
-            assert_eq!(f.rule().id(), "zarr.metadata.zarr-format", "{what}");
+            // Damage breaks the edition's rule; a version newer than this
+            // reader reads breaks none, and is the reader's limit.
+            let rule = if damaged {
+                "zarr.metadata.zarr-format"
+            } else {
+                "fieldglass.zarr.edition"
+            };
+            assert_eq!(f.rule().id(), rule, "{what}");
             assert_eq!(f.object(), Some(key), "{what}");
             if stated.is_none() {
                 // Read as 2, which `.zgroup` fixes, keeping its attributes.

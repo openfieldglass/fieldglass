@@ -77,7 +77,9 @@ use serde_json::{Map, Value};
 
 use crate::dtype::{DType, ScalarKind};
 use crate::metadata::{ArrayMetadata, check_edition, stated_edition, stated_version};
-use crate::rules::{ATTRIBUTES, CONSOLIDATED_FORMAT, Found, KEY_PATH, NODE_TYPE, ZARR_FORMAT};
+use crate::rules::{
+    ATTRIBUTES, CONSOLIDATED_FORMAT, EDITION_LIMIT, Found, KEY_PATH, NODE_TYPE, ZARR_FORMAT,
+};
 use fieldglass_core::ReaderAction;
 
 /// The most elements one region read — or one chunk it decodes — will hold.
@@ -217,6 +219,10 @@ enum Node {
         /// Why `attributes` is empty when the document held something that
         /// is not an attributes object.
         unread: Option<String>,
+        /// Why the node is also listed as an array left out: a v3 document
+        /// with an unknown `node_type` that holds an array's keys, read as a
+        /// group so the arrays under it are listed (#2338).
+        array_like: Option<String>,
     },
     Array {
         document: Value,
@@ -609,6 +615,7 @@ fn key_in(dir: &str, file: &str) -> String {
 fn v3_node(document: Value, key: impl Fn() -> String, found: &mut Found) -> Node {
     let node_type = document.get("node_type");
     let is_array = node_type.and_then(Value::as_str) == Some("array");
+    let mut array_like = None;
     if !is_array {
         if let Err(why) = check_edition(&document, 3, "zarr.json") {
             return refused_group(&why, &key(), found);
@@ -635,6 +642,18 @@ fn v3_node(document: Value, key: impl Fn() -> String, found: &mut Found) -> Node
                 finding = finding.with_found(t.to_string());
             }
             found.push(finding);
+            // Read as a group, an array's description would be lost without
+            // a word in a list a host shows today, so it is left out too.
+            if document.get("shape").is_some() || document.get("data_type").is_some() {
+                array_like = Some(format!(
+                    "its zarr.json describes an array but states {}, so it is read as a \
+                     group",
+                    node_type.map_or_else(
+                        || "no node_type".to_string(),
+                        |t| format!("node_type {t}, not \"array\"")
+                    )
+                ));
+            }
         }
     }
     let (attributes, unread) = object(
@@ -652,7 +671,11 @@ fn v3_node(document: Value, key: impl Fn() -> String, found: &mut Found) -> Node
             edition: 3,
         }
     } else {
-        Node::Group { attributes, unread }
+        Node::Group {
+            attributes,
+            unread,
+            array_like,
+        }
     }
 }
 
@@ -676,8 +699,15 @@ fn stated_v3(mut document: Value, key: impl FnOnce() -> String, found: &mut Foun
 /// their own. The root's group is read the same way, and its note is the
 /// global one.
 fn refused_group(why: &FieldglassError, key: &str, found: &mut Found) -> Node {
+    // A version this reader does not read breaks no Zarr rule; every other
+    // refusal is a document at odds with its edition (ADR-0022 §2, §5).
+    let rule = if matches!(why, FieldglassError::UnsupportedSection(_)) {
+        &EDITION_LIMIT
+    } else {
+        &ZARR_FORMAT
+    };
     found.push(crate::rules::finding(
-        &ZARR_FORMAT,
+        rule,
         ReaderAction::Ignored,
         key,
         format!(
@@ -691,6 +721,7 @@ fn refused_group(why: &FieldglassError, key: &str, found: &mut Found) -> Node {
         unread: Some(format!(
             "its {file} is not read ({why}), so none of its attributes were read"
         )),
+        array_like: None,
     }
 }
 
@@ -780,9 +811,9 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
 /// Zarr's node paths are relative to the store root, so `/v` and `v` name the
 /// same node, and a walk that kept the slash listed the node as `v` while its
 /// chunk prefix stayed `/v/`. v3 writes its paths with the slash, so there it
-/// is read without one silently; a v2 key has none (zarr-python's
-/// `normalize_storage_path` strips it too), and with `note` the repair is a
-/// finding in `found`.
+/// is read without one silently. A v2 key has none: the spec's logical
+/// paths are normalized, so a stored key with a leading `/` is not a normal
+/// path, and with `note` the repair is a finding in `found`.
 ///
 /// `None`, with a finding in `found`, for a key that names no node of its own
 /// once the slashes are gone, or one `taken` says an earlier key already
@@ -926,7 +957,11 @@ fn v2_node(dir: &str, zarray: Option<Value>, zattrs: Option<&Value>, found: &mut
             unread,
             edition: 2,
         },
-        None => Node::Group { attributes, unread },
+        None => Node::Group {
+            attributes,
+            unread,
+            array_like: None,
+        },
     }
 }
 
@@ -1181,7 +1216,24 @@ fn build(
     ensure_groups(&mut groups, "");
 
     for (path, node) in &nodes {
-        if let Node::Group { attributes, unread } = node {
+        if let Node::Group {
+            attributes,
+            unread,
+            array_like,
+        } = node
+        {
+            if let Some(reason) = array_like {
+                let name = if path.is_empty() {
+                    leaf(root_name.trim_end_matches('/'))
+                } else {
+                    path
+                };
+                problems.push(LeftOut {
+                    name: name.to_string(),
+                    reason: reason.clone(),
+                    cause: LeftOutCause::UnreadableMetadata,
+                });
+            }
             // Another group's is in the walk's findings, which name it.
             if let Some(why) = unread
                 && path.is_empty()
@@ -2070,7 +2122,7 @@ mod tests {
         ]);
         assert_eq!(
             found(&v3),
-            [("zarr.metadata.zarr-format", "ignored", "zarr.json".into())]
+            [("fieldglass.zarr.edition", "ignored", "zarr.json".into())]
         );
         assert_eq!(v3.group().arrays_qualified().len(), 1);
         assert_eq!(v3.group().arrays_qualified()[0].0, "a");
@@ -2098,6 +2150,52 @@ mod tests {
             (Some("\"Array\""), Some("group"))
         );
         assert_eq!(f[1].found(), None);
+        // Neither holds an array's keys, so nothing is left out.
+        assert!(store.left_out().is_empty());
+
+        // One that does is also left out by name, so a host's list of what
+        // it could not show names it (#2338); the root's under its name.
+        let array = r#"{"zarr_format": 3, "node_type": "Array", "shape": [2],
+            "data_type": "int16"}"#;
+        let store = open_with(&[
+            ("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("a/zarr.json", array),
+            (
+                "a/b/zarr.json",
+                r#"{"zarr_format": 3, "data_type": "int16"}"#,
+            ),
+            ("c/zarr.json", r#"{"zarr_format": 3, "node_type": "Array"}"#),
+        ]);
+        assert_eq!(found(&store).len(), 3);
+        let left_out = store.left_out();
+        let left: Vec<_> = left_out
+            .iter()
+            .map(|l| (l.name.as_str(), l.cause.clone(), l.reason.as_str()))
+            .collect();
+        assert_eq!(
+            left,
+            [
+                (
+                    "a",
+                    LeftOutCause::UnreadableMetadata,
+                    "its zarr.json describes an array but states node_type \"Array\", not \
+                     \"array\", so it is read as a group"
+                ),
+                (
+                    "a/b",
+                    LeftOutCause::UnreadableMetadata,
+                    "its zarr.json describes an array but states no node_type, so it is read \
+                     as a group"
+                ),
+            ]
+        );
+        assert_eq!(store.group().groups[0].name, "a");
+        let objects = fieldglass_core::bytes::MemoryObjects::from_iter([(
+            "zarr.json".to_string(),
+            array.as_bytes().to_vec(),
+        )]);
+        let named = ZarrStore::open_named(&objects, "s.zarr").expect("opens");
+        assert_eq!(named.left_out()[0].name, "s.zarr");
     }
 
     /// A v3 path is written with its slash, so reading it is no repair.

@@ -70,14 +70,26 @@ const V3_PATHS: Reference = Reference::new(
 /// written by: 2 for a `.zarray` or `.zgroup`, 3 for a `zarr.json`.
 ///
 /// Repaired when the document states none: the file name fixes the edition,
-/// so it is read as that one (#2291, #2338). Ignored for a group below the
-/// root whose stated version is refused: the group is listed without its
-/// attributes.
+/// so it is read as that one (#2291, #2338). Ignored for a group whose
+/// stated version is damaged (0, 1, the other edition's number, or not a
+/// number): the group, the root included, is listed without its attributes.
+/// A version newer than 3 is [`EDITION_LIMIT`]'s.
 pub(crate) static ZARR_FORMAT: Rule = Rule::new(
     "zarr.metadata.zarr-format",
     "A metadata document states zarr_format, the edition its file name is written by: 2 for \
      a .zarray or .zgroup, 3 for a zarr.json",
     &[V2_ARRAY_METADATA, V2_GROUPS, V3_ZARR_FORMAT, V3_GROUP],
+);
+
+/// A group whose document states a `zarr_format` newer than 3, an edition
+/// this reader does not read. Zarr breaks no rule there, so this is a reader
+/// limit (ADR-0022): the group is listed without its attributes, and the
+/// references are where each edition fixes its own number.
+pub(crate) static EDITION_LIMIT: Rule = Rule::new(
+    "fieldglass.zarr.edition",
+    "Reader limit, not a Zarr rule: this reader reads Zarr editions 2 and 3, and a group \
+     whose document states a newer zarr_format is listed without its attributes",
+    &[V2_GROUPS, V3_GROUP],
 );
 
 /// A v2 `.zmetadata` states `zarr_consolidated_format` 1. Repaired, read as
@@ -128,6 +140,7 @@ pub(crate) static NODE_TYPE: Rule = Rule::new(
 /// Every rule this crate's findings can cite, each once.
 pub static RULES: &[&Rule] = &[
     &ZARR_FORMAT,
+    &EDITION_LIMIT,
     &CONSOLIDATED_FORMAT,
     &KEY_PATH,
     &ATTRIBUTES,
@@ -232,8 +245,16 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), RULES.len(), "an id is listed twice");
         for rule in RULES {
+            // A reader limit is this reader's, and says so (ADR-0022 §2).
+            let limit = rule.id().starts_with("fieldglass.zarr.");
             assert!(
-                rule.id().starts_with("zarr.") || rule.id().starts_with("zip."),
+                limit || rule.id().starts_with("zarr.") || rule.id().starts_with("zip."),
+                "{}",
+                rule.id()
+            );
+            assert_eq!(
+                limit,
+                rule.title().starts_with("Reader limit"),
                 "{}",
                 rule.id()
             );

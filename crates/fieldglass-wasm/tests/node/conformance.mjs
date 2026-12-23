@@ -435,10 +435,11 @@ const READS_ZARR = typeof wasm.openStore === 'function';
 /** The suite's `zarr/` cases, each compared on a build that reads Zarr. */
 const ZARR_CASES = suite.cases.filter((c) => c.id.startsWith('zarr/')).length;
 
-/** Whether a rule is one only the Zarr reader cites: its own and a ZIP
- *  archive's, which a build reads only as a zipped store. */
+/** Whether a rule is one only the Zarr reader cites: its own, its reader
+ *  limit's, and a ZIP archive's, which a build reads only as a zipped
+ *  store. */
 function isZarrRule(rule) {
-  return rule.id.startsWith('zarr.') || rule.id.startsWith('zip.');
+  return ['zarr.', 'fieldglass.zarr.', 'zip.'].some((p) => rule.id.startsWith(p));
 }
 
 /** The listed ops `handle` has a method for: each one is a skip that should

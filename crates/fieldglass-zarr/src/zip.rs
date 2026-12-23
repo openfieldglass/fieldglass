@@ -441,7 +441,7 @@ impl<S: ByteSource> ObjectSource for ZipObjects<S> {
 
     /// One finding when the archive's names separate folders with `\` and
     /// were read with `/` (see the module documentation), naming the first
-    /// such entry. Worked out when asked, from the names as the central
+    /// such entry in name order. Worked out when asked, from the names as the central
     /// directory spells them, so an open archive keeps nothing for it: a
     /// name holding `\` is kept only in an archive read that way, since one
     /// that mixes the two is refused.

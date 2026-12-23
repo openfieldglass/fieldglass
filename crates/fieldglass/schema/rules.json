@@ -50,6 +50,22 @@
       "title": "Reader limit, not a TIFF rule: this reader reads at most 65,536 IFDs of one chain, where TIFF sets no limit"
     },
     {
+      "id": "fieldglass.zarr.edition",
+      "references": [
+        {
+          "edition": "Zarr storage specification version 2",
+          "label": "Zarr v2, Hierarchies, Groups: a .zgroup holds zarr_format",
+          "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-hierarchy-groups"
+        },
+        {
+          "edition": "Zarr core specification version 3.0",
+          "label": "Zarr v3 core, Group metadata: zarr_format 3 and node_type group are mandatory, and attributes must be an object",
+          "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#group-metadata"
+        }
+      ],
+      "title": "Reader limit, not a Zarr rule: this reader reads Zarr editions 2 and 3, and a group whose document states a newer zarr_format is listed without its attributes"
+    },
+    {
       "id": "gdal.tiff.metadata",
       "references": [
         {
