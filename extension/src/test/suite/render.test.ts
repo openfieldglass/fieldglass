@@ -2608,6 +2608,9 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
       units: null,
       level: null,
       levelType: null,
+      // The reader shows a level the message does not state as `null` too.
+      displayLevel: null,
+      displayLevelType: null,
       forecast: null,
       packing: null,
       sizeLabel: null,
