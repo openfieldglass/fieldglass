@@ -705,15 +705,11 @@ fn groups_on_one_grid_in_two_frames_are_named_by_frame() {
     let v2 = label_of(&groups, 2);
     let words = [v1.as_str(), v2.as_str()];
     assert!(
-        words
-            .iter()
-            .any(|l| l.ends_with(" · components along the grid")),
+        words.iter().any(|l| l.ends_with(" · grid-relative winds")),
         "{words:?}"
     );
     assert!(
-        words
-            .iter()
-            .any(|l| l.ends_with(" · components east and north")),
+        words.iter().any(|l| l.ends_with(" · earth-relative winds")),
         "{words:?}"
     );
     assert_eq!(label_of(&groups, 0), "U-component of wind · Mean sea level");
@@ -769,14 +765,8 @@ fn grib1_groups_in_two_frames_are_named_by_frame() {
     let groups = grouped(file(&[along, east]));
     assert_partition(&groups, 2);
     let labels: Vec<_> = groups.iter().map(|g| g.label.clone()).collect();
-    assert!(
-        labels[0].ends_with(" · components along the grid"),
-        "{labels:?}"
-    );
-    assert!(
-        labels[1].ends_with(" · components east and north"),
-        "{labels:?}"
-    );
+    assert!(labels[0].ends_with(" · grid-relative winds"), "{labels:?}");
+    assert!(labels[1].ends_with(" · earth-relative winds"), "{labels:?}");
 }
 
 /// NBM's probability of precipitation and its accumulation are two groups;
@@ -1206,4 +1196,84 @@ fn a_netcdf_file_is_refused() {
         }
         other => panic!("expected a wrong_addressing refusal, got {other:?}"),
     }
+}
+
+/// A level stated in pascals reads in hectopascals, in the label, the level
+/// type and the level's number (owner decision on #2293 question 3, #2309):
+/// a layer at a pressure difference from the ground (Code Table 4.5 type
+/// 108), as GFS states its CAPE and CIN, reads "180 hPa above ground", not
+/// "18000 Level at specified pressure difference from ground (Pa)".
+#[test]
+fn a_pressure_difference_from_the_ground_reads_in_hectopascals() {
+    let messages = split(GFS);
+    let layer = |top: u64| {
+        let mut message = messages[8].clone();
+        // §4 octets 23-28 and 29-34: each surface's type, scale factor and
+        // value.
+        set2(&mut message, 4, 23, 1, 108);
+        set2(&mut message, 4, 24, 1, 0);
+        set2(&mut message, 4, 25, 4, top);
+        set2(&mut message, 4, 29, 1, 108);
+        set2(&mut message, 4, 30, 1, 0);
+        set2(&mut message, 4, 31, 4, 0);
+        message
+    };
+    let groups = grouped(file(&[layer(18_000), layer(9_000)]));
+    assert_partition(&groups, 2);
+    let group = &groups[0];
+    assert_eq!(
+        group.label,
+        "U-component of wind · Level at specified pressure difference from ground (hPa)"
+    );
+    assert_eq!(
+        labels(group, GroupDimensionKind::Level),
+        [
+            "90 hPa above ground to 0 hPa above ground",
+            "180 hPa above ground to 0 hPa above ground"
+        ]
+    );
+    assert_eq!(
+        numbers(group, GroupDimensionKind::Level),
+        [Some(90.0), Some(180.0)]
+    );
+
+    // One layer alone names its level in the label, in hectopascals too.
+    let alone = grouped(layer(3_000));
+    assert_eq!(
+        alone[0].label,
+        "U-component of wind · 30 hPa above ground to 0 hPa above ground"
+    );
+}
+
+/// A mixed-layer parcel's departure level (Code Table 4.5 type 18), the
+/// table's other surface stated in pascals, reads in hectopascals as well
+/// (#2309).
+#[test]
+fn a_parcel_departure_level_reads_in_hectopascals() {
+    let messages = split(GFS);
+    let level = |pa: u64| {
+        let mut message = messages[8].clone();
+        set2(&mut message, 4, 23, 1, 18);
+        set2(&mut message, 4, 24, 1, 0);
+        set2(&mut message, 4, 25, 4, pa);
+        set2(&mut message, 4, 29, 1, 255);
+        set2(&mut message, 4, 30, 1, 255);
+        set2(&mut message, 4, 31, 4, 0xFFFF_FFFF);
+        message
+    };
+    let groups = grouped(file(&[level(18_000), level(9_000)]));
+    assert_partition(&groups, 2);
+    let group = &groups[0];
+    assert!(!group.label.contains("(Pa)"), "{}", group.label);
+    assert_eq!(
+        labels(group, GroupDimensionKind::Level),
+        [
+            "90 Departure level of a mixed layer parcel of air with specified layer depth (hPa)",
+            "180 Departure level of a mixed layer parcel of air with specified layer depth (hPa)"
+        ]
+    );
+    assert_eq!(
+        numbers(group, GroupDimensionKind::Level),
+        [Some(90.0), Some(180.0)]
+    );
 }

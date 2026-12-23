@@ -18,10 +18,12 @@ import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 
-import type { FieldglassEditorProvider } from "../../provider";
+import type { MessageGroup } from "../../native";
+import { type FieldglassEditorProvider, gribInventory, levelInHectopascals } from "../../provider";
 import { NO_VARIABLE_ENTRY, NOTHING_DRAWABLE } from "../../render-panel";
 import { loadNative } from "../../native";
 import {
+  assertExports,
   classicNetcdf,
   extensionPath,
   isType,
@@ -248,13 +250,29 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       const groups = loadNative()!.open(fs.readFileSync(GFS)).messageGroups();
       assert.strictEqual(inv.rows.length, groups.length, "one row per group");
       assert.strictEqual(inv.rows.length, 13);
-      // A group of several names what it spans; a group of one is the
-      // message's own row, as before groups.
+      // A group of several names what it spans; a group of one is a row in
+      // the same style (owner decision on #2293 question 8, #2309): its
+      // label over its short name and forecast, its message number in its
+      // Details.
       assert.deepStrictEqual(
         { name: inv.rows[0].name, meta: inv.rows[0].meta, message: inv.rows[0].button?.message, group: inv.rows[0].button?.group },
         { name: "Temperature · Isobaric surface (hPa)", meta: "TMP · 4 levels · +24h", message: "0", group: "0" },
       );
-      assert.strictEqual(inv.rows[1].name, "#4 TMP", "TMP at 2 m is a row of its own, as it was");
+      assert.deepStrictEqual(
+        { name: inv.rows[1].name, meta: inv.rows[1].meta, message: inv.rows[1].button?.message, group: inv.rows[1].button?.group },
+        { name: "Temperature · 2 m above ground", meta: "TMP · +24h", message: "4", group: "1" },
+        "TMP at 2 m, a group of one, reads as a group row",
+      );
+      assert.strictEqual(inv.rows[1].name, groups[1].label, "named as its group is");
+      assert.deepStrictEqual(inv.rows[1].details[0], ["Message", "#4"], "its number is the first of its Details");
+      assert.ok(inv.rows.every((r) => !/^#\d/.test(r.name)), `no row is named by its number: ${inv.rows.map((r) => r.name).join(", ")}`);
+      // The level reads in its group's words, never in pascals (#2309).
+      assert.deepStrictEqual(new Map(inv.rows[1].details).get("Level"), "2 m above ground");
+      assert.ok(!state.text.includes("Pick a field to draw it here."), "no hint line over the list (#2309)");
+      assert.ok(!opened.panel.html().includes("inventory-hint"), "nor its node");
+      assert.strictEqual(state.breadcrumb, "gfs.grib2 › message 0 › 1000 hPa › 2026-12-16T00:00:00Z › +24h", "the level in hPa, as the slider says it");
+      // A field is drawn, so the exports are usable (#2309).
+      assertExports(state, true, "drawn");
       const rh = inv.rows.find((r) => r.name.startsWith("Relative humidity"));
       assert.ok(rh, "the humidity group is listed");
       assert.strictEqual(rh.meta, "RH · 7 levels × 4 forecasts × 2 runs");
@@ -336,6 +354,16 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       assert.deepStrictEqual(names, ["Run", "Forecast", "Level"]);
       // Each slider's value line ends at its position, with no separator.
       assert.deepStrictEqual(state.groupSteppers!.sliders.map((s) => s.placeAfter), ["none", "none", "none"]);
+      // Compact (owner decision on #2293 question 2, #2309): each slider is
+      // two lines, its name and value on the first and the slider across
+      // the second, and the three take about 220 px at most.
+      const block = state.groupSteppers!.box;
+      assert.ok(block.bottom - block.top <= 220, `three sliders take ${block.bottom - block.top} px`);
+      for (const s of state.groupSteppers!.sliders) {
+        assert.ok(s.sliderBox.top >= s.nameBox.bottom - 1, `${s.name}: the slider is under its name`);
+        assert.ok(Math.abs(s.textBox.top - s.nameBox.top) <= 2, `${s.name}: its value is on its name's line`);
+        assert.ok(s.sliderBox.right - s.sliderBox.left >= 0.9 * (block.right - block.left), `${s.name}: the slider runs across the drawer`);
+      }
       // The forecast says its valid time, which depends on the run.
       const forecast = state.groupSteppers!.sliders[1];
       const at = g.cells[0].at;
@@ -618,7 +646,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       assert.deepStrictEqual(panel.sent.filter(isType("gridReady")).map((m) => m.messageIndex), [4], "the first field is never drawn");
       const state = await panel.drive([]);
       assert.match(state.title, /^Message 4 /, "the heading names the row clicked");
-      assert.strictEqual(state.inventory!.rows.find((r) => r.current)?.name, "#4 TMP");
+      assert.strictEqual(state.inventory!.rows.find((r) => r.current)?.name, "Temperature · 2 m above ground");
     } finally {
       renders.restore();
       await opened.close();
@@ -686,7 +714,11 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       await panel.pageTimer(300);
       assert.deepStrictEqual(panel.sent.filter(isType("gridReady")).map((m) => m.messageIndex), [0], "drawn once");
       const state = await panel.drive([]);
-      assert.strictEqual(state.inventory!.rows.find((r) => r.current)?.name, "#0 TMP", "the row clicked is the current one");
+      assert.strictEqual(
+        state.inventory!.rows.find((r) => r.current)?.name,
+        loadNative()!.open(bytes).messageGroups().find((g) => g.cells.some((c) => c.message === 0))?.label,
+        "the row clicked is the current one",
+      );
     } finally {
       renders.restore();
       await opened.close();
@@ -832,6 +864,106 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       const rows = state.inventory!.rows;
       assert.deepStrictEqual(rows.map((r) => [r.name, r.button]), [["lat", null], ["lon", null]]);
       assert.ok(rows.every((r) => r.reason !== null), "each row says why it can't be drawn");
+      // Nothing is drawn, so the exports and views are disabled, saying why,
+      // and stay on the page (owner decision on #2293 question 5, #2309).
+      assertExports(state, false, "nothing drawable");
+      assert.ok(!state.text.includes("Pick a field to draw it here."), "no hint line over the list (#2309)");
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("two wind groups on one grid in two frames are listed as grid-relative and earth-relative winds (#2309)", async () => {
+    const p = await provider();
+    const bytes = fs.readFileSync(path.join(CRATES, "fieldglass", "tests", "fixtures", "uv_frames.grib2"));
+    const opened = await openFile(p, "uv_frames.grib2", bytes);
+    try {
+      await opened.panel.waitSent(drawnOrRefused, 0, "the first answer");
+      const rows = (await opened.panel.drive([])).inventory!.rows;
+      // Each is a group of one, which the list names by its group's label
+      // (#2309), so the frame tells the two V rows apart.
+      assert.deepStrictEqual(rows.map((r) => [r.name, r.meta]), [
+        ["U-component of wind · Mean sea level", "UGRD · +24h"],
+        ["V-component of wind · Mean sea level · grid-relative winds", "VGRD · +24h"],
+        ["V-component of wind · Mean sea level · earth-relative winds", "VGRD · +24h"],
+        ["Temperature · 2 m above ground", "TMP · +0h"],
+      ]);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("without groups, a level stated in pascals still reads in hPa, its type with it (#2309)", () => {
+    const h = loadNative()!.open(fs.readFileSync(GFS));
+    const listings = [0, 18, 30].map((i) => h.messageListing(i));
+    const rows = gribInventory(listings, null).sections[0].rows;
+    const level = (r: (typeof rows)[number]) => {
+      const d = new Map(r.details.map(([k, v]) => [k, v]));
+      return [d.get("Level"), d.get("Level type")];
+    };
+    assert.deepStrictEqual(rows.map(level), [
+      ["1000", "Isobaric surface (hPa)"],
+      ["1", "Isobaric surface (hPa)"],
+      ["Ground or water surface", "Ground or water surface"],
+    ]);
+    // A type stays in Pa where its value is not converted, so the two agree.
+    const noValue = { ...listings[0], level: null };
+    assert.deepStrictEqual(levelInHectopascals(noValue), noValue);
+    assert.strictEqual(levelInHectopascals({ ...listings[0], level: "7" }).level, "0.07");
+  });
+
+  test("a group of one ensemble member keeps its member on the line under its name (#2309)", () => {
+    const listing = { ...loadNative()!.open(fs.readFileSync(GFS)).messageListing(4), ensembleMember: 7 };
+    const group = {
+      id: "g", label: "Temperature · 2 m above ground", dimensions: [], notGrouped: null,
+      fixed: [{ kind: "forecast", values: [{ label: "+24h", number: 24, time: null }] }],
+      cells: [{ message: 4, at: [], validTime: null }],
+    } as unknown as MessageGroup;
+    const row = gribInventory([listing], [group]).sections[0].rows[0];
+    assert.deepStrictEqual([row.name, row.meta], ["Temperature · 2 m above ground", "TMP · +24h · member 7"]);
+    const named = { ...group, label: "Temperature · 2 m above ground · member 7" } as MessageGroup;
+    assert.strictEqual(gribInventory([listing], [named]).sections[0].rows[0].meta, "TMP · +24h", "not said twice");
+  });
+
+  test("a NetCDF file's dimension steppers are compact, each its name and value over its slider (#2309)", async () => {
+    const p = await provider();
+    const lat = [-10, 0, 10];
+    const lon = [0, 90, 180, 270];
+    const bytes = classicNetcdf(
+      [["time", 4], ["member", 3], ["level", 5], ["lat", 3], ["lon", 4]],
+      [
+        { name: "time", dims: ["time"], attrs: { units: "hours since 2026-12-22 00:00:00" }, values: [0, 6, 12, 18] },
+        { name: "member", dims: ["member"], attrs: {}, values: [1, 2, 3] },
+        { name: "level", dims: ["level"], attrs: { units: "hPa" }, values: [1000, 850, 700, 500, 250] },
+        { name: "lat", dims: ["lat"], attrs: { units: "degrees_north" }, values: lat },
+        { name: "lon", dims: ["lon"], attrs: { units: "degrees_east" }, values: lon },
+        {
+          name: "air",
+          dims: ["time", "member", "level", "lat", "lon"],
+          attrs: { units: "K" },
+          values: Array.from({ length: 4 * 3 * 5 * 3 * 4 }, (_, i) => 250 + (i % 37)),
+        },
+      ],
+    );
+    const opened = await openFile(p, "cube.nc", bytes);
+    const { panel } = opened;
+    try {
+      const first = await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
+      const state = await panel.drive([]);
+      assert.ok(!state.text.includes("Pick a field to draw it here."), "no hint line over the list");
+      const main = state.steppers!.main;
+      assert.deepStrictEqual(main.map((s) => s.dim), [0, 1, 2]);
+      const top = Math.min(...main.map((s) => s.box.top));
+      const bottom = Math.max(...main.map((s) => s.box.bottom));
+      assert.ok(bottom - top <= 220, `three steppers take ${bottom - top} px`);
+      for (const s of main) {
+        assert.ok(s.sliderBox.top >= s.nameBox.bottom - 1, `dimension ${s.dim}: the slider is under its name`);
+        assert.ok(s.sliderBox.right - s.sliderBox.left >= 0.9 * (s.box.right - s.box.left), `dimension ${s.dim}: the slider runs across`);
+      }
+      assert.strictEqual(main.find((s) => s.dim === 2)?.coordinate, "1000 hPa");
+      // A field is drawn, so the exports are usable (#2309).
+      assertExports(state, true, "drawn");
     } finally {
       await opened.close();
     }

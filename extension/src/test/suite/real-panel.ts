@@ -16,6 +16,7 @@ import * as vscode from "vscode";
 
 import type { FieldglassApi } from "../../extension";
 import type { FieldglassDocument, FieldglassEditorProvider } from "../../provider";
+import { NOTHING_DRAWN_FOR_VIEW, NOTHING_DRAWN_TO_EXPORT } from "../../render-panel";
 import { asWebviewUri, pageData } from "./fake-webview";
 import { THEME_PROBE_HANDLER, THEME_PROBE_SCRIPT, type ThemeSpec, type ThemeState } from "./theme-probe";
 
@@ -64,6 +65,31 @@ export type DrawnControl = (typeof DRAWN_CONTROLS)[number];
 export function assertNothingActs(state: PageState, what: string): void {
   const shown = DRAWN_CONTROLS.filter((key) => state.drawnControlsShown[key] === true);
   assert.deepStrictEqual(shown, [], `${what}: still on screen`);
+}
+
+/** The exports and views, and why each is disabled while nothing is drawn
+ *  (#2309). */
+export const EXPORTS_DISABLED: ReadonlyArray<readonly [string, string]> = [
+  ["export-png", NOTHING_DRAWN_TO_EXPORT],
+  ["export-csv", NOTHING_DRAWN_TO_EXPORT],
+  ["copy-view", NOTHING_DRAWN_FOR_VIEW],
+  ["save-view", NOTHING_DRAWN_FOR_VIEW],
+];
+
+/** Asserts the exports and views are on screen and disabled, each saying
+ *  why, while nothing is drawn (#2309, owner decision on #2293 question 5),
+ *  or all usable when `drawn`. */
+export function assertExports(state: PageState, drawn: boolean, what: string): void {
+  const found = EXPORTS_DISABLED.map(([id]) => state.disabledControls.find((c) => c.id === id));
+  if (drawn) {
+    assert.deepStrictEqual(found.filter((c) => c).map((c) => c!.id), [], `${what}: the exports are usable`);
+    return;
+  }
+  assert.deepStrictEqual(
+    found.map((c) => c && [c.id, c.shown, c.title]),
+    EXPORTS_DISABLED.map(([id, why]) => [id, true, why]),
+    `${what}: the exports are disabled, saying why`,
+  );
 }
 
 /** The panel's "Not available for this grid" disclosure (#1036). */
@@ -384,7 +410,14 @@ export interface PageState {
     shown: boolean;
     label: string;
     note: string;
+    /** The sliders' box, all of them (#2309). */
+    box: Box;
     sliders: Array<{
+      /** Its name's box, and its slider's, marks and all (#2309). */
+      nameBox: Box;
+      sliderBox: Box;
+      /** Its value's box. */
+      textBox: Box;
       name: string;
       value: number | null;
       max: number | null;
@@ -554,6 +587,8 @@ export interface StepperState {
    *  taller than a line (#1393). */
   nameBox: Box;
   lenBox: Box;
+  /** The slider's box: on a line of its own under the name (#2309). */
+  sliderBox: Box;
   /** The furthest left and right any part of it is drawn: its slider, number
    *  box, coordinate and range, text that runs past its own box included
    *  (#1729). */
@@ -1480,10 +1515,14 @@ const DRIVER = `
         shown: row.getClientRects().length > 0,
         label: (byId('group-label') || {}).textContent || '',
         note: (byId('group-note') || {}).textContent || '',
+        box: boxOf(byId('group-dims')),
         sliders: Array.from(row.querySelectorAll('#group-dims .group-index')).map((l) => {
           const input = l.querySelector('input[type="range"]');
           const coord = l.querySelector('.slice-coord');
           return {
+            nameBox: boxOf(l.querySelector('.slice-name')),
+            sliderBox: boxOf(l.querySelector('.group-slider')),
+            textBox: boxOf(coord),
             name: (l.querySelector('.slice-name') || {}).textContent || '',
             value: input ? Number(input.value) : null,
             max: input ? Number(input.max) : null,
@@ -1676,6 +1715,7 @@ const DRIVER = `
           box: boxOf(el),
           nameBox: boxOf(el.querySelector('.slice-name')),
           lenBox: boxOf(el.querySelector('.slice-len')),
+          sliderBox: boxOf(el.querySelector('input[type="range"]')),
           reach: Array.from(el.querySelectorAll('*')).filter((p) => p.getClientRects().length > 0).reduce(
             (r, p) => { const b = p.getBoundingClientRect(); return { left: Math.min(r.left, b.left), right: Math.max(r.right, b.right, b.left + p.scrollWidth) }; },
             { left: Infinity, right: -Infinity }),
