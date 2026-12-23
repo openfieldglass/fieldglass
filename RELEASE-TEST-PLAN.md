@@ -2516,6 +2516,15 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `a_scale_whose_class_is_past_the_cap_is_not_called_damaged`
   (`crates/fieldglass-netcdf/src/hdf5.rs`).
 
+- **#2338, Zarr repairs as findings.** The editor shows no findings yet,
+  so nothing on screen changes but a store whose root group states a
+  version Fieldglass does not read, which now opens; no sample has one.
+  `every_v2_repair_is_a_finding`, `every_v3_repair_is_a_finding` and
+  `no_committed_store_written_by_a_writer_gives_a_finding`
+  (`crates/fieldglass-zarr/tests/repair_findings.rs`) hold each repair to
+  its rule, `a_zarr_stores_repairs_are_findings_through_session`
+  (`crates/fieldglass/tests/findings.rs`) holds them through `Session`, and
+  the `zarr/` conformance cases through both hosts.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale
@@ -2529,7 +2538,7 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `a_group_documents_zarr_format_follows_the_edition_rule` and
   `a_consolidated_formats_version_follows_the_rule`
   (`crates/fieldglass-zarr/tests/stores.rs`), and the
-  `zarr_format_follows_the_edition_rule`, `a_missing_version_is_read_and_noted`
+  `zarr_format_follows_the_edition_rule`, `a_missing_version_is_read_and_is_a_finding`
   and `refuses_a_header_that_is_not_blosc` unit tests in `fieldglass-zarr`.
 
 - **#2323, a scalar or null HDF5 dataspace that states a rank is damage.**
@@ -2590,6 +2599,13 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   at the budget; `reader.rs`'s `budget_tests` check every committed GRIB2
   file without the values and decoded whole, with the same findings, and
   `ds.rs` checks the group check against the decode on 20,000 crafted fields.
+
+- **#2312, a shared Section 3's list checked once when validating.** Library
+  only, like #2267: the extension does not validate. `reader.rs`'s
+  `budget_tests` count the walks of a reduced grid's list (one for six fields
+  over one Section 3, two for two messages, one for an area cut of a reduced
+  Gaussian grid), and the corpus sweep in `tests/validator.rs` pins every
+  committed file's findings.
 
 - **#1997, BUFR through `Session`, the Node addon and `@fieldglass/wasm/full`.**
   API only: the extension has no BUFR page yet (#1998), so a BUFR file still

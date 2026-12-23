@@ -455,10 +455,15 @@ fn statics() -> impl Iterator<Item = &'static fieldglass_core::Rule> {
     let grib2 = fieldglass_grib2::RULES;
     #[cfg(not(feature = "grib2"))]
     let grib2: &[&fieldglass_core::Rule] = &[];
+    #[cfg(feature = "zarr")]
+    let zarr = fieldglass_zarr::RULES;
+    #[cfg(not(feature = "zarr"))]
+    let zarr: &[&fieldglass_core::Rule] = &[];
     // Detection's, in every build: it is core's, and opens every format.
     fieldglass_core::DETECT_RULES
         .iter()
         .chain(geotiff)
         .chain(grib2)
+        .chain(zarr)
         .copied()
 }

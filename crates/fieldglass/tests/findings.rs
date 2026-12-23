@@ -412,3 +412,46 @@ fn validate_grib2_reads_a_message_whose_healpix_ordering_is_not_read() {
         "{found:#?}"
     );
 }
+
+/// A zipped Zarr store's repairs, through `Session::open`, the path both
+/// hosts take (#2338): the hand-built archives of
+/// `tools/build_zarr_repair_fixtures.py`, each repair a finding whose rule is
+/// in the table, and an archive zarr-python wrote, which gives none.
+#[cfg(feature = "zarr")]
+#[test]
+fn a_zarr_stores_repairs_are_findings_through_session() {
+    const REPAIRS_V2: &[u8] =
+        include_bytes!("../../fieldglass-zarr/tests/fixtures/zips/repairs_v2.zarr.zip");
+    const REPAIRS_V3: &[u8] =
+        include_bytes!("../../fieldglass-zarr/tests/fixtures/zips/repairs_v3.zarr.zip");
+    const WRITTEN: &[u8] =
+        include_bytes!("../../fieldglass-zarr/tests/fixtures/zips/written_v3.zarr.zip");
+    let ids = |bytes: &[u8]| -> Vec<(String, ReaderAction)> {
+        findings(bytes)
+            .iter()
+            .map(|f| {
+                assert_eq!(f.severity(), Severity::Repaired, "{f:?}");
+                assert!(!rule_of(f).references().is_empty());
+                (f.rule().to_string(), f.action())
+            })
+            .collect()
+    };
+    let v2 = ids(REPAIRS_V2);
+    assert_eq!(v2.len(), 7, "{v2:?}");
+    assert_eq!(v2[0], ("zip.name.separator".into(), ReaderAction::Repaired));
+    assert!(v2.contains(&("zarr.attributes.object".into(), ReaderAction::Ignored)));
+    assert_eq!(
+        ids(REPAIRS_V3),
+        [
+            ("zarr.metadata.zarr-format".into(), ReaderAction::Repaired),
+            ("zarr.v3.node-type".into(), ReaderAction::Repaired),
+            ("zarr.metadata.zarr-format".into(), ReaderAction::Repaired),
+        ]
+    );
+    assert_eq!(findings(WRITTEN), Vec::<Finding>::new());
+    // The table holds every rule the Zarr reader can cite.
+    let table: Vec<String> = rules().iter().map(|r| r.id().to_string()).collect();
+    for rule in fieldglass_zarr::RULES {
+        assert!(table.iter().any(|id| id == rule.id()), "{}", rule.id());
+    }
+}

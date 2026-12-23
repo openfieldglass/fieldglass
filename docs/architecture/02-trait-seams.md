@@ -270,6 +270,7 @@ classDiagram
         +object_size(key) (provided, #1123)
         +get_range(key, range) (provided, #1123)
         +unfetched_ranges(wanted) (provided, #1123)
+        +findings() (provided, #2338)
     }
 
     class ArraySource {

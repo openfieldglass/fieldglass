@@ -53791,6 +53791,328 @@
       "expect": []
     },
     {
+      "id": "zarr/repairs_v2/findings",
+      "fixture": "fieldglass-zarr/tests/fixtures/zips/repairs_v2.zarr.zip",
+      "op": "findings",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "action": "repaired",
+          "byteLength": null,
+          "expected": "/",
+          "found": "t\\0",
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the archive's entry names separate folders with a backslash, as \"t\\\\0\" does; each is read with a slash, as \"t/0\"",
+          "object": "t\\0",
+          "rule": "zip.name.separator",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": "t/0"
+        },
+        {
+          "action": "repaired",
+          "byteLength": null,
+          "expected": "1",
+          "found": null,
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "\".zmetadata\" states no zarr_consolidated_format; read as 1, the only version",
+          "object": ".zmetadata",
+          "rule": "zarr.consolidated.format",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": "1"
+        },
+        {
+          "action": "repaired",
+          "byteLength": null,
+          "expected": null,
+          "found": "/t/.zarray",
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "read the .zmetadata key \"/t/.zarray\" as \"t/.zarray\": a store path does not begin with `/`",
+          "object": "/t/.zarray",
+          "rule": "zarr.key.path",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": "t/.zarray"
+        },
+        {
+          "action": "repaired",
+          "byteLength": null,
+          "expected": "2",
+          "found": null,
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "\".zgroup\" states no zarr_format; read as 2, the only edition that writes a .zgroup",
+          "object": ".zgroup",
+          "rule": "zarr.metadata.zarr-format",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": "2"
+        },
+        {
+          "action": "ignored",
+          "byteLength": null,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "\"g/.zgroup\" is not read (parse error: this .zgroup states zarr_format 3, not 2), so the group is listed without its attributes",
+          "object": "g/.zgroup",
+          "rule": "zarr.metadata.zarr-format",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "ignored",
+          "byteLength": null,
+          "expected": "an object",
+          "found": "a list",
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the attributes in \"h/.zattrs\" are a list, not an object, so none of them were read",
+          "object": "h/.zattrs",
+          "rule": "zarr.attributes.object",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "repaired",
+          "byteLength": null,
+          "expected": "2",
+          "found": null,
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "\"t/.zarray\" states no zarr_format; read as 2, the only edition that writes a .zarray",
+          "object": "t/.zarray",
+          "rule": "zarr.metadata.zarr-format",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": "2"
+        }
+      ]
+    },
+    {
+      "id": "zarr/repairs_v3/findings",
+      "fixture": "fieldglass-zarr/tests/fixtures/zips/repairs_v3.zarr.zip",
+      "op": "findings",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "action": "repaired",
+          "byteLength": null,
+          "expected": "3",
+          "found": null,
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "\"zarr.json\" states no zarr_format; read as 3, the only edition that writes a zarr.json",
+          "object": "zarr.json",
+          "rule": "zarr.metadata.zarr-format",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": "3"
+        },
+        {
+          "action": "repaired",
+          "byteLength": null,
+          "expected": "array or group",
+          "found": "\"Array\"",
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "\"a/zarr.json\" states node_type \"Array\"; read as a group",
+          "object": "a/zarr.json",
+          "rule": "zarr.v3.node-type",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": "group"
+        },
+        {
+          "action": "repaired",
+          "byteLength": null,
+          "expected": "3",
+          "found": null,
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "\"b/zarr.json\" states no zarr_format; read as 3, the only edition that writes a zarr.json",
+          "object": "b/zarr.json",
+          "rule": "zarr.metadata.zarr-format",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": "3"
+        }
+      ]
+    },
+    {
+      "id": "zarr/written_v3/findings",
+      "fixture": "fieldglass-zarr/tests/fixtures/zips/written_v3.zarr.zip",
+      "op": "findings",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": []
+    },
+    {
       "id": "unsupported_type/dimensions",
       "fixture": "fieldglass-netcdf/tests/fixtures/netcdf4_unsupported_type.nc",
       "op": "dimensions",
@@ -71532,7 +71854,7 @@
             "template": "5.2",
             "variable": null
           },
-          "message": "validation stopped decoding values at this field: the fields before it count 67108864 points and it counts 67108864 more, past the 67108864 points one validation of this file decodes (64 for each byte of the file, and at least 67108864). The values of this field and of the 0 fields after it are not decoded; every message's sections were read and checked before any field was decoded",
+          "message": "validation stopped decoding values at this field: the fields before it count 67108864 and it counts 67108864 more, past the budget of 67108864 one validation of this file has (64 for each byte of the file, and at least 67108864). A field counts at its points, or, when it is checked without its values, at what that check reads instead: its groups in complex packing, and nothing when it is constant; never at fewer than the rows of its grid's list. The values of this field and of the 0 fields after it are not decoded; every message's sections were read and checked before any field was decoded",
           "object": null,
           "rule": "fieldglass.grib2.validation-budget",
           "severity": "repaired",
@@ -71769,6 +72091,22 @@
             }
           ],
           "title": "Reader limit, not a TIFF rule: this reader reads at most 65,536 IFDs of one chain, where TIFF sets no limit"
+        },
+        {
+          "id": "fieldglass.zarr.edition",
+          "references": [
+            {
+              "edition": "Zarr storage specification version 2",
+              "label": "Zarr v2, Hierarchies, Groups: a .zgroup holds zarr_format",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-hierarchy-groups"
+            },
+            {
+              "edition": "Zarr core specification version 3.0",
+              "label": "Zarr v3 core, Group metadata: zarr_format 3 and node_type group are mandatory, and attributes must be an object",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#group-metadata"
+            }
+          ],
+          "title": "Reader limit, not a Zarr rule: this reader reads Zarr editions 2 and 3, and a group whose document states a newer zarr_format is listed without its attributes"
         },
         {
           "id": "gdal.tiff.metadata",
@@ -72157,6 +72495,102 @@
             }
           ],
           "title": "Predictor is 1 unless the blocks are compressed with a scheme it applies to"
+        },
+        {
+          "id": "zarr.attributes.object",
+          "references": [
+            {
+              "edition": "Zarr storage specification version 2",
+              "label": "Zarr v2, Attributes: a .zattrs is a JSON object",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-attrs"
+            },
+            {
+              "edition": "Zarr core specification version 3.0",
+              "label": "Zarr v3 core, Array metadata, attributes: the value must be an object",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#array-metadata-attributes"
+            }
+          ],
+          "title": "A node's attributes, a v2 .zattrs or a v3 attributes, are a JSON object"
+        },
+        {
+          "id": "zarr.consolidated.format",
+          "references": [
+            {
+              "edition": "zarr-python 2.18.3",
+              "label": "zarr-python, zarr.convenience.consolidate_metadata, which writes .zmetadata with zarr_consolidated_format 1 (no Zarr specification defines the document)",
+              "url": "https://zarr.readthedocs.io/en/v2.18.3/api/convenience.html#zarr.convenience.consolidate_metadata"
+            }
+          ],
+          "title": "A Zarr v2 .zmetadata states zarr_consolidated_format 1, the one version zarr-python defines"
+        },
+        {
+          "id": "zarr.key.path",
+          "references": [
+            {
+              "edition": "Zarr storage specification version 2",
+              "label": "Zarr v2, Hierarchies, Logical storage paths: a path is normalized, with no leading /",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-hierarchy-paths"
+            },
+            {
+              "edition": "Zarr core specification version 3.0",
+              "label": "Zarr v3 core, Concepts, Path: each node has one path, and a non-root path names a node",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#paths"
+            }
+          ],
+          "title": "A metadata key is a path from the store's root: normalized, with no leading / in v2, and naming one node, once"
+        },
+        {
+          "id": "zarr.metadata.zarr-format",
+          "references": [
+            {
+              "edition": "Zarr storage specification version 2",
+              "label": "Zarr v2, Arrays, Metadata: the keys a .zarray must hold, zarr_format among them",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-array-metadata"
+            },
+            {
+              "edition": "Zarr storage specification version 2",
+              "label": "Zarr v2, Hierarchies, Groups: a .zgroup holds zarr_format",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-hierarchy-groups"
+            },
+            {
+              "edition": "Zarr core specification version 3.0",
+              "label": "Zarr v3 core, Array metadata, zarr_format (mandatory, must be 3)",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#array-metadata-zarr-format"
+            },
+            {
+              "edition": "Zarr core specification version 3.0",
+              "label": "Zarr v3 core, Group metadata: zarr_format 3 and node_type group are mandatory, and attributes must be an object",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#group-metadata"
+            }
+          ],
+          "title": "A metadata document states zarr_format, the edition its file name is written by: 2 for a .zarray or .zgroup, 3 for a zarr.json"
+        },
+        {
+          "id": "zarr.v3.node-type",
+          "references": [
+            {
+              "edition": "Zarr core specification version 3.0",
+              "label": "Zarr v3 core, Array metadata, node_type (mandatory, must be array)",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#array-metadata-node-type"
+            },
+            {
+              "edition": "Zarr core specification version 3.0",
+              "label": "Zarr v3 core, Group metadata: zarr_format 3 and node_type group are mandatory, and attributes must be an object",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#group-metadata"
+            }
+          ],
+          "title": "A Zarr v3 zarr.json states node_type, array or group"
+        },
+        {
+          "id": "zip.name.separator",
+          "references": [
+            {
+              "edition": "PKWARE .ZIP File Format Specification 6.3.10",
+              "label": "APPNOTE.TXT 4.4.17.1, file name: all slashes must be forward slashes",
+              "url": "https://pkware.cachefly.net/webdocs/APPNOTE/APPNOTE-6.3.10.TXT"
+            }
+          ],
+          "title": "A ZIP entry's name separates its folders with /, never \\"
         }
       ]
     },

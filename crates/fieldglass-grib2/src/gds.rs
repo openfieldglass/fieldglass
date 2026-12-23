@@ -1387,6 +1387,21 @@ impl GridDefinitionSection {
             })
     }
 
+    /// What a field's checks ask of this grid's list of points per row
+    /// ([`Self::points_per_row`]), each a walk of the whole list, or `None`
+    /// for a grid without a usable one. They depend on §3 alone, so a reader
+    /// that checks many fields sharing one §3 can ask once (#2312).
+    pub(crate) fn list_checks(&self) -> Option<ListChecks> {
+        let pl = self.points_per_row()?;
+        #[cfg(test)]
+        LIST_WALKS.with(|n| n.set(n.get() + 1));
+        Some(ListChecks {
+            stored: pl.iter().map(|&n| u64::from(n)).sum(),
+            width: fieldglass_core::reduced_raster_width(pl),
+            full_circles_over_part_of_one: self.lists_full_circles_over_part_of_one(),
+        })
+    }
+
     /// `Nj` of a grid whose template marks it reduced, whether or not its list
     /// is usable: 3.40 declaring a list, or 3.0 with `Ni` coded missing, which
     /// is how WMO FM 92 GRIB2 writes a reduced lat/lon grid. `None` for every
@@ -1912,6 +1927,26 @@ pub const SCAN_J_CONSECUTIVE: u8 = 0x20;
 /// GRIB2's own (#605) — four flags asking for one operation.
 pub(crate) fn undo_alternate_rows(values: &mut [Option<f64>], ni: usize) {
     fieldglass_core::reverse_alternate_runs(values, StoredRuns::Uniform(ni));
+}
+
+/// [`GridDefinitionSection::list_checks`]: what a field's checks ask of a
+/// reduced grid's list of points per row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ListChecks {
+    /// The points the list adds up to.
+    pub(crate) stored: u64,
+    /// Its widest row, [`fieldglass_core::reduced_raster_width`]: the
+    /// width of the raster the rows expand into.
+    pub(crate) width: u32,
+    /// [`GridDefinitionSection::lists_full_circles_over_part_of_one`].
+    pub(crate) full_circles_over_part_of_one: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times [`GridDefinitionSection::list_checks`] has walked a
+    /// list on this thread, so a test can show a shared §3 is walked once.
+    pub(crate) static LIST_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The ragged sibling of [`undo_alternate_rows`], for a reduced grid whose rows
