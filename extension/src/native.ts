@@ -789,7 +789,8 @@ export interface Handle {
   /** Abort every `*Async` call made on this handle that has not settled
    *  (#2288), with `reason`, or the `AbortError` `AbortController.abort()`
    *  gives; see {@link AsyncOptions}. The handle stays open, and it works
-   *  after `close()` too. */
+   *  after `close()` too. A getter of yours that throws while it runs is
+   *  thrown once every call is stopped. */
   abortCalls(reason?: unknown): void;
   // The `*Async` methods (#1085): each long call above, run on a libuv pool
   // thread, with its arguments and then `asyncOptions`. Each resolves to what
@@ -873,7 +874,10 @@ export interface Handle {
  *  `reason`, as an abort of its own `signal` would, or, with no `reason`, with
  *  the `DOMException` named `"AbortError"` that `AbortController.abort()`
  *  gives. A call whose own signal aborted first rejects with that signal's
- *  reason. The handle stays open, and a call made afterwards runs as usual.
+ *  reason. If a getter of yours, such as a signal's `aborted`, throws while
+ *  `abortCalls` runs, every call is still stopped, and then `abortCalls`
+ *  throws the first such error. The handle stays open, and a call made
+ *  afterwards runs as usual.
  *
  *  In the Node addon the work runs on a libuv pool thread. An abort while it
  *  waits or runs sets a flag that most of the work checks as it goes, a row,
