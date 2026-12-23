@@ -24,6 +24,7 @@
 # window manager is the failure this exists to prevent, so it never falls
 # back to the bare display. It also exits 2 if the window manager is gone by
 # the time the command ends. Otherwise it exits with the command's status.
+# A TERM or INT sent to it is passed on to the command as a TERM.
 set -uo pipefail
 
 die() { printf 'with-window-manager: %s\n' "$*" >&2; exit 2; }
@@ -71,6 +72,22 @@ stop_wm() {
   wait "$wm_pid" 2>/dev/null
 }
 trap stop_wm EXIT
+# A TERM or INT (a CI step canceled, Ctrl+C) is passed on to the command
+# once it runs, as a TERM, and the wrapper waits for it to end. INT goes as
+# TERM because a command a script starts in the background ignores INT.
+# Before the command runs, either ends the wrapper, which stops the window
+# manager on the way out.
+cmd_pid=
+# shellcheck disable=SC2317  # run by the TERM and INT traps below
+on_signal() {
+  if [ -n "$cmd_pid" ]; then
+    kill -TERM "$cmd_pid" 2>/dev/null
+  else
+    exit "$1"
+  fi
+}
+trap 'on_signal 143' TERM
+trap 'on_signal 130' INT
 
 deadline=$((SECONDS + wait_s))
 until [ -n "$(wm_check_window)" ]; do
@@ -80,7 +97,23 @@ until [ -n "$(wm_check_window)" ]; do
 done
 printf 'with-window-manager: %s manages %s (pid %s)\n' "$wm" "$DISPLAY" "$wm_pid" >&2
 
-"$@"
+# In the background so the traps above can run while it does, with the
+# wrapper's own stdin (a background command would otherwise get /dev/null).
+"$@" <&0 &
+cmd_pid=$!
+# A trapped signal ends a wait early (status above 128) while the command
+# may still be running, so wait again until it has ended, and take the
+# status it ended with.
+wait "$cmd_pid"
 rc=$?
+while kill -0 "$cmd_pid" 2>/dev/null; do
+  wait "$cmd_pid"
+  rc=$?
+done
+if [ "$rc" -gt 128 ]; then
+  wait "$cmd_pid" 2>/dev/null
+  late=$?
+  [ "$late" -eq 127 ] || rc=$late
+fi
 kill -0 "$wm_pid" 2>/dev/null || die "the window manager '$wm' exited while the command ran (its status was $rc)"
 exit "$rc"
