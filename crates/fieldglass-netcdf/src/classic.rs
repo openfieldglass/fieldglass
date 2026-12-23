@@ -1325,46 +1325,71 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
     }
 
     /// Read a list header: either `NC_<TAG>` followed by a NON_NEG count, or
-    /// `ABSENT` (two zero NON_NEGs) — return `None` for absent.
-    fn read_list_header(&mut self, expected_tag: u32) -> Result<Option<u64>, FieldglassError> {
-        let tag = self.read_u32_be()?;
+    /// `ABSENT` (two zero NON_NEGs) — return `None` for absent. A list's
+    /// count comes with the offset it was read at.
+    ///
+    /// An error is placed at the field it is about: the tag, or the count.
+    fn read_list_header(
+        &mut self,
+        expected_tag: u32,
+    ) -> Result<Option<(u64, u64)>, FieldglassError> {
+        let tag_at = self.pos();
+        let tag = Self::at(tag_at, self.read_u32_be())?;
+        let count_at = self.pos();
         if tag == 0 {
             // ABSENT: the count word that follows must also be zero.
-            let zero = self.read_nonneg()?;
+            let zero = Self::at(count_at, self.read_nonneg())?;
             if zero != 0 {
-                return Err(FieldglassError::Parse(format!(
-                    "ABSENT list tag followed by non-zero count {zero}"
-                )));
+                return Self::at(
+                    count_at,
+                    Err(FieldglassError::Parse(format!(
+                        "ABSENT list tag followed by non-zero count {zero}"
+                    ))),
+                );
             }
             return Ok(None);
         }
         if tag != expected_tag {
-            return Err(FieldglassError::Parse(format!(
-                "expected list tag 0x{expected_tag:02x} (or ABSENT), got 0x{tag:08x} at offset {}",
-                self.pos() - 4
-            )));
+            return Self::at(
+                tag_at,
+                Err(FieldglassError::Parse(format!(
+                    "expected list tag 0x{expected_tag:02x} (or ABSENT), got 0x{tag:08x} at \
+                     offset {tag_at}"
+                ))),
+            );
         }
-        let n = self.read_nonneg()?;
-        Ok(Some(n))
+        let n = Self::at(count_at, self.read_nonneg())?;
+        Ok(Some((n, count_at)))
+    }
+
+    /// A list's `count`, read at `at`, held to the file's size and to
+    /// `usize`; a refusal is placed at the count.
+    fn list_count(&self, count: u64, at: u64, list: &str) -> Result<usize, FieldglassError> {
+        if count > self.size {
+            return Self::at(
+                at,
+                Err(FieldglassError::Parse(format!(
+                    "{list} count {count} exceeds file size"
+                ))),
+            );
+        }
+        Self::at(at, checked_usize(count, &format!("NetCDF {list}")))
     }
 
     fn read_dim_list(&mut self) -> Result<Vec<ClassicDimension>, FieldglassError> {
-        let count = match self.read_list_header(NC_DIMENSION)? {
+        let (count, at) = match self.read_list_header(NC_DIMENSION)? {
             Some(n) => n,
             None => return Ok(Vec::new()),
         };
         // Sanity-cap: dim count can't exceed remaining bytes.
-        if count > self.size {
-            return Err(FieldglassError::Parse(format!(
-                "dim_list count {count} exceeds file size"
-            )));
-        }
-        let count = checked_usize(count, "NetCDF dim_list")?;
+        let count = self.list_count(count, at, "dim_list")?;
         // No with_capacity — count is wire-derived; let push grow naturally.
         let mut dims = Vec::new();
         for _ in 0..count {
-            let name = self.read_name()?;
-            let length = self.read_nonneg()?;
+            let at = self.pos();
+            let name = Self::at(at, self.read_name())?;
+            let at = self.pos();
+            let length = Self::at(at, self.read_nonneg())?;
             dims.push(ClassicDimension {
                 name,
                 length,
@@ -1375,16 +1400,11 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
     }
 
     fn read_att_list(&mut self) -> Result<Vec<ClassicAttribute>, FieldglassError> {
-        let count = match self.read_list_header(NC_ATTRIBUTE)? {
+        let (count, at) = match self.read_list_header(NC_ATTRIBUTE)? {
             Some(n) => n,
             None => return Ok(Vec::new()),
         };
-        if count > self.size {
-            return Err(FieldglassError::Parse(format!(
-                "att_list count {count} exceeds file size"
-            )));
-        }
-        let count = checked_usize(count, "NetCDF att_list")?;
+        let count = self.list_count(count, at, "att_list")?;
         let mut atts = Vec::new();
         for _ in 0..count {
             atts.push(self.read_attribute()?);
@@ -1455,16 +1475,11 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
     }
 
     fn read_var_list(&mut self, num_dims: usize) -> Result<Vec<ClassicVariable>, FieldglassError> {
-        let count = match self.read_list_header(NC_VARIABLE)? {
+        let (count, at) = match self.read_list_header(NC_VARIABLE)? {
             Some(n) => n,
             None => return Ok(Vec::new()),
         };
-        if count > self.size {
-            return Err(FieldglassError::Parse(format!(
-                "var_list count {count} exceeds file size"
-            )));
-        }
-        let count = checked_usize(count, "NetCDF var_list")?;
+        let count = self.list_count(count, at, "var_list")?;
         let mut vars = Vec::new();
         for _ in 0..count {
             vars.push(self.read_variable(num_dims)?);
@@ -1516,8 +1531,7 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
             }
             dim_ids.push(raw as u32);
         }
-        let at = self.pos();
-        let attributes = Self::at(at, self.read_att_list()).map_err(named)?;
+        let attributes = self.read_att_list().map_err(named)?;
         let at = self.pos();
         let type_code = Self::at(at, self.read_u32_be()).map_err(named)?;
         let nc_type = Self::at(at, NcType::from_code(type_code, self.version)).map_err(named)?;

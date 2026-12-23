@@ -38,6 +38,8 @@ enum Damage {
     AttributeType(u32),
     /// It names dimension id 7 of the one there is.
     DimensionId,
+    /// Its attribute list counts more attributes than the file has bytes.
+    AttributeCount,
 }
 
 /// A CDF-1 file of one dimension `x` of 2 and two float variables on it,
@@ -67,6 +69,10 @@ fn file(damage: &Damage) -> (Vec<u8>, u64) {
             damaged = dim;
         }
         match damage {
+            Damage::AttributeCount if bad => {
+                f.u32(0x0C); // NC_ATTRIBUTE
+                damaged = f.u32(0x7FFF_FFFF);
+            }
             Damage::AttributeType(code) if bad => {
                 f.u32(0x0C); // NC_ATTRIBUTE
                 f.u32(1);
@@ -136,4 +142,16 @@ fn a_dimension_id_past_the_list_names_the_variable_and_its_byte() {
 fn the_undamaged_file_opens() {
     let (bytes, _) = file(&Damage::AttributeType(2));
     Session::open(bytes).expect("opens");
+}
+
+/// An attribute list's count is refused at the count, four bytes after the
+/// list's tag, not at the tag.
+#[test]
+fn an_attribute_count_past_the_file_names_the_variable_and_the_counts_byte() {
+    let (err, at) = refused(&Damage::AttributeCount);
+    assert_eq!(err.code(), "decode", "{err}");
+    let location = err.location().expect("a location");
+    assert_eq!(location.variable.as_deref(), Some("v"), "{err}");
+    assert_eq!(location.byte_offset, Some(at), "{err}");
+    assert!(err.message().contains("att_list count"), "{err}");
 }
