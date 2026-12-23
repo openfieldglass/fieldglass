@@ -63,9 +63,9 @@ use super::{Hdf5Probe, root_group_address};
 use crate::classic::NcType;
 // The netCDF-C naming rule for anonymous axes, in core since #704 so the Zarr
 // walker names an unnamed axis the same way.
-use fieldglass_core::FieldglassError;
 use fieldglass_core::array::{ArrayError, LeftOutCause, PhonyDimensions, UnreadAttributeNames};
 use fieldglass_core::bytes::{ByteSource, checked_usize};
+use fieldglass_core::{FieldglassError, FieldglassErrorLocation};
 
 /// The `NAME` prefix netCDF-4 writes on a dimension scale that has **no**
 /// coordinate variable. The real attribute appends padding and the dimension
@@ -510,6 +510,9 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
         // The slot the push of `datasets` below fills, which a dataset left
         // out keeps.
         let decode_index = datasets.len();
+        // An error that fails the file on this dataset's header names the
+        // dataset, by its path, so the reader learns which one (#2340).
+        let named = |e: FieldglassError| e.at(FieldglassErrorLocation::variable(&child.name));
         let described = match seen.get(&child.object_header_address) {
             Some(Ok(first)) => datasets[*first]
                 .clone()
@@ -577,7 +580,9 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                             .unread_for_version
                             .insert(child.object_header_address);
                     } else {
-                        match declined_scale(source, probe, child, (&mut file, &mut text))? {
+                        match declined_scale(source, probe, child, (&mut file, &mut text))
+                            .map_err(named)?
+                        {
                             Declined::Scale(scale) => declined_scales.push((
                                 decode_index,
                                 child.object_header_address,
@@ -603,7 +608,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                     });
                     None
                 }
-                Err(other) => return Err(other),
+                Err(other) => return Err(named(other)),
             },
         };
         datasets.push(described);

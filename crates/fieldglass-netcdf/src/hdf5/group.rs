@@ -731,7 +731,7 @@ fn link_info_links<S: ByteSource + ?Sized>(
             if t == 5 { 11 } else { 15 }
         ))),
         _ => Err(FieldglassError::Parse(format!(
-            "unsupported B-tree v2 type {t} for links"
+            "B-tree v2 type {t} is not one the format uses for links (5 or 6)"
         ))),
     };
     let (btree_type, records) = heap::btree_v2_records_in(
@@ -744,7 +744,7 @@ fn link_info_links<S: ByteSource + ?Sized>(
     )?;
     if btree_type != 5 && btree_type != 6 {
         return Err(FieldglassError::Parse(format!(
-            "unsupported B-tree v2 type {btree_type} for links"
+            "B-tree v2 type {btree_type} is not one the format uses for links (5 or 6)"
         )));
     }
 

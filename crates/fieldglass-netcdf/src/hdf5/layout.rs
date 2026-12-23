@@ -379,7 +379,7 @@ fn decode_chunked_v4(body: &[u8], probe: &Hdf5Probe) -> Result<DataLayout, Field
         }
         other => {
             return Err(FieldglassError::Parse(format!(
-                "unknown HDF5 v4 chunk index type {other}"
+                "HDF5 chunk index type {other} is not one the format defines (1 to 5)"
             )));
         }
     };
@@ -583,6 +583,22 @@ mod tests {
                 assert_eq!(c.index, ChunkIndex::Implicit(Some(0x800)));
             }
             other => panic!("expected chunked, got {other:?}"),
+        }
+    }
+
+    /// A chunk index type the format does not define is damage, and says so
+    /// (#2340). HDF5 file format specification 4.0, IV.A.3.i: types 1 to 5.
+    #[test]
+    fn a_chunk_index_type_the_format_does_not_define_is_called_so() {
+        for kind in [0u8, 6, 255] {
+            let mut body = vec![4u8, CLASS_CHUNKED, 0, 3, 1, 4, 4, 4, kind];
+            body.extend_from_slice(&[0; 16]);
+            let err = decode(&body, &probe()).unwrap_err();
+            assert!(
+                matches!(&err, FieldglassError::Parse(m)
+                    if *m == format!("HDF5 chunk index type {kind} is not one the format defines (1 to 5)")),
+                "{kind}: {err:?}"
+            );
         }
     }
 

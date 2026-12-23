@@ -2518,6 +2518,15 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   note's wording `an_attribute_whose_dataspace_does_not_parse_is_named`
   (`crates/fieldglass-netcdf/src/hdf5/attribute.rs`).
 
+- **#2340, a NetCDF-4 file that fails on one dataset names it, and HDF5
+  errors for values the format does not define say so.** No sample fails
+  to open this way; the damage is built by rewriting bytes, so the tests
+  open the rewritten file through `Session::open`:
+  `a_dataset_header_that_fails_the_file_names_the_dataset` and
+  `a_dataspace_class_the_format_does_not_define_is_called_so`
+  (`crates/fieldglass/tests/dimensionless_dataspace_rank.rs`) pin the
+  exact text and the error's variable.
+
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass
   could not see a wrong step. The Electron tests in
