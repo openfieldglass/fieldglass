@@ -3908,7 +3908,7 @@ impl Session {
                 #[cfg(feature = "grib1")]
                 Reader::Grib1(r) => grib1_message(r, i),
                 #[cfg(feature = "grib2")]
-                Reader::Grib2(r) => grib2_message(r, i, self.unstructured_placement(r, i)),
+                Reader::Grib2(r) => grib2_message(r, i, self.unstructured_placement(r, i)?),
                 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
                 Reader::Arrays(_) => {
                     return Err(wrong_addressing(Addressing::Variables, called, "variables"));
@@ -4115,7 +4115,7 @@ impl Session {
             // them the field is the `grid_unresolved` its geometry says.
             #[cfg(feature = "grib2")]
             if let Reader::Grib2(r) = &self.reader
-                && let Some(placed) = self.unstructured_placement(r, i)
+                && let Some(placed) = self.unstructured_placement(r, i)?
             {
                 field.georef = (*placed).clone();
             }
@@ -5416,7 +5416,8 @@ impl Session {
     /// description gets the refusal `decode` gives it: [`Error::Decode`] when
     /// its grid number is 255, which says the grid is in that description,
     /// and [`Error::Unsupported`] when it names a predefined grid this build
-    /// does not know (#1061).
+    /// does not know (#1061). [`Error::Canceled`] under a set cancel flag
+    /// while it places a §3.101 grid from coordinates (#2324).
     pub fn place_message(&self, index: u32) -> Result<Georef, Error> {
         self.place_message_unlocated(index)
             .map_err(|e| e.at(ErrorLocation::message(index)))
@@ -5496,7 +5497,7 @@ impl Session {
                 Reader::Grib2(r) => {
                     // Placed by coordinates from outside the message, when
                     // this session has them (ADR-0019).
-                    if let Some(placed) = self.unstructured_placement(r, i) {
+                    if let Some(placed) = self.unstructured_placement(r, i)? {
                         return Ok((*placed).clone());
                     }
                     let msg = &r.messages()[i];

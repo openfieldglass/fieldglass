@@ -82,21 +82,76 @@ pub struct ArrayMetadata {
     codecs: CodecSource,
 }
 
-/// The refusal of a document that states a `zarr_format` of `stated`, which
-/// is neither 2 nor 3 (#2260). Zarr's editions are numbered from 1, so 0 is
-/// no edition and the document is damaged. Version 1 is an edition this
-/// crate does not read, and one above 3 may be a newer edition: both valid,
-/// and not read. Only [`ArrayMetadata::parse`] reaches this with 1: version 1
-/// had no `.zarray` or `zarr.json`, so one of those stating it is damaged.
-fn unread_edition(stated: u64) -> FieldglassError {
-    if stated == 0 {
-        FieldglassError::Parse(
-            "Zarr metadata states zarr_format 0, which is no edition of the format".to_string(),
-        )
-    } else {
-        FieldglassError::UnsupportedSection(format!(
-            "Zarr metadata states zarr_format {stated}; only 2 and 3 are read"
+/// The version a document states under `key`: the integer `stated`, and the
+/// value as the document spells it, for a refusal to quote.
+///
+/// Both editions' specifications call `zarr_format` an integer, and JSON
+/// Schema, which v3 describes its documents by, counts a number with no
+/// fractional part as one, so `3.0` is 3, as zarr-python reads it. Anything
+/// else does not state a version: absent, or a string such as `"3"`, a
+/// fraction or a negative number, the document is damaged (#2291). A whole
+/// number past `u64` is kept as `u64::MAX`, above every edition.
+pub(crate) fn stated_version<'a>(
+    doc: &'a Value,
+    key: &str,
+) -> Result<(u64, &'a Value), FieldglassError> {
+    let value = doc
+        .get(key)
+        .ok_or_else(|| FieldglassError::Parse(format!("Zarr metadata states no `{key}`")))?;
+    let whole = match value {
+        Value::Number(n) => n.as_u64().or_else(|| {
+            n.as_f64()
+                .filter(|f| f.is_finite() && f.fract() == 0.0 && *f >= 0.0)
+                // Saturating: a whole number past `u64` is above every
+                // version.
+                .map(|f| f as u64)
+        }),
+        _ => None,
+    };
+    whole.map(|stated| (stated, value)).ok_or_else(|| {
+        FieldglassError::Parse(format!(
+            "Zarr metadata states {key} {value}, which is not a version number"
         ))
+    })
+}
+
+/// The refusal of a document that states a `zarr_format` of `stated`,
+/// spelled `shown`, which is neither 2 nor 3 (#2260). Zarr's editions are
+/// numbered from 1, so 0 is no edition and the document is damaged. One
+/// above 3 may be a newer edition: valid, and not read. Version 1 is an
+/// edition, but one that kept its metadata under the `meta` key, with no
+/// `.zarray`, `.zgroup` or `zarr.json`. Every document this crate reads is
+/// one of those, whichever entry point reads it, so one stating 1 is at odds
+/// with itself, as a `.zarray` stating 3 is, and damaged (#2291).
+fn unread_edition(stated: u64, shown: &Value) -> FieldglassError {
+    match stated {
+        0 => FieldglassError::Parse(
+            "Zarr metadata states zarr_format 0, which is no edition of the format".to_string(),
+        ),
+        1 => FieldglassError::Parse(format!(
+            "Zarr metadata states zarr_format {shown}, an edition whose metadata is a `meta` \
+             document, not this one"
+        )),
+        _ => FieldglassError::UnsupportedSection(format!(
+            "Zarr metadata states zarr_format {shown}; only 2 and 3 are read"
+        )),
+    }
+}
+
+/// Hold a `.zarray`, `.zgroup` or `zarr.json` document to the edition it was
+/// read as: the `zarr_format` it states must be `edition` (#2260, #2291).
+/// The other edition this crate reads is a document at odds with itself,
+/// and damaged; any other is refused by [`unread_edition`]'s rule.
+pub(crate) fn check_edition(doc: &Value, edition: u8) -> Result<(), FieldglassError> {
+    let (stated, shown) = stated_version(doc, "zarr_format")?;
+    if stated == u64::from(edition) {
+        Ok(())
+    } else if matches!(stated, 2 | 3) {
+        Err(FieldglassError::Parse(format!(
+            "this document states zarr_format {stated}, not {edition}"
+        )))
+    } else {
+        Err(unread_edition(stated, shown))
     }
 }
 
@@ -110,13 +165,10 @@ impl ArrayMetadata {
     /// document what it is.
     pub fn parse(json: &str) -> Result<Self, FieldglassError> {
         let doc = document(json)?;
-        match doc.get("zarr_format").and_then(Value::as_u64) {
-            Some(2) => Self::from_value(&doc, 2),
-            Some(3) => Self::from_value(&doc, 3),
-            Some(other) => Err(unread_edition(other)),
-            None => Err(FieldglassError::Parse(
-                "Zarr metadata states no `zarr_format`".to_string(),
-            )),
+        match stated_version(&doc, "zarr_format")? {
+            (2, _) => Self::from_value(&doc, 2),
+            (3, _) => Self::from_value(&doc, 3),
+            (other, shown) => Err(unread_edition(other, shown)),
         }
     }
 
@@ -137,22 +189,9 @@ impl ArrayMetadata {
     pub(crate) fn from_value(doc: &Value, edition: u8) -> Result<Self, FieldglassError> {
         // Checked once, whichever entry point was used, so a document handed to
         // the wrong reader says so instead of failing on a field it does not
-        // have.
-        if let Some(stated) = doc.get("zarr_format").and_then(Value::as_u64)
-            && stated != u64::from(edition)
-        {
-            // An edition this crate reads, in the other edition's document,
-            // is a document at odds with itself. So is version 1: it kept
-            // its metadata under the `meta` key, never in a `.zarray` or a
-            // `zarr.json`. Any other is refused as `parse` refuses it (#2260).
-            return Err(if matches!(stated, 1..=3) {
-                FieldglassError::Parse(format!(
-                    "this document states zarr_format {stated}, not {edition}"
-                ))
-            } else {
-                unread_edition(stated)
-            });
-        }
+        // have. One that states no version, or a version that is not a
+        // number, is damaged (#2291).
+        check_edition(doc, edition)?;
         match edition {
             2 => Self::v2(doc),
             _ => Self::v3(doc),
@@ -542,15 +581,30 @@ mod tests {
         ));
     }
 
-    /// A `zarr_format` of 0 names no edition, so the document is damaged; 1
-    /// and anything above 3 name an edition this crate does not read
-    /// (#2260). The same holds through each entry point, except that 1 in a
-    /// v2 or v3 document is damage: version 1 had no such document.
+    /// A `zarr_format` of 0 names no edition, so the document is damaged, and
+    /// anything above 3 names an edition this crate does not read (#2260).
+    /// Version 1 kept its metadata in a `meta` document, never a `.zarray` or
+    /// a `zarr.json`, so 1 is damage through every entry point, `parse`
+    /// included (#2291). So is a `zarr_format` that is absent, or not a whole
+    /// number: before, `from_v2` and `from_v3` read past one.
     #[test]
     fn zarr_format_follows_the_edition_rule() {
         let doc =
-            |format: u64| format!(r#"{{"zarr_format": {format}, "shape": [4], "chunks": [2]}}"#);
-        for (format, damaged) in [(0, true), (1, false), (4, false), (255, false)] {
+            |format: &str| format!(r#"{{"zarr_format": {format}, "shape": [4], "chunks": [2]}}"#);
+        for (format, damaged) in [
+            ("0", true),
+            ("1", true),
+            ("4", false),
+            ("255", false),
+            ("4.0", false),
+            ("1e30", false),
+            (r#""3""#, true),
+            (r#""2""#, true),
+            ("2.5", true),
+            ("-3", true),
+            ("null", true),
+            ("[3]", true),
+        ] {
             let json = doc(format);
             for (entry, got) in [
                 ("parse", ArrayMetadata::parse(&json)),
@@ -558,7 +612,7 @@ mod tests {
                 ("from_v3", ArrayMetadata::from_v3(&json)),
             ] {
                 let err = got.expect_err("refused");
-                if damaged || (format == 1 && entry != "parse") {
+                if damaged {
                     assert!(
                         matches!(err, FieldglassError::Parse(_)),
                         "{entry} {format}: {err:?}"
@@ -569,18 +623,38 @@ mod tests {
                         "{entry} {format}: {err:?}"
                     );
                 }
+                assert!(
+                    err.to_string().contains("zarr_format"),
+                    "{entry} {format}: {err}"
+                );
             }
+        }
+        let absent = r#"{"shape": [4], "chunks": [2], "dtype": "<f4"}"#;
+        for got in [
+            ArrayMetadata::parse(absent),
+            ArrayMetadata::from_v2(absent),
+            ArrayMetadata::from_v3(absent),
+        ] {
+            assert!(matches!(got, Err(FieldglassError::Parse(_))), "{got:?}");
         }
         // The other edition's number, through its reader, is a document at
         // odds with itself.
         assert!(matches!(
-            ArrayMetadata::from_v2(&doc(3)),
+            ArrayMetadata::from_v2(&doc("3")),
             Err(FieldglassError::Parse(_))
         ));
         assert!(matches!(
-            ArrayMetadata::from_v3(&doc(2)),
+            ArrayMetadata::from_v3(&doc("2")),
             Err(FieldglassError::Parse(_))
         ));
+        // A whole number written with a fraction of 0 is that number, as JSON
+        // Schema reads an integer.
+        let v2 = r#"{"zarr_format": 2.0, "shape": [4], "chunks": [2], "dtype": "<f4"}"#;
+        assert_eq!(ArrayMetadata::parse(v2).expect("2.0 is 2").zarr_format(), 2);
+        assert_eq!(
+            ArrayMetadata::from_v2(v2).expect("2.0 is 2").zarr_format(),
+            2
+        );
     }
 
     /// The refusals the shared array model owns arrive through it, so a rank
