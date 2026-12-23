@@ -5716,7 +5716,7 @@
           "type": "integer"
         },
         "maxCandidates": {
-          "description": "How many cycles back to offer, newest first. A host walks them until a\nfetch succeeds, which is what covers a late or skipped run.\n\nAt most 1024 ([`MAX_CANDIDATES`]); a larger value is refused by\n[`validate`](Self::validate), and so by `candidates`, with an\n`invalid_option` error.",
+          "description": "How many cycles back to offer, newest first. A host walks them until a\nfetch succeeds, which is what covers a late or skipped run.\n\nAt most [`MAX_CANDIDATES`] (1024; the limit may rise in a later\nrelease, never fall); a larger value is refused by\n[`validate`](Self::validate), and so by `candidates`, with an\n`invalid_option` error.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"

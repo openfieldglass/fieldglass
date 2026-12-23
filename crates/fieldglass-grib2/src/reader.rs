@@ -613,11 +613,13 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// the scan and from the decode of each field.
     ///
     /// The decodes have a budget, so that a small file cannot make a
-    /// validation decode without end (#2267). The fields are checked in turn
-    /// while the points they count add up to no more than 64 for each byte
-    /// of `source`, or 67,108,864 when that is more, which is one field of
-    /// the most a session decodes. A field counts at the larger of §3's
-    /// number of data points and §5's number of values, at most 67,108,864,
+    /// validation decode without end (#2267). The budget is this reader's,
+    /// and a release may change it: today 64 points for each byte of
+    /// `source`, or 67,108,864 when that is more, which is one field of the
+    /// most a session decodes. The fields are checked in turn while the
+    /// points they count add up to no more than the budget. A field counts
+    /// at the larger of §3's number of data points and §5's number of
+    /// values, capped at the points of the largest field a session decodes,
     /// whether it decodes or is refused, or at the values it decoded to when
     /// those are more. So the field that takes the count past the budget can
     /// be one whose sections understate it, decoded whole. The first field
@@ -644,20 +646,20 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// it is refused as its decode refuses it, and counts at its points: it
     /// is checked only while those fit the budget.
     ///
-    /// Those checks still unpack a field's bit map, one bit a point. A bit
-    /// map in the field's own §6 is paid for by its own bytes, at most 8
-    /// points a byte, well inside the budget's 64. One that §6 indicator 254
-    /// reuses from an earlier field is not, so a field with a reused bit map
-    /// counts at its points like any other. So does any field count at least
-    /// at the rows of its grid's list of points per row, which every check of
-    /// a reduced grid walks and which a §3 shared by repeated fields does not
-    /// pay for. Those are all the walks a check makes over bytes that are not
-    /// the field's own: §2 and §4's coordinate values are not read, and no
-    /// other grid template's checks depend on its size. So a file of mostly
-    /// constant or complex-packed fields, as NCEP writes a forecast of one
-    /// parameter, is validated whole, while a file of many fields that do
-    /// decode, or of complex fields that state as many groups as points, can
-    /// reach the budget.
+    /// Those checks still unpack a field's bit map, one bit a point. A bit map
+    /// in the field's own §6 is paid for by its own bytes, at most 8 points a
+    /// byte, well inside the 64 a byte the budget allows today. One that §6
+    /// indicator 254 reuses from an earlier field is not, so a field with a
+    /// reused bit map counts at its points like any other. So does any field
+    /// count at least at the rows of its grid's list of points per row, which
+    /// every check of a reduced grid walks and which a §3 shared by repeated
+    /// fields does not pay for. Those are all the walks a check makes over
+    /// bytes that are not the field's own: §2 and §4's coordinate values are
+    /// not read, and no other grid template's checks depend on its size. So a
+    /// file of mostly constant or complex-packed fields, as NCEP writes a
+    /// forecast of one parameter, is validated whole, while a file of many
+    /// fields that do decode, or of complex fields that state as many groups
+    /// as points, can reach the budget.
     ///
     /// The budget finding is not `fatal`, and a validation that gives it is
     /// incomplete: the list is clean only when it holds no `fatal` finding
