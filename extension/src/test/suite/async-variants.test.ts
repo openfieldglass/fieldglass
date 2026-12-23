@@ -129,6 +129,15 @@ const cases = {
     handle.abortCalls("stop");
     return { outer: told(await settle(call)) };
   },
+  // Three calls; the first one's getter calls abortCalls while abortCalls
+  // runs: the first abortCalls's reason stands on every call.
+  async "getter calls abortCalls, three calls"() {
+    const { signal, arm } = duck(() => handle.abortCalls("B"));
+    const calls = [handle.decodeAsync(0, null, { signal }), handle.decodeAsync(0), handle.decodeAsync(0)];
+    arm();
+    handle.abortCalls("A");
+    return { outer: (await Promise.all(calls.map(settle))).map(told).join(",") };
+  },
   // The call reads the reason of the signal abortCalls made, from a global
   // AbortSignal of the caller's; its getter calls abortCalls and makes a call.
   async "reason getter calls abortCalls"() {
@@ -771,6 +780,10 @@ suite("The *Async methods on the real addon (#1085)", function () {
 
   test("a signal's aborted getter that calls abortCalls while abortCalls runs: the first abortCalls wins (#2325)", async () => {
     assert.deepStrictEqual(await reentry("getter calls abortCalls"), { outer: "stop", after: 16 * 31 });
+  });
+
+  test("three calls, the first one's aborted getter calls abortCalls while abortCalls runs: every call keeps the first reason (#2325)", async () => {
+    assert.deepStrictEqual(await reentry("getter calls abortCalls, three calls"), { outer: "A,A,A", after: 16 * 31 });
   });
 
   test("an abort reason's getter that calls abortCalls and starts a call while the call settles (#2325)", async () => {

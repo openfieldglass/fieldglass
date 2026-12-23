@@ -41,6 +41,9 @@
 //! `AbortController`, which `abortCalls` aborts and replaces, so the handle
 //! can stop every call still waiting for its turn.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use js_sys::futures::{JsFuture, future_to_promise};
 use js_sys::{Function, Object, Promise, Reflect};
 use wasm_bindgen::JsCast;
@@ -85,7 +88,10 @@ const ASYNC_OPTIONS: &str = r#"
  * `reason`, as an abort of its own `signal` would, or, with no `reason`, with
  * the `DOMException` named `"AbortError"` that `AbortController.abort()`
  * gives. A call whose own signal aborted first rejects with that signal's
- * reason. The handle stays open, and a call made afterwards runs as usual.
+ * reason. If a getter of yours, such as a signal's `aborted`, throws while
+ * `abortCalls` runs, every call is still stopped, and then `abortCalls`
+ * throws the first such error. The handle stays open, and a call made
+ * afterwards runs as usual.
  *
  * The exception: a value wasm-bindgen converts itself, before the method's
  * own code runs, may throw rather than reject, whatever the signal. Those are
@@ -113,10 +119,23 @@ export interface AsyncOptions {
 "#;
 
 /// An `*Async` call's `signal`, or none, and the signal of the handle it was
-/// made on, which `abortCalls` aborts (#2288).
+/// made on, which `abortCalls` aborts (#2288), with that abort's
+/// [`FirstError`].
 pub(crate) struct Signal {
     caller: Option<JsValue>,
-    calls: Option<JsValue>,
+    calls: Option<(JsValue, FirstError)>,
+}
+
+/// The first error a getter of the caller's threw while one `abortCalls`
+/// stopped the calls, which it throws once every call is stopped (#2325).
+pub(crate) type FirstError = Rc<RefCell<Option<JsValue>>>;
+
+/// A handle's own `AbortController`, which its `*Async` calls listen to and
+/// `abortCalls` aborts, and the error that abort is to throw.
+#[derive(Debug)]
+pub(crate) struct Calls {
+    controller: JsValue,
+    error: FirstError,
 }
 
 impl Signal {
@@ -183,9 +202,12 @@ impl Signal {
         }
     }
 
-    /// The caller's signal, then the handle's: the ones this call listens to.
-    fn signals(&self) -> impl Iterator<Item = &JsValue> {
-        self.caller.iter().chain(self.calls.iter())
+    /// The caller's signal, then the handle's: the ones this call listens
+    /// to, each with where a getter's error is kept while it aborts: none
+    /// for the caller's, whose abort is no `abortCalls`.
+    fn signals(&self) -> impl Iterator<Item = (&JsValue, Option<&FirstError>)> {
+        let caller = self.caller.iter().map(|s| (s, None));
+        caller.chain(self.calls.iter().map(|(s, e)| (s, Some(e))))
     }
 
     /// Start the turn of the event loop the call waits, for an abort to land,
@@ -193,7 +215,7 @@ impl Signal {
     /// first of them to abort is the one the call rejects with. Fails with
     /// the reason at once when one is already aborted.
     fn arm(self) -> Result<Turn, JsValue> {
-        if let Some(signal) = self.signals().find(|s| aborted(s)) {
+        if let Some((signal, _)) = self.signals().find(|(s, _)| aborted(s)) {
             return Err(reason(signal));
         }
         let global = js_sys::global();
@@ -202,9 +224,10 @@ impl Signal {
         let mut scheduled = Ok(JsValue::UNDEFINED);
         let promise = Promise::new(&mut |resolve, reject| {
             scheduled = set_timeout.call2(&global, &resolve, &JsValue::from(0));
-            for signal in self.signals() {
+            for (signal, error) in self.signals() {
                 let (signal_in, reject) = (signal.clone(), reject.clone());
                 let caller = self.caller.clone();
+                let error = error.cloned();
                 let on_abort = Closure::<dyn FnMut()>::new(move || {
                     // The caller's signal, once aborted, wins over the
                     // handle's even when the handle's listener runs first: a
@@ -212,8 +235,30 @@ impl Signal {
                     // before this call's listener on its signal has run.
                     // A promise settles once: a reject after the timer's
                     // resolve, or after the other signal's, does nothing.
-                    let first = caller.as_ref().filter(|c| aborted(c)).unwrap_or(&signal_in);
-                    let _ = reject.call1(&JsValue::UNDEFINED, &reason(first));
+                    // On the handle's signal, a getter of the caller's that
+                    // throws is kept for `abortCalls` to throw, and the
+                    // caller's signal counts as not aborted.
+                    let keep = |e: JsValue| {
+                        if let Some(error) = &error {
+                            error.borrow_mut().get_or_insert(e);
+                        }
+                    };
+                    let own =
+                        caller
+                            .as_ref()
+                            .filter(|c| match Reflect::get(c, &"aborted".into()) {
+                                Ok(a) => a.as_bool() == Some(true),
+                                Err(e) => {
+                                    keep(e);
+                                    false
+                                }
+                            });
+                    let first = own.unwrap_or(&signal_in);
+                    let why = Reflect::get(first, &"reason".into()).unwrap_or_else(|e| {
+                        keep(e);
+                        JsValue::UNDEFINED
+                    });
+                    let _ = reject.call1(&JsValue::UNDEFINED, &why);
                 });
                 let _ = listen(signal, "addEventListener", &on_abort);
                 listeners.push((signal.clone(), on_abort));
@@ -261,24 +306,34 @@ impl Handle {
     }
 
     /// The signal of the handle's current `AbortController`, made the first
-    /// time it is asked for after `abortCalls`.
+    /// time it is asked for after `abortCalls`, and where its abort keeps a
+    /// getter's error.
     ///
     /// No borrow of the cell is held while JavaScript runs: the global
     /// `AbortController` may be the caller's own, whose constructor calls
     /// back into the handle (#2325). One made meanwhile is the one kept.
-    fn calls_signal(&self) -> Result<JsValue, JsValue> {
-        let kept = self.calls.borrow().clone();
-        let controller = match kept {
-            Some(controller) => controller,
+    fn calls_signal(&self) -> Result<(JsValue, FirstError), JsValue> {
+        let kept = self
+            .calls
+            .borrow()
+            .as_ref()
+            .map(|c| (c.controller.clone(), Rc::clone(&c.error)));
+        let (controller, error) = match kept {
+            Some(kept) => kept,
             None => {
                 let global = js_sys::global();
                 let make: Function =
                     Reflect::get(&global, &"AbortController".into())?.dyn_into()?;
-                let made = Reflect::construct(&make, &js_sys::Array::new())?;
-                self.calls.borrow_mut().get_or_insert(made).clone()
+                let made = Calls {
+                    controller: Reflect::construct(&make, &js_sys::Array::new())?,
+                    error: FirstError::default(),
+                };
+                let mut calls = self.calls.borrow_mut();
+                let kept = calls.get_or_insert(made);
+                (kept.controller.clone(), Rc::clone(&kept.error))
             }
         };
-        Reflect::get(&controller, &"signal".into())
+        Ok((Reflect::get(&controller, &"signal".into())?, error))
     }
 }
 
@@ -291,7 +346,9 @@ impl Handle {
     /// signal aborted first rejects with that signal's reason. The handle
     /// stays open: a call made afterwards runs as usual. It works on a closed
     /// handle too, where it stops the calls made before `close()`, and with
-    /// no call waiting it does nothing.
+    /// no call waiting it does nothing. If a getter of yours, such as a
+    /// signal's `aborted`, throws while it runs, every call is still stopped,
+    /// and then it throws the first such error.
     ///
     /// Here a call runs on the page's thread, so the calls it reaches are the
     /// ones still waiting for theirs. Call it before `free()`, or before the
@@ -303,11 +360,17 @@ impl Handle {
         &self,
         #[wasm_bindgen(unchecked_optional_param_type = "unknown")] reason: JsValue,
     ) -> Result<(), JsValue> {
-        // Taken out before the abort, which runs the calls' listeners.
-        let controller = self.calls.borrow_mut().take();
-        if let Some(controller) = controller {
+        // Taken out before the abort, which runs the calls' listeners: an
+        // `abortCalls` a getter makes from there finds none, and this one's
+        // reason stands on every call (#2325).
+        let calls = self.calls.borrow_mut().take();
+        if let Some(Calls { controller, error }) = calls {
             let abort: Function = Reflect::get(&controller, &"abort".into())?.dyn_into()?;
             abort.call1(&controller, &reason)?;
+            // Every call is stopped: now the first error a getter threw.
+            if let Some(e) = error.borrow_mut().take() {
+                return Err(e);
+            }
         }
         Ok(())
     }

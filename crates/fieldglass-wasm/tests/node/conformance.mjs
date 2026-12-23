@@ -1620,6 +1620,37 @@ let combinedCount = 0;
         handle.abortCalls('stop');
         const nestedAbortErr = (await within(nestedAbort, 'the call')).err;
         if (nestedAbortErr !== 'stop') lines.push(`a getter that called abortCalls during abortCalls: the call settled with ${String(nestedAbortErr)}`);
+        // Three calls, the first one's getter calling `abortCalls('B')`: the
+        // first `abortCalls`'s reason stands on every call, as on Node.
+        const threeAborts = duck(() => handle.abortCalls('B'));
+        const three = [handle.decodeAsync(0, null, { signal: threeAborts.signal }), handle.decodeAsync(0), handle.decodeAsync(0)];
+        threeAborts.arm();
+        handle.abortCalls('A');
+        const threeErrs = [];
+        for (const call of three) threeErrs.push(String((await within(call, 'the call')).err));
+        if (threeErrs.join(',') !== 'A,A,A') lines.push(`three calls, a getter calling abortCalls('B') during abortCalls('A'): ${threeErrs.join(',')}`);
+        // A getter that throws while `abortCalls` runs: every call is stopped
+        // with the reason, then `abortCalls` throws the first such error, as
+        // on Node. Two calls whose getters throw, one without a signal.
+        const mine = new Error('my getter');
+        let throwing = false;
+        const thrower = {
+          get aborted() {
+            if (throwing) throw mine;
+            return false;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const both = [handle.decodeAsync(0, null, { signal: thrower }), handle.decodeAsync(0), handle.decodeAsync(0, null, { signal: thrower })];
+        throwing = true;
+        const threw = thrownBy(() => handle.abortCalls('A'));
+        throwing = false;
+        if (threw !== mine) lines.push(`abortCalls with a throwing getter threw ${String(threw)}, not the getter's error`);
+        const bothErrs = [];
+        for (const call of both) bothErrs.push(String((await within(call, 'the call')).err));
+        if (bothErrs.join(',') !== 'A,A,A') lines.push(`a throwing getter during abortCalls('A'): the calls settled with ${bothErrs.join(',')}`);
+        if (thrownBy(() => handle.abortCalls('late')) !== undefined) lines.push('an abortCalls after a getter threw threw again');
         // The handle's own `AbortController`, made by a global of the caller's
         // whose constructor calls `abortCalls` and makes a call on the handle:
         // both calls listen to one controller, which the next `abortCalls`

@@ -506,16 +506,29 @@ impl Calls {
     /// Stop every call on the list, unless something stopped it first:
     /// `signal` is the aborted signal whose `reason` each rejects with.
     ///
-    /// The list is copied first, and each call stopped with no lock held,
-    /// since stopping one reads its signal's `aborted`, which may be a
-    /// getter of the caller's that calls back into the handle (#2325). A
-    /// call made from there is not on the copy, and is not stopped. An error
-    /// that getter throws is thrown once every call is stopped.
+    /// The list is copied first, and no lock is held while JavaScript runs:
+    /// a call's signal's `aborted` may be a getter of the caller's that
+    /// calls back into the handle (#2325). Two passes over the copy. The
+    /// first records this abort on every call and sets its flag, and runs no
+    /// JavaScript. The second asks each call it recorded whether its own
+    /// signal aborted already. So an `abortCalls` that a getter makes in the
+    /// second finds every call recorded, and this one's reason stands on
+    /// every call, as in the browser module. A call made from a getter is
+    /// not on the copy, and is not stopped. An error a getter throws is
+    /// thrown once every call is stopped: the first one.
     pub(crate) fn abort(&self, env: &Env, signal: &Object<'_>) -> napi::Result<()> {
         let stops = self.lock().clone();
         let mut first_error = Ok(());
+        let mut recorded = Vec::with_capacity(stops.len());
         for stop in &stops {
-            if let Err(e) = stop.by_handle(env, signal) {
+            match stop.record_handle(signal) {
+                Ok(true) => recorded.push(stop),
+                Ok(false) => {}
+                Err(e) => first_error = first_error.and(Err(e)),
+            }
+        }
+        for stop in recorded {
+            if let Err(e) = stop.prefer_own_if_aborted(env) {
                 first_error = first_error.and(Err(e));
             }
         }
@@ -533,8 +546,9 @@ impl Calls {
 pub(crate) struct CallStop {
     flag: CancelFlag,
     by: Mutex<Option<StoppedBy>>,
-    /// The call's own signal, for [`by_handle`](Self::by_handle) to ask
-    /// whether it aborted already; `None` without one.
+    /// The call's own signal, for
+    /// [`prefer_own_if_aborted`](Self::prefer_own_if_aborted) to ask whether
+    /// it aborted already; `None` without one.
     own: Mutex<Option<ObjectRef<false>>>,
 }
 
@@ -575,33 +589,37 @@ impl CallStop {
         self.own.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keep the call's own `signal`, for [`by_handle`](Self::by_handle).
+    /// Keep the call's own `signal`, for
+    /// [`prefer_own_if_aborted`](Self::prefer_own_if_aborted).
     fn watching(&self, signal: &Object<'_>) -> napi::Result<()> {
         *self.own() = Some(signal.create_ref()?);
         Ok(())
     }
 
-    /// `abortCalls` stopped the call, with `signal`'s reason; unless the
-    /// call's own signal aborted already, whose listener may not have run
-    /// yet: a listener of the caller's own on that signal that calls
-    /// `abortCalls` runs before it, and the signal's abort came first.
-    ///
-    /// The handle's abort is recorded before the call's own signal is read,
-    /// so an `abortCalls` that the signal's `aborted` getter makes finds it,
-    /// and the first `abortCalls` wins, as it does in the browser module.
-    /// The call is stopped even when that getter throws, whose error is
-    /// returned.
-    fn by_handle(&self, env: &Env, signal: &Object<'_>) -> napi::Result<()> {
-        {
+    /// `abortCalls` stopped the call, with `signal`'s reason, unless an
+    /// abort was recorded first: whether one was not, and this one is. Runs
+    /// no JavaScript.
+    fn record_handle(&self, signal: &Object<'_>) -> napi::Result<bool> {
+        let recorded = {
             let mut by = self.by();
             if by.is_some() {
-                self.flag.cancel();
-                return Ok(());
+                false
+            } else {
+                *by = Some(StoppedBy::Handle(signal.create_ref()?));
+                true
             }
-            *by = Some(StoppedBy::Handle(signal.create_ref()?));
-        }
+        };
         self.flag.cancel();
-        // The call's own signal, read with no lock held.
+        Ok(recorded)
+    }
+
+    /// After [`record_handle`](Self::record_handle): the call's own signal's
+    /// reason instead, when that signal aborted already, whose listener may
+    /// not have run yet. A listener of the caller's own on that signal that
+    /// calls `abortCalls` runs before it, and the signal's abort came first.
+    /// The signal is read with no lock held; an error its getter throws is
+    /// returned, and the handle's reason stands.
+    fn prefer_own_if_aborted(&self, env: &Env) -> napi::Result<()> {
         let own = self
             .own()
             .as_ref()
@@ -1038,7 +1056,9 @@ impl Handle {
     /// stopped. The handle stays
     /// open: a call made afterwards runs as usual. It works on a closed
     /// handle too, where it stops the calls made before `close()`, and with
-    /// no call in flight it does nothing.
+    /// no call in flight it does nothing. If a getter of yours, such as a
+    /// signal's `aborted`, throws while it runs, every call is still stopped,
+    /// and then it throws the first such error.
     #[napi(js_name = "abortCalls", ts_args_type = "reason?: unknown")]
     pub fn abort_calls(&self, env: &Env, reason: Unknown<'_>) -> napi::Result<()> {
         // `AbortSignal.abort(reason)`: the reason as `AbortController.abort`

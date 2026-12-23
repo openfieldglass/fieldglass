@@ -573,7 +573,7 @@ pub struct Handle {
     /// The `AbortController` the `*Async` calls made on the handle listen to,
     /// made at the first such call: `abortCalls` aborts it and starts afresh
     /// (#2288). `None` before, and for a call's own hold.
-    calls: RefCell<Option<JsValue>>,
+    calls: RefCell<Option<async_calls::Calls>>,
 }
 
 impl Handle {
