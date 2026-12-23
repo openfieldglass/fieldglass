@@ -690,13 +690,15 @@ suite("A canceled change to the controls leaves a picture older than they are (#
     try {
       const first = await pick(panel, 0);
       const past = Math.ceil(first.usedMax as number) + 1000;
-      const from = panel.sent.length;
+      const changed = marked(panel);
       await panel.drive([
         { selector: 'input[name="range-mode"][value="manual"]', checked: true },
         { id: "range-max", value: "" },
         { id: "range-min", value: past },
       ]);
-      await panel.waitSent((m: Msg) => m.type === "gridError" && m.rangeRefusal?.end === "min", from, "the range refused");
+      // Each change asks for a render: take the last's answer, not an earlier one's (#2349).
+      const answer = await answerToRender(panel, changed, "the range refused");
+      assert.ok(answer.type === "gridError" && answer.rangeRefusal?.end === "min", JSON.stringify(answer.error ?? answer.type));
       const before = await panel.drive([]);
       assert.ok(before.rangeNote, "the refusal is said at the range fields");
       const refused = await tryExport(panel);

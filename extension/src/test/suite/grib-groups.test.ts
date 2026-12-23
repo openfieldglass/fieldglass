@@ -339,7 +339,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       await panel.drive([{ id: "picker-colormap", value: "turbo" }, { id: "picker-projection", value: "robinson" }]);
       // Each change asks for a render, and both can be answered: wait for the
       // second's, so the first's is not taken for the slider's below (#2349).
-      await answerToRender(panel, changed, "the map in its new view", 2);
+      assert.strictEqual((await answerToRender(panel, changed, "the map in its new view", 2)).type, "gridReady");
       const html = panel.html();
       const before = marked(panel);
       // From the keyboard, as Tab reaches the slider (#1059).
