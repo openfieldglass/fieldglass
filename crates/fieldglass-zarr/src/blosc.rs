@@ -137,6 +137,15 @@ impl Header {
                     data.len()
                 ))
             })?;
+        // c-blosc numbers its container formats "starting at 1" (`blosc.h`,
+        // `BLOSC_VERSION_FORMAT`), so 0 is no version and the buffer is
+        // damaged (#2291). 1, an older one, and anything above 2, which
+        // c-blosc2 writes, are valid and not read.
+        if head[0] == 0 {
+            return Err(FieldglassError::Parse(
+                "blosc container version 0 is no version of the format".to_string(),
+            ));
+        }
         if head[0] != VERSION_FORMAT {
             return Err(FieldglassError::UnsupportedSection(format!(
                 "blosc container version {} is not the version {VERSION_FORMAT} c-blosc writes",
@@ -517,6 +526,22 @@ mod tests {
         let mut wrong_version = memcpyed(&[1, 2, 3, 4], 0);
         wrong_version[0] = 3;
         assert!(decompress(&wrong_version, 1 << 20).is_err());
+        // Versions are numbered from 1: 0 is damage, and one c-blosc
+        // defines but this reader does not read is not (#2291).
+        for (version, damaged) in [(0u8, true), (1, false), (3, false), (255, false)] {
+            let mut buffer = memcpyed(&[1, 2, 3, 4], 0);
+            buffer[0] = version;
+            let err = decompress(&buffer, 1 << 20).expect_err("refused");
+            assert_eq!(
+                matches!(err, FieldglassError::Parse(_)),
+                damaged,
+                "{version}: {err:?}"
+            );
+            assert!(
+                damaged || matches!(err, FieldglassError::UnsupportedSection(_)),
+                "{version}: {err:?}"
+            );
+        }
         let mut reserved = memcpyed(&[1, 2, 3, 4], FLAG_RESERVED);
         reserved[2] |= FLAG_RESERVED;
         assert!(decompress(&reserved, 1 << 20).is_err());

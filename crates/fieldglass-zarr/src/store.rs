@@ -76,7 +76,7 @@ use fieldglass_core::bytes::ObjectSource;
 use serde_json::{Map, Value};
 
 use crate::dtype::{DType, ScalarKind};
-use crate::metadata::ArrayMetadata;
+use crate::metadata::{ArrayMetadata, check_edition, stated_version};
 
 /// The most elements one region read — or one chunk it decodes — will hold.
 ///
@@ -239,8 +239,13 @@ impl<O: ObjectSource> ZarrStore<O> {
     ///
     /// A root that holds none of `zarr.json`, `.zmetadata`, `.zgroup` or
     /// `.zarray`, a root document that is not JSON, or a failure of the
-    /// source. A malformed *array* is not an error here: it is left out and
-    /// named in [`ArraySource::left_out`].
+    /// source. A root group, or a `.zmetadata`, whose `zarr_format` or
+    /// `zarr_consolidated_format` is not one this crate reads is refused as
+    /// [`FieldglassError::Parse`] when no edition defines it and
+    /// [`FieldglassError::UnsupportedSection`] when it may be a newer one.
+    /// A malformed *array* is not an error here: it is left out and named in
+    /// [`ArraySource::left_out`]. A group below the root whose version is
+    /// refused is listed without its attributes.
     pub fn open(objects: O) -> Result<Self, FieldglassError> {
         Self::open_named(objects, "")
     }
@@ -544,21 +549,41 @@ fn object(value: Option<&Value>, what: &str) -> (Map<String, Value>, Option<Stri
 
 /// One v3 node's `zarr.json`, as a [`Node`].
 fn v3_node(document: Value) -> Node {
+    let is_array = document.get("node_type").and_then(Value::as_str) == Some("array");
+    if !is_array && let Err(why) = check_edition(&document, 3) {
+        return refused_group(&why, "zarr.json");
+    }
     let (attributes, unread) = object(
         document.get("attributes"),
         "the `attributes` of its zarr.json",
     );
-    match document.get("node_type").and_then(Value::as_str) {
-        Some("array") => Node::Array {
+    if is_array {
+        Node::Array {
             document,
             attributes,
             unread,
             edition: 3,
-        },
+        }
+    } else {
         // A group, or a node that says nothing. The latter is not a valid
         // v3 document, but reading it as an empty group lists the arrays
         // under it rather than refusing them for their parent's sake.
-        _ => Node::Group { attributes, unread },
+        Node::Group { attributes, unread }
+    }
+}
+
+/// A group below the root whose `document` (`zarr.json` or `.zgroup`) is
+/// refused for the `zarr_format` it states, `why` (#2291). Its attributes
+/// are not read, and the group's note says so. An array states its own
+/// `zarr_format` and is held to it, so the arrays under the group are read
+/// or left out on their own. The root's document is checked before the walk
+/// instead, and refuses the open: it is the store's edition.
+fn refused_group(why: &FieldglassError, document: &str) -> Node {
+    Node::Group {
+        attributes: Map::new(),
+        unread: Some(format!(
+            "its {document} is not read ({why}), so none of its attributes were read"
+        )),
     }
 }
 
@@ -567,6 +592,12 @@ fn v3_node(document: Value) -> Node {
 fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, FieldglassError> {
     let mut nodes = BTreeMap::new();
     let mut repairs = Vec::new();
+    // The root states the store's edition. A root array is held to it as
+    // any array is, and left out; a root group that is refused leaves
+    // nothing to read (#2291).
+    if root.get("node_type").and_then(Value::as_str) != Some("array") {
+        check_edition(&root, 3)?;
+    }
     let consolidated = root
         .get("consolidated_metadata")
         .and_then(|c| c.get("metadata"))
@@ -784,7 +815,9 @@ fn v2_slot(file: &str) -> usize {
 /// A key with a leading `/` is read without it (#1970), which `repairs` notes.
 /// Those are held back until the plain keys are in, so a plain key wins a
 /// collision, and a store with none gathers nothing extra.
-fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>) -> Walked {
+fn v2_gather(
+    documents: impl IntoIterator<Item = (String, Value)>,
+) -> Result<Walked, FieldglassError> {
     let mut dirs: BTreeMap<String, [Option<Value>; 3]> = BTreeMap::new();
     let mut repairs = Vec::new();
     let mut slashed = Vec::new();
@@ -806,22 +839,51 @@ fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>) -> Walked {
             dirs.entry(dir.to_string()).or_default()[v2_slot(file)] = Some(value);
         }
     }
-    let nodes = dirs
-        .into_iter()
-        .map(|(dir, [_, zarray, zattrs])| (dir, v2_node(zarray, zattrs.as_ref())))
-        .collect();
-    Walked { nodes, repairs }
+    let mut nodes = BTreeMap::new();
+    for (dir, [zgroup, zarray, zattrs]) in dirs {
+        // A group's `.zgroup` states the edition, as an array's `.zarray`
+        // does (#2291). The root's is the store's, and refuses the open.
+        let refused = match (&zgroup, &zarray) {
+            (Some(zgroup), None) => check_edition(zgroup, 2).err(),
+            _ => None,
+        };
+        let node = match refused {
+            Some(why) if dir.is_empty() => return Err(why),
+            Some(why) => refused_group(&why, ".zgroup"),
+            None => v2_node(zarray, zattrs.as_ref()),
+        };
+        nodes.insert(dir, node);
+    }
+    Ok(Walked { nodes, repairs })
 }
 
 /// Every node of a consolidated v2 store, out of its `.zmetadata`.
+///
+/// The document's `zarr_consolidated_format` is held to the one version
+/// zarr-python defines, 1, by #1061's rule: 0 is no version, and damaged,
+/// and one above 1 may be a newer one, and is not read (#2291).
 fn v2_consolidated_nodes(zmetadata: &Value) -> Result<Walked, FieldglassError> {
+    match stated_version(zmetadata, "zarr_consolidated_format")? {
+        (1, _) => {}
+        (0, _) => {
+            return Err(FieldglassError::Parse(
+                ".zmetadata states zarr_consolidated_format 0, which is no version of it"
+                    .to_string(),
+            ));
+        }
+        (_, shown) => {
+            return Err(FieldglassError::UnsupportedSection(format!(
+                ".zmetadata states zarr_consolidated_format {shown}; only 1 is read"
+            )));
+        }
+    }
     let entries = zmetadata
         .get("metadata")
         .and_then(Value::as_object)
         .ok_or_else(|| {
             FieldglassError::Parse(".zmetadata holds no `metadata` object".to_string())
         })?;
-    Ok(v2_gather(entries.clone()))
+    v2_gather(entries.clone())
 }
 
 /// Every node of an unconsolidated v2 store, found by descending it.
@@ -841,7 +903,7 @@ fn v2_listed_nodes<O: ObjectSource>(objects: &O) -> Result<Walked, FieldglassErr
     while let Some(dirs) = walk.next_level(objects, &arrays)? {
         read_v2_level(objects, &dirs, &mut documents, &mut arrays)?;
     }
-    Ok(v2_gather(documents))
+    v2_gather(documents)
 }
 
 /// The metadata documents of every directory in one level, in one batch.

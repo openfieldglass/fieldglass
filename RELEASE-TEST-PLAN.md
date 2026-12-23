@@ -2469,6 +2469,21 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `a_scale_whose_class_is_past_the_cap_is_not_called_damaged`
   (`crates/fieldglass-netcdf/src/hdf5.rs`).
 
+- **#2291, the rest of #2260's version fields.** No sample has any of
+  these: each needs a byte or a JSON value changed by hand. The one thing a
+  screen shows is the note on a variable whose dimension list names a scale
+  in a newer version and is damaged too, which now says "damaged".
+  `a_damaged_list_is_not_called_newer_for_what_it_also_names`
+  (`crates/fieldglass/tests/damaged_dimension_list.rs`) checks it through
+  `Session`. The rest are
+  `an_index_in_a_newer_version_is_left_to_the_read`
+  (`crates/fieldglass-netcdf/tests/hdf5_unsupported_filter.rs`),
+  `a_group_documents_zarr_format_follows_the_edition_rule` and
+  `a_consolidated_formats_version_follows_the_rule`
+  (`crates/fieldglass-zarr/tests/stores.rs`), and the
+  `zarr_format_follows_the_edition_rule` and
+  `refuses_a_header_that_is_not_blosc` unit tests in `fieldglass-zarr`.
+
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass
   could not see a wrong step. The Electron tests in

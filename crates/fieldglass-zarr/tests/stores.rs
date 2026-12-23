@@ -720,6 +720,193 @@ fn an_array_documents_zarr_format_follows_the_edition_rule() {
     }
 }
 
+/// A group's document states the edition too, and is held to the rule its
+/// arrays are (#2291). A root group's is the store's: refused, the open is,
+/// as damage (`Parse`) or as an edition not read (`UnsupportedSection`). A
+/// group below the root is listed with no attributes, and the arrays under
+/// it, which state their own edition, are read. Before, a group's
+/// `zarr_format` was never read, and every one of these opened as a group.
+#[test]
+fn a_group_documents_zarr_format_follows_the_edition_rule() {
+    use fieldglass_core::FieldglassError;
+    let v2_array = br#"{"zarr_format": 2, "shape": [4], "chunks": [4], "dtype": "<f4",
+        "fill_value": 0, "compressor": null, "filters": null, "order": "C"}"#;
+    let v3_array = br#"{"zarr_format": 3, "node_type": "array", "shape": [4],
+        "data_type": "float32",
+        "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [4]}},
+        "chunk_key_encoding": {"name": "default"}, "fill_value": 0,
+        "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}]}"#;
+    let attrs = br#"{"title": "kept"}"#;
+    // Each stated value (`None`: no `zarr_format`), and whether it is damage,
+    // for a v2 and a v3 document. The other edition's number is damage.
+    let rows: [(Option<&str>, Option<&str>, bool); 9] = [
+        (Some("0"), Some("0"), true),
+        (Some("1"), Some("1"), true),
+        (Some("4"), Some("4"), false),
+        (Some("255"), Some("255"), false),
+        (Some("3"), Some("2"), true),
+        (None, None, true),
+        (Some(r#""2""#), Some(r#""3""#), true),
+        (Some("2.5"), Some("3.5"), true),
+        (Some("-2"), Some("-3"), true),
+    ];
+    let v2_group = |stated: Option<&str>| match stated {
+        Some(v) => format!(r#"{{"zarr_format": {v}}}"#),
+        None => "{}".to_string(),
+    };
+    let v3_group = |stated: Option<&str>| match stated {
+        Some(v) => format!(
+            r#"{{"zarr_format": {v}, "node_type": "group", "attributes": {{"title": "kept"}}}}"#
+        ),
+        None => r#"{"node_type": "group", "attributes": {"title": "kept"}}"#.to_string(),
+    };
+    let consolidated = |root: &str, nested: &str| {
+        let doc = format!(
+            r#"{{"zarr_consolidated_format": 1, "metadata": {{
+                ".zgroup": {root}, "g/.zgroup": {nested}, "g/.zattrs": {{"title": "kept"}},
+                "g/a/.zarray": {array}}}}}"#,
+            array = std::str::from_utf8(v2_array).unwrap()
+        );
+        MemoryObjects::from_iter([(".zmetadata".to_string(), doc.into_bytes())])
+    };
+    let good2 = Some("2");
+    let good3 = Some("3");
+    for (v2, v3, damaged) in rows {
+        let class = |r: Result<_, FieldglassError>, what: &str| {
+            let err = r
+                .err()
+                .unwrap_or_else(|| panic!("{what}: the root refuses the open"));
+            if damaged {
+                assert!(matches!(err, FieldglassError::Parse(_)), "{what}: {err:?}");
+            } else {
+                assert!(
+                    matches!(err, FieldglassError::UnsupportedSection(_)),
+                    "{what}: {err:?}"
+                );
+            }
+        };
+        let label = format!("{v2:?}/{v3:?}");
+        // The root group of each layout.
+        let walked2 = |root: Option<&str>, nested: Option<&str>| {
+            MemoryObjects::from_iter([
+                (".zgroup".to_string(), v2_group(root).into_bytes()),
+                ("g/.zgroup".to_string(), v2_group(nested).into_bytes()),
+                ("g/.zattrs".to_string(), attrs.to_vec()),
+                ("g/a/.zarray".to_string(), v2_array.to_vec()),
+            ])
+        };
+        let walked3 = |root: Option<&str>, nested: Option<&str>| {
+            MemoryObjects::from_iter([
+                ("zarr.json".to_string(), v3_group(root).into_bytes()),
+                ("g/zarr.json".to_string(), v3_group(nested).into_bytes()),
+                ("g/a/zarr.json".to_string(), v3_array.to_vec()),
+            ])
+        };
+        class(
+            ZarrStore::open(&walked2(v2, good2)).map(|_| ()),
+            &format!(".zgroup {label}"),
+        );
+        class(
+            ZarrStore::open(&consolidated(&v2_group(v2), &v2_group(good2))).map(|_| ()),
+            &format!("consolidated .zgroup {label}"),
+        );
+        class(
+            ZarrStore::open(&walked3(v3, good3)).map(|_| ()),
+            &format!("zarr.json {label}"),
+        );
+        // A group below the root: listed, without its attributes, and the
+        // array under it read.
+        for (what, objects) in [
+            ("g/.zgroup", walked2(good2, v2)),
+            (
+                "consolidated g/.zgroup",
+                consolidated(&v2_group(good2), &v2_group(v2)),
+            ),
+            ("g/zarr.json", walked3(good3, v3)),
+        ] {
+            let store = ZarrStore::open(&objects).unwrap_or_else(|e| panic!("{what} {label}: {e}"));
+            let g = &store.group().groups[0];
+            assert_eq!(g.name, "g", "{what} {label}");
+            assert!(
+                g.attributes.is_empty(),
+                "{what} {label}: {:?}",
+                g.attributes
+            );
+            assert_eq!(g.arrays.len(), 1, "{what} {label}: g/a is read");
+            assert!(store.left_out().is_empty(), "{what} {label}");
+        }
+    }
+    // Each layout with every document right keeps the group's attributes, and
+    // a version written as a whole number with a fraction of 0 is that number,
+    // as JSON Schema reads an integer.
+    for (what, objects) in [
+        ("v2", walked_ok(v2_array, attrs, "2")),
+        ("v2 2.0", walked_ok(v2_array, attrs, "2.0")),
+    ] {
+        let store = ZarrStore::open(&objects).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(store.group().groups[0].attributes.len(), 1, "{what}");
+    }
+    let whole = MemoryObjects::from_iter([
+        ("zarr.json".to_string(), v3_group(Some("3.0")).into_bytes()),
+        ("g/zarr.json".to_string(), v3_group(good3).into_bytes()),
+    ]);
+    let store = ZarrStore::open(&whole).expect("3.0 is 3");
+    assert_eq!(store.group().groups[0].attributes.len(), 1);
+    assert_eq!(store.group().attributes.len(), 1);
+}
+
+/// A v2 store whose root and `g` groups state `zarr_format` as `stated`.
+fn walked_ok(array: &[u8], attrs: &[u8], stated: &str) -> MemoryObjects {
+    MemoryObjects::from_iter([
+        (
+            ".zgroup".to_string(),
+            format!(r#"{{"zarr_format": {stated}}}"#).into_bytes(),
+        ),
+        (
+            "g/.zgroup".to_string(),
+            format!(r#"{{"zarr_format": {stated}}}"#).into_bytes(),
+        ),
+        ("g/.zattrs".to_string(), attrs.to_vec()),
+        ("g/a/.zarray".to_string(), array.to_vec()),
+    ])
+}
+
+/// A `.zmetadata` states the version of the consolidated format, of which
+/// only 1 is defined (#2291): 0, an absent or a non-numeric one is damage,
+/// and one above 1 may be newer and is not read. Either refuses the open.
+/// Before, it was never read.
+#[test]
+fn a_consolidated_formats_version_follows_the_rule() {
+    use fieldglass_core::FieldglassError;
+    let store = |stated: &str| {
+        let field = if stated.is_empty() {
+            String::new()
+        } else {
+            format!(r#""zarr_consolidated_format": {stated}, "#)
+        };
+        let doc = format!(r#"{{{field}"metadata": {{".zgroup": {{"zarr_format": 2}}}}}}"#);
+        ZarrStore::open(MemoryObjects::from_iter([(
+            ".zmetadata".to_string(),
+            doc.into_bytes(),
+        )]))
+    };
+    for stated in ["1", "1.0"] {
+        assert!(store(stated).is_ok(), "{stated}");
+    }
+    for stated in ["0", "", r#""1""#, "0.5", "null"] {
+        assert!(
+            matches!(store(stated), Err(FieldglassError::Parse(_))),
+            "{stated}"
+        );
+    }
+    for stated in ["2", "255"] {
+        assert!(
+            matches!(store(stated), Err(FieldglassError::UnsupportedSection(_))),
+            "{stated}"
+        );
+    }
+}
+
 /// Opening a consolidated store reads its root documents and nothing else, in
 /// one prefetch batch; a region read prefetches exactly the chunk keys it
 /// covers, once, and reads each of them — absent ones included, since asking is
