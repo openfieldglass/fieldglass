@@ -332,6 +332,130 @@ fn of_several_chunks_an_optional_filter_that_ran_is_named() {
     }
 }
 
+/// A chunk index the read refuses before it meets a filter is the read's to
+/// report, so the listing does not name the variable for a filter (#2291).
+/// That is a fixed or extensible array whose header or first block states a
+/// version above the one the specification defines, a client id other than
+/// 0 or 1, or a data block whose client id disagrees with its header, and a
+/// version-1 B-tree whose node is not of raw data chunks or that never
+/// reaches a leaf. Before, the probe read past the version and the block's
+/// client id as if they were right, and fell back to "every filter ran" on
+/// the rest, so the listing named the variable with a filter refusal the
+/// read never gives.
+#[test]
+fn an_index_the_read_refuses_is_left_to_it() {
+    use fieldglass_core::FieldglassError;
+    // `LZ4`'s chunk indexes: the fixed array (`lz4`) header at 447 and data
+    // block at 475, the extensible array (`lz4_unlimited`) header at 2476 and
+    // index block at 2548, each with its version after the signature and its
+    // client id after that; and the B-tree (`lz4_btree`) node at 4704, with
+    // its node type at +4, its level at +5, and its first child's address
+    // at 4760.
+    let newer = |version: u8| -> FieldglassError {
+        FieldglassError::UnsupportedSection(format!("version {version}"))
+    };
+    let damage = || FieldglassError::Parse(String::new());
+    // Each row: the variable, the bytes to patch (offset, what is there, what
+    // goes there), the refusal's kind, and what its text names.
+    let byte = |at: usize, was: u8, now: u8| (at, vec![was], vec![now]);
+    let rows = [
+        ("lz4", vec![byte(451, 0, 1)], newer(1), "Fixed Array header"),
+        (
+            "lz4",
+            vec![byte(451, 0, 255)],
+            newer(255),
+            "Fixed Array header",
+        ),
+        (
+            "lz4",
+            vec![byte(479, 0, 1)],
+            newer(1),
+            "Fixed Array data block",
+        ),
+        (
+            "lz4",
+            vec![byte(479, 0, 255)],
+            newer(255),
+            "Fixed Array data block",
+        ),
+        ("lz4", vec![byte(452, 1, 2)], damage(), "client id"),
+        (
+            "lz4",
+            vec![byte(480, 1, 0)],
+            damage(),
+            "client id disagrees",
+        ),
+        (
+            "lz4_unlimited",
+            vec![byte(2480, 0, 1)],
+            newer(1),
+            "Extensible Array header",
+        ),
+        (
+            "lz4_unlimited",
+            vec![byte(2552, 0, 1)],
+            newer(1),
+            "Extensible Array index block",
+        ),
+        (
+            "lz4_unlimited",
+            vec![byte(2481, 1, 2)],
+            damage(),
+            "client id",
+        ),
+        ("lz4_btree", vec![byte(4708, 1, 0)], damage(), "node type"),
+        // The node at level 1, its own first child: a tree that never
+        // reaches a leaf.
+        (
+            "lz4_btree",
+            vec![
+                byte(4709, 0, 1),
+                (
+                    4760,
+                    7320u64.to_le_bytes().to_vec(),
+                    4704u64.to_le_bytes().to_vec(),
+                ),
+            ],
+            damage(),
+            "",
+        ),
+    ];
+    for (name, patches, want, says) in rows {
+        let mut file = LZ4.to_vec();
+        for (at, was, now) in &patches {
+            assert_eq!(
+                &file[*at..*at + was.len()],
+                &was[..],
+                "{name}: the bytes at {at}"
+            );
+            file[*at..*at + now.len()].copy_from_slice(now);
+        }
+        let r = reader(&file);
+        let named = undecodable_names(&r);
+        let others: Vec<&str> = ["lz4", "lz4_btree", "lz4_unlimited"]
+            .into_iter()
+            .filter(|n| *n != name)
+            .collect();
+        assert_eq!(named, others, "{name} {patches:?}");
+        let err = r
+            .decode_variable_raw(decode_index(&r, &file, name))
+            .expect_err("the read refuses it");
+        assert_eq!(
+            std::mem::discriminant(&err),
+            std::mem::discriminant(&want),
+            "{name} {patches:?}: {err:?}"
+        );
+        let wanted = match &want {
+            FieldglassError::UnsupportedSection(m) => format!("{says} {m}"),
+            _ => says.to_string(),
+        };
+        assert!(
+            err.to_string().contains(&wanted),
+            "{name} {patches:?}: {err}"
+        );
+    }
+}
+
 /// A field on an axis whose coordinate a read cannot decode is placed as if
 /// the axis had no coordinate when the host passes the listing's undecodable
 /// names: source-only, so it still renders (#1855). The coordinate asked of

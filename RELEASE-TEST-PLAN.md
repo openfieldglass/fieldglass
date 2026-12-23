@@ -2481,6 +2481,22 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `a_scale_whose_class_is_past_the_cap_is_not_called_damaged`
   (`crates/fieldglass-netcdf/src/hdf5.rs`).
 
+- **#2291, the rest of #2260's version fields.** No sample has any of
+  these: each needs a byte or a JSON value changed by hand. The one thing a
+  screen shows is the note on a variable whose dimension list names a scale
+  in a newer version and is damaged too, which now says "damaged".
+  `a_damaged_list_is_not_called_newer_for_what_it_also_names` and
+  `a_newer_scale_wins_over_one_not_read`
+  (`crates/fieldglass/tests/damaged_dimension_list.rs`) check it through
+  `Session`. The rest are
+  `an_index_the_read_refuses_is_left_to_it`
+  (`crates/fieldglass-netcdf/tests/hdf5_unsupported_filter.rs`),
+  `a_group_documents_zarr_format_follows_the_edition_rule` and
+  `a_consolidated_formats_version_follows_the_rule`
+  (`crates/fieldglass-zarr/tests/stores.rs`), and the
+  `zarr_format_follows_the_edition_rule`, `a_missing_version_is_read_and_noted`
+  and `refuses_a_header_that_is_not_blosc` unit tests in `fieldglass-zarr`.
+
 - **#2323, a scalar or null HDF5 dataspace that states a rank is damage.**
   No sample, and no file a writer makes, has one: libhdf5 never writes it,
   and the damage is built by rewriting one byte range. What the editor shows
@@ -3007,6 +3023,16 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   attach and leave the field unresolved in the open file; and a hundred grids
   that reuse one bitmap are refused on an attach, while in the open file only
   the first two are placed.
+
+- **#2324, Cancel while an ICON field is first placed.** Pressing Cancel
+  while the CLAT and CLON are read passes or fails by timing, as #2143 does.
+  `crates/fieldglass/tests/cancel.rs` cancels the first decode of the D2
+  2 m temperature at a sample of every check it passes (and the last), and
+  checks that each fails as `canceled` and the listing after it places the
+  field. `crates/fieldglass/tests/unstructured_attach.rs` cancels at every
+  check while two copies of a CLON are compared and during an attach, and
+  checks that a canceled build gives back what it counted against the
+  file's budget for coordinates that reuse a bitmap.
 
 - **#2143, a canceled message pick in the GRIB editor.** Pressing Cancel
   while a picked message is being drawn depends on the machine's speed, so a

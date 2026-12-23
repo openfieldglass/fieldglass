@@ -2045,6 +2045,44 @@ fn distinct_grids_that_reuse_one_bitmap_share_one_budget() {
     assert_eq!(placed, [0, 1], "asked in order, the first grids are placed");
 }
 
+/// #2324: a placement canceled partway gives back what it charged to the
+/// file's budget. Two grids that reuse one bitmap, as above: placing the
+/// first spends 8 Mi of the 32 Mi budget and the second 16 Mi. A second
+/// grid's build canceled in its first decode has charged 12 Mi by then
+/// (§5 and §6 of both halves, then the CLAT's decode), so had it kept them
+/// the retry's 16 Mi would pass the budget and leave the grid unresolved.
+#[test]
+fn a_canceled_placement_gives_back_what_it_charged_to_the_budget() {
+    use fieldglass::cancel::{self, CancelFlag};
+    let fields: Vec<u8> = (0..2)
+        .flat_map(|k| on_grid("icon_d2_t_2m.grib2", 47 + k, 1, REUSE_POINTS))
+        .collect();
+    let bytes = concat(&[grids_reusing_one_bitmap(2, true), fields]);
+    // The coordinates are four messages, then a field on each grid. The
+    // second grid's build passes a check as each half's decode starts and
+    // one in each decode's values; a flag set at each of them cancels it.
+    for at in 0.. {
+        let session = Session::open(bytes.clone()).expect("opens");
+        assert_eq!(
+            session.message_listing(4).expect("lists").placement,
+            Placement::Placed
+        );
+        match cancel::scope(&CancelFlag::after_checks(at), || session.message_listing(5)) {
+            Ok(listed) => {
+                assert!(at >= 2, "the build passes a check in each half's decode");
+                assert_eq!(listed.placement, Placement::Placed);
+                break;
+            }
+            Err(e) => assert_eq!(e.code(), "canceled", "at check {at}: {e}"),
+        }
+        assert_eq!(
+            session.message_listing(5).expect("lists").placement,
+            Placement::Placed,
+            "at check {at}: the canceled build spent nothing"
+        );
+    }
+}
+
 /// #2316 review: two CLATs with the same §5 and §7, whose bitmaps of their
 /// own mark other points, are other values: a copy is skipped only when its
 /// bitmap is the first's too.
@@ -2133,4 +2171,118 @@ fn a_bitmap_far_shorter_than_its_grid_costs_its_own_bytes() {
     // In an unoptimized build, and the grids with a bitmap alone took 21 s
     // in an optimized one before the fix.
     assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+}
+
+/// Every check `work` passes on a fresh `session()`, each in turn: a flag
+/// set at it fails the work as `canceled`, and `after` then holds of the
+/// session, as of one never canceled (#2324). Returns how many checks the
+/// work passes.
+fn canceled_at_each_check<T>(
+    session: impl Fn() -> Session,
+    work: impl Fn(&mut Session) -> Result<T, fieldglass::Error>,
+    after: impl Fn(&mut Session),
+) -> usize {
+    use fieldglass::cancel::{self, CancelFlag};
+    for at in 0.. {
+        let mut s = session();
+        match cancel::scope(&CancelFlag::after_checks(at), || work(&mut s)) {
+            Ok(_) => {
+                after(&mut s);
+                return at;
+            }
+            Err(e) => assert_eq!(e.code(), "canceled", "at check {at}: {e}"),
+        }
+        after(&mut s);
+    }
+    unreachable!()
+}
+
+/// `n` points on rows of 128, an eighth of a degree apart each way, a
+/// different place for each, at values a 2^-10 step stores exactly.
+fn rows_of_cells(n: usize) -> (Vec<Option<f64>>, Vec<Option<f64>>) {
+    (0..n)
+        .map(|k| {
+            let (row, column) = (k / 128, k % 128);
+            (Some(40.0 + row as f64 * 0.125), Some(column as f64 * 0.125))
+        })
+        .unzip()
+}
+
+/// #2324: a cancel while the file's two copies of a CLON are compared, in
+/// the second copy's decode or in measuring the grid's spacing for the
+/// comparison (which decodes the CLAT and the CLON again), keeps nothing:
+/// the field is placed after it. The copy is stored as IEEE floats a
+/// 2^-11° off the first's packed values, so it is decoded, and the two
+/// agree only within the measured cap. The longitudes are read after the
+/// latitudes, so the comparison holds the build's last checks, and a
+/// cancel there is the one no later check would catch.
+#[test]
+fn a_cancel_while_copies_in_the_file_are_compared_keeps_nothing() {
+    const N: usize = 3 * 4096;
+    let (lats, lons) = rows_of_cells(N);
+    let off: Vec<Option<f64>> = lons.iter().map(|v| v.map(|v| v + 1.0 / 2048.0)).collect();
+    let bytes = concat(&[
+        coordinate("icon_d2_clat.grib2", &lats),
+        coordinate("icon_d2_clon.grib2", &lons),
+        ieee("icon_d2_clon.grib2", &off),
+        constant("icon_d2_t_2m.grib2", N as u32, 280.0),
+    ]);
+    let checks = canceled_at_each_check(
+        || Session::open(bytes.clone()).expect("opens"),
+        |s| s.decode(3, &DecodeOptions::default()),
+        |s| {
+            assert_eq!(
+                s.message_listing(3).expect("lists").placement,
+                Placement::Placed
+            );
+        },
+    );
+    // A check as each decode starts, and one every 4096 values of the IEEE
+    // copy: the CLAT, the CLON, its copy, the CLAT and the CLON again for
+    // the cap, and the field.
+    assert_eq!(checks, 1 + 1 + (1 + 3) + 1 + 1 + 1);
+}
+
+/// #2324: a cancel in an attach, while it reads a half the session's own
+/// file holds, fails the attach as `canceled` and keeps nothing; the same
+/// attach after it places the field, or, for a half the file already
+/// holds, changes nothing. The file's half is stored as IEEE floats, and
+/// its decode is the attach's last.
+#[test]
+fn a_canceled_attach_keeps_nothing() {
+    const N: usize = 3 * 4096;
+    let (lats, lons) = rows_of_cells(N);
+    let field = constant("icon_d2_t_2m.grib2", N as u32, 280.0);
+    // The file holds the CLAT, and the CLON completes the grid.
+    let file = concat(&[ieee("icon_d2_clat.grib2", &lats), field.clone()]);
+    let clon = coordinate("icon_d2_clon.grib2", &lons);
+    let checks = canceled_at_each_check(
+        || Session::open(file.clone()).expect("opens"),
+        |s| s.attach_grid(clon.clone()),
+        |s| {
+            s.attach_grid(clon.clone()).expect("attaches");
+            assert_eq!(
+                s.message_listing(1).expect("lists").placement,
+                Placement::Placed
+            );
+        },
+    );
+    // The CLON attached, then the file's CLAT.
+    assert_eq!(checks, 1 + (1 + 3));
+    // The file holds the CLON already, and the same values attached are
+    // passed over.
+    let file = concat(&[ieee("icon_d2_clon.grib2", &lons), field]);
+    let checks = canceled_at_each_check(
+        || Session::open(file.clone()).expect("opens"),
+        |s| s.attach_grid(clon.clone()),
+        |s| {
+            s.attach_grid(clon.clone()).expect("the same values again");
+            assert_eq!(
+                s.message_listing(1).expect("lists").placement,
+                Placement::GridUnresolved
+            );
+        },
+    );
+    // The CLON attached, then the file's.
+    assert_eq!(checks, 1 + (1 + 3));
 }
