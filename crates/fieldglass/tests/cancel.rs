@@ -32,8 +32,8 @@ use std::sync::Arc;
 use fieldglass::Selection;
 use fieldglass::api::Field;
 use fieldglass::{
-    CsvFormat, DecodeOptions, Error, MemoryObjects, Projection, RenderOptions, Resampling, Session,
-    VectorOptions, WarpMemo, WarpOptions,
+    CsvFormat, DecodeOptions, Error, MemoryObjects, Placement, Projection, RenderOptions,
+    Resampling, Session, VectorOptions, WarpMemo, WarpOptions,
 };
 use fieldglass_core::cancel::{self, CancelFlag, STRIDE};
 
@@ -497,4 +497,53 @@ fn a_canceled_plan_is_not_kept() {
     let after = memo.project(&geometry, &source, &cells, &equirect).unwrap();
     assert_eq!(after.mask, whole.mask);
     assert_eq!(after.values, whole.values);
+}
+
+/// An ICON field's placement cut short by a cancel is not kept, and the
+/// decode it was for fails as `canceled` (#2324). DWD's ICON-D2 CLAT, CLON
+/// and 2 m temperature in one file: the field's first decode builds the
+/// grid's index from the CLAT and CLON, decoding each, and a flag set at any
+/// check of that work cancels the decode. The listing after it, with no
+/// flag, places the field, as it does a session never canceled. Before the
+/// fix a cancel in either coordinate's decode returned the field unresolved,
+/// and kept it unresolved for the session.
+#[test]
+fn a_canceled_icon_placement_is_not_kept() {
+    let at = |name: &str| fixture(&format!("fieldglass-grib2/tests/fixtures/{name}"));
+    let icon = [
+        at("icon_d2_clat.grib2"),
+        at("icon_d2_clon.grib2"),
+        at("icon_d2_t_2m.grib2"),
+    ]
+    .concat();
+    let decode = |session: &Session| session.decode(2, &DecodeOptions::default());
+    // The checks a first decode passes are those of the two coordinates'
+    // decodes and then the field's own, each counted alone once the grid
+    // is placed.
+    let n = checks("ICON-D2 t_2m, placed by its first decode", || {
+        decode(&Session::open(icon.clone()).expect("opens"))
+    });
+    let placed = Session::open(icon.clone()).expect("opens");
+    decode(&placed).expect("decodes");
+    let each: Vec<usize> = (0..3)
+        .map(|i| {
+            checks(&format!("ICON-D2 message {i}, placed"), || {
+                placed.decode(i, &DecodeOptions::default())
+            })
+        })
+        .collect();
+    assert!(each.iter().all(|&c| c > 1), "{each:?}");
+    assert_eq!(n, each.iter().sum::<usize>(), "{each:?}");
+    // Each check of the coordinates' decodes and the field's, a sample of
+    // every few, and the last.
+    for k in (0..n).step_by(20).chain([n - 1]) {
+        let session = Session::open(icon.clone()).expect("opens");
+        let e =
+            cancel::scope(&CancelFlag::after_checks(k), || decode(&session)).expect_err("canceled");
+        assert_eq!(e.code(), "canceled", "at check {k}: {e}");
+        let listed = session.message_listing(2).expect("lists");
+        assert_eq!(listed.placement, Placement::Placed, "at check {k}");
+        let field = decode(&session).expect("decodes after");
+        assert_eq!(field.georef.placement, Placement::Placed, "at check {k}");
+    }
 }

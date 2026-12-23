@@ -298,6 +298,12 @@ index built when the grid is first listed, not deferred to the first render,
 because the listing reports the extent, which needs every center the index
 holds.
 
+A build canceled partway (#1527) keeps nothing: the call fails as
+`canceled`, the grid is built again by the next call that asks about it,
+and the points the build counted against the session's budget for its own
+file (D2) are given back (#2324). A canceled decode is no coordinate that
+does not decode, so it is never passed over for the next pair.
+
 The memo is per session, and that has a cost. DWD publishes each step of a
 run as its own file, so a user who opens all 48 steps of a D2 run opens 48
 sessions and builds the 542,040-cell index 48 times, holding each until its

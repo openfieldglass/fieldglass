@@ -2974,6 +2974,16 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   that reuse one bitmap are refused on an attach, while in the open file only
   the first two are placed.
 
+- **#2324, Cancel while an ICON field is first placed.** Pressing Cancel
+  while the CLAT and CLON are read passes or fails by timing, as #2143 does.
+  `crates/fieldglass/tests/cancel.rs` cancels the first decode of the D2
+  2 m temperature at a sample of every check it passes (and the last), and
+  checks that each fails as `canceled` and the listing after it places the
+  field. `crates/fieldglass/tests/unstructured_attach.rs` cancels at every
+  check while two copies of a CLON are compared and during an attach, and
+  checks that a canceled build gives back what it counted against the
+  file's budget for coordinates that reuse a bitmap.
+
 - **#2143, a canceled message pick in the GRIB editor.** Pressing Cancel
   while a picked message is being drawn depends on the machine's speed, so a
   manual check would pass or fail by timing. `canceled-pick.test.ts` holds the
