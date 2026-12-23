@@ -7,7 +7,9 @@
 //! * **Version 1** — `version(1) rank(1) flags(1)` then 5 reserved bytes
 //!   (8-byte header); scalar is inferred from `rank == 0`.
 //! * **Version 2** — `version(1) rank(1) flags(1) type(1)` (4-byte header) with
-//!   an explicit class byte (0 = scalar, 1 = simple, 2 = null).
+//!   an explicit class byte (0 = scalar, 1 = simple, 2 = null). Only a
+//!   simple dataspace has a rank above 0; a scalar or null one that states
+//!   one is damage (#2323).
 //!
 //! After the header come `rank` current dimensions, then — if the "max dims"
 //! flag is set — `rank` maximum dimensions, each a length-sized integer. A
@@ -57,6 +59,9 @@ pub(crate) fn decode(body: &[u8], length_size: u8) -> Result<Dataspace, Fieldgla
                 .get(3)
                 .ok_or_else(|| FieldglassError::Parse("truncated dataspace message".into()))?;
             match class {
+                CLASS_SCALAR | CLASS_NULL if rank > 0 => {
+                    return Err(rank_of_dimensionless(class, rank));
+                }
                 CLASS_SCALAR => (4, true),
                 CLASS_SIMPLE => (4, false),
                 // A null dataspace holds no elements: valid, and not read
@@ -111,6 +116,26 @@ pub(crate) fn decode(body: &[u8], length_size: u8) -> Result<Dataspace, Fieldgla
         dims,
         max_dims,
     })
+}
+
+/// A scalar or null dataspace that states a rank (#2323). HDF5 file format
+/// specification 4.0, IV.A.3.b "The Dataspace Message", version 2: a scalar
+/// dataspace is "a single, dimensionless element", a null one has "no
+/// elements", and only a simple one has "a rank > 0". libhdf5 refuses it too
+/// (`H5O__sdspace_decode`: "invalid rank for scalar or NULL dataspace").
+/// Damage, not repaired: either the class or the rank may be the byte that is
+/// wrong, and the two read as different shapes, so which one the writer meant
+/// cannot be told. Version 1 has no class byte, and takes its class from the
+/// rank, so it cannot disagree with it.
+fn rank_of_dimensionless(class: u8, rank: usize) -> FieldglassError {
+    let name = if class == CLASS_NULL {
+        "null"
+    } else {
+        "scalar"
+    };
+    FieldglassError::Parse(format!(
+        "HDF5 {name} dataspace states rank {rank}; a scalar or null dataspace has no dimensions"
+    ))
 }
 
 /// `H5S_UNLIMITED` is encoded as all-ones in a length-sized field.
@@ -186,6 +211,35 @@ mod tests {
         );
         let err = decode(&[2u8, 0, 0x00, 3], 8).unwrap_err();
         assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
+    }
+
+    /// A scalar or null dataspace that states a rank is damage, whatever
+    /// follows the header, and a simple one of the same rank is read (#2323).
+    /// libhdf5 2.0.0, through h5py 3.16.0, refuses the same dataspace with
+    /// "invalid rank for scalar or NULL dataspace".
+    #[test]
+    fn a_scalar_or_null_dataspace_that_states_a_rank_is_damage() {
+        for class in [CLASS_SCALAR, CLASS_NULL] {
+            for rank in [1u8, 2, 255] {
+                // With its dimensions, and without: the rank alone decides.
+                let mut body = vec![2u8, rank, 0x00, class];
+                let err = decode(&body, 8).unwrap_err();
+                assert!(
+                    matches!(&err, FieldglassError::Parse(m) if m.contains("has no dimensions")),
+                    "{class} {rank}: {err:?}"
+                );
+                body.extend(dims_field(&vec![4; usize::from(rank)]));
+                let err = decode(&body, 8).unwrap_err();
+                assert!(
+                    matches!(&err, FieldglassError::Parse(m)
+                        if m.contains(&format!("states rank {rank};"))),
+                    "{class} {rank}: {err:?}"
+                );
+            }
+        }
+        let mut body = vec![2u8, 1, 0x00, CLASS_SIMPLE];
+        body.extend(dims_field(&[4]));
+        assert_eq!(decode(&body, 8).unwrap().dims, vec![4]);
     }
 
     #[test]
