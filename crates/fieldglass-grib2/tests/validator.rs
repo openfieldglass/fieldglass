@@ -685,6 +685,29 @@ fn a_message_with_no_room_for_section_1s_header_is_refused_at_its_length() {
             assert_eq!(f.rule().id(), "grib2.message.length", "{len}: {f:#?}");
             assert_eq!(f.location().section, Some(0), "{len}");
             assert_eq!(range(f), total_length, "{len}");
+            let room = match len {
+                20 => "Section 0 and Section 8 alone, which leaves no room for Section 1",
+                21 => {
+                    "which leaves 1 octet between Section 0 and Section 8, no room for \
+                       Section 1's 5-octet header"
+                }
+                22 => {
+                    "which leaves 2 octets between Section 0 and Section 8, no room for \
+                       Section 1's 5-octet header"
+                }
+                23 => {
+                    "which leaves 3 octets between Section 0 and Section 8, no room for \
+                       Section 1's 5-octet header"
+                }
+                _ => {
+                    "which leaves 4 octets between Section 0 and Section 8, no room for \
+                      Section 1's 5-octet header"
+                }
+            };
+            assert_eq!(
+                f.message(),
+                format!("parse error: message at offset 0 declares length {len}, {room}")
+            );
         } else {
             assert_eq!(f.rule().id(), "grib2.section.length", "{len}: {f:#?}");
             assert_eq!(f.location().section, Some(1), "{len}");
