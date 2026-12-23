@@ -4896,8 +4896,11 @@ impl Session {
     /// # Errors
     ///
     /// [`Error::NoSuchMessage`] when either index is past the end of the
-    /// messages or the variables; [`Error::Canceled`] under a set cancel flag
-    /// while it reads the coordinates a variable is held at (#2337).
+    /// messages or the variables; [`Error::WrongAddressing`] for a container
+    /// addressed by features (BUFR), which has neither. [`Error::Canceled`]
+    /// under a set cancel flag while it reads the coordinates a variable is
+    /// held at (#2337), or while it places a message's §3.101 grid from
+    /// coordinates (#2324).
     #[cfg_attr(
         not(any(
             feature = "grib1",
