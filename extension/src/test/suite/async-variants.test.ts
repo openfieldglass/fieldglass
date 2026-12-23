@@ -510,6 +510,142 @@ suite("The *Async methods on the real addon (#1085)", function () {
     }
   });
 
+  test("abortCalls stops every call on the handle, waiting or running, and the handle still works (#2288)", async () => {
+    const native = addon();
+    // One whole map on a handle of its own, as cold as the calls below: a
+    // handle that has drawn one keeps its plan, and draws the next quickly.
+    const timing = native.open(NBM());
+    const wholeStart = performance.now();
+    assert.ok((await timing.renderGridAsync(0, SLOW)).width > 0);
+    const wholeMs = performance.now() - wholeStart;
+    timing.close();
+    const handle = native.open(NBM());
+    const other = native.open(fixture("regular_latlon_surface.grib2"));
+    try {
+      const mine = new AbortController();
+      const reason = new Error("stop them all");
+      // More calls than the pool has threads, so some wait while others run.
+      const start = performance.now();
+      const calls: Promise<unknown>[] = [
+        ...Array.from({ length: 6 }, () => handle.renderGridAsync(0, SLOW)),
+        handle.renderGridAsync(0, SLOW, { signal: mine.signal }),
+        handle.decodeAsync(0, { dtype: "f64" }),
+      ];
+      const untouched = other.decodeAsync(0);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      handle.abortCalls(reason);
+      const settled = await Promise.all(calls.map((call) => outcome(call)));
+      const took = performance.now() - start;
+      console.log(`[#2288] abortCalls 50 ms into 8 calls settled them ${took.toFixed(0)} ms in; one map ${wholeMs.toFixed(0)} ms`);
+      settled.forEach(({ err }, i) => assert.strictEqual(err, reason, `call ${i} rejected with the reason`));
+      assert.ok(took < wholeMs / 2, `stopped, not drawn to the end: ${took.toFixed(0)} ms for 8 calls of ${wholeMs.toFixed(0)}`);
+      assert.strictEqual(getEventListeners(mine.signal, "abort").length, 0, "the call's own listener is removed");
+      assert.ok((await untouched).values.length > 0, "another handle's call is not reached");
+      // The handle stays usable, with the same signal too.
+      assert.ok((await handle.renderGridAsync(0, QUICK, { signal: mine.signal })).width > 0, "a later call runs");
+      // No reason: the AbortError `AbortController.abort()` gives; `null` is a reason.
+      const plain = handle.renderGridAsync(0, SLOW);
+      handle.abortCalls();
+      const { err: plainErr } = await outcome(plain);
+      assert.ok(plainErr instanceof DOMException && plainErr.name === "AbortError", `an AbortError: ${String(plainErr)}`);
+      const nulled = handle.renderGridAsync(0, SLOW);
+      handle.abortCalls(null);
+      assert.strictEqual((await outcome(nulled)).err, null);
+      // The first abort wins: the call's own signal, then the handle's, and the reverse.
+      const first = new AbortController();
+      const signalFirst = handle.renderGridAsync(0, SLOW, { signal: first.signal });
+      first.abort("mine");
+      handle.abortCalls("handle");
+      assert.strictEqual((await outcome(signalFirst)).err, "mine");
+      const second = new AbortController();
+      const handleFirst = handle.renderGridAsync(0, SLOW, { signal: second.signal });
+      handle.abortCalls("handle");
+      second.abort("mine");
+      assert.strictEqual((await outcome(handleFirst)).err, "handle");
+      // A listener of the caller's own on its signal, added before the call,
+      // that calls `abortCalls`: the signal's abort came first, so its reason wins.
+      const nested = new AbortController();
+      nested.signal.addEventListener("abort", () => handle.abortCalls("nested"));
+      const nestedCall = handle.renderGridAsync(0, SLOW, { signal: nested.signal });
+      nested.abort("own");
+      assert.strictEqual((await outcome(nestedCall)).err, "own");
+      // Nothing in flight: nothing to do, and a settled call is not reached.
+      const done = await handle.renderGridAsync(0, QUICK);
+      assert.doesNotThrow(() => handle.abortCalls("late"));
+      assert.ok(done.width > 0);
+    } finally {
+      handle.close();
+      other.close();
+    }
+  });
+
+  for (const order of ["close, then abortCalls", "abortCalls, then close"] as const) {
+    test(`${order}: a call made before rejects with the reason, and a later one with closed (#2288)`, async () => {
+      const native = addon();
+      const handle = native.open(NBM());
+      const reason = new Error("stop now");
+      const running = handle.renderGridAsync(0, SLOW);
+      if (order === "close, then abortCalls") {
+        handle.close();
+        handle.abortCalls(reason);
+      } else {
+        handle.abortCalls(reason);
+        handle.close();
+      }
+      assert.strictEqual((await outcome(running)).err, reason);
+      await assert.rejects(handle.decodeAsync(0), coded("closed"));
+      assert.doesNotThrow(() => handle.abortCalls(), "abortCalls on a closed handle");
+    });
+  }
+
+  test("a signal whose addEventListener getter throws on the second read fails the call with that error, and the handle still works (#2288)", async () => {
+    const native = addon();
+    const handle = native.open(fixture("regular_latlon_surface.grib2"));
+    try {
+      const mine = new Error("my getter");
+      let reads = 0;
+      const signal = {
+        aborted: false,
+        get addEventListener() {
+          reads += 1;
+          if (reads > 1) throw mine;
+          return () => {};
+        },
+        removeEventListener: () => {},
+      } as unknown as AbortSignal;
+      let failed: unknown;
+      try {
+        failed = (await outcome(handle.decodeAsync(0, null, { signal }))).err;
+      } catch (e) {
+        failed = e;
+      }
+      assert.strictEqual(failed, mine, "the getter's error, thrown or rejected");
+      assert.ok(reads >= 2, "listened after the check");
+      assert.ok((await handle.decodeAsync(0)).values.length > 0, "the handle still decodes");
+      // A call that failed to start is not on the handle's list.
+      const later = handle.renderGridAsync(0, QUICK);
+      handle.abortCalls("after");
+      assert.strictEqual((await outcome(later)).err, "after");
+    } finally {
+      handle.close();
+    }
+  });
+
+  test("[Symbol.dispose] is close() here, so abortCalls after it still stops a call made before (#2288)", async () => {
+    const native = addon();
+    const handle: Handle = native.open(NBM());
+    const dispose = (handle as unknown as Record<symbol, (() => void) | undefined>)[Symbol.dispose];
+    if (dispose === undefined) {
+      handle.close();
+      return; // a runtime with no `Symbol.dispose`
+    }
+    const reason = new Error("disposed, then stopped");
+    const running = handle.renderGridAsync(0, SLOW);
+    dispose.call(handle);
+    assert.doesNotThrow(() => handle.abortCalls(reason));
+    assert.strictEqual((await outcome(running)).err, reason);
+  });
+
   for (const how of ["close()", "[Symbol.dispose]()"] as const) {
     test(`${how} while an *Async call runs: the call settles with its answer, and later calls reject`, async () => {
       const native = addon();

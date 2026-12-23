@@ -421,11 +421,11 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<js_sys::Promise, JsValue> {
-        let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let request: WindowRequest = strict(request, "window request")?;
             let options: DecodeOptions = strict_options(options)?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || {
                 handle
                     .decode_window_with(&request, &options)

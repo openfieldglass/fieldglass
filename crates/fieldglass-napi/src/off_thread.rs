@@ -27,10 +27,19 @@
 //! package's twins share is the one `AsyncOptions` states in
 //! `dts-header.d.ts`; what this paragraph adds is how the addon keeps it.
 //!
+//! A call holds its own share of the handle, so a `close()` after it lets the
+//! call settle as it would have (#2288). Each call made on a handle is also
+//! on the handle's [`Calls`] until its task is dropped: `abortCalls(reason)`
+//! sets every listed call's flag and records an aborted `AbortSignal` holding
+//! the reason, which the call rejects with unless its own signal aborted
+//! first.
+//!
 //! `runOffThread` stays as it was, for its nine methods: the internal entry
-//! point the extension used before the `*Async` methods existed.
+//! point the extension used before the `*Async` methods existed. Its calls
+//! are on the list as well.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use fieldglass::Error;
 use fieldglass::cancel::{self, CancelFlag};
@@ -471,11 +480,173 @@ pub struct OffThread {
     /// An `*Async` call's signal; `None` for `runOffThread`, whose signal
     /// napi watches.
     watch: Option<SignalWatch>,
+    /// What stopped the call first, and the list of its handle's calls it is
+    /// on, which `abortCalls` stops (#2288). `None` only in a test.
+    stop: Option<Stop>,
+}
+
+/// The calls made on one handle that have not settled, which `abortCalls`
+/// stops (#2288). Each call is on the list from when it is made until its
+/// task is dropped. A handle's share for a call starts with an empty one.
+#[derive(Debug, Default)]
+pub(crate) struct Calls(Arc<Mutex<Vec<Arc<CallStop>>>>);
+
+impl Calls {
+    /// Put `stop` on the list.
+    fn add(&self, stop: &Arc<CallStop>) {
+        self.lock().push(Arc::clone(stop));
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Arc<CallStop>>> {
+        // Nothing panics while it is held: it only pushes, removes and
+        // copies pointers, and sets flags.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Stop every call on the list, unless something stopped it first:
+    /// `signal` is the aborted signal whose `reason` each rejects with.
+    pub(crate) fn abort(&self, env: &Env, signal: &Object<'_>) -> napi::Result<()> {
+        for stop in self.lock().iter() {
+            stop.by_handle(env, signal)?;
+        }
+        Ok(())
+    }
+}
+
+/// How one call is stopped: the flag its work runs under, and which abort
+/// came first, its own signal's or its handle's, so it rejects with that
+/// one's reason.
+pub(crate) struct CallStop {
+    flag: CancelFlag,
+    by: Mutex<Option<StoppedBy>>,
+    /// The call's own signal, for [`by_handle`](Self::by_handle) to ask
+    /// whether it aborted already; `None` without one.
+    own: Mutex<Option<ObjectRef<false>>>,
+}
+
+/// The abort that stopped a call first.
+enum StoppedBy {
+    /// The call's own signal.
+    Signal,
+    /// `abortCalls`, with the aborted signal holding its reason.
+    Handle(ObjectRef<false>),
+}
+
+impl std::fmt::Debug for CallStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CallStop")
+    }
+}
+
+impl CallStop {
+    fn new(flag: CancelFlag) -> Arc<Self> {
+        Arc::new(Self {
+            flag,
+            by: Mutex::new(None),
+            own: Mutex::new(None),
+        })
+    }
+
+    fn by(&self) -> std::sync::MutexGuard<'_, Option<StoppedBy>> {
+        self.by.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The call's own signal aborted.
+    fn by_signal(&self) {
+        self.by().get_or_insert(StoppedBy::Signal);
+        self.flag.cancel();
+    }
+
+    /// Keep the call's own `signal`, for [`by_handle`](Self::by_handle).
+    fn watching(&self, signal: &Object<'_>) -> napi::Result<()> {
+        *self.own.lock().unwrap_or_else(PoisonError::into_inner) = Some(signal.create_ref()?);
+        Ok(())
+    }
+
+    /// `abortCalls` stopped the call, with `signal`'s reason; unless the
+    /// call's own signal aborted already, whose listener may not have run
+    /// yet: a listener of the caller's own on that signal that calls
+    /// `abortCalls` runs before it, and the signal's abort came first.
+    fn by_handle(&self, env: &Env, signal: &Object<'_>) -> napi::Result<()> {
+        let own_aborted = match &*self.own.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some(own) => is_aborted(&own.get_value(env)?)?,
+            None => false,
+        };
+        let mut by = self.by();
+        if by.is_none() {
+            *by = Some(if own_aborted {
+                StoppedBy::Signal
+            } else {
+                StoppedBy::Handle(signal.create_ref()?)
+            });
+        }
+        self.flag.cancel();
+        Ok(())
+    }
+
+    /// The reason the call rejects with, when an abort stopped it: its
+    /// handle's, or else its own signal's.
+    fn reason<'env>(
+        &self,
+        env: &'env Env,
+        watch: Option<&SignalWatch>,
+    ) -> napi::Result<Option<Unknown<'env>>> {
+        if let Some(StoppedBy::Handle(signal)) = &*self.by() {
+            return Ok(Some(signal.get_value(env)?.get_named_property("reason")?));
+        }
+        watch.map_or(Ok(None), |watch| watch.reason(env))
+    }
+
+    /// Let go of the handle's signal and the call's own, once the call has
+    /// settled.
+    fn end(&self, env: &Env) -> napi::Result<()> {
+        if let Some(own) = self
+            .own
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            own.unref(env)?;
+        }
+        match self.by().take() {
+            Some(StoppedBy::Handle(signal)) => signal.unref(env),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// A call's [`CallStop`], on its handle's list while the task lives.
+#[derive(Debug)]
+struct Stop {
+    stop: Arc<CallStop>,
+    /// The list it is on; `None` for a module function, which no handle
+    /// holds.
+    on: Option<Calls>,
+}
+
+impl Stop {
+    /// `stop`, put on `on`.
+    fn on(stop: Arc<CallStop>, on: Option<&Calls>) -> Self {
+        let on = on.map(|calls| {
+            calls.add(&stop);
+            Calls(Arc::clone(&calls.0))
+        });
+        Self { stop, on }
+    }
+}
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        if let Some(calls) = &self.on {
+            calls.lock().retain(|s| !Arc::ptr_eq(s, &self.stop));
+        }
+    }
 }
 
 /// An `*Async` call's `signal`, watched from the host's thread (#1085). Its
 /// `abort` sets the call's flag, so the work stops at its next row or chunk;
-/// the call then rejects with `signal.reason`.
+/// the call then rejects with `signal.reason`, unless `abortCalls` stopped it
+/// first.
 ///
 /// The listener is added with `addEventListener` rather than napi's own
 /// `AbortSignal`, which sets the signal's `onabort` over the caller's and
@@ -499,10 +670,10 @@ type EventListenerMethod<'env> =
     Function<'env, FnArgs<(&'env str, Function<'env, (), ()>)>, Unknown<'env>>;
 
 impl SignalWatch {
-    /// Listen for `signal`'s abort, which sets `flag`.
-    fn listen(env: &Env, signal: Object<'_>, flag: CancelFlag) -> napi::Result<Self> {
+    /// Listen for `signal`'s abort, which stops the call.
+    fn listen(env: &Env, signal: Object<'_>, stop: Arc<CallStop>) -> napi::Result<Self> {
         let listener = env.create_function_from_closure::<(), (), _>("abort", move |_| {
-            flag.cancel();
+            stop.by_signal();
             Ok(())
         })?;
         let add: EventListenerMethod<'_> = signal.get_named_property("addEventListener")?;
@@ -608,14 +779,17 @@ impl<'task> ScopedTask<'task> for OffThread {
     }
 
     fn resolve(&mut self, env: &'task Env, output: Self::Output) -> napi::Result<Self::JsValue> {
-        // An `*Async` call whose signal aborted before it settled rejects
-        // with the reason, whether the work stopped or had just ended.
-        // The reason may be any value, a string as well as an error, and a
-        // `napi::Error` can only carry an object; so the answer is a promise
-        // rejected with it, which the call's own promise follows.
-        if let Some(watch) = &self.watch
-            && let Some(reason) = watch.reason(env)?
-        {
+        // An `*Async` call whose signal aborted before it settled, or whose
+        // handle's `abortCalls` stopped it, rejects with the reason of the
+        // first, whether the work stopped or had just ended. The reason may
+        // be any value, a string as well as an error, and a `napi::Error`
+        // can only carry an object; so the answer is a promise rejected with
+        // it, which the call's own promise follows.
+        let reason = match &self.stop {
+            Some(stop) => stop.stop.reason(env, self.watch.as_ref())?,
+            None => None,
+        };
+        if let Some(reason) = reason {
             return Ok(Either::B(
                 PromiseRaw::<()>::reject(env, reason)?.to_unknown(),
             ));
@@ -630,10 +804,16 @@ impl<'task> ScopedTask<'task> for OffThread {
     }
 
     fn finally(self, env: Env) -> napi::Result<()> {
-        match self.watch {
+        // Both, whatever the first gives back: the first error is returned.
+        let stopped = match &self.stop {
+            Some(stop) => stop.stop.end(&env),
+            None => Ok(()),
+        };
+        let watched = match self.watch {
             Some(watch) => watch.end(&env),
             None => Ok(()),
-        }
+        };
+        stopped.and(watched)
     }
 }
 
@@ -650,7 +830,9 @@ impl Handle {
         args: &[Unknown<'env>],
         async_options: Option<Unknown<'env>>,
     ) -> napi::Result<Started<'env>> {
-        start(env, method, args, async_options, || self.share().map(Some))
+        start(env, method, args, async_options, Some(&self.calls), || {
+            self.share().map(Some)
+        })
     }
 }
 
@@ -662,12 +844,14 @@ impl Handle {
 /// then read on the host's thread, as the synchronous method reads them; a
 /// refusal rejects with the error it would throw. `share` gives the call its
 /// own share of the file, `None` for a call that reads none; a closed handle
-/// rejects with `closed`.
+/// rejects with `closed`. A call made on a handle goes on its `calls`, for
+/// `abortCalls` to stop.
 fn start<'env>(
     env: &'env Env,
     method: &str,
     args: &[Unknown<'env>],
     async_options: Option<Unknown<'env>>,
+    calls: Option<&Calls>,
     share: impl FnOnce() -> Result<Option<Handle>, RenderError>,
 ) -> napi::Result<Started<'env>> {
     let reject = |value: Unknown<'env>| -> napi::Result<Started<'env>> {
@@ -695,14 +879,30 @@ fn start<'env>(
         Err(e) => return reject(e.into_js(env)?),
     };
     let flag = CancelFlag::new();
-    let watch = signal
-        .map(|signal| SignalWatch::listen(env, signal, flag.clone()))
-        .transpose()?;
+    let stop = CallStop::new(flag.clone());
+    // The call's own reference to its signal is taken only once the
+    // listener is on it, and the listener taken off again if that fails, so
+    // a failure here (a signal-like object whose getter throws) leaves no
+    // reference behind.
+    let watch = match signal {
+        Some(signal) => {
+            let watch = SignalWatch::listen(env, signal, Arc::clone(&stop))?;
+            if let Err(e) = stop.watching(&signal) {
+                watch.end(env)?;
+                return Err(e);
+            }
+            Some(watch)
+        }
+        None => None,
+    };
+    // On the handle's list only once nothing above can fail.
+    let stop = Stop::on(stop, calls);
     Ok(Either::A(AsyncTask::new(OffThread {
         handle,
         call: Some(call),
         flag,
         watch,
+        stop: Some(stop),
     })))
 }
 
@@ -773,15 +973,51 @@ impl Handle {
             }
             None => None,
         };
+        // On the handle's list, so `abortCalls` reaches it. Its own signal
+        // goes through napi's `on_abort` and never records itself as the
+        // first abort, so here a later `abortCalls` gives its reason even
+        // after the call's own signal aborted. Internal and no longer
+        // called, so left so.
+        let stop = Some(Stop::on(CallStop::new(flag.clone()), Some(&self.calls)));
         Ok(AsyncTask::with_optional_signal(
             OffThread {
                 handle,
                 call: Some(call),
                 flag,
                 watch: None,
+                stop,
             },
             signal,
         ))
+    }
+}
+
+#[napi]
+impl Handle {
+    /// Abort every `*Async` call made on this handle that has not settled
+    /// (#2288). Each rejects with `reason`, as an abort of its own `signal`
+    /// would, or, with no `reason`, with the `DOMException` named
+    /// `"AbortError"` that `AbortController.abort()` gives; a call whose own
+    /// signal aborted first rejects with that signal's reason. Work waiting
+    /// for a thread never starts, and work running stops early where it
+    /// checks as it goes, most of it a row, chunk or message at a time,
+    /// though some decode steps, such as unpacking a complex-packed GRIB2
+    /// message, run to their end first; the call rejects once the work has
+    /// stopped. The handle stays
+    /// open: a call made afterwards runs as usual. It works on a closed
+    /// handle too, where it stops the calls made before `close()`, and with
+    /// no call in flight it does nothing.
+    #[napi(js_name = "abortCalls", ts_args_type = "reason?: unknown")]
+    pub fn abort_calls(&self, env: &Env, reason: Unknown<'_>) -> napi::Result<()> {
+        // `AbortSignal.abort(reason)`: the reason as `AbortController.abort`
+        // settles it, `undefined` made an `AbortError`.
+        // A function, so read as one through its object.
+        let class: Unknown = env.get_global()?.get_named_property("AbortSignal")?;
+        let class = class.coerce_to_object()?;
+        let abort: Function<'_, FnArgs<(Unknown<'_>,)>, Unknown<'_>> =
+            class.get_named_property("abort")?;
+        let signal = Object::from_unknown(abort.apply(class, (reason,).into())?)?;
+        self.calls.abort(env, &signal)
     }
 }
 
@@ -1155,9 +1391,14 @@ pub fn points_map_async<'env>(
     options: Unknown<'env>,
     async_options: Option<Unknown<'env>>,
 ) -> napi::Result<Started<'env>> {
-    start(env, "pointsMap", &[points, options], async_options, || {
-        Ok(None)
-    })
+    start(
+        env,
+        "pointsMap",
+        &[points, options],
+        async_options,
+        None,
+        || Ok(None),
+    )
 }
 
 /// `projectPointsOverlay`, run on a libuv pool thread (#1085). The points
@@ -1181,6 +1422,7 @@ pub fn project_points_overlay_async<'env>(
         "projectPointsOverlay",
         &[points, options, lines],
         async_options,
+        None,
         || Ok(None),
     )
 }
@@ -1201,7 +1443,9 @@ pub fn validate_grib2_async<'env>(
     bytes: Unknown<'env>,
     async_options: Option<Unknown<'env>>,
 ) -> napi::Result<Started<'env>> {
-    start(env, "validateGrib2", &[bytes], async_options, || Ok(None))
+    start(env, "validateGrib2", &[bytes], async_options, None, || {
+        Ok(None)
+    })
 }
 
 /// Run a call as the pool thread would, for a test: read nothing from
@@ -1231,6 +1475,7 @@ pub(crate) fn run_for_test(
         call: Some(call),
         flag: flag.clone(),
         watch: None,
+        stop: None,
     };
     match task.compute().expect("compute never fails itself")? {
         Answer::Typed(answer) => Ok(*answer),
@@ -1241,6 +1486,32 @@ pub(crate) fn run_for_test(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A call is on its handle's list from when it is made until its task is
+    /// dropped, whether or not `finally` ran, so `abortCalls` reaches the
+    /// calls in flight and no settled one (#2288). A share of the handle for
+    /// a call starts with an empty list.
+    #[test]
+    fn a_call_is_on_its_handles_list_until_its_task_is_dropped() {
+        let handle = gfs();
+        let flag = CancelFlag::new();
+        let first = Stop::on(CallStop::new(flag.clone()), Some(&handle.calls));
+        let second = Stop::on(CallStop::new(CancelFlag::new()), Some(&handle.calls));
+        let module = Stop::on(CallStop::new(CancelFlag::new()), None);
+        assert_eq!(handle.calls.lock().len(), 2);
+        assert!(handle.share().unwrap().calls.lock().is_empty());
+        drop(first);
+        let left = handle.calls.lock();
+        assert_eq!(left.len(), 1);
+        assert!(Arc::ptr_eq(&left[0], &second.stop));
+        drop(left);
+        drop((second, module));
+        assert!(handle.calls.lock().is_empty());
+        // A call's own signal stops it as before.
+        let stop = CallStop::new(flag.clone());
+        stop.by_signal();
+        assert!(flag.is_canceled());
+    }
 
     fn gfs() -> Handle {
         let bytes =
@@ -1318,6 +1589,7 @@ mod tests {
                 }),
                 flag: flag.clone(),
                 watch: None,
+                stop: None,
             };
             task.compute().expect("compute never fails itself")
         };
@@ -1367,6 +1639,7 @@ mod tests {
             }),
             flag: CancelFlag::new(),
             watch: None,
+            stop: None,
         };
         handle.close();
         assert!(task.compute().unwrap().is_ok());
@@ -1386,6 +1659,7 @@ mod tests {
             call: Some(OffThreadCall::PanicHoldingMemo),
             flag: CancelFlag::new(),
             watch: None,
+            stop: None,
         };
         let e = task
             .compute()

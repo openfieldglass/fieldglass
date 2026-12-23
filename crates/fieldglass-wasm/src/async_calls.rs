@@ -31,11 +31,15 @@
 //! #2280). A change to one of those objects after the call is not seen. The
 //! synchronous bytes-in path stays the main one (ADR-0005).
 //!
-//! The call keeps its own reference to the handle, and to each field it is
-//! handed, until it settles. `close()` meanwhile empties them for every
-//! holder, so the call rejects with `closed`. `free()` and
-//! `[Symbol.dispose]` meanwhile let go of the caller's reference only: the
-//! call settles with its answer, and the memory goes when it does.
+//! The call keeps its own hold on the handle, and on each field it is
+//! handed, until it settles ([`Held`](crate::held::Held)). `close()`,
+//! `free()` and `[Symbol.dispose]` meanwhile let go of the caller's hold
+//! only: the call settles as it would have, and the memory goes when it does
+//! (#2288). A closed handle or field refuses a call made afterwards with
+//! `closed`, once `asyncOptions` and the arguments are read, as the Node
+//! addon refuses it. Each call also listens to its handle's own
+//! `AbortController`, which `abortCalls` aborts and replaces, so the handle
+//! can stop every call still waiting for its turn.
 
 use js_sys::futures::{JsFuture, future_to_promise};
 use js_sys::{Function, Object, Promise, Reflect};
@@ -72,6 +76,17 @@ const ASYNC_OPTIONS: &str = r#"
  * nothing. Any other key, or a `signal` that is not an `AbortSignal`, rejects
  * with `code: "invalid_option"`.
  *
+ * `close()` does not stop a call already made: a call made before `close()`
+ * of its handle, or of an object it was handed, settles as it would have,
+ * with its answer, its refusal or its abort, and the memory is released once
+ * it has. A call made after `close()` rejects with `code: "closed"`. To stop
+ * the calls too, call the handle's `abortCalls(reason?)`, before or after
+ * `close()`: every call made on the handle that has not settled rejects with
+ * `reason`, as an abort of its own `signal` would, or, with no `reason`, with
+ * the `DOMException` named `"AbortError"` that `AbortController.abort()`
+ * gives. A call whose own signal aborted first rejects with that signal's
+ * reason. The handle stays open, and a call made afterwards runs as usual.
+ *
  * The exception: a value wasm-bindgen converts itself, before the method's
  * own code runs, may throw rather than reject, whatever the signal. Those are
  * the handle a method is called on and a field handle passed to it, when
@@ -82,10 +97,11 @@ const ASYNC_OPTIONS: &str = r#"
  * these: the method reads it after `asyncOptions`, and a `levels` it can't
  * read is a refusal, which rejects.
  *
- * In this package, `close()` on the handle, or on a field the call was
- * handed, before the work starts rejects the call with `code: "closed"`.
- * `free()` meanwhile lets go of your reference only, and the call settles
- * with its answer.
+ * In this package `free()`, like `close()`, lets go of your reference only,
+ * and the call settles with its answer. Here `[Symbol.dispose]`, and so
+ * `using`, is `free()`, and a freed handle throws on every method, so call
+ * `abortCalls()` before `free()` or the end of a `using` block; after
+ * `close()` it works.
  *
  * Not part of the contract, and free to change: today the work runs on the
  * page's thread a turn of the event loop after the call, so a call that has
@@ -96,8 +112,12 @@ export interface AsyncOptions {
 }
 "#;
 
-/// An `*Async` call's `signal`, or none.
-pub(crate) struct Signal(Option<JsValue>);
+/// An `*Async` call's `signal`, or none, and the signal of the handle it was
+/// made on, which `abortCalls` aborts (#2288).
+pub(crate) struct Signal {
+    caller: Option<JsValue>,
+    calls: Option<JsValue>,
+}
 
 impl Signal {
     /// Read `asyncOptions`: `{ signal }`, where `signal` is an `AbortSignal`,
@@ -107,9 +127,17 @@ impl Signal {
     /// from a getter or proxy of the caller's is [`ReadError::Thrown`].
     pub(crate) fn read(options: JsValue) -> Result<Self, ReadError> {
         if options.is_undefined() || options.is_null() {
-            return Ok(Self(None));
+            return Ok(Self::of(None));
         }
         guarded(move || Self::read_object(&options))
+    }
+
+    /// The caller's `signal`, on no handle yet.
+    fn of(caller: Option<JsValue>) -> Self {
+        Self {
+            caller,
+            calls: None,
+        }
     }
 
     fn read_object(options: &JsValue) -> Result<Self, JsValue> {
@@ -131,7 +159,7 @@ impl Signal {
         }
         let signal = get(options, "signal");
         if signal.is_undefined() || signal.is_null() {
-            return Ok(Self(None));
+            return Ok(Self::of(None));
         }
         let is_function = |name: &str| get(&signal, name).is_function();
         let aborted = signal.is_object().then(|| get(&signal, "aborted"));
@@ -143,54 +171,147 @@ impl Signal {
                 "`asyncOptions.signal` is not an AbortSignal",
             )));
         }
-        Ok(Self(Some(signal)))
+        Ok(Self::of(Some(signal)))
     }
 
     /// This signal, or its `reason` when it is already aborted: asked first,
     /// so an aborted signal rejects before any argument is read.
     pub(crate) fn unless_aborted(self) -> Result<Self, JsValue> {
-        match &self.0 {
+        match &self.caller {
             Some(signal) if aborted(signal) => Err(reason(signal)),
             _ => Ok(self),
         }
     }
 
-    /// Wait one turn of the event loop, for an abort to land. Fails with
-    /// `signal.reason` at once when the signal is already aborted, and as
-    /// soon as it aborts while this waits; the listener is removed after.
-    pub(crate) async fn turn(&self) -> Result<(), JsValue> {
-        if let Some(signal) = &self.0
-            && aborted(signal)
-        {
+    /// The caller's signal, then the handle's: the ones this call listens to.
+    fn signals(&self) -> impl Iterator<Item = &JsValue> {
+        self.caller.iter().chain(self.calls.iter())
+    }
+
+    /// Start the turn of the event loop the call waits, for an abort to land,
+    /// listening to the caller's signal and the handle's from now, so the
+    /// first of them to abort is the one the call rejects with. Fails with
+    /// the reason at once when one is already aborted.
+    fn arm(self) -> Result<Turn, JsValue> {
+        if let Some(signal) = self.signals().find(|s| aborted(s)) {
             return Err(reason(signal));
         }
         let global = js_sys::global();
         let set_timeout: Function = Reflect::get(&global, &"setTimeout".into())?.dyn_into()?;
-        let mut listener: Option<Closure<dyn FnMut()>> = None;
+        let mut listeners: Vec<(JsValue, OnAbort)> = Vec::new();
         let mut scheduled = Ok(JsValue::UNDEFINED);
         let promise = Promise::new(&mut |resolve, reject| {
             scheduled = set_timeout.call2(&global, &resolve, &JsValue::from(0));
-            if let Some(signal) = &self.0 {
-                let signal_in = signal.clone();
+            for signal in self.signals() {
+                let (signal_in, reject) = (signal.clone(), reject.clone());
+                let caller = self.caller.clone();
                 let on_abort = Closure::<dyn FnMut()>::new(move || {
+                    // The caller's signal, once aborted, wins over the
+                    // handle's even when the handle's listener runs first: a
+                    // listener of the caller's own that calls `abortCalls`
+                    // before this call's listener on its signal has run.
                     // A promise settles once: a reject after the timer's
-                    // resolve does nothing.
-                    let _ = reject.call1(&JsValue::UNDEFINED, &reason(&signal_in));
+                    // resolve, or after the other signal's, does nothing.
+                    let first = caller.as_ref().filter(|c| aborted(c)).unwrap_or(&signal_in);
+                    let _ = reject.call1(&JsValue::UNDEFINED, &reason(first));
                 });
                 let _ = listen(signal, "addEventListener", &on_abort);
-                listener = Some(on_abort);
+                listeners.push((signal.clone(), on_abort));
             }
         });
+        let turn = Turn { promise, listeners };
+        // Dropped here on a failure, which takes the listeners off.
         scheduled?;
-        let turned = JsFuture::from(promise).await;
-        if let (Some(signal), Some(on_abort)) = (&self.0, &listener) {
-            let _ = listen(signal, "removeEventListener", on_abort);
-        }
-        // Dropped only once it is off the signal.
-        drop(listener);
-        turned.map(|_| ())
+        Ok(turn)
     }
 }
+
+/// A call's turn of the event loop, started, and the `abort` listeners it
+/// added, removed when it is dropped.
+struct Turn {
+    promise: Promise,
+    listeners: Vec<(JsValue, OnAbort)>,
+}
+
+impl Turn {
+    /// Wait for the turn: fails with the reason of the first signal to abort
+    /// before it ends.
+    async fn wait(self) -> Result<(), JsValue> {
+        JsFuture::from(self.promise.clone()).await.map(|_| ())
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        for (signal, on_abort) in &self.listeners {
+            let _ = listen(signal, "removeEventListener", on_abort);
+        }
+        // The closures are dropped after, once they are off their signals.
+    }
+}
+
+impl Handle {
+    /// A hold on this handle for an `*Async` call made on it, with `signal`
+    /// now listening to the handle's own as well, which `abortCalls` aborts;
+    /// or the refusal a closed handle gives (#2288).
+    pub(crate) fn share_under(&self, signal: Signal) -> Result<(Self, Signal), JsValue> {
+        let handle = self.share()?;
+        let calls = Some(self.calls_signal()?);
+        Ok((handle, Signal { calls, ..signal }))
+    }
+
+    /// The signal of the handle's current `AbortController`, made the first
+    /// time it is asked for after `abortCalls`.
+    fn calls_signal(&self) -> Result<JsValue, JsValue> {
+        let mut calls = self.calls.borrow_mut();
+        let controller = match &*calls {
+            Some(controller) => controller.clone(),
+            None => {
+                let global = js_sys::global();
+                let make: Function =
+                    Reflect::get(&global, &"AbortController".into())?.dyn_into()?;
+                let controller = Reflect::construct(&make, &js_sys::Array::new())?;
+                *calls = Some(controller.clone());
+                controller
+            }
+        };
+        Reflect::get(&controller, &"signal".into())
+    }
+}
+
+#[wasm_bindgen]
+impl Handle {
+    /// Abort every `*Async` call made on this handle that has not settled
+    /// (#2288). Each rejects with `reason`, as an abort of its own `signal`
+    /// would, or, with no `reason`, with the `DOMException` named
+    /// `"AbortError"` that `AbortController.abort()` gives. A call whose own
+    /// signal aborted first rejects with that signal's reason. The handle
+    /// stays open: a call made afterwards runs as usual. It works on a closed
+    /// handle too, where it stops the calls made before `close()`, and with
+    /// no call waiting it does nothing.
+    ///
+    /// Here a call runs on the page's thread, so the calls it reaches are the
+    /// ones still waiting for theirs. Call it before `free()`, or before the
+    /// end of a `using` block, since `[Symbol.dispose]` is `free()` in this
+    /// package and a freed handle throws on every method; after `close()` it
+    /// works.
+    #[wasm_bindgen(js_name = abortCalls)]
+    pub fn abort_calls(
+        &self,
+        #[wasm_bindgen(unchecked_optional_param_type = "unknown")] reason: JsValue,
+    ) -> Result<(), JsValue> {
+        // Taken out before the abort, which runs the calls' listeners.
+        let controller = self.calls.borrow_mut().take();
+        if let Some(controller) = controller {
+            let abort: Function = Reflect::get(&controller, &"abort".into())?.dyn_into()?;
+            abort.call1(&controller, &reason)?;
+        }
+        Ok(())
+    }
+}
+
+/// An `abort` listener.
+type OnAbort = Closure<dyn FnMut()>;
 
 /// `signal.aborted`.
 fn aborted(signal: &JsValue) -> bool {
@@ -214,7 +335,7 @@ fn listen(
 
 /// Start an `*Async` call: `read` reads `asyncOptions` and the arguments now
 /// and hands back the signal and the work, which runs a turn of the event loop
-/// later unless the signal aborts first. A refusal from `read` rejects; an
+/// later unless the call's signal, or its handle's, aborts first. A refusal from `read` rejects; an
 /// exception the caller's own getter or proxy threw while `read` ran is
 /// thrown, as the method's `Err` (#2280).
 pub(crate) fn later<W>(
@@ -226,10 +347,13 @@ where
     match read() {
         Err(ReadError::Thrown(e)) => Err(e),
         Err(ReadError::Refused(e)) => Ok(Promise::reject(&e)),
-        Ok((signal, work)) => Ok(future_to_promise(async move {
-            signal.turn().await?;
-            work()
-        })),
+        Ok((signal, work)) => match signal.arm() {
+            Err(e) => Ok(Promise::reject(&e)),
+            Ok(turn) => Ok(future_to_promise(async move {
+                turn.wait().await?;
+                work()
+            })),
+        },
     }
 }
 
@@ -251,10 +375,10 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let options: DecodeOptions = strict_options(options)?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || {
                 handle.decode_with(index, &options).map(JsValue::from)
             }))
@@ -273,11 +397,11 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let slice = request(slice, "slice")?;
             let options: DecodeOptions = strict_options(options)?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || {
                 handle
                     .decode_slice_with(&slice, &options)
@@ -298,11 +422,11 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let line = request(line, "line")?;
             let options: DecodeOptions = strict_options(options)?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || handle.decode_line_with(&line, &options)))
         })
     }
@@ -323,10 +447,10 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let options: DisplayDecodeOptions = strict_options(options)?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || {
                 handle
                     .decode_display_with(index, &options)
@@ -347,10 +471,11 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let options: WarpOptions = strict_options(options)?;
+            let field = field.share()?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || handle.warp_with(&field, &options)))
         })
     }
@@ -367,10 +492,11 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let options: WarpOptions = strict_options(options)?;
+            let field = field.share()?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || handle.warp_display_with(&field, &options)))
         })
     }
@@ -390,11 +516,12 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let options: PaletteOptions = strict_options(options)?;
             let orientation = read_orientation(&orientation)?;
+            let field = field.share()?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || {
                 handle.render_with(&field, &options, orientation)
             }))
@@ -418,12 +545,13 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let full = full_stats_from_js(full_stats)?;
             let options: PaletteOptions = strict_options(options)?;
             let orientation = read_orientation(&orientation)?;
+            let field = field.share()?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || {
                 handle.render_display_with(&field, full.as_ref(), &options, orientation)
             }))
@@ -444,11 +572,12 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let levels = array_args::levels(&levels)?;
             let options: ContourOptions = strict_options(options)?;
+            let field = field.share()?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || {
                 handle.contours_with(&field, &levels, &options)
             }))
@@ -467,10 +596,10 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let pair = read_vector_pair(pair)?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || handle.vectors_lon_lat_with(&pair)))
         })
     }
@@ -489,11 +618,12 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let (handle, field) = (self.share(), field.share());
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let levels = array_args::levels(&levels)?;
             let options: ContourOptions = strict_options(options)?;
+            let field = field.share()?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || {
                 handle.contours_lon_lat_with(&field, &levels, &options)
             }))

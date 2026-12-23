@@ -34,6 +34,7 @@
 //! `tools/check_js_api.py` fails while either host declares one of them early.
 
 use super::*;
+use crate::off_thread::Calls;
 use fieldglass::{
     Addressing, DecodeOptions, Error, LineRequest, MessageFilter, PaletteSubject, SliceRequest,
     SourceFormat, VariableInfo,
@@ -192,7 +193,7 @@ pub fn wire_dispose(exports: Object, env: Env) -> napi::Result<()> {
 #[derive(Debug)]
 pub struct Handle {
     /// `None` once closed. Shared with the calls running off the host's
-    /// thread (`runOffThread`, #1527). `close` takes `&self`, so it works
+    /// thread (the `*Async` methods and `runOffThread`, #1527). `close` takes `&self`, so it works
     /// while one runs: napi-rs holds a borrow of the handle until such a call
     /// settles, and a `&mut self` method throws during it. It lets go of this
     /// handle's share at once, and the call in flight finishes on its own.
@@ -204,6 +205,9 @@ pub struct Handle {
     /// twin below takes it once, through [`inner`](Self::inner), and calls
     /// no other twin while it holds it.
     inner: Mutex<Option<Arc<RwLock<Inner>>>>,
+    /// The calls made on this handle that have not settled, which
+    /// `abortCalls` stops (#2288). A share for a call has its own, empty.
+    pub(crate) calls: Calls,
 }
 
 /// The container a handle holds.
@@ -366,6 +370,7 @@ impl Handle {
     pub(crate) fn from_store(path: String) -> Result<Self, RenderError> {
         Ok(Handle {
             inner: shared(Inner::Zarr(ZarrStore::from_directory(path)?)),
+            calls: Calls::default(),
         })
     }
 
@@ -406,6 +411,7 @@ impl Handle {
         };
         Ok(Self {
             inner: shared(inner),
+            calls: Calls::default(),
         })
     }
 
@@ -593,6 +599,7 @@ impl Handle {
         let Shared(inner) = self.inner()?;
         Ok(Self {
             inner: Mutex::new(Some(inner)),
+            calls: Calls::default(),
         })
     }
 
@@ -1191,10 +1198,14 @@ impl Handle {
     /// Release the file and every memo now, rather than when the garbage
     /// collector runs. `[Symbol.dispose]` is the same method, so `using handle
     /// = open(bytes)` closes it at the end of the block. Calling it twice is
-    /// harmless; any other call on a closed handle throws.
+    /// harmless; any other call on a closed handle throws, except
+    /// `abortCalls()`, and the `*Async` twins, which reject with `closed`
+    /// rather than throw.
     ///
-    /// It works while a `runOffThread` call runs: that call keeps its own
-    /// share and settles as usual, and only then is the file freed.
+    /// A call made before `close()`, an `*Async` call or a `runOffThread`
+    /// one, keeps its own share and settles as it would have, and only then
+    /// is the file freed (#2288). Call `abortCalls()` as well, before or
+    /// after, to stop those calls.
     #[napi]
     pub fn close(&self) {
         let share = self
@@ -4969,6 +4980,7 @@ mod tests {
             Handle::from_vec(ERSST.to_vec()).expect("opens"),
             Handle {
                 inner: shared(Inner::Netcdf(Box::new(storeless))),
+                calls: Calls::default(),
             },
         ];
         for (which, handle) in handles.iter().enumerate() {

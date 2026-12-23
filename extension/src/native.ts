@@ -786,6 +786,11 @@ export interface Handle {
    *  Internal, and no longer called: `AsyncOffThread` runs the `*Async`
    *  methods below (#1085). */
   runOffThread(method: string, args: unknown[], signal?: AbortSignal | null): Promise<unknown>;
+  /** Abort every `*Async` call made on this handle that has not settled
+   *  (#2288), with `reason`, or the `AbortError` `AbortController.abort()`
+   *  gives; see {@link AsyncOptions}. The handle stays open, and it works
+   *  after `close()` too. */
+  abortCalls(reason?: unknown): void;
   // The `*Async` methods (#1085): each long call above, run on a libuv pool
   // thread, with its arguments and then `asyncOptions`. Each resolves to what
   // the synchronous call returns and rejects with what it throws; see
@@ -859,12 +864,21 @@ export interface Handle {
  *  key, or a `signal` that is not an `AbortSignal`, rejects with
  *  `code: "invalid_option"`.
  *
+ *  `close()` does not stop a call already made: a call made before `close()`
+ *  of its handle, or of an object it was handed, settles as it would have,
+ *  with its answer, its refusal or its abort, and the memory is released once
+ *  it has. A call made after `close()` rejects with `code: "closed"`. To stop
+ *  the calls too, call the handle's `abortCalls(reason?)`, before or after
+ *  `close()`: every call made on the handle that has not settled rejects with
+ *  `reason`, as an abort of its own `signal` would, or, with no `reason`, with
+ *  the `DOMException` named `"AbortError"` that `AbortController.abort()`
+ *  gives. A call whose own signal aborted first rejects with that signal's
+ *  reason. The handle stays open, and a call made afterwards runs as usual.
+ *
  *  In the Node addon the work runs on a libuv pool thread. An abort while it
  *  waits or runs sets a flag that most of the work checks as it goes, a row,
  *  chunk or message at a time. The call rejects once the work has stopped, so
- *  a caller that awaits it knows the thread and the handle are free again. A
- *  `close()` of the handle after the call lets go of your reference only, and
- *  the call settles with its answer. */
+ *  a caller that awaits it knows the thread and the handle are free again. */
 export interface AsyncOptions {
   signal?: AbortSignal;
 }
