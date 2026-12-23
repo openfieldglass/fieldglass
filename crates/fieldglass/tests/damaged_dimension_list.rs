@@ -143,12 +143,13 @@ fn a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged() {
     // build declines, it is left out for its type, and its `CLASS` is still
     // read. `y`'s dataspace, version 1 and rank 1, is at 1424: as version 2
     // of class 2 (1427) it is the null dataspace, which this build declines
-    // in a version it reads. Left out for its type with its `CLASS` of
-    // datatype version 0, it is damage, as the `CLASS` alone is.
+    // in a version it reads. Left out for its type, with its `CLASS` of
+    // datatype version 0 it is damage, and of version 6 it may be a scale,
+    // as the `CLASS` alone is and may.
     // Each row: the bytes to patch (offset, the fixture's byte, the new
     // byte), and the note `v` then carries, if any.
     type Patch = (usize, u8, u8);
-    let rows: [(&[Patch], Option<&str>); 7] = [
+    let rows: [(&[Patch], Option<&str>); 8] = [
         (&[(1552, 0x13, 0x63)], Some(NEWER_NOTE)),
         (&[(1536, 0x01, 0x04)], Some(NEWER_NOTE)),
         (&[(1456, 0x11, 0x61)], Some(NEWER_NOTE)),
@@ -158,6 +159,7 @@ fn a_scale_whose_class_is_in_a_newer_version_is_not_called_damaged() {
             &[(1456, 0x11, 0x12), (1552, 0x13, 0x03)],
             Some(DAMAGED_NOTE),
         ),
+        (&[(1456, 0x11, 0x12), (1552, 0x13, 0x63)], Some(NEWER_NOTE)),
         (
             &[(1424, 0x01, 0x02), (1427, 0x00, 0x02)],
             Some(NOT_READ_NOTE),

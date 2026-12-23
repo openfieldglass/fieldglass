@@ -210,7 +210,10 @@ pub struct Hdf5Metadata {
 /// beside the variable. A `DIMENSION_LIST` whose references are damaged is
 /// named here too, and its variable is kept on anonymous axes (#1695). Its
 /// note is the same whatever the damage, and says the variable's axes are
-/// unnamed.
+/// unnamed. So is one that names a dimension scale not read for a newer
+/// version (#2260) or for another reason that is not damage, such as a
+/// listing cap (#2273), with a note that says which and does not call the
+/// file damaged.
 ///
 /// The text is for the file's reader: a damaged entry reads "the file's
 /// record of the text is damaged", without the parse error that says where
