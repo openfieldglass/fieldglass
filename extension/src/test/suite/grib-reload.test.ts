@@ -23,6 +23,8 @@ import { loadNative } from "../../native";
 import { FILE_UNREADABLE, gribFieldLabel, groupLevelLabels, MESSAGE_GONE } from "../../provider";
 import { NO_FIELD_HEADING, NO_MESSAGE_HEADING } from "../../render-panel";
 import {
+  answerToRender,
+  marked,
   assertExports,
   assertNothingActs,
   type Editor,
@@ -412,16 +414,17 @@ suite("A GRIB render panel whose file changed", function () {
     const { panel, change, done } = await changingFile(first, 0);
     try {
       await panel.waitSent(isType("gridReady"), 0, "the first render");
-      let from = panel.sent.length;
+      const compared = marked(panel);
       await panel.drive([
         { id: "compare-op", value: "a_minus_b" },
         { id: "compare-field-b", value: 2 },
       ]);
-      await panel.waitSent(isType("gridReady"), from, "the difference map");
+      // Each change asks for a render: take the last's answer, not the first (#2349).
+      assert.strictEqual((await answerToRender(panel, compared, "the difference map")).type, "gridReady");
 
       await change(moved);
       let asked = panel.received.length;
-      from = panel.sent.length;
+      let from = panel.sent.length;
       panel.rebuild();
       let reply = await panel.waitSent(drawnOrRefused, from, "the render after the move");
       assert.strictEqual(reply.type, "gridReady", `${reply.error ?? ""}`);

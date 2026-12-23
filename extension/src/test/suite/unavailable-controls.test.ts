@@ -29,6 +29,8 @@ import {
   UNPLACED_REASON,
 } from "../../render-panel";
 import {
+  answerToRender,
+  marked,
   extensionPath,
   isType,
   type Msg,
@@ -587,10 +589,14 @@ suite("Resampling is shown only while the projection warps (#1091)", function ()
     const panel = await openReal(p, () => editor.send({ type: "decodeGrid", messageIndex: 0 }));
     try {
       await panel.waitSent(isType("gridReady"), 0, "the first render");
+      const changed = marked(panel);
       await panel.drive([
         { id: "picker-projection", value: "equirectangular" },
         { id: "picker-resampling", value: "bilinear" },
       ]);
+      // Both changes' renders are answered before the page is written again, so
+      // neither is taken for the new page's (#2349).
+      await answerToRender(panel, changed, "the view drawn");
       // Waited for from here: from 0, the first render would answer at once.
       const sent = panel.sent.length;
       panel.rebuild();

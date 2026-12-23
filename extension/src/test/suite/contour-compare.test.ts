@@ -10,7 +10,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 
-import { extensionPath, isType, type Msg, openEditor, openReal, provider } from "./real-panel";
+import { answerToRender, marked, extensionPath, isType, type Msg, openEditor, openReal, provider } from "./real-panel";
 
 const FIXTURE = () => path.join(extensionPath(), "src", "test", "fixtures", "regular_latlon_surface.grib2");
 
@@ -26,14 +26,15 @@ suite("Contours follow Compare (#1149)", () => {
     const panel = await openReal(p, () => editor.send({ type: "decodeGrid", messageIndex: 0 }));
     try {
       await panel.waitSent(isType("gridReady"), 0, "the first render");
-      let from = panel.sent.length;
+      const ranged = marked(panel);
       await panel.drive([
         { selector: 'input[name="range-mode"][value="manual"]', checked: true },
         { id: "range-min", value: 200 },
         { id: "range-max", value: 320 },
       ]);
-      await panel.waitSent(isType("gridReady"), from, "the manual range");
-      from = panel.sent.length;
+      // Each change asks for a render: take the last's answer, not the first (#2349).
+      assert.strictEqual((await answerToRender(panel, ranged, "the manual range")).type, "gridReady");
+      let from = panel.sent.length;
       await panel.drive([{ id: "overlay-contours", checked: true }]);
       await panel.waitSent(isType("contourReady"), from, "the contours");
 
