@@ -302,7 +302,18 @@ impl Finding {
 /// message or field it could not read, as a `fatal` finding, where a session
 /// refuses the file at the first.
 ///
-/// For a file a session will not open. A message refused at its
+/// For a file a session will not open, read from where a session reads
+/// it (#2326). When format detection finds the GRIB2 message after bytes
+/// that are not bulletin framing, as a repair (#2245), the read starts at
+/// that message, as [`Session::open`](crate::Session::open)'s does (#2265),
+/// so a `GRIB` among the bytes skipped is not refused, and detection's
+/// `gts.message.start` finding comes first, as in
+/// [`Session::findings`](crate::Session::findings). Otherwise the read
+/// starts at byte 0, and no detection finding is listed: that includes a
+/// file detection opens as another format after such bytes, whose repair
+/// a GRIB2 read does not make.
+///
+/// A message refused at its
 /// structure is stepped over to the next, at the end its length gives when
 /// its `7777` is there, and otherwise at the next `GRIB` found after its
 /// start, which the finding says. A field the build does not decode, such
@@ -346,9 +357,20 @@ impl Finding {
 /// read is another reason this is a `Result`.
 #[cfg(feature = "grib2")]
 pub fn validate_grib2(bytes: Vec<u8>) -> Result<Vec<Finding>, Error> {
-    let found = fieldglass_grib2::Grib2Reader::validate(bytes)?;
-    Ok(fieldglass_core::capped(found)
+    let detection = fieldglass_core::detection_from_bytes(&bytes);
+    let grib2 = fieldglass_core::Format::Grib2;
+    let start = crate::session::scan_start(&detection, grib2);
+    // Detection's repair, only when it was to open GRIB2: a repair that
+    // opened another format names bytes this read does not skip.
+    let detected: &[fieldglass_core::Finding] = if detection.format() == grib2 {
+        detection.findings()
+    } else {
+        &[]
+    };
+    let found = fieldglass_grib2::Grib2Reader::validate_starting_at(bytes, start)?;
+    Ok(detected
         .iter()
+        .chain(fieldglass_core::capped(found).iter())
         .map(Finding::from)
         .collect())
 }

@@ -2426,6 +2426,17 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   between two messages and a cut download to their old behavior. The
   conformance suite's `decoy_section_0/*` cases hold both hosts to the same.
 
+- **#2326, `validateGrib2` reads such a file from where `open` reads it.**
+  The extension doesn't call the validator, so there is nothing on screen.
+  `validate_grib2_starts_where_detection_found_the_message` and
+  `validate_grib2_reads_from_byte_0_where_detection_repaired_nothing_of_grib2`
+  (`crates/fieldglass/tests/bulletin_leading_bytes.rs`) check that the
+  validator gives a session's findings, the repair first and nothing
+  `fatal`, on the decoy files and the validator's `outside_message` fixture,
+  and reads from byte 0 otherwise. The napi test
+  `validate_grib2_starts_where_open_does` and the conformance suite's
+  `decoy_section_0/{grib1,grib2}/validate` cases hold both hosts to the same.
+
 - **#2279, a HEALPix ordering Fieldglass doesn't read no longer refuses the
   file at open.** No sample has a HEALPix message whose ordering is neither
   ring nor nested: each needs §3 octet 41 changed by hand. The one thing a

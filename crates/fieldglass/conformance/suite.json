@@ -71469,6 +71469,26 @@
             "template": null,
             "variable": null
           },
+          "message": "the 14 bytes before the GRIB edition 2 message at byte 14 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message",
+          "object": null,
+          "rule": "gts.message.start",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "ignored",
+          "byteLength": 14,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
           "message": "14 bytes from byte 0 are not part of an edition-2 GRIB message and were not read",
           "object": null,
           "rule": "fieldglass.grib2.outside-message",
@@ -72247,6 +72267,107 @@
       }
     },
     {
+      "id": "decoy_section_0/grib1/validate",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_grib1.grib1",
+      "op": "validateGrib2",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "action": "ignored",
+          "byteLength": 1,
+          "expected": "2",
+          "found": "1",
+          "location": {
+            "byteOffset": 12,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the GRIB message at byte 5 states edition 1 in Section 0 octet 8, so this edition-2 reader does not read it",
+          "object": null,
+          "rule": "grib2.message.edition",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "ignored",
+          "byteLength": 1,
+          "expected": "2",
+          "found": "1",
+          "location": {
+            "byteOffset": 20,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the GRIB message at byte 13 states edition 1 in Section 0 octet 8, so this edition-2 reader does not read it",
+          "object": null,
+          "rule": "grib2.message.edition",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "ignored",
+          "byteLength": 201,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "201 bytes from byte 0 are not part of an edition-2 GRIB message and were not read",
+          "object": null,
+          "rule": "fieldglass.grib2.outside-message",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        }
+      ]
+    },
+    {
       "id": "decoy_section_0/grib2/open",
       "fixture": "fieldglass/tests/fixtures/decoy_then_grib2.grib2",
       "op": "open",
@@ -72495,6 +72616,87 @@
         "truncation": null,
         "units": "K"
       }
+    },
+    {
+      "id": "decoy_section_0/grib2/validate",
+      "fixture": "fieldglass/tests/fixtures/decoy_then_grib2.grib2",
+      "op": "validateGrib2",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "action": "ignored",
+          "byteLength": 21,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the 21 bytes before the GRIB edition 2 message at byte 21 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message",
+          "object": null,
+          "rule": "gts.message.start",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "ignored",
+          "byteLength": 21,
+          "expected": null,
+          "found": null,
+          "location": {
+            "byteOffset": 0,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "21 bytes from byte 0 are not part of an edition-2 GRIB message and were not read",
+          "object": null,
+          "rule": "fieldglass.grib2.outside-message",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        }
+      ]
     },
     {
       "id": "bufr/decoy_section_0/open",

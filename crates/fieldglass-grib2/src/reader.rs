@@ -686,6 +686,13 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// [`field_in_message`](fieldglass_core::FieldglassErrorLocation::field_in_message)
     /// naming which. Its `byte_offset` tells it from the entry read there.
     ///
+    /// The scan starts at byte 0, as [`from_source`](Self::from_source)'s
+    /// does, so a `GRIB` before the first whole message is read as one. A
+    /// host that opens a file past bytes it reads as a repair, as
+    /// `fieldglass::Session::open` does, starts its reader at the message it
+    /// found; [`validate_starting_at`](Self::validate_starting_at) validates
+    /// what that reader reads (#2326).
+    ///
     /// # Errors
     ///
     /// A failure of the source rather than of the file:
@@ -694,27 +701,45 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// broken file is reported as findings, never as an error, and a message
     /// or field this build does not read is never an error either.
     pub fn validate(source: S) -> Result<Vec<Finding>, FieldglassError> {
+        Self::validate_starting_at(source, 0)
+    }
+
+    /// [`validate`](Self::validate), with the scan starting at byte `start`,
+    /// as [`from_source_starting_at`](Self::from_source_starting_at)'s does:
+    /// the bytes before it are not searched, so a `GRIB` among them is
+    /// neither read nor refused. They are still bytes outside any message,
+    /// and the finding for them covers them with the bytes up to the first
+    /// message. Message offsets are still the file's, and the budget is
+    /// still sized by the whole of `source`. A `start` at or past the end of
+    /// the source finds no message.
+    ///
+    /// # Errors
+    ///
+    /// As [`validate`](Self::validate).
+    pub fn validate_starting_at(source: S, start: u64) -> Result<Vec<Finding>, FieldglassError> {
         let budget = validation_budget(source.size());
-        Self::validate_within(source, budget)
+        Self::validate_filling(source, start, budget, Fill::ForChecks)
     }
 
     /// [`validate`](Self::validate), decoding values within `budget`
     /// points: a test's budget can be smaller than any file's.
+    #[cfg(test)]
     fn validate_within(source: S, budget: u64) -> Result<Vec<Finding>, FieldglassError> {
-        Self::validate_filling(source, budget, Fill::ForChecks)
+        Self::validate_filling(source, 0, budget, Fill::ForChecks)
     }
 
     /// [`validate_within`](Self::validate_within), filling in the values
     /// `fill` says to: [`Fill::Always`] is a test's, which decodes every
     /// field whole, to show that checking some without their values finds
-    /// the same.
+    /// the same. The scan starts at `start`.
     fn validate_filling(
         source: S,
+        start: u64,
         budget: u64,
         fill: Fill,
     ) -> Result<Vec<Finding>, FieldglassError> {
         let mut store = FindingStore::default();
-        let messages = scan_messages(&source, 0, &mut store, true)?;
+        let messages = scan_messages(&source, start, &mut store, true)?;
         let reader = Self::with_findings(source, messages, store);
         // The points the fields tried so far are counted at, and whether the
         // budget stopped the decodes.
@@ -3504,9 +3529,9 @@ mod budget_tests {
                     }
                 }
                 let without =
-                    Grib2Reader::validate_filling(bytes.clone(), u64::MAX, Fill::ForChecks)
+                    Grib2Reader::validate_filling(bytes.clone(), 0, u64::MAX, Fill::ForChecks)
                         .expect("in memory");
-                let with = Grib2Reader::validate_filling(bytes, u64::MAX, Fill::Always)
+                let with = Grib2Reader::validate_filling(bytes, 0, u64::MAX, Fill::Always)
                     .expect("in memory");
                 assert_eq!(format!("{without:#?}"), format!("{with:#?}"), "{name}");
                 if own {

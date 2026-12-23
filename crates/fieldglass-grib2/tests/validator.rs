@@ -833,8 +833,9 @@ fn first_of_copies(bytes: &[u8]) -> &[u8] {
 /// them, sorted.
 const REFUSED_FIXTURES: &[&str] = &[
     // Its decoy section 0 is skipped only by a session, which starts the
-    // reader where detection found the message (#2265); a reader handed the
-    // whole file stops at the decoy.
+    // reader where detection found the message (#2265), and by
+    // `validate_starting_at` from there (#2326); `validate`, which reads
+    // from byte 0, stops at the decoy.
     "../fieldglass/tests/fixtures/decoy_then_grib2.grib2",
     "../fieldglass/tests/fixtures/error_classes.grib2",
     "tests/fixtures/healpix_n4_ring_refused.grib2",
@@ -1291,4 +1292,43 @@ fn every_rule_has_a_fixture() {
     ];
     let ids: Vec<&str> = RULES.iter().map(|r| r.id()).collect();
     assert_eq!(ids, covered);
+}
+
+/// `validate_starting_at` reads from its start (#2326): the committed
+/// decoy file, a 16-byte section 0 stating 12 bytes after 5 of junk, is
+/// refused at the decoy from byte 0, and from byte 21, where its whole
+/// message starts, reads as that message alone does, with the 21 bytes
+/// before it one finding for bytes outside any message.
+#[test]
+fn validate_starting_at_does_not_read_what_is_before_its_start() {
+    let file = read("../fieldglass/tests/fixtures/decoy_then_grib2.grib2");
+    let message = read("tests/fixtures/complex_regular_latlon.grib2");
+    assert_eq!(&file[21..], &message[..]);
+    let at_0 = Grib2Reader::validate(file.clone()).expect("in memory");
+    let decoy = one(&at_0, "grib2.message.length");
+    assert_eq!(severity(decoy), "fatal");
+    assert_eq!(
+        at_0,
+        Grib2Reader::validate_starting_at(file.clone(), 0).expect("in memory")
+    );
+
+    let past = Grib2Reader::validate_starting_at(file.clone(), 21).expect("in memory");
+    let outside = one(&past, "fieldglass.grib2.outside-message");
+    assert_eq!(outside.location().byte_offset, Some(0));
+    assert_eq!(outside.byte_length(), Some(21));
+    let bare = Grib2Reader::validate(message).expect("in memory");
+    assert!(bare.is_empty(), "{bare:#?}");
+    assert_eq!(past.len(), 1, "{past:#?}");
+
+    // A start inside the decoy still reads the decoy's bytes after it as
+    // outside any message, and a start past the end finds nothing but them.
+    let inside = Grib2Reader::validate_starting_at(file.clone(), 6).expect("in memory");
+    assert_eq!(inside, past);
+    let len = file.len() as u64;
+    for start in [len, len + 1, u64::MAX] {
+        let none = Grib2Reader::validate_starting_at(file.clone(), start).expect("in memory");
+        let outside = one(&none, "fieldglass.grib2.outside-message");
+        assert_eq!(outside.byte_length(), Some(len), "{start}");
+        assert_eq!(none.len(), 1, "{none:#?}");
+    }
 }
