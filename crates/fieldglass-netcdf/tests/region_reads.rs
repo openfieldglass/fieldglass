@@ -398,6 +398,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_string_attributes.nc"),
     ),
     (
+        "netcdf4_string_coordinate.nc",
+        include_bytes!("fixtures/netcdf4_string_coordinate.nc"),
+    ),
+    (
         "netcdf4_string_lists.nc",
         include_bytes!("fixtures/netcdf4_string_lists.nc"),
     ),

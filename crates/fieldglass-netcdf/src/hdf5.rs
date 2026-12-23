@@ -1841,6 +1841,177 @@ mod declared_tests {
         );
     }
 
+    /// `netcdf4_string_coordinate.nc`: a string coordinate variable
+    /// `station`, a float one `x`, and `v(station, x)`, the two scales with
+    /// dense attributes whose `comment` is a huge object (#2273).
+    const STRING_COORDINATE: &[u8] =
+        include_bytes!("../tests/fixtures/netcdf4_string_coordinate.nc");
+
+    /// `STRING_COORDINATE` with both huge `comment` objects claimed past the
+    /// heap-object cap, as in [`huge_attributes_past_the_cap`], and the
+    /// `which`-th scale's `CLASS` name-index record pointed at its `comment`.
+    /// With `drop_comment`, the `comment` record is taken out, so one record
+    /// names the object, and that scale's `CLASS` is not read for a cap, its
+    /// name unread. Without it, two records name one huge object, which is
+    /// damage to the dense storage.
+    fn class_past_the_cap(which: usize, drop_comment: bool) -> Vec<u8> {
+        let mut file = STRING_COORDINATE.to_vec();
+        let leaves: Vec<usize> = find_all(&file, b"BTLF")
+            .into_iter()
+            .filter(|&at| {
+                file[at + 5] == 1 && checksum_lookup3(&file[at..at + 30]) == u32_at(&file, at + 30)
+            })
+            .collect();
+        assert_eq!(leaves.len(), 2, "each scale's heap");
+        for (n, leaf) in leaves.into_iter().enumerate() {
+            assert!((4096..65536).contains(&u64_at(&file, leaf + 6 + 8)));
+            put(
+                &mut file,
+                leaf + 6,
+                &(PAST_THE_HELD_BYTES << n).to_le_bytes(),
+            );
+            put(&mut file, leaf + 6 + 8, &CLAIM.to_le_bytes());
+            let sum = checksum_lookup3(&file[leaf..leaf + 30]);
+            put(&mut file, leaf + 30, &sum.to_le_bytes());
+        }
+        // Each scale's attribute name index is one leaf of type-8 records:
+        // heap ID(8), flags(1), creation order(4), the name's hash(4).
+        let record = |file: &[u8], name: &str| -> usize {
+            let hash = checksum_lookup3(name.as_bytes()).to_le_bytes();
+            let at = find_all(file, &hash);
+            assert_eq!(at.len(), 2, "a record of {name} in each scale");
+            at[which] - 13
+        };
+        let class = record(&file, "CLASS");
+        let comment = record(&file, "comment");
+        let leaf_of = |at: usize| {
+            find_all(&file, b"BTLF")
+                .into_iter()
+                .rfind(|&leaf| leaf < at && file[leaf + 5] == 8)
+                .expect("the attribute name leaf")
+        };
+        let leaf = leaf_of(class);
+        assert_eq!(leaf, leaf_of(comment), "one scale's records");
+        let id: [u8; 8] = file[comment..comment + 8].try_into().unwrap();
+        put(&mut file, class, &id);
+        let header = find_all(&file, b"BTHD")
+            .into_iter()
+            .find(|&at| file[at + 5] == 8 && u64_at(&file, at + 16) == leaf as u64)
+            .expect("the attribute name index");
+        let count = usize::from(u16::from_le_bytes([file[header + 24], file[header + 25]]));
+        let mut records = leaf + 6 + 17 * count;
+        assert_eq!(
+            checksum_lookup3(&STRING_COORDINATE[leaf..records]),
+            u32_at(&file, records),
+            "the leaf's checksum"
+        );
+        if drop_comment {
+            file.copy_within(comment + 17..records, comment);
+            records -= 17;
+            let count = (count - 1) as u16;
+            put(&mut file, header + 24, &count.to_le_bytes());
+            put(&mut file, header + 26, &u64::from(count).to_le_bytes());
+            let sum = checksum_lookup3(&file[header..header + 34]);
+            put(&mut file, header + 34, &sum.to_le_bytes());
+        }
+        let sum = checksum_lookup3(&file[leaf..records]);
+        put(&mut file, records, &sum.to_le_bytes());
+        file
+    }
+
+    /// The metadata of `file` over a declared source, and what it reports
+    /// not read.
+    fn metadata_declared(
+        file: &[u8],
+    ) -> (
+        super::dimensions::Hdf5Metadata,
+        super::dimensions::AttributesNotRead,
+    ) {
+        let source = Recording::new(Declared::new(file, DECLARED));
+        NetcdfReader::from_source(&source)
+            .and_then(|r| r.hdf5_metadata_with_unread())
+            .expect("the metadata resolves")
+    }
+
+    /// A variable attached to a string coordinate variable keeps its axis
+    /// names (#2273). A scale whose `CLASS` a listing cap left unread may
+    /// still be one, whether it was described (`x`) or left out for its type
+    /// (`station`), so the variable that names it is on anonymous axes with
+    /// a note that says a dimension was not read, not that the file is
+    /// damaged.
+    #[test]
+    fn a_scale_whose_class_is_past_the_cap_is_not_called_damaged() {
+        let (meta, unread) = metadata_declared(STRING_COORDINATE);
+        let v = meta.variables.iter().find(|v| v.name == "v").unwrap();
+        assert_eq!(v.dimensions, ["station", "x"]);
+        assert_eq!(unread.variable("v"), None);
+        let left_out: Vec<&str> = meta.unsupported.iter().map(|u| u.name.as_str()).collect();
+        assert_eq!(left_out, ["station"]);
+
+        let mut lost = Vec::new();
+        for which in 0..2 {
+            let (meta, unread) = metadata_declared(&class_past_the_cap(which, true));
+            let v = meta.variables.iter().find(|v| v.name == "v").unwrap();
+            assert!(
+                v.dimensions.iter().all(|d| d.starts_with("phony_dim_")),
+                "{which}: {:?}",
+                v.dimensions
+            );
+            assert_eq!(
+                unread.variable("v"),
+                Some(
+                    "attribute \"DIMENSION_LIST\" not read: a dimension it names was not read, \
+                     so its axes are unnamed."
+                ),
+                "{which}"
+            );
+            let left_out: Vec<&str> = meta.unsupported.iter().map(|u| u.name.as_str()).collect();
+            assert_eq!(left_out, ["station"], "{which}");
+            let dimensions: Vec<&str> = meta.dimensions.iter().map(|d| d.name.as_str()).collect();
+            let missing: Vec<&str> = ["station", "x"]
+                .into_iter()
+                .filter(|name| !dimensions.contains(name))
+                .collect();
+            assert_eq!(missing.len(), 1, "{which}: {dimensions:?}");
+            lost.push(missing[0]);
+        }
+        lost.sort_unstable();
+        assert_eq!(lost, ["station", "x"]);
+    }
+
+    /// A string coordinate variable whose dense attribute storage is damaged
+    /// is not a scale the reader can know, so a reference to it is damage,
+    /// and the file still opens, as it did before its attributes were read
+    /// (#2273). The same damage to a described scale fails the file, as it
+    /// always has.
+    #[test]
+    fn a_declined_scale_with_damaged_attributes_is_damage() {
+        let mut outcomes = Vec::new();
+        for which in 0..2 {
+            let file = class_past_the_cap(which, false);
+            let source = Recording::new(Declared::new(&file, DECLARED));
+            let resolved =
+                NetcdfReader::from_source(&source).and_then(|r| r.hdf5_metadata_with_unread());
+            outcomes.push(match resolved {
+                Ok((meta, unread)) => {
+                    let v = meta.variables.iter().find(|v| v.name == "v").unwrap();
+                    assert!(v.dimensions.iter().all(|d| d.starts_with("phony_dim_")));
+                    let note = unread.variable("v").expect("v is named").to_string();
+                    assert!(note.contains("damaged"), "{note}");
+                    // `x` is still a scale.
+                    assert!(meta.dimensions.iter().any(|d| d.name == "x"));
+                    "opens"
+                }
+                Err(FieldglassError::Parse(m)) if m.contains("overlaps one already read") => {
+                    "fails"
+                }
+                Err(err) => panic!("{which}: {err:?}"),
+            });
+        }
+        outcomes.sort_unstable();
+        assert_eq!(outcomes, ["fails", "opens"]);
+    }
+
     /// A huge object whose record claims more than the cap and runs past the
     /// end of a buffer is corrupt, not oversized, so it is a parse error
     /// rather than skipped (#997).

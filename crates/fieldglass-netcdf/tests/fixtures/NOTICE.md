@@ -668,6 +668,28 @@ variable (`false` for the compound and vlen ones) and the `time` /
 (`"compound"`, `"vlen"`, `"enum"`) where a plain variable reports its netCDF
 type name.
 
+## NetCDF-4 string-coordinate fixture (`netcdf4_string_coordinate.nc`)
+
+A small NetCDF-4 station file written with the canonical Unidata `netCDF4`
+library (netCDF4-python 1.7.4, netCDF-C 4.9.3, HDF5 1.14.6), the target for
+#2273. Built by `tools/build_netcdf4_string_coordinate_fixture.py` (run from
+the repo root; needs `netCDF4`). It rebuilds byte for byte.
+
+It carries `station(station)`, a variable-length string coordinate variable
+holding three station names; `x(x)`, a `float` coordinate variable of length
+4; and `v(station, x)`, a `float` data variable. `station` and `x` each have
+ten attributes besides the dimension-scale ones, the last a 5,000-byte
+`comment`, so their attributes are in dense storage with the comment a huge
+heap object. The reader's tests in `src/hdf5.rs` repoint a scale's `CLASS`
+record at that object to reach the heap-object cap.
+
+The reader declines a variable-length string dataset for its type. Before
+#2273 it then read `v`'s `DIMENSION_LIST` reference to `station` as damage.
+The sibling `netcdf4_string_coordinate.nc.oracle.json` is what netCDF4-python
+reads back: dimensions `station` (3) and `x` (4), and `v` on `station` and
+`x`. `crates/fieldglass/tests/damaged_dimension_list.rs` checks `Session`
+against it.
+
 ## NetCDF-4 nested-group fixture (`netcdf4_grouped.nc`)
 
 A small grouped NetCDF-4 file written with the canonical Unidata `netCDF4`

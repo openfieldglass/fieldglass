@@ -481,6 +481,21 @@ impl Unread {
         })
     }
 
+    /// Whether the attribute `name` may have been left out for a reason that
+    /// is not damage to the file and not a newer version: a listing cap, or a
+    /// shared message of a kind this build does not read (#2273). Named
+    /// under such a refusal, or left out unnamed by one, it may be there.
+    pub(crate) fn may_lack_unread(&self, name: &str) -> bool {
+        self.cuts.iter().any(|cut| {
+            !cut.partial
+                && matches!(
+                    cut.refusal,
+                    Refusal::Cap(_) | Refusal::Shared(FieldglassError::UnsupportedSection(_))
+                )
+                && (cut.unnamed > 0 || cut.names.iter().any(|n| n == name))
+        })
+    }
+
     /// The names alone, for a caller that decides from them (#1687): those
     /// left out, those kept in part, and the count of unnamed ones, without
     /// the refusals.
@@ -848,6 +863,18 @@ pub(crate) struct Bodies {
 const SHARED_BYTES: &str = "bytes of HDF5 shared messages one listing's attributes read";
 
 impl Bodies {
+    /// Keep only the attributes named in `names`, and every one whose name
+    /// was not read, which may be one of them. For an object whose other
+    /// attributes nothing shows (#2273), so their text is not read or
+    /// charged to the listing's budget.
+    pub(crate) fn retain_named(&mut self, names: &[&str]) {
+        self.messages.retain(|body| {
+            split_attribute_message(body).map_or(true, |split| names.contains(&split.name.as_str()))
+        });
+        self.unshared
+            .retain(|(name, _)| name.as_deref().is_none_or(|name| names.contains(&name)));
+    }
+
     /// The attributes these messages hold, as [`parse_bodies`] lists them,
     /// with each message past the heap-object cap counted among the unread
     /// (#1569), and each left out for a shared message named among them.
