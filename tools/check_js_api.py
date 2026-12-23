@@ -55,6 +55,7 @@ from pathlib import Path
 # `Handle` methods both hosts bind, and the parameter list each takes.
 SHARED: dict[str, str] = {
     "close": "",
+    "abortCalls": "reason?: unknown",
     "format": "",
     "addressing": "",
     "count": "",
