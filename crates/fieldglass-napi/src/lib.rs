@@ -353,7 +353,8 @@ pub struct AttributeMeta {
     /// file stores them, with no quotes or escapes (#1733); empty for any
     /// other attribute, whose `value` is its text or numbers. What the
     /// metadata page shows one element at a time, so a comma, a quote, a
-    /// newline or a tab in one reads as part of it. At most the first 512;
+    /// newline or a tab in one reads as part of it. Only the first ones are
+    /// sent (today at most 512, which a release may change);
     /// `element_count` says how many there are in all.
     pub elements: Vec<String>,
     /// How many strings the attribute holds when it holds two or more, which
@@ -1028,8 +1029,9 @@ pub struct CombineOpInfo {
 /// `open` refuses at its first bad message. A message refused at its
 /// structure is stepped over to the next, and the finding says where reading
 /// resumed; each field is decoded, and a field the reader refuses is a
-/// `fatal` finding. The decodes have a budget of 64 points for each byte of
-/// `bytes`, and at least 67,108,864 (#2267): at the first field past it, a
+/// `fatal` finding. The decodes have a budget, which a release may change:
+/// today 64 points for each byte of `bytes`, and at least 67,108,864
+/// (#2267). At the first field past it, a
 /// `fieldglass.grib2.validation-budget` finding says decoding stopped there,
 /// and no later field's values are decoded. A constant field counts only at
 /// the work its checks do on bytes that are not its own. That finding is not `fatal`, and it means the validation is

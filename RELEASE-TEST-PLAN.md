@@ -3029,6 +3029,15 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   checks that a canceled build gives back what it counted against the
   file's budget for coordinates that reuse a bitmap.
 
+- **#2337, a canceled array-path call fails as canceled.** No host cancels
+  these calls in a way a user sees: the editor drops a canceled call's
+  answer and the browser module has no cancel. `crates/fieldglass/tests/cancel.rs`
+  sets the flag at every check `axis_values`, `decode_line`,
+  `vector_mismatch`, a sharded `plan_window` and two refused windows pass,
+  and checks each fails as `canceled` until the flag is set past the last,
+  where the answer is the uncanceled one. It also checks `variables()`
+  never reads a set flag and lists the same notes.
+
 - **#2143, a canceled message pick in the GRIB editor.** Pressing Cancel
   while a picked message is being drawn depends on the machine's speed, so a
   manual check would pass or fail by timing. `canceled-pick.test.ts` holds the

@@ -80,7 +80,7 @@ use fieldglass_core::{FieldglassError, GridGeometry};
 use super::wrong_addressing;
 use super::{
     Arrays, DecodeOptions, Reader, Selection, Session, array_units, axes_past_any_degree,
-    build_field, physical_region,
+    build_field, passed_over, physical_region,
 };
 #[cfg(any(feature = "grib1", feature = "grib2", feature = "bufr"))]
 use crate::api::Addressing;
@@ -334,7 +334,7 @@ impl Window<'_> {
     /// For a sharded variable, every touched shard's index and, once those
     /// are in the store, every touched inner chunk's range; `(None, None)`
     /// otherwise.
-    fn planned_shards(&self) -> Result<PlannedShards, FieldglassError> {
+    fn planned_shards(&self) -> Result<PlannedShards, Error> {
         if self.is_empty() {
             return Ok((None, None));
         }
@@ -357,7 +357,8 @@ impl Window<'_> {
                     other => {
                         return Err(FieldglassError::UnsupportedSection(format!(
                             "a shard index at {other:?}, which this build does not read"
-                        )));
+                        ))
+                        .into());
                     }
                 };
                 indexes.push(ShardIndexRef {
@@ -703,7 +704,8 @@ impl Session {
                     rule,
                     cause,
                 } => {
-                    let culprits: Vec<String> = coordinate_chunks
+                    let mut culprits: Vec<String> = Vec::new();
+                    for c in coordinate_chunks
                         .iter()
                         .filter(|c| unwritten.contains(&c.key))
                         .filter(|c| {
@@ -712,9 +714,15 @@ impl Session {
                                 fieldglass_core::quoted(&c.array)
                             ))
                         })
-                        .filter(|c| arrays.fill_places_nothing(c))
-                        .map(|c| c.key.clone())
-                        .collect();
+                    {
+                        // A canceled read is the call's error, not a chunk
+                        // that is no culprit (#2337).
+                        match arrays.fill_places_nothing(c) {
+                            Ok(true) => culprits.push(c.key.clone()),
+                            Ok(false) => {}
+                            Err(canceled) => return canceled,
+                        }
+                    }
                     // A latitude past the poles is refused by placement
                     // since #1305, where before the slice was left
                     // unplaced: still a slice no box is matched against,
@@ -753,7 +761,7 @@ impl Session {
                 // left unplaced: a WRF domain placed as `lambert` is refused
                 // for its projection, not for the meters on its axes (#1727).
                 let past = if matches!(other, GridGeometry::Unsupported { .. }) {
-                    arrays.past_any_degree(&var, [y, x])
+                    arrays.past_any_degree(&var, [y, x])?
                 } else {
                     String::new()
                 };
@@ -892,26 +900,45 @@ impl Arrays {
     /// that places nothing: its fill, read at the chunk's first element, is
     /// masked or not a finite number (#1172). `false` whenever that cannot be
     /// told, so a refusal is only ever pinned on a chunk shown to cause it.
-    fn fill_places_nothing(&self, chunk: &ChunkRef) -> bool {
-        self.first_value(chunk)
-            .is_some_and(|v| v.is_none_or(|v| !v.is_finite()))
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Canceled`] when the read is canceled (#2337).
+    fn fill_places_nothing(&self, chunk: &ChunkRef) -> Result<bool, Error> {
+        Ok(self
+            .first_value(chunk)?
+            .is_some_and(|v| v.is_none_or(|v| !v.is_finite())))
     }
 
     /// The value a 1-D chunk reads as at its first element, raw, or `None`
     /// when that cannot be told. For a chunk the store never wrote, its
     /// array's fill value.
-    fn first_value(&self, chunk: &ChunkRef) -> Option<Option<f64>> {
-        let grid = self
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Canceled`] when the read is canceled (#2337), which is no
+    /// value that cannot be told.
+    fn first_value(&self, chunk: &ChunkRef) -> Result<Option<Option<f64>>, Error> {
+        let Some(grid) = self
             .source
             .array(&chunk.array)
-            .and_then(|a| a.chunk_grid.as_ref())?;
-        let (&index, &extent) = (chunk.index.first()?, grid.chunk_shape().first()?);
-        let at = index.checked_mul(extent)?;
+            .and_then(|a| a.chunk_grid.as_ref())
+        else {
+            return Ok(None);
+        };
+        let (Some(&index), Some(&extent)) = (chunk.index.first(), grid.chunk_shape().first())
+        else {
+            return Ok(None);
+        };
+        let Some(at) = index.checked_mul(extent) else {
+            return Ok(None);
+        };
         let first = at..at.saturating_add(1);
-        self.source
-            .read_region(&chunk.array, std::slice::from_ref(&first))
-            .ok()
-            .map(|v| v.first().copied().flatten())
+        Ok(passed_over(
+            self.source
+                .read_region(&chunk.array, std::slice::from_ref(&first)),
+        )?
+        .map(|v| v.first().copied().flatten()))
     }
 
     /// [`VariableInfo::coordinates_not_written`](crate::VariableInfo::coordinates_not_written)
@@ -952,7 +979,9 @@ impl Arrays {
         let keys: Vec<&str> = chunks.iter().map(|c| c.key.as_str()).collect();
         let unwritten = self.source.unwritten(&keys).ok()?;
         let first = chunks.iter().find(|c| unwritten.contains(&c.key))?;
-        let fill = match self.first_value(first) {
+        // The listing runs outside any cancel flag (#2337), so this read
+        // fails only as one that cannot be told, which says no fill.
+        let fill = match self.first_value(first).ok().flatten() {
             Some(Some(v)) if v.is_finite() => format!(", {}", super::short_number(v, 6)),
             Some(Some(v)) => format!(", {v}"),
             _ => String::new(),
@@ -974,25 +1003,33 @@ impl Arrays {
     /// and `x` are not a latitude and a longitude, in that order, is not
     /// placed whatever its values (#1727). The rule is
     /// [`axes_past_any_degree`]'s, which the variable list's notes share.
-    fn past_any_degree(&self, var: &RenderableArray, [y, x]: [usize; 2]) -> String {
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Canceled`] when a read of a coordinate is canceled (#2337),
+    /// so a canceled plan fails as canceled rather than refuse without the
+    /// values. A coordinate that does not read otherwise names none.
+    fn past_any_degree(&self, var: &RenderableArray, [y, x]: [usize; 2]) -> Result<String, Error> {
         let source = self.source.as_ref();
-        axes_past_any_degree(source, var, y, x, &|name, kind| {
-            values_out_of_range(
-                kind,
-                &fieldglass_core::cf::coordinate_plane(source, name).ok()?,
-            )
-        })
-        .iter()
-        .map(|past| {
-            // In the words the picker's note uses for the same values.
-            let (low, high, beyond) = past.values();
-            format!(
-                "; its coordinate {} holds {} from {low} to {high}, {beyond}",
-                fieldglass_core::quoted(&past.name),
-                past.kind_plural(),
-            )
-        })
-        .collect()
+        Ok(
+            axes_past_any_degree::<Error>(source, var, y, x, &|name, kind| {
+                Ok(
+                    passed_over(fieldglass_core::cf::coordinate_plane(source, name))?
+                        .and_then(|v| values_out_of_range(kind, &v)),
+                )
+            })?
+            .iter()
+            .map(|past| {
+                // In the words the picker's note uses for the same values.
+                let (low, high, beyond) = past.values();
+                format!(
+                    "; its coordinate {} holds {} from {low} to {high}, {beyond}",
+                    fieldglass_core::quoted(&past.name),
+                    past.kind_plural(),
+                )
+            })
+            .collect(),
+        )
     }
 
     /// What a refusal to window `var` adds about its horizontal axes' own
@@ -1194,11 +1231,12 @@ pub(super) trait Keyed: ArraySource {
     /// touches, and the ranges of the inner chunks it touches once every one
     /// of those indexes is in the source (#1123). `None` for an array that is
     /// not sharded, and for a container not stored as keyed objects.
-    fn shard_reads(
-        &self,
-        array: &str,
-        region: &[Range<u64>],
-    ) -> Result<Option<ShardReads>, FieldglassError>;
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Canceled`] when reading an index is canceled (#2337). Any
+    /// other failure leaves the plan's shard fields `None`, as below.
+    fn shard_reads(&self, array: &str, region: &[Range<u64>]) -> Result<Option<ShardReads>, Error>;
 
     /// The keys of what a read of `region` of `array` needs that the source
     /// was never given
@@ -1236,11 +1274,7 @@ impl<O: ObjectSource> Keyed for fieldglass_zarr::ZarrStore<O> {
         Ok(out)
     }
 
-    fn shard_reads(
-        &self,
-        array: &str,
-        region: &[Range<u64>],
-    ) -> Result<Option<ShardReads>, FieldglassError> {
+    fn shard_reads(&self, array: &str, region: &[Range<u64>]) -> Result<Option<ShardReads>, Error> {
         // A plan names the shards in `chunks` whatever happens here, and a
         // host can always fetch those whole. So a sharded read that cannot be
         // planned by range (a sharding configuration this build does not read,
@@ -1248,10 +1282,12 @@ impl<O: ObjectSource> Keyed for fieldglass_zarr::ZarrStore<O> {
         // window touching more inner chunks than one plan holds) leaves these
         // fields `null` rather than failing the plan; the decode of what the
         // host then fetches reports any fault in the shard itself.
-        let Ok(Some(indexes)) = self.shard_indexes(array, region) else {
+        // A cancel is no read that cannot be planned: it is passed up, so a
+        // canceled plan fails as canceled rather than leave these `null`.
+        let Some(Some(indexes)) = passed_over(self.shard_indexes(array, region))? else {
             return Ok(None);
         };
-        let inner = self.inner_chunk_ranges(array, region).ok().flatten();
+        let inner = passed_over(self.inner_chunk_ranges(array, region))?.flatten();
         Ok(Some((indexes, inner)))
     }
 
@@ -1289,7 +1325,7 @@ macro_rules! not_keyed {
             &self,
             _array: &str,
             _region: &[Range<u64>],
-        ) -> Result<Option<ShardReads>, FieldglassError> {
+        ) -> Result<Option<ShardReads>, Error> {
             Ok(None)
         }
 

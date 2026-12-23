@@ -1442,6 +1442,9 @@ mod left_out_wire_tests {
 /// names, on every host: `fieldglass-napi` reads NetCDF through its own reader
 /// and view, and lists and numbers its variables through this, so the two
 /// hosts mean the same variable by the same number.
+///
+/// Never canceled: a cancel flag in force is not read, so the listing is
+/// always whole (#2337).
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn variables_of(source: &dyn ArraySource) -> Vec<VariableInfo> {
     listing(source, &mut |_, _, _| None)
@@ -1451,8 +1454,27 @@ pub fn variables_of(source: &dyn ArraySource) -> Vec<VariableInfo> {
 /// [`VariableInfo::coordinates_not_written`] from `not_written`, given the
 /// variable and the axes it opens on, `y` then `x`. Only a keyed container
 /// can answer that, so [`variables_of`] answers `None`.
+///
+/// Run outside any cancel flag in force (#2337). The listing returns no
+/// error, so it has no way to fail as canceled, and its notes read
+/// coordinates: a canceled read there would leave a variable's
+/// `not_placed`, `coordinates_not_written` or the like out of an answer
+/// that looks whole. So a listing is never canceled, and always finishes.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn listing(
+    source: &dyn ArraySource,
+    not_written: &mut dyn FnMut(&RenderableArray, usize, usize) -> Option<String>,
+) -> Vec<VariableInfo> {
+    let uncanceled = fieldglass_core::cancel::CancelFlag::new();
+    fieldglass_core::cancel::scope(&uncanceled, || uncanceled_listing(source, not_written))
+}
+
+/// [`listing`], which runs it outside any cancel flag. Every read below
+/// that passes a failure over as a note left out (`.ok()` in
+/// [`PlacementNotes::of`] and in the Zarr arm's `coordinates_not_written`)
+/// relies on that: none of them can see a cancel.
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+fn uncanceled_listing(
     source: &dyn ArraySource,
     not_written: &mut dyn FnMut(&RenderableArray, usize, usize) -> Option<String>,
 ) -> Vec<VariableInfo> {
@@ -1751,7 +1773,10 @@ const GRIB_UV_RELATIVE_TO_GRID: &str = "GRIB_uvRelativeToGrid";
 ///
 /// # Errors
 ///
-/// [`Error::NoSuchMessage`] when either index is past the end of that list.
+/// [`Error::NoSuchMessage`] when either index is past the end of that list;
+/// [`Error::Canceled`] under a set cancel flag while it reads a coordinate
+/// either is held at (#2337). A coordinate that does not read otherwise is
+/// one the variable is not held at, as before.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn vector_mismatch_of(
     source: &dyn ArraySource,
@@ -1764,7 +1789,7 @@ pub fn vector_mismatch_of(
             index,
             count: u32::try_from(vars.len()).unwrap_or(u32::MAX),
         })?;
-        Ok::<_, Error>(HeldCoordinates::of(source, var))
+        HeldCoordinates::of(source, var)
     };
     let (u, v) = (held(u)?, held(v)?);
     Ok(VectorMismatch {
@@ -1823,7 +1848,13 @@ struct HeldCoordinates {
 
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 impl HeldCoordinates {
-    fn of(source: &dyn ArraySource, var: &RenderableArray) -> Self {
+    /// `var`'s held coordinates. A coordinate whose value does not read is
+    /// not held.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Canceled`] when a read of one is canceled (#2337).
+    fn of(source: &dyn ArraySource, var: &RenderableArray) -> Result<Self, Error> {
         let axes = var
             .dims
             .iter()
@@ -1869,7 +1900,7 @@ impl HeldCoordinates {
             if slot.is_some() {
                 continue;
             }
-            let Some(value) = single_value(source, &name) else {
+            let Some(value) = single_value(source, &name)? else {
                 continue;
             };
             *slot = Some(HeldValue {
@@ -1877,27 +1908,38 @@ impl HeldCoordinates {
                 units: (!member).then(|| array_units(source, &name)).flatten(),
             });
         }
-        held
+        Ok(held)
     }
 }
 
 /// The one value of a 0-D array, or of a 1-D array of length 1 spanning the
 /// axis it is named after, in physical units; `None` for any other array, or
-/// a value that is missing or not finite.
+/// a value that is missing, not finite or does not read.
+///
+/// # Errors
+///
+/// [`Error::Canceled`] when the read is canceled (#2337), which is no value
+/// that does not read.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
-fn single_value(source: &dyn ArraySource, name: &str) -> Option<f64> {
-    let array = source.array(name)?;
+fn single_value(source: &dyn ArraySource, name: &str) -> Result<Option<f64>, Error> {
+    let Some(array) = source.array(name) else {
+        return Ok(None);
+    };
     let region: Vec<std::ops::Range<u64>> = match array.dimensions.as_slice() {
         [] => Vec::new(),
         [dim] if dim == name => std::iter::once(0..1).collect(),
-        _ => return None,
+        _ => return Ok(None),
     };
-    let raw = source.read_region(name, &region).ok()?;
-    let physical = source.unpacking(name, &region)?.apply_owned(raw);
-    match physical.as_slice() {
+    let Some(raw) = passed_over(source.read_region(name, &region))? else {
+        return Ok(None);
+    };
+    let Some(unpacking) = source.unpacking(name, &region) else {
+        return Ok(None);
+    };
+    Ok(match unpacking.apply_owned(raw).as_slice() {
         [Some(value)] if value.is_finite() => Some(*value),
         _ => None,
-    }
+    })
 }
 
 /// The arrays `source` holds and this build will not read — the
@@ -2244,7 +2286,7 @@ pub fn line_through(
     let physical = read_physical(source, &var.name, &region)?;
     let (values, mask, stats) = pack_values(&physical, options);
     let dimension = var.dims[along].name.clone();
-    let coordinates = axis_coordinates(source, &dimension, var.dims[along].length);
+    let coordinates = axis_coordinates(source, &dimension, var.dims[along].length)?;
     Ok(Line {
         values,
         mask,
@@ -2383,7 +2425,9 @@ pub fn line_through_combined(
 /// renderable, named as [`line_through`] names it, or for a `dim` outside its
 /// axes. A coordinate array that fails to read is not an error — the axis comes
 /// back without coordinates, which is the same answer as having none, because
-/// an axis a host cannot label is still an axis it can draw.
+/// an axis a host cannot label is still an axis it can draw. A canceled read
+/// is no failure to read: [`Error::Canceled`] under a set cancel flag
+/// (#2337).
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn axis_values(source: &dyn ArraySource, array: &str, dim: u32) -> Result<AxisValues, Error> {
     let vars = renderable_arrays(source.group());
@@ -2399,7 +2443,7 @@ pub fn axis_values(source: &dyn ArraySource, array: &str, dim: u32) -> Result<Ax
             fieldglass_core::quoted(&var.name),
             var.dims.len()
         )))?;
-    let coordinates = axis_coordinates(source, &axis.name, axis.length);
+    let coordinates = axis_coordinates(source, &axis.name, axis.length)?;
     Ok(AxisValues {
         units: coordinates
             .as_ref()
@@ -2449,25 +2493,38 @@ fn no_such_array(array: &str, renderable: usize) -> Error {
 /// alike: the Node addon's `serde_json` writes it as `null` where the browser
 /// binding passes `NaN`, so a declaration saying `number[]` would be wrong in
 /// one of them. Refused here, no non-finite coordinate crosses either wire.
+///
+/// # Errors
+///
+/// [`Error::Canceled`] when the read is canceled (#2337). Any other failure
+/// to read the array is `Ok(None)`, an axis without coordinates.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
-fn axis_coordinates(source: &dyn ArraySource, dimension: &str, length: u64) -> Option<Vec<f64>> {
-    let array = source.array(dimension)?;
+fn axis_coordinates(
+    source: &dyn ArraySource,
+    dimension: &str,
+    length: u64,
+) -> Result<Option<Vec<f64>>, Error> {
+    let Some(array) = source.array(dimension) else {
+        return Ok(None);
+    };
     if array.dimensions.len() != 1 || array.dimensions[0] != dimension {
-        return None;
+        return Ok(None);
     }
     // A one-axis region, the whole axis. Spelled through `from_ref` because
     // `&[0..length]` reads to clippy as a mistyped `[0; length]`.
     let whole = 0..length;
-    let raw = source
-        .read_region(dimension, std::slice::from_ref(&whole))
-        .ok()?;
-    let physical = source
-        .unpacking(dimension, std::slice::from_ref(&whole))?
-        .apply_owned(raw);
-    physical
+    let Some(raw) = passed_over(source.read_region(dimension, std::slice::from_ref(&whole)))?
+    else {
+        return Ok(None);
+    };
+    let Some(unpacking) = source.unpacking(dimension, std::slice::from_ref(&whole)) else {
+        return Ok(None);
+    };
+    Ok(unpacking
+        .apply_owned(raw)
         .into_iter()
         .map(|v| v.filter(|x| x.is_finite()))
-        .collect()
+        .collect())
 }
 
 /// An array's `units`, as the container spells them, or `None` when it states
@@ -2844,16 +2901,21 @@ impl<'s> PlacementNotes<'s> {
     /// [`VariableInfo::placed_by_name`] and [`VariableInfo::not_placed`] for
     /// the slice of `var` on `(y, x)`.
     fn of(&self, var: &RenderableArray, y: usize, x: usize) -> (Option<String>, Option<String>) {
-        let past = axes_past_any_degree(self.source, var, y, x, &|name, kind| {
-            *self
-                .ranges
-                .borrow_mut()
-                .entry(name.to_string())
-                .or_insert_with(|| {
-                    fieldglass_core::cf::coordinate_plane(self.source, name)
-                        .ok()
-                        .and_then(|v| values_out_of_range(kind, &v))
-                })
+        // A coordinate that does not read holds no values to name. The
+        // listing runs outside any cancel flag, so this `.ok()` passes over a
+        // refusal and never a cancel (#2337).
+        let Ok(past) = axes_past_any_degree(self.source, var, y, x, &|name, kind| {
+            Ok::<_, std::convert::Infallible>(
+                *self
+                    .ranges
+                    .borrow_mut()
+                    .entry(name.to_string())
+                    .or_insert_with(|| {
+                        fieldglass_core::cf::coordinate_plane(self.source, name)
+                            .ok()
+                            .and_then(|v| values_out_of_range(kind, &v))
+                    }),
+            )
         });
         // The slice placed as a session places it, at most once: when one of
         // its own coordinates is named undecodable, so `skipped` gathers each
@@ -2873,6 +2935,7 @@ impl<'s> PlacementNotes<'s> {
                     }
                     hit
                 };
+                // Any failure to place is unplaced; never a cancel, as above.
                 slice_placement_with_absent(self.source, &var.name, y, x, absent)
                     .map_or(true, |p| {
                         matches!(p.geometry, GridGeometry::Unsupported { .. })
@@ -2975,6 +3038,11 @@ impl PastAnyDegree {
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 type ValueRange = (f64, f64);
 
+/// How [`axes_past_any_degree`] reads a coordinate's range: `None` for one
+/// it names nothing for, or the error that fails it.
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+type RangeRead<'r, E> = dyn Fn(&str, AxisKind) -> Result<Option<ValueRange>, E> + 'r;
+
 /// How far a 1-D longitude axis may run, first value to last: twice around
 /// the globe, as `fieldglass_core::cf::values_out_of_range` reads it.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
@@ -2997,19 +3065,25 @@ const LONGITUDE_TURNS: f64 = 720.0;
 /// The WRF domain placement checks before the 1-D axes is not ruled out
 /// here; a caller that says the values are why the slice is not placed
 /// places it to see.
+///
+/// # Errors
+///
+/// The first error `range` returns: a cancel, for a caller that reads the
+/// values under one (#2337). A caller whose `range` cannot fail says so with
+/// [`std::convert::Infallible`].
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
-pub(crate) fn axes_past_any_degree(
+pub(crate) fn axes_past_any_degree<E>(
     source: &dyn ArraySource,
     var: &RenderableArray,
     y: usize,
     x: usize,
-    range: &dyn Fn(&str, AxisKind) -> Option<ValueRange>,
-) -> Vec<PastAnyDegree> {
+    range: &RangeRead<'_, E>,
+) -> Result<Vec<PastAnyDegree>, E> {
     let (Some(y_axis), Some(x_axis)) = (var.dims.get(y), var.dims.get(x)) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if y == x {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     // The axis's own 1-D coordinate, read as `want`. Its dimension is named
     // without the group path its array carries.
@@ -3021,7 +3095,7 @@ pub(crate) fn axes_past_any_degree(
             .is_some_and(|c| fieldglass_core::cf::detect_axis(c) == Some(want))
     };
     if !coordinate(y_axis, AxisKind::Latitude) || !coordinate(x_axis, AxisKind::Longitude) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mapping = source
         .array(&var.name)
@@ -3039,25 +3113,25 @@ pub(crate) fn axes_past_any_degree(
         fieldglass_core::cf::classify_grid_mapping(&m.attributes)
             != fieldglass_core::cf::CfMapping::LatLon
     }) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     if curvilinear_pair(source.group(), &var.name)
         .is_some_and(|pair| pair.y_dim == y_axis.name && pair.x_dim == x_axis.name)
     {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    [(y_axis, AxisKind::Latitude), (x_axis, AxisKind::Longitude)]
-        .into_iter()
-        .filter_map(|(axis, kind)| {
-            let (low, high) = range(&axis.name, kind)?;
-            Some(PastAnyDegree {
+    let mut past = Vec::new();
+    for (axis, kind) in [(y_axis, AxisKind::Latitude), (x_axis, AxisKind::Longitude)] {
+        if let Some((low, high)) = range(&axis.name, kind)? {
+            past.push(PastAnyDegree {
                 name: axis.name.clone(),
                 kind,
                 low,
                 high,
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    Ok(past)
 }
 
 /// Which of `var`'s coordinates are read as latitude or longitude from their
@@ -3274,6 +3348,26 @@ fn read_physical(
     region: &[std::ops::Range<u64>],
 ) -> Result<Vec<Option<f64>>, Error> {
     Ok(physical_region(source, array, region)?)
+}
+
+/// A read whose refusal the caller passes over: `Some` for what it read,
+/// `None` for a refusal, which the caller answers without, as a coordinate
+/// that does not decode is answered as none. A cancel is no refusal of what
+/// was read, and is passed up as [`Error::Canceled`], so a canceled call
+/// fails as canceled rather than answer with something missing (#2324,
+/// #2337).
+#[cfg(any(
+    feature = "grib2",
+    feature = "netcdf",
+    feature = "zarr",
+    feature = "geotiff"
+))]
+fn passed_over<T, E: Into<Error>>(read: Result<T, E>) -> Result<Option<T>, Error> {
+    match read.map_err(Into::into) {
+        Ok(found) => Ok(Some(found)),
+        Err(Error::Canceled) => Err(Error::Canceled),
+        Err(_) => Ok(None),
+    }
 }
 
 impl Session {
@@ -3841,6 +3935,13 @@ impl Session {
 
     /// One message's metadata. Built on demand — a thousand-message file costs
     /// nothing to open.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongAddressing`] for a container not addressed by messages;
+    /// [`Error::NoSuchMessage`] for an index outside
+    /// [`count`](Self::count). [`Error::Canceled`] under a set cancel flag
+    /// while it places a §3.101 grid from coordinates (#2324).
     pub fn message(&self, index: u32) -> Result<MessageInfo, Error> {
         self.message_called(index, "message")
     }
@@ -3854,6 +3955,12 @@ impl Session {
     /// O1280 grid, and a listing of a thousand such messages would otherwise
     /// carry millions. Refuses as [`message`](Self::message) does, naming this
     /// call.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`message`](Self::message): [`Error::Canceled`] among them,
+    /// under a set cancel flag while it places a §3.101 grid from coordinates
+    /// (#2324).
     pub fn message_listing(&self, index: u32) -> Result<MessageListing, Error> {
         self.message_called(index, "message_listing")
             .map(MessageListing::from)
@@ -4545,6 +4652,9 @@ impl Session {
     /// a field. `index` is the handle [`Self::decode_slice`] takes.
     ///
     /// Empty for a message container — see [`Self::addressing`].
+    ///
+    /// Never canceled: it returns no error, so a cancel flag in force is not
+    /// read, and the listing is always whole (#2337).
     pub fn variables(&self) -> Vec<VariableInfo> {
         match &self.reader {
             #[cfg(feature = "grib1")]
@@ -4786,7 +4896,11 @@ impl Session {
     /// # Errors
     ///
     /// [`Error::NoSuchMessage`] when either index is past the end of the
-    /// messages or the variables.
+    /// messages or the variables; [`Error::WrongAddressing`] for a container
+    /// addressed by features (BUFR), which has neither. [`Error::Canceled`]
+    /// under a set cancel flag while it reads the coordinates a variable is
+    /// held at (#2337), or while it places a message's §3.101 grid from
+    /// coordinates (#2324).
     #[cfg_attr(
         not(any(
             feature = "grib1",
