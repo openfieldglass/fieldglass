@@ -2788,12 +2788,22 @@ fn read_sections<S: ByteSource + ?Sized>(
         .at(section_0)
         .citing(&rules::MESSAGE_LENGTH));
     }
-    // Exactly §0 and §8: no octet is left for §1, whose header would be read
-    // from the `7777`. The length is what is wrong, so it is refused there.
-    if is.total_length == INDICATOR_SECTION_LEN as u64 + END_SECTION_LEN as u64 {
+    // Fewer octets than §1's header between §0 and §8: that header would be
+    // read in part from the `7777`, so nothing §1 states can be blamed. The
+    // length is what is wrong, so it is refused there (#2268, #2272).
+    let framing = INDICATOR_SECTION_LEN as u64 + END_SECTION_LEN as u64;
+    if is.total_length < framing + SECTION_HEADER_LEN as u64 {
+        let room = if is.total_length == framing {
+            "Section 0 and Section 8 alone, which leaves no room for Section 1".to_string()
+        } else {
+            format!(
+                "which leaves {} octets between Section 0 and Section 8, no room for \
+                 Section 1's {SECTION_HEADER_LEN}-octet header",
+                is.total_length - framing
+            )
+        };
         return Err(FieldglassError::Parse(format!(
-            "message at offset {offset} declares length {}, Section 0 and Section 8 alone, \
-             which leaves no room for Section 1",
+            "message at offset {offset} declares length {}, {room}",
             is.total_length
         ))
         .at(section_0)

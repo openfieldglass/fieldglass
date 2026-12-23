@@ -659,6 +659,42 @@ fn a_message_of_section_0_and_8_alone_is_refused_at_its_length() {
     assert_eq!(err.rule().map(Rule::id), Some("grib2.message.length"));
 }
 
+/// A message whose §0 states 21 to 24 octets leaves fewer than the five of
+/// §1's header between §0 and §8, so §1's length or number would be read
+/// from the `7777`. It is refused at its length, as one of 20 is, and not as
+/// a §1 that breaks a rule of its own (#2272). From 25 octets §1's header is
+/// the file's own bytes, and a §1 that states more than is left is refused
+/// at its length octets.
+#[test]
+fn a_message_with_no_room_for_section_1s_header_is_refused_at_its_length() {
+    let total_length = dump_key(&dump(R), 1, 0, 0, "totalLength");
+    for len in 20u64..=26 {
+        let mut bytes = fixture("section_1_length_short")[..16].to_vec();
+        bytes[8..16].copy_from_slice(&len.to_be_bytes());
+        // As much of a §1 of 21 octets as fits before the `7777`.
+        let head = [0, 0, 0, 21, 1];
+        let room = len as usize - 20;
+        bytes.extend_from_slice(&head[..room.min(5)]);
+        bytes.resize(len as usize - 4, 0);
+        bytes.extend_from_slice(b"7777");
+        let found = Grib2Reader::validate(bytes.clone()).expect("in memory");
+        assert_eq!(found.len(), 1, "{len}: {found:#?}");
+        let f = &found[0];
+        assert_eq!(severity(f), "fatal", "{len}");
+        if len < 25 {
+            assert_eq!(f.rule().id(), "grib2.message.length", "{len}: {f:#?}");
+            assert_eq!(f.location().section, Some(0), "{len}");
+            assert_eq!(range(f), total_length, "{len}");
+        } else {
+            assert_eq!(f.rule().id(), "grib2.section.length", "{len}: {f:#?}");
+            assert_eq!(f.location().section, Some(1), "{len}");
+            assert_eq!(range(f), (16, 4), "{len}");
+        }
+        let err = Grib2Reader::from_bytes(bytes).expect_err("no section 1");
+        assert_eq!(err.rule().map(Rule::id), Some(f.rule().id()), "{len}");
+    }
+}
+
 /// A refused message whose §0 states an end inside the file that is not a
 /// `7777` has no end to step to: the scan searches on from its second byte,
 /// and finds the message its stated length overlaps (#2272). Here the first
