@@ -244,7 +244,9 @@ pub struct LonLatVectors {
     /// stated by the file, given by its model's convention, stated after a
     /// repair, or not stated at all. A host offers a choice of frame where
     /// it is not `stated` and `frame_note` is set, which is where the frame
-    /// is in question on this grid.
+    /// is in question on this grid. It keeps the choice once its user has
+    /// picked a frame: the answer to a requested frame has a note only where
+    /// u or v needed a repair.
     frame_basis: FrameBasis,
     /// What a host says beside the arrows about their frame, or none: set
     /// when the file does not plainly state it and the frame is in question

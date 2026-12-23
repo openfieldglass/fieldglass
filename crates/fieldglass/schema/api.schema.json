@@ -1456,7 +1456,7 @@
       "type": "object"
     },
     "FrameBasis": {
-      "description": "What a u/v pair's frame rests on (#2199): [`VectorFrame::basis`].\n\nThe file's own answer, whatever a caller asked for. A host offers a choice\nof frame where the file does not state it plainly and\n[`VectorFrame::note_on`] has a note, which is where the frame is in\nquestion on the grid the arrows are drawn on (#1058).",
+      "description": "What a u/v pair's frame rests on (#2199): [`VectorFrame::basis`].\n\nThe file's own answer, whatever a caller asked for. A host offers a choice\nof frame where the file does not state it plainly and\n[`VectorFrame::note_on`] has a note, which is where the frame is in\nquestion on the grid the arrows are drawn on (#1058). It keeps the choice\nonce its user has picked a frame: the answer to a requested frame has a\nnote only where u or v needed a repair.",
       "oneOf": [
         {
           "const": "stated",
@@ -2539,7 +2539,7 @@
         },
         "frameBasis": {
           "$ref": "#/$defs/FrameBasis",
-          "description": "What the pair's own frame rests on, whatever was asked for (#2199):\nstated by the file, given by its model's convention, stated after a\nrepair, or not stated at all. A host offers a choice of frame where\nit is not `stated` and `frame_note` is set, which is where the frame\nis in question on this grid."
+          "description": "What the pair's own frame rests on, whatever was asked for (#2199):\nstated by the file, given by its model's convention, stated after a\nrepair, or not stated at all. A host offers a choice of frame where\nit is not `stated` and `frame_note` is set, which is where the frame\nis in question on this grid. It keeps the choice once its user has\npicked a frame: the answer to a requested frame has a note only where\nu or v needed a repair."
         },
         "frameNote": {
           "description": "What a host says beside the arrows about their frame, or none: set\nwhen the file does not plainly state it and the frame is in question\non `u`'s grid, which is not one such as a latitude/longitude grid or\nICON's list of cells, where nothing is said\n([`VectorFrame::note_on`](crate::VectorFrame::note_on) names the\ngrids) (#2199). Worded for a reader, not for a caller to parse.",
@@ -5578,7 +5578,7 @@
           "description": "The grid it gives coordinates for, as its section 3 states it."
         },
         "message": {
-          "description": "Its index among the messages of the bytes given, from 0.",
+          "description": "Its entry index in the bytes given, from 0, as\n[`Session::message`] indexes it: each field of a message counts.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
