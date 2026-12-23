@@ -516,6 +516,12 @@ impl<'a> HeapReads<'a> {
             huge: file,
         }
     }
+
+    /// The file ranges the listing has read, as [`Self::new`] was given
+    /// them, for what else the listing keeps there (#2290).
+    pub(crate) fn listing(&mut self) -> &mut ClaimedRanges {
+        self.huge
+    }
 }
 
 /// How this heap's huge-object IDs are encoded ("Fractal Heap ID for Huge
