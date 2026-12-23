@@ -1616,6 +1616,140 @@ let combinedCount = 0;
       if (thrownBy(() => handle.abortCalls('late')) !== undefined) lines.push('abortCalls with nothing waiting threw');
       if (done.ni() !== 16) lines.push('a settled call changed after abortCalls');
       done.free();
+      // A getter of the caller's that runs while `abortCalls` does, and calls
+      // back into the handle (#2325): the Node addon hung on each, and the
+      // two hosts answer alike. A call made from there is not stopped by the
+      // `abortCalls` that ran the getter, and an `abortCalls` made from there
+      // does not replace its reason. Each settles within a second.
+      {
+        const within = (promise, what) =>
+          Promise.race([
+            settled(promise),
+            new Promise((resolve) => setTimeout(() => resolve({ err: `${what} did not settle` }), 1000)),
+          ]);
+        const duck = (once) => {
+          let armed = false;
+          const signal = {
+            get aborted() {
+              if (armed) {
+                armed = false;
+                once();
+              }
+              return false;
+            },
+            addEventListener() {},
+            removeEventListener() {},
+          };
+          return { signal, arm: () => (armed = true) };
+        };
+        let inner;
+        const starts = duck(() => (inner = handle.decodeAsync(0)));
+        const outer = handle.decodeAsync(0, null, { signal: starts.signal });
+        starts.arm();
+        handle.abortCalls('stop');
+        const outerErr = (await within(outer, 'the call')).err;
+        if (outerErr !== 'stop') lines.push(`a getter that made a call during abortCalls: the call settled with ${String(outerErr)}`);
+        const made = inner === undefined ? { err: 'no call made' } : await within(inner, 'the call the getter made');
+        if (made.err !== undefined || made.value?.ni() !== 16) lines.push(`the call a getter made during abortCalls: ${String(made.err)}`);
+        made.value?.free();
+        const aborts = duck(() => handle.abortCalls('inner'));
+        const nestedAbort = handle.decodeAsync(0, null, { signal: aborts.signal });
+        aborts.arm();
+        handle.abortCalls('stop');
+        const nestedAbortErr = (await within(nestedAbort, 'the call')).err;
+        if (nestedAbortErr !== 'stop') lines.push(`a getter that called abortCalls during abortCalls: the call settled with ${String(nestedAbortErr)}`);
+        // Three calls, the first one's getter calling `abortCalls('B')`: the
+        // first `abortCalls`'s reason stands on every call, as on Node.
+        const threeAborts = duck(() => handle.abortCalls('B'));
+        const three = [handle.decodeAsync(0, null, { signal: threeAborts.signal }), handle.decodeAsync(0), handle.decodeAsync(0)];
+        threeAborts.arm();
+        handle.abortCalls('A');
+        const threeErrs = [];
+        for (const call of three) threeErrs.push(String((await within(call, 'the call')).err));
+        if (threeErrs.join(',') !== 'A,A,A') lines.push(`three calls, a getter calling abortCalls('B') during abortCalls('A'): ${threeErrs.join(',')}`);
+        // A getter that throws while `abortCalls` runs: every call is stopped
+        // with the reason, then `abortCalls` throws the first such error, as
+        // on Node. Two calls whose getters throw, one without a signal.
+        const mine = new Error('my getter');
+        let throwing = false;
+        const thrower = {
+          get aborted() {
+            if (throwing) throw mine;
+            return false;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const both = [handle.decodeAsync(0, null, { signal: thrower }), handle.decodeAsync(0), handle.decodeAsync(0, null, { signal: thrower })];
+        throwing = true;
+        const threw = thrownBy(() => handle.abortCalls('A'));
+        throwing = false;
+        if (threw !== mine) lines.push(`abortCalls with a throwing getter threw ${String(threw)}, not the getter's error`);
+        const bothErrs = [];
+        for (const call of both) bothErrs.push(String((await within(call, 'the call')).err));
+        if (bothErrs.join(',') !== 'A,A,A') lines.push(`a throwing getter during abortCalls('A'): the calls settled with ${bothErrs.join(',')}`);
+        if (thrownBy(() => handle.abortCalls('late')) !== undefined) lines.push('an abortCalls after a getter threw threw again');
+        // A getter that throws, then a call whose own signal reports aborted
+        // with its own reason, though its listener never ran: that call keeps
+        // its own reason, as on Node.
+        const g0 = new Error('g0');
+        let armedOwn = false;
+        const throwsG0 = {
+          get aborted() {
+            if (armedOwn) throw g0;
+            return false;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const ownAborted = {
+          get aborted() {
+            return armedOwn;
+          },
+          reason: 'own1',
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const pair = [handle.decodeAsync(0, null, { signal: throwsG0 }), handle.decodeAsync(0, null, { signal: ownAborted })];
+        armedOwn = true;
+        const threwG0 = thrownBy(() => handle.abortCalls('A'));
+        const pairErrs = [];
+        for (const call of pair) pairErrs.push(String((await within(call, 'the call')).err));
+        armedOwn = false;
+        if (threwG0 !== g0) lines.push(`a throwing getter, then an aborted signal: abortCalls threw ${String(threwG0)}, not the getter's error`);
+        if (pairErrs.join(',') !== 'A,own1') lines.push(`a throwing getter, then an aborted signal: the calls settled with ${pairErrs.join(',')}`);
+        // The handle's own `AbortController`, made by a global of the caller's
+        // whose constructor calls `abortCalls` and makes a call on the handle:
+        // both calls listen to one controller, which the next `abortCalls`
+        // aborts.
+        const Real = globalThis.AbortController;
+        let made2;
+        let once = true;
+        globalThis.AbortController = class extends Real {
+          constructor() {
+            super();
+            if (once) {
+              once = false;
+              handle.abortCalls('in the constructor');
+              made2 = handle.decodeAsync(0);
+            }
+          }
+        };
+        let first;
+        try {
+          first = handle.decodeAsync(0);
+        } finally {
+          globalThis.AbortController = Real;
+        }
+        handle.abortCalls('both');
+        for (const [what, call] of [['the call', first], ['the call the constructor made', made2]]) {
+          const { err } = call === undefined ? { err: 'no call made' } : await within(call, what);
+          if (err !== 'both') lines.push(`an AbortController whose constructor calls back: ${what} settled with ${String(err)}`);
+        }
+        const after = await within(handle.decodeAsync(0), 'a call after');
+        if (after.err !== undefined || after.value?.ni() !== 16) lines.push(`a call after the re-entries: ${String(after.err)}`);
+        after.value?.free();
+      }
       // Closed and aborted, in either order: the calls made before reject
       // with the reason, and a call made after rejects with `closed`.
       for (const order of ['close, abort', 'abort, close']) {
