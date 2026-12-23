@@ -2453,6 +2453,18 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
   reads and draws through the twins too, and section 39 runs it by eye;
   `bufr-page-async.test.ts` covers a page closed while it reads.
 
+- **#2288, `close()` lets an `*Async` call already made finish, and
+  `abortCalls()`.** API only: the extension's queue never calls
+  `abortCalls`, and its use of `close()` is unchanged, which section 2 and
+  `off-thread.test.ts` cover. `extension/src/test/suite/async-variants.test.ts`
+  holds the addon to the rule (a call made before `close()` draws its map, one
+  made after rejects with `closed`) and `abortCalls` to it (eight calls, more
+  than the pool has threads, all reject with the reason within about 150 ms of
+  a 1.2 s map; no reason is an `AbortError`; the first abort wins; the handle
+  draws afterwards; either order with `close()`). The `*Async` block of
+  `tests/node/conformance.mjs` holds the browser module to the same cases,
+  with a `close()` in the same turn as the call.
+
 - **#2201, one `Session` operation for arrows, and `vectorsLonLat` in the
   browser module.** The extension's arrows go through the new checks but
   draw as before, and section 29 runs them by eye. The browser module has no

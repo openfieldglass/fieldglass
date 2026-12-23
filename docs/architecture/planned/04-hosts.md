@@ -48,6 +48,7 @@ in both: the camelCase of its `Session` name.
 | decode | `decode(index, { dtype })`, `decodeSlice({ variable, yDim, xDim, selection }, { dtype })`, `decodeLine({ variable, alongDim, selection }, { dtype })`, `decodeDisplay(index, { reduction, dtype })` |
 | read reports (BUFR, #1997) | `reportMessages()`, `report(message, subset)`, `reportElements()`, `featureTypes()`, `points({ element, message })` |
 | release | `close()`, which is also `[Symbol.dispose]`, so `using` works |
+| stop the async calls | `abortCalls(reason?)` |
 
 The return types are each host's own, because the bulk buffers are (ADR-0006
 decision 1). Beyond the table, the browser module has the GPU path (`warp`,
@@ -87,7 +88,18 @@ the WHATWG standard: an already-aborted signal rejects at once with
 `signal.reason` before any other argument is refused, and an abort after the
 call returns, before it settles, rejects with `signal.reason`; work not yet
 started never runs, and work already started may stop early. When the promise
-settles is up to the host. The browser module's one exception: a value
+settles is up to the host. `close()` does not stop a call already made
+(#2288): a call made before `close()` of its handle, or of an object it was
+handed, settles as it would have, and the memory goes once it has; a call
+made after rejects with `closed`. The convention is Node's
+`FileHandle.close()` and IndexedDB's `close()`. `abortCalls(reason?)` on the
+handle is the "stop now": every call made on it that has not settled rejects
+with `reason`, or the `AbortError` that `AbortController.abort()` gives, as
+an abort of its own signal would, unless that signal aborted first. The
+handle stays open, and it works before or after `close()`. It is a method of
+its own rather than an option of `close()`, since `[Symbol.dispose]` is
+`close()` and takes none, and it leaves the handle usable. The browser
+module's one exception: a value
 wasm-bindgen converts itself (a handle or field handle freed or not one, a
 number argument that can't be converted to a number) may throw rather than
 reject. `levels` is the method's own to read, after `asyncOptions`, so one it
@@ -111,6 +123,10 @@ an `Arc<RwLock<…>>`, and a call takes the read lock once. napi-rs holds a
 borrow of the handle until an `AsyncTask` settles, and a `&mut self` method
 throws during it. So `close` takes `&self`: it lets go of the handle's share
 at once, and the call in flight keeps its own and settles with its answer.
+Each call made on the handle is on the handle's list of calls until its task
+is dropped; `abortCalls` sets the flag of each and records an aborted signal
+holding its reason, which the call rejects with unless its own signal
+recorded its abort first.
 `attachGrid`, the one writer, stays `&mut self` and throws while a call runs;
 the extension never calls it. The arguments are read on the host's thread as
 the synchronous method reads them, and a refusal rejects with the fields the
@@ -141,10 +157,12 @@ of it. Its twins are `decodeAsync`,
 `contoursLonLatAsync` and `vectorsLonLatAsync`, the module function
 `validateGrib2Async`, and in the full entry
 `decodeWindowAsync` and the five BUFR reads' twins. The handle and each
-field hold their value behind a shared cell, and the call keeps its own
-reference: a `close()` while a twin waits empties the cell, so the call
-rejects with `closed`, and `free()` meanwhile lets go of the caller's
-reference only, so the call settles with its answer.
+field share their value with the calls made on them, each of which keeps its
+own hold: `close()` or `free()` while a twin waits lets go of the caller's
+hold only, so the call settles with its answer, and the value is freed with
+the last hold. Each call also listens to its handle's own `AbortController`,
+which `abortCalls` aborts and replaces, so the calls it reaches are the ones
+still waiting for their turn.
 
 The provider reaches the addon through one interface,
 `OffThread.run(handle, method, args, signal)` (`AsyncOffThread`), which
