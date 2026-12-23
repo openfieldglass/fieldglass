@@ -2433,7 +2433,10 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   (`crates/fieldglass/tests/bulletin_leading_bytes.rs`) check that the
   validator gives a session's findings, the repair first and nothing
   `fatal`, on the decoy files and the validator's `outside_message` fixture,
-  and reads from byte 0 otherwise. The napi test
+  and reads from byte 0 otherwise.
+  `validate_grib2_refuses_what_open_refuses_for_no_container` checks the
+  `fatal` `gts.message.start` refusal on a message past the first 16 KiB and
+  on a decoy before a cut message, and none on bytes with no message. The napi test
   `validate_grib2_starts_where_open_does` and the conformance suite's
   `decoy_section_0/{grib1,grib2}/validate` cases hold both hosts to the same.
 

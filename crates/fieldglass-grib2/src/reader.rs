@@ -728,8 +728,9 @@ impl<S: ByteSource> Grib2Reader<S> {
         Self::validate_filling(source, 0, budget, Fill::ForChecks)
     }
 
-    /// [`validate_within`](Self::validate_within), filling in the values
-    /// `fill` says to: [`Fill::Always`] is a test's, which decodes every
+    /// [`validate_starting_at`](Self::validate_starting_at), decoding
+    /// values within `budget` points and filling in the values `fill` says
+    /// to: [`Fill::Always`] is a test's, which decodes every
     /// field whole, to show that checking some without their values finds
     /// the same. The scan starts at `start`.
     fn validate_filling(

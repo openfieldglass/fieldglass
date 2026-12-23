@@ -588,3 +588,52 @@ fn validate_grib2_reads_from_byte_0_where_detection_repaired_nothing_of_grib2() 
         "the decoy is read from byte 0: {found:#?}"
     );
 }
+
+/// A file a session refuses because detection found no container, though
+/// it holds an edition-2 `GRIB` after byte 0, is not clean to the
+/// validator either (#2326): its first finding is a `fatal`
+/// `gts.message.start` refusal of the bytes before that `GRIB`, with the
+/// session's reason. That is a whole message past the first 16 KiB, and a
+/// decoy followed by a message cut short. Bytes with no edition-2 `GRIB`
+/// give no such refusal.
+#[test]
+fn validate_grib2_refuses_what_open_refuses_for_no_container() {
+    let far = [&vec![0u8; 20_000][..], GRIB2].concat();
+    let cut = [
+        &b"\0junk"[..],
+        &decoy(b"GRIB", 2, 12),
+        &GRIB2[..GRIB2.len() - 1],
+    ]
+    .concat();
+    for (bytes, at) in [(far, 20_000), (cut, 5)] {
+        assert_eq!(detect_from_bytes(&bytes), Format::Unknown);
+        let refusal = Session::open(bytes.clone()).expect_err("no container");
+        assert!(
+            refusal
+                .to_string()
+                .contains("the bytes match no container this build knows"),
+            "{refusal}"
+        );
+        let found = fieldglass::validate_grib2(bytes).expect("in memory");
+        let first = &found[0];
+        assert_eq!(first.rule(), RULE, "{found:#?}");
+        assert_eq!(first.severity(), fieldglass::Severity::Fatal);
+        assert_eq!(first.action(), ReaderAction::Refused);
+        assert_eq!(first.location().byte_offset, Some(0));
+        assert_eq!(first.byte_length(), Some(at));
+        assert!(
+            first.message().ends_with(
+                "so a session refuses the file: the bytes match no container this build knows"
+            ),
+            "{first:#?}"
+        );
+        assert!(found[1..].iter().all(|f| f.rule() != RULE), "{found:#?}");
+    }
+    for bytes in [
+        b"plain text, and no message in it".to_vec(),
+        [&b"\0junk"[..], GRIB1].concat(),
+    ] {
+        let found = fieldglass::validate_grib2(bytes).expect("in memory");
+        assert!(found.iter().all(|f| f.rule() != RULE), "{found:#?}");
+    }
+}

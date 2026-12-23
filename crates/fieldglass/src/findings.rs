@@ -302,16 +302,26 @@ impl Finding {
 /// message or field it could not read, as a `fatal` finding, where a session
 /// refuses the file at the first.
 ///
-/// For a file a session will not open, read from where a session reads
-/// it (#2326). When format detection finds the GRIB2 message after bytes
-/// that are not bulletin framing, as a repair (#2245), the read starts at
-/// that message, as [`Session::open`](crate::Session::open)'s does (#2265),
-/// so a `GRIB` among the bytes skipped is not refused, and detection's
-/// `gts.message.start` finding comes first, as in
-/// [`Session::findings`](crate::Session::findings). Otherwise the read
-/// starts at byte 0, and no detection finding is listed: that includes a
-/// file detection opens as another format after such bytes, whose repair
-/// a GRIB2 read does not make.
+/// For a file a session will not open. The read starts where
+/// [`Session::open`](crate::Session::open)'s reader starts (#2326):
+///
+/// - When format detection finds the GRIB2 message after bytes that are not
+///   bulletin framing (#2245), the read starts at that message (#2265). A
+///   `GRIB` among the skipped bytes is not refused, and detection's
+///   `gts.message.start` repair is the first finding, as in
+///   [`Session::findings`](crate::Session::findings).
+/// - When detection finds no container, a session refuses the file. If the
+///   bytes hold an edition-2 `GRIB` after byte 0, the first finding is then
+///   a `fatal` `gts.message.start` refusal of the bytes before it, with the
+///   session's reason: they are not bulletin framing, and no whole message
+///   follows them in the first
+///   [`DETECT_WINDOW`](fieldglass_core::DETECT_WINDOW) bytes detection
+///   reads. Bytes with no edition-2 `GRIB` in them give only the finding for
+///   bytes outside any message: they hold no GRIB2 message to cite a rule
+///   for.
+/// - Otherwise the read starts at byte 0 and lists no detection finding.
+///   That includes a file detection opens as another format after such
+///   bytes, since a GRIB2 read does not make that repair.
 ///
 /// A message refused at its
 /// structure is stepped over to the next, at the end its length gives when
@@ -367,12 +377,54 @@ pub fn validate_grib2(bytes: Vec<u8>) -> Result<Vec<Finding>, Error> {
     } else {
         &[]
     };
+    let size = bytes.len() as u64;
     let found = fieldglass_grib2::Grib2Reader::validate_starting_at(bytes, start)?;
-    Ok(detected
+    let refused = if detection.format() == fieldglass_core::Format::Unknown {
+        no_container(&found, size)
+    } else {
+        None
+    };
+    Ok(refused
         .iter()
+        .chain(detected)
         .chain(fieldglass_core::capped(found).iter())
         .map(Finding::from)
         .collect())
+}
+
+/// The refusal a session makes of a file detection found no container in,
+/// as `gts.message.start`'s `fatal` finding (#2326), when the validation in
+/// `found`, of a file of `size` bytes, met an edition-2 `GRIB` after byte
+/// 0. `None` when it met none.
+///
+/// Detection finding no container means byte 0 holds no signature, so the
+/// read from byte 0 gives a finding for bytes outside any message from
+/// there, which ends at the first edition-2 `GRIB`, or at the end of the
+/// file when there is none.
+#[cfg(feature = "grib2")]
+fn no_container(found: &[fieldglass_core::Finding], size: u64) -> Option<fieldglass_core::Finding> {
+    let gap = found.iter().find(|f| {
+        f.rule().id() == "fieldglass.grib2.outside-message" && f.location().byte_offset == Some(0)
+    })?;
+    let at = gap.byte_length()?;
+    if at == 0 || at >= size {
+        return None;
+    }
+    let window = fieldglass_core::DETECT_WINDOW;
+    Some(
+        fieldglass_core::Finding::new(
+            &fieldglass_core::MESSAGE_START,
+            fieldglass_core::ReaderAction::Refused,
+            fieldglass_core::FieldglassErrorLocation::default().at_offset(0),
+            format!(
+                "the {at} bytes before the GRIB edition 2 section 0 at byte {at} are not \
+                 bulletin framing as WMO-No. 386 gives it, and no whole message follows them \
+                 in the first {window} bytes, so a session refuses the file: the bytes match \
+                 no container this build knows"
+            ),
+        )
+        .with_byte_length(at),
+    )
 }
 
 /// Every rule this build's readers, and format detection, can cite in a
