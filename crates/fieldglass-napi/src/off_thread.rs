@@ -505,9 +505,9 @@ impl Calls {
 
     /// Stop every call on the list, unless something stopped it first:
     /// `signal` is the aborted signal whose `reason` each rejects with.
-    pub(crate) fn abort(&self, signal: &Object<'_>) -> napi::Result<()> {
+    pub(crate) fn abort(&self, env: &Env, signal: &Object<'_>) -> napi::Result<()> {
         for stop in self.lock().iter() {
-            stop.by_handle(signal)?;
+            stop.by_handle(env, signal)?;
         }
         Ok(())
     }
@@ -519,6 +519,9 @@ impl Calls {
 pub(crate) struct CallStop {
     flag: CancelFlag,
     by: Mutex<Option<StoppedBy>>,
+    /// The call's own signal, for [`by_handle`](Self::by_handle) to ask
+    /// whether it aborted already; `None` without one.
+    own: Mutex<Option<ObjectRef<false>>>,
 }
 
 /// The abort that stopped a call first.
@@ -540,6 +543,7 @@ impl CallStop {
         Arc::new(Self {
             flag,
             by: Mutex::new(None),
+            own: Mutex::new(None),
         })
     }
 
@@ -553,11 +557,28 @@ impl CallStop {
         self.flag.cancel();
     }
 
-    /// `abortCalls` stopped the call, with `signal`'s reason.
-    fn by_handle(&self, signal: &Object<'_>) -> napi::Result<()> {
+    /// Keep the call's own `signal`, for [`by_handle`](Self::by_handle).
+    fn watching(&self, signal: &Object<'_>) -> napi::Result<()> {
+        *self.own.lock().unwrap_or_else(PoisonError::into_inner) = Some(signal.create_ref()?);
+        Ok(())
+    }
+
+    /// `abortCalls` stopped the call, with `signal`'s reason; unless the
+    /// call's own signal aborted already, whose listener may not have run
+    /// yet: a listener of the caller's own on that signal that calls
+    /// `abortCalls` runs before it, and the signal's abort came first.
+    fn by_handle(&self, env: &Env, signal: &Object<'_>) -> napi::Result<()> {
+        let own_aborted = match &*self.own.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some(own) => is_aborted(&own.get_value(env)?)?,
+            None => false,
+        };
         let mut by = self.by();
         if by.is_none() {
-            *by = Some(StoppedBy::Handle(signal.create_ref()?));
+            *by = Some(if own_aborted {
+                StoppedBy::Signal
+            } else {
+                StoppedBy::Handle(signal.create_ref()?)
+            });
         }
         self.flag.cancel();
         Ok(())
@@ -576,8 +597,17 @@ impl CallStop {
         watch.map_or(Ok(None), |watch| watch.reason(env))
     }
 
-    /// Let go of the handle's signal, once the call has settled.
+    /// Let go of the handle's signal and the call's own, once the call has
+    /// settled.
     fn end(&self, env: &Env) -> napi::Result<()> {
+        if let Some(own) = self
+            .own
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            own.unref(env)?;
+        }
         match self.by().take() {
             Some(StoppedBy::Handle(signal)) => signal.unref(env),
             _ => Ok(()),
@@ -847,6 +877,9 @@ fn start<'env>(
     };
     let flag = CancelFlag::new();
     let stop = CallStop::new(flag.clone());
+    if let Some(signal) = &signal {
+        stop.watching(signal)?;
+    }
     let watch = signal
         .map(|signal| SignalWatch::listen(env, signal, Arc::clone(&stop)))
         .transpose()?;
@@ -928,6 +961,11 @@ impl Handle {
             }
             None => None,
         };
+        // On the handle's list, so `abortCalls` reaches it. Its own signal
+        // goes through napi's `on_abort` and never records itself as the
+        // first abort, so here a later `abortCalls` gives its reason even
+        // after the call's own signal aborted. Internal and no longer
+        // called, so left so.
         let stop = Some(Stop::on(CallStop::new(flag.clone()), Some(&self.calls)));
         Ok(AsyncTask::with_optional_signal(
             OffThread {
@@ -949,8 +987,11 @@ impl Handle {
     /// would, or, with no `reason`, with the `DOMException` named
     /// `"AbortError"` that `AbortController.abort()` gives; a call whose own
     /// signal aborted first rejects with that signal's reason. Work waiting
-    /// for a thread never starts, and work running stops at its next row,
-    /// chunk or message; the call rejects once it has. The handle stays
+    /// for a thread never starts, and work running stops early where it
+    /// checks as it goes, most of it a row, chunk or message at a time,
+    /// though some decode steps, such as unpacking a complex-packed GRIB2
+    /// message, run to their end first; the call rejects once the work has
+    /// stopped. The handle stays
     /// open: a call made afterwards runs as usual. It works on a closed
     /// handle too, where it stops the calls made before `close()`, and with
     /// no call in flight it does nothing.
@@ -964,7 +1005,7 @@ impl Handle {
         let abort: Function<'_, FnArgs<(Unknown<'_>,)>, Unknown<'_>> =
             class.get_named_property("abort")?;
         let signal = Object::from_unknown(abort.apply(class, (reason,).into())?)?;
-        self.calls.abort(&signal)
+        self.calls.abort(env, &signal)
     }
 }
 

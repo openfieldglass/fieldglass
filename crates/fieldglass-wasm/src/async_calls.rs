@@ -98,7 +98,10 @@ const ASYNC_OPTIONS: &str = r#"
  * read is a refusal, which rejects.
  *
  * In this package `free()`, like `close()`, lets go of your reference only,
- * and the call settles with its answer.
+ * and the call settles with its answer. Here `[Symbol.dispose]`, and so
+ * `using`, is `free()`, and a freed handle throws on every method, so call
+ * `abortCalls()` before `free()` or the end of a `using` block; after
+ * `close()` it works.
  *
  * Not part of the contract, and free to change: today the work runs on the
  * page's thread a turn of the event loop after the call, so a call that has
@@ -201,10 +204,16 @@ impl Signal {
             scheduled = set_timeout.call2(&global, &resolve, &JsValue::from(0));
             for signal in self.signals() {
                 let (signal_in, reject) = (signal.clone(), reject.clone());
+                let caller = self.caller.clone();
                 let on_abort = Closure::<dyn FnMut()>::new(move || {
+                    // The caller's signal, once aborted, wins over the
+                    // handle's even when the handle's listener runs first: a
+                    // listener of the caller's own that calls `abortCalls`
+                    // before this call's listener on its signal has run.
                     // A promise settles once: a reject after the timer's
                     // resolve, or after the other signal's, does nothing.
-                    let _ = reject.call1(&JsValue::UNDEFINED, &reason(&signal_in));
+                    let first = caller.as_ref().filter(|c| aborted(c)).unwrap_or(&signal_in);
+                    let _ = reject.call1(&JsValue::UNDEFINED, &reason(first));
                 });
                 let _ = listen(signal, "addEventListener", &on_abort);
                 listeners.push((signal.clone(), on_abort));
@@ -282,7 +291,10 @@ impl Handle {
     /// no call waiting it does nothing.
     ///
     /// Here a call runs on the page's thread, so the calls it reaches are the
-    /// ones still waiting for theirs.
+    /// ones still waiting for theirs. Call it before `free()`, or before the
+    /// end of a `using` block, since `[Symbol.dispose]` is `free()` in this
+    /// package and a freed handle throws on every method; after `close()` it
+    /// works.
     #[wasm_bindgen(js_name = abortCalls)]
     pub fn abort_calls(
         &self,

@@ -1198,12 +1198,14 @@ impl Handle {
     /// Release the file and every memo now, rather than when the garbage
     /// collector runs. `[Symbol.dispose]` is the same method, so `using handle
     /// = open(bytes)` closes it at the end of the block. Calling it twice is
-    /// harmless; any other call on a closed handle throws.
+    /// harmless; any other call on a closed handle throws, except
+    /// `abortCalls()`, and the `*Async` twins, which reject with `closed`
+    /// rather than throw.
     ///
     /// A call made before `close()`, an `*Async` call or a `runOffThread`
     /// one, keeps its own share and settles as it would have, and only then
-    /// is the file freed (#2288). Call `abortCalls()` as well to stop those
-    /// calls.
+    /// is the file freed (#2288). Call `abortCalls()` as well, before or
+    /// after, to stop those calls.
     #[napi]
     pub fn close(&self) {
         let share = self

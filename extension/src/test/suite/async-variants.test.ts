@@ -562,6 +562,13 @@ suite("The *Async methods on the real addon (#1085)", function () {
       handle.abortCalls("handle");
       second.abort("mine");
       assert.strictEqual((await outcome(handleFirst)).err, "handle");
+      // A listener of the caller's own on its signal, added before the call,
+      // that calls `abortCalls`: the signal's abort came first, so its reason wins.
+      const nested = new AbortController();
+      nested.signal.addEventListener("abort", () => handle.abortCalls("nested"));
+      const nestedCall = handle.renderGridAsync(0, SLOW, { signal: nested.signal });
+      nested.abort("own");
+      assert.strictEqual((await outcome(nestedCall)).err, "own");
       // Nothing in flight: nothing to do, and a settled call is not reached.
       const done = await handle.renderGridAsync(0, QUICK);
       assert.doesNotThrow(() => handle.abortCalls("late"));
@@ -590,6 +597,21 @@ suite("The *Async methods on the real addon (#1085)", function () {
       assert.doesNotThrow(() => handle.abortCalls(), "abortCalls on a closed handle");
     });
   }
+
+  test("[Symbol.dispose] is close() here, so abortCalls after it still stops a call made before (#2288)", async () => {
+    const native = addon();
+    const handle: Handle = native.open(NBM());
+    const dispose = (handle as unknown as Record<symbol, (() => void) | undefined>)[Symbol.dispose];
+    if (dispose === undefined) {
+      handle.close();
+      return; // a runtime with no `Symbol.dispose`
+    }
+    const reason = new Error("disposed, then stopped");
+    const running = handle.renderGridAsync(0, SLOW);
+    dispose.call(handle);
+    assert.doesNotThrow(() => handle.abortCalls(reason));
+    assert.strictEqual((await outcome(running)).err, reason);
+  });
 
   for (const how of ["close()", "[Symbol.dispose]()"] as const) {
     test(`${how} while an *Async call runs: the call settles with its answer, and later calls reject`, async () => {

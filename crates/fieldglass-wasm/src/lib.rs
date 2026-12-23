@@ -882,13 +882,17 @@ pub fn decode_display_prefix(
 
 #[wasm_bindgen]
 impl Handle {
-    /// Release the file and its parsed index now: the same as `free()`, and as `[Symbol.dispose]`, so
+    /// Release the file and its parsed index now, as `free()` and `[Symbol.dispose]` also do, so
     /// `using` releases it at the end of its block (#1073). Any call on it
-    /// afterwards throws, except `close()` itself, which is harmless twice.
+    /// afterwards throws, except `close()` itself, which is harmless twice,
+    /// `abortCalls()`, and the `*Async` twins, which reject with `closed`
+    /// rather than throw.
     ///
     /// An `*Async` call made before `close()` settles as it would have, and
     /// the file is freed once the last such call has settled (#2288). Call
-    /// `abortCalls()` as well to stop those calls.
+    /// `abortCalls()` as well to stop those calls; it works after `close()`,
+    /// but not after `free()` or `[Symbol.dispose]`, which free the handle
+    /// itself.
     pub fn close(&self) {
         self.session.release();
     }

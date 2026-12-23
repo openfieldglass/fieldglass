@@ -162,7 +162,11 @@ own hold: `close()` or `free()` while a twin waits lets go of the caller's
 hold only, so the call settles with its answer, and the value is freed with
 the last hold. Each call also listens to its handle's own `AbortController`,
 which `abortCalls` aborts and replaces, so the calls it reaches are the ones
-still waiting for their turn.
+still waiting for their turn. Here `[Symbol.dispose]` is wasm-bindgen's `free()`,
+which frees the handle object itself, so `abortCalls` afterwards throws as
+any method on a freed object does; it must come before `free()` or the end
+of a `using` block, where the addon's dispose is `close()` and it works
+after.
 
 The provider reaches the addon through one interface,
 `OffThread.run(handle, method, args, signal)` (`AsyncOffThread`), which

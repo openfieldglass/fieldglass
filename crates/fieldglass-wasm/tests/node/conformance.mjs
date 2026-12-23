@@ -1564,6 +1564,15 @@ let combinedCount = 0;
       handle.abortCalls('handle');
       second.abort('mine');
       if ((await settled(handleFirst)).err !== 'handle') lines.push('a later signal abort overrode abortCalls');
+      // A listener of the caller's own on its signal, added before the call,
+      // that calls `abortCalls`: the signal's abort came first, so its
+      // reason wins, though the handle's listener runs before the call's.
+      const nested = new AbortController();
+      nested.signal.addEventListener('abort', () => handle.abortCalls('nested'));
+      const nestedCall = handle.decodeAsync(0, null, { signal: nested.signal });
+      nested.abort('own');
+      const nestedErr = (await settled(nestedCall)).err;
+      if (nestedErr !== 'own') lines.push(`an abortCalls inside the signal's own listener won: ${String(nestedErr)}`);
       // Nothing waiting: nothing to do, and a settled call is not reached.
       const done = await handle.decodeAsync(0);
       if (thrownBy(() => handle.abortCalls('late')) !== undefined) lines.push('abortCalls with nothing waiting threw');
@@ -1585,6 +1594,26 @@ let combinedCount = 0;
         if ((await settled(h.decodeAsync(0))).err?.code !== 'closed') lines.push(`${order}: a later call did not reject with closed`);
         if (thrownBy(() => h.abortCalls()) !== undefined) lines.push(`${order}: abortCalls on a closed handle threw`);
         h.free();
+      }
+      // Here `[Symbol.dispose]` is `free()`, which frees the handle object
+      // itself: `abortCalls` afterwards throws, and a call made before
+      // answers. The Node addon's dispose is `close()`, after which it works.
+      {
+        const h = wasm.open(fixture);
+        const before = h.decodeAsync(0);
+        h.free();
+        if (thrownBy(() => h.abortCalls('late')) === undefined) lines.push('abortCalls after free() did not throw');
+        const kept = await settled(before);
+        if (kept.err !== undefined || kept.value?.ni() !== 16) lines.push(`a call made before free(): ${String(kept.err)}`);
+        kept.value?.free();
+        const d = wasm.open(fixture);
+        const disposing = d.decodeAsync(0);
+        if (typeof d[Symbol.dispose] !== 'function') lines.push('the handle has no [Symbol.dispose] to pin');
+        else d[Symbol.dispose]();
+        if (thrownBy(() => d.abortCalls('late')) === undefined) lines.push('abortCalls after [Symbol.dispose] did not throw');
+        const disposed = await settled(disposing);
+        if (disposed.err !== undefined) lines.push(`a call made before [Symbol.dispose]: ${String(disposed.err)}`);
+        disposed.value?.free();
       }
       own.free();
       handle.free();
