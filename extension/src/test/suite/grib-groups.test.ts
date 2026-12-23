@@ -23,10 +23,12 @@ import { type FieldglassEditorProvider, gribInventory, groupsOf } from "../../pr
 import { NO_VARIABLE_ENTRY, NOTHING_DRAWABLE } from "../../render-panel";
 import { loadNative } from "../../native";
 import {
+  answerToRender,
   assertExports,
   classicNetcdf,
   extensionPath,
   isType,
+  marked,
   type Msg,
   openReal,
   type PageState,
@@ -343,19 +345,20 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     const { panel } = opened;
     try {
       await panel.waitSent(isType("gridReady"), 0, "the first map");
-      let from = panel.sent.length;
+      const changed = marked(panel);
       await panel.drive([{ id: "picker-colormap", value: "turbo" }, { id: "picker-projection", value: "robinson" }]);
-      await panel.waitSent(isType("gridReady"), from, "the map in its new view");
+      // Each change asks for a render, and both can be answered: wait for the
+      // second's, so the first's is not taken for the slider's below (#2349).
+      assert.strictEqual((await answerToRender(panel, changed, "the map in its new view", 2)).type, "gridReady");
       const html = panel.html();
-      from = panel.sent.length;
-      const asked = panel.received.length;
+      const before = marked(panel);
       // From the keyboard, as Tab reaches the slider (#1059).
       await panel.drive([{ selector: `#group-dims input[data-gdim="0"]`, focus: true }]);
       let state = await slide(panel, 0, 2);
-      const drawn = await panel.waitSent(drawnOrRefused, from, "500 hPa drawn");
+      const drawn = await answerToRender(panel, before, "500 hPa drawn");
       assert.strictEqual(drawn.type, "gridReady", `${drawn.error ?? ""}`);
       assert.strictEqual(drawn.messageIndex, 2, "message 2 is TMP 500 hPa");
-      const request = panel.received.slice(asked).find(isType("rerenderRequest"));
+      const request = panel.received.slice(before.received).find(isType("rerenderRequest"));
       assert.ok(request, "the step asks for the message as a pick does");
       assert.strictEqual(request.message, 2);
       assert.strictEqual(request.projection, "robinson", "the projection is kept");

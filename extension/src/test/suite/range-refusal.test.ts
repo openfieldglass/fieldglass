@@ -18,6 +18,8 @@ import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
 import {
+  answerToRender,
+  marked,
   classicNetcdf,
   type Editor,
   extensionPath,
@@ -651,12 +653,13 @@ suite("A refused color range is shown at its fields (#1155)", function () {
       // field change after it: the refusal is about the typed values, so it
       // stands through both.
       for (const b of [1, 0]) {
-        const from = panel.sent.length;
+        const from = marked(panel);
         await panel.drive([
           { id: "compare-op", value: "a_minus_b" },
           { id: "compare-field-b", value: b },
         ]);
-        await panel.waitSent((m: Msg) => m.type === "gridError", from, `the answer with B = ${b}`);
+        // Each change asks for a render: take the last's answer, not the first (#2349).
+        assert.strictEqual((await answerToRender(panel, from, `the answer with B = ${b}`)).type, "gridError");
         const state = await panel.drive([]);
         assert.notStrictEqual(state.rangeNote, null, `still up with B = ${b}`);
         assert.deepStrictEqual(state.rangeInvalid, ["range-min", "range-max"]);

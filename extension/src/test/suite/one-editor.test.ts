@@ -22,6 +22,8 @@ import * as vscode from "vscode";
 import type { FieldglassEditorProvider } from "../../provider";
 import { NO_MESSAGE_HEADING } from "../../render-panel";
 import {
+  answerToRender,
+  marked,
   classicNetcdf,
   extensionPath,
   inventoryOf,
@@ -223,15 +225,16 @@ suite("One editor per file: the list beside the map (#1055)", function () {
     try {
       await panel.waitSent(drawnOrRefused, 0, "the first answer");
       await pickMessage(panel, 0);
-      let from = panel.sent.length;
+      const viewed = marked(panel);
       await panel.drive([
         { id: "picker-projection", value: "equirectangular" },
         { id: "picker-colormap", value: "plasma" },
         { id: "overlay-coastlines", checked: true },
         { id: "overlay-contours", checked: true },
       ]);
-      await panel.waitSent(isType("gridReady"), from, "the view drawn");
-      from = panel.sent.length;
+      // Each change asks for a render: take the last's answer, not the first (#2349).
+      assert.strictEqual((await answerToRender(panel, viewed, "the view drawn")).type, "gridReady");
+      let from = panel.sent.length;
       await panel.drive([{ id: "zoom-in", click: true }]);
       const zoomed = await panel.waitSent(isType("gridReady"), from, "zoomed in");
       const kept = ["picker-projection", "picker-colormap", "overlay-coastlines", "overlay-contours", "radio:bounds-mode",
@@ -258,9 +261,10 @@ suite("One editor per file: the list beside the map (#1055)", function () {
       );
 
       // A Manual range the user typed stays for the next message.
-      from = panel.sent.length;
+      const typed = marked(panel);
       await panel.drive([MANUAL, { id: "range-min", value: 850 }, { id: "range-max", value: 990 }]);
-      await panel.waitSent(isType("gridReady"), from, "the typed range drawn");
+      // Each change asks for a render: take the last's answer, not the first (#2349).
+      assert.strictEqual((await answerToRender(panel, typed, "the typed range drawn")).type, "gridReady");
       const third = await pickMessage(panel, 1);
       assert.strictEqual(third.type, "gridReady", `${third.error ?? ""}`);
       assert.deepStrictEqual([third.options.rangeMin, third.options.rangeMax], [850, 990]);
@@ -538,13 +542,14 @@ suite("One editor per file: the list beside the map (#1055)", function () {
     try {
       await panel.waitSent(drawnOrRefused, 0, "the first answer");
       await pickMessage(panel, 1);
-      const from = panel.sent.length;
+      const viewed = marked(panel);
       await panel.drive([
         { id: "picker-projection", value: "mollweide" },
         { id: "picker-colormap", value: "plasma" },
         { id: "overlay-coastlines", checked: true },
       ]);
-      await panel.waitSent(isType("gridReady"), from, "the view drawn");
+      // Each change asks for a render: take the last's answer, not the first (#2349).
+      assert.strictEqual((await answerToRender(panel, viewed, "the view drawn")).type, "gridReady");
       const pinned = await openReal(p, () => panel.drive([{ id: "open-new-panel", click: true }]).then(() => undefined));
       try {
         const drawn = await pinned.waitSent(drawnOrRefused, 0, "the new panel's render");
@@ -761,13 +766,14 @@ suite("One editor per file: the list beside the map (#1055)", function () {
       // The editor opens drawing a, its first (#2293).
       const opening = await panel.waitSent(drawnOrRefused, 0, "the first answer");
       assert.strictEqual(String(opening.slice?.variableIndex), String(variable("a")), "a is drawn on open");
-      let from = panel.sent.length;
+      const viewed = marked(panel);
       await panel.drive([
         { id: "picker-projection", value: "equirectangular" },
         { id: "picker-colormap", value: "plasma" },
         { id: "overlay-coastlines", checked: true },
       ]);
-      await panel.waitSent(isType("gridReady"), from, "the view drawn");
+      // Each change asks for a render: take the last's answer, not the first (#2349).
+      assert.strictEqual((await answerToRender(panel, viewed, "the view drawn")).type, "gridReady");
       const view = ["picker-projection", "picker-colormap", "overlay-coastlines"];
       const bounds = ["radio:bounds-mode", "bounds-lat-min", "bounds-lat-max", "bounds-lon-min", "bounds-lon-max"];
       const pick = (c: Record<string, string | boolean>, keys: string[]) => Object.fromEntries(keys.map((k) => [k, c[k]]));
@@ -788,7 +794,7 @@ suite("One editor per file: the list beside the map (#1055)", function () {
       );
 
       // A zoom is a window of the user's own, and stays for the next pick.
-      from = panel.sent.length;
+      let from = panel.sent.length;
       await panel.drive([{ id: "zoom-in", click: true }]);
       const zoomed = await panel.waitSent(isType("gridReady"), from, "zoomed in");
       const before = await panel.controls();
