@@ -659,6 +659,9 @@ const SUBJECTS_NC: &[(&str, &str, u32, [u32; 2], &str)] = &[
 /// GeoTIFF fixtures, relative to `crates/`.
 const TIF: &str = "fieldglass-geotiff/tests/fixtures/";
 
+/// Zipped Zarr stores, relative to `crates/`.
+const ZIPS: &str = "fieldglass-zarr/tests/fixtures/zips/";
+
 /// The GeoTIFF subjects (#1980), with how many bands the first image holds.
 /// Each is one variable, `band_data` on `(band, y, x)`, placed by the file's
 /// own tags.
@@ -1970,6 +1973,26 @@ pub fn cases() -> Vec<Case> {
         ),
         ("latlon/findings", &stream, Op::Findings),
         ("unsupported_type/findings", &unsupported, Op::Findings),
+        // A zipped Zarr store's repairs (#2338), hand-built
+        // (`tools/build_zarr_repair_fixtures.py`): every v2 repair in one
+        // archive whose names use `\`, every v3 one in another, and an
+        // archive zarr-python wrote, which gives none. `zarr/` ids, so the
+        // browser module's default entry, which reads no Zarr, skips them.
+        (
+            "zarr/repairs_v2/findings",
+            &format!("{ZIPS}repairs_v2.zarr.zip"),
+            Op::Findings,
+        ),
+        (
+            "zarr/repairs_v3/findings",
+            &format!("{ZIPS}repairs_v3.zarr.zip"),
+            Op::Findings,
+        ),
+        (
+            "zarr/written_v3/findings",
+            &format!("{ZIPS}written_v3.zarr.zip"),
+            Op::Findings,
+        ),
         // Dimensions are shared names over arrays: a NetCDF-4 file that leaves
         // arrays out still lists them, and a message stream has none (#1205).
         ("unsupported_type/dimensions", &unsupported, Op::Dimensions),
@@ -2634,6 +2657,11 @@ pub fn cases() -> Vec<Case> {
 /// in its findings. Built by `tools/build_decoy_section_0_fixtures.py`.
 /// The BUFR cases are `bufr/decoy_section_0/*`, the GRIB ones
 /// `decoy_section_0/{grib1,grib2}/*`.
+///
+/// Each GRIB file is validated as GRIB2 as well (#2326). The GRIB2 one
+/// reads from where its session reads, so it gives the session's findings
+/// and nothing `fatal`. The GRIB1 one is read from byte 0, as a file
+/// detection opens as another format is, and lists no repair.
 fn decoy_cases() -> Vec<Case> {
     let mut out = Vec::new();
     for (tag, file) in [
@@ -2668,6 +2696,7 @@ fn decoy_cases() -> Vec<Case> {
                     ..Args::default()
                 },
             );
+            push("validate", Op::ValidateGrib2, Args::default());
         }
     }
     out

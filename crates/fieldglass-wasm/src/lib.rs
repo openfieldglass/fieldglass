@@ -495,7 +495,14 @@ fn closed(what: &str) -> JsValue {
 
 /// Every finding a GRIB2 file gives, read past each message the reader
 /// refuses (ADR-0022, #2004): `fieldglass::validate_grib2`. For a file
-/// `open` refuses at its first bad message. A message refused at its
+/// `open` refuses at its first bad message. The read starts where `open`
+/// starts (#2326). If `open` skips bytes before the first GRIB2 message as
+/// a repair, the read starts at that message, and the `gts.message.start`
+/// repair is the first finding, as in the opened file's `findings()`. If
+/// `open` refuses the file because the bytes match no container, and they
+/// hold an edition-2 `GRIB` after byte 0, the first finding is a `fatal`
+/// `gts.message.start` refusal with that reason. Otherwise the read starts
+/// at byte 0. A message refused at its
 /// structure is stepped over to the next, and the finding says where reading
 /// resumed; each field is decoded, and a field the reader refuses is a
 /// `fatal` finding. The decodes have a budget, which a release may change:

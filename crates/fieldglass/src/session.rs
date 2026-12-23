@@ -1146,9 +1146,10 @@ fn detect_source(source: &Bytes) -> Result<fieldglass_core::Detection, Error> {
 /// of that format (#2265), and otherwise byte 0.
 ///
 /// Every place in this crate that builds a GRIB or BUFR reader over a whole
-/// file starts it here, so none stops at a `GRIB` or `BUFR` among the bytes
-/// detection skipped: the session readers and `grib1::with_p1_octet` (not
-/// linked: it is behind the `grib1` feature).
+/// file, or validates one, starts it here, so none stops at a `GRIB` or
+/// `BUFR` among the bytes detection skipped: the session readers,
+/// `grib1::with_p1_octet` and `validate_grib2` (#2326) (not linked: they are
+/// behind the `grib1` and `grib2` features).
 #[cfg(any(feature = "grib1", feature = "grib2", feature = "bufr"))]
 pub(crate) fn scan_start(detection: &fieldglass_core::Detection, format: CoreFormat) -> u64 {
     if detection.format() == format {
@@ -4612,7 +4613,12 @@ impl Session {
     /// repaired, an IFD chain ended, byte counts computed, entries or
     /// GeoKeys out of order; and a GRIB2 file's repairs: bytes outside any
     /// message, a stale count of values, a template number its code table
-    /// reserves (#2004), including those met decoding a field so far. Every
+    /// reserves (#2004), including those met decoding a field so far; and a
+    /// Zarr store's repairs (#2338): a document that states no version, read
+    /// as the edition its file name fixes, a v2 consolidated key with a
+    /// leading `/`, attributes that are not an object, a group whose version
+    /// is refused, a v3 node with no known `node_type`, and a zipped store
+    /// whose names use `\` for folders. Every
     /// other reader adds nothing until it reports findings, which ADR-0022
     /// schedules format by format; an empty list does not yet mean the file
     /// broke no rule. A GRIB2 file's refusals are `validate_grib2`'s (not

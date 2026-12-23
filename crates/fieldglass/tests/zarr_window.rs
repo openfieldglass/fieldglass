@@ -138,6 +138,11 @@ impl ObjectSource for Shared {
     fn unfetched_ranges(&self, wanted: &[(&str, ByteRange)]) -> Vec<(String, ByteRange)> {
         self.0.unfetched_ranges(wanted)
     }
+
+    // Forwarded, as `ObjectSource::findings` asks of every wrapper (#2338).
+    fn findings(&self) -> Vec<fieldglass_core::Finding> {
+        self.0.findings()
+    }
 }
 
 fn oracle() -> Value {

@@ -106,6 +106,19 @@ const FLAG_UTF8: u16 = 1 << 11;
 /// instead (4.4.1.4).
 const ZIP64_U32: u32 = 0xFFFF_FFFF;
 
+/// An entry's name separates its folders with `/` (APPNOTE 4.4.17.1). An
+/// archive whose names use only `\` is read with it as `/`, and
+/// [`ObjectSource::findings`] says so (#2338).
+pub(crate) static NAME_SEPARATOR: fieldglass_core::Rule = fieldglass_core::Rule::new(
+    "zip.name.separator",
+    "A ZIP entry's name separates its folders with /, never \\",
+    &[fieldglass_core::Reference::new(
+        "APPNOTE.TXT 4.4.17.1, file name: all slashes must be forward slashes",
+        "PKWARE .ZIP File Format Specification 6.3.10",
+        "https://pkware.cachefly.net/webdocs/APPNOTE/APPNOTE-6.3.10.TXT",
+    )],
+);
+
 /// The documents one of which marks a store's root, as the directory host
 /// checks for them.
 const ROOT_MARKERS: [&str; 4] = ["zarr.json", ".zmetadata", ".zgroup", ".zarray"];
@@ -424,6 +437,41 @@ impl<S: ByteSource> ObjectSource for ZipObjects<S> {
 
     fn object_size(&self, key: &str) -> Result<Option<u64>, FieldglassError> {
         Ok(self.entries.get(key).map(|entry| entry.size))
+    }
+
+    /// One finding when the archive's names separate folders with `\` and
+    /// were read with `/` (see the module documentation), naming the first
+    /// such entry in name order. Worked out when asked, from the names as the central
+    /// directory spells them, so an open archive keeps nothing for it: a
+    /// name holding `\` is kept only in an archive read that way, since one
+    /// that mixes the two is refused.
+    fn findings(&self) -> Vec<fieldglass_core::Finding> {
+        let Some((name, entry)) = self
+            .entries
+            .iter()
+            .find(|(_, entry)| entry.raw_name.contains(&b'\\'))
+        else {
+            return Vec::new();
+        };
+        let raw = String::from_utf8_lossy(&entry.raw_name).into_owned();
+        let stored = format!("{}{name}", self.folder);
+        vec![
+            fieldglass_core::Finding::new(
+                &NAME_SEPARATOR,
+                fieldglass_core::ReaderAction::Repaired,
+                fieldglass_core::FieldglassErrorLocation::default(),
+                format!(
+                    "the archive's entry names separate folders with a backslash, as {} does; \
+                     each is read with a slash, as {}",
+                    quoted(&raw),
+                    quoted(&stored)
+                ),
+            )
+            .with_object(raw.clone())
+            .with_found(raw)
+            .with_expected("/")
+            .with_used(stored),
+        ]
     }
 
     /// A stored entry's range is read from the archive alone, and not checked
@@ -1271,9 +1319,24 @@ mod tests {
         .unwrap();
         assert_eq!(zip.list("").unwrap(), [".zgroup", "t/.zarray", "t/0.0"]);
         assert_eq!(get(&zip, "t/0.0").unwrap(), b"c");
-        // And a store zipped inside its folder that way is rooted there.
+        // One finding says so, naming the first such name and how it is read
+        // (#2338).
+        let found = zip.findings();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].rule().id(), "zip.name.separator");
+        assert_eq!(
+            (found[0].found(), found[0].used()),
+            (Some("t\\.zarray"), Some("t/.zarray"))
+        );
+        // And a store zipped inside its folder that way is rooted there, the
+        // finding naming the name as the archive has it.
         let zip = build(&[stored("air.zarr\\.zgroup", b"{}")]).open().unwrap();
         assert_eq!(zip.root_folder(), Some("air.zarr"));
+        assert_eq!(zip.findings()[0].used(), Some("air.zarr/.zgroup"));
+        assert_eq!(zip.findings()[0].found(), Some("air.zarr\\.zgroup"));
+        // A name with no backslash is no finding.
+        let zip = build(&[stored("air.zarr/.zgroup", b"{}")]).open().unwrap();
+        assert!(zip.findings().is_empty());
     }
 
     /// A resource fork whose name holds a backslash is macOS's, so it does
