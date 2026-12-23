@@ -18,6 +18,8 @@ import { type GridTarget, loadNative } from "../../native";
 import { composeContourKey, exportColumnHeight } from "../../render-panel";
 import { waitForRead } from "./themed-panel";
 import {
+  answerToRender,
+  marked,
   classicNetcdf,
   decodePng,
   extensionPath,
@@ -496,13 +498,15 @@ suite("The contour key claims no lines that are not drawn (#1484)", function () 
     const { panel, drawn, close } = await openPanel(GRIB);
     try {
       await contoursOnlyDrawn(panel, drawn);
-      let from = panel.sent.length;
+      const inverted = marked(panel);
       await panel.drive([
         { selector: 'input[name="range-mode"][value="manual"]', checked: true },
         { id: "range-min", value: 300 },
         { id: "range-max", value: 290 },
       ]);
-      await panel.waitSent((m: Msg) => m.type === "gridError" && !!m.rangeRefusal, from, "the refused range");
+      // Each change asks for a render: take the last's answer, not the first (#2349).
+      const refused2349 = await answerToRender(panel, inverted, "the refused range");
+      assert.ok(refused2349.type === "gridError" && refused2349.rangeRefusal, JSON.stringify(refused2349.error ?? refused2349.type));
       let state = await panel.drive([]);
       assert.ok(state.rangeNote, "the refusal is under the range fields");
       assert.strictEqual(state.contourKey, NO_CONTOURS, "the key claims no contours");
@@ -521,7 +525,7 @@ suite("The contour key claims no lines that are not drawn (#1484)", function () 
       assert.strictEqual(panel.received.slice(asked).filter(isType("exportPng")).length, 0, "no PNG was made");
 
       // Fixed, the contours and their key come back.
-      from = panel.sent.length;
+      let from = panel.sent.length;
       await panel.drive([{ id: "range-min", value: 250 }]);
       await panel.waitSent(isType("contourReady"), from, "the contours over the fixed range");
       state = await panel.drive([]);

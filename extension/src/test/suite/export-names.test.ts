@@ -29,6 +29,8 @@ import {
   sanitizePngName,
 } from "../../render-panel";
 import {
+  answerToRender,
+  marked,
   extensionPath,
   isType,
   type Msg,
@@ -424,12 +426,13 @@ suite("Export names, folders and buttons (#1039, #1112)", function () {
       const plain = await withDialogs(undefined, () => click(panel, ids.csv), (d) => d.calls.length > 0);
       assert.ok(!plain.prompts[0].includes(CSV_FIELD_A_NOTE), `no Compare, no note: ${plain.prompts[0]}`);
 
-      const from = panel.sent.length;
+      const diffed = marked(panel);
       await panel.drive([
         { id: "compare-op", value: "a_minus_b" },
         { id: "compare-field-b", value: 1 },
       ]);
-      await panel.waitSent(drawn, from, "the difference map");
+      // Each change asks for a render: take the last's answer, not the first (#2349).
+      assert.strictEqual((await answerToRender(panel, diffed, "the difference map")).type, "gridReady");
       const compared = await withDialogs(undefined, () => click(panel, ids.csv), (d) => d.calls.length > 0);
       assert.ok(compared.prompts[0].startsWith(CSV_FIELD_A_NOTE), `the prompt says Field A: ${compared.prompts[0]}`);
     } finally {

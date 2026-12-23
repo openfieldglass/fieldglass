@@ -16,7 +16,7 @@ import * as vscode from "vscode";
 import { COMPARE_MODES, OWN_FIELDS } from "../../panel-commands";
 import { FieldglassEditorProvider } from "../../provider";
 import { loadNative } from "../../native";
-import { classicNetcdf, isType, type Msg, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
+import { answerToRender, marked, classicNetcdf, isType, type Msg, openReal, provider, type RealPanel, waitUntil } from "./real-panel";
 
 const NI = 4;
 const NJ = 5;
@@ -433,9 +433,14 @@ suite("Compare With… another open map (#1070)", function () {
     // Beside A, so both pages stay loaded, then A − B.
     assert.strictEqual((await compare(a, b, "sideBySide")).result, true);
     await settled(b);
-    const from = a.sent.length;
+    const from = marked(a);
     assert.strictEqual((await compare(a, b, "difference")).result, true);
-    await a.waitSent((m) => isType("gridReady")(m) && !!m.compare, from, "A − B(t) drawn");
+    // The command can ask A for two renders: once the page has answered a
+    // later question, both requests are in, and the last one's answer is taken
+    // (#2349).
+    await a.drive([]);
+    const drawnT = await answerToRender(a, from, "A − B(t) drawn");
+    assert.ok(drawnT.type === "gridReady" && drawnT.compare, `${drawnT.error ?? drawnT.type}`);
     // B moves to `u`, and A's redraw is kept back.
     const follow = a.hold(isType("compareFollow"));
     const native = loadNative();

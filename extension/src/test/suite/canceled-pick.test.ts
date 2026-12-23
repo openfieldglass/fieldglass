@@ -641,13 +641,15 @@ suite("A canceled change to the controls leaves a picture older than they are (#
     const { panel, dir } = await editorOn("three.grib2", Buffer.concat([field(0, 250), field(2, 270), field(3, 290)]));
     try {
       await pick(panel, 0);
-      let from = panel.sent.length;
+      const inverted = marked(panel);
       await panel.drive([
         { selector: 'input[name="range-mode"][value="manual"]', checked: true },
         { id: "range-min", value: 300 },
         { id: "range-max", value: 200 },
       ]);
-      await panel.waitSent((m: Msg) => m.type === "gridError" && !!m.rangeRefusal, from, "the inverted range refused");
+      // Each change asks for a render: take the last's answer, not the first (#2349).
+      const refused2349 = await answerToRender(panel, inverted, "the inverted range refused");
+      assert.ok(refused2349.type === "gridError" && refused2349.rangeRefusal, JSON.stringify(refused2349.error ?? refused2349.type));
       assert.ok((await panel.drive([])).rangeNote, "the refusal is said at the range fields");
       const out = await tryExport(panel);
       assert.strictEqual(out.view, null, "Export PNG is refused");
@@ -655,7 +657,7 @@ suite("A canceled change to the controls leaves a picture older than they are (#
       await viewRefused(panel, "a refused range", RANGE_REASON);
 
       // The range fixed: drawn, and all three go through.
-      from = panel.sent.length;
+      let from = panel.sent.length;
       await panel.drive([{ id: "range-max", value: 400 }]);
       await waitUntil(() => {
         const last = panel.sent.slice(from).filter(drawnOrRefused).pop();
