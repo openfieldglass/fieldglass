@@ -3,7 +3,8 @@
 //! octets between a heading and the message, a heading that is out of shape,
 //! and FORTRAN record markers. The message must state a length that ends on
 //! `7777`, so a text bulletin, or a marker with a wrong length, stays
-//! unknown. Driven through `Session::open` and `Session::open_source` over
+//! unknown. The reader then reads from that message, so a decoy section 0
+//! among the bytes skipped doesn't stop it (#2265). Driven through `Session::open` and `Session::open_source` over
 //! committed bytes, so this runs under wasm32 too.
 #![cfg(all(feature = "bufr", feature = "grib1", feature = "grib2"))]
 
@@ -290,4 +291,176 @@ fn attach_grid_refuses_a_coordinate_file_that_needs_the_repair() {
     session
         .attach_grid(clat.to_vec())
         .expect("the bare file attaches");
+}
+
+/// A section 0 of `edition` whose stated length is `length`: a `GRIB` or
+/// `BUFR` marker with the length where that edition states it. GRIB2's is
+/// 16 bytes, the others' 8.
+fn decoy(marker: &[u8; 4], edition: u8, length: u64) -> Vec<u8> {
+    let mut out = marker.to_vec();
+    if edition == 2 && marker == b"GRIB" {
+        out.extend_from_slice(&[0, 0, 0, 2]);
+        out.extend_from_slice(&length.to_be_bytes());
+    } else {
+        out.extend_from_slice(&length.to_be_bytes()[5..]);
+        out.push(edition);
+    }
+    out
+}
+
+/// A bare message, its format, what the repair calls it, and the marker
+/// and edition of its section 0.
+type DecoyCase = (
+    &'static [u8],
+    SourceFormat,
+    &'static str,
+    &'static [u8; 4],
+    u8,
+);
+
+/// The three formats' bare messages, with a decoy section 0 of each, and
+/// what the repair calls the message.
+fn decoy_cases() -> [DecoyCase; 3] {
+    [
+        (GRIB1, SourceFormat::Grib1, "GRIB edition 1", b"GRIB", 1),
+        (GRIB2, SourceFormat::Grib2, "GRIB edition 2", b"GRIB", 2),
+        (
+            &GOES16[35..35 + 17_295],
+            SourceFormat::Bufr,
+            "BUFR",
+            b"BUFR",
+            4,
+        ),
+    ]
+}
+
+/// `session` reads what the bare `message` reads, moved to `at`: the same
+/// count and, for GRIB, the same values of the first field, and for BUFR the
+/// same message list, with nothing refused. Past the repair, the findings
+/// are those of a repaired file with no decoy: none, or for GRIB2 its
+/// reader's own note that the bytes before the message were not read.
+fn reads_as_bare(session: &Session, message: &[u8], format: &SourceFormat, at: u64) {
+    let bare = Session::open(message.to_vec()).expect("the bare message opens");
+    assert_eq!(session.count(), bare.count());
+    let found = session.findings();
+    let rest: Vec<_> = found[1..]
+        .iter()
+        .map(|f| (f.rule(), f.location().byte_offset, f.byte_length()))
+        .collect();
+    if *format == SourceFormat::Grib2 {
+        assert_eq!(
+            rest,
+            [("fieldglass.grib2.outside-message", Some(0), Some(at))]
+        );
+    } else {
+        assert!(rest.is_empty(), "{found:#?}");
+    }
+    if *format == SourceFormat::Bufr {
+        assert_eq!(listed(session), listed_at(message, at));
+        assert!(listed(session).iter().all(|m| !m.3), "nothing refused");
+    } else {
+        let options = DecodeOptions::new(Dtype::Auto);
+        assert_eq!(
+            format!("{:?}", session.decode(0, &options).unwrap().values),
+            format!("{:?}", bare.decode(0, &options).unwrap().values),
+        );
+    }
+}
+
+/// The repair's words for `skipped` bytes from byte 0 before the message.
+fn skipped_words(skipped: u64, name: &str) -> String {
+    format!(
+        "the {skipped} bytes before the {name} message at byte {skipped} are not bulletin \
+         framing as WMO-No. 386 gives it, and were skipped to read the message"
+    )
+}
+
+/// The repro of #2265: junk, a section 0 whose length is wrong, then a
+/// whole message of the same edition. Detection skips the decoy, and the
+/// reader now starts where detection found the message, so the file opens
+/// with the one repair, and reads as the bare message does.
+#[test]
+fn a_decoy_section_0_before_the_message_is_skipped_with_the_rest() {
+    for (message, format, name, marker, edition) in decoy_cases() {
+        // Lengths that miss: a few bytes, past the end of the file, and
+        // into the real message.
+        let into_message = 5 + 16 + 40;
+        for length in [12, u64::from(u32::MAX >> 8), into_message] {
+            let bad = decoy(marker, edition, length);
+            let bytes = [&b"\0junk"[..], &bad, message].concat();
+            let at = (5 + bad.len()) as u64;
+            let session = opened(&bytes, format.clone(), 0, at, &skipped_words(at, name));
+            reads_as_bare(&session, message, &format, at);
+        }
+    }
+}
+
+/// Two decoys, of each edition, before the message: both are skipped.
+#[test]
+fn two_decoys_before_the_message_are_skipped_too() {
+    for (message, format, name, _, _) in decoy_cases() {
+        let decoys = [
+            decoy(b"GRIB", 1, 9),
+            decoy(b"GRIB", 2, 9),
+            decoy(b"BUFR", 4, 9),
+        ]
+        .concat();
+        let bytes = [&b"\0junk"[..], &decoys, &decoys, message].concat();
+        let at = (5 + 2 * decoys.len()) as u64;
+        let session = opened(&bytes, format.clone(), 0, at, &skipped_words(at, name));
+        reads_as_bare(&session, message, &format, at);
+    }
+}
+
+/// A decoy behind a heading that is not framing, as in the GOES-16 file:
+/// the repair counts from the heading's end, and the reader still starts at
+/// the message.
+#[test]
+fn a_decoy_after_a_heading_is_skipped_from_the_heading_s_end() {
+    let heading = b"\x01\r\r\n685\r\r\nHTXA50 KWBC 090846\r\r\n";
+    for (message, format, name, marker, edition) in decoy_cases() {
+        let bad = decoy(marker, edition, 12);
+        let bytes = [&heading[..], b"\0\0", &bad, message].concat();
+        let at = (31 + 2 + bad.len()) as u64;
+        let skipped = at - 31;
+        let words = format!(
+            "{skipped} bytes from byte 31 to the {name} message at byte {at} are not bulletin \
+             framing as WMO-No. 386 gives it, and were skipped to read the message"
+        );
+        let session = opened(&bytes, format.clone(), 31, skipped, &words);
+        reads_as_bare(&session, message, &format, at);
+    }
+}
+
+/// What the issue does not cover keeps its behavior. A decoy with no whole
+/// message after it is no repair, so a cut download stays unknown and
+/// waits for its bytes. A decoy between two whole messages is damage inside
+/// a file that starts with a message: GRIB refuses the file at it, and BUFR
+/// lists it as a refused message between the two.
+#[test]
+fn a_decoy_with_no_whole_message_after_it_or_inside_a_file_is_as_before() {
+    for (message, format, _, marker, edition) in decoy_cases() {
+        let bad = decoy(marker, edition, 12);
+        let cut = [&b"\0junk"[..], &bad, &message[..message.len() - 1]].concat();
+        assert_eq!(detect_from_bytes(&cut), Format::Unknown);
+        assert!(Session::open(cut.clone()).is_err());
+        assert!(Session::open_source(cut).is_err());
+
+        let inside = [message, &bad, message].concat();
+        for opened in [
+            Session::open(inside.clone()),
+            Session::open_source(inside.clone()),
+        ] {
+            if format == SourceFormat::Bufr {
+                let session = opened.expect("BUFR lists the decoy");
+                assert!(session.findings().is_empty());
+                let list = listed(&session);
+                assert_eq!(list.len(), 3, "{list:?}");
+                assert_eq!(list[1].0, message.len() as u64);
+                assert!(list[1].3, "the decoy is refused");
+            } else {
+                assert!(opened.is_err(), "{format:?}");
+            }
+        }
+    }
 }

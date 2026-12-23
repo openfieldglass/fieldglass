@@ -271,7 +271,20 @@ impl<S: ByteSource> Grib1Reader<S> {
     /// with a sidecar index rather than a scan. For that case see
     /// [`from_message_at`](Self::from_message_at).
     pub fn from_source(source: S) -> Result<Self, FieldglassError> {
-        let messages = scan_messages(&source)?;
+        Self::from_source_starting_at(source, 0)
+    }
+
+    /// [`from_source`](Self::from_source), with the scan starting at byte
+    /// `start`: the bytes before it are not looked at, so a `GRIB` among
+    /// them is not read. Message offsets are still the file's.
+    ///
+    /// For a host that knows where the first message starts from something
+    /// other than the scan, such as
+    /// [`Detection::message_start`](fieldglass_core::Detection::message_start)
+    /// after the bytes before it were read past as a repair (#2265). A
+    /// `start` at or past the end of the source finds no message.
+    pub fn from_source_starting_at(source: S, start: u64) -> Result<Self, FieldglassError> {
+        let messages = scan_messages(&source, start)?;
         Ok(Self { source, messages })
     }
 
@@ -1275,11 +1288,15 @@ fn is_edition_1_indicator(window: &[u8]) -> bool {
     &window[..4] == b"GRIB" && window[7] == 1
 }
 
-/// Scan `source` for GRIB messages. Each message starts with the `GRIB` magic
-/// bytes; the IS provides the total length so we can jump to the next message.
-fn scan_messages<S: ByteSource + ?Sized>(source: &S) -> Result<Vec<Grib1Message>, FieldglassError> {
+/// Scan `source` from byte `start` for GRIB messages. Each message starts
+/// with the `GRIB` magic bytes; the IS provides the total length so we can
+/// jump to the next message.
+fn scan_messages<S: ByteSource + ?Sized>(
+    source: &S,
+    start: u64,
+) -> Result<Vec<Grib1Message>, FieldglassError> {
     let mut messages = Vec::new();
-    let mut from = 0u64;
+    let mut from = start;
     while let Some(offset) = find_forward(source, from, INDICATOR_LEN, is_edition_1_indicator)? {
         let message = read_message_at(source, offset, messages.len())?;
         // `read_message_at` has checked that the message ends inside the
