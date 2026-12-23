@@ -3469,9 +3469,11 @@ mod budget_tests {
         if cfg!(not(target_family = "wasm")) {
             dirs.push("../../extension/src/test/fixtures");
         }
+        // The floors count only this crate's own folders, which a published
+        // `.crate` carries too; the sibling folders are checked when present.
         let (mut files, mut checked) = (0, 0);
         for dir in dirs {
-            // A published `.crate` carries only this crate's own fixtures.
+            let own = !dir.starts_with("..");
             let Ok(entries) = std::fs::read_dir(dir) else {
                 assert!(dir.starts_with(".."), "{dir} is not readable");
                 continue;
@@ -3503,12 +3505,17 @@ mod budget_tests {
                 let with = Grib2Reader::validate_filling(bytes, u64::MAX, Fill::Always)
                     .expect("in memory");
                 assert_eq!(format!("{without:#?}"), format!("{with:#?}"), "{name}");
-                files += 1;
-                checked += without.len();
+                if own {
+                    files += 1;
+                    checked += without.len();
+                }
             }
         }
-        assert!(files > 150, "only {files} files");
-        assert!(checked > 50, "only {checked} findings compared");
+        assert!(files > 120, "only {files} of this crate's files");
+        assert!(
+            checked > 40,
+            "only {checked} findings compared in this crate's files"
+        );
     }
 
     /// A field counts at the values it decoded to when those are more than

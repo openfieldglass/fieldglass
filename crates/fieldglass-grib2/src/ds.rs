@@ -3607,6 +3607,42 @@ mod tests {
         );
     }
 
+    /// A group is at most 32 bits wide (FM 92 5.2, and the decode's limit),
+    /// whether it holds values or not: two groups of width reference 32,
+    /// the first stored 1 wider by a 1-bit width, so 33 bits wide or 32, at
+    /// length 0 or 1, the second 32 wide and 2 long (a field has no more
+    /// groups than points). The check and the
+    /// decode agree on each, and §7 holds every offset the field states.
+    #[test]
+    fn a_group_of_33_bits_is_refused_and_one_of_32_is_not() {
+        for first_length in [0, 1] {
+            for (first_width, holds) in [(32, true), (33, false)] {
+                let t = ComplexPackingTemplate {
+                    bits_per_value: 0,
+                    num_groups: 2,
+                    group_width_reference: 32,
+                    group_width_bits: 1,
+                    group_length_reference: first_length,
+                    group_length_last: 2,
+                    group_length_bits: 0,
+                    ..complex_template_base()
+                };
+                let template = DataRepresentationTemplate::Complex(t);
+                let points = first_length as usize + 2;
+                let mut payload = vec![if first_width == 33 { 0x80 } else { 0 }];
+                payload.extend_from_slice(&[0; 12]);
+                let decoded =
+                    super::decode_values(&payload, template.clone(), None, points, Tables::KNOWN);
+                let checked =
+                    complex_structure_holds(&payload, &template, None, points, Tables::KNOWN)
+                        .expect("no cancel scope");
+                let case = format!("width {first_width}, length {first_length}: {decoded:?}");
+                assert_eq!(checked, holds, "{case}");
+                assert_eq!(decoded.is_ok(), holds, "{case}");
+            }
+        }
+    }
+
     /// Every other packing is left to its decode.
     #[test]
     fn only_complex_packing_is_checked_by_its_groups() {
