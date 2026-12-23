@@ -219,7 +219,7 @@ pub(crate) fn decode_reference(body: &[u8]) -> Result<ReferenceDatatype, Fieldgl
         }
         other => {
             return Err(FieldglassError::Parse(format!(
-                "unsupported reference type {other}"
+                "HDF5 reference type {other} is not one the format defines (0 to 4)"
             )));
         }
     };
@@ -1332,7 +1332,11 @@ mod tests {
             );
         }
         let err = decode_reference(&structural(CLASS_REFERENCE, 5, 8, &[])).unwrap_err();
-        assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
+        assert!(
+            matches!(&err, FieldglassError::Parse(m)
+                if m == "HDF5 reference type 5 is not one the format defines (0 to 4)"),
+            "{err:?}"
+        );
     }
 
     #[test]

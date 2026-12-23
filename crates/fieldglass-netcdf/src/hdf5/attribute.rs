@@ -382,6 +382,17 @@ impl Refusal {
             _ => false,
         }
     }
+
+    /// Whether [`Self::same`] joins this refusal with every other of its
+    /// kind, whatever their errors say: a damaged string, shape, or shared
+    /// message. Every other kind is joined only with one that says the same.
+    /// Kept in step with [`Self::same`].
+    fn joins_any_detail(&self) -> bool {
+        matches!(
+            self,
+            Self::Damaged(_) | Self::Shape(_) | Self::Shared(FieldglassError::Parse(_))
+        )
+    }
 }
 
 impl std::fmt::Display for Refusal {
@@ -527,25 +538,35 @@ impl Unread {
     /// What was not read, for a caller: every name, the count of unnamed
     /// ones, and each refusal's text, with the parse error behind a damaged
     /// entry when `detail`.
+    ///
+    /// A damaged string, shape or shared message joins every other of its
+    /// kind under one line, whatever its parse error ([`Refusal::same`]).
+    /// That line keeps only the first one's error, so it gives the error
+    /// only when it holds one attribute: given for two, it would give one
+    /// attribute's reason for the other (#2340).
     pub(crate) fn notes(&self, detail: bool) -> UnreadAttributes {
         let cuts = self
             .cuts
             .iter()
-            .map(|cut| UnreadCut {
-                names: cut.names.clone(),
-                unnamed: cut.unnamed,
-                partial: cut.partial,
-                refusal: match &cut.refusal {
-                    Refusal::Damaged(_) if !detail => DAMAGED.to_string(),
-                    Refusal::Shape(_) if !detail => SHAPE_DAMAGED.to_string(),
-                    Refusal::Version(FieldglassError::Parse(_)) if !detail => {
-                        DAMAGED_VERSION.to_string()
-                    }
-                    Refusal::Shared(FieldglassError::Parse(_)) if !detail => {
-                        SHARED_DAMAGED.to_string()
-                    }
-                    refusal => refusal.to_string(),
-                },
+            .map(|cut| {
+                let one = cut.names.len() + cut.unnamed == 1;
+                let detail = detail && (one || !cut.refusal.joins_any_detail());
+                UnreadCut {
+                    names: cut.names.clone(),
+                    unnamed: cut.unnamed,
+                    partial: cut.partial,
+                    refusal: match &cut.refusal {
+                        Refusal::Damaged(_) if !detail => DAMAGED.to_string(),
+                        Refusal::Shape(_) if !detail => SHAPE_DAMAGED.to_string(),
+                        Refusal::Version(FieldglassError::Parse(_)) if !detail => {
+                            DAMAGED_VERSION.to_string()
+                        }
+                        Refusal::Shared(FieldglassError::Parse(_)) if !detail => {
+                            SHARED_DAMAGED.to_string()
+                        }
+                        refusal => refusal.to_string(),
+                    },
+                }
             })
             .collect();
         UnreadAttributes { cuts }
@@ -1303,7 +1324,7 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
             if t == 8 { 17 } else { 13 }
         ))),
         _ => Err(FieldglassError::Parse(format!(
-            "unsupported B-tree v2 type {t} for attributes"
+            "B-tree v2 type {t} is not one the format uses for attributes (8 or 9)"
         ))),
     };
     let (btree_type, records) = heap::btree_v2_records_in(
@@ -1316,7 +1337,7 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
     )?;
     if btree_type != 8 && btree_type != 9 {
         return Err(FieldglassError::Parse(format!(
-            "unsupported B-tree v2 type {btree_type} for attributes"
+            "B-tree v2 type {btree_type} is not one the format uses for attributes (8 or 9)"
         )));
     }
 
@@ -2084,10 +2105,9 @@ mod tests {
         assert_eq!(
             unread.reason(),
             "attributes \"a\", \"b\" not read: the file's record of the attribute's \
-             shape is damaged (parse error: HDF5 scalar dataspace states rank 1; a scalar or \
-             null dataspace has no dimensions); attribute \"c\" not read: HDF5 dataspace \
-             message version 3 is above the highest this build knows (2), so it may come \
-             from a newer edition of the format."
+             shape is damaged; attribute \"c\" not read: HDF5 dataspace message version 3 \
+             is above the highest this build knows (2), so it may come from a newer edition \
+             of the format."
         );
         assert_eq!(
             unread.brief_reason(),
@@ -3051,8 +3071,7 @@ mod tests {
         let unread = got.unread.as_ref().expect("the damaged are named");
         assert_eq!(
             unread.reason(),
-            "attributes \"b\", \"d\" not read: the file's record of the text is damaged \
-             (parse error: global-heap object 9 not found in collection)."
+            "attributes \"b\", \"d\" not read: the file's record of the text is damaged."
         );
         assert_eq!(text.kept, (14 * MIB) as u64);
         // And then one more 4 MiB string does not fit, so the count is not
