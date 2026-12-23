@@ -619,7 +619,7 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// most a session decodes. The fields are checked in turn while the
     /// points they count add up to no more than the budget. A field counts
     /// at the larger of §3's number of data points and §5's number of
-    /// values, at most the most a session decodes (today 67,108,864),
+    /// values, capped at the points of the largest field a session decodes,
     /// whether it decodes or is refused, or at the values it decoded to when
     /// those are more. So the field that takes the count past the budget can
     /// be one whose sections understate it, decoded whole. The first field
@@ -648,9 +648,9 @@ impl<S: ByteSource> Grib2Reader<S> {
     ///
     /// Those checks still unpack a field's bit map, one bit a point. A bit
     /// map in the field's own §6 is paid for by its own bytes, at most 8
-    /// points a byte, well inside the budget's 64 today. One that §6 indicator 254
-    /// reuses from an earlier field is not, so a field with a reused bit map
-    /// counts at its points like any other. So does any field count at least
+    /// points a byte, well inside the 64 a byte the budget allows today. One
+    /// that §6 indicator 254 reuses from an earlier field is not, so a field
+    /// with a reused bit map counts at its points like any other. So does any field count at least
     /// at the rows of its grid's list of points per row, which every check of
     /// a reduced grid walks and which a §3 shared by repeated fields does not
     /// pay for. Those are all the walks a check makes over bytes that are not
