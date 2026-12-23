@@ -288,8 +288,8 @@ pub static RULES: &[&Rule] = &[
     &TEMPLATE_NUMBER,
 ];
 
-/// Which bytes a refusal of a rule is about, from the start of the section
-/// its location names.
+/// Which bytes a refusal of a rule is about, counted from the start of the
+/// section its location names.
 #[derive(Clone, Copy)]
 enum Span {
     /// Octets `first..first + count` of the section, counted from 1 as WMO
@@ -334,14 +334,55 @@ pub(crate) fn section_default(section: u8) -> &'static Rule {
     }
 }
 
-/// `e`, located in section `number` at `offset`, citing the section's
-/// default rule when its check named none and it is a refusal of the file.
+/// `e`, located in section `number`, which starts at `offset`, citing the
+/// section's default rule when its check named none and it is a refusal of
+/// the file, and [`placed`](Placed::placed) at the first octet its rule's
+/// check is about.
 pub(crate) fn in_section(e: FieldglassError, number: u8, offset: u64) -> FieldglassError {
-    let e = e.at(FieldglassErrorLocation::section(number, offset));
-    if is_finding(&e) {
+    let e = if is_finding(&e) {
         e.citing(section_default(number))
     } else {
         e
+    };
+    e.placed(FieldglassErrorLocation::section(number, offset))
+}
+
+/// Placing a refusal at the octets its check is about (#2286).
+pub(crate) trait Placed {
+    /// This error at `place`, whose byte offset is where its section starts,
+    /// moved to the first octet the check of the rule the error names is
+    /// about: the bytes its `fatal` finding covers start there. A check of
+    /// the section as a whole is about its first byte, so `place` stays as it
+    /// is for such a rule, and for an error that names no rule.
+    ///
+    /// An error that already knows its byte offset keeps it, as
+    /// [`FieldglassError::at`] keeps every field it knows.
+    fn placed(self, place: FieldglassErrorLocation) -> FieldglassError;
+
+    /// This error, raised by a check of `rule`, [`placed`](Self::placed) at
+    /// `place`.
+    fn refused_at(self, rule: &'static Rule, place: FieldglassErrorLocation) -> FieldglassError;
+}
+
+impl Placed for FieldglassError {
+    fn placed(self, mut place: FieldglassErrorLocation) -> FieldglassError {
+        if let (Some(rule), Some(at)) = (self.rule(), place.byte_offset) {
+            place.byte_offset = Some(at.saturating_add(first_octet(rule, place.section)));
+        }
+        self.at(place)
+    }
+
+    fn refused_at(self, rule: &'static Rule, place: FieldglassErrorLocation) -> FieldglassError {
+        self.citing(rule).placed(place)
+    }
+}
+
+/// How many octets into section `section` the bytes a refusal of `rule`
+/// covers start.
+fn first_octet(rule: &'static Rule, section: Option<u8>) -> u64 {
+    match span_of(rule, section) {
+        Span::Octets(first, _) => first - 1,
+        Span::Section => 0,
     }
 }
 
@@ -400,7 +441,9 @@ fn expected_of(rule: &'static Rule) -> Option<&'static str> {
 }
 
 /// The first byte and length of what a refusal of `rule` in section
-/// `section`, which starts at `at`, covers.
+/// `section` covers, from `at`, the refusal's byte offset: the first of the
+/// octets its check is about ([`Placed`]), which for a check of the
+/// section as a whole is where the section starts.
 fn span<S: fieldglass_core::bytes::ByteSource + ?Sized>(
     rule: &'static Rule,
     section: Option<u8>,
@@ -408,7 +451,7 @@ fn span<S: fieldglass_core::bytes::ByteSource + ?Sized>(
     source: &S,
 ) -> Option<(u64, u64)> {
     match span_of(rule, section) {
-        Span::Octets(first, count) => Some((at + first - 1, count)),
+        Span::Octets(_, count) => Some((at, count)),
         Span::Section => {
             let head = fieldglass_core::bytes::read_at(source, at, 4).ok()?;
             let declared = u64::from(u32::from_be_bytes(head.get(..4)?.try_into().ok()?));

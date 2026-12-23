@@ -24,7 +24,7 @@ use crate::pds::{
     PDS_SECTION_NUMBER, ProductDefinitionSection, parse_product_definition_with_header,
 };
 use crate::reduced_resolution::{RasterOptions, ReducedRaster};
-use crate::rules::{self, FindingStore};
+use crate::rules::{self, FindingStore, Placed};
 use crate::section::{SECTION_HEADER_LEN, SectionHeader, parse_section_header};
 use crate::spectral::{
     BiFourierCoefficients, SpectralCoefficients, decode_bifourier, decode_spectral_complex,
@@ -205,7 +205,7 @@ impl Grib2Message {
         match &self.gds.template {
             GridTemplate::Healpix(t) => t
                 .placement_refusal_in(self.tables())
-                .map(|e| e.at(self.grid_location())),
+                .map(|e| e.placed(self.grid_location())),
             _ => None,
         }
     }
@@ -334,7 +334,7 @@ impl Grib2Message {
                     .with_template(DRS_SECTION_NUMBER, self.drs.template_number)
             };
             place.fill_from(&self.entry_location());
-            return e.at(place);
+            return e.placed(place);
         }
         rules::in_section(e, DS_SECTION_NUMBER, self.ds_range.start).at(self.data_location())
     }
@@ -1158,8 +1158,7 @@ impl<S: ByteSource> Grib2Reader<S> {
                  GDS-declared {} data points",
                 msg.gds.num_data_points
             ))
-            .at(msg.grid_location())
-            .citing(rule));
+            .refused_at(rule, msg.grid_location()));
         }
 
         // §6 BMS — decode the bitmap once (or skip it when indicator == 255).
@@ -1532,8 +1531,7 @@ impl<S: ByteSource> Grib2Reader<S> {
                  GDS-declared {} data points",
                 msg.gds.num_data_points
             ))
-            .at(msg.grid_location())
-            .citing(&rules::POINT_COUNT));
+            .refused_at(&rules::POINT_COUNT, msg.grid_location()));
         }
 
         // §6's indicator byte, and nothing else. `parse_bit_map_with_header`
@@ -1712,8 +1710,7 @@ impl<S: ByteSource> Grib2Reader<S> {
                  GDS-declared {} data points",
                 msg.gds.num_data_points
             ))
-            .at(msg.grid_location())
-            .citing(&rules::POINT_COUNT));
+            .refused_at(&rules::POINT_COUNT, msg.grid_location()));
         }
 
         let bms_bytes = self.prefetch_then_read(&[msg.bms_range, msg.ds_range])?;
@@ -2197,8 +2194,10 @@ impl<S: ByteSource> Grib2Reader<S> {
                         pixels.len(),
                         t.nside
                     ))
-                    .citing(&rules::POINT_COUNT)
-                    .at(self.messages[message_index].grid_location())
+                    .refused_at(
+                        &rules::POINT_COUNT,
+                        self.messages[message_index].grid_location(),
+                    )
                 })?
             }
         };
@@ -2780,15 +2779,14 @@ fn read_sections<S: ByteSource + ?Sized>(
     // Checks the magic and the edition itself, so an offset handed in directly
     // rather than found by the scan is held to both.
     let is = parse_indicator(&read_head(source, offset, INDICATOR_SECTION_LEN)?)
-        .map_err(|e| e.at(section_0.clone()))?;
+        .map_err(|e| e.placed(section_0.clone()))?;
 
     if is.total_length < INDICATOR_SECTION_LEN as u64 + END_SECTION_LEN as u64 {
         return Err(FieldglassError::Parse(format!(
             "message at offset {offset} declares an impossibly small length {}",
             is.total_length
         ))
-        .at(section_0)
-        .citing(&rules::MESSAGE_LENGTH));
+        .refused_at(&rules::MESSAGE_LENGTH, section_0));
     }
     // Exactly §0 and §8: no octet is left for §1, whose header would be read
     // from the `7777`. The length is what is wrong, so it is refused there.
@@ -2798,8 +2796,7 @@ fn read_sections<S: ByteSource + ?Sized>(
              which leaves no room for Section 1",
             is.total_length
         ))
-        .at(section_0)
-        .citing(&rules::MESSAGE_LENGTH));
+        .refused_at(&rules::MESSAGE_LENGTH, section_0));
     }
 
     // `total_length` is an attacker-controlled u64; a value near u64::MAX
@@ -2817,8 +2814,7 @@ fn read_sections<S: ByteSource + ?Sized>(
                 is.total_length,
                 size.saturating_sub(offset)
             ))
-            .at(section_0)
-            .citing(&rules::MESSAGE_LENGTH));
+            .refused_at(&rules::MESSAGE_LENGTH, section_0));
         }
     };
 
@@ -2830,8 +2826,7 @@ fn read_sections<S: ByteSource + ?Sized>(
         return Err(FieldglassError::Parse(format!(
             "message at offset {offset} ends before its trailing 7777 marker"
         ))
-        .at(section_0)
-        .citing(&rules::MESSAGE_LENGTH));
+        .refused_at(&rules::MESSAGE_LENGTH, section_0));
     }
 
     // Trailing 4-byte End Section "7777", which a prefix cut short has not
@@ -2841,11 +2836,10 @@ fn read_sections<S: ByteSource + ?Sized>(
         return Err(FieldglassError::Parse(format!(
             "message at offset {offset} is missing trailing 7777 marker"
         ))
-        .at(FieldglassErrorLocation::section(
-            8,
-            msg_end - END_SECTION_LEN as u64,
-        ))
-        .citing(&rules::END_MARKER));
+        .refused_at(
+            &rules::END_MARKER,
+            FieldglassErrorLocation::section(8, msg_end - END_SECTION_LEN as u64),
+        ));
     }
     // Where §8 begins: the sections of every field end there.
     let end_section = msg_end - END_SECTION_LEN as u64;
@@ -2862,7 +2856,7 @@ fn read_sections<S: ByteSource + ?Sized>(
     let mut cursor = FileCursor::within(source, ids_offset, msg_end)?;
     // A header that fails is §1's, at its first octet (#2268).
     let ids_header = section_header(&mut cursor).map_err(|e| {
-        e.at(FieldglassErrorLocation::section(
+        e.placed(FieldglassErrorLocation::section(
             IDS_SECTION_NUMBER,
             ids_offset,
         ))
@@ -2873,11 +2867,10 @@ fn read_sections<S: ByteSource + ?Sized>(
              immediately after IS, got section {}",
             ids_header.number
         ))
-        .at(FieldglassErrorLocation::section(
-            IDS_SECTION_NUMBER,
-            ids_offset,
-        ))
-        .citing(&rules::SECTION_ORDER));
+        .refused_at(
+            &rules::SECTION_ORDER,
+            FieldglassErrorLocation::section(IDS_SECTION_NUMBER, ids_offset),
+        ));
     }
     let at = cursor.position();
     let ids = parse_identification_with_header(section_bytes(&mut cursor, ids_header)?, ids_header)
@@ -3036,13 +3029,17 @@ fn repeat_header<S: ByteSource + ?Sized>(
              section {wanted}; a repeated field carries every section up to 7 (FM 92 code \
              form, Note 4), so the message is cut short"
         ))
-        .at(FieldglassErrorLocation::section(8, end_section))
-        .citing(&rules::SECTION_REPEAT));
+        .refused_at(
+            &rules::SECTION_REPEAT,
+            FieldglassErrorLocation::section(8, end_section),
+        ));
     }
     let at = cursor.position();
     section_header(cursor).map_err(|e| {
-        e.at(FieldglassErrorLocation::section(wanted, at))
-            .citing(&rules::SECTION_LENGTH)
+        e.refused_at(
+            &rules::SECTION_LENGTH,
+            FieldglassErrorLocation::section(wanted, at),
+        )
     })
 }
 
@@ -3055,9 +3052,7 @@ fn out_of_order(field: u32, wanted: u8, at: u64, detail: String) -> FieldglassEr
     } else {
         &rules::SECTION_ORDER
     };
-    FieldglassError::Parse(detail)
-        .at(FieldglassErrorLocation::section(wanted, at))
-        .citing(rule)
+    FieldglassError::Parse(detail).refused_at(rule, FieldglassErrorLocation::section(wanted, at))
 }
 
 /// One field's sections, from the cursor up to and including §7's header: §2
@@ -3226,11 +3221,10 @@ fn read_field<S: ByteSource + ?Sized>(
             bms_header.length,
             cursor.remaining()
         ))
-        .at(FieldglassErrorLocation::section(
-            BMS_SECTION_NUMBER,
-            bms_offset,
-        ))
-        .citing(&rules::SECTION_LENGTH));
+        .refused_at(
+            &rules::SECTION_LENGTH,
+            FieldglassErrorLocation::section(BMS_SECTION_NUMBER, bms_offset),
+        ));
     }
     let own_bms = ByteRange::new(cursor.position(), u64::from(bms_header.length));
     // The indicator octet, read here so a 254 can be pointed at the bitmap it
@@ -3316,11 +3310,10 @@ fn read_field<S: ByteSource + ?Sized>(
             ds_header.length,
             cursor.remaining()
         ))
-        .at(FieldglassErrorLocation::section(
-            DS_SECTION_NUMBER,
-            ds_offset,
-        ))
-        .citing(&rules::SECTION_LENGTH));
+        .refused_at(
+            &rules::SECTION_LENGTH,
+            FieldglassErrorLocation::section(DS_SECTION_NUMBER, ds_offset),
+        ));
     }
     // A §7 that runs over the `7777` ends inside §8. The decode reads it as
     // it says, end marker and all, so the oddity is reported, not repaired.
