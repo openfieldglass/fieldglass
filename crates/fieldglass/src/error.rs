@@ -751,7 +751,8 @@ impl Error {
             }),
             Self::Closed { .. } => Some("open or decode it again".to_string()),
             Self::Busy { .. } => Some(
-                "await the calls, or stop them with abortCalls() and await them, then call again"
+                "await the calls that read it, or stop them with abortCalls() on the handle each \
+                 was made on and await them, then call again"
                     .to_string(),
             ),
             Self::AmbiguousVariable { .. } => {

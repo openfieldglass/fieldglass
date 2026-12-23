@@ -590,8 +590,24 @@ impl<'env> ReadOwn<'env> {
         }
     })";
 
+    /// Reads `[1, reason]`, or `[1, thrown]` when the `reason` getter
+    /// throws, for a call whose own `abort` listener runs: the reason the
+    /// call rejects with is the one read at the abort, as in the browser
+    /// module, and a getter's throw rejects it with the value thrown.
+    const REASON: &'static str = "(function (signal) {
+        try {
+            return [1, signal.reason];
+        } catch (thrown) {
+            return [1, thrown];
+        }
+    })";
+
     fn compile(env: &'env Env) -> napi::Result<Self> {
         env.run_script(Self::SOURCE).map(Self)
+    }
+
+    fn reason(env: &'env Env) -> napi::Result<Self> {
+        env.run_script(Self::REASON).map(Self)
     }
 }
 
@@ -613,9 +629,11 @@ pub(crate) struct CallStop {
 
 /// The abort that stopped a call first.
 enum StoppedBy {
-    /// The call's own signal, with the `[1, reason]` the second pass of
-    /// `abortCalls` read from it ([`ReadOwn`]); `None` from its `abort`
-    /// listener, where the reason is read as the call settles. Either way
+    /// The call's own signal, with the `[1, reason]` read from it at its
+    /// abort, by the second pass of `abortCalls` or by its `abort` listener
+    /// ([`ReadOwn`]); `None` until the listener has kept it, or when the
+    /// listener ran before the call kept its signal, where the reason is
+    /// read as the call settles. Either way
     /// the abort holds: a signal that stops reporting `aborted` afterwards
     /// does not let the call answer (#2342).
     Signal(Option<ObjectRef<false>>),
@@ -646,6 +664,36 @@ impl CallStop {
     fn by_signal(&self) {
         self.by().get_or_insert(StoppedBy::Signal(None));
         self.flag.cancel();
+    }
+
+    /// After [`by_signal`](Self::by_signal), from the signal's own listener:
+    /// its reason, read now and kept, when its abort is the one that stopped
+    /// the call. Read with no lock held; a getter that calls `abortCalls`
+    /// meanwhile finds the signal's abort recorded, which came first.
+    /// Before [`watching`](Self::watching) (an `addEventListener` that calls
+    /// the listener at once) nothing is kept, and the reason is read as the
+    /// call settles.
+    fn keep_reason(&self, env: &Env) -> napi::Result<()> {
+        if !matches!(*self.by(), Some(StoppedBy::Signal(None))) {
+            return Ok(());
+        }
+        let own = self
+            .own()
+            .as_ref()
+            .map(|own| own.get_value(env))
+            .transpose()?;
+        let Some(own) = own else {
+            return Ok(());
+        };
+        let kept = ReadOwn::reason(env)?.0.call((own,).into())?.create_ref()?;
+        let mut by = self.by();
+        if matches!(*by, Some(StoppedBy::Signal(None))) {
+            *by = Some(StoppedBy::Signal(Some(kept)));
+            Ok(())
+        } else {
+            drop(by);
+            kept.unref(env)
+        }
     }
 
     fn own(&self) -> std::sync::MutexGuard<'_, Option<ObjectRef<false>>> {
@@ -733,7 +781,8 @@ impl CallStop {
             By::Handle(signal) => Ok(Some(signal.get_named_property("reason")?)),
             // `[1, reason]`, as [`ReadOwn`] read it.
             By::Kept(read) => Ok(Some(read.get_element::<Unknown>(1)?)),
-            // Its listener ran: aborted, whatever `aborted` says now.
+            // Its listener ran before the call kept its signal: aborted,
+            // whatever `aborted` says now.
             By::Signal => watch.map_or(Ok(None), |watch| watch.reason_now(env).map(Some)),
             By::Nothing => watch.map_or(Ok(None), |watch| watch.reason(env)),
         }
@@ -810,9 +859,9 @@ type EventListenerMethod<'env> =
 impl SignalWatch {
     /// Listen for `signal`'s abort, which stops the call.
     fn listen(env: &Env, signal: Object<'_>, stop: Arc<CallStop>) -> napi::Result<Self> {
-        let listener = env.create_function_from_closure::<(), (), _>("abort", move |_| {
+        let listener = env.create_function_from_closure::<(), (), _>("abort", move |ctx| {
             stop.by_signal();
-            Ok(())
+            stop.keep_reason(ctx.env)
         })?;
         let add: EventListenerMethod<'_> = signal.get_named_property("addEventListener")?;
         add.apply(signal, ("abort", listener).into())?;

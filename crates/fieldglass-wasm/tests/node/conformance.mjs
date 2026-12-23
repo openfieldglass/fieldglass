@@ -1769,9 +1769,12 @@ let combinedCount = 0;
         const onceErr = (await within(read3, 'the call')).err;
         if (onceErr !== 'own') lines.push(`a signal aborted once, read by abortCalls: the call settled with ${String(onceErr)}`);
         let heardListener;
+        let heardReason = 'heard';
         const heard = {
           aborted: false,
-          reason: 'heard',
+          get reason() {
+            return heardReason;
+          },
           addEventListener: (_, l) => (heardListener = l),
           removeEventListener() {},
         };
@@ -1779,6 +1782,7 @@ let combinedCount = 0;
         heard.aborted = true;
         heardListener();
         heard.aborted = false;
+        heardReason = 'later';
         const heardErr = (await within(heardCall, 'the call')).err;
         if (heardErr !== 'heard') lines.push(`a signal heard aborting, then not: the call settled with ${String(heardErr)}`);
         let ownListener;

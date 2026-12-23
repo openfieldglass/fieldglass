@@ -174,6 +174,37 @@ cases[process.env.FG_CASE]()
   });
 `;
 
+/** #2329 with one libuv thread, which a slow map on another handle holds: a
+ *  call on the ICON handle waits for it, queued and not started, and
+ *  `attachGrid` must still be busy. Prints what each step gave as JSON. */
+const QUEUED_CHILD = String.raw`
+const fs = require("fs");
+const native = require(process.env.FG_ADDON);
+const fixture = (name) => fs.readFileSync(process.env.FG_FIXTURES + "/" + name);
+const code = (f) => {
+  try {
+    f();
+    return "ok";
+  } catch (e) {
+    return e.code;
+  }
+};
+(async () => {
+  const blocker = native.open(fs.readFileSync(process.env.FG_NBM));
+  const icon = native.open(fixture("icon_d2_t_2m.grib2"));
+  const holding = blocker.renderGridAsync(0, { projection: "mollweide", resampling: "bilinear", orientation: "north_up" });
+  const queued = icon.decodeAsync(0);
+  const seen = { queued: code(() => icon.attachGrid(fixture("icon_d2_clat.grib2"))) };
+  await holding;
+  await queued;
+  seen.after = code(() => icon.attachGrid(fixture("icon_d2_clat.grib2")));
+  process.stdout.write(JSON.stringify(seen));
+})().catch((e) => {
+  process.stderr.write(String(e && e.stack));
+  process.exitCode = 1;
+});
+`;
+
 /** Run one of `REENTRY_CHILD`'s cases on the addon in a child process, and
  *  what it printed. A deadlock holds the host's thread, where no timer of a
  *  test's own can fire, so the child is killed after `timeoutMs` and the
@@ -878,6 +909,29 @@ suite("The *Async methods on the real addon (#1085)", function () {
     }
   });
 
+  test("attachGrid throws busy while a call made on the handle waits for a thread, not yet started (#2329)", async () => {
+    const seen = await new Promise<string>((resolve, reject) => {
+      execFile(
+        process.execPath,
+        ["-e", QUEUED_CHILD],
+        {
+          env: {
+            ...process.env,
+            ELECTRON_RUN_AS_NODE: "1",
+            UV_THREADPOOL_SIZE: "1",
+            FG_ADDON: nativeModulePath(),
+            FG_FIXTURES: path.join(EXTENSION, "..", "crates", "fieldglass-grib2", "tests", "fixtures"),
+            FG_NBM: path.join(EXTENSION, "..", "crates", "fieldglass", "tests", "fixtures", "nbm_core_co_apcp.grib2"),
+          },
+          timeout: 60_000,
+          killSignal: "SIGKILL",
+        },
+        (err, stdout, stderr) => (err ? reject(new Error(stderr || err.message)) : resolve(stdout)),
+      );
+    });
+    assert.deepStrictEqual(JSON.parse(seen), { queued: "busy", after: "ok" });
+  });
+
   test("attachGrid throws busy on a handle handed as fileB while the call reads it (#2329)", async () => {
     const native = addon();
     const a = native.open(NBM());
@@ -952,11 +1006,15 @@ suite("The *Async methods on the real addon (#1085)", function () {
       const read = handle.renderGridAsync(0, SLOW, { signal: once });
       handle.abortCalls("handle");
       assert.strictEqual((await outcome(read)).err, "own");
-      // Heard by the call's own listener, then reporting not aborted.
+      // Heard by the call's own listener, then reporting not aborted, with
+      // a reason that changes afterwards: the one read at the abort stands.
       let listener: (() => void) | undefined;
+      let heardReason = "heard";
       const heard = {
         aborted: false,
-        reason: "heard",
+        get reason() {
+          return heardReason;
+        },
         addEventListener: (_: string, l: () => void) => (listener = l),
         removeEventListener: () => {},
       };
@@ -964,6 +1022,7 @@ suite("The *Async methods on the real addon (#1085)", function () {
       heard.aborted = true;
       listener!();
       heard.aborted = false;
+      heardReason = "later";
       assert.strictEqual((await outcome(call)).err, "heard");
     } finally {
       handle.close();
