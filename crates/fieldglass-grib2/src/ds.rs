@@ -822,15 +822,25 @@ fn complex_groups_expand(
     };
     let mut widths = BitReader::new(from(widths_at));
     let mut lengths = BitReader::new(from(lengths_at));
+    // A field of 0 bits is 0 without a call, which is most of the work in a
+    // table that takes no bytes.
+    let read = |reader: &mut BitReader, bits: u8| {
+        if bits == 0 {
+            Ok(0)
+        } else {
+            reader.read_bits(bits)
+        }
+    };
     let mut sum = Some(0usize);
     let mut too_wide = false;
     for g in 0..num_groups {
         if g > 0 {
             fieldglass_core::cancel::check_every(g)?;
         }
-        let (Ok(width), Ok(stored)) =
-            (widths.read_bits(width_bits), lengths.read_bits(length_bits))
-        else {
+        let (Ok(width), Ok(stored)) = (
+            read(&mut widths, width_bits),
+            read(&mut lengths, length_bits),
+        ) else {
             return Ok(false);
         };
         let width = u64::from(layout.width_reference) + u64::from(width);
