@@ -529,6 +529,20 @@ pub trait ObjectSource {
             .map(|(key, range)| ((*key).to_string(), *range))
             .collect()
     }
+
+    /// What the source repaired in the container it reads its objects out
+    /// of, each with the [`Rule`](crate::Rule) it broke (ADR-0022): a ZIP
+    /// archive whose entry names separate folders with `\`, read as `/`.
+    /// A reader over the source lists these before its own findings.
+    ///
+    /// Empty by default, which is the answer for a map or a directory: the
+    /// keys are what the host gave, and nothing was read to find them.
+    ///
+    /// **A wrapper must forward this**, or what the source it wraps
+    /// repaired is not said.
+    fn findings(&self) -> Vec<crate::Finding> {
+        Vec::new()
+    }
 }
 
 /// An [`ObjectSource`] over a map.
@@ -614,6 +628,10 @@ impl<O: ObjectSource + ?Sized> ObjectSource for &O {
 
     fn unfetched_ranges(&self, wanted: &[(&str, ByteRange)]) -> Vec<(String, ByteRange)> {
         (**self).unfetched_ranges(wanted)
+    }
+
+    fn findings(&self) -> Vec<crate::Finding> {
+        (**self).findings()
     }
 }
 

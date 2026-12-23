@@ -281,6 +281,10 @@ impl<O: ObjectSource> ObjectSource for Recording<O> {
     fn unfetched_ranges(&self, wanted: &[(&str, ByteRange)]) -> Vec<(String, ByteRange)> {
         self.inner.unfetched_ranges(wanted)
     }
+
+    fn findings(&self) -> Vec<crate::Finding> {
+        self.inner.findings()
+    }
 }
 
 /// Serves fewer bytes than it was asked for, from an address onward.
