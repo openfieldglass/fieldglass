@@ -3625,6 +3625,52 @@ mod budget_tests {
         assert_eq!(stops(complex_fields(8), 120), []);
     }
 
+    /// A complex field (5.2) of `points` points in one group 0 bits wide,
+    /// whose references take no bits: its §5, from `complex_regular_latlon`'s.
+    fn one_group_complex_drs(points: u32) -> Vec<u8> {
+        let mut drs = complex_fields(1)[160..207].to_vec();
+        drs[5..9].copy_from_slice(&points.to_be_bytes());
+        drs[19] = 0;
+        drs[31..35].copy_from_slice(&1u32.to_be_bytes());
+        drs[35] = 0;
+        drs[36] = 0;
+        drs[37..41].copy_from_slice(&0u32.to_be_bytes());
+        drs[41] = 1;
+        drs[42..46].copy_from_slice(&points.to_be_bytes());
+        drs[46] = 0;
+        drs
+    }
+
+    /// A complex field counts at least at the rows of its grid's list too:
+    /// six fields of one group over a shared §3 of 500 rows of 4 points
+    /// count at 500 each, so a budget of 1,200 stops at the third, as for
+    /// constant fields.
+    #[test]
+    fn a_complex_field_counts_at_least_at_the_rows_of_its_list() {
+        let file = reduced_fields(6, 500, 4, &one_group_complex_drs(2000), &[0, 0, 0, 5, 7]);
+        let reader = Grib2Reader::from_bytes(file.clone()).expect("opens");
+        assert_eq!(super::complex_groups(&reader.messages[5]), Some(1));
+        assert_eq!(
+            reader.decode_message_values(5).expect("decodes").len(),
+            2000
+        );
+        assert_eq!(stops(file.clone(), 1200), [Some(2)]);
+        assert!(Grib2Reader::validate(file).expect("in memory").is_empty());
+    }
+
+    /// A complex field counts at its groups only up to its points: one that
+    /// states 4,000,000,000 groups (§5 octets 32-35) is refused at its
+    /// decode, as more groups than points, and not stopped by the budget.
+    #[test]
+    fn a_complex_field_counts_at_no_more_than_its_points() {
+        let mut file = complex_fields(1);
+        file[191..195].copy_from_slice(&4_000_000_000u32.to_be_bytes());
+        let found = Grib2Reader::validate(file).expect("in memory");
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].severity().name(), "fatal");
+        assert_eq!(found[0].location().message_index, Some(0));
+    }
+
     /// A complex field whose groups do not hold is decoded, for the refusal
     /// its decode gives, and counts at its points, so it is decoded only
     /// when those fit the budget (#2314). Its last group's length (§5 octets
@@ -3657,6 +3703,32 @@ mod budget_tests {
         assert_eq!(stops(file, 530), []);
     }
 
+    /// A complex field refused before its groups are read counts at its
+    /// points, as any refused field does: with §3 stating 495 points (octets
+    /// 7-10), not 31 x 16, it is refused at 496 (and §5's 496 values are
+    /// repaired on open), and the field after it (15 more) is past a budget
+    /// of 500.
+    #[test]
+    fn a_refused_complex_field_counts_at_its_points() {
+        let good = complex_fields(1);
+        let mut bad = good.clone();
+        bad[60..64].copy_from_slice(&495u32.to_be_bytes());
+        let found = Grib2Reader::validate_within([bad, good].concat(), 500).expect("in memory");
+        let at: Vec<(&str, Option<usize>)> = found
+            .iter()
+            .filter(|f| f.rule().id() != "grib2.data.count")
+            .map(|f| (f.rule().id(), f.location().message_index))
+            .collect();
+        assert_eq!(
+            at,
+            [
+                ("grib2.grid.point-count", Some(0)),
+                ("fieldglass.grib2.validation-budget", Some(1))
+            ],
+            "{found:#?}"
+        );
+    }
+
     /// A complex field whose bit map §6 indicator 254 reuses from an earlier
     /// field counts at its points, since its checks unpack a bit map of
     /// every point that it does not pay for: four fields of 496 points in a
@@ -3685,8 +3757,17 @@ mod budget_tests {
     /// reduced lat/lon §3 of `rows` rows of `width` points each, no bit map.
     fn reduced_constant_fields(fields: usize, rows: u32, width: u16) -> Vec<u8> {
         let p = include_bytes!("../tests/fixtures/reduced_latlon_10deg.grib2");
-        // §3 at 37 (its list of 2-octet row widths from octet 73), §4 at 147,
-        // §5 at 181, §6 at 202, §7 at 260.
+        // §5 at 181, §6 at 202.
+        let mut drs = p[181..202].to_vec();
+        drs[5..9].copy_from_slice(&(rows * u32::from(width)).to_be_bytes());
+        drs[19] = 0;
+        reduced_fields(fields, rows, width, &drs, &[0, 0, 0, 5, 7])
+    }
+
+    /// [`reduced_constant_fields`] packed by the §5 `drs` and §7 `ds` given.
+    fn reduced_fields(fields: usize, rows: u32, width: u16, drs: &[u8], ds: &[u8]) -> Vec<u8> {
+        let p = include_bytes!("../tests/fixtures/reduced_latlon_10deg.grib2");
+        // §3 at 37 (its list of 2-octet row widths from octet 73), §4 at 147.
         let points = rows * u32::from(width);
         let mut gds = p[37..109].to_vec();
         gds[0..4].copy_from_slice(&(72 + 2 * rows).to_be_bytes());
@@ -3695,15 +3776,13 @@ mod budget_tests {
         for _ in 0..rows {
             gds.extend_from_slice(&width.to_be_bytes());
         }
-        let mut drs = p[181..202].to_vec();
-        drs[5..9].copy_from_slice(&points.to_be_bytes());
-        drs[19] = 0;
         let mut m = p[..37].to_vec();
         m.extend_from_slice(&gds);
         for _ in 0..fields {
             m.extend_from_slice(&p[147..181]);
-            m.extend_from_slice(&drs);
-            m.extend_from_slice(&[0, 0, 0, 6, 6, 255, 0, 0, 0, 5, 7]);
+            m.extend_from_slice(drs);
+            m.extend_from_slice(&[0, 0, 0, 6, 6, 255]);
+            m.extend_from_slice(ds);
         }
         m.extend_from_slice(b"7777");
         let total = m.len() as u64;

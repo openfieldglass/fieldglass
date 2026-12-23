@@ -767,7 +767,10 @@ fn every_committed_fixture_that_decodes_gives_no_fatal_finding() {
                 continue;
             }
             let bytes = read(&name);
-            let decodes = Grib2Reader::from_bytes(bytes.clone())
+            // A file of one message repeated decodes when its first copy
+            // does: the budget fixtures are eight copies of a field that
+            // fills a gigabyte.
+            let decodes = Grib2Reader::from_bytes(first_of_copies(&bytes).to_vec())
                 .ok()
                 .is_some_and(|r| (0..r.message_count()).all(|i| decodes(&r, i)));
             let found = Grib2Reader::validate(bytes).expect("in memory");
@@ -807,6 +810,23 @@ fn every_committed_fixture_that_decodes_gives_no_fatal_finding() {
         .filter(|f| dirs.iter().any(|d| f.starts_with(&format!("{d}/"))))
         .collect();
     assert_eq!(refused, pinned);
+}
+
+/// The first message of `bytes` when `bytes` is that message repeated, and
+/// otherwise all of `bytes`.
+fn first_of_copies(bytes: &[u8]) -> &[u8] {
+    let Some(len) = bytes
+        .get(8..16)
+        .and_then(|l| usize::try_from(u64::from_be_bytes(l.try_into().ok()?)).ok())
+    else {
+        return bytes;
+    };
+    let copies = bytes.starts_with(b"GRIB")
+        && len > 16
+        && len < bytes.len()
+        && bytes.len().is_multiple_of(len)
+        && bytes.chunks(len).all(|m| m == &bytes[..len]);
+    if copies { &bytes[..len] } else { bytes }
 }
 
 /// The committed fixtures the reader refuses, as the directory walk names
