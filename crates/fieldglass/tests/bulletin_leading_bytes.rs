@@ -464,3 +464,176 @@ fn a_decoy_with_no_whole_message_after_it_or_inside_a_file_is_as_before() {
         }
     }
 }
+
+/// What `validate_grib2` finds in `bytes`, checked to be what a session
+/// opened over them finds once it has decoded every message: the same
+/// findings in the same order, the repair first, and nothing `fatal`.
+fn validates_as_opened(bytes: &[u8]) -> Vec<Finding> {
+    let validated = fieldglass::validate_grib2(bytes.to_vec()).expect("in memory");
+    let session = Session::open(bytes.to_vec()).expect("opens");
+    let options = DecodeOptions::new(Dtype::Auto);
+    for index in 0..session.count() {
+        session.decode(index, &options).expect("decodes");
+    }
+    assert_eq!(validated, session.findings());
+    assert!(
+        validated
+            .iter()
+            .all(|f| f.severity() != fieldglass::Severity::Fatal),
+        "{validated:#?}"
+    );
+    validated
+}
+
+/// `validate_grib2` starts where `open` starts (#2326): after a repair it
+/// reads from the message detection found, so a decoy section 0 among the
+/// skipped bytes is not refused, and the repair is listed first, as
+/// `Session::findings` lists it. The issue's repro is the first file: junk,
+/// a section 0 stating 12 bytes, and a whole message.
+#[test]
+fn validate_grib2_starts_where_detection_found_the_message() {
+    let committed = include_bytes!("fixtures/decoy_then_grib2.grib2");
+    let heading = b"\x01\r\r\n685\r\r\nHTXA50 KWBC 090846\r\r\n";
+    let mut files: Vec<(Vec<u8>, u64)> = [12, u64::from(u32::MAX >> 8), 61]
+        .iter()
+        .map(|&length| {
+            let bad = decoy(b"GRIB", 2, length);
+            let at = (5 + bad.len()) as u64;
+            ([&b"\0junk"[..], &bad, GRIB2].concat(), at)
+        })
+        .collect();
+    let decoys = [decoy(b"GRIB", 1, 9), decoy(b"GRIB", 2, 9)].concat();
+    files.push((
+        [&b"\0junk"[..], &decoys, GRIB2].concat(),
+        (5 + decoys.len()) as u64,
+    ));
+    files.push((
+        [&heading[..], b"\0\0", &decoy(b"GRIB", 2, 12), GRIB2].concat(),
+        31 + 2 + 16,
+    ));
+    files.push((committed.to_vec(), 21));
+    // A repair with no decoy, which validated the same before.
+    files.push(([&b"\0junk"[..], GRIB2].concat(), 5));
+    for (bytes, at) in files {
+        let found = validates_as_opened(&bytes);
+        assert_eq!(found[0].rule(), RULE, "{found:#?}");
+        assert!(found[1..].iter().all(|f| f.rule() != RULE), "{found:#?}");
+        let outside: Vec<_> = found
+            .iter()
+            .filter(|f| f.rule() == "fieldglass.grib2.outside-message")
+            .map(|f| (f.location().byte_offset, f.byte_length()))
+            .collect();
+        assert_eq!(outside, [(Some(0), Some(at))], "{found:#?}");
+    }
+    // The validator's own fixture for bytes outside any message: a heading
+    // out of shape, which detection reads past as a repair, a message, and
+    // three bytes after it. The repair is listed as `open` lists it.
+    let outside =
+        include_bytes!("../../fieldglass-grib2/tests/validator_fixtures/outside_message.grib2");
+    let found = validates_as_opened(outside);
+    let found: Vec<_> = found
+        .iter()
+        .map(|f| (f.rule(), f.location().byte_offset, f.byte_length()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (RULE, Some(0), Some(14)),
+            ("fieldglass.grib2.outside-message", Some(0), Some(14)),
+            ("fieldglass.grib2.outside-message", Some(205), Some(3)),
+        ]
+    );
+}
+
+/// Where detection made no repair, or found another format, `validate_grib2`
+/// reads from byte 0 as before: a file starting with a message and a decoy
+/// after it refuses the decoy, a bulletin's heading is a gap with no repair,
+/// and a GRIB1 message after junk lists no repair, since the bytes it names
+/// were read past to open GRIB1, and this reads GRIB2.
+#[test]
+fn validate_grib2_reads_from_byte_0_where_detection_repaired_nothing_of_grib2() {
+    let inside = [GRIB2, &decoy(b"GRIB", 2, 12), GRIB2].concat();
+    let found = fieldglass::validate_grib2(inside).expect("in memory");
+    assert!(found.iter().all(|f| f.rule() != RULE), "{found:#?}");
+    assert!(
+        found
+            .iter()
+            .any(|f| f.severity() == fieldglass::Severity::Fatal),
+        "{found:#?}"
+    );
+
+    let framed = [
+        &b"\x01\r\r\n685\r\r\nHTXA50 KWBC 090846\r\r\n"[..],
+        GRIB2,
+        b"\r\r\n\x03",
+    ]
+    .concat();
+    assert!(
+        Session::open(framed.clone())
+            .expect("opens")
+            .findings()
+            .iter()
+            .all(|f| f.rule() != RULE)
+    );
+    let found = fieldglass::validate_grib2(framed).expect("in memory");
+    assert!(found.iter().all(|f| f.rule() != RULE), "{found:#?}");
+
+    let grib1 = [&b"\0junk"[..], &decoy(b"GRIB", 2, 12), GRIB1].concat();
+    let opened = Session::open(grib1.clone()).expect("opens as GRIB1");
+    assert_eq!(opened.findings()[0].rule(), RULE);
+    let found = fieldglass::validate_grib2(grib1).expect("in memory");
+    assert!(found.iter().all(|f| f.rule() != RULE), "{found:#?}");
+    assert!(
+        found.iter().any(|f| f.rule() == "grib2.message.length"),
+        "the decoy is read from byte 0: {found:#?}"
+    );
+}
+
+/// A file a session refuses because detection found no container, though
+/// it holds an edition-2 `GRIB` after byte 0, is not clean to the
+/// validator either (#2326): its first finding is a `fatal`
+/// `gts.message.start` refusal of the bytes before that `GRIB`, with the
+/// session's reason. That is a whole message past the first 16 KiB, and a
+/// decoy followed by a message cut short. Bytes with no edition-2 `GRIB`
+/// give no such refusal.
+#[test]
+fn validate_grib2_refuses_what_open_refuses_for_no_container() {
+    let far = [&vec![0u8; 20_000][..], GRIB2].concat();
+    let cut = [
+        &b"\0junk"[..],
+        &decoy(b"GRIB", 2, 12),
+        &GRIB2[..GRIB2.len() - 1],
+    ]
+    .concat();
+    for (bytes, at) in [(far, 20_000), (cut, 5)] {
+        assert_eq!(detect_from_bytes(&bytes), Format::Unknown);
+        let refusal = Session::open(bytes.clone()).expect_err("no container");
+        assert!(
+            refusal
+                .to_string()
+                .contains("the bytes match no container this build knows"),
+            "{refusal}"
+        );
+        let found = fieldglass::validate_grib2(bytes).expect("in memory");
+        let first = &found[0];
+        assert_eq!(first.rule(), RULE, "{found:#?}");
+        assert_eq!(first.severity(), fieldglass::Severity::Fatal);
+        assert_eq!(first.action(), ReaderAction::Refused);
+        assert_eq!(first.location().byte_offset, Some(0));
+        assert_eq!(first.byte_length(), Some(at));
+        assert!(
+            first.message().ends_with(
+                "so a session refuses the file: the bytes match no container this build knows"
+            ),
+            "{first:#?}"
+        );
+        assert!(found[1..].iter().all(|f| f.rule() != RULE), "{found:#?}");
+    }
+    for bytes in [
+        b"plain text, and no message in it".to_vec(),
+        [&b"\0junk"[..], GRIB1].concat(),
+    ] {
+        let found = fieldglass::validate_grib2(bytes).expect("in memory");
+        assert!(found.iter().all(|f| f.rule() != RULE), "{found:#?}");
+    }
+}
