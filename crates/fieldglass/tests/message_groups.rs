@@ -1277,3 +1277,135 @@ fn a_parcel_departure_level_reads_in_hectopascals() {
         [Some(90.0), Some(180.0)]
     );
 }
+
+/// `MessageInfo::display_level` and `display_level_type` (#2328): a level
+/// GRIB2 states in pascals (Code Table 4.5 types 18, 100 and 108) reads in
+/// hectopascals, written out from the codes; every other level, a GRIB1 one
+/// included, is `level` and `level_type` as they are. The listing says the
+/// same, so a host shows core's conversion rather than making its own.
+#[test]
+fn a_level_stated_in_pascals_is_shown_in_hectopascals() {
+    let messages = split(GFS);
+    // Message 8's first surface set to `kind`, its scale factor and value.
+    let surface = |kind: u64, scale: u64, value: u64| {
+        let mut message = messages[8].clone();
+        set2(&mut message, 4, 23, 1, kind);
+        set2(&mut message, 4, 24, 1, scale);
+        set2(&mut message, 4, 25, 4, value);
+        set2(&mut message, 4, 29, 1, 255);
+        set2(&mut message, 4, 30, 1, 255);
+        set2(&mut message, 4, 31, 4, 0xFFFF_FFFF);
+        message
+    };
+    let cases: Vec<(Vec<u8>, [&str; 4])> = vec![
+        // GFS's own isobaric levels, one of them below 1 hPa.
+        (
+            messages[0].clone(),
+            [
+                "100000",
+                "Isobaric surface (Pa)",
+                "1000",
+                "Isobaric surface (hPa)",
+            ],
+        ),
+        (
+            messages[12].clone(),
+            [
+                "4",
+                "Isobaric surface (Pa)",
+                "0.04",
+                "Isobaric surface (hPa)",
+            ],
+        ),
+        // A negative scale factor, sign and magnitude: 850 × 10² Pa.
+        (
+            surface(100, 0x82, 850),
+            [
+                "85000",
+                "Isobaric surface (Pa)",
+                "850",
+                "Isobaric surface (hPa)",
+            ],
+        ),
+        // An isobaric surface with no value is named, in hectopascals too.
+        (
+            surface(100, 0xFF, 0xFFFF_FFFF),
+            [
+                "Isobaric surface (Pa)",
+                "Isobaric surface (Pa)",
+                "Isobaric surface (hPa)",
+                "Isobaric surface (hPa)",
+            ],
+        ),
+        (
+            surface(18, 0, 18_000),
+            [
+                "18000",
+                "Departure level of a mixed layer parcel of air with specified layer depth (Pa)",
+                "180",
+                "Departure level of a mixed layer parcel of air with specified layer depth (hPa)",
+            ],
+        ),
+        (
+            surface(108, 0, 3_000),
+            [
+                "3000",
+                "Level at specified pressure difference from ground (Pa)",
+                "30",
+                "Level at specified pressure difference from ground (hPa)",
+            ],
+        ),
+        // Every other level as it is.
+        (
+            messages[4].clone(),
+            [
+                "2",
+                "Specified height above ground (m)",
+                "2",
+                "Specified height above ground (m)",
+            ],
+        ),
+        (
+            messages[7].clone(),
+            [
+                "Ground or water surface",
+                "Ground or water surface",
+                "Ground or water surface",
+                "Ground or water surface",
+            ],
+        ),
+    ];
+    for (bytes, [level, level_type, shown, shown_type]) in &cases {
+        let session = Session::open(bytes.clone()).expect("the message opens");
+        let info = session.message(0).expect("message 0");
+        let listing = session.message_listing(0).expect("message 0");
+        assert_eq!(info.level.as_deref(), Some(*level));
+        assert_eq!(info.level_type.as_deref(), Some(*level_type));
+        assert_eq!(info.display_level.as_deref(), Some(*shown), "{level}");
+        assert_eq!(
+            info.display_level_type.as_deref(),
+            Some(*shown_type),
+            "{level}"
+        );
+        assert_eq!(listing.display_level, info.display_level);
+        assert_eq!(listing.display_level_type, info.display_level_type);
+    }
+
+    // GRIB1 states pressure in hectopascals already.
+    let session = Session::open(GRIB1_BASE.to_vec()).expect("the GRIB1 file opens");
+    let info = session.message(0).expect("message 0");
+    assert!(info.level_type.is_some());
+    assert_eq!(info.display_level, info.level);
+    assert_eq!(info.display_level_type, info.level_type);
+    let mut isobaric = GRIB1_BASE.to_vec();
+    // PDS octet 10, the level type, and 11-12 its value: 850 hPa.
+    set1(&mut isobaric, 10, 1, 100);
+    set1(&mut isobaric, 11, 2, 850);
+    let info = Session::open(isobaric)
+        .expect("the GRIB1 file opens")
+        .message(0)
+        .expect("message 0");
+    assert_eq!(info.display_level.as_deref(), Some("850"));
+    assert_eq!(info.display_level, info.level);
+    assert_eq!(info.display_level_type, info.level_type);
+}

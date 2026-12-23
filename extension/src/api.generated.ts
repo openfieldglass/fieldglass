@@ -1922,9 +1922,11 @@ export interface GroupValue {
    * The value as a number, where it has one: the member's number; the
    * hours from the reference time to where the forecast ends (an
    * instant's lead, a statistic's end); for a level, GRIB2's first
-   * surface in the unit its label states (hectopascals on a pressure
-   * level and on a pressure difference from the ground), and GRIB1's
-   * level as eccodes' `level` reads it, a layer's first octet. `None`
+   * surface in the unit its label states, so in hectopascals on each
+   * type Code Table 4.5 states in pascals (a mixed-layer parcel's
+   * departure level, type 18, an isobaric surface, 100, and a
+   * pressure difference from the ground, 108), and GRIB1's level as
+   * eccodes' `level` reads it, a layer's first octet. `None`
    * for a reference time, a forecast whose end is not a whole number
    * of seconds from the reference time (a step in months), and a
    * level with no value.
@@ -3369,6 +3371,38 @@ export interface MessageInfo {
    */
   derivedForecast?: string | null;
   /**
+   * `level` as a host shows it, in the unit
+   * `display_level_type` names (#2328). A
+   * GRIB2 level that Code Table 4.5 states in pascals reads in
+   * hectopascals: a mixed-layer parcel's departure level (type 18), an
+   * isobaric surface (100) and a pressure difference from the ground
+   * (108). So `"850"` for an isobaric surface at 85000 Pa, `"180"` for
+   * a pressure difference of 18000 Pa, and `"0.07"` for 7 Pa, written
+   * out from the message's codes as `level` is, with no binary
+   * rounding. Such a surface with no value is named, as in `level`,
+   * with the unit in its name in hectopascals. Every other level is
+   * `level` unchanged, a GRIB1 one included, since GRIB1 states
+   * pressure in hectopascals. `None` exactly when `level` is.
+   *
+   * Added in 0.7.0, after `MessageInfo` shipped, and a host passes a
+   * `MessageInfo` back to `verifyMessage`: so the key may be absent on
+   * the way in, and the declarations make it optional, as with
+   * `originating_centre_code`. Every
+   * `MessageInfo` this version returns carries it.
+   */
+  displayLevel?: string | null;
+  /**
+   * `level_type` in the unit
+   * `display_level` states (#2328): for the
+   * three GRIB2 types stated in pascals, its `(Pa)` reads `(hPa)`, so
+   * `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`. Every
+   * other level type is `level_type` unchanged. `None` exactly when
+   * `level_type` is.
+   *
+   * Added in 0.7.0, as `display_level`.
+   */
+  displayLevelType?: string | null;
+  /**
    * Which field of its message this entry is, counting from 1, as the
    * `k` of a wgrib2 sidecar's `N.k` counts it (#1840).
    *
@@ -3547,6 +3581,14 @@ export interface MessageListing {
    * As `MessageInfo::level_type`.
    */
   levelType: string | null;
+  /**
+   * As `MessageInfo::display_level`. Added in 0.7.0.
+   */
+  displayLevel: string | null;
+  /**
+   * As `MessageInfo::display_level_type`. Added in 0.7.0.
+   */
+  displayLevelType: string | null;
   /**
    * As `MessageInfo::reference_time`.
    */

@@ -184,9 +184,11 @@ api_type! {
         /// The value as a number, where it has one: the member's number; the
         /// hours from the reference time to where the forecast ends (an
         /// instant's lead, a statistic's end); for a level, GRIB2's first
-        /// surface in the unit its label states (hectopascals on a pressure
-        /// level and on a pressure difference from the ground), and GRIB1's
-        /// level as eccodes' `level` reads it, a layer's first octet. `None`
+        /// surface in the unit its label states, so in hectopascals on each
+        /// type Code Table 4.5 states in pascals (a mixed-layer parcel's
+        /// departure level, type 18, an isobaric surface, 100, and a
+        /// pressure difference from the ground, 108), and GRIB1's level as
+        /// eccodes' `level` reads it, a layer's first octet. `None`
         /// for a reference time, a forecast whose end is not a whole number
         /// of seconds from the reference time (a step in months), and a
         /// level with no value.
@@ -262,7 +264,7 @@ mod rule {
 
     #[cfg(feature = "grib2")]
     use super::super::in_hectopascals;
-    use super::super::{LevelCodes, Reader, level_label_of};
+    use super::super::{LevelCodes, Reader, hectopascal_name, level_label_of};
     use super::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, HashMap, MessageGroup};
     use crate::api::MessageFingerprint;
     use crate::session::Session;
@@ -394,8 +396,8 @@ mod rule {
     #[derive(Default)]
     struct Describe {
         pressure: bool,
-        /// A GRIB2 pressure level or pressure difference from the ground,
-        /// whose values read in hectopascals.
+        /// A GRIB2 level of a type Code Table 4.5 states in pascals, whose
+        /// values read in hectopascals.
         hectopascals: bool,
         statistic: Option<String>,
         qualifiers: Vec<String>,
@@ -676,8 +678,8 @@ mod rule {
             Reader::Grib2(r) => {
                 let msg = &r.messages()[index];
                 let common = msg.pds().common();
-                // A pressure level's number, and a pressure difference from
-                // the ground's, is in hectopascals, as its label.
+                // A level stated in pascals has its number in hectopascals,
+                // as its label.
                 let level_number = common.and_then(|c| {
                     let first = &c.first_surface;
                     if fieldglass_grib2::is_named_surface(first.surface_type) {
@@ -884,11 +886,10 @@ mod rule {
         if let Some(level) = level_fixed {
             label.push(level);
         } else if let Some(kind) = &level_type {
-            // The values of a GRIB2 pressure level, or of a pressure
-            // difference from the ground, read in hectopascals, so the level
-            // type does too.
+            // The values of a GRIB2 level stated in pascals read in
+            // hectopascals, so the level type does too.
             label.push(if group.describe.hectopascals {
-                kind.replace("(Pa)", "(hPa)")
+                hectopascal_name(kind)
             } else {
                 kind.clone()
             });

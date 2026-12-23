@@ -7007,6 +7007,9 @@ fn grib1_message(reader: &fieldglass_grib1::Grib1Reader<Bytes>, index: usize) ->
         units,
         level: fieldglass_grib1::level_value_str(msg.pds()),
         level_type: Some(fieldglass_grib1::level_type_str(msg.pds())),
+        // GRIB1 states pressure in hectopascals already (#2328).
+        display_level: fieldglass_grib1::level_value_str(msg.pds()),
+        display_level_type: Some(fieldglass_grib1::level_type_str(msg.pds())),
         reference_time: fieldglass_grib1::reference_time(msg.pds()),
         // With N, so a statistic over one product reads as that product
         // (#1623).
@@ -7280,6 +7283,42 @@ pub(super) fn in_hectopascals(kind: u8) -> bool {
     matches!(kind, 18 | 100 | 108)
 }
 
+/// A level type's name in hectopascals: `Isobaric surface (Pa)` reads
+/// `Isobaric surface (hPa)`. For the types [`in_hectopascals`] answers, whose
+/// values are shown in hectopascals, so the name says the unit they are in.
+#[cfg(any(feature = "grib1", feature = "grib2"))]
+pub(super) fn hectopascal_name(name: &str) -> String {
+    name.replace("(Pa)", "(hPa)")
+}
+
+/// [`MessageInfo::display_level`] and [`MessageInfo::display_level_type`] of
+/// a GRIB2 message whose [`MessageInfo::level`] and
+/// [`MessageInfo::level_type`] are `level` and `level_type` (#2328): the two
+/// in hectopascals where [`in_hectopascals`] says its first surface is shown
+/// so, and as they are otherwise.
+#[cfg(feature = "grib2")]
+fn grib2_display_level(
+    common: &fieldglass_grib2::HorizontalProductCommon,
+    level: Option<&str>,
+    level_type: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let first = &common.first_surface;
+    if !in_hectopascals(first.surface_type) {
+        return (level.map(str::to_string), level_type.map(str::to_string));
+    }
+    let display_level = match (level, first.scaled_value, first.scale_factor) {
+        (None, ..) => None,
+        // The value `level` writes out, two places further on: Pa to hPa.
+        (Some(_), Some(value), Some(scale)) => Some(fieldglass_grib2::scaled_value_text(
+            value,
+            i32::from(scale) + 2,
+        )),
+        // No value: `level` is the surface's name.
+        (Some(name), ..) => Some(hectopascal_name(name)),
+    };
+    (display_level, level_type.map(hectopascal_name))
+}
+
 /// One GRIB2 surface as [`level_label`] words it, its value in the decimals
 /// its codes give it, as the message list prints a level.
 #[cfg(feature = "grib2")]
@@ -7294,11 +7333,9 @@ fn surface_label((kind, value): Surface) -> String {
         // Pa to hPa (#2309): no level reads in pascals.
         (100, Some((v, scale))) => format!("{} hPa", decimal(v, scale + 2)),
         (108, Some((v, scale))) => format!("{} hPa above ground", decimal(v, scale + 2)),
-        (18, Some((v, scale))) => format!(
-            "{} {}",
-            decimal(v, scale + 2),
-            name().replace("(Pa)", "(hPa)")
-        ),
+        (18, Some((v, scale))) => {
+            format!("{} {}", decimal(v, scale + 2), hectopascal_name(&name()))
+        }
         (103, Some((v, scale))) => format!("{} m above ground", decimal(v, scale)),
         (102, Some((v, scale))) => format!("{} m above sea level", decimal(v, scale)),
         (_, Some((v, scale))) => format!("{} {}", decimal(v, scale), name()),
@@ -7556,6 +7593,10 @@ fn grib2_message(
         ),
         None => (None, None),
     };
+    let (display_level, display_level_type) = match common {
+        Some(c) => grib2_display_level(c, level.as_deref(), level_type.as_deref()),
+        None => (None, None),
+    };
     let grid = match (unstructured, unstructured::identity(msg.gds())) {
         // The placement says where the grid is, but the message list carries
         // no coordinate array: a D2 grid's is 2 × 542,040 numbers, which no
@@ -7611,6 +7652,8 @@ fn grib2_message(
         units,
         level,
         level_type,
+        display_level,
+        display_level_type,
         reference_time: msg.ids().reference_time_iso8601(),
         // A statistic shows its window, not its start (#1566).
         forecast: fieldglass_grib2::product_forecast_display(msg.pds()),

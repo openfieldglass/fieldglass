@@ -1465,6 +1465,38 @@ api_type! {
         /// share a surface at different values. `None` for a GRIB2 product
         /// template that carries no surface.
         pub level_type: Option<String>,
+        /// [`level`](Self::level) as a host shows it, in the unit
+        /// [`display_level_type`](Self::display_level_type) names (#2328). A
+        /// GRIB2 level that Code Table 4.5 states in pascals reads in
+        /// hectopascals: a mixed-layer parcel's departure level (type 18), an
+        /// isobaric surface (100) and a pressure difference from the ground
+        /// (108). So `"850"` for an isobaric surface at 85000 Pa, `"180"` for
+        /// a pressure difference of 18000 Pa, and `"0.07"` for 7 Pa, written
+        /// out from the message's codes as `level` is, with no binary
+        /// rounding. Such a surface with no value is named, as in `level`,
+        /// with the unit in its name in hectopascals. Every other level is
+        /// `level` unchanged, a GRIB1 one included, since GRIB1 states
+        /// pressure in hectopascals. `None` exactly when `level` is.
+        ///
+        /// Added in 0.7.0, after `MessageInfo` shipped, and a host passes a
+        /// `MessageInfo` back to `verifyMessage`: so the key may be absent on
+        /// the way in, and the declarations make it optional, as with
+        /// [`originating_centre_code`](Self::originating_centre_code). Every
+        /// `MessageInfo` this version returns carries it.
+        #[serde(default)]
+        #[cfg_attr(feature = "schema", schemars(extend("x-fieldglass-added-in" = "0.7.0")))]
+        pub display_level: Option<String>,
+        /// [`level_type`](Self::level_type) in the unit
+        /// [`display_level`](Self::display_level) states (#2328): for the
+        /// three GRIB2 types stated in pascals, its `(Pa)` reads `(hPa)`, so
+        /// `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`. Every
+        /// other level type is `level_type` unchanged. `None` exactly when
+        /// `level_type` is.
+        ///
+        /// Added in 0.7.0, as [`display_level`](Self::display_level).
+        #[serde(default)]
+        #[cfg_attr(feature = "schema", schemars(extend("x-fieldglass-added-in" = "0.7.0")))]
+        pub display_level_type: Option<String>,
         /// Reference (analysis) time as RFC 3339. Every GRIB message states
         /// one, in its §1 (GRIB2) or PDS (GRIB1).
         pub reference_time: String,
@@ -1882,6 +1914,10 @@ api_type! {
         pub level: Option<String>,
         /// As [`MessageInfo::level_type`].
         pub level_type: Option<String>,
+        /// As [`MessageInfo::display_level`]. Added in 0.7.0.
+        pub display_level: Option<String>,
+        /// As [`MessageInfo::display_level_type`]. Added in 0.7.0.
+        pub display_level_type: Option<String>,
         /// As [`MessageInfo::reference_time`].
         pub reference_time: String,
         /// As [`MessageInfo::forecast`].
@@ -3045,6 +3081,8 @@ impl From<MessageInfo> for MessageListing {
             units,
             level,
             level_type,
+            display_level,
+            display_level_type,
             reference_time,
             forecast,
             packing,
@@ -3079,6 +3117,8 @@ impl From<MessageInfo> for MessageListing {
             units,
             level,
             level_type,
+            display_level,
+            display_level_type,
             reference_time,
             forecast,
             packing,
