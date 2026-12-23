@@ -71,9 +71,12 @@ pub(crate) fn decode(body: &[u8], length_size: u8) -> Result<Dataspace, Fieldgla
                         "HDF5 null dataspace (class 2) is not read".into(),
                     ));
                 }
+                // HDF5 file format specification 4.0, IV.A.3.b: the classes
+                // are 0 to 2. Any other is damage, not a class this build
+                // declines (#2340).
                 other => {
                     return Err(FieldglassError::Parse(format!(
-                        "unsupported dataspace class {other}"
+                        "HDF5 dataspace class {other} is not one the format defines (0 to 2)"
                     )));
                 }
             }
@@ -210,7 +213,11 @@ mod tests {
             "{err:?}"
         );
         let err = decode(&[2u8, 0, 0x00, 3], 8).unwrap_err();
-        assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
+        assert!(
+            matches!(&err, FieldglassError::Parse(m)
+                if m == "HDF5 dataspace class 3 is not one the format defines (0 to 2)"),
+            "{err:?}"
+        );
     }
 
     /// A scalar or null dataspace that states a rank is damage, whatever

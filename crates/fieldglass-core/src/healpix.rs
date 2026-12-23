@@ -52,6 +52,8 @@ const JPLL: [u64; 12] = [1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7];
 /// headroom in `u64` and is still some six orders above any published grid —
 /// ECMWF's HEALPix open data is Nside 1024 — so the only messages this turns
 /// away are malformed.
+///
+/// The limit may rise in a later release, never fall.
 pub const MAX_NSIDE: u32 = 1 << 24;
 
 /// Total pixels on a HEALPix sphere of this `nside`. Zero for `nside = 0`,

@@ -339,8 +339,13 @@ fn geotiff_checks_once_a_tile_or_strip() {
     assert_eq!(slice(&session, &path, "band_data"), 4);
 }
 
-/// Every object of a fixture store, by its key from the store's root.
+/// Every object of a fixture store.
 fn store(name: &str) -> MemoryObjects {
+    MemoryObjects::from_iter(store_objects(name))
+}
+
+/// Every object of a fixture store, by its key from the store's root.
+fn store_objects(name: &str) -> Vec<(String, Vec<u8>)> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -364,7 +369,7 @@ fn store(name: &str) -> MemoryObjects {
     );
     let mut out = Vec::new();
     walk(Path::new(&root), Path::new(&root), &mut out);
-    MemoryObjects::from_iter(out)
+    out
 }
 
 #[test]
@@ -546,4 +551,241 @@ fn a_canceled_icon_placement_is_not_kept() {
         let field = decode(&session).expect("decodes after");
         assert_eq!(field.georef.placement, Placement::Placed, "at check {k}");
     }
+}
+
+/// How many checks `work` passes before it answers as it does uncanceled
+/// (#2337). Under a flag set at each check before then it fails as
+/// `canceled`, and at the first check it does not reach it gives the
+/// uncanceled answer, errors included: never an answer with a read left out
+/// because it was canceled. Every `k` is tried, as a flag set at a check the
+/// work does not reach is never set.
+fn whole_or_canceled<T: std::fmt::Debug>(what: &str, work: impl Fn() -> Result<T, Error>) -> usize {
+    let whole = format!("{:?}", work());
+    for k in 0..10_000 {
+        match cancel::scope(&CancelFlag::after_checks(k), &work) {
+            Err(e) if e.code() == "canceled" => {}
+            other => {
+                assert_eq!(
+                    format!("{other:?}"),
+                    whole,
+                    "{what}: under a flag set at check {k}"
+                );
+                return k;
+            }
+        }
+    }
+    panic!("{what}: canceled at every one of 10000 checks");
+}
+
+/// The index of the variable `name` in `session`'s list.
+fn variable_index(session: &Session, name: &str) -> u32 {
+    session
+        .variables()
+        .iter()
+        .find(|v| v.name == name)
+        .unwrap_or_else(|| panic!("no variable {name}"))
+        .index
+}
+
+/// An axis's coordinates are read under the call's flag, and a canceled read
+/// fails the call rather than come back as an axis without coordinates
+/// (#2337). `latitude` is one chunk of `window_v3`, so one check.
+#[test]
+fn a_canceled_read_of_axis_values_fails_as_canceled() {
+    let session = Session::open_store(store("window_v3")).unwrap();
+    let t2m = variable_index(&session, "t2m");
+    let axis = session.axis_values(t2m, 1).expect("latitudes");
+    assert!(axis.coordinates.is_some(), "{axis:?}");
+    let n = whole_or_canceled("axis_values latitude", || session.axis_values(t2m, 1));
+    assert_eq!(n, 1, "the coordinate's one chunk");
+}
+
+/// The same for a line's coordinates, read after its values (#2337): the
+/// line of three times crosses three chunks of `t2m`, then the one chunk of
+/// `time`.
+#[test]
+fn a_canceled_read_of_a_lines_coordinates_fails_as_canceled() {
+    let session = Session::open_store(store("window_v3")).unwrap();
+    let t2m = variable_index(&session, "t2m");
+    let at = Selection::new()
+        .with_index("latitude", 0)
+        .with_index("longitude", 0);
+    let line = || session.decode_line(t2m, 0, &at, &DecodeOptions::default());
+    let whole = line().expect("the line");
+    assert!(whole.coordinates.is_some(), "{whole:?}");
+    let n = whole_or_canceled("decode_line along time", line);
+    assert!(n > 1, "the line's values, then its coordinate: {n}");
+}
+
+/// A Zarr v2 store of 2 × 2 fields `u` and `v` over `lat` and `lon`, `u` held
+/// at a height of 10 m and `v` at 850 hPa, each a 0-D array its
+/// `coordinates` names.
+fn held_store() -> MemoryObjects {
+    let array = |shape: &str| {
+        format!(
+            r#"{{"zarr_format":2,"shape":{shape},"chunks":{shape},"dtype":"<f8","compressor":null,"fill_value":null,"order":"C","filters":null}}"#
+        )
+        .into_bytes()
+    };
+    let f64s = |v: &[f64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let attrs = |json: serde_json::Value| json.to_string().into_bytes();
+    let mut objects = vec![(".zgroup".to_string(), br#"{"zarr_format":2}"#.to_vec())];
+    for (name, units, values) in [
+        ("lat", "degrees_north", [10.0, 20.0]),
+        ("lon", "degrees_east", [30.0, 40.0]),
+    ] {
+        objects.push((format!("{name}/.zarray"), array("[2]")));
+        objects.push((
+            format!("{name}/.zattrs"),
+            attrs(serde_json::json!({ "_ARRAY_DIMENSIONS": [name], "units": units })),
+        ));
+        objects.push((format!("{name}/0"), f64s(&values)));
+    }
+    for (name, value, units, standard_name) in [
+        ("height", 10.0, "m", "height"),
+        ("plev", 85_000.0, "Pa", "air_pressure"),
+    ] {
+        objects.push((format!("{name}/.zarray"), array("[]")));
+        objects.push((
+            format!("{name}/.zattrs"),
+            attrs(serde_json::json!({
+                "_ARRAY_DIMENSIONS": [], "units": units, "standard_name": standard_name,
+                "positive": "up"
+            })),
+        ));
+        objects.push((format!("{name}/0"), f64s(&[value])));
+    }
+    for (name, held) in [("u", "height"), ("v", "plev")] {
+        objects.push((format!("{name}/.zarray"), array("[2,2]")));
+        objects.push((
+            format!("{name}/.zattrs"),
+            attrs(serde_json::json!({ "_ARRAY_DIMENSIONS": ["lat", "lon"], "coordinates": held })),
+        ));
+        objects.push((format!("{name}/0.0"), f64s(&[1.0; 4])));
+    }
+    MemoryObjects::from_iter(objects)
+}
+
+/// The coordinates a variable is held at are read under the call's flag
+/// (#2337): a canceled read fails the call, where it was a coordinate the
+/// variable is not held at, and the two levels went unsaid.
+#[test]
+fn a_canceled_read_of_a_held_coordinate_fails_as_canceled() {
+    let session = Session::open_store(held_store()).unwrap();
+    let (u, v) = (variable_index(&session, "u"), variable_index(&session, "v"));
+    let mismatch = session.vector_mismatch(u, v).expect("answers");
+    assert_eq!(
+        mismatch.level,
+        Some(["10 m".to_string(), "85000 Pa".to_string()])
+    );
+    let n = whole_or_canceled("vector_mismatch u v", || session.vector_mismatch(u, v));
+    assert_eq!(n, 2, "one chunk of `height`, one of `plev`");
+}
+
+/// The variable list returns no error, so it reads no cancel flag, and its
+/// notes are whole under one that is set at its first check (#2337). Before,
+/// a canceled read of a coordinate left out the note that names its values
+/// (`netcdf_values_no_degrees.nc`) or the chunk the store never wrote
+/// (`window_s2n_v3`).
+#[test]
+fn the_variable_list_is_never_canceled() {
+    let netcdf = Session::open(fixture(
+        "fieldglass-netcdf/tests/fixtures/netcdf_values_no_degrees.nc",
+    ))
+    .unwrap();
+    let zarr = Session::open_store(store("window_s2n_v3")).unwrap();
+    for (what, session) in [("netcdf", &netcdf), ("zarr", &zarr)] {
+        let whole = session.variables();
+        assert!(
+            whole
+                .iter()
+                .any(|v| v.not_placed.is_some() || v.coordinates_not_written.is_some()),
+            "{what}: a note to lose"
+        );
+        let flag = CancelFlag::after_checks(0);
+        let listed = cancel::scope(&flag, || session.variables());
+        assert_eq!(listed, whole, "{what}");
+        assert!(!flag.is_canceled(), "{what}: the flag was never read");
+    }
+}
+
+/// A sharded window's plan reads each touched shard's index, under the
+/// call's flag (#2337): a canceled read fails the plan, where it left the
+/// inner chunks out as if no index were in the store.
+#[test]
+fn a_canceled_read_of_a_shard_index_fails_the_plan() {
+    let session = Session::open_store(store("window_sharded_v3")).unwrap();
+    let t2m = variable_index(&session, "t2m");
+    let request = fieldglass::WindowRequest::new(
+        t2m,
+        1,
+        2,
+        [-90.0, 90.0, 0.0, 360.0],
+        Selection::new().with_index("time", 0),
+    );
+    let plan = session.plan_window(&request).expect("plans");
+    assert!(plan.inner_chunks.is_some(), "{plan:?}");
+    let n = whole_or_canceled("plan_window sharded", || session.plan_window(&request));
+    assert!(n > 2, "the coordinates, then the shard indexes: {n}");
+}
+
+/// A refusal to plan a window is built under the call's flag too: a cancel
+/// while it reads the values it names fails as canceled, rather than refuse
+/// without them (#2337). `bare`'s `y` holds latitudes to 1000 and its `x`
+/// longitudes to 2000, and states neither, so nothing places it and the
+/// refusal reads both to name them.
+#[test]
+fn a_canceled_read_of_a_refusals_values_fails_as_canceled() {
+    let session = Session::open(fixture(
+        "fieldglass-netcdf/tests/fixtures/netcdf_values_no_degrees.nc",
+    ))
+    .unwrap();
+    let bare = variable_index(&session, "bare");
+    let request =
+        fieldglass::WindowRequest::new(bare, 0, 1, [0.0, 10.0, 0.0, 10.0], Selection::new());
+    let err = session.plan_window(&request).expect_err("not placed");
+    assert!(err.to_string().contains("holds latitudes"), "{err}");
+    assert!(err.to_string().contains("holds longitudes"), "{err}");
+    let n = whole_or_canceled("plan_window past the poles", || {
+        session.plan_window(&request)
+    });
+    assert!(n > 0, "{n}");
+}
+
+/// The same for the chunk a refusal blames: a whole `window_v3` without
+/// `latitude/c/0`, whose NaN fill places nothing. The fill is read to blame
+/// the chunk, and a cancel there failed the plan as the placement's decode
+/// error rather than as canceled (#2337).
+#[test]
+fn a_canceled_read_of_a_blamed_chunk_fails_as_canceled() {
+    let without: Vec<(String, Vec<u8>)> = store_objects("window_v3")
+        .into_iter()
+        .filter(|(k, _)| k != "latitude/c/0")
+        .collect();
+    let session = Session::open_store(MemoryObjects::from_iter(without)).unwrap();
+    let t2m = variable_index(&session, "t2m");
+    let request = fieldglass::WindowRequest::new(
+        t2m,
+        1,
+        2,
+        [5.0, 45.0, 50.0, 130.0],
+        Selection::new().with_index("time", 0),
+    );
+    let plan = || session.plan_window(&request).map(|_| ());
+    let decode = || {
+        session
+            .decode_window(&request, &DecodeOptions::default())
+            .map(|_| ())
+    };
+    blamed("plan_window", &plan);
+    blamed("decode_window", &decode);
+}
+
+/// `call` refuses for `latitude/c/0`, and never otherwise under a flag.
+fn blamed(what: &str, call: &dyn Fn() -> Result<(), Error>) {
+    let err = call().expect_err("no latitudes");
+    assert_eq!(err.code(), "unsupported", "{what}: {err}");
+    assert!(err.message().contains(r#""latitude/c/0""#), "{what}: {err}");
+    let n = whole_or_canceled(what, call);
+    assert!(n > 0, "{what}: {n}");
 }

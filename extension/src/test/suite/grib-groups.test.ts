@@ -19,7 +19,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import type { MessageGroup } from "../../native";
-import { type FieldglassEditorProvider, gribInventory, levelInHectopascals } from "../../provider";
+import { type FieldglassEditorProvider, gribInventory, groupsOf } from "../../provider";
 import { NO_VARIABLE_ENTRY, NOTHING_DRAWABLE } from "../../render-panel";
 import { loadNative } from "../../native";
 import {
@@ -42,6 +42,37 @@ const GFS = path.join(CRATES, "fieldglass", "tests", "fixtures", "gfs_1p00_group
 const HRRR = path.join(CRATES, "fieldglass-grib2", "tests", "fixtures", "hrrr_complex_spd_lambert.grib2");
 const NCEP_MEMBERS = path.join(CRATES, "fieldglass-grib1", "tests", "fixtures", "ensemble_member_ncep.grib1");
 const drawnOrRefused = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
+
+/** A row's Details "Level" and "Level type". */
+function levelDetails(r: { details: ReadonlyArray<readonly [string, string, ...unknown[]]> }): [string | undefined, string | undefined] {
+  const d = new Map(r.details.map(([k, v]) => [k, v]));
+  return [d.get("Level"), d.get("Level type")];
+}
+
+/** The offset of a GRIB2 message's section `number`. */
+function section(msg: Buffer, number: number): number {
+  let at = 16;
+  while (msg.toString("ascii", at, at + 4) !== "7777") {
+    if (msg[at + 4] === number) return at;
+    at += msg.readUInt32BE(at);
+  }
+  throw new Error(`no section ${number}`);
+}
+
+/** The GFS fixture's first message on one surface of Code Table 4.5 type
+ *  `kind` at `pa` (§4 octets 23-28), with no second surface (29-34). */
+function onSurface(kind: number, pa: number): Buffer {
+  const first = fs.readFileSync(GFS);
+  const msg = Buffer.from(first.subarray(0, Number(first.readBigUInt64BE(8))));
+  const s4 = section(msg, 4);
+  msg[s4 + 22] = kind;
+  msg[s4 + 23] = 0;
+  msg.writeUInt32BE(pa, s4 + 24);
+  msg[s4 + 28] = 255;
+  msg[s4 + 29] = 255;
+  msg.writeUInt32BE(0xffff_ffff, s4 + 30);
+  return msg;
+}
 
 interface Opened {
   panel: RealPanel;
@@ -900,19 +931,56 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     const h = loadNative()!.open(fs.readFileSync(GFS));
     const listings = [0, 18, 30].map((i) => h.messageListing(i));
     const rows = gribInventory(listings, null).sections[0].rows;
-    const level = (r: (typeof rows)[number]) => {
-      const d = new Map(r.details.map(([k, v]) => [k, v]));
-      return [d.get("Level"), d.get("Level type")];
-    };
-    assert.deepStrictEqual(rows.map(level), [
+    assert.deepStrictEqual(rows.map(levelDetails), [
       ["1000", "Isobaric surface (hPa)"],
       ["1", "Isobaric surface (hPa)"],
       ["Ground or water surface", "Ground or water surface"],
     ]);
-    // A type stays in Pa where its value is not converted, so the two agree.
-    const noValue = { ...listings[0], level: null };
-    assert.deepStrictEqual(levelInHectopascals(noValue), noValue);
-    assert.strictEqual(levelInHectopascals({ ...listings[0], level: "7" }).level, "0.07");
+  });
+
+  test("a parcel's departure level and a pressure difference read in hPa, as the reader shows them (#2328)", () => {
+    const parcel = "Departure level of a mixed layer parcel of air with specified layer depth";
+    const difference = "Level at specified pressure difference from ground";
+    const messages = [onSurface(18, 18_000), onSurface(18, 9_000), onSurface(108, 3_000)];
+    const h = loadNative()!.open(Buffer.concat(messages));
+    const listings = messages.map((_, i) => h.messageListing(i));
+    // The reader states them in pascals, and shows them in hectopascals.
+    assert.deepStrictEqual(listings.map((m) => [m.level, m.displayLevel, m.displayLevelType]), [
+      ["18000", "180", `${parcel} (hPa)`],
+      ["9000", "90", `${parcel} (hPa)`],
+      ["3000", "30", `${difference} (hPa)`],
+    ]);
+    // Without groups, each row's Details.
+    const rows = gribInventory(listings, null).sections[0].rows;
+    assert.deepStrictEqual(rows.map(levelDetails), [
+      ["180", `${parcel} (hPa)`],
+      ["90", `${parcel} (hPa)`],
+      ["30", `${difference} (hPa)`],
+    ]);
+    // With them, the two departure levels are one group, whose Details name
+    // the level type in hPa, as its label does.
+    const grouped = gribInventory(listings, groupsOf(h, listings.length)).sections[0].rows;
+    const parcels = grouped.find((r) => r.group?.messages.length === 2);
+    assert.ok(parcels, grouped.map((r) => r.name).join(" | "));
+    assert.strictEqual(levelDetails(parcels)[1], `${parcel} (hPa)`);
+    assert.ok(!parcels.name.includes("(Pa)"), parcels.name);
+  });
+
+  test("every level the list shows is the reader's own, so the extension converts no unit (#2328)", () => {
+    const native = loadNative()!;
+    let converted = 0;
+    for (const file of [GFS, HRRR, NCEP_MEMBERS]) {
+      const h = native.open(fs.readFileSync(file));
+      const listings = Array.from({ length: h.count() }, (_, i) => h.messageListing(i));
+      const rows = gribInventory(listings, null).sections[0].rows;
+      rows.forEach((r, i) => {
+        const m = listings[i];
+        assert.deepStrictEqual(levelDetails(r), [m.displayLevel ?? "—", m.displayLevelType ?? "—"], `${file} #${i}`);
+        if (m.displayLevel !== m.level) converted += 1;
+      });
+    }
+    // A corpus whose levels are all shown as stated would prove nothing.
+    assert.ok(converted > 0, "at least one level is shown in another unit than it is stated in");
   });
 
   test("a group of one ensemble member keeps its member on the line under its name (#2309)", () => {

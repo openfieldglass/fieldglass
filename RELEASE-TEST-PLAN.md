@@ -2416,6 +2416,25 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `x_and_y_winds_are_drawn_along_a_lambert_grid` checks a calm pair's
   `componentFrame` through the addon.
 
+- **#2328, `MessageInfo.displayLevel` and `displayLevelType`, and
+  `MessageGroup.displayLevelType`.** The extension showed the same hPa levels
+  before, converted by its own copy of the rule, and now shows the reader's.
+  One thing on screen changes: a pressure surface (types 18, 100, 108) whose
+  message states no value used to read "Isobaric surface (Pa)" in a row's
+  Level and Level type, where the old copy left a level with no number alone,
+  and now reads "Isobaric surface (hPa)". No sample has one; each is built
+  by hand. Section 43's "hPa everywhere" check still covers what a reader
+  sees.
+  `a_level_stated_in_pascals_is_shown_in_hectopascals`
+  (`crates/fieldglass/tests/message_groups.rs`) holds the two fields for
+  types 18, 100 and 108, a negative scale factor, a surface with no value and
+  the levels left alone, GRIB1 included, and the conformance suite holds
+  both hosts to them. `a_group_states_its_level_type_as_shown_beside_it_as_stated`
+  holds the group's field. `grib-groups.test.ts` checks a parcel's departure
+  level and a pressure difference in the list's Details, that every level
+  the list shows across three GRIB fixtures is the reader's own, and the
+  message table's Level and Level type cells.
+
 - **#2265, a broken GRIB or BUFR header among the bytes skipped before a
   message no longer stops the reader.** No sample has one: each is built by
   hand, and the extension doesn't show findings yet, so a screen shows only
@@ -2498,6 +2517,15 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   (`crates/fieldglass-netcdf/src/hdf5/dataspace.rs`), and the attribute
   note's wording `an_attribute_whose_dataspace_does_not_parse_is_named`
   (`crates/fieldglass-netcdf/src/hdf5/attribute.rs`).
+
+- **#2340, a NetCDF-4 file that fails on one dataset names it, and HDF5
+  errors for values the format does not define say so.** No sample fails
+  to open this way; the damage is built by rewriting bytes, so the tests
+  open the rewritten file through `Session::open`:
+  `a_dataset_header_that_fails_the_file_names_the_dataset` and
+  `a_dataspace_class_the_format_does_not_define_is_called_so`
+  (`crates/fieldglass/tests/dimensionless_dataspace_rank.rs`) pin the
+  exact text and the error's variable.
 
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass
@@ -3021,6 +3049,15 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   check while two copies of a CLON are compared and during an attach, and
   checks that a canceled build gives back what it counted against the
   file's budget for coordinates that reuse a bitmap.
+
+- **#2337, a canceled array-path call fails as canceled.** No host cancels
+  these calls in a way a user sees: the editor drops a canceled call's
+  answer and the browser module has no cancel. `crates/fieldglass/tests/cancel.rs`
+  sets the flag at every check `axis_values`, `decode_line`,
+  `vector_mismatch`, a sharded `plan_window` and two refused windows pass,
+  and checks each fails as `canceled` until the flag is set past the last,
+  where the answer is the uncanceled one. It also checks `variables()`
+  never reads a set flag and lists the same notes.
 
 - **#2143, a canceled message pick in the GRIB editor.** Pressing Cancel
   while a picked message is being drawn depends on the machine's speed, so a

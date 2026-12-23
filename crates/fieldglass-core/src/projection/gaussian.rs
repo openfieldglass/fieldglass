@@ -367,12 +367,12 @@ impl ReducedRow {
 /// so the answer is the nearest point on the sphere, not an approximation.
 /// A row is one haversine; a pixel usually measures one or two.
 ///
-/// The walk also stops 32 rows out each way, so a pixel measures at most 65
-/// rows (#1781). No standard grid comes near that, so
-/// on them the answer is still the nearest point on the sphere. On a crafted
-/// list whose rows are far shorter than their circles, it is the nearest
-/// point on the rows within reach: still a grid point at least as near as the
-/// one the widened column shows.
+/// The walk also stops a fixed number of rows out each way (today 32, so a
+/// pixel measures at most 65 rows, and a release may change it; #1781). No
+/// standard grid comes near that, so on them the answer is still the nearest
+/// point on the sphere. On a crafted list whose rows are far shorter than
+/// their circles, it is the nearest point on the rows within reach: still a
+/// grid point at least as near as the one the widened column shows.
 ///
 /// A row with no points (the ice caps of a reduced lat/lon wave grid) holds
 /// nothing to be nearest, and its cells are masked. A point whose nearest row
@@ -704,8 +704,9 @@ impl GaussianParams {
     /// refuses the same grids (`Failed to find index for latitude`), and a
     /// reader declines them rather than draw the band from the pole.
     ///
-    /// An `N` above 10,000 is refused whatever the rows: no real grid is that
-    /// fine (O8000 is the finest in use), and the table of latitudes costs time
+    /// An `N` above this reader's limit (today 10,000, which a release may
+    /// change) is refused whatever the rows: no real grid is that fine (O8000
+    /// is the finest in use), and the table of latitudes costs time
     /// quadratic in `N`, which a hostile file would spend when it is opened.
     ///
     /// The returned text is worded for a person and may change; it is an

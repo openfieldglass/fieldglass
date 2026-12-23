@@ -283,7 +283,7 @@ fn a_dataset_shared_by_a_damaged_record_is_damage() {
             .hdf5_metadata()
             .expect_err("damage");
         assert!(
-            matches!(&err, fieldglass_core::FieldglassError::Parse(m) if m.contains(why)),
+            matches!(err.kind(), fieldglass_core::FieldglassError::Parse(m) if m.contains(why)),
             "{err:?}"
         );
     }

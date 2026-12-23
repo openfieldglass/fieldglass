@@ -247,7 +247,7 @@ fn first_block_mask<S: ByteSource + ?Sized>(
                     Ok(Some(0))
                 } else {
                     Err(FieldglassError::Parse(format!(
-                        "unsupported Fixed Array client id {client} (expected 0 or 1)"
+                        "Fixed Array client id {client} is not one the format defines (0 or 1)"
                     )))
                 };
             }
@@ -286,7 +286,7 @@ fn first_block_mask<S: ByteSource + ?Sized>(
                     Ok(Some(0))
                 } else {
                     Err(FieldglassError::Parse(format!(
-                        "unsupported Extensible Array client id {client} (expected 0 or 1)"
+                        "Extensible Array client id {client} is not one the format defines (0 or 1)"
                     )))
                 };
             }
@@ -1430,10 +1430,10 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
     let client_id = h.byte()?;
     if client_id > 1 {
         // Only 0 (unfiltered chunks) and 1 (filtered chunks) are defined for a
-        // dataset-chunk Fixed Array; anything else is malformed or a client type
-        // this reader doesn't handle.
+        // dataset-chunk Fixed Array (HDF5 file format specification 4.0, VII.C); anything
+        // else is damage (#2340).
         return Err(FieldglassError::Parse(format!(
-            "unsupported Fixed Array client id {client_id} (expected 0 or 1)"
+            "Fixed Array client id {client_id} is not one the format defines (0 or 1)"
         )));
     }
     let entry_size = h.byte()? as usize;
@@ -1546,10 +1546,10 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
     let client_id = h.byte()?;
     if client_id > 1 {
         // Only 0 (unfiltered chunks) and 1 (filtered chunks) are defined for a
-        // dataset-chunk Extensible Array; anything else is malformed or a client
-        // type this reader doesn't handle.
+        // dataset-chunk Extensible Array (HDF5 file format specification 4.0, VII.D);
+        // anything else is damage (#2340).
         return Err(FieldglassError::Parse(format!(
-            "unsupported Extensible Array client id {client_id} (expected 0 or 1)"
+            "Extensible Array client id {client_id} is not one the format defines (0 or 1)"
         )));
     }
     let filtered = client_id == 1;
@@ -1766,7 +1766,7 @@ fn collect_v2_btree_chunks<S: ByteSource + ?Sized>(
                 )))
             }
             other => Err(FieldglassError::Parse(format!(
-                "unsupported B-tree v2 type {other} for a chunk index (expected 10 or 11)"
+                "B-tree v2 type {other} is not one the format uses for a chunk index (10 or 11)"
             ))),
         }
     };
@@ -1783,7 +1783,7 @@ fn collect_v2_btree_chunks<S: ByteSource + ?Sized>(
         BTREE_V2_TYPE_CHUNK_FILTERED => true,
         other => {
             return Err(FieldglassError::Parse(format!(
-                "unsupported B-tree v2 type {other} for a chunk index (expected 10 or 11)"
+                "B-tree v2 type {other} is not one the format uses for a chunk index (10 or 11)"
             )));
         }
     };
