@@ -1294,16 +1294,19 @@ fn every_rule_has_a_fixture() {
     assert_eq!(ids, covered);
 }
 
-/// `validate_starting_at` reads from its start (#2326): the committed
-/// decoy file, a 16-byte section 0 stating 12 bytes after 5 of junk, is
-/// refused at the decoy from byte 0, and from byte 21, where its whole
-/// message starts, reads as that message alone does, with the 21 bytes
-/// before it one finding for bytes outside any message.
+/// `validate_starting_at` reads from its start (#2326): 5 bytes of junk, a
+/// 16-byte section 0 stating 12 bytes, and a whole message, as the
+/// `fieldglass` crate's `decoy_then_grib2.grib2` holds them. Built here, so
+/// the test reads only this crate's own fixtures. From byte 0 the decoy is
+/// refused, and from byte 21, where the whole message starts, the file reads
+/// as that message alone does, with the 21 bytes before it one finding for
+/// bytes outside any message.
 #[test]
 fn validate_starting_at_does_not_read_what_is_before_its_start() {
-    let file = read("../fieldglass/tests/fixtures/decoy_then_grib2.grib2");
     let message = read("tests/fixtures/complex_regular_latlon.grib2");
-    assert_eq!(&file[21..], &message[..]);
+    let decoy = [&b"GRIB\0\0\0\x02"[..], &12u64.to_be_bytes()].concat();
+    let file = [&b"\0junk"[..], &decoy, &message].concat();
+    assert_eq!(file.len(), 21 + message.len());
     let at_0 = Grib2Reader::validate(file.clone()).expect("in memory");
     let decoy = one(&at_0, "grib2.message.length");
     assert_eq!(severity(decoy), "fatal");
