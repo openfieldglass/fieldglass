@@ -2080,6 +2080,44 @@ mod tests {
         vec![1u8, 0, 0, 0, 0, 0, 0, 0]
     }
 
+    /// [`Refusal::joins_any_detail`] holds of exactly the refusals that
+    /// [`Refusal::same`] joins whatever their errors say (#2340). Each kind,
+    /// with each error class it is built with, is tried with two different
+    /// texts; the match in `pair` names every variant, so a new one fails to
+    /// build until it is added here.
+    #[test]
+    fn joins_any_detail_is_what_same_joins_regardless_of_text() {
+        type Make = fn(FieldglassError) -> Refusal;
+        fn pair(sample: &Refusal) -> Make {
+            match sample {
+                Refusal::Cap(_) => Refusal::Cap,
+                Refusal::Damaged(_) => Refusal::Damaged,
+                Refusal::Version(_) => Refusal::Version,
+                Refusal::Shared(_) => Refusal::Shared,
+                Refusal::Shape(_) => Refusal::Shape,
+            }
+        }
+        let errors: [fn(&str) -> FieldglassError; 2] = [
+            |m| FieldglassError::Parse(m.into()),
+            |m| FieldglassError::UnsupportedSection(m.into()),
+        ];
+        let samples = [
+            Refusal::Cap(FieldglassError::Parse(String::new())),
+            Refusal::Damaged(FieldglassError::Parse(String::new())),
+            Refusal::Version(FieldglassError::Parse(String::new())),
+            Refusal::Shared(FieldglassError::Parse(String::new())),
+            Refusal::Shape(FieldglassError::Parse(String::new())),
+        ];
+        for sample in &samples {
+            let make = pair(sample);
+            for error in errors {
+                let (a, b) = (make(error("one")), make(error("two")));
+                assert_eq!(a.same(&b), a.joins_any_detail(), "{a:?} and {b:?}");
+                assert_eq!(a.joins_any_detail(), b.joins_any_detail(), "{a:?}");
+            }
+        }
+    }
+
     /// A line that joins damaged attributes whatever their parse errors
     /// gives the error only when it holds one attribute (#2340): for two,
     /// it would give the first one's reason for both. Each kind that joins
