@@ -661,19 +661,17 @@ impl CallStop {
 
     /// `abortCalls` stopped the call, with `signal`'s reason, unless an
     /// abort was recorded first: whether one was not, and this one is. Runs
-    /// no JavaScript.
+    /// no JavaScript. The flag is set first, so a reference napi can't make
+    /// still stops the call's work; without the reason recorded, it then
+    /// fails as `canceled` where the work checks the flag.
     fn record_handle(&self, signal: &Object<'_>) -> napi::Result<bool> {
-        let recorded = {
-            let mut by = self.by();
-            if by.is_some() {
-                false
-            } else {
-                *by = Some(StoppedBy::Handle(signal.create_ref()?));
-                true
-            }
-        };
         self.flag.cancel();
-        Ok(recorded)
+        let mut by = self.by();
+        if by.is_some() {
+            return Ok(false);
+        }
+        *by = Some(StoppedBy::Handle(signal.create_ref()?));
+        Ok(true)
     }
 
     /// After [`record_handle`](Self::record_handle): the call's own signal's
