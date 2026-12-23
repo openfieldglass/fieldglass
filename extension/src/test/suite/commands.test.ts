@@ -505,29 +505,6 @@ suite("Commands, menus, keybindings and settings (#1062)", function () {
     panel.dispose();
   });
 
-  test("Copy Image to Clipboard puts the PNG on the clipboard, and the export line says so", async () => {
-    const panel = await openMap(fixture("regular_latlon_surface.grib2"));
-    // The focus elsewhere, as after a click on the title bar: the map is
-    // still the active editor, but its page has no focus, which the
-    // browser needs to write to the clipboard. The command gives it back.
-    // The side bar this opens is closed again after, as the suites that
-    // measure the panel's layout need the editor's full width.
-    await vscode.commands.executeCommand("workbench.action.focusSideBar");
-    try {
-      assert.ok((await provider()).panelCommands.active(), "the map is still the active editor");
-      assert.strictEqual(await vscode.commands.executeCommand("fieldglass.copyImage"), true);
-      const state = await pollAsync(async () => {
-        const s = await panel.drive([]);
-        return /^(Copied|Image not copied)/.test(s.exportStatus) ? s : undefined;
-      }, "the copy's outcome");
-      assert.strictEqual(state.exportStatus, "Copied the image.");
-      assert.strictEqual(state.exportStatusFailed, false);
-    } finally {
-      await vscode.commands.executeCommand("workbench.action.closeSidebar");
-      panel.dispose();
-    }
-  });
-
   test("Copy Value at Probe copies the reading under the last click, and before one says to click", async () => {
     const panel = await openMap(fixture("regular_latlon_surface.grib2"));
     const before = await recordingToasts(() => vscode.commands.executeCommand<boolean>("fieldglass.copyProbeValue"));
@@ -654,19 +631,134 @@ suite("Commands, menus, keybindings and settings (#1062)", function () {
     }
   });
 
-  test("Copy Image to Clipboard leaves the focus on the control that had it (#2295)", async () => {
+  // Copy Image needs the page to have the focus, which the display gives
+  // or doesn't: Xvfb without a window manager never does, and with one it
+  // can come late (#2343). So what the copy does with the focus is checked
+  // against the page's stand-in clipboard and focus, and one check uses the
+  // real clipboard once the page reports that it has the focus.
+
+  test("Copy Image to Clipboard puts the PNG on the clipboard and leaves the focus on the control that had it (#2295)", async () => {
     // The command reveals the map to give its page the focus, and VS Code
     // can drop the page's focus to its body as that lands, though the page
     // had the focus already.
     const panel = await openMap(fixture("regular_latlon_surface.grib2"));
     await panel.drive([{ id: "drawer-toggle", focus: true }]);
+    await focusOn(panel, "button#drawer-toggle", "the focus on the drawer's button before the copy");
     assert.strictEqual(await vscode.commands.executeCommand("fieldglass.copyImage"), true);
-    const copied = await pollAsync(async () => {
-      const s = await panel.drive([]);
-      return /^(Copied|Image not copied)/.test(s.exportStatus) ? s : undefined;
-    }, "the copy's outcome");
+    const copied = await copyOutcome(panel);
     assert.strictEqual(copied.exportStatus, "Copied the image.");
+    assert.strictEqual(copied.exportStatusFailed, false);
+    assert.ok((copied.copiedImageBytes ?? 0) > 0, "a PNG was put on the clipboard");
     await focusOn(panel, "button#drawer-toggle", "the focus on the drawer's button after the copy");
+    panel.dispose();
+  });
+
+  test("Copy Image copies at once when the page has the focus", async () => {
+    const panel = await openMap(fixture("regular_latlon_surface.grib2"));
+    await panel.clipboard({ op: "install", focused: true });
+    assert.strictEqual(await vscode.commands.executeCommand("fieldglass.copyImage"), true);
+    const copied = await copyOutcome(panel);
+    assert.strictEqual(copied.exportStatus, "Copied the image.");
+    assert.strictEqual(copied.exportStatusFailed, false);
+    const { writes } = await panel.clipboard({ op: "record" });
+    assert.strictEqual(writes.length, 1, "one write");
+    assert.deepStrictEqual(writes[0].types, ["image/png"]);
+    assert.strictEqual(writes[0].focused, true);
+    assert.ok(writes[0].bytes && writes[0].bytes > 0, "a PNG was written");
+    assert.strictEqual(copied.copiedImageBytes, writes[0].bytes, "the size the page reports is the PNG's");
+    panel.dispose();
+  });
+
+  test("Copy Image waits for the focus, and copies once it comes", async () => {
+    const panel = await openMap(fixture("regular_latlon_surface.grib2"));
+    await panel.clipboard({ op: "install", focused: false });
+    assert.strictEqual(await vscode.commands.executeCommand("fieldglass.copyImage"), true);
+    await pollAsync(async () => ((await panel.drive([])).exportStatus === "Copying the image…" ? true : undefined), "the copy to start");
+    // Well inside the wait, nothing is written yet.
+    await panel.pageTimer(300);
+    assert.deepStrictEqual((await panel.clipboard({ op: "record" })).writes, [], "no write before the focus comes");
+    const { focusedAt } = await panel.clipboard({ op: "focus" });
+    // What follows tells a write made as the focus came from one made at
+    // the end of the wait only if the focus came well before that end.
+    assert.ok(focusedAt[0] < COPY_FOCUS_WAIT_MS - 500, `the focus given early in the wait: ${focusedAt[0]} ms`);
+    const copied = await copyOutcome(panel);
+    assert.strictEqual(copied.exportStatus, "Copied the image.");
+    const { writes } = await panel.clipboard({ op: "record" });
+    assert.strictEqual(writes.length, 1, "one write");
+    assert.strictEqual(writes[0].focused, true);
+    assert.ok(writes[0].at >= focusedAt[0], `written once the focus came: ${writes[0].at} ms, focus at ${focusedAt[0]} ms`);
+    assert.ok(writes[0].at < COPY_FOCUS_WAIT_MS, `written as the focus came, not at the end of the wait: ${writes[0].at} ms`);
+    panel.dispose();
+  });
+
+  test("Copy Image says the panel didn't have the focus when it never comes", async () => {
+    const panel = await openMap(fixture("regular_latlon_surface.grib2"));
+    await panel.clipboard({ op: "install", focused: false });
+    assert.strictEqual(await vscode.commands.executeCommand("fieldglass.copyImage"), true);
+    // Tried once at the end of the wait. That wait has run out, so the
+    // focus given as soon as the try is seen is not waited for, and the
+    // refusal is not tried again.
+    const { writes } = await pollAsync(async () => {
+      const r = await panel.clipboard({ op: "record" });
+      return r.writes.length > 0 ? r : undefined;
+    }, "the copy's try");
+    assert.ok(writes[0].at >= COPY_FOCUS_WAIT_MS, `tried at the end of the wait: ${writes[0].at} ms`);
+    await panel.clipboard({ op: "focus" });
+    const refused = await copyOutcome(panel);
+    assert.strictEqual(refused.exportStatus, FOCUS_REFUSAL);
+    assert.strictEqual(refused.exportStatusFailed, true);
+    assert.strictEqual(refused.copiedImageBytes, null, "nothing copied");
+    await panel.pageTimer(300);
+    assert.strictEqual((await panel.clipboard({ op: "record" })).writes.length, 1, "not tried again once the focus came");
+    panel.dispose();
+  });
+
+  test("Copy Image tries once more when the write is refused as the page loses the focus, and it comes back", async () => {
+    // As VS Code can drop the page's focus as the command's reveal lands.
+    const panel = await openMap(fixture("regular_latlon_surface.grib2"));
+    await panel.clipboard({ op: "install", focused: true, blurOnWrite: 1, refocusMs: 200 });
+    assert.strictEqual(await vscode.commands.executeCommand("fieldglass.copyImage"), true);
+    const copied = await copyOutcome(panel);
+    assert.strictEqual(copied.exportStatus, "Copied the image.");
+    assert.strictEqual(copied.exportStatusFailed, false);
+    const { writes, focusedAt } = await panel.clipboard({ op: "record" });
+    assert.deepStrictEqual(writes.map((w) => w.focused), [false, true], "refused, then written");
+    assert.ok(writes[1].at >= focusedAt[0], `tried again once the focus came back: ${writes[1].at} ms, focus at ${focusedAt[0]} ms`);
+    panel.dispose();
+  });
+
+  test("Copy Image tries once more only once, and not when the focus doesn't come back", async () => {
+    const panel = await openMap(fixture("regular_latlon_surface.grib2"));
+    // Refused twice, the focus back after each: tried twice, then the
+    // refusal says why.
+    await panel.clipboard({ op: "install", focused: true, blurOnWrite: 2, refocusMs: 200 });
+    assert.strictEqual(await vscode.commands.executeCommand("fieldglass.copyImage"), true);
+    let refused = await copyOutcome(panel);
+    assert.strictEqual(refused.exportStatus, FOCUS_REFUSAL);
+    assert.strictEqual(refused.exportStatusFailed, true);
+    let record = await panel.clipboard({ op: "record" });
+    assert.strictEqual(record.writes.length, 2, "tried twice, not more");
+    panel.dispose();
+
+    // The focus not back within the wait: tried once.
+    const again = await openMap(fixture("regular_latlon_surface.grib2"));
+    await again.clipboard({ op: "install", focused: true, blurOnWrite: 1 });
+    assert.strictEqual(await vscode.commands.executeCommand("fieldglass.copyImage"), true);
+    refused = await copyOutcome(again);
+    assert.strictEqual(refused.exportStatus, FOCUS_REFUSAL);
+    record = await again.clipboard({ op: "record" });
+    assert.strictEqual(record.writes.length, 1, "tried once");
+    again.dispose();
+  });
+
+  test("Copy Image refused for another reason says it, and doesn't try again", async () => {
+    const panel = await openMap(fixture("regular_latlon_surface.grib2"));
+    await panel.clipboard({ op: "install", focused: true, error: "The clipboard is busy." });
+    assert.strictEqual(await vscode.commands.executeCommand("fieldglass.copyImage"), true);
+    const refused = await copyOutcome(panel);
+    assert.strictEqual(refused.exportStatus, "Image not copied: The clipboard is busy.");
+    assert.strictEqual(refused.exportStatusFailed, true);
+    assert.strictEqual((await panel.clipboard({ op: "record" })).writes.length, 1, "tried once");
     panel.dispose();
   });
 
@@ -871,6 +963,21 @@ async function pageTakesFocus(panel: RealPanel): Promise<PageState> {
     const s = await panel.drive([{ id: "body", focus: true }]);
     return s.docHasFocus ? s : undefined;
   }, "the page to have the focus");
+}
+
+/** How long Copy Image waits for the page to get the focus
+ *  (`COPY_FOCUS_WAIT_MS` in the page's script). */
+const COPY_FOCUS_WAIT_MS = 1500;
+
+/** What the export line says when the copy is refused for the focus. */
+const FOCUS_REFUSAL = "Image not copied: the panel didn't have the focus. Click the map, then copy again.";
+
+/** The page once Copy Image has ended, copied or refused. */
+async function copyOutcome(panel: RealPanel): Promise<PageState> {
+  return pollAsync(async () => {
+    const s = await panel.drive([]);
+    return /^(Copied|Image not copied)/.test(s.exportStatus) ? s : undefined;
+  }, "the copy's outcome");
 }
 
 /** `waitUntil` for a getter that awaits. */

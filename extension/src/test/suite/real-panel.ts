@@ -170,6 +170,8 @@ export interface PageState {
   focused: string | null;
   /** `document.hasFocus()`: false when the window behind the page is not focused. */
   docHasFocus: boolean;
+  /** The size of the PNG Copy Image last put on the clipboard, `null` before one. */
+  copiedImageBytes: number | null;
   projection: string;
   /** Whether the projection `<select>` itself is disabled. */
   projectionDisabled: boolean;
@@ -900,6 +902,15 @@ const DRIVER = `
     const plain = (t) => (t == null ? t : String(t).replace(/\\u00a0/g, ' '));
     let wheelPrevented = null;
     let keyPrevented = null;
+    // The stand-in clipboard and focus, once a test installs them (#2343).
+    let clipboardStandIn = null;
+    // The window getting the focus, as the stand-in has it.
+    const clipboardFocus = () => {
+      const s = clipboardStandIn;
+      s.focused = true;
+      s.focusedAt.push(performance.now() - s.since);
+      window.dispatchEvent(new Event('focus'));
+    };
     // Each change to the status line a screen reader hears (#1059).
     let liveWrites = 0;
     document.addEventListener('DOMContentLoaded', () => {
@@ -1310,6 +1321,7 @@ const DRIVER = `
         controlShown: controlsBy((el) => el.getClientRects().length > 0),
         unavailable: unavailableLine(),
         docHasFocus: document.hasFocus(),
+        copiedImageBytes: document.body.dataset.copiedImageBytes ? Number(document.body.dataset.copiedImageBytes) : null,
         focused: document.activeElement ? describe(document.activeElement) + (document.activeElement.closest('#unavailable') ? ' in #unavailable' : '') : null,
         projection: picker.value,
         projectionDisabled: picker.disabled,
@@ -1881,6 +1893,60 @@ const DRIVER = `
         api.postMessage({ type: 'test:delivered', tag: m.tag });
         return;
       }
+      // A stand-in for the clipboard and for the window's focus (#2343), so
+      // a test checks what Copy Image does with the focus whatever the
+      // display does with it. Xvfb without a window manager never gives
+      // the window the focus, and with one it can come late. From the
+      // first 'install', document.hasFocus() answers the stand-in's focus,
+      // and the window's own focus and blur events stop at the window
+      // before the page hears them; only the stand-in's reach it.
+      // navigator.clipboard.write is refused with NotAllowedError, as the
+      // browser refuses a page without the focus, while the stand-in has
+      // none, and with the error set otherwise. 'install' sets the focus
+      // and starts a fresh record; blurOnWrite takes the focus away at the
+      // next writes, as VS Code can as the panel is revealed, and
+      // refocusMs gives it back that long after each (none if null).
+      // 'focus' gives the focus now. The answer is the record.
+      if (m && m.type === 'test:clipboard') {
+        if (!clipboardStandIn) {
+          const s = { focused: false, writes: [], blurOnWrite: 0, refocusMs: null, error: null, since: 0, focusedAt: [] };
+          clipboardStandIn = s;
+          const stopReal = (e) => { if (e.target === window && e.isTrusted) e.stopImmediatePropagation(); };
+          window.addEventListener('focus', stopReal, true);
+          window.addEventListener('blur', stopReal, true);
+          document.hasFocus = () => s.focused;
+          Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+            write(items) {
+              const w = { at: performance.now() - s.since, focused: null, types: [], bytes: null };
+              s.writes.push(w);
+              for (const item of items) w.types.push(...item.types);
+              if (items[0] && items[0].types.includes('image/png')) {
+                items[0].getType('image/png').then((b) => { w.bytes = b.size; }, () => undefined);
+              }
+              if (s.blurOnWrite > 0) {
+                s.blurOnWrite--;
+                s.focused = false;
+                window.dispatchEvent(new Event('blur'));
+                if (s.refocusMs !== null) setTimeout(clipboardFocus, s.refocusMs);
+              }
+              w.focused = s.focused;
+              if (!s.focused) {
+                return Promise.reject(new DOMException("Failed to execute 'write' on 'Clipboard': Document is not focused.", 'NotAllowedError'));
+              }
+              return s.error ? Promise.reject(new Error(s.error)) : Promise.resolve();
+            },
+          } });
+        }
+        const s = clipboardStandIn;
+        if (m.op === 'install') {
+          Object.assign(s, { focused: !!m.focused, writes: [], blurOnWrite: m.blurOnWrite || 0,
+            refocusMs: m.refocusMs ?? null, error: m.error ?? null, since: performance.now(), focusedAt: [] });
+        } else if (m.op === 'focus') clipboardFocus();
+        api.postMessage({ type: 'test:clipboard', tag: m.tag, record: {
+          focused: s.focused, writes: s.writes.map((w) => Object.assign({}, w)), focusedAt: s.focusedAt.slice(),
+        } });
+        return;
+      }
       if (m && m.type === 'test:perturb') {
         const done = perturb(m.skip, m.values);
         api.postMessage({ type: 'test:perturbed', tag: m.tag, moved: done.moved, stuck: done.stuck, unknown: done.unknown });
@@ -2075,6 +2141,39 @@ export interface Pointed {
   rect: [number, number, number, number];
 }
 
+/** What a test asks of the page's stand-in clipboard (`RealPanel.clipboard`). */
+export type ClipboardStandInOp =
+  | {
+      op: "install";
+      /** What `document.hasFocus()` answers to begin with. */
+      focused: boolean;
+      /** How many of the next writes take the page's focus away as they
+       *  are made, and so are refused, as VS Code can as it reveals the
+       *  panel. */
+      blurOnWrite?: number;
+      /** How long after each such write the focus comes back; never when
+       *  left out. */
+      refocusMs?: number;
+      /** The message a write made with the focus is refused with, as an
+       *  `Error`. Left out, such a write succeeds. */
+      error?: string;
+    }
+  | { op: "focus" }
+  | { op: "record" };
+
+/** What the page's stand-in clipboard saw since it was installed. Times are
+ *  milliseconds since then, by the page's clock. */
+export interface ClipboardStandInRecord {
+  /** What `document.hasFocus()` answers now. */
+  focused: boolean;
+  /** Each write, in order: when, whether the page had the focus as it was
+   *  made (after any `blurOnWrite` took it), the types written, and the
+   *  PNG's size (`null` until read). */
+  writes: { at: number; focused: boolean; types: string[]; bytes: number | null }[];
+  /** Each time the stand-in gave the page the focus. */
+  focusedAt: number[];
+}
+
 export interface RealPanel {
   /** What the page sent the provider, oldest first. */
   received: Msg[];
@@ -2164,6 +2263,12 @@ export interface RealPanel {
   pageTimer(ms: number): Promise<void>;
   /** Fire the page's window resize handler with nothing resized. */
   refit(): Promise<void>;
+  /** The page's stand-in clipboard and window focus (#2343), for a test of
+   *  Copy Image that doesn't depend on the display giving the window the
+   *  focus. `install` puts them in place (once; again starts over) with the
+   *  focus as `focused`; `focus` gives the page the focus now; `record`
+   *  only reads. Resolves to what the stand-in saw. */
+  clipboard(op: ClipboardStandInOp): Promise<ClipboardStandInRecord>;
   /** What the page draws in the current theme (#1056): see \`themeProbe\`. */
   theme(spec: ThemeSpec): Promise<ThemeState>;
   /** Move every enabled control off its value, as a user would. `values`
@@ -2491,6 +2596,15 @@ export async function openReal(
       const mine = ++tag;
       await ask({ type: "test:refit", tag: mine });
       await waitUntil(() => received.find((m) => m.type === "test:refit" && m.tag === mine), `the page's refit ${mine}`);
+    },
+    clipboard: async (op) => {
+      const mine = ++tag;
+      await ask({ type: "test:clipboard", tag: mine, ...op });
+      const reply = await waitUntil(
+        () => received.find((m) => m.type === "test:clipboard" && m.tag === mine),
+        `the page's clipboard record ${mine}`,
+      );
+      return reply.record as ClipboardStandInRecord;
     },
     perturb: async (skip, values) => {
       const mine = ++tag;
