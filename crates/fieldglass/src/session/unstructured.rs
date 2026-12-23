@@ -1392,7 +1392,7 @@ impl Session {
                     },
                 )
             }
-            other => return Err(no_coordinate_format(other)),
+            _ => return Err(no_coordinate_format(&detection)),
         };
         self.keep(staged, &budget)?;
         Ok(attachment)
@@ -2073,14 +2073,17 @@ fn twice(source: &str, axis: UnstructuredAxis, grid: &UnstructuredGrid) -> Error
     }
 }
 
-/// The refusal for coordinates handed over in `format`, which is neither of
-/// the two ADR-0019 D1 reads them from.
-fn no_coordinate_format(format: CoreFormat) -> Error {
-    let what = match format {
+/// The refusal for coordinates handed over in bytes `detection` found to be
+/// neither of the two ADR-0019 D1 reads them from.
+fn no_coordinate_format(detection: &fieldglass_core::Detection) -> Error {
+    let what = match detection.format() {
         CoreFormat::NetCdf => "a NetCDF file, and this build was compiled without the `netcdf` \
                                feature that reads a grid file"
             .to_string(),
-        CoreFormat::Unknown => "no container this build knows".to_string(),
+        CoreFormat::Unknown => match detection.unknown_reason() {
+            Some(why) => format!("no container this build knows; {why}"),
+            None => "no container this build knows".to_string(),
+        },
         CoreFormat::Grib1 => "a GRIB1 file".to_string(),
         other => format!("a {other:?} file"),
     };

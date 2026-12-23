@@ -72256,7 +72256,7 @@
             "template": null,
             "variable": null
           },
-          "message": "the 13 bytes before the GRIB edition 1 message at byte 13 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message",
+          "message": "the 13 bytes before the GRIB edition 1 message at byte 13 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message; among them is a GRIB edition 1 section 0 at byte 5 whose stated length does not end on `7777`",
           "object": null,
           "rule": "gts.message.start",
           "severity": "repaired",
@@ -72587,7 +72587,7 @@
             "template": null,
             "variable": null
           },
-          "message": "the 21 bytes before the GRIB edition 2 message at byte 21 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message",
+          "message": "the 21 bytes before the GRIB edition 2 message at byte 21 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message; among them is a GRIB edition 2 section 0 at byte 5 whose stated length does not end on `7777`",
           "object": null,
           "rule": "gts.message.start",
           "severity": "repaired",
@@ -72793,7 +72793,7 @@
             "template": null,
             "variable": null
           },
-          "message": "the 21 bytes before the GRIB edition 2 message at byte 21 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message",
+          "message": "the 21 bytes before the GRIB edition 2 message at byte 21 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message; among them is a GRIB edition 2 section 0 at byte 5 whose stated length does not end on `7777`",
           "object": null,
           "rule": "gts.message.start",
           "severity": "repaired",
@@ -72918,7 +72918,7 @@
             "template": null,
             "variable": null
           },
-          "message": "the 13 bytes before the BUFR message at byte 13 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message",
+          "message": "the 13 bytes before the BUFR message at byte 13 are not bulletin framing as WMO-No. 386 gives it, and were skipped to read the message; among them is a BUFR edition 3 section 0 at byte 5 whose stated length does not end on `7777`",
           "object": null,
           "rule": "gts.message.start",
           "severity": "repaired",
