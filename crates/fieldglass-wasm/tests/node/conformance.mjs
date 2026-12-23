@@ -374,13 +374,23 @@ const CODES_ONLY_THROUGH_UNBOUND_OPS = new Map([
  *  abort or signal (see `cancelPaths`). */
 const CODES_NEEDING_A_CANCEL = new Set(['canceled']);
 
+/** Methods named for an abort that set no cancel flag, each with the reason.
+ *
+ *  `handle.abortCalls` (#2288) rejects each `*Async` call still waiting with
+ *  the abort's reason, as the call's own `signal` would; the work it reaches
+ *  never started, so nothing runs under a flag and nothing can give
+ *  `canceled`. */
+const ABORTS_WITHOUT_A_FLAG = new Map([
+  ['handle.abortCalls', 'rejects the waiting calls with the abort reason; no work runs under a flag'],
+]);
+
 /** The module's exports and `handle`'s methods whose names say they cancel. */
 function cancelPaths(handle) {
   const names = [
     ...Object.keys(wasm),
     ...Object.getOwnPropertyNames(Object.getPrototypeOf(handle)).map((m) => `handle.${m}`),
   ];
-  return names.filter((n) => /cancel|abort|signal/i.test(n));
+  return names.filter((n) => /cancel|abort|signal/i.test(n) && !ABORTS_WITHOUT_A_FLAG.has(n));
 }
 
 /** Suite ops this binding has no call for, each with the reason.
@@ -773,6 +783,12 @@ let boundCancelPaths = [];
   );
   try {
     boundCancelPaths = cancelPaths(handle);
+    for (const name of ABORTS_WITHOUT_A_FLAG.keys()) {
+      if (typeof handle[name.replace(/^handle\./, '')] !== 'function') {
+        console.error(`the browser module no longer binds ${name}: remove it from ABORTS_WITHOUT_A_FLAG`);
+        process.exit(1);
+      }
+    }
     const stale = listedButBound(handle);
     if (stale.length) {
       console.error(
@@ -1411,7 +1427,7 @@ let combinedCount = 0;
       if (getEventListeners(signal, 'abort').length) lines.push('an aborted signal kept a listener');
     }
     // An abort after the call, before the work: the reason, and the work never
-    // runs. A field closed meanwhile would have refused it with `closed`.
+    // runs. Closing the field meanwhile changes nothing (#2288).
     {
       const controller = new AbortController();
       const reason = new Error('canceled');
@@ -1454,32 +1470,124 @@ let combinedCount = 0;
       if (controller.signal.onabort !== onabort) lines.push("a call replaced the signal's onabort");
     }
 
-    // Closed while a call waits: the handle's `close()`, or the field's,
-    // refuses the call with `closed`. `free()` meanwhile lets go of the
-    // caller's reference only, and the call settles with its answer.
+    // `close()` lets a call already made finish (#2288): a call made before
+    // the handle's `close()`, or the field's, settles with its answer, even
+    // in the same turn; a call made after it rejects with `closed`, rather
+    // than throwing. `free()` lets go of the caller's reference only, as
+    // `close()` does.
     {
       const fixture = read('crates/fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2');
       const closing = wasm.open(fixture);
       const waiting = closing.decodeAsync(0);
       closing.close();
-      const { err } = await settled(waiting);
-      if (err?.code !== 'closed') lines.push(`close() during a call: ${err?.code ?? 'answered'}`);
+      const answered = await settled(waiting);
+      if (answered.err !== undefined || answered.value?.ni() !== 16) {
+        lines.push(`a call made before close(): ${answered.err?.code ?? answered.err?.message ?? answered.value?.ni()}`);
+      }
+      answered.value?.free();
+      let after;
+      const threw = thrownBy(() => (after = closing.decodeAsync(0)));
+      if (threw !== undefined) lines.push(`a call after close() threw ${threw?.message}`);
+      else if ((await settled(after)).err?.code !== 'closed') lines.push('a call after close() did not reject with closed');
+      if (thrownBy(() => closing.decode(0))?.code !== 'closed') lines.push('a closed handle still decodes');
       closing.free();
       const freeing = wasm.open(fixture);
       const running = freeing.decodeAsync(0);
       const freed = thrownBy(() => freeing.free());
       if (freed !== undefined) lines.push(`free() during a call threw ${freed?.message}`);
-      const answered = await settled(running);
-      if (answered.err !== undefined || answered.value?.ni() !== 16) {
-        lines.push(`a call whose handle was freed: ${answered.err?.message ?? answered.value?.ni()}`);
+      const kept = await settled(running);
+      if (kept.err !== undefined || kept.value?.ni() !== 16) {
+        lines.push(`a call whose handle was freed: ${kept.err?.message ?? kept.value?.ni()}`);
       }
-      answered.value?.free();
+      kept.value?.free();
       const own = grib.decode(0);
-      const warping = grib.renderAsync(own, null, null);
+      const want = grib.render(own, null, null);
+      const rendering = grib.renderAsync(own, null, null);
       own.close();
-      const refused = await settled(warping);
-      if (refused.err?.code !== 'closed') lines.push(`a field closed during a call: ${refused.err?.code ?? 'answered'}`);
+      const drawn = await settled(rendering);
+      if (drawn.err !== undefined || !isDeepStrictEqual(drawn.value, want)) {
+        lines.push(`a field closed after the call: ${drawn.err?.code ?? 'answered differently'}`);
+      }
+      const refused = await settled(grib.renderAsync(own, null, null));
+      if (refused.err?.code !== 'closed') lines.push(`a call on a closed field: ${refused.err?.code ?? 'answered'}`);
       own.free();
+    }
+
+    // `abortCalls(reason)` (#2288): every call made on the handle that has
+    // not settled rejects with the reason, its own signal's listener is
+    // removed, and the handle stays usable. With no reason it is the
+    // `AbortError` `AbortController.abort()` gives; a signal that aborted
+    // first keeps its own reason, and the reverse.
+    {
+      const fixture = read('crates/fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2');
+      const handle = wasm.open(fixture);
+      const mine = new AbortController();
+      const reason = new Error('stop them all');
+      const own = handle.decode(0);
+      const calls = [
+        handle.decodeAsync(0),
+        handle.decodeAsync(0, null, { signal: mine.signal }),
+        handle.renderAsync(own, null, null),
+        handle.contoursAsync(own, Float64Array.of(280)),
+      ];
+      const other = grib.decodeAsync(0);
+      handle.abortCalls(reason);
+      for (const [i, call] of calls.entries()) {
+        const { err } = await settled(call);
+        if (err !== reason) lines.push(`abortCalls: call ${i} settled with ${err?.code ?? String(err)}, not the reason`);
+      }
+      if (getEventListeners(mine.signal, 'abort').length) lines.push('abortCalls left a call listening to its own signal');
+      const untouched = await settled(other);
+      if (untouched.err !== undefined) lines.push(`abortCalls reached another handle's call: ${String(untouched.err)}`);
+      untouched.value?.free();
+      const again = await settled(handle.decodeAsync(0, null, { signal: mine.signal }));
+      if (again.err !== undefined || again.value?.ni() !== 16) lines.push(`a call after abortCalls: ${String(again.err)}`);
+      again.value?.free();
+      const plain = handle.decodeAsync(0);
+      handle.abortCalls();
+      const { err: plainErr } = await settled(plain);
+      if (!(plainErr instanceof DOMException) || plainErr.name !== 'AbortError') {
+        lines.push(`abortCalls() rejected with ${String(plainErr)}, not an AbortError`);
+      }
+      const nulled = handle.decodeAsync(0);
+      handle.abortCalls(null);
+      if ((await settled(nulled)).err !== null) lines.push('abortCalls(null) did not reject with null');
+      // The first abort wins: the call's own signal, then the handle's, and
+      // the reverse.
+      const first = new AbortController();
+      const signalFirst = handle.decodeAsync(0, null, { signal: first.signal });
+      first.abort('mine');
+      handle.abortCalls('handle');
+      if ((await settled(signalFirst)).err !== 'mine') lines.push('abortCalls overrode a signal that aborted first');
+      const second = new AbortController();
+      const handleFirst = handle.decodeAsync(0, null, { signal: second.signal });
+      handle.abortCalls('handle');
+      second.abort('mine');
+      if ((await settled(handleFirst)).err !== 'handle') lines.push('a later signal abort overrode abortCalls');
+      // Nothing waiting: nothing to do, and a settled call is not reached.
+      const done = await handle.decodeAsync(0);
+      if (thrownBy(() => handle.abortCalls('late')) !== undefined) lines.push('abortCalls with nothing waiting threw');
+      if (done.ni() !== 16) lines.push('a settled call changed after abortCalls');
+      done.free();
+      // Closed and aborted, in either order: the calls made before reject
+      // with the reason, and a call made after rejects with `closed`.
+      for (const order of ['close, abort', 'abort, close']) {
+        const h = wasm.open(fixture);
+        const before = h.decodeAsync(0);
+        if (order === 'close, abort') {
+          h.close();
+          h.abortCalls(reason);
+        } else {
+          h.abortCalls(reason);
+          h.close();
+        }
+        if ((await settled(before)).err !== reason) lines.push(`${order}: a call made before did not reject with the reason`);
+        if ((await settled(h.decodeAsync(0))).err?.code !== 'closed') lines.push(`${order}: a later call did not reject with closed`);
+        if (thrownBy(() => h.abortCalls()) !== undefined) lines.push(`${order}: abortCalls on a closed handle threw`);
+        h.free();
+      }
+      own.free();
+      handle.free();
     }
 
     // Everything a twin reads is read when it is called: an option or

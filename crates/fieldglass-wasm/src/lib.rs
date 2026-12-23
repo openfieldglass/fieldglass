@@ -69,8 +69,11 @@ use std::cell::{Ref, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
+use held::Held;
+
 mod array_args;
 mod async_calls;
+mod held;
 
 pub use async_calls::validate_grib2_async;
 
@@ -560,33 +563,41 @@ pub fn default_palette(
 #[wasm_bindgen]
 #[derive(Debug)]
 pub struct Handle {
-    /// `None` once closed. Shared, so an `*Async` call keeps its own
-    /// reference while it waits (#1085) and wasm-bindgen holds no borrow of
-    /// the handle meanwhile; `close` empties the cell for every holder, so
-    /// the call then rejects with `closed`. No borrow of the cell is held
-    /// across an `await`.
-    session: Rc<RefCell<Option<Session>>>,
+    /// Shared with each `*Async` call made on the handle (#1085), which
+    /// keeps its own hold until it settles, so wasm-bindgen holds no borrow
+    /// of the handle meanwhile. `close` lets go of the handle's hold only:
+    /// a call made before it still runs, and the session is freed when the
+    /// last holder lets go (#2288). No borrow of it is held across an
+    /// `await`.
+    session: Held<Session>,
+    /// The `AbortController` the `*Async` calls made on the handle listen to,
+    /// made at the first such call: `abortCalls` aborts it and starts afresh
+    /// (#2288). `None` before, and for a call's own hold.
+    calls: RefCell<Option<JsValue>>,
 }
 
 impl Handle {
     /// A handle over `session`.
     fn new(session: Session) -> Self {
         Self {
-            session: Rc::new(RefCell::new(Some(session))),
+            session: Held::new(session),
+            calls: RefCell::new(None),
         }
     }
 
-    /// Another reference to this handle's session, for an `*Async` call to
-    /// run on once it is past its turn of the event loop.
-    pub(crate) fn share(&self) -> Self {
-        Self {
-            session: Rc::clone(&self.session),
-        }
+    /// A hold on this handle's session for an `*Async` call to run on once
+    /// it is past its turn of the event loop, or the refusal a closed handle
+    /// gives.
+    pub(crate) fn share(&self) -> Result<Self, JsValue> {
+        Ok(Self {
+            session: self.session.share().ok_or_else(|| closed("handle"))?,
+            calls: RefCell::new(None),
+        })
     }
 
     /// The session, or the refusal a closed handle gives.
     fn session(&self) -> Result<Ref<'_, Session>, JsValue> {
-        Ref::filter_map(self.session.borrow(), Option::as_ref).map_err(|_| closed("handle"))
+        self.session.get().ok_or_else(|| closed("handle"))
     }
 }
 
@@ -874,10 +885,12 @@ impl Handle {
     /// Release the file and its parsed index now: the same as `free()`, and as `[Symbol.dispose]`, so
     /// `using` releases it at the end of its block (#1073). Any call on it
     /// afterwards throws, except `close()` itself, which is harmless twice.
+    ///
+    /// An `*Async` call made before `close()` settles as it would have, and
+    /// the file is freed once the last such call has settled (#2288). Call
+    /// `abortCalls()` as well to stop those calls.
     pub fn close(&self) {
-        // Taken out first and dropped after the borrow ends.
-        let session = self.session.borrow_mut().take();
-        drop(session);
+        self.session.release();
     }
 
     /// `"grib1"`, `"grib2"`, `"netcdf"`, `"geotiff"`, `"bufr"` from the full
@@ -1091,8 +1104,7 @@ impl Handle {
     ) -> Result<JsValue, JsValue> {
         // Read before the borrow: reading it runs the caller's JavaScript.
         let bytes = array_args::byte_array(&bytes, "bytes")?;
-        let mut session = self.session.borrow_mut();
-        let session = session.as_mut().ok_or_else(|| closed("handle"))?;
+        let mut session = self.session.get_mut().ok_or_else(|| closed("handle"))?;
         to_js(&session.attach_grid(bytes).map_err(throw)?)
     }
 
@@ -1717,30 +1729,31 @@ fn full_stats_from_js(value: JsValue) -> Result<Option<Stats>, ReadError> {
 #[wasm_bindgen(js_name = FieldHandle)]
 #[derive(Debug)]
 pub struct WasmField {
-    /// `None` once closed. Shared, as the handle's session is, so an
-    /// `*Async` call that was handed the field keeps its own reference while
-    /// it waits, and a `close` meanwhile is seen by the call (#1085).
-    field: Rc<RefCell<Option<Field>>>,
+    /// Shared, as the handle's session is, so an `*Async` call that was
+    /// handed the field keeps its own hold until it settles, and a `close`
+    /// meanwhile lets go of the field's hold only (#1085, #2288).
+    field: Held<Field>,
 }
 
 impl WasmField {
     /// A handle over `field`.
     fn new(field: Field) -> Self {
         Self {
-            field: Rc::new(RefCell::new(Some(field))),
+            field: Held::new(field),
         }
     }
 
-    /// Another reference to this field, for an `*Async` call.
-    pub(crate) fn share(&self) -> Self {
-        Self {
-            field: Rc::clone(&self.field),
-        }
+    /// A hold on this field for an `*Async` call, or the refusal a closed
+    /// one gives.
+    pub(crate) fn share(&self) -> Result<Self, JsValue> {
+        Ok(Self {
+            field: self.field.share().ok_or_else(|| closed("field"))?,
+        })
     }
 
     /// The field, or the refusal a closed one gives.
     fn field(&self) -> Result<Ref<'_, Field>, JsValue> {
-        Ref::filter_map(self.field.borrow(), Option::as_ref).map_err(|_| closed("field"))
+        self.field.get().ok_or_else(|| closed("field"))
     }
 }
 
@@ -1749,9 +1762,11 @@ impl WasmField {
     /// Release the field's memory now: the same as `free()`, and as `[Symbol.dispose]`, so
     /// `using` releases it at the end of its block (#1073). Any call on it
     /// afterwards throws, except `close()` itself, which is harmless twice.
+    ///
+    /// An `*Async` call that was handed the field before `close()` settles
+    /// as it would have, and the memory goes once it has (#2288).
     pub fn close(&self) {
-        let field = self.field.borrow_mut().take();
-        drop(field);
+        self.field.release();
     }
 
     /// The values, as a `Float32Array` or a `Float64Array` depending on what
@@ -1854,28 +1869,29 @@ impl WasmField {
 #[wasm_bindgen(js_name = DisplayFieldHandle)]
 #[derive(Debug)]
 pub struct WasmDisplayField {
-    /// `None` once closed. Shared, as `FieldHandle`'s is (#1085).
-    field: Rc<RefCell<Option<DisplayField>>>,
+    /// Shared, as `FieldHandle`'s is (#1085, #2288).
+    field: Held<DisplayField>,
 }
 
 impl WasmDisplayField {
     /// A handle over `field`.
     fn new(field: DisplayField) -> Self {
         Self {
-            field: Rc::new(RefCell::new(Some(field))),
+            field: Held::new(field),
         }
     }
 
-    /// Another reference to this field, for an `*Async` call.
-    pub(crate) fn share(&self) -> Self {
-        Self {
-            field: Rc::clone(&self.field),
-        }
+    /// A hold on this field for an `*Async` call, or the refusal a closed
+    /// one gives.
+    pub(crate) fn share(&self) -> Result<Self, JsValue> {
+        Ok(Self {
+            field: self.field.share().ok_or_else(|| closed("display field"))?,
+        })
     }
 
     /// The field, or the refusal a closed one gives.
     fn field(&self) -> Result<Ref<'_, DisplayField>, JsValue> {
-        Ref::filter_map(self.field.borrow(), Option::as_ref).map_err(|_| closed("display field"))
+        self.field.get().ok_or_else(|| closed("display field"))
     }
 }
 
@@ -1884,9 +1900,11 @@ impl WasmDisplayField {
     /// Release the field's memory now: the same as `free()`, and as `[Symbol.dispose]`, so
     /// `using` releases it at the end of its block (#1073). Any call on it
     /// afterwards throws, except `close()` itself, which is harmless twice.
+    ///
+    /// An `*Async` call that was handed the field before `close()` settles
+    /// as it would have, and the memory goes once it has (#2288).
     pub fn close(&self) {
-        let field = self.field.borrow_mut().take();
-        drop(field);
+        self.field.release();
     }
 
     /// How many wavelet levels were discarded: `0` is the message's own field.

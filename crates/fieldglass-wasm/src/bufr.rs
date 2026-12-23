@@ -78,9 +78,9 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || handle.report_messages()))
         })
     }
@@ -97,9 +97,9 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || handle.report(message, subset)))
         })
     }
@@ -114,9 +114,9 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || handle.report_elements()))
         })
     }
@@ -131,9 +131,9 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || handle.feature_types()))
         })
     }
@@ -150,10 +150,10 @@ impl Handle {
         )]
         async_options: JsValue,
     ) -> Result<Promise, JsValue> {
-        let handle = self.share();
         later(|| {
             let signal = Signal::read(async_options)?.unless_aborted()?;
             let request: PointsRequest = strict(request, "points request")?;
+            let (handle, signal) = self.share_under(signal)?;
             Ok((signal, move || {
                 to_js(&handle.session()?.points(&request).map_err(throw)?)
             }))
