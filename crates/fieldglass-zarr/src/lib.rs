@@ -132,6 +132,7 @@ mod grib;
 #[cfg(feature = "codecs")]
 mod lz4;
 mod metadata;
+mod rules;
 #[cfg(feature = "codecs")]
 mod shard;
 #[cfg(feature = "codecs")]
@@ -153,6 +154,7 @@ pub use fixedscaleoffset::FixedScaleOffset;
 #[cfg(feature = "codecs")]
 pub use grib::{GribCodec, GribDecode, GribDecoded, GribOutput, GribRequest};
 pub use metadata::{ArrayMetadata, CodecSource, ElementOrder};
+pub use rules::RULES;
 // Re-exported for the reason `FieldglassError` is: a consumer reading an
 // array's metadata gets the shared model's types without a `fieldglass-core`
 // line of its own, and so cannot take one without `default-features = false`.
@@ -185,7 +187,9 @@ pub use zip::ZipObjects;
 // Re-exported so a consumer needs no direct `fieldglass-core` line in its
 // manifest, and so cannot take one without `default-features = false` — which
 // would re-enable `render` and `fs` across the whole dependency graph (#537).
-pub use fieldglass_core::{FieldglassError, FieldglassErrorLocation};
+pub use fieldglass_core::{
+    FieldglassError, FieldglassErrorLocation, Finding, ReaderAction, Reference, Rule, Severity,
+};
 #[cfg(feature = "codecs")]
 pub use shard::{
     IndexLocation, MAX_SHARD_ENTRIES, Shard, ShardIndex, ShardLayout, Sharding, StoredShape,
@@ -338,12 +342,17 @@ impl ChunkDecoder {
     /// Read a Zarr v2 `.zarray` document.
     ///
     /// `order: "F"` is honored by decoding into C order, so a caller indexes
-    /// every array the same way whichever order it was written in.
+    /// every array the same way whichever order it was written in. A document
+    /// that states no `zarr_format` is read as 2, as
+    /// [`ArrayMetadata::from_v2`] reads it, without a word.
     pub fn from_v2_metadata(json: &str) -> Result<Self, FieldglassError> {
         Self::from_metadata(&ArrayMetadata::from_v2(json)?)
     }
 
     /// Read a Zarr v3 `zarr.json` document for an array.
+    ///
+    /// A document that states no `zarr_format` is read as 3, as
+    /// [`ArrayMetadata::from_v3`] reads it, without a word.
     pub fn from_v3_metadata(json: &str) -> Result<Self, FieldglassError> {
         Self::from_metadata(&ArrayMetadata::from_v3(json)?)
     }
