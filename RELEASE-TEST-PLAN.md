@@ -2445,6 +2445,20 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   between two messages and a cut download to their old behavior. The
   conformance suite's `decoy_section_0/*` cases hold both hosts to the same.
 
+- **#2326, `validateGrib2` reads such a file from where `open` reads it.**
+  The extension doesn't call the validator, so there is nothing on screen.
+  `validate_grib2_starts_where_detection_found_the_message` and
+  `validate_grib2_reads_from_byte_0_where_detection_repaired_nothing_of_grib2`
+  (`crates/fieldglass/tests/bulletin_leading_bytes.rs`) check that the
+  validator gives a session's findings, the repair first and nothing
+  `fatal`, on the decoy files and the validator's `outside_message` fixture,
+  and reads from byte 0 otherwise.
+  `validate_grib2_refuses_what_open_refuses_for_no_container` checks the
+  `fatal` `gts.message.start` refusal on a message past the first 16 KiB and
+  on a decoy before a cut message, and none on bytes with no message. The napi test
+  `validate_grib2_starts_where_open_does` and the conformance suite's
+  `decoy_section_0/{grib1,grib2}/validate` cases hold both hosts to the same.
+
 - **#2279, a HEALPix ordering Fieldglass doesn't read no longer refuses the
   file at open.** No sample has a HEALPix message whose ordering is neither
   ring nor nested: each needs §3 octet 41 changed by hand. The one thing a
@@ -2577,6 +2591,13 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   at the budget; `reader.rs`'s `budget_tests` check every committed GRIB2
   file without the values and decoded whole, with the same findings, and
   `ds.rs` checks the group check against the decode on 20,000 crafted fields.
+
+- **#2312, a shared Section 3's list checked once when validating.** Library
+  only, like #2267: the extension does not validate. `reader.rs`'s
+  `budget_tests` count the walks of a reduced grid's list (one for six fields
+  over one Section 3, two for two messages, one for an area cut of a reduced
+  Gaussian grid), and the corpus sweep in `tests/validator.rs` pins every
+  committed file's findings.
 
 - **#1997, BUFR through `Session`, the Node addon and `@fieldglass/wasm/full`.**
   API only: the extension has no BUFR page yet (#1998), so a BUFR file still

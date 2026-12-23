@@ -1146,9 +1146,10 @@ fn detect_source(source: &Bytes) -> Result<fieldglass_core::Detection, Error> {
 /// of that format (#2265), and otherwise byte 0.
 ///
 /// Every place in this crate that builds a GRIB or BUFR reader over a whole
-/// file starts it here, so none stops at a `GRIB` or `BUFR` among the bytes
-/// detection skipped: the session readers and `grib1::with_p1_octet` (not
-/// linked: it is behind the `grib1` feature).
+/// file, or validates one, starts it here, so none stops at a `GRIB` or
+/// `BUFR` among the bytes detection skipped: the session readers,
+/// `grib1::with_p1_octet` and `validate_grib2` (#2326) (not linked: they are
+/// behind the `grib1` and `grib2` features).
 #[cfg(any(feature = "grib1", feature = "grib2", feature = "bufr"))]
 pub(crate) fn scan_start(detection: &fieldglass_core::Detection, format: CoreFormat) -> u64 {
     if detection.format() == format {

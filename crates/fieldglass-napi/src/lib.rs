@@ -1026,7 +1026,14 @@ pub struct CombineOpInfo {
 
 /// Every finding a GRIB2 file gives, read past each message the reader
 /// refuses (ADR-0022, #2004): `fieldglass::validate_grib2`. For a file
-/// `open` refuses at its first bad message. A message refused at its
+/// `open` refuses at its first bad message. The read starts where `open`
+/// starts (#2326). If `open` skips bytes before the first GRIB2 message as
+/// a repair, the read starts at that message, and the `gts.message.start`
+/// repair is the first finding, as in the opened file's `findings()`. If
+/// `open` refuses the file because the bytes match no container, and they
+/// hold an edition-2 `GRIB` after byte 0, the first finding is a `fatal`
+/// `gts.message.start` refusal with that reason. Otherwise the read starts
+/// at byte 0. A message refused at its
 /// structure is stepped over to the next, and the finding says where reading
 /// resumed; each field is decoded, and a field the reader refuses is a
 /// `fatal` finding. The decodes have a budget, which a release may change:
@@ -7408,6 +7415,33 @@ mod netcdf_slice_tests {
             validate_grib2(b"plain text, and no message in it".to_vec()).expect("findings");
         assert_eq!(outside[0]["rule"], "fieldglass.grib2.outside-message");
         assert_eq!(outside.as_array().map(Vec::len), Some(1));
+    }
+
+    /// `validateGrib2` reads a repaired file from where `open` reads it
+    /// (#2326): the decoy section 0 among the bytes detection skipped is not
+    /// refused, and the findings are the opened handle's, the repair first.
+    #[test]
+    fn validate_grib2_starts_where_open_does() {
+        let decoy = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fieldglass/tests/fixtures/decoy_then_grib2.grib2"
+        ))
+        .expect("fixture");
+        let found = validate_grib2(decoy.clone()).expect("findings");
+        let opened = crate::handle::Handle::from_vec(decoy)
+            .expect("opens")
+            .findings()
+            .expect("findings");
+        assert_eq!(found, opened);
+        assert_eq!(found[0]["rule"], "gts.message.start");
+        assert!(
+            found
+                .as_array()
+                .expect("an array")
+                .iter()
+                .all(|f| f["severity"] != "fatal"),
+            "{found}"
+        );
     }
 
     /// The wire vocabulary reaches this host from `fieldglass`, so an op the
