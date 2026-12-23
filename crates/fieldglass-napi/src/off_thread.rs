@@ -515,24 +515,99 @@ impl Calls {
     /// second finds every call recorded, and this one's reason stands on
     /// every call, as in the browser module. A call made from a getter is
     /// not on the copy, and is not stopped. An error a getter throws is
-    /// thrown once every call is stopped: the first one.
+    /// thrown once every call is stopped: the first one, as the value the
+    /// getter threw, a number or a string as well as an object (#2342).
     pub(crate) fn abort(&self, env: &Env, signal: &Object<'_>) -> napi::Result<()> {
         let stops = self.lock().clone();
-        let mut first_error = Ok(());
+        let mut first = None;
         let mut recorded = Vec::with_capacity(stops.len());
         for stop in &stops {
             match stop.record_handle(signal) {
                 Ok(true) => recorded.push(stop),
                 Ok(false) => {}
-                Err(e) => first_error = first_error.and(Err(e)),
+                Err(e) => {
+                    first.get_or_insert(Failed::Napi(e));
+                }
             }
         }
-        for stop in recorded {
-            if let Err(e) = stop.prefer_own_if_aborted(env) {
-                first_error = first_error.and(Err(e));
+        if !recorded.is_empty() {
+            let read = ReadOwn::compile(env)?;
+            for stop in recorded {
+                match stop.prefer_own_if_aborted(env, &read) {
+                    Ok(None) => {}
+                    Ok(Some(thrown)) => {
+                        first.get_or_insert(Failed::Thrown(thrown));
+                    }
+                    Err(e) => {
+                        first.get_or_insert(Failed::Napi(e));
+                    }
+                }
             }
         }
-        first_error
+        match first {
+            None => Ok(()),
+            Some(Failed::Napi(e)) => Err(e),
+            // Thrown as it was, and left pending: napi-rs then throws
+            // nothing over it.
+            Some(Failed::Thrown(thrown)) => {
+                env.throw(thrown)?;
+                Err(napi::Error::new(
+                    napi::Status::PendingException,
+                    String::new(),
+                ))
+            }
+        }
+    }
+}
+
+/// The first thing that went wrong while `abortCalls` ran.
+enum Failed<'env> {
+    /// napi itself.
+    Napi(napi::Error),
+    /// A getter of the caller's: the value it threw.
+    Thrown(Unknown<'env>),
+}
+
+/// A function that reads a call's own signal in the second pass of
+/// `abortCalls`, compiled once per `abortCalls`: `[1, reason]` when the signal
+/// reports `aborted: true`, `[0]` when not, and `[2, thrown]` when its
+/// `aborted` or `reason` getter throws.
+///
+/// The `try` is in JavaScript so the value thrown comes back as it was. A
+/// napi function call that throws hands back a `napi::Error`, which cannot
+/// hold a number or a string, and holds an object whose `toString` throws
+/// with no message (#2342). The reason is read with `aborted`, once, so a
+/// signal that reports `aborted` and then stops reporting it is still the
+/// abort that came first.
+struct ReadOwn<'env>(Function<'env, FnArgs<(Object<'env>,)>, Object<'env>>);
+
+impl<'env> ReadOwn<'env> {
+    const SOURCE: &'static str = "(function (signal) {
+        try {
+            return signal.aborted === true ? [1, signal.reason] : [0];
+        } catch (thrown) {
+            return [2, thrown];
+        }
+    })";
+
+    /// Reads `[1, reason]`, or `[1, thrown]` when the `reason` getter
+    /// throws, for a call whose own `abort` listener runs: the reason the
+    /// call rejects with is the one read at the abort, as in the browser
+    /// module, and a getter's throw rejects it with the value thrown.
+    const REASON: &'static str = "(function (signal) {
+        try {
+            return [1, signal.reason];
+        } catch (thrown) {
+            return [1, thrown];
+        }
+    })";
+
+    fn compile(env: &'env Env) -> napi::Result<Self> {
+        env.run_script(Self::SOURCE).map(Self)
+    }
+
+    fn reason(env: &'env Env) -> napi::Result<Self> {
+        env.run_script(Self::REASON).map(Self)
     }
 }
 
@@ -554,8 +629,14 @@ pub(crate) struct CallStop {
 
 /// The abort that stopped a call first.
 enum StoppedBy {
-    /// The call's own signal.
-    Signal,
+    /// The call's own signal, with the `[1, reason]` read from it at its
+    /// abort, by the second pass of `abortCalls` or by its `abort` listener
+    /// ([`ReadOwn`]); `None` until the listener has kept it, or when the
+    /// listener ran before the call kept its signal, where the reason is
+    /// read as the call settles. Either way
+    /// the abort holds: a signal that stops reporting `aborted` afterwards
+    /// does not let the call answer (#2342).
+    Signal(Option<ObjectRef<false>>),
     /// `abortCalls`, with the aborted signal holding its reason.
     Handle(ObjectRef<false>),
 }
@@ -581,8 +662,38 @@ impl CallStop {
 
     /// The call's own signal aborted.
     fn by_signal(&self) {
-        self.by().get_or_insert(StoppedBy::Signal);
+        self.by().get_or_insert(StoppedBy::Signal(None));
         self.flag.cancel();
+    }
+
+    /// After [`by_signal`](Self::by_signal), from the signal's own listener:
+    /// its reason, read now and kept, when its abort is the one that stopped
+    /// the call. Read with no lock held; a getter that calls `abortCalls`
+    /// meanwhile finds the signal's abort recorded, which came first.
+    /// Before [`watching`](Self::watching) (an `addEventListener` that calls
+    /// the listener at once) nothing is kept, and the reason is read as the
+    /// call settles.
+    fn keep_reason(&self, env: &Env) -> napi::Result<()> {
+        if !matches!(*self.by(), Some(StoppedBy::Signal(None))) {
+            return Ok(());
+        }
+        let own = self
+            .own()
+            .as_ref()
+            .map(|own| own.get_value(env))
+            .transpose()?;
+        let Some(own) = own else {
+            return Ok(());
+        };
+        let kept = ReadOwn::reason(env)?.0.call((own,).into())?.create_ref()?;
+        let mut by = self.by();
+        if matches!(*by, Some(StoppedBy::Signal(None))) {
+            *by = Some(StoppedBy::Signal(Some(kept)));
+            Ok(())
+        } else {
+            drop(by);
+            kept.unref(env)
+        }
     }
 
     fn own(&self) -> std::sync::MutexGuard<'_, Option<ObjectRef<false>>> {
@@ -598,41 +709,53 @@ impl CallStop {
 
     /// `abortCalls` stopped the call, with `signal`'s reason, unless an
     /// abort was recorded first: whether one was not, and this one is. Runs
-    /// no JavaScript.
+    /// no JavaScript. The flag is set first, so a reference napi can't make
+    /// still stops the call's work; without the reason recorded, it then
+    /// fails as `canceled` where the work checks the flag.
     fn record_handle(&self, signal: &Object<'_>) -> napi::Result<bool> {
-        let recorded = {
-            let mut by = self.by();
-            if by.is_some() {
-                false
-            } else {
-                *by = Some(StoppedBy::Handle(signal.create_ref()?));
-                true
-            }
-        };
         self.flag.cancel();
-        Ok(recorded)
+        let mut by = self.by();
+        if by.is_some() {
+            return Ok(false);
+        }
+        *by = Some(StoppedBy::Handle(signal.create_ref()?));
+        Ok(true)
     }
 
     /// After [`record_handle`](Self::record_handle): the call's own signal's
     /// reason instead, when that signal aborted already, whose listener may
     /// not have run yet. A listener of the caller's own on that signal that
     /// calls `abortCalls` runs before it, and the signal's abort came first.
-    /// The signal is read with no lock held. An error its getter throws is
-    /// returned, taken off the environment so the next call's signal can
-    /// still be read ([`aborted_caught`]), and the handle's reason stands.
-    fn prefer_own_if_aborted(&self, env: &Env) -> napi::Result<()> {
+    /// The signal is read with no lock held, through `read`, and its reason
+    /// is kept then. The value a getter of its throws is returned, taken off
+    /// the environment so the next call's signal can still be read, and the
+    /// handle's reason stands.
+    fn prefer_own_if_aborted<'env>(
+        &self,
+        env: &'env Env,
+        read: &ReadOwn<'env>,
+    ) -> napi::Result<Option<Unknown<'env>>> {
         let own = self
             .own()
             .as_ref()
             .map(|own| own.get_value(env))
             .transpose()?;
-        if own.map(|own| aborted_caught(env, own)).transpose()? == Some(true) {
-            let handle = self.by().replace(StoppedBy::Signal);
-            if let Some(StoppedBy::Handle(handle)) = handle {
-                handle.unref(env)?;
+        let Some(own) = own else {
+            return Ok(None);
+        };
+        let read = read.0.call((own,).into())?;
+        match read.get_element::<u32>(0)? {
+            1 => {
+                let kept = read.create_ref()?;
+                let before = self.by().replace(StoppedBy::Signal(Some(kept)));
+                if let Some(StoppedBy::Handle(before) | StoppedBy::Signal(Some(before))) = before {
+                    before.unref(env)?;
+                }
+                Ok(None)
             }
+            2 => Ok(Some(read.get_element::<Unknown>(1)?)),
+            _ => Ok(None),
         }
-        Ok(())
     }
 
     /// The reason the call rejects with, when an abort stopped it: its
@@ -642,13 +765,26 @@ impl CallStop {
         env: &'env Env,
         watch: Option<&SignalWatch>,
     ) -> napi::Result<Option<Unknown<'env>>> {
-        let handle = match &*self.by() {
-            Some(StoppedBy::Handle(signal)) => Some(signal.get_value(env)?),
-            _ => None,
+        enum By<'env> {
+            Handle(Object<'env>),
+            Kept(Object<'env>),
+            Signal,
+            Nothing,
+        }
+        let by = match &*self.by() {
+            Some(StoppedBy::Handle(signal)) => By::Handle(signal.get_value(env)?),
+            Some(StoppedBy::Signal(Some(read))) => By::Kept(read.get_value(env)?),
+            Some(StoppedBy::Signal(None)) => By::Signal,
+            None => By::Nothing,
         };
-        match handle {
-            Some(signal) => Ok(Some(signal.get_named_property("reason")?)),
-            None => watch.map_or(Ok(None), |watch| watch.reason(env)),
+        match by {
+            By::Handle(signal) => Ok(Some(signal.get_named_property("reason")?)),
+            // `[1, reason]`, as [`ReadOwn`] read it.
+            By::Kept(read) => Ok(Some(read.get_element::<Unknown>(1)?)),
+            // Its listener ran before the call kept its signal: aborted,
+            // whatever `aborted` says now.
+            By::Signal => watch.map_or(Ok(None), |watch| watch.reason_now(env).map(Some)),
+            By::Nothing => watch.map_or(Ok(None), |watch| watch.reason(env)),
         }
     }
 
@@ -659,7 +795,7 @@ impl CallStop {
         let by = self.by().take();
         let released = own.map_or(Ok(()), |own| own.unref(env));
         let by = match by {
-            Some(StoppedBy::Handle(signal)) => signal.unref(env),
+            Some(StoppedBy::Handle(signal) | StoppedBy::Signal(Some(signal))) => signal.unref(env),
             _ => Ok(()),
         };
         released.and(by)
@@ -723,9 +859,9 @@ type EventListenerMethod<'env> =
 impl SignalWatch {
     /// Listen for `signal`'s abort, which stops the call.
     fn listen(env: &Env, signal: Object<'_>, stop: Arc<CallStop>) -> napi::Result<Self> {
-        let listener = env.create_function_from_closure::<(), (), _>("abort", move |_| {
+        let listener = env.create_function_from_closure::<(), (), _>("abort", move |ctx| {
             stop.by_signal();
-            Ok(())
+            stop.keep_reason(ctx.env)
         })?;
         let add: EventListenerMethod<'_> = signal.get_named_property("addEventListener")?;
         add.apply(signal, ("abort", listener).into())?;
@@ -745,6 +881,11 @@ impl SignalWatch {
         })
     }
 
+    /// The signal's reason, once its listener has run.
+    fn reason_now<'env>(&self, env: &'env Env) -> napi::Result<Unknown<'env>> {
+        self.signal.get_value(env)?.get_named_property("reason")
+    }
+
     /// Stop listening, and let go of the signal.
     fn end(self, env: &Env) -> napi::Result<()> {
         let signal = self.signal.get_value(env)?;
@@ -753,18 +894,6 @@ impl SignalWatch {
         remove.apply(signal, ("abort", listener).into())?;
         self.signal.unref(env)
     }
-}
-
-/// Whether `signal.aborted` is `true`, read through `Reflect.get`: an error
-/// its getter throws is taken off the environment and returned, holding the
-/// value thrown, rather than left pending, where it would fail every read
-/// after it (#2325). Returned from a method, it is thrown again as it was.
-fn aborted_caught<'env>(env: &'env Env, signal: Object<'env>) -> napi::Result<bool> {
-    let reflect: Object<'_> = env.get_global()?.get_named_property("Reflect")?;
-    let get: Function<'_, FnArgs<(Object<'_>, &str)>, Unknown<'_>> =
-        reflect.get_named_property("get")?;
-    let aborted = get.call((signal, "aborted").into())?;
-    Ok(aborted.get_type()? == ValueType::Boolean && bool::from_unknown(aborted)?)
 }
 
 /// Whether `signal.aborted` is `true`.
@@ -1071,7 +1200,7 @@ impl Handle {
     /// handle too, where it stops the calls made before `close()`, and with
     /// no call in flight it does nothing. If a getter of yours, such as a
     /// signal's `aborted`, throws while it runs, every call is still stopped,
-    /// and then it throws the first such error.
+    /// and then it throws the first such error, the value thrown.
     #[napi(js_name = "abortCalls", ts_args_type = "reason?: unknown")]
     pub fn abort_calls(&self, env: &Env, reason: Unknown<'_>) -> napi::Result<()> {
         // `AbortSignal.abort(reason)`: the reason as `AbortController.abort`

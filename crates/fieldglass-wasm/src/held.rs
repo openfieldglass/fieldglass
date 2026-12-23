@@ -53,6 +53,12 @@ impl<T> Held<T> {
         RefMut::filter_map(self.shared.value.borrow_mut(), Option::as_mut).ok()
     }
 
+    /// Whether another holder holds the value too: a call that has not
+    /// settled (#2329).
+    pub(crate) fn is_shared(&self) -> bool {
+        self.shared.holders.get() > 1
+    }
+
     /// Another hold on the value, for a call; `None` once this holder let go.
     pub(crate) fn share(&self) -> Option<Self> {
         if !self.holding.get() {
@@ -144,6 +150,17 @@ mod tests {
         assert_eq!(dropped.get(), 1, "freed by the last holder");
         drop(held);
         assert_eq!(dropped.get(), 1);
+    }
+
+    #[test]
+    fn a_hold_is_shared_while_a_call_holds_it() {
+        let held = Held::new(1);
+        assert!(!held.is_shared());
+        let call = held.share().expect("an open holder shares");
+        assert!(held.is_shared());
+        assert!(call.is_shared());
+        drop(call);
+        assert!(!held.is_shared(), "the call let go");
     }
 
     #[test]

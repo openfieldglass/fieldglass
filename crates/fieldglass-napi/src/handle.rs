@@ -194,9 +194,10 @@ pub fn wire_dispose(exports: Object, env: Env) -> napi::Result<()> {
 pub struct Handle {
     /// `None` once closed. Shared with the calls running off the host's
     /// thread (the `*Async` methods and `runOffThread`, #1527). `close` takes `&self`, so it works
-    /// while one runs: napi-rs holds a borrow of the handle until such a call
-    /// settles, and a `&mut self` method throws during it. It lets go of this
+    /// while one runs: it lets go of this
     /// handle's share at once, and the call in flight finishes on its own.
+    /// `attachGrid`, the one writer, refuses with `busy` while a call holds
+    /// a share (#2329).
     /// The mutex is held only to take or copy the share, never during a call.
     ///
     /// Never take the read lock while this thread already holds it: std's
@@ -1283,7 +1284,10 @@ impl Handle {
     /// with `"decode"` for coordinates that are no positions, or whose
     /// reading passes the limit `Session::attach_grid` names on points read
     /// that their messages' own bytes do not pay for (#2316); and with
-    /// `"wrong_addressing"` on a NetCDF file or a store. A call that throws
+    /// `"wrong_addressing"` on a NetCDF file or a store; and with `"busy"`
+    /// while an `*Async` call made on this handle has not settled, or one
+    /// handed it as `fileB` still reads it, as the browser module refuses it
+    /// (#2329). A call that throws
     /// keeps nothing. A half this file already has, given again with the same
     /// values, changes nothing and does not throw, and so do copies of one
     /// half in the bytes that agree, such as two ICON-EPS members' (#2257),
@@ -1295,7 +1299,7 @@ impl Handle {
     /// nothing makes the call throw only when none in the bytes matches.
     #[napi(js_name = "attachGrid", ts_return_type = "GridAttachment")]
     pub fn attach_grid_for_js(
-        &mut self,
+        &self,
         env: Env,
         bytes: Uint8Array,
     ) -> napi::Result<serde_json::Value> {
@@ -1332,7 +1336,7 @@ impl Handle {
     /// `attachGrid` returns.
     #[napi(js_name = "attachGridFile", ts_return_type = "GridAttachment")]
     pub fn attach_grid_file_for_js(
-        &mut self,
+        &self,
         env: Env,
         path: String,
         read_limit: Option<f64>,
@@ -1920,14 +1924,14 @@ impl Handle {
     }
 
     /// See `attach_grid_for_js`.
-    pub(crate) fn attach_grid(&mut self, bytes: Vec<u8>) -> Result<serde_json::Value, RenderError> {
+    pub(crate) fn attach_grid(&self, bytes: Vec<u8>) -> Result<serde_json::Value, RenderError> {
         self.attach_grid_from(|| Ok(bytes), None)
     }
 
     /// `attach_grid_file` under the limit as JavaScript gave it, a number
     /// that is read as a byte count or refused (#2210).
     pub(crate) fn attach_grid_file_within(
-        &mut self,
+        &self,
         path: &std::path::Path,
         read_limit: Option<f64>,
     ) -> Result<serde_json::Value, RenderError> {
@@ -1936,7 +1940,7 @@ impl Handle {
 
     /// See `attach_grid_file_for_js`.
     pub(crate) fn attach_grid_file(
-        &mut self,
+        &self,
         path: &std::path::Path,
         read_limit: Option<u64>,
     ) -> Result<serde_json::Value, RenderError> {
@@ -1974,13 +1978,20 @@ impl Handle {
     /// coordinates would be read into more bytes is refused before they are
     /// read (`Session::attach_grid_source_within`).
     fn attach_grid_from<S: fieldglass::ByteSource + Send + Sync + 'static>(
-        &mut self,
+        &self,
         open: impl FnOnce() -> Result<S, RenderError>,
         decoded_limit: Option<u64>,
     ) -> Result<serde_json::Value, RenderError> {
         let shared = self.inner()?;
-        // The one writer, and a rare one. From JS it cannot overlap a
-        // `runOffThread` call: napi-rs refuses `&mut self` while one runs.
+        // The one writer, and a rare one, refused while a call off the
+        // host's thread holds the container: one made on this handle, or one
+        // handed it as `fileB`, that has not settled (#2329). Past this
+        // handle's own share and `shared`, every share is such a call's, and
+        // only this thread makes one, so none appears before the write
+        // below, which then never waits.
+        if Arc::strong_count(&shared.0) > 2 {
+            return Err(RenderError::from(Error::busy("handle")));
+        }
         let mut inner = shared.0.write().unwrap_or_else(PoisonError::into_inner);
         let stream = match &mut *inner {
             Inner::Grib1(h) => &mut h.stream,
