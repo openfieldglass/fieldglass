@@ -804,13 +804,16 @@ impl<'task> ScopedTask<'task> for OffThread {
     }
 
     fn finally(self, env: Env) -> napi::Result<()> {
-        if let Some(stop) = &self.stop {
-            stop.stop.end(&env)?;
-        }
-        match self.watch {
+        // Both, whatever the first gives back: the first error is returned.
+        let stopped = match &self.stop {
+            Some(stop) => stop.stop.end(&env),
+            None => Ok(()),
+        };
+        let watched = match self.watch {
             Some(watch) => watch.end(&env),
             None => Ok(()),
-        }
+        };
+        stopped.and(watched)
     }
 }
 
@@ -877,12 +880,21 @@ fn start<'env>(
     };
     let flag = CancelFlag::new();
     let stop = CallStop::new(flag.clone());
-    if let Some(signal) = &signal {
-        stop.watching(signal)?;
-    }
-    let watch = signal
-        .map(|signal| SignalWatch::listen(env, signal, Arc::clone(&stop)))
-        .transpose()?;
+    // The call's own reference to its signal is taken only once the
+    // listener is on it, and the listener taken off again if that fails, so
+    // a failure here (a signal-like object whose getter throws) leaves no
+    // reference behind.
+    let watch = match signal {
+        Some(signal) => {
+            let watch = SignalWatch::listen(env, signal, Arc::clone(&stop))?;
+            if let Err(e) = stop.watching(&signal) {
+                watch.end(env)?;
+                return Err(e);
+            }
+            Some(watch)
+        }
+        None => None,
+    };
     // On the handle's list only once nothing above can fail.
     let stop = Stop::on(stop, calls);
     Ok(Either::A(AsyncTask::new(OffThread {

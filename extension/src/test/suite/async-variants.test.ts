@@ -598,6 +598,39 @@ suite("The *Async methods on the real addon (#1085)", function () {
     });
   }
 
+  test("a signal whose addEventListener getter throws on the second read fails the call with that error, and the handle still works (#2288)", async () => {
+    const native = addon();
+    const handle = native.open(fixture("regular_latlon_surface.grib2"));
+    try {
+      const mine = new Error("my getter");
+      let reads = 0;
+      const signal = {
+        aborted: false,
+        get addEventListener() {
+          reads += 1;
+          if (reads > 1) throw mine;
+          return () => {};
+        },
+        removeEventListener: () => {},
+      } as unknown as AbortSignal;
+      let failed: unknown;
+      try {
+        failed = (await outcome(handle.decodeAsync(0, null, { signal }))).err;
+      } catch (e) {
+        failed = e;
+      }
+      assert.strictEqual(failed, mine, "the getter's error, thrown or rejected");
+      assert.ok(reads >= 2, "listened after the check");
+      assert.ok((await handle.decodeAsync(0)).values.length > 0, "the handle still decodes");
+      // A call that failed to start is not on the handle's list.
+      const later = handle.renderGridAsync(0, QUICK);
+      handle.abortCalls("after");
+      assert.strictEqual((await outcome(later)).err, "after");
+    } finally {
+      handle.close();
+    }
+  });
+
   test("[Symbol.dispose] is close() here, so abortCalls after it still stops a call made before (#2288)", async () => {
     const native = addon();
     const handle: Handle = native.open(NBM());
