@@ -336,45 +336,39 @@ pub(crate) fn section_default(section: u8) -> &'static Rule {
 
 /// `e`, located in section `number`, which starts at `offset`, citing the
 /// section's default rule when its check named none and it is a refusal of
-/// the file, and [`placed`](Placed::placed) at the first octet its rule's
-/// check is about.
+/// the file, and [`located`] at the first octet its rule's check is about.
 pub(crate) fn in_section(e: FieldglassError, number: u8, offset: u64) -> FieldglassError {
     let e = if is_finding(&e) {
         e.citing(section_default(number))
     } else {
         e
     };
-    e.placed(FieldglassErrorLocation::section(number, offset))
+    located(e, FieldglassErrorLocation::section(number, offset))
 }
 
-/// Placing a refusal at the octets its check is about (#2286).
-pub(crate) trait Placed {
-    /// This error at `place`, whose byte offset is where its section starts,
-    /// moved to the first octet the check of the rule the error names is
-    /// about: the bytes its `fatal` finding covers start there. A check of
-    /// the section as a whole is about its first byte, so `place` stays as it
-    /// is for such a rule, and for an error that names no rule.
-    ///
-    /// An error that already knows its byte offset keeps it, as
-    /// [`FieldglassError::at`] keeps every field it knows.
-    fn placed(self, place: FieldglassErrorLocation) -> FieldglassError;
-
-    /// This error, raised by a check of `rule`, [`placed`](Self::placed) at
-    /// `place`.
-    fn refused_at(self, rule: &'static Rule, place: FieldglassErrorLocation) -> FieldglassError;
+/// `place`, a section's location at its first byte, moved to the first
+/// octet a check of `rule` there is about: the bytes the `fatal` finding of
+/// such a refusal covers start there (#2286). A check of the section as a
+/// whole is about its first byte, so `place` stays as it is for such a rule.
+pub(crate) fn at_octets(
+    rule: &'static Rule,
+    mut place: FieldglassErrorLocation,
+) -> FieldglassErrorLocation {
+    if let Some(at) = place.byte_offset {
+        place.byte_offset = Some(at.saturating_add(first_octet(rule, place.section)));
+    }
+    place
 }
 
-impl Placed for FieldglassError {
-    fn placed(self, mut place: FieldglassErrorLocation) -> FieldglassError {
-        if let (Some(rule), Some(at)) = (self.rule(), place.byte_offset) {
-            place.byte_offset = Some(at.saturating_add(first_octet(rule, place.section)));
-        }
-        self.at(place)
-    }
-
-    fn refused_at(self, rule: &'static Rule, place: FieldglassErrorLocation) -> FieldglassError {
-        self.citing(rule).placed(place)
-    }
+/// `e` at `place`, [`at_octets`] for the rule `e` names. An error that names
+/// no rule is placed at `place` as it is, and one that already knows its byte
+/// offset keeps it, as [`FieldglassError::at`] keeps every field it knows.
+pub(crate) fn located(e: FieldglassError, place: FieldglassErrorLocation) -> FieldglassError {
+    let place = match e.rule() {
+        Some(rule) => at_octets(rule, place),
+        None => place,
+    };
+    e.at(place)
 }
 
 /// How many octets into section `section` the bytes a refusal of `rule`
@@ -442,7 +436,7 @@ fn expected_of(rule: &'static Rule) -> Option<&'static str> {
 
 /// The first byte and length of what a refusal of `rule` in section
 /// `section` covers, from `at`, the refusal's byte offset: the first of the
-/// octets its check is about ([`Placed`]), which for a check of the
+/// octets its check is about ([`located`]), which for a check of the
 /// section as a whole is where the section starts.
 fn span<S: fieldglass_core::bytes::ByteSource + ?Sized>(
     rule: &'static Rule,
