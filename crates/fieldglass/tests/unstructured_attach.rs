@@ -1785,3 +1785,352 @@ fn a_bitmaps_padding_bits_are_no_points() {
         Placement::Placed
     );
 }
+
+/// The cell count of the #2316 repro: ICON-D2's §3 at 4 Mi points, the most
+/// the extension's 64 MiB decoded limit lets a grid have (16 bytes a point).
+const REUSE_POINTS: u32 = 4 * 1024 * 1024;
+
+/// The 64 MiB decoded limit the extension attaches files beside the one open
+/// under.
+const SCAN_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// One GRIB2 message of `name` on `REUSE_POINTS` cells (#2316): a first field
+/// whose own bitmap marks two points present, then `copies` repeats of §4 to
+/// §7 that reuse that bitmap (§6 indicator 254), each two 8-bit values at a
+/// step of 2^-20 from `reference`. A copy is 70 bytes and states a decode
+/// of every cell. `data(k)` is copy `k`'s §7 values; the first's are
+/// `[0, 1]`.
+fn reusing_copies(
+    name: &str,
+    reference: f32,
+    copies: usize,
+    data: impl Fn(usize) -> [u8; 2],
+) -> Vec<u8> {
+    let mut bits = vec![false; REUSE_POINTS as usize];
+    bits[0] = true;
+    bits[1] = true;
+    let s5 = || simple(2, reference, -20, 8);
+    let first = rebuilt(name, REUSE_POINTS, s5(), Some(&bits), &[0, 1]);
+    let s4 = {
+        let at = section(&first, 4);
+        let len = u32::from_be_bytes(first[at..at + 4].try_into().expect("4")) as usize;
+        first[at..at + len].to_vec()
+    };
+    let mut repeats = Vec::new();
+    for k in 0..copies {
+        repeats.extend_from_slice(&s4);
+        repeats.extend(s5());
+        repeats.extend_from_slice(&[0, 0, 0, 6, 6, 254]);
+        repeats.extend_from_slice(&[0, 0, 0, 7, 7]);
+        repeats.extend_from_slice(&data(k));
+    }
+    let end = first.len() - 4;
+    let mut out = [&first[..end], &repeats[..], b"7777"].concat();
+    let total = out.len() as u64;
+    out[8..16].copy_from_slice(&total.to_be_bytes());
+    out
+}
+
+/// A CLON on `REUSE_POINTS` cells with its own bitmap marking the same two
+/// points as `reusing_copies`, at 10° and 11°.
+fn two_point_clon() -> Vec<u8> {
+    let mut bits = vec![false; REUSE_POINTS as usize];
+    bits[0] = true;
+    bits[1] = true;
+    rebuilt(
+        "icon_d2_clon.grib2",
+        REUSE_POINTS,
+        simple(2, 10.0, 0, 8),
+        Some(&bits),
+        &[0, 1],
+    )
+}
+
+/// A field on `REUSE_POINTS` cells, one constant.
+fn reuse_field() -> Vec<u8> {
+    constant("icon_d2_t_2m.grib2", REUSE_POINTS, 280.0)
+}
+
+/// Every copy the same as the first, and every other copy a step off it,
+/// which still agrees but is no longer encoded the same.
+fn alike(_: usize) -> [u8; 2] {
+    [0, 1]
+}
+fn a_step_off(k: usize) -> [u8; 2] {
+    if k.is_multiple_of(2) { [0, 1] } else { [0, 2] }
+}
+
+/// #2316: copies of a CLAT that reuse one bitmap each stated a decode of
+/// all 4 Mi cells in 70 bytes, and nothing bounded the total: 400 copies
+/// took 17 s to attach in a release build, and as long to open and list. Copies encoded as the
+/// first agree without being decoded; copies that need a decode are charged
+/// at the cells their own bytes do not pay for, and refused past a budget.
+#[test]
+fn copies_that_reuse_a_bitmap_attach_or_are_refused_at_what_their_bytes_pay_for() {
+    let mut session = Session::open(reuse_field()).expect("opens");
+    session
+        .attach_grid_source_within(
+            reusing_copies("icon_d2_clat.grib2", 50.0, 400, alike),
+            SCAN_LIMIT,
+        )
+        .expect("400 copies encoded as the first are one CLAT");
+    session
+        .attach_grid(two_point_clon())
+        .expect("the CLON completes the grid");
+    assert_eq!(
+        session.message(0).expect("message").placement,
+        Placement::Placed
+    );
+
+    let mut session = Session::open(reuse_field()).expect("opens");
+    let e = session
+        .attach_grid_source_within(
+            reusing_copies("icon_d2_clat.grib2", 50.0, 400, a_step_off),
+            SCAN_LIMIT,
+        )
+        .expect_err("copies that each need a decode the bytes don't pay for");
+    assert_eq!(e.code(), "decode", "{e}");
+    let text = e.to_string();
+    assert!(
+        text.contains("the CLAT message uses an earlier message's bitmap"),
+        "{e}"
+    );
+    assert!(text.contains("16 of the 4194304 points"), "{e}");
+    assert!(
+        text.contains("unpaid points this reader reads in one attach"),
+        "{e}"
+    );
+    session
+        .attach_grid(two_point_clon())
+        .expect("the refused call kept nothing to disagree with");
+    assert_eq!(
+        session.message(0).expect("message").placement,
+        Placement::GridUnresolved,
+        "the refused call kept no CLAT"
+    );
+
+    // A few copies a step off still agree, and attach.
+    let mut session = Session::open(reuse_field()).expect("opens");
+    session
+        .attach_grid(reusing_copies("icon_d2_clat.grib2", 50.0, 4, a_step_off))
+        .expect("two decodes past the first are within the budget");
+}
+
+/// #2316 in the session's own file: copies encoded as the first are one
+/// CLAT, and copies that each need an unpaid decode leave the grid
+/// unresolved once the file's budget is spent, as a half that does not
+/// decode does.
+#[test]
+fn copies_in_the_file_that_reuse_a_bitmap_cost_what_their_bytes_pay_for() {
+    let session = Session::open(concat(&[
+        reusing_copies("icon_d2_clat.grib2", 50.0, 400, alike),
+        two_point_clon(),
+        reuse_field(),
+    ]))
+    .expect("opens");
+    assert_eq!(session.count(), 403);
+    assert_eq!(
+        session.message_listing(402).expect("lists").placement,
+        Placement::Placed
+    );
+
+    let session = Session::open(concat(&[
+        reusing_copies("icon_d2_clat.grib2", 50.0, 400, a_step_off),
+        two_point_clon(),
+        reuse_field(),
+    ]))
+    .expect("opens");
+    assert_eq!(
+        session.message_listing(402).expect("lists").placement,
+        Placement::GridUnresolved
+    );
+    let session = Session::open(concat(&[
+        reusing_copies("icon_d2_clat.grib2", 50.0, 4, a_step_off),
+        two_point_clon(),
+        reuse_field(),
+    ]))
+    .expect("opens");
+    assert_eq!(
+        session.message_listing(6).expect("lists").placement,
+        Placement::Placed
+    );
+}
+
+/// Section `number` of the one-message file `bytes`, whole.
+fn piece_of(bytes: &[u8], number: u8) -> Vec<u8> {
+    let at = section(bytes, number);
+    let len = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("4")) as usize;
+    bytes[at..at + len].to_vec()
+}
+
+/// One GRIB2 message of the coordinates of `grids` grids of `REUSE_POINTS`
+/// cells, numbered 47 up (#2316's cousin): the first grid's CLAT with its
+/// own bitmap of two present points, then for each grid a CLAT and a CLON
+/// that reuse that bitmap (§6 indicator 254), the first grid's CLAT
+/// excepted. With `clon` false, only the CLATs.
+fn grids_reusing_one_bitmap(grids: u32, clon: bool) -> Vec<u8> {
+    let first = reusing_copies("icon_d2_clat.grib2", 50.0, 0, alike);
+    let s3 = piece_of(&first, 3);
+    let lat4 = piece_of(&first, 4);
+    let lon4 = piece_of(&read("icon_d2_clon.grib2"), 4);
+    let reuse = |s4: &[u8], reference: f32| {
+        [
+            s4.to_vec(),
+            simple(2, reference, 0, 8),
+            vec![0, 0, 0, 6, 6, 254],
+            vec![0, 0, 0, 7, 7, 0, 1],
+        ]
+        .concat()
+    };
+    let mut out = first[..first.len() - 4].to_vec();
+    if clon {
+        out.extend(reuse(&lon4, 10.0));
+    }
+    for k in 1..grids {
+        let mut s3 = s3.clone();
+        // §3.101's grid number, three octets after the shape of the Earth.
+        s3[15..18].copy_from_slice(&(47 + k).to_be_bytes()[1..]);
+        out.extend(s3);
+        out.extend(reuse(&lat4, 50.0));
+        if clon {
+            out.extend(reuse(&lon4, 10.0));
+        }
+    }
+    out.extend_from_slice(b"7777");
+    let total = out.len() as u64;
+    out[8..16].copy_from_slice(&total.to_be_bytes());
+    out
+}
+
+/// #2316's cousin, older than #2305: many grids of one point count, each
+/// with coordinates that reuse the first grid's bitmap, cost a decode of
+/// every cell a grid. The budget is one for the call, or for the session's
+/// own file, not one a grid.
+#[test]
+fn distinct_grids_that_reuse_one_bitmap_share_one_budget() {
+    const GRIDS: u32 = 100;
+    let fields: Vec<u8> = (0..GRIDS)
+        .flat_map(|k| on_grid("icon_d2_t_2m.grib2", 47 + k, 1, REUSE_POINTS))
+        .collect();
+
+    let mut session = Session::open(fields.clone()).expect("opens");
+    let e = session
+        .attach_grid_source_within(grids_reusing_one_bitmap(GRIDS, false), SCAN_LIMIT)
+        .expect_err("a hundred unpaid decodes are past one call's budget");
+    assert_eq!(e.code(), "decode", "{e}");
+    assert!(
+        e.to_string()
+            .contains("unpaid points this reader reads in one attach"),
+        "{e}"
+    );
+
+    // In the file: the first grids asked about are placed, until the file's
+    // one budget is spent, and the rest are left unresolved.
+    let session =
+        Session::open(concat(&[grids_reusing_one_bitmap(GRIDS, true), fields])).expect("opens");
+    let coordinates = (2 * GRIDS) as usize;
+    let placement = |k: u32| {
+        session
+            .message_listing(coordinates as u32 + k)
+            .expect("lists")
+            .placement
+    };
+    let placed: Vec<u32> = (0..GRIDS)
+        .filter(|&k| placement(k) == Placement::Placed)
+        .collect();
+    // The first grid's CLAT pays for its bitmap. Every other half is read
+    // twice unpaid, by the check of §5 and §6 and by the decode: 2 × 4 Mi
+    // points for the first grid and 4 × 4 Mi for the next are within the
+    // 32 Mi budget, and the third grid's decode passes it.
+    assert_eq!(placed, [0, 1], "asked in order, the first grids are placed");
+}
+
+/// #2316 review: two CLATs with the same §5 and §7, whose bitmaps of their
+/// own mark other points, are other values: a copy is skipped only when its
+/// bitmap is the first's too.
+#[test]
+fn copies_with_the_same_values_on_other_points_are_other_values() {
+    let points = 16;
+    let marked =
+        |from: usize| -> Vec<bool> { (0..16).map(|k| (from..from + 4).contains(&k)).collect() };
+    // Four 16-bit values at a step of 2^-10 from 50°.
+    let data = [0, 0, 0, 1, 0, 2, 0, 3];
+    let lat = |from: usize| {
+        rebuilt(
+            "icon_d2_clat.grib2",
+            points,
+            simple(4, 50.0, -10, 16),
+            Some(&marked(from)),
+            &data,
+        )
+    };
+    let (_, lons) = spread(16);
+    let lon = coordinate("icon_d2_clon.grib2", &lons);
+    let field = constant("icon_d2_t_2m.grib2", points, 280.0);
+
+    let mut session = Session::open(field.clone()).expect("opens");
+    let e = session
+        .attach_grid(concat(&[lat(0), lat(4)]))
+        .expect_err("the same values on other points");
+    assert_eq!(e.code(), "invalid_option", "{e}");
+    assert!(e.to_string().contains("twice, with other values"), "{e}");
+
+    let session = Session::open(concat(&[lat(0), lat(4), lon, field])).expect("opens");
+    assert_eq!(
+        session.message_listing(3).expect("lists").placement,
+        Placement::GridUnresolved
+    );
+}
+
+/// `bytes`, one message on §3.101, with its grid number set to `number`.
+fn renumbered(mut bytes: Vec<u8>, number: u32) -> Vec<u8> {
+    let s3 = section(&bytes, 3);
+    bytes[s3 + 15..s3 + 18].copy_from_slice(&number.to_be_bytes()[1..]);
+    bytes
+}
+
+/// #2316 review: a bitmap of a message's own that is far shorter than its
+/// grid cost a pass over all of §3's points in the check of §5 and §6, before
+/// the decode refuses it. A CLAT and CLON of one-byte bitmaps on 2^32 - 8
+/// points, with a field, are about half a kilobyte; 50 such grids took 21 s
+/// to list in a release build. The check now walks only the bitmaps' own
+/// bytes, and none when neither half has a bitmap.
+#[test]
+fn a_bitmap_far_shorter_than_its_grid_costs_its_own_bytes() {
+    let points = u32::MAX - 7;
+    let started = std::time::Instant::now();
+    let two = [true, true, false, false, false, false, false, false];
+    let half = |name: &str, number: u32, reference: f32, bitmap: Option<&[bool]>| {
+        renumbered(
+            rebuilt(
+                name,
+                points,
+                simple(2, reference, 0, 16),
+                bitmap,
+                &[0, 0, 0, 1],
+            ),
+            number,
+        )
+    };
+    // Fifty grids whose halves carry a one-byte bitmap, then fifty with none.
+    let file: Vec<u8> = (0..100)
+        .flat_map(|k| {
+            let bitmap = (k < 50).then_some(&two[..]);
+            concat(&[
+                half("icon_d2_clat.grib2", 100 + k, 50.0, bitmap),
+                half("icon_d2_clon.grib2", 100 + k, 10.0, bitmap),
+                on_grid("icon_d2_t_2m.grib2", 100 + k, 1, points),
+            ])
+        })
+        .collect();
+    let session = Session::open(file).expect("opens");
+    for k in 0..100 {
+        assert_eq!(
+            session.message_listing(3 * k + 2).expect("lists").placement,
+            Placement::GridUnresolved
+        );
+    }
+    // In an unoptimized build, and the grids with a bitmap alone took 21 s
+    // in an optimized one before the fix.
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+}

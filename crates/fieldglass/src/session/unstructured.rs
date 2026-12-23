@@ -32,6 +32,7 @@
 //! to check it, and keeps it as the placement (#2207).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use fieldglass_core::bytes::ByteSource;
@@ -116,6 +117,9 @@ pub(super) struct UnstructuredGrids {
     /// coordinates or they place nothing. Cleared for a grid when more of its
     /// coordinates are attached.
     placed: Mutex<HashMap<UnstructuredGrid, Option<Arc<Georef>>>>,
+    /// The unpaid points read so far from the coordinates in the session's
+    /// own file, over all its grids ([`Budget`]).
+    own_unpaid: AtomicU64,
 }
 
 impl UnstructuredGrids {
@@ -252,6 +256,162 @@ fn coordinate_of(
     Some((axis, identity(msg.gds())?))
 }
 
+/// The most points this reader reads, for one [`Session::attach_grid`] call
+/// or over the coordinates in a session's own file, that the bytes it reads
+/// them from do not pay for (#2316). Today's value, which a release may
+/// change.
+///
+/// Reading a message's bitmap and values passes over every point of its
+/// grid. A message that holds its own bitmap, or none and a bit for each
+/// point in §7, pays for that pass with its own bytes, so what a file costs
+/// is bounded by its size. A message that reuses an earlier message's bitmap
+/// (§6 indicator 254, Code Table 6.0) can state two present points of a
+/// grid of millions in 70 bytes. [`unpaid_points`] is what such a message
+/// is short by, and this caps the total.
+///
+/// Real coordinates pay for themselves: DWD's and MeteoSwiss's CLAT and
+/// CLON carry no bitmap, so the 40 members of an ICON-EPS file read nothing
+/// unpaid. 2^25 points is about a third of a second of decoding, or eight
+/// unpaid reads of a grid at the 4 Mi points a host's 64 MiB decoded limit
+/// allows.
+const MAX_UNPAID_POINTS: u64 = 1 << 25;
+
+/// What a call may still read of [`MAX_UNPAID_POINTS`]: the points spent,
+/// shared by every read the call makes.
+struct Budget<'a> {
+    spent: &'a AtomicU64,
+    /// Where the points are counted, as a refusal names it.
+    scope: &'static str,
+}
+
+impl<'a> Budget<'a> {
+    /// A budget for one [`Session::attach_grid`] call, spending `spent`.
+    fn for_attach(spent: &'a AtomicU64) -> Self {
+        Self {
+            spent,
+            scope: "one attach",
+        }
+    }
+
+    /// The budget of the coordinates in a session's own file, spending
+    /// `spent` over all its grids.
+    fn for_own_file(spent: &'a AtomicU64) -> Self {
+        Self {
+            spent,
+            scope: "the session's own file",
+        }
+    }
+
+    /// Charge reading message `msg`, the `axis` half of `grid`, at its
+    /// [`unpaid_points`]: an error, before anything is read, once the call
+    /// would pass [`MAX_UNPAID_POINTS`].
+    fn charge(
+        &self,
+        msg: &fieldglass_grib2::Grib2Message,
+        axis: UnstructuredAxis,
+        grid: &UnstructuredGrid,
+    ) -> Result<(), Error> {
+        let unpaid = unpaid_points(msg, grid);
+        if unpaid == 0 {
+            return Ok(());
+        }
+        // At most 2^32 a charge, and a few charges a message each call, so
+        // the sum can't wrap before 2^32 of them.
+        let before = self.spent.fetch_add(unpaid, Ordering::Relaxed);
+        if before.saturating_add(unpaid) <= MAX_UNPAID_POINTS {
+            return Ok(());
+        }
+        Err(Error::decode(format!(
+            "{} uses an earlier message's bitmap, so its own bytes pay for {} of the {} points \
+             reading it passes over; with what was read before it, that is more than the \
+             {MAX_UNPAID_POINTS} unpaid points this reader reads in {}",
+            message_name(axis, grid),
+            u64::from(grid.points()) - unpaid,
+            grid.points(),
+            self.scope
+        )))
+    }
+}
+
+/// How many of `grid`'s points reading `msg` passes over that its own bytes
+/// do not pay for, at a point a bit.
+///
+/// A message whose bitmap is its own pays with it, a bit a point. One with
+/// none, every point present, must store a bit a point in §7, which
+/// [`coordinate_values`] asks before it decodes. One that reuses an earlier
+/// message's bitmap pays only with its §7, so it is short by the grid's
+/// points less §7's bits.
+fn unpaid_points(msg: &fieldglass_grib2::Grib2Message, grid: &UnstructuredGrid) -> u64 {
+    if owns_bitmap(msg) {
+        return 0;
+    }
+    // After §7's five-byte header.
+    let paid = msg.ds_range().len.saturating_sub(5).saturating_mul(8);
+    u64::from(grid.points()).saturating_sub(paid)
+}
+
+/// Whether the §6 whose bitmap applies to `msg` is its own, rather than an
+/// earlier message's that a §6 of indicator 254 points at.
+fn owns_bitmap(msg: &fieldglass_grib2::Grib2Message) -> bool {
+    !msg.reuses_a_bitmap()
+}
+
+/// What the decode of the first copy of a half was made from, held so a
+/// later copy encoded the same way is known to agree without being decoded
+/// (#2316): DWD's ICON-EPS members differ only in §4, and a copy that
+/// reuses the first one's bitmap costs nothing to compare.
+struct Encoding {
+    /// The first copy's message.
+    j: usize,
+    /// Its §6, when that is its own; a copy that reuses a bitmap is
+    /// compared by where its bitmap is, never read.
+    bitmap: Option<Vec<u8>>,
+    /// Its §7.
+    data: Vec<u8>,
+}
+
+impl Encoding {
+    /// Message `j`'s, or `None` when its bytes can't be read.
+    fn of(reader: &fieldglass_grib2::Grib2Reader<Bytes>, j: usize) -> Option<Self> {
+        use fieldglass_core::ByteSource as _;
+        let msg = &reader.messages()[j];
+        let bitmap = if owns_bitmap(msg) {
+            Some(reader.source().read(msg.bms_range()).ok()?.into_owned())
+        } else {
+            None
+        };
+        let data = reader.source().read(msg.ds_range()).ok()?.into_owned();
+        Some(Self { j, bitmap, data })
+    }
+
+    /// Whether message `k`, a copy of the same half of the same grid,
+    /// decodes to what this one does because it is made of the same: the
+    /// same §5, as parsed, the same bitmap, the one this copy reuses or
+    /// bytes equal to its own, and the same §7. The grid key the two share,
+    /// point count included, is what the decode reads of §3.101. Only the
+    /// copy's own bytes are read.
+    fn same_as(&self, reader: &fieldglass_grib2::Grib2Reader<Bytes>, k: usize) -> bool {
+        use fieldglass_core::ByteSource as _;
+        let (a, b) = (&reader.messages()[self.j], &reader.messages()[k]);
+        if a.drs() != b.drs() || a.ds_range().len != b.ds_range().len {
+            return false;
+        }
+        let bitmap = a.bms_range() == b.bms_range()
+            || (owns_bitmap(b)
+                && self.bitmap.as_deref().is_some_and(|first| {
+                    reader
+                        .source()
+                        .read(b.bms_range())
+                        .is_ok_and(|own| *own == *first)
+                }));
+        bitmap
+            && reader
+                .source()
+                .read(b.ds_range())
+                .is_ok_and(|own| *own == *self.data)
+    }
+}
+
 /// Message `j`'s values as one coordinate of `grid`'s points, in degrees, or
 /// why they are not.
 ///
@@ -270,13 +430,18 @@ fn coordinate_of(
 /// 64 Mi cells took 4.5 GB to list, and a 4 MB one whose bitmap marked 16 Mi
 /// cells present took 735 MB. For the same reason a packing that stores no
 /// bits a value (a constant field) is refused for more than one point.
+///
+/// A message that reuses an earlier one's bitmap is charged to `budget`
+/// first, before its bitmap is read.
 fn coordinate_values(
     reader: &fieldglass_grib2::Grib2Reader<Bytes>,
     j: usize,
     axis: UnstructuredAxis,
     grid: &UnstructuredGrid,
+    budget: &Budget<'_>,
 ) -> Result<Arc<Coordinate>, Error> {
     let msg = &reader.messages()[j];
+    budget.charge(msg, axis, grid)?;
     let present = present_points(reader, msg, grid.points())?;
     if present == 0 {
         return Err(Error::decode(format!(
@@ -609,12 +774,14 @@ fn present_points(
 /// present each need one. Fewer is the refusal [`build_index`] gives after
 /// decoding, in its words, so asking first spares two decodes of a crafted
 /// pair (a 1-bit pair over 16 Mi points cost 545 MB). `None` when the
-/// widths do not settle it; the decode then decides.
+/// widths do not settle it, or when reading a bitmap one of them reuses
+/// would pass `budget`; the decode then decides.
 fn crowded_before_decoding(
     reader: &fieldglass_grib2::Grib2Reader<Bytes>,
     j_lat: usize,
     j_lon: usize,
     grid: &UnstructuredGrid,
+    budget: &Budget<'_>,
 ) -> Option<String> {
     let lat = &reader.messages()[j_lat];
     let lon = &reader.messages()[j_lon];
@@ -623,6 +790,8 @@ fn crowded_before_decoding(
         places(packed_bits(&lat.drs().template)?),
         places(packed_bits(&lon.drs().template)?),
     );
+    budget.charge(lat, UnstructuredAxis::Latitude, grid).ok()?;
+    budget.charge(lon, UnstructuredAxis::Longitude, grid).ok()?;
     let both = both_present(reader, lat, lon, grid.points()).ok()?;
     (both > 1 && a.saturating_mul(b) < both)
         .then(|| crowded_reason(&message_pair(grid), grid, both, a, b))
@@ -646,10 +815,22 @@ fn both_present(
         (bms.get(INDICATOR) == Some(&0)).then(|| &bms[INDICATOR + 1..])
     }
     let (a, b) = (bitmap(&a), bitmap(&b));
+    if a.is_none() && b.is_none() {
+        return Ok(u64::from(points));
+    }
     let byte = |m: Option<&[u8]>, k: usize| m.map_or(0xff, |m| m.get(k).copied().unwrap_or(0));
     let bytes = points.div_ceil(8) as usize;
     let rest = points % 8;
-    Ok((0..bytes)
+    // Past the end of the shorter bitmap the two mark nothing in common, so
+    // the walk stops there: a bitmap shorter than its grid, which the decode
+    // refuses, costs the bytes it holds, not a pass over §3's points.
+    let walked = [a, b]
+        .into_iter()
+        .flatten()
+        .map(<[u8]>::len)
+        .min()
+        .map_or(bytes, |shorter| shorter.min(bytes));
+    Ok((0..walked)
         .map(|k| {
             let mut v = byte(a, k) & byte(b, k);
             if k + 1 == bytes && rest > 0 {
@@ -1019,6 +1200,20 @@ impl Session {
     /// places its fields (#2257). Copies with other values are a guess: in
     /// its own file none of them is used, nor any copy of a half one of
     /// whose copies gives no positions, and in `bytes` they are refused.
+    /// A copy whose §5, bitmap and §7 are the first's is the same
+    /// coordinate, and is not decoded again.
+    ///
+    /// Reading a coordinate message passes over every point of its grid. A
+    /// message that reuses an earlier message's bitmap (§6 indicator 254)
+    /// pays for that pass with its §7 alone, and can state a grid of
+    /// millions of points in a few bytes. So the reader limits the points it
+    /// reads in one call, of `bytes` and of the session's own file, past
+    /// the bits those messages store (#2316). The limit is this reader's,
+    /// and a release may change it: today 2^25 points. Coordinates with a
+    /// bitmap of their own, or none, pay for what they ask, and count
+    /// nothing toward it, as DWD's and MeteoSwiss's do. The coordinates in
+    /// the session's own file share one such limit over all its grids, and
+    /// a half past it is passed over as one that does not decode.
     ///
     /// # Errors
     ///
@@ -1044,7 +1239,9 @@ impl Session {
     /// gives a point a latitude past a pole or a longitude more than a full
     /// turn (360°) from the prime meridian, an infinite one included;
     /// and when the grid's two halves, once these bytes complete it, place
-    /// nothing: no point has both, or the points all share their places.
+    /// nothing: no point has both, or the points all share their places;
+    /// and when reading the coordinates would pass the limit above on
+    /// points read that their messages' own bytes do not pay for.
     pub fn attach_grid(&mut self, bytes: Vec<u8>) -> Result<GridAttachment, Error> {
         self.attach_grid_source(bytes)
     }
@@ -1157,10 +1354,14 @@ impl Session {
                 repair.message()
             )));
         }
+        // Every read this call makes, of these bytes and of the session's
+        // own file, shares one budget of unpaid points.
+        let spent = AtomicU64::new(0);
+        let budget = Budget::for_attach(&spent);
         let (staged, attachment) = match detection.format() {
             CoreFormat::Grib2 => {
                 let theirs = fieldglass_grib2::Grib2Reader::from_source(source)?;
-                self.stage_messages(&theirs, decoded_limit)?
+                self.stage_messages(&theirs, decoded_limit, &budget)?
             }
             #[cfg(feature = "netcdf")]
             CoreFormat::NetCdf => {
@@ -1176,7 +1377,7 @@ impl Session {
             }
             other => return Err(no_coordinate_format(other)),
         };
-        self.keep(staged)?;
+        self.keep(staged, &budget)?;
         Ok(attachment)
     }
 
@@ -1185,12 +1386,14 @@ impl Session {
     /// are refused.
     ///
     /// Copies of one half of one grid that agree are one (#2257): the first
-    /// is staged, and each other is decoded, compared and let go. Copies
-    /// that disagree are a guess, and refused.
+    /// is staged, and each other is decoded, compared and let go, unless it
+    /// is encoded as the first is ([`Encoding`]). Copies that disagree are a
+    /// guess, and refused. Every read is charged to `budget`.
     fn stage_messages(
         &self,
         theirs: &fieldglass_grib2::Grib2Reader<Bytes>,
         decoded_limit: Option<u64>,
+        budget: &Budget<'_>,
     ) -> Result<(Staged, GridAttachment), Error> {
         let found: Vec<_> = theirs
             .messages()
@@ -1296,7 +1499,7 @@ impl Session {
             if let Some((j_lon, _, _)) = firsts
                 .iter()
                 .find(|(_, a, g)| *a == UnstructuredAxis::Longitude && g == grid)
-                && let Some(reason) = crowded_before_decoding(theirs, *j_lat, *j_lon, grid)
+                && let Some(reason) = crowded_before_decoding(theirs, *j_lat, *j_lon, grid, budget)
             {
                 return Err(Error::decode(reason));
             }
@@ -1304,26 +1507,34 @@ impl Session {
         let mut staged = Staged::new();
         let mut first_of = HashMap::new();
         for (j, axis, grid) in &firsts {
-            let values = coordinate_values(theirs, *j, *axis, grid)?;
-            first_of.insert(half_of(axis, grid), staged.len());
+            let values = coordinate_values(theirs, *j, *axis, grid, budget)?;
+            first_of.insert(half_of(axis, grid), (*j, staged.len()));
             staged.push((*grid, *axis, values));
         }
         let mut caps: HashMap<UnstructuredGrid, f64> = HashMap::new();
+        // Each half's first copy as it was encoded, read when a copy of it
+        // first comes up.
+        let mut encodings: HashMap<(UnstructuredGrid, bool), Option<Encoding>> = HashMap::new();
         for half in &copies {
             let (j, axis, grid) = *half;
-            let copy = coordinate_values(theirs, j, axis, &grid)?;
             // The one first copy of this half, staged above.
-            let agrees = first_of
-                .get(&half_of(&axis, &grid))
-                .map(|&k| &staged[k].2)
-                .into_iter()
-                .all(|first| {
-                    first.agreement(&copy, axis).agrees(|| {
-                        *caps
-                            .entry(grid)
-                            .or_insert_with(|| self.agreement_cap_for(mine, &grid, &staged))
-                    })
-                });
+            let Some(&(j_first, k)) = first_of.get(&half_of(&axis, &grid)) else {
+                continue;
+            };
+            let encoded_alike = encodings
+                .entry(half_of(&axis, &grid))
+                .or_insert_with(|| Encoding::of(theirs, j_first))
+                .as_ref()
+                .is_some_and(|first| first.same_as(theirs, j));
+            if encoded_alike {
+                continue;
+            }
+            let copy = coordinate_values(theirs, j, axis, &grid, budget)?;
+            let agrees = staged[k].2.agreement(&copy, axis).agrees(|| {
+                *caps
+                    .entry(grid)
+                    .or_insert_with(|| self.agreement_cap_for(mine, &grid, &staged, budget))
+            });
             if !agrees {
                 return Err(twice("these bytes hold", axis, &grid));
             }
@@ -1378,15 +1589,16 @@ impl Session {
     /// already has and each grid it completes is placed by it. A half the
     /// session already has with the same values, to within what their
     /// packings store, is passed over: attaching it again changes nothing
-    /// (#1987, #2208), and the session keeps the first it was given.
-    fn keep(&mut self, staged: Staged) -> Result<(), Error> {
+    /// (#1987, #2208), and the session keeps the first it was given. What
+    /// it reads of the session's own file is charged to `budget`.
+    fn keep(&mut self, staged: Staged, budget: &Budget<'_>) -> Result<(), Error> {
         let mine = self.own_messages();
         // Measured once a grid, and only for a grid whose copies need it.
         let caps: std::cell::RefCell<HashMap<UnstructuredGrid, f64>> = Default::default();
         let cap_of = |grid: &UnstructuredGrid, staged: &[_]| {
             let known = caps.borrow().get(grid).copied();
             known.unwrap_or_else(|| {
-                let cap = self.agreement_cap_for(mine, grid, staged);
+                let cap = self.agreement_cap_for(mine, grid, staged, budget);
                 caps.borrow_mut().insert(*grid, cap);
                 cap
             })
@@ -1401,9 +1613,9 @@ impl Session {
             // it has or is given here. A half in the file that places
             // nothing with any of them is passed over, and this one taken.
             let held = attached.and_then(|h| h.get(*axis)).cloned().or_else(|| {
-                let in_file = mine.and_then(|r| in_file_half(r, grid, *axis, &cap))?;
+                let in_file = mine.and_then(|r| in_file_half(r, grid, *axis, &cap, budget))?;
                 let others: Vec<Arc<Coordinate>> = mine
-                    .and_then(|r| in_file_half(r, grid, other, &cap))
+                    .and_then(|r| in_file_half(r, grid, other, &cap, budget))
                     .into_iter()
                     .chain(attached.and_then(|h| h.get(other)).cloned())
                     .chain(
@@ -1456,7 +1668,7 @@ impl Session {
             asked.push(*grid);
             let cap = || cap_of(grid, &staged);
             let half = |axis| -> Vec<Arc<Coordinate>> {
-                mine.and_then(|r| in_file_half(r, grid, axis, &cap))
+                mine.and_then(|r| in_file_half(r, grid, axis, &cap, budget))
                     .into_iter()
                     .chain(
                         self.grids
@@ -1520,12 +1732,14 @@ impl Session {
     /// [`agreement_cap`] for `grid`: over the index of its placement when it
     /// has one, and otherwise over the first pair that places it of the
     /// halves at hand, the first copy of each in `mine`, the session's own
-    /// file, then those attached, then `staged`.
+    /// file, then those attached, then `staged`. What it reads of `mine` is
+    /// charged to `budget`.
     fn agreement_cap_for(
         &self,
         mine: Option<&fieldglass_grib2::Grib2Reader<Bytes>>,
         grid: &UnstructuredGrid,
         staged: &[(UnstructuredGrid, UnstructuredAxis, Arc<Coordinate>)],
+        budget: &Budget<'_>,
     ) -> f64 {
         if let Some(Some(placed)) = self.grids.placed().get(grid)
             && let GridGeometry::Lookup(index) = &placed.geometry
@@ -1533,7 +1747,7 @@ impl Session {
             return agreement_cap(Some(index));
         }
         let half = |axis| -> Vec<Arc<Coordinate>> {
-            mine.and_then(|r| in_file_first(r, grid, axis))
+            mine.and_then(|r| in_file_first(r, grid, axis, budget))
                 .into_iter()
                 .chain(
                     self.grids
@@ -1572,7 +1786,11 @@ impl Session {
         }
         // Built with the lock released, so a slow build on one thread does
         // not hold up another's lookup of a grid already placed. Two threads
-        // that miss the same grid each build it, and both builds are equal.
+        // that miss the same grid each build it. The builds are equal unless
+        // the session's one budget for its own file runs out between them
+        // (`MAX_UNPAID_POINTS`): only a file whose coordinates reuse a
+        // bitmap spends it, and there one build can place the grid and the
+        // other leave it unresolved, whichever is inserted last kept.
         let built = self.place_unstructured(reader, &grid).map(Arc::new);
         self.grids.placed().insert(grid, built.clone());
         built
@@ -1592,11 +1810,18 @@ impl Session {
     /// neither is used ([`in_file_half`]).
     ///
     /// `None` when no pair places the grid: it stays `grid_unresolved`.
+    ///
+    /// What it reads of the file is charged to the session's one budget for
+    /// its own file, over all its grids ([`MAX_UNPAID_POINTS`]). A half
+    /// that would pass it is passed over as one that does not decode is, so
+    /// a file whose grids reuse one bitmap places the first grids asked
+    /// about and leaves the rest unresolved.
     fn place_unstructured(
         &self,
         reader: &fieldglass_grib2::Grib2Reader<Bytes>,
         grid: &UnstructuredGrid,
     ) -> Option<Georef> {
+        let budget = Budget::for_own_file(&self.grids.own_unpaid);
         // With nothing attached, the file's own pair is the only one, so
         // when §5 and §6 already say it places nothing, nothing is decoded.
         // The half in the file is its first copy, so the first copies say.
@@ -1605,13 +1830,13 @@ impl Session {
                 in_file_messages(reader, grid, UnstructuredAxis::Latitude).next(),
                 in_file_messages(reader, grid, UnstructuredAxis::Longitude).next(),
             )
-            && crowded_before_decoding(reader, j_lat, j_lon, grid).is_some()
+            && crowded_before_decoding(reader, j_lat, j_lon, grid, &budget).is_some()
         {
             return None;
         }
-        let cap = || self.agreement_cap_for(Some(reader), grid, &[]);
+        let cap = || self.agreement_cap_for(Some(reader), grid, &[], &budget);
         let half = |axis| -> Vec<Arc<Coordinate>> {
-            in_file_half(reader, grid, axis, &cap)
+            in_file_half(reader, grid, axis, &cap, &budget)
                 .into_iter()
                 .chain(
                     self.grids
@@ -1662,18 +1887,30 @@ fn placement_over(grid: &UnstructuredGrid, index: SpatialIndex) -> Georef {
 /// not decode to positions.
 ///
 /// Each copy after the first is decoded, compared and let go in turn, so
-/// at most two are held at once.
+/// at most two are held at once; a copy encoded as the first is
+/// ([`Encoding`]) agrees without being decoded. What is read is charged to
+/// `budget`, and a half that would pass it is not used.
 fn in_file_half(
     reader: &fieldglass_grib2::Grib2Reader<Bytes>,
     grid: &UnstructuredGrid,
     axis: UnstructuredAxis,
     cap: &dyn Fn() -> f64,
+    budget: &Budget<'_>,
 ) -> Option<Arc<Coordinate>> {
     let mut copies = in_file_messages(reader, grid, axis);
-    let first = coordinate_values(reader, copies.next()?, axis, grid).ok()?;
+    let j_first = copies.next()?;
+    let first = coordinate_values(reader, j_first, axis, grid, budget).ok()?;
     let mut measured = None;
+    let mut encoding = None;
     for j in copies {
-        let copy = coordinate_values(reader, j, axis, grid).ok()?;
+        if encoding
+            .get_or_insert_with(|| Encoding::of(reader, j_first))
+            .as_ref()
+            .is_some_and(|e| e.same_as(reader, j))
+        {
+            continue;
+        }
+        let copy = coordinate_values(reader, j, axis, grid, budget).ok()?;
         if !first
             .agreement(&copy, axis)
             .agrees(|| *measured.get_or_insert_with(cap))
@@ -1687,13 +1924,15 @@ fn in_file_half(
 /// The first message in `reader`'s file for the `axis` coordinate of
 /// `grid` that decodes to positions, whatever the others say: what the
 /// grid's spacing is measured from before its copies are compared
-/// ([`agreement_cap`]).
+/// ([`agreement_cap`]). What is read is charged to `budget`.
 fn in_file_first(
     reader: &fieldglass_grib2::Grib2Reader<Bytes>,
     grid: &UnstructuredGrid,
     axis: UnstructuredAxis,
+    budget: &Budget<'_>,
 ) -> Option<Arc<Coordinate>> {
-    in_file_messages(reader, grid, axis).find_map(|j| coordinate_values(reader, j, axis, grid).ok())
+    in_file_messages(reader, grid, axis)
+        .find_map(|j| coordinate_values(reader, j, axis, grid, budget).ok())
 }
 
 /// The messages in `reader`'s file for the `axis` coordinate of `grid`, in
