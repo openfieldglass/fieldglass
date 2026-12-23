@@ -2435,6 +2435,19 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   the list shows across three GRIB fixtures is the reader's own, and the
   message table's Level and Level type cells.
 
+- **#2354, GRIB1 levels stated in Pa or kPa read in hPa.** No sample has a
+  GRIB1 isobaric surface in pascals (type 210, or NCEP's 126) or a layer
+  between two isobaric levels (101); each is built by hand from a committed
+  message. `a_grib1_level_stated_in_pascals_or_kilopascals_is_shown_in_hectopascals`
+  (`crates/fieldglass/tests/message_groups.rs`) holds `displayLevel` and
+  `displayLevelType` for each type, at ECMWF, DWD and NCEP, and the types
+  left alone (NCEP's 210, 126 at another center, 100 and 141).
+  `a_grib1_group_in_pascals_or_kilopascals_reads_in_hectopascals` holds a
+  group's label, level labels, numbers and order, and
+  `a_grib1_level_in_pascals_is_named_in_hectopascals`
+  (`vector_mismatch.rs`) the wind-pair note. `grib-groups.test.ts` checks the
+  list row and the level slider of a type 210 file in the editor.
+
 - **#2265, a broken GRIB or BUFR header among the bytes skipped before a
   message no longer stops the reader.** No sample has one: each is built by
   hand, and the extension doesn't show findings yet, so a screen shows only

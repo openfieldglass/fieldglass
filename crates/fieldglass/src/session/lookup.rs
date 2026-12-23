@@ -614,7 +614,7 @@ fn grib1_level_octets(pds: &fieldglass_grib1::ProductDefinition) -> Option<u16> 
 /// between two depths below the ocean surface that eccodes reads as one
 /// number.
 #[cfg(feature = "grib1")]
-fn grib1_layer(code: u8, centre: u8) -> bool {
+pub(super) fn grib1_layer(code: u8, centre: u8) -> bool {
     matches!(
         code,
         101 | 104 | 106 | 108 | 110 | 112 | 114 | 116 | 120 | 121 | 128 | 141

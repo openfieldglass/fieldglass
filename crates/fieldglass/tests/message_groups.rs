@@ -1281,8 +1281,9 @@ fn a_parcel_departure_level_reads_in_hectopascals() {
 /// `MessageInfo::display_level` and `display_level_type` (#2328): a level
 /// GRIB2 states in pascals (Code Table 4.5 types 18, 100 and 108) reads in
 /// hectopascals, written out from the codes; every other level, a GRIB1 one
-/// included, is `level` and `level_type` as they are. The listing says the
-/// same, so a host shows core's conversion rather than making its own.
+/// stated in hectopascals included, is `level` and `level_type` as they
+/// are. The listing says the same, so a host shows core's conversion rather
+/// than making its own.
 #[test]
 fn a_level_stated_in_pascals_is_shown_in_hectopascals() {
     let messages = split(GFS);
@@ -1391,7 +1392,8 @@ fn a_level_stated_in_pascals_is_shown_in_hectopascals() {
         assert_eq!(listing.display_level_type, info.display_level_type);
     }
 
-    // GRIB1 states pressure in hectopascals already.
+    // A GRIB1 level stated in hectopascals is as stated (for Pa and kPa,
+    // see #2354's tests below).
     let session = Session::open(GRIB1_BASE.to_vec()).expect("the GRIB1 file opens");
     let info = session.message(0).expect("message 0");
     assert!(info.level_type.is_some());
@@ -1462,7 +1464,267 @@ fn a_group_states_its_level_type_as_shown_beside_it_as_stated() {
             assert_eq!(info.display_level_type, group.display_level_type);
         }
     }
-    // GRIB1 states pressure in hectopascals already.
+    // A GRIB1 level stated in hectopascals is as stated (for Pa and kPa,
+    // see #2354's tests below).
     let groups = grouped(GRIB1_BASE.to_vec());
     assert_eq!(groups[0].display_level_type, groups[0].level_type);
+}
+
+/// A GRIB1 message at level type `kind` with PDS octets 11-12 `value`, from
+/// `base`'s first message at center `centre`.
+fn grib1_level(base: &[u8], centre: u64, kind: u64, value: u64) -> Vec<u8> {
+    let mut message = split(base)[0].clone();
+    // PDS octet 5, the center; 10, the level type; 11-12, its value.
+    set1(&mut message, 5, 1, centre);
+    set1(&mut message, 10, 1, kind);
+    set1(&mut message, 11, 2, value);
+    message
+}
+
+/// `MessageInfo::display_level` and `display_level_type` of a GRIB1 level
+/// that Code Table 3 states in pascals or kilopascals (#2354): an isobaric
+/// surface in Pa (210 at every center but NCEP, NCEP's 126) and both
+/// surfaces of a layer between two isobaric levels in kPa (101) read in
+/// hectopascals, written out exactly. eccodes 2.34.1 reads the 210 messages
+/// as `isobaricInPa` and the 101 ones as `isobaricLayer`, `level` its top in
+/// kPa, as `level` here; it has no NCEP table, so it reads NCEP's 210 as
+/// `isobaricInPa` too, where ON388 makes it a cloud level.
+#[test]
+fn a_grib1_level_stated_in_pascals_or_kilopascals_is_shown_in_hectopascals() {
+    const ECMWF: u64 = 98;
+    const NCEP: u64 = 7;
+    let layer = (50 << 8) | 100;
+    let cases: Vec<(Vec<u8>, [Option<&str>; 4])> = vec![
+        (
+            grib1_level(GRIB1_BASE, ECMWF, 210, 50),
+            [
+                Some("50"),
+                Some("(Pa) Isobaric surface"),
+                Some("0.5"),
+                Some("(hPa) Isobaric surface"),
+            ],
+        ),
+        (
+            grib1_level(GRIB1_BASE, ECMWF, 210, 7),
+            [
+                Some("7"),
+                Some("(Pa) Isobaric surface"),
+                Some("0.07"),
+                Some("(hPa) Isobaric surface"),
+            ],
+        ),
+        (
+            grib1_level(GRIB1_BASE, ECMWF, 210, 130),
+            [
+                Some("130"),
+                Some("(Pa) Isobaric surface"),
+                Some("1.3"),
+                Some("(hPa) Isobaric surface"),
+            ],
+        ),
+        (
+            grib1_level(GRIB1_BASE, ECMWF, 210, 50_000),
+            [
+                Some("50000"),
+                Some("(Pa) Isobaric surface"),
+                Some("500"),
+                Some("(hPa) Isobaric surface"),
+            ],
+        ),
+        (
+            grib1_level(GRIB1_BASE, ECMWF, 210, 0),
+            [
+                Some("0"),
+                Some("(Pa) Isobaric surface"),
+                Some("0"),
+                Some("(hPa) Isobaric surface"),
+            ],
+        ),
+        // Every center but NCEP: DWD's.
+        (
+            grib1_level(GRIB1_BASE, 78, 210, 50),
+            [
+                Some("50"),
+                Some("(Pa) Isobaric surface"),
+                Some("0.5"),
+                Some("(hPa) Isobaric surface"),
+            ],
+        ),
+        // 50 to 100 kPa, each surface converted.
+        (
+            grib1_level(GRIB1_BASE, ECMWF, 101, layer),
+            [
+                Some("50 – 100"),
+                Some("(kPa) Layer between two isobaric levels"),
+                Some("500 – 1000"),
+                Some("(hPa) Layer between two isobaric levels"),
+            ],
+        ),
+        (
+            grib1_level(NCEP_MEMBERS, NCEP, 101, (30 << 8) | 85),
+            [
+                Some("30 – 85"),
+                Some("(kPa) Layer between two isobaric levels"),
+                Some("300 – 850"),
+                Some("(hPa) Layer between two isobaric levels"),
+            ],
+        ),
+        (
+            grib1_level(NCEP_MEMBERS, NCEP, 126, 5_000),
+            [
+                Some("5000"),
+                Some("(Pa) Isobaric level"),
+                Some("50"),
+                Some("(hPa) Isobaric level"),
+            ],
+        ),
+        (
+            grib1_level(NCEP_MEMBERS, NCEP, 126, 7),
+            [
+                Some("7"),
+                Some("(Pa) Isobaric level"),
+                Some("0.07"),
+                Some("(hPa) Isobaric level"),
+            ],
+        ),
+        // NCEP's 210 is a cloud level, which takes no value.
+        (
+            grib1_level(NCEP_MEMBERS, NCEP, 210, 5_000),
+            [
+                None,
+                Some("Boundary layer cloud top level"),
+                None,
+                Some("Boundary layer cloud top level"),
+            ],
+        ),
+        // 126 at any other center is a code the table does not name.
+        (
+            grib1_level(GRIB1_BASE, 34, 126, 5_000),
+            [
+                Some("5000"),
+                Some("Level type 126"),
+                Some("5000"),
+                Some("Level type 126"),
+            ],
+        ),
+        // Every other pressure is stated in hectopascals already.
+        (
+            grib1_level(GRIB1_BASE, ECMWF, 100, 850),
+            [
+                Some("850"),
+                Some("(hPa) Isobaric level"),
+                Some("850"),
+                Some("(hPa) Isobaric level"),
+            ],
+        ),
+        (
+            grib1_level(GRIB1_BASE, ECMWF, 141, (50 << 8) | 100),
+            [
+                Some("500 – 1000"),
+                Some("(hPa) Layer between two isobaric surfaces (mixed precision)"),
+                Some("500 – 1000"),
+                Some("(hPa) Layer between two isobaric surfaces (mixed precision)"),
+            ],
+        ),
+    ];
+    for (bytes, [level, level_type, shown, shown_type]) in cases {
+        let session = Session::open(bytes).expect("the message opens");
+        let info = session.message(0).expect("message 0");
+        let listing = session.message_listing(0).expect("message 0");
+        assert_eq!(info.level.as_deref(), level, "{level_type:?}");
+        assert_eq!(info.level_type.as_deref(), level_type);
+        assert_eq!(info.display_level.as_deref(), shown, "{level:?}");
+        assert_eq!(info.display_level_type.as_deref(), shown_type, "{level:?}");
+        assert_eq!(listing.display_level, info.display_level);
+        assert_eq!(listing.display_level_type, info.display_level_type);
+    }
+}
+
+/// A GRIB1 group at a level stated in pascals or kilopascals (#2354) reads
+/// in hectopascals in its label, its values' labels and numbers, and its
+/// `display_level_type`, which is each message's. An isobaric surface in
+/// pascals is ordered from the highest pressure, as one in hectopascals is.
+#[test]
+fn a_grib1_group_in_pascals_or_kilopascals_reads_in_hectopascals() {
+    let ecmwf = |kind: u64, value: u64| grib1_level(GRIB1_BASE, 98, kind, value);
+    let ncep = |value: u64| grib1_level(NCEP_MEMBERS, 7, 126, value);
+    let session = Session::open(file(&[ecmwf(210, 7), ecmwf(210, 100), ecmwf(210, 50)]))
+        .expect("the file opens");
+    let groups = session.message_groups().expect("a file of messages");
+    assert_partition(&groups, 3);
+    let group = &groups[0];
+    let parameter = group.parameter.clone().expect("named");
+    assert_eq!(group.label, format!("{parameter} · (hPa) Isobaric surface"));
+    assert_eq!(group.level_type.as_deref(), Some("(Pa) Isobaric surface"));
+    assert_eq!(
+        group.display_level_type.as_deref(),
+        Some("(hPa) Isobaric surface")
+    );
+    assert_eq!(
+        labels(group, GroupDimensionKind::Level),
+        ["1 hPa", "0.5 hPa", "0.07 hPa"]
+    );
+    assert_eq!(
+        numbers(group, GroupDimensionKind::Level),
+        [Some(1.0), Some(0.5), Some(0.07)]
+    );
+    for cell in &group.cells {
+        let info = session.message(cell.message).expect("listed");
+        assert_eq!(info.display_level_type, group.display_level_type);
+    }
+    // One alone names its level in the label.
+    assert_eq!(
+        grouped(ecmwf(210, 50))[0].label,
+        format!("{parameter} · 0.5 hPa")
+    );
+
+    // A layer between two isobaric levels, both surfaces in hectopascals,
+    // its number its top.
+    let groups = grouped(file(&[
+        ecmwf(101, (70 << 8) | 100),
+        ecmwf(101, (50 << 8) | 100),
+    ]));
+    assert_partition(&groups, 2);
+    let group = &groups[0];
+    assert_eq!(
+        group.label,
+        format!("{parameter} · (hPa) Layer between two isobaric levels")
+    );
+    assert_eq!(
+        labels(group, GroupDimensionKind::Level),
+        [
+            "500 – 1000 (hPa) Layer between two isobaric levels",
+            "700 – 1000 (hPa) Layer between two isobaric levels"
+        ]
+    );
+    assert_eq!(
+        numbers(group, GroupDimensionKind::Level),
+        [Some(500.0), Some(700.0)]
+    );
+
+    // NCEP's 126, and 126 at another center, which the table does not name.
+    let groups = grouped(file(&[ncep(5_000), ncep(1_000)]));
+    let group = &groups[0];
+    assert_eq!(
+        group.display_level_type.as_deref(),
+        Some("(hPa) Isobaric level")
+    );
+    assert_eq!(
+        labels(group, GroupDimensionKind::Level),
+        ["50 hPa", "10 hPa"]
+    );
+    assert_eq!(
+        numbers(group, GroupDimensionKind::Level),
+        [Some(50.0), Some(10.0)]
+    );
+    let groups = grouped(grib1_level(GRIB1_BASE, 34, 126, 5_000));
+    assert_eq!(
+        groups[0].display_level_type.as_deref(),
+        Some("Level type 126")
+    );
+    assert!(
+        groups[0].label.ends_with(" · 5000 Level type 126"),
+        "{}",
+        groups[0].label
+    );
 }

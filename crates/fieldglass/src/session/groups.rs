@@ -131,9 +131,12 @@ api_type! {
         /// Table 4.5 states in pascals (a mixed-layer parcel's departure
         /// level, type 18, an isobaric surface, 100, and a pressure
         /// difference from the ground, 108), its `(Pa)` reads `(hPa)`, so
-        /// `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`. Every
-        /// other level type is `level_type` unchanged. `None` exactly when
-        /// `level_type` is.
+        /// `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`, and for
+        /// the GRIB1 types Code Table 3 states in pascals or kilopascals
+        /// (an isobaric surface, type 210 at every center but NCEP and
+        /// NCEP's 126, and a layer between two isobaric levels, 101) its
+        /// `(Pa)` or `(kPa)` does. Every other level type is `level_type`
+        /// unchanged. `None` exactly when `level_type` is.
         pub display_level_type: Option<String>,
         /// What varies across the group, each with two or more values, in
         /// the order member, reference time, forecast, level, leaving out any
@@ -199,7 +202,10 @@ api_type! {
         /// type Code Table 4.5 states in pascals (a mixed-layer parcel's
         /// departure level, type 18, an isobaric surface, 100, and a
         /// pressure difference from the ground, 108), and GRIB1's level as
-        /// eccodes' `level` reads it, a layer's first octet. `None`
+        /// eccodes' `level` reads it, a layer's first octet, in hectopascals
+        /// on each type Code Table 3 states in pascals or kilopascals (an
+        /// isobaric surface, type 210 at every center but NCEP and NCEP's
+        /// 126, and a layer between two isobaric levels, 101). `None`
         /// for a reference time, a forecast whose end is not a whole number
         /// of seconds from the reference time (a step in months), and a
         /// level with no value.
@@ -275,7 +281,7 @@ mod rule {
 
     #[cfg(feature = "grib2")]
     use super::super::in_hectopascals;
-    use super::super::{LevelCodes, Reader, hectopascal_name, level_label_of};
+    use super::super::{LevelCodes, Reader, level_label_of};
     use super::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, HashMap, MessageGroup};
     use crate::api::MessageFingerprint;
     use crate::session::Session;
@@ -407,9 +413,6 @@ mod rule {
     #[derive(Default)]
     struct Describe {
         pressure: bool,
-        /// A GRIB2 level of a type Code Table 4.5 states in pascals, whose
-        /// values read in hectopascals.
-        hectopascals: bool,
         statistic: Option<String>,
         qualifiers: Vec<String>,
         grid: Option<GridFingerprint>,
@@ -634,6 +637,10 @@ mod rule {
         level: Option<String>,
         /// [`MessageInfo::level_type`](crate::MessageInfo::level_type).
         level_type: Option<String>,
+        /// [`MessageInfo::display_level`](crate::MessageInfo::display_level).
+        display_level: Option<String>,
+        /// [`MessageInfo::display_level_type`](crate::MessageInfo::display_level_type).
+        display_level_type: Option<String>,
         /// The level's [`GroupValue::number`].
         level_number: Option<f64>,
     }
@@ -672,6 +679,12 @@ mod rule {
             #[cfg(feature = "grib1")]
             Reader::Grib1(r) => {
                 let pds = r.messages()[index].pds();
+                let (display_level, display_level_type) = super::super::grib1_display_level(pds);
+                // A level stated in pascals or kilopascals has its number in
+                // hectopascals, as its label.
+                let pressure = super::super::grib1_pressure_unit(pds);
+                let level_number =
+                    lookup::grib1_level(pds).map(|v| pressure.map_or(v, |unit| unit.number(v)));
                 Described {
                     fingerprint: super::super::grib1_fingerprint(r, index),
                     // As `MessageInfo::forecast` words it, with N (#1623).
@@ -682,7 +695,9 @@ mod rule {
                     lead: lookup::grib1_lead_seconds(r, index),
                     level: fieldglass_grib1::level_value_str(pds),
                     level_type: Some(fieldglass_grib1::level_type_str(pds)),
-                    level_number: lookup::grib1_level(pds),
+                    display_level,
+                    display_level_type: Some(display_level_type),
+                    level_number,
                 }
             }
             #[cfg(feature = "grib2")]
@@ -703,12 +718,24 @@ mod rule {
                     };
                     decimal(first.scaled_value?, i32::from(first.scale_factor?) + shift)
                 });
+                let level = common.and_then(fieldglass_grib2::level_value_str);
+                let level_type = common.map(fieldglass_grib2::level_type_str);
+                let (display_level, display_level_type) = match common {
+                    Some(c) => super::super::grib2_display_level(
+                        c,
+                        level.as_deref(),
+                        level_type.as_deref(),
+                    ),
+                    None => (None, None),
+                };
                 Described {
                     fingerprint: super::super::grib2_fingerprint(msg),
                     forecast: fieldglass_grib2::product_forecast_display(msg.pds()),
                     lead: common.and_then(lookup::grib2_lead_seconds),
-                    level: common.and_then(fieldglass_grib2::level_value_str),
-                    level_type: common.map(fieldglass_grib2::level_type_str),
+                    level,
+                    level_type,
+                    display_level,
+                    display_level_type,
                     level_number,
                 }
             }
@@ -819,14 +846,11 @@ mod rule {
 
         let first = group.members[0].0;
         let (abbreviation, parameter, units) = parameter_names(infos.session, first as usize);
+        // The values of a level stated in pascals or kilopascals read in
+        // hectopascals, so the level type does too, as the first message's
+        // says. Every message of a group shares its level type.
         let level_type = infos.of(first).level_type.clone();
-        // The values of a GRIB2 level stated in pascals read in
-        // hectopascals, so the level type does too.
-        let display_level_type = if group.describe.hectopascals {
-            level_type.as_deref().map(hectopascal_name)
-        } else {
-            level_type.clone()
-        };
+        let display_level_type = infos.of(first).display_level_type.clone();
 
         let member_values: Vec<GroupValue> = members
             .values
@@ -867,8 +891,14 @@ mod rule {
             .map(|(_, message)| {
                 let d = infos.of(*message);
                 let label = LevelCodes::of_codes(&d.fingerprint, d.level.is_some()).map_or_else(
-                    || d.level.clone().unwrap_or_default(),
-                    |codes| level_label_of(&codes, d.level.as_deref(), d.level_type.as_deref()),
+                    || d.display_level.clone().unwrap_or_default(),
+                    |codes| {
+                        level_label_of(
+                            &codes,
+                            d.display_level.as_deref(),
+                            d.display_level_type.as_deref(),
+                        )
+                    },
                 );
                 GroupValue {
                     label,
@@ -1191,7 +1221,6 @@ mod rule {
         };
 
         describe.pressure = first.surface_type == 100;
-        describe.hectopascals = in_hectopascals(first.surface_type);
         describe.grid = Some(msg.gds().fingerprint);
         describe.flags = msg.gds().resolution_flags();
         if let Some(kind) = ensemble_type {
@@ -1510,8 +1539,12 @@ mod rule {
             ),
             level: has_level.then_some(LevelId::Grib1([pds.level_value_1, pds.level_value_2])),
         };
+        // An isobaric surface, in hectopascals (100) or in pascals (210 or
+        // NCEP's 126, which Code Table 3 states in Pa), not a layer.
+        let pressure = pds.level_type == 100
+            || super::super::grib1_pressure_unit(pds) == Some(super::super::Grib1Pressure::Pascals);
         let mut describe = Describe {
-            pressure: pds.level_type == 100,
+            pressure,
             ..Describe::default()
         };
         if matches!(pds.time_range, 2..=5) {

@@ -533,3 +533,41 @@ fn the_wire_form() {
         serde_json::json!([MEAN, "member 7"])
     );
 }
+
+/// The first message of `UV1` with its PDS level type (octet 10) and value
+/// (octets 11-12) rewritten.
+fn grib1_at(kind: u8, value: u16) -> Vec<u8> {
+    let length = usize::from(UV1[4]) << 16 | usize::from(UV1[5]) << 8 | usize::from(UV1[6]);
+    let mut msg = UV1[..length].to_vec();
+    msg[8 + 9] = kind;
+    msg[8 + 10..8 + 12].copy_from_slice(&value.to_be_bytes());
+    msg
+}
+
+/// A GRIB1 level stated in pascals or kilopascals reads in hectopascals in
+/// the note too (#2354): an isobaric surface in Pa (210) and a layer between
+/// two isobaric levels in kPa (101).
+#[test]
+fn a_grib1_level_in_pascals_is_named_in_hectopascals() {
+    let s = Session::open(
+        [
+            grib1_at(210, 50),
+            grib1_at(210, 7),
+            grib1_at(101, (50 << 8) | 100),
+            grib1_at(101, (70 << 8) | 100),
+        ]
+        .concat(),
+    )
+    .expect("opens");
+    assert_eq!(mismatch(&s, 0, 1), (pair("0.5 hPa", "0.07 hPa"), None));
+    assert_eq!(
+        mismatch(&s, 2, 3),
+        (
+            pair(
+                "500 – 1000 (hPa) Layer between two isobaric levels",
+                "700 – 1000 (hPa) Layer between two isobaric levels"
+            ),
+            None
+        )
+    );
+}
