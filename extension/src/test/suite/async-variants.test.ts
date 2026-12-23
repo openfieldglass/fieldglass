@@ -815,6 +815,42 @@ suite("The *Async methods on the real addon (#1085)", function () {
     }
   });
 
+  test("a getter that throws while abortCalls runs leaves the next call's own signal readable: it keeps its own reason (#2325)", async () => {
+    const native = addon();
+    const handle = native.open(fixture("regular_latlon_surface.grib2"));
+    try {
+      const g0 = new Error("g0");
+      let armed = false;
+      const listener = () => {};
+      const throws = {
+        get aborted() {
+          if (armed) throw g0;
+          return false;
+        },
+        addEventListener: listener,
+        removeEventListener: listener,
+      } as unknown as AbortSignal;
+      // Aborted, with its own reason, though its listener never ran.
+      const own = {
+        get aborted() {
+          return armed;
+        },
+        reason: "own1",
+        addEventListener: listener,
+        removeEventListener: listener,
+      } as unknown as AbortSignal;
+      const calls = [handle.decodeAsync(0, null, { signal: throws }), handle.decodeAsync(0, null, { signal: own })];
+      armed = true;
+      assert.strictEqual(thrown(() => handle.abortCalls("A")), g0);
+      const settled = await Promise.all(calls.map((call) => outcome(call)));
+      armed = false;
+      assert.deepStrictEqual(settled.map(({ err }) => err), ["A", "own1"]);
+      assert.doesNotThrow(() => handle.abortCalls("later"));
+    } finally {
+      handle.close();
+    }
+  });
+
   for (const how of ["close()", "[Symbol.dispose]()"] as const) {
     test(`${how} while an *Async call runs: the call settles with its answer, and later calls reject`, async () => {
       const native = addon();

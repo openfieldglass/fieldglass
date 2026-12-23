@@ -239,6 +239,8 @@ impl Signal {
                     // throws is kept for `abortCalls` to throw, and the
                     // caller's signal counts as not aborted.
                     let keep = |e: JsValue| {
+                        // `None` on the caller's own signal: its abort runs no
+                        // `abortCalls`, so there is no call to throw it from.
                         if let Some(error) = &error {
                             error.borrow_mut().get_or_insert(e);
                         }

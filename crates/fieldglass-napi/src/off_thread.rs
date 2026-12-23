@@ -617,15 +617,16 @@ impl CallStop {
     /// reason instead, when that signal aborted already, whose listener may
     /// not have run yet. A listener of the caller's own on that signal that
     /// calls `abortCalls` runs before it, and the signal's abort came first.
-    /// The signal is read with no lock held; an error its getter throws is
-    /// returned, and the handle's reason stands.
+    /// The signal is read with no lock held. An error its getter throws is
+    /// returned, taken off the environment so the next call's signal can
+    /// still be read ([`aborted_caught`]), and the handle's reason stands.
     fn prefer_own_if_aborted(&self, env: &Env) -> napi::Result<()> {
         let own = self
             .own()
             .as_ref()
             .map(|own| own.get_value(env))
             .transpose()?;
-        if own.as_ref().map(is_aborted).transpose()? == Some(true) {
+        if own.map(|own| aborted_caught(env, own)).transpose()? == Some(true) {
             let handle = self.by().replace(StoppedBy::Signal);
             if let Some(StoppedBy::Handle(handle)) = handle {
                 handle.unref(env)?;
@@ -752,6 +753,18 @@ impl SignalWatch {
         remove.apply(signal, ("abort", listener).into())?;
         self.signal.unref(env)
     }
+}
+
+/// Whether `signal.aborted` is `true`, read through `Reflect.get`: an error
+/// its getter throws is taken off the environment and returned, holding the
+/// value thrown, rather than left pending, where it would fail every read
+/// after it (#2325). Returned from a method, it is thrown again as it was.
+fn aborted_caught<'env>(env: &'env Env, signal: Object<'env>) -> napi::Result<bool> {
+    let reflect: Object<'_> = env.get_global()?.get_named_property("Reflect")?;
+    let get: Function<'_, FnArgs<(Object<'_>, &str)>, Unknown<'_>> =
+        reflect.get_named_property("get")?;
+    let aborted = get.call((signal, "aborted").into())?;
+    Ok(aborted.get_type()? == ValueType::Boolean && bool::from_unknown(aborted)?)
 }
 
 /// Whether `signal.aborted` is `true`.

@@ -1651,6 +1651,35 @@ let combinedCount = 0;
         for (const call of both) bothErrs.push(String((await within(call, 'the call')).err));
         if (bothErrs.join(',') !== 'A,A,A') lines.push(`a throwing getter during abortCalls('A'): the calls settled with ${bothErrs.join(',')}`);
         if (thrownBy(() => handle.abortCalls('late')) !== undefined) lines.push('an abortCalls after a getter threw threw again');
+        // A getter that throws, then a call whose own signal reports aborted
+        // with its own reason, though its listener never ran: that call keeps
+        // its own reason, as on Node.
+        const g0 = new Error('g0');
+        let armedOwn = false;
+        const throwsG0 = {
+          get aborted() {
+            if (armedOwn) throw g0;
+            return false;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const ownAborted = {
+          get aborted() {
+            return armedOwn;
+          },
+          reason: 'own1',
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const pair = [handle.decodeAsync(0, null, { signal: throwsG0 }), handle.decodeAsync(0, null, { signal: ownAborted })];
+        armedOwn = true;
+        const threwG0 = thrownBy(() => handle.abortCalls('A'));
+        const pairErrs = [];
+        for (const call of pair) pairErrs.push(String((await within(call, 'the call')).err));
+        armedOwn = false;
+        if (threwG0 !== g0) lines.push(`a throwing getter, then an aborted signal: abortCalls threw ${String(threwG0)}, not the getter's error`);
+        if (pairErrs.join(',') !== 'A,own1') lines.push(`a throwing getter, then an aborted signal: the calls settled with ${pairErrs.join(',')}`);
         // The handle's own `AbortController`, made by a global of the caller's
         // whose constructor calls `abortCalls` and makes a call on the handle:
         // both calls listen to one controller, which the next `abortCalls`
