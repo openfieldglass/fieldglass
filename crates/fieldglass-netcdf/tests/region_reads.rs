@@ -272,6 +272,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
     ),
     ("hdf5_sohm.h5", include_bytes!("fixtures/hdf5_sohm.h5")),
     (
+        "hdf5_sohm_declined.h5",
+        include_bytes!("fixtures/hdf5_sohm_declined.h5"),
+    ),
+    (
         "hdf5_sizes_o4_l8.h5",
         include_bytes!("fixtures/hdf5_sizes_o4_l8.h5"),
     ),

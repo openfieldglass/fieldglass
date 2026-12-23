@@ -2134,12 +2134,13 @@ Message):
   libhdf5 (`H5SM__cache_table_deserialize`) reads 2 bytes, and so does
   Fieldglass. Only the index's heap address and message types are used.
 
-## Declined dimension-scale fixtures (`hdf5_shared_budget_declined.h5`, `hdf5_null_dataspace_scale.h5`)
+## Declined dimension-scale fixtures (`hdf5_shared_budget_declined.h5`, `hdf5_null_dataspace_scale.h5`, `hdf5_sohm_declined.h5`)
 
 Two small HDF5 files for the dimension scales the reader leaves out (#2273),
 written by h5py 3.16.0 (libhdf5 2.0.0, from the h5py wheel), earliest file
-format. Built by `tools/build_hdf5_declined_scale_fixtures.py` (run from the
-repo root under a memory limit; needs `h5py`). Both rebuild byte for byte.
+format unless noted. Built by `tools/build_hdf5_declined_scale_fixtures.py`
+(run from the repo root under a memory limit; needs `h5py`). The first two
+rebuild byte for byte.
 
 - `hdf5_shared_budget_declined.h5`: the committed compound type `big_t` of 500
   `<f8` members, as in `hdf5_shared_budget.h5`; `a0` to `a7`, variable-length
@@ -2160,3 +2161,16 @@ repo root under a memory limit; needs `h5py`). Both rebuild byte for byte.
   with a note that a dimension was not read;
   `crates/fieldglass/tests/damaged_dimension_list.rs` checks it through
   `Session`.
+- `hdf5_sohm_declined.h5`: a file whose creation property list has one shared
+  object header message index, for attribute messages at a minimum size of 1
+  byte, set through ctypes into the libhdf5 h5py loaded, as for
+  `hdf5_sohm.h5`. `a0000` to `a0399` are variable-length string datasets of
+  length 2, each with `big`, 7,000 `<f8` ones, so all 400 share one 56 KB
+  attribute message in the shared message heap. `z` is a `<f4` 2 x 3 dataset
+  of zeros with `units = "m"` and `zbig`, 7,000 `<f8` minus ones. The reader
+  reads the shared message once for the datasets it leaves out, charged apart
+  from what `z` reads, so `z`'s attributes are all read;
+  `tests/hdf5_shared_messages.rs` and `src/hdf5/attribute.rs` check it. h5py
+  reads every attribute back. Object header timestamps are turned off, but
+  libhdf5 still writes them in the superblock extension's header, so a
+  rebuild differs in those four timestamps and that header's checksum.

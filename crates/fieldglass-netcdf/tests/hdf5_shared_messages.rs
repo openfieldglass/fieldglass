@@ -392,3 +392,27 @@ fn a_declined_datasets_other_attributes_spend_no_shared_budget() {
     let names: Vec<String> = attrs_of(&meta, "z").into_keys().collect();
     assert_eq!(names, ["units"]);
 }
+
+/// `hdf5_sohm_declined.h5`: 400 string datasets, which the reader leaves
+/// out for their type, sharing one 56 KB attribute message `big` in the
+/// SOHM heap, and `z` with `units` and `zbig`, shared too. See
+/// `tools/build_hdf5_declined_scale_fixtures.py`.
+const SOHM_DECLINED: &[u8] = include_bytes!("fixtures/hdf5_sohm_declined.h5");
+
+/// A whole attribute message in the SOHM heap, on datasets left out, is
+/// read once for the listing and charged apart from what a listed dataset
+/// reads (#2273): `z`'s attributes are all read, and the listing reads about
+/// the file once, where 400 reads of `big` would be 22 MB.
+#[test]
+fn a_shared_attribute_message_on_declined_datasets_is_read_once_apart() {
+    let source = fieldglass_core::testing::Recording::new(SOHM_DECLINED);
+    let (meta, unread) = NetcdfReader::from_source(&source)
+        .and_then(|r| r.hdf5_metadata_with_unread())
+        .expect("resolves");
+    assert_eq!(meta.unsupported.len(), 400);
+    assert_eq!(unread.variable("z"), None);
+    let names: Vec<String> = attrs_of(&meta, "z").into_keys().collect();
+    assert_eq!(names, ["units", "zbig"]);
+    let read: u64 = source.reads().iter().map(|r| r.len).sum();
+    assert!(read < 4 * SOHM_DECLINED.len() as u64, "read {read} bytes");
+}
