@@ -297,7 +297,8 @@ pub struct ErrorLocation {
     /// finding covers only those, such as section 0's length or a section
     /// header's number, and else the section's first byte. On any other
     /// error, the section's first byte when [`section`](Self::section) is
-    /// known. With no section known, the message's first byte.
+    /// known; on an error in a classic NetCDF variable or attribute, the first
+    /// byte of the field it fails on; else the message's first byte.
     pub byte_offset: Option<u64>,
     /// The section's number in its GRIB edition's own numbering.
     pub section: Option<u8>,

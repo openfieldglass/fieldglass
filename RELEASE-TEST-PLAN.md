@@ -2537,7 +2537,10 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   same message and rule, whole location included;
   `padding_before_the_end_marker_is_refused_at_its_section_number` pins the
   case the issues were found on. The conformance case `error/decode` records
-  the offset both hosts give.
+  the offset both hosts give. A classic NetCDF header that fails on a
+  variable is built by hand in
+  `crates/fieldglass/tests/classic_header_names_the_variable.rs`, opened
+  through `Session::open`, and its error's variable and byte are pinned.
 
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass

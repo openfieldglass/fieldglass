@@ -961,7 +961,8 @@ export interface ErrorLocation {
    * finding covers only those, such as section 0's length or a section
    * header's number, and else the section's first byte. On any other
    * error, the section's first byte when `section` is
-   * known. With no section known, the message's first byte.
+   * known; on an error in a classic NetCDF variable or attribute, the first
+   * byte of the field it fails on; else the message's first byte.
    */
   byteOffset: number | null;
   /**

@@ -267,8 +267,9 @@ pub struct FieldglassErrorLocation {
     /// when that finding covers only those, such as section 0's length or a
     /// section header's number, and else the section's first byte. In any
     /// other error it is the section's first byte when
-    /// [`section`](Self::section) is known. With no section known, it is the
-    /// message's first byte.
+    /// [`section`](Self::section) is known; in an error in a classic NetCDF
+    /// variable or attribute, the first byte of the field it fails on; else
+    /// the message's first byte.
     pub byte_offset: Option<u64>,
     /// The section's number in its edition's own numbering: GRIB2 sections 0
     /// to 8, GRIB1 sections 0 to 5.
