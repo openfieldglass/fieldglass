@@ -1449,7 +1449,9 @@ export interface Finding {
  * The file's own answer, whatever a caller asked for. A host offers a choice
  * of frame where the file does not state it plainly and
  * `VectorFrame::note_on` has a note, which is where the frame is in
- * question on the grid the arrows are drawn on (#1058).
+ * question on the grid the arrows are drawn on (#1058). It keeps the choice
+ * once its user has picked a frame: the answer to a requested frame has a
+ * note only where u or v needed a repair.
  */
 export type FrameBasis =
   /**
@@ -1921,10 +1923,11 @@ export interface GroupValue {
    * hours from the reference time to where the forecast ends (an
    * instant's lead, a statistic's end); for a level, GRIB2's first
    * surface in the unit its label states (hectopascals on a pressure
-   * level), and GRIB1's level as eccodes' `level` reads it, a layer's
-   * first octet. `None` for a reference time, a forecast
-   * whose end is not a whole number of seconds from the reference time
-   * (a step in months), and a level with no value.
+   * level and on a pressure difference from the ground), and GRIB1's
+   * level as eccodes' `level` reads it, a layer's first octet. `None`
+   * for a reference time, a forecast whose end is not a whole number
+   * of seconds from the reference time (a step in months), and a
+   * level with no value.
    */
   number: number | null;
   /**
@@ -2507,7 +2510,9 @@ export interface LonLatVectors {
    * stated by the file, given by its model's convention, stated after a
    * repair, or not stated at all. A host offers a choice of frame where
    * it is not `stated` and `frame_note` is set, which is where the frame
-   * is in question on this grid.
+   * is in question on this grid. It keeps the choice once its user has
+   * picked a frame: the answer to a requested frame has a note only where
+   * u or v needed a repair.
    */
   frameBasis: FrameBasis;
   /**
@@ -5343,7 +5348,8 @@ export interface ShardIndexRef {
  */
 export interface SkippedCoordinates {
   /**
-   * Its index among the messages of the bytes given, from 0.
+   * Its entry index in the bytes given, from 0, as
+   * `Session::message` indexes it: each field of a message counts.
    */
   message: number;
   /**

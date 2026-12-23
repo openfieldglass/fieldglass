@@ -372,7 +372,6 @@ export function inventoryHtml(inv: Inventory, current: InventoryTarget | null): 
   <div class="inv-body" id="inventory-body">
     <div class="inv-label">${escapeHtml(inv.label)}</div>
     ${inv.note ? `<div class="inv-note">${escapeHtml(inv.note)}</div>` : ""}
-    <p class="inv-hint" id="inventory-hint">Pick a field to draw it here.</p>
     ${sections}
   </div>
 </nav>`;
@@ -417,7 +416,7 @@ ${steppedWidthCss(".inventory", "viewer", 13, 0.24, 22)}
       #inventory-toggle[aria-expanded="false"]::before { content: ${codiconContent("chevron-right")}; }
     }
     .inv-label { font-weight: 600; margin-bottom: 0.2rem; overflow-wrap: anywhere; }
-    .inv-hint, .inv-note { color: var(--vscode-descriptionForeground); font-size: 0.8rem; margin: 0 0 0.3rem; }
+    .inv-note { color: var(--vscode-descriptionForeground); font-size: 0.8rem; margin: 0 0 0.3rem; }
     .inv-section { border-top: 1px solid var(--vscode-panel-border); padding: 0.2rem 0; }
     .inv-section > summary { cursor: pointer; font-weight: 600; color: var(--vscode-descriptionForeground); padding: 0.1rem 0; }
     .inv-section > summary:focus-visible, .inv-details > summary:focus-visible, .long-value > summary:focus-visible { ${FOCUS_RING_CSS} }

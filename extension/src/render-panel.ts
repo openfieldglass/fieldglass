@@ -83,6 +83,11 @@ export type PanelField = Pick<
   grid: Pick<Georef, "label"> | null;
   /** Every GRIB message states one; a NetCDF or Zarr slice has none. */
   referenceTime: string | null;
+  /** A GRIB message's level as its group's slider words it (#2309), such
+   *  as `1000 hPa`, which the heading's line shows in place of `level` and
+   *  `levelType`, so one level reads one way on the screen. Absent where
+   *  the message's group has no level, or the file is not grouped. */
+  levelLabel?: string | null;
   /** A NetCDF, HDF5 or Zarr variable stored as integers, with no fractional
    *  scale or offset (`VariableInfo.wholeNumbers`, #1950): its readouts carry
    *  no decimals. Absent for a GRIB message, whose values are decoded floats. */
@@ -412,8 +417,8 @@ ${options}
       <label id="vector-frame-label" hidden title="The file does not plainly say which way u and v run">Components
         <select id="vector-frame">
           <option value="">as read</option>
-          <option value="earth_relative">east and north</option>
-          <option value="grid_relative">along the grid</option>
+          <option value="earth_relative">earth-relative</option>
+          <option value="grid_relative">grid-relative</option>
         </select>
       </label>
       <input type="color" id="color-vectors" class="layer-color" aria-label="Arrow color">
@@ -966,7 +971,9 @@ function keepSeparatorsHtml(line: string): string {
  *
  *  `level` is the bare value ("300", "100 – 85"); `levelType` carries the
  *  unit and surface name ("(hPa) Isobaric level", "Cloud base level").
- *  Together they read naturally as "300 (hPa) Isobaric level". For surface
+ *  Together they read naturally as "300 (hPa) Isobaric level". A message
+ *  whose group names its level (`levelLabel`, #2309) reads as the group's
+ *  slider words it instead, "300 hPa". For surface
  *  types whose value is meaningless `level` is `null` (#775) and only the
  *  levelType is informative. Some level types have no meaningful value, and
  *  the decoder then reports the surface name in *both* fields (a spectral
@@ -982,16 +989,16 @@ export function composeSubBase(meta: PanelField, sourceName: string): string {
  *  level, the reference time, the forecast, and the ensemble member or
  *  derived forecast. */
 function fieldPlaceParts(meta: PanelField): string[] {
-  const levelDescription = meta.level && meta.level !== meta.levelType
+  const levelDescription = meta.levelLabel || (meta.level && meta.level !== meta.levelType
     ? [meta.level, meta.levelType].filter((s) => !!s).join(" ")
-    : meta.levelType;
+    : meta.levelType);
   return [levelDescription, meta.referenceTime, meta.forecast, memberLabel(meta), derivedLabel(meta)]
     .filter((s): s is string => !!s);
 }
 
 /** A GRIB message's crumbs in the header's breadcrumb (#1057): the file, the
- *  message, then where it sits, `gfs.grib2 › message 0 › 500 (hPa) Isobaric
- *  level › 2024-01-01 00:00`. The page joins them ({@link composeBreadcrumb}). */
+ *  message, then where it sits, `gfs.grib2 › message 0 › 500 hPa ›
+ *  2024-01-01 00:00`. The page joins them ({@link composeBreadcrumb}). */
 export function gribCrumbBase(meta: PanelField, sourceName: string): string[] {
   return [sourceName, `message ${meta.index}`, ...fieldPlaceParts(meta)].filter((s) => !!s);
 }
@@ -1620,26 +1627,46 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
     .toolbar input[type="number"]:focus-visible {
       ${FOCUS_RING_CSS}
     }
-    /* NetCDF slice picker: the per-dimension index controls lay out inline and
-       wrap within their row like the other groups. */
+    /* The steppers of a slice (NetCDF, Zarr) and a GRIB group's sliders
+       (#2293) are one compact control each (owner decision on #2293,
+       question 2, #2309): two lines, its name, value and place on the first
+       and the slider across the second, so three take about half the height
+       they did. Each is a line of its own, so no separator joins them. */
     /* max-width: a stepper row (Field A, Field B and a section's) never
        grows past the toolbar row it sits in (#1729). */
-    .slice-steppers { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.6rem; max-width: 100%; box-sizing: border-box; }
-    .slice-steppers:empty { display: none; }
-    .slice-index { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0.2rem 0.3rem; max-width: 100%; }
-    /* A stepper's name, its coordinate and its range are each kept whole, so
-       in a narrow panel the label breaks between them, never inside one
+    .toolbar .slice-steppers { display: flex; flex-direction: column; align-items: stretch; flex: 1 1 100%; gap: 0.35rem; min-width: 0; max-width: 100%; box-sizing: border-box; }
+    .toolbar .slice-steppers:empty { display: none; }
+    /* As specific as the label rule above. The slider stays the label's
+       first control, which the label names (#1059); its order draws it on a
+       line of its own under the name. The first line wraps rather than
+       overflow: in a narrow panel the number box and the range go under
+       the name and coordinate, never past the toolbar (#1729). */
+    .toolbar label.slice-index {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      column-gap: 0.4rem;
+      row-gap: 1px;
+      white-space: normal;
+      width: 100%;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .slice-index > .slice-name { order: 0; }
+    .slice-index > .slice-coord { order: 1; flex: 1 1 auto; min-width: 0; }
+    .slice-index > input[type="number"] { order: 2; }
+    .slice-index > .slice-len { order: 3; }
+    .slice-index > input[type="range"], .slice-index > .group-slider { order: 4; flex: 1 0 100%; align-self: center; }
+    .slice-index > .slice-note { order: 5; flex: 1 0 100%; }
+    /* A stepper's name and its range are each kept whole, so in a narrow
+       panel the line breaks in the coordinate, never inside one of them
        (#1393). */
     .slice-index .slice-name, .slice-index .slice-len { white-space: nowrap; }
     /* A coordinate, or a note beside it, stays whole as long as the row has
        the room for it on a line of its own. A long one, such as "0 minutes
        since 1870-01-01 00:00" in a 200 px panel, breaks at its spaces rather
-       than run off the page (#1729). The label's nowrap is lifted for them. */
+       than run off the page (#1729). */
     .slice-index .slice-coord, .slice-index .slice-note { max-width: 100%; white-space: normal; }
-    /* The dot between two steppers ends the first one's range text, so it
-       stays with that text and never takes a line of its own when steppers
-       wrap (#1393). */
-    .slice-index:not(:last-child) .slice-len::after { content: ' ·'; color: var(--vscode-descriptionForeground); }
     /* A word of a coordinate or note is kept whole (#1841). */
     .slice-word { white-space: nowrap; }
     .slice-coord { font-variant-numeric: tabular-nums; }
@@ -1663,22 +1690,26 @@ ${steppedWidthCss(".drawer", "panel", 18, 0.34, 26)}
     }
     /* A range input is ~129 px wide of its own accord, which in a panel under
        about 330 px pushed the number box and everything after it off the
-       page (#1729). It takes 8rem where the stepper has it and gives up room
-       down to 3rem; the stepper wraps its other parts first. */
-    .slice-index input[type="range"] { vertical-align: middle; width: 8rem; min-width: 3rem; flex: 0 1 8rem; max-width: 100%; }
+       page (#1729). It takes its line's whole width instead. */
+    .slice-index input[type="range"] { width: 100%; min-width: 3rem; margin: 0; }
     .slice-index input[type="number"] { width: 4.5rem; }
     .slice-len { color: var(--vscode-descriptionForeground); font-size: 0.8rem; }
-    /* A GRIB group's sliders (#2293): the NetCDF steppers' look, with a mark
-       per value under each slider, hollow where the group has no message,
-       so a gap is seen before it is stepped onto. */
+    /* A GRIB group's sliders (#2293): the NetCDF steppers' look, with a
+       mark per value drawn on the track, hollow where the group has no
+       message, so a gap is seen before it is stepped onto. The marks are
+       the track, laid between the thumb's two end places (6 px in from each
+       end): each runs halfway to its neighbors, so it sits under the
+       thumb's place for its value, and the two end ones are half as long. */
     .group-label { font-weight: 600; overflow-wrap: anywhere; flex-basis: 100%; }
     .group-label:empty { display: none; }
-    .group-index { flex-direction: row; }
-    /* Each slider is a line of its own, so no separator ends its value line. */
-    .slice-index.group-index:not(:last-child) .slice-len::after { content: none; }
-    .group-slider { display: inline-flex; flex-direction: column; gap: 1px; flex: 0 1 8rem; min-width: 3rem; max-width: 100%; }
-    .group-slider input[type="range"] { width: 100%; margin: 0; }
-    .group-marks { display: flex; gap: 1px; height: 4px; }
+    .group-slider { position: relative; display: block; min-width: 3rem; }
+    .group-slider input[type="range"] { position: relative; z-index: 1; display: block; width: 100%; margin: 0; }
+    .group-slider input[type="range"]::-webkit-slider-runnable-track { background-color: transparent; border-color: transparent; }
+    .group-marks {
+      position: absolute; z-index: 0; top: 50%; left: 6px; right: 6px; height: 4px; margin-top: -2px;
+      display: flex; gap: 1px; pointer-events: none;
+    }
+    .group-marks > i:first-child, .group-marks > i:last-child { flex-grow: 0.5; }
     .group-marks > i { flex: 1 1 0; background: var(--vscode-descriptionForeground); opacity: 0.6; border-radius: 1px; }
     .group-marks > i.gone { background: transparent; box-shadow: inset 0 0 0 1px var(--vscode-descriptionForeground); opacity: 0.6; }
     .group-marks > i.here { opacity: 1; background: var(--vscode-focusBorder, var(--vscode-foreground)); }

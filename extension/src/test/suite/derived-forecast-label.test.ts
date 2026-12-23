@@ -18,6 +18,7 @@ import * as os from "os";
 import * as path from "path";
 
 import { loadNative, type MessageListing } from "../../native";
+import { groupLevelLabels } from "../../provider";
 import { extensionPath, inventoryOf, isType, openEditor, openReal, provider, type RealPanel } from "./real-panel";
 
 const DERIVED = path.join(extensionPath(), "..", "crates", "fieldglass", "tests", "fixtures", "uv_derived.grib2");
@@ -36,7 +37,8 @@ function options(html: string, id: string): Map<number, string> {
 }
 
 /** The label a message read before #1850: index, parameter, level, forecast
- *  and member, from the listing, independent of `gribFieldLabel`. */
+ *  and member, from the listing, independent of `gribFieldLabel`. The level
+ *  reads as its group words it (#2309), which `listing` puts in `level`. */
 function before(m: MessageListing): string {
   return [`#${m.index}`, m.abbreviation || m.parameter, m.level, m.forecast,
     m.ensembleMember != null ? `member ${m.ensembleMember}` : null]
@@ -48,7 +50,11 @@ function listing(file: string): MessageListing[] {
   const native = loadNative();
   assert.ok(native, "native binding required");
   const h = native.open(fs.readFileSync(file));
-  return Array.from({ length: h.count() }, (_, i) => h.messageListing(i));
+  const levels = groupLevelLabels(h.messageGroups());
+  return Array.from({ length: h.count() }, (_, i) => {
+    const m = h.messageListing(i);
+    return { ...m, level: levels.get(i) ?? m.level };
+  });
 }
 
 async function open(file: string, message: number): Promise<{ panel: RealPanel; editorHtml: string; close: () => void }> {
@@ -97,7 +103,9 @@ suite("The pickers name a derived forecast (#1850)", function () {
       // details (#1055).
       assert.ok(editorHtml.includes("<dt>Derived</dt>"), "a message's details have a Derived line");
       assert.ok(editorHtml.includes("<dt>Derived</dt><dd>Spread of all members</dd>"), "the spread's row names it");
-      assert.ok(inventoryOf(editorHtml)?.rows[3].meta.includes("Spread of all members"), "on the line under its name");
+      // Its row is a group of one, named by its group's label (#2309),
+      // which says it.
+      assert.ok(inventoryOf(editorHtml)?.rows[3].name.includes("Spread of all members"), "in its row's name");
     } finally {
       close();
     }
