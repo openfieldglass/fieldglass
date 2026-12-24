@@ -860,7 +860,11 @@ export interface Handle {
  *  method called on something that is not a handle throws. `signal` follows
  *  the WHATWG rules for a promise-returning API. A signal already aborted
  *  rejects at once with `signal.reason`, before any other argument is
- *  refused, and nothing runs. An abort after the call returns, and before it
+ *  refused, and nothing runs. Once `signal` has passed as an `AbortSignal`,
+ *  a value its `aborted` or `reason` getter or its `addEventListener` throws
+ *  as the call starts rejects the call with that value, and a listener
+ *  `addEventListener` threw on is taken off again with `removeEventListener`.
+ *  An abort after the call returns, and before it
  *  settles, rejects it with `signal.reason`: work that has not started never
  *  runs, and work that has started may stop early. When the promise settles
  *  is up to the host. An abort after it settles changes nothing. Any other
