@@ -1857,6 +1857,216 @@ let combinedCount = 0;
         const duringErr = (await within(duringCall, 'the call')).err;
         if (duringErr !== 'H') lines.push(`a reason getter that throws during abortCalls: the call settled with ${String(duringErr)}`);
       }
+      // What a signal of the caller's throws as a call starts, once it has
+      // passed as one, rejects the call with the value thrown, as on Node
+      // (#2356): its `addEventListener`, which is then taken off again with
+      // `removeEventListener`, and its `aborted` or `reason` getter read for
+      // the already-aborted check. An `addEventListener` that aborts the
+      // signal and calls the listener before it returns rejects the call
+      // with the reason read at that abort.
+      {
+        const within = (promise, what) =>
+          Promise.race([
+            settled(promise),
+            new Promise((resolve) => setTimeout(() => resolve({ err: `${what} did not settle` }), 1000)),
+          ]);
+        /** How a call started under `signal` ended: `threw`, or `err`.
+         *  `meanwhile` runs once the call has returned, before it settles. */
+        const started = async (signal, meanwhile) => {
+          let call;
+          try {
+            call = handle.decodeAsync(0, null, { signal });
+          } catch (e) {
+            return { threw: e };
+          }
+          meanwhile?.();
+          const got = await within(call, 'the call');
+          got.value?.free();
+          return got;
+        };
+        const unprintable = { toString: () => { throw new Error('no text'); } };
+        const error = new Error('mine');
+        for (const [kind, value] of [['number', 7], ['string', 'text'], ['Error', error], ['unprintable object', unprintable], ['undefined', undefined], ['null', null]]) {
+          const added = [];
+          const removed = [];
+          const got = await started({
+            aborted: false,
+            addEventListener(type, l) {
+              added.push(l);
+              throw value;
+            },
+            removeEventListener(type, l) {
+              removed.push(l);
+            },
+          });
+          if ('threw' in got) lines.push(`an addEventListener that throws a ${kind}: the call threw`);
+          else if (!('err' in got) || got.err !== value) lines.push(`an addEventListener that throws a ${kind}: the call settled with ${'err' in got ? 'another error' : 'an answer'}`);
+          if (removed.length !== 1 || removed[0] !== added[0]) lines.push(`an addEventListener that throws a ${kind}: its listener was removed ${removed.length} times`);
+        }
+        let addReads = 0;
+        const getterThrows = await started({
+          aborted: false,
+          get addEventListener() {
+            addReads += 1;
+            if (addReads > 1) throw 5;
+            return () => {};
+          },
+          removeEventListener() {},
+        });
+        if (getterThrows.err !== 5) lines.push(`an addEventListener getter that throws on its second read: ${'threw' in getterThrows ? 'threw' : String(getterThrows.err)}`);
+        let notReads = 0;
+        const notAFunction = await started({
+          aborted: false,
+          get addEventListener() {
+            notReads += 1;
+            return notReads > 1 ? 5 : () => {};
+          },
+          removeEventListener() {},
+        });
+        if (!(notAFunction.err instanceof TypeError)) lines.push(`an addEventListener that is no longer a function: ${'threw' in notAFunction ? 'threw' : String(notAFunction.err)}`);
+        const removeThrows = await started({
+          aborted: false,
+          addEventListener() {
+            throw 8;
+          },
+          removeEventListener() {
+            throw 9;
+          },
+        });
+        if (removeThrows.err !== 8) lines.push(`an addEventListener and a removeEventListener that both throw: ${'threw' in removeThrows ? 'threw' : String(removeThrows.err)}`);
+        let reasonReads = 0;
+        const reentrant = {
+          aborted: false,
+          get reason() {
+            reasonReads += 1;
+            return `f${reasonReads}`;
+          },
+          addEventListener(type, l) {
+            reentrant.aborted = true;
+            l();
+          },
+          removeEventListener() {},
+        };
+        // The caller reads the reason too, before the call settles: the
+        // call keeps the one read at the abort.
+        let readMeanwhile;
+        const heardAtOnce = await started(reentrant, () => (readMeanwhile = reentrant.reason));
+        if (readMeanwhile !== 'f2') lines.push(`an addEventListener that aborts and calls the listener: the reason was read ${reasonReads} times`);
+        if (heardAtOnce.err !== 'f1') lines.push(`an addEventListener that aborts and calls the listener: ${'threw' in heardAtOnce ? 'threw' : String(heardAtOnce.err)}`);
+        const reentrantThrows = {
+          aborted: false,
+          reason: 'heard',
+          addEventListener(type, l) {
+            reentrantThrows.aborted = true;
+            l();
+            throw 4;
+          },
+          removeEventListener() {},
+        };
+        const heardThenThrew = await started(reentrantThrows);
+        if (heardThenThrew.err !== 4) lines.push(`an addEventListener that calls the listener, then throws: ${'threw' in heardThenThrew ? 'threw' : String(heardThenThrew.err)}`);
+        let abortedReads = 0;
+        const abortedThrows = await started({
+          get aborted() {
+            // Only the second read, the already-aborted check, throws: a
+            // host that went on and asked again later would answer.
+            abortedReads += 1;
+            if (abortedReads === 2) throw 6;
+            return false;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        });
+        if (abortedThrows.err !== 6) lines.push(`an aborted getter that throws on its second read: ${'threw' in abortedThrows ? 'threw' : String(abortedThrows.err)}`);
+        let reasonThrowReads = 0;
+        const reasonThrows = await started({
+          aborted: true,
+          // Only the first read throws: read again later, it says "later".
+          get reason() {
+            reasonThrowReads += 1;
+            if (reasonThrowReads === 1) throw 11;
+            return 'later';
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        });
+        if (reasonThrows.err !== 11) lines.push(`an aborted signal whose reason getter throws: ${'threw' in reasonThrows ? 'threw' : String(reasonThrows.err)}`);
+        // Aborted while the options are read, after the already-aborted
+        // check: the reason getter's throw still rejects with the value.
+        const meanwhileSignal = {
+          aborted: false,
+          get reason() {
+            throw 12;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const options = new Proxy({}, { ownKeys: () => ((meanwhileSignal.aborted = true), []) });
+        let abortedMeanwhile;
+        try {
+          abortedMeanwhile = await within(handle.decodeAsync(0, options, { signal: meanwhileSignal }), 'the call');
+        } catch (threw) {
+          abortedMeanwhile = { threw };
+        }
+        abortedMeanwhile.value?.free();
+        if (abortedMeanwhile.err !== 12) lines.push(`a signal aborted while the options are read, whose reason getter throws: ${'threw' in abortedMeanwhile ? 'threw' : String(abortedMeanwhile.err)}`);
+        // The same, with the `aborted` getter throwing once the options are
+        // read, and one that throws only on its third read: on Node that read
+        // comes as the call settles, here before its turn.
+        let flagged = false;
+        const abortedMeanwhile2 = {
+          get aborted() {
+            if (flagged) throw 'AM';
+            return false;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const flagging = new Proxy({}, { ownKeys: () => ((flagged = true), []) });
+        let amGot;
+        try {
+          amGot = await within(handle.decodeAsync(0, flagging, { signal: abortedMeanwhile2 }), 'the call');
+        } catch (threw) {
+          amGot = { threw };
+        }
+        amGot.value?.free();
+        if (amGot.err !== 'AM') lines.push(`a signal whose aborted getter throws once the options are read: ${'threw' in amGot ? 'threw' : String(amGot.err)}`);
+        let thirdReads = 0;
+        const third = await started({
+          get aborted() {
+            thirdReads += 1;
+            if (thirdReads === 3) throw 'A3';
+            return false;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        });
+        if (third.err !== 'A3') lines.push(`an aborted getter that throws only on its third read: ${'threw' in third ? 'threw' : String(third.err)}`);
+        // A `removeEventListener` that throws as the call settles, through a
+        // Proxy's get trap on its second read or as a method: the call
+        // answers, as on Node, where it used to end the process.
+        let removeReads = 0;
+        const trap = new Proxy(
+          { aborted: false, addEventListener() {} },
+          {
+            get(target, key) {
+              if (key === 'removeEventListener') {
+                removeReads += 1;
+                if (removeReads === 2) throw 'RM2';
+                return () => {};
+              }
+              return target[key];
+            },
+          },
+        );
+        const trapped = await started(trap);
+        if (trapped.value === undefined || removeReads !== 2) lines.push(`a removeEventListener get trap that throws as the call settles: ${'threw' in trapped ? 'threw' : String(trapped.err)}, read ${removeReads} times`);
+        const removeMethod = await started({ aborted: false, addEventListener() {}, removeEventListener() { throw 'RM'; } });
+        if (removeMethod.value === undefined) lines.push(`a removeEventListener that throws as the call settles: ${'threw' in removeMethod ? 'threw' : String(removeMethod.err)}`);
+        const after = await within(handle.decodeAsync(0), 'a call after');
+        if (after.err !== undefined || after.value?.ni() !== 16) lines.push(`a call after the signals that threw: ${String(after.err)}`);
+        after.value?.free();
+      }
       // `attachGrid` changes the session, so it throws `busy` while a call
       // made on the handle has not settled, as on Node, and runs once it has
       // (#2329). A waiting call never sees a grid attached after it was made.

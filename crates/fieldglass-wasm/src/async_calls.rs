@@ -72,7 +72,11 @@ const ASYNC_OPTIONS: &str = r#"
  * it is called on: a method called on something that is not a handle throws.
  * `signal` follows the WHATWG rules for a promise-returning API. A signal
  * already aborted rejects at once with `signal.reason`, before any other
- * argument is refused, and nothing runs. An abort after the call returns, and
+ * argument is refused, and nothing runs. Once `signal` has passed as an
+ * `AbortSignal`, a value its `aborted` or `reason` getter or its
+ * `addEventListener` throws as the call starts rejects the call with that
+ * value, and a listener `addEventListener` threw on is taken off again with
+ * `removeEventListener`. An abort after the call returns, and
  * before it settles, rejects it with `signal.reason`: work that has not
  * started never runs, and work that has started may stop early. When the
  * promise settles is up to the host. An abort after it settles changes
@@ -200,12 +204,16 @@ impl Signal {
     }
 
     /// This signal, or its `reason` when it is already aborted: asked first,
-    /// so an aborted signal rejects before any argument is read.
+    /// so an aborted signal rejects before any argument is read. A value its
+    /// `aborted` or `reason` getter throws here rejects the call too, as on
+    /// Node (#2356).
     pub(crate) fn unless_aborted(self) -> Result<Self, JsValue> {
-        match &self.caller {
-            Some(signal) if aborted(signal) => Err(reason(signal)),
-            _ => Ok(self),
+        if let Some(signal) = &self.caller
+            && Reflect::get(signal, &"aborted".into())?.as_bool() == Some(true)
+        {
+            return Err(Reflect::get(signal, &"reason".into())?);
         }
+        Ok(self)
     }
 
     /// The caller's signal, then the handle's: the ones this call listens
@@ -219,15 +227,23 @@ impl Signal {
     /// Start the turn of the event loop the call waits, for an abort to land,
     /// listening to the caller's signal and the handle's from now, so the
     /// first of them to abort is the one the call rejects with. Fails with
-    /// the reason at once when one is already aborted.
+    /// the reason at once when one is already aborted. A value a signal's
+    /// `addEventListener` throws is kept in [`Turn::failed`], and the
+    /// signals after it are not listened to.
     fn arm(self) -> Result<Turn, JsValue> {
-        if let Some((signal, _)) = self.signals().find(|(s, _)| aborted(s)) {
-            return Err(reason(signal));
+        // An `aborted` or `reason` getter that throws rejects with the value
+        // thrown, as on Node, where the same read comes as the call settles
+        // (#2356).
+        for (signal, _) in self.signals() {
+            if Reflect::get(signal, &"aborted".into())?.as_bool() == Some(true) {
+                return Err(Reflect::get(signal, &"reason".into()).unwrap_or_else(|e| e));
+            }
         }
         let global = js_sys::global();
         let set_timeout: Function = Reflect::get(&global, &"setTimeout".into())?.dyn_into()?;
         let mut listeners: Vec<(JsValue, OnAbort)> = Vec::new();
         let mut scheduled = Ok(JsValue::UNDEFINED);
+        let mut failed = None;
         let promise = Promise::new(&mut |resolve, reject| {
             scheduled = set_timeout.call2(&global, &resolve, &JsValue::from(0));
             for (signal, error) in self.signals() {
@@ -281,11 +297,21 @@ impl Signal {
                     });
                     let _ = reject.call1(&JsValue::UNDEFINED, &why);
                 });
-                let _ = listen(signal, "addEventListener", &on_abort);
+                // Kept on the list even when `addEventListener` threw, so it
+                // is taken off again: it may have been added before the throw.
+                let listened = listen(signal, "addEventListener", &on_abort);
                 listeners.push((signal.clone(), on_abort));
+                if let Err(e) = listened {
+                    failed = Some(e);
+                    break;
+                }
             }
         });
-        let turn = Turn { promise, listeners };
+        let turn = Turn {
+            promise,
+            listeners,
+            failed,
+        };
         // Dropped here on a failure, which takes the listeners off.
         scheduled?;
         Ok(turn)
@@ -297,13 +323,22 @@ impl Signal {
 struct Turn {
     promise: Promise,
     listeners: Vec<(JsValue, OnAbort)>,
+    /// The value a signal's `addEventListener` threw, which the call rejects
+    /// with (#2356).
+    failed: Option<JsValue>,
 }
 
 impl Turn {
-    /// Wait for the turn: fails with the reason of the first signal to abort
-    /// before it ends.
-    async fn wait(self) -> Result<(), JsValue> {
-        JsFuture::from(self.promise.clone()).await.map(|_| ())
+    /// Wait for the turn: fails with the value an `addEventListener` threw,
+    /// or else with the reason of the first signal to abort before it ends.
+    ///
+    /// The turn is waited for even after a throw, so its promise, which a
+    /// listener that `addEventListener` called may have rejected, is never
+    /// left rejected with nothing to handle it.
+    async fn wait(mut self) -> Result<(), JsValue> {
+        let failed = self.failed.take();
+        let waited = JsFuture::from(self.promise.clone()).await.map(|_| ());
+        failed.map_or(waited, Err)
     }
 }
 
@@ -400,24 +435,18 @@ impl Handle {
 /// An `abort` listener.
 type OnAbort = Closure<dyn FnMut()>;
 
-/// `signal.aborted`.
-fn aborted(signal: &JsValue) -> bool {
-    Reflect::get(signal, &"aborted".into()).is_ok_and(|a| a.as_bool() == Some(true))
-}
-
-/// `signal.reason`.
-fn reason(signal: &JsValue) -> JsValue {
-    Reflect::get(signal, &"reason".into()).unwrap_or(JsValue::UNDEFINED)
-}
-
-/// `signal[method]("abort", on_abort)`.
+/// `signal[method]("abort", on_abort)`: the value the method, or a getter
+/// of it, threw, or a `TypeError` when it is not a function, as JavaScript's
+/// own call would throw.
 fn listen(
     signal: &JsValue,
     method: &str,
     on_abort: &Closure<dyn FnMut()>,
 ) -> Result<JsValue, JsValue> {
-    let method: Function = Reflect::get(signal, &method.into())?.dyn_into()?;
-    method.call2(signal, &"abort".into(), on_abort.as_ref())
+    let found: Function = Reflect::get(signal, &method.into())?
+        .dyn_into()
+        .map_err(|_| js_sys::TypeError::new(&format!("signal.{method} is not a function")))?;
+    found.call2(signal, &"abort".into(), on_abort.as_ref())
 }
 
 /// Start an `*Async` call: `read` reads `asyncOptions` and the arguments now
