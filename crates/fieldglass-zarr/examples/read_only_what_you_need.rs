@@ -109,6 +109,12 @@ impl ObjectSource for Counting {
     fn findings(&self) -> Vec<fieldglass_zarr::Finding> {
         self.inner.findings()
     }
+
+    // And where a key's bytes are read from, such as a kerchunk reference's
+    // object and offset, so a refusal of a chunk can name them.
+    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+        self.inner.range_origin(key)
+    }
 }
 
 /// Every file in a folder and its subfolders, named by its path inside the folder.
