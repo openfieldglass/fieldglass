@@ -155,6 +155,12 @@ interface BufrPage {
   read(): Promise<BufrState>;
   /** Wait for the provider's next reply of `type` from `from` on. */
   next(type: string, from: number): Promise<Msg>;
+  /** Wait for the provider's answer to the page's last request of `type`
+   *  made after its `from`th message: the reply of that type with the
+   *  request's `seq`. The page drops a reply to any request before it. */
+  answer(type: string, from?: number): Promise<Msg>;
+  /** How many messages the page has posted so far. */
+  receivedCount(): number;
   /** Count the calls the page's file handle takes to `method` from now. */
   count(method: string): () => number;
   close(): Promise<void>;
@@ -209,6 +215,7 @@ async function openBufr(name: string, bytes: Uint8Array): Promise<BufrPage> {
   };
   return {
     sent,
+    receivedCount: () => received.length,
     count: (method) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const handle = (p.bufrPages as any).open.get(panel).handle as Record<string, (...a: unknown[]) => unknown>;
@@ -224,6 +231,16 @@ async function openBufr(name: string, bytes: Uint8Array): Promise<BufrPage> {
     read: async () => (await act({ type: "test:read" })).state,
     next: (type, from) =>
       waitUntil(() => sent.slice(from).find((m) => m && m.type === type), `the provider's ${type}`, 30_000),
+    answer: async (type, from = 0) => {
+      // The page's own request, as the provider received it: a page that
+      // has just loaded may not have posted it yet. The reply to it is the
+      // provider's of the same type, with the request's `seq`.
+      const asked = () => received.slice(from).filter((m) => m && m.type === type).pop();
+      await waitUntil(asked, `the page's ${type} request`, 30_000);
+      const request = asked()!;
+      const reply = (m: Msg) => m && m.type === (type === "draw" ? "drawn" : type) && m.seq === request.seq;
+      return waitUntil(() => sent.find(reply), `the provider's answer to ${type} ${request.seq}`, 30_000);
+    },
     close: async () => {
       await vscode.commands.executeCommand("workbench.action.closeAllEditors");
       fs.rmSync(dir, { recursive: true, force: true });
@@ -240,9 +257,12 @@ function fixture(name: string): Buffer {
 
 /** Draw `element` (`"12101:1"`) and wait until the page has shown it. */
 async function draw(page: BufrPage, element: string): Promise<{ drawn: Msg; state: BufrState }> {
-  const from = page.sent.length;
+  const asked = page.receivedCount();
   await page.act({ type: "test:select", id: "element", value: element });
-  const drawn = await page.next("drawn", from);
+  // The page asks for its first draw as it loads, and that answer can come
+  // after the pick: the page drops it, so take the answer to the pick's own
+  // request, posted before the page answered the act (#2359).
+  const drawn = await page.answer("draw", asked);
   assert.ok(!drawn.error, `drawn: ${drawn.error}`);
   return { drawn, state: await page.read() };
 }
@@ -313,6 +333,8 @@ suite("A BUFR file in the editor (#1998)", function () {
   test("compressed SYNOP: every subset is a station, colored over their range", async () => {
     const page = await openBufr("synop_compressed.bufr", fixture("synop_compressed.bufr"));
     try {
+      // The table below is the report the page asks for as it loads.
+      await page.answer("report");
       const { drawn, state } = await draw(page, "12101:1");
       assert.strictEqual(drawn.x.length, 13);
       assert.ok(drawn.x.every((x: number | null) => x != null && Number.isFinite(x)), "every station on the map");
@@ -413,9 +435,11 @@ suite("A BUFR file in the editor (#1998)", function () {
       assert.ok(s.tabStops.some((t) => t.name === "Next messages"), "a named pager");
       // The 300 copies are the same stations; the last drawn, message 299's,
       // is the one under the pointer.
-      const from = page.sent.length;
+      // The page's first report, asked as it loaded, may still be on its
+      // way: take the answer to the click's (#2359).
+      const asked = page.receivedCount();
       await page.act({ type: "test:point", x: drawn.x[0], y: drawn.y[0], click: true });
-      await page.next("report", from);
+      await page.answer("report", asked);
       s = await page.read();
       assert.strictEqual(s.reportHeading, "Report: message 299, subset 0");
       assert.match(s.messages[0], /^Message 200 /, "the list turned to the page holding it");
