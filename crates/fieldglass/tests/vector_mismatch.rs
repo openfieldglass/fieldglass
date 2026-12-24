@@ -11,6 +11,13 @@
 //! The Zarr stores are written in memory with the coordinates on their
 //! variables.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::{Session, VectorMismatch, VectorPairing};
 
 const UV2: &[u8] = include_bytes!("fixtures/uv_mismatch.grib2");
@@ -33,6 +40,7 @@ fn mismatch(s: &Session, u: u32, v: u32) -> (Option<[String; 2]>, Option<[String
     (m.level, m.time)
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn grib2_levels_and_times() {
     let s = Session::open(UV2.to_vec()).expect("opens");
@@ -107,6 +115,7 @@ fn grib2_levels_and_times() {
     );
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn grib1_levels_and_times() {
     let s = Session::open(UV1.to_vec()).expect("opens");
@@ -126,6 +135,7 @@ fn grib1_levels_and_times() {
 
 /// Two members of one ensemble, by the perturbation number of template 4.1,
 /// at one level and one time.
+#[cfg(feature = "grib2")]
 #[test]
 fn grib2_ensemble_members() {
     let s = Session::open(MEMBERS.to_vec()).expect("opens");
@@ -146,6 +156,7 @@ fn grib2_ensemble_members() {
 /// Two members of one ensemble in GRIB1, from the center's PDS extension
 /// (#1793): ECMWF's local definition 1 (octet 50) and NCEP's ensemble
 /// extension (octets 42-43).
+#[cfg(feature = "grib1")]
 #[test]
 fn grib1_ensemble_members() {
     let s = Session::open(MEMBERS1.to_vec()).expect("opens");
@@ -172,6 +183,7 @@ const MEAN: &str = "the unweighted mean of all members";
 /// A derived forecast of templates 4.2 and 4.12 (Code Table 4.7) against a
 /// member, or against a derived forecast of another kind (#1794). The other
 /// fields are unchanged.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn grib2_derived_forecasts() {
     let s = Session::open(DERIVED.to_vec()).expect("opens");
@@ -238,6 +250,7 @@ fn grib2_derived_forecasts() {
 
 /// The parameters' answer does not move: every v here is the u's partner,
 /// whatever its level or time (#1140, 2026-11-06 triage).
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn the_pairing_answer_is_unchanged() {
     // Each file's u messages; every other message is a v.
@@ -260,6 +273,7 @@ fn the_pairing_answer_is_unchanged() {
     }
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn an_index_past_the_end_is_refused() {
     let s = Session::open(UV2.to_vec()).expect("opens");
@@ -309,6 +323,7 @@ fn gfs_at(first: (u8, u8, u32), second: (u8, u8, u32)) -> Vec<u8> {
 
 /// A GRIB2 layer is both its surfaces, so two layers with one top and two
 /// bottoms are two levels, and the note says the bottoms.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grib2_layer_is_compared_by_both_surfaces() {
     let s = Session::open(
@@ -330,6 +345,7 @@ fn a_grib2_layer_is_compared_by_both_surfaces() {
 /// A surface that names a place (Code Table 4.5's 1, the ground) is the same
 /// level whatever value octets it carries: both read "Ground or water
 /// surface", so there is nothing to say.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_named_surface_is_one_level_whatever_its_value() {
     let missing = (255, 255, u32::MAX);
@@ -508,6 +524,7 @@ fn a_store_compares_the_coordinates_each_variable_is_held_at() {
     );
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn the_wire_form() {
     let s = Session::open(UV2.to_vec()).expect("opens");
@@ -547,6 +564,7 @@ fn grib1_at(kind: u8, value: u16) -> Vec<u8> {
 /// A GRIB1 level stated in pascals or kilopascals reads in hectopascals in
 /// the note too (#2354): an isobaric surface in Pa (210) and a layer between
 /// two isobaric levels in kPa (101).
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_level_in_pascals_is_named_in_hectopascals() {
     let s = Session::open(
@@ -577,6 +595,7 @@ fn a_grib1_level_in_pascals_is_named_in_hectopascals() {
 /// one value, and 0xFF in a bound of a type 101 layer, where 255 kPa is no
 /// value the bound can take. Before, type 100 at 0xFFFF
 /// read `65535 hPa` beside a real level.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_level_coded_missing_is_not_compared() {
     let s = Session::open(

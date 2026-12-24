@@ -12,6 +12,10 @@
 //!
 //! Paths are relative for the `wasm32-wasip1` run's sandbox.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(not(feature = "netcdf"), allow(dead_code, unused_imports))]
+
 use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Error, Session, check_slice_axes, check_slice_request};
 use fieldglass_core::array::Dimension;
@@ -147,6 +151,7 @@ fn one_dimension_is_one_dimension() {
 /// Through a real file: `decode_slice` refuses with exactly what the check
 /// says of the indices its selection names (#1075). The axis pair is checked
 /// first, so a bad pair is refused in its words whatever the selection holds.
+#[cfg(feature = "netcdf")]
 #[test]
 fn decode_slice_refuses_with_the_check() {
     let session = Session::open(std::fs::read(ERSST).expect("the fixture")).expect("opens");
@@ -186,6 +191,7 @@ fn decode_slice_refuses_with_the_check() {
 /// `resolve_selection` gives the step a value picks, 0 on the drawn axes, and
 /// refuses a drawn axis past the variable's rank before it reads the
 /// selection (#1075).
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_selection_resolves_to_one_index_per_axis() {
     let session = Session::open(std::fs::read(ERSST).expect("the fixture")).expect("opens");
@@ -230,6 +236,8 @@ fn a_selection_resolves_to_one_index_per_axis() {
 /// have (with the nearest), a drawn axis, and a value no step's coordinate
 /// is (with the nearest step). `lev` and `time` have one step each, so
 /// leaving them out is no refusal.
+// The "did you mean" rule is in the build only with `render` or `analysis`.
+#[cfg(all(feature = "netcdf", any(feature = "render", feature = "analysis")))]
 #[test]
 fn a_selection_is_refused_by_name() {
     let session = Session::open(std::fs::read(ERSST).expect("the fixture")).expect("opens");

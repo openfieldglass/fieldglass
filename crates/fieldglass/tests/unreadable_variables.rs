@@ -237,6 +237,7 @@ fn the_mark_and_the_undecodable_list_agree() {
 /// The same rule for HDF5 filters: a variable stored through a filter this
 /// build does not undo is marked with the filter's registered name, beside
 /// the reason the read gives, which names its id.
+#[cfg(feature = "netcdf")]
 #[test]
 fn an_hdf5_filter_is_named_too() {
     // Relative, so the suite also runs under `wasmtime --dir=..`.

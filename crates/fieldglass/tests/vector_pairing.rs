@@ -7,6 +7,13 @@
 //! messages concatenated into one file. The Zarr store is written in memory
 //! with the CF standard names on its variables.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::{Session, VectorPairing};
 
 const GFS: &[u8] = include_bytes!("../../fieldglass-grib2/tests/fixtures/gfs_c255_latlon.grib2");
@@ -63,6 +70,7 @@ fn assert_pairings(s: &Session, cases: &[(u32, u32, VectorPairing)], what: &str)
     }
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn grib2_wind_current_and_storm_motion() {
     use VectorPairing::{NotAPair, Recognized, Swapped};
@@ -97,6 +105,7 @@ fn grib2_wind_current_and_storm_motion() {
 /// 0/2/250` and `Parameter 0/2/251`. That is a placeholder, not a name, so
 /// whether they pair can't be told (#1142); against a named non-component it
 /// can.
+#[cfg(feature = "grib2")]
 #[test]
 fn grib2_unnamed_local_parameters_are_unknown() {
     use VectorPairing::{NotAPair, Recognized, Unknown};
@@ -133,6 +142,7 @@ fn grib2_unnamed_local_parameters_are_unknown() {
 
 /// ECMWF table 128 names ids 80 to 120 only `Experimental product`: a
 /// placeholder, so a pair of them can't be told either (#1142).
+#[cfg(feature = "grib1")]
 #[test]
 fn grib1_placeholder_names_are_unknown() {
     use VectorPairing::{NotAPair, Unknown};
@@ -159,6 +169,7 @@ fn grib1_placeholder_names_are_unknown() {
 }
 
 /// GRIB1 the same way: ON388 Table 2 names no parameter 0 or 255.
+#[cfg(feature = "grib1")]
 #[test]
 fn grib1_unnamed_parameters_are_unknown() {
     use VectorPairing::{NotAPair, Unknown};
@@ -175,6 +186,7 @@ fn grib1_unnamed_parameters_are_unknown() {
     assert_pairings(&s, &[(0, 1, Unknown), (2, 1, NotAPair)], "GRIB1 unnamed");
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn grib2_ocean_currents() {
     use VectorPairing::{NotAPair, Recognized, Swapped};
@@ -194,6 +206,7 @@ fn grib2_ocean_currents() {
     );
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn grib1_on388_table_2() {
     use VectorPairing::{NotAPair, Recognized, Swapped};
@@ -216,6 +229,7 @@ fn grib1_on388_table_2() {
     );
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn grib1_ecmwf_table_128() {
     use VectorPairing::{NotAPair, Recognized, Swapped};
@@ -342,6 +356,7 @@ fn cf_standard_names_on_a_store() {
     }
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn an_index_past_the_end_is_refused() {
     let s = session(&[grib2_as(2, 2)]);

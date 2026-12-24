@@ -14,6 +14,10 @@
 //! Node hosts are held to the NetCDF refusal by the conformance suite's
 //! `non_finite_coordinates/*` cases.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(not(feature = "netcdf"), allow(dead_code, unused_imports))]
+
 use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Error, MemoryObjects, Session, WindowRequest};
 
@@ -53,6 +57,7 @@ fn assert_refused(session: &Session, name: &str, says: &[&str]) {
     }
 }
 
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_netcdf_coordinate_that_is_not_finite_is_refused_naming_it() {
     let session = Session::open(NETCDF.to_vec()).expect("opens");

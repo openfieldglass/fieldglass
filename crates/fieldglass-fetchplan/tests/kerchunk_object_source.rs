@@ -392,14 +392,8 @@ fn both_readers_agree_on_each_arrays_document() {
             refs.arrays.is_empty() && store.arrays.is_empty(),
             "{document}"
         );
-        if document.contains(r#""zarr_format":4"#) {
-            // The walk refuses the group's version, which `KerchunkRefs`,
-            // having no groups, does not.
-            assert!(refs.findings.is_empty(), "{refs:?}");
-        } else {
-            assert_eq!(refs.findings, store.findings, "{document}");
-            assert!(!refs.findings.is_empty(), "{document}");
-        }
+        assert_eq!(refs.findings, store.findings, "{document}");
+        assert!(!refs.findings.is_empty(), "{document}");
     }
 
     // The same array stating no `zarr_format` either: the repair made before
@@ -588,6 +582,28 @@ fn a_reference_says_which_bytes_of_which_object_it_reads() {
     assert_eq!(objects.range_origin("t/2"), None, "not in the document");
 }
 
+/// With no root there is no walk, and only repairs are listed (#2387).
+#[test]
+fn with_no_root_only_repairs_are_listed() {
+    let refs = inline_refs(&[
+        ("g/zarr.json", r#"{"node_type":"group","attributes":[]}"#),
+        ("h/zarr.json", r#"{"zarr_format":4,"node_type":"group"}"#),
+        ("t/.zarray", V2_ARRAY),
+        ("t/.zattrs", "[]"),
+    ]);
+    assert_eq!(
+        ids(&refs.findings()),
+        [(
+            "zarr.metadata.zarr-format".to_string(),
+            "g/zarr.json".to_string()
+        )]
+    );
+    // Only the document an array is read from: a `.zgroup` beside a
+    // `.zarray`, even one that is not JSON, is not.
+    let refs = inline_refs(&[("t/.zarray", "not json"), ("t/.zgroup", "{}")]);
+    assert_eq!(ids(&refs.findings()), []);
+}
+
 /// The documents, under one root, that state no `zarr_format` in `names`.
 fn unstated(root: (&str, &str), file: &str, body: &str, names: &[String]) -> Vec<(String, String)> {
     std::iter::once((root.0.to_string(), root.1.to_string()))
@@ -672,6 +688,252 @@ fn both_readers_list_a_repaired_zgroup() {
     assert!(objects(&[(".zarray", V2_ARRAY), ("g/.zgroup", "{}")]).is_empty());
     // A name that sorts before `/` is under the root array too.
     assert!(objects(&[(".zarray", V2_ARRAY), ("-g/.zgroup", "{}")]).is_empty());
+    // A directory's `.zarray` given as a reference to an object, which is
+    // not read here, is still its array's.
+    let refs = r#"{"version":1,"refs":{".zgroup":"{\"zarr_format\":2}",
+        "t/.zgroup":"{}","t/.zarray":["s3://b/o",0,4]}}"#;
+    assert!(KerchunkRefs::parse(refs).unwrap().findings().is_empty());
     // A v3 store reads no `.zgroup`.
     assert!(objects(&[V3_ROOT, ("g/.zgroup", "{}")]).is_empty());
+}
+
+/// The findings of both readers for `documents`, which must be the same, as
+/// `(rule, action, object)`.
+fn listed(documents: &[(&str, &str)]) -> Vec<(String, ReaderAction, String)> {
+    let documents: Vec<(String, String)> = documents
+        .iter()
+        .map(|(key, body)| ((*key).into(), (*body).into()))
+        .collect();
+    agreed_findings(&documents)
+        .iter()
+        .map(|f| {
+            (
+                f.rule().id().to_string(),
+                f.action(),
+                f.object().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// A group refused for its `zarr_format` is a finding of both readers, in
+/// the same words (#2387).
+#[test]
+fn both_readers_list_a_refused_group() {
+    let one = |rule: &str, object: &str| {
+        vec![(rule.to_string(), ReaderAction::Ignored, object.to_string())]
+    };
+    let damaged = "zarr.metadata.zarr-format";
+    let limit = "fieldglass.zarr.edition-limit";
+    for (stated, rule) in [
+        ("4", limit),
+        ("0", damaged),
+        ("1", damaged),
+        ("2", damaged),
+        (r#""3""#, damaged),
+        ("null", damaged),
+    ] {
+        let group = format!(r#"{{"zarr_format":{stated},"node_type":"group"}}"#);
+        assert_eq!(
+            listed(&[("zarr.json", &group), ("t/zarr.json", V3_ARRAY)]),
+            one(rule, "zarr.json"),
+            "{stated}"
+        );
+        assert_eq!(
+            listed(&[V3_ROOT, ("g/zarr.json", &group)]),
+            one(rule, "g/zarr.json"),
+            "{stated}"
+        );
+    }
+    for (stated, rule) in [
+        ("4", limit),
+        ("0", damaged),
+        ("3", damaged),
+        ("2.5", damaged),
+    ] {
+        let group = format!(r#"{{"zarr_format":{stated}}}"#);
+        // Its `.zattrs` is not read, so what is wrong in it is not listed.
+        assert_eq!(
+            listed(&[(".zgroup", &group), (".zattrs", "[]")]),
+            one(rule, ".zgroup"),
+            "{stated}"
+        );
+        assert_eq!(
+            listed(&[V2_ROOT, ("g/.zgroup", &group), ("g/.zattrs", "[]")]),
+            one(rule, "g/.zgroup"),
+            "{stated}"
+        );
+    }
+    // A `.zgroup` that is not an object states no version.
+    assert_eq!(
+        listed(&[V2_ROOT, ("g/.zgroup", "[1]")]),
+        one(damaged, "g/.zgroup")
+    );
+}
+
+/// Attributes that are not an object are a finding of both readers, for a
+/// group, an array and a directory with no other document (#2387).
+#[test]
+fn both_readers_list_attributes_that_are_not_an_object() {
+    let rule = "zarr.attributes.object";
+    let one = |object: &str| vec![(rule.to_string(), ReaderAction::Ignored, object.to_string())];
+    for value in ["[]", "null", "5", r#""units""#, "true"] {
+        let group = format!(r#"{{"zarr_format":3,"node_type":"group","attributes":{value}}}"#);
+        let array = V3_ARRAY.replacen('{', &format!(r#"{{"attributes":{value},"#), 1);
+        assert_eq!(
+            listed(&[("zarr.json", &group)]),
+            one("zarr.json"),
+            "{value}"
+        );
+        assert_eq!(
+            listed(&[V3_ROOT, ("g/zarr.json", &group)]),
+            one("g/zarr.json"),
+            "{value}"
+        );
+        assert_eq!(
+            listed(&[V3_ROOT, ("t/zarr.json", &array)]),
+            one("t/zarr.json"),
+            "{value}"
+        );
+        assert_eq!(listed(&[(".zattrs", value), V2_ROOT]), one(".zattrs"));
+        assert_eq!(
+            listed(&[
+                V2_ROOT,
+                ("g/.zgroup", "{\"zarr_format\":2}"),
+                ("g/.zattrs", value)
+            ]),
+            one("g/.zattrs"),
+            "{value}"
+        );
+        assert_eq!(
+            listed(&[V2_ROOT, ("t/.zarray", V2_ARRAY), ("t/.zattrs", value)]),
+            one("t/.zattrs"),
+            "{value}"
+        );
+        // A directory with only a `.zattrs` is a node too.
+        assert_eq!(
+            listed(&[V2_ROOT, ("g/.zattrs", value)]),
+            one("g/.zattrs"),
+            "{value}"
+        );
+    }
+    // An array refused for something else keeps the finding.
+    let refused = V2_ARRAY.replace(r#""shape":[4]"#, r#""shape":"four""#);
+    assert_eq!(
+        listed(&[V2_ROOT, ("t/.zarray", &refused), ("t/.zattrs", "[]")]),
+        one("t/.zattrs")
+    );
+    let refused = V3_ARRAY.replacen(
+        r#""zarr_format":3"#,
+        r#""attributes":[],"zarr_format":4"#,
+        1,
+    );
+    assert_eq!(
+        listed(&[V3_ROOT, ("t/zarr.json", &refused)]),
+        one("t/zarr.json")
+    );
+    // Nothing under an array is read, and a v3 store reads no `.zattrs`.
+    assert!(listed(&[V2_ROOT, ("t/.zarray", V2_ARRAY), ("t/g/.zattrs", "[]")]).is_empty());
+    assert!(listed(&[(".zarray", V2_ARRAY), ("g/.zattrs", "[]")]).is_empty());
+    assert!(listed(&[V3_ROOT, ("g/.zattrs", "[]")]).is_empty());
+    // Both repairs and the loss, in the walk's order.
+    let found = listed(&[V3_ROOT, ("g/zarr.json", r#"{"attributes":[]}"#)]);
+    let rules: Vec<&str> = found.iter().map(|(rule, ..)| rule.as_str()).collect();
+    assert_eq!(
+        rules,
+        ["zarr.metadata.zarr-format", "zarr.metadata.node-type", rule]
+    );
+}
+
+/// The group and attributes findings of consolidated metadata whose
+/// documents are also written inline (#2387).
+#[test]
+fn both_readers_agree_on_groups_under_consolidated_metadata() {
+    let group = r#"{"zarr_format":4}"#;
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},".zattrs":[],"g/.zgroup":{group}}}}}"#
+    );
+    let found = listed(&[
+        (".zmetadata", &zmetadata),
+        (".zgroup", r#"{"zarr_format":2}"#),
+        (".zattrs", "[]"),
+        ("g/.zgroup", group),
+    ]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    let node = r#"{"zarr_format":4,"node_type":"group"}"#;
+    let root = format!(
+        r#"{{"zarr_format":3,"node_type":"group","attributes":[],"consolidated_metadata":{{"metadata":{{"g":{node}}}}}}}"#
+    );
+    let found = listed(&[("zarr.json", &root), ("g/zarr.json", node)]);
+    assert_eq!(found.len(), 2, "{found:?}");
+}
+
+/// Past the cap, each rule keeps the same findings for both readers.
+#[test]
+fn both_readers_cap_group_findings_alike() {
+    let names: Vec<String> = (0..120)
+        .flat_map(|i| [format!("a/x{i:03}"), format!("b{i:03}")])
+        .collect();
+    let group = r#"{"zarr_format":4,"node_type":"group"}"#;
+    let found = agreed_findings(&unstated(V3_ROOT, "zarr.json", group, &names));
+    assert_eq!(found.len(), FINDINGS_PER_RULE);
+    assert_eq!(found[0].object(), Some("b000/zarr.json"));
+    let found = agreed_findings(&unstated(V2_ROOT, ".zattrs", "[]", &names));
+    assert_eq!(found.len(), FINDINGS_PER_RULE);
+    assert_eq!(found[0].object(), Some("a/x000/.zattrs"));
+}
+
+/// Where `KerchunkRefs` and the walk still differ, as `findings` and
+/// `array` document (#2387).
+#[test]
+fn where_the_readers_differ() {
+    // Consolidated metadata that leaves `a/t` out: the walk has no such
+    // node, and `KerchunkRefs` still reads the inline document.
+    let zmetadata = r#"{"zarr_consolidated_format":1,"metadata":{".zgroup":{"zarr_format":2}}}"#;
+    let documents = [
+        (".zmetadata", zmetadata),
+        ("a/t/.zarray", V2_ARRAY),
+        ("a/t/.zattrs", "[]"),
+    ];
+    let refs = inline_refs(&documents);
+    assert_eq!(refs.arrays(), ["a/t"]);
+    assert_eq!(refs.findings().len(), 1);
+    let store = as_store(refs);
+    assert!(
+        store.arrays.is_empty() && store.findings.is_empty(),
+        "{store:?}"
+    );
+    // The consolidated document's own repair is the walk's alone.
+    let documents = [(".zmetadata", r#"{"metadata":{}}"#)];
+    assert!(inline_refs(&documents).findings().is_empty());
+    assert_eq!(as_store(inline_refs(&documents)).findings.len(), 1);
+    // A doubled slash.
+    let group = r#"{"node_type":"group"}"#;
+    let refs = inline_refs(&[V3_ROOT, ("a//zarr.json", V3_ARRAY)]);
+    assert_eq!(refs.arrays(), ["a/"]);
+    let store = as_store(refs);
+    assert_eq!(store.arrays, [("a".to_string(), 3)]);
+    let found = listed(&[V3_ROOT, ("a//zarr.json", group)]);
+    assert_eq!(found[0].2, "a//zarr.json");
+    // A leading slash, in the name and, in a v2 store, in the findings.
+    let refs = inline_refs(&[V2_ROOT, ("/t/.zarray", V2_ARRAY), ("/g/.zgroup", "{}")]);
+    assert_eq!(refs.arrays(), ["/t"]);
+    assert_eq!(
+        ids(&refs.findings()),
+        [(
+            "zarr.metadata.zarr-format".to_string(),
+            "/g/.zgroup".to_string()
+        )]
+    );
+    let store = as_store(refs);
+    assert_eq!(store.arrays, [("t".to_string(), 2)]);
+    assert_eq!(
+        ids(&store.findings),
+        [
+            ("zarr.key.path", "/g/.zgroup"),
+            ("zarr.key.path", "/t/.zarray"),
+            ("zarr.metadata.zarr-format", "g/.zgroup"),
+        ]
+        .map(|(rule, object)| (rule.to_string(), object.to_string()))
+    );
 }

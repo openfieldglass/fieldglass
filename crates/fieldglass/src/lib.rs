@@ -13,7 +13,10 @@
 //! [crate's README](https://crates.io/crates/fieldglass) covers what it reads
 //! and has short runnable examples, one per question.
 //!
-//! ```no_run
+// Run as written where `render` is on, and left alone where it is not: the last
+// call is behind it.
+#![cfg_attr(feature = "render", doc = "```no_run")]
+#![cfg_attr(not(feature = "render"), doc = "```ignore")]
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let bytes = std::fs::read("forecast.grib2")?;
 //! let session = fieldglass::Session::open(bytes)?;

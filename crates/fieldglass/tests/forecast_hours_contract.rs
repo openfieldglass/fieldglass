@@ -9,6 +9,12 @@
 //! case reads a committed fixture, some restamped, through
 //! [`Session::message`], the path every host takes.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
 // Every test here reads a GRIB message, of either edition.
 #![cfg(any(feature = "grib1", feature = "grib2"))]
 
@@ -78,6 +84,7 @@ fn section_start(bytes: &[u8], number: u8) -> usize {
 /// states it. An analysis is 0 whatever P1 holds, a period that starts
 /// before the reference time is negative, and a code no Code Table 5 names
 /// has no hours, since its P1 means what its producer says.
+#[cfg(feature = "grib1")]
 #[test]
 fn grib1_forecast_hours_is_where_the_product_starts() {
     // (what, center, time range, P1, P2, forecast_hours)
@@ -103,6 +110,7 @@ fn grib1_forecast_hours_is_where_the_product_starts() {
 /// A calendar unit gives a defined answer in both editions: 0 at the
 /// reference time, and `None` for any other lead, never a number of hours
 /// made up for a month. The text keeps the producer's number and unit.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_calendar_unit_is_zero_at_the_reference_time_and_none_elsewhere_in_both() {
     for unit in [3u8, 4, 5, 6, 7] {
@@ -120,6 +128,7 @@ fn a_calendar_unit_is_zero_at_the_reference_time_and_none_elsewhere_in_both() {
 
 /// Both editions round a sub-hour lead to the nearest hour, a half hour away
 /// from zero: GRIB1's 15-minute and 30-minute units, GRIB2's minutes.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_sub_hour_lead_rounds_the_same_in_both() {
     // (GRIB1 unit, P1, GRIB2 minutes, hours)
@@ -165,6 +174,7 @@ fn table_4_4_seconds(unit: u64) -> Option<i64> {
 /// the nearest hour, is the message's `forecast_hours`. For a statistic, the
 /// snapshot's `forecastTime` is the start of its interval, as Template 4.8
 /// Note 2 defines it.
+#[cfg(feature = "grib2")]
 #[test]
 fn grib2_forecast_hours_matches_the_eccodes_forecast_time() {
     let dir = "../fieldglass-grib2/tests/fixtures";
@@ -223,6 +233,7 @@ fn grib2_forecast_hours_matches_the_eccodes_forecast_time() {
 
 /// `forecastHours` crosses the wire, `offsetHours` no longer does, and the
 /// sub-center's number does.
+#[cfg(feature = "grib1")]
 #[test]
 fn the_wire_carries_one_hours_number() {
     let info = grib1(98, 1, 6, 0, 1);
@@ -244,6 +255,7 @@ fn the_wire_carries_one_hours_number() {
 /// what `tools/build_conformance_lead_time_fixture.py` writes: the GRIB1
 /// fixture twice, restamped to an analysis at P1 6 and to the unnamed time
 /// range 200 at P1 12. Its messages read as the suite records them.
+#[cfg(feature = "grib1")]
 #[test]
 fn the_lead_hours_fixture_is_the_builders_output() {
     let restamp = |p1: u8, time_range: u8| {

@@ -181,7 +181,7 @@ pub use fieldglass_core::bytes::ByteSource;
 pub use fieldglass_core::bytes::{ByteRange, ObjectSource, RangeOrigin};
 #[cfg(feature = "codecs")]
 pub use store::{InnerChunkRange, ShardIndexRange};
-pub use store::{MAX_REGION_ELEMENTS, ZarrStore};
+pub use store::{MAX_REGION_ELEMENTS, ZarrStore, node_findings};
 #[cfg(feature = "zip")]
 pub use zip::ZipObjects;
 // Re-exported so a consumer needs no direct `fieldglass-core` line in its

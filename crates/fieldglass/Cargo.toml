@@ -237,9 +237,9 @@ conformance = ["dep:serde_json", "grib1", "grib2", "netcdf", "geotiff", "bufr", 
 # (#2382). A target lists the features it can't compile without, and a format
 # that all of its tests read. `bufr` is the one listed feature that is not a
 # default, so `cargo test -p fieldglass` skips only the BUFR targets. A file
-# that needs a feature for a few of its items gates those with `cfg`. Neither
-# promises that every compiled test passes on a subset: a file whose tests read
-# several formats can still hold tests that fail without one. `conformance.rs`
+# that needs a feature for a few of its items gates those with `cfg`. A test
+# that reads a format the file does not require carries its own `cfg` too, so
+# the tests compiled on a subset pass there (#2394). `conformance.rs`
 # is neither: see the `conformance` feature.
 [[test]]
 name = "api_rules"
