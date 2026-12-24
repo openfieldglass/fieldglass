@@ -366,7 +366,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       assert.strictEqual(request.colormap, "turbo", "and the colormap");
       assert.strictEqual(panel.html(), html, "drawn in place: the page is not written again");
       state = await panel.drive([]);
-      assert.match(state.title, /^Message 2 /, "the heading names the message drawn");
+      assert.strictEqual(state.title, "Temperature · 500 hPa (K)", "the heading names the field drawn");
       assert.deepStrictEqual(state.inventory?.rows.map((r) => r.current)[0], true, "the group's row stays marked");
       const slider = state.groupSteppers!.sliders[0];
       assert.deepStrictEqual([slider.value, slider.text, slider.valueText, slider.place], [2, "500 hPa", "500 hPa", "(3 of 4)"]);
@@ -696,7 +696,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       await panel.pageTimer(500);
       assert.deepStrictEqual(panel.sent.filter(isType("gridReady")).map((m) => m.messageIndex), [4], "the first field is never drawn");
       const state = await panel.drive([]);
-      assert.match(state.title, /^Message 4 /, "the heading names the row clicked");
+      assert.strictEqual(state.title, "Temperature · 2 m above ground (K)", "the heading names the row clicked");
       assert.strictEqual(state.inventory!.rows.find((r) => r.current)?.name, "Temperature · 2 m above ground");
     } finally {
       renders.restore();

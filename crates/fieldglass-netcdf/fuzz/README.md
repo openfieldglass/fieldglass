@@ -33,8 +33,12 @@ mutated HDF5 file whose second dataset declares a chunked 9,175,044 × 16 shape
 of four-byte elements, whose decode would hold about 2.9 GB. The reader now
 refuses it before allocating (#847), and the target reads each variable's shape
 first and skips decoding one too large for libFuzzer's 2 GB RSS limit that the
-reader would still accept (see `MAX_FUZZ_DECODE_ELEMENTS`). The seed keeps both
-in place.
+reader would still accept (see `MAX_FUZZ_DECODE_ELEMENTS`). That seed's
+dataspace states a current extent of 9,175,044 past a maximum of 4, which the
+format rules out, so the reader now leaves the dataset out as damaged before
+either path (#2399). `large_fill_dataset_valid_extent.h5` is the same file with
+that maximum raised to 9,175,044, the 8 bytes at 6216; h5py opens it, and it
+keeps both paths in place.
 `hdf5_duplicate_chunk_records.h5` (24 KB, from
 `tools/build_hdf5_duplicate_chunk_fixture.py`; see `tests/fixtures/NOTICE.md`)
 names one 16 MB gzip chunk 16 times through a hand-built chunk B-tree. It took

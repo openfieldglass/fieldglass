@@ -96,8 +96,11 @@ const MAX_DECODED_VARIABLES: usize = 16;
 /// pipeline and the fill path are all reached at small sizes. A shape past
 /// `MAX_VARIABLE_ELEMENTS`, which the reader refuses whatever its type, is
 /// still decoded, so the refusal itself stays fuzzed; it fails before the
-/// values are allocated. `corpus/parse/oom_large_fill_dataset.h5`, a 13 KB
-/// file asking for 2.9 GB (#847), is one.
+/// values are allocated. `corpus/parse/large_fill_dataset_valid_extent.h5`, a
+/// 13 KB file asking for 2.9 GB (#847), is one. It is
+/// `oom_large_fill_dataset.h5` with its first maximum extent raised to its
+/// current one: that seed states a current extent past its maximum, so its
+/// large dataset is left out as damaged before any decode (#2399).
 const MAX_FUZZ_DECODE_ELEMENTS: u64 = 1 << 22;
 
 fn within_decode_budget(shape: &[u64]) -> bool {

@@ -378,6 +378,10 @@ export interface PageState {
   /** The line the last Export PNG wrote under the map (#1528), `""` when
    *  nothing was exported. */
   exportedFooter: string;
+  /** The heading and the line under it that the last Export PNG drew over
+   *  the map, `""` when nothing was exported. */
+  exportedHeading: string;
+  exportedSubLine: string;
   /** The lines of that key as the PNG wrote them, top first (#1510). */
   exportedContourKeyLines: string[];
   /** Whether the color bar is on screen. */
@@ -582,8 +586,10 @@ export interface StepperState {
   text: string;
   /** The coordinate shown beside it, `""` for none. */
   coordinate: string | null;
-  /** The index in its number box. */
+  /** The position in its number box, counted from 1 (#2422). */
   index: string;
+  /** What a screen reader reads for its slider. */
+  valueText: string | null;
   box: Box;
   /** The name span and the range span: each is one line when its box is no
    *  taller than a line (#1393). */
@@ -1472,6 +1478,8 @@ const DRIVER = `
         // What the PNG wrote in the color bar's place under Contours "only".
         exportedContourKey: document.body.dataset.exportedContourKey || '',
         exportedFooter: document.body.dataset.exportedFooter || '',
+        exportedHeading: document.body.dataset.exportedHeading || '',
+        exportedSubLine: document.body.dataset.exportedSubLine || '',
         exportedContourKeyLines: document.body.dataset.exportedContourKeyLines
           ? JSON.parse(document.body.dataset.exportedContourKeyLines) : [],
         // Which of the bar and the contour key are on screen, and the key's text.
@@ -1724,6 +1732,7 @@ const DRIVER = `
           coordinate: coord ? coord.textContent : null,
           coordinateLines: coord ? textLines(coord) : [],
           index: number.value,
+          valueText: el.querySelector('input[type="range"]').getAttribute('aria-valuetext'),
           box: boxOf(el),
           nameBox: boxOf(el.querySelector('.slice-name')),
           lenBox: boxOf(el.querySelector('.slice-len')),

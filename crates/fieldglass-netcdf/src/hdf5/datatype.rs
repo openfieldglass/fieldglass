@@ -27,9 +27,15 @@
 //! [`NcType::Float16`], #2064), and any other layout is refused
 //! with [`FieldglassError::UnsupportedSection`] rather than read as IEEE.
 //!
-//! Reference: HDF5 file format specification version 3, "Datatype Message"
-//! (IV.A.2.d), the Fixed-Point and Floating-Point bit field and property
-//! tables.
+//! A numeric message whose fields break the format's own rules (bits outside
+//! the element, overlapping fields, a value the format reserves) is
+//! [`FieldglassError::Parse`] instead: damage, not a type this build lacks
+//! (#2399). `fixed_point_bits` and `check_float_fields` draw that line, and
+//! run before the width is mapped to an `NcType`.
+//!
+//! Reference: HDF5 file format specification version 4.0, IV.A.3.d "The
+//! Datatype Message", the Fixed-Point and Floating-Point bit field and
+//! property tables.
 
 use super::object_header::read_uint_le;
 use crate::classic::NcType;
@@ -294,7 +300,7 @@ const VLEN_TYPE_STRING: u64 = 1;
 /// attribute is read this way; a dataset of this type is still declined
 /// ([`unsupported_cause`] reports it as text).
 ///
-/// Reference: HDF5 file format specification version 3, IV.A.2.d,
+/// Reference: HDF5 file format specification version 4.0, IV.A.3.d,
 /// "Variable-Length Bit Field Description".
 pub(crate) fn vlen_string_as_text(body: &[u8]) -> Option<Datatype> {
     if class_of(body).ok()? != CLASS_VARIABLE_LENGTH || body.len() < 8 {
@@ -330,8 +336,11 @@ pub(crate) fn decode(body: &[u8]) -> Result<Datatype, FieldglassError> {
         CLASS_FIXED_POINT => {
             let byte_order = numeric_byte_order(bit_field);
             let signed = bit_field & 0x08 != 0; // bit 3
-            let nc_type = fixed_point_nc_type(size, signed)?;
+            // Damage first: an element too small for its bits is malformed
+            // whatever its width, where a width with no `NcType` is a valid
+            // type this build does not read (#2399).
             let (bit_offset, bit_precision) = fixed_point_bits(body, size)?;
+            let nc_type = fixed_point_nc_type(size, signed)?;
             Ok(Datatype {
                 class: DatatypeClass::FixedPoint,
                 size,
@@ -346,6 +355,8 @@ pub(crate) fn decode(body: &[u8]) -> Result<Datatype, FieldglassError> {
         }
         CLASS_FLOATING_POINT => {
             let byte_order = numeric_byte_order(bit_field);
+            // Damage first, as for a fixed-point type (#2399).
+            check_float_fields(body, bit_field, size)?;
             let nc_type = match size {
                 // IEEE half precision, NumPy's `f2` (#2064).
                 2 => NcType::Float16,
@@ -400,10 +411,24 @@ pub(crate) fn decode(body: &[u8]) -> Result<Datatype, FieldglassError> {
 /// right after the 8-byte head. The value occupies bits `offset ..
 /// offset + precision` of the element, so both must fit inside it and the
 /// precision cannot be zero; a message that says otherwise is malformed, and
-/// libhdf5 rejects the same cases when it reads one.
+/// libhdf5 rejects the same cases when it reads one ("integer offset out of
+/// bounds", "precision is zero", "integer offset+precision out of bounds";
+/// an element of no bytes is "invalid datatype size").
 ///
-/// Reference: HDF5 file format specification version 3, IV.A.2.d, "Fixed-Point
-/// Property Description".
+/// This is the line between damage and a valid width this build does not
+/// read (#2399): it is checked before the size is mapped to an `NcType`, so
+/// a 3-byte element holding 16 bits is declined, and one holding 32 bits, or
+/// a zero-byte element, is damage. libhdf5 also refuses a numeric type whose
+/// unused bits are more than half the element ("unusually large # of unused
+/// bits"), but that is a relaxable integrity heuristic of the library
+/// (`H5Pset_relax_file_integrity_checks`), not a rule of the format, so it
+/// is not one here (NOTICE.md).
+///
+/// Reference: HDF5 file format specification version 4.0, IV.A.3.d "The
+/// Datatype Message", "Fixed-Point Property Descriptions": the bit offset is
+/// "the number of bits 'to the right of' the value", and the precision with
+/// the element's size and the offset "specifies the number of bits 'to the
+/// left of' the value", so the value lies inside the element.
 fn fixed_point_bits(body: &[u8], size: u32) -> Result<(u16, u16), FieldglassError> {
     if body.len() < 12 {
         return Err(FieldglassError::Parse(
@@ -423,11 +448,106 @@ fn fixed_point_bits(body: &[u8], size: u32) -> Result<(u16, u16), FieldglassErro
     Ok((offset, precision))
 }
 
+/// Refuse, as damage, a floating-point message whose fields break the
+/// format's own rules (#2399). This is the line between a float that is
+/// malformed and one that is valid but not read: whatever passes here and is
+/// not IEEE binary16/32/64 is declined by [`check_ieee_layout`] instead.
+///
+/// HDF5 file format specification 4.0, IV.A.3.d "The Datatype Message",
+/// "Floating-Point Bit Field Description" and "Floating-Point Property
+/// Description":
+///
+/// - Mantissa normalization (bits 4-5) value 3 is "Reserved".
+/// - Byte order bits 6 and 0 as `1 0` is "Reserved". Bit 6 is a byte-order
+///   bit from version 3 ("Used when a VAX byte-ordered type needs to be
+///   encoded"); before that libhdf5 ignores it, so an older message with it
+///   set is declined, not refused.
+/// - The sign location, exponent location and mantissa location are each "the
+///   bit position" of a field in the element, numbered from its least
+///   significant bit, so each field lies inside the element's `size * 8`
+///   bits.
+/// - An exponent or mantissa of no bits. The format sets no lower bound on
+///   either size; where it is silent this follows libhdf5, which refuses
+///   both ("exponent size can't be zero", "mantissa size can't be zero").
+/// - The padding description names the sign bit, exponent and mantissa as
+///   separate fields with bits "between" them, so no two overlap.
+///
+/// libhdf5 2.0.0 refuses every one of these when it decodes the message
+/// (`H5O__dtype_decode_helper`), and h5py 3.16.0 then refuses the dataset.
+///
+/// Two of the format's statements are not checked here. The bit offset and
+/// precision place the value "within the datatype", but a float whose
+/// offset or precision runs past its element is not damage: the sign,
+/// exponent and mantissa locations checked above still place the value
+/// unambiguously, and libhdf5 reads it to the right values. Such a float is
+/// declined as non-IEEE. Nor are the bits the format reserves as zero (7,
+/// 16-23) checked, as libhdf5 does not check them (NOTICE.md, ADR-0016).
+fn check_float_fields(body: &[u8], bit_field: u32, size: u32) -> Result<(), FieldglassError> {
+    if body.len() < 20 {
+        return Err(FieldglassError::Parse(
+            "floating-point datatype message has no layout properties".into(),
+        ));
+    }
+    let damaged = |what: String| FieldglassError::Parse(format!("floating-point datatype: {what}"));
+    let version = body[0] >> 4;
+    if (bit_field >> 4) & 0x03 == 3 {
+        return Err(damaged("mantissa normalization 3 is reserved".into()));
+    }
+    if version >= 3 && bit_field & 0x40 != 0 && bit_field & 0x01 == 0 {
+        return Err(damaged(
+            "byte-order bit 6 is set without bit 0, a combination the format reserves".into(),
+        ));
+    }
+    let width = u64::from(size) * 8;
+    let sign = u64::from((bit_field >> 8) & 0xff);
+    if sign >= width {
+        return Err(damaged(format!(
+            "the sign bit at {sign} is outside a {width}-bit element"
+        )));
+    }
+    // (name, location, size) of the exponent and of the mantissa; a field's
+    // bits are `location ..= last`.
+    let mut fields = [
+        ("exponent", body[12], body[13]),
+        ("mantissa", body[14], body[15]),
+    ]
+    .into_iter()
+    .map(|(name, at, bits)| {
+        let (at, bits) = (u64::from(at), u64::from(bits));
+        if bits == 0 {
+            return Err(damaged(format!("the {name} has no bits")));
+        }
+        if at + bits > width {
+            let article = if name == "exponent" { "an" } else { "a" };
+            return Err(damaged(format!(
+                "{article} {name} of {bits} bits at bit {at} does not fit a {width}-bit element"
+            )));
+        }
+        Ok((name, at, at + bits - 1))
+    });
+    let exponent = fields.next().expect("two fields")?;
+    let mantissa = fields.next().expect("two fields")?;
+    for (name, first, last) in [exponent, mantissa] {
+        if (first..=last).contains(&sign) {
+            return Err(damaged(format!(
+                "the sign bit at {sign} is inside the {name} (bits {first} to {last})"
+            )));
+        }
+    }
+    if exponent.1 <= mantissa.2 && mantissa.1 <= exponent.2 {
+        return Err(damaged(format!(
+            "the exponent (bits {} to {}) and the mantissa (bits {} to {}) overlap",
+            exponent.1, exponent.2, mantissa.1, mantissa.2
+        )));
+    }
+    Ok(())
+}
+
 /// Refuse a floating-point layout other than IEEE 754 binary16 / binary32 /
 /// binary64.
 ///
 /// The message spells out the whole layout: byte order (bit 0, with bit 6 for
-/// VAX order), mantissa normalization (bits 4-5) and sign position (bits 8-15)
+/// VAX order from version 3), mantissa normalization (bits 4-5) and sign position (bits 8-15)
 /// in the bit field, then as properties the bit offset, bit precision,
 /// exponent location and size, mantissa location and size, and exponent bias.
 /// An element is read as an IEEE `f32` / `f64` bit pattern, which is right only
@@ -437,7 +557,7 @@ fn fixed_point_bits(body: &[u8], size: u32) -> Result<(u16, u16), FieldglassErro
 /// padding flags (bits 1-3) do not matter here: an IEEE layout fills its
 /// container and has no internal gap.
 ///
-/// Reference: HDF5 file format specification version 3, IV.A.2.d,
+/// Reference: HDF5 file format specification version 4.0, IV.A.3.d,
 /// "Floating-Point Bit Field Description" and "Floating-Point Property
 /// Description".
 fn check_ieee_layout(body: &[u8], bit_field: u32, size: u32) -> Result<(), FieldglassError> {
@@ -451,10 +571,15 @@ fn check_ieee_layout(body: &[u8], bit_field: u32, size: u32) -> Result<(), Field
         4 => (31, 23, 8, 23, 127),
         _ => (63, 52, 11, 52, 1023),
     };
+    // Bits 6 and 0 together are VAX order from datatype message version 3;
+    // bit 6 without bit 0 there is refused as damage before this. Before
+    // version 3 bit 6 is not a byte-order bit, and libhdf5 ignores it; one
+    // set there is declined, deliberately conservative, as a stray bit.
+    let bit_6 = bit_field & 0x40 != 0;
+    let defines_vax = body[0] >> 4 >= 3;
     let found = FloatLayout {
-        // Bit 6 (VAX order) is defined only from datatype message version 3;
-        // refusing it on an older message too is deliberately conservative.
-        vax_order: bit_field & 0x40 != 0,
+        vax_order: bit_6 && defines_vax,
+        stray_bit_6: bit_6 && !defines_vax,
         normalization: (bit_field >> 4) & 0x03,
         sign: (bit_field >> 8) & 0xff,
         offset: read_uint_le(body, 8, 2)? as u32,
@@ -467,6 +592,7 @@ fn check_ieee_layout(body: &[u8], bit_field: u32, size: u32) -> Result<(), Field
     };
     let ieee = FloatLayout {
         vax_order: false,
+        stray_bit_6: false,
         normalization: 2, // implied leading 1
         sign,
         offset: 0,
@@ -514,15 +640,20 @@ impl FloatLayout {
         {
             text.push_str(", with its sign, exponent and mantissa in other places");
         }
+        // IEEE's is 2, and the reserved 3 is refused as damage before a
+        // layout is compared, so only 0 and 1 reach here.
         if self.normalization != ieee.normalization {
-            text.push_str(match self.normalization {
-                0 => ", with an unnormalized mantissa",
-                1 => ", with the mantissa's leading bit stored",
-                _ => ", with a reserved mantissa normalization",
+            text.push_str(if self.normalization == 0 {
+                ", with an unnormalized mantissa"
+            } else {
+                ", with the mantissa's leading bit stored"
             });
         }
         if self.vax_order {
             text.push_str(", in VAX byte order");
+        }
+        if self.stray_bit_6 {
+            text.push_str(", with bit 6 of its byte order set before version 3 defined it");
         }
         text
     }
@@ -534,6 +665,7 @@ impl FloatLayout {
 #[derive(Debug, PartialEq, Eq)]
 struct FloatLayout {
     vax_order: bool,
+    stray_bit_6: bool,
     normalization: u32,
     sign: u32,
     offset: u32,
@@ -646,7 +778,7 @@ impl Datatype {
     /// or for a fixed-point struct whose offset and precision do not describe
     /// bits inside a 64-bit value (the parser never produces one).
     ///
-    /// Reference: HDF5 file format specification version 3, IV.A.2.d,
+    /// Reference: HDF5 file format specification version 4.0, IV.A.3.d,
     /// "Fixed-Point Bit Field Description" (byte order, padding, signed) and
     /// "Fixed-Point Property Description" (bit offset, bit precision).
     pub(crate) fn element_bits(&self, bytes: &[u8]) -> Option<u64> {
@@ -847,6 +979,8 @@ mod tests {
     fn datatype(class: u8, bit_field: u32, size: u32) -> Vec<u8> {
         let bit_field = match (class, size) {
             // A float's sign position and normalization live in the bit field.
+            // One byte is an 8-bit float (E4M3), valid and not read.
+            (CLASS_FLOATING_POINT, 1) => bit_field | (7 << 8) | 0x20,
             (CLASS_FLOATING_POINT, 2) => bit_field | (15 << 8) | 0x20,
             (CLASS_FLOATING_POINT, 4) => bit_field | (31 << 8) | 0x20,
             (CLASS_FLOATING_POINT, 8) => bit_field | (63 << 8) | 0x20,
@@ -863,6 +997,7 @@ mod tests {
             }
             CLASS_FLOATING_POINT => {
                 let (e_loc, e_size, m_size, bias): (u8, u8, u8, u32) = match size {
+                    1 => (3, 4, 3, 7),
                     2 => (10, 5, 10, 15),
                     4 => (23, 8, 23, 127),
                     _ => (52, 11, 52, 1023),
@@ -1040,10 +1175,10 @@ mod tests {
                  exponent bias 127",
             ),
             (
-                "VAX order",
+                "bit 6 in a version-1 message",
                 1,
                 0x20 | 0x41,
-                "a 32-bit float, in VAX byte order",
+                "a 32-bit float, with bit 6 of its byte order set before version 3 defined it",
             ),
             (
                 "no normalization",
@@ -1063,6 +1198,18 @@ mod tests {
                 ),
                 other => panic!("{what}: {other}"),
             }
+        }
+        // VAX order is bits 6 and 0 together, from version 3.
+        let mut vax = base.clone();
+        vax[0] = 0x31;
+        vax[1] = 0x20 | 0x41;
+        match decode(&vax).unwrap_err() {
+            FieldglassError::UnsupportedSection(text) => assert_eq!(
+                text,
+                "HDF5 floating-point datatype with a non-IEEE layout: a 32-bit float, in VAX \
+                 byte order"
+            ),
+            other => panic!("VAX order: {other}"),
         }
         // Padding flags alone do not change how an IEEE element reads.
         let mut padded = base.clone();
@@ -1300,6 +1447,198 @@ mod tests {
             unsupported_cause(&datatype(CLASS_FLOATING_POINT, 0x00, 4)),
             None
         );
+    }
+
+    /// Bytes of a datatype message body to set, as `(index, value)`.
+    type Edits = &'static [(usize, u8)];
+
+    /// A floating-point message whose fields break the format's own rules is
+    /// damage, not a layout this build declines (#2399): a value the format
+    /// reserves, or a sign, exponent or mantissa field that is empty, lies
+    /// outside the element or overlaps another. libhdf5 2.0.0 refuses each
+    /// of these when it decodes the message (`H5O__dtype_decode_helper`).
+    #[test]
+    fn a_float_layout_the_format_rules_out_is_damage() {
+        let base = datatype(CLASS_FLOATING_POINT, 0, 4);
+        let cases: [(&str, Edits, &str); 17] = [
+            (
+                "normalization 3",
+                &[(1, 0x30)],
+                "mantissa normalization 3 is reserved",
+            ),
+            (
+                "bit 6 without bit 0, version 3",
+                &[(0, 0x31), (1, 0x60)],
+                "byte-order bit 6 is set without bit 0, a combination the format reserves",
+            ),
+            (
+                "sign past the element",
+                &[(2, 32)],
+                "the sign bit at 32 is outside a 32-bit element",
+            ),
+            (
+                "an element of no bytes",
+                &[(4, 0)],
+                "the sign bit at 31 is outside a 0-bit element",
+            ),
+            (
+                "an f32 layout in one byte",
+                &[(4, 1)],
+                "the sign bit at 31 is outside a 8-bit element",
+            ),
+            ("no exponent", &[(13, 0)], "the exponent has no bits"),
+            (
+                "exponent past the element",
+                &[(12, 32)],
+                "an exponent of 8 bits at bit 32 does not fit a 32-bit element",
+            ),
+            (
+                "exponent running off the element",
+                &[(13, 10)],
+                "an exponent of 10 bits at bit 23 does not fit a 32-bit element",
+            ),
+            ("no mantissa", &[(15, 0)], "the mantissa has no bits"),
+            (
+                "mantissa past the element",
+                &[(14, 40)],
+                "a mantissa of 23 bits at bit 40 does not fit a 32-bit element",
+            ),
+            (
+                "mantissa running off the element",
+                &[(14, 10)],
+                "a mantissa of 23 bits at bit 10 does not fit a 32-bit element",
+            ),
+            (
+                "sign inside the exponent",
+                &[(2, 23)],
+                "the sign bit at 23 is inside the exponent (bits 23 to 30)",
+            ),
+            (
+                "sign inside the mantissa",
+                &[(2, 0)],
+                "the sign bit at 0 is inside the mantissa (bits 0 to 22)",
+            ),
+            (
+                "exponent over the mantissa",
+                &[(12, 22)],
+                "the exponent (bits 22 to 29) and the mantissa (bits 0 to 22) overlap",
+            ),
+            (
+                "mantissa over the exponent",
+                &[(15, 24)],
+                "the exponent (bits 23 to 30) and the mantissa (bits 0 to 23) overlap",
+            ),
+            (
+                "mantissa above the exponent, on its top bit",
+                &[(12, 0), (14, 7)],
+                "the exponent (bits 0 to 7) and the mantissa (bits 7 to 29) overlap",
+            ),
+            (
+                "mantissa over the sign",
+                &[(14, 9)],
+                "the sign bit at 31 is inside the mantissa (bits 9 to 31)",
+            ),
+        ];
+        for (what, edits, message) in cases {
+            let mut body = base.clone();
+            for &(at, value) in edits {
+                body[at] = value;
+            }
+            let err = decode(&body).unwrap_err();
+            assert!(
+                matches!(&err, FieldglassError::Parse(m)
+                    if m == &format!("floating-point datatype: {message}")),
+                "{what}: {err:?}"
+            );
+            assert_eq!(unsupported_cause(&body), None, "{what}");
+        }
+        // A wide element is held to the same rules: an f64 sign at 64.
+        let mut body = datatype(CLASS_FLOATING_POINT, 0, 8);
+        body[2] = 64;
+        assert!(matches!(decode(&body), Err(FieldglassError::Parse(_))));
+    }
+
+    /// A floating-point message whose fields keep to the format's rules is a
+    /// valid type, and one other than IEEE binary16/32/64 is declined, not
+    /// called damaged (#2399). libhdf5 2.0.0 decodes every one of these.
+    #[test]
+    fn a_float_layout_inside_its_element_is_valid_and_not_read() {
+        let base = datatype(CLASS_FLOATING_POINT, 0, 4);
+        let cases: [(&str, Edits); 12] = [
+            (
+                "an 8-bit float",
+                &[(4, 1), (10, 8), (2, 7), (12, 3), (13, 4), (15, 3)],
+            ),
+            ("an f32 layout in 5 bytes", &[(4, 5)]),
+            ("an f32 layout in 258 bytes", &[(4, 2), (5, 1)]),
+            ("precision 24", &[(10, 24)]),
+            // The format puts the value "within the datatype", and libhdf5
+            // does not check these two; see NOTICE.md.
+            ("precision past the element", &[(10, 40)]),
+            ("offset past the element", &[(9, 1)]),
+            ("an exponent of 1 bit", &[(13, 1)]),
+            ("a mantissa of 1 bit", &[(15, 1)]),
+            ("another bias", &[(16, 63)]),
+            ("no normalization", &[(1, 0x00)]),
+            // VAX order is bits 6 and 0 together, from version 3.
+            ("VAX order, version 3", &[(0, 0x31), (1, 0x61)]),
+            // Before version 3, bit 6 was not a byte-order bit, and libhdf5
+            // ignores it there.
+            ("bit 6 without bit 0, version 1", &[(1, 0x60)]),
+        ];
+        for (what, edits) in cases {
+            let mut body = base.clone();
+            for &(at, value) in edits {
+                body[at] = value;
+            }
+            let err = decode(&body).unwrap_err();
+            assert!(
+                matches!(err, FieldglassError::UnsupportedSection(_)),
+                "{what}: {err:?}"
+            );
+            assert!(
+                matches!(
+                    unsupported_cause(&body),
+                    Some(LeftOutCause::UnsupportedDtype { .. })
+                ),
+                "{what}"
+            );
+        }
+        // The bits the format reserves as zero (7, and 16 to 23) are not
+        // checked, as libhdf5 does not: an IEEE f32 with them set still reads.
+        let mut body = base.clone();
+        body[1] |= 0x80;
+        body[3] = 0xff;
+        assert_eq!(decode(&body).unwrap().nc_type, NcType::Float);
+    }
+
+    /// A fixed-point element too small for its bits is damage whatever its
+    /// size, and checked before the size is: a zero-byte or 3-byte element
+    /// holding 32 bits is malformed, where a 3-byte element holding 16 is a
+    /// valid width this build does not read (#2399).
+    #[test]
+    fn a_fixed_point_element_too_small_for_its_bits_is_damage() {
+        for (size, precision, width) in [(0u32, 16u16, 0u32), (3, 32, 24), (1, 16, 8)] {
+            let err = decode(&fixed_point(0x08, size, 0, precision)).unwrap_err();
+            assert!(
+                matches!(&err, FieldglassError::Parse(m) if m == &format!(
+                    "fixed-point datatype: {precision} bits at offset 0 do not fit a \
+                     {width}-bit element"
+                )),
+                "{size} {precision}: {err:?}"
+            );
+        }
+        for (size, precision) in [(3u32, 16u16), (5, 16), (258, 16)] {
+            let body = fixed_point(0x08, size, 0, precision);
+            assert!(
+                matches!(decode(&body), Err(FieldglassError::UnsupportedSection(_))),
+                "{size} {precision}"
+            );
+            assert!(matches!(
+                unsupported_cause(&body),
+                Some(LeftOutCause::UnsupportedDtype { .. })
+            ));
+        }
     }
 
     #[test]

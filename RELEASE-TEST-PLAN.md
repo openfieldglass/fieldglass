@@ -1802,8 +1802,8 @@ is how the header looks and reads in a theme, and when the panel is narrow.
 
 - [ ] **GRIB.** The badge reads `GRIB2`, the breadcrumb `gfs.grib2 ›
       message N › <level> › <reference time> › <forecast>`, and the heading
-      still `Message N — …`. The message list's Grid column and a message's
-      Details read `lat/lon`.
+      names the field, `<parameter> · <level> (<units>)`. The message list's
+      Grid column and a message's Details read `lat/lon`.
 
 ## 33. The color bar is an axis (#1064)
 
@@ -2133,7 +2133,7 @@ not this section's.
 **`F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`, `sst`.**
 
 - [ ] **The steppers.** Tab to the `time` slider and the number box after it:
-      both have a ring. The number box is read as `time index`.
+      both have a ring. The number box is read as `time position`.
 - [ ] **A table that scrolls.** Open `crates/fieldglass-grib2/tests/fixtures/bifourier_ellipse_ieee32.grib2`,
       which opens on its file page. Make the editor narrow until the table
       runs past its edge. Tab to the table: its box takes a ring, and the Left
@@ -2354,7 +2354,7 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
 
 ---
 
-## 43. The grouped list reads as the owner judged it (#2309)
+## 43. The grouped list reads as the owner judged it (#2309, #2422)
 
 `extension/src/test/suite/grib-groups.test.ts` holds the row names, the
 Details' message number, the absent hint line, the disabled exports and the
@@ -2362,6 +2362,10 @@ sliders' boxes (three in at most 220 px, each slider under its name).
 `crates/fieldglass/tests/message_groups.rs` holds the hPa labels and the
 frame words. What no test judges is how the compact sliders look, which is
 what the owner asked for.
+
+For #2422, `slice-coordinates.test.ts` holds the steppers' count from 1, the
+saved view's index and the hPa axis, `message_groups.rs` the `90–0 hPa above
+ground` layers, and `grib-groups.test.ts` the heading.
 
 **`F: crates/fieldglass/tests/fixtures/gfs_1p00_groups.grib2`**, 37 GFS
 messages: RH from 1 hPa up to 0.04 hPa over four forecasts and two runs,
@@ -2385,7 +2389,10 @@ and TMP at 2 m in one message.
 
 - [ ] **The NetCDF steppers match.** Draw `sst`. The `time` and `zlev`
       steppers have the same two-line look as the GRIB sliders, the number
-      box on the name's line.
+      box on the name's line. `zlev`, which has one value, reads `(only
+      slice)`; a stepper with more reads `(n of N)`, counting from 1, as its
+      number box does. A dimension with no coordinates says the same after its
+      name in the line above the map, never `index n`.
 
 **`F:` a NetCDF file of only coordinates** (`extension/src/test/suite/grib-groups.test.ts`
 builds one; any file whose rows all say "Can't be drawn" will do).
@@ -2639,6 +2646,18 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   datatype leave `v` out with the reason, a damaged scale `y` leaves `v` on
   anonymous axes with the damaged-list note, and four kinds of damage to an
   attribute's message, datatype or value name it in `v`'s note.
+
+- **#2399, an HDF5 dataspace or numeric datatype the format rules out is
+  damage, not valid or unsupported.** No sample has one; the damage is
+  built by rewriting bytes of `hdf5_no_userblock_earliest.h5`. What the
+  editor shows is what `Session` returns: the dataset under the variables
+  Fieldglass can't read, with a reason that says what is wrong.
+  `crates/fieldglass/tests/damaged_dataset_header.rs` opens each rewritten
+  file through `Session::open`: a current extent past its maximum and six
+  kinds of broken float layout leave `v` out as damaged, a zero-byte
+  integer leaves `c` out, and a float attribute with its sign bit outside
+  the element is named in `v`'s note. `a_valid_float_layout_or_extent_is_not_called_damaged`
+  checks that a valid float Fieldglass doesn't read is still declined.
 
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension

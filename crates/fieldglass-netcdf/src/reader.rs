@@ -337,8 +337,10 @@ impl<S: ByteSource> NetcdfReader<S> {
     ///
     /// # Errors
     ///
-    /// An index past the variable count, and a layout this reader does not
-    /// decode, which a read of the variable refuses too.
+    /// An index past the variable count, a layout this reader does not
+    /// decode, and a dataspace that does not parse, such as one whose
+    /// current extent passes its maximum (#2399); a read of the variable
+    /// refuses each too.
     pub fn variable_storage(&self, var_index: usize) -> Result<VariableStorage, FieldglassError> {
         match &self.backing {
             NetcdfBacking::Classic(header) => classic::variable_storage(header, var_index),

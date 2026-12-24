@@ -212,8 +212,9 @@ suite("A panel names its source and uses format-neutral words (#1057)", function
       const state = await panel.drive([]);
       await shot("geotiff-header");
       assert.strictEqual(state.badge, "GeoTIFF", "the format badge");
-      // The band axis has no coordinate values, so it is held by index.
-      assert.strictEqual(state.breadcrumb, `chirps.tif${SEP}band_data${SEP}band index 0`);
+      // The band axis has no coordinate values, so it reads as its stepper's
+      // hint does (#2422).
+      assert.strictEqual(state.breadcrumb, `chirps.tif${SEP}band_data${SEP}band (only slice)`);
       assert.match(state.caption, /^lat\/lon 64×48 → /, `the caption names the family in display words: ${state.caption}`);
       assertNoMessage(state, "the GeoTIFF panel");
       assertNoToken(state, "the GeoTIFF panel");
@@ -265,7 +266,7 @@ suite("A panel names its source and uses format-neutral words (#1057)", function
         assert.ok(state.breadcrumb.includes(meta.referenceTime), `${source}: the reference time: ${state.breadcrumb}`);
         assert.ok(!state.breadcrumb.includes(" · "), `${source}: one trail, no notes: ${state.breadcrumb}`);
         assert.strictEqual(panel.title(), `msg 0 ${meta.abbreviation ?? ""}`.trim() + ` · ${source}`);
-        assert.match(state.title, /^Message 0\b/, "the heading keeps GRIB's word");
+        assert.ok(meta.parameter && state.title.startsWith(`${meta.parameter} · `), `the heading names the field: ${state.title}`);
         assertNoToken(state, source);
       } finally {
         panel.dispose();

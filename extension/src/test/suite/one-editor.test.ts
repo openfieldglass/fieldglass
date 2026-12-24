@@ -20,6 +20,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import type { FieldglassEditorProvider } from "../../provider";
+import { loadNative } from "../../native";
 import { NO_MESSAGE_HEADING } from "../../render-panel";
 import {
   answerToRender,
@@ -53,6 +54,13 @@ function field(number: number, reference: number): Buffer {
     at += bytes.readUInt32BE(at);
   }
   return bytes;
+}
+
+/** The parameter name the addon reads in a one-message file. */
+function parameterOf(bytes: Buffer): string {
+  const native = loadNative();
+  assert.ok(native, "native binding required");
+  return native.open(bytes).message(0).parameter ?? "";
 }
 
 /** The extension's one-message GRIB2 fixture on a Lambert conformal grid. */
@@ -299,7 +307,7 @@ suite("One editor per file: the list beside the map (#1055)", function () {
       assert.strictEqual(panel.html(), html, "the page is the one written on open");
       const state = await panel.drive([]);
       assert.deepStrictEqual(state.inventory?.rows.map((r) => r.current), [true, false, false], "the list marks the message drawn");
-      assert.match(state.title, /^Message 0\b/);
+      assert.ok(state.title.startsWith(`${parameterOf(field(0, 270))} · `), state.title);
       assert.match(state.breadcrumb, /^inplace\.grib2 › message \d+ › /, "the breadcrumb is the message's");
     } finally {
       await opened.close();
@@ -346,7 +354,7 @@ suite("One editor per file: the list beside the map (#1055)", function () {
         assert.ok(heard.findIndex((e) => e.answered === early) < second, "and only before the second is heard");
       }
       const state = await panel.drive([]);
-      assert.match(state.title, /^Message 2\b/);
+      assert.ok(state.title.startsWith(`${parameterOf(field(3, 900))} · `), state.title);
       assert.deepStrictEqual(state.inventory?.rows.map((r) => r.current), [false, false, true]);
     } finally {
       await opened.close();

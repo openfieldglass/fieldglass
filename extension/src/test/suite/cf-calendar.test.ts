@@ -136,7 +136,7 @@ const drawn = (m: Msg) => m && m.type === "gridReady";
 
 async function stepTime(panel: RealPanel, index: number): Promise<PageState> {
   const from = panel.sent.length;
-  await panel.drive([{ selector: `#slice-dims .slice-number[data-dim="0"]`, value: index }]);
+  await panel.drive([{ selector: `#slice-dims .slice-slider[data-dim="0"]`, value: index }]);
   await panel.waitSent(drawn, from, `the render at time ${index}`);
   return panel.drive([]);
 }
@@ -295,7 +295,7 @@ suite("A CF time is counted on its own calendar (#1033)", function () {
   test("the real handle carries the calendar, and the export name reads the date", () => {
     const { handle, index } = handleOf(onCalendar("360_day"));
     const held = heldSliceParts(
-      ["time", "lat", "lon"],
+      ["time", "lat", "lon"].map((name) => ({ name, length: 4 })),
       { yDim: 1, xDim: 2, sliceIndices: [2, 0, 0] },
       (dim) => handle.axisValues(index, dim),
       memoAxisDecimals,
@@ -310,7 +310,7 @@ suite("A CF time is counted on its own calendar (#1033)", function () {
     const plain = handleOf(fileOf({}));
     assert.strictEqual(plain.handle.axisValues(plain.index, 0).calendar, null);
     const dated = heldSliceParts(
-      ["time", "lat", "lon"],
+      ["time", "lat", "lon"].map((name) => ({ name, length: 4 })),
       { yDim: 1, xDim: 2, sliceIndices: [2, 0, 0] },
       (dim) => plain.handle.axisValues(plain.index, dim),
       memoAxisDecimals,
@@ -334,7 +334,7 @@ suite("A CF time is counted on its own calendar (#1033)", function () {
     assert.strictEqual(time.dates, null);
     assert.strictEqual(time.notDated, "not shown as a date: its calendar is one the file defines with month_lengths");
     const held = heldSliceParts(
-      ["time", "lat", "lon"],
+      ["time", "lat", "lon"].map((name) => ({ name, length: 4 })),
       { yDim: 1, xDim: 2, sliceIndices: [2, 0, 0] },
       (dim) => handle.axisValues(index, dim),
       memoAxisDecimals,

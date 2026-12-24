@@ -407,7 +407,7 @@ suite("The line plot is a choice, off by default (#1037)", function () {
       assert.strictEqual(state.linePlot?.label, "bt at this point, across time", "the cell's line is on screen");
       // Stepping time clears the line and leaves the box ticked.
       let from = panel.sent.length;
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 2 }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 2 }]);
       await panel.waitSent(isType("gridReady"), from, "time step 2");
       let after = await panel.drive([]);
       assert.strictEqual(after.linePlot?.shown, false, "the step cleared the line");
@@ -628,7 +628,7 @@ suite("The line plot marks the clicked cell along the axis plotted (#1386)", fun
     try {
       await panel.drive([{ id: "line-toggle", checked: true }]);
       const from = panel.sent.length;
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 2 }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 2 }]);
       await panel.waitSent(isType("gridReady"), from, "time step 2");
       await clickCell(panel, 0.5, 0.65);
       // Plot along lon first, so picking time is a change that asks again.

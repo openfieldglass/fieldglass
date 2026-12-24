@@ -656,7 +656,7 @@ suite("Zoom and pan through the panel (#1147)", function () {
 
       // A step of the time axis is another field: its plot and readout go.
       const sent = panel.sent.length;
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 1 }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 1 }]);
       await panel.waitSent((m) => m.type === "gridReady" && m.slice?.sliceIndices?.[0] === 1, sent, "the next time step");
       const state = await panel.drive([]);
       assert.strictEqual(state.linePlot?.shown, false, "a step of the slice clears the plot");
