@@ -23,6 +23,8 @@ import * as path from "path";
 import { loadNative } from "../../native";
 import { DRAWER_SECTIONS } from "../../render-panel";
 import {
+  answerToRender,
+  marked,
   extensionPath,
   goneMessagePanel,
   isType,
@@ -275,8 +277,10 @@ suite("Map-first render panel (#1054)", () => {
       assert.ok(shut.layout.renderArea.right > open.layout.renderArea.right + 50, "the map takes the drawer's room");
       assert.deepStrictEqual(shut.layout.saved, { open: false, closed: [], last: null }, "saved closed");
       // Shown again from its HTML, the page keeps the drawer closed.
+      const shown = marked(panel);
       await panel.hideShow();
-      await panel.waitSent(isType("gridReady"), 0, "the render after the show");
+      // Not the first render's answer, which is still in `sent` (#2353).
+      assert.strictEqual((await answerToRender(panel, shown, "the render after the show")).type, "gridReady");
       const back = await settled(panel);
       assert.strictEqual(back.layout.drawer?.expanded, "false", "still closed after a hide and show");
       assert.ok(!back.layout.drawer?.bodyShown, "with the controls put away");
