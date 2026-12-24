@@ -289,6 +289,29 @@ is too large (#1016).
    `a_newer_superblock_extension_or_table_leaves_its_sharing_datasets_unsupported`
    (`crates/fieldglass-netcdf/tests/hdf5_shared_messages.rs`).
 
+   **What counts as damage to a dataspace or a numeric datatype** (#2399)
+   is what the format rules out, not what this build doesn't read. A
+   dataspace whose current extent passes a maximum other than unlimited is
+   damage (HDF5 file format specification 4.0, IV.A.3.b). So is an integer
+   or float whose fields break IV.A.3.d: an integer's bits outside its
+   element, a float's sign, exponent or mantissa outside the element, empty,
+   or overlapping, and a mantissa normalization or byte order the format
+   reserves. libhdf5 refuses each when it decodes the message. A type that
+   keeps to those rules and is not one this build reads, such as an 8-bit
+   float or a 3-byte integer, is declined as unsupported, and the line is
+   checked first, so a damaged type is never named by its width.
+
+   **Three of libhdf5's choices are not followed, as known divergences.** It
+   refuses a numeric type whose unused bits are more than half its element,
+   which is an integrity heuristic of the library and not a rule of the
+   format; Fieldglass declines such a type. It does not check that a float's
+   bit offset and precision lie within the element, as the format says they
+   do, and opens such a dataset; Fieldglass declines it as non-IEEE rather
+   than refuse what libhdf5 reads. Neither checks the bits the format
+   reserves as zero. The cases and a single-byte sweep with h5py as the
+   oracle are in the fixtures' `NOTICE.md` ("Damaged dataset and attribute
+   headers").
+
    **Reading an object's other attributes past a damaged one is a known
    divergence from libhdf5 2.0.0**, which refuses to iterate any attribute
    of that object. Each attribute message stands on its own (HDF5 file

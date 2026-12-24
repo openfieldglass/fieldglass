@@ -2629,6 +2629,18 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   anonymous axes with the damaged-list note, and four kinds of damage to an
   attribute's message, datatype or value name it in `v`'s note.
 
+- **#2399, an HDF5 dataspace or numeric datatype the format rules out is
+  damage, not valid or unsupported.** No sample has one; the damage is
+  built by rewriting bytes of `hdf5_no_userblock_earliest.h5`. What the
+  editor shows is what `Session` returns: the dataset under the variables
+  Fieldglass can't read, with a reason that says what is wrong.
+  `crates/fieldglass/tests/damaged_dataset_header.rs` opens each rewritten
+  file through `Session::open`: a current extent past its maximum and six
+  kinds of broken float layout leave `v` out as damaged, a zero-byte
+  integer leaves `c` out, and a float attribute with its sign bit outside
+  the element is named in `v`'s note. `a_valid_float_layout_or_extent_is_not_called_damaged`
+  checks that a valid float Fieldglass doesn't read is still declined.
+
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension
   shows no difference a person could check by eye. The samples open, so none
