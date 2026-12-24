@@ -56,7 +56,7 @@ Only a deterministic metric may gate a pull request.
 | Gate | Bytes read and requests per operation | `fieldglass_core::testing::Recording` around the source | exact |
 | Gate | Allocation count, peak heap | dhat's testing profiler around the operation alone | exact |
 | Gate | Instructions, estimated cycles | Gungraun on Callgrind, cache geometry fixed | 2%, or 40,000 for small operations |
-| Gate | wasm linear-memory high-water mark | `memory.buffer.byteLength` after preparing and running the operation, one Node process per scenario | one 64 KiB page |
+| Gate | wasm linear-memory high-water mark | `memory.buffer.byteLength` after preparing and running the operation, one Node process per scenario | one 64 KiB page, four for two rows |
 | Gate | wasm fuel per decoding operation | Wasmtime's fuel meter around the operation alone, in a wasm32 build of the harness ([Fuel](#fuel)) | 2% |
 | Report | Wall time, native and wasm (baseline and `+simd128`) | `report` binary, `wasm/measure.mjs` | printed |
 | Report | Ratio to a reference tool | `report.py`: eccodes, netCDF4, h5py, zarr-python | printed |
@@ -73,7 +73,8 @@ heap count the standard library's own allocations too, and instruction counts
 and wasm memory depend on the generated code, so all of these can move with the
 compiler, which is why the harness pins one Rust release (see
 [Re-recording](#re-recording)). Instruction counts also wander a little from
-run to run, hence their tolerance, and wasm memory is allowed one 64 KiB page.
+run to run, hence their tolerance, and wasm memory is allowed one 64 KiB page
+(four on `netcdf4-zlib-span-D/scrub` and `netcdf4-zlib-span-S/scrub`).
 Wasm fuel counts the wasm instructions a module runs, so for one build of the
 module it is exact. A rebuild elsewhere can produce slightly different bytes and
 move a row by a few tenths of a percent, and the compiler, binaryen and Wasmtime
@@ -825,7 +826,9 @@ first.
   not affected either way: dhat counts the sizes requested, which no allocator
   state changes, and the `measure` binary does not trim.
 - **wasm memory** is allowed one 64 KiB page either way, the unit linear memory
-  grows in.
+  grows in. `netcdf4-zlib-span-D/scrub` and `netcdf4-zlib-span-S/scrub` are
+  allowed four, because they shift by two or three when an unrelated change moves
+  the allocator's layout (#2390). Their peak heap is still exact.
 - **Fuel** is allowed 2% either way, for the reasons in [Fuel](#fuel). `--write`
   re-records its table after the instruction table, because it shows
   instruction counts beside fuel, and the gate fails when the table is not what
