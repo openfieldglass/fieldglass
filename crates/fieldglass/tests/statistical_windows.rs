@@ -16,6 +16,7 @@
 //! that differ only in an increment are two fields, and a host looking for
 //! one in a changed file does not find the other (#1636).
 
+#[cfg(feature = "fetchplan")]
 use fieldglass::fetchplan::Manifest as _;
 use fieldglass::{MessageInfo, Session};
 
@@ -1663,12 +1664,14 @@ fn a_changed_file_with_only_the_other_variant_no_longer_holds_the_message() {
     assert_eq!(at([one_run, runs].concat()), vec![1]);
 }
 
+#[cfg(feature = "fetchplan")]
 /// A monthly mean of analyses: an average over 720 hours of runs 6 hours
 /// apart, each at a forecast time of 0 (Code Table 4.11 type 1). The `mx2t3`
 /// message restamped, with its stated end 720 hours on; see the fixture's
 /// `NOTICE.md` entry.
 const MONTHLY_MEAN_OF_ANALYSES: &[u8] = include_bytes!("fixtures/monthly_mean_of_analyses.grib2");
 
+#[cfg(feature = "fetchplan")]
 /// The single time range of [`MONTHLY_MEAN_OF_ANALYSES`].
 const MONTHLY_ANALYSES: Range = Range {
     process: 0,
@@ -1679,6 +1682,7 @@ const MONTHLY_ANALYSES: Range = Range {
     increment: 6,
 };
 
+#[cfg(feature = "fetchplan")]
 /// `bytes` with the end of the overall time interval (§4 octets 35-41) set to
 /// `end`: year, month, day, hour, minute, second.
 fn with_stated_end(mut bytes: Vec<u8>, end: (u16, u8, u8, u8, u8, u8)) -> Vec<u8> {
@@ -1689,6 +1693,7 @@ fn with_stated_end(mut bytes: Vec<u8>, end: (u16, u8, u8, u8, u8, u8)) -> Vec<u8
     bytes
 }
 
+#[cfg(feature = "fetchplan")]
 /// An ECMWF `.index` line naming `param` at `step`, through the real parser so
 /// the expectation carries its dialect.
 fn ecmwf_line(param: &str, step: &str) -> fieldglass::fetchplan::Expectation {
@@ -1699,6 +1704,7 @@ fn ecmwf_line(param: &str, step: &str) -> fieldglass::fetchplan::Expectation {
     index.items()[0].expectation.clone()
 }
 
+#[cfg(feature = "fetchplan")]
 /// Whether `verify_message` holds the line for `param` at `step` on `info`,
 /// or the field it refuses.
 fn ecmwf_verdict(param: &str, step: &str, info: &MessageInfo) -> Result<(), &'static str> {
@@ -1708,6 +1714,7 @@ fn ecmwf_verdict(param: &str, step: &str, info: &MessageInfo) -> Result<(), &'st
     })
 }
 
+#[cfg(feature = "fetchplan")]
 /// Whether `verify_message` holds a wgrib2 `.idx` line with forecast field
 /// `forecast` on `info`, or the field it refuses.
 fn wgrib2_verdict(forecast: &str, info: &MessageInfo) -> Result<(), &'static str> {
@@ -1723,6 +1730,7 @@ fn wgrib2_verdict(forecast: &str, info: &MessageInfo) -> Result<(), &'static str
     })
 }
 
+#[cfg(feature = "fetchplan")]
 /// A statistic over runs at one forecast time (Code Table 4.11 type 1) is
 /// at that forecast time in every run, so ECMWF's step for it is the
 /// forecast time, not the forecast time plus the length: eccodes 2.34.1
@@ -1801,6 +1809,7 @@ fn an_ecmwf_step_over_runs_is_the_forecast_time() {
     );
 }
 
+#[cfg(feature = "fetchplan")]
 /// The window of a statistic within one run (Code Table 4.11 type 2) is
 /// still compared as it was: ECMWF's step is its end, or the range.
 #[test]
@@ -1812,6 +1821,7 @@ fn an_ecmwf_step_within_a_run_is_the_end_of_its_window() {
     assert_eq!(ecmwf_verdict("mx2t3", "6", &info), Err("forecast"));
 }
 
+#[cfg(feature = "fetchplan")]
 /// The end of the overall time interval a message states (Template 4.8
 /// octets 35-41, and the same octets of 4.9 to 4.12 and the chemistry and
 /// aerosol templates) does not place its window. WMO FM 92 places the start
@@ -1867,6 +1877,7 @@ fn a_stated_end_that_disagrees_does_not_move_the_window() {
     assert_eq!(ecmwf_verdict("mean2t", "0", &short), Ok(()));
 }
 
+#[cfg(feature = "fetchplan")]
 /// A wgrib2 line is compared with a statistic over runs as before #1624:
 /// wgrib2 writes one as `124@6 hour ave(anl)` or `0-720 hour ave anl`
 /// (`Ftime2.c`), which are not read, and a window it does read is compared
@@ -1893,6 +1904,7 @@ fn a_wgrib2_line_over_runs_is_compared_as_before() {
     assert_eq!(wgrib2_verdict("0-6 hour ave fcst", &month), Ok(()));
 }
 
+#[cfg(feature = "fetchplan")]
 /// A single time range the forecast column shows raw is compared as before
 /// #1624, from the forecast time for the length, which is eccodes' `endStep`
 /// for types 0, 3, 4 and 5; how the column words a loop does not decide what
@@ -1969,6 +1981,7 @@ fn a_loop_shown_raw_is_compared_as_before() {
     }
 }
 
+#[cfg(feature = "fetchplan")]
 /// A statistic within a run (Code Table 4.11 type 2), or over runs (type 1)
 /// that the forecast column reads as a series, is compared as the window
 /// the column reads, so a forecast time of 0 in a unit with no fixed length
@@ -2050,6 +2063,7 @@ fn a_zero_in_any_unit_is_compared() {
     assert_eq!(ecmwf_verdict("mean2t", "6", &over(1)), Err("forecast"));
 }
 
+#[cfg(feature = "fetchplan")]
 /// A `MessageInfo` a host kept from before 0.6.2 has steps without an
 /// increment type (#1636), so whether its fields came from one run or from
 /// several is unknown. Its window is compared as in 0.6.1, from the forecast
