@@ -288,6 +288,19 @@ fn attach_grid_refuses_a_coordinate_file_that_needs_the_repair() {
         err.contains("the 4 bytes before the GRIB edition 2 message at byte 4"),
         "{err}"
     );
+    // Bytes detection finds no container in are refused with its reason
+    // (#2336).
+    let err = session
+        .attach_grid([&b"GRIB\0\0\0\x03"[..], clat].concat())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.ends_with(
+            "and the bytes match no container this build knows; the GRIB section 0 at byte 0 \
+             states edition 3, which detection does not take, so it looks no further"
+        ),
+        "{err}"
+    );
     session
         .attach_grid(clat.to_vec())
         .expect("the bare file attaches");
@@ -367,12 +380,28 @@ fn reads_as_bare(session: &Session, message: &[u8], format: &SourceFormat, at: u
     }
 }
 
-/// The repair's words for `skipped` bytes from byte 0 before the message.
-fn skipped_words(skipped: u64, name: &str) -> String {
+/// The repair's words for `skipped` bytes from byte 0 before the message,
+/// with `among`, the section 0s it names among them (#2336).
+fn skipped_words(skipped: u64, name: &str, among: &str) -> String {
     format!(
         "the {skipped} bytes before the {name} message at byte {skipped} are not bulletin \
-         framing as WMO-No. 386 gives it, and were skipped to read the message"
+         framing as WMO-No. 386 gives it, and were skipped to read the message{among}"
     )
+}
+
+/// How the repair names the section 0 `decoy(marker, edition, length)`
+/// builds, at `at` in a file of `size` bytes, which detection passed over
+/// (#2336).
+fn decoy_words(marker: &[u8; 4], edition: u8, length: u64, at: u64, size: u64) -> String {
+    let marker = std::str::from_utf8(marker).expect("ASCII");
+    let why = if marker == "GRIB" && edition == 1 && length & 0x80_0000 != 0 {
+        " whose length is in the form for a message of 8 MiB or more, which states no end to check"
+    } else if at + length > size {
+        " whose stated length runs past the end of the bytes"
+    } else {
+        " whose stated length does not end on `7777`"
+    };
+    format!("a {marker} edition {edition} section 0 at byte {at}{why}")
 }
 
 /// The repro of #2265: junk, a section 0 whose length is wrong, then a
@@ -389,13 +418,24 @@ fn a_decoy_section_0_before_the_message_is_skipped_with_the_rest() {
             let bad = decoy(marker, edition, length);
             let bytes = [&b"\0junk"[..], &bad, message].concat();
             let at = (5 + bad.len()) as u64;
-            let session = opened(&bytes, format.clone(), 0, at, &skipped_words(at, name));
+            let among = format!(
+                "; among them is {}",
+                decoy_words(marker, edition, length, 5, bytes.len() as u64)
+            );
+            let session = opened(
+                &bytes,
+                format.clone(),
+                0,
+                at,
+                &skipped_words(at, name, &among),
+            );
             reads_as_bare(&session, message, &format, at);
         }
     }
 }
 
-/// Two decoys, of each edition, before the message: both are skipped.
+/// Two decoys, of each edition, before the message: both are skipped. The
+/// repair names the first three of the six section 0s (#2336).
 #[test]
 fn two_decoys_before_the_message_are_skipped_too() {
     for (message, format, name, _, _) in decoy_cases() {
@@ -407,7 +447,19 @@ fn two_decoys_before_the_message_are_skipped_too() {
         .concat();
         let bytes = [&b"\0junk"[..], &decoys, &decoys, message].concat();
         let at = (5 + 2 * decoys.len()) as u64;
-        let session = opened(&bytes, format.clone(), 0, at, &skipped_words(at, name));
+        let among = format!(
+            "; among them are 6 section 0s, the first 3 of them: {}, {} and {}",
+            decoy_words(b"GRIB", 1, 9, 5, u64::MAX),
+            decoy_words(b"GRIB", 2, 9, 13, u64::MAX),
+            decoy_words(b"BUFR", 4, 9, 29, u64::MAX),
+        );
+        let session = opened(
+            &bytes,
+            format.clone(),
+            0,
+            at,
+            &skipped_words(at, name, &among),
+        );
         reads_as_bare(&session, message, &format, at);
     }
 }
@@ -425,7 +477,9 @@ fn a_decoy_after_a_heading_is_skipped_from_the_heading_s_end() {
         let skipped = at - 31;
         let words = format!(
             "{skipped} bytes from byte 31 to the {name} message at byte {at} are not bulletin \
-             framing as WMO-No. 386 gives it, and were skipped to read the message"
+             framing as WMO-No. 386 gives it, and were skipped to read the message; among them \
+             is {}",
+            decoy_words(marker, edition, 12, 33, u64::MAX)
         );
         let session = opened(&bytes, format.clone(), 31, skipped, &words);
         reads_as_bare(&session, message, &format, at);
@@ -622,8 +676,8 @@ fn validate_grib2_refuses_what_open_refuses_for_no_container() {
         assert_eq!(first.location().byte_offset, Some(0));
         assert_eq!(first.byte_length(), Some(at));
         assert!(
-            first.message().ends_with(
-                "so a session refuses the file: the bytes match no container this build knows"
+            first.message().contains(
+                "so a session refuses the file: the bytes match no container this build knows; "
             ),
             "{first:#?}"
         );
@@ -635,5 +689,175 @@ fn validate_grib2_refuses_what_open_refuses_for_no_container() {
     ] {
         let found = fieldglass::validate_grib2(bytes).expect("in memory");
         assert!(found.iter().all(|f| f.rule() != RULE), "{found:#?}");
+    }
+}
+
+/// The issue's example (#2336): a FORTRAN record marker, a message cut
+/// before its `7777`, then a whole message. Detection starts at the whole
+/// message, and its repair names the cut message's section 0 at byte 4.
+/// `open`, `open_source` and, for GRIB2, `validate_grib2` give that one
+/// repair, in the same words and at the same severity. Swept over a cut
+/// GRIB1, GRIB2 and BUFR message, each small enough that the message after
+/// it starts in the detection window, before a whole one of each format.
+#[test]
+fn a_section_0_detection_passed_over_is_named_by_open_and_validate() {
+    let small: [(&[u8], &[u8; 4], u8); 3] = [
+        (
+            include_bytes!("../../fieldglass-grib1/tests/fixtures/j_consecutive_latlon.grib1"),
+            b"GRIB",
+            1,
+        ),
+        (GRIB2, b"GRIB", 2),
+        (
+            include_bytes!("../../fieldglass-bufr/tests/fixtures/edition3_structure.bufr"),
+            b"BUFR",
+            3,
+        ),
+    ];
+    for (message, format, name, _, _) in decoy_cases() {
+        for (whole, marker, edition) in small {
+            assert_eq!(whole[7], edition);
+            let cut = &whole[..whole.len() - 4];
+            let record = u32::try_from(cut.len()).unwrap().to_be_bytes();
+            let bytes = [&record[..], cut, message].concat();
+            let at = 4 + cut.len() as u64;
+            let among = format!(
+                "; among them is a {} edition {edition} section 0 at byte 4 whose stated length \
+                 does not end on `7777`",
+                std::str::from_utf8(marker).unwrap()
+            );
+            let words = skipped_words(at, name, &among);
+            let session = opened(&bytes, format.clone(), 0, at, &words);
+            reads_as_bare(&session, message, &format, at);
+            if format == SourceFormat::Grib2 {
+                let validated = validates_as_opened(&bytes);
+                assert_eq!(validated[0].rule(), RULE);
+                assert_eq!(validated[0].action(), ReaderAction::Ignored);
+                assert_eq!(validated[0].message(), words);
+            }
+        }
+    }
+}
+
+/// A crafted file can hold thousands of section 0s in the bytes detection
+/// skips. The repair names the first three and counts the rest, so its
+/// message stays short (#2336).
+#[test]
+fn many_section_0s_passed_over_are_counted_past_the_first_three() {
+    let decoys: Vec<u8> = (0..2000).flat_map(|_| decoy(b"BUFR", 4, 9)).collect();
+    let bytes = [&b"\0junk"[..], &decoys, GRIB2].concat();
+    let at = 5 + decoys.len() as u64;
+    let among = format!(
+        "; among them are 2000 section 0s, the first 3 of them: {}, {} and {}",
+        decoy_words(b"BUFR", 4, 9, 5, u64::MAX),
+        decoy_words(b"BUFR", 4, 9, 13, u64::MAX),
+        decoy_words(b"BUFR", 4, 9, 21, u64::MAX),
+    );
+    let words = skipped_words(at, "GRIB edition 2", &among);
+    assert!(words.len() < 600, "{words}");
+    let session = opened(&bytes, SourceFormat::Grib2, 0, at, &words);
+    reads_as_bare(&session, GRIB2, &SourceFormat::Grib2, at);
+    assert_eq!(validates_as_opened(&bytes)[0].message(), words);
+}
+
+/// Where detection finds no container, `open` and `validate_grib2` say why
+/// it stopped, in the same words (#2336), and the validator's refusal
+/// quotes `open`'s. Before, both gave one reason whatever the cause: bytes
+/// that are not framing with no whole message after them. These files hold
+/// a whole GRIB2 message after something detection does not read past: a
+/// GRIB section 0 of edition 3 at byte 0, a text bulletin, an edition-3
+/// section 0 behind a heading, and, the old reason, a message past the
+/// window and a decoy before a message cut short.
+#[test]
+fn open_and_validate_name_why_detection_found_no_container() {
+    let heading = b"\x01\r\r\n685\r\r\nTTAA00 KWBC 090846\r\r\n";
+    let not_framing = "the bytes are not bulletin framing as WMO-No. 386 gives it, and no GRIB or \
+                       BUFR section 0 in the first 16392 bytes was found to start a message \
+                       that ends on `7777` where its length says";
+    let cases: [(Vec<u8>, u64, String); 6] = [
+        // A whole message whose section 0 starts ten bytes before the
+        // detection window ends, so its length lies past the window.
+        (
+            [&vec![0u8; 16_382][..], GRIB2].concat(),
+            16_382,
+            format!(
+                "{not_framing}; the search passed over a GRIB edition 2 section 0 at byte 16382 \
+                 whose length lies past the first 16392 bytes detection reads"
+            ),
+        ),
+        (
+            [&b"GRIB\0\0\0\x03"[..], GRIB2].concat(),
+            8,
+            "the GRIB section 0 at byte 0 states edition 3, which detection does not take, so \
+             it looks no further"
+                .to_string(),
+        ),
+        (
+            [&heading[..], b"TTAA 12345=\r\r\n\x03", GRIB2].concat(),
+            31 + 15,
+            "the bulletin text at byte 31 is alphanumeric, not a GRIB or BUFR message, so \
+             detection looks no further"
+                .to_string(),
+        ),
+        (
+            [&heading[..], b"GRIB\0\0\0\x03", GRIB2].concat(),
+            31 + 8,
+            "the GRIB section 0 at byte 31, right behind bulletin framing, states edition 3, \
+             which detection does not take, so it looks no further"
+                .to_string(),
+        ),
+        (
+            [&vec![0u8; 20_000][..], GRIB2].concat(),
+            20_000,
+            not_framing.to_string(),
+        ),
+        (
+            [
+                &b"\0junk"[..],
+                &decoy(b"GRIB", 2, 12),
+                &GRIB2[..GRIB2.len() - 1],
+            ]
+            .concat(),
+            5,
+            format!(
+                "{not_framing}; the search passed over 2 section 0s: {} and {}",
+                decoy_words(b"GRIB", 2, 12, 5, u64::MAX),
+                decoy_words(
+                    b"GRIB",
+                    2,
+                    GRIB2.len() as u64,
+                    21,
+                    5 + 16 + GRIB2.len() as u64 - 1
+                ),
+            ),
+        ),
+    ];
+    for (bytes, at, why) in cases {
+        assert_eq!(detect_from_bytes(&bytes), Format::Unknown, "{why}");
+        let refused = format!("the bytes match no container this build knows; {why}");
+        for opened in [
+            Session::open(bytes.clone()),
+            Session::open_source(bytes.clone()),
+        ] {
+            let error = opened.expect_err("no container");
+            assert_eq!(error.code(), "unsupported_format");
+            assert_eq!(
+                error.to_string(),
+                format!("not a container this build can open: {refused}")
+            );
+        }
+        let found = fieldglass::validate_grib2(bytes).expect("in memory");
+        let first = &found[0];
+        assert_eq!(first.rule(), RULE, "{found:#?}");
+        assert_eq!(first.severity(), fieldglass::Severity::Fatal);
+        assert_eq!(first.location().byte_offset, Some(0));
+        assert_eq!(first.byte_length(), Some(at), "{found:#?}");
+        assert_eq!(
+            first.message(),
+            format!(
+                "the {at} bytes before the GRIB edition 2 section 0 at byte {at} open no \
+                 message, so a session refuses the file: {refused}"
+            )
+        );
     }
 }
