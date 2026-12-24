@@ -129,10 +129,10 @@ fn a_color_table_row_of_one_field() {
 /// One stray byte before a message.
 #[test]
 fn one_skipped_byte() {
-    let grib: &[u8] =
-        include_bytes!("../../fieldglass-grib2/tests/fixtures/complex_regular_latlon.grib2");
-    let bytes = [&b"x"[..], grib].concat();
-    let found = detection_from_bytes(&bytes).into_findings();
+    // One stray byte, then the least a GRIB edition 2 message can be to
+    // detection: section 0, stating 20 bytes, and the end marker.
+    let bytes = b"xGRIB\0\0\0\x02\0\0\0\0\0\0\0\x147777";
+    let found = detection_from_bytes(bytes).into_findings();
     assert_eq!(
         found[0].message(),
         "the 1 byte before the GRIB edition 2 message at byte 1 is not bulletin framing as \
