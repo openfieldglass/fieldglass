@@ -251,57 +251,130 @@ impl KerchunkRefs {
 
     /// Read one array's metadata for addressing.
     ///
-    /// Both editions are looked for under `name`, so a caller need not know
-    /// which one wrote the store. The document's own `zarr_format` says
-    /// which edition it is. One that states none is read as the edition its
-    /// key fixes, 2 for a `.zarray` and 3 for a `zarr.json`, as a
-    /// `ZarrStore` over the same objects reads it (#2338), and
-    /// [`findings`](Self::findings) lists the repair.
+    /// The document is picked by the store's root, as a `ZarrStore` over the
+    /// same objects picks it (#2370): `name`'s `zarr.json` under a root
+    /// `zarr.json`, and its `.zarray` under a root `.zmetadata`, `.zgroup`
+    /// or `.zarray`. With no root document both are looked for, `.zarray`
+    /// first, and one that states the other edition's `zarr_format` gives
+    /// way to the other document when there is one.
+    ///
+    /// The document is held to the edition its key fixes, 2 for a `.zarray`
+    /// and 3 for a `zarr.json`, through [`ArrayMetadata::parse_stored`], as
+    /// the walk holds it (#2338). One that states no `zarr_format` is read
+    /// as that edition, and [`findings`](Self::findings) lists the repair.
+    /// One that states the other edition, or a v3 array that states no
+    /// `node_type`, is refused, and not among [`arrays`](Self::arrays).
     pub fn array(&self, name: &str) -> Result<ArrayMetadata, FetchPlanError> {
         self.array_read(name).map(|(meta, _)| meta)
     }
 
-    /// One array's metadata, and the repair its document needed, if any.
+    /// One array's metadata, and the repairs its document needed.
     fn array_read(
         &self,
         name: &str,
-    ) -> Result<(ArrayMetadata, Option<fieldglass_core::Finding>), FetchPlanError> {
-        for document in [V2_ARRAY_METADATA, V3_METADATA] {
-            let key = join(name, document);
-            if let Some(bytes) = self.inline(&key) {
-                let text = std::str::from_utf8(bytes).map_err(|e| FetchPlanError::Document {
-                    dialect: Dialect::ZarrMetadata,
-                    detail: format!("{key}: {e}", key = quoted(&key)),
-                })?;
-                return ArrayMetadata::parse_stored(&key, text).map_err(|e| {
-                    FetchPlanError::Metadata {
-                        key: key.clone(),
-                        detail: e.to_string(),
-                    }
-                });
-            }
+    ) -> Result<(ArrayMetadata, Vec<fieldglass_core::Finding>), FetchPlanError> {
+        match self.stored(name)? {
+            None => Err(FetchPlanError::NoSuchArray {
+                name: name.to_string(),
+            }),
+            Some((_, Ok(read))) => Ok(read),
+            Some((key, Err(e))) => Err(FetchPlanError::Metadata {
+                key,
+                detail: e.to_string(),
+            }),
         }
-        Err(FetchPlanError::NoSuchArray {
-            name: name.to_string(),
-        })
     }
 
-    /// What [`array`](Self::array) repairs in the documents of
-    /// [`arrays`](Self::arrays), in their order, each with the rule it broke
-    /// (ADR-0022): an array document that states no `zarr_format`, read as
-    /// the edition its key fixes. Each names its key as its `object`.
-    /// Worked out on each call by reading every array's document again, so
-    /// a caller that wants them more than once keeps the list. Empty when
-    /// none needed a repair. At most [`fieldglass_core::FINDINGS_PER_RULE`]
-    /// of each rule are listed, the last counting the rest in
+    /// The edition of the store's root document, as `ZarrStore::open` reads
+    /// it: 3 for a `zarr.json`, else 2 for a `.zmetadata`, `.zgroup` or
+    /// `.zarray`. `None` for a document with no root.
+    fn root_edition(&self) -> Option<u8> {
+        if self.entries.contains_key(V3_METADATA) {
+            Some(3)
+        } else if [".zmetadata", ".zgroup", V2_ARRAY_METADATA]
+            .iter()
+            .any(|key| self.entries.contains_key(*key))
+        {
+            Some(2)
+        } else {
+            None
+        }
+    }
+
+    /// The document `name`'s metadata is read from (see
+    /// [`array`](Self::array)): its key, and what
+    /// [`ArrayMetadata::parse_stored`] made of it. `None` when there is none.
+    fn stored(&self, name: &str) -> Result<Option<Stored>, FetchPlanError> {
+        let documents: &[&str] = match self.root_edition() {
+            Some(3) => &[V3_METADATA],
+            Some(_) => &[V2_ARRAY_METADATA],
+            None => &[V2_ARRAY_METADATA, V3_METADATA],
+        };
+        // A document that states the other edition is refused for it, and
+        // gives way to the other document, which only a reference document
+        // with no root looks for.
+        let mut gave_way = None;
+        for document in documents {
+            let key = join(name, document);
+            let Some(bytes) = self.inline(&key) else {
+                continue;
+            };
+            let text = std::str::from_utf8(bytes).map_err(|e| FetchPlanError::Document {
+                dialect: Dialect::ZarrMetadata,
+                detail: format!("{key}: {e}", key = quoted(&key)),
+            })?;
+            let read = ArrayMetadata::parse_stored(&key, text);
+            if states_other_edition(text, document) {
+                gave_way.get_or_insert((key, read));
+                continue;
+            }
+            return Ok(Some((key, read)));
+        }
+        Ok(gave_way)
+    }
+
+    /// What [`array`](Self::array) found in the array documents of this
+    /// reference document, each with the rule it broke (ADR-0022), in the
+    /// order of the arrays' names: an array document that states no
+    /// `zarr_format`, read as the edition its key fixes (repaired), and
+    /// one refused for a rule its refusal names, such as a v3 array with
+    /// no `node_type` (ignored: not read as an array). Each names its key
+    /// as its `object`. Worked out on each call by reading every array's
+    /// document again, so a caller that wants them more than once keeps
+    /// the list. Empty when none needed a repair. At most
+    /// [`fieldglass_core::FINDINGS_PER_RULE`] of each rule are listed, the
+    /// last counting the rest in
     /// [`Finding::unlisted`](fieldglass_core::Finding::unlisted).
     pub fn findings(&self) -> Vec<fieldglass_core::Finding> {
-        fieldglass_core::capped(
-            self.arrays()
-                .iter()
-                .filter_map(|name| self.array_read(name).ok()?.1)
-                .collect(),
-        )
+        let mut names: Vec<&str> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| matches!(entry, Entry::Inline(_)))
+            .filter_map(|(key, _)| array_name(key))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let mut found = Vec::new();
+        for name in names {
+            match self.stored(name) {
+                Ok(Some((_, Ok((_, repairs))))) => found.extend(repairs),
+                Ok(Some((key, Err(e)))) => {
+                    if let Some(rule) = e.rule() {
+                        found.push(
+                            fieldglass_core::Finding::new(
+                                rule,
+                                fieldglass_core::ReaderAction::Ignored,
+                                fieldglass_core::FieldglassErrorLocation::default(),
+                                format!("{} is not read as an array: {e}", quoted(&key)),
+                            )
+                            .with_object(key),
+                        );
+                    }
+                }
+                Ok(None) | Err(_) => {}
+            }
+        }
+        fieldglass_core::capped(found)
     }
 
     /// The fetch for one chunk of one array.
@@ -433,6 +506,23 @@ fn join(name: &str, key: &str) -> String {
     } else {
         format!("{name}/{key}")
     }
+}
+
+/// An array document's key, and what [`ArrayMetadata::parse_stored`] made
+/// of it: the metadata and its repairs, or the refusal.
+type Stored = (
+    String,
+    Result<(ArrayMetadata, Vec<fieldglass_core::Finding>), fieldglass_core::FieldglassError>,
+);
+
+/// Whether `text`, stored under a key ending in `document`, states the
+/// other edition's `zarr_format`: 3 under `.zarray`, 2 under `zarr.json`.
+fn states_other_edition(text: &str, document: &str) -> bool {
+    let other = if document == V3_METADATA { 2.0 } else { 3.0 };
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|doc| doc.get("zarr_format")?.as_f64())
+        == Some(other)
 }
 
 /// The array a metadata key belongs to, or `None` if the key is not one.
@@ -902,6 +992,23 @@ mod tests {
                 ("zarr.metadata.zarr-format", Some("b/.zarray"), Some("2")),
             ]
         );
+
+        // One that states the other edition is held to its key, as the walk
+        // holds it, and not listed as an array (#2370).
+        let doc = format!(
+            r#"{{"version": 1, "refs": {{"d/.zarray": "{v3_stated}", "e/zarr.json": "{ok}"}}}}"#,
+            v3_stated = v3.replacen('{', r#"{\"zarr_format\":3,"#, 1)
+        );
+        let refs = KerchunkRefs::parse(&doc).unwrap();
+        assert!(refs.arrays().is_empty(), "{:?}", refs.arrays());
+        for (name, refusal) in [
+            ("d", "this .zarray states zarr_format 3, not 2"),
+            ("e", "this zarr.json states zarr_format 2, not 3"),
+        ] {
+            let err = refs.array(name).expect_err(name);
+            assert!(err.to_string().contains(refusal), "{name}: {err}");
+        }
+        assert!(refs.findings().is_empty());
 
         // Past the cap the rest are counted, not listed.
         let many: Vec<String> = (0..fieldglass_core::FINDINGS_PER_RULE + 5)

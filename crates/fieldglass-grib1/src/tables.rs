@@ -493,6 +493,20 @@ impl Bound {
             Bound::BelowSigma1_1 => format!("{:.3}", 1.1 - f64::from(v) * 0.001),
         }
     }
+
+    /// The value [`show`](Self::show) writes, as a number, correctly
+    /// rounded: each form is an integer or one division of two.
+    pub(crate) fn value(self, octet: u8) -> f64 {
+        let v = i32::from(octet);
+        match self {
+            Bound::Raw => f64::from(v),
+            Bound::Tenfold => f64::from(v * 10),
+            Bound::Hundredths => f64::from(v) / 100.0,
+            Bound::Below475 => f64::from(475 - v),
+            Bound::Below1100 => f64::from(1100 - v),
+            Bound::BelowSigma1_1 => f64::from(1100 - v) / 1000.0,
+        }
+    }
 }
 
 const fn none(name: &'static str) -> LevelType {

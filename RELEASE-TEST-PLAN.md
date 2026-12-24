@@ -2451,6 +2451,26 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   (`vector_mismatch.rs`) the wind-pair note. `grib-groups.test.ts` checks the
   list row and the level slider of a type 210 file in the editor.
 
+- **#2364, a GRIB1 level coded missing reads as missing, and GRIB1
+  pressure layers run from the highest pressure.** No sample in this plan
+  has a GRIB1 level coded missing or a group of layers between two
+  pressures, so both are built by hand from a committed message.
+  `a_grib1_level_coded_missing_reads_as_missing_everywhere`
+  (`crates/fieldglass/tests/message_groups.rs`) holds `level`,
+  `displayLevel`, the group, its label and number for every single-value
+  type, a code the table does not name, and a layer missing its bounds;
+  `a_grib1_layer_bound_of_255_that_can_be_255_is_a_value` holds NCEP's
+  255 to 0 hPa layer and the other bounds that can be 255;
+  `a_level_coded_missing_reads_as_its_level_type` (`fieldglass-grib1`)
+  walks every row of Code Table 3 at four centers.
+  `a_grib1_level_coded_missing_is_not_compared` (`vector_mismatch.rs`)
+  holds the wind-pair note. `grib1_pressure_layers_run_from_the_highest_pressure`
+  and `a_grib1_layer_counted_down_runs_from_the_lowest_value` hold the
+  order of 101, 121, 141, 114 and 128 layers, and
+  `a_grib1_level_number_is_its_value_as_its_label_reads_it` that every
+  level type's number, at four centers, is the value its label reads (a
+  layer's top), in the label's order.
+
 - **#2265, a broken GRIB or BUFR header among the bytes skipped before a
   message no longer stops the reader.** No sample has one: each is built by
   hand, and the extension doesn't show findings yet, so a screen shows only
@@ -2541,6 +2561,15 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   its rule, `a_zarr_stores_repairs_are_findings_through_session`
   (`crates/fieldglass/tests/findings.rs`) holds them through `Session`, and
   the `zarr/` conformance cases through both hosts.
+- **#2370, Zarr findings API before 0.7.0.** Rust API, rule ids and one
+  finding's `object`; the editor shows no findings yet, so nothing on
+  screen changes. `a_stored_document_is_held_to_its_keys_edition`
+  (`crates/fieldglass-zarr/src/metadata.rs`),
+  `a_document_stating_the_other_edition_is_refused_by_both_readers`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`),
+  `backslash_names_are_read_with_slashes` (`crates/fieldglass-zarr/src/zip.rs`)
+  and the re-recorded `zarr/` conformance cases and `schema/rules.json`
+  cover it.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale
@@ -3245,6 +3274,12 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   the dataset out, that a damaged one fails it, and that an attribute's
   note names why it was left out. The fixtures are in the napi
   characterization golden.
+
+- **#2377, a classic NetCDF open makes no more allocations than before
+  #2286.** Nothing to see by eye. The perf gate counts the allocations of
+  `netcdf-classic-{D,S,L}/open` against `docs/performance.md`, and
+  `crates/fieldglass/tests/classic_header_names_the_variable.rs` still pins
+  where the header errors point.
 
 ## Recording the outcome
 

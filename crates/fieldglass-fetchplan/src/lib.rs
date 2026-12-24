@@ -127,8 +127,9 @@ pub use fieldglass_core::array::{ArrayError, ChunkGrid, ChunkKeyEncoding};
 // The keyed seam `KerchunkObjects` presents, so a caller reading a reference
 // document through it needs no `fieldglass-core` line of its own.
 pub use fieldglass_core::bytes::{ByteSource, ObjectSource};
-// What `KerchunkRefs::findings` returns (#2338), and the rule each cites.
-pub use fieldglass_core::{Finding, ReaderAction, Rule};
+// What `KerchunkRefs::findings` returns (#2338), the rule each cites, and
+// what `Finding::severity` and `Rule::references` return (#2370).
+pub use fieldglass_core::{Finding, ReaderAction, Reference, Rule, Severity};
 // The one reader of an array's metadata document lives in `fieldglass-zarr`
 // (#686), taken here without its codecs. Re-exported so a caller planning a
 // fetch needs no second manifest line to name what it planned against.

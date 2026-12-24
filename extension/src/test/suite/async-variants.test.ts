@@ -24,11 +24,14 @@ const EXTENSION = path.join(__dirname, "..", "..", "..");
 const fixture = (name: string) => fs.readFileSync(path.join(EXTENSION, "src", "test", "fixtures", name));
 const BUFR = (name: string) =>
   fs.readFileSync(path.join(EXTENSION, "..", "crates", "fieldglass-bufr", "tests", "fixtures", name));
+const SYNOP_PATH = () => path.join(EXTENSION, "..", "crates", "fieldglass-bufr", "tests", "fixtures", "synop_compressed.bufr");
+/** How many times over the compressed SYNOP fixture makes 104,000 reports. */
+const COPIES = 8000;
 /** 104,000 station reports: the compressed SYNOP fixture 8,000 times over. */
-const MANY_STATIONS = () => Buffer.concat(Array.from({ length: 8000 }, () => BUFR("synop_compressed.bufr")));
+const MANY_STATIONS = () => Buffer.concat(Array.from({ length: COPIES }, () => BUFR("synop_compressed.bufr")));
 const TEMPERATURE = { descriptor: 12101, rank: 1 };
-const NBM = () =>
-  fs.readFileSync(path.join(EXTENSION, "..", "crates", "fieldglass", "tests", "fixtures", "nbm_core_co_apcp.grib2"));
+const NBM_PATH = () => path.join(EXTENSION, "..", "crates", "fieldglass", "tests", "fixtures", "nbm_core_co_apcp.grib2");
+const NBM = () => fs.readFileSync(NBM_PATH());
 /** ECMWF AIFS cloud cover, 1,038,240 points in CCSDS packing: a field whose validation decodes its values. */
 const GRIB2 = (name: string) =>
   fs.readFileSync(path.join(EXTENSION, "..", "crates", "fieldglass-grib2", "tests", "fixtures", name));
@@ -64,26 +67,34 @@ function thrown(call: () => unknown): Error & Record<string, unknown> {
   return assert.fail("the synchronous call throws");
 }
 
-/** The longest the host's thread went without running a 10 ms timer while
- *  `during` ran, and how long `during` took. */
-async function hostGaps(during: () => Promise<unknown>): Promise<{ longestGapMs: number; tookMs: number }> {
-  let last = performance.now();
-  let longestGapMs = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    longestGapMs = Math.max(longestGapMs, now - last);
-    last = now;
-  }, 10);
-  const start = performance.now();
-  try {
-    await during();
-  } finally {
-    clearInterval(timer);
-  }
-  // A synchronous call holds the thread to its end, so the gap still open
-  // when it returns counts as well.
-  longestGapMs = Math.max(longestGapMs, performance.now() - last);
-  return { longestGapMs, tookMs: performance.now() - start };
+/** What a host's thread ran while a call was pending, as `TURNS_CHILD`
+ *  prints it for one call. */
+interface Turns {
+  turns: number;
+  longestGapMs: number;
+  tookMs: number;
+}
+
+/** The log line for a synchronous call and its `*Async` twin. */
+function turnsLine(what: string, sync: Turns, off: Turns): string {
+  return (
+    `[#1085] ${what}: sync ${sync.tookMs.toFixed(0)} ms, ${sync.turns} timer turns, host held ${sync.longestGapMs.toFixed(0)} ms; ` +
+    `async ${off.tookMs.toFixed(0)} ms, ${off.turns} timer turns, longest host gap ${off.longestGapMs.toFixed(0)} ms`
+  );
+}
+
+/** Assert that `off`, the `*Async` twin, held the thread for less than half
+ *  of what its synchronous call did. A turn alone passes a twin that does
+ *  most of its work on the thread and yields once; this bounds how long it
+ *  may hold it. The bound is relative, and the child shares its thread
+ *  with nothing but the call. Measured there in 20 runs at a load average
+ *  of 4 to 32, the twin's longest gap was at most 15% of the synchronous
+ *  call's hold for decode (18 ms against 116 ms or more), 1.5% for render
+ *  and 0.5% for the reports. Review saw decode at 21 ms against 124 ms
+ *  (17%). So decode, the closest, has about three times the margin, and a
+ *  twin that does its work on the thread and yields once fails (#2363). */
+function heldLessThanHalf(sync: Turns, off: Turns, line: string): void {
+  assert.ok(off.longestGapMs < sync.longestGapMs / 2, `the twin held the thread over half as long as the synchronous call: ${line}`);
 }
 
 const coded = (code: string) => (e: unknown) => (e as { code?: unknown }).code === code;
@@ -174,6 +185,102 @@ cases[process.env.FG_CASE]()
   });
 `;
 
+/** A synchronous call and its `*Async` twin on the addon, run by `hostTurns`
+ *  in a child process, each under a probe of the host's thread. The probe
+ *  counts the turns of a 1 ms timer, set before the call is made and set
+ *  again by each turn, that ran before the call settled. A call that holds
+ *  the thread to its end lets none run: its promise settles before any
+ *  timer can fire. So one turn is an event the host serviced while the call
+ *  ran, observed before it settled, and proves the thread was free (#2363).
+ *  The longest gap between turns is bounded by `heldLessThanHalf`; the
+ *  call's time is for the log.
+ *
+ *  The probe runs in a process of its own because the extension host's
+ *  thread also runs VS Code's own work. Under load something there held it
+ *  for 2.4 s of one 2.5 s renderGridAsync call, where the same probe in
+ *  plain Node never saw more than 14 ms in 30 calls. A probe in the
+ *  extension host can't tell the call's hold from the host's, and can see
+ *  no turn at all. */
+const TURNS_CHILD = String.raw`
+const fs = require("fs");
+const native = require(process.env.FG_ADDON);
+const bytes = fs.readFileSync(process.env.FG_FIXTURE);
+const options = JSON.parse(process.env.FG_OPTIONS);
+async function turnsWhile(during) {
+  let settled = false;
+  let turns = 0;
+  let last = performance.now();
+  let longestGapMs = 0;
+  let timer;
+  const turn = () => {
+    const now = performance.now();
+    longestGapMs = Math.max(longestGapMs, now - last);
+    last = now;
+    if (settled) return;
+    turns++;
+    timer = setTimeout(turn, 1);
+  };
+  timer = setTimeout(turn, 1);
+  const start = performance.now();
+  try {
+    await during();
+  } finally {
+    settled = true;
+    clearTimeout(timer);
+  }
+  // A synchronous call holds the thread to its end, so the gap still open
+  // when it returns counts as well.
+  longestGapMs = Math.max(longestGapMs, performance.now() - last);
+  return { turns, longestGapMs, tookMs: performance.now() - start };
+}
+/** sync and off: the probe over each call; seen: what to check of the answers. */
+async function twins(open, sync, off, seen) {
+  const blocking = open();
+  let want;
+  const s = await turnsWhile(async () => (want = sync(blocking)));
+  blocking.close();
+  const handle = open();
+  try {
+    let got;
+    const o = await turnsWhile(async () => (got = await off(handle)));
+    return { sync: s, off: o, seen: seen(want, got) };
+  } finally {
+    handle.close();
+  }
+}
+const cases = {
+  render: () =>
+    twins(() => native.open(bytes), (h) => h.renderGrid(0, options), (h) => h.renderGridAsync(0, options),
+      (want, got) => ({ same: want.width === got.width && want.height === got.height })),
+  decode: () =>
+    twins(() => native.open(bytes), (h) => h.decode(0, options), (h) => h.decodeAsync(0, options),
+      (want, got) => ({ points: got.ni * got.nj, same: want.ni === got.ni && want.nj === got.nj })),
+  reports: () => {
+    const many = Buffer.concat(Array.from({ length: +process.env.FG_COPIES }, () => bytes));
+    return twins(() => native.open(many), (h) => h.reportElements(), (h) => h.reportElementsAsync(),
+      (want, got) => ({ same: JSON.stringify(want) === JSON.stringify(got) }));
+  },
+};
+cases[process.env.FG_CASE]()
+  .then((seen) => process.stdout.write(JSON.stringify(seen)))
+  .catch((e) => {
+    process.stderr.write(String(e && e.stack));
+    process.exitCode = 1;
+  });
+`;
+
+/** Run one of `TURNS_CHILD`'s cases on `fixture` with `options`: what the
+ *  probe saw over the synchronous call and its twin. */
+async function hostTurns(
+  name: string,
+  fixture: string,
+  options: unknown,
+  extra: Record<string, string> = {},
+): Promise<{ sync: Turns; off: Turns; seen: Record<string, unknown> }> {
+  const got = await child(TURNS_CHILD, name, { FG_FIXTURE: fixture, FG_OPTIONS: JSON.stringify(options ?? null), ...extra }, 60_000);
+  return got as unknown as { sync: Turns; off: Turns; seen: Record<string, unknown> };
+}
+
 /** #2329 with one libuv thread, which a slow map on another handle holds: a
  *  call on the ICON handle waits for it, queued and not started, and
  *  `attachGrid` must still be busy. Prints what each step gave as JSON. */
@@ -210,18 +317,25 @@ const code = (f) => {
  *  test's own can fire, so the child is killed after `timeoutMs` and the
  *  test fails as hung. */
 function reentry(name: string, timeoutMs = 20_000): Promise<Record<string, unknown>> {
+  const fixture = path.join(EXTENSION, "src", "test", "fixtures", "regular_latlon_surface.grib2");
+  return child(REENTRY_CHILD, name, { FG_FIXTURE: fixture }, timeoutMs);
+}
+
+/** Run case `name` of the child `script` on the addon, with `env` added, and
+ *  what it printed as JSON; killed after `timeoutMs`. */
+function child(script: string, name: string, env: Record<string, string>, timeoutMs: number): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     execFile(
       process.execPath,
-      ["-e", REENTRY_CHILD],
+      ["-e", script],
       {
         // Under the extension host `execPath` is Electron, run as Node.
         env: {
           ...process.env,
           ELECTRON_RUN_AS_NODE: "1",
           FG_ADDON: nativeModulePath(),
-          FG_FIXTURE: path.join(EXTENSION, "src", "test", "fixtures", "regular_latlon_surface.grib2"),
           FG_CASE: name,
+          ...env,
         },
         timeout: timeoutMs,
         killSignal: "SIGKILL",
@@ -243,49 +357,24 @@ suite("The *Async methods on the real addon (#1085)", function () {
   this.timeout(120_000);
 
   test("the host's thread keeps running while renderGridAsync draws for a second", async () => {
-    const native = addon();
-    const blocking = native.open(NBM());
-    const sync = await hostGaps(async () => blocking.renderGrid(0, SLOW));
-    blocking.close();
-    const handle = native.open(NBM());
-    try {
-      const off = await hostGaps(() => handle.renderGridAsync(0, SLOW));
-      console.log(
-        `[#1085] NBM Mollweide render: renderGrid ${sync.tookMs.toFixed(0)} ms, host held ${sync.longestGapMs.toFixed(0)} ms; ` +
-          `renderGridAsync ${off.tookMs.toFixed(0)} ms, longest host gap ${off.longestGapMs.toFixed(0)} ms`,
-      );
-      assert.ok(sync.longestGapMs > 400, `the synchronous render holds the thread (${sync.longestGapMs.toFixed(0)} ms)`);
-      assert.ok(
-        off.longestGapMs < Math.min(250, off.tookMs / 2),
-        `the host's thread was held ${off.longestGapMs.toFixed(0)} ms of a ${off.tookMs.toFixed(0)} ms render`,
-      );
-    } finally {
-      handle.close();
-    }
+    const { sync, off, seen } = await hostTurns("render", NBM_PATH(), SLOW);
+    const line = turnsLine("NBM Mollweide render", sync, off);
+    console.log(line);
+    assert.ok(seen.same, "the twin draws the same raster");
+    assert.strictEqual(sync.turns, 0, `the synchronous render holds the thread: ${line}`);
+    assert.ok(off.turns > 0, `the host's thread ran nothing while renderGridAsync drew: ${line}`);
+    heldLessThanHalf(sync, off, line);
   });
 
   test("the host's thread keeps running while decodeAsync decodes 3.7 million points", async () => {
-    const native = addon();
-    const blocking = native.open(NBM());
-    const sync = await hostGaps(async () => blocking.decode(0, { dtype: "f64" }));
-    blocking.close();
-    const handle = native.open(NBM());
-    try {
-      let grid: { ni: number; nj: number } | undefined;
-      const off = await hostGaps(async () => (grid = await handle.decodeAsync(0, { dtype: "f64" })));
-      console.log(
-        `[#1085] NBM decode: decode ${sync.tookMs.toFixed(0)} ms, host held ${sync.longestGapMs.toFixed(0)} ms; ` +
-          `decodeAsync ${off.tookMs.toFixed(0)} ms, longest host gap ${off.longestGapMs.toFixed(0)} ms`,
-      );
-      assert.strictEqual(grid!.ni * grid!.nj, 2345 * 1597);
-      assert.ok(sync.longestGapMs > 50, `the synchronous decode holds the thread (${sync.longestGapMs.toFixed(0)} ms)`);
-      assert.ok(
-        off.longestGapMs < sync.longestGapMs / 2,
-        `the host's thread was held ${off.longestGapMs.toFixed(0)} ms, against ${sync.longestGapMs.toFixed(0)} ms synchronously`,
-      );
-    } finally {
-      handle.close();
-    }
+    const { sync, off, seen } = await hostTurns("decode", NBM_PATH(), { dtype: "f64" });
+    const line = turnsLine("NBM decode", sync, off);
+    console.log(line);
+    assert.strictEqual(seen.points, 2345 * 1597);
+    assert.ok(seen.same, "the twin decodes the same grid");
+    assert.strictEqual(sync.turns, 0, `the synchronous decode holds the thread: ${line}`);
+    assert.ok(off.turns > 0, `the host's thread ran nothing while decodeAsync decoded: ${line}`);
+    heldLessThanHalf(sync, off, line);
   });
 
   test("each *Async method answers as its synchronous call does", async () => {
@@ -464,19 +553,18 @@ suite("The *Async methods on the real addon (#1085)", function () {
     const native = addon();
     const bufr = native.open(MANY_STATIONS());
     try {
-      const sync = performance.now();
       const want = bufr.reportElements();
-      const syncMs = performance.now() - sync;
-      let got: unknown;
-      const read = await hostGaps(async () => {
-        got = await bufr.reportElementsAsync();
-      });
+      const begun = performance.now();
+      const got = await bufr.reportElementsAsync();
+      const read = { tookMs: performance.now() - begun };
       assert.deepStrictEqual(got, want);
-      console.log(
-        `      reportElements on 104k reports: sync ${syncMs.toFixed(0)} ms; ` +
-          `async ${read.tookMs.toFixed(0)} ms, longest host gap ${read.longestGapMs.toFixed(0)} ms`,
-      );
-      assert.ok(read.longestGapMs < Math.max(250, syncMs / 4), `the host ran every ${read.longestGapMs} ms`);
+      const probed = await hostTurns("reports", SYNOP_PATH(), null, { FG_COPIES: String(COPIES) });
+      const line = turnsLine("reportElements on 104k reports", probed.sync, probed.off);
+      console.log(line);
+      assert.ok(probed.seen.same, "the twin reads the same reports");
+      assert.strictEqual(probed.sync.turns, 0, `the synchronous read holds the thread: ${line}`);
+      assert.ok(probed.off.turns > 0, `the host's thread ran nothing while reportElementsAsync read: ${line}`);
+      heldLessThanHalf(probed.sync, probed.off, line);
 
       const controller = new AbortController();
       const start = performance.now();
