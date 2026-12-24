@@ -531,9 +531,11 @@ pub(crate) fn in_chunk(
     place.message_index = None;
     place.field_in_message = None;
     place.variable = None;
+    // The chunk, and where its source reads it from. Said as the chunk, not
+    // as its GRIB message: some refusals are that the chunk is no message.
     let mut chunk = match key {
-        Some(key) => format!("the GRIB message of chunk {}", quoted(key)),
-        None => "the GRIB message of this chunk".to_string(),
+        Some(key) => format!("chunk {}", quoted(key)),
+        None => "this chunk".to_string(),
     };
     if let Some((object, offset)) = origin {
         chunk.push_str(&format!(", read from byte {offset} of {}", quoted(&object)));
@@ -541,7 +543,7 @@ pub(crate) fn in_chunk(
     let suffix = if place.is_empty() {
         format!(" (in {chunk})")
     } else {
-        format!(" (at {place} of {chunk})")
+        format!(" (at {place} of the GRIB message in {chunk})")
     };
     let kind = match kind {
         FieldglassError::Parse(said) => FieldglassError::Parse(said + &suffix),
@@ -549,9 +551,11 @@ pub(crate) fn in_chunk(
             FieldglassError::UnsupportedSection(said + &suffix)
         }
         FieldglassError::WrongLayout(said) => FieldglassError::WrongLayout(said + &suffix),
-        // A read past the end of bytes already in memory is the message
-        // overstating itself, not a transfer to retry; and the rest are a
-        // damaged message whatever their kind. Their words are kept whole.
+        // A short read's `at` is an offset in the source, and this one counts
+        // from the chunk's first byte, so it cannot stay a `ShortRead`: past
+        // the end of bytes already in memory, it is the message overstating
+        // itself. The rest have no words to add to. Each is kept whole as
+        // the text of a parse error.
         other @ (FieldglassError::ShortRead { .. }
         | FieldglassError::InvalidMagic { .. }
         | FieldglassError::OutOfRange { .. }
@@ -594,7 +598,7 @@ mod tests {
         assert!(matches!(parse.kind(), FieldglassError::Parse(_)));
         assert_eq!(
             parse.to_string(),
-            "parse error: bad (at section 7, template 5.0, byte 191 of the GRIB message of \
+            "parse error: bad (at section 7, template 5.0, byte 191 of the GRIB message in \
              chunk \"t/0.0\", read from byte 1000 of \"f.grib2\")"
         );
 
@@ -609,7 +613,7 @@ mod tests {
         ));
         assert_eq!(
             unsupported.to_string(),
-            "unsupported: no (at section 7, template 5.0, byte 191 of the GRIB message of \
+            "unsupported: no (at section 7, template 5.0, byte 191 of the GRIB message in \
              this chunk)"
         );
 
@@ -624,7 +628,7 @@ mod tests {
         let unplaced = in_chunk(FieldglassError::Parse("bad".into()), Some("t/0.0"), None);
         assert_eq!(
             unplaced.to_string(),
-            "parse error: bad (in the GRIB message of chunk \"t/0.0\")"
+            "parse error: bad (in chunk \"t/0.0\")"
         );
 
         for passed in [

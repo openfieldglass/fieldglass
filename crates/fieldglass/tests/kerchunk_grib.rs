@@ -724,6 +724,9 @@ fn a_malformed_message_in_a_chunk_is_refused() {
         said.contains("does not begin with a GRIB message"),
         "{said}"
     );
+    // Said to be in the chunk, not in a GRIB message it is not (#2375).
+    assert!(said.contains("(in chunk \"t2m/0.0\""), "{said}");
+    assert!(!said.contains("GRIB message in"), "{said}");
 
     // A message behind a WMO bulletin heading, which detection reads past
     // for a whole file (#1998): a chunk is one message, so it is refused
@@ -916,7 +919,7 @@ fn a_refusal_in_a_chunk_places_nothing_in_a_grib_message() {
             "t2m",
             doc,
             object,
-            "(at section 7, byte 191 of the GRIB message of chunk \"t2m/0.0\"",
+            "(at section 7, byte 191 of the GRIB message in chunk \"t2m/0.0\"",
             Some("grib2.section.order"),
         ));
     }
@@ -932,7 +935,7 @@ fn a_refusal_in_a_chunk_places_nothing_in_a_grib_message() {
             "z",
             doc,
             object,
-            "(at section 4, byte 68 of the GRIB message of chunk \"z/0.0\"",
+            "(at section 4, byte 68 of the GRIB message in chunk \"z/0.0\"",
             None,
         ));
     }
