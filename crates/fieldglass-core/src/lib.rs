@@ -243,7 +243,7 @@ pub use array::{
     ChunkKeyEncoding, Dimension, ElementType, Group, LeftOut, LeftOutCause, MAX_FIELD_POINTS,
     MAX_VARIABLE_BYTES, MAX_VARIABLE_ELEMENTS, UnreadAttributeNames, whole_variable_read_bytes,
 };
-pub use bytes::{ByteRange, ByteSource, MemoryObjects, ObjectSource, SourceIdentity};
+pub use bytes::{ByteRange, ByteSource, MemoryObjects, ObjectSource, RangeOrigin, SourceIdentity};
 #[cfg(feature = "analysis")]
 pub use combine::{CombineOp, combine_cell, combine_fields};
 #[cfg(feature = "analysis")]

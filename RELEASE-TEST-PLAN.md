@@ -2667,6 +2667,17 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   place in the message, the chunk's key, and the reference's object and
   offset) and the location of `Finding::refused`.
 
+- **#2398, `RangeOrigin`, and the two refusals of a grid a GRIB decoder
+  gave.** Library only: no shipped host answers `range_origin`, and only a
+  third-party `GribDecode` reaches the two refusals.
+  `a_reference_says_which_bytes_of_which_object_it_reads`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) pins the
+  object, offset and length `KerchunkObjects` gives for a range and for a
+  whole object. `a_refusal_of_what_the_decoder_gave_names_the_chunk`
+  (`crates/fieldglass-zarr/tests/grib_codec.rs`) pins the words of both
+  refusals with and without an origin, and `the_place_moves_into_the_words`
+  (`crates/fieldglass-zarr/src/grib.rs`) the words for a whole object.
+
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass
   could not see a wrong step. The Electron tests in
@@ -3318,6 +3329,14 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   (`crates/fieldglass-geotiff/tests/malformed.rs`) and
   `a_tiff_refused_at_its_first_ifd_is_a_fatal_chain_finding`
   (`crates/fieldglass/tests/findings.rs`) cover the TIFF rule.
+
+- **#2391, a TIFF directory with a bad tag cites its own rule.** As with
+  #2376, neither host shows the rule of a refusal or has a findings panel,
+  so there is nothing to see.
+  `a_fault_in_a_field_cites_the_rule_it_breaks_at_any_ifd`,
+  `an_entry_count_over_the_cap_cites_the_chain_rule` and
+  `the_problem_that_ended_the_chain_is_kept_past_the_cap_of_its_rule`
+  (`crates/fieldglass-geotiff/tests/malformed.rs`) cover it.
 
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of

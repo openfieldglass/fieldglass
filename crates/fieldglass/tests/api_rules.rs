@@ -562,6 +562,13 @@ const FOREIGN_REEXPORTS: &[(&str, Class, &str)] = &[
          it was never given; built in Rust and handed to `Session::open_store`",
     ),
     (
+        "RangeOrigin",
+        Class::Engine,
+        "what `ObjectSource::range_origin` returns (#2398): the object, offset \
+         and length a key's bytes are read from; built in Rust by the source \
+         and said only in an error's words",
+    ),
+    (
         "ByteRange",
         Class::Engine,
         "the range an `ObjectSource` reads part of an object by (#1123); a host \

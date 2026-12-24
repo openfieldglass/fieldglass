@@ -8,12 +8,13 @@
 //! `tests/kerchunk_grib.rs`.
 #![cfg(feature = "codecs")]
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use fieldglass_core::bytes::MemoryObjects;
 use fieldglass_zarr::{
     ArraySource, ChunkDecoder, Codec, FieldglassError, GribDecode, GribDecoded, GribOutput,
-    GribRequest, LeftOutCause, ZarrStore,
+    GribRequest, LeftOutCause, ObjectSource, RangeOrigin, ZarrStore,
 };
 
 /// Hands back `count` numbers, `0.1, 1.1, 2.1, ...` for values with the
@@ -150,6 +151,83 @@ fn a_message_of_the_same_count_and_another_shape_is_refused() {
         .with_grib_decoder(transposed);
     let err = store.read_region("t", &[0..2, 0..3]).expect_err("refused");
     assert!(err.to_string().contains("3 rows by 2 columns"), "{err}");
+}
+
+/// The store's objects, each key read from a range of one file, as a
+/// kerchunk reference reads it.
+#[derive(Debug)]
+struct Referenced(MemoryObjects);
+
+impl ObjectSource for Referenced {
+    fn get(&self, key: &str) -> Result<Option<Cow<'_, [u8]>>, FieldglassError> {
+        self.0.get(key)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
+        self.0.list(prefix)
+    }
+
+    fn range_origin(&self, key: &str) -> Option<RangeOrigin> {
+        (key == "t/0.0").then(|| RangeOrigin::new("f.grib2", 1000, Some(12)))
+    }
+}
+
+/// The two refusals of what a third-party decoder gave, a grid of another
+/// shape and a count other than the grid's, name the chunk and where its
+/// source read it from, as a refusal of the decoder's own does (#2398).
+#[test]
+fn a_refusal_of_what_the_decoder_gave_names_the_chunk() {
+    let cases = [
+        (
+            Fixed {
+                rows: 3,
+                columns: 2,
+                count: 6,
+            },
+            "parse error: the GRIB message is a grid of 3 rows by 2 columns, and the chunk's \
+             shape [2, 3] is 2 by 3",
+        ),
+        (
+            Fixed {
+                rows: 2,
+                columns: 3,
+                count: 5,
+            },
+            "parse error: the GRIB decoder gave 5 numbers for a grid of 2 rows by 3 columns",
+        ),
+    ];
+    for (decoder, said) in cases {
+        let decoder: Arc<dyn GribDecode> = Arc::new(decoder);
+        let referenced = ZarrStore::open(Referenced(v2(T2M)))
+            .expect("opens")
+            .with_grib_decoder(Arc::clone(&decoder));
+        let err = referenced
+            .read_region("t", &[0..2, 0..3])
+            .expect_err("refused");
+        assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            format!("{said} (in chunk \"t/0.0\", read from byte 1000 of \"f.grib2\")")
+        );
+        // A source of whole objects has nothing to say of where; the key
+        // is still named.
+        let plain = ZarrStore::open(v2(T2M))
+            .expect("opens")
+            .with_grib_decoder(Arc::clone(&decoder));
+        let err = plain.read_region("t", &[0..2, 0..3]).expect_err("refused");
+        assert_eq!(err.to_string(), format!("{said} (in chunk \"t/0.0\")"));
+        // Decoded alone, the chunk has no key to name.
+        let chunk = ChunkDecoder::from_v2_metadata(&format!(
+            r#"{{"zarr_format": 2, "shape": [2, 3], "chunks": [2, 3], "dtype": "<f8",
+                "fill_value": null, "order": "C", "compressor": null,
+                "filters": [{T2M}]}}"#
+        ))
+        .expect("the metadata reads");
+        let err = chunk
+            .decode_grib(b"GRIB message", decoder.as_ref())
+            .expect_err("refused");
+        assert_eq!(err.to_string(), format!("{said} (in this chunk)"));
+    }
 }
 
 /// kerchunk's combined references stack messages along leading axes, each

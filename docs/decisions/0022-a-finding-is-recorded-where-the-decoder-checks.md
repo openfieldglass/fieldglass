@@ -325,21 +325,27 @@ the check that raised it, and `Problem::finding` builds core's `Finding`.
 | a predictor on blocks no predictor applies to | `tiff.predictor` (TIFF 6.0 Section 14) | `TagIgnored` | `ignored` |
 | a ColorMap libtiff does not read | `tiff.colormap` (TIFF 6.0 Section 5) | `TagIgnored` | `ignored` |
 | a FillOrder other than 1 or 2 | `tiff.fill-order` (TIFF 6.0 Section 8) | `TagIgnored` | `ignored` |
-| a next-IFD offset to nothing readable, or a loop | `tiff.ifd.chain` (TIFF 6.0 Section 2, Image File Header and Image File Directory) | `ChainEnded` | `ignored` |
+| a next-IFD offset to no IFD, or a loop | `tiff.ifd.chain` (TIFF 6.0 Section 2, Image File Header and Image File Directory) | `ChainEnded` | `ignored` |
 | past the 65,536 IFDs this reader follows | `fieldglass.tiff.ifd-limit` (reader limit) | `ChainEnded` | `ignored` |
 | byte counts missing or judged wrong | `tiff.ifd.byte-counts` (TIFF 6.0 Sections 8 and 15) | `ByteCountsComputed` | `repaired` |
 | GDAL_METADATA not well-formed, repaired or ignored | `gdal.tiff.metadata` (GDAL 3.12 GeoTIFF driver, Metadata) | `TagRepaired`, `TagIgnored` | `repaired`, `ignored` |
 | GDAL_NODATA a band can't hold | `gdal.tiff.nodata` (GDAL 3.12 GeoTIFF driver, Nodata value) | `TagRepaired` | `repaired` |
 | GeoKeys out of ascending key order | `geotiff.geokey.order` (GeoTIFF 1.1 Requirement 1.6) | `ReadAsWritten` | `read_as_written` |
 
-The same fault in the first IFD, or a header whose first-IFD offset is 0,
-leaves no image to read, so the file is refused, and the refusal cites
-`tiff.ifd.chain` too (#2376): its `Finding::refused` is a `fatal` finding of
-the rule the chain would have ended under at a later IFD. That holds for a
-fault inside the IFD as well, such as a tag the image needs whose value lies
-past the end, or byte counts that can't be computed: it cites the chain's
-rule, not `tiff.ifd.entry-value` or `tiff.ifd.byte-counts`, whose findings
-are of a tag the reader ignored or repaired and read on past. No other GeoTIFF
+A fault that leaves an IFD unreadable ends the chain before it (`ChainEnded`,
+`ignored`), and at the first IFD leaves no image to read, so the file is
+refused, with a `fatal` `Finding::refused` (#2376). Both cite the rule the
+fault breaks (#2391):
+
+| fault | rule |
+| --- | --- |
+| a first-IFD offset of 0; an offset into the header or past the end; entries or the next offset running past the end; more than 65,535 entries; a loop | `tiff.ifd.chain` |
+| a tag the image needs missing; a wrong number of values or a value out of range in a tag that is read; a strip or tile past the end of the file | `tiff.ifd.required-fields` (TIFF 6.0 Sections 7, 8 and 15) |
+| the value of a tag that is read past the end of the file, or of a type that can't hold it | `tiff.ifd.entry-value` |
+| byte counts missing or too few, or one judged wrong, and none can be computed | `tiff.ifd.byte-counts` |
+
+The problem that ended a chain is kept even when its rule already holds as many
+problems as the reader keeps. No other GeoTIFF
 refusal cites a rule yet. A header that is not TIFF's, the read budget, too
 many blocks, a block that does not decode, a GeoKey directory that does not
 parse and a CRS the crate can't place break no rule this table lists: each
