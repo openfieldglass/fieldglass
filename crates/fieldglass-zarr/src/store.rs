@@ -1764,7 +1764,7 @@ fn read<O: ObjectSource>(
             continue;
         };
         let block = if let Some(grib) = grib {
-            decoder.decode_grib(&stored, grib)?
+            decoder.decode_grib_in(&stored, grib, Some(key), || objects.range_origin(key))?
         } else if decoder.is_sharded() {
             shard_block(&decoder, &stored, chunk_shape, fill)?
         } else {

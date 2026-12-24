@@ -285,6 +285,10 @@ impl<O: ObjectSource> ObjectSource for Recording<O> {
     fn findings(&self) -> Vec<crate::Finding> {
         self.inner.findings()
     }
+
+    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+        self.inner.range_origin(key)
+    }
 }
 
 /// Serves fewer bytes than it was asked for, from an address onward.
@@ -645,6 +649,39 @@ impl ObjectSource for Minimal {
 mod tests {
     use super::*;
     use crate::bytes::MemoryObjects;
+
+    /// A source whose every key is a range of one object, as a kerchunk
+    /// reference's are.
+    #[derive(Debug)]
+    struct Referenced;
+
+    impl ObjectSource for Referenced {
+        fn get(&self, _: &str) -> Result<Option<Cow<'_, [u8]>>, FieldglassError> {
+            Ok(None)
+        }
+
+        fn list(&self, _: &str) -> Result<Vec<String>, FieldglassError> {
+            Ok(Vec::new())
+        }
+
+        fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+            Some((format!("file of {key}"), 1000))
+        }
+    }
+
+    /// Where a key's bytes come from reaches through a borrow and through
+    /// `Recording` (#2375), and a source of whole objects says none.
+    #[test]
+    fn range_origin_is_forwarded() {
+        // Through a generic, so the borrow's own impl is the one called.
+        fn origin<O: ObjectSource>(source: O) -> Option<(String, u64)> {
+            source.range_origin("a/0")
+        }
+        let said = Some(("file of a/0".to_string(), 1000));
+        assert_eq!(origin(&Referenced), said);
+        assert_eq!(Recording::new(Referenced).range_origin("a/0"), said);
+        assert_eq!(Minimal::default().range_origin("a/0"), None);
+    }
 
     /// Each batch is marked with the reads before it, so a read the second
     /// batch covers is not mistaken for one the first batch saved.
