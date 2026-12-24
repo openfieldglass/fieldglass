@@ -239,7 +239,17 @@ facts: the rule, the place, the reader's words. #2004 makes that exact:
   `null` when none is named; a new key on a thrown type is allowed by the
   npm output rules. `Finding::refused(&Error)` builds the fatal finding from
   it: the rule from `rules()`, the location from the error's, the message
-  from `Error::message`, action `refused`.
+  from the error's `detail`, action `refused`. That is `Error::message`
+  without the place it adds in parentheses, which the finding carries as
+  its location, so a host showing a finding's message beside its location
+  says the place once (#2376).
+- The validator's finding for the same refusal has the same words. When it
+  could not find the refused message's end, it adds after them where its
+  search for the next message led (decision 6). That is a fact of the
+  validating read alone: a session stops at the refusal and searches no
+  further. It stays in the message rather than a key of its own, since it
+  is one reader's account of what it did next, read as text, and a key on
+  every finding in every host would carry it for one case.
 - `unsupported`, `short_read`, `not_fetched` and the caller's own errors
   (`invalid_option`, `no_such_message`, …) are not findings. They say the
   build, the transport or the call fell short, not that the file broke a
