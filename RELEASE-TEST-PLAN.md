@@ -2541,6 +2541,15 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   its rule, `a_zarr_stores_repairs_are_findings_through_session`
   (`crates/fieldglass/tests/findings.rs`) holds them through `Session`, and
   the `zarr/` conformance cases through both hosts.
+- **#2370, Zarr findings API before 0.7.0.** Rust API, rule ids and one
+  finding's `object`; the editor shows no findings yet, so nothing on
+  screen changes. `a_stored_document_is_held_to_its_keys_edition`
+  (`crates/fieldglass-zarr/src/metadata.rs`),
+  `a_document_stating_the_other_edition_is_refused_by_both_readers`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`),
+  `backslash_names_are_read_with_slashes` (`crates/fieldglass-zarr/src/zip.rs`)
+  and the re-recorded `zarr/` conformance cases and `schema/rules.json`
+  cover it.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale
@@ -2670,6 +2679,18 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   draws afterwards; either order with `close()`). The `*Async` block of
   `tests/node/conformance.mjs` holds the browser module to the same cases,
   with a `close()` in the same turn as the call.
+
+- **#2356, a value a signal throws as an `*Async` call starts rejects the
+  call.** API only: the extension passes a real `AbortSignal`, which throws
+  none of these. `extension/src/test/suite/async-signal-start.test.ts` holds
+  the addon to it (an `addEventListener` that throws a number, a string, an
+  `Error`, an object whose `toString` throws, `undefined` or `null`, a getter
+  that throws or stops returning a function, an `aborted` or `reason` getter
+  read for the already-aborted check, and an `addEventListener` that aborts
+  the signal and calls the listener before it returns, and a
+  `removeEventListener` that throws as the call settles, which used to end
+  the Node process), and the `*Async` block of `tests/node/conformance.mjs`
+  holds the browser module to the same cases.
 
 - **#2201, one `Session` operation for arrows, and `vectorsLonLat` in the
   browser module.** The extension's arrows go through the new checks but

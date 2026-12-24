@@ -87,8 +87,10 @@ covers arguments, not the object a method is called on. `{ signal }` follows
 the WHATWG standard: an already-aborted signal rejects at once with
 `signal.reason` before any other argument is refused, and an abort after the
 call returns, before it settles, rejects with `signal.reason`; work not yet
-started never runs, and work already started may stop early. When the promise
-settles is up to the host. `close()` does not stop a call already made
+started never runs, and work already started may stop early. Once the signal
+has passed as an `AbortSignal`, a value its own `aborted` or `reason` getter or
+its `addEventListener` throws as the call starts rejects the call with that
+value, on both hosts (#2356). When the promise settles is up to the host. `close()` does not stop a call already made
 (#2288): a call made before `close()` of its handle, or of an object it was
 handed, settles as it would have, and the memory goes once it has; a call
 made after rejects with `closed`. The convention is Node's

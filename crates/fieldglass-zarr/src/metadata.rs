@@ -158,15 +158,25 @@ pub(crate) fn check_edition(doc: &Value, edition: u8, file: &str) -> Result<(), 
     }
 }
 
-/// The edition a metadata document's file name fixes: 2 for a `.zarray` or
-/// `.zgroup`, 3 for a `zarr.json`, the last segment of `key`. `None` for any
-/// other name.
-pub(crate) fn edition_of_key(key: &str) -> Option<u8> {
-    match key.rsplit('/').next().unwrap_or(key) {
-        ".zarray" | ".zgroup" => Some(2),
-        "zarr.json" => Some(3),
-        _ => None,
-    }
+/// Why a v3 `zarr.json` that describes an array is not read as one: it
+/// states no `node_type`, or `node_type` (not `"array"` or `"group"`), so a
+/// store walk reads the node as a group (#2338). The words of the walk's
+/// left-out entry, and of every refusal of such a document as an array
+/// (#2370).
+pub(crate) fn untyped_array(node_type: Option<&Value>) -> String {
+    format!(
+        "its zarr.json describes an array but states {}, so it is read as a group",
+        node_type.map_or_else(
+            || "no node_type".to_string(),
+            |t| format!("node_type {t}, not \"array\"")
+        )
+    )
+}
+
+/// Whether a v3 `zarr.json` describes an array by its keys, whatever its
+/// `node_type` says: it holds `shape` or `data_type`.
+pub(crate) fn describes_an_array(document: &Value) -> bool {
+    document.get("shape").is_some() || document.get("data_type").is_some()
 }
 
 /// A document of `edition`, read as `zarr_format` `edition` when it states
@@ -200,43 +210,61 @@ fn fill_edition(document: &mut Value, edition: u8) -> bool {
 
 impl ArrayMetadata {
     /// Read the array document stored under `key`, a key ending in `.zarray`
-    /// or `zarr.json`, as a store walk reads it (#2338).
+    /// or `zarr.json`, held to the edition that file name fixes, as a store
+    /// walk holds it (#2338, #2370): 2 for a `.zarray` and 3 for a
+    /// `zarr.json`.
     ///
-    /// As [`parse`](Self::parse), deciding from the document's own
-    /// `zarr_format`, except for a document that states none: the file name
-    /// fixes the edition, 2 for a `.zarray` and 3 for a `zarr.json`, so it is
-    /// read as that one, and the repair is returned as a
-    /// [`Finding`](fieldglass_core::Finding) of the rule
-    /// `zarr.metadata.zarr-format` (in [`RULES`](crate::RULES)). The finding is `None`
-    /// when nothing was repaired. A key under any other name repairs
-    /// nothing, and is read as `parse` reads it.
+    /// A document that states no `zarr_format` is read as that edition, and
+    /// the repair is returned as a [`Finding`](fieldglass_core::Finding) of
+    /// the rule `zarr.metadata.zarr-format` (in [`RULES`](crate::RULES)).
+    /// One that states the other edition is at odds with its own file name,
+    /// and refused, as [`from_v2`](Self::from_v2) and
+    /// [`from_v3`](Self::from_v3) refuse it. A `.zgroup` key holds a
+    /// group's document and is refused as one. A key under any other name
+    /// fixes no edition: the document is read as [`parse`](Self::parse)
+    /// reads it, deciding from its own `zarr_format`, and repairs nothing.
+    ///
+    /// The findings are every repair the document needed, in the order they
+    /// were made, and empty when it needed none.
     ///
     /// # Errors
     ///
-    /// As [`parse`](Self::parse).
+    /// As [`parse`](Self::parse), for a document that states an edition
+    /// other than its key's, and for a `.zgroup` key.
     pub fn parse_stored(
         key: &str,
         json: &str,
-    ) -> Result<(Self, Option<fieldglass_core::Finding>), FieldglassError> {
+    ) -> Result<(Self, Vec<fieldglass_core::Finding>), FieldglassError> {
         let mut doc = document(json)?;
-        let repaired = match edition_of_key(key) {
-            Some(edition) => stated_edition(&mut doc, edition, || key.to_string()),
-            None => None,
+        let (edition, file) = match key.rsplit('/').next().unwrap_or(key) {
+            ".zarray" => (2, ".zarray"),
+            "zarr.json" => (3, "zarr.json"),
+            // Only a group's document is stored under this name.
+            ".zgroup" => {
+                return Err(FieldglassError::WrongLayout(
+                    "this .zgroup describes a group, not an array".to_string(),
+                ));
+            }
+            _ => return Ok((Self::from_stated(&doc)?, Vec::new())),
         };
-        Ok((Self::from_stated(&doc)?, repaired))
+        let repaired = stated_edition(&mut doc, edition, || key.to_string());
+        Ok((
+            Self::from_document(&doc, edition, file)?,
+            repaired.into_iter().collect(),
+        ))
     }
 
     /// Read either edition, deciding from the document's own `zarr_format`.
     ///
     /// A caller that walked a store knows which document it opened and can use
     /// [`from_v2`](Self::from_v2) or [`from_v3`](Self::from_v3) directly. A
-    /// caller holding an inline value out of a reference document, where the
-    /// key says `.zarray` but nothing enforces it, is better served asking the
-    /// document what it is.
+    /// caller that knows the key a document was stored under, such as an
+    /// inline value out of a reference document, reads it with
+    /// [`parse_stored`](Self::parse_stored), which holds it to that key's
+    /// edition as a store walk does.
     ///
     /// A document that states no `zarr_format` is refused, as in 0.6.2:
-    /// nothing here says which edition it is. A caller that knows the key it
-    /// was stored under reads it with [`parse_stored`](Self::parse_stored).
+    /// nothing here says which edition it is.
     pub fn parse(json: &str) -> Result<Self, FieldglassError> {
         Self::from_stated(&document(json)?)
     }
@@ -266,7 +294,13 @@ impl ArrayMetadata {
     ///
     /// A document that states no `zarr_format` is read as 3, as
     /// [`from_v2`](Self::from_v2) reads one as 2, and the repair is not
-    /// reported here either. A `zarr_format` other than 3 is refused.
+    /// reported here either. A `zarr_format` other than 3 is refused. So is
+    /// a document that describes an array (it holds `shape` or `data_type`)
+    /// but states no `node_type`, or one v3 does not have, which v3 makes
+    /// mandatory: a store walk reads that node as a group, and the refusal
+    /// is in the walk's words and cites the rule `zarr.metadata.node-type`
+    /// (#2370). [`parse`](Self::parse) and
+    /// [`parse_stored`](Self::parse_stored) refuse it the same way.
     pub fn from_v3(json: &str) -> Result<Self, FieldglassError> {
         let mut doc = document(json)?;
         fill_edition(&mut doc, 3);
@@ -278,15 +312,21 @@ impl ArrayMetadata {
     /// JSON values, and serializing each back to text to reparse it would be
     /// work for nothing.
     pub(crate) fn from_value(doc: &Value, edition: u8) -> Result<Self, FieldglassError> {
+        Self::from_document(
+            doc,
+            edition,
+            if edition == 2 { ".zarray" } else { "zarr.json" },
+        )
+    }
+
+    /// [`from_value`](Self::from_value), naming the document `file` in a
+    /// refusal of its edition.
+    fn from_document(doc: &Value, edition: u8, file: &str) -> Result<Self, FieldglassError> {
         // Checked once, whichever entry point was used, so a document handed to
         // the wrong reader says so instead of failing on a field it does not
         // have. One that states no version, or a version that is not a
         // number, is damaged (#2291).
-        check_edition(
-            doc,
-            edition,
-            if edition == 2 { ".zarray" } else { "zarr.json" },
-        )?;
+        check_edition(doc, edition, file)?;
         match edition {
             2 => Self::v2(doc),
             _ => Self::v3(doc),
@@ -347,7 +387,20 @@ impl ArrayMetadata {
         // A group's `zarr.json` has the same file name and none of these
         // fields, so saying which node this is beats failing on a missing
         // `shape`.
-        if let Some(node) = doc.get("node_type").and_then(Value::as_str)
+        let node_type = doc.get("node_type");
+        let typed = node_type
+            .and_then(Value::as_str)
+            .is_some_and(|node| node == "array" || node == "group");
+        // An array's keys with no node type v3 has: v3 makes `node_type`
+        // mandatory, and a store walk reads the node as a group and leaves
+        // the array out. Refused here in the walk's words, so no entry point
+        // reads as an array what a walk does not (#2370).
+        if !typed && describes_an_array(doc) {
+            return Err(
+                FieldglassError::Parse(untyped_array(node_type)).citing(&crate::rules::NODE_TYPE)
+            );
+        }
+        if let Some(node) = node_type.and_then(Value::as_str)
             && node != "array"
         {
             return Err(FieldglassError::WrongLayout(format!(
@@ -765,7 +818,9 @@ mod tests {
         let v2 = r#"{"shape": [4], "chunks": [2], "dtype": "<f4"}"#;
         let (meta, found) = ArrayMetadata::parse_stored("t/.zarray", v2).unwrap();
         assert_eq!(meta.zarr_format(), 2);
-        let found = found.expect("a repair");
+        let [found] = found.as_slice() else {
+            panic!("one repair: {found:?}");
+        };
         assert_eq!(found.rule().id(), "zarr.metadata.zarr-format");
         assert_eq!(found.object(), Some("t/.zarray"));
         assert_eq!(found.used(), Some("2"));
@@ -773,18 +828,108 @@ mod tests {
             "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [2]}},
             "codecs": []}"#;
         let (meta, found) = ArrayMetadata::parse_stored("zarr.json", v3).unwrap();
-        assert_eq!((meta.zarr_format(), found.unwrap().used()), (3, Some("3")));
-        // Stated: no repair, and the document decides, as `parse` lets it.
-        let (meta, found) = ArrayMetadata::parse_stored("t/.zarray", V3).unwrap();
-        assert_eq!((meta.zarr_format(), found), (3, None));
-        assert!(
-            ArrayMetadata::parse_stored("t/.zarray", V2)
-                .unwrap()
-                .1
-                .is_none()
+        assert_eq!(meta.zarr_format(), 3);
+        assert_eq!(
+            found
+                .iter()
+                .map(fieldglass_core::Finding::used)
+                .collect::<Vec<_>>(),
+            [Some("3")]
         );
-        // Another name fixes nothing.
+        // Stated as its key's edition: no repair.
+        let (meta, found) = ArrayMetadata::parse_stored("t/.zarray", V2).unwrap();
+        assert_eq!((meta.zarr_format(), found.len()), (2, 0));
+        let (meta, found) = ArrayMetadata::parse_stored("t/zarr.json", V3).unwrap();
+        assert_eq!((meta.zarr_format(), found.len()), (3, 0));
+        // Another name fixes nothing: the document's own number decides, as
+        // `parse` lets it.
         assert!(ArrayMetadata::parse_stored("t/meta.json", v2).is_err());
+        let (meta, found) = ArrayMetadata::parse_stored("t/meta.json", V3).unwrap();
+        assert_eq!((meta.zarr_format(), found.len()), (3, 0));
+    }
+
+    /// A document stored under one edition's file name that states the other
+    /// edition is held to its key, as the store walk holds it: refused with
+    /// the walk's words, not read as the edition it states (#2370).
+    #[test]
+    fn a_stored_document_is_held_to_its_keys_edition() {
+        for (key, json, refusal) in [
+            ("t/.zarray", V3, "this .zarray states zarr_format 3, not 2"),
+            (".zarray", V3, "this .zarray states zarr_format 3, not 2"),
+            (
+                "t/zarr.json",
+                V2,
+                "this zarr.json states zarr_format 2, not 3",
+            ),
+        ] {
+            let err = ArrayMetadata::parse_stored(key, json).expect_err(key);
+            assert!(
+                matches!(err, FieldglassError::Parse(_)) && err.to_string().contains(refusal),
+                "{key}: {err}"
+            );
+        }
+        // An edition neither reads is refused as `parse` refuses it.
+        let v4 = V3.replace(r#""zarr_format": 3"#, r#""zarr_format": 4"#);
+        assert!(matches!(
+            ArrayMetadata::parse_stored("t/zarr.json", &v4),
+            Err(FieldglassError::UnsupportedSection(_))
+        ));
+    }
+
+    /// A `.zgroup` key holds a group's document, never an array's, so
+    /// asking it for array metadata is refused as describing a group,
+    /// whatever its body says, and named by its own file name (#2370).
+    #[test]
+    fn a_zgroup_key_is_refused_as_a_group() {
+        for json in [V2, V3, r#"{"zarr_format": 2}"#] {
+            let err = ArrayMetadata::parse_stored("t/.zgroup", json).expect_err(json);
+            assert!(
+                matches!(err, FieldglassError::WrongLayout(_))
+                    && err
+                        .to_string()
+                        .contains("this .zgroup describes a group, not an array"),
+                "{err}"
+            );
+        }
+    }
+
+    /// A v3 `zarr.json` that describes an array but states no `node_type`,
+    /// or one v3 does not have, breaks a rule v3 makes mandatory. A store
+    /// walk reads that node as a group and leaves the array out; every
+    /// entry point that reads one as an array refuses it, in the walk's
+    /// words, citing the rule (#2370).
+    #[test]
+    fn an_array_with_no_node_type_is_refused_in_the_walks_words() {
+        let missing = V3.replace(r#""node_type": "array","#, "");
+        let unknown = V3.replace(r#""node_type": "array""#, r#""node_type": 5"#);
+        let other = V3.replace(r#""node_type": "array""#, r#""node_type": "table""#);
+        for (json, states) in [
+            (missing.as_str(), "no node_type"),
+            (unknown.as_str(), "node_type 5, not \"array\""),
+            (other.as_str(), "node_type \"table\", not \"array\""),
+        ] {
+            let words = format!(
+                "its zarr.json describes an array but states {states}, so it is read as a group"
+            );
+            for err in [
+                ArrayMetadata::from_v3(json).unwrap_err(),
+                ArrayMetadata::parse(json).unwrap_err(),
+                ArrayMetadata::parse_stored("t/zarr.json", json).unwrap_err(),
+            ] {
+                assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err:?}");
+                assert!(err.to_string().contains(&words), "{err}");
+                assert_eq!(
+                    err.rule().map(fieldglass_core::Rule::id),
+                    Some("zarr.metadata.node-type")
+                );
+            }
+        }
+        // A group's document is still refused as a group, as before.
+        let group = V3.replace(r#""node_type": "array""#, r#""node_type": "group""#);
+        assert!(matches!(
+            ArrayMetadata::from_v3(&group),
+            Err(FieldglassError::WrongLayout(_))
+        ));
     }
 
     /// The refusals the shared array model owns arrive through it, so a rank

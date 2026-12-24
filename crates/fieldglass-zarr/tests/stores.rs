@@ -829,7 +829,7 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
             let rule = if damaged {
                 "zarr.metadata.zarr-format"
             } else {
-                "fieldglass.zarr.edition"
+                "fieldglass.zarr.edition-limit"
             };
             assert_eq!(f.rule().id(), rule, "{what}");
             assert_eq!(f.object(), Some(key), "{what}");

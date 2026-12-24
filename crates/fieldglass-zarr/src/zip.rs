@@ -442,7 +442,10 @@ impl<S: ByteSource> ObjectSource for ZipObjects<S> {
 
     /// One finding when the archive's names separate folders with `\` and
     /// were read with `/` (see the module documentation), naming the first
-    /// such entry in name order. Worked out when asked, from the names as the central
+    /// such entry in key order. Its `object` is the store key that entry is
+    /// read under, which may be a chunk's as well as a document's; `found`
+    /// is the name as the archive spells it, and `used` that name with
+    /// slashes. Worked out when asked, from the names as the central
     /// directory spells them, so an open archive keeps nothing for it: a
     /// name holding `\` is kept only in an archive read that way, since one
     /// that mixes the two is refused.
@@ -468,7 +471,7 @@ impl<S: ByteSource> ObjectSource for ZipObjects<S> {
                     quoted(&stored)
                 ),
             )
-            .with_object(raw.clone())
+            .with_object(name.as_str())
             .with_found(raw)
             .with_expected("/")
             .with_used(stored),
@@ -1337,12 +1340,16 @@ mod tests {
             (found[0].found(), found[0].used()),
             (Some("t\\.zarray"), Some("t/.zarray"))
         );
+        // Its object is the store key the entry is read under, as every
+        // other finding of a store names one (#2370).
+        assert_eq!(found[0].object(), Some("t/.zarray"));
         // And a store zipped inside its folder that way is rooted there, the
         // finding naming the name as the archive has it.
         let zip = build(&[stored("air.zarr\\.zgroup", b"{}")]).open().unwrap();
         assert_eq!(zip.root_folder(), Some("air.zarr"));
         assert_eq!(zip.findings()[0].used(), Some("air.zarr/.zgroup"));
         assert_eq!(zip.findings()[0].found(), Some("air.zarr\\.zgroup"));
+        assert_eq!(zip.findings()[0].object(), Some(".zgroup"));
         // A name with no backslash is no finding.
         let zip = build(&[stored("air.zarr/.zgroup", b"{}")]).open().unwrap();
         assert!(zip.findings().is_empty());
