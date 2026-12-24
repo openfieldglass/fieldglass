@@ -543,6 +543,22 @@ pub trait ObjectSource {
     fn findings(&self) -> Vec<crate::Finding> {
         Vec::new()
     }
+
+    /// The object the bytes of `key` are read out of, and the byte of it
+    /// they start at, when this source reads `key` as a range of another
+    /// object, as a kerchunk reference does (#2375). `None` when the key is
+    /// an object of its own, which is the default.
+    ///
+    /// For words only: a reader that refuses what it found under `key` says
+    /// where those bytes came from with it, since a place inside them is
+    /// not a place in any object the host gave.
+    ///
+    /// **A wrapper must forward this**, or a refusal through it names only
+    /// the key.
+    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+        let _ = key;
+        None
+    }
 }
 
 /// An [`ObjectSource`] over a map.
@@ -632,6 +648,10 @@ impl<O: ObjectSource + ?Sized> ObjectSource for &O {
 
     fn findings(&self) -> Vec<crate::Finding> {
         (**self).findings()
+    }
+
+    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+        (**self).range_origin(key)
     }
 }
 

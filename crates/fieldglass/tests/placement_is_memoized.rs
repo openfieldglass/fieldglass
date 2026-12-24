@@ -86,6 +86,11 @@ impl ObjectSource for Shared {
     fn findings(&self) -> Vec<fieldglass_core::Finding> {
         self.0.findings()
     }
+
+    // Forwarded, as `ObjectSource::range_origin` asks of every wrapper (#2375).
+    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+        self.0.range_origin(key)
+    }
 }
 
 /// The store, the session over it, and the first renderable variable's axes.
