@@ -34,7 +34,7 @@
 //! planning the `refs` beside it and silently omitting everything `gen` would
 //! have produced.
 
-use fieldglass_core::quoted;
+use fieldglass_core::{ReaderAction, quoted};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,13 +43,16 @@ use serde_json::{Map, Value};
 use crate::error::{Dialect, FetchPlanError};
 use crate::manifest::Manifest;
 use crate::plan::{Address, Expectation, PlanItem, PlanRange};
-use fieldglass_zarr::ArrayMetadata;
+use fieldglass_zarr::{ArrayMetadata, node_findings};
 
 /// The metadata document names a Zarr v2 array is stored under.
 const V2_ARRAY_METADATA: &str = ".zarray";
 
 /// And a v2 group's.
 const V2_GROUP_METADATA: &str = ".zgroup";
+
+/// And the attributes of either.
+const V2_ATTRIBUTES: &str = ".zattrs";
 
 /// And v3's, which is also a group's, so a match on it is checked by parsing.
 const V3_METADATA: &str = "zarr.json";
@@ -436,20 +439,42 @@ impl KerchunkRefs {
         Ok(gave_way)
     }
 
-    /// The repairs the metadata documents of this reference document needed,
-    /// as a walk of the store lists them, each with the rule it broke
-    /// (ADR-0022), in the order the walk meets them: a `.zarray`, a `.zgroup`
-    /// under a v2 root with no `.zarray` beside it, or a `zarr.json` that
-    /// states no `zarr_format`, read as the edition its key fixes; and a v3 `zarr.json` whose `node_type` is left out or is one
-    /// v3 does not have, read as a group. A document that is then not an
-    /// array, such as a group's `zarr.json`, is listed too
-    /// ([`ArrayMetadata::stored_repairs`]). Each names its key as its
-    /// `object`. Worked out on each call by reading every such document
-    /// again, so a caller that wants them more than once keeps the list.
-    /// What a walk says of a group or attributes it refuses to read is not
-    /// listed.
+    /// What a walk of the store lists for the metadata documents of this
+    /// reference document ([`node_findings`](fieldglass_zarr::node_findings)),
+    /// each with the rule it broke (ADR-0022), in the order the walk meets
+    /// them. Repairs: a `.zarray` or `zarr.json`, or a `.zgroup` under a v2
+    /// root with no `.zarray` beside it, that states no `zarr_format`, read
+    /// as the edition its key fixes; and a v3 `zarr.json` whose `node_type`
+    /// is left out or is one v3 does not have, read as a group. Ignored: a
+    /// group whose stated version is refused, and attributes (a v3
+    /// `attributes`, or a `.zattrs` under a v2 root) that are not an object.
+    /// Each names its key as its `object`. Worked out on each call by reading
+    /// every such document again, so a caller that wants them more than once
+    /// keeps the list.
     ///
-    /// Empty when no document needed a repair. At most
+    /// Where this and a walk of the same objects differ:
+    ///
+    /// * Only inline entries are read, never consolidated metadata
+    ///   (`.zmetadata`, or `consolidated_metadata` in the root `zarr.json`).
+    ///   What a walk says of that metadata itself, such as a `.zmetadata`
+    ///   with no `zarr_consolidated_format` or a key with a leading `/`, is
+    ///   not listed. An inline document it leaves out, or states otherwise,
+    ///   is read here as written: a walk of a store whose `.zmetadata` does
+    ///   not list `a/t` has no `a/t`, while this and
+    ///   [`arrays`](Self::arrays) still read an inline `a/t`.
+    /// * A name keeps a key's leading or doubled slash, and its chunks are
+    ///   looked for under it: `a//zarr.json` is the array `"a/"` here and
+    ///   `"a"` to a walk, and `/t/.zarray` is `"/t"` here and `"t"` to a
+    ///   walk. A walk of a v2 store also lists a leading slash as a repair
+    ///   (`zarr.key.path`), which this does not, and names the document
+    ///   without it, as `g/.zgroup` for `/g/.zgroup`.
+    /// * A walk refuses to open some stores, such as one with a document that
+    ///   is not JSON. The other documents are still listed here.
+    /// * With no root document there is no walk. Only repairs are listed,
+    ///   for the document each array is read from
+    ///   ([`array`](Self::array)), or a group's `zarr.json`.
+    ///
+    /// Empty when no document has any of these. At most
     /// [`fieldglass_core::FINDINGS_PER_RULE`] of each rule are listed, the
     /// last counting the rest in
     /// [`Finding::unlisted`](fieldglass_core::Finding::unlisted).
@@ -475,30 +500,25 @@ impl KerchunkRefs {
         names.dedup();
         let mut found = Vec::new();
         for name in names {
-            // A v2 directory with no `.zarray` is its `.zgroup`'s, which
-            // only a v2 store reads.
-            if edition == Some(2) && !self.entries.contains_key(&join(name, V2_ARRAY_METADATA)) {
-                if !self.under_arrays.contains(name) {
-                    found.extend(self.repairs(&join(name, V2_GROUP_METADATA)));
-                }
+            if self.under_arrays.contains(name) {
                 continue;
             }
-            match self.stored(name) {
-                Ok(Some((_, Ok((_, repairs))))) => found.extend(repairs),
-                // A refusal does not hide a repair made before it.
-                Ok(Some((key, Err(_)))) => found.extend(self.repairs(&key)),
-                Ok(None) | Err(_) => {}
+            if let Some(edition) = edition {
+                let inline = |key: &str| self.inline(key);
+                found.extend(node_findings(name, edition, inline));
+            } else if let Ok(Some((picked, _))) = self.stored(name) {
+                // No root, so no walk: only the repairs to the document an
+                // array is read from. What a walk ignores is worded for a
+                // store it has opened.
+                let edition = if picked.ends_with(V3_METADATA) { 3 } else { 2 };
+                let inline = |key: &str| (key == picked).then(|| self.inline(key)).flatten();
+                let repairs = node_findings(name, edition, inline)
+                    .into_iter()
+                    .filter(|f| f.action() == ReaderAction::Repaired);
+                found.extend(repairs);
             }
         }
         fieldglass_core::capped(found)
-    }
-
-    /// What a walk repairs in the inline document under `key`.
-    fn repairs(&self, key: &str) -> Vec<fieldglass_core::Finding> {
-        self.inline(key)
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .map(|text| ArrayMetadata::stored_repairs(key, text))
-            .unwrap_or_default()
     }
 
     /// The fetch for one chunk of one array.
@@ -633,7 +653,7 @@ fn join(name: &str, key: &str) -> String {
 }
 
 /// The names of the nodes `keys` hold documents for in a store of `edition`:
-/// array documents, and under a v2 root a `.zgroup` too.
+/// array documents, and under a v2 root a `.zgroup` or `.zattrs` too.
 fn node_names<'a>(keys: impl Iterator<Item = &'a String>, edition: u8) -> Vec<&'a str> {
     keys.filter_map(|key| {
         array_name(key).or_else(|| (edition == 2).then(|| group_name(key)).flatten())
@@ -641,12 +661,17 @@ fn node_names<'a>(keys: impl Iterator<Item = &'a String>, edition: u8) -> Vec<&'
     .collect()
 }
 
-/// The directory a `.zgroup` key belongs to, or `None` if the key is not one.
+/// The directory a `.zgroup` or `.zattrs` key belongs to, or `None` if the
+/// key is neither.
 fn group_name(key: &str) -> Option<&str> {
-    if key == V2_GROUP_METADATA {
-        return Some("");
-    }
-    key.strip_suffix(V2_GROUP_METADATA)?.strip_suffix('/')
+    [V2_GROUP_METADATA, V2_ATTRIBUTES]
+        .into_iter()
+        .find_map(|document| {
+            if key == document {
+                return Some("");
+            }
+            key.strip_suffix(document)?.strip_suffix('/')
+        })
 }
 
 /// Order two names as a v3 walk meets them: level by level, and within a

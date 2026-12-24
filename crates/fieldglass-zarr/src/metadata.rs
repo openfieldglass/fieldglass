@@ -179,17 +179,6 @@ pub(crate) fn describes_an_array(document: &Value) -> bool {
     document.get("shape").is_some() || document.get("data_type").is_some()
 }
 
-/// Whether a walk reads the v3 `zarr.json` `document` as a group and says so
-/// (`zarr.metadata.node-type`): its `node_type` is neither `array` nor
-/// `group`, and its `zarr_format` is one that is read. The one test for
-/// [`ArrayMetadata::stored_repairs`] and the walk.
-pub(crate) fn untyped_node(document: &Value) -> bool {
-    !matches!(
-        document.get("node_type").and_then(Value::as_str),
-        Some("array" | "group")
-    ) && check_edition(document, 3, "zarr.json").is_ok()
-}
-
 /// A document of `edition`, read as `zarr_format` `edition` when it states
 /// none (#2291, #2338): the file name it sits under, `key`, is written by
 /// that edition alone, so the edition is not in doubt. The repair is
@@ -272,34 +261,6 @@ impl ArrayMetadata {
             Self::from_document(&doc, edition, file)?,
             repaired.into_iter().collect(),
         ))
-    }
-
-    /// The repairs a store walk lists for the array or group document stored
-    /// under `key`, whether or not the document is then read as an array. The
-    /// error of [`parse_stored`](Self::parse_stored) carries none of them,
-    /// so a caller that lists repairs reads them here for a document it
-    /// refused (#2380).
-    ///
-    /// A missing `zarr_format`, as `parse_stored` repairs it; and, for a
-    /// `zarr.json` of version 3, a `node_type` that is left out or is one v3
-    /// does not have, which a walk reads as a group (`zarr.metadata.node-type`).
-    /// For a document `parse_stored` accepts, these are the findings it
-    /// returns. Empty for text that is not JSON, and for a key whose file
-    /// name is not `.zarray`, `.zgroup` or `zarr.json`. This reads one
-    /// document: a walk reads a directory's `.zgroup` only when the directory
-    /// has no `.zarray`, which the caller decides.
-    pub fn stored_repairs(key: &str, json: &str) -> Vec<fieldglass_core::Finding> {
-        let (Ok(mut doc), Some((edition, _))) = (document(json), key_edition(key)) else {
-            return Vec::new();
-        };
-        let mut repairs: Vec<_> = stated_edition(&mut doc, edition, || key.to_string())
-            .into_iter()
-            .collect();
-        let node_type = doc.get("node_type");
-        if edition == 3 && untyped_node(&doc) {
-            repairs.push(crate::rules::read_as_group(key, node_type));
-        }
-        repairs
     }
 
     /// Read either edition, deciding from the document's own `zarr_format`.
