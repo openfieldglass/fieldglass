@@ -472,10 +472,13 @@ pub struct DatasetMeta {
     pub variables: Vec<VariableMeta>,
     /// HDF5 superblock version, when applicable. `null` for classic files.
     pub hdf5_superblock_version: Option<i32>,
-    /// NetCDF-4 datasets left out of `variables` because their HDF5 datatype is
-    /// outside the decoded subset — compound, enum, variable-length, opaque or
-    /// array (#550). Empty for a classic file and for a NetCDF-4 file every
-    /// dataset of which was described.
+    /// NetCDF-4 datasets left out of `variables`: those whose HDF5 datatype is
+    /// outside the decoded subset, such as compound, enum, variable-length,
+    /// opaque or array (#550), and those whose dataspace or datatype message
+    /// is damaged (#2331). An entry here carries no cause; the handle's
+    /// `leftOut()` lists each of these datasets with one, `unreadable_metadata`
+    /// for a damaged one. Empty for a classic file and for a NetCDF-4 file
+    /// every dataset of which was described.
     ///
     /// A variable a read cannot decode for its filter pipeline is not here:
     /// it is in `variables`, with its `unreadable` set (#2057). One that

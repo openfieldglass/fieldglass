@@ -2566,7 +2566,7 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   finding's `object`; the editor shows no findings yet, so nothing on
   screen changes. `a_stored_document_is_held_to_its_keys_edition`
   (`crates/fieldglass-zarr/src/metadata.rs`),
-  `a_document_stating_the_other_edition_is_refused_by_both_readers`
+  `with_no_root_a_document_of_the_other_edition_gives_way`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`),
   `backslash_names_are_read_with_slashes` (`crates/fieldglass-zarr/src/zip.rs`)
   and the re-recorded `zarr/` conformance cases and `schema/rules.json`
@@ -2613,10 +2613,11 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   errors for values the format does not define say so.** No sample fails
   to open this way; the damage is built by rewriting bytes, so the tests
   open the rewritten file through `Session::open`:
-  `a_dataset_header_that_fails_the_file_names_the_dataset` and
+  `a_dataset_header_that_fails_the_file_names_the_dataset` pins the error's
+  text and variable, and
   `a_dataspace_class_the_format_does_not_define_is_called_so`
-  (`crates/fieldglass/tests/dimensionless_dataspace_rank.rs`) pin the
-  exact text and the error's variable.
+  (both in `crates/fieldglass/tests/dimensionless_dataspace_rank.rs`) pins
+  the reason on the dataset left out (#2331).
 
 - **#2331, a NetCDF-4 dataset with a damaged dataspace or datatype is left
   out and the file opens.** No sample has such damage; it is built by
@@ -2963,11 +2964,11 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   to the code an error carries, which the extension does not show. Its
   `.message` now starts `parse error:` and says whether the value is
   reserved, coded missing or for local use. Two things do show, and no
-  committed fixture has either, so neither is a manual step: an HDF5 file
-  with a datatype of a reserved class (12 to 15) fails to open instead of
-  listing that dataset as one Fieldglass doesn't read, and a GRIB2
-  complex-packed field whose group splitting method is coded missing now
-  draws.
+  committed fixture has either, so neither is a manual step: an HDF5 dataset
+  with a datatype of a reserved class (12 to 15) is still listed as one
+  Fieldglass can't read, now with a reason saying the class is reserved
+  (#2331), and a GRIB2 complex-packed field whose group splitting method is
+  coded missing now draws.
   `crates/fieldglass/tests/damaged_is_decode.rs` patches one value of a
   committed GRIB1, GRIB2, Zarr or HDF5 fixture at a time and reads it
   through `Session`; the reader unit tests cover every value range.
