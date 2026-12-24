@@ -1332,7 +1332,7 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
         // the offset in the text.
         let v = self.read_nonneg().map_err(|e| match e {
             FieldglassError::Parse(detail) => {
-                FieldglassError::Parse(format!("{detail} at offset {at}"))
+                FieldglassError::Parse(format!("{detail} (at offset {at})"))
             }
             other => other,
         })?;
@@ -1698,7 +1698,7 @@ mod tests {
         let error = parse_header(b"CDF\x01\0").unwrap_err();
         assert_eq!(
             error.to_string(),
-            "parse error: truncated NetCDF header: needed 4 bytes, only 1 remains at offset 4"
+            "parse error: truncated NetCDF header: needed 4 bytes, only 1 remains (at offset 4)"
         );
         let error = parse_header(b"CDF\x01\0\0\0\0\0").unwrap_err();
         assert_eq!(

@@ -9,6 +9,7 @@
 import * as path from "path";
 import * as vscode from "vscode";
 
+import { counted } from "./counted";
 import { loadNative, nativeBinaryName, type ColormapInfo } from "./native";
 import { errorText } from "./problems";
 
@@ -153,7 +154,7 @@ export async function importColorTableFile(uri: vscode.Uri): Promise<ImportedCol
   }
   await saveImportedColorTable(entry);
   void vscode.window.showInformationMessage(
-    `Fieldglass: imported color table "${entry.label}" (${entry.slices} slices). ` +
+    `Fieldglass: imported color table "${entry.label}" (${counted(entry.slices, "slice")}). ` +
       "Pick it under Imported in a render panel's Colormap menu.",
   );
   return entry;

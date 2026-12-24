@@ -16,7 +16,14 @@ use fieldglass_core::bytes::ByteSource;
 use fieldglass_core::bytes::ObjectSource;
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 use fieldglass_core::bytes::read_head;
-#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+#[cfg(any(
+    feature = "netcdf",
+    feature = "zarr",
+    feature = "geotiff",
+    feature = "render",
+    feature = "grib1",
+    feature = "grib2"
+))]
 use fieldglass_core::error::counted;
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 use fieldglass_core::units::normalize_table_units;
@@ -4225,8 +4232,8 @@ impl Session {
             let expected = (ni as usize).saturating_mul(nj as usize);
             if raw.len() != expected {
                 return Err(Error::decode(format!(
-                    "decoded {} values for a {ni}×{nj} grid, which needs {expected}",
-                    raw.len()
+                    "decoded {} for a {ni}×{nj} grid, which needs {expected}",
+                    counted(raw.len(), "value")
                 )));
             }
             let mut field = build_field(
@@ -6486,11 +6493,16 @@ fn require_field_shape(field: &Cells<'_>) -> Result<(), Error> {
         return Ok(());
     }
     Err(Error::invalid_option(format!(
-        "a {}×{} grid has {} cells, and {} values were given",
+        "a {}×{} grid has {}, and {} {} given",
         field.ni,
         field.nj,
-        cells.map_or_else(|| "too many".to_string(), |n| n.to_string()),
-        field.values.len()
+        cells.map_or_else(|| "too many cells".to_string(), |n| counted(n, "cell")),
+        counted(field.values.len(), "value"),
+        if field.values.len() == 1 {
+            "was"
+        } else {
+            "were"
+        }
     )))
 }
 
@@ -6745,8 +6757,9 @@ fn paint_cells(
     // before this, by name; this is for a field that came any other way.
     if field.ni == 0 || field.nj == 0 {
         return Err(Error::unsupported(format!(
-            "nothing to draw: the field is {} columns by {} rows",
-            field.ni, field.nj
+            "nothing to draw: the field is {} by {}",
+            counted(field.ni, "column"),
+            counted(field.nj, "row")
         )));
     }
     let (palette, range) = build_palette(extremes, options)?;
@@ -7994,6 +8007,62 @@ fn grib2_message(
 mod tests {
     use super::*;
     use fieldglass_core::{LatLonParams, RotatedLatLonParams, projection::GridGeometry};
+
+    /// The shape refusals give each noun and verb its count's number (#2366).
+    #[test]
+    fn a_field_shape_refusal_agrees_in_number() {
+        let geometry = GridGeometry::LatLon(LatLonParams {
+            ni: 1,
+            nj: 1,
+            lat_first: 0.0,
+            lon_first: 0.0,
+            lat_last: 0.0,
+            lon_last: 0.0,
+        });
+        let georef = Georef::from_geometry(&geometry, Scan::north_down());
+        let refused = |ni, nj, values: Vec<f64>| {
+            let values = Values::F64(values);
+            let mask = vec![1; values.len()];
+            require_field_shape(&Cells {
+                values: &values,
+                mask: &mask,
+                ni,
+                nj,
+                georef: &georef,
+            })
+            .expect_err("not one value per cell")
+            .message()
+            .to_string()
+        };
+        assert_eq!(
+            refused(1, 1, vec![1.0, 2.0]),
+            "a 1×1 grid has 1 cell, and 2 values were given"
+        );
+        assert_eq!(
+            refused(2, 1, vec![1.0]),
+            "a 2×1 grid has 2 cells, and 1 value was given"
+        );
+
+        let values = Values::F64(Vec::new());
+        let empty = Cells {
+            values: &values,
+            mask: &[],
+            ni: 1,
+            nj: 0,
+            georef: &georef,
+        };
+        let error = paint_cells(
+            &empty,
+            None,
+            &PaletteOptions::default(),
+            crate::Orientation::NorthUp,
+        )
+        .expect_err("no cells");
+        assert_eq!(
+            error.message(),
+            "nothing to draw: the field is 1 column by 0 rows"
+        );
+    }
 
     /// A whole number of hectopascals reads whole, 0 Pa as `0 hPa` (#1140).
     #[cfg(feature = "grib2")]

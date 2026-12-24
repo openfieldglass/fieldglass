@@ -11,6 +11,7 @@
 // object-injection rule is off for the file.
 /* eslint-disable security/detect-object-injection */
 
+import { counted } from "../../counted";
 import type { ColorRange, ElementKey, Report } from "../../api.generated";
 import { readPageData } from "../page-data";
 import { MAP_PROJECTIONS } from "../render-panel/shared";
@@ -332,7 +333,7 @@ function showReport(m: { seq: number; message: number; subset: number; report?: 
     return;
   }
   const rows = reportRows(m.report.entries);
-  reportStatus.textContent = `${rows.filter((r) => r.kind === "element").length} entries.`;
+  reportStatus.textContent = `${counted(rows.filter((r) => r.kind === "element").length, "entry", "entries")}.`;
   for (const r of rows) {
     const tr = document.createElement("tr");
     tr.className = r.kind;
