@@ -3,7 +3,7 @@
 //!
 //! Every repair the metadata walk makes is pushed here, where it makes it, as
 //! a [`Finding`] naming its rule: a document that states no version read as
-//! the edition its file name fixes, a v2 consolidated key with a leading `/`,
+//! the edition its file name fixes, a key with a leading `/` or an empty segment,
 //! attributes that are not an object, and the rest of [`RULES`]. A store
 //! whose documents break none of them keeps nothing.
 //!
@@ -111,9 +111,11 @@ pub(crate) static CONSOLIDATED_FORMAT: Rule = Rule::new(
 /// A store key is a path from the store's root, normalized as v2 says, and
 /// names one node once.
 ///
-/// Repaired for a v2 consolidated key with a leading `/`, which is read
-/// without it (#1970). Ignored for a key that names no node once its slashes
-/// are gone, and for one that names a node an earlier key already gave.
+/// Repaired for a key with a leading `/` (#1970) or an empty segment
+/// (#2402), which is read without them; a v3 consolidated path is written
+/// with its `/`, which is no repair. Ignored for a key that names no node
+/// once its slashes are gone, and for one that names a node another key
+/// already gave.
 pub(crate) static KEY_PATH: Rule = Rule::new(
     "zarr.key.path",
     "A metadata key is a path from the store's root: normalized, with no leading / in v2, \

@@ -179,9 +179,11 @@ pub use fieldglass_core::array::{ArrayDescription, ArraySource, Group};
 #[cfg(feature = "zip")]
 pub use fieldglass_core::bytes::ByteSource;
 pub use fieldglass_core::bytes::{ByteRange, ObjectSource};
+pub use store::{
+    ConsolidatedDocuments, MAX_REGION_ELEMENTS, ZarrStore, consolidated_documents, node_findings,
+};
 #[cfg(feature = "codecs")]
 pub use store::{InnerChunkRange, ShardIndexRange};
-pub use store::{MAX_REGION_ELEMENTS, ZarrStore, node_findings};
 #[cfg(feature = "zip")]
 pub use zip::ZipObjects;
 // Re-exported so a consumer needs no direct `fieldglass-core` line in its
