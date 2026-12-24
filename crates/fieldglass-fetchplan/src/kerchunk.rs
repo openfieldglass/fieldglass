@@ -35,7 +35,6 @@
 //! have produced.
 
 use fieldglass_core::{ReaderAction, quoted};
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
@@ -44,7 +43,8 @@ use crate::error::{Dialect, FetchPlanError};
 use crate::manifest::Manifest;
 use crate::plan::{Address, Expectation, PlanItem, PlanRange};
 use fieldglass_zarr::{
-    ArrayMetadata, ConsolidatedDocuments, consolidated_documents, ignored_prefixes, node_findings,
+    ArrayMetadata, ConsolidatedDocuments, Passed, below_leaves, consolidated_documents,
+    ignored_prefixes, node_findings,
 };
 
 /// The metadata document names a Zarr v2 array is stored under.
@@ -106,6 +106,10 @@ pub struct KerchunkRefs {
     entries: BTreeMap<String, Entry>,
     /// Array documents' names that sit under an array, so name none.
     under_arrays: BTreeSet<String>,
+    /// Whether a walk reads nothing below the directory `/`, an array or a
+    /// node it cannot read, so no directory under it either (#2415). Kept
+    /// apart from `under_arrays`, where `/`'s name is the root's.
+    below_slash: bool,
     /// What a walk reads as the store's nodes, worked out on the first call
     /// that needs it, so parsing a document costs no more for it (#2402).
     walked: std::sync::OnceLock<Walked>,
@@ -130,9 +134,32 @@ struct Walked {
     /// walk reads. The node documents are these, not the inline ones, as
     /// they are to a walk.
     consolidated: Option<ConsolidatedDocuments>,
-    /// The names of nodes a walk ignores because another key names the same
-    /// node once empty segments are dropped (`/t` beside `t`).
-    ignored: BTreeSet<String>,
+    /// The prefixes (`t/`, `/t/`, `""`) of directories whose documents a
+    /// walk does not read, and why: another directory names the same node
+    /// once empty segments are dropped (`/t/` beside `t/`, #2402), or,
+    /// renamed, it is below an array (`/t/u/` beside the array `t/`, #2415).
+    passed: BTreeMap<String, Pass>,
+    /// Whether the root's documents are the ones under `/`, which a walk
+    /// reads as the root's when they hold a `.zarray` or `.zgroup` and the
+    /// root's own hold neither, or there are none of the root's own: a
+    /// `.zmetadata` listing `/.zarray` and no `.zarray` (#2415).
+    slash_root: bool,
+}
+
+/// Why a walk does not read a directory: [`Passed`], owned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pass {
+    Taken,
+    Below(String, bool),
+}
+
+impl Pass {
+    fn passed(&self) -> Passed<'_> {
+        match self {
+            Pass::Taken => Passed::Taken,
+            Pass::Below(node, unread) => Passed::Below(node, *unread),
+        }
+    }
 }
 
 /// A node document as it is held: parsed, out of consolidated metadata, or
@@ -143,11 +170,11 @@ enum Document<'a> {
 }
 
 impl Document<'_> {
-    /// The document as JSON, `None` when it is not.
-    fn value(&self) -> Option<Value> {
+    /// The document as JSON, or why it is not, in the words a walk gives.
+    fn read(&self) -> Result<Value, String> {
         match self {
-            Document::Parsed(value) => Some((*value).clone()),
-            Document::Inline(bytes) => serde_json::from_slice(bytes).ok(),
+            Document::Parsed(value) => Ok((*value).clone()),
+            Document::Inline(bytes) => serde_json::from_slice(bytes).map_err(|e| e.to_string()),
         }
     }
 }
@@ -223,9 +250,15 @@ impl KerchunkRefs {
         let mut refs = Self {
             entries,
             under_arrays: BTreeSet::new(),
+            below_slash: false,
             walked: std::sync::OnceLock::new(),
         };
         refs.under_arrays = refs.names_under_arrays();
+        // `consolidated` asked last, as in `names_under_arrays`, so the root
+        // is not parsed for this unless `/` is a leaf (#2402).
+        refs.below_slash = refs.root_edition().is_some_and(|edition| {
+            refs.leaf("/", edition).is_some() && !refs.consolidated(edition)
+        });
         Ok(refs)
     }
 
@@ -296,14 +329,30 @@ impl KerchunkRefs {
         })
     }
 
-    /// Whether a walk of a store of `edition` reads the node `name` as an
-    /// array: it has a `.zarray`, or a `zarr.json` of `node_type` `array`.
+    /// Whether a walk of a store of `edition` reads nothing below the node
+    /// `name`: it has a `.zarray`, or a `zarr.json` of `node_type` `array`,
+    /// or, below the root, one that is not JSON (#2415).
     fn is_array(&self, name: &str, edition: u8) -> bool {
         if edition == 2 {
             return self.entries.contains_key(&join(name, V2_ARRAY_METADATA));
         }
-        self.json(&join(name, V3_METADATA))
-            .is_some_and(|node| node["node_type"] == "array")
+        self.leaf(&join(name, ""), 3).is_some()
+    }
+
+    /// Whether a walk of a store of `edition` reads nothing below the
+    /// directory under `prefix`, as [`below_leaves`] takes it: `Some(false)`
+    /// for an array, `Some(true)` for a v3 node below the root whose
+    /// `zarr.json` is written inline and is not JSON.
+    fn leaf(&self, prefix: &str, edition: u8) -> Option<bool> {
+        if edition == 2 {
+            let key = format!("{prefix}{V2_ARRAY_METADATA}");
+            return self.entries.contains_key(&key).then_some(false);
+        }
+        let bytes = self.inline(&format!("{prefix}{V3_METADATA}"))?;
+        match serde_json::from_slice::<Value>(bytes) {
+            Ok(node) => (node["node_type"] == "array").then_some(false),
+            Err(_) => (!prefix.is_empty()).then_some(true),
+        }
     }
 
     /// An inline entry read as JSON.
@@ -314,7 +363,8 @@ impl KerchunkRefs {
     /// What a walk reads as the store's nodes: see [`Walked`].
     fn walked(&self) -> &Walked {
         self.walked.get_or_init(|| {
-            let consolidated = match self.root_edition() {
+            let edition = self.root_edition();
+            let consolidated = match edition {
                 Some(3) => self
                     .inline(V3_METADATA)
                     .and_then(|root| consolidated_documents(3, root)),
@@ -325,66 +375,104 @@ impl KerchunkRefs {
             };
             let mut walked = Walked {
                 consolidated,
-                ignored: BTreeSet::new(),
+                passed: BTreeMap::new(),
+                slash_root: false,
             };
-            walked.ignored = self.ignored_names(&walked);
+            if let Some(edition) = edition {
+                walked.passed = self.passed_prefixes(&walked, edition);
+                walked.slash_root = !walked.passed.contains_key("/")
+                    && !self.reaches_no("/", edition)
+                    && self
+                        .node_keys(&walked)
+                        .any(|key| dir_of(key, Some(edition)) == Some("/"));
+            }
             walked
         })
     }
 
-    /// The names of nodes a walk ignores for another that names the same
-    /// node, by [`ignored_prefixes`]. None with no root, where there is no
-    /// walk.
-    fn ignored_names(&self, walked: &Walked) -> BTreeSet<String> {
-        let Some(edition) = self.root_edition() else {
-            return BTreeSet::new();
-        };
-        let names = self.walk_names(walked, edition);
-        let prefixes: Vec<(String, bool)> = names
-            .iter()
-            .filter(|name| !self.under_arrays.contains(**name))
-            .map(|name| {
-                let node = edition == 3
-                    || [V2_ARRAY_METADATA, V2_GROUP_METADATA].iter().any(|file| {
-                        let key = join(name, file);
-                        match &walked.consolidated {
-                            Some((documents, _)) => documents.contains_key(&key),
-                            None => self.entries.contains_key(&key),
-                        }
-                    });
-                (join(name, ""), node)
-            })
+    /// The directories a walk does not read, by prefix: see
+    /// [`Walked::passed`].
+    fn passed_prefixes(&self, walked: &Walked, edition: u8) -> BTreeMap<String, Pass> {
+        let prefixes: Vec<&str> = self
+            .walk_prefixes(walked, Some(edition))
+            .into_iter()
+            .filter(|prefix| !self.reaches_no(prefix, edition))
             .collect();
-        ignored_prefixes(
-            prefixes
-                .iter()
-                .map(|(prefix, node)| (prefix.as_str(), *node)),
-        )
-        .into_iter()
-        .map(|prefix| {
-            let mut name = prefix;
-            name.pop();
-            name
-        })
-        .collect()
+        let holds = |key: String| match &walked.consolidated {
+            Some((documents, _)) => documents.contains_key(&key),
+            None => self.entries.contains_key(&key),
+        };
+        let ignored = ignored_prefixes(prefixes.iter().map(|prefix| {
+            let node = edition == 3
+                || [V2_ARRAY_METADATA, V2_GROUP_METADATA]
+                    .iter()
+                    .any(|file| holds(format!("{prefix}{file}")));
+            (*prefix, node)
+        }));
+        // Consolidated metadata says which nodes there are, so what it lists
+        // below an array stays listed (#2380).
+        let below = if self.consolidated(edition) {
+            BTreeMap::new()
+        } else {
+            below_leaves(
+                prefixes
+                    .iter()
+                    .filter(|prefix| !ignored.contains(**prefix))
+                    .map(|prefix| (*prefix, self.leaf(prefix, edition))),
+            )
+        };
+        let mut passed: BTreeMap<String, Pass> = below
+            .into_iter()
+            .map(|(prefix, (node, unread))| (prefix, Pass::Below(node, unread)))
+            .collect();
+        passed.extend(ignored.into_iter().map(|prefix| (prefix, Pass::Taken)));
+        passed
     }
 
-    /// The names of the nodes there are documents for, each once, in the
-    /// order a walk of a store of `edition` meets them: a v3 walk goes level
-    /// by level, and a v2 store or consolidated metadata is read in the
-    /// order of the names.
-    fn walk_names<'a>(&'a self, walked: &'a Walked, edition: u8) -> Vec<&'a str> {
-        let mut names = node_names(self.node_keys(walked), edition);
-        if edition == 3 && !self.consolidated(3) {
-            let mut levels: Vec<(usize, &str)> =
-                names.iter().map(|name| (depth(name), *name)).collect();
-            levels.sort_unstable_by(|a, b| walk_order(*a, *b));
-            names = levels.into_iter().map(|(_, name)| name).collect();
-        } else {
-            names.sort_unstable();
+    /// Whether a walk of a store of `edition` never reaches the directory
+    /// under `prefix`, as it is stored below an array (#2380).
+    fn reaches_no(&self, prefix: &str, edition: u8) -> bool {
+        // `/` is the root's own child, so it is below a root array. Its name
+        // is the root's, so the names below arrays cannot say so.
+        if prefix == "/" {
+            return !self.consolidated(edition) && self.is_array("", edition);
         }
-        names.dedup();
-        names
+        // And every directory under `/` is below `/`, which a walk does not
+        // descend into when it is a leaf, though it reads it as no node of
+        // its own beside the root's documents (#2415).
+        if self.below_slash && prefix.starts_with('/') {
+            return true;
+        }
+        self.under_arrays.contains(dir_name(prefix))
+    }
+
+    /// The prefixes of the directories there are node documents for, each
+    /// once, in the order a walk of a store of `edition` meets them: a v3
+    /// walk goes level by level, and a v2 store or consolidated metadata is
+    /// read in the order of the names, `""` before `/`.
+    fn walk_prefixes<'a>(&'a self, walked: &'a Walked, edition: Option<u8>) -> Vec<&'a str> {
+        let mut prefixes: Vec<&str> = self
+            .node_keys(walked)
+            .filter_map(|key| dir_of(key, edition))
+            .collect();
+        if edition == Some(3) && !self.consolidated(3) {
+            prefixes.sort_unstable_by_key(|prefix| (prefix.matches('/').count(), *prefix));
+        } else {
+            prefixes.sort_unstable_by_key(|prefix| (dir_name(prefix), *prefix));
+        }
+        prefixes.dedup();
+        prefixes
+    }
+
+    /// The prefix the documents of the node `name` are stored under: `t/`
+    /// for `t`, and for the root `""`, or `/` when a walk reads that as the
+    /// root's ([`Walked::slash_root`]).
+    fn prefix_of(&self, walked: &Walked, name: &str) -> String {
+        if name.is_empty() && walked.slash_root {
+            "/".to_string()
+        } else {
+            join(name, "")
+        }
     }
 
     /// The node document stored under `key`, as a walk reads it: from
@@ -491,6 +579,8 @@ impl KerchunkRefs {
     /// An array is a key ending in `.zarray` or `zarr.json`; the name is what
     /// precedes it. The root array of a store — metadata at `.zarray` with no
     /// prefix — comes back as the empty string, which is the name it has.
+    /// So does one at `/.zarray` when a walk reads it as the root's, as
+    /// [`array`](Self::array) says.
     /// A name under an array is left out, as [`array`](Self::array) says.
     /// When the store has consolidated metadata a walk reads, the keys are
     /// the ones it holds, as [`array`](Self::array) says, not the inline
@@ -526,7 +616,11 @@ impl KerchunkRefs {
     ///
     /// Of names that are one node once empty segments are dropped, such as
     /// `/t` beside `t`, only the one a walk reads is read; the others are
-    /// [`FetchPlanError::NoSuchArray`] (#2402).
+    /// [`FetchPlanError::NoSuchArray`] (#2402). The root's documents at `/`
+    /// (`/.zarray`) are such a name: they are the root's, read when a walk
+    /// reads them, as from a `.zmetadata` that lists `/.zarray` and no
+    /// `.zarray`, and then its chunks are under `/`, as
+    /// [`chunk_at`](Self::chunk_at) plans them (#2415).
     ///
     /// The document is held to the edition its key fixes, 2 for a `.zarray`
     /// and 3 for a `zarr.json`, through [`ArrayMetadata::parse_stored`], as
@@ -540,6 +634,11 @@ impl KerchunkRefs {
     /// the store does not reach it (#2380). With consolidated metadata
     /// (`.zmetadata`, or `consolidated_metadata` in the root `zarr.json`),
     /// which says which nodes there are, no name is left out this way.
+    /// Nor is a name read that is below an array only once its empty
+    /// segments are dropped, such as `/t/u` beside the array `t`, as a walk
+    /// ignores it (#2415). A v3 node whose `zarr.json` is written inline and
+    /// is not JSON may be an array, and is treated as one here: a walk does
+    /// not descend into it.
     pub fn array(&self, name: &str) -> Result<ArrayMetadata, FetchPlanError> {
         self.array_read(name).map(|(meta, _)| meta)
     }
@@ -582,7 +681,11 @@ impl KerchunkRefs {
     /// [`ArrayMetadata::parse_stored`] made of it. `None` when there is none.
     fn stored(&self, name: &str) -> Result<Option<Stored>, FetchPlanError> {
         let walked = self.walked();
-        if self.under_arrays.contains(name) || walked.ignored.contains(name) {
+        let prefix = self.prefix_of(walked, name);
+        let unreached = self
+            .root_edition()
+            .is_some_and(|edition| self.reaches_no(&prefix, edition));
+        if unreached || self.under_arrays.contains(name) || walked.passed.contains_key(&prefix) {
             return Ok(None);
         }
         let documents: &[&str] = match self.root_edition() {
@@ -595,7 +698,7 @@ impl KerchunkRefs {
         // with no root looks for.
         let mut gave_way = None;
         for document in documents {
-            let key = join(name, document);
+            let key = format!("{prefix}{document}");
             let (read, other) = match self.node_document(walked, &key) {
                 None => continue,
                 Some(Document::Parsed(value)) => (
@@ -630,8 +733,9 @@ impl KerchunkRefs {
     /// root with no `.zarray` beside it, that states no `zarr_format`, read
     /// as the edition its key fixes; and a v3 `zarr.json` whose `node_type`
     /// is left out or is one v3 does not have, read as a group. Ignored: a
-    /// group whose stated version is refused, and attributes (a v3
-    /// `attributes`, or a `.zattrs` under a v2 root) that are not an object.
+    /// group whose stated version is refused, or under a v2 root whose
+    /// `.zgroup` is not JSON, and attributes (a v3 `attributes`, or a
+    /// `.zattrs` under a v2 root) that are not an object or not JSON (#2415).
     /// Each names its key as its `object`. Worked out on each call by reading
     /// every such document again, so a caller that wants them more than once
     /// keeps the list.
@@ -644,6 +748,15 @@ impl KerchunkRefs {
     /// keys that name one node once those are dropped (`/t/.zarray` beside
     /// `t/.zarray`) the one a walk reads is read here, and the others are
     /// listed as ignored, not read, and not among [`arrays`](Self::arrays).
+    /// So is a key whose node is below an array once they are dropped
+    /// (`/t/u/.zarray` beside `t/.zarray`), as a walk never reads an array
+    /// below an array (#2415). A document under `/`, such as `/.zarray`,
+    /// names the root: a walk reads those as the root's only when they hold
+    /// a `.zarray` or `.zgroup` and the root's own documents hold neither,
+    /// or there are none of the root's own, and otherwise ignores them, and
+    /// so does this. Ignored, `/` is still a directory of the store: when it
+    /// holds an array, or a `zarr.json` that is not JSON, nothing under it
+    /// (`/a/.zarray`) is read, here or by a walk.
     ///
     /// Where this and a walk of the same objects differ:
     ///
@@ -656,12 +769,10 @@ impl KerchunkRefs {
     ///   the document has, `/t/0`. The name is kept because it is the prefix
     ///   [`chunk_at`](Self::chunk_at) joins a chunk's key to. A v3
     ///   consolidated path is a node's path, so `/v` there is `"v"` to both.
-    /// * A key whose directory is a single `/`, such as `/.zarray`, names
-    ///   the root here, since the name is what precedes `/.zarray`. A walk
-    ///   reads it as the root's only when the root holds nothing else, and
-    ///   otherwise ignores it with a finding, which is not listed here.
-    /// * A walk refuses to open some stores, such as one with a document that
-    ///   is not JSON. The other documents are still listed here.
+    /// * A walk refuses to open some stores, such as one whose root document
+    ///   is not JSON. The other documents are still listed here. A document
+    ///   below the root that is not JSON is the node's to answer for, to both
+    ///   (#2415).
     /// * With no root document there is no walk. Only repairs are listed,
     ///   for the document each array is read from
     ///   ([`array`](Self::array)), or a group's `zarr.json`.
@@ -673,7 +784,6 @@ impl KerchunkRefs {
     pub fn findings(&self) -> Vec<fieldglass_core::Finding> {
         let edition = self.root_edition();
         let walked = self.walked();
-        let names = self.walk_names(walked, edition.unwrap_or_default());
         let mut found = Vec::new();
         // What a walk says of the consolidated metadata itself comes first,
         // after only a v3 root's own findings.
@@ -683,24 +793,25 @@ impl KerchunkRefs {
         {
             found.extend(listed.iter().cloned());
         }
-        for name in names {
-            if self.under_arrays.contains(name) {
-                continue;
-            }
+        for prefix in self.walk_prefixes(walked, edition) {
+            let name = dir_name(prefix);
             if let Some(edition) = edition {
+                if self.reaches_no(prefix, edition) {
+                    continue;
+                }
                 // A directory with a `.zarray` is that array's even when the
                 // document is in an object, and its `.zgroup` is not read.
-                let array = join(name, V2_ARRAY_METADATA);
+                let array = format!("{prefix}{V2_ARRAY_METADATA}");
                 let fetched = walked.consolidated.is_none()
                     && self.entries.contains_key(&array)
                     && self.inline(&array).is_none();
-                let ignored = walked.ignored.contains(name);
-                found.extend(node_findings(name, edition, ignored, |key| {
+                let passed = walked.passed.get(prefix).map_or(Passed::Read, Pass::passed);
+                found.extend(node_findings(prefix, edition, passed, |key| {
                     let hidden = fetched && key.ends_with(V2_GROUP_METADATA);
                     let document = self.node_document(walked, key).filter(|_| !hidden)?;
-                    Some(document.value())
+                    Some(document.read())
                 }));
-                if name.is_empty()
+                if prefix.is_empty()
                     && let Some(listed) = listed.take()
                 {
                     found.extend(listed.iter().cloned());
@@ -712,9 +823,9 @@ impl KerchunkRefs {
                 let edition = if picked.ends_with(V3_METADATA) { 3 } else { 2 };
                 let only = |key: &str| {
                     let bytes = self.inline(key).filter(|_| key == picked)?;
-                    Some(serde_json::from_slice(bytes).ok())
+                    Some(serde_json::from_slice(bytes).map_err(|e| e.to_string()))
                 };
-                let repairs = node_findings(name, edition, false, only)
+                let repairs = node_findings(prefix, edition, Passed::Read, only)
                     .into_iter()
                     .filter(|f| f.action() == ReaderAction::Repaired);
                 found.extend(repairs);
@@ -743,12 +854,23 @@ impl KerchunkRefs {
             .grid()
             .chunk_key(index, meta.key_encoding(), meta.separator())?;
         Ok(self.fetch(
-            &join(array, &key),
+            &format!("{}{key}", self.chunk_prefix(array)),
             Address::Chunk {
                 array: array.to_string(),
                 index: index.to_vec(),
             },
         ))
+    }
+
+    /// The prefix the chunks of `array` are stored under: its name and a
+    /// `/`, or for the root, what [`prefix_of`](Self::prefix_of) says.
+    /// Asked of a named array, nothing is worked out for it.
+    fn chunk_prefix(&self, array: &str) -> String {
+        if array.is_empty() {
+            self.prefix_of(self.walked(), array)
+        } else {
+            join(array, "")
+        }
     }
 
     /// The fetches for every chunk a region of an array touches, in row-major
@@ -786,14 +908,15 @@ impl Manifest for KerchunkRefs {
             .into_iter()
             .filter_map(|name| self.array(&name).ok().map(|meta| (name, meta)))
             .collect();
+        let root = &self.chunk_prefix("");
         let mut chunks = Vec::new();
         let mut others = Vec::new();
         for (key, entry) in &self.entries {
             if matches!(entry, Entry::Inline(_)) {
                 continue;
             }
-            let address =
-                chunk_address(&arrays, key).unwrap_or_else(|| Address::Key { key: key.clone() });
+            let address = chunk_address(&arrays, key, root)
+                .unwrap_or_else(|| Address::Key { key: key.clone() });
             let Some(item) = self.fetch(key, address) else {
                 continue;
             };
@@ -816,12 +939,12 @@ impl Manifest for KerchunkRefs {
 /// unnamed root owns only what no named array does. The rest of the key is
 /// read with that array's own encoding and accepted only if the grid spells it
 /// back exactly — which also refuses an index off the grid.
-fn chunk_address(arrays: &[(String, ArrayMetadata)], key: &str) -> Option<Address> {
+fn chunk_address(arrays: &[(String, ArrayMetadata)], key: &str, root: &str) -> Option<Address> {
     let (name, meta, rest) = arrays
         .iter()
         .filter_map(|(name, meta)| {
             let rest = if name.is_empty() {
-                Some(key)
+                key.strip_prefix(root)
             } else {
                 key.strip_prefix(name.as_str())
                     .and_then(|rest| rest.strip_prefix('/'))
@@ -855,6 +978,27 @@ fn join(name: &str, key: &str) -> String {
     }
 }
 
+/// The prefix of the directory the node document `key` sits in, in a store
+/// of `edition` (`None` for no root, where only array documents are read):
+/// `t/` for `t/.zarray`, `/` for `/.zarray`, and `""` for the root's own.
+fn dir_of(key: &str, edition: Option<u8>) -> Option<&str> {
+    let files: &[&str] = match edition {
+        Some(2) => &[V2_ARRAY_METADATA, V2_GROUP_METADATA, V2_ATTRIBUTES],
+        Some(_) => &[V3_METADATA],
+        None => &[V2_ARRAY_METADATA, V3_METADATA],
+    };
+    files.iter().find_map(|file| {
+        let prefix = key.strip_suffix(file)?;
+        (prefix.is_empty() || prefix.ends_with('/')).then_some(prefix)
+    })
+}
+
+/// The name of the node in the directory under `prefix`, as this reads
+/// it: the prefix without its last `/`, keeping any other empty segment.
+fn dir_name(prefix: &str) -> &str {
+    prefix.strip_suffix('/').unwrap_or(prefix)
+}
+
 /// The names of the nodes `keys` hold documents for in a store of `edition`:
 /// array documents, and under a v2 root a `.zgroup` or `.zattrs` too.
 fn node_names<'a>(keys: impl Iterator<Item = &'a String>, edition: u8) -> Vec<&'a str> {
@@ -875,27 +1019,6 @@ fn group_name(key: &str) -> Option<&str> {
             }
             key.strip_suffix(document)?.strip_suffix('/')
         })
-}
-
-/// Order two names as a v3 walk meets them: level by level, and within a
-/// level as their `name/` directories sort. `depth` is [`depth`] of each.
-fn walk_order((a_depth, a): (usize, &str), (b_depth, b): (usize, &str)) -> Ordering {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    let shared = a.len().min(b.len());
-    let next = |name: &[u8]| name.get(shared).copied().unwrap_or(b'/');
-    a_depth
-        .cmp(&b_depth)
-        .then_with(|| a[..shared].cmp(&b[..shared]))
-        .then_with(|| next(a).cmp(&next(b)))
-}
-
-/// How many directories down the node `name` is; the root's is 0.
-fn depth(name: &str) -> usize {
-    if name.is_empty() {
-        0
-    } else {
-        name.matches('/').count() + 1
-    }
 }
 
 /// Whether the node `name` is below `parent` in the hierarchy.
