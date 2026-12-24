@@ -2574,6 +2574,10 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   malformed reference documents. `both_readers_agree_on_each_arrays_document`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) reads each
   case through both.
+- **#2387, its group and attributes findings.** Rust API only, on the same
+  documents. `both_readers_list_a_refused_group`,
+  `both_readers_list_attributes_that_are_not_an_object` and
+  `where_the_readers_differ`, in the same file, cover it.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale
