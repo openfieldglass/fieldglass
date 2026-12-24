@@ -153,6 +153,13 @@ pub struct Hdf5Probe {
     /// relative to: the size of the userblock before it, 0 when there is none
     /// (#936).
     pub(crate) base_address: u64,
+    /// Whether the superblock may locate an extension: false only when the
+    /// probe read a version-2 or -3 superblock's extension address and found
+    /// it undefined, so a listing learns that the file has no shared message
+    /// table at no cost of a request (#2331). A `bool`, which fits the
+    /// padding after the size bytes, so the probe a reader holds inline does
+    /// not grow. See [`Hdf5Probe::may_have_extension`].
+    extension_stated: bool,
     /// Per-file traversal memo. Not part of the probe's identity.
     cache: cache::Hdf5Cache,
 }
@@ -197,8 +204,22 @@ impl Hdf5Probe {
             offset_size,
             length_size,
             base_address: 0,
+            extension_stated: true,
             cache: cache::Hdf5Cache::default(),
         }
+    }
+
+    /// Whether the superblock may locate an extension, as the probe's own
+    /// read of it showed: false for a version-0 or -1 superblock, and for a
+    /// version-2 or -3 one whose extension address is undefined. True when
+    /// the probe could not tell, so [`superblock_extension`] reads the field.
+    ///
+    /// Only the listing's up-front read of the shared message table asks
+    /// (#2331). [`superblock_extension`] still reads the field for the
+    /// B-tree K values and the lazy table read, so their requests are the
+    /// ones docs/performance.md records.
+    pub(crate) fn may_have_extension(&self) -> bool {
+        self.extension_stated
     }
 
     /// `file` as the traversal reads it: from [`base_address`](Self::base_address)
@@ -252,6 +273,7 @@ impl Clone for Hdf5Probe {
     fn clone(&self) -> Self {
         Self {
             base_address: self.base_address,
+            extension_stated: self.extension_stated,
             ..Self::new(self.superblock_version, self.offset_size, self.length_size)
         }
     }
@@ -263,6 +285,7 @@ impl PartialEq for Hdf5Probe {
             && self.offset_size == other.offset_size
             && self.length_size == other.length_size
             && self.base_address == other.base_address
+            && self.extension_stated == other.extension_stated
     }
 }
 
@@ -275,6 +298,7 @@ impl std::fmt::Debug for Hdf5Probe {
             .field("offset_size", &self.offset_size)
             .field("length_size", &self.length_size)
             .field("base_address", &self.base_address)
+            .field("extension_stated", &self.extension_stated)
             .finish()
     }
 }
@@ -400,9 +424,12 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
     //
     // We report sizes by branching on version.
     // The one bounded, plan-ahead read in the whole HDF5 path: the fields below
-    // are all within 16 bytes of the signature, whatever the version.
+    // are all within 16 bytes of the signature, whatever the version. It asks
+    // for 28, which also covers a version-2 or -3 superblock's extension
+    // address at 8-byte offsets, so learning that a file has no extension
+    // costs no request of its own (#2331).
     let need = off + 16;
-    let block = read_head(source, off, 16)?;
+    let block = read_head(source, off, 28)?;
     if block.len() < 16 {
         return Err(FieldglassError::Parse(format!(
             "HDF5 superblock truncated: need at least {need} bytes, have {}",
@@ -438,7 +465,29 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
     // the specification constrains the two to be equal.
     Ok(Hdf5Probe {
         base_address: off,
+        extension_stated: extension_stated(&block, version, offset_size),
         ..Hdf5Probe::new(version, offset_size, length_size)
+    })
+}
+
+/// Whether the superblock in `block`, read from its signature on, may locate an
+/// extension: false only when it is version 2 or 3 and `block` holds its
+/// extension address, which is undefined. A width the reader does not take, or
+/// a block too short to hold the field, answers true, so
+/// [`superblock_extension`] reads the field and reports what it finds.
+fn extension_stated(block: &[u8], version: u8, offset_size: u8) -> bool {
+    if !matches!(version, 2 | 3) {
+        return false;
+    }
+    let o = usize::from(offset_size);
+    if o == 0 || o > 8 {
+        return true;
+    }
+    let Some(field) = block.get(12 + o..12 + 2 * o) else {
+        return true;
+    };
+    object_header::read_uint_le(field, 0, o).map_or(true, |at| {
+        !object_header::is_undefined_address(at, offset_size)
     })
 }
 
@@ -752,6 +801,24 @@ mod tests {
         assert_eq!(p.superblock_version, 0);
         assert_eq!(p.offset_size, 8);
         assert_eq!(p.length_size, 8);
+    }
+
+    /// The probe learns from its own read whether a version-2 or -3
+    /// superblock locates an extension, so a listing need not ask (#2331).
+    #[test]
+    fn the_probe_knows_whether_the_superblock_locates_an_extension() {
+        let v2 = |extension: u64| {
+            let mut bytes = synth(2, false);
+            bytes.resize(12, 0);
+            bytes.extend_from_slice(&0u64.to_le_bytes()); // base address
+            bytes.extend_from_slice(&extension.to_le_bytes());
+            bytes
+        };
+        assert!(!probe(&v2(u64::MAX)).unwrap().may_have_extension());
+        assert!(probe(&v2(0x30)).unwrap().may_have_extension());
+        // Too short to hold the field: the probe cannot tell, and says it may.
+        assert!(probe(&synth(2, false)).unwrap().may_have_extension());
+        assert!(!probe(&synth(0, true)).unwrap().may_have_extension());
     }
 
     #[test]

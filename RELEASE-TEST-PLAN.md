@@ -2498,7 +2498,8 @@ builds one; any file whose rows all say "Can't be drawn" will do).
 - **#2336, the skipped bytes' finding names the section 0s among them, and
   a refusal of an unknown file says where detection stopped.** The
   extension doesn't show findings yet. Where it shows `open`'s refusal of a
-  file, the text now ends with the reason; nothing else on screen changes.
+  file, the text ends with the reason when there is more to say than that no
+  container matches (#2384); nothing else on screen changes.
   `a_section_0_detection_passed_over_is_named_by_open_and_validate` and
   `many_section_0s_passed_over_are_counted_past_the_first_three`
   (`crates/fieldglass/tests/bulletin_leading_bytes.rs`) check the repair's
@@ -2574,6 +2575,10 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   malformed reference documents. `both_readers_agree_on_each_arrays_document`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) reads each
   case through both.
+- **#2387, its group and attributes findings.** Rust API only, on the same
+  documents. `both_readers_list_a_refused_group`,
+  `both_readers_list_attributes_that_are_not_an_object` and
+  `where_the_readers_differ`, in the same file, cover it.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale
@@ -2595,8 +2600,8 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   and the damage is built by rewriting one byte range. What the editor shows
   is what `Session` returns. `crates/fieldglass/tests/dimensionless_dataspace_rank.rs`
   rewrites `hdf5_no_userblock_earliest.h5` and opens it through
-  `Session::open`: the file fails with `decode` for a dataset's or a
-  scale's dataspace, a damaged `DIMENSION_LIST` dataspace leaves `v` on
+  `Session::open`: a dataset's or a scale's dataspace leaves it out as
+  unreadable metadata (#2331), a damaged `DIMENSION_LIST` dataspace leaves `v` on
   anonymous axes with the damaged-list note, and a damaged attribute
   dataspace names the attribute in `v`'s note. The decoder's rule is
   `a_scalar_or_null_dataspace_that_states_a_rank_is_damage`
@@ -2612,6 +2617,17 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `a_dataspace_class_the_format_does_not_define_is_called_so`
   (`crates/fieldglass/tests/dimensionless_dataspace_rank.rs`) pin the
   exact text and the error's variable.
+
+- **#2331, a NetCDF-4 dataset with a damaged dataspace or datatype is left
+  out and the file opens.** No sample has such damage; it is built by
+  rewriting bytes of `hdf5_no_userblock_earliest.h5`. What the editor shows
+  is what `Session` returns: the dataset under the variables Fieldglass
+  can't read, as a Zarr array whose metadata doesn't parse already is.
+  `crates/fieldglass/tests/damaged_dataset_header.rs` opens each rewritten
+  file through `Session::open`: eight kinds of damage to `v`'s dataspace or
+  datatype leave `v` out with the reason, a damaged scale `y` leaves `v` on
+  anonymous axes with the damaged-list note, and four kinds of damage to an
+  attribute's message, datatype or value name it in `v`'s note.
 
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension

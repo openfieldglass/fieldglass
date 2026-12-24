@@ -77,8 +77,7 @@ use serde_json::{Map, Value};
 
 use crate::dtype::{DType, ScalarKind};
 use crate::metadata::{
-    ArrayMetadata, check_edition, describes_an_array, stated_edition, stated_version,
-    untyped_array, untyped_node,
+    ArrayMetadata, check_edition, describes_an_array, stated_edition, stated_version, untyped_array,
 };
 use crate::rules::{ATTRIBUTES, CONSOLIDATED_FORMAT, EDITION_LIMIT, Found, KEY_PATH, ZARR_FORMAT};
 use fieldglass_core::ReaderAction;
@@ -396,6 +395,45 @@ impl<O: ObjectSource> ZarrStore<O> {
     }
 }
 
+/// Not advertised API: shared with fieldglass-fetchplan.
+///
+/// What a walk says of the node in the directory `dir`, read as edition
+/// `zarr_format` (2 or 3), from the documents `document` returns by store
+/// key: the directory's `zarr.json`, or its `.zgroup`, `.zarray` and
+/// `.zattrs`. `dir` is `""` at the root. A document that is not JSON is
+/// passed over.
+#[doc(hidden)]
+pub fn node_findings<'a>(
+    dir: &str,
+    zarr_format: u8,
+    document: impl Fn(&str) -> Option<&'a [u8]>,
+) -> Vec<fieldglass_core::Finding> {
+    let key = |file: &str| {
+        if dir.is_empty() {
+            file.to_string()
+        } else {
+            format!("{dir}/{file}")
+        }
+    };
+    let read = |file: &str| -> Option<Value> { serde_json::from_slice(document(&key(file))?).ok() };
+    let mut found = Found::default();
+    match zarr_format {
+        2 => {
+            let [zgroup, zarray, zattrs] = V2_DOCS.map(read);
+            v2_dir_node(dir, zgroup, zarray, zattrs.as_ref(), &mut found);
+        }
+        3 => {
+            if let Some(stored) = read("zarr.json") {
+                let key = || key("zarr.json");
+                let stored = stated_v3(stored, key, &mut found);
+                v3_node(stored, key, &mut found);
+            }
+        }
+        _ => {}
+    }
+    found.findings()
+}
+
 /// The keys `covering`'s chunks are stored under, from the store's root.
 ///
 /// The one spelling both [`ZarrStore::chunk_keys`] and the region read use, so
@@ -629,7 +667,7 @@ fn v3_node(document: Value, key: impl Fn() -> String, found: &mut Found) -> Node
         // a valid document. Reading it as an empty group lists the arrays
         // under it rather than refusing them for their parent's sake, and
         // the finding says so (#2338).
-        if untyped_node(&document) {
+        if !matches!(node_type.and_then(Value::as_str), Some("group")) {
             found.push(crate::rules::read_as_group(&key(), node_type));
             // Read as a group, an array's description would be lost without
             // a word in a list a host shows today, so it is left out too.
@@ -965,6 +1003,40 @@ fn v2_slot(file: &str) -> usize {
     }
 }
 
+/// The node of one v2 directory, from the documents it holds, with what a
+/// walk says of them pushed to `found`.
+fn v2_dir_node(
+    dir: &str,
+    mut zgroup: Option<Value>,
+    mut zarray: Option<Value>,
+    zattrs: Option<&Value>,
+    found: &mut Found,
+) -> Node {
+    // The document that makes the node, `.zarray` before `.zgroup`, states
+    // the edition (#2291). One that states none is read as 2, which its
+    // file name fixes, and the finding says so (#2338).
+    let stating = match (&mut zarray, &mut zgroup) {
+        (Some(zarray), _) => Some((zarray, ".zarray")),
+        (None, Some(zgroup)) => Some((zgroup, ".zgroup")),
+        (None, None) => None,
+    };
+    if let Some((document, file)) = stating
+        && let Some(finding) = stated_edition(document, 2, || key_in(dir, file))
+    {
+        found.push(finding);
+    }
+    // A group's `.zgroup` is held to it as an array's `.zarray` is. The
+    // root's is read as any group's (#2338).
+    let refused = match (&zgroup, &zarray) {
+        (Some(zgroup), None) => check_edition(zgroup, 2, ".zgroup").err(),
+        _ => None,
+    };
+    match refused {
+        Some(why) => refused_group(&why, &key_in(dir, ".zgroup"), found),
+        None => v2_node(dir, zarray, zattrs, found),
+    }
+}
+
 /// The three documents of each v2 directory, gathered from `(key, document)`
 /// pairs.
 ///
@@ -994,30 +1066,8 @@ fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>, mut found: Fo
         }
     }
     let mut nodes = BTreeMap::new();
-    for (dir, [mut zgroup, mut zarray, zattrs]) in dirs {
-        // The document that makes the node, `.zarray` before `.zgroup`, states
-        // the edition (#2291). One that states none is read as 2, which its
-        // file name fixes, and the finding says so (#2338).
-        let stating = match (&mut zarray, &mut zgroup) {
-            (Some(zarray), _) => Some((zarray, ".zarray")),
-            (None, Some(zgroup)) => Some((zgroup, ".zgroup")),
-            (None, None) => None,
-        };
-        if let Some((document, file)) = stating
-            && let Some(finding) = stated_edition(document, 2, || key_in(&dir, file))
-        {
-            found.push(finding);
-        }
-        // A group's `.zgroup` is held to it as an array's `.zarray` is. The
-        // root's is read as any group's (#2338).
-        let refused = match (&zgroup, &zarray) {
-            (Some(zgroup), None) => check_edition(zgroup, 2, ".zgroup").err(),
-            _ => None,
-        };
-        let node = match refused {
-            Some(why) => refused_group(&why, &key_in(&dir, ".zgroup"), &mut found),
-            None => v2_node(&dir, zarray, zattrs.as_ref(), &mut found),
-        };
+    for (dir, [zgroup, zarray, zattrs]) in dirs {
+        let node = v2_dir_node(&dir, zgroup, zarray, zattrs.as_ref(), &mut found);
         nodes.insert(dir, node);
     }
     Walked { nodes, found }
@@ -2363,5 +2413,20 @@ mod tests {
         assert!(element_count(&[1 << 14, 1 << 14]).is_err());
         assert!(element_count(&[u64::MAX, 2]).is_err());
         assert_eq!(element_count(&[]).unwrap(), 1);
+    }
+
+    /// [`node_findings`] passes over what it cannot read, and reads only the
+    /// two editions.
+    #[test]
+    fn node_findings_passes_over_what_it_cannot_read() {
+        let count = |edition, body: &'static str| {
+            node_findings("g", edition, |key| {
+                (key == "g/zarr.json" || key == "g/.zgroup").then_some(body.as_bytes())
+            })
+            .len()
+        };
+        assert_eq!((count(3, "{}"), count(2, "{}")), (2, 1));
+        assert_eq!((count(3, "not JSON"), count(2, "not JSON")), (0, 0));
+        assert_eq!((count(1, "{}"), count(4, "{}")), (0, 0));
     }
 }
