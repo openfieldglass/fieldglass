@@ -3322,9 +3322,16 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   #2376, neither host shows the rule of a refusal or has a findings panel,
   so there is nothing to see.
   `a_fault_in_a_field_cites_the_rule_it_breaks_at_any_ifd`,
-  `an_entry_count_over_the_cap_cites_the_chain_rule` and
+  `an_entry_count_over_the_cap_cites_the_reader_limit_at_its_ifd` and
   `the_problem_that_ended_the_chain_is_kept_past_the_cap_of_its_rule`
   (`crates/fieldglass-geotiff/tests/malformed.rs`) cover it.
+
+- **#2407, a bad TIFF directory offset is placed where it is written.** No
+  host shows a finding's location yet; only the refusal's words change, and
+  the tests read them. `a_first_ifd_offset_past_the_end_is_at_the_header_field`,
+  `a_next_ifd_offset_past_the_end_is_at_its_field` and the tests beside them
+  (`crates/fieldglass-geotiff/tests/malformed.rs`) assert each location and
+  message.
 
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of

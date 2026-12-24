@@ -29,9 +29,9 @@ use crate::tag;
 /// ([`Action::ChainEnded`]).
 pub(crate) const MAX_IFDS: usize = 65_536;
 
-/// The most entries one BigTIFF IFD may hold. Classic TIFF stores the count in
-/// 16 bits, so this is its natural limit too; libtiff refuses a larger BigTIFF
-/// count the same way.
+/// The most entries this reader reads of one IFD. Classic TIFF stores the count
+/// in 16 bits, so this is its own limit; BigTIFF sets none, and libtiff refuses
+/// a larger count too.
 pub(crate) const MAX_ENTRIES: u64 = 65_535;
 
 /// Bytes the whole walk may read beyond twice the file's size.
@@ -95,8 +95,8 @@ fn parse_error(message: String) -> FieldglassError {
 /// this crate's: each IFD counts as a message, by its index in the chain
 /// (an IFD is one raster, as a GRIB message is), and the byte offset is
 /// where that IFD starts. The section and template stay empty; a section
-/// number is a `u8` and a chain may hold 65,536 IFDs. The header is byte 0
-/// of no message.
+/// number is a `u8` and a chain may hold 65,536 IFDs. The header is in no
+/// message: byte 0, or its first-IFD offset field when that is at fault.
 pub(crate) fn ifd_location(index: usize, offset: u64) -> FieldglassErrorLocation {
     FieldglassErrorLocation::message(index).at_offset(offset)
 }
@@ -104,6 +104,16 @@ pub(crate) fn ifd_location(index: usize, offset: u64) -> FieldglassErrorLocation
 /// The header, for an error in it.
 fn header_location() -> FieldglassErrorLocation {
     FieldglassErrorLocation::default().at_offset(0)
+}
+
+/// The header's first-IFD offset field, for a fault in the offset it holds
+/// (ADR-0022: the first byte the check is about).
+fn first_ifd_field_location(variant: TiffVariant) -> FieldglassErrorLocation {
+    let at = match variant {
+        TiffVariant::Classic => 4,
+        TiffVariant::BigTiff => 8,
+    };
+    FieldglassErrorLocation::default().at_offset(at)
 }
 
 /// Reads numbers in the file's byte order.
@@ -220,11 +230,16 @@ pub(crate) fn read_header<S: ByteSource + ?Sized>(source: &S) -> Result<Header, 
 /// fault would end the chain under at a later IFD: [`problem::IFD_CHAIN`] for
 /// an offset that leads to no IFD, else the rule of the field at fault
 /// ([`problem::REQUIRED_FIELDS`], [`problem::ENTRY_VALUE`] or
-/// [`problem::BYTE_COUNTS`]). After it, a next offset
-/// that leads nowhere readable ends the chain at the IFD that holds it, with
-/// a [`Problem`] saying why, as GDAL's scan stops there: an IFD that can't be
-/// read, one already read (a loop), or one past [`MAX_IFDS`]. The read budget,
-/// too many blocks and a failing source are refused wherever they happen.
+/// [`problem::BYTE_COUNTS`]), or [`problem::ENTRY_LIMIT`] past
+/// [`MAX_ENTRIES`]. After it, the chain ends at the last IFD read, with a
+/// [`Problem`] saying why, as GDAL's scan stops there: at a next offset that
+/// leads to no IFD, to one already read (a loop) or to one past [`MAX_IFDS`],
+/// or to an IFD that can't be read. The read budget, too many blocks and a
+/// failing source are refused wherever they happen.
+///
+/// Where each is placed: a fault of the offset ([`Stop::Pointer`]) at the field
+/// that holds it, in the header or in the IFD before; a fault of the IFD
+/// itself ([`Stop::Malformed`]) at that IFD.
 ///
 /// The problems are kept as [`Kept`] keeps them: at most
 /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a rule, the
@@ -237,7 +252,7 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
         return Err(parse_error(
             "the header's first IFD offset is 0, so the file holds no image".to_owned(),
         )
-        .at(header_location())
+        .at(first_ifd_field_location(header.variant))
         .citing(&problem::IFD_CHAIN));
     }
     let mut ifds: Vec<Ifd> = Vec::new();
@@ -245,6 +260,9 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
     let mut seen = BTreeSet::new();
     let budget = Budget::for_size(source.size());
     let mut next = header.first_ifd;
+    // Where the last IFD read keeps `next`, and how long that field is.
+    let shape = Shape::of(header.variant);
+    let mut next_field = (0, 0);
     while next != 0 {
         // Neither can stop the first IFD: `seen` is empty and `MAX_IFDS` is
         // not 0, so there is always a last IFD to end the chain at.
@@ -252,10 +270,13 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
         let why = if ifds.len() == MAX_IFDS {
             limit = true;
             Some(format!(
-                "it would be IFD {MAX_IFDS}, past the {MAX_IFDS} one chain may hold"
+                "the IFD at byte {next} would be IFD {MAX_IFDS}, past the {MAX_IFDS} one \
+                 chain may hold"
             ))
         } else if !seen.insert(next) {
-            Some("that IFD was already read, so the chain would loop forever".to_owned())
+            Some(format!(
+                "the IFD at byte {next} was already read, so the chain would loop forever"
+            ))
         } else {
             None
         };
@@ -266,47 +287,69 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
                 } else {
                     &problem::IFD_CHAIN
                 };
-                Err(Stop::Malformed(rule, why))
+                Err(Stop::Pointer(rule, why))
             }
             None => read_ifd(source, header, &budget, ifds.len(), next, &mut problems),
         };
         let here = ifd_location(ifds.len(), next);
-        match outcome {
+        let (rule, message, pointer) = match outcome {
             Ok(ifd) => {
+                let entries = ifd.entries().len() as u64;
+                next_field = (next + shape.count + entries * shape.entry, shape.next as u8);
                 next = ifd.next_offset;
                 ifds.push(ifd);
+                continue;
             }
             Err(Stop::Fatal(err)) => return Err(err.at(here)),
-            Err(Stop::Malformed(rule, message)) => match ifds.last() {
-                // The fault that would end the chain at a later IFD, so the
-                // same rule (#2376, #2391).
-                None => return Err(parse_error(message).at(here).citing(rule)),
-                Some(last) => {
-                    problems.offer(rule, Action::ChainEnded, || Problem {
-                        ifd: last.index,
-                        offset: last.offset,
-                        tag: None,
-                        action: Action::ChainEnded,
-                        rule,
-                        entry: None,
-                        values: None,
-                        message: format!(
-                            "its next IFD offset, {next}, leads to no IFD this reader can \
-                             read, so the chain ends here: {message}"
-                        ),
-                    });
-                    break;
-                }
-            },
-        }
+            Err(Stop::Pointer(rule, message)) => (rule, message, true),
+            Err(Stop::Malformed(rule, message)) => (rule, message, false),
+        };
+        // A fault that would end the chain at a later IFD refuses the first,
+        // under the same rule (#2376, #2391).
+        let Some(last) = ifds.last() else {
+            let location = if pointer {
+                first_ifd_field_location(header.variant)
+            } else {
+                here
+            };
+            return Err(parse_error(message).at(location).citing(rule));
+        };
+        let index = ifds.len();
+        problems.offer(rule, Action::ChainEnded, || {
+            let (ifd, offset, field, message) = if pointer {
+                let message = format!(
+                    "its next IFD offset, {next}, leads to no IFD this reader can read, so the \
+                     chain ends here: {message}"
+                );
+                (last.index, last.offset, Some(next_field), message)
+            } else {
+                let message =
+                    format!("this IFD can't be read, so the chain ends before it: {message}");
+                (index, next, None, message)
+            };
+            Problem {
+                ifd,
+                offset,
+                tag: None,
+                action: Action::ChainEnded,
+                rule,
+                field,
+                values: None,
+                message,
+            }
+        });
+        break;
     }
     Ok((ifds, problems))
 }
 
 /// Why an IFD was not read.
 enum Stop {
-    /// The IFD itself is wrong, breaking this rule. Refused for the first
-    /// IFD; for a later one, the chain ends before it.
+    /// The offset leads to no IFD this reader follows, breaking this rule.
+    /// Refused for the first IFD; for a later one, the chain ends before it.
+    Pointer(&'static Rule, String),
+    /// The IFD the offset leads to is wrong, breaking this rule. Refused or
+    /// ending the chain, as [`Stop::Pointer`].
     Malformed(&'static Rule, String),
     /// Refused wherever it happens: the source failed, or a limit on work or
     /// memory was reached.
@@ -384,17 +427,25 @@ fn read_ifd<S: ByteSource + ?Sized>(
     let e = Endian(header.order);
     let shape = Shape::of(header.variant);
 
+    // What a refusal calls this IFD.
+    let subject = || match index {
+        0 => "the first IFD".to_owned(),
+        _ => format!("IFD {index}"),
+    };
+    let nowhere = |why: String| Stop::Pointer(&problem::IFD_CHAIN, why);
+
     if at < shape.header {
-        return Err(Stop::Malformed(
-            &problem::IFD_CHAIN,
-            format!("starts inside the {}-byte header", shape.header),
-        ));
+        return Err(nowhere(format!(
+            "{} starts inside the {}-byte header",
+            subject(),
+            shape.header
+        )));
     }
     let count_range = inside(at, shape.count, size).ok_or_else(|| {
-        Stop::Malformed(
-            &problem::IFD_CHAIN,
-            format!("starts past the end of the {size}-byte file"),
-        )
+        nowhere(format!(
+            "{} starts past the end of the {size}-byte file",
+            subject()
+        ))
     })?;
     budget.spend(count_range.len, size)?;
     let count_bytes = fetch(source, count_range)?;
@@ -402,22 +453,32 @@ fn read_ifd<S: ByteSource + ?Sized>(
         TiffVariant::Classic => u64::from(e.u16(&count_bytes)),
         TiffVariant::BigTiff => e.u64(&count_bytes),
     };
+    // TIFF 6.0 Section 2: an IFD has at least one entry.
+    if count == 0 {
+        return Err(nowhere(format!("{} has no entries", subject())));
+    }
+    // Before the reader's own limit: a count whose entries the file can't hold
+    // is the file's fault, whatever the limit.
+    let body = count
+        .checked_mul(shape.entry)
+        .and_then(|n| n.checked_add(shape.next))
+        .and_then(|len| inside(count_range.start + shape.count, len, size));
+    let Some(body_range) = body else {
+        return Err(nowhere(format!(
+            "{}'s {count} {} and the next-IFD offset run past the end of the {size}-byte file",
+            subject(),
+            if count == 1 { "entry" } else { "entries" }
+        )));
+    };
     if count > MAX_ENTRIES {
         return Err(Stop::Malformed(
-            &problem::IFD_CHAIN,
-            format!("claims {count} entries, more than the {MAX_ENTRIES} an IFD may hold"),
+            &problem::ENTRY_LIMIT,
+            format!(
+                "{} has {count} entries, more than the {MAX_ENTRIES} this reader reads in one IFD",
+                subject()
+            ),
         ));
     }
-    // `count <= MAX_ENTRIES`, so neither product can overflow.
-    let body_len = count * shape.entry + shape.next;
-    let body_range = inside(count_range.start + shape.count, body_len, size).ok_or_else(|| {
-        Stop::Malformed(
-            &problem::IFD_CHAIN,
-            format!(
-                "{count} entries and the next-IFD offset run past the end of the {size}-byte file"
-            ),
-        )
-    })?;
     budget.spend(body_range.len, size)?;
     let body = fetch(source, body_range)?;
 
@@ -490,7 +551,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
                 tag: Some(entry.tag),
                 action: Action::TagIgnored,
                 rule: &problem::ENTRY_VALUE,
-                entry: Some(place(i)),
+                field: Some(place(i)),
                 values: None,
                 message: past_end(entry, range, size),
             });
@@ -503,7 +564,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
             tag: Some(tag),
             action: Action::TagIgnored,
             rule: &problem::DUPLICATE_TAG,
-            entry: Some(place(i)),
+            field: Some(place(i)),
             values: None,
             message: format!(
                 "tag {tag} has {n} entries; every one after the first is ignored, and \
@@ -524,7 +585,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
             tag: f.tag,
             action: f.action,
             rule: f.rule,
-            entry,
+            field: entry,
             values: f.values,
             message: f.message,
         });

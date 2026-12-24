@@ -22,9 +22,9 @@ pub struct Problem {
     pub(crate) action: Action,
     /// The rule the check that found it enforces.
     pub(crate) rule: &'static Rule,
-    /// Where the entry it is about starts, and its length, when it is about
-    /// one entry.
-    pub(crate) entry: Option<(u64, u8)>,
+    /// Where the entry or next-IFD offset it is about starts, and its length,
+    /// when it is about one of them.
+    pub(crate) field: Option<(u64, u8)>,
     /// The value the file has and the one read in its place, when the check
     /// knows them. Boxed: most problems have neither, and a crafted file can
     /// hold tens of thousands of problems.
@@ -40,28 +40,32 @@ pub(crate) struct FoundUsed {
 }
 
 impl Problem {
-    /// The IFD it was found in, by its index in [`Tiff::ifds`](crate::Tiff::ifds).
+    /// The IFD it was found in, by its index in the chain, as
+    /// [`Tiff::ifds`](crate::Tiff::ifds) lists them. For an IFD that could not
+    /// be read and so ended the chain, it is that IFD's index, one past the
+    /// last listed.
     #[must_use]
     pub fn ifd(&self) -> usize {
         self.ifd
     }
 
     /// Where it is, in the terms an error gives a place: the IFD's index as
-    /// the message, and the byte the IFD starts at, or the byte its entry
-    /// starts at when it is about one entry. See
+    /// the message, and the byte the IFD starts at, or the byte its entry or
+    /// next-IFD offset starts at when it is about one of them. See
     /// [`FieldglassError::location`](fieldglass_core::FieldglassError::location)
     /// and the [crate docs](crate#where-an-error-is).
     #[must_use]
     pub fn location(&self) -> FieldglassErrorLocation {
-        let at = self.entry.map_or(self.offset, |(at, _)| at);
+        let at = self.field.map_or(self.offset, |(at, _)| at);
         crate::parse::ifd_location(self.ifd, at)
     }
 
     /// How many bytes from [`location`](Self::location)'s offset it covers:
-    /// the entry's 12 bytes (20 in BigTIFF) when it is about one entry.
+    /// the entry's 12 bytes (20 in BigTIFF) when it is about one entry, or the
+    /// next-IFD offset's 4 (8) when it is about that.
     #[must_use]
     pub fn byte_length(&self) -> Option<u64> {
-        self.entry.map(|(_, len)| u64::from(len))
+        self.field.map(|(_, len)| u64::from(len))
     }
 
     /// The tag it concerns, if it concerns one.
@@ -227,10 +231,12 @@ pub enum Action {
     /// says what it would without the tag (`None`, or 1 for the predictor),
     /// or what the tag's first entry says. GDAL ignores the tag too.
     TagIgnored,
-    /// The IFD's next-IFD offset leads to nothing this reader can read: an IFD
-    /// that can't be read, one already read (a loop), or one past this
-    /// release's limit of 65,536 a chain may hold. The chain ends at this IFD
-    /// and every IFD before it is kept. GDAL stops at the same place, except
+    /// A next-IFD offset leads to nothing this reader can read: an IFD that
+    /// can't be read, one already read (a loop), or one past this release's
+    /// limit of 65,536 a chain may hold. The chain ends at the IFD holding the
+    /// offset and every IFD up to it is kept. The problem is at that offset,
+    /// or, when the offset leads to an IFD that is itself at fault (its fields,
+    /// or more entries than this reader reads), at that IFD. GDAL stops at the same place, except
     /// at the cap: libtiff's limit on IFDs is higher, so GDAL reads on past
     /// 65,536.
     ChainEnded,
@@ -275,6 +281,7 @@ pub static RULES: &[&Rule] = &[
     &IFD_CHAIN,
     &REQUIRED_FIELDS,
     &IFD_LIMIT,
+    &ENTRY_LIMIT,
     &BYTE_COUNTS,
     &PREDICTOR,
     &COLOR_MAP,
@@ -400,6 +407,20 @@ pub(crate) static IFD_LIMIT: Rule = Rule::new(
     "Reader limit, not a TIFF rule: this reader reads at most 65,536 IFDs of \
      one chain, where TIFF sets no limit",
     &[TIFF_IFD],
+);
+
+/// This reader's cap on the entries of one IFD, on a file that does hold them:
+/// refused at the first IFD, and [`Action::ChainEnded`] at a later one. Only a
+/// BigTIFF count can pass it.
+pub(crate) static ENTRY_LIMIT: Rule = Rule::new(
+    "fieldglass.tiff.entry-limit",
+    "Reader limit, not a TIFF rule: this reader reads at most 65,535 entries of \
+     one IFD, where BigTIFF sets no limit",
+    &[Reference::new(
+        "BigTIFF Design, the 8-byte entry count",
+        "BigTIFF Design, libtiff specification pages",
+        "https://libtiff.gitlab.io/libtiff/specification/bigtiff.html",
+    )],
 );
 
 /// [`Action::ByteCountsComputed`], and where no count can be computed, the

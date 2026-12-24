@@ -327,6 +327,7 @@ the check that raised it, and `Problem::finding` builds core's `Finding`.
 | a FillOrder other than 1 or 2 | `tiff.fill-order` (TIFF 6.0 Section 8) | `TagIgnored` | `ignored` |
 | a next-IFD offset to no IFD, or a loop | `tiff.ifd.chain` (TIFF 6.0 Section 2, Image File Header and Image File Directory) | `ChainEnded` | `ignored` |
 | past the 65,536 IFDs this reader follows | `fieldglass.tiff.ifd-limit` (reader limit) | `ChainEnded` | `ignored` |
+| an IFD of more than 65,535 entries, all inside the file | `fieldglass.tiff.entry-limit` (reader limit) | `ChainEnded` | `ignored` |
 | byte counts missing or judged wrong | `tiff.ifd.byte-counts` (TIFF 6.0 Sections 8 and 15) | `ByteCountsComputed` | `repaired` |
 | GDAL_METADATA not well-formed, repaired or ignored | `gdal.tiff.metadata` (GDAL 3.12 GeoTIFF driver, Metadata) | `TagRepaired`, `TagIgnored` | `repaired`, `ignored` |
 | GDAL_NODATA a band can't hold | `gdal.tiff.nodata` (GDAL 3.12 GeoTIFF driver, Nodata value) | `TagRepaired` | `repaired` |
@@ -339,7 +340,8 @@ fault breaks (#2391):
 
 | fault | rule |
 | --- | --- |
-| a first-IFD offset of 0; an offset into the header or past the end; entries or the next offset running past the end; more than 65,535 entries; a loop | `tiff.ifd.chain` |
+| a first-IFD offset of 0; an offset into the header or past the end; an IFD with no entries; entries or the next offset running past the end; a loop | `tiff.ifd.chain` |
+| more than 65,535 entries, all inside the file (BigTIFF) | `fieldglass.tiff.entry-limit` (reader limit) |
 | a tag the image needs missing; a wrong number of values or a value out of range in a tag that is read; a strip or tile past the end of the file | `tiff.ifd.required-fields` (TIFF 6.0 Sections 7, 8 and 15) |
 | the value of a tag that is read past the end of the file, or of a type that can't hold it | `tiff.ifd.entry-value` |
 | byte counts missing or too few, or one judged wrong, and none can be computed | `tiff.ifd.byte-counts` |
@@ -356,7 +358,16 @@ step (decision 9).
 The location is the IFD's index as `messageIndex`, the terms a GeoTIFF error
 already gives a place. A problem about one entry is at that entry: its first
 byte as `byteOffset` and its 12 bytes (20 in BigTIFF) as `byteLength`; any
-other is at the IFD's first byte. The tag is the `object`, and `found` and
+other is at the IFD's first byte.
+
+A fault that leaves an IFD unreadable is placed by what it is a fault of, the
+first byte the check is about (#2407). One that cites `tiff.ifd.chain` or the
+IFD limit is a fault of the offset: it is at the field holding the offset,
+with that field's length on a chain's end. That field is the next-IFD offset
+of the last IFD read, or, for the first IFD, the header's first-IFD offset
+(byte 4, or 8 in BigTIFF) in no message. Any other is a fault of the IFD
+itself and is at that IFD, under its own index, which on a chain's end is one
+past the last IFD read. The tag is the `object`, and `found` and
 `used` are filled where the check knows them (a predictor of 2 read as 1, a
 FillOrder of 3 read as 1, a byte count of 0 and the count computed in its place).
 

@@ -270,10 +270,11 @@ pub struct FieldglassErrorLocation {
     /// [`section`](Self::section) is known; in an error in a classic NetCDF
     /// header's lists of dimensions, attributes and variables, the first byte
     /// of the field it fails on; else the first byte of the message the error
-    /// is in, when the reader knows one (a TIFF's IFD counts as a message, and
-    /// an error in its header is at byte 0). `None` when the reader knows no
-    /// byte: an HDF5 or NetCDF-4 error, a Zarr error, and a classic NetCDF
-    /// error outside those lists.
+    /// is in, when the reader knows one (a TIFF's IFD counts as a message; an
+    /// error in its header is in none, at byte 0, or at the first-IFD offset,
+    /// byte 4 or in BigTIFF 8, when that offset is at fault). `None` when the
+    /// reader knows no byte: an HDF5 or NetCDF-4 error, a Zarr error, and a
+    /// classic NetCDF error outside those lists.
     pub byte_offset: Option<u64>,
     /// The section's number in its edition's own numbering: GRIB2 sections 0
     /// to 8, GRIB1 sections 0 to 5.
