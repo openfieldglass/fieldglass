@@ -513,20 +513,20 @@ pub(crate) fn no_grib_decoder() -> FieldglassError {
 /// The rule the reader's check names is kept, so the refusal is still its
 /// `fatal` finding, and the kind is kept where its words can be added to.
 /// A cancel, and keys a source was never given, are not about the message
-/// and pass through as they are.
+/// and pass through as they are, without the place.
 pub(crate) fn in_chunk(
     error: FieldglassError,
     key: Option<&str>,
     origin: Option<(String, u64)>,
 ) -> FieldglassError {
-    if matches!(
-        error.kind(),
-        FieldglassError::Canceled | FieldglassError::NotFetched { .. }
-    ) {
-        return error;
-    }
     let rule = error.rule();
     let (mut place, kind) = error.into_parts();
+    if matches!(
+        kind,
+        FieldglassError::Canceled | FieldglassError::NotFetched { .. }
+    ) {
+        return kind;
+    }
     // The chunk is one message, so which message or field of it is no news.
     place.message_index = None;
     place.field_in_message = None;
@@ -563,5 +563,77 @@ pub(crate) fn in_chunk(
     match rule {
         Some(rule) => kind.citing(rule),
         None => kind,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fieldglass_core::FieldglassErrorLocation as Place;
+
+    /// GRIB section 7 at byte 191, decoded by template 5.0, in message 0.
+    fn place() -> Place {
+        Place::section(7, 191).in_message(0).with_template(5, 0)
+    }
+
+    /// Whatever the kind, the place leaves the location; where the words
+    /// can take it, they do, and the kind is the one a host would branch on.
+    #[test]
+    fn the_place_moves_into_the_words() {
+        static RULE: fieldglass_core::Rule = fieldglass_core::Rule::new("test.rule", "A rule", &[]);
+        let rule = &RULE;
+        let parse = in_chunk(
+            FieldglassError::Parse("bad".into())
+                .at(place())
+                .citing(rule),
+            Some("t/0.0"),
+            Some(("f.grib2".into(), 1000)),
+        );
+        assert_eq!(parse.location(), None);
+        assert_eq!(parse.rule().map(|r| r.id()), Some("test.rule"));
+        assert!(matches!(parse.kind(), FieldglassError::Parse(_)));
+        assert_eq!(
+            parse.to_string(),
+            "parse error: bad (at section 7, template 5.0, byte 191 of the GRIB message of \
+             chunk \"t/0.0\", read from byte 1000 of \"f.grib2\")"
+        );
+
+        let unsupported = in_chunk(
+            FieldglassError::UnsupportedSection("no".into()).at(place()),
+            None,
+            None,
+        );
+        assert!(matches!(
+            unsupported.kind(),
+            FieldglassError::UnsupportedSection(_)
+        ));
+        assert_eq!(
+            unsupported.to_string(),
+            "unsupported: no (at section 7, template 5.0, byte 191 of the GRIB message of \
+             this chunk)"
+        );
+
+        let magic = in_chunk(
+            FieldglassError::invalid_magic("GRIB", b"GRIM").at(place()),
+            Some("t/0.0"),
+            None,
+        );
+        assert!(matches!(magic.kind(), FieldglassError::Parse(_)), "{magic}");
+        assert!(magic.to_string().contains("expected GRIB"), "{magic}");
+
+        let unplaced = in_chunk(FieldglassError::Parse("bad".into()), Some("t/0.0"), None);
+        assert_eq!(
+            unplaced.to_string(),
+            "parse error: bad (in the GRIB message of chunk \"t/0.0\")"
+        );
+
+        for passed in [
+            FieldglassError::Canceled.at(place()),
+            FieldglassError::not_fetched(vec!["k".into()]).at(place()),
+        ] {
+            let passed = in_chunk(passed, Some("t/0.0"), None);
+            assert_eq!(passed.location(), None, "{passed}");
+            assert!(!passed.to_string().contains("chunk"), "{passed}");
+        }
     }
 }
