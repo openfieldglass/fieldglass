@@ -77,7 +77,7 @@ fn every_v2_repair_is_a_finding() {
     assert_eq!(
         found(&store),
         [
-            row("zip.name.separator", "repaired", "t\\0"),
+            row("zip.name.separator", "repaired", "t/0"),
             row("zarr.consolidated.format", "repaired", ".zmetadata"),
             row("zarr.key.path", "repaired", "/t/.zarray"),
             row("zarr.metadata.zarr-format", "repaired", ".zgroup"),
@@ -108,7 +108,7 @@ fn every_v3_repair_is_a_finding() {
         found(&store),
         [
             row("zarr.metadata.zarr-format", "repaired", "zarr.json"),
-            row("zarr.v3.node-type", "repaired", "a/zarr.json"),
+            row("zarr.metadata.node-type", "repaired", "a/zarr.json"),
             row("zarr.metadata.zarr-format", "repaired", "b/zarr.json"),
         ]
     );

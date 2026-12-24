@@ -464,8 +464,11 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// node or one another key gave; attributes that are not an object, not
     /// read; a group whose stated version is refused, listed without its
     /// attributes; and a v3 node with no `node_type`, or one v3 does not
-    /// have, read as a group. Each names, as its `object`, the key of the
-    /// document, as the store or its consolidated metadata names it.
+    /// have, read as a group. Each of the walk's names, as its `object`, the
+    /// key of the document, as the store or its consolidated metadata names
+    /// it. A source's finding names the store key of the object it is
+    /// about: for a ZIP archive, the first entry read with `/` for `\`,
+    /// which may be a chunk.
     ///
     /// At most [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a
     /// rule from the walk, the last counting the rest. Empty for a store
@@ -2122,7 +2125,11 @@ mod tests {
         ]);
         assert_eq!(
             found(&v3),
-            [("fieldglass.zarr.edition", "ignored", "zarr.json".into())]
+            [(
+                "fieldglass.zarr.edition-limit",
+                "ignored",
+                "zarr.json".into()
+            )]
         );
         assert_eq!(v3.group().arrays_qualified().len(), 1);
         assert_eq!(v3.group().arrays_qualified()[0].0, "a");
@@ -2140,8 +2147,8 @@ mod tests {
         assert_eq!(
             found(&store),
             [
-                ("zarr.v3.node-type", "repaired", "a/zarr.json".into()),
-                ("zarr.v3.node-type", "repaired", "b/zarr.json".into()),
+                ("zarr.metadata.node-type", "repaired", "a/zarr.json".into()),
+                ("zarr.metadata.node-type", "repaired", "b/zarr.json".into()),
             ]
         );
         let f = store.findings();

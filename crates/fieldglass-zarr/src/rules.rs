@@ -86,7 +86,7 @@ pub(crate) static ZARR_FORMAT: Rule = Rule::new(
 /// limit (ADR-0022): the group is listed without its attributes, and the
 /// references are where each edition fixes its own number.
 pub(crate) static EDITION_LIMIT: Rule = Rule::new(
-    "fieldglass.zarr.edition",
+    "fieldglass.zarr.edition-limit",
     "Reader limit, not a Zarr rule: this reader reads Zarr editions 2 and 3, and a group \
      whose document states a newer zarr_format is listed without its attributes",
     &[V2_GROUPS, V3_GROUP],
@@ -132,7 +132,7 @@ pub(crate) static ATTRIBUTES: Rule = Rule::new(
 /// states neither: the node is read as a group, so the arrays under it are
 /// still listed.
 pub(crate) static NODE_TYPE: Rule = Rule::new(
-    "zarr.v3.node-type",
+    "zarr.metadata.node-type",
     "A Zarr v3 zarr.json states node_type, array or group",
     &[V3_NODE_TYPE, V3_GROUP],
 );
