@@ -2321,35 +2321,52 @@ export interface RealPanel {
   dispose(): void;
 }
 
-/** The answer (`gridReady` or `gridError`) to the last render the page asked
- *  for since `from` in `panel.received`, once at least `asks` renders were
- *  asked and `ready` (if given) accepts the last of them.
+/** The requests of each kind a test waits on, and what the host answers them
+ *  with. A newer request of a kind supersedes an older one. */
+const EXCHANGES = {
+  render: { requests: ["ready", "rerenderRequest"], answers: ["gridReady", "gridError"] },
+  overlay: { requests: ["overlayRequest"], answers: ["overlayReady", "overlayError"] },
+  vector: { requests: ["vectorRequest"], answers: ["vectorResult"] },
+};
+
+/** The answer to the last request of `kind` the page made since `from` in
+ *  `panel.received`, once at least `asks` of them were made and `ready` (if
+ *  given) accepts the last.
  *
- *  The host answers only the newest render of a panel: one asked while an
- *  older is drawing supersedes it, and the older answer is dropped (#1060).
- *  An older answer can still arrive if it was drawn before the newer request
- *  came. So "the next answer" may be a stale one, and "one answer per
- *  request" may never come; wait for the answer whose `seq` is the last
- *  request's. `from` is `marked(panel)` taken before the requests: a page
+ *  The host answers only the newest request of a kind from a panel: one made
+ *  while an older is being worked on supersedes it, and the older answer is
+ *  dropped (#1060). An older answer can still arrive if it was made before the
+ *  newer request came. So "the next answer" may be a stale one, and "one
+ *  answer per request" may never come; wait for the answer whose `seq` is the
+ *  last request's. `from` is `marked(panel)` taken before the requests: a page
  *  loaded again numbers its requests afresh (#1810), so only what came after
  *  it is looked at. */
-export async function answerToRender(
+export async function answerTo(
+  kind: keyof typeof EXCHANGES,
   panel: RealPanel,
   from: Mark,
   what: string,
   asks = 1,
   ready?: (last: Msg) => boolean,
 ): Promise<Msg> {
+  const { requests, answers } = EXCHANGES[kind];
   return waitUntil(() => {
-    const renders = panel.received
-      .slice(from.received)
-      .filter((m: Msg) => m && (m.type === "ready" || m.type === "rerenderRequest"));
-    const last = renders[renders.length - 1];
-    if (renders.length < asks || (ready && !ready(last))) return undefined;
-    return panel.sent
-      .slice(from.sent)
-      .find((m: Msg) => m && (m.type === "gridReady" || m.type === "gridError") && m.seq === last.seq);
+    const made = panel.received.slice(from.received).filter((m: Msg) => m && requests.includes(m.type));
+    const last = made[made.length - 1];
+    if (made.length < asks || (ready && !ready(last))) return undefined;
+    return panel.sent.slice(from.sent).find((m: Msg) => m && answers.includes(m.type) && m.seq === last.seq);
   }, what);
+}
+
+/** {@link answerTo} for a render: `gridReady` or `gridError`. */
+export function answerToRender(
+  panel: RealPanel,
+  from: Mark,
+  what: string,
+  asks = 1,
+  ready?: (last: Msg) => boolean,
+): Promise<Msg> {
+  return answerTo("render", panel, from, what, asks, ready);
 }
 
 /** How many messages `panel` has received and sent so far. */
@@ -2358,7 +2375,7 @@ export interface Mark {
   sent: number;
 }
 
-/** Where `panel`'s messages stand now, for `answerToRender`. */
+/** Where `panel`'s messages stand now, for `answerTo`. */
 export function marked(panel: RealPanel): Mark {
   return { received: panel.received.length, sent: panel.sent.length };
 }

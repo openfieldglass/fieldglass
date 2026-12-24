@@ -36,6 +36,9 @@ import { loadNative } from "../../native";
 import { FILE_UNREADABLE, PanelHandleGate } from "../../provider";
 import { formatReading, NO_FIELD_HEADING, NO_VARIABLE_HEADING, typesetMinus, UNPLACED_REASON } from "../../render-panel";
 import {
+  answerTo,
+  answerToRender,
+  marked,
   assertExports,
   assertNothingActs,
   classicNetcdf,
@@ -165,6 +168,7 @@ suite("The render panel's own script", function () {
     const panel = await openReal(p, () => editor.send({ type: "renderVariable", variableIndex: temperature }));
     try {
       await panel.waitSent(isType("gridReady"), 0, "the first render");
+      const asked = marked(panel);
       let from = panel.sent.length;
       let state = await panel.drive([
         { id: "picker-projection", value: "equirectangular" },
@@ -175,7 +179,11 @@ suite("The render panel's own script", function () {
         from,
         "temperature on a map",
       );
-      await panel.waitSent(isType("overlayReady"), from, "the coastlines");
+      // The page asks for the coastlines on the source view and again once the
+      // map is drawn: take the last request's answer (#2353). The round trip
+      // has the page read the map first.
+      await panel.drive([]);
+      assert.strictEqual((await answerTo("overlay", panel, asked, "the coastlines")).type, "overlayReady");
       state = await panel.drive([]);
       assert.ok(state.projectionOffers.includes("equirectangular"));
       assert.strictEqual(state.controlShown.overlay, true);
@@ -229,6 +237,7 @@ suite("The render panel's own script", function () {
     const revert = () => p.revertCustomDocument(editor.document, new vscode.CancellationTokenSource().token);
     try {
       await panel.waitSent(isType("gridReady"), 0, "the first render");
+      const asked = marked(panel);
       let from = panel.sent.length;
       let state = await panel.drive([
         { id: "picker-projection", value: "equirectangular" },
@@ -239,7 +248,11 @@ suite("The render panel's own script", function () {
         from,
         "temperature on a map",
       );
-      await panel.waitSent(isType("overlayReady"), from, "the coastlines");
+      // The page asks for the coastlines on the source view and again once the
+      // map is drawn: take the last request's answer (#2353). The round trip
+      // has the page read the map first.
+      await panel.drive([]);
+      assert.strictEqual((await answerTo("overlay", panel, asked, "the coastlines")).type, "overlayReady");
       state = await panel.drive([]);
       assert.ok(state.projectionOffers.includes("equirectangular"));
       assert.strictEqual(state.controlShown.overlay, true);
@@ -587,9 +600,12 @@ suite("The render panel's own script", function () {
       // Coastlines still ticked: they are asked for, and they arrive.
       await change(first);
       from = panel.sent.length;
+      const picked = marked(panel);
       const asked = panel.received.length;
       await panel.drive([{ id: "slice-variable", value: rad }]);
-      const drawn = await panel.waitSent(drawnOrRefused, from, "Rad again");
+      // The reopen can write the page again under the pick, whose own load
+      // draws first: take the last request's answer (#2353).
+      const drawn = await answerToRender(panel, picked, "Rad again");
       assert.strictEqual(drawn.type, "gridReady", `${drawn.error ?? ""}`);
       await panel.waitSent(isType("overlayReady"), from, "the coastlines after the pick");
       assert.ok(
