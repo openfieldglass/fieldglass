@@ -19,6 +19,10 @@
 //!
 //! The reader-level test is `fieldglass-netcdf`'s `tests/whole_variable_budget.rs`.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(not(feature = "netcdf"), allow(dead_code, unused_imports))]
+
 use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
@@ -63,6 +67,7 @@ fn refusal(bytes: &[u8]) -> fieldglass::Error {
         .expect_err("a slice past the field cap is refused")
 }
 
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_slice_of_a_2_9_gb_variable_is_refused() {
     let refused = refusal(SEED);
@@ -80,6 +85,7 @@ fn a_slice_of_a_2_9_gb_variable_is_refused() {
 
 /// Inside the whole-variable budget, so the reader would read it whole, and
 /// past the field cap, which is what the slice meets (#942).
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_slice_past_the_field_cap_is_refused_inside_the_whole_variable_budget() {
     let refused = refusal(PAST_FIELD_CAP);
@@ -94,6 +100,7 @@ fn a_slice_past_the_field_cap_is_refused_inside_the_whole_variable_budget() {
 
 /// The worst case the reader accepts: a plane of exactly `MAX_FIELD_POINTS`.
 /// It draws, natively and on the 32-bit browser target.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_slice_at_the_field_cap_draws() {
     let session = Session::open(AT_FIELD_CAP.to_vec()).expect("the file opens");
@@ -143,6 +150,7 @@ fn a_zarr_slice_past_the_field_cap_is_unsupported_too() {
 /// inside the field cap, so it reaches the index; the index is refused rather
 /// than sized from that count, which used to abort the process, and on
 /// `wasm32` trap (#939 review).
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_line_through_a_hostile_fixed_array_is_refused_not_allocated() {
     let session = Session::open(HUGE_FIXED_ARRAY.to_vec()).expect("the file opens");
@@ -172,6 +180,7 @@ fn refused_hostile_count(message: &str) -> bool {
 /// refused as `unsupported`, not as a corrupt file, for a slice and a line
 /// alike (#970). Before, the reader inflated 256 MiB of the chunk and failed
 /// with a parse error the session reported as `decode`.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_variable_in_chunks_too_large_to_decode_is_unsupported() {
     let session = Session::open(CHUNK_PAST_CEILING.to_vec()).expect("the file opens");
@@ -222,6 +231,7 @@ fn a_variable_in_chunks_too_large_to_decode_is_unsupported() {
 /// state a window wider than its content, so the file is not called corrupt.
 /// The reader-level test, with what the read allocates, is
 /// `fieldglass-netcdf`'s `tests/hdf5_codec_bombs.rs`.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_zstd_window_too_large_to_keep_is_unsupported() {
     let session = Session::open(ZSTD_WIDE_WINDOW.to_vec()).expect("the file opens");

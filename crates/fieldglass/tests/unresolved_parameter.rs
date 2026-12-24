@@ -15,6 +15,12 @@
 //! message unresolvable. Everything else about the message still decodes, so a
 //! failure here is about the parameter path and nothing else.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
 // Every test here reads a GRIB message, of either edition.
 #![cfg(any(feature = "grib1", feature = "grib2"))]
 
@@ -56,6 +62,7 @@ fn session(bytes: Vec<u8>) -> fieldglass::Session {
     fieldglass::Session::open(bytes).expect("the patched message still parses")
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn grib2_names_the_codes_that_went_unresolved() {
     let s = session(patched(GRIB2, GRIB2_DISCIPLINE, UNASSIGNED_DISCIPLINE));
@@ -68,6 +75,7 @@ fn grib2_names_the_codes_that_went_unresolved() {
     assert_eq!(info.units, None);
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn grib1_names_the_codes_that_went_unresolved() {
     let s = session(patched(GRIB1, GRIB1_PARAMETER_ID, UNASSIGNED_GRIB1_ID));
@@ -83,6 +91,7 @@ fn grib1_names_the_codes_that_went_unresolved() {
 /// separate code paths — `decode` deliberately skips building a `MessageInfo`
 /// so it does not pay for the `Georef`. Two paths is how they came to disagree
 /// in the first place, so pin that they agree.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn decode_and_message_agree_on_the_unresolved_name() {
     for (bytes, at, to) in [
@@ -110,6 +119,7 @@ fn decode_and_message_agree_on_the_unresolved_name() {
 /// The fallback must fire only when the lookup fails. A fallback that fired on
 /// a resolved parameter would pass every test above while replacing every
 /// name in the message table.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_resolved_parameter_is_untouched() {
     let g2 = session(GRIB2.to_vec());
