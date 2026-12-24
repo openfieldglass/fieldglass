@@ -23,6 +23,7 @@ import { type FieldglassEditorProvider, gribInventory, groupsOf } from "../../pr
 import { NO_VARIABLE_ENTRY, NOTHING_DRAWABLE } from "../../render-panel";
 import { loadNative } from "../../native";
 import {
+  answerTo,
   answerToRender,
   assertExports,
   classicNetcdf,
@@ -577,9 +578,12 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     let saved: unknown;
     try {
       await panel.waitSent(isType("gridReady"), 0, "TMP 80 m drawn");
+      const ticked = marked(panel);
       await panel.drive([{ id: "overlay-vectors", checked: true }, { id: "vector-field-u", value: "2" }, { id: "vector-field-v", value: "4" }]);
-      await waitUntil(() => panel.received.find(isType("vectorRequest")), "the arrows asked for");
-      await waitUntil(() => panel.sent.find(isType("vectorResult")), "the arrows drawn");
+      // Each control asks again: take the last's answer, not the first (#2353).
+      const arrows = await answerTo("vector", panel, ticked, "the arrows drawn");
+      // All three requests name one pair, so only `seq` tells the answers apart.
+      assert.deepStrictEqual([arrows.pair, arrows.seq], [[2, 4], panel.received.filter(isType("vectorRequest")).pop().seq]);
       let from = panel.sent.length;
       let asked = panel.received.length;
       await slide(panel, 0, 1);
@@ -648,8 +652,11 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       let from = panel.sent.length;
       await slide(panel, 0, 1);
       await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 1, from, "TMP 100 m drawn");
+      const ticked = marked(panel);
       await panel.drive([{ id: "overlay-vectors", checked: true }, { id: "vector-field-u", value: "3" }, { id: "vector-field-v", value: "4" }]);
-      await waitUntil(() => panel.sent.find(isType("vectorResult")), "the arrows at 100 m drawn");
+      const arrows = await answerTo("vector", panel, ticked, "the arrows at 100 m drawn");
+      // All three requests name one pair, so only `seq` tells the answers apart.
+      assert.deepStrictEqual([arrows.pair, arrows.seq], [[3, 4], panel.received.filter(isType("vectorRequest")).pop().seq]);
       from = panel.sent.length;
       await slide(panel, 0, 0);
       await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 0, from, "TMP 80 m drawn");

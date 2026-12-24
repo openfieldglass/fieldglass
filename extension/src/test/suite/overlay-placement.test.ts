@@ -21,6 +21,8 @@ import * as path from "path";
 import { loadNative } from "../../native";
 import { UNPLACED_REASON } from "../../render-panel";
 import {
+  answerTo,
+  marked,
   extensionPath,
   isType,
   type Msg,
@@ -62,12 +64,16 @@ suite("Overlays follow placement (#840)", function () {
       assert.strictEqual(reasonFor(state, "Overlay"), null);
       await panel.waitSent((m) => m.type === "gridReady" && m.options.projection === "equirectangular", from, "the map");
       from = panel.sent.length;
+      const asked = marked(panel);
       await panel.drive([
         { id: "overlay-coastlines", checked: true },
         { id: "overlay-graticule", checked: true },
         { id: "overlay-contours", checked: true },
       ]);
-      await panel.waitSent(isType("overlayReady"), from, "the coastlines");
+      // Each layer ticked asks again: take the last's answer (#2353).
+      const overlay = await answerTo("overlay", panel, asked, "both layers");
+      assert.strictEqual(overlay.type, "overlayReady");
+      assert.deepStrictEqual(overlay.layers.map((l: { name: string }) => l.name).sort(), ["coastline", "graticule"]);
       await panel.waitSent(isType("contourReady"), from, "the contours");
 
       // Onto lat_bnds, which has no coordinates. The provider draws it in the
