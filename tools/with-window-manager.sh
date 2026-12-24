@@ -11,8 +11,8 @@
 # Usage, inside the display xvfb-run makes:
 #   xvfb-run -a tools/with-window-manager.sh openbox npm test
 #
-# The first argument is the window manager's command: openbox (what CI
-# installs), fluxbox, metacity, or any other that sets the EWMH
+# The first argument is the window manager's command: openbox (what ci.yml and
+# release.yml install), fluxbox, metacity, or any other that sets the EWMH
 # _NET_SUPPORTING_WM_CHECK property, which is how this tells it is up.
 # Needs xprop (Debian and Ubuntu: x11-utils).
 #
