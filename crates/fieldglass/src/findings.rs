@@ -266,20 +266,30 @@ impl Finding {
 
     /// The `fatal` finding a refusal is (ADR-0022 decision 5): for a
     /// `decode` error whose check names its [`rule`](Error::rule), that rule,
-    /// the error's location and its [`message`](Error::message), with action
-    /// `refused`. `None` for any other error: an `unsupported`, `short_read`
+    /// the error's location and the reader's own words, with action
+    /// `refused`. The words are the error's [`message`](Error::message)
+    /// without the place it adds in parentheses, which the finding carries
+    /// as its [`location`](Self::location), so a host showing both says the
+    /// place once (#2376). `None` for any other error: an `unsupported`, `short_read`
     /// or `not_fetched` one, or the caller's own, says the build, the
     /// transport or the call fell short, not that the file broke a rule; and
     /// a `decode` error naming no rule has none to cite.
     ///
     /// For a GRIB2 refusal its location, byte offset included, is the one
-    /// `validate_grib2` gives the same refusal's finding (#2286). It says
+    /// `validate_grib2` gives the same refusal's finding (#2286), and its
+    /// message is the words that finding's starts with. When the validator
+    /// could not find the refused message's end, the finding goes on to say
+    /// where its search for the next message led, which a session, stopping
+    /// at the refusal, does not know. It says
     /// nothing of how many bytes the finding covers, which the error does
     /// not carry; `validate_grib2`'s findings do (not linked: it is behind
     /// the `grib2` feature).
     #[must_use]
     pub fn refused(error: &Error) -> Option<Self> {
         let rule = error.rule()?;
+        let Error::Decode { detail, .. } = error else {
+            return None;
+        };
         let action = ReaderAction::Refused;
         Some(Self {
             rule: rule.to_string(),
@@ -292,7 +302,7 @@ impl Finding {
             expected: None,
             used: None,
             unlisted: 0,
-            message: error.message(),
+            message: detail.clone(),
         })
     }
 }

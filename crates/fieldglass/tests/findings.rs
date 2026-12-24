@@ -457,3 +457,30 @@ fn a_zarr_stores_repairs_are_findings_through_session() {
         assert!(table.iter().any(|id| id == rule.id()), "{}", rule.id());
     }
 }
+
+/// A TIFF whose first IFD can't be read is refused citing
+/// `tiff.ifd.chain`, the rule the same fault in a later IFD ends the chain
+/// under, so the refusal is a `fatal` finding (#2376). Its words are the
+/// reader's, and the place is its location, not said again in the text.
+#[test]
+fn a_tiff_refused_at_its_first_ifd_is_a_fatal_chain_finding() {
+    let mut bytes = CLEAN_TIFF.to_vec();
+    assert_eq!(&bytes[..4], b"II*\0");
+    let past_end = u32::try_from(bytes.len()).expect("small");
+    bytes[4..8].copy_from_slice(&past_end.to_le_bytes());
+
+    let err = Session::open(bytes).expect_err("refused");
+    let refused = Finding::refused(&err).expect("a rule");
+    assert_eq!(refused.rule(), "tiff.ifd.chain");
+    assert_eq!(refused.severity(), Severity::Fatal);
+    assert_eq!(refused.action(), ReaderAction::Refused);
+    assert_eq!(refused.location().message_index, Some(0));
+    assert!(refused.message().contains("starts past the end"), "{err}");
+    let place = format!(" (at {})", refused.location());
+    assert_eq!(err.message(), format!("{}{place}", refused.message()));
+    assert!(
+        !refused.message().contains(" (at "),
+        "{}",
+        refused.message()
+    );
+}
