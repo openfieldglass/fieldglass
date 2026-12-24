@@ -215,15 +215,20 @@ suite("Slice coordinates (#1041)", () => {
     assert.strictEqual(composeTitleLine({ index: 0, parameter: "air", units: "K" }, "variable"), "air (K)");
   });
 
-  test("the slice note names each held axis by coordinate, or by index where it has none", () => {
-    const level = { name: "level", index: 5, coordinate: "500 millibar" };
-    const time = { name: "time", index: 0, coordinate: "0001-01-01" };
-    const phony = { name: "phony_dim_0", index: 3, coordinate: null };
+  test("the slice note names each held axis by coordinate, or by its place from 1 where it has none", () => {
+    const level = { name: "level", index: 5, length: 17, coordinate: "500 millibar" };
+    const time = { name: "time", index: 0, length: 12, coordinate: "0001-01-01" };
+    const phony = { name: "phony_dim_0", index: 3, length: 5, coordinate: null };
     assert.strictEqual(composeSliceNote([time, level], null), "time 0001-01-01 · level 500 millibar");
-    assert.strictEqual(composeSliceNote([phony], null), "phony_dim_0 index 3");
+    assert.strictEqual(composeSliceNote([phony], null), "phony_dim_0 (4 of 5)");
+    assert.strictEqual(composeSliceNote([{ ...phony, index: 0, length: 1 }], null), "phony_dim_0 (only slice)");
+    assert.strictEqual(
+      composeSliceNote([phony], [{ ...phony, index: 1 }]),
+      "phony_dim_0 (4 of 5) · Field B at phony_dim_0 (2 of 5)",
+    );
     assert.strictEqual(composeSliceNote([], null), "");
     // A Compare map says where Field B differs, and only there.
-    const levelB = { name: "level", index: 2, coordinate: "850 millibar" };
+    const levelB = { name: "level", index: 2, length: 17, coordinate: "850 millibar" };
     assert.strictEqual(
       composeSliceNote([time, level], [time, levelB]),
       "time 0001-01-01 · level 500 millibar · Field B at level 850 millibar",
@@ -336,7 +341,7 @@ suite("Slice coordinates (#1041)", () => {
     }
   });
 
-  test("an axis with no coordinate variable shows its index", async () => {
+  test("an axis with no coordinate variable is named by its place, counted from 1", async () => {
     const { panel, source, close } = await openStore("phony.zarr", phonyStore);
     try {
       const opened = await panel.drive([]);
@@ -348,8 +353,8 @@ suite("Slice coordinates (#1041)", () => {
       assert.match(s.text, /^phony_dim_\d \(4 of \d\)$/, `the name and the place, no coordinate: ${s.text}`);
       assert.strictEqual(s.coordinate, "");
       assert.strictEqual(s.index, "4");
-      const name = s.text.split(" ")[0];
-      assert.strictEqual(state.breadcrumb, `${source} › ${state.sliceVariable} › ${name} index 3`);
+      // The breadcrumb says what the hint beside the box says (#2422).
+      assert.strictEqual(state.breadcrumb, `${source} › ${state.sliceVariable} › ${s.text}`);
       assert.strictEqual(state.animateLabel, `step 4 of ${/of (\d)\)/.exec(s.text)?.[1]}`);
     } finally {
       close();

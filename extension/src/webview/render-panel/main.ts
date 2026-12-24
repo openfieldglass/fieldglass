@@ -64,6 +64,7 @@ import {
   formatLatLon,
   formatRangeEnd,
   heldSliceParts,
+  slicePlace,
   followSliceGrid,
   holdChoice,
   isMapSlice,
@@ -911,12 +912,6 @@ function dimStepperHtml(v: VariableInfo, yDim: number, xDim: number, indices: nu
       ' <span class="slice-len" data-len-dim="' + i + '">' + escapeAttr(slicePlace(index, len)) + '</span></label>';
   }
   return html;
-}
-
-// Where index stands along a dimension of length len, as a GRIB
-// slider says it: '(2 of 5)'.
-function slicePlace(index: number, len: number) {
-  return len <= 1 ? '(only slice)' : '(' + (index + 1) + ' of ' + len + ')';
 }
 
 // The coordinate at index along dimension dim of the variable on
@@ -2697,10 +2692,9 @@ function drawnSliceNote() {
 function drawnSliceParts() {
   const v = drawnSlice && sliceVariable(drawnSlice.variableIndex);
   if (!v) return null;
-  const names = v.dims.map((d) => d.name);
   const axisOf = (i: number) => axisCache[drawnSlice!.variableIndex + ':' + i];
   const parts = (indices: number[]) => heldSliceParts(
-    names, { yDim: drawnSlice!.yDim, xDim: drawnSlice!.xDim, sliceIndices: indices }, axisOf, cachedAxisDecimals);
+    v.dims, { yDim: drawnSlice!.yDim, xDim: drawnSlice!.xDim, sliceIndices: indices }, axisOf, cachedAxisDecimals);
   const a = parts(drawnSlice!.sliceIndices);
   const b = drawnSliceB ? parts(drawnSliceB) : null;
   if (!a || (drawnSliceB && !b)) return null;

@@ -130,7 +130,7 @@ suite("A CF time reads with its seconds where they tell steps apart (#1462)", fu
   test("the export name and the slice parts carry the seconds", () => {
     const held = (index: number) =>
       heldSliceParts(
-        ["time", "lat", "lon"],
+        ["time", "lat", "lon"].map((name) => ({ name, length: 4 })),
         { yDim: 1, xDim: 2, sliceIndices: [index, 0, 0] },
         (dim) => (dim === 0 ? { coordinates: TIMES, units: SECONDS, calendar: null } : null),
         memoAxisDecimals,
@@ -148,7 +148,7 @@ suite("A CF time reads with its seconds where they tell steps apart (#1462)", fu
     assert.notStrictEqual(two[0].coordinate, one[0].coordinate);
     // A daily axis keeps its name.
     const daily = heldSliceParts(
-      ["time", "lat", "lon"],
+      ["time", "lat", "lon"].map((name) => ({ name, length: 4 })),
       { yDim: 1, xDim: 2, sliceIndices: [1, 0, 0] },
       () => ({ coordinates: [0, 24, 48], units: "hours since 2020-01-01 00:00:00", calendar: null }),
       memoAxisDecimals,

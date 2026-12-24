@@ -264,7 +264,7 @@ suite("What was left out, and why a time is not dated (#1604)", function () {
     const date = /\d{4}-\d\d-\d\d/;
     assert.ok(numbers(coordinateTicks(axis, 5)).every((t) => !date.test(t)), JSON.stringify(coordinateTicks(axis, 5)));
     assert.ok(numbers(railTicks(axis, axis.coordinates.length, 5)).every((t) => !date.test(t)));
-    const held = heldSliceParts(["time", "y", "x"], { yDim: 1, xDim: 2, sliceIndices: [2, 0, 0] }, () => axis);
+    const held = heldSliceParts(["time", "y", "x"].map((name) => ({ name, length: 4 })), { yDim: 1, xDim: 2, sliceIndices: [2, 0, 0] }, () => axis);
     assert.deepStrictEqual(held, [{ name: "time", index: 2, coordinate: "59 days since 2000-01-01" }]);
   });
 

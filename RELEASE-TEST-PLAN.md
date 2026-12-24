@@ -2391,7 +2391,8 @@ and TMP at 2 m in one message.
       steppers have the same two-line look as the GRIB sliders, the number
       box on the name's line. `zlev`, which has one value, reads `(only
       slice)`; a stepper with more reads `(n of N)`, counting from 1, as its
-      number box does.
+      number box does. A dimension with no coordinates says the same after its
+      name in the line above the map, never `index n`.
 
 **`F:` a NetCDF file of only coordinates** (`extension/src/test/suite/grib-groups.test.ts`
 builds one; any file whose rows all say "Can't be drawn" will do).

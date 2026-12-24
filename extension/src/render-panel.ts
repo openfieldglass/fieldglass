@@ -768,7 +768,9 @@ interface SliceNamePieces {
 
 /** One held dimension as an export name states it (#1112): the subtitle's
  *  words for it (see {@link composeSliceNote}) as filename pieces,
- *  `time-2024-01-15`, `level-500-millibar`, `phony_dim_0-index-3`. A time of
+ *  `time-2024-01-15`, `level-500-millibar`. An axis with no coordinates is
+ *  named by its index, `phony_dim_0-index-3`, counted from 0 as saved views
+ *  and the API count it, not by the note's place from 1. A time of
  *  day loses its colons, `2020-01-01-0600`, or `2020-01-01-060020` with seconds and `2020-01-01-060020.5` with their fraction (#1481), and a minus sign reads `minus`
  *  rather than becoming a separator and losing the sign. */
 function sliceNamePieces(p: SliceNotePart): SliceNamePieces {

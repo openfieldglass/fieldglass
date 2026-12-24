@@ -3700,7 +3700,7 @@ export class FieldglassEditorProvider
         setTitle(title);
         // The slice drawn, in the PNG name as in the subtitle (#1112).
         const held = heldSliceParts(
-          renderedVar(spec).dims.map((d) => d.name),
+          renderedVar(spec).dims,
           spec,
           axisOf(reader, spec.variableIndex),
           memoAxisDecimals,
@@ -6191,7 +6191,7 @@ function sliceExportName(
   ext: ExportExtension,
   axisOf: (dim: number) => AxisValues | null,
 ): string {
-  const parts = variable ? heldSliceParts(variable.dims.map((d) => d.name), spec, axisOf, memoAxisDecimals) : null;
+  const parts = variable ? heldSliceParts(variable.dims, spec, axisOf, memoAxisDecimals) : null;
   return composeExportName(
     { index: spec.variableIndex, parameter: variable?.name ?? null },
     { kind: "variable", name: source },

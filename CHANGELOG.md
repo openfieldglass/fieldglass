@@ -128,7 +128,7 @@ Versioning is plain [Semantic Versioning](https://semver.org/spec/v2.0.0.html), 
 
 ### Changed
 
-- **NetCDF and Zarr dimension sliders count from 1.** The number box shows a position counted from 1, and the hint beside it reads "(3 of 17)", as a GRIB file's sliders do. Saved views, Copy View as JSON and the library still count from 0. Closes #2422.
+- **NetCDF and Zarr dimension sliders count from 1.** The number box shows a position counted from 1, and the hint beside it reads "(3 of 17)", as a GRIB file's sliders do. A dimension with no coordinates reads the same way in the line above the map and in the PNG, "phony_dim_0 (4 of 5)". Export file names, saved views, Copy View as JSON and the library still count from 0. Closes #2422.
 - **A pressure coordinate in pascals reads in hPa.** A NetCDF or Zarr axis in `Pa`, with no `standard_name` or with `air_pressure`, is shown in hPa on its slider, in the line above the map and on a line plot. No other axis in `Pa` is converted, and Details keeps what the file states. Closes #2422.
 - **The GRIB panel's heading reads as the list does.** It names the field and level, "Temperature · 1000 hPa (K)", without "Message 0 —". The message number is in Details. Closes #2422.
 

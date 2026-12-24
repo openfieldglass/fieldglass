@@ -157,7 +157,7 @@ suite("A standard-calendar CF time is dated on the mixed Julian/Gregorian calend
     for (const calendar of [null, "standard"]) {
       const { handle, index } = handleOf(fileOf(calendar));
       const held = heldSliceParts(
-        ["time", "lat", "lon"],
+        ["time", "lat", "lon"].map((name) => ({ name, length: 4 })),
         { yDim: 1, xDim: 2, sliceIndices: [1, 0, 0] },
         (dim) => handle.axisValues(index, dim),
         memoAxisDecimals,
@@ -335,7 +335,7 @@ suite("Round months and years on the mixed Julian/Gregorian calendar, and number
     assert.strictEqual(axisDecimals(QUARTERS, units, "standard"), 2);
     assert.strictEqual(axisDecimals([0, 0.25, 600], units, "standard"), 0, "the control: a dated axis six hours apart takes no seconds");
     const held = QUARTERS.map((_, k) =>
-      heldSliceParts(["time", "lat", "lon"], { yDim: 1, xDim: 2, sliceIndices: [k, 0, 0] }, () => ({
+      heldSliceParts(["time", "lat", "lon"].map((name) => ({ name, length: 4 })), { yDim: 1, xDim: 2, sliceIndices: [k, 0, 0] }, () => ({
         coordinates: QUARTERS,
         units,
         calendar: "standard",

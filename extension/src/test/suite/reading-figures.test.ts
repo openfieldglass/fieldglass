@@ -249,7 +249,7 @@ suite("A field value reads to the figures it needs (#1432)", function () {
     // A slice held at a step of such an axis names that step, not its
     // neighbor's value.
     const held = (index: number) =>
-      heldSliceParts(["t", "lat", "lon"], { yDim: 1, xDim: 2, sliceIndices: [index, 0, 0] }, (d) =>
+      heldSliceParts(["t", "lat", "lon"].map((name) => ({ name, length: 4 })), { yDim: 1, xDim: 2, sliceIndices: [index, 0, 0] }, (d) =>
         d === 0 ? { coordinates: uneven, units: "s", calendar: null } : null,
       )?.[0].coordinate;
     assert.deepStrictEqual([held(0), held(1), held(2)], ["1700000000 s", "1700000000.01 s", "1700000000.03 s"]);

@@ -103,7 +103,7 @@ suite("A CF time under a second apart reads with its fraction (#1481)", function
   test("the export name keeps the fraction, and two steps do not share a name", () => {
     const held = (index: number) =>
       heldSliceParts(
-        ["time", "lat", "lon"],
+        ["time", "lat", "lon"].map((name) => ({ name, length: 4 })),
         { yDim: 1, xDim: 2, sliceIndices: [index, 0, 0] },
         (dim) => (dim === 0 ? { coordinates: HALVES, units: SECONDS, calendar: null } : null),
         memoAxisDecimals,
