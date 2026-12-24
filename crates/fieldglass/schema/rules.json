@@ -50,7 +50,7 @@
       "title": "Reader limit, not a TIFF rule: this reader reads at most 65,536 IFDs of one chain, where TIFF sets no limit"
     },
     {
-      "id": "fieldglass.zarr.edition",
+      "id": "fieldglass.zarr.edition-limit",
       "references": [
         {
           "edition": "Zarr storage specification version 2",
@@ -497,6 +497,22 @@
       "title": "A metadata key is a path from the store's root: normalized, with no leading / in v2, and naming one node, once"
     },
     {
+      "id": "zarr.metadata.node-type",
+      "references": [
+        {
+          "edition": "Zarr core specification version 3.0",
+          "label": "Zarr v3 core, Array metadata, node_type (mandatory, must be array)",
+          "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#array-metadata-node-type"
+        },
+        {
+          "edition": "Zarr core specification version 3.0",
+          "label": "Zarr v3 core, Group metadata: zarr_format 3 and node_type group are mandatory, and attributes must be an object",
+          "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#group-metadata"
+        }
+      ],
+      "title": "A Zarr v3 zarr.json states node_type, array or group"
+    },
+    {
       "id": "zarr.metadata.zarr-format",
       "references": [
         {
@@ -521,22 +537,6 @@
         }
       ],
       "title": "A metadata document states zarr_format, the edition its file name is written by: 2 for a .zarray or .zgroup, 3 for a zarr.json"
-    },
-    {
-      "id": "zarr.v3.node-type",
-      "references": [
-        {
-          "edition": "Zarr core specification version 3.0",
-          "label": "Zarr v3 core, Array metadata, node_type (mandatory, must be array)",
-          "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#array-metadata-node-type"
-        },
-        {
-          "edition": "Zarr core specification version 3.0",
-          "label": "Zarr v3 core, Group metadata: zarr_format 3 and node_type group are mandatory, and attributes must be an object",
-          "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#group-metadata"
-        }
-      ],
-      "title": "A Zarr v3 zarr.json states node_type, array or group"
     },
     {
       "id": "zip.name.separator",

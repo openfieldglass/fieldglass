@@ -2541,6 +2541,15 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   its rule, `a_zarr_stores_repairs_are_findings_through_session`
   (`crates/fieldglass/tests/findings.rs`) holds them through `Session`, and
   the `zarr/` conformance cases through both hosts.
+- **#2370, Zarr findings API before 0.7.0.** Rust API, rule ids and one
+  finding's `object`; the editor shows no findings yet, so nothing on
+  screen changes. `a_stored_document_is_held_to_its_keys_edition`
+  (`crates/fieldglass-zarr/src/metadata.rs`),
+  `a_document_stating_the_other_edition_is_refused_by_both_readers`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`),
+  `backslash_names_are_read_with_slashes` (`crates/fieldglass-zarr/src/zip.rs`)
+  and the re-recorded `zarr/` conformance cases and `schema/rules.json`
+  cover it.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale

@@ -205,3 +205,188 @@ fn prefetch_states_the_ranges_the_document_plans() {
         "prefetch resolves; it does not read"
     );
 }
+
+/// A v2 `.zarray`, stating 2.
+const V2_ARRAY: &str = r#"{"zarr_format":2,"shape":[4],"chunks":[2],"dtype":"<f4","compressor":null,"fill_value":null,"filters":null,"order":"C"}"#;
+/// A v3 array `zarr.json`, stating 3.
+const V3_ARRAY: &str = r#"{"zarr_format":3,"node_type":"array","shape":[4],"data_type":"float32","chunk_grid":{"name":"regular","configuration":{"chunk_shape":[2]}},"chunk_key_encoding":{"name":"default"},"fill_value":0,"codecs":[{"name":"bytes","configuration":{"endian":"little"}}]}"#;
+const V2_ROOT: (&str, &str) = (".zgroup", r#"{"zarr_format":2}"#);
+const V3_ROOT: (&str, &str) = ("zarr.json", r#"{"zarr_format":3,"node_type":"group"}"#);
+
+/// A reference document whose inline entries are `documents`.
+fn inline_refs(documents: &[(&str, &str)]) -> KerchunkRefs {
+    let refs: serde_json::Map<String, serde_json::Value> = documents
+        .iter()
+        .map(|(key, body)| ((*key).to_string(), (*body).into()))
+        .collect();
+    let doc = serde_json::json!({ "version": 1, "refs": refs });
+    KerchunkRefs::parse(&doc.to_string()).expect("the document parses")
+}
+
+/// What one reader makes of a store: the arrays it lists, with the edition
+/// each was read as; the arrays it refuses, with why; and each finding as
+/// `(rule, object)`.
+#[derive(Debug, PartialEq)]
+struct Reading {
+    arrays: Vec<(String, u8)>,
+    refused: Vec<(String, String)>,
+    findings: Vec<(String, String)>,
+}
+
+/// `refs` read as `KerchunkRefs` does: each array-document name `array`
+/// reads or refuses.
+fn as_refs(refs: &KerchunkRefs, names: &[&str]) -> Reading {
+    let arrays = refs
+        .arrays()
+        .into_iter()
+        .map(|name| {
+            let format = refs.array(&name).unwrap().zarr_format();
+            (name, format)
+        })
+        .collect();
+    let refused = names
+        .iter()
+        .filter_map(|name| {
+            refs.array(name)
+                .err()
+                .map(|e| ((*name).to_string(), e.to_string()))
+        })
+        .collect();
+    let findings = refs
+        .findings()
+        .iter()
+        .map(|f| {
+            (
+                f.rule().id().to_string(),
+                f.object().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    Reading {
+        arrays,
+        refused,
+        findings,
+    }
+}
+
+/// `refs` read as a `ZarrStore` over the same objects does.
+fn as_store(refs: KerchunkRefs) -> Reading {
+    let store = ZarrStore::open(KerchunkObjects::<Vec<u8>>::new(refs)).expect("the store opens");
+    let source: &dyn ArraySource = &store;
+    let arrays = source
+        .group()
+        .arrays_qualified()
+        .into_iter()
+        .map(|(name, _)| {
+            // v3's default chunk key encoding spells chunk 0 `c/0`, v2's `0`.
+            let keys = store
+                .chunk_keys(&name, std::slice::from_ref(&(0..1)))
+                .expect("listed");
+            let format = if keys[0].1.ends_with("c/0") { 3 } else { 2 };
+            (name, format)
+        })
+        .collect();
+    let refused = source
+        .left_out()
+        .into_iter()
+        .map(|left| (left.name, left.reason))
+        .collect();
+    let findings = source
+        .findings()
+        .iter()
+        .map(|f| {
+            (
+                f.rule().id().to_string(),
+                f.object().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    Reading {
+        arrays,
+        refused,
+        findings,
+    }
+}
+
+/// `KerchunkRefs` and a `ZarrStore` over the same reference document agree
+/// on which arrays there are and which edition each is (#2370). Both pick
+/// an array's document by the root's edition, `zarr.json` under a v3 root
+/// and `.zarray` under a v2 one, and hold it to that edition. A document
+/// at odds with its file name, or a v3 array that states no `node_type`,
+/// is refused by both with the same words.
+#[test]
+fn both_readers_agree_on_each_arrays_document() {
+    let no_node_type = V3_ARRAY.replace(r#""node_type":"array","#, "");
+    let both = |documents: &[(&str, &str)]| {
+        let refs = inline_refs(documents);
+        (as_refs(&refs, &["t"]), as_store(refs))
+    };
+    let listed = |format| vec![("t".to_string(), format)];
+
+    // A v3 root reads `zarr.json`, whatever a `.zarray` beside it says.
+    for zarray in [V3_ARRAY, V2_ARRAY] {
+        let (refs, store) = both(&[V3_ROOT, ("t/.zarray", zarray), ("t/zarr.json", V3_ARRAY)]);
+        assert_eq!(refs.arrays, listed(3), "{zarray}");
+        assert_eq!(store.arrays, listed(3), "{zarray}");
+        assert!(
+            refs.refused.is_empty() && refs.findings.is_empty(),
+            "{refs:?}"
+        );
+    }
+    // A v2 root reads `.zarray`, and a lone `zarr.json` is no array of it.
+    let (refs, store) = both(&[V2_ROOT, ("t/zarr.json", V3_ARRAY)]);
+    assert!(
+        refs.arrays.is_empty() && store.arrays.is_empty(),
+        "{refs:?} {store:?}"
+    );
+    let (refs, store) = both(&[V2_ROOT, ("t/.zarray", V2_ARRAY), ("t/zarr.json", V3_ARRAY)]);
+    assert_eq!((refs.arrays, store.arrays), (listed(2), listed(2)));
+
+    // A `.zarray` that states 3 is at odds with its file name: refused by
+    // both, in the same words.
+    let (refs, store) = both(&[V2_ROOT, ("t/.zarray", V3_ARRAY)]);
+    let refusal = "this .zarray states zarr_format 3, not 2";
+    assert!(refs.arrays.is_empty() && store.arrays.is_empty());
+    assert!(refs.refused[0].1.contains(refusal), "{refs:?}");
+    assert!(store.refused[0].1.contains(refusal), "{store:?}");
+
+    // A v3 array with no `node_type`: the walk reads the node as a group,
+    // so neither lists it. Both name it, with the walk's words and a
+    // finding of the rule it breaks.
+    let (refs, store) = both(&[V3_ROOT, ("t/zarr.json", &no_node_type)]);
+    assert!(
+        refs.arrays.is_empty() && store.arrays.is_empty(),
+        "{refs:?} {store:?}"
+    );
+    let words =
+        "its zarr.json describes an array but states no node_type, so it is read as a group";
+    assert_eq!(store.refused, [("t".to_string(), words.to_string())]);
+    assert!(refs.refused[0].1.contains(words), "{refs:?}");
+    let finding = vec![(
+        "zarr.metadata.node-type".to_string(),
+        "t/zarr.json".to_string(),
+    )];
+    assert_eq!((&refs.findings, &store.findings), (&finding, &finding));
+}
+
+/// With no root document there is no edition to choose by, and no store to
+/// open. `.zarray` is tried first, and one that states the other edition
+/// gives way to a `zarr.json` beside it (#2370).
+#[test]
+fn with_no_root_a_document_of_the_other_edition_gives_way() {
+    let refs = inline_refs(&[("t/.zarray", V3_ARRAY), ("t/zarr.json", V3_ARRAY)]);
+    assert_eq!(refs.arrays(), ["t"]);
+    assert_eq!(refs.array("t").unwrap().zarr_format(), 3);
+    // Alone, it is refused for its edition.
+    let refs = inline_refs(&[("t/.zarray", V3_ARRAY)]);
+    let err = refs.array("t").expect_err("held to its key");
+    assert!(
+        err.to_string()
+            .contains("this .zarray states zarr_format 3, not 2"),
+        "{err}"
+    );
+    // And a `.zarray` refused for anything else does not give way.
+    let damaged = V2_ARRAY.replace(r#""shape":[4]"#, r#""shape":"four""#);
+    let refs = inline_refs(&[("t/.zarray", &damaged), ("t/zarr.json", V3_ARRAY)]);
+    assert!(refs.array("t").is_err());
+}

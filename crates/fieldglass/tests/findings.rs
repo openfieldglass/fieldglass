@@ -444,7 +444,7 @@ fn a_zarr_stores_repairs_are_findings_through_session() {
         ids(REPAIRS_V3),
         [
             ("zarr.metadata.zarr-format".into(), ReaderAction::Repaired),
-            ("zarr.v3.node-type".into(), ReaderAction::Repaired),
+            ("zarr.metadata.node-type".into(), ReaderAction::Repaired),
             ("zarr.metadata.zarr-format".into(), ReaderAction::Repaired),
         ]
     );
