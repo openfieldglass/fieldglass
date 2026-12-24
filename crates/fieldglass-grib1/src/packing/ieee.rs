@@ -16,6 +16,7 @@
 //! match eccodes and reject precision 3 (128-bit), which `DataRawPacking`
 //! itself returns `GRIB_NOT_IMPLEMENTED` for.
 
+use fieldglass_core::error::counted;
 use fieldglass_core::{FieldglassError, StoredRuns};
 
 use crate::bds::BdsHeader;
@@ -84,7 +85,9 @@ impl Grib1Packing for IeeePacking {
         let stored_count = data.len() / width;
         if stored_count < present {
             return Err(FieldglassError::Parse(format!(
-                "grid_ieee holds {stored_count} values but {present} are required"
+                "grid_ieee holds {} but {present} {} required",
+                counted(stored_count, "value"),
+                if present == 1 { "is" } else { "are" }
             )));
         }
 

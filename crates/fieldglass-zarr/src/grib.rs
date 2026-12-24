@@ -24,6 +24,7 @@
 //! readers. A store given none lists such an array as undecodable, naming the
 //! codec.
 
+use fieldglass_core::error::counted;
 use std::fmt;
 
 use fieldglass_core::FieldglassError;
@@ -348,8 +349,11 @@ impl GribDecoded {
         const ALTERNATE_ROWS: u8 = 0x10;
         if rows.checked_mul(columns) != Some(values.len()) {
             return Err(FieldglassError::Parse(format!(
-                "{} numbers do not fill a grid of {rows} rows by {columns} columns",
-                values.len()
+                "{} {} not fill a grid of {} by {}",
+                counted(values.len(), "number"),
+                if values.len() == 1 { "does" } else { "do" },
+                counted(rows, "row"),
+                counted(columns, "column")
             )));
         }
         let values = match (

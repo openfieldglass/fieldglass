@@ -4370,7 +4370,9 @@ fn render_over(
     // is the same refusal `Session::render` makes for any other field.
     if width == 0 || height == 0 {
         return Err(Error::unsupported(format!(
-            "nothing to draw: the raster is {width} columns by {height} rows"
+            "nothing to draw: the raster is {width} {} by {height} {}",
+            if width == 1 { "column" } else { "columns" },
+            if height == 1 { "row" } else { "rows" }
         ))
         .into());
     }

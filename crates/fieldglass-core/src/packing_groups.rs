@@ -41,6 +41,7 @@ use crate::FieldglassError;
 use crate::bits::BitReader;
 #[cfg(verus_keep_ghost)]
 use crate::bits_model::{align8, msb_bits, reader_bytes, reader_pos};
+use crate::error::counted;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 #[cfg(verus_keep_ghost)]
@@ -977,8 +978,10 @@ fn field_too_wide(label: &str, bits: u8) -> FieldglassError {
 #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
 fn too_many_groups(num_groups: usize, present_count: usize) -> FieldglassError {
     FieldglassError::Parse(format!(
-        "complex packing declares {num_groups} groups but only {present_count} \
-         values are present"
+        "complex packing declares {} but only {} {} present",
+        counted(num_groups, "group"),
+        counted(present_count, "value"),
+        if present_count == 1 { "is" } else { "are" }
     ))
 }
 
@@ -995,7 +998,9 @@ fn length_overflow() -> FieldglassError {
 #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
 fn length_sum_mismatch(total: usize, present_count: usize) -> FieldglassError {
     FieldglassError::Parse(format!(
-        "complex packing: group lengths sum to {total} but {present_count} values are required"
+        "complex packing: group lengths sum to {total} but {} {} required",
+        counted(present_count, "value"),
+        if present_count == 1 { "is" } else { "are" }
     ))
 }
 

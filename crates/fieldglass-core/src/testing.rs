@@ -42,6 +42,7 @@
 //! # Ok::<(), fieldglass_core::FieldglassError>(())
 //! ```
 
+use crate::error::counted;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -494,14 +495,16 @@ impl<S: ByteSource> ByteSource for Declared<S> {
     fn read(&self, range: ByteRange) -> Result<Cow<'_, [u8]>, FieldglassError> {
         if range.len > self.ceiling {
             return Err(FieldglassError::Parse(format!(
-                "read of {} bytes at {}, past the {} one read may ask for",
-                range.len, range.start, self.ceiling
+                "read of {} at {}, past the {} one read may ask for",
+                counted(range.len, "byte"),
+                range.start,
+                self.ceiling
             )));
         }
         if range.end().is_none_or(|end| end > self.size) {
             return Err(FieldglassError::Parse(format!(
-                "{range:?} runs past the declared {} bytes",
-                self.size
+                "{range:?} runs past the declared {}",
+                counted(self.size, "byte")
             )));
         }
         let held = self.inner.size();
@@ -685,6 +688,16 @@ mod tests {
 
     /// Each batch is marked with the reads before it, so a read the second
     /// batch covers is not mistaken for one the first batch saved.
+    #[test]
+    fn a_one_byte_read_past_the_ceiling_is_named_in_the_singular() {
+        let source = Declared::new(vec![0u8], 1).with_ceiling(0);
+        let error = source.read(ByteRange::new(0, 1)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "parse error: read of 1 byte at 0, past the 0 one read may ask for"
+        );
+    }
+
     #[test]
     fn each_batch_marks_the_reads_before_it() {
         let source = Recording::new(vec![0u8; 200]);

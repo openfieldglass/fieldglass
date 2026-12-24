@@ -640,7 +640,9 @@ impl CodecChain {
             if data.len() != len {
                 return Err(FieldglassError::Parse(format!(
                     "chunk decoded to {counted_a} of `fixedscaleoffset` codes, not the {len} its \
-                     {count} elements of {counted_b} require",
+                     {elements} of {counted_b} {require}",
+                    elements = counted(count, "element"),
+                    require = if count == 1 { "requires" } else { "require" },
                     counted_a = counted(data.len(), "byte"),
                     counted_b = counted(width, "byte")
                 )));
@@ -906,8 +908,9 @@ pub(crate) fn compose_transposes(
 fn check_permutation(order: &[usize], rank: usize) -> Result<(), FieldglassError> {
     if order.len() != rank {
         return Err(FieldglassError::Parse(format!(
-            "a transpose order of {} axes cannot apply to a {rank}-dimensional chunk",
-            order.len()
+            "a transpose order of {} {} cannot apply to a {rank}-dimensional chunk",
+            order.len(),
+            if order.len() == 1 { "axis" } else { "axes" }
         )));
     }
     let mut seen = vec![false; rank];
@@ -955,8 +958,9 @@ pub(crate) fn untranspose(
     let bytes = count.checked_mul(element_size);
     if bytes != Some(data.len()) {
         return Err(FieldglassError::Parse(format!(
-            "a transposed chunk of {counted_a} cannot hold {count} elements of \
+            "a transposed chunk of {counted_a} cannot hold {elements} of \
              {counted_b}",
+            elements = counted(count, "element"),
             counted_a = counted(data.len(), "byte"),
             counted_b = counted(element_size, "byte")
         )));
@@ -977,8 +981,9 @@ pub(crate) fn untranspose(
             .map(|(dst, src)| dst.copy_from_slice(src))
             .ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "a transposed chunk of {counted_a} cannot hold {count} elements of \
+                    "a transposed chunk of {counted_a} cannot hold {elements} of \
                      {counted_b}",
+                    elements = counted(count, "element"),
                     counted_a = counted(data.len(), "byte"),
                     counted_b = counted(element_size, "byte")
                 ))

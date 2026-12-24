@@ -293,9 +293,10 @@ impl ObjectSource for DirectoryObjects {
         };
         let past = || {
             FieldglassError::Parse(format!(
-                "bytes {}..+{} of {key} run past its {size} bytes",
+                "bytes {}..+{} of {key} run past its {size} {}",
                 range.start,
                 range.len,
+                if size == 1 { "byte" } else { "bytes" },
                 key = quoted(key)
             ))
         };

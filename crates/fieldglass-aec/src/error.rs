@@ -1,5 +1,12 @@
 //! The crate's one error type.
 
+/// `count` of `noun`, with an `s` unless the count is 1, for a message. This
+/// crate does not depend on `fieldglass-core`, so it has its own.
+fn counted(count: usize, noun: &str) -> String {
+    let s = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{s}")
+}
+
 /// Why a parameter set or a stream was refused.
 ///
 /// `#[non_exhaustive]`: a later release may add a reason, as the szip layer
@@ -34,7 +41,7 @@ pub enum AecError {
     ///
     /// `decoded` samples had already reached the sink. libaec returns success
     /// with short output here; this crate never pads the rest with zeros.
-    #[error("the input ended after {decoded} of {requested} samples")]
+    #[error("the input ended after {decoded} of {}", counted(*.requested, "sample"))]
     Truncated {
         /// Samples handed to the sink before the input ran out.
         decoded: usize,
@@ -67,7 +74,7 @@ pub enum AecError {
     /// after `decoded` samples (#1527). Checked once a reference sample
     /// interval, so at most one interval more reached the sink after the
     /// request.
-    #[error("stopped by the caller after {decoded} samples")]
+    #[error("stopped by the caller after {}", counted(*.decoded, "sample"))]
     Stopped {
         /// Samples handed to the sink before the decode stopped.
         decoded: usize,
@@ -77,7 +84,10 @@ pub enum AecError {
     ///
     /// From [`sz::decompress`](crate::sz::decompress), `bytes_per_sample` is
     /// the pixel width, [`SzParams::bytes_per_pixel`](crate::sz::SzParams::bytes_per_pixel).
-    #[error("an output of {len} bytes is not a whole number of {bytes_per_sample}-byte samples")]
+    #[error(
+        "an output of {} is not a whole number of {bytes_per_sample}-byte samples",
+        counted(*.len, "byte")
+    )]
     OutputLength {
         /// The buffer's length in bytes.
         len: usize,
@@ -110,8 +120,10 @@ pub enum AecError {
     /// whole. A shortfall inside that scanline cannot be seen. `unread` is
     /// the whole bytes left.
     #[error(
-        "an szip output of {len} bytes is shorter than its stream of 32- or 64-bit pixels: \
-         {unread} bytes are left after the last pixel"
+        "an szip output of {} is shorter than its stream of 32- or 64-bit pixels: \
+         {} left after the last pixel",
+        counted(*.len, "byte"),
+        if *.unread == 1 { "1 byte is".to_string() } else { format!("{unread} bytes are") }
     )]
     TrailingInput {
         /// The buffer's length in bytes.
@@ -128,4 +140,43 @@ pub enum AecError {
         /// The buffer's length in bytes.
         len: usize,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AecError;
+
+    /// Each count-built message gives the noun and verb the count's number.
+    #[test]
+    fn messages_agree_in_number() {
+        let text = |e: AecError| e.to_string();
+        assert_eq!(
+            text(AecError::Truncated {
+                decoded: 0,
+                requested: 1
+            }),
+            "the input ended after 0 of 1 sample"
+        );
+        assert_eq!(
+            text(AecError::Stopped { decoded: 1 }),
+            "stopped by the caller after 1 sample"
+        );
+        assert_eq!(
+            text(AecError::OutputLength {
+                len: 1,
+                bytes_per_sample: 2
+            }),
+            "an output of 1 byte is not a whole number of 2-byte samples"
+        );
+        assert_eq!(
+            text(AecError::TrailingInput { len: 1, unread: 1 }),
+            "an szip output of 1 byte is shorter than its stream of 32- or 64-bit pixels: \
+             1 byte is left after the last pixel"
+        );
+        assert_eq!(
+            text(AecError::TrailingInput { len: 8, unread: 2 }),
+            "an szip output of 8 bytes is shorter than its stream of 32- or 64-bit pixels: \
+             2 bytes are left after the last pixel"
+        );
+    }
 }

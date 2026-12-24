@@ -54,6 +54,7 @@
 //!    run lengths are needed for this — eccodes uses `numberOfColumns` from the
 //!    GDS, or `pl[j]` when the grid is reduced).
 
+use fieldglass_core::error::counted;
 use fieldglass_core::{
     FieldglassError, StoredRuns,
     bits::{BitReader, bits_to_bytes, sign_magnitude_to_i64},
@@ -130,7 +131,9 @@ pub(crate) fn decode(
     }
     if num_groups > expected_count {
         return Err(FieldglassError::Parse(format!(
-            "BDS reports {num_groups} groups but grid only has {expected_count} points"
+            "BDS reports {} but grid only has {}",
+            counted(num_groups, "group"),
+            counted(expected_count, "point")
         )));
     }
     if n2 < n1 {
@@ -404,7 +407,8 @@ fn check_groups(
     if lengths_end > bds_len || first_order_end > bds.len() {
         return Err(FieldglassError::Parse(format!(
             "BDS of {bds_len} bytes is too short for the group widths, lengths and \
-             first-order values of {num_groups} groups"
+             first-order values of {}",
+            counted(num_groups, "group")
         )));
     }
 
@@ -441,7 +445,10 @@ fn check_groups(
     }
     if points != present as u64 {
         return Err(FieldglassError::Parse(format!(
-            "BDS group lengths and SPD seeds make {points} values but {present} points are present"
+            "BDS group lengths and SPD seeds make {} but {} {} present",
+            counted(points, "value"),
+            counted(present, "point"),
+            if present == 1 { "is" } else { "are" }
         )));
     }
     // Every byte from `N2` the decoder's reader sees, `bds[n2..]`, not only
@@ -449,8 +456,8 @@ fn check_groups(
     let held = (bds.len().saturating_sub(n2) as u64).saturating_mul(8);
     if needs.offset_bits > held {
         return Err(FieldglassError::Parse(format!(
-            "BDS second-order values need {} bits but the section holds {held} from N2",
-            needs.offset_bits
+            "BDS second-order values need {} but the section holds {held} from N2",
+            counted(needs.offset_bits, "bit")
         )));
     }
     Ok(())

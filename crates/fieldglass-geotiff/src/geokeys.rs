@@ -9,6 +9,7 @@
 //! `GeoAsciiParamsTag`, and 34735 back into the directory itself.
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 
 use crate::ifd::GeoTags;
 use crate::tag;
@@ -120,8 +121,8 @@ pub(crate) fn read(geo: &GeoTags) -> Result<Option<GeoKeys>, FieldglassError> {
     };
     let Some(&[version, revision, minor, count]) = dir.first_chunk::<4>() else {
         return Err(malformed(format!(
-            "the GeoKey directory holds {} values, fewer than its four-value header",
-            dir.len()
+            "the GeoKey directory holds {}, fewer than its four-value header",
+            counted(dir.len(), "value")
         )));
     };
     // GeoTIFF 1.1 (OGC 19-008r4): KeyDirectoryVersion is 1, and would
@@ -143,7 +144,8 @@ pub(crate) fn read(geo: &GeoTags) -> Result<Option<GeoKeys>, FieldglassError> {
     let count = usize::from(count);
     if entries.len() / 4 < count {
         return Err(malformed(format!(
-            "the GeoKey directory counts {count} keys and holds {}",
+            "the GeoKey directory counts {} and holds {}",
+            counted(count, "key"),
             entries.len() / 4
         )));
     }

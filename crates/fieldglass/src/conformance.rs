@@ -82,6 +82,7 @@
 //! only the tests whose names contain `conformance`, which leaves out most of
 //! `tests/conformance.rs`.
 
+use fieldglass_core::error::counted;
 use serde_json::{Value, json};
 
 use fieldglass_core::FieldglassError;
@@ -3998,8 +3999,10 @@ pub fn observe_attached(bytes: &[u8], attached: &[Vec<u8>], case: &Case) -> Valu
 fn not_attached(wanted: usize, given: usize) -> Value {
     json!({
         "refused": format!(
-            "files to attach: the case names {wanted} and {given} were given; \
-             pass the bytes of each file in its `attach` list, in order, to `observe_attached`"
+            "files to attach: the case names {} and {given} {} given; \
+             pass the bytes of each file in its `attach` list, in order, to `observe_attached`",
+            counted(wanted, "file"),
+            if given == 1 { "was" } else { "were" }
         )
     })
 }
@@ -4477,6 +4480,15 @@ pub fn to_pretty_json(suite: &Suite) -> Result<String, serde_json::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_case_missing_its_one_file_is_refused_in_the_singular() {
+        assert_eq!(
+            not_attached(1, 0)["refused"],
+            "files to attach: the case names 1 file and 0 were given; pass the bytes of each \
+             file in its `attach` list, in order, to `observe_attached`"
+        );
+    }
 
     /// Collects the variant names a serde enum declares, and nothing else.
     struct VariantNames(&'static [&'static str]);

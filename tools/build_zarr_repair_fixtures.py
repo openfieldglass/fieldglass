@@ -10,12 +10,14 @@ modification time pinned to 2026-01-01 so a rebuild writes the same bytes.
 
   * ``.zmetadata`` states no ``zarr_consolidated_format`` (read as 1);
   * its root ``.zgroup`` states no ``zarr_format`` (read as 2);
-  * ``/t/.zarray`` has a leading ``/`` (read as ``t/.zarray``) and states no
-    ``zarr_format`` (read as 2); ``t`` is a 4-element ``<i2`` array of 1..4;
+  * ``/t/.zarray`` has a leading ``/`` (the array is named ``t``) and states
+    no ``zarr_format`` (read as 2); ``t`` is a 4-element ``<i2`` array of
+    1..4, its one chunk at ``/t/0``, the prefix its document is stored
+    under, as zarr-python copies store keys into ``.zmetadata``;
   * ``g/.zgroup`` states ``zarr_format`` 3 (the group is listed without its
     attributes);
   * ``h/.zattrs`` is a list (not read);
-  * every entry name separates folders with a backslash (``t\\0``), as older
+  * every entry name separates folders with a backslash (``\\t\\0``), as older
     .NET ``ZipFile`` writes them, and none with a slash (read with ``/``).
 
 ``repairs_v3.zarr.zip``, an unconsolidated v3 store:
@@ -75,7 +77,7 @@ def v2() -> list[tuple[str, bytes]]:
             "h/.zattrs": ["not", "an", "object"],
         }
     }
-    return [(".zmetadata", doc(zmetadata)), ("t\\0", VALUES)]
+    return [(".zmetadata", doc(zmetadata)), ("\\t\\0", VALUES)]
 
 
 def v3() -> list[tuple[str, bytes]]:

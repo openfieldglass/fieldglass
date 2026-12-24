@@ -27,6 +27,7 @@
 //! 5.50 / 5.51 / 5.61 / 5.200 (plus local 5.40000 / 5.40010 / 5.50001 / 5.50002).
 
 use crate::section::SectionHeader;
+use fieldglass_core::error::counted;
 use fieldglass_core::unpacking::{Scaling, red_scale};
 use fieldglass_core::{
     FieldglassError,
@@ -912,8 +913,8 @@ pub(crate) fn parse_data_representation_with_header(
     }
     if bytes.len() < len {
         return Err(FieldglassError::Parse(format!(
-            "DRS declares length {len} but only {} bytes available",
-            bytes.len()
+            "DRS declares length {len} but only {} available",
+            counted(bytes.len(), "byte")
         ))
         .citing(&crate::rules::SECTION_LENGTH));
     }
@@ -1361,9 +1362,11 @@ fn parse_template_5_200(payload: &[u8]) -> Result<RunLengthPackingTemplate, Fiel
     let want = TEMPLATE_5_200_FIXED_PAYLOAD_LEN + list_len;
     if payload.len() < want {
         return Err(FieldglassError::Parse(format!(
-            "DRS template 5.200 declares {number_of_level_values} level values (needs {want} payload bytes), got {}",
+            "DRS template 5.200 declares {} (needs {want} payload bytes), got {}",
+            counted(number_of_level_values, "level value"),
             payload.len()
-        )).citing(&crate::rules::SECTION_LENGTH));
+        ))
+        .citing(&crate::rules::SECTION_LENGTH));
     }
     let level_values = payload[TEMPLATE_5_200_FIXED_PAYLOAD_LEN..want]
         .as_chunks::<2>()
