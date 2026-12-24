@@ -2626,6 +2626,17 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `tests/node/conformance.mjs` holds the browser module to the same cases,
   with a `close()` in the same turn as the call.
 
+- **#2356, a value a signal throws as an `*Async` call starts rejects the
+  call.** API only: the extension passes a real `AbortSignal`, which throws
+  none of these. `extension/src/test/suite/async-signal-start.test.ts` holds
+  the addon to it (an `addEventListener` that throws a number, a string, an
+  `Error`, an object whose `toString` throws, `undefined` or `null`, a getter
+  that throws or stops returning a function, an `aborted` or `reason` getter
+  read for the already-aborted check, and an `addEventListener` that aborts
+  the signal and calls the listener before it returns), and the `*Async`
+  block of `tests/node/conformance.mjs` holds the browser module to the same
+  cases.
+
 - **#2201, one `Session` operation for arrows, and `vectorsLonLat` in the
   browser module.** The extension's arrows go through the new checks but
   draw as before, and section 29 runs them by eye. The browser module has no
