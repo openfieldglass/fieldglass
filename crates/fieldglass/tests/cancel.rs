@@ -23,7 +23,8 @@
     feature = "netcdf",
     feature = "geotiff",
     feature = "zarr",
-    feature = "render"
+    feature = "render",
+    feature = "analysis"
 ))]
 
 use std::path::Path;

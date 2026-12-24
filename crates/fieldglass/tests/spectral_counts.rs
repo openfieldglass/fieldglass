@@ -7,6 +7,9 @@
 //! that the format crate's text reaches the DTO every host binds, for both
 //! editions, and stays `None` on a message that agrees.
 
+// Every test here reads a GRIB message, of either edition.
+#![cfg(any(feature = "grib1", feature = "grib2"))]
+
 use fieldglass::{DecodeOptions, Session};
 
 fn session(bytes: &[u8]) -> Session {

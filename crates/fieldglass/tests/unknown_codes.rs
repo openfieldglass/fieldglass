@@ -15,6 +15,9 @@
 //! rule in the format crates, and are tested there (`display.rs` and
 //! `reader.rs`).
 
+// Every test here reads a GRIB message, of either edition.
+#![cfg(any(feature = "grib1", feature = "grib2"))]
+
 use fieldglass::{Identification, MessageInfo};
 
 /// A committed GRIB2 message: ECMWF (center 98), sub-center 0, discipline 0,

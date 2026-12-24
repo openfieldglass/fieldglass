@@ -292,9 +292,11 @@ fn findings_of_one_rule_stop_at_the_cap_and_count_the_rest() {
 // The recorded rule table
 // ---------------------------------------------------------------------------
 
+#[cfg(all(feature = "grib1", feature = "zarr"))]
 /// The rule table as JSON, relative to this crate's manifest directory.
 const RULES_PATH: &str = "schema/rules.json";
 
+#[cfg(all(feature = "grib1", feature = "zarr"))]
 /// Set to rewrite [`RULES_PATH`] rather than compare against it.
 const UPDATE_RULES_ENV: &str = "FIELDGLASS_UPDATE_RULES";
 
