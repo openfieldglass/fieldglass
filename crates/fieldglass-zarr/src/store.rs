@@ -849,7 +849,8 @@ fn unslashed(
     taken: impl Fn(&str) -> bool,
 ) -> Option<String> {
     let finding = |action, message: String| {
-        crate::rules::finding(&KEY_PATH, action, &key, message).with_found(key.clone())
+        crate::rules::finding(&KEY_PATH, action, &key, message)
+            .with_found(crate::rules::bare_text(&key))
     };
     let bare = key.trim_start_matches('/');
     if bare.is_empty() {
@@ -885,7 +886,7 @@ fn unslashed(
                     bare = quoted(&bare)
                 ),
             )
-            .with_used(bare.clone()),
+            .with_used(crate::rules::bare_text(&bare)),
         );
     }
     Some(bare)
@@ -2031,6 +2032,15 @@ mod tests {
 
         let store = ZarrStore::open(consolidated(&["v/.zarray"])).unwrap();
         assert!(store.findings().is_empty());
+
+        // A control character in a key is escaped in `found` and `used`, as
+        // a quoted name is (#2408).
+        let store = ZarrStore::open(consolidated(&["/a\nb/.zarray"])).unwrap();
+        let f = &store.findings()[0];
+        assert_eq!(
+            (f.found(), f.used()),
+            (Some("/a\\nb/.zarray"), Some("a\\nb/.zarray"))
+        );
     }
 
     /// A key that is only slashes names nothing: one finding, not one that it

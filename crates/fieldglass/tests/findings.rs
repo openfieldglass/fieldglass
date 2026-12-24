@@ -674,7 +674,7 @@ fn found_expected_and_used_are_bare() {
         }
     }
     // Every rule a reader sets one of the three for, as the readers stand.
-    let mut expected = vec![
+    let readers = [
         "fieldglass.grib2.validation-budget",
         "gdal.tiff.nodata",
         "grib2.code-table.value",
@@ -687,15 +687,19 @@ fn found_expected_and_used_are_bare() {
         "tiff.ifd.byte-counts",
         "tiff.predictor",
     ];
-    #[cfg(feature = "zarr")]
-    expected.extend([
-        "zarr.attributes.object",
-        "zarr.consolidated.format",
-        "zarr.key.path",
-        "zarr.metadata.node-type",
-        "zarr.metadata.zarr-format",
-        "zip.name.separator",
-    ]);
+    let zarr: &[&str] = if cfg!(feature = "zarr") {
+        &[
+            "zarr.attributes.object",
+            "zarr.consolidated.format",
+            "zarr.key.path",
+            "zarr.metadata.node-type",
+            "zarr.metadata.zarr-format",
+            "zip.name.separator",
+        ]
+    } else {
+        &[]
+    };
+    let expected: Vec<&str> = readers.iter().chain(zarr).copied().collect();
     let setting: Vec<&str> = setting.iter().map(String::as_str).collect();
     assert_eq!(setting, expected, "the rules that set a value");
 }
