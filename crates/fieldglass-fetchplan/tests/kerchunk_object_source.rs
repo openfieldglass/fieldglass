@@ -205,3 +205,30 @@ fn prefetch_states_the_ranges_the_document_plans() {
         "prefetch resolves; it does not read"
     );
 }
+
+/// A `.zarray` that states `zarr_format` 3 is at odds with its own file
+/// name. `KerchunkRefs::array` and a `ZarrStore` over the same document
+/// both hold it to its key and refuse it with the same words, so a host
+/// planning fetches and one walking the store agree on what is an array
+/// (#2370).
+#[test]
+fn a_document_stating_the_other_edition_is_refused_by_both_readers() {
+    let v3 = r#"{\"zarr_format\":3,\"node_type\":\"array\",\"shape\":[4],\"data_type\":\"float32\",\"chunk_grid\":{\"name\":\"regular\",\"configuration\":{\"chunk_shape\":[2]}},\"codecs\":[]}"#;
+    let doc = format!(
+        r#"{{"version": 1, "refs": {{".zgroup": "{{\"zarr_format\":2}}", "t/.zarray": "{v3}"}}}}"#
+    );
+    let refs = KerchunkRefs::parse(&doc).expect("the document parses");
+    let refusal = "this .zarray states zarr_format 3, not 2";
+    let err = refs.array("t").expect_err("held to its key");
+    assert!(err.to_string().contains(refusal), "{err}");
+    assert!(refs.arrays().is_empty());
+
+    let store =
+        ZarrStore::open(KerchunkObjects::<Vec<u8>>::new(refs)).expect("the root group opens");
+    let source: &dyn ArraySource = &store;
+    assert!(source.group().arrays_qualified().is_empty());
+    let left_out = source.left_out();
+    assert_eq!(left_out.len(), 1, "{left_out:?}");
+    assert_eq!(left_out[0].name, "t");
+    assert!(left_out[0].reason.contains(refusal), "{left_out:?}");
+}
