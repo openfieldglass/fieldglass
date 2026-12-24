@@ -40,6 +40,7 @@ fn routed(bytes: &[u8], says: &str) {
     assert!(field.stats.valid_count > 0);
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grib2_message_whose_counts_disagree_says_so() {
     routed(
@@ -50,6 +51,7 @@ fn a_grib2_message_whose_counts_disagree_says_so() {
     );
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_section_longer_than_its_truncation_says_so() {
     routed(
@@ -60,6 +62,7 @@ fn a_grib1_section_longer_than_its_truncation_says_so() {
     );
 }
 
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_message_whose_counts_agree_says_nothing() {
     for bytes in [

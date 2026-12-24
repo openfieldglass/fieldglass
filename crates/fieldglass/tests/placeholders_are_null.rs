@@ -9,6 +9,10 @@
 //! changed where no committed file reaches the case — and hold every such field
 //! to `None`.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(not(feature = "grib1"), allow(dead_code, unused_imports))]
+
 use fieldglass::{MessageInfo, Session};
 use fieldglass_core::units::normalize_table_units;
 
@@ -89,6 +93,7 @@ fn the_unpatched_message_states_them_all() {
 /// A grid with no raster shape — spectral coefficients here, in both editions
 /// — has no `ni`/`nj`, where it used to report `0×0`. Its size is still stated,
 /// in the file's own terms, by `sizeLabel`.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grid_with_no_raster_has_no_dimensions() {
     for path in [
@@ -148,6 +153,7 @@ fn a_resolved_parameter_without_units_or_a_short_name_states_none() {
 /// The same through GRIB1's tables: WMO Table 2 parameter 28, wave spectra,
 /// has a short name and no units. Read from a CMC message (center 54, table
 /// version 2) with its parameter octet changed.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_parameter_without_units_states_none() {
     let mut bytes = read(&format!("{G1}cmc_wind_300_2010052400_p012.grib"));
@@ -166,6 +172,7 @@ fn a_grib1_parameter_without_units_states_none() {
 /// stated. Its *name* is not pinned here: the GRIB1 level-type table reads one
 /// code off for 0-9 (it calls type 1 a cloud-base level), which is a separate
 /// defect with its own oracle, eccodes' `grib1/3.table`.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_surface_level_has_no_value() {
     let bytes = read(&format!("{G1}j_consecutive_latlon.grib1"));

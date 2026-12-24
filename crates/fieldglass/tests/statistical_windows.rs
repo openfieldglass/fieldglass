@@ -16,6 +16,13 @@
 //! that differ only in an increment are two fields, and a host looking for
 //! one in a changed file does not find the other (#1636).
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
+
 #[cfg(feature = "fetchplan")]
 use fieldglass::fetchplan::Manifest as _;
 use fieldglass::{MessageInfo, Session};
@@ -35,6 +42,7 @@ fn message(bytes: Vec<u8>) -> MessageInfo {
 /// `stepRange` for each (`grib_ls -p productDefinitionTemplateNumber,
 /// stepRange,typeOfStatisticalProcessing`), and the process its
 /// `typeOfStatisticalProcessing`.
+#[cfg(feature = "grib2")]
 #[test]
 fn every_template_with_a_time_range_loop_shows_its_window() {
     macro_rules! fixture {
@@ -232,6 +240,7 @@ fn restamped_bytes(unit: u8, forecast_time: u32, ranges: &[Range]) -> Vec<u8> {
 
 /// The restamp reproduces the committed message when it changes nothing, so
 /// the cases below differ from it only where they say.
+#[cfg(feature = "grib2")]
 #[test]
 fn restamping_the_loop_as_it_is_changes_nothing() {
     let same = restamped(1, 0, &[MX2T3_RANGE]);
@@ -242,6 +251,7 @@ fn restamping_the_loop_as_it_is_changes_nothing() {
 /// (Code Table 4.11 type 1): a statistic over runs, in GRIB1's words for
 /// codes 123 and 113. The hours are the forecast time, so an average of
 /// analyses is 0 as GRIB1's 123 is.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_statistic_over_runs_says_how_far_apart_they_are() {
     let monthly = Range {
@@ -343,6 +353,7 @@ fn a_statistic_over_runs_says_how_far_apart_they_are() {
 /// increment in days and a length in hours compare. A calendar increment or
 /// length has no exact length, so it stays in words. The hours stay the
 /// forecast time.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_series_that_cannot_hold_two_runs_is_shown_raw() {
     let series = Range {
@@ -476,6 +487,7 @@ fn a_series_that_cannot_hold_two_runs_is_shown_raw() {
 /// message states it. The hours stay the forecast time, which §4 Note 2 of
 /// Template 4.8 makes the start of the overall interval whatever the loop
 /// says.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_loop_one_window_does_not_describe_is_shown_raw() {
     // Two time ranges in the order no window describes: the accumulations
@@ -532,6 +544,7 @@ fn a_loop_one_window_does_not_describe_is_shown_raw() {
 /// A missing time unit says nothing about what its number counts (#1595),
 /// so a window with one at either end is shown raw. A forecast time in the
 /// missing unit has no hours, as any lead in it has none.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_missing_time_unit_is_never_read_as_a_window() {
     let length_missing = restamped(
@@ -571,6 +584,7 @@ fn a_missing_time_unit_is_never_read_as_a_window() {
 
 /// A window in a unit with no fixed length reads in that unit when both ends
 /// can be stated in it, and raw when they cannot.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_calendar_window_keeps_its_unit() {
     let month = Range {
@@ -631,6 +645,7 @@ const fn negative(v: u32) -> u32 {
 
 /// A plain lead (Template 4.0) before the reference time is signed with the
 /// same true minus as the ends of a window, not `+-6h` (#1616).
+#[cfg(feature = "grib2")]
 #[test]
 fn a_negative_plain_lead_is_signed_as_a_window_end_is() {
     const PLAIN: &[u8] =
@@ -662,6 +677,7 @@ fn a_negative_plain_lead_is_signed_as_a_window_end_is() {
 /// §4 states the forecast time in sign-magnitude, so a window can start
 /// before the reference time. It reads as GRIB1's codes 6 and 7 read, each
 /// end signed with a true minus (`−6h to −3h average` in GRIB1).
+#[cfg(feature = "grib2")]
 #[test]
 fn a_window_before_the_reference_time_reads_as_grib1s() {
     let info = restamped(1, negative(6), &[MX2T3_RANGE]);
@@ -747,6 +763,7 @@ fn a_window_before_the_reference_time_reads_as_grib1s() {
 
 /// A loop shown raw before the reference time signs its forecast time as a
 /// window does, never `+-6h`.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_raw_loop_before_the_reference_time_keeps_its_sign() {
     let month = Range {
@@ -784,6 +801,7 @@ fn a_raw_loop_before_the_reference_time_keeps_its_sign() {
 /// A loop can state 255 time ranges. The raw form lists two and counts the
 /// rest, so one message cannot fill a message list's line with thousands of
 /// characters.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_long_loop_is_listed_in_part() {
     let all = vec![MX2T3_RANGE; 255];
@@ -806,6 +824,7 @@ fn a_long_loop_is_listed_in_part() {
 
 /// Every Code Table 4.10 process the table names has a word, and a code it
 /// does not name keeps its number.
+#[cfg(feature = "grib2")]
 #[test]
 fn each_statistical_process_is_named() {
     for (process, word) in [
@@ -848,6 +867,7 @@ fn each_statistical_process_is_named() {
 
 /// GRIB1's accumulation, average and difference from P1 to P2 and GRIB2's of
 /// the same window read the same, word for word.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_window_reads_the_same_in_both_editions() {
     const GRIB1: &[u8] =
@@ -947,6 +967,7 @@ fn a_window_reads_the_same_in_both_editions() {
 /// The hours are what they were in both: a start of 0 is 0 hours in any unit
 /// that is not missing, and any other value in a unit with no fixed length
 /// has none.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_reserved_time_unit_reads_as_the_missing_one_does() {
     const GRIB1: &[u8] =
@@ -1250,6 +1271,7 @@ const MONTHLY_INNER: Range = Range {
 /// 2.34.1's `startStep` 0 and `endStep` 6, and 2.48.0's `stepRange` `0-6`.
 /// 2.34.1's `stepRange` reads `0-262800`, which no time range in the message
 /// states; see the fixture's `NOTICE.md` entry.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_monthly_mean_of_6h_accums_reads_as_grib1s_ncep_137() {
     // The committed fixture is the restamp below, with the end of the overall
@@ -1323,6 +1345,7 @@ fn a_monthly_mean_of_6h_accums_reads_as_grib1s_ncep_137() {
 /// hours apart, and GRIB2's runs over windows with those increments. GRIB2
 /// states how long the runs go on for, which GRIB1 keeps in octets this
 /// crate does not read, so its text adds it.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn runs_over_windows_read_as_ncep_codes_do_in_grib1() {
     const GRIB1: &[u8] =
@@ -1375,6 +1398,7 @@ fn runs_over_windows_read_as_ncep_codes_do_in_grib1() {
 /// Every other pair of time ranges is shown raw: no other pair of Code
 /// Table 4.11 types is described, and runs over windows that GRIB1 would
 /// show raw are raw here too. The hours stay the forecast time.
+#[cfg(feature = "grib2")]
 #[test]
 fn two_time_ranges_other_than_runs_over_windows_are_shown_raw() {
     let raw = |outer: Range, inner: Range| {
@@ -1491,6 +1515,7 @@ fn fingerprints(bytes: Vec<u8>) -> Vec<fieldglass::MessageFingerprint> {
 /// them two ways (`124@6 hour ave(anl)`, `0-720 hour ave fcst`), and each
 /// reads differently here. Before #1636 the fingerprint kept only the process
 /// and the length of each time range, so each pair matched.
+#[cfg(feature = "grib2")]
 #[test]
 fn the_increment_of_each_time_range_tells_two_statistics_apart() {
     let monthly = Range {
@@ -1580,6 +1605,7 @@ fn the_increment_of_each_time_range_tells_two_statistics_apart() {
 /// `typeOfTimeIncrement=2`, `indicatorOfUnitForTimeIncrement=13`,
 /// `timeIncrement=450`), and the committed monthly mean of 6-hour
 /// accumulations is runs 6 hours apart over continuous accumulations.
+#[cfg(feature = "grib2")]
 #[test]
 fn the_fingerprint_carries_each_increment_as_written() {
     let steps = |info: MessageInfo| {
@@ -1618,6 +1644,7 @@ fn a_step_kept_from_before_the_increment_still_reads() {
 /// Identical messages still match: the same loop restamped twice, a restamp
 /// that changes nothing against the committed message, and the committed
 /// monthly mean of 6-hour accumulations against a second read of itself.
+#[cfg(feature = "grib2")]
 #[test]
 fn the_same_statistic_keeps_its_fingerprint() {
     let loop_ = [MONTHLY_OUTER, MONTHLY_INNER];
@@ -1637,6 +1664,7 @@ fn the_same_statistic_keeps_its_fingerprint() {
 /// among the new file's (#959). A file that now holds only the other variant
 /// of the statistic no longer holds the message, and one that holds both
 /// holds it once, where it now sits.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_changed_file_with_only_the_other_variant_no_longer_holds_the_message() {
     let runs = restamped_bytes(1, 0, &[MONTHLY_OUTER, MONTHLY_INNER]);

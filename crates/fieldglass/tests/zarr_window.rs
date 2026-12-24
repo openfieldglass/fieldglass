@@ -927,6 +927,7 @@ fn a_store_with_no_coordinates_is_not_windowed() {
     assert_eq!(err.code(), "unsupported", "{err}");
 }
 
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_netcdf_file_decodes_a_window_and_plans_no_keys() {
     let twin = Session::open(std::fs::read(format!("{FIXTURES}/cf_twin.nc")).expect("twin"))
@@ -1408,6 +1409,7 @@ fn a_box_edge_on_a_center_holds_it_whatever_the_rounding() {
     }
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_message_stream_has_no_windows() {
     let bytes = std::fs::read("../fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2")

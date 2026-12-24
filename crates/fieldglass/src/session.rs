@@ -4311,7 +4311,8 @@ impl Session {
     /// The same calls on a full decode compile, so each block above fails for
     /// the reason it says and not for a typo:
     ///
-    /// ```
+    #[cfg_attr(feature = "analysis", doc = "```")]
+    #[cfg_attr(not(feature = "analysis"), doc = "```ignore")]
     /// # use fieldglass::{CombineOp, ContourOptions, DecodeOptions, Dtype, Session};
     /// # fn demo(session: &Session) {
     /// let full = session.decode(0, &DecodeOptions::new(Dtype::Auto)).unwrap();
