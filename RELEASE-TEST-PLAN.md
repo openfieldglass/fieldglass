@@ -2495,6 +2495,20 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `validate_grib2_starts_where_open_does` and the conformance suite's
   `decoy_section_0/{grib1,grib2}/validate` cases hold both hosts to the same.
 
+- **#2336, the skipped bytes' finding names the section 0s among them, and
+  a refusal of an unknown file says where detection stopped.** The
+  extension doesn't show findings yet. Where it shows `open`'s refusal of a
+  file, the text now ends with the reason; nothing else on screen changes.
+  `a_section_0_detection_passed_over_is_named_by_open_and_validate` and
+  `many_section_0s_passed_over_are_counted_past_the_first_three`
+  (`crates/fieldglass/tests/bulletin_leading_bytes.rs`) check the repair's
+  words through `Session::open`, `Session::open_source` and
+  `validate_grib2`, for a cut GRIB1, GRIB2 and BUFR message before each
+  format. `open_and_validate_name_why_detection_found_no_container` checks
+  `open`'s error and the validator's refusal give the same reason. The
+  conformance suite's `decoy_section_0/*` cases hold both hosts to the
+  repair's words.
+
 - **#2279, a HEALPix ordering Fieldglass doesn't read no longer refuses the
   file at open.** No sample has a HEALPix message whose ordering is neither
   ring nor nested: each needs §3 octet 41 changed by hand. The one thing a
