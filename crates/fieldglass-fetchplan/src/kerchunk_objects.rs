@@ -32,7 +32,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use fieldglass_core::FieldglassError;
-use fieldglass_core::bytes::{ByteRange, ByteSource, ObjectSource, read_exact};
+use fieldglass_core::bytes::{ByteRange, ByteSource, ObjectSource, RangeOrigin, read_exact};
 
 use crate::kerchunk::KerchunkRefs;
 
@@ -178,12 +178,16 @@ impl<S: ByteSource> ObjectSource for KerchunkObjects<S> {
         Ok(())
     }
 
-    /// The URL the document puts `key` in and the offset it gives, so a
-    /// refusal of a chunk can say which bytes of which object it read
-    /// (#2375). `None` for an inline key and one the document lacks.
-    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+    /// The URL the document puts `key` in, with the offset and length it
+    /// gives, so a refusal of a chunk can say which bytes of which object it
+    /// read (#2375). A reference `[url]` is the whole of `url`, with no
+    /// length. `None` for an inline key and one the document lacks.
+    fn range_origin(&self, key: &str) -> Option<RangeOrigin> {
         let item = self.refs.range_of(key)?;
-        let offset = item.range.offset();
-        Some((item.key, offset))
+        Some(RangeOrigin::new(
+            item.key,
+            item.range.offset(),
+            item.range.length(),
+        ))
     }
 }

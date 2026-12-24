@@ -47,7 +47,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::bytes::{ByteRange, ByteSource, ObjectSource, SourceIdentity};
+use crate::bytes::{ByteRange, ByteSource, ObjectSource, RangeOrigin, SourceIdentity};
 use crate::error::FieldglassError;
 
 /// `mutex`, locked. Every log here is pushed to or cleared whole, so a panic
@@ -286,7 +286,7 @@ impl<O: ObjectSource> ObjectSource for Recording<O> {
         self.inner.findings()
     }
 
-    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+    fn range_origin(&self, key: &str) -> Option<RangeOrigin> {
         self.inner.range_origin(key)
     }
 }
@@ -664,8 +664,8 @@ mod tests {
             Ok(Vec::new())
         }
 
-        fn range_origin(&self, key: &str) -> Option<(String, u64)> {
-            Some((format!("file of {key}"), 1000))
+        fn range_origin(&self, key: &str) -> Option<RangeOrigin> {
+            Some(RangeOrigin::new(format!("file of {key}"), 1000, Some(24)))
         }
     }
 
@@ -674,10 +674,10 @@ mod tests {
     #[test]
     fn range_origin_is_forwarded() {
         // Through a generic, so the borrow's own impl is the one called.
-        fn origin<O: ObjectSource>(source: O) -> Option<(String, u64)> {
+        fn origin<O: ObjectSource>(source: O) -> Option<RangeOrigin> {
             source.range_origin("a/0")
         }
-        let said = Some(("file of a/0".to_string(), 1000));
+        let said = Some(RangeOrigin::new("file of a/0", 1000, Some(24)));
         assert_eq!(origin(&Referenced), said);
         assert_eq!(Recording::new(Referenced).range_origin("a/0"), said);
         assert_eq!(Minimal::default().range_origin("a/0"), None);
