@@ -638,6 +638,8 @@ fn both_readers_list_a_repaired_zgroup() {
     // Nothing under an array is read.
     assert!(objects(&[V2_ROOT, ("t/.zarray", V2_ARRAY), ("t/g/.zgroup", "{}")]).is_empty());
     assert!(objects(&[(".zarray", V2_ARRAY), ("g/.zgroup", "{}")]).is_empty());
+    // A name that sorts before `/` is under the root array too.
+    assert!(objects(&[(".zarray", V2_ARRAY), ("-g/.zgroup", "{}")]).is_empty());
     // A v3 store reads no `.zgroup`.
     assert!(objects(&[V3_ROOT, ("g/.zgroup", "{}")]).is_empty());
 }
