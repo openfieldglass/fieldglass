@@ -77,7 +77,8 @@ use serde_json::{Map, Value};
 
 use crate::dtype::{DType, ScalarKind};
 use crate::metadata::{
-    ArrayMetadata, check_edition, describes_an_array, stated_edition, stated_version, untyped_array,
+    ArrayMetadata, check_edition, describes_an_array, stated_edition, stated_version,
+    untyped_array, untyped_node,
 };
 use crate::rules::{ATTRIBUTES, CONSOLIDATED_FORMAT, EDITION_LIMIT, Found, KEY_PATH, ZARR_FORMAT};
 use fieldglass_core::ReaderAction;
@@ -627,7 +628,7 @@ fn v3_node(document: Value, key: impl Fn() -> String, found: &mut Found) -> Node
         // a valid document. Reading it as an empty group lists the arrays
         // under it rather than refusing them for their parent's sake, and
         // the finding says so (#2338).
-        if node_type.and_then(Value::as_str) != Some("group") {
+        if untyped_node(&document) {
             found.push(crate::rules::read_as_group(&key(), node_type));
             // Read as a group, an array's description would be lost without
             // a word in a list a host shows today, so it is left out too.
