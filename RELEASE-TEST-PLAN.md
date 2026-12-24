@@ -2579,6 +2579,16 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   documents. `both_readers_list_a_refused_group`,
   `both_readers_list_attributes_that_are_not_an_object` and
   `where_the_readers_differ`, in the same file, cover it.
+- **#2402, a key with a leading or doubled `/`.** No sample or writer has
+  one; each needs a reference document or store written by hand.
+  `a_walk_reads_chunks_under_the_stored_prefix`,
+  `both_readers_list_a_renamed_key_as_stored` and
+  `both_readers_read_the_consolidated_documents`,
+  `both_readers_find_a_consolidated_arrays_chunks_where_it_was_stored` and
+  `both_readers_read_one_of_keys_that_name_one_node`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) and
+  `of_two_repaired_keys_for_one_node_the_first_is_read`
+  (`crates/fieldglass-zarr/src/store.rs`) cover it.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale
@@ -3329,6 +3339,9 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   (`crates/fieldglass-geotiff/tests/malformed.rs`) and
   `a_tiff_refused_at_its_first_ifd_is_a_fatal_chain_finding`
   (`crates/fieldglass/tests/findings.rs`) cover the TIFF rule.
+- **#2366, count-built error and finding messages agree in number ("1 byte").**
+  Wording only, on damaged input at exact sizes. Exact-text tests cover it
+  (`fieldglass-core/tests/message_numbers.rs` and the tests beside each message).
 
 - **#2391, a TIFF directory with a bad tag cites its own rule.** As with
   #2376, neither host shows the rule of a refusal or has a findings panel,

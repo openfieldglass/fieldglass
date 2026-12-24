@@ -67,6 +67,7 @@
 //! [`Error::Unsupported`], naming the family, rather than a window chosen by a
 //! rule that does not hold for it.
 
+use fieldglass_core::error::counted;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -568,9 +569,9 @@ impl Session {
             let block = physical_region(source, &window.var.name, &window.region(run))?;
             if block.len() != run_width * height {
                 return Err(Error::decode(format!(
-                    "a {height} x {run_width} region of {} read back {} values",
+                    "a {height} x {run_width} region of {} read back {}",
                     fieldglass_core::quoted(&window.var.name),
-                    block.len()
+                    counted(block.len(), "value")
                 )));
             }
             for j in 0..height {

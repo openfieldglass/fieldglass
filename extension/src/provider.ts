@@ -12,6 +12,7 @@ import {
   useColorTableStore,
   type PickerColormap,
 } from "./color-tables";
+import { counted } from "./counted";
 import { combinedInUnitsOfA, CompareViews, isCross, type CrossCompare, type CrossRider } from "./compare-views";
 import { PanelCommandRunner } from "./panel-commands";
 import { csvWarnBytes, defaultColormap } from "./settings";
@@ -857,7 +858,7 @@ export class FieldglassEditorProvider
       return 0;
     }
     const picked = await vscode.window.showQuickPick(
-      tables.map((t) => ({ label: t.label, description: `${t.stops.length} colors`, name: t.name })),
+      tables.map((t) => ({ label: t.label, description: counted(t.stops.length, "color"), name: t.name })),
       {
         canPickMany: true,
         title: "Imported Color Tables",
@@ -5945,7 +5946,7 @@ export function heldWith(variables: VariableInfo[], spec: SliceSpec, index: numb
       return `${other.name} is not held on the map's slice: it has the axis ${d.name}, which ${map.name} has not`;
     }
     if (there.length !== d.length) {
-      return `${other.name} is not held on the map's slice: its axis ${d.name} has ${d.length} points, and ${map.name}'s ${there.length}`;
+      return `${other.name} is not held on the map's slice: its axis ${d.name} has ${counted(d.length, "point")}, and ${map.name}'s ${there.length}`;
     }
     if (d.name === y) yDim = i;
     if (d.name === x) xDim = i;
@@ -7651,7 +7652,7 @@ export function renderHtml(
     bodyContent = `${refusal}${unrecognized}
     ${cantShowHtml(label, opened.size)}
     <div class="header-dump">
-      <div class="dump-label">First ${headerBytes.length} bytes</div>
+      <div class="dump-label">First ${counted(headerBytes.length, "byte")}</div>
       <code class="hex">${hex}</code>
       <code class="ascii">${escapeHtml(ascii)}</code>
     </div>`;

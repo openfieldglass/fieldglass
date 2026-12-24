@@ -232,7 +232,7 @@ fn run_length_codes_short_of_the_grid_are_refused_before_the_field() {
     cites_data_values(&assert_refused(
         largest,
         result,
-        "decoded 1 values but 67108864 were expected",
+        "decoded 1 value but 67108864 were expected",
     ));
 }
 

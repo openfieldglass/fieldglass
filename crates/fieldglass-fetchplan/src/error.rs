@@ -4,6 +4,7 @@
 //! around them, so a host can report the mismatch in its own words and a test
 //! can assert on the pair instead of on prose.
 
+use fieldglass_core::error::counted;
 use fieldglass_core::quoted;
 
 /// Which manifest dialect a parse failure, or a plan item's claims, came from.
@@ -112,8 +113,9 @@ pub enum FetchPlanError {
     /// An [`Exact`](crate::PlanRange::Exact) range with a zero length, or whose
     /// end does not fit in a `u64`, was asked for an HTTP `Range` header.
     #[error(
-        "a range of {length} bytes at offset {offset} has no HTTP Range header: \
-         the length must be above zero and offset + length must fit in 64 bits"
+        "a range of {} at offset {offset} has no HTTP Range header: \
+         the length must be above zero and offset + length must fit in 64 bits",
+        counted(*.length, "byte")
     )]
     UnfetchableRange {
         /// Where the range starts.
@@ -245,7 +247,10 @@ pub enum FetchPlanError {
 
     /// An open-ended or whole-object range was closed against an object size
     /// that ends before the range starts.
-    #[error("cannot close a range starting at {offset} against an object of {object_size} bytes")]
+    #[error(
+        "cannot close a range starting at {offset} against an object of {}",
+        counted(*.object_size, "byte")
+    )]
     OffsetPastEnd {
         /// Where the range starts.
         offset: u64,
@@ -448,7 +453,11 @@ pub enum Mismatch {
     },
 
     /// The message's own §0 total length disagrees with what was fetched.
-    #[error("the message declares a total length of {declared} bytes but {fetched} were fetched")]
+    #[error(
+        "the message declares a total length of {} but {fetched} {} fetched",
+        counted(*.declared, "byte"),
+        if *.fetched == 1 { "was" } else { "were" }
+    )]
     Length {
         /// What §0 says.
         declared: u64,
@@ -457,7 +466,11 @@ pub enum Mismatch {
     },
 
     /// An open-ended fetch came back with fewer bytes than the message needs.
-    #[error("the message declares {declared} bytes but only {fetched} were fetched")]
+    #[error(
+        "the message declares {} but only {fetched} {} fetched",
+        counted(*.declared, "byte"),
+        if *.fetched == 1 { "was" } else { "were" }
+    )]
     Truncated {
         /// What §0 says.
         declared: u64,
@@ -484,6 +497,45 @@ pub enum Mismatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each count-built message gives the noun and verb the count's number
+    /// (#2366).
+    #[test]
+    fn messages_agree_in_number() {
+        assert_eq!(
+            FetchPlanError::UnfetchableRange {
+                offset: u64::MAX,
+                length: 1
+            }
+            .to_string(),
+            "a range of 1 byte at offset 18446744073709551615 has no HTTP Range header: the \
+             length must be above zero and offset + length must fit in 64 bits"
+        );
+        assert_eq!(
+            FetchPlanError::OffsetPastEnd {
+                offset: 2,
+                object_size: 1
+            }
+            .to_string(),
+            "cannot close a range starting at 2 against an object of 1 byte"
+        );
+        assert_eq!(
+            Mismatch::Length {
+                declared: 2,
+                fetched: 1
+            }
+            .to_string(),
+            "the message declares a total length of 2 bytes but 1 was fetched"
+        );
+        assert_eq!(
+            Mismatch::Truncated {
+                declared: 1,
+                fetched: 0
+            }
+            .to_string(),
+            "the message declares 1 byte but only 0 were fetched"
+        );
+    }
 
     /// Both sides of every mismatch have to reach the message, because "the
     /// sidecar is stale" is only legible when the reader can see what was there

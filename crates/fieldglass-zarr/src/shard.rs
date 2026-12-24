@@ -284,8 +284,9 @@ impl Shard {
         let rank = order.len();
         if self.chunks_per_shard.len() != rank || stored_inner.len() != rank {
             return Err(FieldglassError::Parse(format!(
-                "a transpose of {rank} axes cannot apply to a shard of {} dimensions",
-                self.chunks_per_shard.len()
+                "a transpose of {rank} {} cannot apply to a shard of {}",
+                if rank == 1 { "axis" } else { "axes" },
+                counted(self.chunks_per_shard.len(), "dimension")
             )));
         }
         // Array axis `order[k]` is stored axis `k`.
@@ -413,8 +414,8 @@ impl ShardLayout {
         let outer_shape = outer_shape.as_slice();
         if outer_shape.len() != self.chunk_shape.len() {
             return Err(FieldglassError::Parse(format!(
-                "a shard of {} dimensions holds inner chunks of {}",
-                outer_shape.len(),
+                "a shard of {} holds inner chunks of {}",
+                counted(outer_shape.len(), "dimension"),
                 self.chunk_shape.len()
             )));
         }
@@ -596,8 +597,9 @@ impl ShardLayout {
         let at = self.index_at(entries, shard_size)?;
         if raw_index.len() as u64 != at.len {
             return Err(FieldglassError::Parse(format!(
-                "a shard index for {entries} inner chunks is {counted_a}, not {}",
+                "a shard index for {chunks} is {counted_a}, not {}",
                 at.len,
+                chunks = counted(entries, "inner chunk"),
                 counted_a = counted(raw_index.len(), "byte")
             )));
         }

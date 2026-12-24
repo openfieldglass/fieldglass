@@ -57,8 +57,8 @@ pub(crate) fn parse_data_section_body(
     }
     if bytes.len() < len {
         return Err(FieldglassError::Parse(format!(
-            "DS declares length {len} but only {} bytes available",
-            bytes.len()
+            "DS declares length {len} but only {} available",
+            counted(bytes.len(), "byte")
         ))
         .citing(&crate::rules::SECTION_LENGTH));
     }
@@ -244,7 +244,9 @@ fn decode_simple_packing(
     let stored_count = total_bits / t.bits_per_value as usize;
     if stored_count < present_count {
         return Err(FieldglassError::Parse(format!(
-            "DS holds {stored_count} values but {present_count} are required"
+            "DS holds {} but {present_count} {} required",
+            counted(stored_count, "value"),
+            if present_count == 1 { "is" } else { "are" }
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
@@ -655,9 +657,10 @@ fn check_complex_groups(
         ds_payload.get(data_at..),
     ) else {
         return Err(FieldglassError::Parse(format!(
-            "complex packing: §7 holds {counted_a}, but the descriptors of {num_groups} groups \
-             end at byte {data_at}",
-            counted_a = counted(ds_payload.len(), "byte")
+            "complex packing: §7 holds {counted_a}, but the descriptors of {groups} end at \
+             byte {data_at}",
+            counted_a = counted(ds_payload.len(), "byte"),
+            groups = counted(num_groups, "group")
         ))
         .citing(&crate::rules::DATA_VALUES));
     };
@@ -692,17 +695,19 @@ fn check_complex_groups(
     })?;
     if needs.points != present_count as u64 {
         return Err(FieldglassError::Parse(format!(
-            "complex packing: group lengths sum to {} but {present_count} values are required",
-            needs.points
+            "complex packing: group lengths sum to {} but {} {} required",
+            needs.points,
+            counted(present_count, "value"),
+            if present_count == 1 { "is" } else { "are" }
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
     let held = (data.len() as u64).saturating_mul(8);
     if needs.offset_bits > held {
         return Err(FieldglassError::Parse(format!(
-            "complex packing: the groups' offsets need {} bits but §7 holds {held} after \
+            "complex packing: the groups' offsets need {} but §7 holds {held} after \
              the group descriptors",
-            needs.offset_bits
+            counted(needs.offset_bits, "bit")
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
@@ -910,7 +915,9 @@ fn decode_ieee_packing(
     let stored_count = ds_payload.len() / width;
     if stored_count < present_count {
         return Err(FieldglassError::Parse(format!(
-            "DS holds {stored_count} IEEE values but {present_count} are required"
+            "DS holds {} but {present_count} {} required",
+            counted(stored_count, "IEEE value"),
+            if present_count == 1 { "is" } else { "are" }
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
@@ -986,7 +993,10 @@ fn decode_png_packing(
         .ok_or_else(|| FieldglassError::Parse("PNG packing: image dimensions overflow".into()))?;
     if pixels != present_count as u64 {
         return Err(FieldglassError::Parse(format!(
-            "PNG packing: image holds {pixels} pixels but {present_count} values are required"
+            "PNG packing: image holds {} but {} {} required",
+            counted(pixels, "pixel"),
+            counted(present_count, "value"),
+            if present_count == 1 { "is" } else { "are" }
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
@@ -1019,9 +1029,9 @@ fn decode_png_packing(
     // overflow: present_count is capped upstream and bytes_per_value ≤ 4.)
     if data.len() != present_count * bytes_per_value {
         return Err(FieldglassError::Parse(format!(
-            "PNG packing: decoded {counted_a} for {present_count} values at {counted_b} \
-              each",
+            "PNG packing: decoded {counted_a} for {values} at {counted_b} each",
             counted_a = counted(data.len(), "byte"),
+            values = counted(present_count, "value"),
             counted_b = counted(bytes_per_value, "byte")
         ))
         .citing(&crate::rules::DATA_VALUES));
@@ -1058,7 +1068,16 @@ fn decode_png_packing(
 fn check_png_buffer(buf_size: usize, ds_len: usize) -> Result<(), FieldglassError> {
     let most = output_limits::inflate_bound(ds_len);
     if buf_size > most {
-        return Err(FieldglassError::Parse(format!("PNG packing: the image needs {buf_size} decoded bytes but §7 holds {counted_a}, which {verb_a} at most {most}", counted_a = counted(ds_len, "byte"), verb_a = if ds_len == 1 { "inflates to" } else { "inflate to" }))
+        return Err(FieldglassError::Parse(format!(
+            "PNG packing: the image needs {buf_size} decoded bytes but §7 holds {counted_a}, \
+             which {verb_a} at most {most}",
+            counted_a = counted(ds_len, "byte"),
+            verb_a = if ds_len == 1 {
+                "inflates to"
+            } else {
+                "inflate to"
+            }
+        ))
         .citing(&crate::rules::DATA_VALUES));
     }
     Ok(())
@@ -1156,8 +1175,10 @@ fn decode_ccsds_packing(
     let most = params.max_samples(ds_payload.len());
     if present_count > most {
         return Err(FieldglassError::Parse(format!(
-            "CCSDS packing: §7 holds {counted_a}, {verb_a} most {most} values, \
-             but {present_count} are present",
+            "CCSDS packing: §7 holds {counted_a}, {verb_a} most {values}, \
+             but {present_count} {are} present",
+            values = counted(most, "value"),
+            are = if present_count == 1 { "is" } else { "are" },
             counted_a = counted(ds_payload.len(), "byte"),
             verb_a = if ds_payload.len() == 1 {
                 "which codes at"
@@ -1181,8 +1202,9 @@ fn decode_ccsds_packing(
     // than trust it, so a contract change is a clean error, not a short field.
     if sink.out.len() != present_count {
         return Err(FieldglassError::Parse(format!(
-            "CCSDS packing: decoded {} of {present_count} values",
-            sink.out.len()
+            "CCSDS packing: decoded {} of {}",
+            sink.out.len(),
+            counted(present_count, "value")
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
@@ -1659,9 +1681,13 @@ fn decode_jpeg2000_packing(
         let samples = siz.width.saturating_mul(siz.height);
         if samples != present_count as u64 {
             return Err(FieldglassError::Parse(format!(
-                "JPEG 2000 packing: codestream's SIZ states a {}×{} image ({samples} samples) \
-                 but {present_count} values are required",
-                siz.width, siz.height
+                "JPEG 2000 packing: codestream's SIZ states a {}×{} image ({}) \
+                 but {} {} required",
+                siz.width,
+                siz.height,
+                counted(samples, "sample"),
+                counted(present_count, "value"),
+                if present_count == 1 { "is" } else { "are" }
             ))
             .citing(&crate::rules::DATA_VALUES));
         }
@@ -1712,9 +1738,12 @@ fn decode_jpeg2000_packing(
     // into one the caller already has.
     if component.samples.len() != present_count {
         return Err(FieldglassError::Parse(format!(
-            "JPEG 2000 packing: codestream holds {} samples but {present_count} values are required",
-            component.samples.len()
-        )).citing(&crate::rules::DATA_VALUES));
+            "JPEG 2000 packing: codestream holds {} but {} {} required",
+            counted(component.samples.len(), "sample"),
+            counted(present_count, "value"),
+            if present_count == 1 { "is" } else { "are" }
+        ))
+        .citing(&crate::rules::DATA_VALUES));
     }
 
     // Samples are non-negative unsigned offsets `X` (the encoder stores an
@@ -2013,9 +2042,10 @@ pub(crate) fn decode_jpeg2000_level(
     }
     if component.samples.len() != expected_count {
         return Err(FieldglassError::Parse(format!(
-            "JPEG 2000 packing: reduced codestream holds {} samples but {expected_count} values \
-             are required",
-            component.samples.len()
+            "JPEG 2000 packing: reduced codestream holds {} but {} {} required",
+            counted(component.samples.len(), "sample"),
+            counted(expected_count, "value"),
+            if expected_count == 1 { "is" } else { "are" }
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
@@ -2128,7 +2158,8 @@ fn decode_run_length_packing(
         // so `total` and every run stay within `present_count`, a `usize`.
         if run > (present_count - total) as u64 {
             return Err(FieldglassError::Parse(format!(
-                "run-length packing: decoded run overflows the {present_count} expected values"
+                "run-length packing: decoded run overflows the {}",
+                counted(present_count, "expected value")
             ))
             .citing(&crate::rules::DATA_VALUES));
         }
@@ -2137,7 +2168,9 @@ fn decode_run_length_packing(
     }
     if total != present_count {
         return Err(FieldglassError::Parse(format!(
-            "run-length packing: decoded {total} values but {present_count} were expected"
+            "run-length packing: decoded {} but {present_count} {} expected",
+            counted(total, "value"),
+            if present_count == 1 { "was" } else { "were" }
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
@@ -2259,7 +2292,10 @@ fn decode_second_order(
     // the present-point count — this bounds the per-group allocations below.
     if num_groups > present_count {
         return Err(FieldglassError::Parse(format!(
-            "second-order packing declares {num_groups} groups but only {present_count} values are present"
+            "second-order packing declares {} but only {} {} present",
+            counted(num_groups, "group"),
+            counted(present_count, "value"),
+            if present_count == 1 { "is" } else { "are" }
         )));
     }
     if t.spd_seeds.len() != order_of_spd {
@@ -2316,7 +2352,9 @@ fn decode_second_order(
     })?;
     if total_decoded != present_count {
         return Err(FieldglassError::Parse(format!(
-            "second-order packing: group lengths + SPD reconstruct {total_decoded} values but {present_count} are required"
+            "second-order packing: group lengths + SPD reconstruct {} but {present_count} {} required",
+            counted(total_decoded, "value"),
+            if present_count == 1 { "is" } else { "are" }
         )).citing(&crate::rules::DATA_VALUES));
     }
 
@@ -2375,9 +2413,10 @@ fn check_second_order_groups(
         ds_payload.get(data_at..),
     ) else {
         return Err(FieldglassError::Parse(format!(
-            "second-order packing: §7 holds {counted_a}, but the descriptors of {num_groups} \
-             groups end at byte {data_at}",
-            counted_a = counted(ds_payload.len(), "byte")
+            "second-order packing: §7 holds {counted_a}, but the descriptors of {groups} \
+             end at byte {data_at}",
+            counted_a = counted(ds_payload.len(), "byte"),
+            groups = counted(num_groups, "group")
         )));
     };
 
@@ -2408,17 +2447,19 @@ fn check_second_order_groups(
     let points = needs.points.saturating_add(u64::from(t.order_of_spd));
     if points != present_count as u64 {
         return Err(FieldglassError::Parse(format!(
-            "second-order packing: group lengths + SPD reconstruct {points} values but \
-             {present_count} are required"
+            "second-order packing: group lengths + SPD reconstruct {} but {present_count} \
+             {} required",
+            counted(points, "value"),
+            if present_count == 1 { "is" } else { "are" }
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
     let held = (data.len() as u64).saturating_mul(8);
     if needs.offset_bits > held {
         return Err(FieldglassError::Parse(format!(
-            "second-order packing: the groups' offsets need {} bits but §7 holds {held} \
+            "second-order packing: the groups' offsets need {} but §7 holds {held} \
              after the group descriptors",
-            needs.offset_bits
+            counted(needs.offset_bits, "bit")
         )));
     }
     Ok(())
@@ -2504,15 +2545,18 @@ fn interleave_optional(
 
 fn grid_count_mismatch(values: usize, expected_count: usize) -> FieldglassError {
     FieldglassError::Parse(format!(
-        "§7 decoded {values} values but the grid has {expected_count} points"
+        "§7 decoded {} but the grid has {}",
+        counted(values, "value"),
+        counted(expected_count, "point")
     ))
     .citing(&crate::rules::DATA_VALUES)
 }
 
 fn value_count_mismatch(values: usize, bitmap: &[bool]) -> FieldglassError {
     FieldglassError::Parse(format!(
-        "§7 decoded {values} values but the §6 bitmap marks {} points present",
-        count_present(bitmap)
+        "§7 decoded {} but the §6 bitmap marks {} present",
+        counted(values, "value"),
+        counted(count_present(bitmap), "point")
     ))
     .citing(&crate::rules::DATA_VALUES)
 }
@@ -2786,7 +2830,7 @@ mod tests {
     fn run_length_counts_that_miss_the_points_cite_data_values() {
         for (codes, points, says) in [
             (&[1u8, 1][..], 1, "overflows"),
-            (&[1u8][..], 4, "decoded 1 values but 4"),
+            (&[1u8][..], 4, "decoded 1 value but 4 were expected"),
         ] {
             let template = run_length_template(8, 3, vec![10, 20, 30], 0);
             let err = decode_values(codes, template, None, points).expect_err("refused");
@@ -4145,6 +4189,17 @@ mod tests {
     }
 
     #[test]
+    fn png_packing_names_one_value_in_the_singular() {
+        let png = encode_png_gray(&[0; 4], 4, 1, png::BitDepth::Eight);
+        let err =
+            decode_values(&png, png_template(0.0, 0, 0, 8), None, 1).expect_err("must reject");
+        assert_eq!(
+            err.to_string(),
+            "parse error: PNG packing: image holds 4 pixels but 1 value is required"
+        );
+    }
+
+    #[test]
     fn png_packing_rejects_unexpected_color_type() {
         // An RGB image (3 bytes/pixel) where the template expects 1 byte/value:
         // the bytes-per-pixel disagree, so decode rejects rather than misreads.
@@ -4876,8 +4931,9 @@ mod reduced_jpeg2000_tests {
 
         let err = decode_jpeg2000_packing(&payload, &template, None, 1).expect_err("1 value");
         assert!(
-            err.to_string()
-                .contains("SIZ states a 8192×8192 image (67108864 samples) but 1 values"),
+            err.to_string().contains(
+                "SIZ states a 8192×8192 image (67108864 samples) but 1 value is required"
+            ),
             "{err}"
         );
 

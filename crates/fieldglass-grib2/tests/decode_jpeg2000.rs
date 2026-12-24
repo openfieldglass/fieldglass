@@ -227,7 +227,7 @@ fn a_codestream_far_larger_than_its_field_is_refused_before_decoding() {
     let bytes = include_bytes!("fuzz_seeds/jpeg2000_codestream_8192x8192_on_1x1.grib2");
     let err = refusal_costs_less_than_a_small_decode(bytes);
     assert!(
-        err.contains("SIZ states a 8192×8192 image (67108864 samples) but 1 values are required"),
+        err.contains("SIZ states a 8192×8192 image (67108864 samples) but 1 value is required"),
         "{err}"
     );
     let reader = Grib2Reader::from_bytes(bytes.to_vec()).expect("parse");

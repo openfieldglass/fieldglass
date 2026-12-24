@@ -24,6 +24,7 @@
 //! state a grid of millions of points, which is what a decode would
 //! allocate for.
 
+use fieldglass_core::error::counted;
 use fieldglass_core::{FieldglassError, Format, GridGeometry, Scan, detect_from_bytes};
 use fieldglass_zarr::{GribDecode, GribDecoded, GribOutput, GribRequest};
 
@@ -99,16 +100,21 @@ fn requested_grid(
     let (rows, columns) = request.shape();
     if (nj as usize, ni as usize) != (rows, columns) {
         return Err(FieldglassError::Parse(format!(
-            "this chunk of kerchunk's `grib` codec is a message whose grid is {nj} rows by \
-             {ni} columns, and the array declares {rows} by {columns}"
+            "this chunk of kerchunk's `grib` codec is a message whose grid is {} by {}, \
+             and the array declares {rows} by {columns}",
+            counted(nj, "row"),
+            counted(ni, "column")
         )));
     }
     if let Some(points) = points
         && points != u64::from(ni) * u64::from(nj)
     {
         return Err(FieldglassError::Parse(format!(
-            "this chunk of kerchunk's `grib` codec is a message that states {points} \
-             points on a grid of {nj} rows by {ni} columns"
+            "this chunk of kerchunk's `grib` codec is a message that states {} on a grid \
+             of {} by {}",
+            counted(points, "point"),
+            counted(nj, "row"),
+            counted(ni, "column")
         )));
     }
     Ok((ni, nj))

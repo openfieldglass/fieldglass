@@ -7,6 +7,7 @@
 //! runs; a chunked HDF5 dataset is read by chunk instead, and needs only the
 //! check.
 
+use fieldglass_core::error::counted;
 use std::ops::Range;
 
 use fieldglass_core::FieldglassError;
@@ -31,8 +32,8 @@ pub(crate) fn element_count(
 ) -> Result<usize, FieldglassError> {
     if region.len() != shape.len() {
         return Err(FieldglassError::Parse(format!(
-            "the variable has {} dimensions, and the region states {}",
-            shape.len(),
+            "the variable has {}, and the region states {}",
+            counted(shape.len(), "dimension"),
             region.len()
         )));
     }

@@ -808,8 +808,8 @@ fn unszip(
     if !len.is_multiple_of(pixel) {
         return Err(FieldglassError::Parse(format!(
             "szip chunk declares {counted_a}, not a whole number of {pixel}-byte pixels \
-             at {} bits per pixel",
-            params.bits_per_pixel(),
+             at {} per pixel",
+            counted(params.bits_per_pixel(), "bit"),
             counted_a = counted(len, "byte")
         )));
     }
@@ -838,9 +838,9 @@ fn unszip(
 fn szip_params(cd_values: &[u32]) -> Result<SzParams, FieldglassError> {
     let &[mask, ppb, bpp, pps] = cd_values else {
         return Err(FieldglassError::Parse(format!(
-            "szip filter carries {} client data values, expected {SZIP_CD_VALUES} \
+            "szip filter carries {}, expected {SZIP_CD_VALUES} \
              (mask, pixels per block, bits per pixel, pixels per scanline)",
-            cd_values.len()
+            counted(cd_values.len(), "client data value")
         )));
     };
     SzParams::new(mask, bpp, ppb, pps).map_err(szip_error)

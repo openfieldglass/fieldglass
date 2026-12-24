@@ -23,6 +23,7 @@
 //! another way reads too. Table A entries are not needed: section 3 names a
 //! message's descriptors itself.
 
+use fieldglass_core::error::counted;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -213,7 +214,8 @@ fn record(record: &[Entry], out: &mut Definitions) -> Result<(), Refusal> {
                 Ok(w) if w > 0 && (kind != ValueKind::Character || w % 8 == 0) => w,
                 _ => {
                     return Err(Refusal::malformed(format!(
-                        "the tables message defines {of} as {width} bits wide{}",
+                        "the tables message defines {of} as {} wide{}",
+                        counted(width, "bit"),
                         if kind == ValueKind::Character {
                             ", which is not a whole number of characters"
                         } else {

@@ -11,6 +11,7 @@ use crate::expand::{Expansion, Node, ReplicationCount};
 use crate::message::Refusal;
 use crate::operators::{self, Coding, Operators};
 use crate::tables::{self, Element, ElementRef, Lookup};
+use fieldglass_core::error::counted;
 
 /// How many descriptors one subset's decode may visit: each element,
 /// operator and replication counted each time it is read, each repetition
@@ -292,8 +293,9 @@ impl<'a> Bits<'a> {
     fn take(&mut self, width: u64, descriptor: Descriptor) -> Result<u64, Refusal> {
         if width > self.left() {
             return Err(Refusal::malformed(format!(
-                "section 4 ends {} bits into {descriptor}, which is {width} bits wide",
-                self.left()
+                "section 4 ends {} into {descriptor}, which is {} wide",
+                counted(self.left(), "bit"),
+                counted(width, "bit")
             ))
             .naming(descriptor));
         }
@@ -875,7 +877,8 @@ impl<'a> Decoder<'a> {
 /// YYY bits 2 03 YYY gives it.
 fn too_wide_reference(descriptor: Descriptor, width: u32) -> Refusal {
     Refusal::malformed(format!(
-        "the new reference value for {descriptor}, its local reference plus its increment, is more than the {width} bits 2 03 gives it"
+        "the new reference value for {descriptor}, its local reference plus its increment, is more than the {} 2 03 gives it",
+        counted(width, "bit")
     ))
     .naming(descriptor)
 }

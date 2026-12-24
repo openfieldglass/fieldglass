@@ -30,6 +30,8 @@
 //! must still be able to call them. [`Session`](crate::Session) forwards to each
 //! one so a caller that does hold a session has them as methods.
 
+#[cfg(any(feature = "render", feature = "analysis"))]
+use fieldglass_core::error::counted;
 // Split by feature rather than kept as one group: a braced `use` list takes no
 // `#[cfg]` on its members, so the items behind `core`'s optional surfaces have
 // to be imported by their own statement (#552).
@@ -745,8 +747,8 @@ pub(crate) fn colormap_from_table(table: &[u8], name: Option<&str>) -> Result<Co
     }
     let lut: &[u8; 256 * 3] = table.try_into().map_err(|_| {
         Error::invalid_option(format!(
-            "a colormap table holds {} bytes; it must hold 768, three for each of 256 entries",
-            table.len()
+            "a colormap table holds {}; it must hold 768, three for each of 256 entries",
+            counted(table.len(), "byte")
         ))
     })?;
     Ok(Colormap::from_lut(
@@ -1951,9 +1953,10 @@ fn require_values_for_shape(source: &Source<'_>, values: &[Option<f64>]) -> Resu
     match ni.checked_mul(nj) {
         Some(cells) if cells == values.len() => Ok(()),
         cells => Err(Error::invalid_option(format!(
-            "a {ni}×{nj} grid has {} cells, and {} values were given",
-            cells.map_or_else(|| "too many".to_string(), |n| n.to_string()),
-            values.len()
+            "a {ni}×{nj} grid has {}, and {} {} given",
+            cells.map_or_else(|| "too many cells".to_string(), |n| counted(n, "cell")),
+            counted(values.len(), "value"),
+            if values.len() == 1 { "was" } else { "were" }
         ))),
     }
 }
@@ -4467,9 +4470,9 @@ fn arrow_refusals<'a>(
     if u.len() != cells || v.len() != cells {
         return Err(Error::invalid_option(format!(
             "the two components must cover the same {ni} × {nj} grid; \
-                 got {} and {} values",
-            u.len(),
-            v.len()
+                 got {} and {}",
+            counted(u.len(), "value"),
+            counted(v.len(), "value")
         )));
     }
     Ok(forward)
@@ -4874,7 +4877,7 @@ fn grid_north_at(
 fn grid_direction(frame: [(f64, f64); 2], bearing: f64) -> Option<(f64, f64)> {
     let (x, y) = grid_step(frame, bearing.sin_cos())?;
     let n = x.hypot(y);
-    (n.is_finite() && n > 0.0).then(|| (x / n, y / n))
+    (n.is_finite() && n > 0.0).then_some((x / n, y / n))
 }
 
 /// The step in cells, `(i, j)` with rows as stored, that goes `(east, north)`
@@ -8913,5 +8916,30 @@ mod plus_y_tests {
                 scan.j_positive
             );
         }
+    }
+}
+
+#[cfg(all(test, feature = "render"))]
+mod count_message_tests {
+    use super::*;
+    use fieldglass_core::FieldglassError;
+
+    /// Each count-built message gives the noun the count's number (#2366).
+    #[test]
+    fn messages_agree_in_number() {
+        let error = colormap_from_table(&[0], None).expect_err("too short");
+        assert_eq!(
+            error.message(),
+            "a colormap table holds 1 byte; it must hold 768, three for each of 256 entries"
+        );
+        let short = Error::from(FieldglassError::ShortRead {
+            at: 0,
+            got: 0,
+            wanted: 1,
+        });
+        assert_eq!(
+            short.message(),
+            "the source served 0 of 1 byte at 0; the transfer was short"
+        );
     }
 }

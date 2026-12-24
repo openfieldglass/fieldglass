@@ -77,13 +77,13 @@ fn every_v2_repair_is_a_finding() {
     assert_eq!(
         found(&store),
         [
-            row("zip.name.separator", "repaired", "t/0"),
+            row("zip.name.separator", "repaired", "/t/0"),
             row("zarr.consolidated.format", "repaired", ".zmetadata"),
-            row("zarr.key.path", "repaired", "/t/.zarray"),
             row("zarr.metadata.zarr-format", "repaired", ".zgroup"),
+            row("zarr.key.path", "repaired", "/t/.zarray"),
+            row("zarr.metadata.zarr-format", "repaired", "/t/.zarray"),
             row("zarr.metadata.zarr-format", "ignored", "g/.zgroup"),
             row("zarr.attributes.object", "ignored", "h/.zattrs"),
-            row("zarr.metadata.zarr-format", "repaired", "t/.zarray"),
         ]
     );
     assert_eq!(

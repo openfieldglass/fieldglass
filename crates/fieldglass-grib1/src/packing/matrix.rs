@@ -193,7 +193,9 @@ impl Grib1Packing for MatrixPacking {
         let stored_count = (packed.len() * 8) / header.bits_per_value as usize;
         if stored_count < present {
             return Err(FieldglassError::Parse(format!(
-                "grid_simple_matrix holds {stored_count} values but {present} are required"
+                "grid_simple_matrix holds {} but {present} {} required",
+                counted(stored_count, "value"),
+                if present == 1 { "is" } else { "are" }
             )));
         }
 
@@ -354,8 +356,8 @@ pub(crate) fn decode_matrix_of_values(
     let present_primary = present_count(bitmap, expected_count)?;
     if n != present_primary {
         return Err(FieldglassError::Parse(format!(
-            "grid_simple_matrix N (octetAtWichPackedDataBegins = {n}) disagrees with \
-             {present_primary} present grid points"
+            "grid_simple_matrix N (octetAtWichPackedDataBegins = {n}) disagrees with {}",
+            counted(present_primary, "present grid point")
         )));
     }
 
@@ -373,11 +375,15 @@ pub(crate) fn decode_matrix_of_values(
             counted_a = counted(sec_bytes, "byte")
         )));
     }
-    let secondary = unpack_bitmap(&bds[matrix.data_offset..sec_end], sec_count).ok_or_else(|| {
-        FieldglassError::Parse(format!(
-            "grid_simple_matrix secondary bitmaps: {sec_bytes} bytes hold fewer than {sec_count} bits"
-        ))
-    })?;
+    let secondary =
+        unpack_bitmap(&bds[matrix.data_offset..sec_end], sec_count).ok_or_else(|| {
+            FieldglassError::Parse(format!(
+                "grid_simple_matrix secondary bitmaps: {} {} fewer than {}",
+                counted(sec_bytes, "byte"),
+                if sec_bytes == 1 { "holds" } else { "hold" },
+                counted(sec_count, "bit")
+            ))
+        })?;
 
     // Coded values: one simple-packed value per set secondary bit.
     let coded_count = count_present(&secondary);
