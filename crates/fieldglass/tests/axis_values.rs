@@ -6,6 +6,10 @@
 //! nothing; and reading them decodes no field, which is why a host can ask on
 //! every axis change.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(not(feature = "grib2"), allow(dead_code, unused_imports))]
+
 use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
@@ -106,6 +110,7 @@ fn an_array_name_the_source_does_not_list_is_refused_by_name() {
 }
 
 /// A GRIB file is addressed by messages, so it has no variable axes to read.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_message_addressed_file_says_so() {
     let session = Session::open(

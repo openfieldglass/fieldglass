@@ -9,6 +9,10 @@
 //! at the same indices, so the CLAT and CLON samples are the positions of the
 //! temperature samples.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(not(feature = "netcdf"), allow(dead_code, unused_imports))]
+
 use fieldglass::Selection;
 use fieldglass::{CombineOp, DecodeOptions, Placement, Session};
 
@@ -346,6 +350,7 @@ fn a_placed_list_of_cells_warps_with_no_size_at_its_cell_count_in_its_extent() {
 
 /// A curvilinear grid with rows of its own keeps its `ni × nj` default: the
 /// rule is for a list of cells, and only for one.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_curvilinear_grid_with_rows_keeps_its_own_shape_by_default() {
     let bytes = std::fs::read("../fieldglass-netcdf/tests/fixtures/mirs_swath_n21.nc")
@@ -1309,6 +1314,7 @@ fn ieee(name: &str, values: &[Option<f64>]) -> Vec<u8> {
 /// beside its arrows about which way they run, as on a grid whose axes run
 /// east and north (#2299). The pair still reports that the file states no
 /// frame. A curvilinear grid with rows has axes, and keeps its note.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_list_of_cells_puts_no_frame_note_beside_its_arrows() {
     use fieldglass::{FrameBasis, GridField, VectorPair};

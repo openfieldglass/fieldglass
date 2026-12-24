@@ -13,6 +13,13 @@
 //! cover a quarter of the area it should, and the warp onto one window at one
 //! size is where that shows.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::{
     DecodeOptions, DisplayDecodeOptions, Dtype, Field, PaletteOptions, Session, Stats, WarpOptions,
 };
@@ -49,6 +56,7 @@ fn present_mean(values: &[f64], mask: &[u8]) -> (f64, usize) {
 /// The acceptance case: the RAP message at reduction 1 is half the size on
 /// each axis, on the grid `GridGeometry::subsampled(1)` derives from the
 /// message's own, and keeps the message's labels.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_rap_message_decodes_at_reduction_one_onto_the_derived_grid() {
     let session = open(RAP);
@@ -98,6 +106,7 @@ fn a_rap_message_decodes_at_reduction_one_onto_the_derived_grid() {
 /// Reduction zero is `decode`'s field, for a message with a pyramid and for
 /// one without, GRIB1 included: a host that picks the reduction from the zoom
 /// has one code path.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn reduction_zero_is_the_decoded_field() {
     for path in [RAP, J2K_LATLON, SIMPLE, GRIB1] {
@@ -126,6 +135,7 @@ fn reduction_zero_is_the_decoded_field() {
 /// The coarse field renders onto its own raster and warps onto the same
 /// window as the full field, covering the same ground. Placed on the
 /// message's own grid it would cover a quarter of it.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_coarse_field_renders_and_warps_where_the_full_field_does() {
     let session = open(RAP);
@@ -200,6 +210,7 @@ fn a_coarse_field_renders_and_warps_where_the_full_field_does() {
 /// not bounded by the field it came from (on this fixture its maximum is
 /// 0.69 K above the file's), so the two differ, and the coarse map must color
 /// a value as the full map does (#880 rule 6).
+#[cfg(feature = "grib2")]
 #[test]
 fn the_automatic_range_is_the_full_fields_not_the_coarse_ones() {
     let session = open(RAP);
@@ -267,6 +278,7 @@ fn the_automatic_range_is_the_full_fields_not_the_coarse_ones() {
 }
 
 /// What a caller may hand over as the full field's stats, and what is refused.
+#[cfg(feature = "grib2")]
 #[test]
 fn the_full_field_stats_are_checked() {
     let session = open(RAP);
@@ -331,6 +343,7 @@ fn the_full_field_stats_are_checked() {
 /// Every message without a coarse field refuses a non-zero reduction as
 /// `unsupported`, so a caller falls back to reduction zero; a variable
 /// container is the other addressing mode.
+#[cfg(all(feature = "grib1", feature = "grib2", feature = "netcdf"))]
 #[test]
 fn a_message_without_a_pyramid_refuses_a_reduction() {
     for (what, path) in [("simple packing", SIMPLE), ("GRIB1", GRIB1)] {
@@ -392,6 +405,7 @@ fn corrupt_rap() -> Vec<u8> {
 /// A corrupt codestream is a decode failure, not a message that "has no
 /// coarse field": `unsupported` tells a caller to ask at reduction 0, which
 /// would fail the same way.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_corrupt_codestream_is_a_decode_error_not_a_refusal() {
     let session = Session::open(corrupt_rap()).expect("the sections still frame");
@@ -424,6 +438,7 @@ fn rap_with_codestream(patch: impl FnOnce(&mut [u8])) -> Vec<u8> {
 /// a reduced level of it is `ceil(x1 / 2^r) - ceil(x0 / 2^r)` wide, which is
 /// the wrong width for some origins and the odd columns for others. Reduction
 /// zero reads it as it always did, so the answer above it is `unsupported`.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_non_zero_image_origin_is_unsupported_above_reduction_zero() {
     let bytes = rap_with_codestream(|cs| {
@@ -471,6 +486,7 @@ fn rap_with_cod_style(bits: u8) -> Vec<u8> {
 /// reply is `unsupported` at every level, reduction zero and `decode`
 /// included (#1061), and a level the codestream does carry is not blamed on
 /// the level.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_codestream_the_codec_does_not_decode_is_unsupported_at_every_level() {
     let session = Session::open(rap_with_codestream(|cs| {
@@ -507,6 +523,7 @@ fn a_codestream_the_codec_does_not_decode_is_unsupported_at_every_level() {
 /// every level, as for any other malformed marker segment (#1061). rust-j2k
 /// 0.5 refused it as `Unsupported`, and fieldglass replied `unsupported`
 /// until rust-j2k 0.6 named it a malformed `COD`.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_reserved_code_block_style_is_damage_at_every_level() {
     let session = Session::open(rap_with_cod_style(0x80)).expect("the sections still frame");
@@ -552,6 +569,7 @@ fn rap_over_the_sample_limit() -> Vec<u8> {
 /// `decode_display` at every level that is past it, never `decode`: the file
 /// is valid and too large to read here, and a level does not change that
 /// (#1061).
+#[cfg(feature = "grib2")]
 #[test]
 fn a_codestream_past_the_sample_limit_is_unsupported_at_every_level() {
     let session = Session::open(rap_over_the_sample_limit()).expect("the sections still frame");
@@ -576,6 +594,7 @@ fn a_codestream_past_the_sample_limit_is_unsupported_at_every_level() {
 /// every level, as 0.6.1 refused it, though rust-j2k 0.5 decodes HTJ2K
 /// (#1879): the reader refuses the COD's HT code-block style before the codec
 /// reads it, as `decode`, since no level of it decodes.
+#[cfg(feature = "grib2")]
 #[test]
 fn an_htj2k_codestream_is_a_decode_error_at_every_level() {
     let session = Session::open(rap_with_cod_style(0x40)).expect("the sections still frame");

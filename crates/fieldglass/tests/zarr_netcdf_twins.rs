@@ -15,7 +15,10 @@
 
 // A build without one of these leaves out the tests that read it, and so
 // leaves some helpers and fixtures here unused (#2394).
-#![cfg_attr(not(feature = "netcdf"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(all(feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
 
 use std::path::Path;
 
@@ -135,7 +138,7 @@ fn a_cf_zarr_store_and_its_netcdf_twin_read_the_same() {
 /// this build declines: one of text, one whose dimension is
 /// given two lengths. A container that leaves nothing out reports an empty list,
 /// and both twins do — which is the other half of the claim.
-#[cfg(feature = "netcdf")]
+#[cfg(all(feature = "grib2", feature = "netcdf"))]
 #[test]
 fn both_containers_report_what_they_left_out_in_one_shape() {
     // A store built to have problems: the names are what it declines, and the

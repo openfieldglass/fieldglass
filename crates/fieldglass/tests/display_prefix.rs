@@ -7,6 +7,10 @@
 //! `decode_display` gives for the whole message at that level, a refusal is
 //! `unsupported` and a damaged message is `decode`, and the field draws.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(not(feature = "grib1"), allow(dead_code, unused_imports))]
+
 use fieldglass::{DisplayDecodeOptions, DisplayField, Dtype, Error, PaletteOptions, Session};
 
 const RAP: &str = "../fieldglass-grib2/tests/fixtures/rap_jpeg2000_lambert.grib2";
@@ -82,6 +86,7 @@ fn a_prefix_is_the_whole_messages_field_at_the_level_it_reaches() {
 /// message a session opens by offset: reduction 0 of simple packing, a
 /// spectral message, which has no raster to decode, and a GRIB1 message,
 /// which has no pyramid.
+#[cfg(feature = "grib1")]
 #[test]
 fn the_whole_message_is_decode_display() {
     for path in [RAP, SIMPLE, SPECTRAL, GRIB1] {
@@ -104,6 +109,7 @@ fn the_whole_message_is_decode_display() {
 /// reduction, so a host waits for the whole message; so is one whose bytes
 /// serve no level yet. A GRIB message that does not parse is `decode`, and
 /// bytes that are not a GRIB message are `unsupported_format`.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_refusal_is_unsupported_and_damage_is_decode() {
     let simple = read(SIMPLE);

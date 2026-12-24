@@ -14,6 +14,13 @@
 //! grid, which is all a combine needs. The direction bits (`0x80`, `0x40`) are
 //! set the same way to show a real scan difference is still refused.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::render::{VectorOptions, vector_polylines};
 use fieldglass::{CombineOp, DecodeOptions, Field, RenderOptions, Session};
 
@@ -164,6 +171,7 @@ fn check_edition(name: &str, file: Vec<u8>) {
     );
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn a_column_major_grib1_message_combines_with_a_row_major_one() {
     let original = read(G1_JCONS);
@@ -171,6 +179,7 @@ fn a_column_major_grib1_message_combines_with_a_row_major_one() {
     check_edition("grib1", file_of_variants(&original, at));
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_column_major_grib2_message_combines_with_a_row_major_one() {
     let original = read(G2_JCONS);

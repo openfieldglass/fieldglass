@@ -6,6 +6,13 @@
 //! by Python and checked with Pillow, so `png_with_view` is compared with a
 //! second writer, not with itself.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
+
 use std::collections::BTreeSet;
 
 use fieldglass::{
@@ -488,6 +495,7 @@ fn an_identity_has_to_say_which_parameter_level_and_time() {
 /// every view. The full key list of each edition is pinned as well: a key
 /// renamed or removed from the fingerprint is a key of version 2 of the view,
 /// and that takes a new view version (ADR-0023).
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn identity_keys_are_fingerprint_keys() {
     let pinned: &[(&str, &str, &[&str])] = &[
@@ -939,6 +947,7 @@ fn an_identity_keeps_only_the_fingerprint_keys_it_states() {
 
 /// `MessageIdentity` is built from a fingerprint, and matches a file's on
 /// the keys both have (ADR-0023 decision 5).
+#[cfg(feature = "grib2")]
 #[test]
 fn an_identity_matches_its_message_on_the_keys_both_have() {
     let session =
