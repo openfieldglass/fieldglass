@@ -2435,6 +2435,22 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   the list shows across three GRIB fixtures is the reader's own, and the
   message table's Level and Level type cells.
 
+- **#2354, GRIB1 levels stated in Pa or kPa read in hPa.** No sample in
+  this plan has a GRIB1 isobaric surface in pascals (type 210, or NCEP's
+  126) or a layer between two isobaric levels (101). One test fixture does:
+  `crates/fieldglass/tests/fixtures/message_filter.grib1` message 8, ECMWF
+  type 210 at 5000 Pa, built with eccodes, which now reads 50 hPa. The
+  other cases are built by hand from a committed message. `a_grib1_level_stated_in_pascals_or_kilopascals_is_shown_in_hectopascals`
+  (`crates/fieldglass/tests/message_groups.rs`) holds `displayLevel` and
+  `displayLevelType` for each type, at ECMWF, DWD and NCEP, and the types
+  left alone (NCEP's 210, 126 at another center, 100 and 141).
+  `a_grib1_group_in_pascals_or_kilopascals_reads_in_hectopascals` holds a
+  group's label, level labels, numbers and order, and message 8 of
+  `message_filter.grib1`, and
+  `a_grib1_level_in_pascals_is_named_in_hectopascals`
+  (`vector_mismatch.rs`) the wind-pair note. `grib-groups.test.ts` checks the
+  list row and the level slider of a type 210 file in the editor.
+
 - **#2265, a broken GRIB or BUFR header among the bytes skipped before a
   message no longer stops the reader.** No sample has one: each is built by
   hand, and the extension doesn't show findings yet, so a screen shows only
@@ -2558,6 +2574,21 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `a_dataspace_class_the_format_does_not_define_is_called_so`
   (`crates/fieldglass/tests/dimensionless_dataspace_rank.rs`) pin the
   exact text and the error's variable.
+
+- **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
+  starts.** A byte offset is a number in an error's location; the extension
+  shows no difference a person could check by eye. The samples open, so none
+  is refused. `every_refusal_is_the_validators_fatal_finding`
+  (`crates/fieldglass/tests/refusal_is_its_finding.rs`) opens and decodes
+  every committed GRIB2 fixture through `Session` and holds
+  `Finding::refused` of each refusal to the `validate_grib2` finding for the
+  same message and rule, whole location included;
+  `padding_before_the_end_marker_is_refused_at_its_section_number` pins the
+  case the issues were found on. The conformance case `error/decode` records
+  the offset both hosts give. A classic NetCDF header that fails on a
+  variable is built by hand in
+  `crates/fieldglass/tests/classic_header_names_the_variable.rs`, opened
+  through `Session::open`, and its error's variable and byte are pinned.
 
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass

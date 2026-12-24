@@ -1495,7 +1495,7 @@ fn a_count_wrong_for_another_reason_is_still_refused_as_damaged() {
             refusal.message(),
             format!(
                 "parse error: reduced grid of 19 rows = 410 points disagree with the \
-                 GDS-declared {declared} data points (at message 0, section 3, byte 37)"
+                 GDS-declared {declared} data points (at message 0, section 3, byte 43)"
             ),
             "{what}"
         );
@@ -1519,7 +1519,7 @@ fn a_count_wrong_for_another_reason_is_still_refused_as_damaged() {
     assert_eq!(
         refusal.message(),
         "parse error: reduced grid of 19 rows = 412 points disagree with the \
-         GDS-declared 125 data points (at message 0, section 3, byte 37)"
+         GDS-declared 125 data points (at message 0, section 3, byte 43)"
     );
 
     // The GRIB2 area cut counting any number of points but the 1586 its
@@ -1533,7 +1533,7 @@ fn a_count_wrong_for_another_reason_is_still_refused_as_damaged() {
             refusal.message(),
             format!(
                 "parse error: reduced grid of 64 rows = 6114 points disagree with the \
-                 GDS-declared {declared} data points (at message 0, section 3, byte 54)"
+                 GDS-declared {declared} data points (at message 0, section 3, byte 60)"
             ),
             "count {declared}"
         );

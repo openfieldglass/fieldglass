@@ -41,12 +41,22 @@ const CRATES = path.join(extensionPath(), "..", "crates");
 const GFS = path.join(CRATES, "fieldglass", "tests", "fixtures", "gfs_1p00_groups.grib2");
 const HRRR = path.join(CRATES, "fieldglass-grib2", "tests", "fixtures", "hrrr_complex_spd_lambert.grib2");
 const NCEP_MEMBERS = path.join(CRATES, "fieldglass-grib1", "tests", "fixtures", "ensemble_member_ncep.grib1");
+const ECMWF_GRIB1 = path.join(CRATES, "fieldglass-grib1", "tests", "fixtures", "j_consecutive_latlon.grib1");
 const drawnOrRefused = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
 
 /** A row's Details "Level" and "Level type". */
 function levelDetails(r: { details: ReadonlyArray<readonly [string, string, ...unknown[]]> }): [string | undefined, string | undefined] {
   const d = new Map(r.details.map(([k, v]) => [k, v]));
   return [d.get("Level"), d.get("Level type")];
+}
+
+/** The ECMWF GRIB1 fixture's message at level type `kind` (PDS octet 10)
+ *  with octets 11-12 `value`. */
+function grib1Level(kind: number, value: number): Buffer {
+  const msg = Buffer.from(fs.readFileSync(ECMWF_GRIB1));
+  msg[8 + 9] = kind;
+  msg.writeUInt16BE(value, 8 + 10);
+  return msg;
 }
 
 /** The offset of a GRIB2 message's section `number`. */
@@ -1038,5 +1048,49 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     } finally {
       await opened.close();
     }
+  });
+
+  test("a GRIB1 file in pascals is listed and slid through in hPa (#2354)", async () => {
+    const p = await provider();
+    // Level type 210, an isobaric surface in Pa, at 7, 100 and 50 Pa.
+    const bytes = Buffer.concat([grib1Level(210, 7), grib1Level(210, 100), grib1Level(210, 50)]);
+    const groups = loadNative()!.open(bytes).messageGroups();
+    assert.strictEqual(groups.length, 1, "one group of three levels");
+    assert.strictEqual(groups[0].displayLevelType, "(hPa) Isobaric surface");
+    const opened = await openFile(p, "pascals.grib1", bytes);
+    const { panel } = opened;
+    try {
+      const first = await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
+      assert.strictEqual(first.messageIndex, 1, "the highest pressure first: 1 hPa");
+      let state = await panel.drive([]);
+      const row = state.inventory!.rows[0];
+      assert.strictEqual(row.name, groups[0].label);
+      assert.match(row.name, / · \(hPa\) Isobaric surface$/);
+      assert.match(row.meta, /3 levels/);
+      assert.deepStrictEqual(
+        state.groupSteppers!.sliders.map(({ name, text, place }) => ({ name, text, place })),
+        [{ name: "Level", text: "1 hPa", place: "(1 of 3)" }],
+      );
+      const from = panel.sent.length;
+      state = await slide(panel, 0, 2);
+      const drawn = await panel.waitSent(drawnOrRefused, from, "0.07 hPa drawn");
+      assert.strictEqual(drawn.type, "gridReady", `${drawn.error ?? ""}`);
+      assert.strictEqual(drawn.messageIndex, 0, "message 0 is 7 Pa");
+      state = await panel.drive([]);
+      assert.strictEqual(state.groupSteppers!.sliders[0].text, "0.07 hPa");
+      assert.ok(!/\(Pa\)|\d Pa\b/.test(state.text), "no level reads in Pa");
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("a GRIB1 layer in kPa reads in hPa in a row's Details (#2354)", () => {
+    const messages = [grib1Level(101, (50 << 8) | 100)];
+    const h = loadNative()!.open(Buffer.concat(messages));
+    const listings = messages.map((_, i) => h.messageListing(i));
+    assert.deepStrictEqual(listings.map((m) => [m.level, m.displayLevel]), [["50 – 100", "500 – 1000"]]);
+    const rows = gribInventory(listings, null).sections[0].rows;
+    assert.deepStrictEqual(rows.map(levelDetails), [["500 – 1000", "(hPa) Layer between two isobaric levels"]]);
   });
 });

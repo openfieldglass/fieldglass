@@ -152,8 +152,9 @@
 //! - a `ColorMap` or `JPEGTables` that libtiff would ignore (see
 //!   [`Ifd::has_color_map`] and [`Ifd::jpeg_tables`]) reads as absent.
 //!
-//! What the image can't be read without is refused with
-//! [`FieldglassError::Parse`], naming the IFD and what is wrong: the first
+//! What the image can't be read without is refused with an error whose
+//! [`kind`](FieldglassError::kind) is [`FieldglassError::Parse`], naming the
+//! IFD and what is wrong: the first
 //! IFD past the end of the file, inside the header or unreadable, its size,
 //! sample layout or
 //! block arrays missing or wrong, a value of one of those past the end of the
@@ -162,10 +163,11 @@
 //! are reached: IFDs that overlap or share their values so much that reading
 //! them would take more than this release allows (twice the file's size),
 //! which is how a small file could otherwise ask for a great deal of memory,
-//! and an IFD with more block addresses than this release keeps (2^24), which
-//! is [`FieldglassError::UnsupportedSection`]. A file shorter than its header
-//! is [`FieldglassError::Parse`] when its first four bytes are a TIFF's, and a
-//! file that is not a TIFF at all is [`FieldglassError::InvalidMagic`].
+//! and an IFD with more block addresses than this release keeps (2^24), whose
+//! kind is [`FieldglassError::UnsupportedSection`]. A file shorter than its
+//! header is of kind [`FieldglassError::Parse`] when its first four bytes are
+//! a TIFF's, and a file that is not a TIFF at all is
+//! [`FieldglassError::InvalidMagic`] itself, with no location.
 //!
 //! # Where an error is
 //!
@@ -404,11 +406,13 @@ impl Tiff {
     /// # Errors
     ///
     /// [`FieldglassError::InvalidMagic`] for a file that doesn't start with a
-    /// TIFF header, [`FieldglassError::Parse`] for one that is malformed in a
-    /// way it can't be read past, [`FieldglassError::UnsupportedSection`] for
-    /// an IFD with more blocks than this reader keeps in memory (see the
-    /// [crate docs](crate#malformed-files)), and whatever the source returns
-    /// when a read fails.
+    /// TIFF header. For one that is malformed in a way it can't be read past,
+    /// an error whose [`kind`](FieldglassError::kind) is
+    /// [`FieldglassError::Parse`], and for an IFD with more blocks than this
+    /// reader keeps in memory, one whose kind is
+    /// [`FieldglassError::UnsupportedSection`], each placed where it is (see
+    /// the [crate docs](crate#malformed-files)). And, by its kind, whatever
+    /// the source returns when a read fails.
     pub fn read<S: ByteSource + ?Sized>(source: &S) -> Result<Self, FieldglassError> {
         let header = parse::read_header(source)?;
         let (ifds, problems) = parse::read_ifds(source, &header)?;

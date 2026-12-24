@@ -7116,6 +7116,7 @@ fn grib1_message(reader: &fieldglass_grib1::Grib1Reader<Bytes>, index: usize) ->
     };
     let (placement, reprojectable, supports) =
         landing(reader.synthesis_grid(index), grid.as_ref(), without_grid);
+    let (display_level, display_level_type) = grib1_display_level(msg.pds());
     MessageInfo {
         // Round-trips the `u32` handle `Session::message` was given and
         // `check_index` widened, so it cannot be a narrowing in practice.
@@ -7128,9 +7129,8 @@ fn grib1_message(reader: &fieldglass_grib1::Grib1Reader<Bytes>, index: usize) ->
         units,
         level: fieldglass_grib1::level_value_str(msg.pds()),
         level_type: Some(fieldglass_grib1::level_type_str(msg.pds())),
-        // GRIB1 states pressure in hectopascals already (#2328).
-        display_level: fieldglass_grib1::level_value_str(msg.pds()),
-        display_level_type: Some(fieldglass_grib1::level_type_str(msg.pds())),
+        display_level,
+        display_level_type: Some(display_level_type),
         reference_time: fieldglass_grib1::reference_time(msg.pds()),
         // With N, so a statistic over one product reads as that product
         // (#1623).
@@ -7354,15 +7354,20 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 /// level`. Every other level
 /// reads as the message panel's heading words it, the value then the level
 /// type, and a surface that names a place reads as its name. A GRIB2 layer
-/// is its first surface `to` its second.
+/// is its first surface `to` its second. A pressure reads in hectopascals,
+/// whatever unit the message states it in.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
-    level_label_of(codes, info.level.as_deref(), info.level_type.as_deref())
+    level_label_of(
+        codes,
+        info.display_level.as_deref(),
+        info.display_level_type.as_deref(),
+    )
 }
 
-/// [`level_label`] from the [`MessageInfo::level`] and
-/// [`MessageInfo::level_type`] a GRIB1 level that is not pressure or height
-/// falls back to.
+/// [`level_label`] from the [`MessageInfo::display_level`] and
+/// [`MessageInfo::display_level_type`] a GRIB1 level that is not pressure or
+/// height falls back to.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&str>) -> String {
     // Only GRIB1's fallback reads the panel's strings.
@@ -7372,10 +7377,16 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
         #[cfg(feature = "grib1")]
         LevelCodes::Grib1(kind, octets) => {
             let value = octets.map(u16::from_be_bytes);
-            match (kind, value) {
-                (100, Some(v)) => format!("{v} hPa"),
-                (105, Some(v)) => format!("{v} m above ground"),
-                (103, Some(v)) => format!("{v} m above sea level"),
+            // An isobaric surface in pascals, which `level` gives in
+            // hectopascals where Code Table 3 says so at the message's
+            // center: 210 at every center but NCEP, which gives it another
+            // meaning, and 126 at NCEP (#2354).
+            let in_pascals = level_type.is_some_and(|t| t.starts_with("(hPa) "));
+            match (kind, value, level) {
+                (100, Some(v), _) => format!("{v} hPa"),
+                (210 | 126, Some(_), Some(level)) if in_pascals => format!("{level} hPa"),
+                (105, Some(v), _) => format!("{v} m above ground"),
+                (103, Some(v), _) => format!("{v} m above sea level"),
                 _ => match (level, level_type) {
                     (Some(level), Some(kind)) => format!("{level} {kind}"),
                     (Some(level), None) => level.to_string(),
@@ -7405,11 +7416,100 @@ pub(super) fn in_hectopascals(kind: u8) -> bool {
 }
 
 /// A level type's name in hectopascals: `Isobaric surface (Pa)` reads
-/// `Isobaric surface (hPa)`. For the types [`in_hectopascals`] answers, whose
-/// values are shown in hectopascals, so the name says the unit they are in.
+/// `Isobaric surface (hPa)`, and GRIB1's `(kPa) Layer between two isobaric
+/// levels` reads `(hPa) Layer between two isobaric levels`. For the types
+/// whose values are shown in hectopascals ([`in_hectopascals`] and
+/// [`grib1_pressure_unit`]), so the name says the unit they are in.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 pub(super) fn hectopascal_name(name: &str) -> String {
-    name.replace("(Pa)", "(hPa)")
+    name.replace("(Pa)", "(hPa)").replace("(kPa)", "(hPa)")
+}
+
+/// The unit of a GRIB1 level that Code Table 3 states in pascals or
+/// kilopascals, which is shown in hectopascals (#2354).
+#[cfg(feature = "grib1")]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Grib1Pressure {
+    /// Pascals: an isobaric surface, type 210 at every center but NCEP (an
+    /// ECMWF extension, eccodes' `isobaricInPa`) and type 126 at NCEP
+    /// (ON388 Table 3).
+    Pascals,
+    /// Kilopascals: both surfaces of a layer between two isobaric levels,
+    /// type 101.
+    Kilopascals,
+}
+
+#[cfg(feature = "grib1")]
+impl Grib1Pressure {
+    /// `raw`, a value in this unit, in hectopascals, written out exactly as
+    /// a decimal with no trailing zeros: 7 Pa is `0.07`, 85000 Pa `850`,
+    /// and 50 kPa `500`. The rule `fieldglass_grib2::scaled_value_text`
+    /// writes a GRIB2 level by, here without that crate, which a GRIB1-only
+    /// build does not have.
+    fn text(self, raw: u16) -> String {
+        match self {
+            Grib1Pressure::Pascals => {
+                let (whole, hundredths) = (raw / 100, raw % 100);
+                match hundredths {
+                    0 => whole.to_string(),
+                    h if h % 10 == 0 => format!("{whole}.{}", h / 10),
+                    h => format!("{whole}.{h:02}"),
+                }
+            }
+            Grib1Pressure::Kilopascals => (u32::from(raw) * 10).to_string(),
+        }
+    }
+
+    /// `raw`, a value in this unit, in hectopascals, correctly rounded.
+    pub(super) fn number(self, raw: f64) -> f64 {
+        match self {
+            Grib1Pressure::Pascals => raw / 100.0,
+            Grib1Pressure::Kilopascals => raw * 10.0,
+        }
+    }
+}
+
+/// The unit a GRIB1 message's level is stated in when Code Table 3, as it
+/// applies at the message's center, states it in pascals or kilopascals;
+/// `None` for every other level type. The table's rows are what
+/// [`fieldglass_grib1::level_unit`] reads, so this follows them.
+#[cfg(feature = "grib1")]
+pub(super) fn grib1_pressure_unit(
+    pds: &fieldglass_grib1::ProductDefinition,
+) -> Option<Grib1Pressure> {
+    match fieldglass_grib1::level_unit(pds.level_type, pds.originating_centre)? {
+        "Pa" => Some(Grib1Pressure::Pascals),
+        "kPa" => Some(Grib1Pressure::Kilopascals),
+        _ => None,
+    }
+}
+
+/// [`MessageInfo::display_level`] and [`MessageInfo::display_level_type`] of
+/// a GRIB1 message (#2354): its level and level type in hectopascals where
+/// [`grib1_pressure_unit`] says Code Table 3 states them in pascals or
+/// kilopascals, each of a layer's two surfaces converted, and as
+/// `level_value_str` and `level_type_str` give them otherwise.
+#[cfg(feature = "grib1")]
+pub(super) fn grib1_display_level(
+    pds: &fieldglass_grib1::ProductDefinition,
+) -> (Option<String>, String) {
+    let level = fieldglass_grib1::level_value_str(pds);
+    let level_type = fieldglass_grib1::level_type_str(pds);
+    let Some(unit) = grib1_pressure_unit(pds) else {
+        return (level, level_type);
+    };
+    let (top, bottom) = (pds.level_value_1, pds.level_value_2);
+    let shown = if lookup::grib1_layer(pds.level_type, pds.originating_centre) {
+        // As `level_value_str` writes a layer.
+        format!(
+            "{} – {}",
+            unit.text(u16::from(top)),
+            unit.text(u16::from(bottom))
+        )
+    } else {
+        unit.text(u16::from_be_bytes([top, bottom]))
+    };
+    (level.map(|_| shown), hectopascal_name(&level_type))
 }
 
 /// [`MessageInfo::display_level`] and [`MessageInfo::display_level_type`] of
@@ -7418,7 +7518,7 @@ pub(super) fn hectopascal_name(name: &str) -> String {
 /// in hectopascals where [`in_hectopascals`] says its first surface is shown
 /// so, and as they are otherwise.
 #[cfg(feature = "grib2")]
-fn grib2_display_level(
+pub(super) fn grib2_display_level(
     common: &fieldglass_grib2::HorizontalProductCommon,
     level: Option<&str>,
     level_type: Option<&str>,
