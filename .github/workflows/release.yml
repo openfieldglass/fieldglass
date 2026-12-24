@@ -468,10 +468,18 @@ jobs:
           fi
           unzip -q "${vsix[0]}" -d packaged
 
-      - name: Open and draw every format from the package (under xvfb)
+      # Xvfb alone has no window manager, so no window gets the focus and the
+      # page's clipboard writes are refused (#2343). xvfb is on the runner
+      # image already; xprop (x11-utils) is how the wrapper sees Openbox up.
+      - name: Install a window manager for the Electron tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openbox x11-utils
+
+      - name: Open and draw every format from the package (under xvfb and openbox)
         env:
           FIELDGLASS_VSCODE_VERSION: ${{ matrix.vscode }}
-        run: xvfb-run -a node out/test/runPackagedTest.js "${GITHUB_WORKSPACE}/packaged"
+        run: xvfb-run -a ../tools/with-window-manager.sh openbox node out/test/runPackagedTest.js "${GITHUB_WORKSPACE}/packaged"
         working-directory: extension
 
   # The whole Electron suite on the release-built linux-x64 module, on VS Code
@@ -528,10 +536,18 @@ jobs:
           echo "Testing with mocha ${version}"
         working-directory: extension
 
-      - name: Run the extension tests (under xvfb)
+      # Xvfb alone has no window manager, so no window gets the focus and the
+      # page's clipboard writes are refused (#2343). xvfb is on the runner
+      # image already; xprop (x11-utils) is how the wrapper sees Openbox up.
+      - name: Install a window manager for the Electron tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openbox x11-utils
+
+      - name: Run the extension tests (under xvfb and openbox)
         env:
           FIELDGLASS_VSCODE_VERSION: ${{ matrix.vscode }}
-        run: xvfb-run -a npm test
+        run: xvfb-run -a ../tools/with-window-manager.sh openbox npm test
         working-directory: extension
 
   # Runs before anything is published, and on a dry run too (#858). The
