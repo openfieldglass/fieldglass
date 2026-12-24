@@ -879,27 +879,17 @@ fn where_the_readers_differ() {
     assert_eq!(refs.arrays(), ["a/"]);
     assert_eq!(as_store(refs).arrays, [("a".to_string(), 3)]);
 
-    // Two keys that name one node: a walk reads the plain one and ignores
-    // the other, and both are read here.
-    let refs = inline_refs(&[V2_ROOT, ("t/.zarray", V2_ARRAY), ("/t/.zarray", V2_ARRAY)]);
-    assert_eq!(refs.arrays(), ["/t", "t"]);
-    let actions = |findings: &[Finding]| -> Vec<ReaderAction> {
-        findings.iter().map(Finding::action).collect()
-    };
-    assert_eq!(actions(&refs.findings()), [ReaderAction::Repaired]);
+    // A key whose directory is a single `/` is the root's here, since a
+    // name is what precedes `/.zarray`: a walk ignores `/.zarray` beside the
+    // root's `.zgroup`, and nothing is said of it here.
+    let refs = inline_refs(&[V2_ROOT, ("/.zarray", V2_ARRAY)]);
+    assert!(refs.arrays().is_empty() && refs.findings().is_empty());
     let store = as_store(refs);
-    assert_eq!(store.arrays, [("t".to_string(), 2)]);
-    assert_eq!(actions(&store.findings), [ReaderAction::Ignored]);
-    let refs = inline_refs(&[
-        V3_ROOT,
-        ("t/zarr.json", V3_ARRAY),
-        ("/t/zarr.json", V3_ARRAY),
-    ]);
-    assert_eq!(refs.arrays(), ["/t", "t"]);
-    assert_eq!(actions(&refs.findings()), [ReaderAction::Repaired]);
-    let store = as_store(refs);
-    assert_eq!(store.arrays, [("t".to_string(), 3)]);
-    assert_eq!(actions(&store.findings), [ReaderAction::Ignored]);
+    assert!(store.arrays.is_empty());
+    assert_eq!(
+        ids(&store.findings),
+        [("zarr.key.path".to_string(), "/.zarray".to_string())]
+    );
 
     // Only inline documents are read: a `.zmetadata` given as a reference
     // to an object is the walk's to fetch, and here the inline documents are
@@ -1126,7 +1116,117 @@ fn both_readers_read_the_consolidated_documents() {
         rules,
         [
             ("zarr.key.path", "a//t/.zarray"),
-            ("zarr.metadata.zarr-format", "a/t/.zarray")
+            ("zarr.metadata.zarr-format", "a//t/.zarray")
         ]
     );
+}
+
+/// A `.zmetadata` key is a store key, copied from the store as it is, so an
+/// array it lists under `/t/` has its chunks there, to both readers (#2402).
+#[test]
+fn both_readers_find_a_consolidated_arrays_chunks_where_it_was_stored() {
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"/t/.zarray":{V2_BYTES}}}}}"#
+    );
+    let doc = serde_json::json!({"version": 1, "refs": {
+        ".zmetadata": zmetadata,
+        "/t/.zarray": V2_BYTES,
+        "/t/0": ["s3://b/o", 0, 2],
+    }});
+    let refs = KerchunkRefs::parse(&doc.to_string()).unwrap();
+    assert_eq!(refs.arrays(), ["/t"]);
+    let meta = refs.array("/t").unwrap();
+    let item = refs.chunk_at("/t", &meta, &[0]).unwrap().expect("planned");
+    assert_eq!(
+        (
+            item.key.as_str(),
+            item.range.http_range_header().unwrap().as_deref()
+        ),
+        ("s3://b/o", Some("bytes=0-1"))
+    );
+    let found = ids(&refs.findings());
+    let mut objects = KerchunkObjects::new(refs);
+    objects.insert("s3://b/o", b"AB".to_vec());
+    let store = ZarrStore::open(objects).unwrap();
+    assert_eq!(store.group().arrays_qualified()[0].0, "t");
+    let values = store
+        .read_region("t", std::slice::from_ref(&(0..2)))
+        .unwrap();
+    assert_eq!(values, [Some(65.0), Some(66.0)]);
+    assert_eq!(ids(&store.findings()), found);
+    assert_eq!(
+        found,
+        [("zarr.key.path".to_string(), "/t/.zarray".to_string())]
+    );
+}
+
+/// Of keys that name one node once empty segments are dropped, both readers
+/// read the same one and ignore the rest, each document with a finding: a
+/// node's document before a lone `.zattrs`, then a plain key, then the first
+/// a walk meets (#2402).
+#[test]
+fn both_readers_read_one_of_keys_that_name_one_node() {
+    let ignored = |object: &str| {
+        (
+            "zarr.key.path".to_string(),
+            ReaderAction::Ignored,
+            object.to_string(),
+        )
+    };
+    let repaired = |object: &str| {
+        (
+            "zarr.key.path".to_string(),
+            ReaderAction::Repaired,
+            object.to_string(),
+        )
+    };
+    // A plain key wins.
+    let documents = [V2_ROOT, ("t/.zarray", V2_ARRAY), ("/t/.zarray", V2_ARRAY)];
+    assert_eq!(listed(&documents), [ignored("/t/.zarray")]);
+    let refs = inline_refs(&documents);
+    assert_eq!(refs.arrays(), ["t"]);
+    assert!(matches!(
+        refs.array("/t"),
+        Err(FetchPlanError::NoSuchArray { .. })
+    ));
+    assert_eq!(as_store(refs).arrays, [("t".to_string(), 2)]);
+    let documents = [
+        V3_ROOT,
+        ("t/zarr.json", V3_ARRAY),
+        ("/t/zarr.json", V3_ARRAY),
+    ];
+    assert_eq!(listed(&documents), [ignored("/t/zarr.json")]);
+    assert_eq!(inline_refs(&documents).arrays(), ["t"]);
+    // An array's document beats a directory holding only a `.zattrs`.
+    let documents = [
+        V2_ROOT,
+        ("a/.zattrs", "{}"),
+        ("/a/.zarray", V2_BYTES),
+        ("/a/0", "AB"),
+    ];
+    assert_eq!(
+        listed(&documents),
+        [repaired("/a/.zarray"), ignored("a/.zattrs")]
+    );
+    assert_eq!(inline_refs(&documents).arrays(), ["/a"]);
+    assert_eq!(
+        walked_values(&documents),
+        ("a".to_string(), vec![Some(65.0), Some(66.0)])
+    );
+    // Keys of only slashes name the root, which is read.
+    let documents = [
+        V2_ROOT,
+        (".zattrs", "{}"),
+        ("//.zattrs", "[]"),
+        ("///.zgroup", "{}"),
+    ];
+    assert_eq!(
+        listed(&documents),
+        [ignored("//.zattrs"), ignored("///.zgroup")]
+    );
+    let documents = [V3_ROOT, ("//zarr.json", V3_ARRAY)];
+    assert_eq!(listed(&documents), [ignored("//zarr.json")]);
+    let refs = inline_refs(&documents);
+    assert!(refs.arrays().is_empty());
+    assert!(as_store(refs).arrays.is_empty());
 }

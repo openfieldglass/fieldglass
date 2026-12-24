@@ -61,10 +61,11 @@
 //! A node whose attributes are not a JSON object is listed without them, and
 //! [`ArraySource::attributes_not_read`] and
 //! [`ArraySource::global_attributes_not_read`] say so (#1970). A key with a
-//! leading `/` or an empty segment names its node without them (#2402). A
-//! node found under such a prefix by walking the store keeps its chunks
-//! there; one in consolidated metadata, whose keys are paths, has them where
-//! the repaired path puts them.
+//! leading `/` or an empty segment names its node without them, and the
+//! node's chunks are read from the prefix its documents are stored under,
+//! whether the store was walked or its `.zmetadata` lists it (#2402). A v3
+//! consolidated path is a node's path, so its chunks are where the path puts
+//! them.
 
 use fieldglass_core::quoted;
 use std::collections::{BTreeMap, BTreeSet};
@@ -407,15 +408,17 @@ impl<O: ObjectSource> ZarrStore<O> {
 /// What a walk says of the node in the directory `dir`, read as edition
 /// `zarr_format` (2 or 3), from the documents `document` returns by store
 /// key: the directory's `zarr.json`, or its `.zgroup`, `.zarray` and
-/// `.zattrs`. `dir` is `""` at the root. A directory whose name has an
-/// empty segment, such as `/t` or `a/`, is listed as the walk of a store
-/// lists it, renamed (`zarr.key.path`). A document that is not JSON is
-/// passed over.
+/// `.zattrs`, each `Some(None)` when it is held but is not JSON, which is
+/// passed over. `dir` is `""` at the root. A directory whose name has an
+/// empty segment, such as `/t` or `a/`, is renamed as a walk renames it
+/// (`zarr.key.path`), and one `ignored` ([`ignored_prefixes`]) is listed as
+/// a walk lists it: each document a finding, and nothing else said.
 #[doc(hidden)]
-pub fn node_findings<'a>(
+pub fn node_findings(
     dir: &str,
     zarr_format: u8,
-    document: impl Fn(&str) -> Option<&'a [u8]>,
+    ignored: bool,
+    document: impl Fn(&str) -> Option<Option<Value>>,
 ) -> Vec<fieldglass_core::Finding> {
     let prefix = if dir.is_empty() {
         String::new()
@@ -423,28 +426,37 @@ pub fn node_findings<'a>(
         format!("{dir}/")
     };
     let key = |file: &str| format!("{prefix}{file}");
-    let read = |bytes: Option<&[u8]>| -> Option<Value> { serde_json::from_slice(bytes?).ok() };
     let mut found = Found::default();
-    match zarr_format {
-        2 => {
-            let held = V2_DOCS.map(|file| document(&key(file)));
-            let files = V2_DOCS.iter().zip(held).filter_map(|(f, h)| h.map(|_| *f));
-            rename(&prefix, "store", files, &mut found);
-            let [zgroup, zarray, zattrs] = held.map(read);
-            v2_dir_node(&prefix, zgroup, zarray, zattrs.as_ref(), &mut found);
+    let files: &[&str] = match zarr_format {
+        2 => &V2_DOCS,
+        3 => &["zarr.json"],
+        _ => return Vec::new(),
+    };
+    let mut held = [None, None, None];
+    for (slot, file) in held.iter_mut().zip(files) {
+        *slot = document(&key(file));
+    }
+    let present = || {
+        files
+            .iter()
+            .zip(&held)
+            .filter_map(|(f, h)| h.as_ref().map(|_| *f))
+    };
+    if ignored {
+        let name = node_name(&prefix);
+        for file in present() {
+            found.push(key_taken("store", &key(file), &key_in(&name, file)));
         }
-        3 => {
-            let held = document(&key("zarr.json"));
-            if held.is_some() {
-                rename(&prefix, "store", ["zarr.json"], &mut found);
-            }
-            if let Some(stored) = read(held) {
-                let key = || key("zarr.json");
-                let stored = stated_v3(stored, key, &mut found);
-                v3_node(stored, key, &mut found);
-            }
-        }
-        _ => {}
+        return found.findings();
+    }
+    rename(&prefix, "store", present(), &mut found);
+    let [first, second, third] = held.map(Option::flatten);
+    if zarr_format == 2 {
+        v2_dir_node(&prefix, first, second, third.as_ref(), &mut found);
+    } else if let Some(stored) = first {
+        let key = || key("zarr.json");
+        let stored = stated_v3(stored, key, &mut found);
+        v3_node(stored, key, &mut found);
     }
     found.findings()
 }
@@ -455,24 +467,21 @@ pub fn node_findings<'a>(
 /// store key each stands for, and what the walk says of that metadata
 /// itself, in the walk's order: a `.zmetadata`, given as `root` with
 /// `zarr_format` 2, or a root `zarr.json`'s `consolidated_metadata`, with 3.
-/// A key the walk renames is given as it reads it, and one it ignores is
-/// left out. `None` when the walk does not read `root` as consolidated
+/// A v2 key is a store key and is given as it is, for [`node_findings`] and
+/// [`ignored_prefixes`] to rename; a v3 path is given as the walk reads it,
+/// and one it ignores is left out. `None` when the walk does not read `root` as consolidated
 /// metadata: not JSON, refused, or holding none.
 #[doc(hidden)]
 pub fn consolidated_documents(zarr_format: u8, root: &[u8]) -> Option<ConsolidatedDocuments> {
     let root: Value = serde_json::from_slice(root).ok()?;
     let mut found = Found::default();
     let documents = match zarr_format {
-        2 => v2_consolidated_entries(root, &mut found)
-            .ok()?
-            .into_iter()
-            .map(|(key, value)| (key, value.to_string().into_bytes()))
-            .collect(),
+        2 => v2_consolidated_entries(root, &mut found).ok()?,
         3 => {
             let root = stated_v3(root, String::new, &mut Found::default());
             v3_consolidated_entries(&root, &mut found)?
                 .into_iter()
-                .map(|(path, value)| (key_in(&path, "zarr.json"), value.to_string().into_bytes()))
+                .map(|(path, value)| (key_in(&path, "zarr.json"), value))
                 .collect()
         }
         _ => return None,
@@ -480,10 +489,10 @@ pub fn consolidated_documents(zarr_format: u8, root: &[u8]) -> Option<Consolidat
     Some((documents, found.findings()))
 }
 
-/// What [`consolidated_documents`] returns: each document's bytes by its
-/// store key, and the findings.
+/// What [`consolidated_documents`] returns: each document by its store key,
+/// and the findings.
 #[doc(hidden)]
-pub type ConsolidatedDocuments = (BTreeMap<String, Vec<u8>>, Vec<fieldglass_core::Finding>);
+pub type ConsolidatedDocuments = (BTreeMap<String, Value>, Vec<fieldglass_core::Finding>);
 
 /// The keys `covering`'s chunks are stored under, from the store's root.
 ///
@@ -1201,8 +1210,9 @@ impl PartialOrd for DirPrefix {
 ///
 /// A directory under a prefix with an empty segment, `/t/` or `a//`, is
 /// named without it, its documents and chunks read where they are (#2402),
-/// and each document's key is a repair. One whose name a plain directory or
-/// an earlier one gives is ignored, each document with a finding.
+/// and each document's key is a repair. Of directories that name one node,
+/// the one [`ignored_prefixes`] keeps is read and the others are ignored,
+/// each document with a finding.
 fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>, mut found: Found) -> Walked {
     let mut dirs: BTreeMap<DirPrefix, [Option<Value>; 3]> = BTreeMap::new();
     for (key, value) in documents {
@@ -1210,15 +1220,9 @@ fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>, mut found: Fo
             dirs.entry(DirPrefix(prefix.to_string())).or_default()[v2_slot(file)] = Some(value);
         }
     }
-    // Asked only of a store that has a prefix to repair, which is nearly none.
-    let plain: BTreeSet<String> = if dirs.keys().any(|p| !is_plain_prefix(&p.0)) {
-        dirs.keys()
-            .filter(|p| is_plain_prefix(&p.0))
-            .map(|p| p.dir().to_string())
-            .collect()
-    } else {
-        BTreeSet::new()
-    };
+    let ignored = ignored_prefixes(dirs.iter().map(|(prefix, [zgroup, zarray, _])| {
+        (prefix.0.as_str(), zgroup.is_some() || zarray.is_some())
+    }));
     let mut nodes = BTreeMap::new();
     let mut prefixes = BTreeMap::new();
     for (DirPrefix(prefix), [zgroup, zarray, zattrs]) in dirs {
@@ -1229,25 +1233,20 @@ fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>, mut found: Fo
                 .zip(held)
                 .filter_map(|(f, h)| h.then_some(*f))
         };
-        let path = match node_name(&prefix) {
-            std::borrow::Cow::Borrowed(path) => path.to_string(),
-            std::borrow::Cow::Owned(path) => {
-                if plain.contains(&path) || nodes.contains_key(&path) {
-                    for file in files() {
-                        found.push(key_taken(
-                            "store",
-                            &format!("{prefix}{file}"),
-                            &key_in(&path, file),
-                        ));
-                    }
-                    continue;
-                }
-                rename(&prefix, "store", files(), &mut found);
-                path
+        let path = node_name(&prefix).into_owned();
+        if ignored.contains(&prefix) {
+            for file in files() {
+                found.push(key_taken(
+                    "store",
+                    &format!("{prefix}{file}"),
+                    &key_in(&path, file),
+                ));
             }
-        };
+            continue;
+        }
+        rename(&prefix, "store", files(), &mut found);
         let node = v2_dir_node(&prefix, zgroup, zarray, zattrs.as_ref(), &mut found);
-        if path != prefix.strip_suffix('/').unwrap_or(&prefix) {
+        if !is_plain_prefix(&prefix) {
             prefixes.insert(path.clone(), prefix);
         }
         nodes.insert(path, node);
@@ -1262,6 +1261,47 @@ fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>, mut found: Fo
 /// Whether a directory's `prefix` is its name and a `/`, or the root's `""`.
 fn is_plain_prefix(prefix: &str) -> bool {
     prefix.is_empty() || prefix.strip_suffix('/').is_some_and(is_plain)
+}
+
+/// Not advertised API: shared with fieldglass-fetchplan.
+///
+/// Of directories, given as `(prefix, holds a node document)` in the order
+/// a walk meets them, the prefixes a walk ignores because another names the
+/// same node once empty segments are dropped ([`node_name`], #2402). The one
+/// read is the one that holds a node's document (a `.zarray`, `.zgroup` or
+/// `zarr.json`) rather than only a `.zattrs`, then a plain prefix, then the
+/// first. Empty, without a lookup, when every prefix is plain.
+#[doc(hidden)]
+pub fn ignored_prefixes<'a, I>(dirs: I) -> BTreeSet<String>
+where
+    I: IntoIterator<Item = (&'a str, bool)>,
+    I::IntoIter: Clone,
+{
+    let dirs = dirs.into_iter();
+    if dirs.clone().all(|(prefix, _)| is_plain_prefix(prefix)) {
+        return BTreeSet::new();
+    }
+    // By name: the rank and prefix of the one kept so far.
+    let mut kept: BTreeMap<std::borrow::Cow<'a, str>, ((bool, bool), &'a str)> = BTreeMap::new();
+    let mut ignored = BTreeSet::new();
+    for (prefix, node) in dirs {
+        let rank = (node, is_plain_prefix(prefix));
+        match kept.entry(node_name(prefix)) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert((rank, prefix));
+            }
+            std::collections::btree_map::Entry::Occupied(mut slot) => {
+                let (held, earlier) = *slot.get();
+                if rank > held {
+                    ignored.insert(earlier.to_string());
+                    slot.insert((rank, prefix));
+                } else {
+                    ignored.insert(prefix.to_string());
+                }
+            }
+        }
+    }
+    ignored
 }
 
 /// Every node of a consolidated v2 store, out of its `.zmetadata`.
@@ -1280,11 +1320,13 @@ fn v2_consolidated_nodes(zmetadata: Value) -> Result<Walked, FieldglassError> {
 /// absent is read as 1, with a note in the repairs. zarr 2.18.3 refuses any
 /// value but 1, absent included; zarr-python 3.3.0 does not read the field.
 ///
-/// A key here is a node's path and a document, so one with a leading `/` or
-/// an empty segment is read without it, with a finding, and its node's
-/// chunks are where the path it is read as puts them (#1970). A plain key
-/// wins a collision, and of two that are not plain the first is read. A
-/// key that names no node once its slashes are gone is ignored.
+/// A key here is a store key: zarr-python 2.18.3's `consolidate_metadata`
+/// copies each metadata key of the store as it is
+/// (`zarr/convenience.py`, `{key: json_loads(store[key]) for key in store
+/// if is_zarr_key(key)}`). So a key with a leading `/` or an empty segment
+/// is renamed by [`v2_gather`] as a listed one is, and its node's chunks are
+/// at the prefix it was stored under (#2402). A key of only slashes names
+/// no node and is ignored with a finding here.
 fn v2_consolidated_entries(
     mut zmetadata: Value,
     found: &mut Found,
@@ -1329,20 +1371,8 @@ fn v2_consolidated_entries(
         );
     }
     let mut documents = BTreeMap::new();
-    // Held back until the plain keys are in, so a plain key wins a
-    // collision, and a store with none gathers nothing extra.
-    let mut held = Vec::new();
     for (key, value) in entries {
-        if is_plain(&key) {
-            documents.insert(key, value);
-        } else {
-            held.push((key, value));
-        }
-    }
-    for (key, value) in held {
-        let segments: Vec<&str> = key.split('/').filter(|s| !s.is_empty()).collect();
-        let bare = segments.join("/");
-        if bare.is_empty() {
+        if !key.is_empty() && key.bytes().all(|b| b == b'/') {
             found.push(
                 crate::rules::finding(
                     &KEY_PATH,
@@ -1357,16 +1387,7 @@ fn v2_consolidated_entries(
             );
             continue;
         }
-        // A key that is no document of a node is not read, plain or not.
-        if v2_split(&bare).is_none() {
-            continue;
-        }
-        if documents.contains_key(&bare) {
-            found.push(key_taken(".zmetadata", &key, &bare));
-            continue;
-        }
-        found.push(key_renamed(".zmetadata", &key, &bare, path_fault(&key)));
-        documents.insert(bare, value);
+        documents.insert(key, value);
     }
     Ok(documents)
 }
@@ -2695,8 +2716,9 @@ mod tests {
     #[test]
     fn node_findings_passes_over_what_it_cannot_read() {
         let count = |edition, body: &'static str| {
-            node_findings("g", edition, |key| {
-                (key == "g/zarr.json" || key == "g/.zgroup").then_some(body.as_bytes())
+            node_findings("g", edition, false, |key| {
+                (key == "g/zarr.json" || key == "g/.zgroup")
+                    .then(|| serde_json::from_str(body).ok())
             })
             .len()
         };

@@ -42,7 +42,12 @@ What the readers do today, measured on master at `197829f0`:
   keeps them crate-private until this design exists
   (`ZarrStore::metadata_repairs`, `crates/fieldglass-zarr/src/store.rs`, from
   #1970): a v2 consolidated key with a leading `/` is stripped, since the
-  spec's path normalization makes such a stored key non-normal; of two
+  spec's path normalization makes such a stored key non-normal (only from
+  the name: the node's chunks stay at the stored prefix, since zarr-python
+  2.18.3's `consolidate_metadata` copies store keys into `.zmetadata` as
+  they are, `zarr/convenience.py` line 1290,
+  `{key: json_loads(store[key]) for key in store if is_zarr_key(key)}`;
+  #2402); of two
   consolidated keys that
   collide, the plain spelling wins and the slashed one is ignored; a non-root
   group whose attributes are not a JSON object opens with its attributes

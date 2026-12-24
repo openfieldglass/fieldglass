@@ -2583,7 +2583,9 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   one; each needs a reference document or store written by hand.
   `a_walk_reads_chunks_under_the_stored_prefix`,
   `both_readers_list_a_renamed_key_as_stored` and
-  `both_readers_read_the_consolidated_documents`
+  `both_readers_read_the_consolidated_documents`,
+  `both_readers_find_a_consolidated_arrays_chunks_where_it_was_stored` and
+  `both_readers_read_one_of_keys_that_name_one_node`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) and
   `of_two_repaired_keys_for_one_node_the_first_is_read`
   (`crates/fieldglass-zarr/src/store.rs`) cover it.

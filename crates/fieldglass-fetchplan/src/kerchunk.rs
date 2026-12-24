@@ -44,7 +44,7 @@ use crate::error::{Dialect, FetchPlanError};
 use crate::manifest::Manifest;
 use crate::plan::{Address, Expectation, PlanItem, PlanRange};
 use fieldglass_zarr::{
-    ArrayMetadata, ConsolidatedDocuments, consolidated_documents, node_findings,
+    ArrayMetadata, ConsolidatedDocuments, consolidated_documents, ignored_prefixes, node_findings,
 };
 
 /// The metadata document names a Zarr v2 array is stored under.
@@ -101,17 +101,55 @@ enum Entry {
 /// assert_eq!(item.range.http_range_header()?.as_deref(), Some("bytes=4096-4119"));
 /// # Ok::<(), fieldglass_fetchplan::FetchPlanError>(())
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct KerchunkRefs {
     entries: BTreeMap<String, Entry>,
     /// Array documents' names that sit under an array, so name none.
     under_arrays: BTreeSet<String>,
+    /// What a walk reads as the store's nodes, worked out on the first call
+    /// that needs it, so parsing a document costs no more for it (#2402).
+    walked: std::sync::OnceLock<Walked>,
+}
+
+/// Two are equal when they hold the same entries: the rest is worked out
+/// from them, some of it only when first asked for.
+impl PartialEq for KerchunkRefs {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries
+    }
+}
+
+impl Eq for KerchunkRefs {}
+
+/// The nodes as a walk of the store reads them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Walked {
     /// The documents of the store's consolidated metadata, by the store key
     /// a walk reads each as, and what a walk says of that metadata itself,
     /// when a root `.zmetadata` or `zarr.json` written inline holds some a
-    /// walk reads (#2402). The node documents are these, not the inline
-    /// ones, as they are to a walk.
+    /// walk reads. The node documents are these, not the inline ones, as
+    /// they are to a walk.
     consolidated: Option<ConsolidatedDocuments>,
+    /// The names of nodes a walk ignores because another key names the same
+    /// node once empty segments are dropped (`/t` beside `t`).
+    ignored: BTreeSet<String>,
+}
+
+/// A node document as it is held: parsed, out of consolidated metadata, or
+/// as the bytes written inline.
+enum Document<'a> {
+    Parsed(&'a Value),
+    Inline(&'a [u8]),
+}
+
+impl Document<'_> {
+    /// The document as JSON, `None` when it is not.
+    fn value(&self) -> Option<Value> {
+        match self {
+            Document::Parsed(value) => Some((*value).clone()),
+            Document::Inline(bytes) => serde_json::from_slice(bytes).ok(),
+        }
+    }
 }
 
 impl KerchunkRefs {
@@ -185,16 +223,7 @@ impl KerchunkRefs {
         let mut refs = Self {
             entries,
             under_arrays: BTreeSet::new(),
-            consolidated: None,
-        };
-        refs.consolidated = match refs.root_edition() {
-            Some(3) => refs
-                .inline(V3_METADATA)
-                .and_then(|root| consolidated_documents(3, root)),
-            Some(_) => refs
-                .inline(".zmetadata")
-                .and_then(|root| consolidated_documents(2, root)),
-            None => None,
+            walked: std::sync::OnceLock::new(),
         };
         refs.under_arrays = refs.names_under_arrays();
         Ok(refs)
@@ -277,29 +306,106 @@ impl KerchunkRefs {
             .is_some_and(|node| node["node_type"] == "array")
     }
 
-    /// A node document read as JSON.
+    /// An inline entry read as JSON.
     fn json(&self, key: &str) -> Option<Value> {
-        serde_json::from_slice(self.node_document(key)?).ok()
+        serde_json::from_slice(self.inline(key)?).ok()
     }
 
-    /// The bytes of the node document stored under `key`, as a walk reads
-    /// it: from consolidated metadata when the store has some a walk reads,
-    /// where a v3 root's own `zarr.json` is still the inline one, and
-    /// otherwise the document written inline.
-    fn node_document(&self, key: &str) -> Option<&[u8]> {
-        match &self.consolidated {
-            Some((documents, _)) => documents
-                .get(key)
-                .map(Vec::as_slice)
-                .or_else(|| (key == V3_METADATA).then(|| self.inline(key)).flatten()),
-            None => self.inline(key),
+    /// What a walk reads as the store's nodes: see [`Walked`].
+    fn walked(&self) -> &Walked {
+        self.walked.get_or_init(|| {
+            let consolidated = match self.root_edition() {
+                Some(3) => self
+                    .inline(V3_METADATA)
+                    .and_then(|root| consolidated_documents(3, root)),
+                Some(_) => self
+                    .inline(".zmetadata")
+                    .and_then(|root| consolidated_documents(2, root)),
+                None => None,
+            };
+            let mut walked = Walked {
+                consolidated,
+                ignored: BTreeSet::new(),
+            };
+            walked.ignored = self.ignored_names(&walked);
+            walked
+        })
+    }
+
+    /// The names of nodes a walk ignores for another that names the same
+    /// node, by [`ignored_prefixes`]. None with no root, where there is no
+    /// walk.
+    fn ignored_names(&self, walked: &Walked) -> BTreeSet<String> {
+        let Some(edition) = self.root_edition() else {
+            return BTreeSet::new();
+        };
+        let names = self.walk_names(walked, edition);
+        let prefixes: Vec<(String, bool)> = names
+            .iter()
+            .filter(|name| !self.under_arrays.contains(**name))
+            .map(|name| {
+                let node = edition == 3
+                    || [V2_ARRAY_METADATA, V2_GROUP_METADATA].iter().any(|file| {
+                        let key = join(name, file);
+                        match &walked.consolidated {
+                            Some((documents, _)) => documents.contains_key(&key),
+                            None => self.entries.contains_key(&key),
+                        }
+                    });
+                (join(name, ""), node)
+            })
+            .collect();
+        ignored_prefixes(
+            prefixes
+                .iter()
+                .map(|(prefix, node)| (prefix.as_str(), *node)),
+        )
+        .into_iter()
+        .map(|prefix| {
+            let mut name = prefix;
+            name.pop();
+            name
+        })
+        .collect()
+    }
+
+    /// The names of the nodes there are documents for, each once, in the
+    /// order a walk of a store of `edition` meets them: a v3 walk goes level
+    /// by level, and a v2 store or consolidated metadata is read in the
+    /// order of the names.
+    fn walk_names<'a>(&'a self, walked: &'a Walked, edition: u8) -> Vec<&'a str> {
+        let mut names = node_names(self.node_keys(walked), edition);
+        if edition == 3 && !self.consolidated(3) {
+            let mut levels: Vec<(usize, &str)> =
+                names.iter().map(|name| (depth(name), *name)).collect();
+            levels.sort_unstable_by(|a, b| walk_order(*a, *b));
+            names = levels.into_iter().map(|(_, name)| name).collect();
+        } else {
+            names.sort_unstable();
+        }
+        names.dedup();
+        names
+    }
+
+    /// The node document stored under `key`, as a walk reads it: from
+    /// consolidated metadata when the store has some a walk reads, where a
+    /// v3 root's own `zarr.json` is still the inline one, and otherwise the
+    /// document written inline.
+    fn node_document<'a>(&'a self, walked: &'a Walked, key: &str) -> Option<Document<'a>> {
+        match &walked.consolidated {
+            Some((documents, _)) => documents.get(key).map(Document::Parsed).or_else(|| {
+                (key == V3_METADATA)
+                    .then(|| self.inline(key).map(Document::Inline))
+                    .flatten()
+            }),
+            None => self.inline(key).map(Document::Inline),
         }
     }
 
     /// The keys of every node document there is, in sorted order: see
     /// [`node_document`](Self::node_document).
-    fn node_keys(&self) -> Box<dyn Iterator<Item = &String> + '_> {
-        match &self.consolidated {
+    fn node_keys<'a>(&'a self, walked: &'a Walked) -> Box<dyn Iterator<Item = &'a String> + 'a> {
+        match &walked.consolidated {
             Some((documents, _)) => {
                 // A v3 root's own document is not in its consolidated metadata.
                 let root = self
@@ -388,10 +494,11 @@ impl KerchunkRefs {
     /// A name under an array is left out, as [`array`](Self::array) says.
     /// When the store has consolidated metadata a walk reads, the keys are
     /// the ones it holds, as [`array`](Self::array) says, not the inline
-    /// ones (#2402).
+    /// ones, and a name a walk ignores for another that names the same node
+    /// is left out (#2402).
     pub fn arrays(&self) -> Vec<String> {
         let mut out: Vec<String> = self
-            .node_keys()
+            .node_keys(self.walked())
             .filter_map(|key| array_name(key))
             .filter(|name| self.array(name).is_ok())
             .map(str::to_string)
@@ -413,9 +520,13 @@ impl KerchunkRefs {
     /// When the root holds consolidated metadata that a walk reads, written
     /// inline (a `.zmetadata`, or `consolidated_metadata` in the root
     /// `zarr.json`), the document is the one it holds, as it is to a walk,
-    /// and one written inline beside it is not read (#2402). A key there is
-    /// read as a walk reads it: without a leading `/` or an empty segment,
-    /// so `/t/.zarray` in a `.zmetadata` is the array `t`.
+    /// and one written inline beside it is not read (#2402). A `.zmetadata`
+    /// key is a store key, so `/t/.zarray` there is the array `/t`, as
+    /// inline; a v3 consolidated path is a node's path, so `/v` is `v`.
+    ///
+    /// Of names that are one node once empty segments are dropped, such as
+    /// `/t` beside `t`, only the one a walk reads is read; the others are
+    /// [`FetchPlanError::NoSuchArray`] (#2402).
     ///
     /// The document is held to the edition its key fixes, 2 for a `.zarray`
     /// and 3 for a `zarr.json`, through [`ArrayMetadata::parse_stored`], as
@@ -470,7 +581,8 @@ impl KerchunkRefs {
     /// [`array`](Self::array)): its key, and what
     /// [`ArrayMetadata::parse_stored`] made of it. `None` when there is none.
     fn stored(&self, name: &str) -> Result<Option<Stored>, FetchPlanError> {
-        if self.under_arrays.contains(name) {
+        let walked = self.walked();
+        if self.under_arrays.contains(name) || walked.ignored.contains(name) {
             return Ok(None);
         }
         let documents: &[&str] = match self.root_edition() {
@@ -484,15 +596,26 @@ impl KerchunkRefs {
         let mut gave_way = None;
         for document in documents {
             let key = join(name, document);
-            let Some(bytes) = self.node_document(&key) else {
-                continue;
+            let (read, other) = match self.node_document(walked, &key) {
+                None => continue,
+                Some(Document::Parsed(value)) => (
+                    ArrayMetadata::parse_stored_value(&key, value.clone()),
+                    states_other_edition(Some(value), document),
+                ),
+                Some(Document::Inline(bytes)) => {
+                    let text =
+                        std::str::from_utf8(bytes).map_err(|e| FetchPlanError::Document {
+                            dialect: Dialect::ZarrMetadata,
+                            detail: format!("{key}: {e}", key = quoted(&key)),
+                        })?;
+                    let value = serde_json::from_str::<Value>(text).ok();
+                    (
+                        ArrayMetadata::parse_stored(&key, text),
+                        states_other_edition(value.as_ref(), document),
+                    )
+                }
             };
-            let text = std::str::from_utf8(bytes).map_err(|e| FetchPlanError::Document {
-                dialect: Dialect::ZarrMetadata,
-                detail: format!("{key}: {e}", key = quoted(&key)),
-            })?;
-            let read = ArrayMetadata::parse_stored(&key, text);
-            if states_other_edition(text, document) {
+            if other {
                 gave_way.get_or_insert((key, read));
                 continue;
             }
@@ -513,28 +636,30 @@ impl KerchunkRefs {
     /// every such document again, so a caller that wants them more than once
     /// keeps the list.
     ///
-    /// Where this and a walk of the same objects differ:
-    ///
     /// Consolidated metadata a walk reads is read here too, when it is
     /// written inline: its documents are the ones listed, and so is what a
     /// walk says of it, such as a `.zmetadata` with no
-    /// `zarr_consolidated_format` (#2402).
+    /// `zarr_consolidated_format` (#2402). A key with a leading `/` or an
+    /// empty segment is a `zarr.key.path` repair, as it is to a walk, and of
+    /// keys that name one node once those are dropped (`/t/.zarray` beside
+    /// `t/.zarray`) the one a walk reads is read here, and the others are
+    /// listed as ignored, not read, and not among [`arrays`](Self::arrays).
     ///
     /// Where this and a walk of the same objects differ:
     ///
     /// * Only documents written inline are read, not one given as a
     ///   reference to an object. A walk fetches a `.zmetadata` given so and
     ///   reads its documents; here the inline documents are read instead.
-    /// * Outside consolidated metadata, a name keeps a key's empty segments:
-    ///   `a//zarr.json` is the array `"a/"` here and `"a"` to a walk, and
-    ///   `/t/.zarray` is `"/t"` here and `"t"` to a walk. Both look for its
-    ///   chunks under the key the document has, `/t/0`, and both list the
-    ///   repair (`zarr.key.path`). The name is kept because it is the prefix
-    ///   [`chunk_at`](Self::chunk_at) joins a chunk's key to.
-    /// * Two such keys can name one node, as `/t/.zarray` and `t/.zarray`
-    ///   do. A walk reads the plain one, or the first, and ignores the
-    ///   other with a finding; here both are arrays, and each is listed as
-    ///   it would be alone.
+    /// * A name keeps a stored key's empty segments: `a//zarr.json` is the
+    ///   array `"a/"` here and `"a"` to a walk, and `/t/.zarray` is `"/t"`
+    ///   here and `"t"` to a walk. Both look for its chunks under the key
+    ///   the document has, `/t/0`. The name is kept because it is the prefix
+    ///   [`chunk_at`](Self::chunk_at) joins a chunk's key to. A v3
+    ///   consolidated path is a node's path, so `/v` there is `"v"` to both.
+    /// * A key whose directory is a single `/`, such as `/.zarray`, names
+    ///   the root here, since the name is what precedes `/.zarray`. A walk
+    ///   reads it as the root's only when the root holds nothing else, and
+    ///   otherwise ignores it with a finding, which is not listed here.
     /// * A walk refuses to open some stores, such as one with a document that
     ///   is not JSON. The other documents are still listed here.
     /// * With no root document there is no walk. Only repairs are listed,
@@ -547,23 +672,12 @@ impl KerchunkRefs {
     /// [`Finding::unlisted`](fieldglass_core::Finding::unlisted).
     pub fn findings(&self) -> Vec<fieldglass_core::Finding> {
         let edition = self.root_edition();
-        let mut names = node_names(self.node_keys(), edition.unwrap_or_default());
-        // The walk's own order, so the cap keeps the findings it keeps: a
-        // v3 walk goes level by level, and a v2 store or consolidated
-        // metadata is read in the order of the names.
-        if edition == Some(3) && !self.consolidated(3) {
-            let mut levels: Vec<(usize, &str)> =
-                names.iter().map(|name| (depth(name), *name)).collect();
-            levels.sort_unstable_by(|a, b| walk_order(*a, *b));
-            names = levels.into_iter().map(|(_, name)| name).collect();
-        } else {
-            names.sort_unstable();
-        }
-        names.dedup();
+        let walked = self.walked();
+        let names = self.walk_names(walked, edition.unwrap_or_default());
         let mut found = Vec::new();
         // What a walk says of the consolidated metadata itself comes first,
         // after only a v3 root's own findings.
-        let mut listed = self.consolidated.as_ref().map(|(_, found)| found);
+        let mut listed = walked.consolidated.as_ref().map(|(_, found)| found);
         if edition == Some(2)
             && let Some(listed) = listed.take()
         {
@@ -577,12 +691,14 @@ impl KerchunkRefs {
                 // A directory with a `.zarray` is that array's even when the
                 // document is in an object, and its `.zgroup` is not read.
                 let array = join(name, V2_ARRAY_METADATA);
-                let fetched = self.consolidated.is_none()
+                let fetched = walked.consolidated.is_none()
                     && self.entries.contains_key(&array)
                     && self.inline(&array).is_none();
-                found.extend(node_findings(name, edition, |key| {
+                let ignored = walked.ignored.contains(name);
+                found.extend(node_findings(name, edition, ignored, |key| {
                     let hidden = fetched && key.ends_with(V2_GROUP_METADATA);
-                    self.node_document(key).filter(|_| !hidden)
+                    let document = self.node_document(walked, key).filter(|_| !hidden)?;
+                    Some(document.value())
                 }));
                 if name.is_empty()
                     && let Some(listed) = listed.take()
@@ -594,8 +710,11 @@ impl KerchunkRefs {
                 // the document an array is read from. What a walk ignores
                 // is worded for a store it has opened.
                 let edition = if picked.ends_with(V3_METADATA) { 3 } else { 2 };
-                let only = |key: &str| (key == picked).then(|| self.inline(key)).flatten();
-                let repairs = node_findings(name, edition, only)
+                let only = |key: &str| {
+                    let bytes = self.inline(key).filter(|_| key == picked)?;
+                    Some(serde_json::from_slice(bytes).ok())
+                };
+                let repairs = node_findings(name, edition, false, only)
                     .into_iter()
                     .filter(|f| f.action() == ReaderAction::Repaired);
                 found.extend(repairs);
@@ -795,14 +914,11 @@ type Stored = (
     Result<(ArrayMetadata, Vec<fieldglass_core::Finding>), fieldglass_core::FieldglassError>,
 );
 
-/// Whether `text`, stored under a key ending in `document`, states the
+/// Whether `doc`, stored under a key ending in `document`, states the
 /// other edition's `zarr_format`: 3 under `.zarray`, 2 under `zarr.json`.
-fn states_other_edition(text: &str, document: &str) -> bool {
+fn states_other_edition(doc: Option<&Value>, document: &str) -> bool {
     let other = if document == V3_METADATA { 2.0 } else { 3.0 };
-    serde_json::from_str::<Value>(text)
-        .ok()
-        .and_then(|doc| doc.get("zarr_format")?.as_f64())
-        == Some(other)
+    doc.and_then(|doc| doc.get("zarr_format")?.as_f64()) == Some(other)
 }
 
 /// The array a metadata key belongs to, or `None` if the key is not one.
