@@ -72494,7 +72494,7 @@
               "url": "https://download.osgeo.org/libtiff/doc/TIFF6.pdf#page=67"
             }
           ],
-          "title": "An IFD holds the fields that give its image's size and strips or tiles, each field that shapes the image has as many values as TIFF gives it, each in range, and every strip or tile lies inside the file"
+          "title": "An IFD holds every tag its image needs, each tag it reads has the number of values TIFF sets and a value in range, and its strips or tiles lie inside the file"
         },
         {
           "id": "tiff.ifd.tag-order",

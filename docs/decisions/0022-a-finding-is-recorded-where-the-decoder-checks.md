@@ -340,8 +340,8 @@ fault breaks (#2391):
 | fault | rule |
 | --- | --- |
 | a first-IFD offset of 0; an offset into the header or past the end; entries or the next offset running past the end; more than 65,535 entries; a loop | `tiff.ifd.chain` |
-| a field the image needs missing; a wrong number of values or a value out of range in a field that is read; a strip or tile past the end of the file | `tiff.ifd.required-fields` (TIFF 6.0 Sections 7, 8 and 15) |
-| the value of a field that is read past the end of the file, or of a type that can't hold it | `tiff.ifd.entry-value` |
+| a tag the image needs missing; a wrong number of values or a value out of range in a tag that is read; a strip or tile past the end of the file | `tiff.ifd.required-fields` (TIFF 6.0 Sections 7, 8 and 15) |
+| the value of a tag that is read past the end of the file, or of a type that can't hold it | `tiff.ifd.entry-value` |
 | byte counts missing or too few, or one judged wrong, and none can be computed | `tiff.ifd.byte-counts` |
 
 The problem that ended a chain is kept even when its rule already holds as many

@@ -176,10 +176,10 @@
 //! - `tiff.ifd.chain`: the offset leads to no IFD (past the end of the file,
 //!   inside the header, entries running past the end, more entries than an IFD
 //!   may hold). A first-IFD offset of 0 cites it too;
-//! - `tiff.ifd.required-fields`: a field the image needs is missing, holds the
-//!   wrong number of values or a value out of range, or a strip or tile lies
-//!   past the end of the file;
-//! - `tiff.ifd.entry-value`: the value of a field that is read is past the end
+//! - `tiff.ifd.required-fields`: a tag the image needs is missing, a tag that
+//!   is read holds the wrong number of values or a value out of range, or a
+//!   strip or tile lies past the end of the file;
+//! - `tiff.ifd.entry-value`: the value of a tag that is read is past the end
 //!   of the file or of a type that can't hold it;
 //! - `tiff.ifd.byte-counts`: the byte counts are missing or too few, or one is
 //!   judged wrong, and none can be computed.

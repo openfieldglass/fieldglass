@@ -137,9 +137,9 @@ impl fmt::Display for Problem {
 /// The problems a reader keeps: at most
 /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of each rule's
 /// refusals and as many of its other problems, in the order found, and a
-/// count of the rest. The problem that ended the chain is always kept. A problem past the cap is counted and never built, so a
-/// crafted file of a million faults costs what the cap allows, not a record
-/// per fault.
+/// count of the rest. The problem that ended the chain is always kept. A
+/// problem past the cap is counted and never built, so a crafted file of a
+/// million faults costs what the cap allows, not a record per fault.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Kept {
     pub(crate) problems: Vec<Problem>,
@@ -365,14 +365,14 @@ pub(crate) static IFD_CHAIN: Rule = Rule::new(
     ],
 );
 
-/// A field an image needs that is missing, holds the wrong number of values
-/// or a value out of range, or addresses a block outside the file: refused at
+/// A tag an image needs that is missing, a tag read that holds the wrong number
+/// of values or a value out of range, or a block outside the file: refused at
 /// the first IFD, and [`Action::ChainEnded`] at a later one (#2391).
 pub(crate) static REQUIRED_FIELDS: Rule = Rule::new(
     "tiff.ifd.required-fields",
-    "An IFD holds the fields that give its image's size and strips or tiles, \
-     each field that shapes the image has as many values as TIFF gives it, \
-     each in range, and every strip or tile lies inside the file",
+    "An IFD holds every tag its image needs, each tag it reads has the number \
+     of values TIFF sets and a value in range, and its strips or tiles lie \
+     inside the file",
     &[
         Reference::new(
             "TIFF 6.0 Section 7, Notes on Required Fields",

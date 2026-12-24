@@ -1413,6 +1413,9 @@ fn the_problem_that_ended_the_chain_is_kept_past_the_cap_of_its_rule() {
     for extra in [cap - 1, cap, cap + 50] {
         let mut first = strip_image(CLASSIC_LE, 4, 2, 8);
         first.extend((0..extra).map(|i| e(50_000 + i as u16, LONG, &[0, 0])));
+        // A second width: a problem of another rule, which making room for
+        // the chain's end must leave alone.
+        first.push(e(256, LONG, &[4]));
         let mut bad = strip_image(CLASSIC_LE, 4, 2, 8);
         set(&mut bad, text(256, "4"));
         let mut built = build(CLASSIC_LE, &[first, bad]);
@@ -1421,7 +1424,20 @@ fn the_problem_that_ended_the_chain_is_kept_past_the_cap_of_its_rule() {
         }
         let tiff = read(&built.bytes);
         assert_eq!(tiff.ifds().len(), 1);
-        assert_eq!(tiff.problems().len(), cap.min(extra + 1), "{extra}");
+        assert_eq!(tiff.problems().len(), cap.min(extra + 1) + 1, "{extra}");
+        // The first found stay; the last of the rule made way.
+        assert_eq!(tiff.problems()[0].tag(), Some(50_000), "{extra}");
+        assert_eq!(
+            tiff.problems()[cap - 2].tag(),
+            Some(50_000 + cap as u16 - 2),
+            "{extra}"
+        );
+        let duplicates = tiff
+            .problems()
+            .iter()
+            .filter(|p| p.rule().id() == "tiff.ifd.duplicate-tag")
+            .count();
+        assert_eq!(duplicates, 1, "{extra}");
         let last = tiff.problems().last().expect("problems");
         assert_eq!(last.action(), Action::ChainEnded, "{extra}");
         assert_eq!(last.rule().id(), VALUE);
