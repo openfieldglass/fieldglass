@@ -184,9 +184,6 @@ impl KerchunkRefs {
         let Some(edition) = self.root_edition() else {
             return under;
         };
-        if self.consolidated(edition) {
-            return under;
-        }
         // In path order, so everything under a name directly follows it.
         let mut names: Vec<&str> = self.entries.keys().filter_map(|k| array_name(k)).collect();
         names.sort_unstable_by(|a, b| a.split('/').cmp(b.split('/')));
@@ -202,6 +199,11 @@ impl KerchunkRefs {
                 // that nests nothing parses no document here.
                 array = Some(name);
             }
+        }
+        // Asked last, so the root is not parsed for this when nothing is
+        // under an array.
+        if !under.is_empty() && self.consolidated(edition) {
+            under.clear();
         }
         under
     }
