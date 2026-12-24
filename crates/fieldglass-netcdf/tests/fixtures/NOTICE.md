@@ -2197,3 +2197,10 @@ attribute alone, and names it. That last part is a known divergence: each
 attribute message stands on its own (HDF5 file format specification 4.0,
 IV.A.3.m), so the object's other attributes are still read. netCDF-C fails
 the whole file on all of them ("NetCDF: HDF error").
+
+`tests/hdf5_shared_blocks.rs` patches `hdf5_hard_linked_dense_attributes.h5`
+the same way for #2331: `v`'s datatype set to class 12, and its version-2
+object header's checksum recomputed with `lookup3` from
+`tools/build_hdf5_fixed_array_count_fixture.py`. h5py refuses both `v` and
+`w`, the two links to that object, with "unknown datatype class found", and
+Fieldglass leaves both out.
