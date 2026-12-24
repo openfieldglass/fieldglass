@@ -16,6 +16,24 @@ use fieldglass_netcdf::NetcdfReader;
 
 const SEED: &[u8] = include_bytes!("fuzz_seeds/oom_large_fill_dataset.h5");
 
+/// The seed with its large dataset's first maximum extent raised to its
+/// current extent, 9,175,044 (#2399). As the fuzzer wrote it, the seed
+/// states a maximum of 4 under a current extent of 9,175,044, which the
+/// format rules out (HDF5 file format specification 4.0, IV.A.3.b), so the
+/// dataset is left out as damaged and there is nothing to read. libhdf5
+/// 2.0.0 refuses it too; through h5py 3.16.0 it opens this one, a valid
+/// 9,175,044 x 16 dataset that stores no chunks.
+fn seed() -> Vec<u8> {
+    /// The maximum extent's offset: the dataspace message's version-1
+    /// header at 6192, its two current extents, then the first maximum.
+    const FIRST_MAXIMUM: usize = 6216;
+    let mut file = SEED.to_vec();
+    let at = FIRST_MAXIMUM..FIRST_MAXIMUM + 8;
+    assert_eq!(file[at.clone()], 4u64.to_le_bytes(), "the seed changed");
+    file[at].copy_from_slice(&9_175_044u64.to_le_bytes());
+    file
+}
+
 /// The seed's one large dataset, by decode index, and its declared shape.
 fn large_dataset(reader: &NetcdfReader) -> (usize, Vec<u64>) {
     (0..)
@@ -31,7 +49,7 @@ fn large_dataset(reader: &NetcdfReader) -> (usize, Vec<u64>) {
 
 #[test]
 fn the_13_kb_fill_only_dataset_is_refused_before_it_is_allocated() {
-    let reader = NetcdfReader::from_bytes(SEED.to_vec()).expect("the seed opens");
+    let reader = NetcdfReader::from_bytes(seed()).expect("the seed opens");
     let (index, shape) = large_dataset(&reader);
     assert_eq!(
         shape,

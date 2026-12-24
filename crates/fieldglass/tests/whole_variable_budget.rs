@@ -35,6 +35,23 @@ fn held_at(session: &Session, index: u32, drawn: &[u32], at: &[u32]) -> Selectio
 
 const SEED: &[u8] =
     include_bytes!("../../fieldglass-netcdf/fuzz/corpus/parse/oom_large_fill_dataset.h5");
+/// The seed with its large dataset's first maximum extent raised to its
+/// current extent, 9,175,044 (#2399). As the fuzzer wrote it, the seed
+/// states a maximum of 4 under a current extent of 9,175,044, which the
+/// format rules out (HDF5 file format specification 4.0, IV.A.3.b), so the
+/// dataset is left out as damaged and there is nothing to read. libhdf5
+/// 2.0.0 refuses it too; through h5py 3.16.0 it opens this one, a valid
+/// 9,175,044 x 16 dataset that stores no chunks.
+fn seed() -> Vec<u8> {
+    /// The maximum extent's offset: the dataspace message's version-1
+    /// header at 6192, its two current extents, then the first maximum.
+    const FIRST_MAXIMUM: usize = 6216;
+    let mut file = SEED.to_vec();
+    let at = FIRST_MAXIMUM..FIRST_MAXIMUM + 8;
+    assert_eq!(file[at.clone()], 4u64.to_le_bytes(), "the seed changed");
+    file[at].copy_from_slice(&9_175_044u64.to_le_bytes());
+    file
+}
 const PAST_FIELD_CAP: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/fill_only_past_field_cap.nc");
 const HUGE_FIXED_ARRAY: &[u8] =
@@ -70,7 +87,7 @@ fn refusal(bytes: &[u8]) -> fieldglass::Error {
 #[cfg(feature = "netcdf")]
 #[test]
 fn a_slice_of_a_2_9_gb_variable_is_refused() {
-    let refused = refusal(SEED);
+    let refused = refusal(&seed());
     // A valid file asked for too much at once, not a corrupt one: `decode`
     // would tell a host the file is broken.
     assert_eq!(refused.code(), "unsupported", "{refused:?}");

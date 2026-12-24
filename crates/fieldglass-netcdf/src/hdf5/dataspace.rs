@@ -13,9 +13,12 @@
 //!
 //! After the header come `rank` current dimensions, then — if the "max dims"
 //! flag is set — `rank` maximum dimensions, each a length-sized integer. A
-//! maximum dimension of all-ones is `H5S_UNLIMITED`, surfaced as `None`.
+//! maximum dimension of all-ones is `H5S_UNLIMITED`, surfaced as `None`. Any
+//! other maximum is at least its current dimension, or the message is
+//! damaged (#2399).
 //!
-//! Reference: HDF5 file format specification version 3, "Dataspace Message".
+//! Reference: HDF5 file format specification version 4.0, IV.A.3.b "The
+//! Dataspace Message".
 
 use super::object_header::{all_ones, read_uint_le};
 use fieldglass_core::FieldglassError;
@@ -103,10 +106,12 @@ pub(crate) fn decode(body: &[u8], length_size: u8) -> Result<Dataspace, Fieldgla
 
     let mut max_dims = Vec::new();
     if flags & 0x01 != 0 {
-        for _ in 0..rank {
+        for (axis, &current) in dims.iter().enumerate() {
             let raw = read_uint_le(body, pos, lsize)?;
             max_dims.push(if is_unlimited(raw, length_size) {
                 None
+            } else if current > raw {
+                return Err(past_its_maximum(axis, current, raw));
             } else {
                 Some(raw)
             });
@@ -138,6 +143,20 @@ fn rank_of_dimensionless(class: u8, rank: usize) -> FieldglassError {
     };
     FieldglassError::Parse(format!(
         "HDF5 {name} dataspace states rank {rank}; a scalar or null dataspace has no dimensions"
+    ))
+}
+
+/// A current extent past its maximum (#2399). HDF5 file format
+/// specification 4.0, IV.A.3.b "The Dataspace Message": a dimension's
+/// maximum extent "is the maximum extent of the dimension of the data as
+/// stored in the file", unless it is the special "unlimited extent", so a
+/// current extent above it is not one the dataset can have. libhdf5 refuses
+/// it too (`H5O__sdspace_decode`: "dataspace dim 0 size of 5 is greater
+/// than maxdim size of 4"). Damage, not repaired: either number may be the
+/// one that is wrong, and taking the smaller would shorten the data.
+fn past_its_maximum(axis: usize, current: u64, maximum: u64) -> FieldglassError {
+    FieldglassError::Parse(format!(
+        "HDF5 dataspace dimension {axis} is {current}, past its maximum of {maximum}"
     ))
 }
 
@@ -260,6 +279,48 @@ mod tests {
                 matches!(err, FieldglassError::UnsupportedSection(_)),
                 "{v}: {err:?}"
             );
+        }
+    }
+
+    /// A current extent past its maximum is damage, in either version and on
+    /// any axis (#2399). One at its maximum, below it, or under an unlimited
+    /// maximum is read. libhdf5 2.0.0 refuses the same dataspace with
+    /// "dataspace dim 0 size of 5 is greater than maxdim size of 4".
+    #[test]
+    fn a_current_extent_past_its_maximum_is_damage() {
+        for version in [1u8, 2] {
+            let head = if version == 1 {
+                vec![1u8, 2, 0x01, 0, 0, 0, 0, 0]
+            } else {
+                vec![2u8, 2, 0x01, CLASS_SIMPLE]
+            };
+            let with = |dims: &[u64], max: &[u64]| {
+                let mut body = head.clone();
+                body.extend(dims_field(dims));
+                body.extend(dims_field(max));
+                decode(&body, 8)
+            };
+            for (dims, max, axis) in [([5, 4], [4, 4], 0), ([3, 5], [3, 4], 1)] {
+                let err = with(&dims, &max).unwrap_err();
+                assert!(
+                    matches!(&err, FieldglassError::Parse(m) if m == &format!(
+                        "HDF5 dataspace dimension {axis} is {}, past its maximum of {}",
+                        dims[axis], max[axis]
+                    )),
+                    "v{version} {dims:?} {max:?}: {err:?}"
+                );
+            }
+            let read = with(&[4, 4], &[4, 4]).unwrap();
+            assert_eq!(read.max_dims, [Some(4), Some(4)]);
+            let read = with(&[3, 9], &[4, u64::MAX]).unwrap();
+            assert_eq!(read.max_dims, [Some(4), None]);
+            // A 4-byte length: unlimited is all-ones in four bytes, and a
+            // current extent above that maximum cannot be written.
+            let mut body = head.clone();
+            body.extend([5u8, 0, 0, 0, 4, 0, 0, 0]);
+            body.extend([0xffu8; 4]);
+            body.extend([4u8, 0, 0, 0]);
+            assert_eq!(decode(&body, 4).unwrap().max_dims, [None, Some(4)]);
         }
     }
 

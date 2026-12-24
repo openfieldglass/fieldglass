@@ -1486,6 +1486,17 @@ crate's test reads (#926). It sits in `tests/fuzz_seeds/`, outside this
 directory, so neither the `*.nc` and `*.h5` sweeps nor the napi display
 golden's corpus walk treat a hostile seed as a fixture.
 
+As the fuzzer wrote it, that dataset's dataspace states a maximum extent of
+4 under a current extent of 9,175,044, which the format rules out (#2399):
+h5py refuses it, and Fieldglass leaves it out as damaged. Both
+`whole_variable_budget.rs` tests (this crate's and the `fieldglass` crate's)
+therefore raise the first maximum extent, the 8 bytes at 6216, to 9,175,044
+before they open it. h5py opens the result as a 9,175,044 x 16 `float32`
+dataset in 4 x 16 chunks, none stored. The fuzz corpus carries that patched
+file too, as `fuzz/corpus/parse/large_fill_dataset_valid_extent.h5`, so the
+fuzzer still reaches the budget path; the original stays beside it, and
+`packaged_fixture_copies.rs` keeps it identical to this copy.
+
 ## Classic record-layout fixtures (`record_single_*.nc`, `record_mixed_cdf1.nc`)
 
 Targets for the record stride of NetCDF classic (#204). The format
@@ -2197,6 +2208,66 @@ attribute alone, and names it. That last part is a known divergence: each
 attribute message stands on its own (HDF5 file format specification 4.0,
 IV.A.3.m), so the object's other attributes are still read. netCDF-C fails
 the whole file on all of them ("NetCDF: HDF error").
+
+The same test patches the file for #2399, a dataspace or number type the
+format rules out. `v`'s first maximum extent, at 848, set from 4 to 3 under
+a current extent of 4: h5py refuses `v` ("dataspace dim 0 size of 4 is
+greater than maxdim size of 3"). `v`'s float (the datatype body at 1680)
+with its sign bit at 32, mantissa normalization 3, a version-3 message
+with byte-order bit 6 set and bit 0 clear, an exponent of 0 bits, its
+mantissa at bit 10, or its exponent at bit 22 over the mantissa: h5py
+refuses `v` for each ("sign bit position out of bounds", "unknown
+floating-point normalization", "bad byte order for datatype message",
+"exponent size can't be zero", "mantissa range out of bounds", "mantissa and
+exponent positions overlap"). `c`'s integer, at 6752, with a size of 0
+bytes: h5py refuses `c` ("invalid datatype size"). `scale`'s float with its
+sign bit at 64: h5py refuses to iterate `v`'s attributes. Fieldglass leaves
+each dataset out as damaged and names the attribute. A layout that keeps to
+the format's rules is not damage, and h5py opens `v` in each of these:
+bit 6 set in a version-1 message, a precision of 40 bits, a 5-byte element,
+an exponent of 1 bit, and a maximum extent of 9 over a current 4.
+Fieldglass declines the four floats as a type it doesn't read, and reads
+the last.
+
+Where the format and libhdf5 2.0.0 draw the line apart for #2399, this is
+what Fieldglass does, and why:
+
+- libhdf5 refuses an integer or float whose unused bits are more than half
+  its element ("datatype has unusually large # of unused bits", for example
+  16 bits in a 5-byte element). That is an integrity heuristic of the
+  library, which `H5Pset_relax_file_integrity_checks` turns off, not a rule
+  of the format, so Fieldglass declines such a type as one it doesn't read.
+  In the single-byte sweep below it is 276 of the cases. This is a known
+  divergence.
+- The format places a float's value "within the datatype" (IV.A.3.d, the
+  floating-point Bit Offset and Bit Precision), and libhdf5 checks neither
+  field. A float whose offset or precision runs past its element is still
+  not damage: the sign, exponent and mantissa locations, which are checked,
+  place the value unambiguously in the element, and the offset and
+  precision add nothing a reader needs. With `v` patched to a precision of
+  40, an offset of 1 or an offset of 200, h5py reads the correct values
+  [0, 0.5, 1, 1.5]. Fieldglass declines such a float as non-IEEE; reading
+  it, with a note, is a separate change.
+- An integer of precision 0 is damage and a float of precision 0 is
+  declined as non-IEEE, both as libhdf5 treats them ("precision is zero"
+  for an integer; a float's precision is not checked), though the format
+  states the two fields alike.
+- The bits the format reserves as zero (fixed-point bits 4 to 23,
+  floating-point bits 7 and 16 to 23) are not checked, as libhdf5 does not
+  check them.
+- An exponent or a mantissa of 0 bits is damage. The format gives those
+  sizes no lower bound; this follows libhdf5 ("exponent size can't be
+  zero", "mantissa size can't be zero") where the format is silent.
+
+The sweep for #2399 is the one the #2331 review ran: every byte of the
+dataspace and datatype messages of `c`, `v`, `x` and `y`, their message
+headers included, each set to a spread of single-byte values (about 18 per
+byte, 4,987 files in all), opened with h5py and with `Session::open` before
+and after the change. 1,115 cases moved:
+805 dataspaces with a current extent past its maximum, from listed as valid
+to left out as damaged, and 310 numeric types from declined to left out as
+damaged. h5py refuses the dataset in every one of the 1,115, for the rule
+the reason names. No case h5py opens changed.
 
 `tests/hdf5_shared_blocks.rs` patches `hdf5_hard_linked_dense_attributes.h5`
 the same way for #2331: `v`'s datatype set to class 12, and its version-2
