@@ -9,10 +9,12 @@
 mod common;
 
 use common::*;
+use fieldglass_core::ReaderAction;
+use fieldglass_core::array::ArraySource;
 use fieldglass_core::testing::CutOff;
 use fieldglass_geotiff::{
-    Action, Block, ByteRange, ByteSource, FieldglassError, FieldglassErrorLocation, Tiff,
-    ValueLocation,
+    Action, Block, ByteRange, ByteSource, FieldglassError, FieldglassErrorLocation, GeoTiffArrays,
+    Tiff, ValueLocation,
 };
 
 fn refusal(bytes: &[u8]) -> String {
@@ -116,14 +118,33 @@ fn entries_past_the_end_are_refused() {
     }
 }
 
+/// `built`, its IFD `ifd` claiming `count` entries the file is long enough to
+/// hold, so only this reader's limit stands against them.
+fn claiming(mut built: Built, ifd: usize, count: u64) -> Built {
+    built.set_entry_count(ifd, count);
+    let end = built.ifds[ifd] + 8 + count * 20 + 8;
+    built.bytes.resize(end as usize, 0);
+    built
+}
+
 #[test]
 fn a_bigtiff_entry_count_over_the_cap_is_refused() {
-    let mut built = valid(BIG_LE);
-    built.set_entry_count(0, 65_536);
-    assert_refused(&built.bytes, "more than the 65535");
-    // A count a 64-bit multiply would wrap: refused before any arithmetic.
-    built.set_entry_count(0, u64::MAX / 4);
-    assert_refused(&built.bytes, "more than the 65535");
+    let built = claiming(valid(BIG_LE), 0, 65_536);
+    assert_refused(
+        &built.bytes,
+        "the first IFD has 65536 entries, more than the 65535 this reader reads",
+    );
+    // At the cap the file reads.
+    let built = claiming(valid(BIG_LE), 0, 65_535);
+    assert_eq!(read(&built.bytes).ifds()[0].width(), 4);
+    // Past what the file holds it is the file's fault, not the limit's; and a
+    // count a 64-bit multiply would wrap is refused before any arithmetic.
+    for count in [65_536, u64::MAX / 4, u64::MAX] {
+        let mut built = valid(BIG_LE);
+        built.set_entry_count(0, count);
+        assert_refused(&built.bytes, "run past the end");
+        assert_eq!(refused_rule(&built.bytes), Some(CHAIN), "{count}");
+    }
 }
 
 #[test]
@@ -713,12 +734,22 @@ fn two(spec: Spec) -> Built {
     built
 }
 
+/// The one problem that ended the chain of a two-IFD file after its first IFD:
+/// in IFD 0 when its next offset is at fault, else in IFD 1.
+fn the_end_of(tiff: &Tiff) -> &fieldglass_geotiff::Problem {
+    let [problem] = tiff.problems() else {
+        panic!("{:?}", tiff.problems())
+    };
+    let at = usize::from(problem.rule().id() != CHAIN);
+    assert_eq!(problems(tiff), [(at, None, Action::ChainEnded)]);
+    problem
+}
+
 fn chain_ended(bytes: &[u8], fragment: &str) {
     let tiff = read(bytes);
     assert_eq!(tiff.ifds().len(), 1);
     assert_eq!(tiff.images().len(), 1);
-    assert_eq!(problems(&tiff), [(0, None, Action::ChainEnded)]);
-    let message = tiff.problems()[0].message();
+    let message = the_end_of(&tiff).message();
     assert!(message.contains(fragment), "{message:?} lacks {fragment:?}");
 }
 
@@ -755,8 +786,8 @@ fn a_first_ifd_that_cant_be_read_is_still_refused() {
         "1000 entries and the next-IFD offset run past",
     );
     assert_eq!(
-        error(&built.bytes).location().and_then(|l| l.message_index),
-        Some(0)
+        error(&built.bytes).location(),
+        Some(&FieldglassErrorLocation::default().at_offset(4))
     );
 }
 
@@ -1083,7 +1114,7 @@ fn error_from<S: ByteSource + ?Sized>(source: &S) -> FieldglassError {
 fn errors_and_problems_say_which_ifd_they_are_in() {
     // An IFD is a message, by its index in the chain, at the byte it starts.
     let mut built = two(CLASSIC_LE);
-    built.set_entry_count(0, 1000);
+    built.set_value_field(0, 0, 0);
     let err = error(&built.bytes);
     let at_first = FieldglassErrorLocation::message(0).at_offset(built.ifds[0]);
     assert_eq!(err.location(), Some(&at_first));
@@ -1102,20 +1133,22 @@ fn errors_and_problems_say_which_ifd_they_are_in() {
 
     // The header is byte 0 of no message.
     let mut built = valid(CLASSIC_LE);
-    built.put(4, 0, 4);
+    built.put(2, 0, 2);
+    built.bytes.truncate(6);
+    built.put(2, 42, 2);
     let header = error(&built.bytes);
     assert_eq!(header.location().unwrap().message_index, None);
     assert_eq!(header.location().unwrap().byte_offset, Some(0));
 
     // A problem says where it is the same way: here the second IFD, whose
-    // next offset is past the end.
+    // next offset is past the end, at that offset's field.
     let mut built = two(CLASSIC_LE);
     let len = built.bytes.len() as u64;
     built.set_next(1, len);
     let tiff = read(&built.bytes);
     assert_eq!(
         tiff.problems()[0].location(),
-        FieldglassErrorLocation::message(1).at_offset(built.ifds[1])
+        in_ifd(1, built.nexts[1] as u64)
     );
 }
 
@@ -1188,11 +1221,9 @@ fn refused_rule(bytes: &[u8]) -> Option<&'static str> {
     error(bytes).rule().map(fieldglass_core::Rule::id)
 }
 
-/// The rule of the one problem that ended the chain of `bytes` at IFD 0.
+/// The rule of the one problem that ended the chain of `bytes` after IFD 0.
 fn ended_rule(bytes: &[u8]) -> &'static str {
-    let tiff = read(bytes);
-    assert_eq!(problems(&tiff), [(0, None, Action::ChainEnded)]);
-    tiff.problems()[0].rule().id()
+    the_end_of(&read(bytes)).rule().id()
 }
 
 /// A fault the first IFD is refused for cites the rule the same fault in a
@@ -1229,6 +1260,7 @@ fn a_fault_in_the_first_ifd_cites_the_rule_it_ends_a_later_chain_under() {
 }
 
 const CHAIN: &str = "tiff.ifd.chain";
+const ENTRY_LIMIT: &str = "fieldglass.tiff.entry-limit";
 const FIELDS: &str = "tiff.ifd.required-fields";
 const VALUE: &str = "tiff.ifd.entry-value";
 const COUNTS: &str = "tiff.ifd.byte-counts";
@@ -1388,20 +1420,163 @@ fn a_fault_in_a_field_cites_the_rule_it_breaks_at_any_ifd() {
                 fault.what,
                 spec.big
             );
+            // Placed at the IFD whose fields they are.
+            assert_eq!(
+                error(&first.bytes).location(),
+                Some(&in_ifd(0, first.ifds[0])),
+                "{}",
+                fault.what
+            );
+            assert_eq!(
+                read(&later.bytes).problems()[0].location(),
+                in_ifd(1, later.ifds[1]),
+                "{}",
+                fault.what
+            );
         }
     }
 }
 
-/// A BigTIFF count of more entries than an IFD may hold is not a field's
-/// fault: the offset led to no IFD, so it cites the chain's rule.
+/// A count over this reader's cap that the file does hold breaks no rule of
+/// TIFF's, so it cites the reader's limit, at the IFD that claims it.
 #[test]
-fn an_entry_count_over_the_cap_cites_the_chain_rule() {
-    let mut first = two(BIG_BE);
-    first.set_entry_count(0, 65_536);
-    let mut later = two(BIG_BE);
-    later.set_entry_count(1, 65_536);
-    assert_eq!(refused_rule(&first.bytes), Some(CHAIN));
-    assert_eq!(ended_rule(&later.bytes), CHAIN);
+fn an_entry_count_over_the_cap_cites_the_reader_limit_at_its_ifd() {
+    let first = claiming(two(BIG_BE), 0, 65_536);
+    let err = error(&first.bytes);
+    assert_eq!(err.rule().map(fieldglass_core::Rule::id), Some(ENTRY_LIMIT));
+    assert_eq!(err.location(), Some(&in_ifd(0, first.ifds[0])));
+
+    let later = claiming(two(BIG_BE), 1, 65_536);
+    assert_eq!(ended_rule(&later.bytes), ENTRY_LIMIT);
+    let tiff = read(&later.bytes);
+    let problem = &tiff.problems()[0];
+    assert_eq!(problem.location(), in_ifd(1, later.ifds[1]));
+    assert_eq!(problem.byte_length(), None);
+    assert!(
+        problem.message().contains("IFD 1 has 65536 entries"),
+        "{}",
+        problem.message()
+    );
+}
+
+/// Where the header's first-IFD offset is.
+fn first_ifd_field(spec: Spec) -> usize {
+    if spec.big { 8 } else { 4 }
+}
+
+fn in_ifd(index: usize, offset: u64) -> FieldglassErrorLocation {
+    FieldglassErrorLocation::message(index).at_offset(offset)
+}
+
+/// A bad first-IFD offset is a fault of the header's field: the refusal is at
+/// that field, in no message, and says what starts where.
+fn first_offset_is_refused_at_the_header(bad: fn(&Built) -> u64, says: &str) {
+    for spec in [CLASSIC_LE, CLASSIC_BE, BIG_LE, BIG_BE] {
+        let mut built = two(spec);
+        let offset = bad(&built);
+        let field = first_ifd_field(spec);
+        built.put(field, offset, if spec.big { 8 } else { 4 });
+        let err = error(&built.bytes);
+        let what = (spec.big, spec.be);
+        assert_eq!(
+            err.location(),
+            Some(&FieldglassErrorLocation::default().at_offset(field as u64)),
+            "{what:?}: {err}"
+        );
+        assert_eq!(refused_rule(&built.bytes), Some(CHAIN), "{what:?}: {err}");
+        assert_refused(&built.bytes, says);
+    }
+}
+
+/// A bad next-IFD offset is a fault of that field: the problem is at it, in
+/// the IFD that holds it, and covers it.
+fn next_offset_ends_the_chain_at_its_field(bad: fn(&Built) -> u64, says: &str) {
+    for spec in [CLASSIC_LE, CLASSIC_BE, BIG_LE, BIG_BE] {
+        let mut built = two(spec);
+        let offset = bad(&built);
+        built.set_next(0, offset);
+        let tiff = read(&built.bytes);
+        let what = (spec.big, spec.be);
+        assert_eq!(problems(&tiff), [(0, None, Action::ChainEnded)], "{what:?}");
+        let problem = &tiff.problems()[0];
+        assert_eq!(problem.rule().id(), CHAIN, "{what:?}");
+        assert_eq!(
+            problem.location(),
+            in_ifd(0, built.nexts[0] as u64),
+            "{what:?}"
+        );
+        assert_eq!(
+            problem.byte_length(),
+            Some(if spec.big { 8 } else { 4 }),
+            "{what:?}"
+        );
+        assert!(problem.message().contains(says), "{}", problem.message());
+    }
+}
+
+#[test]
+fn a_first_ifd_offset_of_zero_is_at_the_header_field() {
+    first_offset_is_refused_at_the_header(|_| 0, "the header's first IFD offset is 0");
+}
+
+#[test]
+fn a_first_ifd_offset_inside_the_header_is_at_the_header_field() {
+    first_offset_is_refused_at_the_header(|_| 2, "the first IFD starts inside the");
+}
+
+#[test]
+fn a_first_ifd_offset_past_the_end_is_at_the_header_field() {
+    first_offset_is_refused_at_the_header(
+        |b| b.bytes.len() as u64,
+        "the first IFD starts past the end of the",
+    );
+}
+
+/// One byte off: the count read there is nothing (little-endian) or more
+/// entries than the file holds (big-endian).
+#[test]
+fn a_misaligned_first_ifd_offset_is_at_the_header_field() {
+    first_offset_is_refused_at_the_header(|b| b.ifds[0] + 1, "the first IFD");
+}
+
+#[test]
+fn a_next_ifd_offset_inside_the_header_is_at_its_field() {
+    next_offset_ends_the_chain_at_its_field(|_| 2, "IFD 1 starts inside the");
+}
+
+#[test]
+fn a_next_ifd_offset_past_the_end_is_at_its_field() {
+    next_offset_ends_the_chain_at_its_field(
+        |b| b.bytes.len() as u64,
+        "IFD 1 starts past the end of the",
+    );
+}
+
+#[test]
+fn a_misaligned_next_ifd_offset_is_at_its_field() {
+    next_offset_ends_the_chain_at_its_field(|b| b.ifds[1] + 1, "IFD 1");
+}
+
+/// An IFD with no entries is not one: TIFF 6.0 Section 2 asks at least one.
+#[test]
+fn an_ifd_with_no_entries_leads_nowhere() {
+    let mut built = two(CLASSIC_LE);
+    built.set_entry_count(0, 0);
+    assert_refused(&built.bytes, "the first IFD has no entries");
+    let mut built = two(CLASSIC_LE);
+    built.set_entry_count(1, 0);
+    chain_ended(&built.bytes, "IFD 1 has no entries");
+}
+
+#[test]
+fn a_loop_is_at_the_next_offset_field_that_closes_it() {
+    let mut built = two(BIG_BE);
+    let first = built.ifds[0];
+    built.set_next(1, first);
+    let tiff = read(&built.bytes);
+    let problem = &tiff.problems()[0];
+    assert_eq!(problem.location(), in_ifd(1, built.nexts[1] as u64));
+    assert_eq!(problem.byte_length(), Some(8));
 }
 
 /// The problem that ended the chain is listed even when its rule already has
@@ -1696,4 +1871,174 @@ fn the_reader_keeps_a_hundred_problems_of_a_rule_and_counts_the_rest() {
     let at = read(&past_end_entries(cap as u16));
     assert_eq!(at.problems().len(), cap);
     assert_eq!(at.problems_not_kept(rule), 0);
+}
+
+/// A count or range fault in a tag the image can do without breaks the same
+/// rule as in one it needs (ADR-0022 decision 8); only what the reader does
+/// differs. A wrong type is an entry-value fault either way.
+#[test]
+fn an_ignored_tag_cites_the_rule_of_its_fault() {
+    for (what, entry, rule) in [
+        ("two fill orders", e(266, SHORT, &[1, 1]), FIELDS),
+        ("a key past 16 bits", e(34735, LONG, &[70_000; 4]), FIELDS),
+        ("a fill order as a double", e(266, DOUBLE, &[0]), VALUE),
+        ("a pixel scale as text", text(33550, "1"), VALUE),
+    ] {
+        let mut entries = strip_image(CLASSIC_LE, 4, 2, 8);
+        entries.push(entry.clone());
+        let tiff = read(&build(CLASSIC_LE, &[entries]).bytes);
+        assert_eq!(
+            ruled(&tiff),
+            [(0, Some(entry.tag), Action::TagIgnored, rule)],
+            "{what}"
+        );
+    }
+}
+
+/// The findings of `bytes`, as (rule, reader action, unlisted) for those of
+/// `rule`.
+fn unlisted_of(bytes: Vec<u8>, rule: &str) -> Vec<(ReaderAction, u64)> {
+    let arrays = GeoTiffArrays::open(bytes).expect("opens");
+    arrays
+        .findings()
+        .iter()
+        .filter(|f| f.rule().id() == rule)
+        .map(|f| (f.action(), f.unlisted()))
+        .collect()
+}
+
+/// A problem the cap drops is counted on a finding of its own action: the
+/// chain's end takes the place of a computed byte count, and the count of
+/// those left out stays with the repairs.
+#[test]
+fn a_dropped_repair_is_counted_on_a_repair_not_on_the_chain_end() {
+    let spec = CLASSIC_LE;
+    let cap = fieldglass_core::FINDINGS_PER_RULE;
+    let uncounted = vec![
+        e(256, LONG, &[4]),
+        e(257, LONG, &[2]),
+        e(273, LONG, &[data(spec.big)]),
+    ];
+    // Old-style JPEG with no byte counts: none can be computed.
+    let mut bad = uncounted.clone();
+    bad.push(e(259, SHORT, &[6]));
+    for repaired in [cap - 1, cap, cap + 50] {
+        let mut ifds = vec![uncounted.clone(); repaired];
+        ifds.push(bad.clone());
+        let bytes = build(spec, &ifds).bytes;
+        let found = unlisted_of(bytes.clone(), COUNTS);
+        assert_eq!(found.len(), cap, "{repaired}");
+        let (end, repairs) = found.split_last().expect("findings");
+        assert_eq!(*end, (ReaderAction::Ignored, 0), "{repaired}");
+        let (last, rest) = repairs.split_last().expect("repairs");
+        let dropped = (repaired + 1 - cap) as u64;
+        assert_eq!(*last, (ReaderAction::Repaired, dropped), "{repaired}");
+        assert!(rest.iter().all(|f| *f == (ReaderAction::Repaired, 0)));
+        let tiff = read(&bytes);
+        let rule = tiff.problems()[0].rule();
+        assert_eq!(tiff.problems_not_kept(rule), dropped, "{repaired}");
+    }
+}
+
+/// With no finding of the dropped problem's action listed, its count is on the
+/// last of the rule, so it is not lost.
+#[test]
+fn a_dropped_problem_with_none_of_its_action_listed_is_still_counted() {
+    let cap = fieldglass_core::FINDINGS_PER_RULE;
+    let with_metadata = |xml: &str| {
+        let mut entries = strip_image(CLASSIC_LE, 4, 2, 8);
+        entries.push(text(42112, xml));
+        entries
+    };
+    // An unquoted attribute is repaired; XML that never closes is ignored.
+    let mut ifds = vec![with_metadata("<GDALMetadata><Item name=a>1</Item></GDALMetadata>"); cap];
+    ifds.push(with_metadata("<GDALMetadata><Item>"));
+    let found = unlisted_of(build(CLASSIC_LE, &ifds).bytes, "gdal.tiff.metadata");
+    assert_eq!(found.len(), cap);
+    assert!(found.iter().all(|f| f.0 == ReaderAction::Repaired));
+    assert_eq!(found[cap - 1].1, 1);
+
+    // With one of each action listed, each count goes to its own.
+    let repaired = ifds[0].clone();
+    let ignored = ifds[cap].clone();
+    let mut both = vec![ignored.clone()];
+    both.extend(vec![repaired; cap]);
+    both.extend([ignored.clone(), ignored]);
+    let found = unlisted_of(build(CLASSIC_LE, &both).bytes, "gdal.tiff.metadata");
+    assert_eq!(found.len(), cap);
+    assert_eq!(found[0], (ReaderAction::Ignored, 2));
+    assert_eq!(found[cap - 1], (ReaderAction::Repaired, 1));
+}
+
+/// Two actions a finding shows the same way (both `ignored`) are still counted
+/// apart: the chain's end takes an ignored tag's place in a full list, and the
+/// tags left out stay counted on an ignored tag.
+#[test]
+fn a_dropped_ignored_tag_is_counted_on_an_ignored_tag_not_on_the_chain_end() {
+    let cap = fieldglass_core::FINDINGS_PER_RULE;
+    let mut two_orders = strip_image(CLASSIC_LE, 4, 2, 8);
+    two_orders.push(e(266, SHORT, &[1, 1]));
+    let mut no_width = strip_image(CLASSIC_LE, 4, 2, 8);
+    no_width.remove(0);
+    for ignored in [cap - 1, cap, cap + 50] {
+        let mut ifds = vec![two_orders.clone(); ignored];
+        ifds.push(no_width.clone());
+        let arrays = GeoTiffArrays::open(build(CLASSIC_LE, &ifds).bytes).expect("opens");
+        let found: Vec<_> = arrays
+            .findings()
+            .into_iter()
+            .filter(|f| f.rule().id() == FIELDS)
+            .collect();
+        assert_eq!(found.len(), cap, "{ignored}");
+        let (end, tags) = found.split_last().expect("findings");
+        assert_eq!(end.object(), None, "{ignored}");
+        assert_eq!(end.unlisted(), 0, "{ignored}");
+        let (last, rest) = tags.split_last().expect("tags");
+        assert_eq!(last.object(), Some("tag 266"), "{ignored}");
+        assert_eq!(last.unlisted(), (ignored + 1 - cap) as u64, "{ignored}");
+        assert!(rest.iter().all(|f| f.unlisted() == 0), "{ignored}");
+    }
+}
+
+/// An offset inside the file with too little after it for an entry count does
+/// not start past the end.
+#[test]
+fn an_ifd_whose_entry_count_does_not_fit_says_so() {
+    for spec in [CLASSIC_LE, BIG_BE] {
+        let mut built = two(spec);
+        let last = built.bytes.len() as u64 - 1;
+        built.put(first_ifd_field(spec), last, if spec.big { 8 } else { 4 });
+        assert_refused(
+            &built.bytes,
+            &format!("the first IFD's entry count, at byte {last}, runs past the end of the"),
+        );
+        let mut built = two(spec);
+        built.set_next(0, last);
+        chain_ended(
+            &built.bytes,
+            &format!("IFD 1's entry count, at byte {last}, runs past the end of the"),
+        );
+    }
+}
+
+/// A problem shown with its IFD names that IFD once.
+#[test]
+fn a_problem_of_an_unreadable_ifd_names_it_once() {
+    let mut no_width = strip_image(BIG_LE, 4, 2, 8);
+    no_width.remove(0);
+    let fields = build(BIG_LE, &[strip_image(BIG_LE, 4, 2, 8), no_width]);
+    let limit = claiming(two(BIG_LE), 1, 65_536);
+    for (bytes, says) in [
+        (&fields.bytes, "no ImageWidth"),
+        (&limit.bytes, "has 65536 entries"),
+    ] {
+        let tiff = read(bytes);
+        let problem = the_end_of(&tiff);
+        for shown in [problem.to_string(), problem.message().to_owned()] {
+            assert_eq!(shown.matches("IFD 1").count(), 1, "{shown}");
+            assert!(shown.starts_with("IFD 1 "), "{shown}");
+            assert!(shown.contains(says), "{shown}");
+            assert!(shown.contains("the chain ends before it"), "{shown}");
+        }
+    }
 }
