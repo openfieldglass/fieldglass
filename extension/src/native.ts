@@ -122,7 +122,9 @@ export interface VariableMeta {
 }
 
 /** A NetCDF-4 dataset left out of {@link DatasetMeta.variables} because its
- *  HDF5 datatype is outside the decoded subset. */
+ *  HDF5 datatype is outside the decoded subset, or its dataspace or datatype
+ *  message is damaged (#2331). The handle's `leftOut()` carries which, as a
+ *  cause. */
 export interface UnsupportedVariableMeta {
   name: string;
   reason: string;

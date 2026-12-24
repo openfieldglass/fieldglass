@@ -19,9 +19,12 @@
 //! a `DIMENSION_LIST` reference resolves to the referenced scale wherever it
 //! lives in the tree.
 //!
-//! Three things wrong with one dataset are kept to that dataset rather than
+//! These things wrong with one dataset are kept to that dataset rather than
 //! failing the file:
 //!
+//! - A damaged dataspace or datatype message: the dataset is skipped and
+//!   listed in [`Hdf5Metadata::unsupported`] as
+//!   [`LeftOutCause::UnreadableMetadata`] (#2331).
 //! - A datatype outside the decoded subset: the dataset is skipped and listed
 //!   in [`Hdf5Metadata::unsupported`], so a station-record file or a TROPOMI
 //!   granule resolves everything but that variable (#550).
@@ -210,7 +213,8 @@ pub struct Hdf5Metadata {
 /// the string text one listing keeps (today 16 MiB), or to the cap on one heap
 /// object (#1556, #1569). A release may change either limit. The variable is
 /// still listed, without what it lost, as [`UnsupportedVariable`] promises:
-/// only a datatype outside the decoded subset leaves a variable out (#1681).
+/// only a datatype outside the decoded subset, or a damaged dataspace or
+/// datatype (#2331), leaves a variable out (#1681).
 /// So are the global attributes that did fit. This is where those losses are
 /// named, so a host can say what it
 /// shows the file without. A lost `units`, `calendar`, `_FillValue` or
