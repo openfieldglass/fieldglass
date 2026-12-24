@@ -1451,7 +1451,11 @@ api_type! {
         /// that names a place rather than a coordinate is named here instead
         /// (`"Ground or water surface"`), whether or not the message states a
         /// value for it (#1396), and so is any GRIB2 surface with no scaled
-        /// value, because Code Table 4.5's entry is the description.
+        /// value, because Code Table 4.5's entry is the description. In the
+        /// same way a GRIB1 level whose value is coded missing (all bits set:
+        /// 0xFFFF, or 0xFF in either bound of a layer) reads as
+        /// `level_type`, so `"(hPa) Isobaric level"` rather than `"65535"`
+        /// (#2364).
         ///
         /// A filter's `level` does not compare this text. It compares
         /// eccodes' `level` (see [`MessageFilter`](crate::MessageFilter)):
@@ -1480,8 +1484,10 @@ api_type! {
         /// layer converted. For example an isobaric surface in pascals
         /// (type 210 from ECMWF) reads `"0.5"` for 50 Pa, and a layer
         /// between two isobaric levels in kilopascals (type 101) reads
-        /// `"500 – 1000"` for 50 to 100 kPa. Every other level is `level`
-        /// unchanged. `None` exactly when `level` is.
+        /// `"500 – 1000"` for 50 to 100 kPa. Such a level coded missing
+        /// reads as `level` does, as its level type, here
+        /// [`display_level_type`](Self::display_level_type) (#2364). Every
+        /// other level is `level` unchanged. `None` exactly when `level` is.
         ///
         /// Added in 0.7.0, after `MessageInfo` shipped, and a host passes a
         /// `MessageInfo` back to `verifyMessage`: so the key may be absent on

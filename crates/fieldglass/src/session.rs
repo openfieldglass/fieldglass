@@ -7269,16 +7269,26 @@ type Surface = (u8, Option<(i64, i32)>);
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 impl LevelCodes {
     fn of(info: &MessageInfo) -> Option<Self> {
-        Self::of_codes(&info.fingerprint, info.level.is_some())
+        // `Session::message` always sets the center's code; GRIB1's is one
+        // octet.
+        let centre = info
+            .originating_centre_code
+            .and_then(|code| u8::try_from(code).ok());
+        Self::of_codes(&info.fingerprint, info.level.is_some(), centre)
     }
 
-    /// [`of`](Self::of) from the message's identity, and whether it states a
+    /// [`of`](Self::of) from the message's identity, whether it states a
     /// level value ([`MessageInfo::level`] is set), which a GRIB1 level type
-    /// that takes none does not.
-    fn of_codes(fingerprint: &MessageFingerprint, states_level: bool) -> Option<Self> {
+    /// that takes none does not, and its originating center, which says
+    /// whether a GRIB1 value is coded missing (#2364).
+    fn of_codes(
+        fingerprint: &MessageFingerprint,
+        states_level: bool,
+        centre: Option<u8>,
+    ) -> Option<Self> {
         // Only GRIB1 reads whether a level is stated.
         #[cfg(not(feature = "grib1"))]
-        let _ = states_level;
+        let _ = (states_level, centre);
         match fingerprint {
             // Level type 255 is coded missing (GRIB1 Table 3): nothing to
             // compare. The reader states no level value for a level type that
@@ -7287,6 +7297,21 @@ impl LevelCodes {
             MessageFingerprint::Grib1 {
                 level_type: 255, ..
             } => None,
+            // A value coded missing: nothing to compare, as GRIB2's.
+            #[cfg(feature = "grib1")]
+            MessageFingerprint::Grib1 {
+                level_type,
+                level_octets,
+                local_centre,
+                ..
+            } if fieldglass_grib1::level_coded_missing(
+                *level_type,
+                centre.or(*local_centre).unwrap_or(0),
+                *level_octets,
+            ) =>
+            {
+                None
+            }
             #[cfg(feature = "grib1")]
             MessageFingerprint::Grib1 {
                 level_type,
@@ -7488,7 +7513,9 @@ pub(super) fn grib1_pressure_unit(
 /// a GRIB1 message (#2354): its level and level type in hectopascals where
 /// [`grib1_pressure_unit`] says Code Table 3 states them in pascals or
 /// kilopascals, each of a layer's two surfaces converted, and as
-/// `level_value_str` and `level_type_str` give them otherwise.
+/// `level_value_str` and `level_type_str` give them otherwise. A level
+/// coded missing reads as its level type there too (#2364), as
+/// `level_value_str` gives it.
 #[cfg(feature = "grib1")]
 pub(super) fn grib1_display_level(
     pds: &fieldglass_grib1::ProductDefinition,
@@ -7498,6 +7525,11 @@ pub(super) fn grib1_display_level(
     let Some(unit) = grib1_pressure_unit(pds) else {
         return (level, level_type);
     };
+    let display_level_type = hectopascal_name(&level_type);
+    if grib1_level_missing(pds) {
+        // `level` is the level type: so is this, in hectopascals (#2364).
+        return (Some(display_level_type.clone()), display_level_type);
+    }
     let (top, bottom) = (pds.level_value_1, pds.level_value_2);
     let shown = if lookup::grib1_layer(pds.level_type, pds.originating_centre) {
         // As `level_value_str` writes a layer.
@@ -7509,7 +7541,19 @@ pub(super) fn grib1_display_level(
     } else {
         unit.text(u16::from_be_bytes([top, bottom]))
     };
-    (level.map(|_| shown), hectopascal_name(&level_type))
+    (level.map(|_| shown), display_level_type)
+}
+
+/// Whether a GRIB1 message's level value is coded missing (#2364), which
+/// [`fieldglass_grib1::level_coded_missing`] says from Code Table 3 at the
+/// message's center.
+#[cfg(feature = "grib1")]
+pub(super) fn grib1_level_missing(pds: &fieldglass_grib1::ProductDefinition) -> bool {
+    fieldglass_grib1::level_coded_missing(
+        pds.level_type,
+        pds.originating_centre,
+        [pds.level_value_1, pds.level_value_2],
+    )
 }
 
 /// [`MessageInfo::display_level`] and [`MessageInfo::display_level_type`] of

@@ -571,3 +571,33 @@ fn a_grib1_level_in_pascals_is_named_in_hectopascals() {
         )
     );
 }
+
+/// A GRIB1 level whose value is coded missing states no level to compare
+/// (#2364), as a GRIB2 value coded missing does: 0xFFFF for a type that takes
+/// one value, 0xFF in either bound of a layer. Before, type 100 at 0xFFFF
+/// read `65535 hPa` beside a real level.
+#[test]
+fn a_grib1_level_coded_missing_is_not_compared() {
+    let s = Session::open(
+        [
+            grib1_at(100, 850),
+            grib1_at(100, 0xFFFF),
+            grib1_at(210, 0xFFFF),
+            grib1_at(101, (50 << 8) | 100),
+            grib1_at(101, (0xFF << 8) | 100),
+            grib1_at(101, (50 << 8) | 0xFF),
+            grib1_at(105, 0xFFFF),
+        ]
+        .concat(),
+    )
+    .expect("opens");
+    for missing in [1, 2, 6] {
+        assert_eq!(mismatch(&s, 0, missing), (None, None), "message {missing}");
+    }
+    for missing in [4, 5] {
+        assert_eq!(mismatch(&s, 3, missing), (None, None), "message {missing}");
+    }
+    // One short of all ones is a level, and is compared.
+    let s = Session::open([grib1_at(100, 850), grib1_at(100, 0xFFFE)].concat()).expect("opens");
+    assert_eq!(mismatch(&s, 0, 1), (pair(P850, "65534 hPa"), None));
+}
