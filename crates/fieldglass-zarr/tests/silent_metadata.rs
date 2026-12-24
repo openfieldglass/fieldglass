@@ -117,8 +117,10 @@ fn consolidated(keys: &[(&str, &str)]) -> MemoryObjects {
 
 const SQUARE: &str = "[2, 2]";
 
-/// `/v/.zarray` is the array `v`: it lists as `v`, asking for `v` finds it, and
-/// a plan fetches `v/0.0`, not `/v/0.0`. However many slashes lead.
+/// `/v/.zarray` is the array `v`: it lists as `v` and asking for `v` finds
+/// it, however many slashes lead. A `.zmetadata` key is a store key, which
+/// zarr-python 2.18.3 copies from the store as it is, so a plan fetches the
+/// chunk from where the document was stored, `/v/0.0` (#2402).
 #[test]
 fn a_consolidated_key_with_leading_slashes_is_read_without_them() {
     for key in ["/v/.zarray", "//v/.zarray"] {
@@ -127,7 +129,8 @@ fn a_consolidated_key_with_leading_slashes_is_read_without_them() {
         assert_eq!(store.group().arrays_qualified()[0].0, "v", "{key}");
         assert!(store.left_out().is_empty());
         let keys = store.chunk_keys("v", &[0..2, 0..2]).expect("v is readable");
-        assert_eq!(keys, vec![(vec![0, 0], "v/0.0".to_string())], "{key}");
+        let stored = format!("{}0.0", key.trim_end_matches(".zarray"));
+        assert_eq!(keys, vec![(vec![0, 0], stored)], "{key}");
     }
 }
 
