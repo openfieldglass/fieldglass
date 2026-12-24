@@ -878,11 +878,6 @@ impl std::fmt::Debug for SignalWatch {
     }
 }
 
-/// `signal.addEventListener` or `signal.removeEventListener`, called with
-/// `("abort", listener)`.
-type EventListenerMethod<'env> =
-    Function<'env, FnArgs<(&'env str, Function<'env, (), ()>)>, Unknown<'env>>;
-
 impl SignalWatch {
     /// Listen for `signal`'s abort, which stops the call; or the value its
     /// `addEventListener` threw, unchanged, once the listener is taken off
@@ -924,12 +919,16 @@ impl SignalWatch {
         self.signal.get_value(env)?.get_named_property("reason")
     }
 
-    /// Stop listening, and let go of the signal.
+    /// Stop listening, and let go of the signal. A value its
+    /// `removeEventListener`, or a getter of it, throws is dropped, as the
+    /// browser module drops it: the call has settled, and a throw from here
+    /// would be uncaught and end the process (#2356).
     fn end(self, env: &Env) -> napi::Result<()> {
         let signal = self.signal.get_value(env)?;
         let listener = self.listener.borrow_back(env)?;
-        let remove: EventListenerMethod<'_> = signal.get_named_property("removeEventListener")?;
-        remove.apply(signal, ("abort", listener).into())?;
+        Listen::compile(env)?
+            .0
+            .call((signal, "removeEventListener", listener).into())?;
         self.signal.unref(env)
     }
 }

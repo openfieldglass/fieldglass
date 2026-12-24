@@ -2633,9 +2633,10 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `Error`, an object whose `toString` throws, `undefined` or `null`, a getter
   that throws or stops returning a function, an `aborted` or `reason` getter
   read for the already-aborted check, and an `addEventListener` that aborts
-  the signal and calls the listener before it returns), and the `*Async`
-  block of `tests/node/conformance.mjs` holds the browser module to the same
-  cases.
+  the signal and calls the listener before it returns, and a
+  `removeEventListener` that throws as the call settles, which used to end
+  the Node process), and the `*Async` block of `tests/node/conformance.mjs`
+  holds the browser module to the same cases.
 
 - **#2201, one `Session` operation for arrows, and `vectorsLonLat` in the
   browser module.** The extension's arrows go through the new checks but

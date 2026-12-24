@@ -231,9 +231,13 @@ impl Signal {
     /// `addEventListener` throws is kept in [`Turn::failed`], and the
     /// signals after it are not listened to.
     fn arm(self) -> Result<Turn, JsValue> {
-        if let Some((signal, _)) = self.signals().find(|(s, _)| aborted(s)) {
-            // A `reason` getter that throws rejects with the value thrown.
-            return Err(Reflect::get(signal, &"reason".into()).unwrap_or_else(|e| e));
+        // An `aborted` or `reason` getter that throws rejects with the value
+        // thrown, as on Node, where the same read comes as the call settles
+        // (#2356).
+        for (signal, _) in self.signals() {
+            if Reflect::get(signal, &"aborted".into())?.as_bool() == Some(true) {
+                return Err(Reflect::get(signal, &"reason".into()).unwrap_or_else(|e| e));
+            }
         }
         let global = js_sys::global();
         let set_timeout: Function = Reflect::get(&global, &"setTimeout".into())?.dyn_into()?;
@@ -430,11 +434,6 @@ impl Handle {
 
 /// An `abort` listener.
 type OnAbort = Closure<dyn FnMut()>;
-
-/// `signal.aborted`.
-fn aborted(signal: &JsValue) -> bool {
-    Reflect::get(signal, &"aborted".into()).is_ok_and(|a| a.as_bool() == Some(true))
-}
 
 /// `signal[method]("abort", on_abort)`: the value the method, or a getter
 /// of it, threw, or a `TypeError` when it is not a function, as JavaScript's

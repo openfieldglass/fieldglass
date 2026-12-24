@@ -9,6 +9,7 @@
 // (`npx mocha --ui tdd out/test/suite/async-signal-start.test.js`).
 
 import * as assert from "assert";
+import { execFile } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -48,6 +49,94 @@ function rejection(got: Started, what: string): unknown {
   if ("threw" in got) return assert.fail(`${what}: the call threw (a ${typeof got.threw}) rather than rejecting`);
   if (!("err" in got)) return assert.fail(`${what}: the call answered`);
   return got.err;
+}
+
+/** The cases that run in a child process, by `child`: one whose failure
+ *  would end the process, and one that needs `gc()`. Each prints JSON. */
+const CHILD = String.raw`
+const fs = require("fs");
+const native = require(process.env.FG_ADDON);
+const handle = native.open(fs.readFileSync(process.env.FG_FIXTURE));
+const settle = (p) => p.then((v) => ({ values: v.values.length }), (err) => ({ err: String(err) }));
+const cases = {
+  // removeEventListener throws as the call settles: through a Proxy's get
+  // trap on its second read (the first is the AbortSignal check), or as a
+  // method. The call answers, and the process goes on.
+  async "remove throws at settle"() {
+    let reads = 0;
+    const trap = new Proxy(
+      { aborted: false, addEventListener() {} },
+      {
+        get(target, key) {
+          if (key === "removeEventListener") {
+            reads += 1;
+            if (reads === 2) throw "RM2";
+            return () => {};
+          }
+          return target[key];
+        },
+      },
+    );
+    const method = { aborted: false, addEventListener() {}, removeEventListener() { throw "RM"; } };
+    const out = {
+      trap: await settle(handle.decodeAsync(0, null, { signal: trap })),
+      method: await settle(handle.decodeAsync(0, null, { signal: method })),
+    };
+    await new Promise((r) => setTimeout(r, 50));
+    return { ...out, trapReads: reads, after: (await handle.decodeAsync(0)).values.length };
+  },
+  // A signal whose addEventListener threw is let go of once its call has
+  // rejected: the call keeps no reference to it.
+  async "a rejected call lets go of its signal"() {
+    const counts = {};
+    const makers = {
+      throws: () => ({ aborted: false, addEventListener() { throw 1; }, removeEventListener() {} }),
+      answers: () => ({ aborted: false, addEventListener() {}, removeEventListener() {} }),
+    };
+    for (const [kind, make] of Object.entries(makers)) {
+      let collected = 0;
+      const registry = new FinalizationRegistry(() => (collected += 1));
+      for (let i = 0; i < 100; i++) {
+        await (async () => {
+          const signal = make();
+          registry.register(signal, i);
+          await handle.decodeAsync(0, null, { signal }).catch(() => {});
+        })();
+      }
+      for (let i = 0; i < 10; i++) {
+        global.gc();
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      counts[kind] = collected;
+    }
+    return counts;
+  },
+};
+cases[process.env.FG_CASE]().then((out) => process.stdout.write(JSON.stringify(out)));
+`;
+
+/** Run `name` of {@link CHILD} in a child Node process, with `gc()`. */
+function child(name: string): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      process.execPath,
+      ["--expose-gc", "-e", CHILD],
+      {
+        // Under the extension host `execPath` is Electron, run as Node.
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: "1",
+          FG_ADDON: nativeModulePath(),
+          FG_FIXTURE: path.join(EXTENSION, "src", "test", "fixtures", "regular_latlon_surface.grib2"),
+          FG_CASE: name,
+        },
+        timeout: 60_000,
+        killSignal: "SIGKILL",
+      },
+      (err, stdout, stderr) =>
+        err ? reject(new Error(`"${name}" failed: ${stderr || err.message}`)) : resolve(JSON.parse(stdout) as Record<string, unknown>),
+    );
+  });
 }
 
 suite("a signal that throws as an *Async call starts (#2356)", () => {
@@ -231,5 +320,53 @@ suite("a signal that throws as an *Async call starts (#2356)", () => {
       got = { threw };
     }
     assert.strictEqual(rejection(got, "aborted meanwhile"), 12);
+  });
+
+  test("a signal aborted while the options are read, whose aborted getter then throws, rejects with the value", async () => {
+    let flagged = false;
+    const signal = {
+      get aborted() {
+        if (flagged) throw "AM";
+        return false;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const options = new Proxy({}, { ownKeys: () => ((flagged = true), []) });
+    let got: Started;
+    try {
+      got = await handle.decodeAsync(0, options, { signal: signal as unknown as AbortSignal }).then(
+        (value) => ({ value }),
+        (err: unknown) => ({ err }),
+      );
+    } catch (threw) {
+      got = { threw };
+    }
+    assert.strictEqual(rejection(got, "aborted getter meanwhile"), "AM");
+  });
+
+  test("an aborted getter that throws only on its third read rejects with the value", async () => {
+    let reads = 0;
+    const got = await started(handle, {
+      get aborted() {
+        reads += 1;
+        if (reads === 3) throw "A3";
+        return false;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    });
+    assert.strictEqual(rejection(got, "third read"), "A3");
+  });
+
+  test("a removeEventListener that throws as the call settles: the call answers, and the process goes on", async () => {
+    const out = await child("remove throws at settle");
+    assert.deepStrictEqual(out, { trap: { values: 16 * 31 }, method: { values: 16 * 31 }, trapReads: 2, after: 16 * 31 });
+  });
+
+  test("a call whose addEventListener threw lets go of its signal", async () => {
+    const out = await child("a rejected call lets go of its signal");
+    assert.ok((out.answers as number) >= 90, `the control: ${String(out.answers)} of 100 collected`);
+    assert.ok((out.throws as number) >= 90, `${String(out.throws)} of 100 signals collected`);
   });
 });
