@@ -2451,6 +2451,26 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   (`vector_mismatch.rs`) the wind-pair note. `grib-groups.test.ts` checks the
   list row and the level slider of a type 210 file in the editor.
 
+- **#2364, a GRIB1 level coded missing reads as missing, and GRIB1
+  pressure layers run from the highest pressure.** No sample in this plan
+  has a GRIB1 level coded missing or a group of layers between two
+  pressures, so both are built by hand from a committed message.
+  `a_grib1_level_coded_missing_reads_as_missing_everywhere`
+  (`crates/fieldglass/tests/message_groups.rs`) holds `level`,
+  `displayLevel`, the group, its label and number for every single-value
+  type, a code the table does not name, and a layer missing its bounds;
+  `a_grib1_layer_bound_of_255_that_can_be_255_is_a_value` holds NCEP's
+  255 to 0 hPa layer and the other bounds that can be 255;
+  `a_level_coded_missing_reads_as_its_level_type` (`fieldglass-grib1`)
+  walks every row of Code Table 3 at four centers.
+  `a_grib1_level_coded_missing_is_not_compared` (`vector_mismatch.rs`)
+  holds the wind-pair note. `grib1_pressure_layers_run_from_the_highest_pressure`
+  and `a_grib1_layer_counted_down_runs_from_the_lowest_value` hold the
+  order of 101, 121, 141, 114 and 128 layers, and
+  `a_grib1_level_number_is_its_value_as_its_label_reads_it` that every
+  level type's number, at four centers, is the value its label reads (a
+  layer's top), in the label's order.
+
 - **#2265, a broken GRIB or BUFR header among the bytes skipped before a
   message no longer stops the reader.** No sample has one: each is built by
   hand, and the extension doesn't show findings yet, so a screen shows only
