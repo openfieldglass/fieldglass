@@ -6625,6 +6625,10 @@
           "description": "Whether a profile along it is drawn on the logarithm of its values:\nan atmospheric pressure. A sea pressure (`dbar`) runs down but is\ndrawn linear, like the depth it stands for.",
           "type": "boolean"
         },
+        "pascals": {
+          "description": "Whether this is an air pressure stated in pascals: `units` is\n`Pa` with no `standard_name` naming another quantity, or\n`standard_name` is `air_pressure` and `units` is `Pa`, `pascal`\nor `pascals`. A host may show such a coordinate in hectopascals.\nThe coordinates and `units` beside it are as the file states them.",
+          "type": "boolean"
+        },
         "positive": {
           "anyOf": [
             {
@@ -6639,7 +6643,8 @@
       },
       "required": [
         "positive",
-        "logPressure"
+        "logPressure",
+        "pascals"
       ],
       "type": "object"
     },

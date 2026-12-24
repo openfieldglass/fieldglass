@@ -119,6 +119,7 @@ import {
   offersOverlays,
   offersSourceView,
   renderImagePanelHtml,
+  levelPhrase,
   sliceVectorFields,
   sanitizeExportName,
   sanitizePngName,
@@ -2682,7 +2683,7 @@ export class FieldglassEditorProvider
       rider: GribCompare | CrossCompare | string | undefined,
       ask: { seq?: number },
       signal: AbortSignal,
-      named = false,
+      withPick = false,
     ): Promise<GridReadyMessage | GridErrorMessage> => {
       const reader = gate.handle;
       // A difference with another map that can't be drawn says why (#1070).
@@ -2694,7 +2695,7 @@ export class FieldglassEditorProvider
       // loaded again when its tab is shown, draws the message picked, and
       // the page must label and mark that one (#1055). Read now, before the
       // render: `listed` can move with the file.
-      const picked = named && reader ? { picked: pickedOf(drawn, reader) } : {};
+      const picked = withPick && reader ? { picked: pickedOf(drawn, reader) } : {};
       if (!reader) {
         // The page heads itself "Nothing drawn" on this answer (#1350), and
         // the tab says the same rather than name the message (#1388).
@@ -2730,7 +2731,7 @@ export class FieldglassEditorProvider
         drawnMessage = drawn;
         movedFrom = null;
         return {
-          ...buildGridReadyMessage(rendered, drawn, drawnWith, { kind: "message", name: source }),
+          ...buildGridReadyMessage(rendered, named(drawn), drawnWith, { kind: "message", name: source }),
           ...(compare && !combinedInUnitsOfA(
             compare.op,
             drawn.units,
@@ -2764,7 +2765,7 @@ export class FieldglassEditorProvider
           error: `render failed: ${errorText(err)}`,
           ...ask,
           ...picked,
-          titleLine: composeTitleLine(drawn, "message"),
+          titleLine: composeTitleLine(named(drawn), "message"),
           ...rangeRefusalOf(err),
         };
       }
@@ -3809,7 +3810,7 @@ export class FieldglassEditorProvider
             readB: heldB ? "held" : "along",
           }], signal)
           : await this.offThread.run(reader, "decodeLine", [a], signal);
-        return { ...none, result: lineNotDated(result) };
+        return { ...none, result: lineShown(result) };
       } catch (err) {
         unlessSuperseded(err);
         // A cancel is not a cell with no line: the page says nothing of it
@@ -3835,7 +3836,7 @@ export class FieldglassEditorProvider
       const none: AxisResultReply = { type: "axisResult", dim: req.dim, variableIndex: spec.variableIndex, result: null };
       if (!isNonNegativeInt(req.dim)) return none;
       try {
-        return { ...none, result: axisNotDated(reader.axisValues(spec.variableIndex, req.dim)) };
+        return { ...none, result: axisShown(reader.axisValues(spec.variableIndex, req.dim)) };
       } catch {
         return none;
       }
@@ -6074,7 +6075,8 @@ export function slicePaletteSubject(
 
 export function buildGridReadyMessage(
   rendered: RenderedGrid,
-  meta: Pick<PanelField, "index" | "parameter" | "units" | "wholeNumbers">,
+  meta: Pick<PanelField, "index" | "parameter" | "units" | "wholeNumbers">
+    & Partial<Pick<PanelField, "level" | "levelType" | "levelLabel">>,
   options: RenderOptions,
   // What the panel draws from: a GRIB message or a variable, and the file or
   // store's name, for the heading and the PNG name (#1038).
@@ -6120,7 +6122,7 @@ export function buildGridReadyMessage(
 function axisReader(handle: Handle, variableIndex: number): (dim: number) => AxisValues | null {
   return (dim) => {
     try {
-      return axisNotDated(handle.axisValues(variableIndex, dim));
+      return axisShown(handle.axisValues(variableIndex, dim));
     } catch {
       return null;
     }
@@ -6145,6 +6147,37 @@ export function lineNotDated(line: LineResult): LineResult {
   return line && line.coordinateCalendarNotDated
     ? { ...line, coordinateNotDated: line.coordinateCalendarNotDated }
     : line;
+}
+
+/** An axis's coordinates and unit as the panel shows them: an air pressure
+ *  Rust marks as stated in pascals (`Vertical.pascals`) in hectopascals
+ *  (#2422), anything else as the file states it. For display only: the
+ *  values and `units` Rust answers, the file's Details and the data itself
+ *  are unchanged. */
+function inHectopascals<T>(
+  axis: T,
+  vertical: AxisValues["vertical"] | undefined,
+  coordinates: number[] | null,
+  relabel: (hpa: number[]) => Partial<T>,
+): T {
+  if (!vertical?.pascals || !coordinates) return axis;
+  return { ...axis, ...relabel(coordinates.map((c) => c / 100)) };
+}
+
+/** {@link axisNotDated}, and {@link inHectopascals}: an axis as the panel
+ *  reads it. */
+export function axisShown(axis: AxisValues): AxisValues {
+  const noted = axisNotDated(axis);
+  return inHectopascals(noted, noted?.vertical, noted?.coordinates ?? null, (coordinates) => ({ coordinates, units: "hPa" }));
+}
+
+/** {@link axisShown} for a line's axis. */
+export function lineShown(line: LineResult): LineResult {
+  const noted = lineNotDated(line);
+  return inHectopascals(noted, noted?.coordinateVertical, noted?.coordinates ?? null, (coordinates) => ({
+    coordinates,
+    coordinateUnits: "hPa",
+  }));
 }
 
 /** The default export name of a slice, PNG or CSV (#1039, #1112): the
@@ -7096,15 +7129,6 @@ export function cantShowHtml(detected: string | null, size: number | undefined, 
 function gribTabTitle(m: MessageListing, source: string): string {
   const abbr = cleanTitlePart(m.abbreviation);
   return composeTabTitle(`msg ${m.index}` + (abbr ? ` ${abbr}` : ""), source);
-}
-
-/** A message's level as one phrase: the value and the surface
- *  (`500 (hPa) Isobaric level`), or the surface alone where the value says
- *  nothing more, as the render panel's subtitle reads it. */
-function levelPhrase(m: Pick<MessageListing, "level" | "levelType">): string | null {
-  return m.level && m.level !== m.levelType
-    ? [m.level, m.levelType].filter((s) => !!s).join(" ")
-    : m.levelType;
 }
 
 /** The file's messages grouped into hypercubes (#2292), or `null` when the

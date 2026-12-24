@@ -405,7 +405,7 @@ suite("Time animation", () => {
       await panel.waitSent(isType("gridReady"), 0, "the first render");
       // Start on step 10, inside the empty run, so the data frame at step 7
       // is not played.
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 10 }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 10 }]);
       await waitFor(panel, (s) => /step 10 of/.test(s.animateLabel ?? ""), "step 10 drawn");
       for (const [speed, seconds] of [[10, 4], [2, 6]] as const) {
         await panel.drive([{ id: "anim-speed", value: String(speed) }]);

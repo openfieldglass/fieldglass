@@ -89,7 +89,8 @@ suite("A render panel names its file or store (#1038)", function () {
       const state = await panel.drive([]);
       // GRIB keeps its own word.
       assert.strictEqual(state.title, composeTitleLine(meta, "message"));
-      assert.match(state.title, /^Message 0 — /);
+      // The heading reads as the list row does; the number is in Details (#2422).
+      assert.ok(state.title.startsWith(`${meta.parameter} · `) && !/Message/.test(state.title), state.title);
       assert.ok(
         state.breadcrumb.startsWith("regular_latlon_surface.grib2 › message 0 › "),
         `the breadcrumb names the file, the message, then the level: "${state.breadcrumb}"`,
@@ -219,7 +220,13 @@ suite("A render panel names its file or store (#1038)", function () {
 
   test("a heading says Message only for GRIB", () => {
     const meta = { index: 2, parameter: "air", units: "degK" };
-    assert.strictEqual(composeTitleLine(meta, "message"), "Message 2 — air (degK)");
+    assert.strictEqual(composeTitleLine(meta, "message"), "air (degK)");
+    // The level as its group words it, or the value and type where it has no
+    // group; the message number only where no parameter is stated (#2422).
+    const level = { level: "1000", levelType: "Isobaric surface (hPa)" };
+    assert.strictEqual(composeTitleLine({ ...meta, ...level, levelLabel: "1000 hPa" }, "message"), "air · 1000 hPa (degK)");
+    assert.strictEqual(composeTitleLine({ ...meta, ...level }, "message"), "air · 1000 Isobaric surface (hPa) (degK)");
+    assert.strictEqual(composeTitleLine({ index: 2, parameter: "", units: "" }, "message"), "Message 2");
     assert.strictEqual(composeTitleLine(meta, "variable"), "air (degK)");
     assert.strictEqual(composeTitleLine({ index: 2, parameter: "air", units: "" }, "variable"), "air");
   });

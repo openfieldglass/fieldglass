@@ -27,6 +27,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
+import { readViewRecord } from "../../webview/render-panel/view-record";
 import { composeProbeValue, composeSliceNote, composeTitleLine, composeVectorScale, displayUnits, formatCoordinate } from "../../render-panel";
 import {
   classicNetcdf,
@@ -62,6 +63,7 @@ interface ArraySpec {
   shape: number[];
   values: number[];
   units?: string;
+  standardName?: string;
 }
 
 /** A Zarr v2 store of float64 arrays. `dims: null` writes no
@@ -88,6 +90,7 @@ function writeStore(root: string, arrays: Record<string, ArraySpec>): void {
     const attrs: Record<string, unknown> = {};
     if (a.dims) attrs._ARRAY_DIMENSIONS = a.dims;
     if (a.units) attrs.units = a.units;
+    if (a.standardName) attrs.standard_name = a.standardName;
     fs.writeFileSync(path.join(dir, ".zattrs"), JSON.stringify(attrs));
     const bytes = Buffer.alloc(a.values.length * 8);
     a.values.forEach((v, i) => bytes.writeDoubleLE(v, i * 8));
@@ -162,7 +165,8 @@ async function withAxes(panel: RealPanel, dims: number[]): Promise<PageState> {
 async function step(panel: RealPanel, dim: number, index: number, fieldB = false): Promise<PageState> {
   const from = panel.sent.length;
   const container = fieldB ? "#compare-dims" : "#slice-dims";
-  await panel.drive([{ selector: `${container} .slice-number[data-dim="${dim}"]`, value: index }]);
+  // The number box counts from 1.
+  await panel.drive([{ selector: `${container} .slice-number[data-dim="${dim}"]`, value: index + 1 }]);
   await panel.waitSent(drawn, from, `the render at ${dim} = ${index}`);
   return panel.drive([]);
 }
@@ -237,16 +241,16 @@ suite("Slice coordinates (#1041)", () => {
 
       state = await step(panel, 1, 5);
       const level = stepper(steppers(state).main, 1);
-      assert.strictEqual(level.index, "5");
+      assert.strictEqual(level.index, "6", "the box counts from 1");
       assert.strictEqual(level.coordinate, "500 millibar");
-      assert.strictEqual(level.text, "level 500 millibar (0–16)");
+      assert.strictEqual(level.text, "level 500 millibar (6 of 17)");
       assert.strictEqual(state.breadcrumb, `${source} › ${state.sliceVariable} › time ${LTM_JANUARY} › level 500 millibar`);
 
       state = await panel.drive([{ id: "animate-dim", value: 1 }]);
-      assert.strictEqual(state.animateLabel, "500 millibar (step 5 of 0–16)");
+      assert.strictEqual(state.animateLabel, "500 millibar (step 6 of 17)");
       // The label follows the stepper, and so does the subtitle.
       state = await step(panel, 1, 6);
-      assert.strictEqual(state.animateLabel, "400 millibar (step 6 of 0–16)");
+      assert.strictEqual(state.animateLabel, "400 millibar (step 7 of 17)");
       assert.strictEqual(state.breadcrumb, `${source} › ${state.sliceVariable} › time ${LTM_JANUARY} › level 400 millibar`);
     } finally {
       close();
@@ -267,8 +271,8 @@ suite("Slice coordinates (#1041)", () => {
       const state = await step(panel, 0, 1);
       const level = stepper(steppers(state).main, 0);
       assert.strictEqual(level.coordinate, "0.982");
-      assert.strictEqual(level.text, "sigma 0.982 (0–2)");
-      assert.strictEqual(state.animateLabel, "0.982 (step 1 of 0–2)");
+      assert.strictEqual(level.text, "sigma 0.982 (2 of 3)");
+      assert.strictEqual(state.animateLabel, "0.982 (step 2 of 3)");
       assert.strictEqual(state.breadcrumb, `${source} › ${state.sliceVariable} › sigma 0.982`);
     } finally {
       close();
@@ -287,8 +291,8 @@ suite("Slice coordinates (#1041)", () => {
 
       const s = steppers(state);
       const levelB = stepper(s.fieldB, 1);
-      assert.strictEqual(levelB.text, "Field B · level 850 millibar (0–16)");
-      assert.strictEqual(stepper(s.fieldB, 0).text, `Field B · time ${LTM_JANUARY} (0–11)`);
+      assert.strictEqual(levelB.text, "Field B · level 850 millibar (3 of 17)");
+      assert.strictEqual(stepper(s.fieldB, 0).text, `Field B · time ${LTM_JANUARY} (1 of 12)`);
       // Field A is where it was.
       assert.strictEqual(stepper(s.main, 1).coordinate, "500 millibar");
       assert.notStrictEqual(s.fieldBStyle, s.mainStyle, "Field B's steppers are set apart from Field A's");
@@ -324,8 +328,8 @@ suite("Slice coordinates (#1041)", () => {
       const state = await step(panel, 0, 14);
       const time = stepper(steppers(state).main, 0);
       assert.strictEqual(time.coordinate, "2024-01-15");
-      assert.strictEqual(time.text, "time 2024-01-15 (0–365)");
-      assert.strictEqual(state.animateLabel, "2024-01-15 (step 14 of 0–365)", "the Animate row starts on time");
+      assert.strictEqual(time.text, "time 2024-01-15 (15 of 366)");
+      assert.strictEqual(state.animateLabel, "2024-01-15 (step 15 of 366)", "the Animate row starts on time");
       assert.strictEqual(state.breadcrumb, `${source} › ${state.sliceVariable} › time 2024-01-15`);
     } finally {
       close();
@@ -341,12 +345,12 @@ suite("Slice coordinates (#1041)", () => {
       await panel.waitSent(answered(only.dim), 0, "the stepper's axis");
       const state = await step(panel, only.dim, 3);
       const s = stepper(steppers(state).main, only.dim);
-      assert.match(s.text, /^phony_dim_\d \(0–\d\)$/, `the name and the range, no coordinate: ${s.text}`);
+      assert.match(s.text, /^phony_dim_\d \(4 of \d\)$/, `the name and the place, no coordinate: ${s.text}`);
       assert.strictEqual(s.coordinate, "");
-      assert.strictEqual(s.index, "3");
+      assert.strictEqual(s.index, "4");
       const name = s.text.split(" ")[0];
       assert.strictEqual(state.breadcrumb, `${source} › ${state.sliceVariable} › ${name} index 3`);
-      assert.strictEqual(state.animateLabel, `step 3 of 0–${/\(0–(\d)\)/.exec(s.text)?.[1]}`);
+      assert.strictEqual(state.animateLabel, `step 4 of ${/of (\d)\)/.exec(s.text)?.[1]}`);
     } finally {
       close();
     }
@@ -437,15 +441,86 @@ suite("Slice coordinates (#1041)", () => {
       await panel.waitSent(answered(0), sent, "the level axis, asked for again");
       state = await panel.drive([]);
       const s = steppers(state);
-      assert.strictEqual(stepper(s.main, 0).index, "5", "the page is restored at level 5");
+      assert.strictEqual(stepper(s.main, 0).index, "6", "the page is restored at index 5, the sixth level");
       assert.strictEqual(stepper(s.main, 0).coordinate, "500 millibar");
       assert.strictEqual(stepper(s.fieldB, 0).coordinate, "1000 millibar", "Field B's stepper too");
-      assert.strictEqual(state.animateLabel, "500 millibar (step 5 of 0–16)");
+      assert.strictEqual(state.animateLabel, "500 millibar (step 6 of 17)");
       assert.strictEqual(state.breadcrumb, `levels.nc › ${state.sliceVariable} › level 500 millibar`);
     } finally {
       panel.dispose();
       editor.close();
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the number box counts from 1, and everything saved holds the 0-based index (#2422)", async () => {
+    const { panel, close } = await openStore("positions.zarr", levelsStore);
+    try {
+      await withAxes(panel, [0, 1]);
+      const box = '#slice-dims .slice-number[data-dim="1"]';
+      let from = panel.sent.length;
+      await panel.drive([{ selector: box, value: 3 }]);
+      const reply = await panel.waitSent(drawn, from, "the render at position 3");
+      assert.strictEqual(reply.titleLine, "air (degC)");
+      const asked = panel.received.filter((m) => m.type === "rerenderRequest").pop();
+      assert.deepStrictEqual(asked?.slice.sliceIndices.slice(0, 2), [0, 2], "3 in the box is index 2");
+      let state = await panel.drive([]);
+      let level = stepper(steppers(state).main, 1);
+      assert.strictEqual(level.index, "3");
+      assert.strictEqual(level.coordinate, "850 millibar", "the third level");
+      assert.strictEqual(level.text, "level 850 millibar (3 of 17)");
+      const read = readViewRecord(await panel.saved());
+      assert.ok(read.status === "read" && read.record.selection?.kind === "variable", JSON.stringify(read));
+      assert.strictEqual(read.record.selection.indices.level, 2, "the saved view keeps the index");
+
+      // Past either end is the end; a box left empty goes back.
+      for (const [typed, shown] of [[0, "1"], [99, "17"], ["", "17"]] as const) {
+        from = panel.sent.length;
+        await panel.drive([{ selector: box, value: typed }]);
+        state = await panel.drive([]);
+        level = stepper(steppers(state).main, 1);
+        assert.strictEqual(level.index, shown, `typing "${typed}"`);
+      }
+    } finally {
+      close();
+    }
+  });
+
+  test("a pressure coordinate in Pa reads in hPa, and no other axis is converted (#2422)", async () => {
+    const pressures = [100000, 85000, 50000];
+    const axis = (standardName?: string): ((root: string) => void) => (root) =>
+      writeStore(root, {
+        ...GRID,
+        level: { dims: ["level"], shape: [3], values: pressures, units: "Pa", standardName },
+        air: { dims: ["level", "lat", "lon"], shape: [3, 3, 4], values: planes(3), units: "K" },
+      });
+    const cases = [
+      { name: "bare.zarr", standardName: undefined, shown: "850 hPa" },
+      { name: "pressure.zarr", standardName: "air_pressure", shown: "850 hPa" },
+      { name: "stress.zarr", standardName: "surface_downward_eastward_stress", shown: "85000 Pa" },
+    ];
+    for (const { name, standardName, shown } of cases) {
+      const { panel, source, close } = await openStore(name, axis(standardName));
+      try {
+        await withAxes(panel, [0]);
+        const state = await step(panel, 0, 1);
+        assert.strictEqual(stepper(steppers(state).main, 0).coordinate, shown, name);
+        assert.strictEqual(state.breadcrumb, `${source} › air › level ${shown}`, name);
+        const answer = panel.sent.find(answered(0));
+        assert.strictEqual(answer?.result.units, shown.split(" ")[1], name);
+        // The file's own values and units are what Details reads.
+        const details = JSON.stringify(state.inventory);
+        assert.ok(/"Pa"/.test(details) && !/hPa/.test(details), `${name}: Details keeps Pa: ${details}`);
+
+        const from = panel.sent.length;
+        await panel.probe(0.5, 0.5);
+        await panel.drive([{ id: "line-toggle", checked: true }, { id: "line-axis", value: 0 }]);
+        const line = await panel.waitSent(isType("lineResult"), from, "the line along the level axis");
+        assert.strictEqual(line.result.coordinateUnits, shown.split(" ")[1], name);
+        assert.deepStrictEqual(line.result.coordinates, shown.endsWith("hPa") ? [1000, 850, 500] : pressures, name);
+      } finally {
+        close();
+      }
     }
   });
 });

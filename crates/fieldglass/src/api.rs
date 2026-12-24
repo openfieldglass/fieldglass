@@ -622,6 +622,12 @@ api_type! {
         /// an atmospheric pressure. A sea pressure (`dbar`) runs down but is
         /// drawn linear, like the depth it stands for.
         pub log_pressure: bool,
+        /// Whether this is an air pressure stated in pascals: `units` is
+        /// `Pa` with no `standard_name` naming another quantity, or
+        /// `standard_name` is `air_pressure` and `units` is `Pa`, `pascal`
+        /// or `pascals`. A host may show such a coordinate in hectopascals.
+        /// The coordinates and `units` beside it are as the file states them.
+        pub pascals: bool,
     }
 
     /// Which way a vertical axis's values increase, CF's `positive` (§4.3).
@@ -2900,6 +2906,8 @@ impl From<fieldglass_core::cf::VerticalAxis> for Vertical {
                 fieldglass_core::cf::Positive::Down => Positive::Down,
             }),
             log_pressure: v.log_pressure,
+            // `VerticalAxis` does not carry it: the session reads the array.
+            pascals: false,
         }
     }
 }

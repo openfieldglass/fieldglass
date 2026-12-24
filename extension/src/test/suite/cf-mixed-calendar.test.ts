@@ -182,7 +182,7 @@ suite("A standard-calendar CF time is dated on the mixed Julian/Gregorian calend
       await panel.waitSent(isType("gridReady"), 0, "v drawn");
       await panel.waitSent((m: Msg) => m && m.type === "axisResult" && m.dim === 0, 0, "the time axis's values");
       const from = panel.sent.length;
-      await panel.drive([{ selector: `#slice-dims .slice-number[data-dim="0"]`, value: 2 }]);
+      await panel.drive([{ selector: `#slice-dims .slice-slider[data-dim="0"]`, value: 2 }]);
       await panel.waitSent(isType("gridReady"), from, "the render at 12:00");
       const state = await panel.drive([]);
       assert.strictEqual(state.steppers?.main.find((s) => s.dim === 0)?.coordinate, "1948-01-01 12:00");
@@ -382,7 +382,7 @@ suite("Round months and years on the mixed Julian/Gregorian calendar, and number
     try {
       for (const [k, want] of [[1, "−100000.25 days since 1-1-1"], [2, "−100000 days since 1-1-1"], [3, "0 days since 1-1-1"]] as const) {
         const from = panel.sent.length;
-        await panel.drive([{ selector: `#slice-dims .slice-number[data-dim="0"]`, value: k }]);
+        await panel.drive([{ selector: `#slice-dims .slice-slider[data-dim="0"]`, value: k }]);
         await panel.waitSent(isType("gridReady"), from, `the render at time ${k}`);
         const state = await panel.drive([]);
         assert.strictEqual(state.steppers?.main.find((s) => s.dim === 0)?.coordinate, want, `stepper at ${k}`);

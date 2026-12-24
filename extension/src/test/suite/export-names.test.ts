@@ -168,7 +168,7 @@ const drawn = (m: Msg) => m && m.type === "gridReady";
 /** Step the panel's time stepper to `index` and wait for that render. */
 async function stepTime(panel: RealPanel, index: number): Promise<Msg> {
   const from = panel.sent.length;
-  await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: index }]);
+  await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: index }]);
   return panel.waitSent(drawn, from, `the render at time ${index}`);
 }
 

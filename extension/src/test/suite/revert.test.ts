@@ -15,7 +15,7 @@ import * as vm from "vm";
 import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
-import { type FieldglassEditorProvider, listMessages, renderHtml } from "../../provider";
+import { type FieldglassEditorProvider, groupLevelLabels, listMessages, renderHtml } from "../../provider";
 import { extensionPath, inventoryOf, isType, type Msg, openEditor, openReal, pageNumberOf, provider, waitUntil } from "./real-panel";
 import { PAGE_DATA_SELECTOR } from "../../webview/page-data";
 import { fakeWebview, pageBundle, pageData } from "./fake-webview";
@@ -87,8 +87,10 @@ suite("File: Revert File", function () {
         const drawn = await panel.waitSent(isType("gridReady"), 0, "the render");
         const native = loadNative();
         assert.ok(native);
-        const m = native.open(after).message(0);
-        assert.strictEqual(drawn.titleLine, `Message 0 — ${m.parameter}` + (m.units ? ` (${m.units})` : ""));
+        const h = native.open(after);
+        const m = h.message(0);
+        const level = groupLevelLabels(h.messageGroups()).get(0);
+        assert.strictEqual(drawn.titleLine, `${m.parameter} · ${level}` + (m.units ? ` (${m.units})` : ""));
       } finally {
         panel.dispose();
       }

@@ -336,6 +336,27 @@ fn standard_name_direction(name: &str) -> Option<Positive> {
     }
 }
 
+/// Whether a coordinate array is an air pressure stated in pascals, which a
+/// host may show in hectopascals: `units` is `Pa` and no `standard_name`
+/// says it is something else, or `standard_name` is `air_pressure` and
+/// `units` is `Pa`, `pascal` or `pascals`.
+///
+/// Narrower than [`vertical_axis`]'s test for a pressure: a `standard_name`
+/// of any other quantity (a stress in `Pa`, say), a scale factor (`100 Pa`)
+/// or a different pressure unit is `false`. The array's values are not
+/// converted here.
+#[must_use]
+pub fn is_pressure_in_pascals(array: &ArrayDescription) -> bool {
+    let units = text(array, "units").map(str::trim);
+    match attribute(&array.attributes, "standard_name") {
+        None => units == Some("Pa"),
+        Some(name) => {
+            name.text().map(str::trim) == Some("air_pressure")
+                && matches!(units, Some("Pa" | "pascal" | "pascals"))
+        }
+    }
+}
+
 /// What kind of pressure a `units` string names, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PressureUnit {
@@ -1169,6 +1190,38 @@ mod tests {
         // `positive` wins over a standard name that says otherwise.
         let stated = [("standard_name", "depth"), ("positive", "up")];
         assert_eq!(of(&stated), v(up, false));
+    }
+
+    #[test]
+    fn pascal_pressure_is_told_from_other_units_and_other_quantities() {
+        let of = |attrs: &[(&str, &str)]| is_pressure_in_pascals(&coordinate(attrs));
+        for attrs in [
+            &[("units", "Pa")][..],
+            &[("units", " Pa ")],
+            &[("units", "Pa"), ("standard_name", "air_pressure")],
+            &[("units", "pascal"), ("standard_name", "air_pressure")],
+            &[("units", "pascals"), ("standard_name", " air_pressure ")],
+        ] {
+            assert!(of(attrs), "{attrs:?}");
+        }
+        for attrs in [
+            &[][..],
+            &[("standard_name", "air_pressure")],
+            &[("units", "hPa")],
+            &[("units", "hPa"), ("standard_name", "air_pressure")],
+            &[("units", "PA")],
+            &[("units", "100 Pa")],
+            &[("units", "kPa"), ("standard_name", "air_pressure")],
+            &[("units", "pascal")],
+            &[
+                ("units", "Pa"),
+                ("standard_name", "surface_downward_eastward_stress"),
+            ],
+            &[("units", "Pa"), ("standard_name", "sea_water_pressure")],
+            &[("units", "Pa"), ("standard_name", "")],
+        ] {
+            assert!(!of(attrs), "{attrs:?}");
+        }
     }
 
     #[test]

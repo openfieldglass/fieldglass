@@ -889,34 +889,34 @@ function dimStepperHtml(v: VariableInfo, yDim: number, xDim: number, indices: nu
     const max = Math.max(0, len - 1);
     // Escaped like every other value written into the markup: the indices
     // come from the page's data block, which the page reads as text.
-    const val = escapeAttr(String(indices[i] || 0));
-    // The index stays 0-based: it is the array index the probe
-    // readout, the CSV export and the napi slice API all speak, and
-    // what ncdump and every NetCDF binding show. Only the hint beside
-    // it changes.
-    //
-    // It used to read '/max', which invites reading as "n of total"
-    // and is wrong twice over: a 22-channel dimension showed '/21',
-    // and a length-1 dimension showed '/0' — "zero of zero", as though
-    // the dimension were empty, when it holds exactly one slice. So
-    // the hint states the range you may type instead, and a dimension
-    // with nothing to step says so and disables its controls rather
-    // than offering a slider that cannot move.
+    const index = Number(indices[i]) || 0;
+    const val = escapeAttr(String(index));
+    // The slider, the slice state and everything saved or sent keep the
+    // 0-based array index, which the CSV export, the napi slice API and
+    // ncdump speak. The number box and the hint count the position from
+    // 1, as a GRIB slider's "(n of N)" does (#2422). A dimension with
+    // nothing to step says so and disables its controls rather than
+    // offering a slider that cannot move.
     const single = len <= 1;
     const off = single ? ' disabled' : '';
-    const hint = single ? '(only slice)' : '(0\u2013' + max + ')';
     // A label names only the first control in it, the slider, so the
     // number box carries its own name (#1059).
     const named = (fieldB ? 'Field B \u00b7 ' : '') + escapeAttr(v.dims[i].name);
     html += '<label class="slice-index"><span class="slice-name">' + named +
       '</span> <input type="range" class="slice-slider" data-dim="' + i + '" min="0" max="' + max +
       '" value="' + val + '"' + off + '>' +
-      '<input type="number" class="slice-number" data-dim="' + i + '" min="0" max="' + max +
-      '" value="' + val + '"' + off + ' aria-label="' + named + ' index"> <span class="slice-coord" data-coord-dim="' + i + '"></span>' +
+      '<input type="number" class="slice-number" data-dim="' + i + '" min="1" max="' + (max + 1) +
+      '" value="' + escapeAttr(String(index + 1)) + '"' + off + ' aria-label="' + named + ' position"> <span class="slice-coord" data-coord-dim="' + i + '"></span>' +
       ' <span class="slice-note" data-note-dim="' + i + '"></span>' +
-      ' <span class="slice-len">' + hint + '</span></label>';
+      ' <span class="slice-len" data-len-dim="' + i + '">' + escapeAttr(slicePlace(index, len)) + '</span></label>';
   }
   return html;
+}
+
+// Where index stands along a dimension of length len, as a GRIB
+// slider says it: '(2 of 5)'.
+function slicePlace(index: number, len: number) {
+  return len <= 1 ? '(only slice)' : '(' + (index + 1) + ' of ' + len + ')';
 }
 
 // The coordinate at index along dimension dim of the variable on
@@ -983,7 +983,17 @@ function setWrappable(el: Element, text: string) {
 // from the index it holds now: called as an index moves (a slider
 // drag included) and as an axis's values arrive.
 function fillSliceCoordinates() {
+  const v = sliceState && sliceVariable(sliceState.variableIndex);
   const fill = (container: string, indices: number[]) => {
+    document.querySelectorAll<HTMLElement>(container + ' [data-len-dim]').forEach((el) => {
+      const dim = Number(el.dataset.lenDim);
+      if (v && v.dims[dim]) el.textContent = slicePlace(indices[dim] || 0, v.dims[dim].length);
+    });
+    // A screen reader hears the place, not the 0-based index.
+    document.querySelectorAll<HTMLInputElement>(container + ' input.slice-slider[data-dim]').forEach((el) => {
+      const dim = Number(el.dataset.dim);
+      if (v && v.dims[dim]) el.setAttribute('aria-valuetext', (indices[dim] || 0) + 1 + ' of ' + v.dims[dim].length);
+    });
     document.querySelectorAll<HTMLElement>(container + ' .slice-coord').forEach((el) => {
       const dim = Number(el.dataset.coordDim);
       const text = coordinateAt(dim, indices[dim] || 0);
@@ -1031,14 +1041,28 @@ function explainSingleSteppers(wrap: HTMLElement, v: VariableInfo) {
   });
 }
 
-function syncCompareIndex(dim: number, value: string) {
+// The index a stepper control holds, or null for a number box that is
+// empty or half typed, which leaves the index as it was. A slider holds
+// the index; the number box holds the position, counted from 1.
+function typedIndex(t: HTMLInputElement) {
+  if (t.type !== 'number') return Number(t.value);
+  return t.value === '' || !Number.isFinite(Number(t.value)) ? null : Math.floor(Number(t.value)) - 1;
+}
+
+// Put a dimension's index in its slider and number box.
+function setStepper(container: string, dim: number, index: number) {
+  document.querySelectorAll<HTMLInputElement>(container + ' [data-dim="' + dim + '"]').forEach((el) => {
+    const value = String(el.type === 'number' ? index + 1 : index);
+    if (el.value !== value) el.value = value;
+  });
+}
+
+function syncCompareIndex(dim: number, value: number) {
   const v = sliceState ? sliceVariable(sliceState.variableIndex) : null;
   const max = v ? Math.max(0, v.dims[dim].length - 1) : 0;
-  const clamped = Math.min(max, Math.max(0, Math.floor(Number(value) || 0)));
+  const clamped = Math.min(max, Math.max(0, Math.floor(value || 0)));
   compareIndices[dim] = clamped;
-  document.querySelectorAll<HTMLInputElement>('#compare-dims [data-dim="' + dim + '"]').forEach((el) => {
-    if (el.value !== String(clamped)) el.value = String(clamped);
-  });
+  setStepper('#compare-dims', dim, clamped);
   fillSliceCoordinates();
 }
 
@@ -1050,18 +1074,16 @@ function escapeAttr(s: string) {
   } as Record<string, string>)[c]);
 }
 
-function syncSliceIndex(dim: number, value: string | number) {
+function syncSliceIndex(dim: number, value: number) {
   if (!sliceState) return;
   const v = sliceVariable(sliceState.variableIndex);
   const max = v ? Math.max(0, v.dims[dim].length - 1) : 0;
-  const clamped = Math.min(max, Math.max(0, Math.floor(Number(value) || 0)));
+  const clamped = Math.min(max, Math.max(0, Math.floor(value || 0)));
   sliceState.sliceIndices[dim] = clamped;
   // Keep the paired slider + number input in lockstep. Scoped to Field
   // A's container so it never touches Field B's steppers (which share
   // the same data-dim values).
-  document.querySelectorAll<HTMLInputElement>('#slice-dims [data-dim="' + dim + '"]').forEach((el) => {
-    if (el.value !== String(clamped)) el.value = String(clamped);
-  });
+  setStepper('#slice-dims', dim, clamped);
   fillSliceCoordinates();
 }
 
@@ -1630,9 +1652,10 @@ function updateFrameLabel() {
   const v = sliceState && sliceVariable(sliceState.variableIndex);
   if (!label || dim == null || !v) return;
   const index = sliceState!.sliceIndices[dim];
-  const step = 'step ' + index + ' of 0\u2013' + (v.dims[dim].length - 1);
-  // The coordinate first, the step after it (#1041): '500 millibar
-  // (step 5 of 0\u201316)'. An axis with no coordinates keeps the step.
+  const step = 'step ' + (index + 1) + ' of ' + v.dims[dim].length;
+  // The coordinate first, the step after it (#1041), counted from 1:
+  // '500 millibar (step 6 of 17)'. An axis with no coordinates keeps the
+  // step.
   const at = coordinateAt(dim, index);
   label.textContent = at ? at + ' (' + step + ')' : step;
 }
@@ -1881,14 +1904,17 @@ function setupSlice() {
     wrap.addEventListener('input', (ev) => {
       const t = ev.target as HTMLInputElement | null;
       if (!t || t.dataset == null || t.dataset.dim == null) return;
-      syncSliceIndex(Number(t.dataset.dim), t.value);
+      const index = typedIndex(t);
+      if (index !== null) syncSliceIndex(Number(t.dataset.dim), index);
     });
     wrap.addEventListener('change', (ev) => {
       const t = ev.target as HTMLInputElement | null;
       if (!t || t.dataset == null || t.dataset.dim == null) return;
       // A step taken by hand is the user taking over from playback.
       stopAnimation();
-      syncSliceIndex(Number(t.dataset.dim), t.value);
+      const dim = Number(t.dataset.dim);
+      // A box left empty goes back to the position held.
+      syncSliceIndex(dim, typedIndex(t) ?? sliceState!.sliceIndices[dim]);
       updateFrameLabel();
       requestRender();
     });
@@ -1900,12 +1926,14 @@ function setupSlice() {
     cwrap.addEventListener('input', (ev) => {
       const t = ev.target as HTMLInputElement | null;
       if (!t || t.dataset == null || t.dataset.dim == null) return;
-      syncCompareIndex(Number(t.dataset.dim), t.value);
+      const index = typedIndex(t);
+      if (index !== null) syncCompareIndex(Number(t.dataset.dim), index);
     });
     cwrap.addEventListener('change', (ev) => {
       const t = ev.target as HTMLInputElement | null;
       if (!t || t.dataset == null || t.dataset.dim == null) return;
-      syncCompareIndex(Number(t.dataset.dim), t.value);
+      const dim = Number(t.dataset.dim);
+      syncCompareIndex(dim, typedIndex(t) ?? compareIndices[dim]);
       requestRender();
     });
   }

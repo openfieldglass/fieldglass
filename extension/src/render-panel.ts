@@ -859,10 +859,12 @@ export function composeDefaultPngName(
   return composeExportName(meta, source, "png", slice);
 }
 
-/** The panel's heading: which message or variable is drawn, and in what
- *  units. A GRIB panel reads `Message 0 — Temperature (K)`; a NetCDF or Zarr
- *  panel names its variable alone, `air (degK)`, since "message" is a GRIB
- *  word (#1038). The file or store is named on the line under it.
+/** The panel's heading: which field is drawn, and in what units. A GRIB
+ *  panel reads as the list row does, `Temperature · 1000 hPa (K)`, with the
+ *  message number left to Details (#2422); a message that states no
+ *  parameter is named by its number, `Message 0`. A NetCDF or Zarr panel
+ *  names its variable alone, `air (degK)`, since "message" is a GRIB word
+ *  (#1038). The file or store is named on the line under it.
  *
  *  Exported because the heading has to be rebuilt whenever the drawn field
  *  changes — a NetCDF panel keeps one webview and switches variables inside it
@@ -870,13 +872,13 @@ export function composeDefaultPngName(
  *  it in one place keeps the live update from drifting out of step with the
  *  HTML the panel was first built with. */
 export function composeTitleLine(
-  meta: Pick<PanelField, "index" | "parameter" | "units">,
+  meta: Pick<PanelField, "index" | "parameter" | "units"> & Partial<Pick<PanelField, "level" | "levelType" | "levelLabel">>,
   kind: FieldKind,
 ): string {
   const shownUnits = displayUnits(meta.units);
   const units = shownUnits ? ` (${shownUnits})` : "";
   if (kind === "variable") return (meta.parameter || `Variable ${meta.index}`) + units;
-  return `Message ${meta.index}` + (meta.parameter ? ` — ${meta.parameter}` : "") + units;
+  return [meta.parameter || `Message ${meta.index}`, levelDescription(meta)].filter((s) => !!s).join(" · ") + units;
 }
 
 /** The ensemble member a GRIB message is, as a message list and the panel's
@@ -985,14 +987,25 @@ export function composeSubBase(meta: PanelField, sourceName: string): string {
   return [sourceName, ...fieldPlaceParts(meta)].filter((s) => !!s).join(" · ");
 }
 
+/** A message's level and level type in words, or the level type alone where
+ *  the value says nothing more. */
+export function levelPhrase(m: { level?: string | null; levelType?: string | null }): string | null {
+  return m.level && m.level !== m.levelType
+    ? [m.level, m.levelType].filter((s) => !!s).join(" ")
+    : m.levelType ?? null;
+}
+
+/** A message's level as the heading and the line under it word it: its
+ *  group's words where it has them, else {@link levelPhrase}. */
+function levelDescription(meta: Partial<Pick<PanelField, "level" | "levelType" | "levelLabel">>): string | null {
+  return meta.levelLabel || levelPhrase(meta);
+}
+
 /** {@link composeSubBase}'s parts after the source, the ones it has: the
  *  level, the reference time, the forecast, and the ensemble member or
  *  derived forecast. */
 function fieldPlaceParts(meta: PanelField): string[] {
-  const levelDescription = meta.levelLabel || (meta.level && meta.level !== meta.levelType
-    ? [meta.level, meta.levelType].filter((s) => !!s).join(" ")
-    : meta.levelType);
-  return [levelDescription, meta.referenceTime, meta.forecast, memberLabel(meta), derivedLabel(meta)]
+  return [levelDescription(meta), meta.referenceTime, meta.forecast, memberLabel(meta), derivedLabel(meta)]
     .filter((s): s is string => !!s);
 }
 

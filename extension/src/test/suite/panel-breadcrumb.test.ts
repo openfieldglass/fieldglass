@@ -265,7 +265,7 @@ suite("A panel names its source and uses format-neutral words (#1057)", function
         assert.ok(state.breadcrumb.includes(meta.referenceTime), `${source}: the reference time: ${state.breadcrumb}`);
         assert.ok(!state.breadcrumb.includes(" · "), `${source}: one trail, no notes: ${state.breadcrumb}`);
         assert.strictEqual(panel.title(), `msg 0 ${meta.abbreviation ?? ""}`.trim() + ` · ${source}`);
-        assert.match(state.title, /^Message 0\b/, "the heading keeps GRIB's word");
+        assert.ok(meta.parameter && state.title.startsWith(`${meta.parameter} · `), `the heading names the field: ${state.title}`);
         assertNoToken(state, source);
       } finally {
         panel.dispose();

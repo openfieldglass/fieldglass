@@ -295,8 +295,8 @@ suite("Onboarding (#1069)", function () {
       assert.strictEqual(tab?.viewType, FieldglassEditorProvider.viewType, "opened in Fieldglass's editor");
       const drawn = await panel.waitSent((m: Msg) => m && (m.type === "gridReady" || m.type === "gridError"), 0, "the map");
       assert.strictEqual(drawn.type, "gridReady", `${drawn.error ?? ""}`);
-      // The frame label: the month, then the step of 0–3 (#1041).
-      const first = await waitFor(panel, (s) => /step 0 of 0\u20133\)$/.test(s.animateLabel ?? ""), "the first month");
+      // The frame label: the month, then the step of 4 (#1041).
+      const first = await waitFor(panel, (s) => /step 1 of 4\)$/.test(s.animateLabel ?? ""), "the first month");
       assert.match(first.animateLabel ?? "", /^2023-01/, "January first");
 
       // Probe the middle of the map, the tropical Pacific: the value the
@@ -319,7 +319,7 @@ suite("Onboarding (#1069)", function () {
       assert.strictEqual(await vscode.commands.executeCommand<boolean>("fieldglass.animationForward", { recentMap: true }), true);
       assert.ok(p.panelCommands.active(), "the map is brought forward");
       await panel.waitSent(isType("gridReady"), from, "the next month drawn");
-      const second = await waitFor(panel, (s) => /step 1 of 0\u20133\)$/.test(s.animateLabel ?? ""), "the second month");
+      const second = await waitFor(panel, (s) => /step 2 of 4\)$/.test(s.animateLabel ?? ""), "the second month");
       assert.match(second.animateLabel ?? "", /^2023-04/, "then April");
       from = panel.sent.length;
       await panel.probe(0.5, 0.5);

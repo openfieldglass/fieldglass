@@ -152,7 +152,7 @@ suite("Swapping the image axes (#1387)", function () {
       // still on its way when the axes change.
       for (const [dim, index] of [[0, 3], [1, 2]]) {
         sent = panel.sent.length;
-        await panel.drive([{ selector: `#slice-dims .slice-number[data-dim="${dim}"]`, value: index }]);
+        await panel.drive([{ selector: `#slice-dims .slice-slider[data-dim="${dim}"]`, value: index }]);
         await panel.waitSent(isType("gridReady"), sent, `the map with dimension ${dim} at ${index}`);
       }
 

@@ -1350,7 +1350,10 @@ fn every_wire_type_round_trips_through_json() {
         "AxisValues",
         r#"{"dimension":"time","length":3,"coordinates":[0.0,6.0,12.0],"units":"hours since 2020-01-01","calendar":"noleap","vertical":null,"notDated":null,"calendarNotDated":null,"dates":["2020-01-01T00:00:00","2020-01-01T06:00:00","2020-01-01T12:00:00"]}"#,
     );
-    round_trip::<Vertical>("Vertical", r#"{"positive":"down","logPressure":true}"#);
+    round_trip::<Vertical>(
+        "Vertical",
+        r#"{"positive":"down","logPressure":true,"pascals":true}"#,
+    );
     round_trip::<Positive>("Positive", r#""up""#);
     round_trip::<VectorPairing>("VectorPairing", r#""not_a_pair""#);
     // A field is a message index or a slice (#2201), each in its own form.

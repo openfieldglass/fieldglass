@@ -221,9 +221,9 @@ suite("Views survive a window reload (#1065)", function () {
       await panel.waitSent(isType("gridReady"), 0, "the first render");
       await settle(panel);
       // A held step on each axis besides the map's, and a colormap.
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 1 }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 1 }]);
       await settle(panel);
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="1"]', value: 1 }, { id: "picker-colormap", value: "turbo" }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="1"]', value: 1 }, { id: "picker-colormap", value: "turbo" }]);
       await settle(panel);
       const drawn = picture(panel);
       assert.deepStrictEqual(drawn.slice?.sliceIndices, [1, 1, 0, 0], "the steps were moved");
@@ -345,7 +345,7 @@ suite("Views survive a window reload (#1065)", function () {
     await editor.waitSent(isType("gridReady"), from, "u drawn");
     await settle(editor);
     from = editor.sent.length;
-    await editor.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 1 }]);
+    await editor.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 1 }]);
     await editor.waitSent(isType("gridReady"), from, "the step drawn");
     await settle(editor);
     const drawn = picture(editor);
@@ -711,7 +711,7 @@ suite("Views survive a window reload (#1065)", function () {
     try {
       await panel.waitSent(isType("gridReady"), 0, "the first render");
       await settle(panel);
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 1 }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 1 }]);
       await settle(panel);
       const saved = await panel.saved();
       const sel = recordOf(saved).selection;
@@ -753,7 +753,7 @@ suite("Views survive a window reload (#1065)", function () {
     await editor.waitSent(isType("gridReady"), from, "u drawn");
     await settle(editor);
     from = editor.sent.length;
-    await editor.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 1 }]);
+    await editor.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 1 }]);
     await editor.waitSent(isType("gridReady"), from, "the second time drawn");
     await settle(editor);
     const saved = await editor.saved();
@@ -770,7 +770,7 @@ suite("Views survive a window reload (#1065)", function () {
     /** Step `panel`'s time to its second and change its colormap. */
     async function moveOn(panel: RealPanel): Promise<void> {
       await settle(panel);
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 1 }, { id: "picker-colormap", value: "turbo" }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 1 }, { id: "picker-colormap", value: "turbo" }]);
       await settle(panel);
     }
 

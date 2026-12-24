@@ -141,7 +141,7 @@ suite("A CF time under a second apart reads with its fraction (#1481)", function
       await panel.waitSent((m: Msg) => m && m.type === "axisResult" && m.dim === 0, 0, "the time axis's values");
       const step = async (index: number): Promise<PageState> => {
         const from = panel.sent.length;
-        await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: index }]);
+        await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: index }]);
         await panel.waitSent((m: Msg) => m && m.type === "gridReady", from, `the render at time ${index}`);
         return panel.drive([]);
       };
@@ -155,7 +155,7 @@ suite("A CF time under a second apart reads with its fraction (#1481)", function
       const three = await step(3);
       assert.ok(three.breadcrumb.endsWith(" › time 1970-01-01 00:00:01.5"), three.breadcrumb);
       const animate = await panel.drive([{ id: "animate-dim", value: 0 }]);
-      assert.strictEqual(animate.animateLabel, "1970-01-01 00:00:01.5 (step 3 of 0–3)");
+      assert.strictEqual(animate.animateLabel, "1970-01-01 00:00:01.5 (step 4 of 4)");
     } finally {
       panel.dispose();
       editor.close();

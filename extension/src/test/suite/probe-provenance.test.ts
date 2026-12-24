@@ -152,7 +152,7 @@ suite("Every probe readout says how its value was obtained (#1973)", function ()
     await onNetcdf(maskedFile(), async (panel) => {
       // The second time, whose column 0 is missing.
       let from = panel.sent.length;
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 1 }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 1 }]);
       await panel.waitSent((m) => m.type === "gridReady" && m.slice?.sliceIndices?.[0] === 1, from, "the second time");
       const masked = await click(panel, 0.5, 0.05);
       assert.strictEqual(masked.result.gridI, 0, JSON.stringify(masked.result));
@@ -163,11 +163,11 @@ suite("Every probe readout says how its value was obtained (#1973)", function ()
       // A − B with A at the first time, which has every value, and B at the
       // second.
       from = panel.sent.length;
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 0 }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 0 }]);
       await panel.waitSent((m) => m.type === "gridReady" && m.slice?.sliceIndices?.[0] === 0, from, "the first time");
       await panel.drive([
         { id: "compare-op", value: "a_minus_b" },
-        { selector: '#compare-dims .slice-number[data-dim="0"]', value: 1 },
+        { selector: '#compare-dims .slice-slider[data-dim="0"]', value: 1 },
       ]);
       await waitUntil(() => {
         const drew = panel.sent.filter(isType("gridReady"));

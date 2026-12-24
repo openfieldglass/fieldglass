@@ -5232,6 +5232,14 @@ export interface Vertical {
    * drawn linear, like the depth it stands for.
    */
   logPressure: boolean;
+  /**
+   * Whether this is an air pressure stated in pascals: `units` is
+   * `Pa` with no `standard_name` naming another quantity, or
+   * `standard_name` is `air_pressure` and `units` is `Pa`, `pascal`
+   * or `pascals`. A host may show such a coordinate in hectopascals.
+   * The coordinates and `units` beside it are as the file states them.
+   */
+  pascals: boolean;
 }
 
 /**
