@@ -33,6 +33,7 @@ use crate::spectral::{
 use fieldglass_core::bytes::{
     ByteRange, ByteSource, FileCursor, find_forward, read_at, read_exact, read_head,
 };
+use fieldglass_core::error::counted;
 use fieldglass_core::sht::SpectralTruncation;
 use fieldglass_core::{
     FieldglassError, FieldglassErrorLocation, Finding, GlobalGrid, GridGeometry, ReaderAction,
@@ -2565,8 +2566,9 @@ fn budget_finding(
              validation of this file has (64 for each byte of the file, and at least \
              {MAX_GRID_POINTS}). A field counts at its points, or, when it is checked \
              without its values, at what that check reads instead: its groups in complex \
-             packing, and nothing when it is constant; never at fewer than the rows of its \
-             grid's list. The values of this field and of the {after} {fields} after it \
+             packing, and nothing when it is constant. One that reuses an earlier field's \
+             bit map (§6 indicator 254) counts at its points either way, and no field counts \
+             at fewer than the rows of its grid's list. The values of this field and of the {after} {fields} after it \
              are not decoded; every message's sections were read and checked before any \
              field was decoded"
         ),
@@ -2738,9 +2740,18 @@ fn outside(from: u64, to: u64) -> Finding {
         ReaderAction::Ignored,
         FieldglassErrorLocation::default().at_offset(from),
         format!(
-            "{} bytes from byte {from} are not part of an edition-2 GRIB message and were not \
-             read",
-            to - from
+            "{counted_a} from byte {from} {verb_a} of an edition-2 GRIB message and {verb_b}",
+            counted_a = counted(to - from, "byte"),
+            verb_a = if to - from == 1 {
+                "is not part"
+            } else {
+                "are not part"
+            },
+            verb_b = if to - from == 1 {
+                "was not read"
+            } else {
+                "were not read"
+            }
         ),
     )
     .with_byte_length(to - from)
@@ -2873,10 +2884,11 @@ fn read_sections<S: ByteSource + ?Sized>(
         let room = if is.total_length == framing {
             "Section 0 and Section 8 alone, which leaves no room for Section 1".to_string()
         } else {
+            let left = is.total_length - framing;
+            let octets = if left == 1 { "octet" } else { "octets" };
             format!(
-                "which leaves {} octets between Section 0 and Section 8, no room for \
-                 Section 1's {SECTION_HEADER_LEN}-octet header",
-                is.total_length - framing
+                "which leaves {left} {octets} between Section 0 and Section 8, no room for \
+                 Section 1's {SECTION_HEADER_LEN}-octet header"
             )
         };
         return Err(FieldglassError::Parse(format!(
@@ -3417,9 +3429,9 @@ fn read_field<S: ByteSource + ?Sized>(
                 ReaderAction::ReadAsWritten,
                 FieldglassErrorLocation::section(DS_SECTION_NUMBER, ds_offset),
                 format!(
-                    "section 7 states {ds_len} octets, which run {} octets into section 8's \
+                    "section 7 states {ds_len} octets, which run {counted_a} into section 8's \
                      7777; the data are read as section 7 states",
-                    ds_end - end_section
+                    counted_a = counted(ds_end - end_section, "octet")
                 ),
             )
             .with_byte_length(4)
@@ -3712,6 +3724,19 @@ mod budget_tests {
         assert_eq!(reader.message_count(), 6);
         assert!(!reader.messages[0].reuses_a_bitmap());
         assert!(reader.messages[1].reuses_a_bitmap());
+        let found = Grib2Reader::validate_within(reused.clone(), 1000).expect("in memory");
+        assert_eq!(
+            found[0].message(),
+            "validation stopped decoding values at this field: the fields before it count \
+             992 and it counts 496 more, past the budget of 1000 one validation of this \
+             file has (64 for each byte of the file, and at least 67108864). A field counts \
+             at its points, or, when it is checked without its values, at what that check \
+             reads instead: its groups in complex packing, and nothing when it is constant. \
+             One that reuses an earlier field's bit map (§6 indicator 254) counts at its \
+             points either way, and no field counts at fewer than the rows of its grid's \
+             list. The values of this field and of the 2 fields after it are not decoded; \
+             every message's sections were read and checked before any field was decoded"
+        );
         assert_eq!(stopped(reused), [Some(3)]);
         assert_eq!(stopped(bitmapped_constant_fields(6, true)), []);
     }

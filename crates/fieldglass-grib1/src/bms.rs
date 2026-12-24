@@ -1,5 +1,6 @@
 use fieldglass_core::FieldglassError;
 use fieldglass_core::bitmap::{bitmap_bit_len, unpack_bitmap};
+use fieldglass_core::error::counted;
 
 /// Parsed Bit Map Section. The bitmap has one boolean per grid point in
 /// scan order: `true` means the corresponding value is present in the BDS,
@@ -23,8 +24,8 @@ pub(crate) struct Bitmap {
 pub(crate) fn parse_bitmap(bytes: &[u8], expected_count: usize) -> Result<Bitmap, FieldglassError> {
     if bytes.len() < 6 {
         return Err(FieldglassError::Parse(format!(
-            "BMS too short for header: {} bytes",
-            bytes.len()
+            "BMS too short for header: {counted_a}",
+            counted_a = counted(bytes.len(), "byte")
         )));
     }
 
@@ -60,8 +61,8 @@ pub(crate) fn parse_bitmap(bytes: &[u8], expected_count: usize) -> Result<Bitmap
     // `bitmap_bit_len` is proved to return `None` there instead.
     let total_bits = bitmap_bit_len(bitmap_bytes.len(), unused_trailing).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "BMS unused_trailing {unused_trailing} exceeds bitmap body of {} bytes",
-            bitmap_bytes.len()
+            "BMS unused_trailing {unused_trailing} exceeds bitmap body of {counted_a}",
+            counted_a = counted(bitmap_bytes.len(), "byte")
         ))
     })?;
     // One bit per grid point (Section 3, octet 7 onwards: "contiguous bits with
@@ -76,8 +77,8 @@ pub(crate) fn parse_bitmap(bytes: &[u8], expected_count: usize) -> Result<Bitmap
     // `total_bits` is at most the body's bit length, so this is `Some`.
     let bits = unpack_bitmap(bitmap_bytes, expected_count).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "BMS body of {} bytes is short of {expected_count} bits",
-            bitmap_bytes.len()
+            "BMS body of {counted_a} is short of {expected_count} bits",
+            counted_a = counted(bitmap_bytes.len(), "byte")
         ))
     })?;
 

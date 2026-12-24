@@ -571,6 +571,15 @@ pub fn printable_bytes(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// `count` of `noun`, with an `s` unless the count is 1, for a message:
+/// "1 byte", "0 bytes", "2 octets". The readers' wording, not an API to build
+/// on.
+#[doc(hidden)]
+pub fn counted<N: std::fmt::Display + PartialEq + From<u8>>(count: N, noun: &str) -> String {
+    let s = if count == N::from(1) { "" } else { "s" };
+    format!("{count} {noun}{s}")
+}
+
 /// Quote a name from a file or a request for an error message: wrapped in
 /// `"`, with only what would break the quoting or hide in it escaped.
 ///
@@ -1109,6 +1118,16 @@ pub fn capped(findings: Vec<Finding>) -> Vec<Finding> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn counted_is_singular_at_one_only() {
+        assert_eq!(super::counted(0usize, "byte"), "0 bytes");
+        assert_eq!(super::counted(1u64, "octet"), "1 octet");
+        assert_eq!(
+            super::counted(2u32, "compressed byte"),
+            "2 compressed bytes"
+        );
+    }
+
     use super::*;
 
     static OUTER: Rule = Rule::new("test.outer", "The outer rule", &[]);

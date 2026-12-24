@@ -23,6 +23,7 @@
 //! format is unchanged across c-blosc 1.x; `versionlz` is 1 throughout.
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 
 /// Distances up to this are spelled in the token plus one byte; past it the
 /// far-distance escape carries two more (`MAX_DISTANCE` in `blosclz.c`).
@@ -60,7 +61,8 @@ pub(crate) fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>, Field
             Ok(Vec::new())
         } else {
             Err(FieldglassError::Parse(format!(
-                "empty blosclz stream cannot decode to {expected} bytes"
+                "empty blosclz stream cannot decode to {counted_a}",
+                counted_a = counted(expected, "byte")
             )))
         };
     }
@@ -82,9 +84,10 @@ pub(crate) fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>, Field
                 .filter(|&e| e <= input.len())
                 .ok_or_else(|| {
                     FieldglassError::Parse(format!(
-                        "blosclz literal run of {len} bytes at {pos} runs past the \
+                        "blosclz literal run of {counted_a} at {pos} runs past the \
                          {}-byte stream",
-                        input.len()
+                        input.len(),
+                        counted_a = counted(len, "byte")
                     ))
                 })?;
             if out.len() + len > expected {
@@ -114,8 +117,8 @@ pub(crate) fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>, Field
             if distance > out.len() {
                 return Err(FieldglassError::Parse(format!(
                     "blosclz match distance {distance} reaches before the start of the \
-                     {} bytes decoded so far",
-                    out.len()
+                     {counted_a} decoded so far",
+                    counted_a = counted(out.len(), "byte")
                 )));
             }
             if out.len() + length > expected {
@@ -140,8 +143,8 @@ pub(crate) fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>, Field
 
     if out.len() != expected {
         return Err(FieldglassError::Parse(format!(
-            "blosclz stream decoded to {} bytes, not the {expected} the container declares",
-            out.len()
+            "blosclz stream decoded to {counted_a}, not the {expected} the container declares",
+            counted_a = counted(out.len(), "byte")
         )));
     }
     Ok(out)
@@ -177,8 +180,9 @@ fn read_byte(input: &[u8], pos: &mut usize, what: &str) -> Result<u8, Fieldglass
 
 fn too_long(would_be: usize, expected: usize) -> FieldglassError {
     FieldglassError::Parse(format!(
-        "blosclz stream decodes to at least {would_be} bytes, past the {expected} the \
-         container declares"
+        "blosclz stream decodes to at least {counted_a}, past the {expected} the \
+         container declares",
+        counted_a = counted(would_be, "byte")
     ))
 }
 

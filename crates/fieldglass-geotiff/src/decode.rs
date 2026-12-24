@@ -20,6 +20,7 @@
 //! 4. Lay them out band by band, row by row, and cut away the padding of a
 //!    tile that runs past the image's edge.
 
+use fieldglass_core::error::counted;
 use std::ops::Range;
 
 use fieldglass_core::array::{ArrayError, ChunkGrid, copy_block, field_element_count};
@@ -528,8 +529,9 @@ impl Plan {
         if self.codec == Codec::None {
             if range.len < at.needed as u64 {
                 return Err(malformed(format!(
-                    "uncompressed block {index} is {} bytes, short of the {} its rows take",
-                    range.len, at.needed
+                    "uncompressed block {index} is {counted_a}, short of the {} its rows take",
+                    at.needed,
+                    counted_a = counted(range.len, "byte")
                 )));
             }
             return Ok(ByteRange::new(range.start, at.needed as u64));
@@ -566,9 +568,9 @@ impl Plan {
                 .get(..at.needed)
                 .ok_or_else(|| {
                     malformed(format!(
-                        "uncompressed block {index} is {} bytes, short of the {} its rows take",
-                        stored.len(),
-                        at.needed
+                        "uncompressed block {index} is {counted_a}, short of the {} its rows take",
+                        at.needed,
+                        counted_a = counted(stored.len(), "byte")
                     ))
                 })?
                 .to_vec()
@@ -577,10 +579,10 @@ impl Plan {
                 codec::decompress(self.codec, stored, self.full).map_err(|e| in_block(e, index))?;
             if out.len() < at.needed {
                 return Err(malformed(format!(
-                    "{} block {index} decodes to {} bytes, short of the {} it holds",
+                    "{} block {index} decodes to {counted_a}, short of the {} it holds",
                     self.codec.name(),
-                    out.len(),
-                    at.needed
+                    at.needed,
+                    counted_a = counted(out.len(), "byte")
                 )));
             }
             out.truncate(at.needed);

@@ -19,6 +19,7 @@ use crate::drs::{
 };
 use crate::section::{SECTION_HEADER_LEN, SectionHeader};
 use fieldglass_core::bitmap::count_present;
+use fieldglass_core::error::counted;
 use fieldglass_core::unpacking::{Scaling, decimal_factor, unpack_simple};
 use fieldglass_core::{
     FieldglassError, StoredRuns,
@@ -654,9 +655,9 @@ fn check_complex_groups(
         ds_payload.get(data_at..),
     ) else {
         return Err(FieldglassError::Parse(format!(
-            "complex packing: §7 holds {} bytes, but the descriptors of {num_groups} groups \
+            "complex packing: §7 holds {counted_a}, but the descriptors of {num_groups} groups \
              end at byte {data_at}",
-            ds_payload.len()
+            counted_a = counted(ds_payload.len(), "byte")
         ))
         .citing(&crate::rules::DATA_VALUES));
     };
@@ -1018,9 +1019,10 @@ fn decode_png_packing(
     // overflow: present_count is capped upstream and bytes_per_value ≤ 4.)
     if data.len() != present_count * bytes_per_value {
         return Err(FieldglassError::Parse(format!(
-            "PNG packing: decoded {} bytes for {present_count} values at {bytes_per_value} \
-             bytes each",
-            data.len()
+            "PNG packing: decoded {counted_a} for {present_count} values at {counted_b} \
+              each",
+            counted_a = counted(data.len(), "byte"),
+            counted_b = counted(bytes_per_value, "byte")
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
@@ -1056,10 +1058,7 @@ fn decode_png_packing(
 fn check_png_buffer(buf_size: usize, ds_len: usize) -> Result<(), FieldglassError> {
     let most = output_limits::inflate_bound(ds_len);
     if buf_size > most {
-        return Err(FieldglassError::Parse(format!(
-            "PNG packing: the image needs {buf_size} decoded bytes but §7 holds {ds_len} \
-             bytes, which inflate to at most {most}"
-        ))
+        return Err(FieldglassError::Parse(format!("PNG packing: the image needs {buf_size} decoded bytes but §7 holds {counted_a}, which {verb_a} at most {most}", counted_a = counted(ds_len, "byte"), verb_a = if ds_len == 1 { "inflates to" } else { "inflate to" }))
         .citing(&crate::rules::DATA_VALUES));
     }
     Ok(())
@@ -1157,9 +1156,14 @@ fn decode_ccsds_packing(
     let most = params.max_samples(ds_payload.len());
     if present_count > most {
         return Err(FieldglassError::Parse(format!(
-            "CCSDS packing: §7 holds {} bytes, which code at most {most} values, \
+            "CCSDS packing: §7 holds {counted_a}, {verb_a} most {most} values, \
              but {present_count} are present",
-            ds_payload.len()
+            counted_a = counted(ds_payload.len(), "byte"),
+            verb_a = if ds_payload.len() == 1 {
+                "which codes at"
+            } else {
+                "which code at"
+            }
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
@@ -1804,13 +1808,20 @@ pub(crate) fn jpeg2000_prefix_level(
     }
     let too_short = |what: &str| {
         FieldglassError::UnsupportedSection(format!(
-            "JPEG 2000 packing: the {} bytes of §7 present {what}, so no resolution can be \
-             decoded from them yet",
-            ds_prefix.len()
+            "JPEG 2000 packing: the {counted_a} of §7 present {what}, so no resolution can be \
+             decoded from {them} yet",
+            counted_a = counted(ds_prefix.len(), "byte"),
+            them = if ds_prefix.len() == 1 { "it" } else { "them" }
         ))
     };
     if ds_prefix.len() < 2 {
-        return Err(too_short("do not reach the codestream's SOC marker"));
+        // Of the three, only this one can be said of 1 byte.
+        let reach = if ds_prefix.len() == 1 {
+            "does not reach"
+        } else {
+            "do not reach"
+        };
+        return Err(too_short(&format!("{reach} the codestream's SOC marker")));
     }
     check_starts_with_soc(ds_prefix).map_err(FieldglassError::Parse)?;
     check_not_htj2k(ds_prefix).map_err(FieldglassError::Parse)?;
@@ -2364,9 +2375,9 @@ fn check_second_order_groups(
         ds_payload.get(data_at..),
     ) else {
         return Err(FieldglassError::Parse(format!(
-            "second-order packing: §7 holds {} bytes, but the descriptors of {num_groups} \
+            "second-order packing: §7 holds {counted_a}, but the descriptors of {num_groups} \
              groups end at byte {data_at}",
-            ds_payload.len()
+            counted_a = counted(ds_payload.len(), "byte")
         )));
     };
 
