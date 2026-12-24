@@ -472,9 +472,9 @@ impl<S: ByteSource> ObjectSource for ZipObjects<S> {
                 ),
             )
             .with_object(name.as_str())
-            .with_found(crate::rules::bare_text(&raw))
+            .with_found(fieldglass_core::bare_text(&raw))
             .with_expected("/")
-            .with_used(crate::rules::bare_text(&stored)),
+            .with_used(fieldglass_core::bare_text(&stored)),
         ]
     }
 

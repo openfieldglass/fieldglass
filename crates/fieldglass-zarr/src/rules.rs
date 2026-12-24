@@ -278,17 +278,6 @@ pub(crate) fn read_as_group(key: &str, node_type: Option<&Value>) -> Finding {
     finding
 }
 
-/// Text from a file as a finding's `found` or `used` gives it (#2408):
-/// without quotes, escaped as [`quoted`] escapes it so a control or
-/// invisible character shows, and an empty text as `an empty string`.
-pub(crate) fn bare_text(text: &str) -> String {
-    if text.is_empty() {
-        return "an empty string".to_string();
-    }
-    let q = quoted(text);
-    q[1..q.len() - 1].to_string()
-}
-
 /// A JSON value as a finding's `found` gives it (#2408): a string without
 /// its quotes, escaped as [`quoted`] escapes it so a control or invisible
 /// character shows, and an empty one as `an empty string`; a number, `true`,
@@ -296,7 +285,7 @@ pub(crate) fn bare_text(text: &str) -> String {
 /// holds no one value, by its kind.
 pub(crate) fn bare(value: &Value) -> String {
     match value {
-        Value::String(s) => bare_text(s),
+        Value::String(s) => fieldglass_core::bare_text(s),
         Value::Array(_) => "a list".to_string(),
         Value::Object(_) => "an object".to_string(),
         scalar => scalar.to_string(),

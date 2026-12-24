@@ -645,9 +645,32 @@ pub fn counted<N: std::fmt::Display + PartialEq + From<u8>>(count: N, noun: &str
 /// not a format to parse back.
 #[must_use]
 pub fn quoted(name: &str) -> String {
-    use std::fmt::Write as _;
     let mut out = String::with_capacity(name.len() + 2);
     out.push('"');
+    escape_into(&mut out, name);
+    out.push('"');
+    out
+}
+
+/// Text from a file as a finding's `found` or `used` gives it (#2408): what
+/// [`quoted`] writes between its quotes, so a control or invisible character
+/// shows as it does there, and an empty text as `an empty string`.
+///
+/// For format crates building a [`Finding`]; not advertised API.
+#[doc(hidden)]
+#[must_use]
+pub fn bare_text(text: &str) -> String {
+    if text.is_empty() {
+        return "an empty string".to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    escape_into(&mut out, text);
+    out
+}
+
+/// [`quoted`]'s escaping of `name`, without the quotes, onto `out`.
+fn escape_into(out: &mut String, name: &str) {
+    use std::fmt::Write as _;
     for (at, c) in name.chars().enumerate() {
         match c {
             // `escape_debug` escapes the grapheme-extending (combining) marks,
@@ -673,8 +696,6 @@ pub fn quoted(name: &str) -> String {
             c => out.push(c),
         }
     }
-    out.push('"');
-    out
 }
 
 /// A private-use character: the writer's own, drawn as the font draws it.
@@ -1267,6 +1288,24 @@ mod tests {
         );
         // An emoji keeps its variation selector.
         assert_eq!(quoted("\u{2764}\u{fe0f}"), "\"\u{2764}\u{fe0f}\"");
+    }
+
+    #[test]
+    fn bare_text_is_what_quoted_writes_between_its_quotes() {
+        for text in [
+            "table",
+            "a\nb",
+            "a\u{200b}b",
+            "t\\0",
+            "say \"hi\"",
+            "\u{301}e",
+            "\0\x07",
+        ] {
+            let q = quoted(text);
+            assert_eq!(bare_text(text), q[1..q.len() - 1], "{text:?}");
+        }
+        assert_eq!(bare_text("-9999\x07"), "-9999\\u{7}");
+        assert_eq!(bare_text(""), "an empty string");
     }
 
     #[test]

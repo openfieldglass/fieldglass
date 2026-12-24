@@ -1089,7 +1089,7 @@ fn v3_consolidated_entries(root: &Value, found: &mut Found) -> Option<BTreeMap<S
         let bare = path.trim_start_matches('/');
         let quiet = |what: String| {
             crate::rules::finding(&KEY_PATH, ReaderAction::Ignored, path, what)
-                .with_found(crate::rules::bare_text(path))
+                .with_found(fieldglass_core::bare_text(path))
         };
         if bare.is_empty() {
             found.push(quiet(format!(
@@ -1156,8 +1156,8 @@ fn key_renamed(from: &str, key: &str, used: &str, fault: &str) -> fieldglass_cor
             used = quoted(used),
         ),
     )
-    .with_found(crate::rules::bare_text(key))
-    .with_used(crate::rules::bare_text(used))
+    .with_found(fieldglass_core::bare_text(key))
+    .with_used(fieldglass_core::bare_text(used))
 }
 
 /// The `from` key `key`, ignored because `used`, which it would be read as,
@@ -1174,7 +1174,7 @@ fn key_taken(from: &str, key: &str, used: &str) -> fieldglass_core::Finding {
             used = quoted(used)
         ),
     )
-    .with_found(crate::rules::bare_text(key))
+    .with_found(fieldglass_core::bare_text(key))
 }
 
 /// A repair in `found` for each of `files` under `prefix`, when the node
@@ -1715,7 +1715,7 @@ fn v2_consolidated_entries(
                         key = quoted(&key)
                     ),
                 )
-                .with_found(crate::rules::bare_text(&key)),
+                .with_found(fieldglass_core::bare_text(&key)),
             );
             continue;
         }

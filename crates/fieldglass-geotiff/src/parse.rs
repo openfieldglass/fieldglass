@@ -1369,7 +1369,7 @@ fn build_ifd<S: ByteSource + ?Sized>(
                 ),
             )
             .values(
-                ifd.gdal_nodata().unwrap_or_default(),
+                fieldglass_core::bare_text(ifd.gdal_nodata().unwrap_or_default()),
                 format!("{} and {}", rounded.to_f64(), truncated.to_f64()),
             ),
         );
@@ -1398,7 +1398,7 @@ fn build_ifd<S: ByteSource + ?Sized>(
                         tag::GDAL_NODATA,
                     ),
                 )
-                .values(text, half),
+                .values(fieldglass_core::bare_text(text), half),
             );
         }
     }

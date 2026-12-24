@@ -716,6 +716,39 @@ fn a_tag_the_image_can_do_without_of_the_wrong_type_is_ignored_and_listed() {
     );
 }
 
+/// A no-data text's control character shows escaped in the finding's
+/// `found`, as every finding gives text from a file (#2408).
+#[test]
+fn a_no_data_texts_control_character_is_escaped_in_found() {
+    let spec = CLASSIC_BE;
+    let mut entries = strip_image(spec, 4, 2, 8);
+    entries.push(e(258, SHORT, &[8])); // BitsPerSample: a Byte band
+    entries.push(text(42113, "1.5\x07"));
+    let tiff = read(&build(spec, &[entries]).bytes);
+    let repair = tiff
+        .problems()
+        .iter()
+        .find(|p| p.tag() == Some(42113))
+        .expect("the fraction is repaired");
+    assert_eq!(repair.action(), Action::TagRepaired);
+    let finding = repair.finding();
+    assert_eq!(finding.found(), Some("1.5\\u{7}"));
+    assert_eq!(finding.used(), Some("2 and 1"));
+
+    // A half-precision band's no-data that no half equals.
+    let mut entries = strip_image(spec, 4, 2, 16);
+    entries.push(e(258, SHORT, &[16]));
+    entries.push(e(339, SHORT, &[3])); // SampleFormat: floating point
+    entries.push(text(42113, "-9999\t"));
+    let tiff = read(&build(spec, &[entries]).bytes);
+    let repair = tiff
+        .problems()
+        .iter()
+        .find(|p| p.tag() == Some(42113))
+        .expect("the nearest half is masked");
+    assert_eq!(repair.finding().found(), Some("-9999\\t"));
+}
+
 #[test]
 fn a_tag_the_image_needs_of_the_wrong_type_is_still_refused() {
     let spec = CLASSIC_LE;
