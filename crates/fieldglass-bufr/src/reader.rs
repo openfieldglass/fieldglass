@@ -1342,7 +1342,8 @@ fn section_length<S: ByteSource + ?Sized>(
         )))
     } else if len > left {
         Err(Refusal::malformed(format!(
-            "section {number} states a length of {len} bytes, and only {left} are left in the message"
+            "section {number} states a length of {len} bytes, and only {left} {} left in the message",
+            if left == 1 { "is" } else { "are" }
         )))
     } else {
         Ok(len)

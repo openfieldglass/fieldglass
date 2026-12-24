@@ -19,6 +19,7 @@
 //! whether a `PL` list is ECMWF's octahedral layout, whose rows grow by four
 //! points each step away from the pole, rather than the classic one.
 
+use crate::error::counted;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
@@ -665,10 +666,11 @@ fn node_run(p: &GaussianParams, nodes: &[f64]) -> Result<Vec<f64>, String> {
     let Some((k, _)) = nearest else {
         return Err(format!(
             "its first latitude {}° is not one of the {} Gaussian latitudes of an N{n} grid, \
-             so its {} rows have no latitude to sit on",
+             so its {} {} no latitude to sit on",
             p.lat_first,
             nodes.len(),
-            p.nj
+            counted(p.nj, "row"),
+            if p.nj == 1 { "has" } else { "have" }
         ));
     };
     let end = k.saturating_add(p.nj as usize);
@@ -685,9 +687,12 @@ fn node_run(p: &GaussianParams, nodes: &[f64]) -> Result<Vec<f64>, String> {
     let last = run[run.len() - 1];
     if (last - p.lat_last).abs() > NODE_MATCH_EPS {
         return Err(format!(
-            "its {} rows from the first latitude {}° end at {last}°, not at its last latitude \
+            "its {} from the first latitude {}° {} at {last}°, not at its last latitude \
              {}° (an N{n} grid)",
-            p.nj, p.lat_first, p.lat_last
+            counted(p.nj, "row"),
+            p.lat_first,
+            if p.nj == 1 { "ends" } else { "end" },
+            p.lat_last
         ));
     }
     Ok(run)

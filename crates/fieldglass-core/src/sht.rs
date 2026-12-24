@@ -98,6 +98,7 @@
 // per edition, T2500, and the T3000 `long double` point sum).
 
 use crate::error::FieldglassError;
+use crate::error::counted;
 use crate::global_grid::{GlobalGrid, SYNTHESIS_NI, SYNTHESIS_NJ};
 
 /// Upper bound on the truncation `T` any spectral decode or synthesis will
@@ -896,8 +897,8 @@ fn check_coefficients(coefficients: &[f64], truncation: u32) -> Result<(), Field
     let expected = coefficient_count(truncation)?;
     if coefficients.len() != expected {
         return Err(FieldglassError::Parse(format!(
-            "spectral synthesis: got {} coefficient values, expected (T+1)(T+2) = {expected} for T={truncation}",
-            coefficients.len()
+            "spectral synthesis: got {}, expected (T+1)(T+2) = {expected} for T={truncation}",
+            counted(coefficients.len(), "coefficient value")
         )));
     }
     Ok(())

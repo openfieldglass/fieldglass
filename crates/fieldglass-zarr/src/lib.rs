@@ -90,6 +90,8 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "codecs")]
+use fieldglass_core::error::counted;
 // Two modules other workspace crates reach, so `pub`, but hidden from the
 // docs and not part of this crate's API: a release may change or remove them
 // (#2085). `fieldglass-fetchplan`'s kerchunk reader decodes inline `base64:`
@@ -494,8 +496,10 @@ impl ChunkDecoder {
         if decoded.shape() != (rows, columns) {
             let (r, c) = decoded.shape();
             let said = FieldglassError::Parse(format!(
-                "the GRIB message is a grid of {r} rows by {c} columns, and the chunk's shape \
+                "the GRIB message is a grid of {} by {}, and the chunk's shape \
                  {:?} is {rows} by {columns}",
+                counted(r, "row"),
+                counted(c, "column"),
                 self.chunk_shape
             ));
             return Err(crate::grib::in_chunk(said, key, origin()));
@@ -503,8 +507,10 @@ impl ChunkDecoder {
         let values = decoded.into_values();
         if Some(values.len()) != rows.checked_mul(columns) {
             let said = FieldglassError::Parse(format!(
-                "the GRIB decoder gave {} numbers for a grid of {rows} rows by {columns} columns",
-                values.len()
+                "the GRIB decoder gave {} for a grid of {} by {}",
+                counted(values.len(), "number"),
+                counted(rows, "row"),
+                counted(columns, "column")
             ));
             return Err(crate::grib::in_chunk(said, key, origin()));
         }

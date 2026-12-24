@@ -9,6 +9,7 @@
 // eslint-plugin-security's object-injection rule is off for the file.
 /* eslint-disable security/detect-object-injection */
 
+import { counted } from "../../counted";
 import { readPageData } from "../page-data";
 import { Channels, firstId } from "./channels";
 import {
@@ -5390,7 +5391,7 @@ function drawLine(line: LineResult|null, markIndex: number | null, emptyText: st
   // "across" as the axis picker's label has it.
   caption.textContent = keepDot(lead + (line.variable || 'Values') + ' across ' + along + ' · ' +
     range + units +
-    ' · ' + present.length + ' of ' + n + ' points');
+    ' · ' + present.length + ' of ' + counted(n, 'point'));
 }
 
 // Stroke the projected runs onto the overlay canvas. The overlay's

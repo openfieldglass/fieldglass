@@ -6,6 +6,7 @@
 //! and `X` the packed integer. `bits_per_value == 0` is the constant-field
 //! special case: every present point equals `R / 10^D`.
 
+use fieldglass_core::error::counted;
 use fieldglass_core::unpacking::unpack_simple;
 use fieldglass_core::{FieldglassError, StoredRuns};
 
@@ -59,7 +60,9 @@ impl Grib1Packing for SimplePacking {
         let present = present_count(bitmap, expected_count)?;
         if stored_count < present {
             return Err(FieldglassError::Parse(format!(
-                "BDS holds {stored_count} values but {present} are required"
+                "BDS holds {} but {present} {} required",
+                counted(stored_count, "value"),
+                if present == 1 { "is" } else { "are" }
             )));
         }
 

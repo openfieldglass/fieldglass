@@ -873,6 +873,31 @@ fn open_and_validate_name_why_detection_found_no_container() {
     }
 }
 
+/// One stray byte before a message, and one before a section 0 that opens no
+/// message: the noun and verb are singular (#2366).
+#[test]
+fn one_stray_byte_is_named_in_the_singular() {
+    let bytes = [&b"x"[..], GRIB2].concat();
+    opened(
+        &bytes,
+        SourceFormat::Grib2,
+        0,
+        1,
+        "the 1 byte before the GRIB edition 2 message at byte 1 is not bulletin framing as \
+         WMO-No. 386 gives it, and was skipped to read the message",
+    );
+    let cut = [&b"x"[..], &GRIB2[..GRIB2.len() - 1]].concat();
+    let found = fieldglass::validate_grib2(cut).expect("in memory");
+    assert!(
+        found[0].message().starts_with(
+            "the 1 byte before the GRIB edition 2 section 0 at byte 1 opens no message, so a \
+             session refuses the file: "
+        ),
+        "{}",
+        found[0].message()
+    );
+}
+
 /// A refusal explains bulletin framing only for bytes that start like a
 /// bulletin or hold a section 0 the search passed over, and names a classic
 /// NetCDF version no reader has (#2384).

@@ -13,6 +13,7 @@
 
 use fieldglass_core::RowOrder;
 use fieldglass_core::colormap::Palette;
+use fieldglass_core::error::counted;
 use fieldglass_core::projection::{GridGeometry, LatLonParams, enclosing_lon_arc};
 use fieldglass_core::{ProjectedPolylines, Scan};
 
@@ -326,10 +327,11 @@ fn same_length(lat: &[f64], lon: &[f64], values: usize) -> Result<(), Error> {
         Ok(())
     } else {
         Err(Error::invalid_option(format!(
-            "points need one latitude, longitude and value each: {} latitudes, {} longitudes \
-             and {values} values were given",
-            lat.len(),
-            lon.len()
+            "points need one latitude, longitude and value each: {}, {} and {} {} given",
+            counted(lat.len(), "latitude"),
+            counted(lon.len(), "longitude"),
+            counted(values, "value"),
+            if values == 1 { "was" } else { "were" }
         )))
     }
 }

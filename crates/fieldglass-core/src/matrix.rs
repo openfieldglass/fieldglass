@@ -25,6 +25,7 @@
 //! secondary bitmaps can't be used as written: eccodes divides by zero and
 //! crashes on the GRIB2 form.
 
+use crate::error::counted;
 use std::borrow::Cow;
 
 use crate::array::MAX_FIELD_POINTS;
@@ -51,8 +52,9 @@ pub fn matrix_cell_count(expected_count: usize, datum: usize) -> Result<usize, F
         .filter(|&n| n <= MAX_FIELD_POINTS)
         .ok_or_else(|| {
             FieldglassError::Parse(format!(
-                "matrix-of-values: {expected_count} grid points × {datum} cells (NR·NC) \
-                 exceeds the {MAX_FIELD_POINTS}-cell cap"
+                "matrix-of-values: {} × {} (NR·NC) exceeds the {MAX_FIELD_POINTS}-cell cap",
+                counted(expected_count, "grid point"),
+                counted(datum, "cell")
             ))
         })
 }
@@ -89,8 +91,9 @@ pub fn expand_matrix(
     let present_points = match bitmap {
         Some(b) if b.len() != expected_count => {
             return Err(FieldglassError::Parse(format!(
-                "matrix-of-values: primary bitmap has {} bits for {expected_count} grid points",
-                b.len()
+                "matrix-of-values: primary bitmap has {} for {}",
+                counted(b.len(), "bit"),
+                counted(expected_count, "grid point")
             )));
         }
         Some(b) => count_present(b),
@@ -98,9 +101,10 @@ pub fn expand_matrix(
     };
     if present_points.checked_mul(datum) != Some(secondary.len()) {
         return Err(FieldglassError::Parse(format!(
-            "matrix-of-values: {} secondary bits for {present_points} present points of \
-             {datum} cells each",
-            secondary.len()
+            "matrix-of-values: {} for {} of {} each",
+            counted(secondary.len(), "secondary bit"),
+            counted(present_points, "present point"),
+            counted(datum, "cell")
         )));
     }
     let cells: Cow<'_, [bool]> = match bitmap {
@@ -123,9 +127,9 @@ pub fn expand_matrix(
     };
     interleave_with_bitmap(&coded, &cells).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "matrix-of-values: {} coded values but the secondary bitmaps set {} cells",
-            coded.len(),
-            count_present(&cells)
+            "matrix-of-values: {} but the secondary bitmaps set {}",
+            counted(coded.len(), "coded value"),
+            counted(count_present(&cells), "cell")
         ))
     })
 }

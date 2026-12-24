@@ -53,6 +53,7 @@
 //! `firstOrderValues[g] + residual` (or just `firstOrderValues[g]` for a
 //! zero-width group), then `value = (R + X·2^E) / 10^D`.
 
+use fieldglass_core::error::counted;
 use fieldglass_core::{
     FieldglassError, StoredRuns,
     bitmap::unpack_bitmap,
@@ -127,7 +128,9 @@ fn common_header(
     }
     if num_groups > expected_count {
         return Err(FieldglassError::Parse(format!(
-            "BDS reports {num_groups} groups but grid only has {expected_count} points"
+            "BDS reports {} but grid only has {}",
+            counted(num_groups, "group"),
+            counted(expected_count, "point")
         )));
     }
     let width_of_first = header.bits_per_value;
@@ -222,7 +225,8 @@ fn check_residual_bits(
     let held = (bds.len().saturating_sub(x_start) as u64).saturating_mul(8);
     if bits > held {
         return Err(FieldglassError::Parse(format!(
-            "BDS {what} second-order values need {bits} bits but the section holds {held}"
+            "BDS {what} second-order values need {} but the section holds {held}",
+            counted(bits, "bit")
         )));
     }
     Ok(())
@@ -312,8 +316,8 @@ fn row_lengths(
         StoredRuns::Uniform(cols) => vec![cols; num_groups],
         StoredRuns::Ragged(pl) if pl.len() != num_groups => {
             return Err(FieldglassError::Parse(format!(
-                "row_by_row: numberOfGroups {num_groups} != {} rows in PL",
-                pl.len()
+                "row_by_row: numberOfGroups {num_groups} != {} in PL",
+                counted(pl.len(), "row")
             )));
         }
         StoredRuns::Ragged(pl) => pl.iter().map(|&n| n as usize).collect(),
@@ -323,8 +327,13 @@ fn row_lengths(
         .try_fold(0usize, |sum, &n| sum.checked_add(n));
     if total != Some(expected_count) {
         return Err(FieldglassError::Parse(format!(
-            "row_by_row: {num_groups} rows hold {} points, not {expected_count}",
-            total.map_or_else(|| "more than usize::MAX".to_string(), |t| t.to_string())
+            "row_by_row: {} {} {}, not {expected_count}",
+            counted(num_groups, "row"),
+            if num_groups == 1 { "holds" } else { "hold" },
+            total.map_or_else(
+                || "more than usize::MAX points".to_string(),
+                |t| counted(t, "point")
+            )
         )));
     }
     Ok(lengths)

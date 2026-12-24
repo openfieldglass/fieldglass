@@ -63,6 +63,8 @@
 //! [`ArraySource::global_attributes_not_read`] say so (#1970). A consolidated
 //! v2 key that begins with `/` is read without it.
 
+#[cfg(feature = "codecs")]
+use fieldglass_core::error::counted;
 use fieldglass_core::quoted;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -1826,8 +1828,8 @@ fn read<O: ObjectSource>(
         };
         if block.len() != chunk_len {
             return Err(FieldglassError::Parse(format!(
-                "chunk {key} decoded to {} elements, not the {chunk_len} its shape holds",
-                block.len(),
+                "chunk {key} decoded to {}, not the {chunk_len} its shape holds",
+                counted(block.len(), "element"),
                 key = quoted(key)
             )));
         }

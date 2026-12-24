@@ -44,6 +44,7 @@
 //! that field, and a key the fingerprint does not have is dropped when the
 //! view is read.
 
+use fieldglass_core::error::counted;
 use std::collections::BTreeMap;
 
 use fieldglass_core::ScaleMode;
@@ -1505,7 +1506,8 @@ fn chunks(png: &[u8]) -> Result<(Vec<Chunk<'_>>, &[u8]), Error> {
         let length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
         if length > MAX_CHUNK {
             return Err(Error::decode(format!(
-                "the PNG chunk at byte {at} states {length} bytes, more than a chunk may hold"
+                "the PNG chunk at byte {at} states {}, more than a chunk may hold",
+                counted(length, "byte")
             )));
         }
         let end = (at + 12)
@@ -1513,7 +1515,8 @@ fn chunks(png: &[u8]) -> Result<(Vec<Chunk<'_>>, &[u8]), Error> {
             .filter(|&e| e <= png.len())
             .ok_or_else(|| {
                 Error::decode(format!(
-                    "the PNG chunk at byte {at} states {length} bytes and the file ends first"
+                    "the PNG chunk at byte {at} states {} and the file ends first",
+                    counted(length, "byte")
                 ))
             })?;
         let kind = [head[4], head[5], head[6], head[7]];
@@ -1707,6 +1710,17 @@ fn crc32(parts: &[&[u8]]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_one_byte_chunk_cut_short_is_named_in_the_singular() {
+        let mut png = PNG_SIGNATURE.to_vec();
+        png.extend_from_slice(b"\0\0\0\x01IHDR");
+        let error = chunks(&png).err().expect("cut short");
+        assert_eq!(
+            error.message(),
+            "the PNG chunk at byte 8 states 1 byte and the file ends first"
+        );
+    }
 
     #[test]
     fn the_crc_is_the_png_crc() {

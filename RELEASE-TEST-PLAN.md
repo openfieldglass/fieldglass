@@ -3317,6 +3317,9 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   (`crates/fieldglass-geotiff/tests/malformed.rs`) and
   `a_tiff_refused_at_its_first_ifd_is_a_fatal_chain_finding`
   (`crates/fieldglass/tests/findings.rs`) cover the TIFF rule.
+- **#2366, count-built error and finding messages agree in number ("1 byte").**
+  Wording only, on damaged input at exact sizes. Exact-text tests cover it
+  (`fieldglass-core/tests/message_numbers.rs` and the tests beside each message).
 
 - **#2391, a TIFF directory with a bad tag cites its own rule.** As with
   #2376, neither host shows the rule of a refusal or has a findings panel,

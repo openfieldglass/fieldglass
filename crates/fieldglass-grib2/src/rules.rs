@@ -116,7 +116,7 @@ pub(crate) static OUTSIDE_MESSAGE: Rule = Rule::new(
     &[REG_92_1_2],
 );
 
-/// §0's total length: at least §0 and §8, and within the file.
+/// §0's total length: at least §0, §1's header and §8, and within the file.
 pub(crate) static MESSAGE_LENGTH: Rule = Rule::new(
     "grib2.message.length",
     "Section 0 states the length of the whole message, at least 25 octets (its own 16, \

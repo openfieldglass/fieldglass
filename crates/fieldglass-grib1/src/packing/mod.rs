@@ -18,6 +18,7 @@
 //! `Grib1Packing::decode`, and route it from `decoder_for`. No other crates
 //! need to change.
 
+use fieldglass_core::error::counted;
 use fieldglass_core::unpacking::{Scaling, red_scale};
 use fieldglass_core::{FieldglassError, StoredRuns};
 
@@ -118,15 +119,16 @@ pub(crate) fn interleave_with_bitmap(
     check_bitmap_len(bitmap, expected_count)?;
     match bitmap {
         None if decoded.len() != expected_count => Err(FieldglassError::Parse(format!(
-            "BDS decoded {} values but the grid has {expected_count} points",
-            decoded.len()
+            "BDS decoded {} but the grid has {}",
+            counted(decoded.len(), "value"),
+            counted(expected_count, "point")
         ))),
         None => Ok(decoded.into_iter().map(Some).collect()),
         Some(b) => fieldglass_core::bitmap::interleave_with_bitmap(&decoded, b).ok_or_else(|| {
             FieldglassError::Parse(format!(
-                "BDS decoded {} values but the bit-map marks {} points present",
-                decoded.len(),
-                fieldglass_core::bitmap::count_present(b)
+                "BDS decoded {} but the bit-map marks {} present",
+                counted(decoded.len(), "value"),
+                counted(fieldglass_core::bitmap::count_present(b), "point")
             ))
         }),
     }
