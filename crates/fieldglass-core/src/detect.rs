@@ -112,6 +112,7 @@
 //! with a signature. Zipped into one file, it is a [`Format::Zip`], which
 //! says only that the bytes are a ZIP archive.
 
+use crate::error::counted;
 #[cfg(feature = "fs")]
 use std::fs::File;
 #[cfg(feature = "fs")]
@@ -929,18 +930,24 @@ fn skipped(from: usize, at: usize, format: Format, passed: &PassedOver) -> Findi
         Some(listed) => format!("; among them are {listed}"),
         None => String::new(),
     };
+    let run = counted(skipped, "byte");
     let what = if from == 0 {
-        format!("the {skipped} bytes before the {name} message at byte {at}")
+        format!("the {run} before the {name} message at byte {at}")
     } else {
-        format!("{skipped} bytes from byte {from} to the {name} message at byte {at}")
+        format!("{run} from byte {from} to the {name} message at byte {at}")
+    };
+    let (are, were) = if skipped == 1 {
+        ("is", "was")
+    } else {
+        ("are", "were")
     };
     Finding::new(
         &MESSAGE_START,
         ReaderAction::Ignored,
         location,
         format!(
-            "{what} are not bulletin framing as WMO-No. 386 gives it, and were skipped to read \
-             the message{among}"
+            "{what} {are} not bulletin framing as WMO-No. 386 gives it, and {were} skipped to \
+             read the message{among}"
         ),
     )
     .with_byte_length(skipped as u64)

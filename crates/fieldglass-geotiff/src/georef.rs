@@ -11,6 +11,7 @@
 //! ([`FieldglassError::UnsupportedSection`]).
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 use fieldglass_core::projection::{
     CrsParams, CrsRefusalKind, Earth, GridGeometry, RasterTransform, RasterType, raster_geometry,
 };
@@ -627,9 +628,9 @@ fn raster_transform(
             (scale.first_chunk::<2>(), tie.first_chunk::<6>())
         else {
             return Err(malformed(format!(
-                "ModelPixelScaleTag holds {} values and ModelTiepointTag {}; a placement \
+                "ModelPixelScaleTag holds {} and ModelTiepointTag {}; a placement \
                  needs at least 2 and 6",
-                scale.len(),
+                counted(scale.len(), "value"),
                 tie.len()
             )));
         };
@@ -648,8 +649,8 @@ fn raster_transform(
     if let Some(m) = geo.model_transformation() {
         let m: &[f64; 16] = m.try_into().map_err(|_| {
             malformed(format!(
-                "ModelTransformationTag holds {} values, not 16",
-                m.len()
+                "ModelTransformationTag holds {}, not 16",
+                counted(m.len(), "value")
             ))
         })?;
         return Ok(Some(RasterTransform::from_model_transformation(

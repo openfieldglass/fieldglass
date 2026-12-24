@@ -73,6 +73,7 @@
 //! plan or allocate, and [`ArrayError`] says which limit a request broke, with
 //! the numbers.
 
+use crate::error::counted;
 use crate::error::quoted;
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -217,6 +218,12 @@ fn human_bytes(bytes: u64) -> String {
     }
 }
 
+/// `count` axes for a message: "1 axis", "2 axes".
+fn axes(count: usize) -> String {
+    let noun = if count == 1 { "axis" } else { "axes" };
+    format!("{count} {noun}")
+}
+
 /// What the arithmetic here refuses.
 ///
 /// Its own type rather than [`FieldglassError`](crate::FieldglassError)
@@ -229,7 +236,7 @@ fn human_bytes(bytes: u64) -> String {
 #[non_exhaustive]
 pub enum ArrayError {
     /// The array's shape and its chunk shape have different numbers of axes.
-    #[error("the shape has {shape} axes and the chunk shape has {chunks}")]
+    #[error("the shape has {} and the chunk shape has {chunks}", axes(*.shape))]
     RankMismatch {
         /// How many axes the shape states.
         shape: usize,
@@ -249,7 +256,11 @@ pub enum ArrayError {
     },
 
     /// An index, point or region with the wrong number of axes for the array.
-    #[error("this array has {expected} axes, but {found} were given")]
+    #[error(
+        "this array has {}, but {found} {} given",
+        axes(*.expected),
+        if *.found == 1 { "was" } else { "were" }
+    )]
     WrongRank {
         /// How many the array has.
         expected: usize,
@@ -258,7 +269,10 @@ pub enum ArrayError {
     },
 
     /// A chunk index past the end of the chunk grid.
-    #[error("chunk index {index} is past the end of axis {axis}, which has {extent} chunks")]
+    #[error(
+        "chunk index {index} is past the end of axis {axis}, which has {}",
+        counted(*.extent, "chunk")
+    )]
     ChunkIndexOutOfRange {
         /// Which axis, counted from zero.
         axis: usize,
@@ -269,7 +283,10 @@ pub enum ArrayError {
     },
 
     /// An element index past the end of the array.
-    #[error("index {index} is past the end of axis {axis}, which has {extent} elements")]
+    #[error(
+        "index {index} is past the end of axis {axis}, which has {}",
+        counted(*.extent, "element")
+    )]
     PointOutOfRange {
         /// Which axis, counted from zero.
         axis: usize,
@@ -294,8 +311,9 @@ pub enum ArrayError {
     /// whole, and the message says so.
     #[error(
         "this variable is too large to read whole: its {elements} values \
-         ({element_bytes} bytes each stored, 16 decoded) would take {} at once, \
+         ({} each stored, 16 decoded) would take {} at once, \
          more than the {} one read may hold. The file itself is fine.",
+        counted(*.element_bytes, "byte"),
         human_bytes(*bytes),
         human_bytes(*limit)
     )]

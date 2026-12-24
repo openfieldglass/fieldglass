@@ -415,8 +415,9 @@ fn fixed_point_bits(body: &[u8], size: u32) -> Result<(u16, u16), FieldglassErro
     let width = u64::from(size) * 8;
     if precision == 0 || u64::from(offset) + u64::from(precision) > width {
         return Err(FieldglassError::Parse(format!(
-            "fixed-point datatype: {precision} bits at offset {offset} do not fit a \
-             {width}-bit element"
+            "fixed-point datatype: {} at offset {offset} {} not fit a {width}-bit element",
+            counted(precision, "bit"),
+            if precision == 1 { "does" } else { "do" }
         )));
     }
     Ok((offset, precision))
@@ -496,12 +497,17 @@ impl FloatLayout {
         let mut text = if self.precision == bits {
             format!("a {bits}-bit float")
         } else {
-            format!("a float of {} bits in a {bits}-bit element", self.precision)
+            format!(
+                "a float of {} in a {bits}-bit element",
+                counted(self.precision, "bit")
+            )
         };
         if (self.e_size, self.m_size, self.bias) != (ieee.e_size, ieee.m_size, ieee.bias) {
             text.push_str(&format!(
-                ", with an exponent of {} bits, a mantissa of {} bits and exponent bias {}",
-                self.e_size, self.m_size, self.bias
+                ", with an exponent of {}, a mantissa of {} and exponent bias {}",
+                counted(self.e_size, "bit"),
+                counted(self.m_size, "bit"),
+                self.bias
             ));
         } else if (self.sign, self.offset, self.e_loc, self.m_loc)
             != (ieee.sign, ieee.offset, ieee.e_loc, ieee.m_loc)

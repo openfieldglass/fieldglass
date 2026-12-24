@@ -71,14 +71,17 @@ pub(crate) fn parse_bitmap(bytes: &[u8], expected_count: usize) -> Result<Bitmap
     // length, and not every encoder counts that padding in octet 4.
     if total_bits < expected_count {
         return Err(FieldglassError::Parse(format!(
-            "BMS holds {total_bits} bits but the grid has {expected_count} points"
+            "BMS holds {} but the grid has {}",
+            counted(total_bits, "bit"),
+            counted(expected_count, "point")
         )));
     }
     // `total_bits` is at most the body's bit length, so this is `Some`.
     let bits = unpack_bitmap(bitmap_bytes, expected_count).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "BMS body of {counted_a} is short of {expected_count} bits",
-            counted_a = counted(bitmap_bytes.len(), "byte")
+            "BMS body of {} is short of {}",
+            counted(bitmap_bytes.len(), "byte"),
+            counted(expected_count, "bit")
         ))
     })?;
 

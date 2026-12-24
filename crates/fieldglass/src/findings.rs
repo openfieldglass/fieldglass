@@ -20,6 +20,8 @@
 use crate::Error;
 use crate::error::ErrorLocation;
 use crate::{ReaderAction, Severity};
+#[cfg(feature = "grib2")]
+use fieldglass_core::error::counted;
 
 /// One document a [`Rule`] cites: which part, which edition, and a link to it.
 ///
@@ -424,8 +426,10 @@ fn no_container(
             fieldglass_core::ReaderAction::Refused,
             fieldglass_core::FieldglassErrorLocation::default().at_offset(0),
             format!(
-                "the {at} bytes before the GRIB edition 2 section 0 at byte {at} open no \
-                 message, so a session refuses the file: {refused}"
+                "the {} before the GRIB edition 2 section 0 at byte {at} {} no \
+                 message, so a session refuses the file: {refused}",
+                counted(at, "byte"),
+                if at == 1 { "opens" } else { "open" }
             ),
         )
         .with_byte_length(at),

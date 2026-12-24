@@ -28,6 +28,7 @@
 //! [`GridGeometry::subsampled`], and it is the only geometry that goes with
 //! these values.
 
+use fieldglass_core::error::counted;
 use fieldglass_core::{FieldglassError, GridGeometry};
 
 /// How a decode should be shaped (#463).
@@ -136,8 +137,10 @@ impl ReducedRaster {
         })?;
         if values.len() != expected {
             return Err(FieldglassError::Parse(format!(
-                "display raster is {ni}×{nj} = {expected} points but {} values were decoded",
-                values.len()
+                "display raster is {ni}×{nj} = {} but {} {} decoded",
+                counted(expected, "point"),
+                counted(values.len(), "value"),
+                if values.len() == 1 { "was" } else { "were" }
             )));
         }
         Ok(Self {

@@ -18,6 +18,7 @@
 //! * **`#[non_exhaustive]`, serde derives, and (under the `schema` feature) a
 //!   JSON Schema**, which is what a host's declarations are generated from.
 
+use fieldglass_core::error::counted;
 use fieldglass_core::{CornerPair, GridGeometry, LonLatBox, PlaneUnits};
 
 /// Scan order of the decoded values: the order a field's `values` are stored
@@ -3468,10 +3469,10 @@ fn scan_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 /// (ADR-0019 D3).
 pub(crate) fn describe_unstructured(g: &fieldglass_core::UnstructuredGrid) -> String {
     format!(
-        "grid {}, reference {}, {} points, UUID {}",
+        "grid {}, reference {}, {}, UUID {}",
         g.number_of_grid_used(),
         g.number_of_grid_in_reference(),
-        g.points(),
+        counted(g.points(), "point"),
         g.uuid_text()
     )
 }

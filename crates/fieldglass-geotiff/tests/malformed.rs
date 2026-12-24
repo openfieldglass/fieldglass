@@ -219,13 +219,13 @@ fn fewer_block_addresses_than_blocks_are_refused() {
     entries.push(e(278, LONG, &[1]));
     assert_refused(
         &build(spec, &[entries.clone()]).bytes,
-        "1 strip offsets for the 4 strips",
+        "1 strip offset for the 4 strips",
     );
     // Enough offsets, too few byte counts.
     entries[2] = e(273, LONG, &[8, 9, 10, 11]);
     assert_refused(
         &build(spec, &[entries]).bytes,
-        "1 strip byte counts for the 4 strips",
+        "1 strip byte count for the 4 strips",
     );
 }
 
@@ -237,7 +237,7 @@ fn planar_configuration_two_needs_a_grid_per_sample() {
     entries.push(e(284, SHORT, &[2]));
     assert_refused(
         &build(spec, &[entries.clone()]).bytes,
-        "1 strip offsets for the 3 strips",
+        "1 strip offset for the 3 strips",
     );
     entries[2] = e(273, LONG, &[8, 16, 24]);
     entries[3] = e(279, LONG, &[8, 8, 8]);

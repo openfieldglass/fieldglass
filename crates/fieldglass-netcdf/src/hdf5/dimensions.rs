@@ -1219,7 +1219,8 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
     };
     if axes != rank {
         return Err(FieldglassError::Parse(format!(
-            "DIMENSION_LIST has {axes} axes but the variable has rank {rank}"
+            "DIMENSION_LIST has {axes} {} but the variable has rank {rank}",
+            if axes == 1 { "axis" } else { "axes" }
         )));
     }
     let elem_width = global_heap::HeapId::width(o);

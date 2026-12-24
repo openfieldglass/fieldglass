@@ -161,18 +161,20 @@ pub(crate) fn spectral_counts_disagree(
     let mut clauses = Vec::new();
     if section3_points as usize != n {
         clauses.push(format!(
-            "§3 declares {section3_points} data points where truncation T{j} holds {n}"
+            "§3 declares {} where truncation T{j} holds {n}",
+            counted(section3_points, "data point")
         ));
     }
     if drs.num_data_points as usize != n {
         clauses.push(format!(
-            "§5 declares {} values where truncation T{j} holds {n}",
-            drs.num_data_points
+            "§5 declares {} where truncation T{j} holds {n}",
+            counted(drs.num_data_points, "value")
         ));
     }
     if let Some((ts, ks, held)) = subset {
         clauses.push(format!(
-            "§5 declares {ts} unpacked values (TS) where sub-truncation KS={ks} holds {held}"
+            "§5 declares {} (TS) where sub-truncation KS={ks} holds {held}",
+            counted(ts, "unpacked value")
         ));
     }
     if extra > 0 {
@@ -235,8 +237,10 @@ pub(crate) fn decode_spectral_simple(
         let required_bits = n_packed.saturating_mul(t.bits_per_value as usize);
         if required_bits > available_bits {
             return Err(FieldglassError::Parse(format!(
-                "spectral_simple truncation T={j} needs {required_bits} bits but §7 holds only {available_bits}"
-            )).citing(&crate::rules::DATA_VALUES));
+                "spectral_simple truncation T={j} needs {} but §7 holds only {available_bits}",
+                counted(required_bits, "bit")
+            ))
+            .citing(&crate::rules::DATA_VALUES));
         }
     }
 
@@ -390,7 +394,11 @@ pub(crate) fn decode_spectral_complex(
     // and multiplied by the decimal scale (eccodes' `pen_j == sub_j` branch).
     if j == ks {
         let block = ds_payload.get(..unpacked_bytes).ok_or_else(|| {
-            FieldglassError::Parse(format!("spectral_complex: §7 holds {counted_a} but the unpacked block needs {unpacked_bytes}", counted_a = counted(ds_payload.len(), "byte")))
+            FieldglassError::Parse(format!(
+                "spectral_complex: §7 holds {counted_a} but the unpacked block needs \
+                 {unpacked_bytes}",
+                counted_a = counted(ds_payload.len(), "byte")
+            ))
             .citing(&crate::rules::DATA_VALUES)
         })?;
         let coefficients = block
@@ -416,8 +424,11 @@ pub(crate) fn decode_spectral_complex(
         .saturating_add(packed_parts.saturating_mul(t.bits_per_value as usize));
     if required_bits > available_bits {
         return Err(FieldglassError::Parse(format!(
-            "spectral_complex truncation T={j}/KS={ks} needs {required_bits} bits but §7 holds only {available_bits}"
-        )).citing(&crate::rules::DATA_VALUES));
+            "spectral_complex truncation T={j}/KS={ks} needs {} but §7 holds only \
+             {available_bits}",
+            counted(required_bits, "bit")
+        ))
+        .citing(&crate::rules::DATA_VALUES));
     }
     let packed_bytes = &ds_payload[unpacked_bytes..];
 
@@ -704,8 +715,8 @@ pub(crate) fn decode_bifourier(
     check_truncation_type(t.sub_truncation_type, &BIFOURIER_SUB_TRUNCATION, tables)?;
     if size_bif != number_of_values {
         return Err(FieldglassError::Parse(format!(
-            "bifourier_complex: truncation reconstructs {size_bif} coefficients but §5 declares \
-             {number_of_values}"
+            "bifourier_complex: truncation reconstructs {} but §5 declares {number_of_values}",
+            counted(size_bif, "coefficient")
         )));
     }
 
@@ -774,7 +785,8 @@ pub(crate) fn decode_bifourier(
         .saturating_add(packed_coeffs.saturating_mul(t.bits_per_value as usize));
     if required_bits > available_bits {
         return Err(FieldglassError::Parse(format!(
-            "bifourier_complex: needs {required_bits} bits but §7 holds only {available_bits}"
+            "bifourier_complex: needs {} but §7 holds only {available_bits}",
+            counted(required_bits, "bit")
         ))
         .citing(&crate::rules::DATA_VALUES));
     }

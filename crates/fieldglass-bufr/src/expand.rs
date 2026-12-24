@@ -5,6 +5,7 @@ use crate::Descriptor;
 use crate::message::{Refusal, RefusalKind};
 use crate::operators::{self, Operators};
 use crate::tables::{Lookup, Source};
+use fieldglass_core::error::counted;
 
 /// How deep Table D sequences and replications may nest inside each other,
 /// counted together. Real messages nest under ten deep; a deeper list is
@@ -481,8 +482,14 @@ fn step<'s, 't: 's, B: Build>(
             while members.len() < x {
                 let Some(member) = stream.next_here() else {
                     return Err(Refusal::malformed(format!(
-                        "replication {descriptor} repeats the next {x} descriptors, and only {} follow it",
-                        members.len()
+                        "replication {descriptor} repeats the next {}, and only {} {} it",
+                        counted(x, "descriptor"),
+                        members.len(),
+                        if members.len() == 1 {
+                            "follows"
+                        } else {
+                            "follow"
+                        }
                     ))
                     .naming(descriptor));
                 };

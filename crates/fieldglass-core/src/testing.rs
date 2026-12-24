@@ -42,6 +42,7 @@
 //! # Ok::<(), fieldglass_core::FieldglassError>(())
 //! ```
 
+use crate::error::counted;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -496,8 +497,8 @@ impl<S: ByteSource> ByteSource for Declared<S> {
         }
         if range.end().is_none_or(|end| end > self.size) {
             return Err(FieldglassError::Parse(format!(
-                "{range:?} runs past the declared {} bytes",
-                self.size
+                "{range:?} runs past the declared {}",
+                counted(self.size, "byte")
             )));
         }
         let held = self.inner.size();

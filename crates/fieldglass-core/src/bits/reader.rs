@@ -20,6 +20,7 @@
 //! including it.
 
 use crate::FieldglassError;
+use crate::error::counted;
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::div_mod::{lemma_div_denominator, lemma_mod_breakdown};
 #[cfg(verus_keep_ghost)]
@@ -217,7 +218,8 @@ fn length_overflow() -> FieldglassError {
 #[cfg_attr(verus_keep_ghost, verus_verify(external_body))]
 fn exhausted(bit_offset: usize, n: u8) -> FieldglassError {
     FieldglassError::Parse(format!(
-        "bit reader exhausted at offset {bit_offset} reading {n} bits"
+        "bit reader exhausted at offset {bit_offset} reading {}",
+        counted(n, "bit")
     ))
 }
 

@@ -12,6 +12,7 @@ use crate::tables::LevelValue;
 use fieldglass_core::bytes::{
     ByteRange, ByteSource, FileCursor, find_forward, read_at, read_exact, read_head,
 };
+use fieldglass_core::error::counted;
 use fieldglass_core::sht::SpectralTruncation;
 use fieldglass_core::{
     FieldglassError, FieldglassErrorLocation, GlobalGrid, StoredRuns, SynthesizedField,
@@ -1252,9 +1253,9 @@ fn reworded_for_area_cut(
             FieldglassError::UnsupportedSection(format!(
                 "the {:?} grid covers only part of a circle of latitude, and this build \
                  cannot yet decode a reduced grid that does when its list counts each full \
-                 circle: its values do not fill the {expected_count} points the list adds \
-                 up to ({reason})",
-                gds.grid_type_name()
+                 circle: its values do not fill the {} the list adds up to ({reason})",
+                gds.grid_type_name(),
+                counted(expected_count, "point")
             ))
         }
         other => other,
@@ -1388,9 +1389,14 @@ fn read_sections<S: ByteSource + ?Sized>(
         Some(end) if end <= size => end,
         _ => {
             return Err(FieldglassError::Parse(format!(
-                "message at offset {offset} claims length {} but only {} bytes remain",
+                "message at offset {offset} claims length {} but only {} {}",
                 is.total_length,
-                size.saturating_sub(offset)
+                counted(size.saturating_sub(offset), "byte"),
+                if size.saturating_sub(offset) == 1 {
+                    "remains"
+                } else {
+                    "remain"
+                }
             )));
         }
     };

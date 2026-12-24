@@ -16,6 +16,8 @@ use fieldglass_core::bytes::ByteSource;
 use fieldglass_core::bytes::ObjectSource;
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 use fieldglass_core::bytes::read_head;
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+use fieldglass_core::error::counted;
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 use fieldglass_core::units::normalize_table_units;
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
@@ -2032,8 +2034,9 @@ fn line_selection_region(
     let rank = var.dims.len();
     if span && along >= rank {
         return Err(Error::invalid_option(format!(
-            "{} has {rank} dimensions, so along_dim {along} is outside them",
-            fieldglass_core::quoted(&var.name)
+            "{} has {}, so along_dim {along} is outside them",
+            fieldglass_core::quoted(&var.name),
+            counted(rank, "dimension")
         )));
     }
     let drawn: &[usize] = if span { &[along] } else { &[] };
@@ -2058,8 +2061,9 @@ fn line_region(
     let rank = var.dims.len();
     if span && along >= rank {
         return Err(Error::invalid_option(format!(
-            "{} has {rank} dimensions, so along_dim {along} is outside them",
-            fieldglass_core::quoted(&var.name)
+            "{} has {}, so along_dim {along} is outside them",
+            fieldglass_core::quoted(&var.name),
+            counted(rank, "dimension")
         )));
     }
     if indices.len() != rank {
@@ -2399,10 +2403,11 @@ pub fn line_through_combined(
         if line_a.dimension != line_b.dimension || n != line_b.mask.len() {
             return Err(Error::unsupported(format!(
                 "the two lines of a combined line run along the same axis; `a` runs along \
-                     {} ({n} points), `b` along {} ({} points)",
+                     {} ({}), `b` along {} ({})",
                 fieldglass_core::quoted(&line_a.dimension),
+                counted(n, "point"),
                 fieldglass_core::quoted(&line_b.dimension),
-                line_b.mask.len()
+                counted(line_b.mask.len(), "point")
             )));
         }
         let values_b = line_b.values.to_f64();
@@ -2450,9 +2455,9 @@ pub fn axis_values(source: &dyn ArraySource, array: &str, dim: u32) -> Result<Ax
         .dims
         .get(dim as usize)
         .ok_or(Error::invalid_option(format!(
-            "{} has {} dimensions, so dim {dim} is outside them",
+            "{} has {}, so dim {dim} is outside them",
             fieldglass_core::quoted(&var.name),
-            var.dims.len()
+            counted(var.dims.len(), "dimension")
         )))?;
     let coordinates = axis_coordinates(source, &axis.name, axis.length)?;
     Ok(AxisValues {
@@ -2486,7 +2491,8 @@ pub fn axis_values(source: &dyn ArraySource, array: &str, dim: u32) -> Result<Ax
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn no_such_array(array: &str, renderable: usize) -> Error {
     Error::invalid_option(format!(
-        "no renderable array is named {array}; the source lists {renderable} renderable arrays",
+        "no renderable array is named {array}; the source lists {}",
+        counted(renderable, "renderable array"),
         array = fieldglass_core::quoted(array)
     ))
 }
@@ -5189,8 +5195,9 @@ impl Session {
                     let d = d as usize;
                     if d >= rank {
                         return Err(Error::invalid_option(format!(
-                            "{} has {rank} dimensions, so axis {d} is outside them",
-                            fieldglass_core::quoted(&var.name)
+                            "{} has {}, so axis {d} is outside them",
+                            fieldglass_core::quoted(&var.name),
+                            counted(rank, "dimension")
                         )));
                     }
                     axes.push(d);

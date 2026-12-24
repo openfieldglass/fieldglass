@@ -2,6 +2,7 @@
 
 use crate::section::SectionHeader;
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 
 /// Section number for the Identification Section.
 pub(crate) const IDS_SECTION_NUMBER: u8 = 1;
@@ -121,8 +122,8 @@ pub(crate) fn parse_identification_with_header(
     }
     if bytes.len() < len {
         return Err(FieldglassError::Parse(format!(
-            "IDS declares length {len} but only {} bytes available",
-            bytes.len()
+            "IDS declares length {len} but only {} available",
+            counted(bytes.len(), "byte")
         ))
         .citing(&crate::rules::SECTION_LENGTH));
     }

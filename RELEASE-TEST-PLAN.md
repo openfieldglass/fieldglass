@@ -3222,6 +3222,9 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   the dataset out, that a damaged one fails it, and that an attribute's
   note names why it was left out. The fixtures are in the napi
   characterization golden.
+- **#2366, count-built error and finding messages agree in number ("1 byte").**
+  Wording only, on damaged input at exact sizes. Exact-text tests cover it
+  (`fieldglass-core/tests/message_numbers.rs` and the tests beside each message).
 
 ## Recording the outcome
 

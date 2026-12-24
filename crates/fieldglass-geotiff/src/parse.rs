@@ -393,7 +393,8 @@ fn read_ifd<S: ByteSource + ?Sized>(
     let body_len = count * shape.entry + shape.next;
     let body_range = inside(count_range.start + shape.count, body_len, size).ok_or_else(|| {
         Stop::Malformed(format!(
-            "{count} entries and the next-IFD offset run past the end of the {size}-byte file"
+            "{count} {} and the next-IFD offset run past the end of the {size}-byte file",
+            if count == 1 { "entry" } else { "entries" }
         ))
     })?;
     budget.spend(body_range.len, size)?;
@@ -967,8 +968,9 @@ fn build_ifd<S: ByteSource + ?Sized>(
         .ok_or_else(|| Fault::Bad(format!("no {kind} offsets (tag {offsets_tag})")))?;
     if (offsets.len() as u64) < blocks_needed {
         return bad(format!(
-            "{} {kind} offsets for the {blocks_needed} {kind}s the image needs",
-            offsets.len()
+            "{} for the {} the image needs",
+            counted(offsets.len(), &format!("{kind} offset")),
+            counted(blocks_needed, kind)
         ));
     }
     let shape = ImageShape {
@@ -1042,8 +1044,9 @@ fn build_ifd<S: ByteSource + ?Sized>(
     let in_use = computed.as_ref().unwrap_or(&byte_counts);
     if (in_use.len() as u64) < blocks_needed {
         return bad(format!(
-            "{} {kind} byte counts for the {blocks_needed} {kind}s the image needs",
-            in_use.len()
+            "{} for the {} the image needs",
+            counted(in_use.len(), &format!("{kind} byte count")),
+            counted(blocks_needed, kind)
         ));
     }
     // `blocks_needed <= offsets.len()`, so it fits `usize`.
@@ -1421,8 +1424,8 @@ fn color_map_fault(bits: u16) -> impl Fn(&Entry) -> Option<String> {
         let needed = 3u64 << bits;
         (entry.count != needed).then(|| {
             format!(
-                "tag {tag} holds {} values, where {bits}-bit samples need {needed}",
-                entry.count
+                "tag {tag} holds {}, where {bits}-bit samples need {needed}",
+                counted(entry.count, "value")
             )
         })
     }
