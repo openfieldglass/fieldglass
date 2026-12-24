@@ -1587,9 +1587,13 @@ export interface GroupDimension {
   kind: GroupDimensionKind;
   /**
    * Its values, in order: members by number, reference times from the
-   * earliest, forecasts by where they end, and levels by value, from
-   * the highest pressure on a pressure level (as cfgrib orders them)
-   * and from the lowest value on any other.
+   * earliest, forecasts by where they end, and levels by value, a
+   * layer by its first surface then its second, from the highest
+   * pressure on a pressure level or a layer between two (as cfgrib
+   * orders them) and from the lowest value on any other. A GRIB1
+   * value is the one its label reads, so a layer whose bounds Code
+   * Table 3 counts down from a constant (121 and 141 from 1100 hPa,
+   * 114 from 475 K) is ordered by that, not by its octets.
    */
   values: GroupValue[];
 }
@@ -1635,14 +1639,21 @@ export interface GroupValue {
    * surface in the unit its label states, so in hectopascals on each
    * type Code Table 4.5 states in pascals (a mixed-layer parcel's
    * departure level, type 18, an isobaric surface, 100, and a
-   * pressure difference from the ground, 108), and GRIB1's level as
-   * eccodes' `level` reads it, a layer's first octet, in hectopascals
-   * on a level Code Table 3 states in pascals or kilopascals at the
-   * message's center (for example type 210 from ECMWF, or 101).
+   * pressure difference from the ground, 108), and GRIB1's level, a
+   * layer's top, as its label reads it, in the label's unit (#2364):
+   * so in hectopascals on a level Code Table 3 states in pascals or
+   * kilopascals at the message's center (for example type 210 from
+   * ECMWF, or 101), `0.99` for sigma 9900 (type 107, in ten
+   * thousandths), and `1000` for a type 121 layer whose top octet is
+   * 100 (1100 hPa minus it). Not eccodes' `level`, which is the
+   * octets, and which a message filter compares. So along a level
+   * dimension the numbers run in the order of the labels.
    * `None`
    * for a reference time, a forecast whose end is not a whole number
    * of seconds from the reference time (a step in months), and a
-   * level with no value.
+   * level with no value, a GRIB1 level coded missing among them
+   * (0xFFFF, or a layer's bounds 0xFF, or one where 255 is no value
+   * that bound can take; #2364).
    */
   number: number | null;
   /**
@@ -2701,7 +2712,12 @@ export interface MessageInfo {
    * that names a place rather than a coordinate is named here instead
    * (`"Ground or water surface"`), whether or not the message states a
    * value for it (#1396), and so is any GRIB2 surface with no scaled
-   * value, because Code Table 4.5's entry is the description.
+   * value, because Code Table 4.5's entry is the description. In the
+   * same way a GRIB1 level whose value is coded missing (all bits set:
+   * 0xFFFF, or a layer's bounds, or one bound where Code Table 3 gives
+   * 255 no value it can take, as 101's) reads as
+   * `level_type`, so `"(hPa) Isobaric level"` rather than `"65535"`
+   * (#2364).
    *
    * A filter's `level` does not compare this text. It compares
    * eccodes' `level` (see `MessageFilter`):
@@ -3037,8 +3053,10 @@ export interface MessageInfo {
    * layer converted. For example an isobaric surface in pascals
    * (type 210 from ECMWF) reads `"0.5"` for 50 Pa, and a layer
    * between two isobaric levels in kilopascals (type 101) reads
-   * `"500 – 1000"` for 50 to 100 kPa. Every other level is `level`
-   * unchanged. `None` exactly when `level` is.
+   * `"500 – 1000"` for 50 to 100 kPa. Such a level coded missing
+   * reads as `level` does, as its level type, here
+   * `display_level_type` (#2364). Every
+   * other level is `level` unchanged. `None` exactly when `level` is.
    *
    * Added in 0.7.0, after `MessageInfo` shipped, and a host passes a
    * `MessageInfo` back to `verifyMessage`: so the key may be absent on
