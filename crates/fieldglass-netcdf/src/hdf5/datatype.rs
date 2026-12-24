@@ -573,7 +573,7 @@ fn class_name(class: u8) -> &'static str {
 /// not [`FieldglassError::Parse`]: the message parsed fine and says something
 /// this build does not implement, and the two are acted on differently — the
 /// dimension-scale layer skips a dataset it cannot describe and reports it
-/// (#550), where a genuine parse failure still fails the file.
+/// (#550), where it reports a `Parse` as damage to that dataset (#2331).
 fn unsupported_class(class: u8) -> FieldglassError {
     FieldglassError::UnsupportedSection(format!(
         "HDF5 datatype class {class} ({})",

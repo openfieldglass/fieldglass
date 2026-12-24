@@ -1069,7 +1069,8 @@ fn qualify(prefix: &str, name: &str) -> String {
 /// **Not an error.** A container whose every array is readable reports none, and
 /// one array being unreadable never fails the container — that is the rule
 /// [`ArraySource::read_region`] states and this is how a caller sees the
-/// consequence. A genuine parse failure still fails the open, so "not
+/// consequence. A damaged array is reported here too when the container can
+/// be read without it, with [`LeftOutCause::UnreadableMetadata`], so "not
 /// implemented" and "corrupt" stay distinguishable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
