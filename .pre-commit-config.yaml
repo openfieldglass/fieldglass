@@ -794,6 +794,26 @@ repos:
           done'
         pass_filenames: false
 
+      - id: cargo-test-umbrella-targets
+        name: cargo clippy and test (fieldglass, one format at a time)
+        stages: [pre-push]
+        language: system
+        # The hooks above build and run `--lib` alone, so an integration test
+        # that names a feature it does not require broke every subset build
+        # unseen (#2382), and one that reads a format it is not gated on failed
+        # there (#2394). Each set here is one format, plus the two
+        # store-and-GRIB pairs. No debug info and no incremental state, which
+        # keeps the eight builds to a few GB.
+        entry: >-
+          bash -c 'set -e; export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0;
+          for f in grib1 grib2 netcdf zarr geotiff bufr zarr,grib1 zarr,grib2; do
+          echo "--- fieldglass clippy and test --no-default-features --features $f";
+          cargo clippy -p fieldglass --no-default-features --features "$f" --all-targets -- -D warnings;
+          cargo test -p fieldglass --no-default-features --features "$f" --lib --tests;
+          cargo test -p fieldglass --no-default-features --features "$f" --doc;
+          done'
+        pass_filenames: false
+
       - id: cargo-doc
         name: cargo doc --workspace --no-deps --all-features
         stages: [pre-push]
