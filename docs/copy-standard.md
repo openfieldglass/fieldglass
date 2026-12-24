@@ -11,9 +11,11 @@ it (#1057). The docs voice for READMEs and the CHANGELOG is in
 - Say **field** for whatever a panel draws, in any format. Say **variable**
   for a NetCDF, HDF5 or Zarr variable, as those formats name it.
 - Say **message** only for GRIB, and only where the text is about a GRIB
-  message: the GRIB heading `Message 0 — Temperature (K)`, the message list,
-  a refusal about a message. Text that a NetCDF or Zarr panel can show says
-  field or variable, even when the same code also serves GRIB.
+  message: the message list, a message's Details, a refusal about a message.
+  A GRIB panel's heading names its field as the list row does,
+  `Temperature · 1000 hPa (K)`, without the message number. Text that a
+  NetCDF or Zarr panel can show says field or variable, even when the same
+  code also serves GRIB.
 
 ## Grid families
 

@@ -1241,6 +1241,14 @@ fn a_pressure_difference_from_the_ground_reads_in_hectopascals() {
         alone[0].label,
         "U-component of wind · 30–0 hPa above ground"
     );
+
+    // The one-range form is for two such differences only: a layer from one
+    // to an isobaric surface keeps naming both.
+    let mut mixed = layer(3_000);
+    set2(&mut mixed, 4, 29, 1, 100);
+    set2(&mut mixed, 4, 31, 4, 50_000);
+    let label = grouped(mixed)[0].label.clone();
+    assert!(label.ends_with("30 hPa above ground to 500 hPa"), "{label}");
 }
 
 /// A mixed-layer parcel's departure level (Code Table 4.5 type 18), the
@@ -2281,6 +2289,8 @@ fn a_grib1_pressure_difference_from_the_ground_reads_compactly() {
             "(hPa) Level at specified pressure difference from ground",
         ),
     ] {
-        assert!(label(kind, 0xFFFF).starts_with(name), "{kind}");
+        let missing = label(kind, 0xFFFF);
+        assert!(missing.starts_with(name), "{kind}: {missing}");
+        assert!(!missing.contains("above ground"), "{kind}: {missing}");
     }
 }

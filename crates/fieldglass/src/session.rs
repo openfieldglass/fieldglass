@@ -7429,10 +7429,10 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
                 (105, Some(v), _) => format!("{v} m above ground"),
                 // A pressure difference from the ground: one level (115), or
                 // a layer (116), written as wgrib2 writes it, in hPa.
-                (115, Some(_), Some(level)) if stated_in_hpa && level_type != Some(level) => {
-                    format!("{level} hPa above ground")
-                }
-                (116, Some(_), Some(level)) if stated_in_hpa && level_type != Some(level) => {
+                // `value` is `None` for a level coded missing, which reads as
+                // its type below.
+                (115, Some(_), Some(level)) => format!("{level} hPa above ground"),
+                (116, Some(_), Some(level)) => {
                     format!("{} hPa above ground", level.replace(" – ", "–"))
                 }
                 (103, Some(v), _) => format!("{v} m above sea level"),

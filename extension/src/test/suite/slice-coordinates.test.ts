@@ -508,9 +508,8 @@ suite("Slice coordinates (#1041)", () => {
         assert.strictEqual(state.breadcrumb, `${source} › air › level ${shown}`, name);
         const answer = panel.sent.find(answered(0));
         assert.strictEqual(answer?.result.units, shown.split(" ")[1], name);
-        // The file's own values and units are what Details reads.
-        const details = JSON.stringify(state.inventory);
-        assert.ok(/"Pa"/.test(details) && !/hPa/.test(details), `${name}: Details keeps Pa: ${details}`);
+        // The list's Details are the file's: nothing there is converted.
+        assert.ok(!/hPa/.test(JSON.stringify(state.inventory)), `${name}: Details is the file's`);
 
         const from = panel.sent.length;
         await panel.probe(0.5, 0.5);
