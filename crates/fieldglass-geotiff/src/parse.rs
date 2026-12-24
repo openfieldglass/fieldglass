@@ -216,7 +216,8 @@ pub(crate) fn read_header<S: ByteSource + ?Sized>(source: &S) -> Result<Header, 
 /// Walk the chain from the header's first IFD to the one whose next offset is
 /// zero, or to the last one that can be read.
 ///
-/// The first IFD must read, or the file is refused. After it, a next offset
+/// The first IFD must read, or the file is refused, citing
+/// [`problem::IFD_CHAIN`] as the chain's end at a later IFD does. After it, a next offset
 /// that leads nowhere readable ends the chain at the IFD that holds it, with
 /// a [`Problem`] saying why, as GDAL's scan stops there: an IFD that can't be
 /// read, one already read (a loop), or one past [`MAX_IFDS`]. The read budget,
@@ -233,7 +234,8 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
         return Err(parse_error(
             "the header's first IFD offset is 0, so the file holds no image".to_owned(),
         )
-        .at(header_location()));
+        .at(header_location())
+        .citing(&problem::IFD_CHAIN));
     }
     let mut ifds: Vec<Ifd> = Vec::new();
     let mut problems = Kept::default();
@@ -266,7 +268,9 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
             }
             Err(Stop::Fatal(err)) => return Err(err.at(here)),
             Err(Stop::Malformed(message)) => match ifds.last() {
-                None => return Err(parse_error(message).at(here)),
+                // The fault that ends the chain at a later IFD, so the
+                // same rule (#2376).
+                None => return Err(parse_error(message).at(here).citing(&problem::IFD_CHAIN)),
                 Some(last) => {
                     problems.offer(rule, Action::ChainEnded, || Problem {
                         ifd: last.index,
