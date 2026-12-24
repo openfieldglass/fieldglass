@@ -216,8 +216,11 @@ pub(crate) fn read_header<S: ByteSource + ?Sized>(source: &S) -> Result<Header, 
 /// Walk the chain from the header's first IFD to the one whose next offset is
 /// zero, or to the last one that can be read.
 ///
-/// The first IFD must read, or the file is refused, citing
-/// [`problem::IFD_CHAIN`] as the chain's end at a later IFD does. After it, a next offset
+/// The first IFD must read, or the file is refused, citing the rule the same
+/// fault would end the chain under at a later IFD: [`problem::IFD_CHAIN`] for
+/// an offset that leads to no IFD, else the rule of the field at fault
+/// ([`problem::REQUIRED_FIELDS`], [`problem::ENTRY_VALUE`] or
+/// [`problem::BYTE_COUNTS`]). After it, a next offset
 /// that leads nowhere readable ends the chain at the IFD that holds it, with
 /// a [`Problem`] saying why, as GDAL's scan stops there: an IFD that can't be
 /// read, one already read (a loop), or one past [`MAX_IFDS`]. The read budget,
@@ -245,9 +248,9 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
     while next != 0 {
         // Neither can stop the first IFD: `seen` is empty and `MAX_IFDS` is
         // not 0, so there is always a last IFD to end the chain at.
-        let mut rule = &problem::IFD_CHAIN;
+        let mut limit = false;
         let why = if ifds.len() == MAX_IFDS {
-            rule = &problem::IFD_LIMIT;
+            limit = true;
             Some(format!(
                 "it would be IFD {MAX_IFDS}, past the {MAX_IFDS} one chain may hold"
             ))
@@ -257,7 +260,14 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
             None
         };
         let outcome = match why {
-            Some(why) => Err(Stop::Malformed(why)),
+            Some(why) => {
+                let rule = if limit {
+                    &problem::IFD_LIMIT
+                } else {
+                    &problem::IFD_CHAIN
+                };
+                Err(Stop::Malformed(rule, why))
+            }
             None => read_ifd(source, header, &budget, ifds.len(), next, &mut problems),
         };
         let here = ifd_location(ifds.len(), next);
@@ -267,10 +277,10 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
                 ifds.push(ifd);
             }
             Err(Stop::Fatal(err)) => return Err(err.at(here)),
-            Err(Stop::Malformed(message)) => match ifds.last() {
-                // The fault that ends the chain at a later IFD, so the
-                // same rule (#2376).
-                None => return Err(parse_error(message).at(here).citing(&problem::IFD_CHAIN)),
+            Err(Stop::Malformed(rule, message)) => match ifds.last() {
+                // The fault that would end the chain at a later IFD, so the
+                // same rule (#2376, #2391).
+                None => return Err(parse_error(message).at(here).citing(rule)),
                 Some(last) => {
                     problems.offer(rule, Action::ChainEnded, || Problem {
                         ifd: last.index,
@@ -295,9 +305,9 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
 
 /// Why an IFD was not read.
 enum Stop {
-    /// The IFD itself is wrong. Refused for the first IFD; for a later one,
-    /// the chain ends before it.
-    Malformed(String),
+    /// The IFD itself is wrong, breaking this rule. Refused for the first
+    /// IFD; for a later one, the chain ends before it.
+    Malformed(&'static Rule, String),
     /// Refused wherever it happens: the source failed, or a limit on work or
     /// memory was reached.
     Fatal(FieldglassError),
@@ -375,13 +385,17 @@ fn read_ifd<S: ByteSource + ?Sized>(
     let shape = Shape::of(header.variant);
 
     if at < shape.header {
-        return Err(Stop::Malformed(format!(
-            "starts inside the {}-byte header",
-            shape.header
-        )));
+        return Err(Stop::Malformed(
+            &problem::IFD_CHAIN,
+            format!("starts inside the {}-byte header", shape.header),
+        ));
     }
-    let count_range = inside(at, shape.count, size)
-        .ok_or_else(|| Stop::Malformed(format!("starts past the end of the {size}-byte file")))?;
+    let count_range = inside(at, shape.count, size).ok_or_else(|| {
+        Stop::Malformed(
+            &problem::IFD_CHAIN,
+            format!("starts past the end of the {size}-byte file"),
+        )
+    })?;
     budget.spend(count_range.len, size)?;
     let count_bytes = fetch(source, count_range)?;
     let count = match header.variant {
@@ -389,17 +403,21 @@ fn read_ifd<S: ByteSource + ?Sized>(
         TiffVariant::BigTiff => e.u64(&count_bytes),
     };
     if count > MAX_ENTRIES {
-        return Err(Stop::Malformed(format!(
-            "claims {count} entries, more than the {MAX_ENTRIES} an IFD may hold"
-        )));
+        return Err(Stop::Malformed(
+            &problem::IFD_CHAIN,
+            format!("claims {count} entries, more than the {MAX_ENTRIES} an IFD may hold"),
+        ));
     }
     // `count <= MAX_ENTRIES`, so neither product can overflow.
     let body_len = count * shape.entry + shape.next;
     let body_range = inside(count_range.start + shape.count, body_len, size).ok_or_else(|| {
-        Stop::Malformed(format!(
-            "{count} {} and the next-IFD offset run past the end of the {size}-byte file",
-            if count == 1 { "entry" } else { "entries" }
-        ))
+        Stop::Malformed(
+            &problem::IFD_CHAIN,
+            format!(
+                "{count} {} and the next-IFD offset run past the end of the {size}-byte file",
+                if count == 1 { "entry" } else { "entries" }
+            ),
+        )
     })?;
     budget.spend(body_range.len, size)?;
     let body = fetch(source, body_range)?;
@@ -457,7 +475,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
         shape: &shape,
     };
     let (ifd, found) = build_ifd(&values, &layout).map_err(|err| match err {
-        Fault::Bad(message) => Stop::Malformed(message),
+        Fault::Bad(rule, message) => Stop::Malformed(rule, message),
         Fault::Source(err) => Stop::Fatal(err),
     })?;
     let entries_at = count_range.start + shape.count;
@@ -588,7 +606,8 @@ fn read_entry(raw: &[u8], e: Endian, shape: &Shape, size: u64) -> Entry {
 
 /// Why building an IFD stopped: the file is wrong, or the source failed.
 enum Fault {
-    Bad(String),
+    /// The file breaks this rule.
+    Bad(&'static Rule, String),
     Source(FieldglassError),
 }
 
@@ -598,8 +617,8 @@ impl From<FieldglassError> for Fault {
     }
 }
 
-fn bad<T>(message: String) -> Result<T, Fault> {
-    Err(Fault::Bad(message))
+fn bad<T>(rule: &'static Rule, message: String) -> Result<T, Fault> {
+    Err(Fault::Bad(rule, message))
 }
 
 /// Reads the values of one IFD's entries.
@@ -619,13 +638,18 @@ impl<S: ByteSource + ?Sized> Values<'_, S> {
         Ok(match &entry.location {
             ValueLocation::Inline(bytes) => Cow::Owned(bytes.clone()),
             ValueLocation::At(range) => read_exact(self.source, *range)?,
-            ValueLocation::PastEnd(range) => return bad(past_end(entry, *range, self.size)),
+            ValueLocation::PastEnd(range) => {
+                return bad(&problem::ENTRY_VALUE, past_end(entry, *range, self.size));
+            }
             ValueLocation::Unsized => {
-                return bad(format!(
-                    "tag {} has the unknown type {}",
-                    entry.tag,
-                    entry.field_type.code()
-                ));
+                return bad(
+                    &problem::ENTRY_VALUE,
+                    format!(
+                        "tag {} has the unknown type {}",
+                        entry.tag,
+                        entry.field_type.code()
+                    ),
+                );
             }
         })
     }
@@ -642,10 +666,13 @@ impl<S: ByteSource + ?Sized> Values<'_, S> {
             FieldType::Long | FieldType::Ifd => 4,
             FieldType::Long8 | FieldType::Ifd8 => 8,
             other => {
-                return bad(format!(
-                    "tag {tag} has type {}, where an unsigned integer is required",
-                    other.code()
-                ));
+                return bad(
+                    &problem::ENTRY_VALUE,
+                    format!(
+                        "tag {tag} has type {}, where an unsigned integer is required",
+                        other.code()
+                    ),
+                );
             }
         };
         let bytes = self.bytes(entry)?;
@@ -668,10 +695,13 @@ impl<S: ByteSource + ?Sized> Values<'_, S> {
         match self.unsigned(tag)? {
             None => Ok(None),
             Some(values) if values.len() == 1 => Ok(Some(values[0])),
-            Some(values) => bad(format!(
-                "tag {tag} holds {} values where one is required",
-                values.len()
-            )),
+            Some(values) => bad(
+                &problem::REQUIRED_FIELDS,
+                format!(
+                    "tag {tag} holds {} values where one is required",
+                    values.len()
+                ),
+            ),
         }
     }
 
@@ -679,8 +709,12 @@ impl<S: ByteSource + ?Sized> Values<'_, S> {
     fn short(&self, tag: u16, default: u16) -> Result<u16, Fault> {
         match self.one(tag)? {
             None => Ok(default),
-            Some(v) => u16::try_from(v)
-                .or_else(|_| bad(format!("tag {tag} is {v}, which does not fit 16 bits"))),
+            Some(v) => u16::try_from(v).or_else(|_| {
+                bad(
+                    &problem::REQUIRED_FIELDS,
+                    format!("tag {tag} is {v}, which does not fit 16 bits"),
+                )
+            }),
         }
     }
 
@@ -692,8 +726,12 @@ impl<S: ByteSource + ?Sized> Values<'_, S> {
         values
             .into_iter()
             .map(|v| {
-                u16::try_from(v)
-                    .or_else(|_| bad(format!("tag {tag} holds {v}, which does not fit 16 bits")))
+                u16::try_from(v).or_else(|_| {
+                    bad(
+                        &problem::REQUIRED_FIELDS,
+                        format!("tag {tag} holds {v}, which does not fit 16 bits"),
+                    )
+                })
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Some)
@@ -709,10 +747,13 @@ impl<S: ByteSource + ?Sized> Values<'_, S> {
         let width = match ft.size() {
             Some(w) if !matches!(ft, FieldType::Ascii | FieldType::Undefined) => w as usize,
             _ => {
-                return bad(format!(
-                    "tag {tag} has type {}, where numbers are required",
-                    ft.code()
-                ));
+                return bad(
+                    &problem::ENTRY_VALUE,
+                    format!(
+                        "tag {tag} has type {}, where numbers are required",
+                        ft.code()
+                    ),
+                );
             }
         };
         let bytes = self.bytes(entry)?;
@@ -758,10 +799,13 @@ impl<S: ByteSource + ?Sized> Values<'_, S> {
             entry.field_type,
             FieldType::Ascii | FieldType::Byte | FieldType::Undefined
         ) {
-            return bad(format!(
-                "tag {tag} has type {}, where text is required",
-                entry.field_type.code()
-            ));
+            return bad(
+                &problem::ENTRY_VALUE,
+                format!(
+                    "tag {tag} has type {}, where text is required",
+                    entry.field_type.code()
+                ),
+            );
         }
         let bytes = self.bytes(entry)?;
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
@@ -780,7 +824,7 @@ impl<S: ByteSource + ?Sized> Values<'_, S> {
     ) -> Result<Option<T>, Fault> {
         match read {
             Ok(value) => Ok(value),
-            Err(Fault::Bad(_))
+            Err(Fault::Bad(..))
                 if matches!(
                     self.entry(tag).map(|e| &e.location),
                     Some(ValueLocation::PastEnd(_))
@@ -788,7 +832,7 @@ impl<S: ByteSource + ?Sized> Values<'_, S> {
             {
                 Ok(None)
             }
-            Err(Fault::Bad(message)) => {
+            Err(Fault::Bad(_, message)) => {
                 found.push(Found::new(
                     tag,
                     Action::TagIgnored,
@@ -879,28 +923,35 @@ fn build_ifd<S: ByteSource + ?Sized>(
     let mut found: Vec<Found> = Vec::new();
     let new_subfile_type = match v.one(tag::NEW_SUBFILE_TYPE)? {
         None => 0,
-        Some(n) => {
-            u32::try_from(n).or_else(|_| bad(format!("NewSubfileType {n} does not fit 32 bits")))?
-        }
+        Some(n) => u32::try_from(n).or_else(|_| {
+            bad(
+                &problem::REQUIRED_FIELDS,
+                format!("NewSubfileType {n} does not fit 32 bits"),
+            )
+        })?,
     };
     let width = v
         .one(tag::IMAGE_WIDTH)?
-        .ok_or_else(|| Fault::Bad("no ImageWidth (256)".to_owned()))?;
+        .ok_or_else(|| Fault::Bad(&problem::REQUIRED_FIELDS, "no ImageWidth (256)".to_owned()))?;
     let height = v
         .one(tag::IMAGE_LENGTH)?
-        .ok_or_else(|| Fault::Bad("no ImageLength (257)".to_owned()))?;
+        .ok_or_else(|| Fault::Bad(&problem::REQUIRED_FIELDS, "no ImageLength (257)".to_owned()))?;
     if width == 0 || height == 0 {
-        return bad(format!("the image is {width} x {height} pixels"));
+        return bad(
+            &problem::REQUIRED_FIELDS,
+            format!("the image is {width} x {height} pixels"),
+        );
     }
     let samples_per_pixel = v.short(tag::SAMPLES_PER_PIXEL, 1)?;
     if samples_per_pixel == 0 {
-        return bad("SamplesPerPixel is 0".to_owned());
+        return bad(&problem::REQUIRED_FIELDS, "SamplesPerPixel is 0".to_owned());
     }
     let planar_configuration = v.short(tag::PLANAR_CONFIGURATION, 1)?;
     if !matches!(planar_configuration, 1 | 2) {
-        return bad(format!(
-            "PlanarConfiguration is {planar_configuration}; TIFF defines only 1 and 2"
-        ));
+        return bad(
+            &problem::REQUIRED_FIELDS,
+            format!("PlanarConfiguration is {planar_configuration}; TIFF defines only 1 and 2"),
+        );
     }
     let planes = if planar_configuration == 2 {
         u64::from(samples_per_pixel)
@@ -912,22 +963,32 @@ fn build_ifd<S: ByteSource + ?Sized>(
     let photometric = match v.one(tag::PHOTOMETRIC_INTERPRETATION)? {
         None => None,
         Some(p) => Some(u16::try_from(p).or_else(|_| {
-            bad(format!(
-                "PhotometricInterpretation {p} does not fit 16 bits"
-            ))
+            bad(
+                &problem::REQUIRED_FIELDS,
+                format!("PhotometricInterpretation {p} does not fit 16 bits"),
+            )
         })?),
     };
 
     let tiled = v.entry(tag::TILE_WIDTH).is_some() || v.entry(tag::TILE_LENGTH).is_some();
     let (layout, across, down, offsets_tag, counts_tag) = if tiled {
-        let tile_width = v
-            .one(tag::TILE_WIDTH)?
-            .ok_or_else(|| Fault::Bad("TileLength without TileWidth".to_owned()))?;
-        let tile_length = v
-            .one(tag::TILE_LENGTH)?
-            .ok_or_else(|| Fault::Bad("TileWidth without TileLength".to_owned()))?;
+        let tile_width = v.one(tag::TILE_WIDTH)?.ok_or_else(|| {
+            Fault::Bad(
+                &problem::REQUIRED_FIELDS,
+                "TileLength without TileWidth".to_owned(),
+            )
+        })?;
+        let tile_length = v.one(tag::TILE_LENGTH)?.ok_or_else(|| {
+            Fault::Bad(
+                &problem::REQUIRED_FIELDS,
+                "TileWidth without TileLength".to_owned(),
+            )
+        })?;
         if tile_width == 0 || tile_length == 0 {
-            return bad(format!("tiles are {tile_width} x {tile_length} pixels"));
+            return bad(
+                &problem::REQUIRED_FIELDS,
+                format!("tiles are {tile_width} x {tile_length} pixels"),
+            );
         }
         (
             BlockLayout::Tiles {
@@ -944,7 +1005,7 @@ fn build_ifd<S: ByteSource + ?Sized>(
         // default as 2^32 - 1 rows).
         let rows = v.one(tag::ROWS_PER_STRIP)?.unwrap_or(height);
         if rows == 0 {
-            return bad("RowsPerStrip is 0".to_owned());
+            return bad(&problem::REQUIRED_FIELDS, "RowsPerStrip is 0".to_owned());
         }
         let rows_per_strip = rows.min(height);
         (
@@ -963,19 +1024,26 @@ fn build_ifd<S: ByteSource + ?Sized>(
         .checked_mul(down)
         .and_then(|n| n.checked_mul(planes))
         .ok_or_else(|| {
-            Fault::Bad(format!(
-                "{across} x {down} {kind}s in {planes} planes overflow a 64-bit count"
-            ))
+            Fault::Bad(
+                &problem::REQUIRED_FIELDS,
+                format!("{across} x {down} {kind}s in {planes} planes overflow a 64-bit count"),
+            )
         })?;
-    let offsets = v
-        .unsigned(offsets_tag)?
-        .ok_or_else(|| Fault::Bad(format!("no {kind} offsets (tag {offsets_tag})")))?;
+    let offsets = v.unsigned(offsets_tag)?.ok_or_else(|| {
+        Fault::Bad(
+            &problem::REQUIRED_FIELDS,
+            format!("no {kind} offsets (tag {offsets_tag})"),
+        )
+    })?;
     if (offsets.len() as u64) < blocks_needed {
-        return bad(format!(
-            "{} for the {} the image needs",
-            counted(offsets.len(), &format!("{kind} offset")),
-            counted(blocks_needed, kind)
-        ));
+        return bad(
+            &problem::REQUIRED_FIELDS,
+            format!(
+                "{} for the {} the image needs",
+                counted(offsets.len(), &format!("{kind} offset")),
+                counted(blocks_needed, kind)
+            ),
+        );
     }
     let shape = ImageShape {
         width,
@@ -1001,9 +1069,12 @@ fn build_ifd<S: ByteSource + ?Sized>(
                 Some(why) => {
                     let computed =
                         computed_byte_counts(v, at, &shape, &offsets, 1).map_err(|e| {
-                            Fault::Bad(format!(
-                                "the strip byte count (tag {counts_tag}) looks wrong: {why}; {e}"
-                            ))
+                            Fault::Bad(
+                                &problem::BYTE_COUNTS,
+                                format!(
+                                    "the strip byte count (tag {counts_tag}) looks wrong: {why}; {e}"
+                                ),
+                            )
                         })?;
                     found.push(
                         Found::new(
@@ -1026,7 +1097,10 @@ fn build_ifd<S: ByteSource + ?Sized>(
         None => {
             let counts =
                 computed_byte_counts(v, at, &shape, &offsets, blocks_needed).map_err(|why| {
-                    Fault::Bad(format!("no {kind} byte counts (tag {counts_tag}); {why}"))
+                    Fault::Bad(
+                        &problem::BYTE_COUNTS,
+                        format!("no {kind} byte counts (tag {counts_tag}); {why}"),
+                    )
                 })?;
             found.push(Found::new(
                 counts_tag,
@@ -1047,20 +1121,26 @@ fn build_ifd<S: ByteSource + ?Sized>(
     let byte_counts = stored_counts.unwrap_or_default();
     let in_use = computed.as_ref().unwrap_or(&byte_counts);
     if (in_use.len() as u64) < blocks_needed {
-        return bad(format!(
-            "{} for the {} the image needs",
-            counted(in_use.len(), &format!("{kind} byte count")),
-            counted(blocks_needed, kind)
-        ));
+        return bad(
+            &problem::BYTE_COUNTS,
+            format!(
+                "{} for the {} the image needs",
+                counted(in_use.len(), &format!("{kind} byte count")),
+                counted(blocks_needed, kind)
+            ),
+        );
     }
     // `blocks_needed <= offsets.len()`, so it fits `usize`.
     for i in 0..blocks_needed as usize {
         let (start, len) = (offsets[i], in_use[i]);
         if start != 0 && len != 0 && inside(start, len, size).is_none() {
-            return bad(format!(
-                "{kind} {i} is {counted_a} at offset {start}, past the end of the {size}-byte file",
-                counted_a = counted(len, "byte")
-            ));
+            return bad(
+                &problem::REQUIRED_FIELDS,
+                format!(
+                    "{kind} {i} is {counted_a} at offset {start}, past the end of the {size}-byte file",
+                    counted_a = counted(len, "byte")
+                ),
+            );
         }
     }
 

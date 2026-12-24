@@ -28,6 +28,7 @@ use fieldglass_core::error::counted;
 use std::fmt;
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::RangeOrigin;
 use fieldglass_core::quoted;
 use serde_json::Value;
 
@@ -505,15 +506,17 @@ pub(crate) fn no_grib_decoder() -> FieldglassError {
     FieldglassError::UnsupportedSection(NO_GRIB_DECODER.to_string())
 }
 
-/// `error`, which a [`GribDecode`] gave for the message in a chunk, as an
-/// error of this store's (#2375).
+/// `error`, which a [`GribDecode`] gave for the message in a chunk, or
+/// `ChunkDecoder::decode_grib_in` gave of the grid it returned (#2398), as
+/// an error of this store's (#2375).
 ///
 /// A GRIB reader's location is a place in the message it was handed: its
 /// message 0, and a byte counted from the chunk's first. Neither is a place
 /// in anything the host gave, so a Zarr error carries no message, section,
 /// template or byte. That place moves into the words instead, with the
-/// chunk's key when the caller knows it and the object and offset the
-/// source reads it from when the source says (`ObjectSource::range_origin`).
+/// chunk's key when the caller knows it and the object the source reads it
+/// from when the source says (`ObjectSource::range_origin`): the byte of it
+/// the chunk starts at, or that the chunk is the whole of it.
 /// The rule the reader's check names is kept, so the refusal is still its
 /// `fatal` finding, and the kind is kept where its words can be added to.
 /// A cancel, and keys a source was never given, are not about the message
@@ -521,7 +524,7 @@ pub(crate) fn no_grib_decoder() -> FieldglassError {
 pub(crate) fn in_chunk(
     error: FieldglassError,
     key: Option<&str>,
-    origin: Option<(String, u64)>,
+    origin: Option<RangeOrigin>,
 ) -> FieldglassError {
     let rule = error.rule();
     let (mut place, kind) = error.into_parts();
@@ -541,8 +544,21 @@ pub(crate) fn in_chunk(
         Some(key) => format!("chunk {}", quoted(key)),
         None => "this chunk".to_string(),
     };
-    if let Some((object, offset)) = origin {
-        chunk.push_str(&format!(", read from byte {offset} of {}", quoted(&object)));
+    // The whole of an object has no byte to start from worth saying: byte 0
+    // would read as a range of it.
+    match origin {
+        Some(origin) if origin.offset() == 0 && origin.length().is_none() => {
+            chunk.push_str(&format!(
+                ", read as the whole of {}",
+                quoted(origin.object())
+            ));
+        }
+        Some(origin) => chunk.push_str(&format!(
+            ", read from byte {} of {}",
+            origin.offset(),
+            quoted(origin.object())
+        )),
+        None => {}
     }
     let suffix = if place.is_empty() {
         format!(" (in {chunk})")
@@ -595,7 +611,7 @@ mod tests {
                 .at(place())
                 .citing(rule),
             Some("t/0.0"),
-            Some(("f.grib2".into(), 1000)),
+            Some(RangeOrigin::new("f.grib2", 1000, Some(24))),
         );
         assert_eq!(parse.location(), None);
         assert_eq!(parse.rule().map(|r| r.id()), Some("test.rule"));
@@ -633,6 +649,36 @@ mod tests {
         assert_eq!(
             unplaced.to_string(),
             "parse error: bad (in chunk \"t/0.0\")"
+        );
+
+        // The whole of an object is said as that, not as its byte 0; bytes
+        // to its end from another byte are said from that byte.
+        let whole = in_chunk(
+            FieldglassError::Parse("bad".into()),
+            Some("t/0.0"),
+            Some(RangeOrigin::whole("f.grib2")),
+        );
+        assert_eq!(
+            whole.to_string(),
+            "parse error: bad (in chunk \"t/0.0\", read as the whole of \"f.grib2\")"
+        );
+        let to_end = in_chunk(
+            FieldglassError::Parse("bad".into()),
+            Some("t/0.0"),
+            Some(RangeOrigin::new("f.grib2", 8, None)),
+        );
+        assert_eq!(
+            to_end.to_string(),
+            "parse error: bad (in chunk \"t/0.0\", read from byte 8 of \"f.grib2\")"
+        );
+        let from_zero = in_chunk(
+            FieldglassError::Parse("bad".into()),
+            Some("t/0.0"),
+            Some(RangeOrigin::new("f.grib2", 0, Some(24))),
+        );
+        assert_eq!(
+            from_zero.to_string(),
+            "parse error: bad (in chunk \"t/0.0\", read from byte 0 of \"f.grib2\")"
         );
 
         for passed in [

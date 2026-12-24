@@ -1224,7 +1224,228 @@ fn a_fault_in_the_first_ifd_cites_the_rule_it_ends_a_later_chain_under() {
         let later = build(spec, &[strip_image(spec, 4, 2, 8), no_width]);
         assert_refused(&first.bytes, "no ImageWidth");
         assert_eq!(refused_rule(&first.bytes), Some(ended_rule(&later.bytes)));
-        assert_eq!(ended_rule(&later.bytes), "tiff.ifd.chain");
+        assert_eq!(ended_rule(&later.bytes), "tiff.ifd.required-fields");
+    }
+}
+
+const CHAIN: &str = "tiff.ifd.chain";
+const FIELDS: &str = "tiff.ifd.required-fields";
+const VALUE: &str = "tiff.ifd.entry-value";
+const COUNTS: &str = "tiff.ifd.byte-counts";
+
+/// Put `entry` in place of the one with its tag, or add it.
+fn set(entries: &mut Vec<E>, entry: E) {
+    entries.retain(|e| e.tag != entry.tag);
+    entries.push(entry);
+}
+
+fn without(entries: &mut Vec<E>, tag: u16) {
+    entries.retain(|e| e.tag != tag);
+}
+
+/// One fault put in an otherwise sound IFD.
+struct FieldFault {
+    what: &'static str,
+    rule: &'static str,
+    /// What to change in the IFD's entries before the file is built.
+    entries: fn(Spec, &mut Vec<E>),
+    /// The entry, by tag, whose count to overwrite once it is built.
+    count: Option<(u16, u64)>,
+}
+
+fn fault(what: &'static str, rule: &'static str, entries: fn(Spec, &mut Vec<E>)) -> FieldFault {
+    FieldFault {
+        what,
+        rule,
+        entries,
+        count: None,
+    }
+}
+
+fn field_faults() -> Vec<FieldFault> {
+    let mut all = vec![
+        fault("no ImageWidth", FIELDS, |_, e| without(e, 256)),
+        fault("no ImageLength", FIELDS, |_, e| without(e, 257)),
+        fault("width 0", FIELDS, |_, f| set(f, e(256, LONG, &[0]))),
+        fault("length 0", FIELDS, |_, f| set(f, e(257, LONG, &[0]))),
+        fault("two widths", FIELDS, |_, f| set(f, e(256, LONG, &[4, 4]))),
+        fault("NewSubfileType over 32 bits", FIELDS, |_, f| {
+            set(f, e(254, LONG8, &[1 << 32]));
+        }),
+        fault("BitsPerSample over 16 bits", FIELDS, |_, f| {
+            set(f, e(258, LONG, &[70_000]));
+        }),
+        fault("Compression over 16 bits", FIELDS, |_, f| {
+            set(f, e(259, LONG, &[70_000]));
+        }),
+        fault("Photometric over 16 bits", FIELDS, |_, f| {
+            set(f, e(262, LONG, &[70_000]));
+        }),
+        fault("SamplesPerPixel 0", FIELDS, |_, f| {
+            set(f, e(277, SHORT, &[0]));
+        }),
+        fault("SamplesPerPixel over 16 bits", FIELDS, |_, f| {
+            set(f, e(277, LONG, &[70_000]));
+        }),
+        fault("RowsPerStrip 0", FIELDS, |_, f| set(f, e(278, LONG, &[0]))),
+        fault("PlanarConfiguration 3", FIELDS, |_, f| {
+            set(f, e(284, SHORT, &[3]));
+        }),
+        fault("ExtraSamples over 16 bits", FIELDS, |_, f| {
+            set(f, e(338, LONG, &[70_000]));
+        }),
+        fault("SampleFormat over 16 bits", FIELDS, |_, f| {
+            set(f, e(339, LONG, &[70_000]));
+        }),
+        fault("TileWidth alone", FIELDS, |_, f| {
+            set(f, e(322, LONG, &[16]))
+        }),
+        fault("TileLength alone", FIELDS, |_, f| {
+            set(f, e(323, LONG, &[16]))
+        }),
+        fault("tile width 0", FIELDS, |_, f| {
+            set(f, e(322, LONG, &[0]));
+            set(f, e(323, LONG, &[16]));
+        }),
+        fault("no strip offsets", FIELDS, |_, e| without(e, 273)),
+        fault("too few offsets", FIELDS, |_, f| set(f, e(278, LONG, &[1]))),
+        fault("a block count past 64 bits", FIELDS, |_, f| {
+            set(f, e(256, LONG, &[u64::from(u32::MAX)]));
+            set(f, e(257, LONG, &[u64::from(u32::MAX)]));
+            set(f, e(277, SHORT, &[65_535]));
+            set(f, e(284, SHORT, &[2]));
+            set(f, e(322, LONG, &[1]));
+            set(f, e(323, LONG, &[1]));
+        }),
+        fault("a strip past the end", FIELDS, |_, f| {
+            set(f, e(273, LONG, &[1 << 20]));
+        }),
+        fault("ImageWidth as ASCII", VALUE, |_, f| set(f, text(256, "4"))),
+        fault("ImageLength of an unknown type", VALUE, |_, f| {
+            set(f, e(257, 99, &[2]));
+        }),
+        fault("Predictor as ASCII", VALUE, |_, f| set(f, text(317, "1"))),
+        fault("RowsPerStrip as DOUBLE", VALUE, |_, f| {
+            set(f, e(278, DOUBLE, &[2.0f64.to_bits()]));
+        }),
+        fault("no counts for two strips", COUNTS, |spec, f| {
+            set(f, e(273, LONG, &[data(spec.big), data(spec.big)]));
+            set(f, e(278, LONG, &[1]));
+            without(f, 279);
+        }),
+        fault("one count for two strips", COUNTS, |spec, f| {
+            set(f, e(273, LONG, &[data(spec.big), data(spec.big)]));
+            set(f, e(278, LONG, &[1]));
+        }),
+        fault("a count of 0 that can't be computed", COUNTS, |_, f| {
+            set(f, e(259, SHORT, &[5]));
+            set(f, e(279, LONG, &[0]));
+            set(f, e(65_000, 99, &[0]));
+        }),
+    ];
+    for (what, tag) in [
+        ("ImageLength past the end", 257),
+        ("strip offsets past the end", 273),
+        ("strip byte counts past the end", 279),
+    ] {
+        all.push(FieldFault {
+            what,
+            rule: VALUE,
+            entries: |_, _| {},
+            count: Some((tag, 1000)),
+        });
+    }
+    all
+}
+
+/// Two sound strip images with `fault` in the one at `at`.
+fn with_fault(spec: Spec, fault: &FieldFault, at: usize) -> Built {
+    let mut ifds = vec![strip_image(spec, 4, 2, 8), strip_image(spec, 4, 2, 8)];
+    (fault.entries)(spec, &mut ifds[at]);
+    let patch = fault.count.map(|(tag, count)| {
+        let entry = ifds[at].iter().position(|e| e.tag == tag).expect("the tag");
+        (entry, count)
+    });
+    let mut built = build(spec, &ifds);
+    if let Some((entry, count)) = patch {
+        built.set_count(at, entry, count);
+    }
+    built
+}
+
+/// A fault in an IFD's fields cites the rule it breaks, not the chain's,
+/// whether it refuses the first IFD or ends the chain at a later one (#2391).
+#[test]
+fn a_fault_in_a_field_cites_the_rule_it_breaks_at_any_ifd() {
+    for spec in [CLASSIC_LE, BIG_BE] {
+        for fault in field_faults() {
+            let first = with_fault(spec, &fault, 0);
+            let later = with_fault(spec, &fault, 1);
+            assert_eq!(
+                (refused_rule(&first.bytes), ended_rule(&later.bytes)),
+                (Some(fault.rule), fault.rule),
+                "{} (BigTIFF: {})",
+                fault.what,
+                spec.big
+            );
+        }
+    }
+}
+
+/// A BigTIFF count of more entries than an IFD may hold is not a field's
+/// fault: the offset led to no IFD, so it cites the chain's rule.
+#[test]
+fn an_entry_count_over_the_cap_cites_the_chain_rule() {
+    let mut first = two(BIG_BE);
+    first.set_entry_count(0, 65_536);
+    let mut later = two(BIG_BE);
+    later.set_entry_count(1, 65_536);
+    assert_eq!(refused_rule(&first.bytes), Some(CHAIN));
+    assert_eq!(ended_rule(&later.bytes), CHAIN);
+}
+
+/// The problem that ended the chain is listed even when its rule already has
+/// as many problems as the reader keeps: without it a host would not know
+/// that IFDs are missing.
+#[test]
+fn the_problem_that_ended_the_chain_is_kept_past_the_cap_of_its_rule() {
+    let cap = fieldglass_core::FINDINGS_PER_RULE;
+    for extra in [cap - 1, cap, cap + 50] {
+        let mut first = strip_image(CLASSIC_LE, 4, 2, 8);
+        first.extend((0..extra).map(|i| e(50_000 + i as u16, LONG, &[0, 0])));
+        // A second width: a problem of another rule, which making room for
+        // the chain's end must leave alone.
+        first.push(e(256, LONG, &[4]));
+        let mut bad = strip_image(CLASSIC_LE, 4, 2, 8);
+        set(&mut bad, text(256, "4"));
+        let mut built = build(CLASSIC_LE, &[first, bad]);
+        for i in 0..extra {
+            built.set_value_field(0, 4 + i, u64::from(u32::MAX - 16));
+        }
+        let tiff = read(&built.bytes);
+        assert_eq!(tiff.ifds().len(), 1);
+        assert_eq!(tiff.problems().len(), cap.min(extra + 1) + 1, "{extra}");
+        // The first found stay; the last of the rule made way.
+        assert_eq!(tiff.problems()[0].tag(), Some(50_000), "{extra}");
+        assert_eq!(
+            tiff.problems()[cap - 2].tag(),
+            Some(50_000 + cap as u16 - 2),
+            "{extra}"
+        );
+        let duplicates = tiff
+            .problems()
+            .iter()
+            .filter(|p| p.rule().id() == "tiff.ifd.duplicate-tag")
+            .count();
+        assert_eq!(duplicates, 1, "{extra}");
+        let last = tiff.problems().last().expect("problems");
+        assert_eq!(last.action(), Action::ChainEnded, "{extra}");
+        assert_eq!(last.rule().id(), VALUE);
+        assert_eq!(
+            tiff.problems_not_kept(last.rule()),
+            (extra + 1).saturating_sub(cap) as u64,
+            "{extra}"
+        );
     }
 }
 

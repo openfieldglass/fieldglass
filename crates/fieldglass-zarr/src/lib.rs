@@ -180,7 +180,7 @@ pub use fieldglass_core::array::{ArrayDescription, ArraySource, Group};
 /// alone can name it.
 #[cfg(feature = "zip")]
 pub use fieldglass_core::bytes::ByteSource;
-pub use fieldglass_core::bytes::{ByteRange, ObjectSource};
+pub use fieldglass_core::bytes::{ByteRange, ObjectSource, RangeOrigin};
 #[cfg(feature = "codecs")]
 pub use store::{InnerChunkRange, ShardIndexRange};
 pub use store::{MAX_REGION_ELEMENTS, ZarrStore, node_findings};
@@ -477,7 +477,7 @@ impl ChunkDecoder {
         stored: &[u8],
         grib: &dyn GribDecode,
         key: Option<&str>,
-        origin: impl FnOnce() -> Option<(String, u64)>,
+        origin: impl FnOnce() -> Option<RangeOrigin>,
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         let codec = self.chain.grib().ok_or_else(|| {
             FieldglassError::WrongLayout(
@@ -485,30 +485,34 @@ impl ChunkDecoder {
             )
         })?;
         let (rows, columns) = crate::grib::grib_plane(&self.chunk_shape)?;
-        let decoded = grib
-            .decode(GribRequest::new(stored, codec, rows, columns))
-            .map_err(|e| crate::grib::in_chunk(e, key, origin()))?;
+        let decoded = match grib.decode(GribRequest::new(stored, codec, rows, columns)) {
+            Ok(decoded) => decoded,
+            Err(e) => return Err(crate::grib::in_chunk(e, key, origin())),
+        };
         // The decoder's own reading of the grid, checked rather than trusted:
         // a grid of the same count but another shape would land every point
-        // in the wrong place.
+        // in the wrong place. Each refusal names the chunk and where it was
+        // read from, as a refusal of the decoder's own does (#2398).
         if decoded.shape() != (rows, columns) {
             let (r, c) = decoded.shape();
-            return Err(FieldglassError::Parse(format!(
-                "the GRIB message in this chunk is a grid of {} by {}, and the \
-                 chunk's shape {:?} is {rows} by {columns}",
+            let said = FieldglassError::Parse(format!(
+                "the GRIB message is a grid of {} by {}, and the chunk's shape \
+                 {:?} is {rows} by {columns}",
                 counted(r, "row"),
                 counted(c, "column"),
                 self.chunk_shape
-            )));
+            ));
+            return Err(crate::grib::in_chunk(said, key, origin()));
         }
         let values = decoded.into_values();
         if Some(values.len()) != rows.checked_mul(columns) {
-            return Err(FieldglassError::Parse(format!(
+            let said = FieldglassError::Parse(format!(
                 "the GRIB decoder gave {} for a grid of {} by {}",
                 counted(values.len(), "number"),
                 counted(rows, "row"),
                 counted(columns, "column")
-            )));
+            ));
+            return Err(crate::grib::in_chunk(said, key, origin()));
         }
         Ok(if codec.dtype().size == 4 {
             // Deliberately lossy: the codec states `float32`.

@@ -11,7 +11,9 @@
 use std::{borrow::Cow, cell::Cell, error::Error, fs, path::Path};
 
 use fieldglass_core::bytes::MemoryObjects;
-use fieldglass_zarr::{ArraySource, ByteRange, FieldglassError, ObjectSource, ZarrStore};
+use fieldglass_zarr::{
+    ArraySource, ByteRange, FieldglassError, ObjectSource, RangeOrigin, ZarrStore,
+};
 
 // A 5 × 7 array split into shards, each holding a few smaller chunks.
 const STORE: &str = concat!(
@@ -112,7 +114,7 @@ impl ObjectSource for Counting {
 
     // And where a key's bytes are read from, such as a kerchunk reference's
     // object and offset, so a refusal of a chunk can name them.
-    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+    fn range_origin(&self, key: &str) -> Option<RangeOrigin> {
         self.inner.range_origin(key)
     }
 }
