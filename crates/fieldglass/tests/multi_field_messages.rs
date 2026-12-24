@@ -12,10 +12,14 @@
 //! `rap.20261106/rap.t12z.awp130pgrbf06.grib2`. [`RAP_SIDECAR`] is the
 //! published sidecar's lines around it, verbatim.
 
+#[cfg(feature = "fetchplan")]
 use fieldglass::fetchplan::{Expectation, Manifest, PlanRange, Wgrib2Idx, verify_message};
 use fieldglass::{DecodeOptions, Session, VectorPairing};
+#[cfg(feature = "fetchplan")]
 use fieldglass_core::FieldglassError;
+#[cfg(feature = "fetchplan")]
 use fieldglass_core::bytes::{ByteRange, ByteSource};
+#[cfg(feature = "fetchplan")]
 use std::borrow::Cow;
 
 /// Relative, not built from `CARGO_MANIFEST_DIR`: this suite also runs under
@@ -23,6 +27,7 @@ use std::borrow::Cow;
 const RAP: &str = "../fieldglass-grib2/tests/fixtures/rap_multi_field_uv_925mb.grib2";
 const SYNTHETIC: &str = "../fieldglass-grib2/tests/fixtures/multi_field_repeat_4_7.grib2";
 
+#[cfg(feature = "fetchplan")]
 /// Lines 209 to 212 of `rap.t12z.awp130pgrbf06.grib2.idx` as NOAA publishes
 /// it in the `noaa-rap-pds` bucket for 2026-11-06, unedited.
 const RAP_SIDECAR: &str = "\
@@ -33,6 +38,7 @@ const RAP_SIDECAR: &str = "\
 179:9230056:d=2026110612:HGT:950 mb:6 hour fcst:
 ";
 
+#[cfg(feature = "fetchplan")]
 /// Where message 178 starts in the object the sidecar describes.
 const RAP_OFFSET: u64 = 9_148_301;
 
@@ -40,6 +46,7 @@ fn read(path: &str) -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|e| panic!("reading {path}: {e}"))
 }
 
+#[cfg(feature = "fetchplan")]
 /// What a host holds after fetching one planned range of a large object: the
 /// object's size, and the bytes of that range at their place in it. A read
 /// anywhere else fails, so a reader that strays outside the range is caught.
@@ -49,6 +56,7 @@ struct HeldRange {
     bytes: Vec<u8>,
 }
 
+#[cfg(feature = "fetchplan")]
 impl ByteSource for HeldRange {
     fn size(&self) -> u64 {
         self.size
@@ -133,6 +141,7 @@ fn the_two_fields_of_a_message_pair_decode_and_probe() {
     assert_ne!(pu.value, pv.value);
 }
 
+#[cfg(feature = "fetchplan")]
 /// The fetch path end to end, on the real sidecar: each `N.k` line plans the
 /// message's range, the host opens just those bytes at their offset, and
 /// entry `k - 1` is the field the line promised, with `fieldInMessage` equal
@@ -184,6 +193,7 @@ fn a_sidecar_line_n_k_is_entry_k_minus_one_of_its_message() {
     }
 }
 
+#[cfg(feature = "fetchplan")]
 /// Two fields of one message on the same parameter, level and forecast are
 /// told apart by the `k` of the sidecar line, which nothing else on the line
 /// can do.

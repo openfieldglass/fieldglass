@@ -745,13 +745,17 @@ fn a_call_of_another_addressing_is_refused_by_name() {
         (called.as_str(), instead.as_deref()),
         ("variable", Some("report_elements"))
     );
-    let mut session = session;
-    let (expected, called, _) = wrong(session.attach_grid(vec![0; 16]).unwrap_err());
-    assert_eq!(
-        (expected.as_str(), called.as_str()),
-        ("features", "attach_grid")
-    );
-    let session = session;
+    // Coordinates attach to GRIB2 fields alone, so only a GRIB2 build has the call.
+    #[cfg(feature = "grib2")]
+    let session = {
+        let mut session = session;
+        let (expected, called, _) = wrong(session.attach_grid(vec![0; 16]).unwrap_err());
+        assert_eq!(
+            (expected.as_str(), called.as_str()),
+            ("features", "attach_grid")
+        );
+        session
+    };
     let (_, called, _) = wrong(
         session
             .decode_slice(

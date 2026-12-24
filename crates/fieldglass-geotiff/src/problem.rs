@@ -331,12 +331,22 @@ pub(crate) static DUPLICATE_TAG: Rule = Rule::new(
     &[TIFF_ENTRY],
 );
 
-/// [`Action::ChainEnded`] at an IFD that can't be read or one already read.
+/// [`Action::ChainEnded`] at an IFD that can't be read or one already read,
+/// and the refusal of a file whose first IFD can't be read (#2376): the same
+/// fault, which at the first IFD leaves no image to read.
 pub(crate) static IFD_CHAIN: Rule = Rule::new(
     "tiff.ifd.chain",
-    "Each IFD's next-IFD offset is 0 or the offset of another IFD, and the \
-     chain never returns to an IFD it has passed",
-    &[TIFF_IFD],
+    "The header's first-IFD offset is the offset of an IFD, each IFD's \
+     next-IFD offset is 0 or the offset of another IFD, and the chain never \
+     returns to an IFD it has passed",
+    &[
+        Reference::new(
+            "TIFF 6.0 Section 2, Image File Header",
+            TIFF_6,
+            "https://download.osgeo.org/libtiff/doc/TIFF6.pdf#page=13",
+        ),
+        TIFF_IFD,
+    ],
 );
 
 /// [`Action::ChainEnded`] at this reader's cap on IFDs. TIFF sets no limit,

@@ -46,6 +46,9 @@
 //! refuses it. Its refusal must be the one
 //! `MessageInfo::placement_refusal` gives.
 
+// Every test here reads a GRIB message, of either edition.
+#![cfg(any(feature = "grib1", feature = "grib2"))]
+
 use std::borrow::Cow;
 use std::sync::Arc;
 

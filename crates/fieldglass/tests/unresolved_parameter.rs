@@ -15,6 +15,9 @@
 //! message unresolvable. Everything else about the message still decodes, so a
 //! failure here is about the parameter path and nothing else.
 
+// Every test here reads a GRIB message, of either edition.
+#![cfg(any(feature = "grib1", feature = "grib2"))]
+
 /// A committed GRIB2 message on a regular lat/lon grid, parameter 0/0/0
 /// (Temperature).
 const GRIB2: &[u8] =
