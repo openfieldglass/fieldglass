@@ -2395,13 +2395,56 @@ and TMP at 2 m in one message.
       name in the line above the map, never `index n`.
 
 **`F:` a NetCDF file of only coordinates** (`extension/src/test/suite/grib-groups.test.ts`
-builds one; any file whose rows all say "Can't be drawn" will do).
+builds one; any file whose rows are all marked "Not drawn" will do).
 
 - [ ] **Exports disabled.** Its map page opens with Export PNG…, Export
       CSV…, Copy View as JSON and Save View… dimmed. Hovering one says
       "Nothing is drawn to export" or "Nothing is drawn to make a view of".
       Failure looks like the buttons gone, or a status line only after a
       click.
+
+## 44. A field Fieldglass can't draw says why in plain words (#2389, #2302)
+
+`extension/src/test/unit/reasons.test.ts` holds every sentence and checks
+that none says "yet" or "in this build". `inventory.test.ts`,
+`unrenderable.test.ts`, `render.test.ts`, `render-panel-script.test.ts`,
+`open-problems.test.ts`, `empty-axis.test.ts`, `grib-groups.test.ts` and
+`bufr-page.test.ts` hold each surface. What no test judges is whether the
+words read well, and how the "Not drawn" marker looks, which is what the
+owner judges on #2389.
+
+**`F:` a GRIB2 file of `regular_latlon_surface.grib2`,
+`bifourier_ellipse_ieee32.grib2`, `healpix_n4_ring_refused.grib2` and
+`icon_d2_t_2m.grib2` from `crates/fieldglass-grib2/tests/fixtures`, joined
+with `cat`.**
+
+- [ ] **Marked, then one sentence.** Each row that can't be drawn starts
+      with a small "Not drawn" badge, then one sentence: "Holds bi-Fourier
+      coefficients, which Fieldglass doesn't draw.", "The grid description
+      is damaged, so Fieldglass can't tell where its points go.", "Its grid
+      positions are in separate CLAT and CLON files." with a Choose Grid
+      File… button. Failure looks like "Can't be drawn:", "Render not
+      available:", "yet", or a row with a reason and no badge.
+- [ ] **Details keep the reader's words.** Open the first HEALPix row's
+      Details. Its Reason reads "GDS template 3.150 codes Lo, … as missing".
+
+**`F: crates/fieldglass-geotiff/tests/fixtures/rgb_jpeg_ycbcr.tif`**
+
+- [ ] **Imagery by design.** The list reads "A color image (YCbCr), not a
+      data field, so Fieldglass doesn't draw it." and the Variable picker
+      lists `band_data (color image, not drawn)`.
+
+**`F: crates/fieldglass-zarr/tests/fixtures/stores/v2_problems`** (Open
+Zarr Store…)
+
+- [ ] **The toast.** It reads "Nothing in this store can be drawn as a
+      map." and says `x2 gives its "x" dimension a different length from
+      "x1"`. Failure looks like "array" as the noun, or "yet".
+
+A row whose cause has a tracking issue links to it, today a LERC GeoTIFF
+(#1983) and a Zarr store with rectilinear chunks (#2074). No sample in this
+plan has either, so the link is checked by `inventory.test.ts` and
+`open-problems.test.ts`.
 
 ---
 
