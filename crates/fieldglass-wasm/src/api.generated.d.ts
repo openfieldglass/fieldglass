@@ -1640,9 +1640,14 @@ export interface GroupValue {
    * type Code Table 4.5 states in pascals (a mixed-layer parcel's
    * departure level, type 18, an isobaric surface, 100, and a
    * pressure difference from the ground, 108), and GRIB1's level as
-   * eccodes' `level` reads it, a layer's first octet, in hectopascals
-   * on a level Code Table 3 states in pascals or kilopascals at the
-   * message's center (for example type 210 from ECMWF, or 101).
+   * eccodes' `level` reads it, in hectopascals on a level Code Table 3
+   * states in pascals or kilopascals at the message's center (for
+   * example type 210 from ECMWF). A GRIB1 layer's number is its top
+   * as its label reads it, in the label's unit (#2364): `500` for a
+   * 101 layer of 50 to 100 kPa, `1000` for a 121 layer whose top
+   * octet is 100 (1100 hPa minus it), `0.5` for a 108 sigma layer
+   * whose top octet is 50. So along a level dimension a layer's
+   * numbers run in the order of its values.
    * `None`
    * for a reference time, a forecast whose end is not a whole number
    * of seconds from the reference time (a step in months), and a

@@ -206,9 +206,14 @@ api_type! {
         /// type Code Table 4.5 states in pascals (a mixed-layer parcel's
         /// departure level, type 18, an isobaric surface, 100, and a
         /// pressure difference from the ground, 108), and GRIB1's level as
-        /// eccodes' `level` reads it, a layer's first octet, in hectopascals
-        /// on a level Code Table 3 states in pascals or kilopascals at the
-        /// message's center (for example type 210 from ECMWF, or 101).
+        /// eccodes' `level` reads it, in hectopascals on a level Code Table 3
+        /// states in pascals or kilopascals at the message's center (for
+        /// example type 210 from ECMWF). A GRIB1 layer's number is its top
+        /// as its label reads it, in the label's unit (#2364): `500` for a
+        /// 101 layer of 50 to 100 kPa, `1000` for a 121 layer whose top
+        /// octet is 100 (1100 hPa minus it), `0.5` for a 108 sigma layer
+        /// whose top octet is 50. So along a level dimension a layer's
+        /// numbers run in the order of its values.
         /// `None`
         /// for a reference time, a forecast whose end is not a whole number
         /// of seconds from the reference time (a step in months), and a
@@ -698,9 +703,16 @@ mod rule {
                 // A level coded missing has no number, a layer missing only
                 // its bottom included (#2364), whatever eccodes' `level`.
                 let level_missing = super::super::grib1_level_missing(pds);
-                let level_number = lookup::grib1_level(pds)
-                    .filter(|_| !level_missing)
-                    .map(|v| pressure.map_or(v, |unit| unit.number(v)));
+                let numbers = fieldglass_grib1::level_numbers(pds);
+                let level_number = match numbers {
+                    // A layer: its top as its label reads it, the value the
+                    // levels are ordered by, so the two run together
+                    // (#2364). eccodes' `level` is the top's octet, which
+                    // for 121 and 141 counts down from 1100 hPa or is in kPa.
+                    Some((top, Some(_))) => Some(top),
+                    _ => lookup::grib1_level(pds).filter(|_| !level_missing),
+                }
+                .map(|v| pressure.map_or(v, |unit| unit.number(v)));
                 Described {
                     fingerprint: super::super::grib1_fingerprint(r, index),
                     // As `MessageInfo::forecast` words it, with N (#1623).
@@ -714,8 +726,7 @@ mod rule {
                     display_level,
                     display_level_type: Some(display_level_type),
                     level_number,
-                    level_order: fieldglass_grib1::level_numbers(pds)
-                        .map(|(top, bottom)| (top, bottom.unwrap_or(0.0))),
+                    level_order: numbers.map(|(top, bottom)| (top, bottom.unwrap_or(0.0))),
                     centre: Some(pds.originating_centre),
                 }
             }

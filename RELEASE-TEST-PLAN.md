@@ -2464,7 +2464,9 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `a_grib1_level_coded_missing_is_not_compared` (`vector_mismatch.rs`)
   holds the wind-pair note. `grib1_pressure_layers_run_from_the_highest_pressure`
   and `a_grib1_layer_counted_down_runs_from_the_lowest_value` hold the
-  order of 101, 121, 141, 114 and 128 layers.
+  order of 101, 121, 141, 114 and 128 layers, and
+  `a_grib1_layer_number_is_its_top_as_its_label_reads_it` that every
+  layer type's number is the top its label reads, in the label's order.
 
 - **#2265, a broken GRIB or BUFR header among the bytes skipped before a
   message no longer stops the reader.** No sample has one: each is built by

@@ -2108,3 +2108,70 @@ fn a_grib1_layer_counted_down_runs_from_the_lowest_value() {
     let names = labels(&groups[0], GroupDimensionKind::Level);
     assert!(names[0].starts_with("10 – 0"), "{names:?}");
 }
+
+/// A GRIB1 layer's `GroupValue.number` is its top as its label reads it, in
+/// the label's unit (#2364), for every layer type of Code Table 3 and
+/// NCEP's 236: so along the level dimension the numbers run in the order of
+/// the labels, from the highest pressure on a pressure layer and from the
+/// lowest value on any other. eccodes' `level`, the top's octet, would give
+/// 100 for a 121 layer that reads `1000 – …` hPa, and 50 for a 141 one that
+/// reads `500 – …`. The message filter still compares eccodes' `level`.
+#[test]
+fn a_grib1_layer_number_is_its_top_as_its_label_reads_it() {
+    let layers: &[(&[u8], u64, u64)] = &[
+        (GRIB1_BASE, 98, 101),
+        (GRIB1_BASE, 98, 104),
+        (GRIB1_BASE, 98, 106),
+        (GRIB1_BASE, 98, 108),
+        (GRIB1_BASE, 98, 110),
+        (GRIB1_BASE, 98, 112),
+        (GRIB1_BASE, 98, 114),
+        (GRIB1_BASE, 98, 116),
+        (GRIB1_BASE, 98, 120),
+        (GRIB1_BASE, 98, 121),
+        (GRIB1_BASE, 98, 128),
+        (GRIB1_BASE, 98, 141),
+        (NCEP_MEMBERS, 7, 236),
+    ];
+    for &(base, centre, kind) in layers {
+        let messages: Vec<Vec<u8>> = [(30, 40), (10, 20), (50, 60), (10, 60)]
+            .iter()
+            .map(|&(top, bottom)| grib1_level(base, centre, kind, (top << 8) | bottom))
+            .collect();
+        let groups = grouped(file(&messages));
+        assert_eq!(groups.len(), 1, "{kind}: {groups:?}");
+        let group = &groups[0];
+        let labels = labels(group, GroupDimensionKind::Level);
+        let numbers = numbers(group, GroupDimensionKind::Level);
+        assert_eq!(labels.len(), 4, "{kind}");
+        for (label, number) in labels.iter().zip(&numbers) {
+            let top: f64 = label
+                .split(" – ")
+                .next()
+                .and_then(|t| t.parse().ok())
+                .unwrap_or_else(|| panic!("{kind}: a layer's label: {label}"));
+            assert_eq!(*number, Some(top), "{kind}: {label}");
+        }
+        let tops: Vec<f64> = numbers.iter().map(|n| n.expect("a number")).collect();
+        let pressure = matches!(kind, 101 | 121 | 141);
+        assert!(
+            tops.windows(2)
+                .all(|w| if pressure { w[0] >= w[1] } else { w[0] <= w[1] }),
+            "{kind}: {labels:?} {tops:?}"
+        );
+    }
+
+    // The filter's `level` is still eccodes': a 121 layer's top octet.
+    let session = Session::open(grib1_level(GRIB1_BASE, 98, 121, (100 << 8) | 50)).expect("opens");
+    let group = &session.message_groups().expect("groups")[0];
+    assert_eq!(numbers(group, GroupDimensionKind::Level), [Some(1000.0)]);
+    let level =
+        |l: &str| fieldglass::MessageFilter::new().level(fieldglass::KeyCondition::one_of([l]));
+    assert_eq!(session.find_messages(&level("100")).expect("finds"), [0]);
+    assert!(
+        session
+            .find_messages(&level("1000"))
+            .expect("finds")
+            .is_empty()
+    );
+}
