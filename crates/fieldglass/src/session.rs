@@ -1126,8 +1126,9 @@ const DETECT_PREFIX: usize = 8;
 pub(crate) fn no_container(detection: &fieldglass_core::Detection) -> String {
     let refused = "the bytes match no container this build knows";
     match detection.unknown_reason() {
-        Some(why) => format!("{refused}; {why}"),
-        None => refused.to_string(),
+        // With no more to say, detection's reason is these same words.
+        Some(why) if why != refused => format!("{refused}; {why}"),
+        _ => refused.to_string(),
     }
 }
 

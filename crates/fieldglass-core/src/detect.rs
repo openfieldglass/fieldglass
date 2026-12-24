@@ -226,7 +226,7 @@ pub fn detection_from_source<S: ByteSource + ?Sized>(
     }
     let window = read_head(source, 0, DETECT_WINDOW)?;
     let size = source.size();
-    detection_with(&window, |end| {
+    detection_with(&window, size, |end| {
         if end <= window.len() as u64 {
             return Ok(Some(ends_on_7777(&window, end)));
         }
@@ -322,11 +322,13 @@ impl Detection {
     /// It names where detection stopped: a GRIB or BUFR section 0 at byte 0,
     /// or right behind bulletin framing, of an edition it does not take; a
     /// text bulletin; a bulletin heading with nothing after it; a message
-    /// longer than its bulletin's length field; or
-    /// bytes that are not bulletin framing with no whole message after them
-    /// in the first [`DETECT_WINDOW`] bytes, with the GRIB and BUFR section
-    /// 0s the search passed over among them (#2336). The wording explains
-    /// and may change in any release; don't parse it.
+    /// longer than its bulletin's length field; a classic NetCDF version it
+    /// does not take; or no whole message in the first [`DETECT_WINDOW`]
+    /// bytes of a file that starts like a bulletin or holds a GRIB or BUFR
+    /// section 0 the search passed over. The last two name the section 0s
+    /// passed over (#2336). For other bytes it says only that they match no
+    /// container. The wording explains and may change in any release; don't
+    /// parse it.
     #[must_use]
     pub fn unknown_reason(&self) -> Option<String> {
         self.unknown.as_ref().map(Unrecognized::words)
@@ -365,8 +367,20 @@ enum Unrecognized {
         /// Its format.
         format: Format,
     },
+    /// Bytes that don't start like a bulletin, with no section 0 the search
+    /// passed over and no `CDF` marker: nothing more to say (#2384).
+    Nothing,
+    /// The classic NetCDF marker, `CDF`, with a version byte that is not 1,
+    /// 2 or 5, and no message the search found.
+    CdfVersion {
+        /// The fourth byte.
+        version: u8,
+        /// The section 0s the search passed over.
+        passed: PassedOver,
+    },
     /// Bytes from `from` that are not bulletin framing, and no message in
-    /// the window after them that ends on `7777` where it says.
+    /// the window after them that ends on `7777` where it says. Either the
+    /// bytes start like a bulletin, or `passed` holds a section 0.
     NoMessage {
         /// Where the framing that was read ends.
         from: usize,
@@ -378,7 +392,6 @@ enum Unrecognized {
 impl Unrecognized {
     /// The reason, in words.
     fn words(&self) -> String {
-        let window = DETECT_WINDOW;
         match self {
             Self::Edition {
                 at: 0,
@@ -402,33 +415,41 @@ impl Unrecognized {
             ),
             Self::NoText { at } => format!(
                 "nothing follows the bulletin heading that ends at byte {at} in the first \
-                 {window} bytes"
+                 {WINDOW}"
             ),
             Self::Longer { at, format } => format!(
                 "the {} message at byte {at} states a length past the end its bulletin's length \
                  field gives, so detection looks no further",
                 message_name(*format)
             ),
+            Self::Nothing => NOTHING_MATCHES.to_string(),
+            Self::CdfVersion { version, passed } => passed.after(format!(
+                "the `CDF` marker at byte 0 states version {version}, which detection does not \
+                 take: classic NetCDF versions are 1, 2 and 5"
+            )),
             Self::NoMessage { from, passed } => {
                 let bytes = if *from == 0 {
                     "the bytes".to_string()
                 } else {
                     format!("the bytes from byte {from} on")
                 };
-                let mut out = format!(
+                passed.after(format!(
                     "{bytes} are not bulletin framing as WMO-No. 386 gives it, and no GRIB or \
-                     BUFR section 0 in the first {window} bytes was found to start a message \
-                     that ends on `7777` where its length says"
-                );
-                if let Some(listed) = passed.words() {
-                    out.push_str("; the search passed over ");
-                    out.push_str(&listed);
-                }
-                out
+                     BUFR section 0 in the first {WINDOW} was found to start a message that \
+                     ends on `7777` where its length says"
+                ))
             }
         }
     }
 }
+
+/// What [`Detection::unknown_reason`] says when there is no more to say
+/// than that. A refusal that opens with these words quotes it as it is.
+const NOTHING_MATCHES: &str = "the bytes match no container this build knows";
+
+/// [`DETECT_WINDOW`] in words. The window is eight bytes longer, the HDF5
+/// signature at 16 KiB.
+const WINDOW: &str = "16 KiB";
 
 /// The most section 0s [`PassedOver`] lists by name. A crafted window can
 /// hold thousands, three bytes apart.
@@ -452,6 +473,16 @@ impl PassedOver {
             self.first.push(one);
         }
         self.count += 1;
+    }
+
+    /// `reason`, and then the section 0s the search passed over, when there
+    /// were any.
+    fn after(&self, mut reason: String) -> String {
+        if let Some(listed) = self.words() {
+            reason.push_str("; the search passed over ");
+            reason.push_str(&listed);
+        }
+        reason
     }
 
     /// The section 0s, in words, or `None` when there were none: one by
@@ -525,9 +556,9 @@ impl Untaken {
             Miss::PastEnd => " whose stated length runs past the end of the bytes",
             Miss::PastWindow => {
                 return format!(
-                    "a GRIB edition {} section 0 at byte {} whose length lies past the first {} \
-                     bytes detection reads",
-                    self.edition, self.at, DETECT_WINDOW
+                    "a GRIB edition {} section 0 at byte {} whose length lies past the first \
+                     {WINDOW} detection reads",
+                    self.edition, self.at
                 );
             }
             Miss::Cut => ", cut short before its length where the bytes end",
@@ -639,7 +670,7 @@ pub fn detect_from_bytes(bytes: &[u8]) -> Format {
 /// detection read past to reach it: a [`Detection`].
 #[must_use]
 pub fn detection_from_bytes(bytes: &[u8]) -> Detection {
-    let checked = detection_with(bytes, |end| {
+    let checked = detection_with(bytes, bytes.len() as u64, |end| {
         let past = usize::try_from(end).map_or(true, |end| end > bytes.len());
         Ok::<_, std::convert::Infallible>((!past).then(|| ends_on_7777(bytes, end)))
     });
@@ -660,12 +691,14 @@ fn ends_on_7777(bytes: &[u8], end: u64) -> bool {
 /// The end section of every GRIB and BUFR edition that states its length.
 const END_MARKER: &[u8; 4] = b"7777";
 
-/// [`detection_from_bytes`], with `ends_on_7777` saying whether the bytes
+/// [`detection_from_bytes`] on `bytes`, the start of a file of `size`
+/// bytes, with `ends_on_7777` saying whether the bytes
 /// a message states as its end, from the start of `bytes`, are `7777`:
 /// `None` when that end lies past the end of the file. Only that check may
 /// look past [`DETECT_WINDOW`].
 fn detection_with<E>(
     bytes: &[u8],
+    size: u64,
     ends_on_7777: impl FnMut(u64) -> Result<Option<bool>, E>,
 ) -> Result<Detection, E> {
     // A marker at byte 0 with an edition no reader has is the answer, as
@@ -686,16 +719,53 @@ fn detection_with<E>(
     };
     let mut passed = PassedOver::default();
     Ok(
-        match message_after(window, from, ends_on_7777, &mut passed)? {
+        match message_after(window, from, size, ends_on_7777, &mut passed)? {
             Some((at, format)) => Detection {
                 format,
                 findings: vec![skipped(from, at, format, &passed)],
                 message_start: Some(at as u64),
                 unknown: None,
             },
-            None => Detection::unknown(Unrecognized::NoMessage { from, passed }),
+            None => Detection::unknown(no_message(window, from, passed)),
         },
     )
+}
+
+/// Why no message was found in `window`, after the framing read up to
+/// `from` and past the section 0s in `passed`: the framing is explained only
+/// when the bytes start like it or a section 0 was passed over (#2384).
+fn no_message(window: &[u8], from: usize, passed: PassedOver) -> Unrecognized {
+    // Framing read past byte 0 started like framing at it, too.
+    if starts_like_framing(window) {
+        return Unrecognized::NoMessage { from, passed };
+    }
+    // A signature byte 0 did not match: `CDF` with another version.
+    if let [b'C', b'D', b'F', version, ..] = *window {
+        return Unrecognized::CdfVersion { version, passed };
+    }
+    if passed.count > 0 {
+        Unrecognized::NoMessage { from, passed }
+    } else {
+        Unrecognized::Nothing
+    }
+}
+
+/// Whether `window` starts as a bulletin does, whole or not: SOH or the
+/// heading's line end, a length field and its format identifier, or the
+/// `T1T2A1A2ii CCCC` of an abbreviated heading.
+fn starts_like_framing(window: &[u8]) -> bool {
+    let mut length = Cursor { window, at: 0 };
+    let mut heading = Cursor { window, at: 0 };
+    window.first() == Some(&SOH)
+        || window.starts_with(CR_CR_LF)
+        || (length.digits(8).is_ok() && length.take(2).is_ok_and(is_format_identifier))
+        || heading.heading_start().is_ok()
+}
+
+/// Whether `id` follows a length field: `00` or `01` (Attachment II-15), or
+/// the socket exchange's `AN`, `BI` or `FX`.
+fn is_format_identifier(id: &[u8]) -> bool {
+    matches!(id, b"00" | b"01" | b"AN" | b"BI" | b"FX")
 }
 
 /// The format a signature names, at byte 0 or, for HDF5, after a userblock;
@@ -847,6 +917,7 @@ fn is_text(b: u8) -> bool {
 fn message_after<E>(
     window: &[u8],
     from: usize,
+    size: u64,
     mut ends_on_7777: impl FnMut(u64) -> Result<Option<bool>, E>,
     passed: &mut PassedOver,
 ) -> Result<Option<(usize, Format)>, E> {
@@ -874,7 +945,8 @@ fn message_after<E>(
                 // Only GRIB2 states its length past the eight octets every
                 // section 0 here is whole in: octets 9 to 16, which a window
                 // can end inside (#2336).
-                _ if window.len() >= DETECT_WINDOW => Miss::PastWindow,
+                // The file holds the length; only the window does not.
+                _ if (at as u64) + 16 <= size => Miss::PastWindow,
                 _ => Miss::Cut,
             },
         };
@@ -1011,11 +1083,9 @@ impl Bulletin {
         let mut expect_starting_line = None;
         match cursor.digits(8) {
             Ok(length) => {
-                expect_starting_line = Some(match cursor.take(2)? {
-                    b"00" | b"AN" | b"BI" | b"FX" => true,
-                    b"01" => false,
-                    _ => return Err(Stop::Mismatch),
-                });
+                let id = cursor.take(2)?;
+                ensure(is_format_identifier(id))?;
+                expect_starting_line = Some(id != b"01");
                 let length = usize::try_from(length).map_err(|_| Stop::Mismatch)?;
                 end = Some(cursor.at.checked_add(length).ok_or(Stop::Mismatch)?);
             }
@@ -1163,16 +1233,21 @@ impl<'a> Cursor<'a> {
         self.literal(CR_CR_LF)
     }
 
+    /// The heading's `T1T2A1A2ii SP CCCC`.
+    fn heading_start(&mut self) -> Result<(), Stop> {
+        self.letters(4)?;
+        self.digits(2)?;
+        self.byte(b' ')?;
+        self.letters(4)
+    }
+
     /// 2.3.2.1: `T1T2A1A2ii SP CCCC SP YYGGgg (SP BBB)`. T1T2A1A2 are
     /// letters (Attachment II-5), ii "a number with two digits", CCCC a
     /// four-letter location indicator, YYGGgg a day of the month and a time
     /// in UTC, and BBB a three-letter indicator (RRx, CCx, AAx, or Pxx for a
     /// segment). Stops before the heading's line end.
     fn heading(&mut self) -> Result<(), Stop> {
-        self.letters(4)?;
-        self.digits(2)?;
-        self.byte(b' ')?;
-        self.letters(4)?;
+        self.heading_start()?;
         self.byte(b' ')?;
         let day = self.digits(2)?;
         let hour = self.digits(2)?;
@@ -1207,7 +1282,8 @@ pub fn detect_format(file_path: &str) -> Format {
         {
             // A message found behind bytes that are not framing may end past
             // the window: its `7777` is read where it says it ends.
-            let detected = detection_with(&buf, |end| {
+            // Only the format is used, not the size the reason turns on.
+            let detected = detection_with(&buf, buf.len() as u64, |end| {
                 if end <= buf.len() as u64 {
                     return Ok(Some(ends_on_7777(&buf, end)));
                 }
@@ -2409,6 +2485,13 @@ mod tests {
     /// found has none.
     #[test]
     fn unknown_reason_names_where_detection_stopped() {
+        const NOTHING: &str = "the bytes match no container this build knows";
+        let cdf = |version: u8| {
+            format!(
+                "the `CDF` marker at byte 0 states version {version}, which detection does not \
+                 take: classic NetCDF versions are 1, 2 and 5"
+            )
+        };
         let heading = &GOES_HEAD[..31];
         let octets = &GOES_HEAD[31..];
         let message = whole(b"BUFR", 4, 16);
@@ -2416,9 +2499,10 @@ mod tests {
         longer.extend_from_slice(b"\r\r\nISMD01 EDZW 110000\r\r\n");
         longer.extend_from_slice(&message);
         let not_framing = "are not bulletin framing as WMO-No. 386 gives it, and no GRIB or BUFR \
-                           section 0 in the first 16392 bytes was found to start a message that \
+                           section 0 in the first 16 KiB was found to start a message that \
                            ends on `7777` where its length says";
-        let cases: Vec<(Vec<u8>, String)> = vec![
+        let cases: Vec<(Vec<u8>, String)> =
+            vec![
             (
                 [&b"GRIB\0\0\0\x03"[..], &message].concat(),
                 "the GRIB section 0 at byte 0 states edition 3, which detection does not take, \
@@ -2445,8 +2529,8 @@ mod tests {
             ),
             (
                 heading.to_vec(),
-                "nothing follows the bulletin heading that ends at byte 31 in the first 16392 \
-                 bytes"
+                "nothing follows the bulletin heading that ends at byte 31 in the first 16 \
+                 KiB"
                     .into(),
             ),
             (
@@ -2455,9 +2539,58 @@ mod tests {
                  field gives, so detection looks no further"
                     .into(),
             ),
-            (Vec::new(), format!("the bytes {not_framing}")),
+            // Bytes that don't start like a bulletin, with no section 0 to
+            // pass over, say no more than that (#2384).
+            (Vec::new(), NOTHING.into()),
             (
                 b"a note about BUFR and GRIB files\n".to_vec(),
+                NOTHING.into(),
+            ),
+            (b"abc".to_vec(), NOTHING.into()),
+            (b"ABC".to_vec(), NOTHING.into()),
+            (b"CDF".to_vec(), NOTHING.into()),
+            (b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec(), NOTHING.into()),
+            (b"PK\x07\x08\0\0\0\0".to_vec(), NOTHING.into()),
+            (b"12345678 is a number".to_vec(), NOTHING.into()),
+            (b"ABCD12 efgh".to_vec(), NOTHING.into()),
+            // Each way the bytes can start like a bulletin.
+            (b"\x01junk".to_vec(), format!("the bytes {not_framing}")),
+            (b"\r\r\njunk".to_vec(), format!("the bytes {not_framing}")),
+            (b"0000001200junk".to_vec(), format!("the bytes {not_framing}")),
+            (b"0000001201junk".to_vec(), format!("the bytes {not_framing}")),
+            (b"00000012ANjunk".to_vec(), format!("the bytes {not_framing}")),
+            (b"00000012BIjunk".to_vec(), format!("the bytes {not_framing}")),
+            (b"00000012FXjunk".to_vec(), format!("the bytes {not_framing}")),
+            // A heading whose day is no day of a month, and one cut short.
+            (
+                b"ISZX02 EUMS 552121\r\r\n".to_vec(),
+                format!("the bytes {not_framing}"),
+            ),
+            (
+                b"ISMD01 EDZW 11".to_vec(),
+                format!("the bytes {not_framing}"),
+            ),
+            // A classic NetCDF marker whose version no reader has (#2384).
+            (
+                b"CDF\x03\0\0\0\0".to_vec(),
+                cdf(3),
+            ),
+            (b"CDF\0".to_vec(), cdf(0)),
+            (
+                [&b"CDF\x04"[..], &whole(b"BUFR", 1, 16)].concat(),
+                format!(
+                    "{}; the search passed over a BUFR edition 1 section 0 at byte 4, which \
+                     states no length to find its end by",
+                    cdf(4)
+                ),
+            ),
+            // A heading may start with the letters `CDF`: it is a bulletin.
+            (
+                b"CDFA01 KWBC 090846\r\r\n\0".to_vec(),
+                format!("the bytes from byte 21 on {not_framing}"),
+            ),
+            (
+                b"CDFA01 KWBC 550846\r\r\n".to_vec(),
                 format!("the bytes {not_framing}"),
             ),
             (
@@ -2511,7 +2644,7 @@ mod tests {
                 },
                 format!(
                     "the bytes {not_framing}; the search passed over a GRIB edition 2 section 0 \
-                     at byte 16382 whose length lies past the first 16392 bytes detection reads"
+                     at byte 16382 whose length lies past the first 16 KiB detection reads"
                 ),
             ),
         ];
@@ -2531,6 +2664,33 @@ mod tests {
             let detection = detection_from_bytes(&bytes);
             assert_ne!(detection.format(), Format::Unknown);
             assert_eq!(detection.unknown_reason(), None);
+        }
+    }
+
+    /// A GRIB2 section 0 whose length field the file ends inside is cut,
+    /// whether the file ends with the window or past it. Once the file holds
+    /// all sixteen bytes, the length is past what detection reads (#2384).
+    #[test]
+    fn a_section_0_cut_at_the_windows_length_reads_as_cut() {
+        for (extra, why) in [
+            (0, ", cut short before its length where the bytes end"),
+            (5, ", cut short before its length where the bytes end"),
+            (
+                6,
+                " whose length lies past the first 16 KiB detection reads",
+            ),
+        ] {
+            let mut bytes = vec![0u8; DETECT_WINDOW - 10];
+            bytes.extend_from_slice(b"GRIB\0\0\0\x02\0\0");
+            bytes.resize(DETECT_WINDOW + extra, 0);
+            let detection = detection_from_bytes(&bytes);
+            let reason = detection.unknown_reason().expect("unknown");
+            assert!(
+                reason.ends_with(&format!("section 0 at byte 16382{why}")),
+                "{extra}: {reason}"
+            );
+            let source = Counting::new(bytes);
+            assert_eq!(detection_from_source(&source).expect("reads"), detection);
         }
     }
 

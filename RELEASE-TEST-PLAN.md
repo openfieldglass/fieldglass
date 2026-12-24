@@ -2478,7 +2478,8 @@ builds one; any file whose rows all say "Can't be drawn" will do).
 - **#2336, the skipped bytes' finding names the section 0s among them, and
   a refusal of an unknown file says where detection stopped.** The
   extension doesn't show findings yet. Where it shows `open`'s refusal of a
-  file, the text now ends with the reason; nothing else on screen changes.
+  file, the text ends with the reason when there is more to say than that no
+  container matches (#2384); nothing else on screen changes.
   `a_section_0_detection_passed_over_is_named_by_open_and_validate` and
   `many_section_0s_passed_over_are_counted_past_the_first_three`
   (`crates/fieldglass/tests/bulletin_leading_bytes.rs`) check the repair's
