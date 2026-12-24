@@ -10,6 +10,13 @@
 //! The reduced fixtures are what make it worth asserting: their `MessageInfo`
 //! carries one point count per row, and the listing must carry none.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::{Error, MessageInfo, MessageListing, Session};
 use serde_json::Value;
 
@@ -68,6 +75,7 @@ fn mentions_points_per_row(v: &Value) -> bool {
     }
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn a_listing_is_the_message_without_its_per_row_counts() {
     let (mut messages, mut reduced) = (0usize, 0usize);
@@ -149,6 +157,7 @@ fn a_listing_does_not_read_as_a_message_info() {
 }
 
 /// The refusals are `message`'s, naming the call that was made.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_listing_refuses_as_the_message_does() {
     let grib = std::fs::read("../fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2")

@@ -46,6 +46,12 @@
 //! refuses it. Its refusal must be the one
 //! `MessageInfo::placement_refusal` gives.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
 // Every test here reads a GRIB message, of either edition.
 #![cfg(any(feature = "grib1", feature = "grib2"))]
 
@@ -136,6 +142,7 @@ const SHORT_DATA_SECTIONS: [&str; 4] = [
     "grib2/spectral_simple_t63_data_short.grib2",
 ];
 
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn the_placement_is_the_georef_decode_puts_on_the_field() {
     let mut wrong: Vec<String> = Vec::new();
@@ -333,6 +340,7 @@ fn the_placement_is_the_georef_decode_puts_on_the_field() {
 /// coded missing, is `refused` instead, says why in `placement_refusal`, and
 /// does not decode. The count of each is asserted, so a corpus that stopped
 /// holding either would say so rather than pass on nothing.
+#[cfg(feature = "grib2")]
 #[test]
 fn every_unplaceable_message_decodes() {
     use fieldglass::Placement::{Refused, Unplaceable};
@@ -407,6 +415,7 @@ fn every_unplaceable_message_decodes() {
 /// The claim `place_message` exists for, measured at the seam it is paid at
 /// rather than on the clock. Both readers reach their bytes through
 /// `ByteSource`, so `Recording` can count what each call actually asked for.
+#[cfg(feature = "grib1")]
 #[test]
 fn placing_a_message_reads_less_than_decoding_it() {
     // A spectral fixture: the family where not decoding is worth the most,

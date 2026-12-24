@@ -13,6 +13,10 @@
 //! `tools/build_zarr_fixtures.py` from one dataset; `--twin-only` writes the
 //! NetCDF file. Paths are relative for the `wasm32-wasip1` run's sandbox.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(not(feature = "netcdf"), allow(dead_code, unused_imports))]
+
 use std::path::Path;
 
 use fieldglass::Selection;
@@ -74,6 +78,7 @@ fn slice(session: &Session, v: &VariableInfo) -> String {
     )
 }
 
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_cf_zarr_store_and_its_netcdf_twin_read_the_same() {
     let twin = Session::open(std::fs::read(format!("{FIXTURES}/cf_twin.nc")).expect("twin"))
@@ -130,6 +135,7 @@ fn a_cf_zarr_store_and_its_netcdf_twin_read_the_same() {
 /// this build declines: one of text, one whose dimension is
 /// given two lengths. A container that leaves nothing out reports an empty list,
 /// and both twins do — which is the other half of the claim.
+#[cfg(feature = "netcdf")]
 #[test]
 fn both_containers_report_what_they_left_out_in_one_shape() {
     // A store built to have problems: the names are what it declines, and the
@@ -212,6 +218,7 @@ fn every_array_a_store_does_not_offer_says_why_in_a_code() {
 
 /// The twins say the same about the arrays they do not offer: the
 /// coordinates, by the same names and codes, whichever container holds them.
+#[cfg(feature = "netcdf")]
 #[test]
 fn the_twins_name_the_same_undrawable_arrays() {
     let zarr = Session::open_store(load(&format!("{FIXTURES}/stores/cf_v3"))).expect("opens");

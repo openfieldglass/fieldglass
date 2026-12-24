@@ -8,6 +8,10 @@
 //! another position is found there, a file that holds it twice says so, and
 //! two different fields never share one.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(not(feature = "grib1"), allow(dead_code, unused_imports))]
+
 use fieldglass::{MessageFingerprint, Session};
 
 const GRIB2: &str = "../fieldglass-grib2/tests/fixtures";
@@ -122,6 +126,7 @@ fn a_grib2_identity_is_the_messages_codes() {
 
 /// A GRIB1 parameter from a center's own table names the center; one from a
 /// WMO table does not, because it means the same from any center.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_parameter_names_its_centre_only_when_the_table_is_local() {
     for (name, local) in [
@@ -405,6 +410,7 @@ fn grib1_with_pds_octet(octet: usize, value: u8) -> Vec<u8> {
 /// extension, here ECMWF local definition 1's perturbation number. Before,
 /// the fingerprint stopped at octet 28, so a file that held member 3 and now
 /// holds member 5 matched, and a panel drew member 5 as member 3.
+#[cfg(feature = "grib1")]
 #[test]
 fn two_grib1_members_of_one_field_are_two_messages() {
     let three = grib1_with_pds_octet(50, 3);
@@ -433,6 +439,7 @@ fn two_grib1_members_of_one_field_are_two_messages() {
 
 /// A product of the ensemble is not a member, nor the analysis: MARS type 2
 /// (an analysis) and 17 (the ensemble mean) of one field are two messages.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_analysis_and_an_ensemble_mean_are_two_messages() {
     let analysis = read(GRIB1, "reduced_gg_n32.grib1");
@@ -599,6 +606,7 @@ fn each_chemistry_and_aerosol_template_reads_its_identity() {
 }
 
 /// A 28-octet PDS has no extension, which the fingerprint says as `None`.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_pds_of_28_octets_has_no_extension() {
     let ids = fingerprints(read(GRIB1, "ecmwf_lfpw_msg0.grib1"));
@@ -640,6 +648,7 @@ fn each_member_of_an_ensemble_names_its_number() {
 /// control is 0, as NCEP's converter writes it in template 4.1. An ECMWF
 /// analysis has none, though eccodes reads `perturbationNumber` 0 from its
 /// local definition 1, since it is of no ensemble (0 members).
+#[cfg(feature = "grib1")]
 #[test]
 fn the_member_is_read_wherever_the_identity_reads_one() {
     // 4.11: the ensemble block (type 3, member 5, 20 members), then 4.8's
