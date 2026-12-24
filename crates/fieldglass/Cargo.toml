@@ -218,6 +218,8 @@ fetchplan = ["dep:fieldglass-fetchplan", "grib2"]
 # --features conformance`, as CI's wasm32 step does), and one that forgets is a
 # compile error in `tests/conformance.rs`, not a skipped target: a
 # `required-features` target would be skipped and pass while checking nothing.
+# The one build where that file is empty instead is a subset that declines a
+# default feature the suite drives, which has no suite to run (#2382).
 # The wasm host's runner reads `conformance/suite.json` from Node without
 # linking Rust at all.
 #
@@ -230,17 +232,322 @@ fetchplan = ["dep:fieldglass-fetchplan", "grib2"]
 conformance = ["dep:serde_json", "grib1", "grib2", "netcdf", "geotiff", "bufr", "render", "analysis", "view"]
 
 
+# --- Tests that need a feature -----------------------------------------------
+# A subset build skips an integration test instead of failing to compile it
+# (#2382). A target lists the features it can't compile without, and a format
+# that all of its tests read. `bufr` is the one listed feature that is not a
+# default, so `cargo test -p fieldglass` skips only the BUFR targets. A file
+# that needs a feature for a few of its items gates those with `cfg`. Neither
+# promises that every compiled test passes on a subset: a file whose tests read
+# several formats can still hold tests that fail without one. `conformance.rs`
+# is neither: see the `conformance` feature.
+[[test]]
+name = "api_rules"
+required-features = ["bufr", "grib1", "grib2", "netcdf", "zarr", "render", "analysis", "fetchplan"]
+
+[[test]]
+name = "axis_values"
+required-features = ["netcdf", "zarr"]
+
 [[test]]
 name = "bufr_session"
 required-features = ["bufr"]
 
 [[test]]
-name = "api_rules"
-required-features = ["bufr"]
+name = "cf_calendars"
+required-features = ["zarr"]
+
+[[test]]
+name = "color_range_rules"
+required-features = ["grib2", "render", "analysis"]
+
+[[test]]
+name = "colormap_table"
+required-features = ["grib2", "render"]
+
+[[test]]
+name = "contiguous_past_the_file"
+required-features = ["netcdf"]
+
+[[test]]
+name = "contours_lonlat"
+required-features = ["render", "analysis"]
+
+[[test]]
+name = "coordinate_fill_and_poles"
+required-features = ["zarr"]
+
+[[test]]
+name = "coordinates_not_written"
+required-features = ["zarr"]
+
+[[test]]
+name = "cross_section_placement"
+required-features = ["netcdf"]
+
+[[test]]
+name = "damaged_dimension_list"
+required-features = ["netcdf"]
+
+[[test]]
+name = "declared_grid_family"
+required-features = ["grib1", "grib2"]
+
+[[test]]
+name = "decode_and_color"
+required-features = ["grib2", "render", "analysis"]
+
+[[test]]
+name = "decode_line"
+required-features = ["zarr", "analysis"]
+
+[[test]]
+name = "derived_forecast_wording"
+required-features = ["grib2"]
+
+[[test]]
+name = "dimension_lists_in_many_collections"
+required-features = ["netcdf"]
+
+[[test]]
+name = "dimensionless_dataspace_rank"
+required-features = ["netcdf"]
+
+[[test]]
+name = "display_field"
+required-features = ["render"]
+
+[[test]]
+name = "display_prefix"
+required-features = ["grib2", "render"]
+
+[[test]]
+name = "fetch_plan_slices_a_message"
+required-features = ["fetchplan"]
+
+[[test]]
+name = "fetch_plan_wire"
+required-features = ["fetchplan"]
+
+[[test]]
+name = "field_index_u64"
+required-features = ["grib2", "render", "analysis"]
+
+[[test]]
+name = "geostationary_units"
+required-features = ["netcdf"]
+
+[[test]]
+name = "grib1_one_product_statistic"
+required-features = ["grib1"]
+
+[[test]]
+name = "grib1_p1_edit"
+required-features = ["grib1"]
+
+[[test]]
+name = "grid_relative_arrows"
+required-features = ["render"]
+
+[[test]]
+name = "hdf5_listing_cap"
+required-features = ["netcdf"]
+
+[[test]]
+name = "hdf5_userblock"
+required-features = ["netcdf"]
+
+[[test]]
+name = "high_latitude_arrows"
+required-features = ["render"]
+
+[[test]]
+name = "huge_heap_objects"
+required-features = ["netcdf"]
+
+[[test]]
+name = "large_variable_plane"
+required-features = ["netcdf"]
+
+[[test]]
+name = "lead_time_agrees_across_editions"
+required-features = ["grib1", "grib2"]
+
+[[test]]
+name = "matrix_decodes_agree_across_editions"
+required-features = ["grib1", "grib2"]
+
+[[test]]
+name = "message_fingerprint"
+required-features = ["grib2"]
+
+[[test]]
+name = "message_listing"
+required-features = ["grib2"]
+
+[[test]]
+name = "multi_field_messages"
+required-features = ["grib2"]
+
+[[test]]
+name = "non_finite_coordinates"
+required-features = ["zarr"]
+
+[[test]]
+name = "non_finite_geometry"
+required-features = ["zarr", "render", "analysis"]
+
+[[test]]
+name = "not_placed"
+required-features = ["netcdf", "zarr"]
+
+[[test]]
+name = "numrecs_past_the_file"
+required-features = ["netcdf"]
+
+[[test]]
+name = "palette_defaults"
+required-features = ["render", "analysis"]
+
+[[test]]
+name = "place_slice"
+required-features = ["zarr", "render"]
+
+[[test]]
+name = "placeholders_are_null"
+required-features = ["grib2"]
+
+[[test]]
+name = "placement"
+required-features = ["render", "analysis"]
+
+[[test]]
+name = "placement_is_memoized"
+required-features = ["zarr"]
+
+[[test]]
+name = "probe_cell_step"
+required-features = ["grib2", "render"]
+
+[[test]]
+name = "probe_provenance"
+required-features = ["render", "analysis"]
+
+[[test]]
+name = "reduced_grid_long_csv"
+required-features = ["analysis"]
+
+[[test]]
+name = "session_over_a_source"
+required-features = ["grib1", "grib2", "netcdf"]
+
+[[test]]
+name = "sized_output_raster"
+required-features = ["grib2", "render", "analysis"]
+
+[[test]]
+name = "slice_request"
+required-features = ["zarr"]
+
+[[test]]
+name = "soft_links"
+required-features = ["netcdf"]
+
+[[test]]
+name = "space_view_probe"
+required-features = ["netcdf", "render"]
+
+[[test]]
+name = "spectral_truncation"
+required-features = ["grib2", "analysis"]
+
+[[test]]
+name = "stored_order_pairs"
+required-features = ["render", "analysis"]
+
+[[test]]
+name = "string_attribute_budget"
+required-features = ["netcdf"]
+
+[[test]]
+name = "synthesized_grids"
+required-features = ["grib2", "render", "analysis"]
+
+[[test]]
+name = "type_of_level"
+required-features = ["grib1"]
+
+[[test]]
+name = "undecodable_filter"
+required-features = ["netcdf"]
+
+[[test]]
+name = "unreadable_variables"
+required-features = ["zarr"]
+
+[[test]]
+name = "unstructured_attach"
+required-features = ["grib2", "render", "analysis"]
+
+[[test]]
+name = "unstructured_centers"
+required-features = ["grib2"]
+
+[[test]]
+name = "unstructured_listing_memory"
+required-features = ["grib2"]
+
+[[test]]
+name = "vector_arrows"
+required-features = ["render"]
+
+[[test]]
+name = "vector_frame"
+required-features = ["render"]
+
+[[test]]
+name = "vector_mismatch"
+required-features = ["zarr"]
+
+[[test]]
+name = "vector_pairing"
+required-features = ["zarr"]
+
+[[test]]
+name = "vectors_lonlat"
+required-features = ["render"]
+
+[[test]]
+name = "verify_message_real_pairs"
+required-features = ["fetchplan"]
+
+[[test]]
+name = "view_spec"
+required-features = ["view"]
 
 [[test]]
 name = "wmo_bulletin_heading"
 required-features = ["bufr"]
+
+[[test]]
+name = "wrapped_shards"
+required-features = ["zarr"]
+
+[[test]]
+name = "zarr_attributes_not_an_object"
+required-features = ["zarr"]
+
+[[test]]
+name = "zarr_netcdf_twins"
+required-features = ["zarr"]
+
+[[test]]
+name = "zarr_window"
+required-features = ["zarr"]
+
+[[test]]
+name = "zonal_mean"
+required-features = ["analysis"]
 
 [[example]]
 name = "what_is_in_this_file"

@@ -105,7 +105,9 @@ fn a_tiff_header_alone_is_damage_the_reader_names() {
     feature = "grib1",
     feature = "grib2",
     feature = "netcdf",
-    feature = "geotiff"
+    feature = "geotiff",
+    feature = "bufr",
+    feature = "zarr"
 ))]
 #[test]
 fn opening_from_a_source_refuses_them_in_the_same_words() {
