@@ -177,4 +177,13 @@ impl<S: ByteSource> ObjectSource for KerchunkObjects<S> {
         }
         Ok(())
     }
+
+    /// The URL the document puts `key` in and the offset it gives, so a
+    /// refusal of a chunk can say which bytes of which object it read
+    /// (#2375). `None` for an inline key and one the document lacks.
+    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+        let item = self.refs.range_of(key)?;
+        let offset = item.range.offset();
+        Some((item.key, offset))
+    }
 }
