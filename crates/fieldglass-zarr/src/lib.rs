@@ -182,8 +182,8 @@ pub use fieldglass_core::array::{ArrayDescription, ArraySource, Group};
 pub use fieldglass_core::bytes::ByteSource;
 pub use fieldglass_core::bytes::{ByteRange, ObjectSource, RangeOrigin};
 pub use store::{
-    ConsolidatedDocuments, MAX_REGION_ELEMENTS, ZarrStore, consolidated_documents,
-    ignored_prefixes, node_findings,
+    ConsolidatedDocuments, MAX_REGION_ELEMENTS, Passed, ZarrStore, below_leaves,
+    consolidated_documents, ignored_prefixes, node_findings,
 };
 #[cfg(feature = "codecs")]
 pub use store::{InnerChunkRange, ShardIndexRange};

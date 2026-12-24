@@ -22,9 +22,9 @@ pub struct Problem {
     pub(crate) action: Action,
     /// The rule the check that found it enforces.
     pub(crate) rule: &'static Rule,
-    /// Where the entry it is about starts, and its length, when it is about
-    /// one entry.
-    pub(crate) entry: Option<(u64, u8)>,
+    /// Where the entry or next-IFD offset it is about starts, and its length,
+    /// when it is about one of them.
+    pub(crate) field: Option<(u64, u8)>,
     /// The value the file has and the one read in its place, when the check
     /// knows them. Boxed: most problems have neither, and a crafted file can
     /// hold tens of thousands of problems.
@@ -40,28 +40,32 @@ pub(crate) struct FoundUsed {
 }
 
 impl Problem {
-    /// The IFD it was found in, by its index in [`Tiff::ifds`](crate::Tiff::ifds).
+    /// The IFD it was found in, by its index in the chain, as
+    /// [`Tiff::ifds`](crate::Tiff::ifds) lists them. For an IFD that could not
+    /// be read and so ended the chain, it is that IFD's index, one past the
+    /// last listed.
     #[must_use]
     pub fn ifd(&self) -> usize {
         self.ifd
     }
 
     /// Where it is, in the terms an error gives a place: the IFD's index as
-    /// the message, and the byte the IFD starts at, or the byte its entry
-    /// starts at when it is about one entry. See
+    /// the message, and the byte the IFD starts at, or the byte its entry or
+    /// next-IFD offset starts at when it is about one of them. See
     /// [`FieldglassError::location`](fieldglass_core::FieldglassError::location)
     /// and the [crate docs](crate#where-an-error-is).
     #[must_use]
     pub fn location(&self) -> FieldglassErrorLocation {
-        let at = self.entry.map_or(self.offset, |(at, _)| at);
+        let at = self.field.map_or(self.offset, |(at, _)| at);
         crate::parse::ifd_location(self.ifd, at)
     }
 
     /// How many bytes from [`location`](Self::location)'s offset it covers:
-    /// the entry's 12 bytes (20 in BigTIFF) when it is about one entry.
+    /// the entry's 12 bytes (20 in BigTIFF) when it is about one entry, or the
+    /// next-IFD offset's 4 (8) when it is about that.
     #[must_use]
     pub fn byte_length(&self) -> Option<u64> {
-        self.entry.map(|(_, len)| u64::from(len))
+        self.field.map(|(_, len)| u64::from(len))
     }
 
     /// The tag it concerns, if it concerns one.
@@ -130,7 +134,12 @@ impl Problem {
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "IFD {}: {}", self.ifd, self.message)
+        // A message that opens by naming this IFD is not prefixed with it.
+        if self.message.starts_with(&format!("IFD {} ", self.ifd)) {
+            f.write_str(&self.message)
+        } else {
+            write!(f, "IFD {}: {}", self.ifd, self.message)
+        }
     }
 }
 
@@ -143,15 +152,18 @@ impl fmt::Display for Problem {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Kept {
     pub(crate) problems: Vec<Problem>,
-    /// Each rule's problems so far, kept or not, by the rule's address and
-    /// whether a refusal, which is capped apart.
-    counts: Vec<(&'static Rule, bool, u64)>,
+    /// How many of each rule's problems are in `problems`, by the rule's
+    /// address and whether a refusal, which is capped apart.
+    held: Vec<(&'static Rule, bool, usize)>,
+    /// Problems found and not kept, by the rule's address and the action.
+    dropped: Vec<(&'static Rule, Action, u64)>,
 }
 
 impl Kept {
     /// Keep the problem `build` makes, if `rule` has room for one the reader
-    /// meets with `action`; count it either way. The problem that ended the
-    /// chain is kept whether or not there is room.
+    /// meets with `action`; count it if not. The problem that ended the chain
+    /// is kept whether or not there is room, and the one it replaces is
+    /// counted instead, under its own action.
     pub(crate) fn offer(
         &mut self,
         rule: &'static Rule,
@@ -160,51 +172,60 @@ impl Kept {
     ) {
         let refusal = is_refusal(action);
         let i = match self
-            .counts
+            .held
             .iter()
             .position(|(r, f, _)| std::ptr::eq(*r, rule) && *f == refusal)
         {
             Some(i) => i,
             None => {
-                self.counts.push((rule, refusal, 0));
-                self.counts.len() - 1
+                self.held.push((rule, refusal, 0));
+                self.held.len() - 1
             }
         };
-        self.counts[i].2 += 1;
-        if self.counts[i].2 > fieldglass_core::FINDINGS_PER_RULE as u64 {
-            if action != Action::ChainEnded {
-                return;
-            }
+        if self.held[i].2 < fieldglass_core::FINDINGS_PER_RULE {
+            self.held[i].2 += 1;
+        } else if action != Action::ChainEnded {
+            self.count_dropped(rule, action);
+            return;
+        } else if let Some(at) = self
+            .problems
+            .iter()
+            .rposition(|p| std::ptr::eq(p.rule, rule) && is_refusal(p.action) == refusal)
+        {
             // Once a file at most, and a host must hear of it: it takes the
             // place of the last one kept of its rule and kind.
-            if let Some(at) = self
-                .problems
-                .iter()
-                .rposition(|p| std::ptr::eq(p.rule, rule) && is_refusal(p.action) == refusal)
-            {
-                self.problems.remove(at);
-            }
+            let replaced = self.problems.remove(at);
+            self.count_dropped(rule, replaced.action);
         }
         self.problems.push(build());
     }
 
-    /// How many problems of `rule` were found and not kept, of both kinds.
-    pub(crate) fn dropped(&self, rule: &Rule) -> u64 {
-        [false, true]
-            .into_iter()
-            .map(|refusal| self.dropped_of(rule, refusal))
-            .sum()
+    fn count_dropped(&mut self, rule: &'static Rule, action: Action) {
+        match self
+            .dropped
+            .iter_mut()
+            .find(|(r, a, _)| std::ptr::eq(*r, rule) && *a == action)
+        {
+            Some((.., n)) => *n += 1,
+            None => self.dropped.push((rule, action, 1)),
+        }
     }
 
-    /// How many refusals of `rule`, or how many of its other problems, were
-    /// found and not kept.
-    pub(crate) fn dropped_of(&self, rule: &Rule, refusal: bool) -> u64 {
-        self.counts
+    /// How many problems of `rule` were found and not kept.
+    pub(crate) fn dropped(&self, rule: &Rule) -> u64 {
+        self.dropped_by_action(rule).map(|(_, n)| n).sum()
+    }
+
+    /// How many problems of `rule` were found and not kept, for each action
+    /// that has any.
+    pub(crate) fn dropped_by_action<'a>(
+        &'a self,
+        rule: &'a Rule,
+    ) -> impl Iterator<Item = (Action, u64)> + 'a {
+        self.dropped
             .iter()
-            .find(|(r, f, _)| std::ptr::eq(*r, rule) && *f == refusal)
-            .map_or(0, |(.., n)| {
-                n.saturating_sub(fieldglass_core::FINDINGS_PER_RULE as u64)
-            })
+            .filter(move |(r, ..)| std::ptr::eq(*r, rule))
+            .map(|&(_, action, n)| (action, n))
     }
 }
 
@@ -227,10 +248,12 @@ pub enum Action {
     /// says what it would without the tag (`None`, or 1 for the predictor),
     /// or what the tag's first entry says. GDAL ignores the tag too.
     TagIgnored,
-    /// The IFD's next-IFD offset leads to nothing this reader can read: an IFD
-    /// that can't be read, one already read (a loop), or one past this
-    /// release's limit of 65,536 a chain may hold. The chain ends at this IFD
-    /// and every IFD before it is kept. GDAL stops at the same place, except
+    /// A next-IFD offset leads to nothing this reader can read: an IFD that
+    /// can't be read, one already read (a loop), or one past this release's
+    /// limit of 65,536 a chain may hold. The chain ends at the IFD holding the
+    /// offset and every IFD up to it is kept. The problem is at that offset,
+    /// or, when the offset leads to an IFD that is itself at fault (its fields,
+    /// or more entries than this reader reads), at that IFD. GDAL stops at the same place, except
     /// at the cap: libtiff's limit on IFDs is higher, so GDAL reads on past
     /// 65,536.
     ChainEnded,
@@ -275,6 +298,7 @@ pub static RULES: &[&Rule] = &[
     &IFD_CHAIN,
     &REQUIRED_FIELDS,
     &IFD_LIMIT,
+    &ENTRY_LIMIT,
     &BYTE_COUNTS,
     &PREDICTOR,
     &COLOR_MAP,
@@ -366,8 +390,9 @@ pub(crate) static IFD_CHAIN: Rule = Rule::new(
 );
 
 /// A tag an image needs that is missing, a tag read that holds the wrong number
-/// of values or a value out of range, or a block outside the file: refused at
-/// the first IFD, and [`Action::ChainEnded`] at a later one (#2391).
+/// of values or a value out of range, or a block outside the file.
+/// [`Action::TagIgnored`] where the image can be read without the tag, else the
+/// refusal of the first IFD or [`Action::ChainEnded`] at a later one (#2391).
 pub(crate) static REQUIRED_FIELDS: Rule = Rule::new(
     "tiff.ifd.required-fields",
     "An IFD holds every tag its image needs, each tag it reads has the number \
@@ -400,6 +425,20 @@ pub(crate) static IFD_LIMIT: Rule = Rule::new(
     "Reader limit, not a TIFF rule: this reader reads at most 65,536 IFDs of \
      one chain, where TIFF sets no limit",
     &[TIFF_IFD],
+);
+
+/// This reader's cap on the entries of one IFD, on a file that does hold them:
+/// refused at the first IFD, and [`Action::ChainEnded`] at a later one. Only a
+/// BigTIFF count can pass it.
+pub(crate) static ENTRY_LIMIT: Rule = Rule::new(
+    "fieldglass.tiff.entry-limit",
+    "Reader limit, not a TIFF rule: this reader reads at most 65,535 entries of \
+     one IFD, where BigTIFF sets no limit",
+    &[Reference::new(
+        "BigTIFF Design, the 8-byte entry count",
+        "BigTIFF Design, LibTIFF 4.7.2 documentation",
+        "https://libtiff.gitlab.io/libtiff/specification/bigtiff.html",
+    )],
 );
 
 /// [`Action::ByteCountsComputed`], and where no count can be computed, the

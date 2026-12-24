@@ -39,6 +39,17 @@
       "title": "Reader limit, not a GRIB2 rule: one validation decodes the values of a file's fields up to a total of 64 points for each byte of the file, and at least 67,108,864 points, where GRIB2 limits neither the number of fields nor their points. A validation that gives this finding did not check every field's values, so it is incomplete"
     },
     {
+      "id": "fieldglass.tiff.entry-limit",
+      "references": [
+        {
+          "edition": "BigTIFF Design, LibTIFF 4.7.2 documentation",
+          "label": "BigTIFF Design, the 8-byte entry count",
+          "url": "https://libtiff.gitlab.io/libtiff/specification/bigtiff.html"
+        }
+      ],
+      "title": "Reader limit, not a TIFF rule: this reader reads at most 65,535 entries of one IFD, where BigTIFF sets no limit"
+    },
+    {
       "id": "fieldglass.tiff.ifd-limit",
       "references": [
         {

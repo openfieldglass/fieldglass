@@ -12,7 +12,9 @@
 
 use std::collections::BTreeSet;
 
-use fieldglass::{FINDINGS_PER_RULE, Finding, ReaderAction, Rule, Session, Severity, rules};
+use fieldglass::{
+    ErrorLocation, FINDINGS_PER_RULE, Finding, ReaderAction, Rule, Session, Severity, rules,
+};
 use serde_json::{Value, json};
 
 /// A `Predictor` on blocks libtiff runs no predictor over, in every IFD:
@@ -474,8 +476,16 @@ fn a_tiff_refused_at_its_first_ifd_is_a_fatal_chain_finding() {
     assert_eq!(refused.rule(), "tiff.ifd.chain");
     assert_eq!(refused.severity(), Severity::Fatal);
     assert_eq!(refused.action(), ReaderAction::Refused);
-    assert_eq!(refused.location().message_index, Some(0));
-    assert!(refused.message().contains("starts past the end"), "{err}");
+    // The header's first-IFD offset field, in no message (#2407).
+    let mut at_the_offset = ErrorLocation::default();
+    at_the_offset.byte_offset = Some(4);
+    assert_eq!(*refused.location(), at_the_offset);
+    assert!(
+        refused
+            .message()
+            .contains("the first IFD starts past the end"),
+        "{err}"
+    );
     let place = format!(" (at {})", refused.location());
     assert_eq!(err.message(), format!("{}{place}", refused.message()));
     assert!(

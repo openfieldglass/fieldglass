@@ -1191,10 +1191,11 @@ export interface ErrorLocation {
    * known; on an error in a classic NetCDF header's lists of dimensions,
    * attributes and variables, the first byte of the field it fails on;
    * else the first byte of the message the error is in, when the reader
-   * knows one (a TIFF's IFD counts as a message, and an error in its
-   * header is at byte 0). `null` when the reader knows no byte: an HDF5 or
-   * NetCDF-4 error, a Zarr error, and a classic NetCDF error outside those
-   * lists.
+   * knows one (a TIFF's IFD counts as a message; an error in its header
+   * is in none, at byte 0, or at the first-IFD offset, byte 4 or in BigTIFF
+   * 8, when that offset is at fault). `null` when the reader knows no byte:
+   * an HDF5 or NetCDF-4 error, a Zarr error, and a classic NetCDF error
+   * outside those lists.
    */
   byteOffset: number | null;
   /**
@@ -1465,8 +1466,11 @@ export interface Finding {
    * How many more findings of this rule and kind the reader found in the
    * file and did not list, past the most it lists. A rule's refusals and
    * its other findings are capped apart, so a refusal is never lost behind
-   * repairs. 0 but on the last finding listed of a rule and kind that had
-   * more.
+   * repairs. It is on the last finding listed of a rule and kind that had
+   * more, and 0 on the rest. A GeoTIFF's counts go by what the reader
+   * did (an ignored tag and a chain's end are counted apart): each is on the
+   * last listed finding of that rule for which it did the same, or of the
+   * rule when none is listed.
    */
   unlisted: number;
   /**
