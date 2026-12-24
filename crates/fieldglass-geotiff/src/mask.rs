@@ -91,7 +91,10 @@ pub(crate) fn refusal(mask: &Ifd) -> Option<FieldglassError> {
 fn plan(mask: &Ifd) -> Result<Plan, FieldglassError> {
     let bits = u64::from(mask.bits_per_sample().first().copied().unwrap_or(1));
     if !(1..=8).contains(&bits) {
-        return Err(unsupported(format!("samples of {bits} bits are not read")));
+        return Err(unsupported(format!(
+            "samples of {} are not read",
+            counted(bits, "bit")
+        )));
     }
     let samples = u64::from(mask.samples_per_pixel()).max(1);
     let planar = mask.planar_configuration() == 2 && samples > 1;
@@ -170,7 +173,8 @@ fn read<S: ByteSource + ?Sized>(
     let sample = if samples == 1 { 0 } else { sample };
     if sample >= samples {
         return Err(malformed(format!(
-            "it holds {samples} samples per pixel, none for sample {sample}"
+            "it holds {} per pixel, none for sample {sample}",
+            counted(samples, "sample")
         )));
     }
     let per_pixel = if planar { 1 } else { samples };

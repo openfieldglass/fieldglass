@@ -506,9 +506,14 @@ pub(crate) fn variable_shape(
         .map(|&dim_id| {
             let dim = header.dimensions.get(dim_id as usize).ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "variable {} references dim id {dim_id} but only {} dimensions exist",
+                    "variable {} references dim id {dim_id} but only {} {}",
                     quoted(&var.name),
-                    header.dimensions.len()
+                    counted(header.dimensions.len(), "dimension"),
+                    if header.dimensions.len() == 1 {
+                        "exists"
+                    } else {
+                        "exist"
+                    }
                 ))
             })?;
             Ok(if dim.is_record { numrecs } else { dim.length })
@@ -608,11 +613,11 @@ pub(crate) fn decode_variable_raw_from<S: ByteSource>(
     // which `variable_layout` does not do. Kept as the assertion that says so.
     if out.len() != layout.total {
         return Err(FieldglassError::Parse(format!(
-            "variable {} decoded {} of {} elements from ranges that were all \
-             served in full, so the plan did not name whole elements",
+            "variable {} decoded {} of {} from ranges that were all served in full, \
+             so the plan did not name whole elements",
             quoted(&var.name),
             out.len(),
-            layout.total
+            counted(layout.total, "element")
         )));
     }
     Ok(out)
@@ -815,10 +820,10 @@ pub(crate) fn decode_region_raw_from<S: ByteSource>(
     fieldglass_core::cancel::check()?;
     if out.len() != layout.total {
         return Err(FieldglassError::Parse(format!(
-            "variable {} decoded {} of the region's {} elements",
+            "variable {} decoded {} of the region's {}",
             quoted(&var.name),
             out.len(),
-            layout.total
+            counted(layout.total, "element")
         )));
     }
     Ok(out)
@@ -1029,9 +1034,14 @@ fn record_size(header: &ClassicHeader) -> Result<u64, FieldglassError> {
         for &dim_id in v.dim_ids.iter().skip(1) {
             let dim = header.dimensions.get(dim_id as usize).ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "variable {} references dim id {dim_id} but only {} dimensions exist",
+                    "variable {} references dim id {dim_id} but only {} {}",
                     quoted(&v.name),
-                    header.dimensions.len()
+                    counted(header.dimensions.len(), "dimension"),
+                    if header.dimensions.len() == 1 {
+                        "exists"
+                    } else {
+                        "exist"
+                    }
                 ))
             })?;
             rest.push(if dim.is_record { numrecs } else { dim.length });
@@ -1226,9 +1236,13 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
         // `n as u64` cannot wrap: `usize` is at most 64 bits wide.
         if n as u64 > self.cursor.remaining() {
             return Err(FieldglassError::Parse(format!(
-                "truncated NetCDF header: needed {counted_a} at offset {}, only {} remain",
-                self.pos(),
+                "truncated NetCDF header: needed {counted_a}, only {} {}",
                 self.cursor.remaining(),
+                if self.cursor.remaining() == 1 {
+                    "remains"
+                } else {
+                    "remain"
+                },
                 counted_a = counted(n, "byte")
             )));
         }
@@ -1250,11 +1264,8 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
     /// Take the next `N` bytes at the cursor as a fixed-size array, advancing
     /// past them.
     fn take_array<const N: usize>(&mut self) -> Result<[u8; N], FieldglassError> {
-        let at = self.pos();
         self.take(N)?.try_into().map_err(|_| {
-            FieldglassError::Parse(format!(
-                "truncated NetCDF header: needed {N} bytes at offset {at}"
-            ))
+            FieldglassError::Parse(format!("truncated NetCDF header: needed {N} bytes"))
         })
     }
 
@@ -1292,10 +1303,7 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
         // take, so the bytes handed back are still the cursor's when used.
         let pad = (4 - (n % 4)) % 4;
         let padded = n.checked_add(pad).ok_or_else(|| {
-            FieldglassError::Parse(format!(
-                "NetCDF read length {n} at offset {} overflows usize",
-                self.pos()
-            ))
+            FieldglassError::Parse(format!("NetCDF read length {n} overflows usize"))
         })?;
         Ok(&self.take(padded)?[..n])
     }
@@ -1319,7 +1327,15 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
     /// `0xFFFFFFFFFFFFFFFF` (CDF-5) means "streaming, count not known yet",
     /// which we surface as `None` for `parse_header_from` to count.
     fn read_numrecs(&mut self) -> Result<Option<u64>, FieldglassError> {
-        let v = self.read_nonneg()?;
+        let at = self.pos();
+        // The one header read with no location added, so its refusal keeps
+        // the offset in the text.
+        let v = self.read_nonneg().map_err(|e| match e {
+            FieldglassError::Parse(detail) => {
+                FieldglassError::Parse(format!("{detail} (at offset {at})"))
+            }
+            other => other,
+        })?;
         let streaming = match self.version {
             ClassicVersion::Cdf1 | ClassicVersion::Cdf2 => v == 0xFFFF_FFFF,
             ClassicVersion::Cdf5 => v == u64::MAX,
@@ -1356,8 +1372,7 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
             return Self::at(
                 tag_at,
                 Err(FieldglassError::Parse(format!(
-                    "expected list tag 0x{expected_tag:02x} (or ABSENT), got 0x{tag:08x} at \
-                     offset {tag_at}"
+                    "expected list tag 0x{expected_tag:02x} (or ABSENT), got 0x{tag:08x}"
                 ))),
             );
         }
@@ -1532,7 +1547,9 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
                 return Self::at(
                     at,
                     Err(FieldglassError::Parse(format!(
-                        "variable {name} references dim id {raw} but only {num_dims} dimensions exist",
+                        "variable {name} references dim id {raw} but only {} {}",
+                        counted(num_dims, "dimension"),
+                        if num_dims == 1 { "exists" } else { "exist" },
                         name = quoted(&name)
                     ))),
                 )
@@ -1673,6 +1690,27 @@ fn format_float<T: std::fmt::Display>(v: T) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A header cut one byte into `numrecs` or into a list tag, and a list tag
+    /// that is not the one expected: each names its byte once (#2366).
+    #[test]
+    fn a_refusal_states_its_offset_once() {
+        let error = parse_header(b"CDF\x01\0").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "parse error: truncated NetCDF header: needed 4 bytes, only 1 remains (at offset 4)"
+        );
+        let error = parse_header(b"CDF\x01\0\0\0\0\0").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "parse error: truncated NetCDF header: needed 4 bytes, only 1 remains (at byte 8)"
+        );
+        let error = parse_header(b"CDF\x01\0\0\0\0\0\0\0\x0b\0\0\0\0").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "parse error: expected list tag 0x0a (or ABSENT), got 0x0000000b (at byte 8)"
+        );
+    }
 
     /// This crate's element cap is core's, and it is the **whole-variable** one.
     ///

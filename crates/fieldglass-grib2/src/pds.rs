@@ -20,6 +20,7 @@
 //! the section header without erroring out.
 
 use crate::section::SectionHeader;
+use fieldglass_core::error::counted;
 use fieldglass_core::{FieldglassError, bits::sign_magnitude_to_i64};
 
 /// Section number for the Product Definition Section.
@@ -683,8 +684,8 @@ pub(crate) fn parse_product_definition_with_header(
     }
     if bytes.len() < len {
         return Err(FieldglassError::Parse(format!(
-            "PDS declares length {len} but only {} bytes available",
-            bytes.len()
+            "PDS declares length {len} but only {} available",
+            counted(bytes.len(), "byte")
         ))
         .citing(&crate::rules::SECTION_LENGTH));
     }

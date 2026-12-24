@@ -9,6 +9,7 @@
 // `Inventory` of plain rows, and this writes the HTML, so every value from
 // the file passes through `escapeHtml` in one place.
 
+import { counted } from "./counted";
 import { CODICON_FONT_CSS, codiconContent } from "./codicons";
 import { escapeHtml, FOCUS_RING_CSS } from "./html";
 import { steppedWidthCss } from "./stepped-width";
@@ -36,7 +37,7 @@ export function cutAtCharacter(s: string, limit: number): string {
 
 /** A byte count as a person reads it: `16.0 KiB`, `9.0 MiB`. */
 export function formatByteSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024) return counted(bytes, "byte");
   // Pick the unit after rounding, so 1,048,575 bytes reads 1.0 MiB, not 1024.0 KiB.
   const kib = (bytes / 1024).toFixed(1);
   if (Number(kib) < 1024) return `${kib} KiB`;

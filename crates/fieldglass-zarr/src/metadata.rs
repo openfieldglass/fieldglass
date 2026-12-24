@@ -246,7 +246,18 @@ impl ArrayMetadata {
         key: &str,
         json: &str,
     ) -> Result<(Self, Vec<fieldglass_core::Finding>), FieldglassError> {
-        let mut doc = document(json)?;
+        Self::parse_stored_value(key, document(json)?)
+    }
+
+    /// Not advertised API: shared with fieldglass-fetchplan.
+    ///
+    /// [`parse_stored`](Self::parse_stored) of a document already parsed,
+    /// such as one out of consolidated metadata.
+    #[doc(hidden)]
+    pub fn parse_stored_value(
+        key: &str,
+        mut doc: Value,
+    ) -> Result<(Self, Vec<fieldglass_core::Finding>), FieldglassError> {
         // Only a group's document is stored under this name.
         if key.rsplit('/').next() == Some(".zgroup") {
             return Err(FieldglassError::WrongLayout(

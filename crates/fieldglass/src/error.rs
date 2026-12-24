@@ -7,6 +7,7 @@
 //! [`source`](std::error::Error::source), and its own text does not repeat it
 //! (#1072).
 
+use fieldglass_core::error::counted;
 use std::sync::Arc;
 
 use fieldglass_core::FieldglassError;
@@ -926,7 +927,8 @@ impl std::fmt::Display for Error {
                 location,
             } => with_place(
                 format!(
-                    "the source served {got} of {wanted} bytes at {at}; the transfer was short"
+                    "the source served {got} of {} at {at}; the transfer was short",
+                    counted(*wanted, "byte")
                 ),
                 location,
             ),

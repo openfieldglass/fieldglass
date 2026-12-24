@@ -127,7 +127,7 @@ pub enum FieldglassError {
     /// right answer to a truncated transfer is to retry it. A corrupt file is
     /// to be reported. A host that saw both as `Parse` could not tell which it
     /// had (#707).
-    #[error("the source served {got} of {wanted} bytes at {at}")]
+    #[error("the source served {got} of {} at {at}", counted(*.wanted, "byte"))]
     ShortRead {
         /// Offset in the source the read began at.
         at: u64,
@@ -590,6 +590,7 @@ pub fn printable_bytes(bytes: &[u8]) -> String {
 /// "1 byte", "0 bytes", "2 octets". The readers' wording, not an API to build
 /// on.
 #[doc(hidden)]
+#[must_use]
 pub fn counted<N: std::fmt::Display + PartialEq + From<u8>>(count: N, noun: &str) -> String {
     let s = if count == N::from(1) { "" } else { "s" };
     format!("{count} {noun}{s}")

@@ -65,6 +65,7 @@
 //! `Content-Range` header.
 
 use crate::error::FieldglassError;
+use crate::error::counted;
 use crate::error::quoted;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -838,7 +839,8 @@ impl PrefetchedObjects {
         }
         let disagrees = |given: u64| {
             FieldglassError::Parse(format!(
-                "{key} was given as {given} bytes long, and now as {size}",
+                "{key} was given as {} long, and now as {size}",
+                counted(given, "byte"),
                 key = quoted(&key)
             ))
         };
@@ -1095,7 +1097,8 @@ pub fn read_up_to<S: ByteSource + ?Sized>(
     let size = source.size();
     if addr > size {
         return Err(FieldglassError::Parse(format!(
-            "address {addr} past end of file ({size} bytes)"
+            "address {addr} past end of file ({})",
+            counted(size, "byte")
         )));
     }
     let available = size - addr;
@@ -1119,7 +1122,8 @@ pub fn read_head<S: ByteSource + ?Sized>(
     let size = source.size();
     if addr > size {
         return Err(FieldglassError::Parse(format!(
-            "address {addr} past end of file ({size} bytes)"
+            "address {addr} past end of file ({})",
+            counted(size, "byte")
         )));
     }
     let want = (len as u64).min(size - addr);
