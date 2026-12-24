@@ -884,7 +884,7 @@ fn both_readers_cap_group_findings_alike() {
 }
 
 /// Where `KerchunkRefs` and the walk still differ, as `findings` and
-/// `array` document (#2387, #2402).
+/// `array` document (#2387, #2402, #2415).
 #[test]
 fn where_the_readers_differ() {
     // A name keeps an empty segment: `/t` here is `t` to a walk. Both look
@@ -911,17 +911,16 @@ fn where_the_readers_differ() {
     assert_eq!(refs.arrays(), ["a/"]);
     assert_eq!(as_store(refs).arrays, [("a".to_string(), 3)]);
 
-    // A key whose directory is a single `/` is the root's here, since a
-    // name is what precedes `/.zarray`: a walk ignores `/.zarray` beside the
-    // root's `.zgroup`, and nothing is said of it here.
-    let refs = inline_refs(&[V2_ROOT, ("/.zarray", V2_ARRAY)]);
-    assert!(refs.arrays().is_empty() && refs.findings().is_empty());
-    let store = as_store(refs);
-    assert!(store.arrays.is_empty());
-    assert_eq!(
-        ids(&store.findings),
-        [("zarr.key.path".to_string(), "/.zarray".to_string())]
-    );
+    // A walk refuses a store whose root document is not JSON; the other
+    // documents are still read here.
+    for documents in [
+        [(".zgroup", "not json"), ("t/.zarray", V2_ARRAY)],
+        [("zarr.json", "not json"), ("t/zarr.json", V3_ARRAY)],
+    ] {
+        let refs = inline_refs(&documents);
+        assert_eq!(refs.arrays(), ["t"]);
+        assert!(ZarrStore::open(KerchunkObjects::<Vec<u8>>::new(refs)).is_err());
+    }
 
     // Only inline documents are read: a `.zmetadata` given as a reference
     // to an object is the walk's to fetch, and here the inline documents are
@@ -1261,4 +1260,562 @@ fn both_readers_read_one_of_keys_that_name_one_node() {
     let refs = inline_refs(&documents);
     assert!(refs.arrays().is_empty());
     assert!(as_store(refs).arrays.is_empty());
+}
+
+/// Both readers' readings of `documents`, with `names` asked for by name.
+fn readings(documents: &[(&str, &str)], names: &[&str]) -> (Reading, Reading) {
+    let refs = inline_refs(documents);
+    (as_refs(&refs, names), as_store(refs))
+}
+
+/// What serde says of `not json`, which both readers quote.
+const NOT_JSON: &str = "expected ident at line 1 column 2";
+
+/// The names of the arrays `reading` lists, sorted.
+fn named(reading: &Reading) -> Vec<String> {
+    let mut names: Vec<String> = reading
+        .arrays
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A store over `documents`, which must open.
+fn opened(documents: &[(&str, &str)]) -> ZarrStore<KerchunkObjects<Vec<u8>>> {
+    ZarrStore::open(KerchunkObjects::<Vec<u8>>::new(inline_refs(documents))).expect("opens")
+}
+
+/// Both readers leave out the node `a` of `documents`, whose `file` is not
+/// JSON, with the walk's reason, and read `b` beside it; neither has a
+/// finding (#2415).
+fn left_out_for_its_document(documents: &[(&str, &str)], file: &str) {
+    let (refs, store) = readings(documents, &["a", "a/t", "b"]);
+    assert_eq!(
+        (named(&refs), named(&store)),
+        (vec!["b".into()], vec!["b".into()])
+    );
+    let reason = format!(
+        "its {file} is not JSON ({NOT_JSON}), so the node and anything under it were not read"
+    );
+    assert_eq!(store.refused, [("a".to_string(), reason)]);
+    assert_eq!(refs.refused.len(), 1, "{refs:?}");
+    assert_eq!(refs.refused[0].0, "a");
+    assert!(refs.refused[0].1.contains(NOT_JSON), "{refs:?}");
+    assert_eq!(refs.findings, store.findings);
+    assert!(store.findings.is_empty(), "{store:?}");
+    let cause = &opened(documents).left_out()[0].cause;
+    assert_eq!(
+        *cause,
+        fieldglass_core::array::LeftOutCause::UnreadableMetadata
+    );
+}
+
+/// A v2 `.zarray` below the root that is not JSON leaves its array out,
+/// with the reason, and the rest of the store opens (#2415).
+#[test]
+fn a_zarray_that_is_not_json_leaves_its_array_out() {
+    left_out_for_its_document(
+        &[V2_ROOT, ("a/.zarray", "not json"), ("b/.zarray", V2_ARRAY)],
+        ".zarray",
+    );
+    // Renamed, the repair is said as well.
+    let documents = [V2_ROOT, ("/a/.zarray", "not json"), ("b/.zarray", V2_ARRAY)];
+    let (refs, store) = readings(&documents, &["/a"]);
+    assert_eq!(refs.findings, store.findings);
+    assert_eq!(
+        ids(&store.findings),
+        [("zarr.key.path".to_string(), "/a/.zarray".to_string())]
+    );
+    assert_eq!(store.refused[0].0, "a");
+}
+
+/// A v3 `zarr.json` below the root that is not JSON leaves its node out,
+/// with the reason, and nothing under it is read, as it may be an array;
+/// the rest of the store opens (#2415).
+#[test]
+fn a_zarr_json_that_is_not_json_leaves_its_node_out() {
+    left_out_for_its_document(
+        &[
+            V3_ROOT,
+            ("a/zarr.json", "not json"),
+            ("a/t/zarr.json", V3_ARRAY),
+            ("b/zarr.json", V3_ARRAY),
+        ],
+        "zarr.json",
+    );
+    let documents = [V3_ROOT, ("/a/zarr.json", "not json")];
+    let (refs, store) = readings(&documents, &["/a"]);
+    assert_eq!(refs.findings, store.findings);
+    assert_eq!(
+        ids(&store.findings),
+        [("zarr.key.path".to_string(), "/a/zarr.json".to_string())]
+    );
+    assert_eq!(store.refused[0].0, "a");
+}
+
+/// A v2 `.zattrs` below the root that is not JSON reads its node without
+/// its attributes, with a finding, as one that is not an object does, beside
+/// an array, a group, and an array refused for its `.zarray` (#2415).
+#[test]
+fn a_zattrs_that_is_not_json_reads_its_node_without_attributes() {
+    let attributes = |object: &str| {
+        (
+            "zarr.attributes.object".to_string(),
+            ReaderAction::Ignored,
+            object.to_string(),
+        )
+    };
+    let documents = [
+        V2_ROOT,
+        ("a/.zarray", V2_ARRAY),
+        ("a/.zattrs", "not json"),
+        ("b/.zarray", V2_ARRAY),
+        ("g/.zgroup", r#"{"zarr_format":2}"#),
+        ("g/.zattrs", "not json"),
+    ];
+    let (refs, store) = readings(&documents, &["a", "b"]);
+    assert_eq!(refs, store);
+    assert_eq!(named(&store), ["a", "b"]);
+    assert_eq!(
+        listed(&documents),
+        [attributes("a/.zattrs"), attributes("g/.zattrs")]
+    );
+    let f = &store.findings[0];
+    let message = format!(
+        "the attributes in \"a/.zattrs\" are not JSON ({NOT_JSON}), so none of them were read"
+    );
+    assert_eq!(
+        (f.found(), f.expected(), f.message()),
+        (Some("not JSON"), Some("an object"), message.as_str())
+    );
+    let note =
+        format!("its .zattrs is not JSON ({NOT_JSON}), so none of the attributes in it were read");
+    assert_eq!(opened(&documents).attributes_not_read("a"), Some(note));
+    // An array refused for its `.zarray` keeps its `.zattrs` finding.
+    let documents = [
+        V2_ROOT,
+        ("a/.zarray", "not json"),
+        ("a/.zattrs", "not json"),
+    ];
+    assert_eq!(listed(&documents), [attributes("a/.zattrs")]);
+}
+
+/// A v2 `.zgroup` below the root that is not JSON lists its group without
+/// its attributes, with a finding, and the arrays under it are read. Beside
+/// a `.zarray` it is not read at all (#2415).
+#[test]
+fn a_zgroup_that_is_not_json_reads_its_group_without_attributes() {
+    let documents = [
+        V2_ROOT,
+        ("g/.zgroup", "not json"),
+        ("g/.zattrs", r#"{"units":"K"}"#),
+        ("g/t/.zarray", V2_ARRAY),
+        ("b/.zarray", V2_ARRAY),
+        ("u/.zgroup", "not json"),
+        ("u/.zarray", V2_ARRAY),
+    ];
+    let (refs, mut store) = readings(&documents, &["b", "g/t", "u"]);
+    store.arrays.sort();
+    assert_eq!(refs, store);
+    assert_eq!(named(&store), ["b", "g/t", "u"]);
+    assert_eq!(
+        listed(&documents),
+        [(
+            "zarr.metadata.zarr-format".to_string(),
+            ReaderAction::Ignored,
+            "g/.zgroup".to_string()
+        )]
+    );
+    let opened = opened(&documents);
+    let group = &opened.group().groups[0];
+    assert_eq!(group.name, "g");
+    assert!(group.attributes.is_empty(), "{group:?}");
+    assert!(opened.global_attributes_not_read().is_none());
+}
+
+/// A root document that is not JSON still fails the store, in either
+/// edition, walked or consolidated (#2415).
+#[test]
+fn a_root_document_that_is_not_json_fails_the_store() {
+    for documents in [
+        vec![("zarr.json", "not json"), ("b/zarr.json", V3_ARRAY)],
+        vec![(".zgroup", "not json"), ("b/.zarray", V2_ARRAY)],
+        vec![(".zarray", "not json")],
+        vec![V2_ROOT, (".zattrs", "not json"), ("b/.zarray", V2_ARRAY)],
+        vec![(".zmetadata", "not json"), V2_ROOT],
+    ] {
+        let objects = KerchunkObjects::<Vec<u8>>::new(inline_refs(&documents));
+        let err = ZarrStore::open(objects).expect_err("refused");
+        let key = documents
+            .iter()
+            .find(|(_, body)| *body == "not json")
+            .map(|(key, _)| *key)
+            .unwrap();
+        assert!(
+            err.to_string().contains(&format!("\"{key}\" is not JSON")),
+            "{err}"
+        );
+    }
+}
+
+/// Under consolidated metadata the documents a walk reads are the ones it
+/// holds, so one written inline beside it that is not JSON is not read by
+/// either reader (#2415).
+#[test]
+fn both_readers_pass_over_a_document_consolidated_metadata_replaces() {
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"a/.zarray":{V2_ARRAY}}}}}"#
+    );
+    let documents = [
+        (".zmetadata", zmetadata.as_str()),
+        V2_ROOT,
+        ("a/.zarray", "not json"),
+        ("a/.zattrs", "not json"),
+    ];
+    let (refs, store) = readings(&documents, &["a"]);
+    assert_eq!(refs, store);
+    assert_eq!(store.arrays, [("a".to_string(), 2)]);
+    assert!(store.findings.is_empty(), "{store:?}");
+    let root = format!(
+        r#"{{"zarr_format":3,"node_type":"group","consolidated_metadata":{{"metadata":{{"a":{V3_ARRAY}}}}}}}"#
+    );
+    let documents = [("zarr.json", root.as_str()), ("a/zarr.json", "not json")];
+    let (refs, store) = readings(&documents, &["a"]);
+    assert_eq!(refs, store);
+    assert_eq!(store.arrays, [("a".to_string(), 3)]);
+}
+
+/// A walk never reads an array below an array (#2380), and that holds once a
+/// directory is renamed: `/t/u/` is `t/u`, below the array `t`, so it is
+/// ignored with a finding, by both readers, in either edition and whichever
+/// is met first (#2415).
+#[test]
+fn both_readers_ignore_a_node_renamed_below_an_array() {
+    let ignored = |object: &str| {
+        (
+            "zarr.key.path".to_string(),
+            ReaderAction::Ignored,
+            object.to_string(),
+        )
+    };
+    let repaired = |object: &str| {
+        (
+            "zarr.key.path".to_string(),
+            ReaderAction::Repaired,
+            object.to_string(),
+        )
+    };
+    for (documents, read, found) in [
+        (
+            vec![V2_ROOT, ("t/.zarray", V2_ARRAY), ("/t/u/.zarray", V2_ARRAY)],
+            "t",
+            vec![ignored("/t/u/.zarray")],
+        ),
+        (
+            vec![V2_ROOT, ("/t/.zarray", V2_ARRAY), ("t/u/.zarray", V2_ARRAY)],
+            "/t",
+            vec![repaired("/t/.zarray"), ignored("t/u/.zarray")],
+        ),
+        (
+            vec![
+                V3_ROOT,
+                ("t/zarr.json", V3_ARRAY),
+                ("/t/u/zarr.json", V3_ARRAY),
+            ],
+            "t",
+            vec![ignored("/t/u/zarr.json")],
+        ),
+        // The array is met after the node below it, at a deeper level.
+        (
+            vec![
+                V3_ROOT,
+                ("///t/zarr.json", V3_ARRAY),
+                ("t/u/zarr.json", V3_ARRAY),
+            ],
+            "///t",
+            vec![ignored("t/u/zarr.json"), repaired("///t/zarr.json")],
+        ),
+        // Below a group it is read.
+        (
+            vec![
+                V3_ROOT,
+                ("t/zarr.json", r#"{"zarr_format":3,"node_type":"group"}"#),
+                ("/t/u/zarr.json", V3_ARRAY),
+            ],
+            "/t/u",
+            vec![repaired("/t/u/zarr.json")],
+        ),
+    ] {
+        assert_eq!(listed(&documents), found, "{documents:?}");
+        let refs = inline_refs(&documents);
+        assert_eq!(refs.arrays(), [read], "{documents:?}");
+        let (refs, store) = readings(&documents, &[]);
+        assert_eq!((refs.arrays.len(), store.arrays.len()), (1, 1));
+        assert_eq!(refs.findings, store.findings);
+    }
+    let refs = inline_refs(&[V2_ROOT, ("t/.zarray", V2_ARRAY), ("/t/u/.zarray", V2_ARRAY)]);
+    assert!(matches!(
+        refs.array("/t/u"),
+        Err(FetchPlanError::NoSuchArray { .. })
+    ));
+    let message = refs.findings()[0].message().to_string();
+    assert_eq!(
+        message,
+        "ignored the store key \"/t/u/.zarray\": read as \"t/u/.zarray\", it is below the \
+         array \"t\", and an array has no children"
+    );
+    // The array named is the shallowest the node is below.
+    let documents = [
+        V2_ROOT,
+        ("t/.zarray", V2_ARRAY),
+        ("/t/u/.zarray", V2_ARRAY),
+        ("//t/u/v/.zarray", V2_ARRAY),
+    ];
+    let refs = inline_refs(&documents);
+    let found = refs.findings();
+    assert_eq!(found, as_store(refs).findings);
+    assert_eq!(found.len(), 2);
+    assert!(
+        found
+            .iter()
+            .all(|f| f.message().contains("the array \"t\",")),
+        "{found:?}"
+    );
+    // Below a node whose `zarr.json` is not JSON, nothing is read either.
+    let documents = [
+        V3_ROOT,
+        ("t/zarr.json", "not json"),
+        ("/t/u/zarr.json", V3_ARRAY),
+    ];
+    let found = agreed_findings(
+        &documents
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(
+        found[0].message(),
+        "ignored the store key \"/t/u/zarr.json\": read as \"t/u/zarr.json\", it is below \
+         \"t\", whose zarr.json is not JSON, so nothing under it is read"
+    );
+    // Consolidated metadata says which nodes there are, so both stay.
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"t/.zarray":{V2_ARRAY},"/t/u/.zarray":{V2_ARRAY}}}}}"#
+    );
+    let documents = [(".zmetadata", zmetadata.as_str())];
+    assert_eq!(listed(&documents), [repaired("/t/u/.zarray")]);
+    let (refs, store) = readings(&documents, &[]);
+    assert_eq!((refs.arrays.len(), store.arrays.len()), (2, 2));
+}
+
+/// A key whose directory is a single `/` names the root. Where a walk reads
+/// it as the root's, as from a `.zmetadata` that lists `/.zarray` and no
+/// `.zarray`, both readers read the root array from it, with its chunks
+/// under `/`; where a walk ignores it beside the root's own documents, both
+/// list it as ignored (#2415).
+#[test]
+fn both_readers_read_a_root_stored_under_a_slash() {
+    let zmetadata = |extra: &str| {
+        format!(r#"{{"zarr_consolidated_format":1,"metadata":{{{extra}"/.zarray":{V2_BYTES}}}}}"#)
+    };
+    for extra in ["", r#"".zattrs":{"units":"K"},"#] {
+        let zmetadata = zmetadata(extra);
+        let doc = serde_json::json!({"version": 1, "refs": {
+            ".zmetadata": zmetadata,
+            "/0": ["s3://b/o", 0, 2],
+        }});
+        let refs = KerchunkRefs::parse(&doc.to_string()).unwrap();
+        assert_eq!(refs.arrays(), [""]);
+        let meta = refs.array("").unwrap();
+        let item = refs.chunk_at("", &meta, &[0]).unwrap().expect("planned");
+        assert_eq!(
+            (
+                item.key.as_str(),
+                item.range.http_range_header().unwrap().as_deref()
+            ),
+            ("s3://b/o", Some("bytes=0-1"))
+        );
+        let planned = fieldglass_fetchplan::Manifest::items(&refs);
+        assert_eq!(planned.len(), 1);
+        assert_eq!(
+            planned[0].address,
+            fieldglass_fetchplan::Address::Chunk {
+                array: String::new(),
+                index: vec![0]
+            }
+        );
+        let found = refs.findings();
+        let mut objects = KerchunkObjects::new(refs);
+        objects.insert("s3://b/o", b"AB".to_vec());
+        let store = ZarrStore::open(objects).unwrap();
+        let values = store
+            .read_region("", std::slice::from_ref(&(0..2)))
+            .unwrap();
+        assert_eq!(values, [Some(65.0), Some(66.0)]);
+        assert_eq!(found, store.findings(), "{extra}");
+    }
+    // Beside the root's own document a walk ignores it, and both say so.
+    let ignored = |object: &str| {
+        (
+            "zarr.key.path".to_string(),
+            ReaderAction::Ignored,
+            object.to_string(),
+        )
+    };
+    for documents in [
+        vec![V2_ROOT, ("/.zarray", V2_ARRAY)],
+        vec![V2_ROOT, ("/.zattrs", "[]")],
+    ] {
+        let found = listed(&documents);
+        assert_eq!(found, [ignored(documents[1].0)]);
+        let (refs, store) = readings(&documents, &[""]);
+        assert_eq!(refs, store);
+        assert!(store.arrays.is_empty());
+    }
+    assert_eq!(
+        listed(&[V3_ROOT, ("/zarr.json", V3_ARRAY)]),
+        [ignored("/zarr.json")]
+    );
+    // Below a root array a walk does not reach it at all.
+    assert!(listed(&[(".zarray", V2_ARRAY), ("/.zgroup", "{}")]).is_empty());
+    assert!(listed(&[("zarr.json", V3_ARRAY), ("/zarr.json", "{}")]).is_empty());
+}
+
+/// A v3 store reads no `.zarray`, so one does not take a node's name from a
+/// `zarr.json` that renames to it.
+#[test]
+fn a_v3_walk_names_no_node_for_a_zarray() {
+    let documents = [V3_ROOT, ("t/.zarray", V2_ARRAY), ("/t/zarr.json", V3_ARRAY)];
+    assert_eq!(
+        listed(&documents),
+        [(
+            "zarr.key.path".to_string(),
+            ReaderAction::Repaired,
+            "/t/zarr.json".to_string()
+        )]
+    );
+    let (refs, store) = readings(&documents, &["t", "/t"]);
+    assert_eq!(refs.arrays, [("/t".to_string(), 3)]);
+    assert_eq!(store.arrays, [("t".to_string(), 3)]);
+}
+
+/// The directory `/` is the root's child, and a walk that meets an array
+/// there, or a `zarr.json` it cannot read, ignores it beside the root and
+/// reads nothing below it. Neither does `KerchunkRefs` (#2415).
+#[test]
+fn both_readers_read_nothing_below_a_slash_leaf() {
+    let ignored = |object: &str| {
+        (
+            "zarr.key.path".to_string(),
+            ReaderAction::Ignored,
+            object.to_string(),
+        )
+    };
+    for documents in [
+        [
+            V3_ROOT,
+            ("/zarr.json", V3_ARRAY),
+            ("/a/zarr.json", V3_ARRAY),
+        ],
+        [
+            V3_ROOT,
+            ("/zarr.json", "not json"),
+            ("/a/zarr.json", V3_ARRAY),
+        ],
+        [V2_ROOT, ("/.zarray", V2_ARRAY), ("/a/.zarray", V2_ARRAY)],
+        [V2_ROOT, ("/.zarray", "not json"), ("/a/.zarray", V2_ARRAY)],
+    ] {
+        assert_eq!(
+            listed(&documents),
+            [ignored(documents[1].0)],
+            "{documents:?}"
+        );
+        let (refs, store) = readings(&documents, &["/a"]);
+        assert_eq!(refs, store, "{documents:?}");
+        assert!(store.arrays.is_empty(), "{documents:?}");
+    }
+    // Below a group there it is read.
+    let documents = [
+        V3_ROOT,
+        ("/zarr.json", r#"{"zarr_format":3,"node_type":"group"}"#),
+        ("/a/zarr.json", V3_ARRAY),
+    ];
+    let (refs, store) = readings(&documents, &["/a"]);
+    assert_eq!(refs.findings, store.findings);
+    assert_eq!((refs.arrays.len(), store.arrays.len()), (1, 1));
+}
+
+/// A reference key `/` is an object named by the directory `/`, not a
+/// directory below it, so a walk does not descend `/` again and again until
+/// it gives up on the store (#2415).
+#[test]
+fn a_key_that_ends_in_its_directory_is_not_walked_into() {
+    for documents in [
+        [V2_ROOT, ("/", "x"), ("a/.zarray", V2_ARRAY)],
+        [V3_ROOT, ("/", "x"), ("a/zarr.json", V3_ARRAY)],
+        [V2_ROOT, ("//", "x"), ("a/.zarray", V2_ARRAY)],
+        [V3_ROOT, ("a/zarr.json/", "x"), ("a/zarr.json", V3_ARRAY)],
+    ] {
+        let (refs, store) = readings(&documents, &["a"]);
+        assert_eq!(refs, store, "{documents:?}");
+        assert_eq!(named(&store), ["a"], "{documents:?}");
+    }
+}
+
+/// The branches that tell the directory `/` from the root (#2415).
+#[test]
+fn both_readers_tell_the_slash_directory_from_the_root() {
+    let ignored = |object: &str| {
+        (
+            "zarr.key.path".to_string(),
+            ReaderAction::Ignored,
+            object.to_string(),
+        )
+    };
+    let longer = V2_ARRAY.replace(r#""shape":[4]"#, r#""shape":[6]"#);
+    // A `.zmetadata` with both a root `.zarray` and `/.zarray`: the root's
+    // own is read, and `/` is ignored, not read as the root.
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zarray":{V2_ARRAY},"/.zarray":{longer}}}}}"#
+    );
+    let documents = [(".zmetadata", zmetadata.as_str())];
+    assert_eq!(listed(&documents), [ignored("/.zarray")]);
+    let refs = inline_refs(&documents);
+    assert_eq!(refs.array("").unwrap().grid().shape(), [4]);
+    // Under consolidated metadata `/` is listed even when the root, written
+    // inline, is an array: no walk descends here.
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zarray":{V2_ARRAY},"/.zattrs":[]}}}}"#
+    );
+    let documents = [(".zmetadata", zmetadata.as_str()), (".zarray", V2_ARRAY)];
+    assert_eq!(listed(&documents), [ignored("/.zattrs")]);
+    // Nor is anything under `/` unreached when the `/` beside `.zmetadata`
+    // is an array: consolidated metadata lists `/a` all the same.
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"/.zarray":{V2_ARRAY},"/a/.zarray":{V2_ARRAY}}}}}"#
+    );
+    let documents = [(".zmetadata", zmetadata.as_str()), ("/.zarray", V2_ARRAY)];
+    assert_eq!(inline_refs(&documents).arrays(), ["/a"]);
+    let (refs, store) = readings(&documents, &["/a"]);
+    assert_eq!(refs.findings, store.findings);
+    assert_eq!(named(&store), ["a"]);
+    // A key that only ends in a document's name is in no directory of it.
+    let documents = [V3_ROOT, ("xzarr.json", "{}"), ("a/zarr.json", V3_ARRAY)];
+    assert!(listed(&documents).is_empty());
+    let (refs, store) = readings(&documents, &["a"]);
+    assert_eq!(refs, store);
+    // A directory ignored for another of its name is not an array to the
+    // names below it: `/t/` gives way to the group `t/`, and `t/u` is read.
+    let documents = [
+        V2_ROOT,
+        ("t/.zgroup", r#"{"zarr_format":2}"#),
+        ("/t/.zarray", V2_ARRAY),
+        ("t/u/.zarray", V2_ARRAY),
+    ];
+    assert_eq!(listed(&documents), [ignored("/t/.zarray")]);
+    let (refs, store) = readings(&documents, &["t/u"]);
+    assert_eq!(refs, store);
+    assert_eq!(named(&store), ["t/u"]);
 }

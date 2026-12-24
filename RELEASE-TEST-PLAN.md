@@ -2596,6 +2596,18 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) and
   `of_two_repaired_keys_for_one_node_the_first_is_read`
   (`crates/fieldglass-zarr/src/store.rs`) cover it.
+- **#2415, one document that isn't JSON.** A store with one broken node now
+  opens. To see it, copy a v2 store folder with two arrays, write `not json`
+  into one array's `.zarray`, and open the folder: the other array draws,
+  and the broken one is listed as an array Fieldglass can't read, with a
+  reason saying its `.zarray` is not JSON. The rest is Rust API on
+  hand-written stores: `a_zarray_that_is_not_json_leaves_its_array_out`,
+  `a_zarr_json_that_is_not_json_leaves_its_node_out`,
+  `a_zattrs_that_is_not_json_reads_its_node_without_attributes`,
+  `a_zgroup_that_is_not_json_reads_its_group_without_attributes`,
+  `both_readers_ignore_a_node_renamed_below_an_array` and
+  `both_readers_read_a_root_stored_under_a_slash`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) cover it.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale
@@ -3365,9 +3377,18 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   #2376, neither host shows the rule of a refusal or has a findings panel,
   so there is nothing to see.
   `a_fault_in_a_field_cites_the_rule_it_breaks_at_any_ifd`,
-  `an_entry_count_over_the_cap_cites_the_chain_rule` and
+  `an_entry_count_over_the_cap_cites_the_reader_limit_at_its_ifd` and
   `the_problem_that_ended_the_chain_is_kept_past_the_cap_of_its_rule`
   (`crates/fieldglass-geotiff/tests/malformed.rs`) cover it.
+
+- **#2407, a bad TIFF directory offset is placed where it is written.** No
+  host shows a finding's location yet; only the refusal's words change, and
+  the tests read them. `a_first_ifd_offset_past_the_end_is_at_the_header_field`,
+  `a_next_ifd_offset_past_the_end_is_at_its_field` and the tests beside them
+  (`crates/fieldglass-geotiff/tests/malformed.rs`) assert each location and
+  message. `an_ignored_tag_cites_the_rule_of_its_fault` and
+  `a_dropped_repair_is_counted_on_a_repair_not_on_the_chain_end` there cover
+  the rule of an ignored tag and the count of a capped list.
 
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of

@@ -236,6 +236,19 @@ enum Node {
         unread: Option<String>,
         edition: u8,
     },
+    /// A node whose `.zarray` or `zarr.json` is not JSON, left out with
+    /// `reason` (#2415). Nothing under it is read: a `.zarray` names an
+    /// array, and a `zarr.json` that cannot be read may be one.
+    Unreadable { reason: String },
+}
+
+/// A metadata document the store holds, parsed, or why it is not JSON.
+type Doc = Result<Value, String>;
+
+/// `bytes` read as a JSON document, or why they are not one: serde's words,
+/// which both readers give for the same bytes.
+fn parse_doc(bytes: &[u8]) -> Doc {
+    serde_json::from_slice(bytes).map_err(|e| e.to_string())
 }
 
 /// What [`open_named`](ZarrStore::open_named) read before building the tree.
@@ -255,13 +268,23 @@ impl<O: ObjectSource> ZarrStore<O> {
     ///
     /// A root that holds none of `zarr.json`, `.zmetadata`, `.zgroup` or
     /// `.zarray`, a root document that is not JSON, or a failure of the
-    /// source. A `.zmetadata` whose `zarr_consolidated_format` is not 1 is
-    /// refused as [`FieldglassError::Parse`] when no version defines it (0,
-    /// or not a whole number) and [`FieldglassError::UnsupportedSection`]
-    /// when it may be a newer one.
+    /// source. A root document is one the walk reads at the store's root: a
+    /// `zarr.json`, a `.zmetadata`, and in a v2 store with no `.zmetadata`
+    /// its `.zgroup`, `.zarray` and `.zattrs`. A `.zmetadata` whose
+    /// `zarr_consolidated_format` is not 1 is refused as
+    /// [`FieldglassError::Parse`] when no version defines it (0, or not a
+    /// whole number) and [`FieldglassError::UnsupportedSection`] when it may
+    /// be a newer one.
     ///
     /// What is not an error: a malformed *array* is left out and named in
-    /// [`ArraySource::left_out`]. A group, the root's included, whose
+    /// [`ArraySource::left_out`]. So is a node below the root whose `.zarray`
+    /// or `zarr.json` is not JSON, as [`LeftOutCause::UnreadableMetadata`]
+    /// with the reason, and nothing under it is read (#2415). One whose
+    /// `.zgroup` or `.zattrs` is not JSON is listed without its attributes,
+    /// and [`ArraySource::findings`] says so. A walked directory whose name
+    /// has an empty segment is read under the name without it, and is not
+    /// read at all when that name is below an array, such as `/t/u/` beside
+    /// the array `t/`; each is a finding too. A group, the root's included, whose
     /// `.zgroup` or `zarr.json` states a `zarr_format` this crate does not
     /// read for it is listed without its attributes, and the arrays under it
     /// are read, since each states its own (#2338). A v3 root read so also
@@ -407,26 +430,21 @@ impl<O: ObjectSource> ZarrStore<O> {
 
 /// Not advertised API: shared with fieldglass-fetchplan.
 ///
-/// What a walk says of the node in the directory `dir`, read as edition
-/// `zarr_format` (2 or 3), from the documents `document` returns by store
-/// key: the directory's `zarr.json`, or its `.zgroup`, `.zarray` and
-/// `.zattrs`, each `Some(None)` when it is held but is not JSON, which is
-/// passed over. `dir` is `""` at the root. A directory whose name has an
-/// empty segment, such as `/t` or `a/`, is renamed as a walk renames it
-/// (`zarr.key.path`), and one `ignored` ([`ignored_prefixes`]) is listed as
+/// What a walk says of the node in the directory under `prefix` (`a/b/`, or
+/// `""` at the root), read as edition `zarr_format` (2 or 3), from the
+/// documents `document` returns by store key: the directory's `zarr.json`,
+/// or its `.zgroup`, `.zarray` and `.zattrs`, each `Err` with serde's words
+/// when it is held but is not JSON. A directory whose prefix has an empty
+/// segment, such as `/t/` or `a//`, is renamed as a walk renames it
+/// (`zarr.key.path`), and one a walk does not read ([`Passed`]) is listed as
 /// a walk lists it: each document a finding, and nothing else said.
 #[doc(hidden)]
 pub fn node_findings(
-    dir: &str,
+    prefix: &str,
     zarr_format: u8,
-    ignored: bool,
-    document: impl Fn(&str) -> Option<Option<Value>>,
+    passed: Passed<'_>,
+    document: impl Fn(&str) -> Option<Result<Value, String>>,
 ) -> Vec<fieldglass_core::Finding> {
-    let prefix = if dir.is_empty() {
-        String::new()
-    } else {
-        format!("{dir}/")
-    };
     let key = |file: &str| format!("{prefix}{file}");
     let mut found = Found::default();
     let files: &[&str] = match zarr_format {
@@ -444,18 +462,14 @@ pub fn node_findings(
             .zip(&held)
             .filter_map(|(f, h)| h.as_ref().map(|_| *f))
     };
-    if ignored {
-        let name = node_name(&prefix);
-        for file in present() {
-            found.push(key_taken("store", &key(file), &key_in(&name, file)));
-        }
+    if passed.ignore(prefix, present(), &mut found) {
         return found.findings();
     }
-    rename(&prefix, "store", present(), &mut found);
-    let [first, second, third] = held.map(Option::flatten);
+    rename(prefix, "store", present(), &mut found);
+    let [first, second, third] = held;
     if zarr_format == 2 {
-        v2_dir_node(&prefix, first, second, third.as_ref(), &mut found);
-    } else if let Some(stored) = first {
+        v2_dir_node(prefix, first, second, third.as_ref(), &mut found);
+    } else if let Some(Ok(stored)) = first {
         let key = || key("zarr.json");
         let stored = stated_v3(stored, key, &mut found);
         v3_node(stored, key, &mut found);
@@ -628,8 +642,24 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     }
 }
 
+/// One document below the root, or `None` when the store does not hold the
+/// key. One that is not JSON is the node's to answer for, not the store's
+/// (#2415): only a failure of the source is an error.
+fn node_document<O: ObjectSource>(objects: &O, key: &str) -> Result<Option<Doc>, FieldglassError> {
+    Ok(objects.get(key)?.map(|bytes| parse_doc(&bytes)))
+}
+
+/// The reason a node whose `file` is not JSON, `why`, is left out.
+fn unreadable(file: &str, why: &str) -> Node {
+    Node::Unreadable {
+        reason: format!(
+            "its {file} is not JSON ({why}), so the node and anything under it were not read"
+        ),
+    }
+}
+
 /// Read and parse one JSON document, or `None` when the store does not hold
-/// the key.
+/// the key. One that is not JSON is an error: this is for the root's.
 fn document<O: ObjectSource>(objects: &O, key: &str) -> Result<Option<Value>, FieldglassError> {
     objects
         .get(key)?
@@ -704,6 +734,49 @@ fn attributes_unread(found: &mut Found, key: &str, value: Option<&Value>) {
         .with_found(value.map_or_else(|| kind.to_string(), crate::rules::bare))
         .with_expected("an object"),
     );
+}
+
+/// The attributes of the v2 `.zattrs` under `prefix`, and why none were
+/// read, with what is wrong in it pushed to `found`. One that is not JSON
+/// is read as none, as one that is not an object is (#2415).
+fn zattrs_of(
+    prefix: &str,
+    zattrs: Option<&Doc>,
+    found: &mut Found,
+) -> (Map<String, Value>, Option<String>) {
+    let key = || format!("{prefix}.zattrs");
+    match zattrs {
+        None => (Map::new(), None),
+        Some(Ok(value)) => {
+            let (attributes, unread) = object(Some(value), "its .zattrs");
+            if unread.is_some() {
+                attributes_unread(found, &key(), Some(value));
+            }
+            (attributes, unread)
+        }
+        Some(Err(why)) => {
+            let key = key();
+            found.push(
+                crate::rules::finding(
+                    &ATTRIBUTES,
+                    ReaderAction::Ignored,
+                    &key,
+                    format!(
+                        "the attributes in {} are not JSON ({why}), so none of them were read",
+                        quoted(&key)
+                    ),
+                )
+                .with_found("not JSON")
+                .with_expected("an object"),
+            );
+            (
+                Map::new(),
+                Some(format!(
+                    "its .zattrs is not JSON ({why}), so none of the attributes in it were read"
+                )),
+            )
+        }
+    }
 }
 
 /// `file` under the node `dir`: `dir/file`, or `file` at the root.
@@ -845,9 +918,58 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
     }
 
     // Unconsolidated: descend, rather than listing the store. See `Walk`.
-    // `arrays` holds the prefixes of the directories that are arrays.
+    // Nearly every store spells each directory plainly, and its nodes are
+    // read as they are met, holding nothing more. A directory with an empty
+    // segment, `/t/` or `a//`, is named without it (#2402), and then which
+    // nodes are read depends on directories met after it: one renamed below
+    // an array is not (#2415). So on meeting one the walk starts again, from
+    // the root's findings, and holds every document before reading any.
+    let root_array = matches!(nodes.get(""), Some(Node::Array { .. }));
+    let mark = found.len();
+    let plain = v3_descend(objects, root_array, |dir, key, document| {
+        let Some(path) = dir.strip_suffix('/').filter(|path| is_plain(path)) else {
+            return false;
+        };
+        let node = match document {
+            Ok(document) => {
+                let document = stated_v3(document, || key.clone(), &mut found);
+                v3_node(document, || key.clone(), &mut found)
+            }
+            Err(why) => unreadable("zarr.json", &why),
+        };
+        nodes.insert(path.to_string(), node);
+        true
+    })?;
+    if !plain {
+        nodes.retain(|path, _| path.is_empty());
+        found.truncate(mark);
+        let mut met: Vec<(String, String, Doc)> = Vec::new();
+        v3_descend(objects, root_array, |dir, key, document| {
+            met.push((dir.clone(), key.clone(), document));
+            true
+        })?;
+        v3_read_met(met, &mut nodes, &mut prefixes, &mut found);
+    }
+    Ok(Walked {
+        nodes,
+        prefixes,
+        found,
+    })
+}
+
+/// Descend a v3 store below its root, level by level, handing `met` each
+/// directory's prefix, its `zarr.json` key and the document, in the order
+/// met, until it says to stop. A directory that is an array, or whose
+/// `zarr.json` is not JSON, is not descended into, nor is the root when
+/// `root_array`. `Ok(false)` when `met` stopped it.
+fn v3_descend<O: ObjectSource>(
+    objects: &O,
+    root_array: bool,
+    mut met: impl FnMut(&String, &String, Doc) -> bool,
+) -> Result<bool, FieldglassError> {
+    // The prefixes of the directories not descended into.
     let mut arrays = BTreeSet::new();
-    if matches!(nodes.get(""), Some(Node::Array { .. })) {
+    if root_array {
         arrays.insert(String::new());
     }
     let mut walk = Walk::new();
@@ -855,39 +977,77 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
         let keys: Vec<String> = dirs.iter().map(|dir| format!("{dir}zarr.json")).collect();
         prefetch_keys(objects, &keys)?;
         for (dir, key) in dirs.iter().zip(&keys) {
-            let Some(document) = document(objects, key)? else {
+            let Some(document) = node_document(objects, key)? else {
                 continue;
             };
-            let is_array = document.get("node_type").and_then(Value::as_str) == Some("array");
-            if is_array {
+            if v3_leaf(&document).is_some() {
                 arrays.insert(dir.clone());
             }
-            // A directory with an empty segment, `/t/` or `a//`, is named
-            // without it, and its chunks are looked for where it is (#2402).
-            // A plain name is always met at a shallower level than one that
-            // repairs to it, so the plain one is the one kept.
-            let path = match node_name(dir) {
-                std::borrow::Cow::Borrowed(path) => path.to_string(),
-                std::borrow::Cow::Owned(path) => {
-                    if nodes.contains_key(&path) {
-                        found.push(key_taken("store", key, &key_in(&path, "zarr.json")));
-                        continue;
-                    }
-                    rename(dir, "store", ["zarr.json"], &mut found);
-                    prefixes.insert(path.clone(), dir.clone());
-                    path
-                }
-            };
-            let document = stated_v3(document, || key.clone(), &mut found);
-            let node = v3_node(document, || key.clone(), &mut found);
-            nodes.insert(path, node);
+            if !met(dir, key, document) {
+                return Ok(false);
+            }
         }
     }
-    Ok(Walked {
-        nodes,
-        prefixes,
-        found,
-    })
+    Ok(true)
+}
+
+/// The nodes of the documents a v3 walk `met`, in the order met, when a
+/// directory among them has an empty segment: see [`v3_nodes`].
+fn v3_read_met(
+    met: Vec<(String, String, Doc)>,
+    nodes: &mut BTreeMap<String, Node>,
+    prefixes: &mut BTreeMap<String, String>,
+    found: &mut Found,
+) {
+    // A plain name is always met at a shallower level than one that repairs
+    // to it, so of those that name one node the first met is the one kept,
+    // the root's included.
+    let mut named: BTreeSet<String> = BTreeSet::from([String::new()]);
+    let taken: Vec<bool> = met
+        .iter()
+        .map(|(dir, ..)| !named.insert(node_name(dir).into_owned()))
+        .collect();
+    let below = below_leaves(
+        met.iter()
+            .zip(&taken)
+            .filter(|(_, taken)| !**taken)
+            .map(|((dir, _, document), _)| (dir.as_str(), v3_leaf(document))),
+    );
+    for ((dir, key, document), taken) in met.into_iter().zip(taken) {
+        let passed = match below.get(&dir) {
+            _ if taken => Passed::Taken,
+            Some((node, unread)) => Passed::Below(node, *unread),
+            None => Passed::Read,
+        };
+        if passed.ignore(&dir, ["zarr.json"], found) {
+            continue;
+        }
+        let path = node_name(&dir).into_owned();
+        if !is_plain_prefix(&dir) {
+            rename(&dir, "store", ["zarr.json"], found);
+            prefixes.insert(path.clone(), dir.clone());
+        }
+        let node = match document {
+            Ok(document) => {
+                let document = stated_v3(document, || key.clone(), found);
+                v3_node(document, || key.clone(), found)
+            }
+            Err(why) => unreadable("zarr.json", &why),
+        };
+        nodes.insert(path, node);
+    }
+}
+
+/// Whether a walk reads nothing below the v3 node whose `zarr.json` is
+/// `document`: `Some(false)` for an array, `Some(true)` for one that is not
+/// JSON, which may be one (#2415), and `None` for any other node.
+fn v3_leaf(document: &Doc) -> Option<bool> {
+    match document {
+        Ok(document) => {
+            (document.get("node_type").and_then(Value::as_str) == Some("array")).then_some(false)
+        }
+        Err(_) => Some(true),
+    }
 }
 
 /// The nodes a v3 `root`'s `consolidated_metadata` lists, by name, with what
@@ -1092,11 +1252,15 @@ impl Walk {
                      directories that are not arrays, so it is not being walked further"
                 )));
             }
+            // A key that ends in `/` is listed as a child of the directory
+            // it names, and is that directory again: an object, not one
+            // below it, so a key `/` is not walked into `/`, `//`, `///` and
+            // so on to the cap (#2415).
             next.extend(
                 objects
                     .list_children(&parent)?
                     .into_iter()
-                    .filter(|key| key.ends_with('/')),
+                    .filter(|key| key.ends_with('/') && key.len() > parent.len()),
             );
         }
         if next.is_empty() {
@@ -1114,11 +1278,8 @@ fn prefetch_keys<O: ObjectSource>(objects: &O, keys: &[String]) -> Result<(), Fi
 }
 
 /// A v2 node from the documents its directory, under `prefix`, holds.
-fn v2_node(prefix: &str, zarray: Option<Value>, zattrs: Option<&Value>, found: &mut Found) -> Node {
-    let (attributes, unread) = object(zattrs, "its .zattrs");
-    if unread.is_some() {
-        attributes_unread(found, &format!("{prefix}.zattrs"), zattrs);
-    }
+fn v2_node(prefix: &str, zarray: Option<Value>, zattrs: Option<&Doc>, found: &mut Found) -> Node {
+    let (attributes, unread) = zattrs_of(prefix, zattrs, found);
     match zarray {
         Some(document) => Node::Array {
             document,
@@ -1155,9 +1316,38 @@ fn v2_slot(file: &str) -> usize {
 /// holds, with what a walk says of them pushed to `found`.
 fn v2_dir_node(
     prefix: &str,
+    zgroup: Option<Doc>,
+    zarray: Option<Doc>,
+    zattrs: Option<&Doc>,
+    found: &mut Found,
+) -> Node {
+    // A `.zarray` that is not JSON is still an array's, by its name, so the
+    // node is left out (#2415), and a `.zgroup` beside it is not read, as
+    // beside any `.zarray`. What is wrong in its `.zattrs` is still said.
+    let (zgroup, zarray) = match (zgroup, zarray) {
+        (_, Some(Err(why))) => {
+            zattrs_of(prefix, zattrs, found);
+            return unreadable(".zarray", &why);
+        }
+        (_, Some(Ok(zarray))) => (None, Some(zarray)),
+        (Some(Err(why)), None) => {
+            // A group whose `.zgroup` is not JSON is read as one whose
+            // version is refused: listed without its attributes.
+            let why = FieldglassError::Parse(format!("not JSON: {why}"));
+            return refused_group(&why, &format!("{prefix}.zgroup"), found);
+        }
+        (Some(Ok(zgroup)), None) => (Some(zgroup), None),
+        (None, None) => (None, None),
+    };
+    v2_read_node(prefix, zgroup, zarray, zattrs, found)
+}
+
+/// [`v2_dir_node`] of documents that are JSON, but for the `.zattrs`.
+fn v2_read_node(
+    prefix: &str,
     mut zgroup: Option<Value>,
     mut zarray: Option<Value>,
-    zattrs: Option<&Value>,
+    zattrs: Option<&Doc>,
     found: &mut Found,
 ) -> Node {
     // The document that makes the node, `.zarray` before `.zgroup`, states
@@ -1218,9 +1408,16 @@ impl PartialOrd for DirPrefix {
 /// named without it, its documents and chunks read where they are (#2402),
 /// and each document's key is a repair. Of directories that name one node,
 /// the one [`ignored_prefixes`] keeps is read and the others are ignored,
-/// each document with a finding.
-fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>, mut found: Found) -> Walked {
-    let mut dirs: BTreeMap<DirPrefix, [Option<Value>; 3]> = BTreeMap::new();
+/// each document with a finding. When the store was `walked`, not read from
+/// `.zmetadata`, a directory that is renamed below an array is ignored too
+/// ([`below_leaves`]), as the walk never reaches one stored below it
+/// (#2380, #2415).
+fn v2_gather(
+    documents: impl IntoIterator<Item = (String, Doc)>,
+    mut found: Found,
+    walked: bool,
+) -> Walked {
+    let mut dirs: BTreeMap<DirPrefix, [Option<Doc>; 3]> = BTreeMap::new();
     for (key, value) in documents {
         let Some((prefix, file)) = v2_split(&key) else {
             continue;
@@ -1240,6 +1437,17 @@ fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>, mut found: Fo
     let ignored = ignored_prefixes(dirs.iter().map(|(prefix, [zgroup, zarray, _])| {
         (prefix.0.as_str(), zgroup.is_some() || zarray.is_some())
     }));
+    let below = if walked {
+        below_leaves(
+            dirs.iter()
+                .filter(|(prefix, _)| !ignored.contains(&prefix.0))
+                .map(|(prefix, [_, zarray, _])| {
+                    (prefix.0.as_str(), zarray.is_some().then_some(false))
+                }),
+        )
+    } else {
+        BTreeMap::new()
+    };
     let mut nodes = BTreeMap::new();
     let mut prefixes = BTreeMap::new();
     for (DirPrefix(prefix), [zgroup, zarray, zattrs]) in dirs {
@@ -1251,14 +1459,14 @@ fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>, mut found: Fo
                 .filter_map(|(f, h)| h.then_some(*f))
         };
         let path = node_name(&prefix).into_owned();
-        if ignored.contains(&prefix) {
-            for file in files() {
-                found.push(key_taken(
-                    "store",
-                    &format!("{prefix}{file}"),
-                    &key_in(&path, file),
-                ));
-            }
+        let passed = if ignored.contains(&prefix) {
+            Passed::Taken
+        } else if let Some((node, unread)) = below.get(&prefix) {
+            Passed::Below(node, *unread)
+        } else {
+            Passed::Read
+        };
+        if passed.ignore(&prefix, files(), &mut found) {
             continue;
         }
         rename(&prefix, "store", files(), &mut found);
@@ -1273,6 +1481,112 @@ fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>, mut found: Fo
         prefixes,
         found,
     }
+}
+
+/// Not advertised API: shared with fieldglass-fetchplan.
+///
+/// Whether a walk reads the node in a directory, and if not, why.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Passed<'a> {
+    /// Read.
+    Read,
+    /// Ignored: another directory names the same node, and is the one read
+    /// ([`ignored_prefixes`]).
+    Taken,
+    /// Ignored: renamed, it is below the node named here, which a walk reads
+    /// nothing below ([`below_leaves`]). `true` when that node is one whose
+    /// `zarr.json` is not JSON, `false` when it is an array.
+    Below(&'a str, bool),
+}
+
+impl Passed<'_> {
+    /// For a directory under `prefix` holding `files`, push the finding for
+    /// each that a walk ignores, and whether it ignores them.
+    fn ignore<'f>(
+        self,
+        prefix: &str,
+        files: impl IntoIterator<Item = &'f str>,
+        found: &mut Found,
+    ) -> bool {
+        if self == Passed::Read {
+            return false;
+        }
+        let name = node_name(prefix);
+        for file in files {
+            let key = format!("{prefix}{file}");
+            let used = key_in(&name, file);
+            found.push(match self {
+                Passed::Below(node, unread) => key_below(&key, &used, node, unread),
+                _ => key_taken("store", &key, &used),
+            });
+        }
+        true
+    }
+}
+
+/// The store key `key`, ignored because `used`, which it would be read as,
+/// is below the node `node`: an array, or one whose `zarr.json` is not JSON
+/// when `unread`.
+fn key_below(key: &str, used: &str, node: &str, unread: bool) -> fieldglass_core::Finding {
+    let node = quoted(node);
+    let why = if unread {
+        format!("{node}, whose zarr.json is not JSON, so nothing under it is read")
+    } else {
+        format!("the array {node}, and an array has no children")
+    };
+    crate::rules::finding(
+        &KEY_PATH,
+        ReaderAction::Ignored,
+        key,
+        format!(
+            "ignored the store key {key}: read as {used}, it is below {why}",
+            key = quoted(key),
+            used = quoted(used)
+        ),
+    )
+    .with_found(key)
+}
+
+/// Not advertised API: shared with fieldglass-fetchplan.
+///
+/// Of the directories an unconsolidated walk reads, given as `(prefix,
+/// leaf)` in the order it meets them, those that are below a leaf once
+/// renamed ([`node_name`]): by prefix, the leaf's name and whether it is
+/// unread. A leaf is a node the walk reads nothing below, `Some(false)` for
+/// an array and `Some(true)` for a node whose `zarr.json` is not JSON. A walk
+/// never reaches a directory stored below one (#2380), so only a renamed one
+/// can be, such as `/t/u/` beside the array `t/` (#2415). The leaf named is
+/// the shallowest. Empty, without a lookup, when every prefix is plain.
+#[doc(hidden)]
+pub fn below_leaves<'a, I>(dirs: I) -> BTreeMap<String, (String, bool)>
+where
+    I: IntoIterator<Item = (&'a str, Option<bool>)>,
+    I::IntoIter: Clone,
+{
+    let dirs = dirs.into_iter();
+    if dirs.clone().all(|(prefix, _)| is_plain_prefix(prefix)) {
+        return BTreeMap::new();
+    }
+    let leaves: BTreeMap<std::borrow::Cow<'a, str>, bool> = dirs
+        .clone()
+        .filter_map(|(prefix, leaf)| Some((node_name(prefix), leaf?)))
+        .collect();
+    let mut below = BTreeMap::new();
+    for (prefix, _) in dirs {
+        let name = node_name(prefix);
+        // Each proper ancestor of `name`, shallowest first; the root has
+        // none, and a root array is never descended into.
+        let above = name.match_indices('/').map(|(at, _)| &name[..at]);
+        for ancestor in above {
+            if let Some(unread) = leaves.get(ancestor) {
+                below.insert(prefix.to_string(), (ancestor.to_string(), *unread));
+                break;
+            }
+        }
+    }
+    below
 }
 
 /// Whether a directory's `prefix` is its name and a `/`, or the root's `""`.
@@ -1325,7 +1639,8 @@ where
 fn v2_consolidated_nodes(zmetadata: Value) -> Result<Walked, FieldglassError> {
     let mut found = Found::default();
     let entries = v2_consolidated_entries(zmetadata, &mut found)?;
-    Ok(v2_gather(entries, found))
+    let entries = entries.into_iter().map(|(key, value)| (key, Ok(value)));
+    Ok(v2_gather(entries, found, false))
 }
 
 /// The documents a `.zmetadata` holds, by the store key each is read as,
@@ -1426,7 +1741,7 @@ fn v2_listed_nodes<O: ObjectSource>(objects: &O) -> Result<Walked, FieldglassErr
     while let Some(dirs) = walk.next_level(objects, &arrays)? {
         read_v2_level(objects, &dirs, &mut documents, &mut arrays)?;
     }
-    Ok(v2_gather(documents, Found::default()))
+    Ok(v2_gather(documents, Found::default(), true))
 }
 
 /// The metadata documents of every directory in one level, in one batch.
@@ -1437,7 +1752,7 @@ fn v2_listed_nodes<O: ObjectSource>(objects: &O) -> Result<Walked, FieldglassErr
 fn read_v2_level<O: ObjectSource>(
     objects: &O,
     dirs: &[String],
-    documents: &mut Vec<(String, Value)>,
+    documents: &mut Vec<(String, Doc)>,
     arrays: &mut BTreeSet<String>,
 ) -> Result<(), FieldglassError> {
     let keys: Vec<String> = dirs
@@ -1450,7 +1765,14 @@ fn read_v2_level<O: ObjectSource>(
         let mut node = false;
         let mut no_zattrs = None;
         for key in chunk {
-            let Some(value) = document(objects, key)? else {
+            // The root's documents are the store's, so one that is not
+            // JSON fails it; any other is its node's (#2415).
+            let value = if dir.is_empty() {
+                document(objects, key)?.map(Ok)
+            } else {
+                node_document(objects, key)?
+            };
+            let Some(value) = value else {
                 if key.ends_with(".zattrs") {
                     no_zattrs = Some(key.as_str());
                 }
@@ -1583,14 +1905,30 @@ fn build(
     .to_string();
 
     for (path, node) in nodes {
-        let Node::Array {
-            document,
-            attributes,
-            unread,
-            edition,
-        } = node
-        else {
-            continue;
+        let (document, attributes, unread, edition) = match node {
+            Node::Array {
+                document,
+                attributes,
+                unread,
+                edition,
+            } => (document, attributes, unread, edition),
+            Node::Group { .. } => continue,
+            // A node whose document is not JSON is left out by name, and has
+            // a place in its parent group, as one refused on its keys does.
+            Node::Unreadable { reason } => {
+                ensure_groups(&mut groups, parent(&path));
+                let name = if path.is_empty() {
+                    root_key.clone()
+                } else {
+                    path
+                };
+                problems.push(LeftOut {
+                    name,
+                    reason,
+                    cause: LeftOutCause::UnreadableMetadata,
+                });
+                continue;
+            }
         };
         let home = parent(&path).to_string();
         // Where its chunks sit, which is the store's root for the root array
@@ -2767,19 +3105,61 @@ mod tests {
         assert_eq!(element_count(&[]).unwrap(), 1);
     }
 
-    /// [`node_findings`] passes over what it cannot read, and reads only the
-    /// two editions.
+    /// A v3 walk that meets a renamed directory starts again from the
+    /// root's findings, so what it said of the directories before is said
+    /// once (#2415).
     #[test]
-    fn node_findings_passes_over_what_it_cannot_read() {
+    fn a_walk_started_again_says_each_finding_once() {
+        let store = open_with(&[
+            ("zarr.json", r#"{"node_type": "group"}"#),
+            ("a/zarr.json", r#"{"node_type": "group"}"#),
+            (
+                "/b/zarr.json",
+                r#"{"zarr_format": 3, "node_type": "group"}"#,
+            ),
+            ("c/zarr.json", "not json"),
+        ]);
+        assert_eq!(
+            found(&store),
+            [
+                ("zarr.metadata.zarr-format", "repaired", "zarr.json".into()),
+                (
+                    "zarr.metadata.zarr-format",
+                    "repaired",
+                    "a/zarr.json".into()
+                ),
+                ("zarr.key.path", "repaired", "/b/zarr.json".into()),
+            ]
+        );
+        let names: Vec<&str> = store
+            .group()
+            .groups
+            .iter()
+            .map(|g| g.name.as_str())
+            .collect();
+        assert_eq!(names, ["a", "b"]);
+        let left: Vec<(String, LeftOutCause)> = store
+            .left_out()
+            .into_iter()
+            .map(|l| (l.name, l.cause))
+            .collect();
+        assert_eq!(left, [("c".to_string(), LeftOutCause::UnreadableMetadata)]);
+    }
+
+    /// [`node_findings`] reads only the two editions. A `.zgroup` that is not
+    /// JSON is a finding, as it is to a walk; a `zarr.json` that is not is
+    /// its node left out, which is no finding (#2415).
+    #[test]
+    fn node_findings_reads_two_editions_and_says_what_a_walk_says() {
         let count = |edition, body: &'static str| {
-            node_findings("g", edition, false, |key| {
+            node_findings("g/", edition, Passed::Read, |key| {
                 (key == "g/zarr.json" || key == "g/.zgroup")
-                    .then(|| serde_json::from_str(body).ok())
+                    .then(|| serde_json::from_str(body).map_err(|e| e.to_string()))
             })
             .len()
         };
         assert_eq!((count(3, "{}"), count(2, "{}")), (2, 1));
-        assert_eq!((count(3, "not JSON"), count(2, "not JSON")), (0, 0));
+        assert_eq!((count(3, "not JSON"), count(2, "not JSON")), (0, 1));
         assert_eq!((count(1, "{}"), count(4, "{}")), (0, 0));
     }
 }
