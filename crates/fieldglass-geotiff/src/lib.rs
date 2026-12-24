@@ -194,9 +194,10 @@
 //! past it), and so does each [`Problem`] ([`Problem::location`]). A TIFF has
 //! no messages or sections in GRIB's sense, so each IFD counts as a message,
 //! by its index in the chain, and the byte offset is where that IFD starts.
-//! The section and template are empty. An error in the header, or in the
-//! header's first IFD offset, is at byte 0 of no message. An error reading
-//! an IFD, the read budget's included, is at that IFD. A file that is not a
+//! The section and template are empty. An error in the header is at byte 0
+//! of no message, and one in its first-IFD offset (0, or leading to no IFD)
+//! at that field, byte 4 or in BigTIFF byte 8. Any other error reading an
+//! IFD, the read budget's included, is at that IFD. A file that is not a
 //! TIFF has no location. An error decoding a block is at the IFD the block
 //! belongs to. When it is the block's own bytes that are wrong, a stream
 //! that is corrupt, ends short or runs past the block
@@ -516,10 +517,13 @@ impl Tiff {
         self.problems.dropped(rule)
     }
 
-    /// [`problems_not_kept`](Self::problems_not_kept) of one kind: refusals
-    /// of `rule`, or its other problems, which are capped apart.
-    pub(crate) fn not_kept_of(&self, rule: &Rule, refusal: bool) -> u64 {
-        self.problems.dropped_of(rule, refusal)
+    /// [`problems_not_kept`](Self::problems_not_kept), for each action that
+    /// has any.
+    pub(crate) fn not_kept_by_action<'a>(
+        &'a self,
+        rule: &'a Rule,
+    ) -> impl Iterator<Item = (Action, u64)> + 'a {
+        self.problems.dropped_by_action(rule)
     }
 
     /// Whether the file's headers all come before its data, the layout a

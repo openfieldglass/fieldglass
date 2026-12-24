@@ -207,6 +207,41 @@ impl Found {
         self.kept.is_empty()
     }
 
+    /// How many were met, kept or counted: a mark for
+    /// [`truncate`](Self::truncate).
+    pub(crate) fn len(&self) -> usize {
+        self.kept.len()
+            + self
+                .counts
+                .iter()
+                .map(|&(.., more)| more as usize)
+                .sum::<usize>()
+    }
+
+    /// Forget every finding met after `mark`, from [`len`](Self::len).
+    ///
+    /// # Panics
+    ///
+    /// When one past the cap was met before `mark`: the count of each rule
+    /// is rebuilt from the findings kept, so the mark must not have counted
+    /// one it did not keep.
+    pub(crate) fn truncate(&mut self, mark: usize) {
+        assert!(mark <= self.kept.len(), "a mark past the cap");
+        self.kept.truncate(mark);
+        self.counts.clear();
+        for finding in &self.kept {
+            let rule = finding.rule();
+            match self
+                .counts
+                .iter_mut()
+                .find(|(r, ..)| std::ptr::eq(*r, rule))
+            {
+                Some((_, kept, _)) => *kept += 1,
+                None => self.counts.push((rule, 1, 0)),
+            }
+        }
+    }
+
     /// The kept findings, the last of each rule counting those not kept.
     pub(crate) fn findings(&self) -> Vec<Finding> {
         let mut out = self.kept.clone();
@@ -293,6 +328,28 @@ mod tests {
                 assert!(!r.edition().is_empty() && r.url().starts_with("https://"));
             }
         }
+    }
+
+    /// Truncated to a mark, the findings and each rule's count are as they
+    /// were at the mark.
+    #[test]
+    fn truncated_findings_are_as_they_were_at_the_mark() {
+        let mut found = Found::default();
+        found.push(no_zarr_format("zarr.json", 3));
+        let mark = found.len();
+        for i in 0..FINDINGS_PER_RULE + 3 {
+            found.push(no_zarr_format(&format!("{i}/zarr.json"), 3));
+        }
+        found.push(finding(&KEY_PATH, ReaderAction::Ignored, "/", "x"));
+        assert_eq!(found.len(), FINDINGS_PER_RULE + 5);
+        found.truncate(mark);
+        assert_eq!(found.findings(), [no_zarr_format("zarr.json", 3)]);
+        for i in 0..FINDINGS_PER_RULE {
+            found.push(no_zarr_format(&format!("{i}/zarr.json"), 3));
+        }
+        let out = found.findings();
+        assert_eq!(out.len(), FINDINGS_PER_RULE);
+        assert_eq!(out[FINDINGS_PER_RULE - 1].unlisted(), 1);
     }
 
     /// Past the cap a finding is counted, on the last one kept of its rule,

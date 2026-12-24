@@ -162,7 +162,9 @@ fuzz_target!(|data: &[u8]| {
         let _ = &tiff.ifds()[i];
     }
     for problem in tiff.problems() {
-        let _ = (&tiff.ifds()[problem.ifd()], problem.to_string());
+        // One past the last read is the IFD that ended the chain.
+        assert!(problem.ifd() <= tiff.ifds().len());
+        let _ = problem.to_string();
     }
     arrays(tiff, data);
 });
