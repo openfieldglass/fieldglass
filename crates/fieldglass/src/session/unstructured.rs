@@ -2077,20 +2077,18 @@ fn twice(source: &str, axis: UnstructuredAxis, grid: &UnstructuredGrid) -> Error
 /// neither of the two ADR-0019 D1 reads them from.
 fn no_coordinate_format(detection: &fieldglass_core::Detection) -> Error {
     let what = match detection.format() {
-        CoreFormat::NetCdf => "a NetCDF file, and this build was compiled without the `netcdf` \
-                               feature that reads a grid file"
+        CoreFormat::NetCdf => "these bytes are a NetCDF file, and this build was compiled \
+                               without the `netcdf` feature that reads a grid file"
             .to_string(),
-        CoreFormat::Unknown => match detection.unknown_reason() {
-            Some(why) => format!("no container this build knows; {why}"),
-            None => "no container this build knows".to_string(),
-        },
-        CoreFormat::Grib1 => "a GRIB1 file".to_string(),
-        other => format!("a {other:?} file"),
+        // The refusal `Session::open` gives, with detection's reason.
+        CoreFormat::Unknown => super::no_container(detection),
+        CoreFormat::Grib1 => "these bytes are a GRIB1 file".to_string(),
+        other => format!("these bytes are a {other:?} file"),
     };
     Error::UnsupportedFormat {
         detail: format!(
             "grid coordinates are GRIB2 CLAT and CLON messages or an ICON grid NetCDF file, and \
-             these bytes are {what}"
+             {what}"
         ),
     }
 }

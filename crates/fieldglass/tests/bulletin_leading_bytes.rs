@@ -296,8 +296,8 @@ fn attach_grid_refuses_a_coordinate_file_that_needs_the_repair() {
         .to_string();
     assert!(
         err.ends_with(
-            "these bytes are no container this build knows; the GRIB section 0 at byte 0 states \
-             edition 3, which detection does not take, so it looks no further"
+            "and the bytes match no container this build knows; the GRIB section 0 at byte 0 \
+             states edition 3, which detection does not take, so it looks no further"
         ),
         "{err}"
     );
@@ -390,11 +390,14 @@ fn skipped_words(skipped: u64, name: &str, among: &str) -> String {
 }
 
 /// How the repair names the section 0 `decoy(marker, edition, length)`
-/// builds, at `at`, which detection passed over (#2336).
-fn decoy_words(marker: &[u8; 4], edition: u8, length: u64, at: u64) -> String {
+/// builds, at `at` in a file of `size` bytes, which detection passed over
+/// (#2336).
+fn decoy_words(marker: &[u8; 4], edition: u8, length: u64, at: u64, size: u64) -> String {
     let marker = std::str::from_utf8(marker).expect("ASCII");
     let why = if marker == "GRIB" && edition == 1 && length & 0x80_0000 != 0 {
         " whose length is in the form for a message of 8 MiB or more, which states no end to check"
+    } else if at + length > size {
+        " whose stated length runs past the end of the bytes"
     } else {
         " whose stated length does not end on `7777`"
     };
@@ -417,7 +420,7 @@ fn a_decoy_section_0_before_the_message_is_skipped_with_the_rest() {
             let at = (5 + bad.len()) as u64;
             let among = format!(
                 "; among them is {}",
-                decoy_words(marker, edition, length, 5)
+                decoy_words(marker, edition, length, 5, bytes.len() as u64)
             );
             let session = opened(
                 &bytes,
@@ -446,9 +449,9 @@ fn two_decoys_before_the_message_are_skipped_too() {
         let at = (5 + 2 * decoys.len()) as u64;
         let among = format!(
             "; among them are 6 section 0s, the first 3 of them: {}, {} and {}",
-            decoy_words(b"GRIB", 1, 9, 5),
-            decoy_words(b"GRIB", 2, 9, 13),
-            decoy_words(b"BUFR", 4, 9, 29),
+            decoy_words(b"GRIB", 1, 9, 5, u64::MAX),
+            decoy_words(b"GRIB", 2, 9, 13, u64::MAX),
+            decoy_words(b"BUFR", 4, 9, 29, u64::MAX),
         );
         let session = opened(
             &bytes,
@@ -476,7 +479,7 @@ fn a_decoy_after_a_heading_is_skipped_from_the_heading_s_end() {
             "{skipped} bytes from byte 31 to the {name} message at byte {at} are not bulletin \
              framing as WMO-No. 386 gives it, and were skipped to read the message; among them \
              is {}",
-            decoy_words(marker, edition, 12, 33)
+            decoy_words(marker, edition, 12, 33, u64::MAX)
         );
         let session = opened(&bytes, format.clone(), 31, skipped, &words);
         reads_as_bare(&session, message, &format, at);
@@ -746,9 +749,9 @@ fn many_section_0s_passed_over_are_counted_past_the_first_three() {
     let at = 5 + decoys.len() as u64;
     let among = format!(
         "; among them are 2000 section 0s, the first 3 of them: {}, {} and {}",
-        decoy_words(b"BUFR", 4, 9, 5),
-        decoy_words(b"BUFR", 4, 9, 13),
-        decoy_words(b"BUFR", 4, 9, 21),
+        decoy_words(b"BUFR", 4, 9, 5, u64::MAX),
+        decoy_words(b"BUFR", 4, 9, 13, u64::MAX),
+        decoy_words(b"BUFR", 4, 9, 21, u64::MAX),
     );
     let words = skipped_words(at, "GRIB edition 2", &among);
     assert!(words.len() < 600, "{words}");
@@ -769,9 +772,19 @@ fn many_section_0s_passed_over_are_counted_past_the_first_three() {
 fn open_and_validate_name_why_detection_found_no_container() {
     let heading = b"\x01\r\r\n685\r\r\nTTAA00 KWBC 090846\r\r\n";
     let not_framing = "the bytes are not bulletin framing as WMO-No. 386 gives it, and no GRIB or \
-                       BUFR section 0 in the first 16392 bytes starts a message that ends on \
-                       `7777` where its length says";
-    let cases: [(Vec<u8>, u64, String); 5] = [
+                       BUFR section 0 in the first 16392 bytes was found to start a message \
+                       that ends on `7777` where its length says";
+    let cases: [(Vec<u8>, u64, String); 6] = [
+        // A whole message whose section 0 starts ten bytes before the
+        // detection window ends, so its length lies past the window.
+        (
+            [&vec![0u8; 16_382][..], GRIB2].concat(),
+            16_382,
+            format!(
+                "{not_framing}; the search passed over a GRIB edition 2 section 0 at byte 16382 \
+                 whose length lies past the first 16392 bytes detection reads"
+            ),
+        ),
         (
             [&b"GRIB\0\0\0\x03"[..], GRIB2].concat(),
             8,
@@ -808,8 +821,14 @@ fn open_and_validate_name_why_detection_found_no_container() {
             5,
             format!(
                 "{not_framing}; the search passed over 2 section 0s: {} and {}",
-                decoy_words(b"GRIB", 2, 12, 5),
-                decoy_words(b"GRIB", 2, 12, 21),
+                decoy_words(b"GRIB", 2, 12, 5, u64::MAX),
+                decoy_words(
+                    b"GRIB",
+                    2,
+                    GRIB2.len() as u64,
+                    21,
+                    5 + 16 + GRIB2.len() as u64 - 1
+                ),
             ),
         ),
     ];

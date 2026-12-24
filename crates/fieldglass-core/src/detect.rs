@@ -228,12 +228,12 @@ pub fn detection_from_source<S: ByteSource + ?Sized>(
     let size = source.size();
     detection_with(&window, |end| {
         if end <= window.len() as u64 {
-            return Ok(ends_on_7777(&window, end));
+            return Ok(Some(ends_on_7777(&window, end)));
         }
         if end > size {
-            return Ok(false);
+            return Ok(None);
         }
-        Ok(*read_at(source, end - 4, 4)? == *END_MARKER)
+        Ok(Some(*read_at(source, end - 4, 4)? == *END_MARKER))
     })
 }
 
@@ -321,7 +321,8 @@ impl Detection {
     ///
     /// It names where detection stopped: a GRIB or BUFR section 0 at byte 0,
     /// or right behind bulletin framing, of an edition it does not take; a
-    /// text bulletin; a message longer than its bulletin's length field; or
+    /// text bulletin; a bulletin heading with nothing after it; a message
+    /// longer than its bulletin's length field; or
     /// bytes that are not bulletin framing with no whole message after them
     /// in the first [`DETECT_WINDOW`] bytes, with the GRIB and BUFR section
     /// 0s the search passed over among them (#2336). The wording explains
@@ -416,8 +417,8 @@ impl Unrecognized {
                 };
                 let mut out = format!(
                     "{bytes} are not bulletin framing as WMO-No. 386 gives it, and no GRIB or \
-                     BUFR section 0 in the first {window} bytes starts a message that ends on \
-                     `7777` where its length says"
+                     BUFR section 0 in the first {window} bytes was found to start a message \
+                     that ends on `7777` where its length says"
                 );
                 if let Some(listed) = passed.words() {
                     out.push_str("; the search passed over ");
@@ -493,6 +494,10 @@ struct Untaken {
 enum Miss {
     /// Its stated length does not end on `7777`.
     NoEnd,
+    /// Its stated length ends past the end of the file.
+    PastEnd,
+    /// A GRIB2 section 0 whose length lies past [`DETECT_WINDOW`].
+    PastWindow,
     /// BUFR edition 0 or 1, which states no length.
     NoLength,
     /// A GRIB1 length in eccodes' large-message form.
@@ -517,7 +522,15 @@ impl Untaken {
                 " whose length is in the form for a message of 8 MiB or more, which states no end \
                  to check"
             }
-            Miss::Cut => ", cut short before its length",
+            Miss::PastEnd => " whose stated length runs past the end of the bytes",
+            Miss::PastWindow => {
+                return format!(
+                    "a GRIB edition {} section 0 at byte {} whose length lies past the first {} \
+                     bytes detection reads",
+                    self.edition, self.at, DETECT_WINDOW
+                );
+            }
+            Miss::Cut => ", cut short before its length where the bytes end",
         };
         format!(
             "a {marker} edition {} section 0 at byte {}{why}",
@@ -627,7 +640,8 @@ pub fn detect_from_bytes(bytes: &[u8]) -> Format {
 #[must_use]
 pub fn detection_from_bytes(bytes: &[u8]) -> Detection {
     let checked = detection_with(bytes, |end| {
-        Ok::<_, std::convert::Infallible>(ends_on_7777(bytes, end))
+        let past = usize::try_from(end).map_or(true, |end| end > bytes.len());
+        Ok::<_, std::convert::Infallible>((!past).then(|| ends_on_7777(bytes, end)))
     });
     match checked {
         Ok(detection) => detection,
@@ -647,11 +661,12 @@ fn ends_on_7777(bytes: &[u8], end: u64) -> bool {
 const END_MARKER: &[u8; 4] = b"7777";
 
 /// [`detection_from_bytes`], with `ends_on_7777` saying whether the bytes
-/// a message states as its end, from the start of `bytes`, are `7777`.
-/// Only that check may look past [`DETECT_WINDOW`].
+/// a message states as its end, from the start of `bytes`, are `7777`:
+/// `None` when that end lies past the end of the file. Only that check may
+/// look past [`DETECT_WINDOW`].
 fn detection_with<E>(
     bytes: &[u8],
-    ends_on_7777: impl FnMut(u64) -> Result<bool, E>,
+    ends_on_7777: impl FnMut(u64) -> Result<Option<bool>, E>,
 ) -> Result<Detection, E> {
     // A marker at byte 0 with an edition no reader has is the answer, as
     // it is right behind framing: not a reason to look further.
@@ -832,7 +847,7 @@ fn is_text(b: u8) -> bool {
 fn message_after<E>(
     window: &[u8],
     from: usize,
-    mut ends_on_7777: impl FnMut(u64) -> Result<bool, E>,
+    mut ends_on_7777: impl FnMut(u64) -> Result<Option<bool>, E>,
     passed: &mut PassedOver,
 ) -> Result<Option<(usize, Format)>, E> {
     for at in from..window.len() {
@@ -846,12 +861,20 @@ fn message_after<E>(
         };
         let why = match stated_length(bytes, format) {
             Some(length) => match (at as u64).checked_add(length) {
-                Some(end) if ends_on_7777(end)? => return Ok(Some((at, format))),
-                _ => Miss::NoEnd,
+                Some(end) => match ends_on_7777(end)? {
+                    Some(true) => return Ok(Some((at, format))),
+                    Some(false) => Miss::NoEnd,
+                    None => Miss::PastEnd,
+                },
+                None => Miss::PastEnd,
             },
             None => match format {
                 Format::Bufr => Miss::NoLength,
                 Format::Grib1 => Miss::Large,
+                // Only GRIB2 states its length past the eight octets every
+                // section 0 here is whole in: octets 9 to 16, which a window
+                // can end inside (#2336).
+                _ if window.len() >= DETECT_WINDOW => Miss::PastWindow,
                 _ => Miss::Cut,
             },
         };
@@ -1186,18 +1209,18 @@ pub fn detect_format(file_path: &str) -> Format {
             // the window: its `7777` is read where it says it ends.
             let detected = detection_with(&buf, |end| {
                 if end <= buf.len() as u64 {
-                    return Ok(ends_on_7777(&buf, end));
+                    return Ok(Some(ends_on_7777(&buf, end)));
                 }
                 // A decoy can state a length no file has, and seeking that
                 // far fails: answer no rather than end the search.
                 if end > f.metadata()?.len() {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 let mut tail = [0u8; 4];
                 f.seek(SeekFrom::Start(end - 4))?;
                 match f.read_exact(&mut tail) {
-                    Ok(()) => Ok(tail == *END_MARKER),
-                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+                    Ok(()) => Ok(Some(tail == *END_MARKER)),
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
                     Err(e) => Err(e),
                 }
             });
@@ -2393,8 +2416,8 @@ mod tests {
         longer.extend_from_slice(b"\r\r\nISMD01 EDZW 110000\r\r\n");
         longer.extend_from_slice(&message);
         let not_framing = "are not bulletin framing as WMO-No. 386 gives it, and no GRIB or BUFR \
-                           section 0 in the first 16392 bytes starts a message that ends on \
-                           `7777` where its length says";
+                           section 0 in the first 16392 bytes was found to start a message that \
+                           ends on `7777` where its length says";
         let cases: Vec<(Vec<u8>, String)> = vec![
             (
                 [&b"GRIB\0\0\0\x03"[..], &message].concat(),
@@ -2460,14 +2483,35 @@ mod tests {
                 [octets, b"GRIB\0\0\0\x02\0\0"].concat(),
                 format!(
                     "the bytes {not_framing}; the search passed over a GRIB edition 2 section 0 \
-                     at byte 4, cut short before its length"
+                     at byte 4, cut short before its length where the bytes end"
                 ),
             ),
             (
                 [octets, &message[..15]].concat(),
                 format!(
                     "the bytes {not_framing}; the search passed over a BUFR edition 4 section 0 \
+                     at byte 4 whose stated length runs past the end of the bytes"
+                ),
+            ),
+            (
+                [octets, &message[..15], b"\0\0\0\0"].concat(),
+                format!(
+                    "the bytes {not_framing}; the search passed over a BUFR edition 4 section 0 \
                      at byte 4 whose stated length does not end on `7777`"
+                ),
+            ),
+            // A whole GRIB2 message whose section 0 starts ten bytes before
+            // the window ends: its length is past the window, which is no
+            // damage, and a source and bytes longer than the window say so.
+            (
+                {
+                    let mut bytes = vec![0u8; DETECT_WINDOW - 10];
+                    bytes.extend_from_slice(&whole(b"GRIB", 2, 20_000));
+                    bytes
+                },
+                format!(
+                    "the bytes {not_framing}; the search passed over a GRIB edition 2 section 0 \
+                     at byte 16382 whose length lies past the first 16392 bytes detection reads"
                 ),
             ),
         ];
