@@ -323,7 +323,8 @@ impl Detection {
     /// or right behind bulletin framing, of an edition it does not take; a
     /// text bulletin; a bulletin heading with nothing after it; a message
     /// longer than its bulletin's length field; a classic NetCDF version it
-    /// does not take; or no whole message in the first [`DETECT_WINDOW`]
+    /// does not take, when that byte is not printable ASCII; or no whole
+    /// message in the first [`DETECT_WINDOW`]
     /// bytes of a file that starts like a bulletin or holds a GRIB or BUFR
     /// section 0 the search passed over. The last two name the section 0s
     /// passed over (#2336). For other bytes it says only that they match no
@@ -371,7 +372,7 @@ enum Unrecognized {
     /// passed over and no `CDF` marker: nothing more to say (#2384).
     Nothing,
     /// The classic NetCDF marker, `CDF`, with a version byte that is not 1,
-    /// 2 or 5, and no message the search found.
+    /// 2 or 5 and not printable ASCII, and no message the search found.
     CdfVersion {
         /// The fourth byte.
         version: u8,
@@ -739,8 +740,10 @@ fn no_message(window: &[u8], from: usize, passed: PassedOver) -> Unrecognized {
     if starts_like_framing(window) {
         return Unrecognized::NoMessage { from, passed };
     }
-    // A signature byte 0 did not match: `CDF` with another version.
-    if let [b'C', b'D', b'F', version, ..] = *window {
+    // A signature byte 0 did not match: `CDF` with another version. A
+    // printable fourth byte is text, such as `CDF,` in a CSV line, not a
+    // version number.
+    if let [b'C', b'D', b'F', version @ (..0x20 | 0x7f..), ..] = *window {
         return Unrecognized::CdfVersion { version, passed };
     }
     if passed.count > 0 {
@@ -899,7 +902,9 @@ fn is_text(b: u8) -> bool {
 /// `7777` where that length says, as `ends_on_7777` reads it: its offset and
 /// format. `None` when there is none. Every section 0 of an edition
 /// detection takes that is passed over on the way is counted in `passed`
-/// (#2336).
+/// (#2336). `size` is the length of the whole file, which `window` starts:
+/// it tells a GRIB2 length the window leaves out from one the file is cut
+/// before.
 ///
 /// The repair the [module docs](self) describe. Each offset is tried once,
 /// so the cost is one pass over the window and at most one `ends_on_7777`
@@ -1282,7 +1287,8 @@ pub fn detect_format(file_path: &str) -> Format {
         {
             // A message found behind bytes that are not framing may end past
             // the window: its `7777` is read where it says it ends.
-            // Only the format is used, not the size the reason turns on.
+            // `buf.len()` is not the file's size, so the reason worked out
+            // here is not valid: only the format is used.
             let detected = detection_with(&buf, buf.len() as u64, |end| {
                 if end <= buf.len() as u64 {
                     return Ok(Some(ends_on_7777(&buf, end)));
@@ -2576,6 +2582,13 @@ mod tests {
                 cdf(3),
             ),
             (b"CDF\0".to_vec(), cdf(0)),
+            (b"CDF\x1f".to_vec(), cdf(31)),
+            (b"CDF\x7f".to_vec(), cdf(127)),
+            (b"CDF\xff".to_vec(), cdf(255)),
+            // A printable fourth byte is text, not a version.
+            (b"CDF,1,2,3\n".to_vec(), NOTHING.into()),
+            (b"CDF \n".to_vec(), NOTHING.into()),
+            (b"CDF~".to_vec(), NOTHING.into()),
             (
                 [&b"CDF\x04"[..], &whole(b"BUFR", 1, 16)].concat(),
                 format!(
