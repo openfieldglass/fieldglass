@@ -4695,6 +4695,90 @@ mod tests {
         );
     }
 
+    /// The first line on which a committed recording differs from the text the
+    /// recorder writes, or `None` when the two are the same.
+    ///
+    /// Parsing alone cannot tell: [`Args`] ignores a key it does not know and
+    /// defaults one it misses, so a file holding a renamed argument parses to
+    /// the cases the code names (#2346). Line endings are not compared, for a
+    /// checkout that rewrites them.
+    fn first_difference(committed: &str, written: &str) -> Option<String> {
+        let committed = committed.replace("\r\n", "\n");
+        if committed == written {
+            return None;
+        }
+        let at = committed
+            .split('\n')
+            .zip(written.split('\n'))
+            .take_while(|(a, b)| a == b)
+            .count();
+        let line = |text: &str| {
+            text.split('\n')
+                .nth(at)
+                .unwrap_or("<end of file>")
+                .to_string()
+        };
+        Some(format!(
+            "line {}: committed `{}`, the recorder writes `{}`",
+            at + 1,
+            line(&committed),
+            line(written)
+        ))
+    }
+
+    /// `text` as the recorder would write it: the tolerance, the error codes
+    /// and every case as the code names them, around the observations `text`
+    /// holds. The observations are compared to a tolerance by
+    /// `tests/conformance.rs`, so their digits are kept.
+    fn suite_as_written(text: &str) -> String {
+        let held: Suite = serde_json::from_str(text).expect("the recording parses");
+        let named = cases();
+        assert_eq!(held.cases.len(), named.len(), "re-record the suite");
+        let written = Suite {
+            tolerance: Tolerance::default(),
+            error_codes: error_codes(),
+            cases: named
+                .into_iter()
+                .zip(held.cases)
+                .map(|(case, r)| RecordedCase {
+                    case,
+                    expect: r.expect,
+                })
+                .collect(),
+        };
+        to_pretty_json(&written).expect("the suite serializes")
+    }
+
+    #[test]
+    fn the_suite_file_is_what_the_recorder_writes() {
+        if let Some(line) = first_difference(SUITE_JSON, &suite_as_written(SUITE_JSON)) {
+            panic!(
+                "conformance/suite.json: {line}\nre-record with FIELDGLASS_UPDATE_CONFORMANCE=1"
+            );
+        }
+    }
+
+    /// A key the recorder does not write, a key it writes left out, and a
+    /// case's keys spelled another way each parse, and each is a difference.
+    #[test]
+    fn a_suite_file_that_only_parses_alike_is_a_difference() {
+        let written = suite_as_written(SUITE_JSON);
+        for (from, to) in [
+            ("\"selection\": null", "\"sliceIndices\": null"),
+            ("\"selection\": null,", ""),
+            ("\"index\": 0,", "\"index\":0,"),
+        ] {
+            let stale = written.replacen(from, to, 1);
+            assert_ne!(stale, written, "nothing to replace: {from}");
+            assert!(
+                first_difference(&stale, &suite_as_written(&stale)).is_some(),
+                "{from} -> {to} passed"
+            );
+        }
+        let crlf = written.replace('\n', "\r\n");
+        assert_eq!(first_difference(&crlf, &written), None);
+    }
+
     /// The combined probe, `Session::probe_combined` (#815), as cases kept
     /// beside the suite rather than in [`Op`]. They stay there until a
     /// follow-up moves them, because their arguments need a design choice: a
@@ -4718,6 +4802,7 @@ mod tests {
     /// with the command the module docs give.
     mod probe_combined {
         use crate::combine::CombineOp;
+        use crate::conformance::tests::first_difference;
         use crate::conformance::*;
         use crate::test_fixtures::{outside_workspace, sibling};
 
@@ -4923,10 +5008,47 @@ mod tests {
             run().unwrap_or_else(|e| error_value(&e))
         }
 
-        fn recorded() -> CombinedFile {
-            serde_json::from_str(RECORDED).unwrap_or_else(|e| {
+        fn parse(text: &str) -> CombinedFile {
+            serde_json::from_str(text).unwrap_or_else(|e| {
                 panic!("{PATH} does not parse: {e}\nre-record with {UPDATE_ENV}=1")
             })
+        }
+
+        /// The file's text, as the recording run writes it.
+        fn to_json(file: &CombinedFile) -> String {
+            let mut json = serde_json::to_string_pretty(file).expect("the file serializes");
+            json.push('\n');
+            json
+        }
+
+        /// `text` with each case as the code names it, around the observation
+        /// `text` holds, as [`suite_as_written`] does for the suite.
+        fn as_written(text: &str) -> String {
+            let held = parse(text);
+            let named = combined_cases();
+            assert_eq!(held.cases.len(), named.len(), "re-record {PATH}");
+            to_json(&CombinedFile {
+                cases: named
+                    .into_iter()
+                    .zip(held.cases)
+                    .map(|(case, r)| CombinedRecorded {
+                        case,
+                        expect: r.expect,
+                    })
+                    .collect(),
+            })
+        }
+
+        /// The check the suite file's own has, on this file.
+        #[test]
+        fn the_combined_probe_file_is_what_the_recorder_writes() {
+            if let Some(line) = first_difference(RECORDED, &as_written(RECORDED)) {
+                panic!("{PATH}: {line}\nre-record with {UPDATE_ENV}=1");
+            }
+            let written = as_written(RECORDED);
+            let stale = written.replacen("\"selection\": null", "\"sliceIndices\": null", 1);
+            assert_ne!(stale, written);
+            assert!(first_difference(&stale, &as_written(&stale)).is_some());
         }
 
         /// Moves every real leaf by a thousand times the tolerance.
@@ -4964,9 +5086,7 @@ mod tests {
                         })
                         .collect(),
                 };
-                let mut json = serde_json::to_string_pretty(&file).expect("the file serializes");
-                json.push('\n');
-                std::fs::write(PATH, json).expect("the recording is writable");
+                std::fs::write(PATH, to_json(&file)).expect("the recording is writable");
                 panic!(
                     "{PATH} rewritten from this run ({} cases). \
                      Unset {UPDATE_ENV} and verify it with \
@@ -4975,7 +5095,7 @@ mod tests {
                 );
             }
 
-            let file = recorded();
+            let file = parse(RECORDED);
             let held: Vec<CombinedCase> = file.cases.iter().map(|r| r.case.clone()).collect();
             assert_eq!(
                 held,
