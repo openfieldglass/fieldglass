@@ -170,8 +170,20 @@
 //! [`FieldglassError::InvalidMagic`] itself, with no location.
 //!
 //! A first IFD refused for a fault that, in a later IFD, would end the chain
-//! there with a [`Problem`] of rule `tiff.ifd.chain`, cites that rule
-//! ([`FieldglassError::rule`]), and so does a first IFD offset of 0 (#2376).
+//! there with a [`Problem`], cites the rule that problem would carry
+//! ([`FieldglassError::rule`]) (#2376, #2391):
+//!
+//! - `tiff.ifd.chain`: the offset leads to no IFD (past the end of the file,
+//!   inside the header, entries running past the end, more entries than an IFD
+//!   may hold). A first-IFD offset of 0 cites it too;
+//! - `tiff.ifd.required-fields`: a tag the image needs is missing, a tag that
+//!   is read holds the wrong number of values or a value out of range, or a
+//!   strip or tile lies past the end of the file;
+//! - `tiff.ifd.entry-value`: the value of a tag that is read is past the end
+//!   of the file or of a type that can't hold it;
+//! - `tiff.ifd.byte-counts`: the byte counts are missing or too few, or one is
+//!   judged wrong, and none can be computed.
+//!
 //! No other refusal cites a rule: not the header's, the two limits on
 //! memory, nor what is refused when a block is decoded.
 //!
@@ -483,7 +495,9 @@ impl Tiff {
     /// At most [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of
     /// one [`Problem::rule`] are kept, the first found, a rule's refusals
     /// counted apart from its other problems;
-    /// [`problems_not_kept`](Self::problems_not_kept) counts the rest. So
+    /// [`problems_not_kept`](Self::problems_not_kept) counts the rest. The one
+    /// problem that ended the chain ([`Action::ChainEnded`]) is always kept,
+    /// in place of the last of its rule when that rule is full. So
     /// the list is bounded by the number of rules in [`RULES`] times that
     /// cap, however many faults a file holds.
     #[must_use]

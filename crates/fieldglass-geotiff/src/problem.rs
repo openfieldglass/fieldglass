@@ -137,9 +137,9 @@ impl fmt::Display for Problem {
 /// The problems a reader keeps: at most
 /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of each rule's
 /// refusals and as many of its other problems, in the order found, and a
-/// count of the rest. A problem past the cap is counted and never built, so a
-/// crafted file of a million faults costs what the cap allows, not a record
-/// per fault.
+/// count of the rest. The problem that ended the chain is always kept. A
+/// problem past the cap is counted and never built, so a crafted file of a
+/// million faults costs what the cap allows, not a record per fault.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Kept {
     pub(crate) problems: Vec<Problem>,
@@ -150,7 +150,8 @@ pub(crate) struct Kept {
 
 impl Kept {
     /// Keep the problem `build` makes, if `rule` has room for one the reader
-    /// meets with `action`; count it either way.
+    /// meets with `action`; count it either way. The problem that ended the
+    /// chain is kept whether or not there is room.
     pub(crate) fn offer(
         &mut self,
         rule: &'static Rule,
@@ -170,9 +171,21 @@ impl Kept {
             }
         };
         self.counts[i].2 += 1;
-        if self.counts[i].2 <= fieldglass_core::FINDINGS_PER_RULE as u64 {
-            self.problems.push(build());
+        if self.counts[i].2 > fieldglass_core::FINDINGS_PER_RULE as u64 {
+            if action != Action::ChainEnded {
+                return;
+            }
+            // Once a file at most, and a host must hear of it: it takes the
+            // place of the last one kept of its rule and kind.
+            if let Some(at) = self
+                .problems
+                .iter()
+                .rposition(|p| std::ptr::eq(p.rule, rule) && is_refusal(p.action) == refusal)
+            {
+                self.problems.remove(at);
+            }
         }
+        self.problems.push(build());
     }
 
     /// How many problems of `rule` were found and not kept, of both kinds.
@@ -260,6 +273,7 @@ pub static RULES: &[&Rule] = &[
     &TAG_ORDER,
     &DUPLICATE_TAG,
     &IFD_CHAIN,
+    &REQUIRED_FIELDS,
     &IFD_LIMIT,
     &BYTE_COUNTS,
     &PREDICTOR,
@@ -301,7 +315,9 @@ const GEOTIFF_TIFF_CLASS: &str =
     "https://docs.ogc.org/is/19-008r4/19-008r4.html#_requirements_class_tiff";
 
 /// An entry whose value can't be read: past the end of the file, or of a
-/// type that can't hold what its tag means.
+/// type that can't hold what its tag means. [`Action::TagIgnored`] where the
+/// image can be read without it, else the refusal of the first IFD or
+/// [`Action::ChainEnded`] at a later one.
 pub(crate) static ENTRY_VALUE: Rule = Rule::new(
     "tiff.ifd.entry-value",
     "An IFD entry's value lies inside the file and has a type that can hold \
@@ -331,9 +347,9 @@ pub(crate) static DUPLICATE_TAG: Rule = Rule::new(
     &[TIFF_ENTRY],
 );
 
-/// [`Action::ChainEnded`] at an IFD that can't be read or one already read,
-/// and the refusal of a file whose first IFD can't be read (#2376): the same
-/// fault, which at the first IFD leaves no image to read.
+/// [`Action::ChainEnded`] at an offset that leads to no IFD or to one already
+/// read, and the refusal of a file whose first-IFD offset leads to none
+/// (#2376): the same fault, which at the first IFD leaves no image to read.
 pub(crate) static IFD_CHAIN: Rule = Rule::new(
     "tiff.ifd.chain",
     "The header's first-IFD offset is the offset of an IFD, each IFD's \
@@ -349,6 +365,33 @@ pub(crate) static IFD_CHAIN: Rule = Rule::new(
     ],
 );
 
+/// A tag an image needs that is missing, a tag read that holds the wrong number
+/// of values or a value out of range, or a block outside the file: refused at
+/// the first IFD, and [`Action::ChainEnded`] at a later one (#2391).
+pub(crate) static REQUIRED_FIELDS: Rule = Rule::new(
+    "tiff.ifd.required-fields",
+    "An IFD holds every tag its image needs, each tag it reads has the number \
+     of values TIFF sets and a value in range, and its strips or tiles lie \
+     inside the file",
+    &[
+        Reference::new(
+            "TIFF 6.0 Section 7, Notes on Required Fields",
+            TIFF_6,
+            "https://download.osgeo.org/libtiff/doc/TIFF6.pdf#page=27",
+        ),
+        Reference::new(
+            "TIFF 6.0 Section 8, Baseline Field Reference Guide",
+            TIFF_6,
+            "https://download.osgeo.org/libtiff/doc/TIFF6.pdf#page=28",
+        ),
+        Reference::new(
+            "TIFF 6.0 Section 15, Tiled Images",
+            TIFF_6,
+            "https://download.osgeo.org/libtiff/doc/TIFF6.pdf#page=67",
+        ),
+    ],
+);
+
 /// [`Action::ChainEnded`] at this reader's cap on IFDs. TIFF sets no limit,
 /// so the file broke no rule of TIFF's; the reference is where TIFF says a
 /// chain goes on until an offset of 0.
@@ -359,7 +402,8 @@ pub(crate) static IFD_LIMIT: Rule = Rule::new(
     &[TIFF_IFD],
 );
 
-/// [`Action::ByteCountsComputed`].
+/// [`Action::ByteCountsComputed`], and where no count can be computed, the
+/// refusal of the first IFD or [`Action::ChainEnded`] at a later one.
 pub(crate) static BYTE_COUNTS: Rule = Rule::new(
     "tiff.ifd.byte-counts",
     "Every strip or tile has a stored byte count that covers its data",
