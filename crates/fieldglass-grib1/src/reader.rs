@@ -2246,18 +2246,47 @@ pub fn level_numbers(pds: &ProductDefinition) -> Option<(f64, Option<f64>)> {
 
 /// Whether level type `level_type`'s value, PDS octets 11 and 12, is coded
 /// missing at `centre`: every bit set, as GRIB1 codes a value that is not
-/// there. For a type that takes one value, and a code the table does not
-/// name, that is 0xFFFF; for a layer, 0xFF in either bound. eccodes 2.34.1
-/// reads each as MISSING: `level` of a single value, and `topLevel` or
-/// `bottomLevel` of a layer (#2364).
+/// there (#2364). For a type that takes one value, and a code the table does
+/// not name, that is 0xFFFF, as eccodes 2.34.1 reads it. For a layer it is
+/// both bounds 0xFF, or one bound 0xFF where Code Table 3 gives 255 no value
+/// that bound can take: either bound of type 101 (kPa), 108 (sigma) and 120
+/// (eta), and the top of 141 (kPa).
+///
+/// Where one bound of 255 is a value this follows Code Table 3, not eccodes:
+/// eccodes marks each layer octet `can_be_missing` (`grib1/section.1.def`),
+/// so it reads NCEP's most unstable parcel layer, type 116 at 255 to 0 hPa
+/// above the ground, as `MISSING-0`, where ON388 and the message mean
+/// 255 hPa (the crate's `tests/fixtures/NOTICE.md`, and ADR 0024).
 ///
 /// `false` for a type whose octets mean nothing (a surface, a cloud level,
 /// level type 255), which has no value to be missing.
 pub fn level_coded_missing(level_type: u8, centre: u8, octets: [u8; 2]) -> bool {
     match crate::tables::level_type(level_type, centre).map(|row| row.value) {
         Some(LevelValue::None) => false,
-        Some(LevelValue::Layer { .. }) => octets.contains(&0xFF),
+        Some(LevelValue::Layer { .. }) => match octets {
+            [0xFF, 0xFF] => true,
+            [0xFF, _] => layer_bound_out_of_range(level_type, true),
+            [_, 0xFF] => layer_bound_out_of_range(level_type, false),
+            _ => false,
+        },
         Some(LevelValue::Single { .. }) | None => octets == [0xFF, 0xFF],
+    }
+}
+
+/// Whether a layer bound (the top, or else the bottom) of 255 is outside
+/// what Code Table 3 lets that bound be, so all ones there can only be
+/// missing: both bounds of type 101 (kPa, so 2550 hPa), of 108 and 120
+/// (hundredths of sigma and of eta, so 2.55, where both run from 0 to 1),
+/// and the top of 141 (kPa). Any other layer bound of 255 is a value: 104
+/// and 106 (25.5 km), 110 (hybrid level 255), 112 (255 cm), 114 (475 K minus
+/// it, 220 K), 116 (255 hPa above the ground), 121 (1100 hPa minus it, 845
+/// hPa), 128 (1.1 minus 0.255), 141's bottom (845 hPa), and NCEP's 236
+/// (255 dam).
+fn layer_bound_out_of_range(level_type: u8, top: bool) -> bool {
+    match level_type {
+        101 | 108 | 120 => true,
+        141 => top,
+        _ => false,
     }
 }
 
@@ -2413,21 +2442,32 @@ mod level_display_tests {
 
     /// A level coded missing, all its bits set, reads as its level type, as
     /// GRIB2's level with no value reads as its surface's name (#2364): for
-    /// every type that takes one value, 0xFFFF, and for every layer, 0xFF in
-    /// either bound. eccodes 2.34.1 reads each as MISSING (`level` of a
-    /// single value, `topLevel` and `bottomLevel` of a layer).
+    /// every type that takes one value, 0xFFFF, and for every layer both
+    /// bounds 0xFF, or one bound 0xFF where Code Table 3 gives 255 no value
+    /// that bound can take (101's and 108's and 120's bounds, 141's top).
+    /// eccodes 2.34.1 reads any layer bound of 0xFF as MISSING; where 255 is
+    /// a value this follows Code Table 3 (`tests/fixtures/NOTICE.md`).
     #[test]
     fn a_level_coded_missing_reads_as_its_level_type() {
         let at = |centre: u8, level_type: u8, lv1: u8, lv2: u8| ProductDefinition {
             originating_centre: centre,
             ..pds(level_type, lv1, lv2)
         };
+        // Which layer bounds cannot be 255, top then bottom, read off Code
+        // Table 3 apart from the code under test.
+        let out_of_range = |code: u8| match code {
+            101 | 108 | 120 => (true, true),
+            141 => (true, false),
+            _ => (false, false),
+        };
         let (mut singles, mut layers) = (0, 0);
         for centre in [0, 7, 34, 98] {
             for code in 0..=255u8 {
                 let octets = |lv1: u8, lv2: u8| at(centre, code, lv1, lv2);
                 let named = level_type_str(&octets(0, 0));
-                let missing: &[(u8, u8)] =
+                let mut single = true;
+                let (top, bottom) = out_of_range(code);
+                let missing: Vec<(u8, u8)> =
                     match crate::tables::level_type(code, centre).map(|row| row.value) {
                         // Nothing to be missing: no value is shown.
                         Some(LevelValue::None) => {
@@ -2437,30 +2477,39 @@ mod level_display_tests {
                         }
                         Some(LevelValue::Single { .. }) => {
                             singles += 1;
-                            &[(0xFF, 0xFF)]
+                            vec![(0xFF, 0xFF)]
                         }
                         Some(LevelValue::Layer { .. }) => {
                             layers += 1;
-                            &[(0xFF, 0xFF), (0xFF, 50), (50, 0xFF)]
+                            single = false;
+                            let mut m = vec![(0xFF, 0xFF)];
+                            m.extend(top.then_some((0xFF, 50)));
+                            m.extend(bottom.then_some((50, 0xFF)));
+                            m
                         }
                         // A code the table does not name shows its two octets as
                         // one value, so all ones is that value missing.
-                        None => &[(0xFF, 0xFF)],
+                        None => vec![(0xFF, 0xFF)],
                     };
-                for &(lv1, lv2) in missing {
+                for &(lv1, lv2) in &missing {
                     let p = octets(lv1, lv2);
                     assert!(level_coded_missing(code, centre, [lv1, lv2]), "{code}");
                     assert_eq!(level_value_str(&p).as_deref(), Some(named.as_str()));
                     assert_eq!(level_numbers(&p), None, "{code}");
                 }
                 // Short of all ones is a value: in either octet of a single
-                // value, in both bounds of a layer.
-                let values: &[(u8, u8)] = if missing.len() == 1 {
-                    &[(0xFF, 0xFE), (0xFE, 0xFF)]
+                // value, in both bounds of a layer, and one bound of 255 on a
+                // layer where 255 is a value that bound can take.
+                let mut values = if single {
+                    vec![(0xFF, 0xFE), (0xFE, 0xFF)]
                 } else {
-                    &[(0xFE, 0xFE)]
+                    vec![(0xFE, 0xFE)]
                 };
-                for &(lv1, lv2) in values {
+                if !single {
+                    values.extend((!top).then_some((0xFF, 50)));
+                    values.extend((!bottom).then_some((50, 0xFF)));
+                }
+                for &(lv1, lv2) in &values {
                     assert!(!level_coded_missing(code, centre, [lv1, lv2]), "{code}");
                     assert_ne!(
                         level_value_str(&octets(lv1, lv2)).as_deref(),
@@ -2472,6 +2521,16 @@ mod level_display_tests {
         }
         // Four centers over every row that takes a value.
         assert_eq!((singles, layers), (59, 49));
+        // NCEP's most unstable parcel layer, 255 to 0 hPa above the ground,
+        // which eccodes reads as `MISSING-0`.
+        let p = at(7, 116, 0xFF, 0);
+        assert!(!level_coded_missing(116, 7, [0xFF, 0]));
+        assert_eq!(level_value_str(&p).as_deref(), Some("255 – 0"));
+        assert_eq!(level_numbers(&p), Some((255.0, Some(0.0))));
+        assert_eq!(
+            level_value_str(&pds(121, 0xFF, 50)).as_deref(),
+            Some("845 – 1050")
+        );
         // The cases the issue names, spelled out.
         assert_eq!(
             level_value_str(&pds(100, 0xFF, 0xFF)).as_deref(),

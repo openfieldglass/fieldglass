@@ -218,7 +218,8 @@ api_type! {
         /// for a reference time, a forecast whose end is not a whole number
         /// of seconds from the reference time (a step in months), and a
         /// level with no value, a GRIB1 level coded missing among them
-        /// (0xFFFF, or 0xFF in either bound of a layer; #2364).
+        /// (0xFFFF, or a layer's bounds 0xFF, or one where 255 is no value
+        /// that bound can take; #2364).
         pub number: Option<f64>,
         /// For a reference time, the time as RFC 3339, as
         /// [`crate::MessageInfo::reference_time`] gives it. `None` for the

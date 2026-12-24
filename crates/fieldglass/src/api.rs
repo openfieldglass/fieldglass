@@ -1453,7 +1453,8 @@ api_type! {
         /// value for it (#1396), and so is any GRIB2 surface with no scaled
         /// value, because Code Table 4.5's entry is the description. In the
         /// same way a GRIB1 level whose value is coded missing (all bits set:
-        /// 0xFFFF, or 0xFF in either bound of a layer) reads as
+        /// 0xFFFF, or a layer's bounds, or one bound where Code Table 3 gives
+        /// 255 no value it can take, as 101's) reads as
         /// `level_type`, so `"(hPa) Isobaric level"` rather than `"65535"`
         /// (#2364).
         ///

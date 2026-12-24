@@ -1752,8 +1752,9 @@ fn a_grib1_group_in_pascals_or_kilopascals_reads_in_hectopascals() {
 /// level type, as a GRIB2 surface with no value reads as its name, the
 /// message is a group of its own because its level is coded missing, and
 /// that group's level has no number and reads as the level type. For every
-/// type that takes one value that is 0xFFFF, and for a layer 0xFF in either
-/// bound. eccodes 2.34.1 reads each as MISSING (`grib_set -s
+/// type that takes one value that is 0xFFFF, and for a layer both bounds
+/// 0xFF, or one where 255 is no value that bound can take (101's bounds,
+/// 141's top). eccodes 2.34.1 reads each as MISSING (`grib_set -s
 /// level=MISSING`, or `topLevel` / `bottomLevel`, then `grib_get`). Before,
 /// type 100 read `65535`, and ECMWF's 210 `655.35 hPa`.
 #[test]
@@ -1925,7 +1926,7 @@ fn a_grib1_level_coded_missing_reads_as_missing_everywhere() {
             GRIB1_BASE,
             ECMWF,
             106,
-            top,
+            single,
             "(hm) Layer between two heights above ground",
             "(hm) Layer between two heights above ground",
         ),
@@ -1933,7 +1934,7 @@ fn a_grib1_level_coded_missing_reads_as_missing_everywhere() {
             GRIB1_BASE,
             ECMWF,
             112,
-            bottom,
+            single,
             "(cm) Layer between two depths below land surface",
             "(cm) Layer between two depths below land surface",
         ),
@@ -1941,7 +1942,7 @@ fn a_grib1_level_coded_missing_reads_as_missing_everywhere() {
             GRIB1_BASE,
             ECMWF,
             121,
-            top,
+            single,
             "(hPa) Layer between two isobaric surfaces (high precision)",
             "(hPa) Layer between two isobaric surfaces (high precision)",
         ),
@@ -1949,7 +1950,7 @@ fn a_grib1_level_coded_missing_reads_as_missing_everywhere() {
             GRIB1_BASE,
             ECMWF,
             141,
-            bottom,
+            top,
             "(hPa) Layer between two isobaric surfaces (mixed precision)",
             "(hPa) Layer between two isobaric surfaces (mixed precision)",
         ),
@@ -1957,7 +1958,7 @@ fn a_grib1_level_coded_missing_reads_as_missing_everywhere() {
             NCEP_MEMBERS,
             NCEP,
             236,
-            top,
+            single,
             "(dam) Layer between two depths below ocean surface",
             "(dam) Layer between two depths below ocean surface",
         ),
@@ -2191,4 +2192,72 @@ fn a_grib1_level_number_is_its_value_as_its_label_reads_it() {
             .expect("finds")
             .is_empty()
     );
+}
+
+/// A layer bound of 255 that Code Table 3 lets the bound take is a value,
+/// not missing (#2364): NCEP's most unstable parcel layer, type 116 at 255
+/// to 0 hPa above the ground (the CAPE and CIN of every NAM and GFS-era
+/// GRIB1 file), reads `255 – 0` and groups with the other layers of its
+/// type, its number 255. eccodes 2.34.1 marks every layer octet
+/// `can_be_missing` and reads it as `MISSING-0`; this follows ON388 and
+/// Code Table 3 (`fieldglass-grib1/tests/fixtures/NOTICE.md`, ADR 0024).
+/// The message filter's `level` stays eccodes': no level for it.
+#[test]
+fn a_grib1_layer_bound_of_255_that_can_be_255_is_a_value() {
+    let ncep = |kind: u64, value: u64| grib1_level(NCEP_MEMBERS, 7, kind, value);
+    let session =
+        Session::open(file(&[ncep(116, 0xFF << 8), ncep(116, 90 << 8)])).expect("the file opens");
+    let info = session.message(0).expect("message 0");
+    assert_eq!(info.level.as_deref(), Some("255 – 0"));
+    assert_eq!(info.display_level.as_deref(), Some("255 – 0"));
+    let groups = session.message_groups().expect("groups");
+    assert_partition(&groups, 2);
+    assert_eq!(members(&groups), [vec![1, 0]], "{groups:?}");
+    let group = &groups[0];
+    assert_eq!(group.not_grouped, None);
+    assert_eq!(
+        numbers(group, GroupDimensionKind::Level),
+        [Some(90.0), Some(255.0)]
+    );
+    assert!(
+        labels(group, GroupDimensionKind::Level)[1].starts_with("255 – 0 "),
+        "{group:?}"
+    );
+    let level =
+        |l: &str| fieldglass::MessageFilter::new().level(fieldglass::KeyCondition::one_of([l]));
+    assert!(
+        session
+            .find_messages(&level("255"))
+            .expect("finds")
+            .is_empty()
+    );
+    assert_eq!(session.find_messages(&level("90")).expect("finds"), [1]);
+
+    // The other layer bounds that can be 255, one each way.
+    for (kind, value, shown) in [
+        (121, (0xFF << 8) | 50, "845 – 1050"),
+        (141, (50 << 8) | 0xFF, "500 – 845"),
+        (104, 0xFF << 8, "255 – 0"),
+        (112, 0xFF, "0 – 255"),
+        (114, 0xFF << 8, "220 – 475"),
+        (128, 0xFF << 8, "0.845 – 1.100"),
+    ] {
+        let session = Session::open(grib1_level(GRIB1_BASE, 98, kind, value)).expect("opens");
+        let info = session.message(0).expect("message 0");
+        assert_eq!(info.level.as_deref(), Some(shown), "{kind}");
+        let groups = session.message_groups().expect("groups");
+        assert_eq!(groups[0].not_grouped, None, "{kind}");
+    }
+    // Where 255 is no value the bound can take, one bound of 0xFF is missing.
+    for (kind, value) in [
+        (101, 0xFF << 8),
+        (101, 50 << 8 | 0xFF),
+        (108, 0xFF << 8),
+        (120, 50 << 8 | 0xFF),
+        (141, 0xFF << 8),
+    ] {
+        let session = Session::open(grib1_level(GRIB1_BASE, 98, kind, value)).expect("opens");
+        let info = session.message(0).expect("message 0");
+        assert_eq!(info.level, info.level_type, "{kind} {value:#x}");
+    }
 }

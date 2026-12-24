@@ -1974,7 +1974,8 @@ export interface GroupValue {
    * for a reference time, a forecast whose end is not a whole number
    * of seconds from the reference time (a step in months), and a
    * level with no value, a GRIB1 level coded missing among them
-   * (0xFFFF, or 0xFF in either bound of a layer; #2364).
+   * (0xFFFF, or a layer's bounds 0xFF, or one where 255 is no value
+   * that bound can take; #2364).
    */
   number: number | null;
   /**
@@ -3113,7 +3114,8 @@ export interface MessageInfo {
    * value for it (#1396), and so is any GRIB2 surface with no scaled
    * value, because Code Table 4.5's entry is the description. In the
    * same way a GRIB1 level whose value is coded missing (all bits set:
-   * 0xFFFF, or 0xFF in either bound of a layer) reads as
+   * 0xFFFF, or a layer's bounds, or one bound where Code Table 3 gives
+   * 255 no value it can take, as 101's) reads as
    * `level_type`, so `"(hPa) Isobaric level"` rather than `"65535"`
    * (#2364).
    *

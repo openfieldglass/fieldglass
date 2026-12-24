@@ -2458,7 +2458,9 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `a_grib1_level_coded_missing_reads_as_missing_everywhere`
   (`crates/fieldglass/tests/message_groups.rs`) holds `level`,
   `displayLevel`, the group, its label and number for every single-value
-  type, a code the table does not name, and a layer missing either bound;
+  type, a code the table does not name, and a layer missing its bounds;
+  `a_grib1_layer_bound_of_255_that_can_be_255_is_a_value` holds NCEP's
+  255 to 0 hPa layer and the other bounds that can be 255;
   `a_level_coded_missing_reads_as_its_level_type` (`fieldglass-grib1`)
   walks every row of Code Table 3 at four centers.
   `a_grib1_level_coded_missing_is_not_compared` (`vector_mismatch.rs`)

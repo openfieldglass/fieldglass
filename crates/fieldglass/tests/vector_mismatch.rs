@@ -574,7 +574,8 @@ fn a_grib1_level_in_pascals_is_named_in_hectopascals() {
 
 /// A GRIB1 level whose value is coded missing states no level to compare
 /// (#2364), as a GRIB2 value coded missing does: 0xFFFF for a type that takes
-/// one value, 0xFF in either bound of a layer. Before, type 100 at 0xFFFF
+/// one value, and 0xFF in a bound of a type 101 layer, where 255 kPa is no
+/// value the bound can take. Before, type 100 at 0xFFFF
 /// read `65535 hPa` beside a real level.
 #[test]
 fn a_grib1_level_coded_missing_is_not_compared() {
