@@ -1791,6 +1791,16 @@ fn both_readers_tell_the_slash_directory_from_the_root() {
     );
     let documents = [(".zmetadata", zmetadata.as_str()), (".zarray", V2_ARRAY)];
     assert_eq!(listed(&documents), [ignored("/.zattrs")]);
+    // Nor is anything under `/` unreached when the `/` beside `.zmetadata`
+    // is an array: consolidated metadata lists `/a` all the same.
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"/.zarray":{V2_ARRAY},"/a/.zarray":{V2_ARRAY}}}}}"#
+    );
+    let documents = [(".zmetadata", zmetadata.as_str()), ("/.zarray", V2_ARRAY)];
+    assert_eq!(inline_refs(&documents).arrays(), ["/a"]);
+    let (refs, store) = readings(&documents, &["/a"]);
+    assert_eq!(refs.findings, store.findings);
+    assert_eq!(named(&store), ["a"]);
     // A key that only ends in a document's name is in no directory of it.
     let documents = [V3_ROOT, ("xzarr.json", "{}"), ("a/zarr.json", V3_ARRAY)];
     assert!(listed(&documents).is_empty());

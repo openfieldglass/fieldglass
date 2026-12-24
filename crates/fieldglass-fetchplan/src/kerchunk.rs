@@ -254,8 +254,10 @@ impl KerchunkRefs {
             walked: std::sync::OnceLock::new(),
         };
         refs.under_arrays = refs.names_under_arrays();
+        // `consolidated` asked last, as in `names_under_arrays`, so the root
+        // is not parsed for this unless `/` is a leaf (#2402).
         refs.below_slash = refs.root_edition().is_some_and(|edition| {
-            !refs.consolidated(edition) && refs.leaf("/", edition).is_some()
+            refs.leaf("/", edition).is_some() && !refs.consolidated(edition)
         });
         Ok(refs)
     }
