@@ -502,9 +502,9 @@ pub(crate) fn no_grib_decoder() -> FieldglassError {
     FieldglassError::UnsupportedSection(NO_GRIB_DECODER.to_string())
 }
 
-/// `error`, which a [`GribDecode`] gave for the message in a chunk, or the
-/// store gave of what it decoded to (#2398), as an error of this store's
-/// (#2375).
+/// `error`, which a [`GribDecode`] gave for the message in a chunk, or
+/// `ChunkDecoder::decode_grib_in` gave of the grid it returned (#2398), as
+/// an error of this store's (#2375).
 ///
 /// A GRIB reader's location is a place in the message it was handed: its
 /// message 0, and a byte counted from the chunk's first. Neither is a place
