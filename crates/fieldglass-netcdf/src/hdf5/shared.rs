@@ -341,7 +341,19 @@ pub(crate) fn sohm_message<S: ByteSource + ?Sized>(
     let name = message_name(msg_type);
     let indexes = match &mut reads.table {
         Some(indexes) => indexes,
-        slot @ None => slot.insert(read_sohm_table(source, probe)?),
+        slot @ None => match read_sohm_table(source, probe)? {
+            Some(indexes) => slot.insert(indexes),
+            // The object's damage, not the file's: libhdf5 opens such a
+            // file and fails each object that shares through the heap
+            // (#2331, NOTICE.md).
+            None => {
+                return Err(FieldglassError::Parse(
+                    "a shared HDF5 message is in the shared message heap, but the file has \
+                     no shared message table"
+                        .into(),
+                ));
+            }
+        },
     };
     let flag = type_flag(msg_type).unwrap_or(0);
     let index = indexes
@@ -382,27 +394,87 @@ pub(crate) fn sohm_message<S: ByteSource + ?Sized>(
     heap.object(source, id, &mut HeapReads::new(&mut file))
 }
 
+/// Read the file's shared message table into `reads` before a listing walks
+/// its objects, when the superblock extension holds a Shared Message Table
+/// message (#2331). The extension and the table are the file's structure,
+/// not one object's (HDF5 file format specification 4.0, III.I and
+/// IV.A.2.p), and libhdf5 fails to open a file whose extension or table is
+/// damaged, so a [`FieldglassError::Parse`] here fails the listing. Read
+/// lazily instead, on the first message in the heap, the same damage would
+/// leave out each object that shares through it one by one.
+///
+/// A file with no extension reads nothing: the probe's read of the
+/// superblock already holds its address. One whose extension has no table
+/// reads nothing more than the extension's header. An extension header or a
+/// table in a version this build does not read is left to the lazy read, as
+/// before. A table message that lists no table fails the listing, as libhdf5
+/// fails the file.
+///
+/// A file whose extension holds no table message at all, and whose objects
+/// still name messages in the heap, is not failed here: libhdf5 opens it and
+/// refuses each object that shares through the heap, and so does the lazy
+/// read.
+pub(crate) fn read_table_up_front<S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+    reads: &mut SharedReads,
+) -> Result<(), FieldglassError> {
+    // Known from the probe's read of the superblock, so a file with no
+    // extension, such as one netCDF-C writes with its defaults, pays no
+    // request here.
+    if !probe.may_have_extension() {
+        return Ok(());
+    }
+    let Some(extension) = super::superblock_extension(source, probe)? else {
+        return Ok(());
+    };
+    // Walked outside the probe's memo, so a file with no table holds nothing
+    // more for it: read lazily, the header would be in the memo only for a
+    // file that shares a message through the heap.
+    let walked =
+        object_header::walk_chunks(source, extension, probe.offset_size, probe.length_size);
+    let header = match walked {
+        Ok((header, _)) => header,
+        Err(FieldglassError::UnsupportedSection(_)) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if !header
+        .messages
+        .iter()
+        .any(|m| m.msg_type == MSG_SHARED_TABLE)
+    {
+        return Ok(());
+    }
+    drop(header);
+    match read_sohm_table(source, probe) {
+        Ok(indexes) => {
+            reads.table = indexes;
+            Ok(())
+        }
+        Err(FieldglassError::UnsupportedSection(_)) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Read the indexes of the SOHM master table the superblock extension's
-/// Shared Message Table message locates.
+/// Shared Message Table message locates, or `None` when the file has no
+/// extension or its extension no such message.
 fn read_sohm_table<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
-) -> Result<Vec<SohmIndex>, FieldglassError> {
+) -> Result<Option<Vec<SohmIndex>>, FieldglassError> {
     super::superblock_at_base(source)?;
-    let no_table = || {
-        FieldglassError::Parse(
-            "a shared HDF5 message is in the shared message heap, but the file has no \
-             shared message table"
-                .into(),
-        )
+    let Some(extension) = super::superblock_extension(source, probe)? else {
+        return Ok(None);
     };
-    let extension = super::superblock_extension(source, probe)?.ok_or_else(no_table)?;
     let header = probe.header(source, extension)?;
-    let message = header
+    let Some(message) = header
         .messages
         .iter()
         .find(|m| m.msg_type == MSG_SHARED_TABLE)
-        .ok_or_else(no_table)?;
+    else {
+        return Ok(None);
+    };
     let o = usize::from(probe.offset_size);
     let body = &message.body;
     let version = *body
@@ -414,7 +486,9 @@ fn read_sohm_table<S: ByteSource + ?Sized>(
         FieldglassError::Parse("HDF5 shared message table message ends early".into())
     })?);
     if object_header::is_undefined_address(address, probe.offset_size) || count == 0 {
-        return Err(no_table());
+        return Err(FieldglassError::Parse(
+            "the superblock extension's shared message table message lists no table".into(),
+        ));
     }
     // Signature, the index headers, then the checksum. At most 255 indexes of
     // at most 30 bytes each, so the read is bounded by the format.
@@ -443,7 +517,8 @@ fn read_sohm_table<S: ByteSource + ?Sized>(
                 heap: None,
             })
         })
-        .collect()
+        .collect::<Result<_, _>>()
+        .map(Some)
 }
 
 #[cfg(test)]
