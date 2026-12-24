@@ -22,17 +22,19 @@
 //!   attribute, or `v.dims` for a scale or a `DIMENSION_LIST`), and
 //!   netCDF4-python refuses the whole file with "NetCDF: HDF error".
 //!
-//! On a dataset's dataspace the file fails to open, with the reason, as any
-//! other damage to a dataset's dataspace or datatype does. Before #2323 the
-//! reader read `v`'s scalar dataspace stating rank 2 onto two axes, and left
-//! `v` out as an unsupported null dataspace when it stated a null one. On an
+//! On a dataset's dataspace the dataset is left out as unreadable metadata,
+//! with the reason, as any other damage to a dataset's dataspace or datatype
+//! is (#2331), and the rest of the file opens. Before #2323 the reader read
+//! `v`'s scalar dataspace stating rank 2 onto two axes, and left `v` out as an
+//! unsupported null dataspace when it stated a null one; from #2323 to #2331
+//! the file failed to open. On an
 //! attribute, only the attribute is left out, and the variable's note says
 //! its record is damaged; before #2323 it was left out without a word. On a
 //! `DIMENSION_LIST`, the variable is kept on anonymous axes with the note a
 //! damaged list carries (#1695); before #2323 `v` was left out for a null
 //! one.
 
-use fieldglass::Session;
+use fieldglass::{LeftOutCause, Session};
 
 const EARLIEST: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_no_userblock_earliest.h5");
@@ -103,13 +105,13 @@ fn a_dataspace_rewritten_as_simple_reads_as_before() {
     );
 }
 
-/// A dataset's scalar or null dataspace that states a rank fails the file,
-/// with the reason, as other damage to a dataset's dataspace does. So it does
-/// on the variable `v`, on the dimension scale `y`, and on `y` when it is a
-/// scale declined as a variable for its type (#2273), whose dataspace is
-/// read before its type.
+/// A dataset's scalar or null dataspace that states a rank leaves the
+/// dataset out as unreadable metadata, with the reason, as other damage to a
+/// dataset's dataspace does (#2331). So it does on the variable `v`, on the
+/// dimension scale `y`, and on `y` when it is a scale declined as a variable
+/// for its type (#2273), whose dataspace is read before its type.
 #[test]
-fn a_dataset_whose_dataspace_states_a_rank_it_cannot_have_fails_the_file() {
+fn a_dataset_whose_dataspace_states_a_rank_it_cannot_have_is_left_out() {
     // `y`'s datatype, class 1 and version 1, at 1456; as class 2 (time) the
     // build declines `y` for its type.
     let declined_y = || {
@@ -125,18 +127,24 @@ fn a_dataset_whose_dataspace_states_a_rank_it_cannot_have_fails_the_file() {
     ];
     for (what, at, rank, file) in rows {
         for (class, name) in [(SCALAR, "scalar"), (NULL, "null")] {
-            let err = Session::open(rewritten(file.clone(), at, class))
-                .err()
-                .unwrap_or_else(|| panic!("{what} {name}: the file opened"));
+            let session = Session::open(rewritten(file.clone(), at, class))
+                .unwrap_or_else(|e| panic!("{what} {name}: {e}"));
+            let left_out = session.left_out();
+            assert_eq!(left_out.len(), 1, "{what} {name}: {left_out:?}");
+            assert_eq!(left_out[0].name, &what[..1], "{what} {name}");
             // Damage, not something valid this build does not read.
-            assert_eq!(err.code(), "decode", "{what} {name}: {err:?}");
-            let text = err.message();
-            assert!(
-                text.contains(&format!(
-                    "HDF5 {name} dataspace states rank {rank}; a scalar or null dataspace \
-                     has no dimensions"
-                )),
-                "{what} {name}: {text}"
+            assert_eq!(
+                left_out[0].cause,
+                LeftOutCause::UnreadableMetadata,
+                "{what} {name}"
+            );
+            assert_eq!(
+                left_out[0].reason,
+                format!(
+                    "parse error: HDF5 {name} dataspace states rank {rank}; a scalar or null \
+                     dataspace has no dimensions"
+                ),
+                "{what} {name}"
             );
         }
     }
@@ -217,8 +225,6 @@ const DAMAGED_SHAPE_NOTE: &str = "attribute \"units\" not read: the file's recor
 /// That of `v`'s `scale` attribute, scalar (rank 0), in the attribute's 8
 /// bytes.
 const SCALE_DATASPACE: usize = 992;
-/// `y`'s datatype, class 1 and version 1.
-const Y_DATATYPE: usize = 1456;
 
 /// Two attributes whose dataspaces are damaged in different ways share one
 /// line of the note, and the line says only that their shape is damaged, not
@@ -248,81 +254,51 @@ fn two_attributes_damaged_differently_share_a_line_that_names_neither_reason() {
 }
 
 /// A dataset whose header fails the whole file names the dataset, as the
-/// error's variable and in its text (#2340): its dataspace (`v`, the scale
-/// `y`, and `y` declined as a variable for its type, #2273) or its datatype.
+/// error's variable and in its text (#2340). Damage to its dataspace or
+/// datatype leaves it out instead (#2331), but damage to its attribute
+/// storage still fails the file: here `v`'s 8-byte NIL message is made an
+/// Attribute Info message too short to hold the fractal heap's address.
 #[test]
 fn a_dataset_header_that_fails_the_file_names_the_dataset() {
-    let declined_y = || {
-        let mut file = EARLIEST.to_vec();
-        assert_eq!(file[Y_DATATYPE], 0x11, "y's datatype");
-        file[Y_DATATYPE] = 0x12;
-        file
+    // The NIL message's header in `v`'s object header: type 0, size 8.
+    const V_NIL: usize = 1056;
+    let mut file = EARLIEST.to_vec();
+    assert_eq!(&file[V_NIL..V_NIL + 4], &[0, 0, 8, 0], "v's NIL message");
+    file[V_NIL] = 0x15;
+    let Err(err) = Session::open(file) else {
+        panic!("the file opened");
     };
-    let space = |class: u8, rank: u8| {
-        let name = if class == NULL { "null" } else { "scalar" };
-        format!(
-            "parse error: HDF5 {name} dataspace states rank {rank}; a scalar or null \
-             dataspace has no dimensions"
-        )
-    };
-    let mut rows = Vec::new();
-    for class in [SCALAR, NULL] {
-        rows.push((
-            "v",
-            rewritten(EARLIEST.to_vec(), V_DATASPACE, class),
-            space(class, 2),
-        ));
-        rows.push((
-            "y",
-            rewritten(EARLIEST.to_vec(), Y_DATASPACE, class),
-            space(class, 1),
-        ));
-        rows.push((
-            "y",
-            rewritten(declined_y(), Y_DATASPACE, class),
-            space(class, 1),
-        ));
-    }
-    // `y`'s datatype as class 12, which the format reserves.
-    let mut reserved = EARLIEST.to_vec();
-    reserved[Y_DATATYPE] = 0x1c;
-    rows.push((
-        "y",
-        reserved,
-        "parse error: HDF5 datatype class 12 is reserved: the format specification \
-         (version 4.0) defines classes 0 to 11"
-            .to_string(),
-    ));
-    for (name, file, reason) in rows {
-        let err = Session::open(file)
-            .err()
-            .unwrap_or_else(|| panic!("{reason}: the file opened"));
-        assert_eq!(err.code(), "decode", "{reason}");
-        assert_eq!(
-            err.location().and_then(|l| l.variable.as_deref()),
-            Some(name),
-            "{reason}"
-        );
-        assert_eq!(err.message(), format!("{reason} (at variable \"{name}\")"));
-    }
+    assert_eq!(err.code(), "decode", "{err:?}");
+    assert_eq!(
+        err.location().and_then(|l| l.variable.as_deref()),
+        Some("v"),
+        "{err:?}"
+    );
+    assert!(
+        err.message().starts_with("parse error: ")
+            && err.message().ends_with(" (at variable \"v\")"),
+        "{}",
+        err.message()
+    );
 }
 
 /// A version-2 dataspace class the format does not define is damage, and its
 /// text says so rather than calling it unsupported (#2340). HDF5 file format
 /// specification 4.0, IV.A.3.b: the classes are 0 (scalar), 1 (simple) and
-/// 2 (null).
+/// 2 (null). The dataset is left out with that reason (#2331).
 #[test]
 fn a_dataspace_class_the_format_does_not_define_is_called_so() {
     for class in [3u8, 255] {
-        let err = Session::open(rewritten(EARLIEST.to_vec(), V_DATASPACE, class))
-            .err()
-            .unwrap_or_else(|| panic!("class {class}: the file opened"));
-        assert_eq!(err.code(), "decode", "{class}");
+        let session = Session::open(rewritten(EARLIEST.to_vec(), V_DATASPACE, class))
+            .unwrap_or_else(|e| panic!("class {class}: {e}"));
+        let left_out = session.left_out();
+        assert_eq!(left_out.len(), 1, "{class}: {left_out:?}");
+        assert_eq!(left_out[0].cause, LeftOutCause::UnreadableMetadata);
         assert_eq!(
-            err.message(),
+            left_out[0].reason,
             format!(
                 "parse error: HDF5 dataspace class {class} is not one the format defines \
-                 (0 to 2) (at variable \"v\")"
+                 (0 to 2)"
             )
         );
     }

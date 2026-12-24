@@ -129,10 +129,13 @@ pub struct Hdf5Variable {
 ///
 /// Reported rather than fatal (#550). One such dataset used to fail metadata
 /// resolution for the whole file, so a host showed nothing instead of
-/// everything but the one variable. Only a dataset that fails with
-/// [`FieldglassError::UnsupportedSection`] lands here; a genuine parse failure
-/// still fails the file, so "not implemented" and "corrupt" stay
-/// distinguishable.
+/// everything but the one variable. A dataset whose dataspace or datatype
+/// message is damaged lands here too (#2331), with the cause
+/// [`LeftOutCause::UnreadableMetadata`], which tells "corrupt" from "not
+/// implemented". Damage to the superblock, its extension or the shared
+/// message table it locates, a group, or the dataset's object header or
+/// attribute storage still fails the file. Damage to one message in the
+/// shared message heap leaves out only the datasets that share it.
 ///
 /// [`AttributesNotRead::undecodable`] uses this type too, for a variable
 /// that is listed but whose filter pipeline a read cannot undo (#1855).
@@ -149,7 +152,9 @@ pub struct UnsupportedVariable {
     pub reason: String,
     /// Why, as a code a host can word for itself (#1129). In
     /// [`Hdf5Metadata::unsupported`] it is the datatype, when that is what
-    /// was declined, and [`LeftOutCause::Unsupported`] for anything else.
+    /// was declined, [`LeftOutCause::UnreadableMetadata`] for a damaged
+    /// dataspace or datatype message (#2331), and
+    /// [`LeftOutCause::Unsupported`] for anything else.
     /// In [`AttributesNotRead::undecodable`] it is always
     /// [`LeftOutCause::UnsupportedCodec`], naming the filter the read
     /// refuses (#1136); 0.6.2 gave `Unsupported` there.
@@ -160,8 +165,8 @@ pub struct UnsupportedVariable {
     /// [`Hdf5Variable::decode_index`]. A dataset left out of
     /// [`Hdf5Metadata::variables`] keeps its slot there, so this is the one
     /// way to match it to that list or to ask the reader about it. Left out
-    /// for its datatype, it is refused by every call that decodes one: a
-    /// decode returns the refusal `reason` gives, as do
+    /// for its datatype or for damage, it is refused by every call that
+    /// decodes one: a decode returns the refusal `reason` gives, as do
     /// [`crate::NetcdfReader::variable_shape`] and the fetch plans.
     /// [`crate::NetcdfReader::variable_storage`] reads no datatype, and
     /// describes it.
@@ -189,7 +194,8 @@ pub struct Hdf5Metadata {
     /// dimensions — see the type doc for why the index space differs.
     pub variables: Vec<Hdf5Variable>,
     /// The datasets that were skipped because their datatype is outside the
-    /// decoded subset, in the order they were met. Empty for a file every
+    /// decoded subset, or their dataspace or datatype message is damaged
+    /// (#2331), in the order they were met. Empty for a file every
     /// dataset of which resolved. A host should surface these: the file's
     /// remaining metadata is complete but for the attributes
     /// [`AttributesNotRead`] names, and this list is the difference between
@@ -428,9 +434,10 @@ struct DatasetInfo {
 /// whose `DIMENSION_LIST` references cannot be read for certain is kept on
 /// anonymous `phony_dim_N` axes, numbered after every other variable's
 /// (#1695). [`resolve_with_unread`] names what all of those lost (#1604);
-/// this drops that report. Any other
-/// failure still propagates: a file that does not parse is a different thing
-/// from a file carrying a type this build does not implement.
+/// this drops that report. A dataset whose dataspace or datatype message
+/// does not parse is skipped and recorded as well, with the cause
+/// [`LeftOutCause::UnreadableMetadata`] (#2331). Any other failure still
+/// propagates.
 pub(crate) fn resolve<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
@@ -488,6 +495,9 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // has none.
     let mut declined_scales: Vec<(usize, u64, DimScale)> = Vec::new();
     let children = group::all_children(source, probe)?;
+    // The shared message table, which a damaged one fails the file for,
+    // before any object reads through it (#2331).
+    super::shared::read_table_up_front(source, probe, file.shared())?;
     // The global attributes first, so they are charged to the text budget
     // before any variable is. One the budget leaves out is dropped, named in
     // the report beside the metadata (#1604), and the file opens with the
@@ -530,7 +540,27 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                 None
             }
             None => match describe(source, probe, child.clone(), (&mut file, &mut text)) {
-                Ok((info, cut, refused)) => {
+                // Damage to its dataspace or datatype leaves the one dataset
+                // out, named, with the reason, and the rest of the file is
+                // read, as libhdf5 opens every other object (#2331). It is
+                // no dimension scale: a `DIMENSION_LIST` that names it is a
+                // damaged list (#1695).
+                Ok(Err(e)) => {
+                    let reason = e.to_string();
+                    seen.insert(child.object_header_address, Err(reason.clone()));
+                    declined.insert(
+                        child.object_header_address,
+                        LeftOutCause::UnreadableMetadata,
+                    );
+                    unsupported.push(UnsupportedVariable {
+                        name: child.name.clone(),
+                        reason,
+                        cause: LeftOutCause::UnreadableMetadata,
+                        decode_index,
+                    });
+                    None
+                }
+                Ok(Ok((info, cut, refused))) => {
                     seen.insert(child.object_header_address, Ok(decode_index));
                     // A `CLASS` left out for a version this build does not
                     // read may make the dataset a dimension scale (#2260).
@@ -806,6 +836,13 @@ type Described = (
     Option<(FieldglassError, u16)>,
 );
 
+/// What [`describe`] makes of one dataset's header: the dataset, described,
+/// or, when its dataspace or datatype message is damaged, the error that
+/// says how. Such a dataset is left out, and the rest of the file is read
+/// (#2331). A `Result` rather than an enum of its own, which would be as
+/// large as `Described` in both arms.
+type Outcome = Result<Described, FieldglassError>;
+
 /// Gather one dataset's name, element type, rank, attributes, and — if it is a
 /// dimension scale — its scale entry, from a single header walk.
 ///
@@ -814,16 +851,24 @@ type Described = (
 /// from the same read. Beside the facts, the attributes a listing cap left
 /// out, if any (#1556), and for a variable, the refusal a read of it would
 /// meet in its filter pipeline, if any (#1855), found in the same header.
+///
+/// A dataspace or datatype message that does not parse is the one
+/// dataset's damage, the inner `Err` (#2331). Damage to the object
+/// header itself, or to its attribute storage, still fails the listing.
 fn describe<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
     child: group::GroupChild,
     (file, text): (&mut ClaimedRanges, &mut HeapText<'_, S>),
-) -> Result<Described, FieldglassError> {
+) -> Result<Outcome, FieldglassError> {
+    let header = probe.header(source, child.object_header_address)?;
     // The listing's shared message reads (#2290), so the table and heaps a
     // file shares its messages through are read once for the listing.
-    let (shape, header) =
-        dataset::describe_with_header(source, child.object_header_address, probe, file.shared())?;
+    let shape = match dataset::shape_in(source, probe, &header, file.shared()) {
+        Ok(shape) => shape,
+        Err(e @ FieldglassError::Parse(_)) => return Ok(Err(e)),
+        Err(e) => return Err(e),
+    };
     let refused =
         values::filter_refusal(source, &header, probe, &shape.dataspace.dims, file.shared());
     drop(header);
@@ -861,7 +906,7 @@ fn describe<S: ByteSource + ?Sized>(
     };
     // Only a variable has values to read; a pure dimension is never read.
     let refused = refused.filter(|_| info.is_variable());
-    Ok((info, unread, refused))
+    Ok(Ok((info, unread, refused)))
 }
 
 /// The dimension scale a dataset named `name` is, from its dataspace and

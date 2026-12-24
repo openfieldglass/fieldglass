@@ -214,10 +214,13 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// Errors with [`FieldglassError::WrongLayout`] for a classic backing, which
     /// has no HDF5 metadata to resolve — a distinct condition from a failure to
     /// parse, and one a caller that matched on [`Self::backing`] first cannot
-    /// reach. Otherwise errors only for HDF5 layouts outside the decoded subset.
-    /// A single *dataset* whose datatype is outside that subset is not one of
-    /// them: it is skipped and listed in
-    /// [`hdf5::dimensions::Hdf5Metadata::unsupported`] (#550).
+    /// reach. Otherwise errors for HDF5 layouts outside the decoded subset and
+    /// for damage to the structures the listing walks. A single *dataset*
+    /// whose datatype is outside that subset is not one of them: it is
+    /// skipped and listed in
+    /// [`hdf5::dimensions::Hdf5Metadata::unsupported`] (#550). Nor is one
+    /// whose dataspace or datatype message is damaged, listed there as
+    /// unreadable metadata (#2331).
     pub fn hdf5_metadata(&self) -> Result<hdf5::dimensions::Hdf5Metadata, FieldglassError> {
         self.hdf5_metadata_with_unread().map(|(meta, _)| meta)
     }
@@ -440,7 +443,8 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// metadata with no slice picker — can take `DatasetView::default()`, the
     /// empty view. One dataset carrying an undecodable *datatype* is not such a
     /// failure: the view holds every other variable and names that one in
-    /// [`DatasetView::unsupported`] (#550).
+    /// [`DatasetView::unsupported`] (#550). Nor is one whose dataspace or
+    /// datatype message is damaged (#2331).
     pub fn view(&self) -> Result<DatasetView, FieldglassError> {
         self.view_with_unread().map(|(view, _)| view)
     }
