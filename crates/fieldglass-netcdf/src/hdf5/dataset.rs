@@ -57,9 +57,25 @@ pub(crate) fn describe_with_header<S: ByteSource + ?Sized>(
     shared: &mut SharedReads,
 ) -> Result<(DatasetShape, Arc<ObjectHeader>), FieldglassError> {
     let header = probe.header(source, object_header_address)?;
+    let shape = shape_in(source, probe, &header, shared)?;
+    Ok((shape, header))
+}
+
+/// The shape and element type `header`, a dataset's object header, states:
+/// its dataspace and datatype messages decoded, a shared one read through
+/// `shared` (#2290). The header is read already, so an error here is about
+/// those two messages, which the listing tells from damage to the header
+/// itself (#2331): a [`FieldglassError::Parse`] is damage to one of them,
+/// and leaves the one dataset out.
+pub(crate) fn shape_in<S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+    header: &ObjectHeader,
+    shared: &mut SharedReads,
+) -> Result<DatasetShape, FieldglassError> {
     // A shared message is read through to the one it names (#2290).
     let mut body = |msg_type: u16, label: &str| {
-        shared::find(source, probe, &header, msg_type, shared).unwrap_or_else(|| {
+        shared::find(source, probe, header, msg_type, shared).unwrap_or_else(|| {
             Err(FieldglassError::Parse(format!(
                 "dataset has no {label} message"
             )))
@@ -68,11 +84,10 @@ pub(crate) fn describe_with_header<S: ByteSource + ?Sized>(
 
     let dataspace = dataspace::decode(&body(MSG_DATASPACE, "dataspace")?, probe.length_size)?;
     let datatype = datatype::decode(&body(MSG_DATATYPE, "datatype")?)?;
-    let shape = DatasetShape {
+    Ok(DatasetShape {
         dataspace,
         datatype,
-    };
-    Ok((shape, header))
+    })
 }
 
 /// The dataspace of the dataset at `object_header_address`, its shared

@@ -1,0 +1,293 @@
+//! A NetCDF-4 / HDF5 dataset whose dataspace or datatype message is damaged
+//! is left out, as `unreadable_metadata` with the decoder's reason and the
+//! dataset's name, and the rest of the file opens (#2331, owner decision of
+//! 2026-12-24). An attribute whose datatype, value or message is damaged is
+//! left out of its object and named in the object's note.
+//!
+//! Each file here is `hdf5_no_userblock_earliest.h5` with one byte range
+//! rewritten (`patched`). The oracle is libhdf5 2.0.0 through h5py 3.16.0 on
+//! the same bytes: it refuses to open the damaged dataset and opens every
+//! other one (`c`, `x`, `y`, or `v` when `y` is the damaged one). For a
+//! damaged attribute it refuses to iterate the attributes of its object only.
+//! Here the object's other attributes are still read, because each attribute
+//! message stands alone (HDF5 file format specification 4.0, IV.A.3.m), and
+//! the damaged one is named. netCDF-C fails the whole file on all of them
+//! ("NetCDF: HDF error"), as Fieldglass did before #2331 for a dataset.
+
+use fieldglass::{LeftOutCause, Session};
+
+const EARLIEST: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_no_userblock_earliest.h5");
+
+/// `v`'s dataspace: version 1, rank 2, maximum dimensions given.
+const V_DATASPACE: usize = 824;
+/// `v`'s datatype message header (in the header's continuation), and its
+/// body: version 1, class 1 (floating point), 4 bytes.
+const V_DATATYPE_HEADER: usize = 1672;
+const V_DATATYPE: usize = 1680;
+/// `y`'s datatype: version 1, class 1, 8 bytes. `y` is a dimension scale.
+const Y_DATATYPE: usize = 1456;
+/// The `units` attribute message on `v` (version 1): its datatype size field,
+/// and its datatype, a 1-byte string.
+const UNITS_DATATYPE_SIZE: usize = 1020;
+const UNITS_DATATYPE: usize = 1032;
+/// The `scale` attribute message on `v` (version 1): its message header's
+/// size field, its datatype (an 8-byte float), and its 8-byte value.
+const SCALE_MESSAGE_SIZE: usize = 946;
+const SCALE_DATATYPE: usize = 968;
+const SCALE_VALUE: usize = 1000;
+/// The count of messages in `v`'s (version-1) object header.
+const V_MESSAGE_COUNT: usize = 802;
+
+/// `EARLIEST` with each `(at, old, new)` applied, `old` checked first so a
+/// changed fixture fails here rather than patching the wrong bytes.
+fn patched(edits: &[(usize, &[u8], &[u8])]) -> Vec<u8> {
+    let mut file = EARLIEST.to_vec();
+    for &(at, old, new) in edits {
+        assert_eq!(&file[at..at + old.len()], old, "the bytes at {at}");
+        file[at..at + new.len()].copy_from_slice(new);
+    }
+    file
+}
+
+/// The names of the listed variables, sorted.
+fn variable_names(session: &Session) -> Vec<String> {
+    let mut names: Vec<String> = session.variables().into_iter().map(|v| v.name).collect();
+    names.sort();
+    names
+}
+
+/// The dimensions of `name`, by name and length.
+fn dims_of(session: &Session, name: &str) -> Vec<(String, u64)> {
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == name)
+        .unwrap_or_else(|| panic!("{name} is listed"));
+    v.dims.into_iter().map(|d| (d.name, d.length)).collect()
+}
+
+fn owned(dims: &[(&str, u64)]) -> Vec<(String, u64)> {
+    dims.iter().map(|(n, l)| (n.to_string(), *l)).collect()
+}
+
+/// Each kind of damage to `v`'s dataspace or datatype, with the reason the
+/// left-out entry gives.
+fn damaged_v() -> Vec<(&'static str, Vec<u8>, &'static str)> {
+    vec![
+        (
+            "a dataspace class the format does not define",
+            patched(&[(V_DATASPACE, &[1, 2, 1, 0], &[2, 2, 1, 3])]),
+            "parse error: HDF5 dataspace class 3 is not one the format defines (0 to 2)",
+        ),
+        (
+            "dataspace version 0",
+            patched(&[(V_DATASPACE, &[1], &[0])]),
+            "parse error: HDF5 dataspace message version 0 is not a version (the format \
+             specification defines 1 to 2)",
+        ),
+        (
+            "a scalar dataspace stating a rank",
+            patched(&[(V_DATASPACE, &[1, 2, 1, 0], &[2, 2, 1, 0])]),
+            "parse error: HDF5 scalar dataspace states rank 2; a scalar or null dataspace \
+             has no dimensions",
+        ),
+        (
+            "a null dataspace stating a rank",
+            patched(&[(V_DATASPACE, &[1, 2, 1, 0], &[2, 2, 1, 2])]),
+            "parse error: HDF5 null dataspace states rank 2; a scalar or null dataspace \
+             has no dimensions",
+        ),
+        (
+            "dimensions past the end of the dataspace message",
+            patched(&[(V_DATASPACE, &[1, 2], &[1, 9])]),
+            "",
+        ),
+        (
+            "a datatype class the format reserves",
+            patched(&[(V_DATATYPE, &[0x11], &[0x1c])]),
+            "parse error: HDF5 datatype class 12 is reserved: the format specification \
+             (version 4.0) defines classes 0 to 11",
+        ),
+        (
+            "datatype version 0",
+            patched(&[(V_DATATYPE, &[0x11], &[0x01])]),
+            "parse error: HDF5 datatype message version 0 is not a version (the format \
+             specification defines 1 to 5)",
+        ),
+        (
+            "no datatype message",
+            // The message's type, 3, as 0 (NIL): the header then holds none.
+            patched(&[(V_DATATYPE_HEADER, &[3, 0], &[0, 0])]),
+            "parse error: dataset has no datatype message",
+        ),
+    ]
+}
+
+/// A variable whose dataspace or datatype is damaged is left out, named, as
+/// `unreadable_metadata` with the decoder's reason. Every other variable,
+/// and every dimension, are as in the whole file, as
+/// h5py opens every other dataset.
+#[test]
+fn a_variable_whose_header_is_damaged_is_left_out_and_the_rest_opens() {
+    let whole = Session::open(EARLIEST.to_vec()).expect("the fixture opens");
+    // The coordinate variables `x` and `y` are listed as dimensions.
+    assert_eq!(variable_names(&whole), ["c", "v"]);
+    for (what, file, reason) in damaged_v() {
+        let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(variable_names(&session), ["c"], "{what}");
+        let left_out = session.left_out();
+        assert_eq!(left_out.len(), 1, "{what}: {left_out:?}");
+        assert_eq!(left_out[0].name, "v", "{what}");
+        assert_eq!(
+            left_out[0].cause,
+            LeftOutCause::UnreadableMetadata,
+            "{what}"
+        );
+        if reason.is_empty() {
+            assert!(
+                left_out[0].reason.starts_with("parse error: "),
+                "{what}: {}",
+                left_out[0].reason
+            );
+        } else {
+            assert_eq!(left_out[0].reason, reason, "{what}");
+        }
+        assert!(session.undecodable().is_empty(), "{what}");
+        assert_eq!(
+            format!("{:?}", session.dimensions()),
+            format!("{:?}", whole.dimensions()),
+            "{what}"
+        );
+        assert_eq!(dims_of(&session, "c"), dims_of(&whole, "c"), "{what}");
+        assert_eq!(
+            session.global_attributes_not_read(),
+            whole.global_attributes_not_read(),
+            "{what}"
+        );
+    }
+}
+
+/// The note on `v` when a dimension it names was left out for damage: the
+/// note of a damaged `DIMENSION_LIST` (#1695).
+const DAMAGED_LIST_NOTE: &str = "attribute \"DIMENSION_LIST\" not read: the file's record of \
+    the variable's dimensions is damaged, so its axes are unnamed.";
+
+/// A dimension scale whose header is damaged is left out, and so is its
+/// dimension. The variable that names it keeps its values on anonymous
+/// axes, with the note of a damaged `DIMENSION_LIST`, as h5py opens `v` and
+/// refuses `y`.
+#[test]
+fn a_dimension_scale_whose_header_is_damaged_leaves_its_variable_on_anonymous_axes() {
+    let session = Session::open(patched(&[(Y_DATATYPE, &[0x11], &[0x1c])])).expect("it opens");
+    assert_eq!(variable_names(&session), ["c", "v"]);
+    let left_out = session.left_out();
+    assert_eq!(left_out.len(), 1, "{left_out:?}");
+    assert_eq!(left_out[0].name, "y");
+    assert_eq!(left_out[0].cause, LeftOutCause::UnreadableMetadata);
+    assert!(
+        session.dimensions().iter().all(|d| d.name != "y"),
+        "{:?}",
+        session.dimensions()
+    );
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    assert_eq!(v.attributes_not_read.as_deref(), Some(DAMAGED_LIST_NOTE));
+    assert_eq!(v.units.as_deref(), Some("K"));
+    assert_eq!(
+        dims_of(&session, "v"),
+        owned(&[("phony_dim_2", 4), ("phony_dim_3", 5)])
+    );
+}
+
+/// Each kind of damage to one of `v`'s attributes, the attribute it leaves
+/// out, and the note on `v`.
+fn damaged_attribute() -> Vec<(&'static str, Vec<u8>, &'static str)> {
+    let count = u16::from_le_bytes([EARLIEST[V_MESSAGE_COUNT], EARLIEST[V_MESSAGE_COUNT + 1]]);
+    vec![
+        (
+            "a datatype class the format reserves",
+            patched(&[(UNITS_DATATYPE, &[0x13], &[0x1c])]),
+            "attribute \"units\" not read: the file's record of the attribute's type is \
+             damaged.",
+        ),
+        (
+            "a fixed-point datatype of zero bits",
+            // `scale`'s float as a fixed-point type, its bit precision 0.
+            patched(&[
+                (SCALE_DATATYPE, &[0x11], &[0x10]),
+                (SCALE_DATATYPE + 10, &[0x40, 0], &[0, 0]),
+            ]),
+            "attribute \"scale\" not read: the file's record of the attribute's type is \
+             damaged.",
+        ),
+        (
+            "a value shorter than its type and shape",
+            // `scale`'s message ends before its 8-byte value, and the 8 bytes
+            // it held become a NIL message of their own, counted in the
+            // header, so the header still walks.
+            patched(&[
+                (SCALE_MESSAGE_SIZE, &[56, 0], &[48, 0]),
+                (
+                    SCALE_VALUE,
+                    &EARLIEST[SCALE_VALUE..SCALE_VALUE + 8],
+                    &[0; 8],
+                ),
+                (
+                    V_MESSAGE_COUNT,
+                    &count.to_le_bytes(),
+                    &(count + 1).to_le_bytes(),
+                ),
+            ]),
+            "attribute \"scale\" not read: the file's record of the attribute's value is \
+             damaged.",
+        ),
+        (
+            "a datatype larger than its message",
+            patched(&[(UNITS_DATATYPE_SIZE, &[8, 0], &[0xff, 0])]),
+            "attribute \"units\" not read: the file's record of the attribute is damaged.",
+        ),
+    ]
+}
+
+/// An attribute whose datatype, value or message is damaged is left out of
+/// its variable and named in the variable's note. Before #2331 it was left
+/// out without a word. The variable, its other attributes and its
+/// dimensions are read.
+#[test]
+fn an_attribute_whose_type_or_value_is_damaged_is_named() {
+    let whole = Session::open(EARLIEST.to_vec()).expect("the fixture opens");
+    let whole_v = whole
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    assert_eq!(whole_v.attributes_not_read, None);
+    assert_eq!(whole_v.units.as_deref(), Some("K"));
+    for (what, file, note) in damaged_attribute() {
+        let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(variable_names(&session), ["c", "v"], "{what}");
+        assert!(session.left_out().is_empty(), "{what}");
+        let v = session
+            .variables()
+            .into_iter()
+            .find(|v| v.name == "v")
+            .expect("v is listed");
+        assert_eq!(v.attributes_not_read.as_deref(), Some(note), "{what}");
+        // `units` is the one attribute a variable's description shows.
+        let units = if note.contains("\"units\"") {
+            None
+        } else {
+            Some("K")
+        };
+        assert_eq!(v.units.as_deref(), units, "{what}");
+        assert_eq!(
+            dims_of(&session, "v"),
+            owned(&[("y", 4), ("x", 5)]),
+            "{what}"
+        );
+    }
+}

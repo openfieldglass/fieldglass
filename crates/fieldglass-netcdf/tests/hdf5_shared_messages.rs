@@ -269,23 +269,35 @@ fn a_dataset_shared_by_a_record_not_read_is_left_out_alone() {
     }
 }
 
-/// A dataset whose shared datatype record is damaged fails as a damaged
-/// datatype message does: a type version 2 does not define, and an
-/// undefined address.
+/// A dataset whose shared datatype record is damaged is left out as a
+/// damaged datatype message is (#2331): a type version 2 does not define,
+/// and an undefined address. It is named as unreadable metadata, with the
+/// reason, and the rest of the file is read.
 #[test]
-fn a_dataset_shared_by_a_damaged_record_is_damage() {
+fn a_dataset_shared_by_a_damaged_record_is_left_out_as_damage() {
     let at = dataset_record();
     for (bytes, why) in [
         (vec![2u8, 1], "version 2 type 1 is not defined"),
         ([vec![2u8, 2], vec![0xff; 8]].concat(), "undefined address"),
     ] {
-        let err = reader(&patched(at, &bytes))
-            .hdf5_metadata()
-            .expect_err("damage");
+        let file = patched(at, &bytes);
+        let meta = reader(&file).hdf5_metadata().expect("resolves");
+        let left_out: Vec<_> = meta
+            .unsupported
+            .iter()
+            .filter(|u| u.name != "pairs")
+            .collect();
+        assert_eq!(left_out.len(), 1, "{left_out:?}");
+        assert_eq!(left_out[0].name, "committed");
+        assert_eq!(left_out[0].cause, LeftOutCause::UnreadableMetadata);
         assert!(
-            matches!(err.kind(), fieldglass_core::FieldglassError::Parse(m) if m.contains(why)),
-            "{err:?}"
+            left_out[0].reason.starts_with("parse error: ") && left_out[0].reason.contains(why),
+            "{}",
+            left_out[0].reason
         );
+        let names: Vec<&str> = meta.variables.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["plain"]);
+        assert_eq!(values_of(&file, &meta, "plain"), some([0.0, 1.0, 2.0, 3.0]));
     }
 }
 

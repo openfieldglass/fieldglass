@@ -2174,3 +2174,26 @@ rebuild byte for byte.
   reads every attribute back. Object header timestamps are turned off, but
   libhdf5 still writes them in the superblock extension's header, so a
   rebuild differs in those four timestamps and that header's checksum.
+
+## Damaged dataset and attribute headers (patched `hdf5_no_userblock_earliest.h5`)
+
+No file is committed for #2331. `crates/fieldglass/tests/damaged_dataset_header.rs`
+patches the bytes of `hdf5_no_userblock_earliest.h5` (see the userblock
+fixtures above) in the test, one kind of damage per case, and checks the old
+bytes first so a rebuilt fixture fails there instead of patching the wrong
+place. The cases: `v`'s dataspace with class 3, version 0, a scalar or null
+class stating rank 2, and rank 9 so its dimensions run past the message;
+`v`'s datatype with the reserved class 12, version 0, or its message turned
+into a NIL message; `y`'s datatype with class 12; `units`' datatype with
+class 12 or a datatype size of 255, past its message; `scale`'s float turned
+into a fixed-point type of zero bits; and `scale`'s message shortened before
+its value, the freed 8 bytes made a NIL message counted in `v`'s header.
+
+The oracle is h5py 3.16.0 (libhdf5 2.0.0) on the same bytes. It refuses to
+open the damaged dataset and opens every other one. For a damaged attribute
+it refuses to iterate the attributes of that object, and reads every other
+object's. Fieldglass leaves out the damaged dataset, or the damaged
+attribute alone, and names it. That last part is a known divergence: each
+attribute message stands on its own (HDF5 file format specification 4.0,
+IV.A.3.m), so the object's other attributes are still read. netCDF-C fails
+the whole file on all of them ("NetCDF: HDF error").
