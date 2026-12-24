@@ -440,8 +440,7 @@ impl KerchunkRefs {
     }
 
     /// What a walk of the store lists for the metadata documents of this
-    /// reference document ([`node_findings`](fieldglass_zarr::node_findings)),
-    /// each with the rule it broke (ADR-0022), in the order the walk meets
+    /// reference document, each with the rule it broke (ADR-0022), in the order the walk meets
     /// them. Repairs: a `.zarray` or `zarr.json`, or a `.zgroup` under a v2
     /// root with no `.zarray` beside it, that states no `zarr_format`, read
     /// as the edition its key fixes; and a v3 `zarr.json` whose `node_type`
@@ -518,7 +517,8 @@ impl KerchunkRefs {
                 // the document an array is read from. What a walk ignores
                 // is worded for a store it has opened.
                 let edition = if picked.ends_with(V3_METADATA) { 3 } else { 2 };
-                let repairs = node_findings(name, edition, |key| self.inline(key))
+                let only = |key: &str| (key == picked).then(|| self.inline(key)).flatten();
+                let repairs = node_findings(name, edition, only)
                     .into_iter()
                     .filter(|f| f.action() == ReaderAction::Repaired);
                 found.extend(repairs);

@@ -566,6 +566,10 @@ fn with_no_root_only_repairs_are_listed() {
             "g/zarr.json".to_string()
         )]
     );
+    // Only the document an array is read from: a `.zgroup` beside a
+    // `.zarray`, even one that is not JSON, is not.
+    let refs = inline_refs(&[("t/.zarray", "not json"), ("t/.zgroup", "{}")]);
+    assert_eq!(ids(&refs.findings()), []);
 }
 
 /// The documents, under one root, that state no `zarr_format` in `names`.

@@ -395,26 +395,14 @@ impl<O: ObjectSource> ZarrStore<O> {
     }
 }
 
-/// What a walk of a store lists ([`ArraySource::findings`]) for the node in
-/// the directory `dir`, read as edition `zarr_format`, from the documents
-/// `document` returns by store key. For a caller that holds a store's
-/// documents and lists findings without opening it, such as
-/// `fieldglass-fetchplan`'s `KerchunkRefs` (#2380, #2387).
+/// Not advertised API: shared with fieldglass-fetchplan.
 ///
-/// For 3 the key asked for is the directory's `zarr.json`, and for 2 its
-/// `.zgroup`, `.zarray` and `.zattrs`; `dir` is `""` at the root. A walk
-/// reads them so: a `zarr_format` the document leaves out is read as the
-/// edition; a group whose stated version is refused is named, and its
-/// attributes (in v2, its `.zattrs`) are not looked at; a v3 `node_type` that
-/// is left out or unknown is read as a group; and attributes that are not an
-/// object are named. A `.zgroup` beside a `.zarray` is not read.
-///
-/// A document that is not JSON is passed over (a walk refuses to open such a
-/// store), as is any `zarr_format` argument other than 2 or 3. Not covered,
-/// because it is no one directory's: what a walk says of consolidated
-/// metadata itself (its version, how its keys are spelled), and which
-/// directories a walk reaches, which the caller decides. A walk never
-/// descends into an array.
+/// What a walk says of the node in the directory `dir`, read as edition
+/// `zarr_format` (2 or 3), from the documents `document` returns by store
+/// key: the directory's `zarr.json`, or its `.zgroup`, `.zarray` and
+/// `.zattrs`. `dir` is `""` at the root. A document that is not JSON is
+/// passed over.
+#[doc(hidden)]
 pub fn node_findings<'a>(
     dir: &str,
     zarr_format: u8,
