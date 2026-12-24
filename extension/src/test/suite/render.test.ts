@@ -666,13 +666,19 @@ suite("Render pipeline", () => {
     // slice is now read as a region, and this one, the whole 2-D variable, is
     // past the values one field may hold, so it is refused before any is read
     // (#939, #942).
+    //
+    // This is the fuzz seed `oom_large_fill_dataset.h5` with its first
+    // maximum extent raised to its current one, 9,175,044. The seed as the
+    // fuzzer wrote it states a maximum of 4 under that current extent, which
+    // the HDF5 format rules out, so its dataset is now left out as damaged
+    // before any read (#2399). h5py opens this one.
     const native = loadNative();
     assert.ok(native, "native module must load");
     const ext = vscode.extensions.getExtension(EXT_ID);
     assert.ok(ext, "extension is installed");
     const seed = path.join(
       ext.extensionPath, "..", "crates", "fieldglass-netcdf", "fuzz", "corpus", "parse",
-      "oom_large_fill_dataset.h5",
+      "large_fill_dataset_valid_extent.h5",
     );
     assert.ok(fs.existsSync(seed), `fuzz seed missing: ${seed}`);
     const handle = native.open(fs.readFileSync(seed));
