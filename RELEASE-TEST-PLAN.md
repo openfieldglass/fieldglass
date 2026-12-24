@@ -2581,6 +2581,17 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `crates/fieldglass/tests/classic_header_names_the_variable.rs`, opened
   through `Session::open`, and its error's variable and byte are pinned.
 
+- **#2375, an error in a kerchunk chunk's GRIB message places nothing in a
+  GRIB message.** Library only: the extension opens no kerchunk reference,
+  and the samples hold none that is damaged. The damage is built by
+  rewriting bytes behind 1000 bytes of padding, so
+  `a_refusal_in_a_chunk_places_nothing_in_a_grib_message`
+  (`crates/fieldglass/tests/kerchunk_grib.rs`) reads a GRIB1 and a GRIB2
+  chunk through `Session::open_store` and pins the error's location (the
+  variable, and no message, section, template or byte), its words (the
+  place in the message, the chunk's key, and the reference's object and
+  offset) and the location of `Finding::refused`.
+
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass
   could not see a wrong step. The Electron tests in
