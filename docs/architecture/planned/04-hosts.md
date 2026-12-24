@@ -119,16 +119,17 @@ The station map's two module functions have twins as well,
 `pointsMapAsync` and `projectPointsOverlayAsync`; they read no file and copy
 their points when called. So does `validateGrib2` (#2267):
 `validateGrib2Async` copies its bytes when called. The handle holds its container behind
-an `Arc<RwLock<…>>`, and a call takes the read lock once. napi-rs holds a
-borrow of the handle until an `AsyncTask` settles, and a `&mut self` method
-throws during it. So `close` takes `&self`: it lets go of the handle's share
-at once, and the call in flight keeps its own and settles with its answer.
+an `Arc<RwLock<…>>`, and a call takes the read lock once. `close` lets go
+of the handle's share at once, and the call in flight keeps its own and
+settles with its answer.
 Each call made on the handle is on the handle's list of calls until its task
 is dropped; `abortCalls` sets the flag of each and records an aborted signal
 holding its reason, which the call rejects with unless its own signal
 recorded its abort first.
-`attachGrid`, the one writer, stays `&mut self` and throws while a call runs;
-the extension never calls it. The arguments are read on the host's thread as
+`attachGrid` and `attachGridFile`, the one writer, throw with `code: "busy"`
+while any call holds a share of the container: one made on the handle, until
+its task is dropped, or one handed it as `fileB`, until its work ends
+(#2329). The extension calls them only between calls (`OffThread.between`). The arguments are read on the host's thread as
 the synchronous method reads them, and a refusal rejects with the fields the
 synchronous call throws. An abort sets a `fieldglass_core::cancel` flag the
 Rust work runs under: every format's decode checks it once a row, chunk,
@@ -160,7 +161,9 @@ of it. Its twins are `decodeAsync`,
 field share their value with the calls made on them, each of which keeps its
 own hold: `close()` or `free()` while a twin waits lets go of the caller's
 hold only, so the call settles with its answer, and the value is freed with
-the last hold. Each call also listens to its handle's own `AbortController`,
+the last hold. `attachGrid`, the one call that changes the session, throws
+with `code: "busy"` while a call holds it, as the addon does (#2329), so a
+waiting call never sees a grid attached after it was made. Each call also listens to its handle's own `AbortController`,
 which `abortCalls` aborts and replaces, so the calls it reaches are the ones
 still waiting for their turn. Here `[Symbol.dispose]` is wasm-bindgen's `free()`,
 which frees the handle object itself, so `abortCalls` afterwards throws as

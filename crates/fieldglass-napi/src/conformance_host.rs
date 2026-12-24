@@ -401,7 +401,6 @@ fn observe(case: &Case) -> Option<Value> {
         Ok(handle) => handle,
         Err(e) => return Some(refusal(&e)),
     };
-    let mut handle = handle;
     // The files the case attaches, in order, as a host hands over a grid's
     // CLAT and CLON (#420).
     // What the last returns, as the addon hands it to JavaScript (#2282).
@@ -847,7 +846,7 @@ fn every_refusal_this_handle_raises_names_its_methods() {
     let methods = handle_methods();
     let fixture = |path: &str| crate::Handle::from_vec(read(path)).expect("opens");
     let grib = fixture("fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2");
-    let mut netcdf = fixture("fieldglass-netcdf/tests/fixtures/ersst_v5_187001_cdf1.nc");
+    let netcdf = fixture("fieldglass-netcdf/tests/fixtures/ersst_v5_187001_cdf1.nc");
     let zarr = fixture("fieldglass-zarr/tests/fixtures/zips/v3_nested.zarr.zip");
     let slice = json!({ "variable": 0, "yDim": 2, "xDim": 3, "selection": {} });
     let line = json!({ "variable": 0, "alongDim": 0, "selection": {} });

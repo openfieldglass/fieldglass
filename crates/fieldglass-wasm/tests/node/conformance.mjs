@@ -373,6 +373,11 @@ const CODES_ONLY_THROUGH_UNBOUND_OPS = new Map([
  *  or the module or its handle has an export or method named for cancel,
  *  abort or signal (see `cancelPaths`). */
 const CODES_NEEDING_A_CANCEL = new Set(['canceled']);
+/** `busy` needs a call that changes a handle while an `*Async` call made on
+ *  it has not settled, which no suite case is: a case is one call, run to its
+ *  end. The `*Async` block below reaches it through `attachGrid` and checks
+ *  its code (#2329). */
+const CODES_NEEDING_A_PENDING_CALL = new Set(['busy']);
 
 /** Methods named for an abort that set no cancel flag, each with the reason.
  *
@@ -956,7 +961,8 @@ const missingCodes = suite.errorCodes.filter(
     !CODES_NEEDING_A_TRANSPORT.has(c) &&
     !CODES_NEEDING_A_STORE.has(c) &&
     !CODES_ONLY_THROUGH_UNBOUND_OPS.has(c) &&
-    !CODES_NEEDING_A_CANCEL.has(c),
+    !CODES_NEEDING_A_CANCEL.has(c) &&
+    !CODES_NEEDING_A_PENDING_CALL.has(c),
 );
 if (missingCodes.length) {
   failures += 1;
@@ -1750,6 +1756,128 @@ let combinedCount = 0;
         const after = await within(handle.decodeAsync(0), 'a call after');
         if (after.err !== undefined || after.value?.ni() !== 16) lines.push(`a call after the re-entries: ${String(after.err)}`);
         after.value?.free();
+      }
+      // Signals of the caller's own that no real AbortSignal can be, answered
+      // as on Node (#2342): `abortCalls` throws the value a getter threw,
+      // unchanged; a call whose own signal aborted keeps the reason read then,
+      // whatever the signal says later; a `reason` getter that throws rejects
+      // its own abort with the value, and during `abortCalls` is thrown while
+      // the handle's reason stands.
+      {
+        const within = (promise, what) =>
+          Promise.race([
+            settled(promise),
+            new Promise((resolve) => setTimeout(() => resolve({ err: `${what} did not settle` }), 1000)),
+          ]);
+        const unprintable = { toString: () => { throw new Error('no text'); } };
+        for (const value of [42, 'text', unprintable]) {
+          let armed = false;
+          const signal = {
+            get aborted() {
+              if (armed) throw value;
+              return false;
+            },
+            addEventListener() {},
+            removeEventListener() {},
+          };
+          const calls = [handle.decodeAsync(0, null, { signal }), handle.decodeAsync(0)];
+          armed = true;
+          const threw = thrownBy(() => handle.abortCalls('A'));
+          armed = false;
+          if (threw !== value) lines.push(`abortCalls with a getter that threw a ${typeof value} threw ${String(threw)}`);
+          const errs = [];
+          for (const call of calls) errs.push(String((await within(call, 'the call')).err));
+          if (errs.join(',') !== 'A,A') lines.push(`a getter that threw a ${typeof value}: the calls settled with ${errs.join(',')}`);
+        }
+        let reads = 0;
+        let reasons = 0;
+        const once = {
+          get aborted() {
+            reads += 1;
+            return reads === 3;
+          },
+          get reason() {
+            reasons += 1;
+            return reasons === 1 ? 'own' : 'later';
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const read3 = handle.decodeAsync(0, null, { signal: once });
+        handle.abortCalls('handle');
+        const onceErr = (await within(read3, 'the call')).err;
+        if (onceErr !== 'own') lines.push(`a signal aborted once, read by abortCalls: the call settled with ${String(onceErr)}`);
+        let heardListener;
+        let heardReason = 'heard';
+        const heard = {
+          aborted: false,
+          get reason() {
+            return heardReason;
+          },
+          addEventListener: (_, l) => (heardListener = l),
+          removeEventListener() {},
+        };
+        const heardCall = handle.decodeAsync(0, null, { signal: heard });
+        heard.aborted = true;
+        heardListener();
+        heard.aborted = false;
+        heardReason = 'later';
+        const heardErr = (await within(heardCall, 'the call')).err;
+        if (heardErr !== 'heard') lines.push(`a signal heard aborting, then not: the call settled with ${String(heardErr)}`);
+        let ownListener;
+        const ownThrows = {
+          aborted: false,
+          get reason() {
+            throw 13;
+          },
+          addEventListener: (_, l) => (ownListener = l),
+          removeEventListener() {},
+        };
+        const ownCall = handle.decodeAsync(0, null, { signal: ownThrows });
+        ownThrows.aborted = true;
+        ownListener();
+        const ownErr = (await within(ownCall, 'the call')).err;
+        if (ownErr !== 13) lines.push(`a reason getter that throws on its own abort: the call settled with ${String(ownErr)}`);
+        let armedReason = false;
+        const during = {
+          get aborted() {
+            return armedReason;
+          },
+          get reason() {
+            throw 21;
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        const duringCall = handle.decodeAsync(0, null, { signal: during });
+        armedReason = true;
+        const threw21 = thrownBy(() => handle.abortCalls('H'));
+        armedReason = false;
+        if (threw21 !== 21) lines.push(`a reason getter that throws during abortCalls: abortCalls threw ${String(threw21)}`);
+        const duringErr = (await within(duringCall, 'the call')).err;
+        if (duringErr !== 'H') lines.push(`a reason getter that throws during abortCalls: the call settled with ${String(duringErr)}`);
+      }
+      // `attachGrid` changes the session, so it throws `busy` while a call
+      // made on the handle has not settled, as on Node, and runs once it has
+      // (#2329). A waiting call never sees a grid attached after it was made.
+      {
+        const icon = wasm.open(read('crates/fieldglass-grib2/tests/fixtures/icon_d2_t_2m.grib2'));
+        const clat = read('crates/fieldglass-grib2/tests/fixtures/icon_d2_clat.grib2');
+        const pending = icon.decodeAsync(0);
+        const busy = thrownBy(() => icon.attachGrid(clat));
+        if (busy?.code !== 'busy') lines.push(`attachGrid while a call waits: ${busy === undefined ? 'attached' : busy?.code ?? String(busy)}`);
+        if (icon.messageListing(0).placement !== 'grid_unresolved') lines.push('attachGrid while a call waits changed the session');
+        const waited = await settled(pending);
+        if (waited.err !== undefined) lines.push(`the call attachGrid waited on: ${waited.err?.code ?? String(waited.err)}`);
+        waited.value?.free();
+        const idle = thrownBy(() => icon.attachGrid(clat));
+        if (idle !== undefined) lines.push(`attachGrid once the call settled threw ${idle?.code ?? String(idle)}`);
+        const stopped = icon.decodeAsync(0);
+        icon.abortCalls('stop');
+        if (thrownBy(() => icon.attachGrid(clat))?.code !== 'busy') lines.push('attachGrid after abortCalls, before the call settled, was not busy');
+        if ((await settled(stopped)).err !== 'stop') lines.push('the call abortCalls stopped did not reject with its reason');
+        if (thrownBy(() => icon.attachGrid(clat)) !== undefined) lines.push('attachGrid once the stopped call settled threw');
+        icon.free();
       }
       // Closed and aborted, in either order: the calls made before reject
       // with the reason, and a call made after rejects with `closed`.

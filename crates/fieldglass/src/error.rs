@@ -252,6 +252,19 @@ pub enum Error {
         #[serde(default, rename = "newerWriter")]
         newer_writer: Option<String>,
     },
+    /// A call that would change something an `*Async` call still reads,
+    /// such as `attachGrid` on a handle with a call made on it, or handed
+    /// it, that has not settled (#2329).
+    ///
+    /// Like [`Closed`](Self::Closed), the library has no such state: a
+    /// [`crate::Session`] is changed through `&mut`, which no call can hold
+    /// while another reads it. A host that runs calls in the background
+    /// does, and refuses the change rather than let a call see it halfway.
+    /// The same call made once those calls have settled can succeed.
+    Busy {
+        /// What the calls read, as a noun for the message: `handle`.
+        what: String,
+    },
 }
 
 /// Where an error happened, as the hosts carry it (#1072).
@@ -445,6 +458,11 @@ impl Error {
     /// [`Self::Closed`] for `what`.
     pub fn closed(what: impl Into<String>) -> Self {
         Self::Closed { what: what.into() }
+    }
+
+    /// [`Self::Busy`] for `what`.
+    pub fn busy(what: impl Into<String>) -> Self {
+        Self::Busy { what: what.into() }
     }
 
     /// [`Self::InvalidOption`] with `detail`, for an option other than a color
@@ -732,6 +750,11 @@ impl Error {
                 format!("ask for a message from 0 to {}", count - 1)
             }),
             Self::Closed { .. } => Some("open or decode it again".to_string()),
+            Self::Busy { .. } => Some(
+                "await the calls that read it, or stop them with abortCalls() on the handle each \
+                 was made on and await them, then call again"
+                    .to_string(),
+            ),
             Self::AmbiguousVariable { .. } => {
                 Some("ask for one of the candidates by its whole name".to_string())
             }
@@ -764,6 +787,7 @@ impl Error {
             Self::AmbiguousVariable { .. } => "ambiguous_variable",
             Self::Canceled => "canceled",
             Self::InvalidView { .. } => "invalid_view",
+            Self::Busy { .. } => "busy",
         }
     }
 
@@ -926,6 +950,9 @@ impl std::fmt::Display for Error {
             ),
             Self::Canceled => "canceled".to_string(),
             Self::InvalidView { detail, .. } => format!("not a view this build reads: {detail}"),
+            Self::Busy { what } => {
+                format!("an *Async call that reads this {what} has not settled")
+            }
         };
         f.write_str(&text)
     }
@@ -1070,6 +1097,7 @@ mod tests {
             Error::ambiguous_variable("t2m", vec!["a/t2m".into(), "b/t2m".into()]),
             Error::Canceled,
             Error::invalid_view("x"),
+            Error::busy("handle"),
         ];
         for e in &all {
             match e {
@@ -1085,7 +1113,8 @@ mod tests {
                 | Error::NoSuchVariable { .. }
                 | Error::AmbiguousVariable { .. }
                 | Error::Canceled
-                | Error::InvalidView { .. } => {}
+                | Error::InvalidView { .. }
+                | Error::Busy { .. } => {}
             }
         }
         all
