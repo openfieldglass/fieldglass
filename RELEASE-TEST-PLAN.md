@@ -3307,7 +3307,7 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `a_tiff_refused_at_its_first_ifd_is_a_fatal_chain_finding`
   (`crates/fieldglass/tests/findings.rs`) cover the TIFF rule.
 
-- **#2391, a TIFF directory with a bad field cites its own rule.** As with
+- **#2391, a TIFF directory with a bad tag cites its own rule.** As with
   #2376, neither host shows the rule of a refusal or has a findings panel,
   so there is nothing to see.
   `a_fault_in_a_field_cites_the_rule_it_breaks_at_any_ifd`,
