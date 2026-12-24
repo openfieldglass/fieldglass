@@ -305,11 +305,21 @@ suite("A view as a document (#1528)", function () {
         // A name of one or two letters could be any two bytes of the image.
         if (leak.length > 2) assert.ok(!chunk.includes(leak), `the PNG carries ${JSON.stringify(leak)}`);
       }
-      const footer = (await panel.drive([])).exportedFooter;
+      const { exportedHeading, exportedSubLine, exportedFooter: footer } = await panel.drive([]);
       const version = JSON.parse(fs.readFileSync(path.join(extensionPath(), "package.json"), "utf8")).version;
       for (const part of ["one.grib2", "Colormap Viridis", `Fieldglass ${version}`]) {
         assert.ok(footer.includes(part), `the footer names ${part}: ${footer}`);
       }
+      // The level is stated once over the map, in the heading, and once in
+      // the footer, which is made of the two lines (#2422).
+      const { parameter, referenceTime, forecast } = native.open(fs.readFileSync(file)).message(0);
+      assert.ok(parameter && referenceTime && forecast, "the fixture states all three");
+      assert.strictEqual(exportedHeading, `${parameter} · 2 m above ground (K)`);
+      assert.strictEqual(exportedSubLine, `one.grib2 · ${referenceTime} · ${forecast}`);
+      assert.strictEqual(
+        footer,
+        `one.grib2 · ${exportedHeading} · ${referenceTime} · ${forecast} · Colormap Viridis · Fieldglass ${version}`,
+      );
       // And Open View… takes the PNG as it takes a view file.
       panel.dispose();
       const [back, warned] = await warnings(() => openReal(p, () => p.openViewFile(target), "panel"));

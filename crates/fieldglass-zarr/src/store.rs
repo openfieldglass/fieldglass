@@ -1222,8 +1222,19 @@ impl PartialOrd for DirPrefix {
 fn v2_gather(documents: impl IntoIterator<Item = (String, Value)>, mut found: Found) -> Walked {
     let mut dirs: BTreeMap<DirPrefix, [Option<Value>; 3]> = BTreeMap::new();
     for (key, value) in documents {
-        if let Some((prefix, file)) = v2_split(&key) {
-            dirs.entry(DirPrefix(prefix.to_string())).or_default()[v2_slot(file)] = Some(value);
+        let Some((prefix, file)) = v2_split(&key) else {
+            continue;
+        };
+        // A directory's documents usually arrive together, so its later ones
+        // find it here and make no key only to drop it (the perf gate counts
+        // it, #743).
+        match dirs.last_entry() {
+            Some(mut last) if last.key().0 == prefix => {
+                last.get_mut()[v2_slot(file)] = Some(value);
+            }
+            _ => {
+                dirs.entry(DirPrefix(prefix.to_string())).or_default()[v2_slot(file)] = Some(value);
+            }
         }
     }
     let ignored = ignored_prefixes(dirs.iter().map(|(prefix, [zgroup, zarray, _])| {

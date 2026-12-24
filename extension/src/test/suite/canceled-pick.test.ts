@@ -542,7 +542,7 @@ suite("A canceled change to the controls leaves a picture older than they are (#
     try {
       await panel.waitSent(isType("gridReady"), 0, "time 0 drawn");
       await cancelDuring(panel, ["renderGrid"], async () => {
-        await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 1 }]);
+        await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 1 }]);
       }, canceledRender, "the step to time 1");
       const state = await panel.drive([]);
       assert.strictEqual(state.keptNote, KEPT_PICTURE_NOTE, "the picture is marked as the last one drawn");

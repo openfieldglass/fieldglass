@@ -4,8 +4,10 @@ name: Performance
 #
 # Blocking on purpose, unlike Verify: every gated number here is deterministic
 # (exact for bytes, requests, allocations and peak heap; a small tolerance for
-# Callgrind's instruction counts and one page for wasm memory), so a red run is
-# a number that moved, never noise. Wall time is printed, never gated.
+# Callgrind's instruction counts and one 64 KiB page for wasm memory, four on
+# netcdf4-zlib-span-D/scrub and netcdf4-zlib-span-S/scrub (#2390); see
+# docs/performance.md), so a red run is a number that moved, never noise. Wall
+# time is printed, never gated.
 #
 # No path filter. The harness measures the readers, so a change to any crate can
 # move a number, and a filter narrower than "everything" would report green

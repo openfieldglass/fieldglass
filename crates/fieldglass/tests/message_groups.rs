@@ -1228,10 +1228,7 @@ fn a_pressure_difference_from_the_ground_reads_in_hectopascals() {
     );
     assert_eq!(
         labels(group, GroupDimensionKind::Level),
-        [
-            "90 hPa above ground to 0 hPa above ground",
-            "180 hPa above ground to 0 hPa above ground"
-        ]
+        ["90–0 hPa above ground", "180–0 hPa above ground"]
     );
     assert_eq!(
         numbers(group, GroupDimensionKind::Level),
@@ -1242,8 +1239,26 @@ fn a_pressure_difference_from_the_ground_reads_in_hectopascals() {
     let alone = grouped(layer(3_000));
     assert_eq!(
         alone[0].label,
-        "U-component of wind · 30 hPa above ground to 0 hPa above ground"
+        "U-component of wind · 30–0 hPa above ground"
     );
+
+    // Each end is scaled by its own factor: a bottom of 35000 at scale 1 is
+    // 3500 Pa beside a top of 9000 at scale 0.
+    let mut raised = layer(9_000);
+    set2(&mut raised, 4, 30, 1, 1);
+    set2(&mut raised, 4, 31, 4, 35_000);
+    assert_eq!(
+        grouped(raised)[0].label,
+        "U-component of wind · 90–35 hPa above ground"
+    );
+
+    // The one-range form is for two such differences only: a layer from one
+    // to an isobaric surface keeps naming both.
+    let mut mixed = layer(3_000);
+    set2(&mut mixed, 4, 29, 1, 100);
+    set2(&mut mixed, 4, 31, 4, 50_000);
+    let label = grouped(mixed)[0].label.clone();
+    assert!(label.ends_with("30 hPa above ground to 500 hPa"), "{label}");
 }
 
 /// A mixed-layer parcel's departure level (Code Table 4.5 type 18), the
@@ -2147,18 +2162,15 @@ fn a_grib1_level_number_is_its_value_as_its_label_reads_it() {
             let labels = labels(group, GroupDimensionKind::Level);
             let numbers = numbers(group, GroupDimensionKind::Level);
             assert_eq!(labels.len(), 3, "{centre} {kind}: {labels:?}");
-            let layer = labels[0].contains(" – ");
+            // A pressure-difference layer (116) has no spaces at its dash.
+            let layer = labels[0].contains('–');
             if layer {
                 layers += 1;
             } else {
                 singles += 1;
             }
             for (label, number) in labels.iter().zip(&numbers) {
-                let shown = if layer {
-                    label.split(" – ").next()
-                } else {
-                    label.split(' ').next()
-                };
+                let shown = label.split([' ', '–']).next();
                 let shown: f64 = shown
                     .and_then(|t| t.parse().ok())
                     .unwrap_or_else(|| panic!("{centre} {kind}: a value: {label}"));
@@ -2219,8 +2231,9 @@ fn a_grib1_layer_bound_of_255_that_can_be_255_is_a_value() {
         numbers(group, GroupDimensionKind::Level),
         [Some(90.0), Some(255.0)]
     );
-    assert!(
-        labels(group, GroupDimensionKind::Level)[1].starts_with("255 – 0 "),
+    assert_eq!(
+        labels(group, GroupDimensionKind::Level)[1],
+        "255–0 hPa above ground",
         "{group:?}"
     );
     let level =
@@ -2259,5 +2272,35 @@ fn a_grib1_layer_bound_of_255_that_can_be_255_is_a_value() {
         let session = Session::open(grib1_level(GRIB1_BASE, 98, kind, value)).expect("opens");
         let info = session.message(0).expect("message 0");
         assert_eq!(info.level, info.level_type, "{kind} {value:#x}");
+    }
+}
+
+/// GRIB1's pressure differences from the ground (Code Table 3 types 115 and
+/// 116) read as GRIB2's type 108 does, `255–0 hPa above ground` (#2422). A
+/// value coded missing still reads as the level type.
+#[test]
+fn a_grib1_pressure_difference_from_the_ground_reads_compactly() {
+    let label = |kind: u64, value: u64| {
+        let groups = grouped(grib1_level(GRIB1_BASE, 98, kind, value));
+        let label = groups[0].label.clone();
+        label
+            .split_once(" · ")
+            .map_or(label.clone(), |(_, level)| level.to_string())
+    };
+    // NCEP's most unstable parcel layer, octets 255 and 0.
+    assert_eq!(label(116, 0xFF00), "255–0 hPa above ground");
+    assert_eq!(label(116, (90 << 8) | 30), "90–30 hPa above ground");
+    assert_eq!(label(115, 30), "30 hPa above ground");
+    // Coded missing: not grouped, and named by its type as before.
+    for (kind, name) in [
+        (116, "(hPa) Layer between two pressure difference levels"),
+        (
+            115,
+            "(hPa) Level at specified pressure difference from ground",
+        ),
+    ] {
+        let missing = label(kind, 0xFFFF);
+        assert!(missing.starts_with(name), "{kind}: {missing}");
+        assert!(!missing.contains("above ground"), "{kind}: {missing}");
     }
 }

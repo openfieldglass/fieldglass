@@ -14,6 +14,8 @@
 //! the damaged one is named. netCDF-C fails the whole file on all of them
 //! ("NetCDF: HDF error"), as Fieldglass did before #2331 for a dataset.
 
+#![cfg(feature = "netcdf")]
+
 use fieldglass::{LeftOutCause, Session};
 
 const EARLIEST: &[u8] =
@@ -116,6 +118,48 @@ fn damaged_v() -> Vec<(&'static str, Vec<u8>, &'static str)> {
              specification defines 1 to 5)",
         ),
         (
+            // #2399: HDF5 file format specification 4.0, IV.A.3.b.
+            "a current extent past its maximum",
+            patched(&[(V_DATASPACE + 24, &[4], &[3])]),
+            "parse error: HDF5 dataspace dimension 0 is 4, past its maximum of 3",
+        ),
+        (
+            // #2399, and the five after it: IV.A.3.d, the floating-point
+            // bit field and properties.
+            "a sign bit outside the element",
+            patched(&[(V_DATATYPE + 2, &[31], &[32])]),
+            "parse error: floating-point datatype: the sign bit at 32 is outside a 32-bit \
+             element",
+        ),
+        (
+            "a mantissa normalization the format reserves",
+            patched(&[(V_DATATYPE + 1, &[0x20], &[0x30])]),
+            "parse error: floating-point datatype: mantissa normalization 3 is reserved",
+        ),
+        (
+            "byte-order bits the format reserves, in a version-3 message",
+            patched(&[(V_DATATYPE, &[0x11, 0x20], &[0x31, 0x60])]),
+            "parse error: floating-point datatype: byte-order bit 6 is set without bit 0, a \
+             combination the format reserves",
+        ),
+        (
+            "an exponent of no bits",
+            patched(&[(V_DATATYPE + 13, &[8], &[0])]),
+            "parse error: floating-point datatype: the exponent has no bits",
+        ),
+        (
+            "a mantissa running off the element",
+            patched(&[(V_DATATYPE + 14, &[0], &[10])]),
+            "parse error: floating-point datatype: a mantissa of 23 bits at bit 10 does not \
+             fit a 32-bit element",
+        ),
+        (
+            "an exponent over the mantissa",
+            patched(&[(V_DATATYPE + 12, &[23], &[22])]),
+            "parse error: floating-point datatype: the exponent (bits 22 to 29) and the \
+             mantissa (bits 0 to 22) overlap",
+        ),
+        (
             "no datatype message",
             // The message's type, 3, as 0 (NIL): the header then holds none.
             patched(&[(V_DATATYPE_HEADER, &[3, 0], &[0, 0])]),
@@ -166,6 +210,69 @@ fn a_variable_whose_header_is_damaged_is_left_out_and_the_rest_opens() {
             "{what}"
         );
     }
+}
+
+/// `c`'s datatype: version 1, class 0 (fixed point), signed, 2 bytes, 16
+/// bits at offset 0.
+const C_DATATYPE: usize = 6752;
+
+/// A fixed-point element too small for its bits is damage (#2399): `c`'s
+/// 16 bits in an element of no bytes is left out as `unreadable_metadata`.
+/// libhdf5 2.0.0, through h5py 3.16.0, refuses `c` ("invalid datatype size")
+/// and opens `v`, `x` and `y`.
+#[test]
+fn an_integer_too_small_for_its_bits_is_left_out_as_damage() {
+    let session = Session::open(patched(&[(C_DATATYPE + 4, &[2], &[0])])).expect("it opens");
+    assert_eq!(variable_names(&session), ["v"]);
+    let left_out = session.left_out();
+    assert_eq!(left_out.len(), 1, "{left_out:?}");
+    assert_eq!(left_out[0].name, "c");
+    assert_eq!(left_out[0].cause, LeftOutCause::UnreadableMetadata);
+    assert_eq!(
+        left_out[0].reason,
+        "parse error: fixed-point datatype: 16 bits at offset 0 do not fit a 0-bit element"
+    );
+}
+
+/// A float layout that keeps to the format's rules but is not IEEE is a
+/// valid type this build does not read, so `v` is still declined for its
+/// type, not called damaged (#2399). A current extent below its maximum is
+/// read. libhdf5 2.0.0, through h5py 3.16.0, opens `v` in every one of
+/// these files.
+#[test]
+fn a_valid_float_layout_or_extent_is_not_called_damaged() {
+    for (what, file) in [
+        (
+            "bit 6 without bit 0 in a version-1 message",
+            patched(&[(V_DATATYPE + 1, &[0x20], &[0x60])]),
+        ),
+        (
+            "a precision past the element, which libhdf5 does not check",
+            patched(&[(V_DATATYPE + 10, &[32], &[40])]),
+        ),
+        (
+            "an f32 layout in a 5-byte element",
+            patched(&[(V_DATATYPE + 4, &[4], &[5])]),
+        ),
+        (
+            "an exponent of 1 bit",
+            patched(&[(V_DATATYPE + 13, &[8], &[1])]),
+        ),
+    ] {
+        let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(variable_names(&session), ["c"], "{what}");
+        let left_out = session.left_out();
+        assert_eq!(left_out.len(), 1, "{what}: {left_out:?}");
+        assert_eq!(left_out[0].name, "v", "{what}");
+        assert!(
+            matches!(left_out[0].cause, LeftOutCause::UnsupportedDtype { .. }),
+            "{what}: {:?}",
+            left_out[0].cause
+        );
+    }
+    let session = Session::open(patched(&[(V_DATASPACE + 24, &[4], &[9])])).expect("it opens");
+    assert_eq!(variable_names(&session), ["c", "v"]);
+    assert_eq!(dims_of(&session, "v"), owned(&[("y", 4), ("x", 5)]));
 }
 
 /// The note on `v` when a dimension it names was left out for damage: the
@@ -243,6 +350,14 @@ fn damaged_attribute() -> Vec<(&'static str, Vec<u8>, &'static str)> {
                 ),
             ]),
             "attribute \"scale\" not read: the file's record of the attribute's value is \
+             damaged.",
+        ),
+        (
+            // #2399: before, a float attribute of a layout the format rules
+            // out was declined, and left out unsaid.
+            "a float whose sign bit is outside the element",
+            patched(&[(SCALE_DATATYPE + 2, &[63], &[64])]),
+            "attribute \"scale\" not read: the file's record of the attribute's type is \
              damaged.",
         ),
         (

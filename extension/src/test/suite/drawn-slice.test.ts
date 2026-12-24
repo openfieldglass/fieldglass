@@ -241,7 +241,7 @@ suite("The rails, the readouts and the CSV export follow the slice drawn (#1145)
       await panel.drive([{ id: "compare-op", value: "a_minus_b" }]);
       await panel.waitSent(isType("gridReady"), from, "the difference map");
       from = panel.sent.length;
-      await panel.drive([{ selector: '#compare-dims .slice-number[data-dim="2"]', value: 2 }]);
+      await panel.drive([{ selector: '#compare-dims .slice-slider[data-dim="2"]', value: 2 }]);
       await panel.waitSent(
         (m) => m.type === "gridReady" && m.compareSliceIndicesB?.[2] === 2,
         from,
@@ -257,7 +257,7 @@ suite("The rails, the readouts and the CSV export follow the slice drawn (#1145)
       // Field B steps back one longitude, its render held.
       const gate = panel.hold(isType("gridReady"));
       let received = panel.received.length;
-      await panel.drive([{ selector: '#compare-dims .slice-number[data-dim="2"]', value: 1 }]);
+      await panel.drive([{ selector: '#compare-dims .slice-slider[data-dim="2"]', value: 1 }]);
       await waitUntil(
         () => panel.received.slice(received).find((m: Msg) => m.type === "rerenderRequest" && m.compare?.sliceIndicesB?.[2] === 1),
         "the render Field B asks for",

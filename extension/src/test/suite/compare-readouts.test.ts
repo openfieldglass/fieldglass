@@ -100,11 +100,11 @@ suite("The line plot and the zonal average on a Compare map read the map (#1208)
       await panel.waitSent(isType("gridReady"), 0, "the first render");
       // Field A at the last time; then A − B with Field B two steps before.
       let from = panel.sent.length;
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: TA }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: TA }]);
       await panel.waitSent((m) => m.type === "gridReady" && m.slice?.sliceIndices?.[0] === TA, from, "Field A at the last time");
       await panel.drive([
         { id: "compare-op", value: "a_minus_b" },
-        { selector: '#compare-dims .slice-number[data-dim="0"]', value: TB },
+        { selector: '#compare-dims .slice-slider[data-dim="0"]', value: TB },
       ]);
       await waitUntil(() => {
         const last = lastDrawn(panel);

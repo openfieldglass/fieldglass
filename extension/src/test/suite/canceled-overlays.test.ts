@@ -216,7 +216,7 @@ async function swappedArrows(panel: RealPanel, names: Map<string, number>) {
   return shown;
 }
 
-const stepTo = (t: number) => [{ selector: '#slice-dims .slice-number[data-dim="0"]', value: t }];
+const stepTo = (t: number) => [{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: t }];
 
 /** A GRIB2 message's section `number`. */
 function section(msg: Buffer, number: number): number {

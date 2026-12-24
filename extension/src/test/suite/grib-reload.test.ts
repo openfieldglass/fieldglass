@@ -88,8 +88,10 @@ function labels(bytes: Buffer): string[] {
 function heading(bytes: Buffer, index: number): string {
   const native = loadNative();
   assert.ok(native, "native binding required");
-  const m = native.open(bytes).message(index);
-  return `Message ${index} — ${m.parameter}` + (m.units ? ` (${m.units})` : "");
+  const h = native.open(bytes);
+  const m = h.message(index);
+  const level = groupLevelLabels(h.messageGroups()).get(index);
+  return `${m.parameter} · ${level}` + (m.units ? ` (${m.units})` : "");
 }
 
 /** A GRIB file in a temporary folder, opened in the editor with a render

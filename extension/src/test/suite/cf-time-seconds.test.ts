@@ -80,7 +80,7 @@ const drawn = (m: Msg) => m && m.type === "gridReady";
 async function stepTime(panel: RealPanel, index: number, fieldB = false): Promise<PageState> {
   const from = panel.sent.length;
   const container = fieldB ? "#compare-dims" : "#slice-dims";
-  await panel.drive([{ selector: `${container} .slice-number[data-dim="0"]`, value: index }]);
+  await panel.drive([{ selector: `${container} .slice-number[data-dim="0"]`, value: index + 1 }]);
   await panel.waitSent(drawn, from, `the render at time ${index}`);
   return panel.drive([]);
 }
@@ -130,7 +130,7 @@ suite("A CF time reads with its seconds where they tell steps apart (#1462)", fu
   test("the export name and the slice parts carry the seconds", () => {
     const held = (index: number) =>
       heldSliceParts(
-        ["time", "lat", "lon"],
+        ["time", "lat", "lon"].map((name) => ({ name, length: 4 })),
         { yDim: 1, xDim: 2, sliceIndices: [index, 0, 0] },
         (dim) => (dim === 0 ? { coordinates: TIMES, units: SECONDS, calendar: null } : null),
         memoAxisDecimals,
@@ -148,7 +148,7 @@ suite("A CF time reads with its seconds where they tell steps apart (#1462)", fu
     assert.notStrictEqual(two[0].coordinate, one[0].coordinate);
     // A daily axis keeps its name.
     const daily = heldSliceParts(
-      ["time", "lat", "lon"],
+      ["time", "lat", "lon"].map((name) => ({ name, length: 4 })),
       { yDim: 1, xDim: 2, sliceIndices: [1, 0, 0] },
       () => ({ coordinates: [0, 24, 48], units: "hours since 2020-01-01 00:00:00", calendar: null }),
       memoAxisDecimals,
@@ -171,10 +171,10 @@ suite("A CF time reads with its seconds where they tell steps apart (#1462)", fu
       let state = await stepTime(panel, 1);
       const time = state.steppers?.main.find((s) => s.dim === 0);
       assert.strictEqual(time?.coordinate, "2023-11-14 22:13:30");
-      assert.strictEqual(time?.text, "time 2023-11-14 22:13:30 (0–3)");
+      assert.strictEqual(time?.text, "time 2023-11-14 22:13:30 (2 of 4)");
       assert.ok(state.breadcrumb.endsWith(" › time 2023-11-14 22:13:30"), state.breadcrumb);
       state = await panel.drive([{ id: "animate-dim", value: 0 }]);
-      assert.strictEqual(state.animateLabel, "2023-11-14 22:13:30 (step 1 of 0–3)");
+      assert.strictEqual(state.animateLabel, "2023-11-14 22:13:30 (step 2 of 4)");
       state = await stepTime(panel, 2);
       assert.ok(state.breadcrumb.endsWith(" › time 2023-11-14 22:13:50"), "the next step reads differently: " + state.breadcrumb);
 
@@ -183,7 +183,7 @@ suite("A CF time reads with its seconds where they tell steps apart (#1462)", fu
       await panel.waitSent(drawn, from, "the difference map");
       state = await stepTime(panel, 3, true);
       const b = state.steppers?.fieldB.find((s) => s.dim === 0);
-      assert.strictEqual(b?.text, "Field B · time 2023-11-14 22:14:10 (0–3)");
+      assert.strictEqual(b?.text, "Field B · time 2023-11-14 22:14:10 (4 of 4)");
       assert.ok(state.breadcrumb.endsWith(" · Field B at time 2023-11-14 22:14:10"), state.breadcrumb);
     } finally {
       close();
