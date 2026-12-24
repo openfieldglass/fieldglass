@@ -5,6 +5,10 @@
 //! same date. The dates here are cftime's (`tools/cf_calendar_oracle.py`,
 //! cftime 1.6.5); `fieldglass_core::cf::time` holds the full oracle table.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(not(feature = "netcdf"), allow(dead_code, unused_imports))]
+
 use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
@@ -82,6 +86,7 @@ fn midnights(days: &[&str]) -> Option<Vec<String>> {
 /// `360 days since 2000-01-01` is 2001-01-01 on `360_day`, the acceptance
 /// case of #1033, and never the Gregorian 2000-12-26. Each calendar's leap
 /// rule shows at the end of February, in any letter case of its name.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_time_is_dated_on_its_own_calendar() {
     let values = [0.0, 59.0, 360.0];
@@ -246,6 +251,7 @@ fn a_calendar_defined_by_month_lengths_is_not_dated_and_says_so() {
 /// A time that carries a note saying it is not a date has no dates beside
 /// it: a numeric calendar (#1645), and a calendar of several strings
 /// (#1570). The `noleap` NC_STRING calendar of #1549 is dated on `noleap`.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_time_with_a_note_has_no_dates() {
     let numeric = netcdf("netcdf_numeric_calendar.nc");

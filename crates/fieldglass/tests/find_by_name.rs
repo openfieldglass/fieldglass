@@ -13,6 +13,13 @@
 //! caller sees them; the variable lookup refuses a name that could mean more
 //! than one variable, with the candidates.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::{Error, KeyCondition, MessageFilter, Session, variable_named};
 
 const UV1: &[u8] = include_bytes!("fixtures/uv_mismatch.grib1");
@@ -75,6 +82,7 @@ fn found(session: &Session, filter: &MessageFilter) -> Vec<u32> {
 /// GRIB1 level octets are not a level: eccodes still computes a `level` of 0
 /// or 5 for them, and [`fieldglass::MessageInfo::level`] is `null`. No clause
 /// below names 0 or 5, so the two agree on every one.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_filter_keeps_what_grib_ls_keeps() {
     let session = open(&[UV1]);
@@ -151,6 +159,7 @@ fn a_filter_keeps_what_grib_ls_keeps() {
 /// 11          heightAboveGround, value coded missing, which eccodes reads as 0
 /// 12 13       unknown (a layer from 10 m to the ground), 10
 /// ```
+#[cfg(feature = "grib2")]
 #[test]
 fn each_key_compares_text_numbers_and_missing() {
     let session = open(&[UV2]);
@@ -221,6 +230,7 @@ fn each_key_compares_text_numbers_and_missing() {
 /// A message that states no value for a key never equals a value: `oneOf`
 /// does not keep it and `noneOf` does, as `grib_ls -w` treats a string key it
 /// cannot get. The GRIB1 file's surface messages state no level.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_key_a_message_does_not_state_equals_nothing() {
     let session = open(&[UV1]);
@@ -236,6 +246,7 @@ fn a_key_a_message_does_not_state_equals_nothing() {
 /// `lead_hours.grib1` has a time range (200) Fieldglass describes but
 /// cannot put hours on, so its step is missing even though it has text.
 /// The text is not a step a filter takes (#2053).
+#[cfg(feature = "grib1")]
 #[test]
 fn a_step_with_text_but_no_hours_is_missing() {
     let session = open(&[LEAD_HOURS]);
@@ -256,6 +267,7 @@ fn a_step_with_text_but_no_hours_is_missing() {
 /// built from committed messages: temperature at 2 m as a 0–3h minimum and
 /// maximum, a 0–6h maximum of an ensemble, and a 6–12h minimum of a
 /// percentile. Name and level keep all four; the step tells them apart.
+#[cfg(feature = "grib2")]
 #[test]
 fn one_name_and_level_under_four_step_texts_are_four_messages() {
     let session = open(&[MN2T3, MX2T3, DERIVED_MAX, PERCENTILE_MIN]);
@@ -321,6 +333,7 @@ fn one_name_and_level_under_four_step_texts_are_four_messages() {
 /// step=1: 1 2   step=0: none   step=36: 3   step=12: none
 /// stepRange=0-1: 1 2   stepRange=12-36: 3   step!=1: 3   step=1/36: 1 2 3
 /// ```
+#[cfg(feature = "grib2")]
 #[test]
 fn an_accumulation_is_at_the_hour_it_ends() {
     let session = open(&[APCP, APCP_PROB, TPG100]);
@@ -362,6 +375,7 @@ fn an_accumulation_is_at_the_hour_it_ends() {
 /// One difference, on purpose: an analysis (indicator 1) is at the
 /// reference time whatever P1 holds (FM 92 Code Table 5), so the second
 /// message is at `0` here, where eccodes puts it at P1.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_period_runs_from_p1_to_p2() {
     let session = Session::open(grib1_periods()).expect("the patched messages open");
@@ -408,6 +422,7 @@ fn a_grib1_period_runs_from_p1_to_p2() {
 /// hours, so here it has no number. With the accumulations' forecast time
 /// counted in months (`indicatorOfUnitOfTimeRange=3`), it is still 0, which
 /// is no time in any unit, and eccodes and this both put the end at 6.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_statistic_over_runs_is_at_its_forecast_time() {
     let analyses = open(&[MONTHLY_ANALYSES]);
@@ -479,6 +494,7 @@ fn grib1_messages(bytes: &[u8]) -> Vec<&[u8]> {
 /// RRFS writes `COLMD` four times under `anl`, once per aerosol (#1071), and
 /// two members of an ensemble are the same shape: nothing a filter reads tells
 /// them apart. Both are kept, never one of them.
+#[cfg(feature = "grib2")]
 #[test]
 fn fields_a_filter_cannot_tell_apart_are_all_kept() {
     let session = open(&[MEMBERS]);
@@ -505,6 +521,7 @@ fn fields_a_filter_cannot_tell_apart_are_all_kept() {
 /// An RRFS probability field has eight lines of one name and level (#1071).
 /// The NBM's precipitation and its probability of exceeding a threshold are
 /// the same: one name, level and step, two fields. Both are kept.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_field_and_its_probability_are_both_kept() {
     let session = open(&[APCP, APCP_PROB]);
@@ -520,6 +537,7 @@ fn a_field_and_its_probability_are_both_kept() {
 
 /// A condition with no values, or an empty one, is refused, as `grib_ls -w
 /// level=` is: it could only ever keep nothing or everything.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_condition_with_nothing_to_compare_is_refused() {
     let session = open(&[UV1]);
@@ -550,6 +568,7 @@ fn a_condition_with_nothing_to_compare_is_refused() {
 /// ecmwf_ifs_0p25_sot_sol3.grib2   soilLayer  3  2  3
 /// level=0: none  level=1: vsw  level=2: none  level=3: sot
 /// ```
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grib2_soil_layer_is_compared_by_its_bottom() {
     let session = open(&[
@@ -568,6 +587,7 @@ fn a_grib2_soil_layer_is_compared_by_its_bottom() {
 /// A step that is neither hours, a number with a unit, a period nor
 /// `missing` is refused, as a `level` that is not a number is (#2053); text
 /// ending in a character of more than one byte is refused too, not a panic.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_step_that_names_no_step_is_refused() {
     let session = open(&[UV2]);
@@ -601,6 +621,7 @@ fn a_step_that_names_no_step_is_refused() {
 /// `level` that is not a number, which is how a surface was named before
 /// `typeOfLevel` (#2053), and a `typeOfLevel` eccodes never gives, with the
 /// name it is nearest to.
+#[cfg(all(feature = "grib2", any(feature = "render", feature = "analysis")))]
 #[test]
 fn a_value_no_message_can_have_is_refused() {
     let session = open(&[UV2]);
@@ -668,6 +689,7 @@ fn the_filter_reads_from_json_strictly() {
 
 /// Each lookup belongs to one addressing mode, and the other one is refused
 /// with the call to make instead.
+#[cfg(all(feature = "grib1", feature = "netcdf"))]
 #[test]
 fn each_lookup_refuses_the_other_addressing() {
     let messages = open(&[UV1]);
@@ -687,6 +709,7 @@ fn each_lookup_refuses_the_other_addressing() {
 /// mean either, so it is refused with both, and each is found by its whole
 /// name. A root variable whose whole name is also the end of a nested one's
 /// is found by it.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_name_in_two_groups_is_refused_with_both() {
     let session = Session::open(SAME_NAME.to_vec()).expect("opens");
@@ -752,6 +775,7 @@ fn a_name_in_two_groups_is_refused_with_both() {
 
 /// The end of a nested name finds the one variable it ends: its last part or
 /// any trailing run of its parts, compared part by part and exactly.
+#[cfg(feature = "netcdf")]
 #[test]
 fn the_end_of_a_name_finds_the_one_variable_it_ends() {
     let session = Session::open(GROUPED.to_vec()).expect("opens");
@@ -780,6 +804,7 @@ fn the_end_of_a_name_finds_the_one_variable_it_ends() {
 
 /// `variable(v.name)` is `v`, for every variable of every array fixture here:
 /// a whole name always finds its variable.
+#[cfg(feature = "netcdf")]
 #[test]
 fn every_variable_is_found_by_its_own_name() {
     for bytes in [SAME_NAME, GROUPED, ERSST] {
@@ -801,6 +826,7 @@ fn every_variable_is_found_by_its_own_name() {
 ///
 /// Timed as a scaling: a stream eight times as long is filtered in under 24
 /// times the time. A quadratic scan is 64.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_long_stream_is_filtered_in_linear_time() {
     let filter = MessageFilter::new()
@@ -883,6 +909,7 @@ fn assert_scales_linearly(
 /// every message is billions of comparisons, tens of seconds in a debug build
 /// for any one of the three kinds; looked up in sets it is about two seconds
 /// here, most of it reading the values.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_long_list_of_values_is_looked_up_not_scanned() {
     let copies = 2_700;
@@ -978,6 +1005,7 @@ fn clause(text: &str) -> MessageFilter {
 /// `tools/build_message_filter_fixtures.py` in
 /// `message_filter.eccodes.ref.json`; the messages are listed in its
 /// docstring and in the fixtures' `NOTICE.md`.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn level_type_of_level_and_step_keep_what_grib_ls_keeps() {
     let oracle: serde_json::Value = serde_json::from_str(FILTER_ORACLE).expect("the oracle reads");
@@ -1083,6 +1111,7 @@ fn level_type_of_level_and_step_keep_what_grib_ls_keeps() {
 /// A sub-hour lead is compared exactly: `step=1` keeps the 60-minute
 /// message and not the 30- and 45-minute ones, which round to an hour in
 /// `forecast_hours`, and `step=0` does not keep a 15-minute one (#2053).
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_sub_hour_lead_is_not_rounded() {
     let session = open(&[FILTER2]);

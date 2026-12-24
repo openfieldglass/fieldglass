@@ -15,6 +15,12 @@
 //! rule in the format crates, and are tested there (`display.rs` and
 //! `reader.rs`).
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
 // Every test here reads a GRIB message, of either edition.
 #![cfg(any(feature = "grib1", feature = "grib2"))]
 
@@ -71,6 +77,7 @@ fn grib2_identification(info: &MessageInfo) -> (String, String, String) {
     }
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_discipline_the_table_does_not_name_keeps_its_code() {
     let cases = [
@@ -87,6 +94,7 @@ fn a_discipline_the_table_does_not_name_keeps_its_code() {
     }
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_production_status_the_table_does_not_name_keeps_its_code() {
     let cases = [
@@ -103,6 +111,7 @@ fn a_production_status_the_table_does_not_name_keeps_its_code() {
     }
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_data_type_the_table_does_not_name_keeps_its_code() {
     let cases = [
@@ -121,6 +130,7 @@ fn a_data_type_the_table_does_not_name_keeps_its_code() {
 
 /// C-12 keys the sub-center on the pair, and defines no missing-value code
 /// for it: 0 is the one value that means "none".
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grib2_sub_centre_the_table_does_not_name_keeps_its_code() {
     // Center 7 (NCEP), whose C-12 entries include 4.
@@ -139,6 +149,7 @@ fn a_grib2_sub_centre_the_table_does_not_name_keeps_its_code() {
 /// GRIB2's sub-center is two octets, and the whole of it is the code: a high
 /// byte the name dropped would read 0x0105 as 5. 65535 is not a missing value
 /// under C-12, so it keeps its number like any other code.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grib2_sub_centre_is_read_from_both_octets() {
     let cases = [
@@ -162,6 +173,7 @@ fn a_grib2_sub_centre_is_read_from_both_octets() {
     }
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_sub_centre_the_table_does_not_name_keeps_its_code() {
     // Center 85 (Toulouse): C-12 names 200 under it and not 105, the code the
@@ -186,6 +198,7 @@ fn a_grib1_sub_centre_the_table_does_not_name_keeps_its_code() {
 /// American spelling (#1684). The text is not a stable format, so a caller
 /// that asks which center or sub-center reads the numbers, which the message
 /// states as written.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn an_unnamed_center_and_sub_center_read_in_american_spelling_beside_their_codes() {
     // C-11 leaves 77 reserved in both editions, so it names nothing, and C-12
@@ -205,6 +218,7 @@ fn an_unnamed_center_and_sub_center_read_in_american_spelling_beside_their_codes
 
 /// The sub-center's number is the code as written: 0 for none, a named one,
 /// and both octets of GRIB2's two.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn the_sub_centre_code_is_the_number_the_message_writes() {
     for (code, want) in [(0u8, 0u16), (4, 4), (250, 250)] {

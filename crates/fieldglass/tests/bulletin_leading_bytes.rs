@@ -659,7 +659,9 @@ fn validate_grib2_refuses_what_open_refuses_for_no_container() {
         &GRIB2[..GRIB2.len() - 1],
     ]
     .concat();
-    for (bytes, at) in [(far, 20_000), (cut, 5)] {
+    // The far message is behind bytes that don't start like a bulletin and
+    // hold no section 0 in the window, so the reason says no more (#2384).
+    for (bytes, at, passed) in [(far, 20_000, false), (cut, 5, true)] {
         assert_eq!(detect_from_bytes(&bytes), Format::Unknown);
         let refusal = Session::open(bytes.clone()).expect_err("no container");
         assert!(
@@ -675,12 +677,16 @@ fn validate_grib2_refuses_what_open_refuses_for_no_container() {
         assert_eq!(first.action(), ReaderAction::Refused);
         assert_eq!(first.location().byte_offset, Some(0));
         assert_eq!(first.byte_length(), Some(at));
-        assert!(
-            first.message().contains(
-                "so a session refuses the file: the bytes match no container this build knows; "
-            ),
-            "{first:#?}"
-        );
+        let refused = "so a session refuses the file: the bytes match no container this build \
+                       knows";
+        if passed {
+            assert!(
+                first.message().contains(&format!("{refused}; ")),
+                "{first:#?}"
+            );
+        } else {
+            assert!(first.message().ends_with(refused), "{first:#?}");
+        }
         assert!(found[1..].iter().all(|f| f.rule() != RULE), "{found:#?}");
     }
     for bytes in [
@@ -772,7 +778,7 @@ fn many_section_0s_passed_over_are_counted_past_the_first_three() {
 fn open_and_validate_name_why_detection_found_no_container() {
     let heading = b"\x01\r\r\n685\r\r\nTTAA00 KWBC 090846\r\r\n";
     let not_framing = "the bytes are not bulletin framing as WMO-No. 386 gives it, and no GRIB or \
-                       BUFR section 0 in the first 16392 bytes was found to start a message \
+                       BUFR section 0 in the first 16 KiB was found to start a message \
                        that ends on `7777` where its length says";
     let cases: [(Vec<u8>, u64, String); 6] = [
         // A whole message whose section 0 starts ten bytes before the
@@ -782,7 +788,7 @@ fn open_and_validate_name_why_detection_found_no_container() {
             16_382,
             format!(
                 "{not_framing}; the search passed over a GRIB edition 2 section 0 at byte 16382 \
-                 whose length lies past the first 16392 bytes detection reads"
+                 whose length lies past the first 16 KiB detection reads"
             ),
         ),
         (
@@ -806,10 +812,12 @@ fn open_and_validate_name_why_detection_found_no_container() {
              which detection does not take, so it looks no further"
                 .to_string(),
         ),
+        // A message past the window, behind bytes that don't start like a
+        // bulletin: nothing to say but that no container matches (#2384).
         (
             [&vec![0u8; 20_000][..], GRIB2].concat(),
             20_000,
-            not_framing.to_string(),
+            String::new(),
         ),
         (
             [
@@ -834,7 +842,10 @@ fn open_and_validate_name_why_detection_found_no_container() {
     ];
     for (bytes, at, why) in cases {
         assert_eq!(detect_from_bytes(&bytes), Format::Unknown, "{why}");
-        let refused = format!("the bytes match no container this build knows; {why}");
+        let mut refused = "the bytes match no container this build knows".to_string();
+        if !why.is_empty() {
+            refused = format!("{refused}; {why}");
+        }
         for opened in [
             Session::open(bytes.clone()),
             Session::open_source(bytes.clone()),
@@ -885,4 +896,41 @@ fn one_stray_byte_is_named_in_the_singular() {
         "{}",
         found[0].message()
     );
+}
+
+/// A refusal explains bulletin framing only for bytes that start like a
+/// bulletin or hold a section 0 the search passed over, and names a classic
+/// NetCDF version no reader has (#2384).
+#[test]
+fn a_refusal_says_only_what_the_bytes_show() {
+    const REFUSED: &str = "the bytes match no container this build knows";
+    let cases: [(&[u8], &str); 5] = [
+        (b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", ""),
+        (b"PK\x07\x08\0\0\0\0", ""),
+        (b"abc", ""),
+        (
+            b"CDF\x03\0\0\0\0",
+            "; the `CDF` marker at byte 0 states version 3, which detection does not take: \
+             classic NetCDF versions are 1, 2 and 5",
+        ),
+        (
+            b"\x01\r\r\n685\r\r\nTTAA00 KWBC 090846\r\r\n\0\0\0",
+            "; the bytes from byte 31 on are not bulletin framing as WMO-No. 386 gives it, and \
+             no GRIB or BUFR section 0 in the first 16 KiB was found to start a message that \
+             ends on `7777` where its length says",
+        ),
+    ];
+    for (bytes, why) in cases {
+        for opened in [
+            Session::open(bytes.to_vec()),
+            Session::open_source(bytes.to_vec()),
+        ] {
+            let error = opened.expect_err("no container");
+            assert_eq!(error.code(), "unsupported_format");
+            assert_eq!(
+                error.to_string(),
+                format!("not a container this build can open: {REFUSED}{why}")
+            );
+        }
+    }
 }

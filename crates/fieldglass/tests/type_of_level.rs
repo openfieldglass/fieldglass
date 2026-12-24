@@ -6,6 +6,10 @@
 //! the published `fieldglass` crate leaves out: a unit test in `src/` that
 //! included them would not compile from the `.crate`.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(not(feature = "grib2"), allow(dead_code, unused_imports))]
+
 use fieldglass::{KeyCondition, MessageFilter, Session};
 
 const BASE1: &[u8] =
@@ -57,6 +61,7 @@ fn type_of_level(name: &str) -> MessageFilter {
 /// reads. The files are not byte for byte the same: for a GRIB1 center
 /// other than ECMWF, `grib_set` also drops the base's ECMWF local extension
 /// from section 1.
+#[cfg(feature = "grib2")]
 #[test]
 fn every_surface_type_is_named_as_eccodes_names_it() {
     let oracle: serde_json::Value = serde_json::from_str(ORACLE).expect("the oracle reads");

@@ -24,6 +24,10 @@
 //! Each case restamps the committed `j_consecutive_latlon.grib1` and reads it
 //! through [`Session::message`], the path every host takes.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2394).
+#![cfg_attr(not(feature = "grib1"), allow(dead_code, unused_imports))]
+
 use fieldglass::{MessageInfo, Session};
 
 const GRIB1: &[u8] =
@@ -92,6 +96,7 @@ fn the_release_test_plan_message_is_the_committed_fixture_restamped() {
     assert_eq!(b[36..], GRIB1[8 + 52..], "GDS, BDS and end section");
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn a_dwd_code_13_analysis_names_the_p1_and_p2_it_does_not_use() {
     // Message 14 of `grib1_time_ranges.grib1`. eccodes 2.34.1 reads it as
@@ -125,6 +130,7 @@ fn a_dwd_code_13_analysis_names_the_p1_and_p2_it_does_not_use() {
     );
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn an_analysis_names_the_p1_and_p2_it_does_not_use() {
     // WMO code 1, at any center, reads neither field.
@@ -144,6 +150,7 @@ fn an_analysis_names_the_p1_and_p2_it_does_not_use() {
     }
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn a_statistic_over_analyses_names_the_p1_it_does_not_use() {
     // 118, 123 and 124 read P2 as their step, and not P1.
@@ -170,6 +177,7 @@ fn a_statistic_over_analyses_names_the_p1_it_does_not_use() {
     }
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn a_forecast_names_the_p2_it_does_not_use() {
     // Code 0, and DWD's 11 and 14, read P1 and not P2.
@@ -197,6 +205,7 @@ fn a_forecast_names_the_p2_it_does_not_use() {
     );
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn codes_that_read_p1_and_p2_are_unchanged() {
     // Code 10 spends both octets on P1, and 113 reads P1 as the lead and P2
