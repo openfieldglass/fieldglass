@@ -214,7 +214,7 @@ suite("GeoTIFF in the editor (#1980)", function () {
       for (const band of [0, 1, 2]) {
         if (band > 0) {
           const from = opened.panel.sent.length;
-          await opened.panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: band }]);
+          await opened.panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: band }]);
           await opened.panel.waitSent(isType("gridReady"), from, `band ${band} drawn`);
         }
         const result = await probeCell(opened.panel, 10, 5, 64, 48);
@@ -360,7 +360,7 @@ suite("GeoTIFF in the editor (#1980)", function () {
     try {
       await panel.waitSent(isType("gridReady"), 0, "the first render");
       const from = panel.sent.length;
-      await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 2 }]);
+      await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 2 }]);
       const drawn = await panel.waitSent(isType("gridReady"), from, "band 2 drawn");
       // The view the page saved once it drew band 2, as VS Code keeps it.
       let saved: unknown;

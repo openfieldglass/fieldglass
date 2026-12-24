@@ -294,8 +294,48 @@ fn a_pressure_level_runs_down_without_saying_so() {
     assert!(vertical.log_pressure);
     assert_eq!(
         serde_json::to_value(vertical).expect("serializes"),
-        serde_json::json!({ "positive": "down", "logPressure": true })
+        serde_json::json!({ "positive": "down", "logPressure": true, "pascals": false })
     );
+}
+
+/// A coordinate that is an air pressure in pascals says so, for a host to show
+/// it in hectopascals; a stress in Pa does not, though both run down (#2422).
+/// The coordinates and `units` stay as the file states them.
+#[test]
+fn an_air_pressure_in_pascals_says_so() {
+    let axis = |attrs: &str| {
+        let f64s = |v: &[f64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+        let array = |shape: &str| {
+            format!(
+                r#"{{"zarr_format":2,"shape":{shape},"chunks":{shape},"dtype":"<f8","compressor":null,"fill_value":null,"order":"C","filters":null}}"#
+            )
+            .into_bytes()
+        };
+        let session = Session::open_store(fieldglass::MemoryObjects::from_iter(vec![
+            (".zgroup".to_string(), br#"{"zarr_format":2}"#.to_vec()),
+            ("level/.zarray".to_string(), array("[2]")),
+            (
+                "level/.zattrs".to_string(),
+                format!(r#"{{"_ARRAY_DIMENSIONS":["level"],{attrs}}}"#).into_bytes(),
+            ),
+            ("level/0".to_string(), f64s(&[100_000.0, 50_000.0])),
+            ("t/.zarray".to_string(), array("[2,2,2]")),
+            (
+                "t/.zattrs".to_string(),
+                br#"{"_ARRAY_DIMENSIONS":["level","y","x"],"units":"K"}"#.to_vec(),
+            ),
+            ("t/0.0.0".to_string(), f64s(&[1.0; 8])),
+        ]))
+        .expect("opens");
+        let t = variable(&session, "t");
+        session.axis_values(t, 0).expect("level")
+    };
+    let pressure = axis(r#""units":"Pa","standard_name":"air_pressure""#);
+    assert!(pressure.vertical.expect("vertical").pascals);
+    assert_eq!(pressure.units.as_deref(), Some("Pa"));
+    assert_eq!(pressure.coordinates, Some(vec![100_000.0, 50_000.0]));
+    let stress = axis(r#""units":"Pa","standard_name":"surface_downward_eastward_stress""#);
+    assert!(!stress.vertical.expect("units of pressure").pascals);
 }
 
 /// The calendar a time axis counts on, read from its coordinate array (#1033),

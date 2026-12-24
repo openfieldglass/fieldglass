@@ -124,7 +124,7 @@ async function setOp(panel: RealPanel, op: string): Promise<{ state: PageState; 
 /** Step Field B's stepper for `dim` to `index` and wait for the render. */
 async function stepFieldB(panel: RealPanel, dim: number, index: number): Promise<void> {
   const from = panel.sent.length;
-  await panel.drive([{ selector: `#compare-dims .slice-number[data-dim="${dim}"]`, value: index }]);
+  await panel.drive([{ selector: `#compare-dims .slice-slider[data-dim="${dim}"]`, value: index }]);
   await panel.waitSent(isType("gridReady"), from, "the render with Field B stepped");
 }
 
@@ -198,7 +198,7 @@ suite("Field B's picker shows only while Compare is on (#1715)", function () {
       ({ state, compare } = await setOp(panel, ""));
       assert.strictEqual(compare, undefined, "Compare off asks for no Field B");
       assertHidden(state, "Compare off again");
-      assert.strictEqual(state.steppers?.fieldB.find((s) => s.dim === dim)?.index, "1", "Field B's index is kept");
+      assert.strictEqual(state.steppers?.fieldB.find((s) => s.dim === dim)?.index, "2", "Field B's index is kept");
       assert.deepStrictEqual(sliceLayout(state), stepped, "turning Compare off moves nothing");
 
       ({ state, compare } = await setOp(panel, "a_minus_b"));
@@ -255,7 +255,7 @@ suite("Field B's picker shows only while Compare is on (#1715)", function () {
       ({ state } = await setOp(panel, ""));
       assertHidden(state, "300 px, Compare off");
       assertFits(state, "300 px, Compare off, stepped");
-      assert.strictEqual(state.steppers?.fieldB.find((s) => s.dim === dim)?.index, "1", "Field B's index is kept");
+      assert.strictEqual(state.steppers?.fieldB.find((s) => s.dim === dim)?.index, "2", "Field B's index is kept");
 
       ({ state, compare } = await setOp(panel, "a_minus_b"));
       assertShown(state, "300 px, Compare on again");

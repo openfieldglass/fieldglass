@@ -317,7 +317,7 @@ suite("Arrows from any u/v pair over any colored field (#1048)", function () {
     // Another step is other arrows: the wind turned round.
     const second = await driveArrows(
       panel,
-      [{ selector: '#slice-dims .slice-number[data-dim="0"]', value: 1 }],
+      [{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 1 }],
       "the arrows at step 1",
     );
     assert.strictEqual(second.request.slice?.sliceIndices?.[0], 1);

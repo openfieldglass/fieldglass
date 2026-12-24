@@ -6625,6 +6625,11 @@
           "description": "Whether a profile along it is drawn on the logarithm of its values:\nan atmospheric pressure. A sea pressure (`dbar`) runs down but is\ndrawn linear, like the depth it stands for.",
           "type": "boolean"
         },
+        "pascals": {
+          "default": false,
+          "description": "Whether this is an air pressure stated in pascals: the array has no\n`standard_name` and its `units` is `Pa`, or its `standard_name` is\n`air_pressure` and its `units` is `Pa`, `pascal` or `pascals`.\n`false` for any other `standard_name`, whatever the units. A host\nmay show such a coordinate in hectopascals. The coordinates and\n`units` beside it are as the file states them.\n\n[`crate::Session`] sets it from the array's attributes. Converting a\n`fieldglass_core::cf::VerticalAxis`, which carries none, gives\n`false`. An object written before 0.7.0 has no such key and reads\nas `false`.",
+          "type": "boolean"
+        },
         "positive": {
           "anyOf": [
             {
@@ -6639,7 +6644,8 @@
       },
       "required": [
         "positive",
-        "logPressure"
+        "logPressure",
+        "pascals"
       ],
       "type": "object"
     },

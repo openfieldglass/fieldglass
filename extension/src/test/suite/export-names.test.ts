@@ -168,7 +168,7 @@ const drawn = (m: Msg) => m && m.type === "gridReady";
 /** Step the panel's time stepper to `index` and wait for that render. */
 async function stepTime(panel: RealPanel, index: number): Promise<Msg> {
   const from = panel.sent.length;
-  await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: index }]);
+  await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: index }]);
   return panel.waitSent(drawn, from, `the render at time ${index}`);
 }
 
@@ -183,22 +183,23 @@ suite("Export names, folders and buttons (#1039, #1112)", function () {
 
     const daily = { kind: "variable" as const, name: "ncep_air_daily_2024.nc" };
     const air = { index: 0, parameter: "air" };
-    const day = { name: "time", index: 14, coordinate: "2024-01-15" };
+    const day = { name: "time", index: 14, length: 20, coordinate: "2024-01-15" };
     assert.strictEqual(composeExportName(air, daily, "csv", [day]), "ncep_air_daily_2024_air_time-2024-01-15.csv");
     assert.strictEqual(composeExportName(air, daily, "png", [day]), "ncep_air_daily_2024_air_time-2024-01-15.png");
     // A 2-D variable holds nothing, and keeps its name.
     assert.strictEqual(composeExportName(air, daily, "png"), "ncep_air_daily_2024_air.png");
 
     const levels = { kind: "variable" as const, name: "ncep_air_levels_ltm.nc" };
-    const level = { name: "level", index: 5, coordinate: "500 millibar" };
+    const level = { name: "level", index: 5, length: 20, coordinate: "500 millibar" };
     assert.strictEqual(
-      composeExportName(air, levels, "png", [{ name: "time", index: 0, coordinate: "0000-12-30" }, level]),
+      composeExportName(air, levels, "png", [{ name: "time", index: 0, length: 20, coordinate: "0000-12-30" }, level]),
       "ncep_air_levels_ltm_air_time-0000-12-30_level-500-millibar.png",
     );
-    // An axis with no coordinates is named by its index.
+    // An axis with no coordinates is named by its index, from 0 as saved views
+    // count it (#2422).
     assert.strictEqual(
       composeExportName({ index: 0, parameter: "k" }, { kind: "variable", name: "k.zarr" }, "png", [
-        { name: "phony_dim_0", index: 3, coordinate: null },
+        { name: "phony_dim_0", index: 3, length: 20, coordinate: null },
       ]),
       "k_k_phony_dim_0-index-3.png",
     );
@@ -207,15 +208,15 @@ suite("Export names, folders and buttons (#1039, #1112)", function () {
   test("a slice's name is a valid file name everywhere, and keeps a negative value's sign", () => {
     const src = { kind: "variable" as const, name: "f.nc" };
     const v = { index: 0, parameter: "v" };
-    const six = composeExportName(v, src, "png", [{ name: "time", index: 1, coordinate: "2020-01-01 06:00" }]);
+    const six = composeExportName(v, src, "png", [{ name: "time", index: 1, length: 20, coordinate: "2020-01-01 06:00" }]);
     assert.strictEqual(six, "f_v_time-2020-01-01-0600.png");
-    const deep = composeExportName(v, src, "csv", [{ name: "depth", index: 2, coordinate: "−5.5 m" }]);
-    const high = composeExportName(v, src, "csv", [{ name: "depth", index: 3, coordinate: "5.5 m" }]);
+    const deep = composeExportName(v, src, "csv", [{ name: "depth", index: 2, length: 20, coordinate: "−5.5 m" }]);
+    const high = composeExportName(v, src, "csv", [{ name: "depth", index: 3, length: 20, coordinate: "5.5 m" }]);
     assert.strictEqual(deep, "f_v_depth-minus5.5-m.csv");
     assert.notStrictEqual(deep, high, "−5.5 and 5.5 are two names");
     // A time whose reference cannot be read keeps its count first.
     const count = composeExportName(v, src, "png", [
-      { name: "time", index: 0, coordinate: "1963872 hours since the flood of 1800/01/01 12:00" },
+      { name: "time", index: 0, length: 20, coordinate: "1963872 hours since the flood of 1800/01/01 12:00" },
     ]);
     for (const name of [six, deep, high, count]) {
       assert.ok(!UNSAFE.test(name), `no reserved character in ${name}`);
@@ -238,7 +239,7 @@ suite("Export names, folders and buttons (#1039, #1112)", function () {
     assert.ok(three.startsWith("gfs.t00z.pgrb2.0p25.f000"), `the stem stays whole: ${three}`);
     // The slice is kept the same way.
     const slice = composeExportName({ index: 1, parameter: parameter.repeat(2) }, { kind: "variable", name: "a.nc" }, "csv", [
-      { name: "level", index: 5, coordinate: "500 millibar" },
+      { name: "level", index: 5, length: 20, coordinate: "500 millibar" },
     ]);
     assert.match(slice, /_level-500-millibar\.csv$/, slice);
     assert.ok(slice.length <= 100, `capped: ${slice}`);
@@ -366,9 +367,9 @@ suite("Export names, folders and buttons (#1039, #1112)", function () {
     const src = { kind: "variable" as const, name: "a_rather_long_ensemble_forecast_archive_name.nc" };
     const v = { index: 0, parameter: "air_temperature_at_isobaric_levels" };
     const tail = (member: number) => [
-      { name: "time", index: 4, coordinate: "1963872 hours since the flood of 1800/01/01 12:00" },
-      { name: "level", index: 5, coordinate: "500 millibar" },
-      { name: "ensemble_member", index: member, coordinate: null },
+      { name: "time", index: 4, length: 20, coordinate: "1963872 hours since the flood of 1800/01/01 12:00" },
+      { name: "level", index: 5, length: 20, coordinate: "500 millibar" },
+      { name: "ensemble_member", index: member, length: 20, coordinate: null },
     ];
     const twelve = composeExportName(v, src, "png", tail(12));
     const thirteen = composeExportName(v, src, "png", tail(13));
@@ -383,11 +384,11 @@ suite("Export names, folders and buttons (#1039, #1112)", function () {
     const src = { kind: "variable" as const, name: "f.nc" };
     const v = { index: 0, parameter: "v" };
     const long = "number_of_layers_in_vertical_profile_of_the_retrieval";
-    const indexed = composeExportName(v, src, "csv", [{ name: long, index: 3, coordinate: null }]);
+    const indexed = composeExportName(v, src, "csv", [{ name: long, index: 3, length: 20, coordinate: null }]);
     assert.match(indexed, /-index-3\.csv$/, indexed);
     const part = indexed.slice("f_v_".length, -".csv".length);
     assert.ok(part.length <= 40, `the slice part is capped: ${part}`);
-    const valued = composeExportName(v, src, "csv", [{ name: long, index: 3, coordinate: "1013.25 hectopascal" }]);
+    const valued = composeExportName(v, src, "csv", [{ name: long, index: 3, length: 20, coordinate: "1013.25 hectopascal" }]);
     assert.match(valued, /-1013\.25(-|\.csv$)/, valued);
   });
 

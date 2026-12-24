@@ -2843,10 +2843,10 @@ fn array_text(source: &dyn ArraySource, array: &str, name: &str) -> Option<Strin
 /// and [`Line::coordinate_vertical`].
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn array_vertical(source: &dyn ArraySource, array: &str) -> Option<crate::api::Vertical> {
-    source
-        .array(array)
-        .and_then(fieldglass_core::cf::vertical_axis)
-        .map(Into::into)
+    let array = source.array(array)?;
+    let mut vertical = crate::api::Vertical::from(fieldglass_core::cf::vertical_axis(array)?);
+    vertical.pascals = fieldglass_core::cf::is_pressure_in_pascals(array);
+    Some(vertical)
 }
 
 /// The attributes that can say which horizontal axis a coordinate is, ahead
@@ -7413,7 +7413,9 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 /// level`. Every other level
 /// reads as the message panel's heading words it, the value then the level
 /// type, and a surface that names a place reads as its name. A GRIB2 layer
-/// is its first surface `to` its second. A pressure reads in hectopascals,
+/// is its first surface `to` its second, except a layer between two pressure
+/// differences from the ground (type 108, GRIB1 type 116), which reads
+/// `90–0 hPa above ground`. A pressure reads in hectopascals,
 /// whatever unit the message states it in.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
@@ -7440,11 +7442,19 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
             // hectopascals where Code Table 3 says so at the message's
             // center: 210 at every center but NCEP, which gives it another
             // meaning, and 126 at NCEP (#2354).
-            let in_pascals = level_type.is_some_and(|t| t.starts_with("(hPa) "));
+            let stated_in_hpa = level_type.is_some_and(|t| t.starts_with("(hPa) "));
             match (kind, value, level) {
                 (100, Some(v), _) => format!("{v} hPa"),
-                (210 | 126, Some(_), Some(level)) if in_pascals => format!("{level} hPa"),
+                (210 | 126, Some(_), Some(level)) if stated_in_hpa => format!("{level} hPa"),
                 (105, Some(v), _) => format!("{v} m above ground"),
+                // A pressure difference from the ground: one level (115), or
+                // a layer (116), written as wgrib2 writes it, in hPa.
+                // `value` is `None` for a level coded missing, which reads as
+                // its type below.
+                (115, Some(_), Some(level)) => format!("{level} hPa above ground"),
+                (116, Some(_), Some(level)) => {
+                    format!("{} hPa above ground", level.replace(" – ", "–"))
+                }
                 (103, Some(v), _) => format!("{v} m above sea level"),
                 _ => match (level, level_type) {
                     (Some(level), Some(kind)) => format!("{level} {kind}"),
@@ -7456,6 +7466,16 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
         }
         #[cfg(feature = "grib2")]
         LevelCodes::Grib2(first, second) => {
+            // A layer between two pressure differences from the ground, as
+            // wgrib2 writes it: `90–0 hPa above ground`.
+            if let ((108, Some((top, ts))), Some((108, Some((bottom, bs))))) = (*first, *second) {
+                use fieldglass_grib2::scaled_value_text as decimal;
+                return format!(
+                    "{}–{} hPa above ground",
+                    decimal(top, ts + 2),
+                    decimal(bottom, bs + 2)
+                );
+            }
             let first = surface_label(*first);
             match second {
                 Some(second) => format!("{first} to {}", surface_label(*second)),

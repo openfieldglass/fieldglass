@@ -1420,19 +1420,27 @@ export function formatCoordinate(
 }
 
 /** One dimension a slice holds still, as {@link composeSliceNote} takes it:
- *  its name, the index held, and the coordinate there as
- *  {@link formatCoordinate} writes it, `null` for an axis with no
+ *  its name, the index held, how many the dimension has, and the coordinate
+ *  there as {@link formatCoordinate} writes it, `null` for an axis with no
  *  coordinates. */
 export interface SliceNotePart {
   name: string;
   index: number;
+  length: number;
   coordinate: string | null;
+}
+
+/** Where `index` stands along a dimension of length `len`, counted from 1 as
+ *  a GRIB slider says it, `(2 of 5)` (#2422). The hint beside a stepper, and
+ *  the slice note for an axis with no coordinates. */
+export function slicePlace(index: number, len: number): string {
+  return len <= 1 ? "(only slice)" : "(" + (index + 1) + " of " + len + ")";
 }
 
 /** The slice a map shows, for the panel subtitle and so the exported PNG
  *  (#1041): each held dimension by name and coordinate, `time 2024-01-15 ·
- *  level 500 millibar`, or by its index where the file gives the axis no
- *  coordinates, `phony_dim_0 index 3`. A Compare map adds where Field B
+ *  level 500 millibar`, or by its {@link slicePlace} where the file gives the
+ *  axis no coordinates, `phony_dim_0 (4 of 5)`. A Compare map adds where Field B
  *  differs from it, `Field B at level 850 millibar`. Empty when nothing is
  *  held. */
 export function composeSliceNote(
@@ -1451,7 +1459,7 @@ export function sliceNoteParts(
   parts: ReadonlyArray<SliceNotePart>,
   partsB: ReadonlyArray<SliceNotePart> | null,
 ): { held: string[]; fieldB: string | null } {
-  const one = (p: SliceNotePart) => p.name + " " + (p.coordinate !== null ? p.coordinate : "index " + p.index);
+  const one = (p: SliceNotePart) => p.name + " " + (p.coordinate !== null ? p.coordinate : slicePlace(p.index, p.length));
   let fieldB: string | null = null;
   if (partsB) {
     const differ = partsB.filter((b, i) => {
@@ -1482,7 +1490,7 @@ export function composeBreadcrumb(
 
 /** The dimensions a slice holds still, as {@link composeSliceNote} and the
  *  export name ({@link composeExportName}) state them: every dimension but
- *  the two image axes, by `dims` name, at its index in `sliceIndices`, with
+ *  the two image axes, by its name in `dims`, at its index in `sliceIndices`, with
  *  the coordinate there as {@link formatCoordinate} writes it, or `null` where
  *  the axis has none. `axisOf(dim)` gives an axis's values, `null` for none,
  *  or `undefined` while they are not yet known, which makes the answer `null`
@@ -1495,7 +1503,7 @@ export function composeBreadcrumb(
  *  date at an end reads as numbers, as its ticks do ({@link datedAxis},
  *  #1593). */
 export function heldSliceParts(
-  dims: ReadonlyArray<string>,
+  dims: ReadonlyArray<{ name: string; length: number }>,
   slice: { yDim: number; xDim: number; sliceIndices: ReadonlyArray<number> },
   axisOf: (
     dim: number,
@@ -1504,7 +1512,7 @@ export function heldSliceParts(
 ): SliceNotePart[] | null {
   const out: SliceNotePart[] = [];
   let known = true;
-  dims.forEach((name, i) => {
+  dims.forEach(({ name, length }, i) => {
     if (i === slice.yDim || i === slice.xDim) return;
     const axis = axisOf(i);
     if (axis === undefined) known = false;
@@ -1515,7 +1523,7 @@ export function heldSliceParts(
     const dated = datedAxis(axis);
     const decimals = axis && axis.coordinates ? decimalsOf(axis.coordinates, dated ? axis.units : null, axis.calendar) : 0;
     const text = axis && value !== undefined ? formatCoordinate(value, axis.units, decimals, axis.calendar, dated) : "";
-    out.push({ name: name, index: index, coordinate: text || null });
+    out.push({ name: name, index: index, length: length, coordinate: text || null });
   });
   return known ? out : null;
 }
