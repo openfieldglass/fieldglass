@@ -23,7 +23,8 @@ come from Callgrind and move a little with the toolchain, so they get a relative
 tolerance, with an absolute floor for small operations (see
 `INSTRUCTION_FLOOR`). wasm memory grows in 64 KiB pages and is exact for one build; it gets
 one page either way, so a rustc bump that nudges the allocator across a page
-boundary is not mistaken for a regression.
+boundary is not mistaken for a regression. The rows named in
+`WASM_PAGE_ALLOWANCE` get more, in both wasm columns, for the reason given there.
 
 **Bounds are reported, not gated.** Every scenario's bound is evaluated and its
 gap printed. The bounds section of the doc is derived from the doc's own table
@@ -65,6 +66,14 @@ INSTRUCTION_TOLERANCE = 0.02
 # Relative tolerance alone would fail rows of ~100k instructions on that.
 INSTRUCTION_FLOOR = 40_000
 WASM_PAGE = 65536
+# Pages of wasm memory, either way, for the rows that get more than one (#2390).
+# These two shift by 2 to 3 pages whenever an unrelated change moves the
+# allocator's layout (#2319, #2320 and #2330 each re-recorded them). Peak heap is
+# still exact on them, so real growth there is caught by the native count.
+WASM_PAGE_ALLOWANCE = {
+    "netcdf4-zlib-span-D/scrub": 4,
+    "netcdf4-zlib-span-S/scrub": 4,
+}
 
 # (key, heading, tier). The order is the table's.
 COLUMNS = [
@@ -256,7 +265,7 @@ def compare(
             if tier == "instructions":
                 ok = abs(got - want) <= max(instruction_tolerance * want, INSTRUCTION_FLOOR)
             elif tier == "wasm":
-                ok = abs(got - want) <= WASM_PAGE
+                ok = abs(got - want) <= WASM_PAGE_ALLOWANCE.get(scenario, 1) * WASM_PAGE
             else:
                 ok = got == want
             if not ok:
