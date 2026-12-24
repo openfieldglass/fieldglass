@@ -195,6 +195,16 @@ pub(crate) fn stated_edition(
     fill_edition(document, edition).then(|| crate::rules::no_zarr_format(&key(), edition))
 }
 
+/// The edition an array document's key fixes, and its file name. `None` for
+/// a key under any other name.
+fn key_edition(key: &str) -> Option<(u8, &'static str)> {
+    match key.rsplit('/').next().unwrap_or(key) {
+        ".zarray" => Some((2, ".zarray")),
+        "zarr.json" => Some((3, "zarr.json")),
+        _ => None,
+    }
+}
+
 /// Give `document` a `zarr_format` of `edition` when it is an object that
 /// states none, and say whether it did.
 fn fill_edition(document: &mut Value, edition: u8) -> bool {
@@ -236,22 +246,37 @@ impl ArrayMetadata {
         json: &str,
     ) -> Result<(Self, Vec<fieldglass_core::Finding>), FieldglassError> {
         let mut doc = document(json)?;
-        let (edition, file) = match key.rsplit('/').next().unwrap_or(key) {
-            ".zarray" => (2, ".zarray"),
-            "zarr.json" => (3, "zarr.json"),
+        let Some((edition, file)) = key_edition(key) else {
             // Only a group's document is stored under this name.
-            ".zgroup" => {
+            if key.rsplit('/').next() == Some(".zgroup") {
                 return Err(FieldglassError::WrongLayout(
                     "this .zgroup describes a group, not an array".to_string(),
                 ));
             }
-            _ => return Ok((Self::from_stated(&doc)?, Vec::new())),
+            return Ok((Self::from_stated(&doc)?, Vec::new()));
         };
         let repaired = stated_edition(&mut doc, edition, || key.to_string());
         Ok((
             Self::from_document(&doc, edition, file)?,
             repaired.into_iter().collect(),
         ))
+    }
+
+    /// The repairs [`parse_stored`](Self::parse_stored) makes to the
+    /// document stored under `key` before it accepts or refuses it. Its
+    /// error carries none of them, so a caller that lists repairs reads them
+    /// here for a document it refused (#2380).
+    ///
+    /// For a document `parse_stored` accepts, these are the findings it
+    /// returns. Empty for text that is not JSON, and for a key that ends in
+    /// neither `.zarray` nor `zarr.json`.
+    pub fn stored_repairs(key: &str, json: &str) -> Vec<fieldglass_core::Finding> {
+        let (Ok(mut doc), Some((edition, _))) = (document(json), key_edition(key)) else {
+            return Vec::new();
+        };
+        stated_edition(&mut doc, edition, || key.to_string())
+            .into_iter()
+            .collect()
     }
 
     /// Read either edition, deciding from the document's own `zarr_format`.

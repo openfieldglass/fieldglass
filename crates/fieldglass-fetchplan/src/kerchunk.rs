@@ -35,7 +35,7 @@
 //! have produced.
 
 use fieldglass_core::quoted;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
@@ -95,6 +95,8 @@ enum Entry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KerchunkRefs {
     entries: BTreeMap<String, Entry>,
+    /// Array documents' names that sit under an array, so name none.
+    under_arrays: BTreeSet<String>,
 }
 
 impl KerchunkRefs {
@@ -165,7 +167,74 @@ impl KerchunkRefs {
         for (key, value) in &refs {
             entries.insert(key.clone(), entry(key, value, &templates)?);
         }
-        Ok(Self { entries })
+        let mut refs = Self {
+            entries,
+            under_arrays: BTreeSet::new(),
+        };
+        refs.under_arrays = refs.names_under_arrays();
+        Ok(refs)
+    }
+
+    /// The names of array documents that sit under an array. An array has no
+    /// children, so a walk of the store never reaches them (#2380). None for
+    /// a store with no root, which cannot be walked, or with consolidated
+    /// metadata, where the walk does not descend.
+    fn names_under_arrays(&self) -> BTreeSet<String> {
+        let mut under = BTreeSet::new();
+        let Some(edition) = self.root_edition() else {
+            return under;
+        };
+        if self.consolidated(edition) {
+            return under;
+        }
+        // In path order, so everything under a name directly follows it.
+        let mut names: Vec<&str> = self.entries.keys().filter_map(|k| array_name(k)).collect();
+        names.sort_unstable_by(|a, b| a.split('/').cmp(b.split('/')));
+        names.dedup();
+        let mut array: Option<&str> = None;
+        for (i, name) in names.iter().enumerate() {
+            if array.is_some_and(|array| is_under(name, array)) {
+                under.insert((*name).to_string());
+            } else if names.get(i + 1).is_some_and(|next| is_under(next, name))
+                && self.is_array(name, edition)
+            {
+                // Asked only of a name with something under it, so a store
+                // that nests nothing parses no document here.
+                array = Some(name);
+            }
+        }
+        under
+    }
+
+    /// Whether the store's consolidated metadata says which nodes it has: a
+    /// v2 `.zmetadata`, or a v3 root's `consolidated_metadata`, which is left
+    /// unread on a group refused for its `zarr_format`.
+    fn consolidated(&self, edition: u8) -> bool {
+        if edition == 2 {
+            return self.entries.contains_key(".zmetadata");
+        }
+        self.json(V3_METADATA).is_some_and(|root| {
+            let read = root["node_type"] == "array"
+                || root
+                    .get("zarr_format")
+                    .is_none_or(|v| v.as_f64() == Some(3.0));
+            read && root["consolidated_metadata"]["metadata"].is_object()
+        })
+    }
+
+    /// Whether a walk of a store of `edition` reads the node `name` as an
+    /// array: it has a `.zarray`, or a `zarr.json` of `node_type` `array`.
+    fn is_array(&self, name: &str, edition: u8) -> bool {
+        if edition == 2 {
+            return self.entries.contains_key(&join(name, V2_ARRAY_METADATA));
+        }
+        self.json(&join(name, V3_METADATA))
+            .is_some_and(|node| node["node_type"] == "array")
+    }
+
+    /// An inline entry read as JSON.
+    fn json(&self, key: &str) -> Option<Value> {
+        serde_json::from_slice(self.inline(key)?).ok()
     }
 
     /// Every key the document declares, in sorted order.
@@ -235,6 +304,7 @@ impl KerchunkRefs {
     /// An array is a key ending in `.zarray` or `zarr.json`; the name is what
     /// precedes it. The root array of a store — metadata at `.zarray` with no
     /// prefix — comes back as the empty string, which is the name it has.
+    /// A name under an array is left out, as [`array`](Self::array) says.
     pub fn arrays(&self) -> Vec<String> {
         let mut out: Vec<String> = self
             .entries
@@ -264,6 +334,12 @@ impl KerchunkRefs {
     /// as that edition, and [`findings`](Self::findings) lists the repair.
     /// One that states the other edition, or a v3 array that states no
     /// `node_type`, is refused, and not among [`arrays`](Self::arrays).
+    ///
+    /// An array has no children, so under a root document, a name below one
+    /// that holds an array is [`FetchPlanError::NoSuchArray`], as a walk of
+    /// the store does not reach it (#2380). With consolidated metadata
+    /// (`.zmetadata`, or `consolidated_metadata` in the root `zarr.json`),
+    /// which says which nodes there are, no name is left out this way.
     pub fn array(&self, name: &str) -> Result<ArrayMetadata, FetchPlanError> {
         self.array_read(name).map(|(meta, _)| meta)
     }
@@ -305,6 +381,9 @@ impl KerchunkRefs {
     /// [`array`](Self::array)): its key, and what
     /// [`ArrayMetadata::parse_stored`] made of it. `None` when there is none.
     fn stored(&self, name: &str) -> Result<Option<Stored>, FetchPlanError> {
+        if self.under_arrays.contains(name) {
+            return Ok(None);
+        }
         let documents: &[&str] = match self.root_edition() {
             Some(3) => &[V3_METADATA],
             Some(_) => &[V2_ARRAY_METADATA],
@@ -335,11 +414,12 @@ impl KerchunkRefs {
 
     /// What [`array`](Self::array) found in the array documents of this
     /// reference document, each with the rule it broke (ADR-0022), in the
-    /// order of the arrays' names: an array document that states no
-    /// `zarr_format`, read as the edition its key fixes (repaired), and
-    /// one refused for a rule its refusal names, such as a v3 array with
-    /// no `node_type` (ignored: not read as an array). Each names its key
-    /// as its `object`. Worked out on each call by reading every array's
+    /// order of the arrays' names: a `.zarray` or `zarr.json` that states no
+    /// `zarr_format`, read as the edition its key fixes (repaired), whether
+    /// the document is then accepted or refused (a group's `zarr.json` is
+    /// refused as an array); and one refused for a rule its refusal names,
+    /// such as a v3 array with no `node_type` (ignored: not read as an
+    /// array). Each names its key as its `object`. Worked out on each call by reading every array's
     /// document again, so a caller that wants them more than once keeps
     /// the list. Empty when none needed a repair. At most
     /// [`fieldglass_core::FINDINGS_PER_RULE`] of each rule are listed, the
@@ -359,6 +439,10 @@ impl KerchunkRefs {
             match self.stored(name) {
                 Ok(Some((_, Ok((_, repairs))))) => found.extend(repairs),
                 Ok(Some((key, Err(e)))) => {
+                    // A refusal does not hide a repair made before it.
+                    if let Some(Ok(text)) = self.inline(&key).map(std::str::from_utf8) {
+                        found.extend(ArrayMetadata::stored_repairs(&key, text));
+                    }
                     if let Some(rule) = e.rule() {
                         found.push(
                             fieldglass_core::Finding::new(
@@ -506,6 +590,15 @@ fn join(name: &str, key: &str) -> String {
     } else {
         format!("{name}/{key}")
     }
+}
+
+/// Whether the node `name` is below `parent` in the hierarchy.
+fn is_under(name: &str, parent: &str) -> bool {
+    if parent.is_empty() {
+        return !name.is_empty();
+    }
+    name.strip_prefix(parent)
+        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// An array document's key, and what [`ArrayMetadata::parse_stored`] made
@@ -937,12 +1030,14 @@ mod tests {
 
     /// A chunk of a nested array belongs to that array and not to the group
     /// above it, which is itself an array here; and the unnamed root owns only
-    /// what no named array does.
+    /// what no named array does. Only consolidated metadata lists an array
+    /// under an array (#2380), so the document has a `.zmetadata`.
     #[test]
     fn a_chunk_belongs_to_the_longest_array_name_it_sits_under() {
         let one = r#"{\"zarr_format\":2,\"shape\":[2],\"chunks\":[1],\"dtype\":\"<f4\"}"#;
         let doc = format!(
             r#"{{"version": 1, "refs": {{
+                ".zmetadata": "{{}}",
                 ".zarray": "{one}", "g/.zarray": "{one}", "g/t/.zarray": "{one}",
                 "0": ["s3://b/o", 0, 4], "g/1": ["s3://b/o", 4, 4], "g/t/0": ["s3://b/o", 8, 4]
             }}}}"#

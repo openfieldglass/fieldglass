@@ -2550,6 +2550,10 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `backslash_names_are_read_with_slashes` (`crates/fieldglass-zarr/src/zip.rs`)
   and the re-recorded `zarr/` conformance cases and `schema/rules.json`
   cover it.
+- **#2380, `KerchunkRefs` agrees with the store walk.** Rust API only, on
+  malformed reference documents. `both_readers_agree_on_each_arrays_document`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) reads each
+  case through both.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale

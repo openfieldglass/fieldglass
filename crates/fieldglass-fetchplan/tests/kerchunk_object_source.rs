@@ -19,7 +19,7 @@
 
 use fieldglass_core::bytes::{ByteRange, ObjectSource};
 use fieldglass_core::testing::{OneRange, Recording};
-use fieldglass_fetchplan::{KerchunkObjects, KerchunkRefs};
+use fieldglass_fetchplan::{FetchPlanError, KerchunkObjects, KerchunkRefs};
 use fieldglass_zarr::{ArraySource, ZarrStore};
 
 const URL: &str = "s3://example-bucket/temp.bin";
@@ -246,10 +246,9 @@ fn as_refs(refs: &KerchunkRefs, names: &[&str]) -> Reading {
         .collect();
     let refused = names
         .iter()
-        .filter_map(|name| {
-            refs.array(name)
-                .err()
-                .map(|e| ((*name).to_string(), e.to_string()))
+        .filter_map(|name| match refs.array(name) {
+            Ok(_) | Err(FetchPlanError::NoSuchArray { .. }) => None,
+            Err(e) => Some(((*name).to_string(), e.to_string())),
         })
         .collect();
     let findings = refs
@@ -313,7 +312,9 @@ fn as_store(refs: KerchunkRefs) -> Reading {
 /// an array's document by the root's edition, `zarr.json` under a v3 root
 /// and `.zarray` under a v2 one, and hold it to that edition. A document
 /// at odds with its file name, or a v3 array that states no `node_type`,
-/// is refused by both with the same words.
+/// is refused by both with the same words. A repair made to a document that
+/// is then refused is a finding of both, and nothing under an array is an
+/// array to either, unless consolidated metadata lists it (#2380).
 #[test]
 fn both_readers_agree_on_each_arrays_document() {
     let no_node_type = V3_ARRAY.replace(r#""node_type":"array","#, "");
@@ -367,6 +368,140 @@ fn both_readers_agree_on_each_arrays_document() {
         "t/zarr.json".to_string(),
     )];
     assert_eq!((&refs.findings, &store.findings), (&finding, &finding));
+
+    // The same array stating no `zarr_format` either: the repair made before
+    // the refusal is still a finding, ahead of the refusal's (#2380).
+    let repair = |object: &str| ("zarr.metadata.zarr-format".to_string(), object.to_string());
+    let neither = no_node_type.replace(r#""zarr_format":3,"#, "");
+    let (refs, store) = both(&[V3_ROOT, ("t/zarr.json", &neither)]);
+    let findings = vec![repair("t/zarr.json"), finding[0].clone()];
+    assert_eq!((&refs.findings, &store.findings), (&findings, &findings));
+
+    // Likewise for a refusal that cites no rule, under either edition, and
+    // for a group's document, which is no array to either reader.
+    let shapeless = |array: &str| {
+        array
+            .replace(r#""shape":[4]"#, r#""shape":"four""#)
+            .replace(r#""zarr_format":2,"#, "")
+            .replace(r#""zarr_format":3,"#, "")
+    };
+    for (root, key, document) in [
+        (V2_ROOT, "t/.zarray", shapeless(V2_ARRAY)),
+        (V3_ROOT, "t/zarr.json", shapeless(V3_ARRAY)),
+        (
+            V3_ROOT,
+            "t/zarr.json",
+            r#"{"node_type":"group"}"#.to_string(),
+        ),
+    ] {
+        let (refs, store) = both(&[root, (key, &document)]);
+        assert!(
+            refs.arrays.is_empty() && store.arrays.is_empty(),
+            "{refs:?} {store:?}"
+        );
+        let findings = vec![repair(key)];
+        assert_eq!(
+            (&refs.findings, &store.findings),
+            (&findings, &findings),
+            "{document}"
+        );
+    }
+
+    // A root array has no children: a `t` under it is not an array, and its
+    // document is not read, so it is no finding and no refusal (#2380).
+    let child_v2 = V2_ARRAY.replace(r#""zarr_format":2,"#, "");
+    let child_v3 = V3_ARRAY.replace(r#""zarr_format":3,"#, "");
+    let root_only = |format| vec![(String::new(), format)];
+    for (documents, format) in [
+        ([(".zarray", V2_ARRAY), ("t/.zarray", child_v2.as_str())], 2),
+        ([("zarr.json", V3_ARRAY), ("t/zarr.json", &child_v3)], 3),
+    ] {
+        let refs = inline_refs(&documents);
+        assert!(matches!(
+            refs.array("t"),
+            Err(FetchPlanError::NoSuchArray { .. })
+        ));
+        let (refs, store) = both(&documents);
+        assert_eq!(refs, store);
+        assert_eq!(refs.arrays, root_only(format));
+        assert!(refs.findings.is_empty(), "{refs:?}");
+    }
+
+    // Nor has any other array, at any depth. `t-u` only shares a prefix.
+    let (refs, store) = both(&[
+        V2_ROOT,
+        ("t/.zarray", V2_ARRAY),
+        ("t-u/.zarray", V2_ARRAY),
+        ("t/u/.zarray", V2_ARRAY),
+        ("t/v/w/.zarray", V2_ARRAY),
+    ]);
+    assert_eq!(refs, store);
+    let names: Vec<&str> = refs.arrays.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["t", "t-u"]);
+
+    // A v3 node that is not typed as an array is a group, and has children.
+    let (refs, store) = both(&[
+        V3_ROOT,
+        ("t/zarr.json", &no_node_type),
+        ("t/u/zarr.json", V3_ARRAY),
+    ]);
+    assert_eq!(refs.arrays, [("t/u".to_string(), 3)]);
+    assert_eq!(store.arrays, refs.arrays);
+
+    // Nor is a v2 node with only a `zarr.json`, which v2 does not read.
+    let (refs, store) = both(&[
+        V2_ROOT,
+        ("t/zarr.json", V3_ARRAY),
+        ("t/u/.zarray", V2_ARRAY),
+    ]);
+    assert_eq!(refs.arrays, [("t/u".to_string(), 2)]);
+    assert_eq!(store.arrays, refs.arrays);
+
+    // Consolidated metadata says which nodes there are, so what it lists
+    // under an array stays listed by both.
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zarray":{V2_ARRAY},"t/.zarray":{V2_ARRAY}}}}}"#
+    );
+    let (refs, store) = both(&[
+        (".zmetadata", &zmetadata),
+        (".zarray", V2_ARRAY),
+        ("t/.zarray", V2_ARRAY),
+    ]);
+    assert_eq!(refs, store);
+    assert_eq!(refs.arrays.len(), 2);
+    let consolidated = format!(
+        r#"{{"consolidated_metadata":{{"kind":"inline","must_understand":false,"metadata":{{"t":{V3_ARRAY}}}}},{}"#,
+        &V3_ARRAY[1..]
+    );
+    let (refs, store) = both(&[("zarr.json", &consolidated), ("t/zarr.json", V3_ARRAY)]);
+    assert_eq!(refs, store);
+    assert_eq!(refs.arrays.len(), 2);
+    // So it does from a group that states no `zarr_format`, and from a root
+    // array refused for its version.
+    let metadata =
+        format!(r#""consolidated_metadata":{{"metadata":{{"t":{V3_ARRAY},"t/u":{V3_ARRAY}}}}}"#);
+    let group = format!(r#"{{"node_type":"group",{metadata}}}"#);
+    let array = format!(r#"{{"zarr_format":4,"node_type":"array",{metadata}}}"#);
+    for root in [&group, &array] {
+        let (refs, store) = both(&[
+            ("zarr.json", root),
+            ("t/zarr.json", V3_ARRAY),
+            ("t/u/zarr.json", V3_ARRAY),
+        ]);
+        assert_eq!(refs.arrays.len(), 2, "{root}");
+        assert_eq!(refs.arrays, store.arrays, "{root}");
+    }
+    // A root group refused for its version has its consolidated metadata
+    // left unread, so the arrays are walked, and stop at an array.
+    let refused_root =
+        r#"{"zarr_format":4,"node_type":"group","consolidated_metadata":{"metadata":{}}}"#;
+    let (refs, store) = both(&[
+        ("zarr.json", refused_root),
+        ("t/zarr.json", V3_ARRAY),
+        ("t/u/zarr.json", V3_ARRAY),
+    ]);
+    assert_eq!(refs.arrays, listed(3));
+    assert_eq!(store.arrays, listed(3));
 }
 
 /// With no root document there is no edition to choose by, and no store to
