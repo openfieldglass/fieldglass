@@ -76,7 +76,9 @@ use fieldglass_core::bytes::ObjectSource;
 use serde_json::{Map, Value};
 
 use crate::dtype::{DType, ScalarKind};
-use crate::metadata::{ArrayMetadata, check_edition, stated_edition, stated_version};
+use crate::metadata::{
+    ArrayMetadata, check_edition, describes_an_array, stated_edition, stated_version, untyped_array,
+};
 use crate::rules::{
     ATTRIBUTES, CONSOLIDATED_FORMAT, EDITION_LIMIT, Found, KEY_PATH, NODE_TYPE, ZARR_FORMAT,
 };
@@ -464,7 +466,7 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// node or one another key gave; attributes that are not an object, not
     /// read; a group whose stated version is refused, listed without its
     /// attributes; and a v3 node with no `node_type`, or one v3 does not
-    /// have, read as a group. Each of the walk's names, as its `object`, the
+    /// have, read as a group. Each walk finding names, as its `object`, the
     /// key of the document, as the store or its consolidated metadata names
     /// it. A source's finding names the store key of the object it is
     /// about: for a ZIP archive, the first entry read with `/` for `\`,
@@ -647,15 +649,8 @@ fn v3_node(document: Value, key: impl Fn() -> String, found: &mut Found) -> Node
             found.push(finding);
             // Read as a group, an array's description would be lost without
             // a word in a list a host shows today, so it is left out too.
-            if document.get("shape").is_some() || document.get("data_type").is_some() {
-                array_like = Some(format!(
-                    "its zarr.json describes an array but states {}, so it is read as a \
-                     group",
-                    node_type.map_or_else(
-                        || "no node_type".to_string(),
-                        |t| format!("node_type {t}, not \"array\"")
-                    )
-                ));
+            if describes_an_array(&document) {
+                array_like = Some(untyped_array(node_type));
             }
         }
     }
