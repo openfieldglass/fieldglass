@@ -2579,6 +2579,14 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   documents. `both_readers_list_a_refused_group`,
   `both_readers_list_attributes_that_are_not_an_object` and
   `where_the_readers_differ`, in the same file, cover it.
+- **#2402, a key with a leading or doubled `/`.** No sample or writer has
+  one; each needs a reference document or store written by hand.
+  `a_walk_reads_chunks_under_the_stored_prefix`,
+  `both_readers_list_a_renamed_key_as_stored` and
+  `both_readers_read_the_consolidated_documents`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) and
+  `of_two_repaired_keys_for_one_node_the_first_is_read`
+  (`crates/fieldglass-zarr/src/store.rs`) cover it.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale
