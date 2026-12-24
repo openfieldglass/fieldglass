@@ -214,14 +214,35 @@ fn hdf5_with_class(version_and_class: u8) -> Vec<u8> {
     bytes
 }
 
+/// The one dataset `session` left out as damaged, beside the left-out list
+/// of the unpatched file, which has none.
+fn damaged_dataset(session: &Session) -> fieldglass::LeftOutArray {
+    let left_out = session.left_out();
+    let damaged: Vec<_> = left_out
+        .iter()
+        .filter(|l| l.cause == LeftOutCause::UnreadableMetadata)
+        .collect();
+    assert_eq!(damaged.len(), 1, "{left_out:?}");
+    damaged[0].clone()
+}
+
 /// An HDF5 datatype message of class 12, which the format does not define
-/// (specification version 4.0 defines classes 0 to 11). The whole file fails
-/// to open, as for any other damaged datatype message.
+/// (specification version 4.0 defines classes 0 to 11). The dataset is left
+/// out as damaged, `unreadable_metadata` rather than `unsupported`, as for
+/// any other damaged datatype message, and the rest of the file opens
+/// (#2331).
 #[test]
 fn a_reserved_hdf5_datatype_class_is_decode() {
-    Session::open(hdf5_with_class(0x11)).expect("the unpatched file opens");
-    let err = Session::open(hdf5_with_class(0x1C)).expect_err("the reserved class is refused");
-    assert_code(&err, "decode", "class 12");
+    let unpatched = Session::open(hdf5_with_class(0x11)).expect("the unpatched file opens");
+    assert!(
+        unpatched
+            .left_out()
+            .iter()
+            .all(|l| l.cause != LeftOutCause::UnreadableMetadata)
+    );
+    let session = Session::open(hdf5_with_class(0x1C)).expect("the rest of the file opens");
+    let damaged = damaged_dataset(&session);
+    assert!(damaged.reason.contains("class 12"), "{}", damaged.reason);
 }
 
 /// Class 11, complex, is valid HDF5 2.0 (datatype message version 5) that
@@ -255,9 +276,10 @@ fn an_hdf5_datatype_version_follows_the_specification() {
     for version in 1u8..=5 {
         Session::open(hdf5_with_class(version << 4 | 1)).expect("a defined version opens");
     }
-    let err = Session::open(hdf5_with_class(0x01)).expect_err("version 0 is refused");
-    assert_code(&err, "decode", "datatype version 0");
-    assert!(err.message().contains("version 0"), "{}", err.message());
+    // Version 0 is damage: the dataset is left out as such (#2331).
+    let session = Session::open(hdf5_with_class(0x01)).expect("the rest of the file opens");
+    let damaged = damaged_dataset(&session);
+    assert!(damaged.reason.contains("version 0"), "{}", damaged.reason);
     for version in [6u8, 15] {
         // An unsupported type leaves its dataset out rather than failing the
         // open (see the complex-class test below).

@@ -359,6 +359,34 @@ enum Refusal {
     /// The attribute's dataspace does not parse (#2323): its shape, so the
     /// count of its values, is not known. The error says why.
     Shape(FieldglassError),
+    /// Another part of the attribute message does not parse (#2331): the
+    /// message's own layout, its datatype, or its value. The error says why.
+    Record(Part, FieldglassError),
+}
+
+/// The part of an attribute message that does not parse, for
+/// [`Refusal::Record`] (#2331).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// The message's own layout: a name, datatype or dataspace that runs
+    /// past its end.
+    Message,
+    /// The datatype.
+    Type,
+    /// The value: fewer bytes than its datatype and dataspace call for.
+    Value,
+}
+
+impl Part {
+    /// What an attribute is called whose part this is damaged, before the
+    /// parse error that says why.
+    fn damaged(self) -> &'static str {
+        match self {
+            Self::Message => "the file's record of the attribute is damaged",
+            Self::Type => "the file's record of the attribute's type is damaged",
+            Self::Value => "the file's record of the attribute's value is damaged",
+        }
+    }
 }
 
 impl Refusal {
@@ -371,6 +399,7 @@ impl Refusal {
             // among it; one line for all of them keeps an object with a
             // million damaged attributes to one comparison each.
             (Self::Damaged(_), Self::Damaged(_)) | (Self::Shape(_), Self::Shape(_)) => true,
+            (Self::Record(a, _), Self::Record(b, _)) => a == b,
             // One line for each distinct text, so version 0 and version 9
             // are told apart.
             (Self::Version(a), Self::Version(b)) => a.to_string() == b.to_string(),
@@ -385,13 +414,16 @@ impl Refusal {
     }
 
     /// Whether [`Self::same`] joins this refusal with every other of its
-    /// kind, whatever their errors say: a damaged string, shape, or shared
-    /// message. Every other kind is joined only with one that says the same.
-    /// Kept in step with [`Self::same`].
+    /// kind, whatever their errors say: a damaged string, shape, shared
+    /// message, or other part of the message. Every other kind is joined
+    /// only with one that says the same. Kept in step with [`Self::same`].
     fn joins_any_detail(&self) -> bool {
         matches!(
             self,
-            Self::Damaged(_) | Self::Shape(_) | Self::Shared(FieldglassError::Parse(_))
+            Self::Damaged(_)
+                | Self::Shape(_)
+                | Self::Record(..)
+                | Self::Shared(FieldglassError::Parse(_))
         )
     }
 }
@@ -416,6 +448,7 @@ impl std::fmt::Display for Refusal {
             // the global-heap objects they name. The error says which.
             Self::Damaged(err) => write!(f, "{DAMAGED} ({err})"),
             Self::Shape(err) => write!(f, "{SHAPE_DAMAGED} ({err})"),
+            Self::Record(part, err) => write!(f, "{} ({err})", part.damaged()),
         }
     }
 }
@@ -559,6 +592,7 @@ impl Unread {
                     refusal: match &cut.refusal {
                         Refusal::Damaged(_) if !detail => DAMAGED.to_string(),
                         Refusal::Shape(_) if !detail => SHAPE_DAMAGED.to_string(),
+                        Refusal::Record(part, _) if !detail => part.damaged().to_string(),
                         Refusal::Version(FieldglassError::Parse(_)) if !detail => {
                             DAMAGED_VERSION.to_string()
                         }
@@ -583,11 +617,13 @@ impl Unread {
 /// attributes, which names at most eight attributes under each refusal and
 /// counts the rest. [`Self::names`] has every name.
 ///
-/// Five things leave an attribute out: string text past the 16 MiB one
-/// listing keeps (#1556), a string whose global-heap reference is damaged
-/// (#1569), a message or datatype version this build does not read (#1061),
-/// a shared message that could not be read through (#2290), and a dense
-/// attribute message past the cap on one heap object (#997). That last one's
+/// These leave an attribute out: string text past the 16 MiB one listing
+/// keeps (#1556), a string whose global-heap reference is damaged (#1569), a
+/// message or datatype version this build does not read (#1061), a shared
+/// message that could not be read through (#2290), a dataspace that does
+/// not parse (#2323), a message, datatype or value that does not parse
+/// (#2331), and a dense attribute message past the cap on one heap object
+/// (#997). That last one's
 /// name is in the part not read, so it is counted by [`Self::unnamed`]
 /// rather than named, as is a whole attribute message shared from elsewhere
 /// that could not be read. An array of two or more
@@ -732,11 +768,11 @@ pub(crate) fn parse_bodies<S: ByteSource + ?Sized>(
     let length_size = heap.length_size;
     let mut attrs = Vec::new();
     let mut unread: Option<Unread> = None;
-    // An attribute we can't parse — most often one whose datatype we don't decode
-    // (e.g. a NetCDF-4 `DIMENSION_LIST`, which is a variable-length sequence),
-    // but a malformed one too, such as a string whose global-heap ID points
-    // nowhere — is skipped rather than failing the whole list, so the rest of
-    // an object's attributes, and its value decode, still come through. A
+    // An attribute we can't show — one whose datatype we don't decode (e.g. a
+    // NetCDF-4 `DIMENSION_LIST`, which is a variable-length sequence), or a
+    // malformed one, such as a string whose global-heap ID points nowhere —
+    // is left out rather than failing the whole list, so the rest of an
+    // object's attributes, and its value decode, still come through. A
     // failed read of the source is not the file's fault and is not skipped.
     //
     // One past a listing cap is skipped too, but named in `unread` (#1556):
@@ -744,7 +780,8 @@ pub(crate) fn parse_bodies<S: ByteSource + ?Sized>(
     // missing. So is a string whose global-heap reference is damaged
     // (#1569): it is an attribute the file has, such as a `calendar`, and
     // dropped without a word it read as absent. So is one whose dataspace
-    // does not parse, or is in a newer version (#2323).
+    // does not parse, or is in a newer version (#2323), and one whose
+    // message, datatype or value does not parse (#2331).
     //
     // An array of fixed-length strings not read whole is kept as its first
     // element, as 0.6.0 read it, and named as read in part (#1689).
@@ -768,13 +805,18 @@ pub(crate) fn parse_bodies<S: ByteSource + ?Sized>(
                 Err(NotRead::Refused(err)) => (Refusal::Cap(err), false),
                 Err(NotRead::Damaged(err)) => (Refusal::Damaged(err), false),
                 Err(NotRead::Shape(err)) => (Refusal::Shape(err), false),
+                Err(NotRead::Record(part, err)) => (Refusal::Record(part, err), false),
                 Err(NotRead::Version(err)) => (Refusal::Version(err), false),
                 Err(NotRead::Shared(err)) => (Refusal::Shared(err), false),
             };
         // The message split before its text was read, so it splits again. A
         // message whose own version is refused does not split, so its name is
-        // not known and it is counted unnamed.
-        let name = split_attribute_message(body).ok().map(|split| split.name);
+        // not known and it is counted unnamed. One that does not split for
+        // damage after its name is named (#2331).
+        let name = split_attribute_message(body)
+            .ok()
+            .map(|split| split.name)
+            .or_else(|| name_before_damage(body));
         unread
             .get_or_insert_with(|| Unread { cuts: Vec::new() })
             .push(name, refusal, partial);
@@ -796,7 +838,8 @@ pub(crate) fn parse_bodies<S: ByteSource + ?Sized>(
 #[derive(Debug)]
 enum NotRead {
     /// Left out without a word: a datatype the listing does not show, such
-    /// as a `DIMENSION_LIST`, or a message it cannot parse.
+    /// as a `DIMENSION_LIST`, a valid null dataspace, which holds no value,
+    /// or text in a listing of numbers only.
     Skipped,
     /// A string whose global-heap reference is damaged: the attribute is
     /// named as left out, and the file blamed (#1569).
@@ -804,6 +847,10 @@ enum NotRead {
     /// A dataspace that does not parse: the attribute is named as left out,
     /// and the file blamed (#2323).
     Shape(FieldglassError),
+    /// Another part of the message that does not parse, its datatype among
+    /// them: the attribute is named as left out, and the file blamed
+    /// (#2331).
+    Record(Part, FieldglassError),
     /// A listing cap: the attribute is named as left out, and the file is
     /// fine (#1556).
     Refused(FieldglassError),
@@ -858,6 +905,17 @@ impl NotRead {
         }
     }
 
+    /// An error met reading `part` of the message (#2331): damage is named
+    /// as that part's. Anything else is as before: a datatype this listing
+    /// does not show, such as a `DIMENSION_LIST`'s, is skipped without a
+    /// word, and a failed read of the source fails the listing.
+    fn in_part(part: Part) -> impl FnOnce(FieldglassError) -> Self {
+        move |err| match err {
+            FieldglassError::Parse(_) => Self::Record(part, err),
+            other => other.into(),
+        }
+    }
+
     /// The error, for a test; a skipped attribute keeps none, so it gets a
     /// stand-in.
     #[cfg(test)]
@@ -866,6 +924,7 @@ impl NotRead {
             Self::Skipped => FieldglassError::UnsupportedSection("attribute skipped".into()),
             Self::Damaged(err)
             | Self::Shape(err)
+            | Self::Record(_, err)
             | Self::Refused(err)
             | Self::Version(err)
             | Self::Shared(err)
@@ -1528,9 +1587,10 @@ impl Bodies {
             NotRead::Io(err) => return Err(err),
             NotRead::Refused(err) => Refusal::Cap(err),
             NotRead::Version(err) => Refusal::Version(err),
-            NotRead::Shared(err) | NotRead::Damaged(err) | NotRead::Shape(err) => {
-                Refusal::Shared(err)
-            }
+            NotRead::Shared(err)
+            | NotRead::Damaged(err)
+            | NotRead::Shape(err)
+            | NotRead::Record(_, err) => Refusal::Shared(err),
             NotRead::Skipped => return Ok(()),
         };
         self.unshared.push((name, refusal));
@@ -1693,7 +1753,7 @@ fn parse_attribute_message<S: ByteSource + ?Sized>(
     if let Some(version) = body.first().filter(|v| !(1..=3).contains(*v)) {
         return Err(NotRead::Version(attribute_version_error(*version)));
     }
-    let split = split_attribute_message(body)?;
+    let split = split_attribute_message(body).map_err(NotRead::in_part(Part::Message))?;
     if let Some(err) = datatype::version_error(split.datatype_bytes) {
         return Err(NotRead::Version(err));
     }
@@ -1702,7 +1762,10 @@ fn parse_attribute_message<S: ByteSource + ?Sized>(
     // dataspace is decoded, which allocates its dimensions.
     let (datatype, vlen_text) = match datatype::vlen_string_as_text(split.datatype_bytes) {
         Some(datatype) => (datatype, true),
-        None => (datatype::decode(split.datatype_bytes)?, false),
+        None => (
+            datatype::decode(split.datatype_bytes).map_err(NotRead::in_part(Part::Type))?,
+            false,
+        ),
     };
     let dataspace =
         dataspace::decode(split.dataspace_bytes, length_size).map_err(NotRead::in_dataspace)?;
@@ -1725,7 +1788,8 @@ fn parse_attribute_message<S: ByteSource + ?Sized>(
     }
     // The numbers come straight from the raw bytes, beside the display text:
     // value decode masks `_FillValue` against them rather than the rounded text.
-    let (value, values, first_only) = render_value(split.data, &datatype, &dataspace, heap)?;
+    let (value, values, first_only) = render_value(split.data, &datatype, &dataspace, heap)
+        .map_err(NotRead::in_part(Part::Value))?;
     let mut datatype = datatype;
     datatype.first_element_only = first_only.is_some();
     let attr = Hdf5Attribute {
@@ -1736,6 +1800,22 @@ fn parse_attribute_message<S: ByteSource + ?Sized>(
         values,
     };
     Ok((attr, first_only))
+}
+
+/// The name of an attribute message that does not split (#2331), when its
+/// name is whole: the message's version is one [`split_attribute_message`]
+/// reads, and the name ends inside it. `None` otherwise, and the attribute
+/// is counted unnamed.
+fn name_before_damage(body: &[u8]) -> Option<String> {
+    let version = *body.first()?;
+    // Version 3 has a name character-set byte after the three sizes.
+    let fixed: usize = match version {
+        1 | 2 => 8,
+        3 => 9,
+        _ => return None,
+    };
+    let size = usize::from(u16::from_le_bytes([*body.get(2)?, *body.get(3)?]));
+    body.get(fixed..fixed.checked_add(size)?).map(decode_name)
 }
 
 /// For version-1 messages, advance past the zero padding that rounds a block of
@@ -2097,6 +2177,9 @@ mod tests {
                 Refusal::Version(_) => Refusal::Version,
                 Refusal::Shared(_) => Refusal::Shared,
                 Refusal::Shape(_) => Refusal::Shape,
+                Refusal::Record(Part::Message, _) => |e| Refusal::Record(Part::Message, e),
+                Refusal::Record(Part::Type, _) => |e| Refusal::Record(Part::Type, e),
+                Refusal::Record(Part::Value, _) => |e| Refusal::Record(Part::Value, e),
             }
         }
         let errors: [fn(&str) -> FieldglassError; 2] = [
@@ -2109,6 +2192,9 @@ mod tests {
             Refusal::Version(FieldglassError::Parse(String::new())),
             Refusal::Shared(FieldglassError::Parse(String::new())),
             Refusal::Shape(FieldglassError::Parse(String::new())),
+            Refusal::Record(Part::Message, FieldglassError::Parse(String::new())),
+            Refusal::Record(Part::Type, FieldglassError::Parse(String::new())),
+            Refusal::Record(Part::Value, FieldglassError::Parse(String::new())),
         ];
         for sample in &samples {
             let make = pair(sample);
@@ -2190,6 +2276,60 @@ mod tests {
              is above the highest this build knows (2), so it may come from a newer edition \
              of the format."
         );
+    }
+
+    /// An attribute whose message layout, datatype or value does not parse is
+    /// named as left out with the part that is damaged, where it was dropped
+    /// without a word (#2331). One whose name runs past its message is
+    /// counted unnamed, and a datatype this listing does not show, a compound
+    /// one here, is still skipped without a word.
+    #[test]
+    fn an_attribute_whose_type_value_or_message_does_not_parse_is_named() {
+        let five = 5i32.to_le_bytes();
+        // Class 12, which the format reserves.
+        let mut reserved = dt_int(4);
+        reserved[0] = (1 << 4) | 12;
+        // Class 6, compound: valid, and not shown.
+        let mut compound = dt_int(4);
+        compound[0] = (1 << 4) | 6;
+        // A version-3 message whose datatype size runs past its end: its name
+        // is still read, after the charset byte only version 3 has.
+        let mut overrun = attr_v3("m", &dt_int(4), &ds_scalar(), &five);
+        overrun[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+        // A version-1 message whose name runs past its end.
+        let mut nameless = attr_v1("n", &dt_int(4), &ds_scalar(), &five);
+        nameless[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
+        let bodies = [
+            attr_v1("t", &reserved, &ds_scalar(), &five),
+            attr_v3("u", &dt_int(4), &ds_scalar(), &five[..2]),
+            overrun,
+            nameless,
+            attr_v1("s", &compound, &ds_scalar(), &five),
+            attr_v1("e", &dt_int(4), &ds_scalar(), &five),
+        ];
+        let got = listing(&[], &bodies);
+        let names: Vec<&str> = got.attributes.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["e"]);
+        let unread = got.unread.expect("attributes left out");
+        assert_eq!(
+            unread.reason(),
+            "attribute \"t\" not read: the file's record of the attribute's type is damaged \
+             (parse error: HDF5 datatype class 12 is reserved: the format specification \
+             (version 4.0) defines classes 0 to 11); attribute \"u\" not read: the file's \
+             record of the attribute's value is damaged (parse error: attribute value past \
+             end of message); attributes \"m\" and 1 more not read: the file's record of the \
+             attribute is damaged."
+        );
+        assert_eq!(
+            unread.brief_reason(),
+            "attribute \"t\" not read: the file's record of the attribute's type is \
+             damaged; attribute \"u\" not read: the file's record of the attribute's value \
+             is damaged; attributes \"m\" and 1 more not read: the file's record of the \
+             attribute is damaged."
+        );
+        let lost = unread.names();
+        assert_eq!(lost.names().collect::<Vec<_>>(), ["t", "u", "m"]);
+        assert_eq!(lost.unnamed(), 1);
     }
 
     #[test]
