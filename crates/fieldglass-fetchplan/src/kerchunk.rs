@@ -504,15 +504,13 @@ impl KerchunkRefs {
                 continue;
             }
             if let Some(edition) = edition {
-                let inline = |key: &str| self.inline(key);
-                found.extend(node_findings(name, edition, inline));
+                found.extend(node_findings(name, edition, |key| self.inline(key)));
             } else if let Ok(Some((picked, _))) = self.stored(name) {
-                // No root, so no walk: only the repairs to the document an
-                // array is read from. What a walk ignores is worded for a
-                // store it has opened.
+                // No root, so no walk: only the repairs, in the edition of
+                // the document an array is read from. What a walk ignores
+                // is worded for a store it has opened.
                 let edition = if picked.ends_with(V3_METADATA) { 3 } else { 2 };
-                let inline = |key: &str| (key == picked).then(|| self.inline(key)).flatten();
-                let repairs = node_findings(name, edition, inline)
+                let repairs = node_findings(name, edition, |key| self.inline(key))
                     .into_iter()
                     .filter(|f| f.action() == ReaderAction::Repaired);
                 found.extend(repairs);
