@@ -382,6 +382,54 @@ pub(crate) fn sohm_message<S: ByteSource + ?Sized>(
     heap.object(source, id, &mut HeapReads::new(&mut file))
 }
 
+/// Read the file's shared message table into `reads` before a listing walks
+/// its objects, when the superblock extension holds a Shared Message Table
+/// message (#2331). The extension and the table are the file's structure,
+/// not one object's (HDF5 file format specification 4.0, III.I and
+/// IV.A.2.p), and libhdf5 fails to open a file whose extension or table is
+/// damaged, so a [`FieldglassError::Parse`] here fails the listing. Read
+/// lazily instead, on the first message in the heap, the same damage would
+/// leave out each object that shares through it one by one.
+///
+/// A file with no extension, or an extension with no table, reads nothing
+/// more than the extension's header. An extension header or a table in a
+/// version this build does not read is left to the lazy read, as before.
+pub(crate) fn read_table_up_front<S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+    reads: &mut SharedReads,
+) -> Result<(), FieldglassError> {
+    let Some(extension) = super::superblock_extension(source, probe)? else {
+        return Ok(());
+    };
+    // Walked outside the probe's memo, so a file with no table holds nothing
+    // more for it: read lazily, the header would be in the memo only for a
+    // file that shares a message through the heap.
+    let walked =
+        object_header::walk_chunks(source, extension, probe.offset_size, probe.length_size);
+    let header = match walked {
+        Ok((header, _)) => header,
+        Err(FieldglassError::UnsupportedSection(_)) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if !header
+        .messages
+        .iter()
+        .any(|m| m.msg_type == MSG_SHARED_TABLE)
+    {
+        return Ok(());
+    }
+    drop(header);
+    match read_sohm_table(source, probe) {
+        Ok(indexes) => {
+            reads.table = Some(indexes);
+            Ok(())
+        }
+        Err(FieldglassError::UnsupportedSection(_)) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Read the indexes of the SOHM master table the superblock extension's
 /// Shared Message Table message locates.
 fn read_sohm_table<S: ByteSource + ?Sized>(

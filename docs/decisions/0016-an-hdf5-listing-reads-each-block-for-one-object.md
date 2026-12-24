@@ -263,6 +263,30 @@ bytes past it under fletcher32, or 20,491 bytes past it under deflate on data
 that does not compress, reaches the read; a byte past what its filter can add
 is too large (#1016).
 
+6. **Damage is the smallest thing that holds it, and is named** (#2331).
+   A dataset whose dataspace or datatype message does not parse is left
+   out, listed as `UnreadableMetadata` with the reason, and the rest of the
+   file is listed, as libhdf5 opens every other object. An attribute whose
+   message, datatype, dataspace or value does not parse is left out of its
+   object alone and named in the object's note. The structures the whole
+   file depends on still fail it: the superblock, its extension and the
+   shared message table it locates (read when the listing starts, since
+   libhdf5 refuses the file for them), and the groups and B-trees the
+   listing walks. A message in the shared message heap is one message, and
+   damage to it leaves out only the objects that share it, as libhdf5
+   refuses only those.
+
+   **Reading an object's other attributes past a damaged one is a known
+   divergence from libhdf5 2.0.0**, which refuses to iterate any attribute
+   of that object. Each attribute message stands on its own (HDF5 file
+   format specification 4.0, IV.A.3.m "The Attribute Message": its name,
+   datatype, dataspace and value are all in the message), so one that does
+   not parse says nothing of the others. The case is the patched
+   `hdf5_no_userblock_earliest.h5` in the fixtures' `NOTICE.md` ("Damaged
+   dataset and attribute headers"), checked by
+   `an_attribute_whose_type_or_value_is_damaged_is_named`
+   (`crates/fieldglass/tests/damaged_dataset_header.rs`).
+
 ## Consequences
 
 - A file read by range costs no more to refuse than its fields take to read:

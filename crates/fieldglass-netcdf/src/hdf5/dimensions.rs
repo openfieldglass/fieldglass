@@ -132,8 +132,10 @@ pub struct Hdf5Variable {
 /// everything but the one variable. A dataset whose dataspace or datatype
 /// message is damaged lands here too (#2331), with the cause
 /// [`LeftOutCause::UnreadableMetadata`], which tells "corrupt" from "not
-/// implemented". Damage to the superblock, a group, or the dataset's object
-/// header or attribute storage still fails the file.
+/// implemented". Damage to the superblock, its extension or the shared
+/// message table it locates, a group, or the dataset's object header or
+/// attribute storage still fails the file. Damage to one message in the
+/// shared message heap leaves out only the datasets that share it.
 ///
 /// [`AttributesNotRead::undecodable`] uses this type too, for a variable
 /// that is listed but whose filter pipeline a read cannot undo (#1855).
@@ -493,6 +495,9 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // has none.
     let mut declined_scales: Vec<(usize, u64, DimScale)> = Vec::new();
     let children = group::all_children(source, probe)?;
+    // The shared message table, which a damaged one fails the file for,
+    // before any object reads through it (#2331).
+    super::shared::read_table_up_front(source, probe, file.shared())?;
     // The global attributes first, so they are charged to the text budget
     // before any variable is. One the budget leaves out is dropped, named in
     // the report beside the metadata (#1604), and the file opens with the

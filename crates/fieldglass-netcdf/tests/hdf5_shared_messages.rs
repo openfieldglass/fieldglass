@@ -301,6 +301,148 @@ fn a_dataset_shared_by_a_damaged_record_is_left_out_as_damage() {
     }
 }
 
+/// `SOHM` with each `(at, old, new)` applied, `old` checked first.
+fn sohm_patched(edits: &[(usize, &[u8], &[u8])]) -> Vec<u8> {
+    let mut file = SOHM.to_vec();
+    for &(at, old, new) in edits {
+        assert_eq!(&file[at..at + old.len()], old, "the bytes at {at}");
+        file[at..at + new.len()].copy_from_slice(new);
+    }
+    file
+}
+
+/// Damage to the superblock extension's header or to the shared message
+/// table it locates fails the whole file, as libhdf5 fails it: they are the
+/// file's structure, not one object's (#2331). Read only when a message is
+/// met in the heap, the same damage left out each dataset that shares
+/// through it. h5py 3.16.0 (libhdf5 2.0.0) refuses the file on the same
+/// bytes, with "bad object header version number" for the extension and
+/// "incorrect metadata checksum" for the table.
+#[test]
+fn a_damaged_shared_message_table_or_superblock_extension_fails_the_file() {
+    for (what, at, old, new, why) in [
+        // The extension's `OHDR` signature, at 48.
+        (
+            "the extension's header",
+            48,
+            &b"O"[..],
+            &b"X"[..],
+            "object header",
+        ),
+        // The extension header's version, 2, after the signature, as 0,
+        // which the format does not define. A version above 2 may be a
+        // newer edition's, and is left to the lazy read (#1061).
+        (
+            "the extension's header version",
+            52,
+            &[2],
+            &[0],
+            "object header",
+        ),
+        // The table's `SMTB` signature, at 97.
+        ("the table's signature", 97, b"S", b"X", "SMTB"),
+    ] {
+        let file = sohm_patched(&[(at, old, new)]);
+        let err = reader(&file)
+            .hdf5_metadata()
+            .err()
+            .unwrap_or_else(|| panic!("{what}: the file opened"));
+        assert!(
+            matches!(err.kind(), fieldglass_core::FieldglassError::Parse(m) if m.contains(why)),
+            "{what}: {err:?}"
+        );
+    }
+}
+
+/// A superblock extension header, or a Shared Message Table message, in a
+/// version above the newest this build reads may be a newer edition's
+/// (#1061): the file opens, and each dataset that shares a message through
+/// the table is left out as unsupported, not as damaged (#2331).
+#[test]
+fn a_newer_superblock_extension_or_table_leaves_its_sharing_datasets_unsupported() {
+    // The extension header's version, after its signature.
+    let newer_header = sohm_patched(&[(52, &[2], &[3])]);
+    // The table message's version, 0, as 1, with the extension header's
+    // checksum (lookup3 over bytes 48..93) recomputed.
+    let newer_table = sohm_patched(&[
+        (75, &[0], &[1]),
+        (
+            93,
+            &0x4724_f1abu32.to_le_bytes(),
+            &0x2b33_df75u32.to_le_bytes(),
+        ),
+    ]);
+    for (what, file) in [("header", newer_header), ("table", newer_table)] {
+        let meta = reader(&file)
+            .hdf5_metadata()
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(!meta.unsupported.is_empty(), "{what}");
+        for u in &meta.unsupported {
+            assert_eq!(
+                u.cause,
+                LeftOutCause::Unsupported,
+                "{what}: {}: {}",
+                u.name,
+                u.reason
+            );
+        }
+    }
+}
+
+/// Damage to one message in the shared message heap is that message's, and
+/// leaves out only the datasets that share it, as libhdf5 refuses only
+/// those (#2331). The heap's direct block holds the 2 x 3 dataspace the
+/// `fill` and `v` datasets share; its version is set to 0 and the block's
+/// checksum recomputed. h5py 3.16.0 (libhdf5 2.0.0) refuses `fill0`,
+/// `fill1`, `v1` and `v2` with "wrong version number in dataspace message"
+/// and opens `v0`, `lzf0` and `lzf1`.
+#[test]
+fn a_damaged_message_in_the_shared_heap_leaves_out_the_datasets_sharing_it() {
+    // The dataspace in the heap's root direct block, and that block's
+    // checksum (Jenkins lookup3 over the block with the field zeroed, from
+    // `tools/build_hdf5_fixed_array_count_fixture.py`).
+    const DATASPACE: usize = 30350;
+    const CHECKSUM: usize = 30104;
+    let file = sohm_patched(&[
+        (DATASPACE, &[2, 2, 1, 1], &[0]),
+        (
+            CHECKSUM,
+            &SOHM[CHECKSUM..CHECKSUM + 4],
+            &0x2f37_8c82u32.to_le_bytes(),
+        ),
+    ]);
+    let meta = reader(&file).hdf5_metadata().expect("the file opens");
+    let left_out: Vec<(&str, &LeftOutCause)> = meta
+        .unsupported
+        .iter()
+        .map(|u| (u.name.as_str(), &u.cause))
+        .collect();
+    let damaged = &LeftOutCause::UnreadableMetadata;
+    assert_eq!(
+        left_out,
+        [
+            ("fill0", damaged),
+            ("fill1", damaged),
+            ("v1", damaged),
+            ("v2", damaged)
+        ]
+    );
+    for u in &meta.unsupported {
+        assert!(
+            u.reason.contains("dataspace message version 0"),
+            "{}: {}",
+            u.name,
+            u.reason
+        );
+    }
+    let names: Vec<&str> = meta.variables.iter().map(|v| v.name.as_str()).collect();
+    assert_eq!(names, ["lzf0", "lzf1", "v0"]);
+    assert_eq!(
+        values_of(&file, &meta, "v0"),
+        some([0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+    );
+}
+
 /// An attribute whose shared datatype cannot be read through is named as
 /// not read, with why, and the file opens with everything else: a newer
 /// record version is valid and not read, and version 0, which is not a

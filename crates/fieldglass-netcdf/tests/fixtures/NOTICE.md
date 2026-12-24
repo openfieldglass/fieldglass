@@ -2204,3 +2204,13 @@ object header's checksum recomputed with `lookup3` from
 `tools/build_hdf5_fixed_array_count_fixture.py`. h5py refuses both `v` and
 `w`, the two links to that object, with "unknown datatype class found", and
 Fieldglass leaves both out.
+
+`tests/hdf5_shared_messages.rs` patches `hdf5_sohm.h5` for #2331 too. The
+superblock extension's `OHDR` signature at 48, its header version at 52 set
+to 0, and the shared message table's `SMTB` signature at 97: h5py fails to
+open the file for each ("bad object header version number", "incorrect
+metadata checksum"), and so does Fieldglass. The 2 x 3 dataspace in the
+shared message heap's root direct block, at 30350, set to version 0 with the
+block's checksum at 30104 recomputed with `lookup3`: h5py refuses `fill0`,
+`fill1`, `v1` and `v2` ("wrong version number in dataspace message") and
+opens `v0`, `lzf0` and `lzf1`, and Fieldglass leaves out the same four.
