@@ -2278,6 +2278,60 @@ mod tests {
         );
     }
 
+    /// An attribute whose message layout, datatype or value does not parse is
+    /// named as left out with the part that is damaged, where it was dropped
+    /// without a word (#2331). One whose name runs past its message is
+    /// counted unnamed, and a datatype this listing does not show, a compound
+    /// one here, is still skipped without a word.
+    #[test]
+    fn an_attribute_whose_type_value_or_message_does_not_parse_is_named() {
+        let five = 5i32.to_le_bytes();
+        // Class 12, which the format reserves.
+        let mut reserved = dt_int(4);
+        reserved[0] = (1 << 4) | 12;
+        // Class 6, compound: valid, and not shown.
+        let mut compound = dt_int(4);
+        compound[0] = (1 << 4) | 6;
+        // A version-3 message whose datatype size runs past its end: its name
+        // is still read, after the charset byte only version 3 has.
+        let mut overrun = attr_v3("m", &dt_int(4), &ds_scalar(), &five);
+        overrun[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+        // A version-1 message whose name runs past its end.
+        let mut nameless = attr_v1("n", &dt_int(4), &ds_scalar(), &five);
+        nameless[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
+        let bodies = [
+            attr_v1("t", &reserved, &ds_scalar(), &five),
+            attr_v3("u", &dt_int(4), &ds_scalar(), &five[..2]),
+            overrun,
+            nameless,
+            attr_v1("s", &compound, &ds_scalar(), &five),
+            attr_v1("e", &dt_int(4), &ds_scalar(), &five),
+        ];
+        let got = listing(&[], &bodies);
+        let names: Vec<&str> = got.attributes.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["e"]);
+        let unread = got.unread.expect("attributes left out");
+        assert_eq!(
+            unread.reason(),
+            "attribute \"t\" not read: the file's record of the attribute's type is damaged \
+             (parse error: HDF5 datatype class 12 is reserved: the format specification \
+             (version 4.0) defines classes 0 to 11); attribute \"u\" not read: the file's \
+             record of the attribute's value is damaged (parse error: attribute value past \
+             end of message); attributes \"m\" and 1 more not read: the file's record of the \
+             attribute is damaged."
+        );
+        assert_eq!(
+            unread.brief_reason(),
+            "attribute \"t\" not read: the file's record of the attribute's type is \
+             damaged; attribute \"u\" not read: the file's record of the attribute's value \
+             is damaged; attributes \"m\" and 1 more not read: the file's record of the \
+             attribute is damaged."
+        );
+        let lost = unread.names();
+        assert_eq!(lost.names().collect::<Vec<_>>(), ["t", "u", "m"]);
+        assert_eq!(lost.unnamed(), 1);
+    }
+
     #[test]
     fn decodes_v1_scalar_int() {
         let msg = attr_v1("version", &dt_int(4), &ds_scalar(), &5i32.to_le_bytes());

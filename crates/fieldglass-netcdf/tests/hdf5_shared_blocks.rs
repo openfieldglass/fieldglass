@@ -291,6 +291,38 @@ fn one_object_reached_by_two_names_is_not_two_objects_sharing_a_store() {
     assert_eq!(meta.variables[1].decode_index, 1);
 }
 
+/// A dataset whose datatype is damaged and that is reached by two hard links
+/// is left out under each name, with the same reason and cause, and each
+/// keeps its own slot (#2331). The header is read once: the second link
+/// takes what the first found. h5py (libhdf5 2.0.0) refuses both `v` and `w`
+/// with "unknown datatype class found" on the same bytes.
+#[test]
+fn a_damaged_dataset_reached_by_two_hard_links_is_left_out_under_both() {
+    // `v`'s version-2 object header: its datatype's class-and-version byte,
+    // and its checksum (Jenkins lookup3 over bytes 179..581).
+    const DATATYPE: usize = 215;
+    const CHECKSUM: usize = 581;
+    let mut file = HARD_LINKED.to_vec();
+    assert_eq!(file[DATATYPE], 0x11, "v's float32 datatype");
+    assert_eq!(&file[CHECKSUM..CHECKSUM + 4], &0xe92e_86f0u32.to_le_bytes());
+    // Class 12, which the format reserves. The checksum of the patched
+    // header, from `lookup3` in `tools/build_hdf5_fixed_array_count_fixture.py`.
+    file[DATATYPE] = 0x1c;
+    file[CHECKSUM..CHECKSUM + 4].copy_from_slice(&0xe900_6654u32.to_le_bytes());
+    let reader = NetcdfReader::from_bytes(file).unwrap();
+    let meta = reader.hdf5_metadata().expect("the file opens");
+    assert!(meta.variables.is_empty(), "{:?}", meta.variables);
+    let left_out: Vec<_> = meta
+        .unsupported
+        .iter()
+        .map(|u| (u.name.as_str(), u.reason.as_str(), &u.cause, u.decode_index))
+        .collect();
+    let reason = "parse error: HDF5 datatype class 12 is reserved: the format specification \
+                  (version 4.0) defines classes 0 to 11";
+    let cause = &fieldglass_netcdf::LeftOutCause::UnreadableMetadata;
+    assert_eq!(left_out, [("v", reason, cause, 0), ("w", reason, cause, 1)]);
+}
+
 #[test]
 fn names_past_what_a_listing_holds_are_too_large_not_corrupt() {
     // h5py visits all 101 objects; the file is valid, only larger than one

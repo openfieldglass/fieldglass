@@ -132,8 +132,8 @@ pub struct Hdf5Variable {
 /// everything but the one variable. A dataset whose dataspace or datatype
 /// message is damaged lands here too (#2331), with the cause
 /// [`LeftOutCause::UnreadableMetadata`], which tells "corrupt" from "not
-/// implemented". Damage elsewhere, in the superblock, a group, or the
-/// dataset's object header or attribute storage, still fails the file.
+/// implemented". Damage to the superblock, a group, or the dataset's object
+/// header or attribute storage still fails the file.
 ///
 /// [`AttributesNotRead::undecodable`] uses this type too, for a variable
 /// that is listed but whose filter pipeline a read cannot undo (#1855).
