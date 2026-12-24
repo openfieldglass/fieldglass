@@ -597,6 +597,23 @@ fn a_grib1_level_coded_missing_is_not_compared() {
     for missing in [4, 5] {
         assert_eq!(mismatch(&s, 3, missing), (None, None), "message {missing}");
     }
+    // Whether a value is missing is the table's at the message's center:
+    // NCEP's 210 is a cloud level, which takes no value, so all ones there
+    // is no value at all, and the level is compared by its type.
+    // WMO table 2 and its parameter 33 (u), so the fingerprint carries no
+    // local center and the center comes from the message's own code.
+    let ncep = |kind: u8, value: u16| {
+        let mut msg = grib1_at(kind, value);
+        msg[8 + 3] = 2;
+        msg[8 + 4] = 7;
+        msg[8 + 8] = 33;
+        msg
+    };
+    let s = Session::open([ncep(100, 850), ncep(210, 0xFFFF)].concat()).expect("opens");
+    assert_eq!(
+        mismatch(&s, 0, 1),
+        (pair(P850, "Boundary layer cloud top level"), None)
+    );
     // One short of all ones is a level, and is compared.
     let s = Session::open([grib1_at(100, 850), grib1_at(100, 0xFFFE)].concat()).expect("opens");
     assert_eq!(mismatch(&s, 0, 1), (pair(P850, "65534 hPa"), None));

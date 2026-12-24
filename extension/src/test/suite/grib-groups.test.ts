@@ -1093,4 +1093,23 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     const rows = gribInventory(listings, null).sections[0].rows;
     assert.deepStrictEqual(rows.map(levelDetails), [["500 – 1000", "(hPa) Layer between two isobaric levels"]]);
   });
+
+  test("a GRIB1 level coded missing reads as its level type, not as a number (#2364)", () => {
+    // Type 210 at 50 Pa, then at 0xFFFF, which eccodes reads as MISSING.
+    const messages = [grib1Level(210, 50), grib1Level(210, 0xffff)];
+    const h = loadNative()!.open(Buffer.concat(messages));
+    const listings = messages.map((_, i) => h.messageListing(i));
+    assert.deepStrictEqual(listings.map((m) => [m.level, m.displayLevel]), [
+      ["50", "0.5"],
+      ["(Pa) Isobaric surface", "(hPa) Isobaric surface"],
+    ]);
+    const groups = h.messageGroups();
+    assert.strictEqual(groups.length, 2, "the missing level is a group of its own");
+    assert.match(groups[1].notGrouped ?? "", /level is coded missing/);
+    const inventory = gribInventory(listings, groups);
+    const text = JSON.stringify(inventory);
+    assert.ok(!/65535|655\.35/.test(text), `no level reads as a number: ${text}`);
+    const rows = inventory.sections.flatMap((s) => s.rows);
+    assert.ok(rows.some((r) => / · \(hPa\) Isobaric surface\b/.test(r.name)), rows.map((r) => r.name).join(", "));
+  });
 });
