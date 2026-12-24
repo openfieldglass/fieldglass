@@ -83,6 +83,20 @@ function turnsLine(what: string, sync: Turns, off: Turns): string {
   );
 }
 
+/** Assert that `off`, the `*Async` twin, held the thread for less than half
+ *  of what its synchronous call did. A turn alone passes a twin that does
+ *  most of its work on the thread and yields once; this bounds how long it
+ *  may hold it. The bound is relative, and the child shares its thread
+ *  with nothing but the call. Measured there in 20 runs at a load average
+ *  of 4 to 32, the twin's longest gap was at most 15% of the synchronous
+ *  call's hold for decode (18 ms against 116 ms or more), 1.5% for render
+ *  and 0.5% for the reports. Review saw decode at 21 ms against 124 ms
+ *  (17%). So decode, the closest, has about three times the margin, and a
+ *  twin that does its work on the thread and yields once fails (#2363). */
+function heldLessThanHalf(sync: Turns, off: Turns, line: string): void {
+  assert.ok(off.longestGapMs < sync.longestGapMs / 2, `the twin held the thread over half as long as the synchronous call: ${line}`);
+}
+
 const coded = (code: string) => (e: unknown) => (e as { code?: unknown }).code === code;
 
 /** The re-entry cases of #2325, run in a child process by `reentry`: each
@@ -178,8 +192,8 @@ cases[process.env.FG_CASE]()
  *  the thread to its end lets none run: its promise settles before any
  *  timer can fire. So one turn is an event the host serviced while the call
  *  ran, observed before it settled, and proves the thread was free (#2363).
- *  The longest gap between turns and the call's time are printed for the
- *  log only: both grow with the machine's load.
+ *  The longest gap between turns is bounded by `heldLessThanHalf`; the
+ *  call's time is for the log.
  *
  *  The probe runs in a process of its own because the extension host's
  *  thread also runs VS Code's own work. Under load something there held it
@@ -349,6 +363,7 @@ suite("The *Async methods on the real addon (#1085)", function () {
     assert.ok(seen.same, "the twin draws the same raster");
     assert.strictEqual(sync.turns, 0, `the synchronous render holds the thread: ${line}`);
     assert.ok(off.turns > 0, `the host's thread ran nothing while renderGridAsync drew: ${line}`);
+    heldLessThanHalf(sync, off, line);
   });
 
   test("the host's thread keeps running while decodeAsync decodes 3.7 million points", async () => {
@@ -359,6 +374,7 @@ suite("The *Async methods on the real addon (#1085)", function () {
     assert.ok(seen.same, "the twin decodes the same grid");
     assert.strictEqual(sync.turns, 0, `the synchronous decode holds the thread: ${line}`);
     assert.ok(off.turns > 0, `the host's thread ran nothing while decodeAsync decoded: ${line}`);
+    heldLessThanHalf(sync, off, line);
   });
 
   test("each *Async method answers as its synchronous call does", async () => {
@@ -548,6 +564,7 @@ suite("The *Async methods on the real addon (#1085)", function () {
       assert.ok(probed.seen.same, "the twin reads the same reports");
       assert.strictEqual(probed.sync.turns, 0, `the synchronous read holds the thread: ${line}`);
       assert.ok(probed.off.turns > 0, `the host's thread ran nothing while reportElementsAsync read: ${line}`);
+      heldLessThanHalf(probed.sync, probed.off, line);
 
       const controller = new AbortController();
       const start = performance.now();
