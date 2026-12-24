@@ -120,8 +120,9 @@ pub use predefined::predefined_grid;
 pub use reader::{
     Grib1Message, Grib1MessageKind, Grib1Reader, MAX_GRID_POINTS, MatrixField, forecast_display,
     forecast_display_with_number_included, forecast_hours, forecast_hours_with_number_included,
-    forecast_seconds, forecast_seconds_with_number_included, level_type_str, level_unit,
-    level_value, level_value_str, reference_time, time_range_unit_seconds,
+    forecast_seconds, forecast_seconds_with_number_included, level_coded_missing, level_numbers,
+    level_type_str, level_unit, level_value, level_value_str, reference_time,
+    time_range_unit_seconds,
 };
 pub use tables::{
     ParameterEntry, lookup_level_type, lookup_parameter, lookup_time_unit, unresolved_parameter,

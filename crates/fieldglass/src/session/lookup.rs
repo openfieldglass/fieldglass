@@ -598,6 +598,13 @@ pub(super) fn grib1_level(pds: &fieldglass_grib1::ProductDefinition) -> Option<f
 /// eccodes' `level` of a GRIB1 message as its octets give it, `None` when
 /// coded missing (all ones): the first octet of a layer, both octets of any
 /// other level type.
+///
+/// This is eccodes' reading on purpose, for the message filter, and it is
+/// not `fieldglass_grib1::level_coded_missing`, which everything a host
+/// shows follows (#2364, ADR 0024): eccodes takes a layer top of 255 as
+/// missing even where it is a value, so NCEP's 255 to 0 hPa layer (type
+/// 116) has no `level` here while it reads `255 – 0`, with number 255, in
+/// the message list and its group.
 #[cfg(feature = "grib1")]
 fn grib1_level_octets(pds: &fieldglass_grib1::ProductDefinition) -> Option<u16> {
     if grib1_layer(pds.level_type, pds.originating_centre) {

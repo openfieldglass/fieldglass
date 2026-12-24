@@ -1680,7 +1680,7 @@ fn a_grib1_group_in_pascals_or_kilopascals_reads_in_hectopascals() {
     );
 
     // A layer between two isobaric levels, both surfaces in hectopascals,
-    // its number its top.
+    // its number its top, from the highest pressure (#2364).
     let groups = grouped(file(&[
         ecmwf(101, (70 << 8) | 100),
         ecmwf(101, (50 << 8) | 100),
@@ -1694,13 +1694,13 @@ fn a_grib1_group_in_pascals_or_kilopascals_reads_in_hectopascals() {
     assert_eq!(
         labels(group, GroupDimensionKind::Level),
         [
-            "500 – 1000 (hPa) Layer between two isobaric levels",
-            "700 – 1000 (hPa) Layer between two isobaric levels"
+            "700 – 1000 (hPa) Layer between two isobaric levels",
+            "500 – 1000 (hPa) Layer between two isobaric levels"
         ]
     );
     assert_eq!(
         numbers(group, GroupDimensionKind::Level),
-        [Some(500.0), Some(700.0)]
+        [Some(700.0), Some(500.0)]
     );
 
     // NCEP's 126, and 126 at another center, which the table does not name.
@@ -1745,4 +1745,519 @@ fn a_grib1_group_in_pascals_or_kilopascals_reads_in_hectopascals() {
         .find(|g| g.cells.iter().any(|c| c.message == 8))
         .expect("message 8 is grouped");
     assert!(group.label.ends_with(" · 50 hPa"), "{}", group.label);
+}
+
+/// A GRIB1 level whose value is coded missing (#2364), all its bits set,
+/// reads as missing in every field: `level` and `display_level` read as the
+/// level type, as a GRIB2 surface with no value reads as its name, the
+/// message is a group of its own because its level is coded missing, and
+/// that group's level has no number and reads as the level type. For every
+/// type that takes one value that is 0xFFFF, and for a layer both bounds
+/// 0xFF, or one where 255 is no value that bound can take (101's bounds,
+/// 141's top). eccodes 2.34.1 reads each as MISSING (`grib_set -s
+/// level=MISSING`, or `topLevel` / `bottomLevel`, then `grib_get`). Before,
+/// type 100 read `65535`, and ECMWF's 210 `655.35 hPa`.
+#[test]
+fn a_grib1_level_coded_missing_reads_as_missing_everywhere() {
+    const ECMWF: u64 = 98;
+    const NCEP: u64 = 7;
+    const JMA: u64 = 34;
+    let single = 0xFFFF;
+    let top = (0xFF << 8) | 100;
+    let bottom = (50 << 8) | 0xFF;
+    // The file to patch, center, level type, octets, `level`, `display_level`.
+    type Case<'a> = (&'a [u8], u64, u64, u64, &'a str, &'a str);
+    let cases: &[Case] = &[
+        (
+            GRIB1_BASE,
+            ECMWF,
+            100,
+            single,
+            "(hPa) Isobaric level",
+            "(hPa) Isobaric level",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            210,
+            single,
+            "(Pa) Isobaric surface",
+            "(hPa) Isobaric surface",
+        ),
+        (
+            GRIB1_BASE,
+            78,
+            210,
+            single,
+            "(Pa) Isobaric surface",
+            "(hPa) Isobaric surface",
+        ),
+        (
+            NCEP_MEMBERS,
+            NCEP,
+            126,
+            single,
+            "(Pa) Isobaric level",
+            "(hPa) Isobaric level",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            20,
+            single,
+            "(K) Isothermal level",
+            "(K) Isothermal level",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            103,
+            single,
+            "(m) Specified altitude above MSL",
+            "(m) Specified altitude above MSL",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            105,
+            single,
+            "(m) Specified height above ground",
+            "(m) Specified height above ground",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            107,
+            single,
+            "(σ) Sigma level",
+            "(σ) Sigma level",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            109,
+            single,
+            "Hybrid level",
+            "Hybrid level",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            111,
+            single,
+            "(cm) Depth below land surface",
+            "(cm) Depth below land surface",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            113,
+            single,
+            "(K) Isentropic (theta) level",
+            "(K) Isentropic (theta) level",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            115,
+            single,
+            "(hPa) Level at specified pressure difference from ground",
+            "(hPa) Level at specified pressure difference from ground",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            117,
+            single,
+            "(PVU) Potential vorticity surface",
+            "(PVU) Potential vorticity surface",
+        ),
+        (GRIB1_BASE, ECMWF, 119, single, "Eta level", "Eta level"),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            125,
+            single,
+            "(cm) Specified height above ground (high precision)",
+            "(cm) Specified height above ground (high precision)",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            160,
+            single,
+            "(m) Depth below sea level",
+            "(m) Depth below sea level",
+        ),
+        // A code the table does not name: its two octets are one value.
+        (
+            GRIB1_BASE,
+            JMA,
+            126,
+            single,
+            "Level type 126",
+            "Level type 126",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            101,
+            top,
+            "(kPa) Layer between two isobaric levels",
+            "(hPa) Layer between two isobaric levels",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            101,
+            bottom,
+            "(kPa) Layer between two isobaric levels",
+            "(hPa) Layer between two isobaric levels",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            101,
+            single,
+            "(kPa) Layer between two isobaric levels",
+            "(hPa) Layer between two isobaric levels",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            106,
+            single,
+            "(hm) Layer between two heights above ground",
+            "(hm) Layer between two heights above ground",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            112,
+            single,
+            "(cm) Layer between two depths below land surface",
+            "(cm) Layer between two depths below land surface",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            121,
+            single,
+            "(hPa) Layer between two isobaric surfaces (high precision)",
+            "(hPa) Layer between two isobaric surfaces (high precision)",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            141,
+            top,
+            "(hPa) Layer between two isobaric surfaces (mixed precision)",
+            "(hPa) Layer between two isobaric surfaces (mixed precision)",
+        ),
+        (
+            NCEP_MEMBERS,
+            NCEP,
+            236,
+            single,
+            "(dam) Layer between two depths below ocean surface",
+            "(dam) Layer between two depths below ocean surface",
+        ),
+    ];
+    for &(base, centre, kind, value, level, shown) in cases {
+        let what = format!("{centre} {kind} {value:#x}");
+        let bytes = grib1_level(base, centre, kind, value);
+        let session = Session::open(bytes.clone()).expect("the message opens");
+        let info = session.message(0).expect("message 0");
+        let listing = session.message_listing(0).expect("message 0");
+        assert_eq!(info.level.as_deref(), Some(level), "{what}");
+        assert_eq!(info.level, info.level_type, "{what}");
+        assert_eq!(info.display_level.as_deref(), Some(shown), "{what}");
+        assert_eq!(info.display_level, info.display_level_type, "{what}");
+        assert_eq!(listing.level, info.level);
+        assert_eq!(listing.display_level, info.display_level);
+
+        // Beside a message at a level, it is a group of its own, its level
+        // with no number.
+        let mut real = bytes.clone();
+        set1(&mut real, 11, 2, (30 << 8) | 85);
+        let groups = grouped(file(&[real, bytes]));
+        assert_partition(&groups, 2);
+        assert_eq!(members(&groups), [vec![0], vec![1]], "{what}");
+        let group = &groups[1];
+        let reason = group.not_grouped.as_deref().expect("not grouped");
+        assert!(
+            reason.contains("level is coded missing"),
+            "{what}: {reason}"
+        );
+        assert_eq!(labels(group, GroupDimensionKind::Level), [shown], "{what}");
+        assert_eq!(numbers(group, GroupDimensionKind::Level), [None], "{what}");
+        assert!(
+            group.label.contains(&format!(" · {shown}")),
+            "{what}: {}",
+            group.label
+        );
+    }
+
+    // One short of all ones is a value.
+    let session =
+        Session::open(grib1_level(GRIB1_BASE, ECMWF, 100, 0xFFFE)).expect("the message opens");
+    let info = session.message(0).expect("message 0");
+    assert_eq!(info.level.as_deref(), Some("65534"));
+    let session = Session::open(grib1_level(GRIB1_BASE, ECMWF, 101, 0xFEFE)).expect("opens");
+    let info = session.message(0).expect("message 0");
+    assert_eq!(info.display_level.as_deref(), Some("2540 – 2540"));
+}
+
+/// GRIB1 pressure layers run from the highest pressure, as GRIB2's do and
+/// as `GroupDimension.values` says of a pressure level (#2364): a layer
+/// between two isobaric levels (101, in kPa), between two isobaric surfaces
+/// in high precision (121, each bound 1100 hPa minus its octet) and in mixed
+/// precision (141, its top in kPa, its bottom 1100 hPa minus its octet), by
+/// the top's pressure and then the bottom's. Before, they ran by the raw
+/// octets, lowest first, which for 121 and for 141's bottom is the other way
+/// round from pressure.
+#[test]
+fn grib1_pressure_layers_run_from_the_highest_pressure() {
+    let ecmwf =
+        |kind: u64, top: u64, bottom: u64| grib1_level(GRIB1_BASE, 98, kind, (top << 8) | bottom);
+    let order = |kind: u64, layers: &[(u64, u64)]| {
+        let messages: Vec<Vec<u8>> = layers
+            .iter()
+            .map(|&(top, bottom)| ecmwf(kind, top, bottom))
+            .collect();
+        let session = Session::open(file(&messages)).expect("the file opens");
+        let groups = session.message_groups().expect("a file of messages");
+        assert_partition(&groups, layers.len() as u32);
+        assert_eq!(groups.len(), 1, "{kind}: {groups:?}");
+        let group = &groups[0];
+        let suffix = format!(
+            " {}",
+            group.display_level_type.as_deref().expect("a level type")
+        );
+        let names: Vec<String> = labels(group, GroupDimensionKind::Level)
+            .iter()
+            .map(|n| {
+                n.strip_suffix(&suffix)
+                    .expect("a layer's label")
+                    .to_string()
+            })
+            .collect();
+        // Each cell sits at its own message's level.
+        for cell in &group.cells {
+            let info = session.message(cell.message).expect("listed");
+            assert_eq!(
+                Some(&names[cell.at[0] as usize]),
+                info.display_level.as_ref()
+            );
+        }
+        (names, numbers(group, GroupDimensionKind::Level))
+    };
+
+    // 101: 50-100, 70-100 and 70-85 kPa.
+    let (names, numbers) = order(101, &[(50, 100), (70, 85), (70, 100)]);
+    assert_eq!(names, ["700 – 1000", "700 – 850", "500 – 1000"]);
+    // The number is the top, eccodes' `level`, in hPa.
+    assert_eq!(numbers, [Some(700.0), Some(700.0), Some(500.0)]);
+
+    // 121: octets 100 / 50 are 1000 / 1050 hPa, 200 / 100 are 900 / 1000.
+    let (names, _) = order(121, &[(100, 50), (200, 100), (100, 100)]);
+    assert_eq!(names, ["1000 – 1050", "1000 – 1000", "900 – 1000"]);
+
+    // 141: top 50 or 70 kPa, bottom octet 100 or 50 (1000 or 1050 hPa).
+    let (names, _) = order(141, &[(50, 100), (70, 50), (50, 50), (70, 100)]);
+    assert_eq!(
+        names,
+        ["700 – 1050", "700 – 1000", "500 – 1050", "500 – 1000"]
+    );
+
+    // An isobaric level still runs from the highest pressure.
+    let groups = grouped(file(&[
+        grib1_level(GRIB1_BASE, 98, 100, 500),
+        grib1_level(GRIB1_BASE, 98, 100, 850),
+    ]));
+    assert_eq!(
+        labels(&groups[0], GroupDimensionKind::Level),
+        ["850 hPa", "500 hPa"]
+    );
+}
+
+/// A GRIB1 layer that is not a pressure runs from the lowest value it reads,
+/// as `GroupDimension.values` says (#2364), where the table counts its
+/// bounds down from a constant: an isentropic layer (114, 475 K minus each
+/// octet) and a sigma layer in high precision (128, 1.1 minus each octet in
+/// thousandths). Before, the raw octets put them highest first.
+#[test]
+fn a_grib1_layer_counted_down_runs_from_the_lowest_value() {
+    let at =
+        |kind: u64, top: u64, bottom: u64| grib1_level(GRIB1_BASE, 98, kind, (top << 8) | bottom);
+    let groups = grouped(file(&[at(114, 100, 50), at(114, 175, 100)]));
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(
+        labels(&groups[0], GroupDimensionKind::Level),
+        [
+            "300 – 375 (K) Layer between two isentropic levels",
+            "375 – 425 (K) Layer between two isentropic levels"
+        ]
+    );
+    let groups = grouped(file(&[at(128, 100, 50), at(128, 200, 100)]));
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    let names = labels(&groups[0], GroupDimensionKind::Level);
+    assert!(names[0].starts_with("0.900 – 1.000"), "{names:?}");
+    assert!(names[1].starts_with("1.000 – 1.050"), "{names:?}");
+    // A layer counted up runs the same way it did: 106 in hm.
+    let groups = grouped(file(&[at(106, 30, 0), at(106, 10, 0)]));
+    let names = labels(&groups[0], GroupDimensionKind::Level);
+    assert!(names[0].starts_with("10 – 0"), "{names:?}");
+}
+
+/// A GRIB1 level's `GroupValue.number` is its value as its label reads it,
+/// a layer's top, in the label's unit (#2364), for every level type of Code
+/// Table 3 that takes a value at ECMWF, NCEP, JMA and DWD (NCEP's 126 and
+/// 236 included, and a code the table does not name): so along the level
+/// dimension the numbers run in the order of the labels, from the highest
+/// pressure on an isobaric level or layer and from the lowest value on any
+/// other. eccodes' `level` is the octets: 9900 for sigma 0.99, 100 for a
+/// type 121 layer that reads `1000 – …` hPa, 50 for a 141 one that reads
+/// `500 – …`. The message filter still compares eccodes' `level`.
+#[test]
+fn a_grib1_level_number_is_its_value_as_its_label_reads_it() {
+    // Three values, none 2 or 10 (screen heights group apart) and none all
+    // ones. A layer reads them as tops 1, 0 and 2.
+    let values = [(1 << 8) | 16, 48, (2 << 8) | 5];
+    let (mut singles, mut layers) = (0, 0);
+    for centre in [98, 7, 34, 78] {
+        let base = if centre == 7 {
+            NCEP_MEMBERS
+        } else {
+            GRIB1_BASE
+        };
+        for kind in 0..=254u64 {
+            let messages: Vec<Vec<u8>> = values
+                .iter()
+                .map(|&v| grib1_level(base, centre, kind, v))
+                .collect();
+            let session = Session::open(file(&messages)).expect("the file opens");
+            let info = session.message(0).expect("message 0");
+            if info.level.is_none() {
+                continue;
+            }
+            let groups = session.message_groups().expect("groups");
+            assert_eq!(groups.len(), 1, "{centre} {kind}: {groups:?}");
+            let group = &groups[0];
+            let labels = labels(group, GroupDimensionKind::Level);
+            let numbers = numbers(group, GroupDimensionKind::Level);
+            assert_eq!(labels.len(), 3, "{centre} {kind}: {labels:?}");
+            let layer = labels[0].contains(" – ");
+            if layer {
+                layers += 1;
+            } else {
+                singles += 1;
+            }
+            for (label, number) in labels.iter().zip(&numbers) {
+                let shown = if layer {
+                    label.split(" – ").next()
+                } else {
+                    label.split(' ').next()
+                };
+                let shown: f64 = shown
+                    .and_then(|t| t.parse().ok())
+                    .unwrap_or_else(|| panic!("{centre} {kind}: a value: {label}"));
+                assert_eq!(*number, Some(shown), "{centre} {kind}: {label}");
+            }
+            let n: Vec<f64> = numbers.iter().map(|n| n.expect("a number")).collect();
+            let pressure = matches!(kind, 100 | 101 | 121 | 141)
+                || (kind == 210 && centre != 7)
+                || (kind == 126 && centre == 7);
+            assert!(
+                n.windows(2)
+                    .all(|w| if pressure { w[0] > w[1] } else { w[0] < w[1] }),
+                "{centre} {kind}: {labels:?} {n:?}"
+            );
+        }
+    }
+    // Every center over every type that takes a value: the named ones and
+    // the codes the table does not name.
+    assert_eq!((singles, layers), (884, 49));
+
+    // The filter's `level` is still eccodes': a 121 layer's top octet.
+    let session = Session::open(grib1_level(GRIB1_BASE, 98, 121, (100 << 8) | 50)).expect("opens");
+    let group = &session.message_groups().expect("groups")[0];
+    assert_eq!(numbers(group, GroupDimensionKind::Level), [Some(1000.0)]);
+    let level =
+        |l: &str| fieldglass::MessageFilter::new().level(fieldglass::KeyCondition::one_of([l]));
+    assert_eq!(session.find_messages(&level("100")).expect("finds"), [0]);
+    assert!(
+        session
+            .find_messages(&level("1000"))
+            .expect("finds")
+            .is_empty()
+    );
+}
+
+/// A layer bound of 255 that Code Table 3 lets the bound take is a value,
+/// not missing (#2364): NCEP's most unstable parcel layer, type 116 at 255
+/// to 0 hPa above the ground (the CAPE and CIN of every NAM and GFS-era
+/// GRIB1 file), reads `255 – 0` and groups with the other layers of its
+/// type, its number 255. eccodes 2.34.1 marks every layer octet
+/// `can_be_missing` and reads it as `MISSING-0`; this follows ON388 and
+/// Code Table 3 (`fieldglass-grib1/tests/fixtures/NOTICE.md`, ADR 0024).
+/// The message filter's `level` stays eccodes': no level for it.
+#[test]
+fn a_grib1_layer_bound_of_255_that_can_be_255_is_a_value() {
+    let ncep = |kind: u64, value: u64| grib1_level(NCEP_MEMBERS, 7, kind, value);
+    let session =
+        Session::open(file(&[ncep(116, 0xFF << 8), ncep(116, 90 << 8)])).expect("the file opens");
+    let info = session.message(0).expect("message 0");
+    assert_eq!(info.level.as_deref(), Some("255 – 0"));
+    assert_eq!(info.display_level.as_deref(), Some("255 – 0"));
+    let groups = session.message_groups().expect("groups");
+    assert_partition(&groups, 2);
+    assert_eq!(members(&groups), [vec![1, 0]], "{groups:?}");
+    let group = &groups[0];
+    assert_eq!(group.not_grouped, None);
+    assert_eq!(
+        numbers(group, GroupDimensionKind::Level),
+        [Some(90.0), Some(255.0)]
+    );
+    assert!(
+        labels(group, GroupDimensionKind::Level)[1].starts_with("255 – 0 "),
+        "{group:?}"
+    );
+    let level =
+        |l: &str| fieldglass::MessageFilter::new().level(fieldglass::KeyCondition::one_of([l]));
+    assert!(
+        session
+            .find_messages(&level("255"))
+            .expect("finds")
+            .is_empty()
+    );
+    assert_eq!(session.find_messages(&level("90")).expect("finds"), [1]);
+
+    // The other layer bounds that can be 255, one each way.
+    for (kind, value, shown) in [
+        (121, (0xFF << 8) | 50, "845 – 1050"),
+        (141, (50 << 8) | 0xFF, "500 – 845"),
+        (104, 0xFF << 8, "255 – 0"),
+        (112, 0xFF, "0 – 255"),
+        (114, 0xFF << 8, "220 – 475"),
+        (128, 0xFF << 8, "0.845 – 1.100"),
+    ] {
+        let session = Session::open(grib1_level(GRIB1_BASE, 98, kind, value)).expect("opens");
+        let info = session.message(0).expect("message 0");
+        assert_eq!(info.level.as_deref(), Some(shown), "{kind}");
+        let groups = session.message_groups().expect("groups");
+        assert_eq!(groups[0].not_grouped, None, "{kind}");
+    }
+    // Where 255 is no value the bound can take, one bound of 0xFF is missing.
+    for (kind, value) in [
+        (101, 0xFF << 8),
+        (101, 50 << 8 | 0xFF),
+        (108, 0xFF << 8),
+        (120, 50 << 8 | 0xFF),
+        (141, 0xFF << 8),
+    ] {
+        let session = Session::open(grib1_level(GRIB1_BASE, 98, kind, value)).expect("opens");
+        let info = session.message(0).expect("message 0");
+        assert_eq!(info.level, info.level_type, "{kind} {value:#x}");
+    }
 }

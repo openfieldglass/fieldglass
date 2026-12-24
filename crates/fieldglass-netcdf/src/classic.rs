@@ -1391,7 +1391,13 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
                 ))),
             );
         }
-        Self::at(at, checked_usize(count, &format!("NetCDF {list}")))
+        // The label is built only for the refusal: a successful open reads
+        // one list per variable, and formatting it eagerly cost an
+        // allocation each (#2377).
+        match usize::try_from(count) {
+            Ok(count) => Ok(count),
+            Err(_) => Self::at(at, checked_usize(count, &format!("NetCDF {list}"))),
+        }
     }
 
     fn read_dim_list(&mut self) -> Result<Vec<ClassicDimension>, FieldglassError> {

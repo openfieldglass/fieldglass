@@ -180,9 +180,13 @@ api_type! {
         /// Which dimension.
         pub kind: GroupDimensionKind,
         /// Its values, in order: members by number, reference times from the
-        /// earliest, forecasts by where they end, and levels by value, from
-        /// the highest pressure on a pressure level (as cfgrib orders them)
-        /// and from the lowest value on any other.
+        /// earliest, forecasts by where they end, and levels by value, a
+        /// layer by its first surface then its second, from the highest
+        /// pressure on a pressure level or a layer between two (as cfgrib
+        /// orders them) and from the lowest value on any other. A GRIB1
+        /// value is the one its label reads, so a layer whose bounds Code
+        /// Table 3 counts down from a constant (121 and 141 from 1100 hPa,
+        /// 114 from 475 K) is ordered by that, not by its octets.
         pub values: Vec<GroupValue>,
     }
 
@@ -201,14 +205,21 @@ api_type! {
         /// surface in the unit its label states, so in hectopascals on each
         /// type Code Table 4.5 states in pascals (a mixed-layer parcel's
         /// departure level, type 18, an isobaric surface, 100, and a
-        /// pressure difference from the ground, 108), and GRIB1's level as
-        /// eccodes' `level` reads it, a layer's first octet, in hectopascals
-        /// on a level Code Table 3 states in pascals or kilopascals at the
-        /// message's center (for example type 210 from ECMWF, or 101).
+        /// pressure difference from the ground, 108), and GRIB1's level, a
+        /// layer's top, as its label reads it, in the label's unit (#2364):
+        /// so in hectopascals on a level Code Table 3 states in pascals or
+        /// kilopascals at the message's center (for example type 210 from
+        /// ECMWF, or 101), `0.99` for sigma 9900 (type 107, in ten
+        /// thousandths), and `1000` for a type 121 layer whose top octet is
+        /// 100 (1100 hPa minus it). Not eccodes' `level`, which is the
+        /// octets, and which a message filter compares. So along a level
+        /// dimension the numbers run in the order of the labels.
         /// `None`
         /// for a reference time, a forecast whose end is not a whole number
         /// of seconds from the reference time (a step in months), and a
-        /// level with no value.
+        /// level with no value, a GRIB1 level coded missing among them
+        /// (0xFFFF, or a layer's bounds 0xFF, or one where 255 is no value
+        /// that bound can take; #2364).
         pub number: Option<f64>,
         /// For a reference time, the time as RFC 3339, as
         /// [`crate::MessageInfo::reference_time`] gives it. `None` for the
@@ -643,6 +654,13 @@ mod rule {
         display_level_type: Option<String>,
         /// The level's [`GroupValue::number`].
         level_number: Option<f64>,
+        /// A GRIB1 level's value as numbers, a layer's top then bottom, for
+        /// ordering: `fieldglass_grib1::level_numbers`. `None` for GRIB2,
+        /// whose [`LevelId`] holds its values.
+        level_order: Option<(f64, f64)>,
+        /// A GRIB1 message's originating center, which says whether its
+        /// level is coded missing (#2364). `None` for GRIB2.
+        centre: Option<u8>,
     }
 
     /// [`Described`] messages, each read once, and the reference times
@@ -680,11 +698,18 @@ mod rule {
             Reader::Grib1(r) => {
                 let pds = r.messages()[index].pds();
                 let (display_level, display_level_type) = super::super::grib1_display_level(pds);
-                // A level stated in pascals or kilopascals has its number in
-                // hectopascals, as its label.
+                // The number is the level's value as its label reads it
+                // (#2364): `fieldglass_grib1::level_numbers`, a layer's top,
+                // the value the levels are ordered by, so the two run
+                // together, in hectopascals where Code Table 3 states it in
+                // pascals or kilopascals. eccodes' `level` is the octets
+                // (9900 for sigma 0.99, 100 for a type 121 top that reads
+                // 1000 hPa); the message filter still compares that. A level
+                // coded missing has no number.
                 let pressure = super::super::grib1_pressure_unit(pds);
+                let numbers = fieldglass_grib1::level_numbers(pds);
                 let level_number =
-                    lookup::grib1_level(pds).map(|v| pressure.map_or(v, |unit| unit.number(v)));
+                    numbers.map(|(top, _)| pressure.map_or(top, |unit| unit.number(top)));
                 Described {
                     fingerprint: super::super::grib1_fingerprint(r, index),
                     // As `MessageInfo::forecast` words it, with N (#1623).
@@ -698,6 +723,8 @@ mod rule {
                     display_level,
                     display_level_type: Some(display_level_type),
                     level_number,
+                    level_order: numbers.map(|(top, bottom)| (top, bottom.unwrap_or(0.0))),
+                    centre: Some(pds.originating_centre),
                 }
             }
             #[cfg(feature = "grib2")]
@@ -737,6 +764,8 @@ mod rule {
                     display_level,
                     display_level_type,
                     level_number,
+                    level_order: None,
+                    centre: None,
                 }
             }
             #[allow(unreachable_patterns)]
@@ -842,7 +871,14 @@ mod rule {
         references.sort_by(Ord::cmp);
         forecasts.sort_by(Ord::cmp);
         let pressure = group.describe.pressure;
-        levels.sort_by(|a, b| level_order(*a, *b, pressure));
+        // A GRIB1 level's numbers come from its message, which the octets
+        // alone do not give.
+        let read: HashMap<LevelId, (f64, f64)> = levels
+            .values
+            .iter()
+            .filter_map(|(level, message)| Some((*level, infos.of(*message).level_order?)))
+            .collect();
+        levels.sort_by(|a, b| level_order(*a, *b, pressure, &read));
 
         let first = group.members[0].0;
         let (abbreviation, parameter, units) = parameter_names(infos.session, first as usize);
@@ -890,16 +926,17 @@ mod rule {
             .iter()
             .map(|(_, message)| {
                 let d = infos.of(*message);
-                let label = LevelCodes::of_codes(&d.fingerprint, d.level.is_some()).map_or_else(
-                    || d.display_level.clone().unwrap_or_default(),
-                    |codes| {
-                        level_label_of(
-                            &codes,
-                            d.display_level.as_deref(),
-                            d.display_level_type.as_deref(),
-                        )
-                    },
-                );
+                let label = LevelCodes::of_codes(&d.fingerprint, d.level.is_some(), d.centre)
+                    .map_or_else(
+                        || d.display_level.clone().unwrap_or_default(),
+                        |codes| {
+                            level_label_of(
+                                &codes,
+                                d.display_level.as_deref(),
+                                d.display_level_type.as_deref(),
+                            )
+                        },
+                    );
                 GroupValue {
                     label,
                     number: d.level_number,
@@ -1109,21 +1146,35 @@ mod rule {
         }
     }
 
-    /// Levels in a slider's order: by value, the highest pressure first on a
-    /// pressure level, the lowest value first on any other.
-    fn level_order(a: LevelId, b: LevelId, pressure: bool) -> Ordering {
-        let order = level_numbers(a)
-            .partial_cmp(&level_numbers(b))
+    /// Levels in a slider's order: by value, a layer by its top then its
+    /// bottom, the highest pressure first on a pressure level or layer, the
+    /// lowest value first on any other. `read` holds a GRIB1 level's values.
+    fn level_order(
+        a: LevelId,
+        b: LevelId,
+        pressure: bool,
+        read: &HashMap<LevelId, (f64, f64)>,
+    ) -> Ordering {
+        let order = level_numbers(a, read)
+            .partial_cmp(&level_numbers(b, read))
             .unwrap_or(Ordering::Equal);
         if pressure { order.reverse() } else { order }
     }
 
     /// A level's values as numbers, for ordering only.
     #[allow(clippy::cast_precision_loss)]
-    fn level_numbers(level: LevelId) -> (f64, f64) {
+    fn level_numbers(level: LevelId, read: &HashMap<LevelId, (f64, f64)>) -> (f64, f64) {
+        #[cfg(not(feature = "grib1"))]
+        let _ = read;
         match level {
+            // The values the level reads (#2364): a type 121 layer counts
+            // down from 1100 hPa, so its octets run the other way. A level
+            // with none read (coded missing) goes by its octets.
             #[cfg(feature = "grib1")]
-            LevelId::Grib1(octets) => (f64::from(u16::from_be_bytes(octets)), 0.0),
+            LevelId::Grib1(octets) => read
+                .get(&level)
+                .copied()
+                .unwrap_or((f64::from(u16::from_be_bytes(octets)), 0.0)),
             #[cfg(feature = "grib2")]
             LevelId::Grib2(first, second) => {
                 let number = |s: Option<(i64, i32)>| {
@@ -1540,8 +1591,11 @@ mod rule {
             level: has_level.then_some(LevelId::Grib1([pds.level_value_1, pds.level_value_2])),
         };
         // An isobaric surface, in hectopascals (100) or in pascals (210 or
-        // NCEP's 126, which Code Table 3 states in Pa), not a layer.
-        let pressure = pds.level_type == 100
+        // NCEP's 126, which Code Table 3 states in Pa), or a layer between
+        // two (101, 121 and 141), as GRIB2's type 100 is either (#2364). Not
+        // a pressure difference from the ground (115, 116), which GRIB2's
+        // 108 is not either.
+        let pressure = matches!(pds.level_type, 100 | 101 | 121 | 141)
             || super::super::grib1_pressure_unit(pds) == Some(super::super::Grib1Pressure::Pascals);
         let mut describe = Describe {
             pressure,
@@ -1647,7 +1701,7 @@ mod rule {
             Err("its parameter is coded missing")
         } else if pds.level_type == 255 {
             Err("its level type is coded missing")
-        } else if has_level && lookup::grib1_level(pds).is_none() {
+        } else if has_level && super::super::grib1_level_missing(pds) {
             Err("its level is coded missing")
         } else if pds.time_unit == 255 {
             Err("its time unit is coded missing")

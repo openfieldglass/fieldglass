@@ -592,6 +592,22 @@ gives it in kPa, with the bottom as 1100 hPa minus the pressure. The crate
 follows WMO and shows the top as octet 11 × 10 hPa; one octet of hPa could not
 reach below 255 hPa, which defeats a mixed-precision layer.
 
+**Known divergence from eccodes: a layer bound of 255 (#2364, ADR 0024).**
+eccodes 2.34.1 marks each layer octet `can_be_missing`
+(`grib1/section.1.def`, lines 80-81), so it reads any bound of 0xFF as
+MISSING. Reproduced on a copy of `j_consecutive_latlon.grib1`:
+`grib_set -s centre=7,indicatorOfTypeOfLevel=116,topLevel=255,bottomLevel=0`
+then `grib_get -p topLevel,bottomLevel,levels` prints `MISSING 0 MISSING-0`,
+and every layer type reads the same. Code Table 3 and ON388 make 255 a value
+for most layer bounds: NCEP's type 116 at 255 to 0 is its most unstable
+parcel layer, 255 hPa above the ground, in every NAM and GFS-era GRIB1 file.
+The crate reads a layer as missing only when both bounds are 0xFF, or one is
+where 255 is no value that bound can take (both bounds of 101, 108 and 120,
+and 141's top). `a_level_coded_missing_reads_as_its_level_type` in
+`src/reader.rs` and `a_grib1_layer_bound_of_255_that_can_be_255_is_a_value`
+in `crates/fieldglass/tests/message_groups.rs` hold it. A single value of
+0xFFFF is MISSING in both.
+
 ## `../other_edition/regular_latlon_surface.grib2`
 
 A byte-for-byte copy of `fieldglass-grib2`'s fixture of the same name, sourced

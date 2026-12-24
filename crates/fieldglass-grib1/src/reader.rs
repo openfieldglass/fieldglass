@@ -2194,23 +2194,106 @@ pub fn level_unit(level_type: u8, centre: u8) -> Option<&'static str> {
 ///
 /// A code the table does not name shows the 16-bit value, since nothing says
 /// whether it means anything.
+///
+/// A value coded missing ([`level_coded_missing`]) is not a value: it reads
+/// as the level type, [`level_type_str`]'s text, as a GRIB2 surface with no
+/// value reads as its name (#2364). So type 100 at 0xFFFF is
+/// `"(hPa) Isobaric level"`, not `"65535"`.
 pub fn level_value_str(pds: &ProductDefinition) -> Option<String> {
-    let combined = u32::from(pds.level_value_1) << 8 | u32::from(pds.level_value_2);
-    let Some(row) = crate::tables::level_type(pds.level_type, pds.originating_centre) else {
-        return Some(combined.to_string());
-    };
-    Some(match row.value {
-        LevelValue::None => return None,
-        LevelValue::Single { divisor: 1, .. } => combined.to_string(),
-        LevelValue::Single {
-            divisor, decimals, ..
-        } => format!("{:.*}", decimals, f64::from(combined) / f64::from(divisor)),
-        LevelValue::Layer { top, bottom, .. } => format!(
-            "{} – {}",
-            top.show(pds.level_value_1),
-            bottom.show(pds.level_value_2)
-        ),
-    })
+    let octets = [pds.level_value_1, pds.level_value_2];
+    // A type that takes no value is never coded missing.
+    if level_coded_missing(pds.level_type, pds.originating_centre, octets) {
+        return Some(level_type_str(pds));
+    }
+    let combined = u16::from_be_bytes(octets);
+    Some(
+        match crate::tables::level_type(pds.level_type, pds.originating_centre).map(|row| row.value)
+        {
+            Some(LevelValue::None) => return None,
+            None | Some(LevelValue::Single { divisor: 1, .. }) => combined.to_string(),
+            Some(LevelValue::Single {
+                divisor, decimals, ..
+            }) => format!("{:.*}", decimals, f64::from(combined) / f64::from(divisor)),
+            Some(LevelValue::Layer { top, bottom, .. }) => format!(
+                "{} – {}",
+                top.show(pds.level_value_1),
+                bottom.show(pds.level_value_2)
+            ),
+        },
+    )
+}
+
+/// The level's value as numbers, in the unit [`level_unit`] names: the
+/// value [`level_value_str`] writes, with `None` beside it, or a layer's top
+/// then bottom. So `(850.0, None)` for an isobaric level at 850 hPa,
+/// `(0.99, None)` for eta 9900, and `(1000.0, Some(1050.0))` for a type 121
+/// layer whose octets are 100 and 50 (1100 hPa minus each). For ordering
+/// levels by what they read, which the octets alone do not give where the
+/// table counts down from a constant.
+///
+/// `None` exactly when `level_value_str` writes no number: a type whose
+/// octets mean nothing, and a value coded missing.
+pub fn level_numbers(pds: &ProductDefinition) -> Option<(f64, Option<f64>)> {
+    let octets = [pds.level_value_1, pds.level_value_2];
+    if level_coded_missing(pds.level_type, pds.originating_centre, octets) {
+        return None;
+    }
+    let combined = f64::from(u16::from_be_bytes(octets));
+    match crate::tables::level_type(pds.level_type, pds.originating_centre).map(|row| row.value) {
+        Some(LevelValue::None) => None,
+        None => Some((combined, None)),
+        Some(LevelValue::Single { divisor, .. }) => Some((combined / f64::from(divisor), None)),
+        Some(LevelValue::Layer { top, bottom, .. }) => Some((
+            top.value(pds.level_value_1),
+            Some(bottom.value(pds.level_value_2)),
+        )),
+    }
+}
+
+/// Whether level type `level_type`'s value, PDS octets 11 and 12, is coded
+/// missing at `centre`: every bit set, as GRIB1 codes a value that is not
+/// there (#2364). For a type that takes one value, and a code the table does
+/// not name, that is 0xFFFF, as eccodes 2.34.1 reads it. For a layer it is
+/// both bounds 0xFF, or one bound 0xFF where Code Table 3 gives 255 no value
+/// that bound can take: either bound of type 101 (kPa), 108 (sigma) and 120
+/// (eta), and the top of 141 (kPa).
+///
+/// Where one bound of 255 is a value this follows Code Table 3, not eccodes:
+/// eccodes marks each layer octet `can_be_missing` (`grib1/section.1.def`),
+/// so it reads NCEP's most unstable parcel layer, type 116 at 255 to 0 hPa
+/// above the ground, as `MISSING-0`, where ON388 and the message mean
+/// 255 hPa (the crate's `tests/fixtures/NOTICE.md`, and ADR 0024).
+///
+/// `false` for a type whose octets mean nothing (a surface, a cloud level,
+/// level type 255), which has no value to be missing.
+pub fn level_coded_missing(level_type: u8, centre: u8, octets: [u8; 2]) -> bool {
+    match crate::tables::level_type(level_type, centre).map(|row| row.value) {
+        Some(LevelValue::None) => false,
+        Some(LevelValue::Layer { .. }) => match octets {
+            [0xFF, 0xFF] => true,
+            [0xFF, _] => layer_bound_out_of_range(level_type, true),
+            [_, 0xFF] => layer_bound_out_of_range(level_type, false),
+            _ => false,
+        },
+        Some(LevelValue::Single { .. }) | None => octets == [0xFF, 0xFF],
+    }
+}
+
+/// Whether a layer bound (the top, or else the bottom) of 255 is outside
+/// what Code Table 3 lets that bound be, so all ones there can only be
+/// missing: both bounds of type 101 (kPa, so 2550 hPa), of 108 and 120
+/// (hundredths of sigma and of eta, so 2.55, where both run from 0 to 1),
+/// and the top of 141 (kPa). Any other layer bound of 255 is a value: 104
+/// and 106 (25.5 km), 110 (hybrid level 255), 112 (255 cm), 114 (475 K minus
+/// it, 220 K), 116 (255 hPa above the ground), 121 (1100 hPa minus it, 845
+/// hPa), 128 (1.1 minus 0.255), 141's bottom (845 hPa), and NCEP's 236
+/// (255 dam).
+fn layer_bound_out_of_range(level_type: u8, top: bool) -> bool {
+    match level_type {
+        101 | 108 | 120 => true,
+        141 => top,
+        _ => false,
+    }
 }
 
 /// Format the level type as `"(<unit>) <name>"` when a unit applies, or just
@@ -2361,6 +2444,156 @@ mod level_display_tests {
         assert_eq!(level_value_str(&pds(255, 0, 50)), None);
         // A named type, for the known half of the same rule.
         assert_eq!(level_type_str(&pds(102, 0, 0)), "Mean sea level");
+    }
+
+    /// A level coded missing, all its bits set, reads as its level type, as
+    /// GRIB2's level with no value reads as its surface's name (#2364): for
+    /// every type that takes one value, 0xFFFF, and for every layer both
+    /// bounds 0xFF, or one bound 0xFF where Code Table 3 gives 255 no value
+    /// that bound can take (101's and 108's and 120's bounds, 141's top).
+    /// eccodes 2.34.1 reads any layer bound of 0xFF as MISSING; where 255 is
+    /// a value this follows Code Table 3 (`tests/fixtures/NOTICE.md`).
+    #[test]
+    fn a_level_coded_missing_reads_as_its_level_type() {
+        let at = |centre: u8, level_type: u8, lv1: u8, lv2: u8| ProductDefinition {
+            originating_centre: centre,
+            ..pds(level_type, lv1, lv2)
+        };
+        // Which layer bounds cannot be 255, top then bottom, read off Code
+        // Table 3 apart from the code under test.
+        let out_of_range = |code: u8| match code {
+            101 | 108 | 120 => (true, true),
+            141 => (true, false),
+            _ => (false, false),
+        };
+        let (mut singles, mut layers) = (0, 0);
+        for centre in [0, 7, 34, 98] {
+            for code in 0..=255u8 {
+                let octets = |lv1: u8, lv2: u8| at(centre, code, lv1, lv2);
+                let named = level_type_str(&octets(0, 0));
+                let mut single = true;
+                let (top, bottom) = out_of_range(code);
+                let missing: Vec<(u8, u8)> =
+                    match crate::tables::level_type(code, centre).map(|row| row.value) {
+                        // Nothing to be missing: no value is shown.
+                        Some(LevelValue::None) => {
+                            assert_eq!(level_value_str(&octets(0xFF, 0xFF)), None, "{code}");
+                            assert!(!level_coded_missing(code, centre, [0xFF, 0xFF]));
+                            continue;
+                        }
+                        Some(LevelValue::Single { .. }) => {
+                            singles += 1;
+                            vec![(0xFF, 0xFF)]
+                        }
+                        Some(LevelValue::Layer { .. }) => {
+                            layers += 1;
+                            single = false;
+                            let mut m = vec![(0xFF, 0xFF)];
+                            m.extend(top.then_some((0xFF, 50)));
+                            m.extend(bottom.then_some((50, 0xFF)));
+                            m
+                        }
+                        // A code the table does not name shows its two octets as
+                        // one value, so all ones is that value missing.
+                        None => vec![(0xFF, 0xFF)],
+                    };
+                for &(lv1, lv2) in &missing {
+                    let p = octets(lv1, lv2);
+                    assert!(level_coded_missing(code, centre, [lv1, lv2]), "{code}");
+                    assert_eq!(level_value_str(&p).as_deref(), Some(named.as_str()));
+                    assert_eq!(level_numbers(&p), None, "{code}");
+                }
+                // Short of all ones is a value: in either octet of a single
+                // value, in both bounds of a layer, and one bound of 255 on a
+                // layer where 255 is a value that bound can take.
+                let mut values = if single {
+                    vec![(0xFF, 0xFE), (0xFE, 0xFF)]
+                } else {
+                    vec![(0xFE, 0xFE)]
+                };
+                if !single {
+                    values.extend((!top).then_some((0xFF, 50)));
+                    values.extend((!bottom).then_some((50, 0xFF)));
+                }
+                for &(lv1, lv2) in &values {
+                    assert!(!level_coded_missing(code, centre, [lv1, lv2]), "{code}");
+                    assert_ne!(
+                        level_value_str(&octets(lv1, lv2)).as_deref(),
+                        Some(named.as_str())
+                    );
+                    assert!(level_numbers(&octets(lv1, lv2)).is_some(), "{code}");
+                }
+            }
+        }
+        // Four centers over every row that takes a value.
+        assert_eq!((singles, layers), (59, 49));
+        // NCEP's most unstable parcel layer, 255 to 0 hPa above the ground,
+        // which eccodes reads as `MISSING-0`.
+        let p = at(7, 116, 0xFF, 0);
+        assert!(!level_coded_missing(116, 7, [0xFF, 0]));
+        assert_eq!(level_value_str(&p).as_deref(), Some("255 – 0"));
+        assert_eq!(level_numbers(&p), Some((255.0, Some(0.0))));
+        assert_eq!(
+            level_value_str(&pds(121, 0xFF, 50)).as_deref(),
+            Some("845 – 1050")
+        );
+        // The cases the issue names, spelled out.
+        assert_eq!(
+            level_value_str(&pds(100, 0xFF, 0xFF)).as_deref(),
+            Some("(hPa) Isobaric level")
+        );
+        assert_eq!(
+            level_value_str(&pds(210, 0xFF, 0xFF)).as_deref(),
+            Some("(Pa) Isobaric surface")
+        );
+        assert_eq!(
+            level_value_str(&pds(101, 0xFF, 100)).as_deref(),
+            Some("(kPa) Layer between two isobaric levels")
+        );
+        assert_eq!(
+            level_value_str(&at(34, 126, 0xFF, 0xFF)).as_deref(),
+            Some("Level type 126")
+        );
+        // NCEP's 210 is a cloud level, which takes no value.
+        assert_eq!(level_value_str(&at(7, 210, 0xFF, 0xFF)), None);
+    }
+
+    /// [`level_numbers`] is the value [`level_value_str`] writes, a layer's
+    /// top then bottom, in the unit [`level_unit`] names.
+    #[test]
+    fn level_numbers_are_the_values_the_text_shows() {
+        assert_eq!(level_numbers(&pds(100, 1, 44)), Some((300.0, None)));
+        assert_eq!(level_numbers(&pds(119, 0x26, 0xac)), Some((0.99, None)));
+        assert_eq!(level_numbers(&pds(101, 50, 100)), Some((50.0, Some(100.0))));
+        assert_eq!(
+            level_numbers(&pds(121, 100, 50)),
+            Some((1000.0, Some(1050.0)))
+        );
+        assert_eq!(
+            level_numbers(&pds(141, 50, 100)),
+            Some((500.0, Some(1000.0)))
+        );
+        assert_eq!(
+            level_numbers(&pds(114, 175, 100)),
+            Some((300.0, Some(375.0)))
+        );
+        assert_eq!(level_numbers(&pds(108, 50, 99)), Some((0.5, Some(0.99))));
+        assert_eq!(level_numbers(&pds(128, 100, 50)), Some((1.0, Some(1.05))));
+        // A code the table does not name: its two octets as one value.
+        assert_eq!(level_numbers(&pds(250, 1, 0)), Some((256.0, None)));
+        // A type that takes no value has none.
+        assert_eq!(level_numbers(&pds(1, 3, 7)), None);
+        // Every value the text shows, the numbers state.
+        for code in 0..=255u8 {
+            for (lv1, lv2) in [(0, 0), (1, 44), (50, 100), (254, 254)] {
+                let p = pds(code, lv1, lv2);
+                assert_eq!(
+                    level_numbers(&p).is_some(),
+                    level_value_str(&p).is_some(),
+                    "{code}"
+                );
+            }
+        }
     }
 }
 
