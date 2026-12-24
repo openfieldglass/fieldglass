@@ -27,7 +27,8 @@ import {
   cutAtCharacter,
   formatByteSize,
   inventoryHtml,
-  reasonLine,
+  NOT_DRAWN_CSS,
+  reasonHtml,
   isStringList,
   STRING_LIST_CSS,
   stringListHtml,
@@ -89,7 +90,8 @@ import {
   type RenderedGrid,
   type RenderOptions,
 } from "./native";
-import type { MessageGroup, UnstructuredGridInfo, ViewSpec } from "./api.generated";
+import type { LeftOutArray, MessageGroup, UnstructuredGridInfo, ViewSpec } from "./api.generated";
+import { causeReason, FALLBACK_REASON, nothingDrawable } from "./reasons";
 import { AsyncOffThread, CanceledError, isCanceled, isSuperseded, type OffThread } from "./off-thread";
 import { paletteDefaultOf, paletteNoteFor, withPaletteDefault } from "./palette-default";
 import {
@@ -213,13 +215,14 @@ export function readable(v: VariableInfo): boolean {
   return v.unreadable == null;
 }
 
-/** What the editor's list says of a variable this build cannot read
- *  (#1136): the codec or filter by name when the reader names one, as the
- *  variable picker does. */
-export function unreadableReason(cause: LeftOutCause): string {
-  return cause.code === "unsupported_codec"
-    ? `can't be read in this build: ${cause.codec}`
-    : "can't be read in this build";
+/** What a handle's reader left out, or none when it can't say. */
+function leftOutOf(handle: Handle): LeftOutArray[] {
+  try {
+    return handle.leftOut();
+  } catch (err) {
+    console.error("[Fieldglass] listing what was left out failed:", err);
+    return [];
+  }
 }
 
 /** A file the editor draws by variables (a NetCDF or HDF5 file, a
@@ -515,6 +518,9 @@ interface ViewerField {
    *  from `seed`, the view the page saved. A slice page names its variable
    *  (`variableIndex`); a GRIB page's message is the one the provider drew. */
   openInNewPanel(seed: object | undefined, variableIndex?: unknown): void;
+  /** Run Choose Grid File… for the page's file, from a list row whose
+   *  positions are in other files (#2389). Absent where no row offers it. */
+  chooseGridFile?(): void;
 }
 
 export class FieldglassEditorProvider
@@ -1190,6 +1196,7 @@ export class FieldglassEditorProvider
       zipRefusal,
       this.gridsNeeded(document, messages),
       { size: document.bytes.length, readerMissing: !native },
+      dataset && ncHandle ? leftOutOf(ncHandle) : [],
     );
   }
 
@@ -2575,7 +2582,7 @@ export class FieldglassEditorProvider
         return {
           type: "gridError",
           messageIndex: index,
-          error: unrenderableReason(m),
+          error: unrenderableStatus(m),
           pickMessages: picking,
         };
       }
@@ -2625,7 +2632,7 @@ export class FieldglassEditorProvider
       }
       const m = current.messageListing(index);
       if (!messageIsRenderable(m)) {
-        return { type: "gridError", ...ask, messageIndex: index, error: unrenderableReason(m) };
+        return { type: "gridError", ...ask, messageIndex: index, error: unrenderableStatus(m) };
       }
       // A move made while another is still on its way goes back to where
       // the first started: the page still shows that one.
@@ -2917,18 +2924,21 @@ export class FieldglassEditorProvider
         if (picking || choosing || !reader || !drawnMessage) return;
         this.openRenderPanel(document, drawnMessage, reader, seed);
       },
+      chooseGridFile: () => void this.chooseGridFiles(document),
     };
     if (viewer) this.answerOpenInNewPanel(panel, field);
     return field;
   }
 
   /** Answer the "Open in New Panel" of `panel`, a page with a list of its
-   *  source's contents (#1055), for the panel's life. A message from a page
+   *  source's contents (#1055), and a list row's Choose Grid File… (#2389),
+   *  for the panel's life. A message from a page
    *  written over since is dropped: its numbers are the old page's. */
   private answerOpenInNewPanel(panel: vscode.WebviewPanel, field: ViewerField): void {
     const sub = panel.webview.onDidReceiveMessage((msg: WebviewMessage) => {
-      if (!msg || msg.type !== "openInNewPanel" || msg.page !== field.page()) return;
-      field.openInNewPanel(seedOf(msg.seed), msg.variableIndex);
+      if (!msg || msg.page !== field.page()) return;
+      if (msg.type === "openInNewPanel") field.openInNewPanel(seedOf(msg.seed), msg.variableIndex);
+      else if (msg.type === "chooseGridFile") field.chooseGridFile?.();
     });
     panel.onDidDispose(() => sub.dispose());
   }
@@ -3756,14 +3766,19 @@ export class FieldglassEditorProvider
         // not a failure, so the panel says it as a plain status, as it says
         // "no values" (#871). Read off the dimensions this panel holds and the
         // refusal's code, never its wording (#1155).
-        const nothingToDraw =
-          errorCode(err) === "unsupported" &&
-          [renderedVar(spec), ownB ? variables.find((v) => v.index === ownB.variableIndexB) : undefined]
-            .some((v) => v !== undefined && v.dims.some((d) => d.length === 0));
+        const empty = errorCode(err) === "unsupported"
+          ? [renderedVar(spec), ownB ? variables.find((v) => v.index === ownB.variableIndexB) : undefined]
+            .flatMap((v) => v?.dims ?? [])
+            .find((d) => d.length === 0)
+          : undefined;
+        const nothingToDraw = empty !== undefined;
         return {
           type: "gridError",
           messageIndex: spec.variableIndex,
-          error: nothingToDraw ? errorText(err) : `render failed: ${errorText(err)}`,
+          // Said of the dimension, in the words the reasons use (#2389).
+          error: empty !== undefined
+            ? `The "${empty.name}" dimension is empty, so there is nothing to draw.`
+            : `render failed: ${errorText(err)}`,
           ...(nothingToDraw ? { nothingToDraw: true } : {}),
           ...ask,
           titleLine: composeTitleLine(sliceTitle(renderedVar(spec), spec.variableIndex), "variable"),
@@ -6440,15 +6455,15 @@ export function describeProjection(meta: Pick<MessageListing, "sizeLabel" | "gri
   return `${type} ${dims} (grid coordinates)`;
 }
 
-/** The file page of a GeoTIFF with nothing to draw (#1980): the list the
- *  editor's sidebar shows beside a map, as tables. Each image says why it
- *  can't be drawn twice: in the words the sidebar uses, and in full as the
- *  reader gave it, which says what the short form leaves out (that an RGB
- *  image is a picture, not a data field). */
-function renderContentsBody(inv: Inventory): string {
+/** The file page of a GeoTIFF or a zipped Zarr store with nothing to draw
+ *  (#1980, #2066): the list the editor's sidebar shows beside a map, as
+ *  tables. Each image says why it can't be drawn twice: in the words the
+ *  sidebar uses, marked as not drawn and linked to its tracking issue, and in
+ *  full as the reader gave it, for a bug report (#2389). */
+function renderContentsBody(inv: Inventory, store = false): string {
   const parts = [`<div class="dump-label">${escapeHtml(inv.label)}</div>`];
   if (inv.note) parts.push(`<div class="status">${escapeHtml(inv.note)}</div>`);
-  parts.push(`<div class="status">Nothing in this file can be drawn.</div>`);
+  parts.push(`<div class="status">${escapeHtml(nothingDrawable(store))}</div>`);
   for (const section of inv.sections) {
     if (section.chips) {
       if (section.chips.length === 0) continue;
@@ -6458,7 +6473,7 @@ function renderContentsBody(inv: Inventory): string {
     }
     if (section.rows.length === 0) continue;
     const rows = section.rows.map((r) => {
-      const why = r.reason == null ? "" : escapeHtml(reasonLine(r));
+      const why = r.reason == null ? "" : reasonHtml(r);
       const full = r.fullReason && r.fullReason !== r.reason
         ? `<div class="contents-reason">${escapeHtml(r.fullReason)}</div>`
         : "";
@@ -6487,7 +6502,7 @@ function attributeStrings(a: AttributeMeta): AttributeStrings {
   return { elements: a.elements ?? [], count: a.elementCount ?? 0 };
 }
 
-function renderDatasetBody(d: DatasetMeta): string {
+function renderDatasetBody(d: DatasetMeta, leftOut: readonly LeftOutArray[] = [], format = "netcdf"): string {
   // Long attribute strings are common in CF-Convention NetCDF files, and a
   // `history` can run to thousands of characters. A row shows the first
   // ATTR_PREVIEW_LIMIT of one, and the value opens to its whole text (#1232).
@@ -6620,16 +6635,16 @@ function renderDatasetBody(d: DatasetMeta): string {
         : "";
       // A variable this build cannot read is listed with the others, and
       // says so as the editor's list does, with the read's refusal in full
-      // under it, as text rather than a tooltip (#2057).
+      // under it, as text rather than a tooltip (#2057, #2389).
       const unreadableLines = v.unreadable
-        ? `<div class="render-legend unreadable-mark">${escapeHtml(reasonLine({
+        ? `<div class="render-legend unreadable-mark">${reasonHtml({
           target: null,
           name: v.name,
           meta: "",
-          reason: unreadableReason(v.unreadable.cause),
-          fullReason: v.unreadable.reason,
+          reason: causeReason(v.unreadable.cause, { format }),
+          issue: v.unreadable.trackingIssue ?? null,
           details: [],
-        }))}</div><div class="render-legend unreadable-reason">${previewAttr(v.unreadable.reason)}</div>`
+        })}</div><div class="render-legend unreadable-reason">${previewAttr(v.unreadable.reason)}</div>`
         : "";
       return `
       <tr>
@@ -6655,11 +6670,25 @@ function renderDatasetBody(d: DatasetMeta): string {
   // file mixing a compound or variable-length variable in with ordinary fields
   // is routine — a station-record file, a TROPOMI granule (#550).
   if (d.unsupportedVariables && d.unsupportedVariables.length > 0) {
-    const rows = d.unsupportedVariables.map((v) => `
+    // Each says why in plain words from the reader's code, as the editor's
+    // list does, with the reader's own words under it (#2389).
+    const codes = new Map(leftOut.map((l) => [l.name, l]));
+    const rows = d.unsupportedVariables.map((v) => {
+      const coded = codes.get(v.name);
+      const why = reasonHtml({
+        target: null,
+        name: v.name,
+        meta: "",
+        reason: coded ? causeReason(coded.cause, { format }) : FALLBACK_REASON,
+        issue: coded?.trackingIssue ?? null,
+        details: [],
+      });
+      return `
       <tr>
         <td>${escapeHtml(v.name)}</td>
-        <td${titleAttr(v.reason)}>${previewAttr(v.reason)}</td>
-      </tr>`).join("");
+        <td${titleAttr(v.reason)}><div class="unreadable-mark">${why}</div><div class="render-legend unreadable-reason">${previewAttr(v.reason)}</div></td>
+      </tr>`;
+    }).join("");
     sections.push(`
       <h2>Variables not decoded</h2>
       <div class="table-scroll">
@@ -6990,80 +7019,105 @@ function messageIsRenderable(m: Pick<MessageListing, "placement">): boolean {
 }
 
 /** Why a message that {@link messageIsRenderable} refuses cannot be drawn, in
- *  one plain sentence fragment (#1465). The table's note and both refusals the
- *  panel gives (a Render click, a pick in the message picker) read this one
- *  function, so they never disagree.
+ *  one plain sentence (#1465, #2389). The list row, the file page's cell and
+ *  both refusals the panel gives (a Render click, a pick in the message
+ *  picker) read this one function, so they never disagree.
  *
  *  Rust decides *that* the message has no raster (`placement`); this only says
  *  which of its causes it is, from the grid Rust reports (`label`, `ni`,
- *  `nj`), and keeps no list of families of its own. `label` is the file's text
- *  for an unsupported template, so the caller escapes the result before it
- *  reaches markup. */
+ *  `nj`), and keeps no list of families of its own. GRIB has no cause code
+ *  yet (#1488), so it reads the grid label until one lands. `label` is the
+ *  file's text for an unsupported template, so the caller escapes the result
+ *  before it reaches markup. The reader's own reason, where it gave one, is
+ *  {@link unrenderableDetail}, for the Details. */
 export function unrenderableReason(
-  m: Pick<MessageListing, "placement" | "grid" | "placementRefusal"> & { unstructuredGrid?: UnstructuredGridInfo | null },
+  m: Pick<MessageListing, "placement" | "grid" | "placementRefusal"> & {
+    unstructuredGrid?: UnstructuredGridInfo | null;
+    fingerprint?: MessageListing["fingerprint"];
+  },
 ): string {
-  // The reader's own reason, where it read the grid and refused to place it
-  // (#2103, #2119), such as a HEALPix grid whose `Lo` is coded missing or
-  // whose scanning mode it does not place. Truer than any reason read off the
-  // placement alone.
-  const refusal = m.placementRefusal;
-  if (refusal != null) return refusal.endsWith(".") ? refusal : `${refusal}.`;
   switch (m.placement) {
     case "unsupported":
+      // A modeled grid laid out some way the reader does not place, such as a
+      // HEALPix scanning mode, says so in Rust's words (#2119), which go in
+      // the Details.
+      if (m.placementRefusal != null) return "Its grid is laid out in a way Fieldglass doesn't draw.";
       return unsupportedGridReason(m.grid?.label);
-    case "predefined_unresolved":
-      return "the message names a predefined grid that Fieldglass doesn't have.";
+    case "predefined_unresolved": {
+      const number = m.fingerprint?.edition === "grib1" ? m.fingerprint.gridNumber : null;
+      return number != null
+        ? `Uses predefined grid ${number}, which Fieldglass has no definition for.`
+        : "Uses a predefined grid Fieldglass has no definition for.";
+    }
     case "refused":
-      // Rust always says why with `placementRefusal`, handled above.
-      return "the file is damaged where it says where the grid's points go.";
+      // Damage Rust found where the message says where its points go, such
+      // as a HEALPix `Lo` coded missing (#2103, #2119). No repair is safe:
+      // nothing in the message says which longitude was meant (#2389).
+      return "The grid description is damaged, so Fieldglass can't tell where its points go.";
     case "grid_unresolved": {
       // A GRIB2 §3.101 grid, such as ICON's, names its grid and leaves the
       // positions to other files: DWD's CLAT and CLON or ELAT and ELON, the
       // grid's NetCDF file for DWD's cell centers, or another center's
-      // latitudes and longitudes. The file page offers Choose Grid File…
-      // (#1987, #2256, #2258).
+      // latitudes and longitudes. The row and the file page offer Choose
+      // Grid File… (#1987, #2256, #2258).
       const g = m.unstructuredGrid;
-      if (g == null) {
-        return "the grid's positions are in separate files, which aren't open. Run Fieldglass: Choose Grid File… to choose them.";
-      }
-      const c = gridCoordinates(g);
-      const name = unstructuredGridName(g);
-      const choose = "Run Fieldglass: Choose Grid File… to choose them";
-      if (c.names === null) {
-        return `the positions of ${gridAndPoints(name, g.numberOfGridInReference, c)} are in other files, which aren't open: its latitudes and longitudes (GRIB2 parameters 0/191/1 and 0/191/2). ${choose}.`;
-      }
-      if (c.points === "cell") {
-        const gridFile = c.inGridFile ? ", or the grid's NetCDF file, which holds them too" : "";
-        return `the cell positions of ${name} are in its ${c.names} files, which aren't open. ${choose}${gridFile}.`;
-      }
-      return `the positions of ${gridAndPoints(name, g.numberOfGridInReference, c)} are in its ${c.names} files, which aren't open. ${choose}.`;
+      const names = g == null ? null : gridCoordinates(g).names;
+      return `Its grid positions are in separate ${names ?? "latitude and longitude"} files.`;
     }
     case "no_raster": {
       const grid = m.grid;
-      if (grid == null) return "the message states no grid.";
+      if (grid == null) return "The message has no grid description, so there is no map to draw.";
       // A template this build does not model that states zero points.
       if (isUnmodeled(grid.label)) return unsupportedGridReason(grid.label);
-      if (grid.label === "bifourier") {
-        return "Bi-Fourier synthesis isn't supported, so these coefficients can't be drawn.";
-      }
-      if (grid.ni === 0 || grid.nj === 0) return "the grid declares no columns or rows.";
-      return "the grid declares no points.";
+      if (grid.label === "bifourier") return "Holds bi-Fourier coefficients, which Fieldglass doesn't draw.";
+      if (grid.nj === 0) return "The grid has 0 rows, so there is nothing to draw.";
+      if (grid.ni === 0) return "The grid has 0 columns, so there is nothing to draw.";
+      return "The grid has no points, so there is nothing to draw.";
     }
     default:
-      return "this message can't be drawn.";
+      return "Fieldglass can't draw this message. Details has the reason.";
   }
+}
+
+/** The reader's own words for why a message can't be drawn, where it gave
+ *  some (#2103, #2119): what the Details hold under the plain reason, for a
+ *  bug report. `null` for none. */
+export function unrenderableDetail(m: Pick<MessageListing, "placementRefusal">): string | null {
+  const refusal = m.placementRefusal;
+  if (refusal == null) return null;
+  return refusal.endsWith(".") ? refusal : `${refusal}.`;
+}
+
+/** What the panel's status line says of a message it can't draw: the plain
+ *  reason, and for a field whose positions are in other files, how to choose
+ *  them, since the line holds no button. */
+export function unrenderableStatus(
+  m: Parameters<typeof unrenderableReason>[0],
+): string {
+  const reason = unrenderableReason(m);
+  return m.placement === "grid_unresolved"
+    ? `${reason} Run Fieldglass: Choose Grid File… to choose them.`
+    : reason;
 }
 
 /** `unsupported(3.4)` is a GRIB2 template, `unsupported(90)` a GRIB1 data
  *  representation type, each named by `gridFamilyName`. */
 function unsupportedGridReason(label: string | undefined): string {
-  if (!isUnmodeled(label)) return "this grid type isn't supported yet.";
-  return `${gridFamilyName(label)} isn't supported yet.`;
+  if (!isUnmodeled(label)) return "Uses a grid Fieldglass doesn't draw.";
+  return `Uses ${gridFamilyName(label)}, which Fieldglass doesn't draw.`;
 }
 
-/** The line shown in place of a Render button. */
-function renderUnavailableText(m: Pick<MessageListing, "placement" | "grid" | "placementRefusal" | "unstructuredGrid">): string {
-  return `Render not available: ${unrenderableReason(m)}`;
+/** A GRIB row of the list or the file page, for a message that can't be
+ *  drawn: its plain reason, the reader's words for the Details, and Choose
+ *  Grid File… where the positions are in other files. */
+function unrenderableRow(
+  m: Parameters<typeof unrenderableReason>[0],
+): Pick<InventoryRow, "reason" | "fullReason" | "chooseGrid"> {
+  return {
+    reason: unrenderableReason(m),
+    fullReason: unrenderableDetail(m),
+    chooseGrid: m.placement === "grid_unresolved",
+  };
 }
 
 /** The viewer's line when a file lists nothing: in GRIB's words for a GRIB
@@ -7387,7 +7441,7 @@ function messageRows(messages: MessageListing[], levels: ReadonlyMap<number, str
         m.countsDisagree != null ? "counts disagree" : null,
         m.gridTurned != null ? "grid turned" : null,
       ].filter((s) => !!s).join(" · "),
-      reason: messageIsRenderable(m) ? null : unrenderableReason(m),
+      ...(messageIsRenderable(m) ? { reason: null } : unrenderableRow(m)),
       details,
     };
   });
@@ -7418,22 +7472,36 @@ export function sliceInventory(
   const dims = dataset?.dimensions.map((d) => ({ name: d.name, length: d.length, record: d.isRecord }))
     ?? read(() => handle.dimensions()).map((d) => ({ name: d.name, length: d.length, record: false }));
   const dimNames = new Set(dims.map((d) => d.name));
+  const dimLengths = new Map(dims.map((d) => [d.name, d.length]));
   const byName = new Map(drawable.map((v) => [v.name, v]));
-  const reasons = new Map<string, string>();
-  for (const u of read(() => handle.undrawable())) reasons.set(u.name, u.reason);
+  const undrawable = new Map(read(() => handle.undrawable()).map((u) => [u.name, u]));
+  let format: string | undefined;
+  try {
+    format = handle.format();
+  } catch {
+    // Left unsaid: the format changes only a 16-bit float's words.
+  }
+  // A reason in plain words from the reader's code (#2389), with the
+  // variable's own dimensions for a line of values; the reader's own words
+  // go in the row's Details.
+  const because = (cause: LeftOutCause, dimList: readonly string[]): string =>
+    causeReason(cause, {
+      format,
+      dims: dimList.map((name) => ({ name, length: dimLengths.get(name) ?? 0 })),
+    });
   // A variable a read cannot decode is still listed (#1855), and marked with
   // the codec by name (#1136). The handle's list names a coordinate or other
   // array the picker does not offer as well as a variable, so each is marked
   // from it, whatever section it is in, on a NetCDF file and a Zarr store
   // alike (#2057).
   const undecodable = new Map(read(() => handle.undecodable()).map((u) => [u.name, u]));
-  const unreadableOf = (name: string): { reason: string; cause: LeftOutCause } | null =>
+  const unreadableOf = (name: string): { reason: string; cause: LeftOutCause; trackingIssue?: number | null } | null =>
     byName.get(name)?.unreadable ?? undecodable.get(name) ?? null;
   const metas = new Map((dataset?.variables ?? []).map((v) => [v.name, v]));
   // The file's own order where it has one, else the handle's.
   const names = dataset
     ? dataset.variables.map((v) => v.name)
-    : [...drawable.map((v) => v.name), ...read(() => handle.undrawable()).map((u) => u.name)];
+    : [...drawable.map((v) => v.name), ...undrawable.keys()];
   const seen = new Set<string>();
   const coordinates: InventoryRow[] = [];
   const variables: InventoryRow[] = [];
@@ -7453,6 +7521,10 @@ export function sliceInventory(
     // refusal is in its Details (#1136, #2057).
     const unreadable = unreadableOf(name);
     const drawn = info && !unreadable ? info : undefined;
+    const why = unreadable ?? (info ? null : undrawable.get(name) ?? null);
+    // A coordinate variable is named for its dimension, as CF and xarray
+    // take it; it is listed under Coordinates even where it can be drawn.
+    const coordinate = dimNames.has(name);
     const row: InventoryRow = {
       target: drawn ? { kind: "variable", index: drawn.index } : null,
       name,
@@ -7461,22 +7533,25 @@ export function sliceInventory(
         type,
         units,
       ].filter((s) => !!s).join(" "),
-      reason: unreadable
-        ? unreadableReason(unreadable.cause)
-        : info ? null : reasons.get(name) ?? "this array can't be drawn.",
-      fullReason: unreadable?.reason ?? null,
+      // Under Coordinates a coordinate's place says what it is, so it is
+      // marked with no line (#2389).
+      reason: drawn
+        ? null
+        : why == null
+          ? FALLBACK_REASON
+          : coordinate && why.cause.code === "coordinate" ? "" : because(why.cause, dimList),
+      fullReason: why?.reason ?? null,
+      issue: why?.trackingIssue ?? null,
       details,
       note: noteLine(meta?.attributesNotRead ?? null),
     };
-    // A coordinate variable is named for its dimension, as CF and xarray
-    // take it; it is listed under Coordinates even where it can be drawn.
-    (dimNames.has(name) ? coordinates : variables).push(row);
+    (coordinate ? coordinates : variables).push(row);
   }
   // What the reader left out (#709, #550), each with why, and the variables a
   // NetCDF-4 file holds in a type it does not decode, which only the file's
   // description names.
   const notRead: InventoryRow[] = [];
-  const leftOut = [
+  const leftOut: Array<{ name: string; reason: string; cause?: LeftOutCause; trackingIssue?: number | null }> = [
     ...read(() => handle.leftOut()),
     ...(dataset?.unsupportedVariables ?? []),
   ];
@@ -7484,13 +7559,16 @@ export function sliceInventory(
     if (seen.has(u.name)) continue;
     seen.add(u.name);
     // Marked as a variable's row is, should one of these be unreadable too.
-    const unreadable = unreadableOf(u.name);
+    // One only the file's description names has no code, so it says the
+    // fallback, with the reader's words in its Details.
+    const why = unreadableOf(u.name) ?? (u.cause ? { reason: u.reason, cause: u.cause, trackingIssue: u.trackingIssue } : null);
     notRead.push({
       target: null,
       name: u.name,
       meta: "",
-      reason: unreadable ? unreadableReason(unreadable.cause) : u.reason,
-      fullReason: unreadable?.reason ?? null,
+      reason: why ? because(why.cause, []) : FALLBACK_REASON,
+      fullReason: why?.reason ?? u.reason,
+      issue: why?.trackingIssue ?? null,
       details: [],
     });
   }
@@ -7553,6 +7631,9 @@ export function renderHtml(
   // The file's size, and whether the file reader failed to load, for the
   // page of a file Fieldglass can't show (#1069).
   opened: OpenedFile = {},
+  // What the reader left out of a NetCDF file, each with its code, for the
+  // page's "Variables not decoded" (#2389).
+  leftOut: readonly LeftOutArray[] = [],
 ): string {
   const readerMissing = opened.readerMissing === true;
   // FORMAT_LABELS is a closed Record<string, string>; `format` originates
@@ -7620,7 +7701,15 @@ export function renderHtml(
       // A row does nothing when clicked (#1702).
       const renderCell = messageIsRenderable(m)
         ? ""
-        : `<div class="render-na">${escapeHtml(renderUnavailableText(m))}</div>`;
+        : (() => {
+          const row = unrenderableRow(m);
+          const detail = row.fullReason
+            ? `<div class="contents-reason">${escapeHtml(row.fullReason)}</div>`
+            : "";
+          // The page's note on the grid offers Choose Grid File… once, above
+          // the table, so the row does not repeat it.
+          return `<div class="render-na">${reasonHtml({ target: null, name: "", meta: "", details: [], ...row, chooseGrid: false })}</div>${detail}`;
+        })();
       return `
       <tr class="msg-row" data-message-index="${idx}">
         <td>${idx}</td>
@@ -7647,7 +7736,7 @@ export function renderHtml(
     <table>
       <thead>
         <tr>
-          <th>#</th><th class="render-cell"><span class="visually-hidden">Why it can't be drawn</span></th><th>Parameter</th><th>Abbrev</th><th>Units</th>
+          <th>#</th><th class="render-cell">Why it can't be drawn</th><th>Parameter</th><th>Abbrev</th><th>Units</th>
           <th>Level</th><th>Level Type</th><th>Reference Time</th><th>${fcstHeader}</th>${hasMember ? "<th>Member</th>" : ""}${hasDerived ? "<th>Derived</th>" : ""}
           <th>Grid</th><th>Size</th><th>Bounds (lat,lon)</th><th>Packing</th><th>Center</th>
         </tr>
@@ -7656,9 +7745,9 @@ export function renderHtml(
     </table>
     </div>`;
   } else if (dataset) {
-    bodyContent = renderDatasetBody(dataset);
+    bodyContent = renderDatasetBody(dataset, leftOut, format);
   } else if (contents) {
-    bodyContent = renderContentsBody(contents);
+    bodyContent = renderContentsBody(contents, format === "zarr");
   } else if (!isKnown && headerBytes && headerBytes.length > 0) {
     const hex = Array.from(headerBytes)
       .map((b) => b.toString(16).padStart(2, "0"))
@@ -7763,7 +7852,9 @@ ${codiconStyles(webview)}
        sentence wraps there, so one such row does not push every column of
        the table to the right. The minimum keeps a wide table from squeezing
        it to one word per line. */
-    td.render-cell .render-na { white-space: normal; min-width: 16em; max-width: 22em; }
+    td.render-cell .render-na, td.render-cell .contents-reason { white-space: normal; min-width: 16em; max-width: 22em; }
+    td.render-cell .contents-reason, .contents-reason { color: var(--vscode-descriptionForeground); font-size: 0.8rem; }
+    ${NOT_DRAWN_CSS}
     /* The copy of a table's column headers that stays under the head while
        the table scrolls (#1716). The page's script places it and sizes its
        columns to the table's. It can't be selected, so copying the page

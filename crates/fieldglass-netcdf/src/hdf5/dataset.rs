@@ -146,8 +146,8 @@ pub(crate) fn storage<S: ByteSource + ?Sized>(
 }
 
 /// Why [`describe`] declined the dataset at `object_header_address` as
-/// unimplemented, as a code, when what declined it is the datatype (#1129).
-/// `refused` is the error `describe` returned.
+/// unimplemented, as a code, when what declined it is the datatype (#1129)
+/// or a virtual layout (#2389). `refused` is the error `describe` returned.
 ///
 /// The dataspace is decoded first, so a dataset whose dataspace and datatype
 /// are both outside the subset was refused for its dataspace; the datatype's
@@ -160,6 +160,9 @@ pub(crate) fn unsupported_cause<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     refused: &FieldglassError,
 ) -> Option<LeftOutCause> {
+    if super::layout::refuses_a_virtual_dataset(refused) {
+        return Some(LeftOutCause::VirtualDataset);
+    }
     let header = probe.header(source, object_header_address).ok()?;
     let body = shared::find(
         source,

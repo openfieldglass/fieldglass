@@ -2062,17 +2062,27 @@
         "reason": {
           "description": "Why, as the reader phrased it: the prose a bug report needs, with\nthe reader's own dtype spellings. It may be reworded.",
           "type": "string"
+        },
+        "trackingIssue": {
+          "description": "The number of the issue on github.com/openfieldglass/fieldglass\nthat tracks reading or drawing what `cause` names, or `None` when\nnone does (#2389): [`LeftOutCause::tracking_issue`]. A host links\nit beside its words for `cause`. Which causes have one changes\nbetween releases, as issues are opened and closed.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
         "name",
         "reason",
-        "cause"
+        "cause",
+        "trackingIssue"
       ],
       "type": "object"
     },
     "LeftOutCause": {
-      "description": "Why an array is not one a map can be drawn from, as a code (#1129):\n`{\"code\": \"unsupported_dtype\", \"dtype\": \"<f2\"}` on the wire.\n\nThe first five are why a container left an array out; `text`,\n`unsupported_dtype`, `too_few_dimensions` and `coordinate` are why a\nreadable array is no map; `unsupported_codec`, and `unsupported_dtype`,\n`unsupported` or `unreadable_metadata`, are why a listed array cannot\nbe read in this build. A host should keep a fallback wording, since a\nlater release may add a code.",
+      "description": "Why an array is not one a map can be drawn from, as a code (#1129):\n`{\"code\": \"unsupported_dtype\", \"dtype\": \"<f2\"}` on the wire.\n\nThe first five, `virtual_dataset` and `rectilinear_chunks` are why a\ncontainer left an array out; `text`, `unsupported_dtype`,\n`too_few_dimensions`, `coordinate` and `grid_coordinate` are why a\nreadable array is no map; `unsupported_codec`, `imagery`, and\n`unsupported_dtype`, `unsupported` or `unreadable_metadata`, are why a\nlisted array cannot be read in this build. A host should keep a\nfallback wording, since a later release may add a code.",
       "oneOf": [
         {
           "description": "An element type this build does not decode: a compound or\nvariable-length HDF5 type, a 16-bit float, a complex number.",
@@ -2115,16 +2125,35 @@
             "dimension": {
               "description": "The dimension, as the array names it.",
               "type": "string"
+            },
+            "length": {
+              "description": "How many values the array gives it.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "other": {
+              "description": "The array of the group that gave the dimension its length\nfirst, path-qualified.",
+              "type": "string"
+            },
+            "otherLength": {
+              "description": "The length `other` gives it.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "code",
-            "dimension"
+            "dimension",
+            "length",
+            "other",
+            "otherLength"
           ],
           "type": "object"
         },
         {
-          "description": "The description is valid but uses something this build does not\nread, such as a Zarr chunk grid other than `regular`.",
+          "description": "The description is valid but uses something this build does not\nread, and none of the other codes names it.",
           "properties": {
             "code": {
               "const": "unsupported",
@@ -2170,7 +2199,7 @@
           "type": "object"
         },
         {
-          "description": "Readable, but a coordinate: the values along another array's\naxis, or the latitude or longitude of another array's grid.",
+          "description": "Readable, but a coordinate: the values along a dimension, which\nplace the other arrays on it. Half of another array's 2-D\nlatitude and longitude is `grid_coordinate` instead.",
           "properties": {
             "code": {
               "const": "coordinate",
@@ -2197,6 +2226,73 @@
           "required": [
             "code",
             "codec"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An image rather than a data field, such as an RGB, palette or\nJPEG-compressed TIFF (#1975). Its pixels are not decoded.",
+          "properties": {
+            "code": {
+              "const": "imagery",
+              "type": "string"
+            },
+            "kind": {
+              "description": "What kind of image, for showing: `\"RGB\"`, `\"palette\"`,\n`\"separated color\"`, `\"YCbCr\"`, `\"CIE L*a*b*\"`, `\"JPEG\"`,\n`\"color map\"`, or `\"photometric interpretation <n>\"`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Readable, but the latitudes or longitudes of another array's\ngrid: half of the 2-D pair its `coordinates` attribute names.",
+          "properties": {
+            "axis": {
+              "description": "`\"latitude\"` or `\"longitude\"`.",
+              "type": "string"
+            },
+            "code": {
+              "const": "grid_coordinate",
+              "type": "string"
+            },
+            "of": {
+              "description": "The array it places, path-qualified: the first one, by the\ncontainer's order, when several name it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "axis",
+            "of"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Stored as an HDF5 virtual dataset, whose values are mapped from\nother datasets, which this build does not read.",
+          "properties": {
+            "code": {
+              "const": "virtual_dataset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Stored in a Zarr `rectilinear` chunk grid, whose chunks differ in\nsize along a dimension, which this build does not read.",
+          "properties": {
+            "code": {
+              "const": "rectilinear_chunks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
           ],
           "type": "object"
         }
@@ -6075,16 +6171,26 @@
       "properties": {
         "cause": {
           "$ref": "#/$defs/LeftOutCause",
-          "description": "Why, as a code a host words for itself. This is what to branch\non, where `reason` is for showing. One of `unsupported_codec`,\n`unsupported_dtype`, `unsupported` or `unreadable_metadata`\ntoday; a host keeps a fallback wording for a code it does not\nknow."
+          "description": "Why, as a code a host words for itself. This is what to branch\non, where `reason` is for showing. One of `unsupported_codec`,\n`imagery`, `unsupported_dtype`, `unsupported` or\n`unreadable_metadata` today; a host keeps a fallback wording for a code it does not\nknow."
         },
         "reason": {
           "description": "The error a read of the variable returns, for showing. The\nreader's prose; it may be reworded.",
           "type": "string"
+        },
+        "trackingIssue": {
+          "description": "As [`LeftOutArray::tracking_issue`]: the issue that tracks\nreading what `cause` names, or `None`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
         "reason",
-        "cause"
+        "cause",
+        "trackingIssue"
       ],
       "type": "object"
     },

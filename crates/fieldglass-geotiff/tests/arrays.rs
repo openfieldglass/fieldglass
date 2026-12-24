@@ -812,7 +812,12 @@ fn imagery_and_damage_are_listed_with_the_refusal_a_read_gives() {
     let listed = rgb.undecodable();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, BAND_DATA);
-    assert_eq!(listed[0].cause, LeftOutCause::Unsupported);
+    assert_eq!(
+        listed[0].cause,
+        LeftOutCause::Imagery {
+            kind: "YCbCr".to_string()
+        }
+    );
     let read = rgb.read_region(BAND_DATA, &[0..1, 0..1, 0..1]).unwrap_err();
     assert_eq!(listed[0].reason, read.to_string());
 
@@ -884,7 +889,56 @@ fn a_compression_this_build_does_not_decode_is_named() {
     entries.push(e(258, SHORT, &[8]));
     entries.push(e(259, SHORT, &[7]));
     let jpeg = open(&build(CLASSIC_LE, &[entries]).bytes);
-    assert_eq!(jpeg.undecodable()[0].cause, LeftOutCause::Unsupported);
+    assert_eq!(
+        jpeg.undecodable()[0].cause,
+        LeftOutCause::Imagery {
+            kind: "JPEG".to_string()
+        }
+    );
+}
+
+/// Every kind of image is named by its kind in the code (#2389), so a host
+/// says "a color image (RGB)" rather than "stored in a way Fieldglass doesn't
+/// read". A transparency mask is no image: its one-bit samples are what is
+/// refused.
+#[test]
+fn imagery_names_its_kind_in_the_code() {
+    for (photometric, kind) in [
+        (2, "RGB"),
+        (3, "palette"),
+        (5, "separated color"),
+        (6, "YCbCr"),
+        (8, "CIE L*a*b*"),
+        (9, "CIE L*a*b*"),
+        (10, "CIE L*a*b*"),
+        (32844, "photometric interpretation 32844"),
+    ] {
+        let mut entries = strip_image(CLASSIC_LE, 4, 1, 4);
+        entries.push(e(258, SHORT, &[8]));
+        entries.push(e(262, SHORT, &[photometric]));
+        let arrays = open(&build(CLASSIC_LE, &[entries]).bytes);
+        let listed = arrays.undecodable();
+        assert_eq!(listed.len(), 1, "{photometric}");
+        assert_eq!(
+            listed[0].cause,
+            LeftOutCause::Imagery {
+                kind: kind.to_string()
+            },
+            "{photometric}: {}",
+            listed[0].reason
+        );
+    }
+    let mut entries = strip_image(CLASSIC_LE, 4, 1, 4);
+    entries.push(e(258, SHORT, &[8]));
+    entries.push(e(262, SHORT, &[4]));
+    let mask = open(&build(CLASSIC_LE, &[entries]).bytes);
+    assert!(
+        mask.undecodable()
+            .iter()
+            .all(|l| !matches!(l.cause, LeftOutCause::Imagery { .. })),
+        "{:?}",
+        mask.undecodable()
+    );
 }
 
 #[test]

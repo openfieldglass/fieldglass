@@ -1365,12 +1365,26 @@ fn left_out_wire(l: fieldglass_core::LeftOut) -> LeftOutArray {
     let cause = match l.cause {
         Core::UnsupportedDtype { dtype } => LeftOutCause::UnsupportedDtype { dtype },
         Core::Text => LeftOutCause::Text,
-        Core::DimensionClash { dimension } => LeftOutCause::DimensionClash { dimension },
+        Core::DimensionClash {
+            dimension,
+            length,
+            other,
+            other_length,
+        } => LeftOutCause::DimensionClash {
+            dimension,
+            length,
+            other,
+            other_length,
+        },
         Core::Unsupported => LeftOutCause::Unsupported,
         Core::UnreadableMetadata => LeftOutCause::UnreadableMetadata,
         Core::TooFewDimensions { rank } => LeftOutCause::TooFewDimensions { rank },
         Core::Coordinate => LeftOutCause::Coordinate,
         Core::UnsupportedCodec { codec } => LeftOutCause::UnsupportedCodec { codec },
+        Core::Imagery { kind } => LeftOutCause::Imagery { kind },
+        Core::GridCoordinate { axis, of } => LeftOutCause::GridCoordinate { axis, of },
+        Core::VirtualDataset => LeftOutCause::VirtualDataset,
+        Core::RectilinearChunks => LeftOutCause::RectilinearChunks,
         // Required because core's enum is `#[non_exhaustive]` (#2055). With
         // the workspace's `=` pins this arm should never run: the guard is
         // `left_out_wire_tests`, which fails for any core code with no arm
@@ -1381,6 +1395,7 @@ fn left_out_wire(l: fieldglass_core::LeftOut) -> LeftOutArray {
     LeftOutArray {
         name: l.name,
         reason: l.reason,
+        tracking_issue: cause.tracking_issue(),
         cause,
     }
 }
@@ -1417,6 +1432,33 @@ mod left_out_wire_tests {
                 "two core codes share `{code}`"
             );
         }
+    }
+
+    /// A cause an open issue tracks carries its number across the wire, and
+    /// every other cause none (#2389): LERC is #1983, a rectilinear chunk
+    /// grid #2074.
+    #[test]
+    fn a_tracked_cause_carries_its_issue() {
+        let issue = |cause: LeftOutCause| {
+            left_out_wire(LeftOut {
+                name: "t".to_string(),
+                reason: "why".to_string(),
+                cause,
+            })
+            .tracking_issue
+        };
+        let codec = |name: &str| LeftOutCause::UnsupportedCodec {
+            codec: name.to_string(),
+        };
+        assert_eq!(issue(codec("LERC")), Some(1983));
+        assert_eq!(issue(codec("lerc")), Some(1983), "in any case");
+        assert_eq!(issue(codec("LZMA")), None);
+        assert_eq!(issue(LeftOutCause::RectilinearChunks), Some(2074));
+        let tracked = LeftOutCause::one_of_each()
+            .into_iter()
+            .filter(|cause| issue(cause.clone()).is_some())
+            .count();
+        assert_eq!(tracked, 1, "of one_of_each, only rectilinear_chunks");
     }
 
     /// `LeftOutCause::one_of_each` lists every code core has (#2055).
@@ -1518,13 +1560,14 @@ fn uncanceled_listing(
             let coordinates_not_written = not_written(&v, default_y, default_x);
             // A read of it fails in this build, and says why (#1136). Listed
             // all the same, so no index moves with the build's codecs.
-            let unreadable = undecodable
-                .iter()
-                .find(|u| u.name == v.name)
-                .map(|u| Unreadable {
-                    reason: u.reason.clone(),
-                    cause: left_out_wire(u.clone()).cause,
-                });
+            let unreadable = undecodable.iter().find(|u| u.name == v.name).map(|u| {
+                let wire = left_out_wire(u.clone());
+                Unreadable {
+                    reason: wire.reason,
+                    cause: wire.cause,
+                    tracking_issue: wire.tracking_issue,
+                }
+            });
             VariableInfo {
                 // Position in *this* list, not anything the reader numbers by: a
                 // host should never have to know that a reader counts every array
@@ -2128,11 +2171,13 @@ fn check_index_in_axis(
 /// The refusal for a slice or a line across an axis of length 0 (#1425): an
 /// unlimited `time` with no records, say. There are no cells, so nothing can be
 /// drawn, and no index on the axis would change that. [`Error::Unsupported`],
-/// since the file is valid and the caller asked for nothing wrong.
+/// since the file is valid and the caller asked for nothing wrong. Worded as
+/// a host shows it, a sentence about the dimension (#2389).
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn empty_axis(array: &str, d: usize, dim_name: &str) -> Error {
     Error::unsupported(format!(
-        "nothing to draw: {dim_name} (dimension {d} of {array}) has length 0",
+        "the {dim_name} dimension is empty, so there is nothing to draw \
+         (dimension {d} of {array})",
         dim_name = fieldglass_core::quoted(dim_name),
         array = fieldglass_core::quoted(array)
     ))

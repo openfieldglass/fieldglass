@@ -3,7 +3,8 @@
 
 import * as assert from "assert";
 
-import { inventoryHtml, type Inventory } from "../../inventory";
+import { inventoryHtml, reasonLine, type Inventory } from "../../inventory";
+import { FALLBACK_REASON } from "../../reasons";
 import { MAX_SEED_LENGTH, seedOf } from "../../provider";
 
 const HOSTILE = `<img src=x onerror="alert(1)">&"'`;
@@ -40,8 +41,45 @@ suite("The editor's list as HTML (#1055)", () => {
     assert.match(html, /<button type="button" class="inv-draw" data-message-index="0">/);
     assert.match(html, /<button type="button" class="inv-draw" data-message-index="2" aria-current="true">/);
     assert.strictEqual((html.match(/aria-current/g) ?? []).length, 1, "one row is current");
-    assert.match(html, /<div class="inv-reason">Can&#39;t be drawn: no raster &lt;img/);
+    // Marked "Not drawn", visibly and with an accessible name, apart from
+    // its reason, which has no prefix of its own (#2389).
+    assert.match(
+      html,
+      /<div class="inv-reason"><span class="not-drawn" role="note" aria-label="Not drawn">Not drawn<\/span> <span class="reason-text">no raster &lt;img/,
+    );
+    assert.ok(!html.includes("Can&#39;t be drawn"), "no old prefix");
     assert.ok(!/data-message-index="1"/.test(html), "the undrawable row has no button");
+  });
+
+  test("a row whose cause has a tracking issue links to it, and an ICON row offers its grid files (#2389)", () => {
+    const inv = inventory();
+    inv.sections[0].rows[1] = {
+      target: null,
+      name: "ragged",
+      meta: "",
+      reason: "Uses uneven (rectilinear) chunks, which Fieldglass doesn't read.",
+      issue: 2074,
+      details: [],
+    };
+    inv.sections[0].rows.push({
+      target: null,
+      name: "t_2m",
+      meta: "",
+      reason: "Its grid positions are in separate CLAT and CLON files.",
+      chooseGrid: true,
+      details: [],
+    });
+    const html = inventoryHtml(inv, null);
+    assert.ok(
+      html.includes('<a class="reason-issue" href="https://github.com/openfieldglass/fieldglass/issues/2074">Issue #2074</a>'),
+      "the link sits inline after the reason",
+    );
+    assert.strictEqual((html.match(/class="reason-issue"/g) ?? []).length, 1, "only the tracked row links");
+    assert.match(html, /CLAT and CLON files\.<\/span> <button type="button" class="choose-grid">Choose Grid File…<\/button>/);
+    // A row with no reason of its own reads the fallback, and still says
+    // nothing of "yet".
+    assert.strictEqual(reasonLine({ target: null, name: "x", meta: "", reason: null, details: [] }), FALLBACK_REASON);
+    assert.ok(!/\byet\b|in this build/.test(html.replace(/<[^>]+>/g, "")), "nothing says yet");
   });
 
   test("a drawable row's long line is cut plain inside its button, and its Details hold the whole", () => {

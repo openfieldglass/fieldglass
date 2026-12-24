@@ -197,6 +197,9 @@ fn every_array_a_store_does_not_offer_says_why_in_a_code() {
     };
     let x2 = LeftOutCause::DimensionClash {
         dimension: "x".to_string(),
+        length: 5,
+        other: "x1".to_string(),
+        other_length: 3,
     };
     assert_eq!(
         codes(problems.left_out()),

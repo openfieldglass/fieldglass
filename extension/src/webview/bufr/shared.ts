@@ -176,17 +176,36 @@ export function reportRows(entries: readonly ReportEntry[], depth = 0, out: Repo
   return out;
 }
 
-/** A refusal in words: the reader's own reason. */
-export function errorText(e: ApiError): string {
+/** The reader's own reason behind a refusal, without the `parse error: `
+ *  its damage is prefixed with, which says what the code already does. */
+function detailText(e: ApiError): string {
   const detail = (e as { detail?: unknown }).detail;
   const text = typeof detail === "string" && detail.trim() ? detail.trim() : e.code.replace(/_/g, " ");
-  return e.code === "decode" ? `damaged: ${text}` : e.code === "unsupported" ? `can't be read: ${text}` : text;
+  return text.replace(/^parse error: /, "");
 }
 
-/** Why a message can't be read, as its row says it. */
+/** A refusal in words, as a list of messages left out says it: the reader's
+ *  own reason, after what kind of refusal it is. */
+export function errorText(e: ApiError): string {
+  const text = detailText(e);
+  return e.code === "decode" ? `damaged: ${text}` : e.code === "unsupported" ? `not read: ${text}` : text;
+}
+
+/** Why a message can't be read, as a list of messages left out says it. */
 export function refusalText(r: ReportRefusal): string {
   const about = r.descriptor != null ? ` (descriptor ${descriptorText(r.descriptor)})` : "";
   return errorText(r.error) + about;
+}
+
+/** Why a message can't be read, as its own row says it (#2389): one plain
+ *  sentence, and the reader's own words under it where the sentence does
+ *  not hold them. A damaged message's sentence names the damage. */
+export function refusalLines(r: ReportRefusal): { sentence: string; detail: string | null } {
+  const about = r.descriptor != null ? ` (descriptor ${descriptorText(r.descriptor)})` : "";
+  const text = detailText(r.error) + about;
+  if (r.error.code === "decode") return { sentence: `This message is damaged: ${text}.`, detail: null };
+  if (r.error.code === "unsupported") return { sentence: "Fieldglass doesn't read this message.", detail: text };
+  return { sentence: "Fieldglass couldn't read this message.", detail: text };
 }
 
 /** Section 1's date and time, `2026-12-11 00:00`; an edition 3 year of the

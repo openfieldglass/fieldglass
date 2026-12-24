@@ -14,8 +14,8 @@ import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
 import { MAX_FOLDERS_EXAMINED, type FieldglassDocument, type FieldglassEditorProvider } from "../../provider";
-import type { LeftOutCause } from "../../api.generated";
-import { couldNotOpen, DETAILS, nativeNotLoaded, nothingToDraw, notAStore, toastName } from "../../problems";
+import type { LeftOutArray, LeftOutCause } from "../../api.generated";
+import { couldNotOpen, DETAILS, nativeNotLoaded, nothingToDraw, notAStore, reportProblem, toastName, VIEW_ISSUE } from "../../problems";
 import { extensionPath, provider } from "./real-panel";
 
 /** The repo's Zarr fixtures folder: about forty one-array stores, and `stores/`. */
@@ -186,9 +186,9 @@ suite("Open problems (#1040)", () => {
     // would be wrong for it.
     assert.strictEqual(
       toast.message,
-      "Fieldglass: Nothing in this store can be drawn as a map. A map needs an array of numbers " +
+      "Fieldglass: Nothing in this store can be drawn as a map. A map needs a variable of numbers " +
         "with at least two dimensions, such as latitude and longitude. In this store, names holds " +
-        'text, not numbers; x2 gives dimension "x" a different length from another array; and ' +
+        'text, not numbers; x2 gives its "x" dimension a different length from "x1"; and ' +
         "bz, ok and x1 have only one dimension.",
     );
     assert.doesNotMatch(toast.message, /couldn't read/);
@@ -197,75 +197,85 @@ suite("Open problems (#1040)", () => {
     assert.ok(dialog.detail?.includes(store), String(dialog.detail));
     assert.match(dialog.detail ?? "", /- names: .*"<U4"/);
     assert.match(dialog.detail ?? "", /- x2: dimension "x" has length 5/);
-    assert.match(dialog.detail ?? "", /Arrays read but not drawable as a map:\n- bz: has 1 dimension/);
+    assert.match(dialog.detail ?? "", /Variables read but not drawable as a map:\n- bz: has 1 dimension/);
     assertNoNewTab(before, "no empty panel should have opened");
   });
 
   test("every reason code has plain words", () => {
     const cases: [LeftOutCause, string][] = [
-      [{ code: "unsupported_dtype", dtype: "<f2" }, "holds a kind of number or value Fieldglass doesn't read"],
+      [{ code: "unsupported_dtype", dtype: "compound" }, "holds values Fieldglass doesn't read"],
+      [{ code: "unsupported_dtype", dtype: "<f2" }, "holds 16-bit floats, which Fieldglass doesn't read in Zarr stores"],
       [{ code: "text" }, "holds text, not numbers"],
-      [{ code: "dimension_clash", dimension: "time" }, 'gives dimension "time" a different length from another array'],
-      [{ code: "unsupported" }, "is stored in a way Fieldglass doesn't read yet"],
-      [{ code: "unreadable_metadata" }, "has a description Fieldglass couldn't read"],
+      [
+        { code: "dimension_clash", dimension: "time", length: 3, other: "tas", otherLength: 4 },
+        'gives its "time" dimension a different length from "tas"',
+      ],
+      [{ code: "unsupported" }, "is stored in a way Fieldglass doesn't read"],
+      [{ code: "rectilinear_chunks" }, "uses uneven (rectilinear) chunks, which Fieldglass doesn't read"],
+      [{ code: "virtual_dataset" }, "is an HDF5 virtual dataset, which Fieldglass doesn't read"],
+      [{ code: "unreadable_metadata" }, "has metadata Fieldglass couldn't read"],
       [{ code: "too_few_dimensions", rank: 0 }, "is a single value"],
       [{ code: "too_few_dimensions", rank: 1 }, "has only one dimension"],
-      [{ code: "coordinate" }, "is a coordinate, the positions along another array's axes"],
-      [{ code: "unsupported_codec", codec: "bz2" }, "is encoded in a way this build of Fieldglass can't read"],
+      [{ code: "coordinate" }, "is a coordinate, the positions along a dimension"],
+      [{ code: "grid_coordinate", axis: "latitude", of: "tas" }, "holds the latitudes or longitudes of another variable's grid"],
+      [{ code: "unsupported_codec", codec: "bz2" }, "uses a codec Fieldglass doesn't read"],
+      [{ code: "imagery", kind: "RGB" }, "is a color image, not a data field"],
       // A code a later build adds still reads as a sentence.
       [{ code: "from_the_future" } as unknown as LeftOutCause, "can't be drawn as a map"],
     ];
     for (const [cause, words] of cases) {
-      const { summary } = nothingToDraw("/x", [{ name: "v", reason: "the reader's <f2 prose", cause }]);
+      const { summary } = nothingToDraw("/x", [{ name: "v", reason: "the reader's <f2 prose", cause, trackingIssue: null }]);
       assert.ok(summary.endsWith(`In this store, v ${words}.`), summary);
       assertPlain(summary);
       assert.doesNotMatch(summary, /<f2|prose/);
+      // What is true now (#2302): never "yet", never "this build".
+      assert.doesNotMatch(summary, /\byet\b|this build/, summary);
     }
     // Two arrays with one reason share a sentence and its plural.
     const two = nothingToDraw("/x", [], [
-      { name: "lat", reason: "r", cause: { code: "coordinate" } },
-      { name: "lon", reason: "r", cause: { code: "coordinate" } },
+      { name: "lat", reason: "r", cause: { code: "coordinate" }, trackingIssue: null },
+      { name: "lon", reason: "r", cause: { code: "coordinate" }, trackingIssue: null },
     ]).summary;
     assert.match(two, /In this store, lat and lon are coordinates, /);
-    // An array listed but unreadable in this build is said first, without
-    // its codec, which Details gives with the reader's reason (#1136). What
-    // a map needs is not why nothing is drawn then, so the toast does not
-    // lead with it. One another list already names is said once, for that
-    // list's reason.
+    // A variable listed but unreadable is said first, without its codec,
+    // which Details gives with the reader's reason (#1136). What a map needs
+    // is not why nothing is drawn then, so the toast does not lead with it.
+    // One another list already names is said once, for that list's reason.
     const bz2: LeftOutCause = { code: "unsupported_codec", codec: "bz2" };
     const unreadable = nothingToDraw(
       "/x",
       [],
-      [{ name: "lat", reason: "r", cause: { code: "coordinate" } }],
+      [{ name: "lat", reason: "r", cause: { code: "coordinate" }, trackingIssue: null }],
       [
-        { name: "t", reason: "numcodecs id \"bz2\" is not decoded", cause: bz2 },
-        { name: "lat", reason: "numcodecs id \"bz2\" is not decoded", cause: bz2 },
+        { name: "t", reason: "numcodecs id \"bz2\" is not decoded", cause: bz2, trackingIssue: null },
+        { name: "lat", reason: "numcodecs id \"bz2\" is not decoded", cause: bz2, trackingIssue: null },
       ],
     );
     assert.strictEqual(
       unreadable.summary,
-      "Fieldglass: Nothing in this store can be drawn. In this store, t is encoded in a way this build of " +
-        "Fieldglass can't read; and lat is a coordinate, the positions along another array's axes.",
+      "Fieldglass: Nothing in this store can be drawn as a map. In this store, t uses a codec Fieldglass " +
+        "doesn't read; and lat is a coordinate, the positions along a dimension.",
     );
     assertPlain(unreadable.summary);
-    // A store whose every array is unreadable says only that.
+    assert.strictEqual(unreadable.issue, undefined, "no issue tracks bz2");
+    // A store whose every variable is unreadable says only that.
     const all = nothingToDraw("/x", [], [], [
-      { name: "t", reason: "numcodecs id \"bz2\" is not decoded", cause: bz2 },
-      { name: "u", reason: "numcodecs id \"bz2\" is not decoded", cause: bz2 },
+      { name: "t", reason: "numcodecs id \"bz2\" is not decoded", cause: bz2, trackingIssue: null },
+      { name: "u", reason: "numcodecs id \"bz2\" is not decoded", cause: bz2, trackingIssue: null },
     ]);
     assert.strictEqual(
       all.summary,
-      "Fieldglass: Nothing in this store can be drawn. In this store, t and u are encoded in a way this " +
-        "build of Fieldglass can't read.",
+      "Fieldglass: Nothing in this store can be drawn as a map. In this store, t and u use codecs " +
+        "Fieldglass doesn't read.",
     );
     assertPlain(all.summary);
     assert.doesNotMatch(all.summary, /two dimensions/);
     assert.match(
       unreadable.details,
-      /Arrays listed but not readable in this build:\n- t: numcodecs id "bz2" is not decoded$/,
+      /Variables listed that Fieldglass doesn't read:\n- t: numcodecs id "bz2" is not decoded$/,
     );
     // Past four reasons the toast stops and points at Details, which names
-    // every array.
+    // every variable.
     const many: LeftOutCause[] = [
       { code: "text" },
       { code: "coordinate" },
@@ -275,14 +285,73 @@ suite("Open problems (#1040)", () => {
     ];
     const capped = nothingToDraw(
       "/x",
-      many.map((cause, i) => ({ name: `a${i}`, reason: `r${i}`, cause })),
+      many.map((cause, i) => ({ name: `a${i}`, reason: `r${i}`, cause, trackingIssue: null })),
     );
     assert.ok(
-      capped.summary.endsWith("; and other arrays can't be drawn for other reasons; Details says why."),
+      capped.summary.endsWith("; and other variables can't be drawn for other reasons; Details says why."),
       capped.summary,
     );
     assert.doesNotMatch(capped.summary, /a4/);
     assert.match(capped.details, /- a4: r4/);
+  });
+
+  test("a store whose one cause has a tracking issue offers View issue (#2389)", async () => {
+    const ragged: LeftOutCause = { code: "rectilinear_chunks" };
+    const problem = nothingToDraw("/x", [
+      { name: "a", reason: "chunk grid", cause: ragged, trackingIssue: 2074 },
+      { name: "b", reason: "chunk grid", cause: ragged, trackingIssue: 2074 },
+    ]);
+    assert.strictEqual(problem.issue, 2074);
+    assert.match(problem.details, /Tracked in https:\/\/github\.com\/openfieldglass\/fieldglass\/issues\/2074$/);
+    // Two causes, one tracked and one not: the list links each, and the
+    // toast offers none rather than one for only some of them.
+    const mixed = nothingToDraw("/x", [
+      { name: "a", reason: "chunk grid", cause: ragged, trackingIssue: 2074 },
+      { name: "b", reason: "text", cause: { code: "text" }, trackingIssue: null },
+    ]);
+    assert.strictEqual(mixed.issue, undefined);
+    // The toast carries the button, and choosing it opens the issue.
+    const w = vscode.window as unknown as Record<string, unknown>;
+    const env = vscode.env as unknown as Record<string, unknown>;
+    const realWarning = w.showWarningMessage;
+    const realOpen = env.openExternal;
+    const offered: string[][] = [];
+    const opened: string[] = [];
+    w.showWarningMessage = (_m: string, ...items: string[]) => {
+      offered.push(items);
+      return Promise.resolve(VIEW_ISSUE);
+    };
+    env.openExternal = (uri: vscode.Uri) => {
+      opened.push(uri.toString());
+      return Promise.resolve(true);
+    };
+    try {
+      await reportProblem("warning", problem);
+    } finally {
+      w.showWarningMessage = realWarning;
+      env.openExternal = realOpen;
+    }
+    assert.deepStrictEqual(offered, [[DETAILS, VIEW_ISSUE]]);
+    assert.deepStrictEqual(opened, ["https://github.com/openfieldglass/fieldglass/issues/2074"]);
+  });
+
+  test("a file that won't open says whether it is damaged or uses something not read (#2389)", () => {
+    const thrown = (code: string) => Object.assign(new Error(`${code}: detail`), { code });
+    assert.strictEqual(
+      couldNotOpen("GeoTIFF file", "cut.tif", "/x/cut.tif", thrown("decode")).summary,
+      'Fieldglass couldn\'t open "cut.tif": the file looks damaged or cut short. If it was downloaded, download it again.',
+    );
+    assert.strictEqual(
+      couldNotOpen("GeoTIFF file", "x.tif", "/x/x.tif", thrown("unsupported")).summary,
+      'Fieldglass couldn\'t open "x.tif": it uses something Fieldglass doesn\'t read. Details says what.',
+    );
+    assert.strictEqual(
+      couldNotOpen("Zarr store", "s.zarr", "/x/s.zarr", thrown("short_read")).summary,
+      'Fieldglass couldn\'t open "s.zarr": the store looks damaged or cut short. If it was downloaded, download it again.',
+    );
+    const other = couldNotOpen("GRIB file", "g.grib2", "/x/g.grib2", new Error("e")).summary;
+    assert.strictEqual(other, 'Fieldglass couldn\'t open "g.grib2" as a GRIB file. Details has the reason.');
+    for (const s of [other]) assert.doesNotMatch(s, /\byet\b|this build/);
   });
 
   // A GRIB or NetCDF file the reader refuses, opened as a user opens it.
@@ -311,8 +380,9 @@ suite("Open problems (#1040)", () => {
         const [toast, dialog] = shown;
         assert.strictEqual(
           toast.message,
-          `Fieldglass: couldn't open "cut_${fixture}" as a ${what}. It may be damaged or ` +
-            "incomplete, or use a feature Fieldglass doesn't read yet.",
+          `Fieldglass couldn't open "cut_${fixture}": the file looks damaged or cut short. ` +
+            "If it was downloaded, download it again.",
+          what,
         );
         assertPlain(toast.message);
         assert.ok(dialog.detail?.includes(file), String(dialog.detail));
@@ -402,10 +472,16 @@ suite("Open problems (#1040)", () => {
       toastName(hostile),
       "［click］（" + "command" + ":workbench.action.quit）",
     );
-    const leftOut = [
-      { name: hostile, reason: "r", cause: { code: "text" } as const },
-      // A dimension name comes from the store too, and reaches the toast.
-      { name: "a", reason: "r", cause: { code: "dimension_clash", dimension: hostile } as const },
+    const leftOut: LeftOutArray[] = [
+      { name: hostile, reason: "r", cause: { code: "text" }, trackingIssue: null },
+      // A dimension name, and the other variable's, come from the store
+      // too, and reach the toast.
+      {
+        name: "a",
+        reason: "r",
+        cause: { code: "dimension_clash", dimension: hostile, length: 1, other: hostile, otherLength: 2 },
+        trackingIssue: null,
+      },
     ];
     const summaries = [
       notAStore("/x", hostile, [hostile, "ok"]).summary,

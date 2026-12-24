@@ -68,6 +68,9 @@ import {
 } from "../../render-panel";
 import { fakeWebview, pageBundle, pageData, withPageScript } from "./fake-webview";
 
+/** What a variable stored through HDF5's scale-offset filter says (#2389). */
+const SCALEOFFSET = 'Stored with the "scaleoffset" filter, which Fieldglass doesn\'t read.';
+
 /** The CSV the addon hands back, as text: its UTF-8 bytes (#341, #1073). */
 const utf8 = (bytes: Uint8Array): string => new TextDecoder("utf-8").decode(bytes);
 
@@ -1238,7 +1241,8 @@ suite("render-panel HTML", () => {
         undefined,
         false,
       );
-      assert.strictEqual(html.includes("Render not available"), !renders, `${name}: unrenderable note`);
+      assert.strictEqual(html.includes('class="render-na"'), !renders, `${name}: unrenderable note`);
+      assert.strictEqual(html.includes('<span class="not-drawn" role="note" aria-label="Not drawn">Not drawn</span>'), !renders, `${name}: marked`);
     }
   });
 
@@ -1314,7 +1318,8 @@ suite("render-panel HTML", () => {
       undefined,
       false,
     );
-    assert.ok(html.includes("Render not available"), "the unrenderable note");
+    assert.ok(html.includes('class="render-na"'), "the unrenderable note");
+    assert.ok(html.includes("Uses grid template 3.4, which Fieldglass doesn&#39;t draw."), "naming the template");
   });
 
   test("an unplaceable grid renders but offers no map target (#776)", () => {
@@ -2324,7 +2329,9 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     // the mark the editor's list gives, and the refusal in full as text, not
     // a tooltip.
     for (const name of ["packed", "x"]) {
-      const head = `<td>${name}<div class="render-legend unreadable-mark">Can&#39;t be read in this build: scaleoffset</div>`
+      const head = `<td>${name}<div class="render-legend unreadable-mark">`
+        + `<span class="not-drawn" role="note" aria-label="Not drawn">Not drawn</span> `
+        + `<span class="reason-text">Stored with the &quot;scaleoffset&quot; filter, which Fieldglass doesn&#39;t read.</span></div>`
         + `<div class="render-legend unreadable-reason">`;
       const at = html.indexOf(head);
       assert.ok(at >= 0, `${name} is marked on the file page`);
@@ -2368,16 +2375,16 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     const row = rows.find((r) => r.name === "packed");
     assert.ok(row, "the list has packed");
     assert.strictEqual(row.target, null, "packed has no target");
-    assert.strictEqual(row.reason, "can't be read in this build: scaleoffset");
+    assert.strictEqual(row.reason, SCALEOFFSET);
     assert.match(row.fullReason ?? "", /HDF5 filter id 6/);
-    assert.strictEqual(reasonLine(row), "Can't be read in this build: scaleoffset", "said once, not after \"Can't be drawn:\"");
+    assert.strictEqual(reasonLine(row), SCALEOFFSET, "said once, with no prefix (#2389)");
     assert.ok(rows.find((r) => r.name === "field")?.target, "field still draws");
     // Read off the handle alone, as a Zarr store's list is: the same.
     const bare = sliceInventory(handle, listed, undefined, "store").sections.flatMap((s) => s.rows);
     const bareRow = bare.find((r) => r.name === "packed");
     assert.ok(bareRow, "the bare list has packed");
     assert.strictEqual(bareRow.target, null, "with no target there either");
-    assert.strictEqual(bareRow.reason, "can't be read in this build: scaleoffset");
+    assert.strictEqual(bareRow.reason, SCALEOFFSET);
     assert.match(bareRow.fullReason ?? "", /HDF5 filter id 6/);
     const listHtml = inventoryHtml(inventory, null);
     assert.ok(
@@ -2385,8 +2392,14 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
       "no button.inv-draw for packed",
     );
     assert.match(listHtml, new RegExp(`class="inv-draw" data-variable-index="${field.index}"`), "field has one");
-    assert.match(listHtml, /<div class="inv-reason">Can&#39;t be read in this build: scaleoffset<\/div>/);
-    assert.ok(!listHtml.includes("Can&#39;t be drawn: can&#39;t be read"), "no doubled prefix");
+    assert.ok(
+      listHtml.includes(
+        '<div class="inv-reason"><span class="not-drawn" role="note" aria-label="Not drawn">Not drawn</span> '
+          + '<span class="reason-text">Stored with the &quot;scaleoffset&quot; filter, which Fieldglass doesn&#39;t read.</span></div>',
+      ),
+      "marked, then the reason, once",
+    );
+    assert.ok(!listHtml.includes("Can&#39;t be"), "no old prefix");
     assert.ok(!/<div class="inv-reason" title=/.test(listHtml), "and no tooltip-only reason");
     assert.match(
       listHtml,
@@ -2458,8 +2471,8 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
       assert.strictEqual(fromStore.section, "coordinates", "the store's x is a coordinate");
       assert.strictEqual(fromFile.target, null);
       assert.strictEqual(fromStore.target, null);
-      assert.strictEqual(fromFile.line, "Can't be read in this build: scaleoffset");
-      assert.strictEqual(fromStore.line, "Can't be read in this build: bz2");
+      assert.strictEqual(fromFile.line, SCALEOFFSET);
+      assert.strictEqual(fromStore.line, "Compressed with bz2, which Fieldglass doesn't read.");
       assert.match(fromFile.full ?? "", /HDF5 filter id 6/, "with the read's refusal in full");
       assert.match(fromStore.full ?? "", /bz2/, "with the read's refusal in full");
     } finally {

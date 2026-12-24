@@ -32084,28 +32084,32 @@
             "code": "coordinate"
           },
           "name": "lat",
-          "reason": "a coordinate: the values along the \"lat\" axis"
+          "reason": "a coordinate: the values along the \"lat\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "lev",
-          "reason": "a coordinate: the values along the \"lev\" axis"
+          "reason": "a coordinate: the values along the \"lev\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "lon",
-          "reason": "a coordinate: the values along the \"lon\" axis"
+          "reason": "a coordinate: the values along the \"lon\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "time",
-          "reason": "a coordinate: the values along the \"time\" axis"
+          "reason": "a coordinate: the values along the \"time\" axis",
+          "trackingIssue": null
         }
       ]
     },
@@ -33341,28 +33345,32 @@
             "code": "coordinate"
           },
           "name": "lat",
-          "reason": "a coordinate: the values along the \"lat\" axis"
+          "reason": "a coordinate: the values along the \"lat\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "lon",
-          "reason": "a coordinate: the values along the \"lon\" axis"
+          "reason": "a coordinate: the values along the \"lon\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "time",
-          "reason": "a coordinate: the values along the \"time\" axis"
+          "reason": "a coordinate: the values along the \"time\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "zlev",
-          "reason": "a coordinate: the values along the \"zlev\" axis"
+          "reason": "a coordinate: the values along the \"zlev\" axis",
+          "trackingIssue": null
         }
       ]
     },
@@ -53426,7 +53434,8 @@
             "dtype": "compound"
           },
           "name": "station_info",
-          "reason": "unsupported: HDF5 datatype class 6 (compound)"
+          "reason": "unsupported: HDF5 datatype class 6 (compound)",
+          "trackingIssue": null
         },
         {
           "cause": {
@@ -53434,7 +53443,8 @@
             "dtype": "variable-length"
           },
           "name": "visits",
-          "reason": "unsupported: HDF5 datatype class 9 (variable-length)"
+          "reason": "unsupported: HDF5 datatype class 9 (variable-length)",
+          "trackingIssue": null
         }
       ]
     },
@@ -53483,14 +53493,16 @@
             "rank": 1
           },
           "name": "temperature",
-          "reason": "has 1 dimension(s), and a map needs two"
+          "reason": "has 1 dimension(s), and a map needs two",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "time",
-          "reason": "a coordinate: the values along the \"time\" axis"
+          "reason": "a coordinate: the values along the \"time\" axis",
+          "trackingIssue": null
         }
       ]
     },
@@ -59814,7 +59826,8 @@
               "code": "unsupported_codec",
               "codec": "BZIP2"
             },
-            "reason": "unsupported: HDF5 filter id 307 is not supported (only deflate, shuffle, fletcher32, zstd, and szip are decoded)"
+            "reason": "unsupported: HDF5 filter id 307 is not supported (only deflate, shuffle, fletcher32, zstd, and szip are decoded)",
+            "trackingIssue": null
           },
           "validRange": null,
           "wholeNumbers": false
@@ -71037,7 +71050,7 @@
             "descriptor": null,
             "error": {
               "code": "decode",
-              "detail": "parse error: section 0 states a length of 4525 bytes, and the source ends 16 bytes after the message starts",
+              "detail": "parse error: section 0 says it is 4525 bytes long, but only 16 bytes of it are in the file",
               "location": {
                 "byteOffset": 0,
                 "fieldInMessage": null,

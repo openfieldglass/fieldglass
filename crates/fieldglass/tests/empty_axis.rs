@@ -38,10 +38,9 @@ fn assert_nothing_to_draw(err: &Error, axis: &str, array: &str, what: &str) {
     assert_eq!(err.code(), "unsupported", "{what}: {err}");
     let text = err.to_string();
     assert!(
-        text.starts_with("nothing to draw: ")
-            && text.contains(&format!("\"{axis}\""))
-            && text.contains(&format!("\"{array}\""))
-            && text.contains("length 0"),
+        text.starts_with(&format!(
+            "the \"{axis}\" dimension is empty, so there is nothing to draw"
+        )) && text.contains(&format!("\"{array}\"")),
         "{what}: {text}"
     );
     assert!(!text.contains("past the end"), "{what}: {text}");

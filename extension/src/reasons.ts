@@ -1,0 +1,226 @@
+// Why a variable, an image or a file can't be drawn, in the words every
+// surface shows (#2302, #2389): the list row, the file page, the variable
+// picker and the toast.
+//
+// Each reason says what is true now: it isn't a data field, by design;
+// Fieldglass doesn't read it (the values can't be decoded) or doesn't draw it
+// (the values have no place on a map); or the file is damaged, or the user can
+// fix it. None says "yet" or "in this build". Rust's own prose stays in the
+// Details, for a bug report.
+//
+// No `vscode` import: the render panel's page script reads this module too.
+
+import type { LeftOutCause } from "./api.generated";
+
+/** Where a tracking issue lives. The table of which cause has one is
+ *  Rust's (`LeftOutCause::tracking_issue`), so every host links the same. */
+export const ISSUES_URL = "https://github.com/openfieldglass/fieldglass/issues/";
+
+/** The address of issue `n`. */
+export function issueUrl(n: number): string {
+  return `${ISSUES_URL}${Math.trunc(n)}`;
+}
+
+/** The marker a row that can't be drawn carries, apart from its reason. */
+export const NOT_DRAWN = "Not drawn";
+
+/** What the list says of a variable none of its codes explains. */
+export const FALLBACK_REASON = "Fieldglass can't draw this variable. Details has the reason.";
+
+/** A name as a reason quotes it. */
+function q(name: string): string {
+  return `"${name}"`;
+}
+
+/** What the host knows of the variable beside its code. */
+export interface ReasonContext {
+  /** The variable's own dimensions, in order, where the host has them: what
+   *  a one-dimensional variable is said to lie along. */
+  dims?: ReadonlyArray<{ name: string; length: number }>;
+  /** The format token (`zarr`, `netcdf`, `geotiff`), where it changes the
+   *  words: Fieldglass reads 16-bit floats in an HDF5 file but not in a Zarr
+   *  store. */
+  format?: string;
+}
+
+/** Compressors, by the names the readers give them (case ignored): a codec
+ *  named here is "compressed with", any other is a filter. */
+const COMPRESSORS = new Set([
+  "bz2", "bzip2", "lz4", "lzma", "xz", "lzf", "lerc", "zfp", "sz", "sz3",
+  "jpeg2000", "jpeg-xl", "jpegxl", "jpeg", "webp", "brotli", "snappy", "zopfli",
+  "blosc", "zstd", "gzip", "zlib", "deflate", "szip", "packbits", "lzw", "ccitt",
+  "thunderscan", "jbig", "sgi", "old-style",
+]);
+
+/** Whether `codec` names a compression rather than a filter. A TIFF's
+ *  `compression <n>` is one, an HDF5 `filter <n>` is not. */
+function isCompression(codec: string): boolean {
+  // A TIFF names its compression with a qualifier (`CCITT Group 4`), so the
+  // first word is the one looked up.
+  const head = codec.toLowerCase().split(/[\s(]/, 1)[0];
+  return /^compression \d+$/.test(codec) || COMPRESSORS.has(codec.toLowerCase()) || COMPRESSORS.has(head);
+}
+
+/** Whether a dtype, as a container spells it, is a 16-bit float. */
+function isFloat16(dtype: string): boolean {
+  return /^[<>|=]?f2$/.test(dtype) || dtype === "float16";
+}
+
+/** The reason a list row and a file-page cell give for `cause`: one plain
+ *  sentence, ending in a period. A coordinate listed under the list's
+ *  Coordinates shows none, since its place says what it is; that is the
+ *  caller's to leave out. */
+export function causeReason(cause: LeftOutCause, ctx: ReasonContext = {}): string {
+  switch (cause.code) {
+    case "imagery":
+      return `A color image (${cause.kind}), not a data field, so Fieldglass doesn't draw it.`;
+    case "unsupported_codec": {
+      const codec = cause.codec;
+      if (isCompression(codec)) return `Compressed with ${codec}, which Fieldglass doesn't read.`;
+      const filter = /^filter \d+$/.test(codec) ? codec : `the ${q(codec)} filter`;
+      return `Stored with ${filter}, which Fieldglass doesn't read.`;
+    }
+    case "virtual_dataset":
+      return "Stored as an HDF5 virtual dataset, which Fieldglass doesn't read.";
+    case "rectilinear_chunks":
+      return "Uses uneven (rectilinear) chunks, which Fieldglass doesn't read.";
+    case "unsupported":
+      return "Stored in a way Fieldglass doesn't read.";
+    case "unsupported_dtype": {
+      if (cause.dtype === "compound") {
+        return "Holds compound values (records with several parts), which Fieldglass doesn't read.";
+      }
+      if (isFloat16(cause.dtype) && ctx.format === "zarr") {
+        return "Holds 16-bit floats, which Fieldglass doesn't read in Zarr stores.";
+      }
+      return `Holds values of type ${q(cause.dtype)}, which Fieldglass doesn't read.`;
+    }
+    case "text":
+      return "Holds text, not numbers.";
+    case "coordinate": {
+      const along = ctx.dims?.[0]?.name;
+      return along != null
+        ? `The positions along ${q(along)}, which put the other variables on the map.`
+        : "Positions along a dimension, which put the other variables on the map.";
+    }
+    case "grid_coordinate":
+      return `The ${cause.axis === "longitude" ? "longitudes" : "latitudes"} of the ${q(cause.of)} grid.`;
+    case "too_few_dimensions": {
+      if (cause.rank === 0) return "A single value, so there is no map to draw.";
+      const dim = ctx.dims?.length === 1 ? ctx.dims[0] : undefined;
+      if (dim) {
+        const values = dim.length === 1 ? "1 value" : `${dim.length.toLocaleString("en-US")} values`;
+        return `${values} along ${q(dim.name)}, one dimension. A map needs two.`;
+      }
+      return "Values along one dimension. A map needs two.";
+    }
+    case "dimension_clash":
+      return `Its ${q(cause.dimension)} dimension has ${cause.length.toLocaleString("en-US")} values, but `
+        + `${q(cause.dimension)} has ${cause.otherLength.toLocaleString("en-US")} in ${q(cause.other)}, `
+        + "so Fieldglass can't line them up.";
+    case "unreadable_metadata":
+      return "Fieldglass couldn't read its metadata.";
+    default:
+      return FALLBACK_REASON;
+  }
+}
+
+/** What the variable picker says beside a variable it can't draw, inside
+ *  the brackets after its name: `bz2, not read`, `color image, not drawn`. */
+export function pickerNote(cause: LeftOutCause): string {
+  switch (cause.code) {
+    case "imagery":
+      return "color image, not drawn";
+    case "unsupported_codec":
+      return `${cause.codec}, not read`;
+    case "virtual_dataset":
+      return "virtual dataset, not read";
+    case "rectilinear_chunks":
+      return "uneven chunks, not read";
+    case "unsupported_dtype":
+      if (cause.dtype === "compound") return "compound values, not read";
+      if (isFloat16(cause.dtype)) return "16-bit floats, not read";
+      return `type ${q(cause.dtype)}, not read`;
+    case "unreadable_metadata":
+      return "metadata not read";
+    case "text":
+      return "text, not drawn";
+    default:
+      return "not read";
+  }
+}
+
+/** The tooltip on a picker entry that can't be drawn: the reason, the
+ *  tracking issue where one exists, and the reader's own words. The picker
+ *  can hold no link, so the issue is named by its address (#2389). */
+export function pickerTooltip(
+  cause: LeftOutCause,
+  reason: string,
+  trackingIssue: number | null | undefined,
+  ctx: ReasonContext = {},
+): string {
+  const issue = trackingIssue != null ? ` Tracked in issue #${trackingIssue}: ${issueUrl(trackingIssue)}` : "";
+  return `${causeReason(cause, ctx)}${issue}\n${reason}`;
+}
+
+/** Why a variable or array is no map, in a toast: what follows its name, as
+ *  `[one, many]` for one or several. Shorter than {@link causeReason}, since
+ *  a toast names several; the reader's prose stays in Details. `safe` makes
+ *  a name from the file safe to show in a toast. */
+export function toastClause(cause: LeftOutCause, safe: (name: string) => string = (n) => n): [string, string] {
+  switch (cause.code) {
+    case "text":
+      return ["holds text, not numbers", "hold text, not numbers"];
+    case "unsupported_dtype":
+      return isFloat16(cause.dtype)
+        ? ["holds 16-bit floats, which Fieldglass doesn't read in Zarr stores",
+          "hold 16-bit floats, which Fieldglass doesn't read in Zarr stores"]
+        : ["holds values Fieldglass doesn't read", "hold values Fieldglass doesn't read"];
+    case "dimension_clash":
+      return [
+        `gives its "${safe(cause.dimension)}" dimension a different length from "${safe(cause.other)}"`,
+        `give their "${safe(cause.dimension)}" dimension a different length from "${safe(cause.other)}"`,
+      ];
+    case "rectilinear_chunks":
+      return [
+        "uses uneven (rectilinear) chunks, which Fieldglass doesn't read",
+        "use uneven (rectilinear) chunks, which Fieldglass doesn't read",
+      ];
+    case "virtual_dataset":
+      return [
+        "is an HDF5 virtual dataset, which Fieldglass doesn't read",
+        "are HDF5 virtual datasets, which Fieldglass doesn't read",
+      ];
+    case "unsupported":
+      return ["is stored in a way Fieldglass doesn't read", "are stored in a way Fieldglass doesn't read"];
+    case "unreadable_metadata":
+      return ["has metadata Fieldglass couldn't read", "have metadata Fieldglass couldn't read"];
+    case "too_few_dimensions":
+      return cause.rank === 0
+        ? ["is a single value", "are single values"]
+        : ["has only one dimension", "have only one dimension"];
+    case "coordinate":
+      return [
+        "is a coordinate, the positions along a dimension",
+        "are coordinates, the positions along the dimensions",
+      ];
+    case "grid_coordinate":
+      return [
+        "holds the latitudes or longitudes of another variable's grid",
+        "hold the latitudes or longitudes of other variables' grids",
+      ];
+    case "unsupported_codec":
+      return ["uses a codec Fieldglass doesn't read", "use codecs Fieldglass doesn't read"];
+    case "imagery":
+      return ["is a color image, not a data field", "are color images, not data fields"];
+    default:
+      return ["can't be drawn as a map", "can't be drawn as a map"];
+  }
+}
+
+/** What a page says when nothing in its file or store can be drawn, and the
+ *  variable picker's one entry then. */
+export function nothingDrawable(store = false): string {
+  return `Nothing in this ${store ? "store" : "file"} can be drawn as a map. The list says why for each one.`;
+}
+export const NOTHING_TO_DRAW_ENTRY = "Nothing to draw";

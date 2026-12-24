@@ -1820,18 +1820,27 @@ export interface LeftOutArray {
    * branch on, where `reason` is for showing.
    */
   cause: LeftOutCause;
+  /**
+   * The number of the issue on github.com/openfieldglass/fieldglass
+   * that tracks reading or drawing what `cause` names, or `None` when
+   * none does (#2389): `LeftOutCause::tracking_issue`. A host links
+   * it beside its words for `cause`. Which causes have one changes
+   * between releases, as issues are opened and closed.
+   */
+  trackingIssue: number | null;
 }
 
 /**
  * Why an array is not one a map can be drawn from, as a code (#1129):
  * `{"code": "unsupported_dtype", "dtype": "<f2"}` on the wire.
  *
- * The first five are why a container left an array out; `text`,
- * `unsupported_dtype`, `too_few_dimensions` and `coordinate` are why a
- * readable array is no map; `unsupported_codec`, and `unsupported_dtype`,
- * `unsupported` or `unreadable_metadata`, are why a listed array cannot
- * be read in this build. A host should keep a fallback wording, since a
- * later release may add a code.
+ * The first five, `virtual_dataset` and `rectilinear_chunks` are why a
+ * container left an array out; `text`, `unsupported_dtype`,
+ * `too_few_dimensions`, `coordinate` and `grid_coordinate` are why a
+ * readable array is no map; `unsupported_codec`, `imagery`, and
+ * `unsupported_dtype`, `unsupported` or `unreadable_metadata`, are why a
+ * listed array cannot be read in this build. A host should keep a
+ * fallback wording, since a later release may add a code.
  */
 export type LeftOutCause =
   /**
@@ -1861,10 +1870,23 @@ export type LeftOutCause =
      * The dimension, as the array names it.
      */
     dimension: string;
+    /**
+     * How many values the array gives it.
+     */
+    length: number;
+    /**
+     * The array of the group that gave the dimension its length
+     * first, path-qualified.
+     */
+    other: string;
+    /**
+     * The length `other` gives it.
+     */
+    otherLength: number;
   }
   /**
    * The description is valid but uses something this build does not
-   * read, such as a Zarr chunk grid other than `regular`.
+   * read, and none of the other codes names it.
    */
   | {
     code: "unsupported";
@@ -1886,8 +1908,9 @@ export type LeftOutCause =
     rank: number;
   }
   /**
-   * Readable, but a coordinate: the values along another array's
-   * axis, or the latitude or longitude of another array's grid.
+   * Readable, but a coordinate: the values along a dimension, which
+   * place the other arrays on it. Half of another array's 2-D
+   * latitude and longitude is `grid_coordinate` instead.
    */
   | {
     code: "coordinate";
@@ -1909,6 +1932,49 @@ export type LeftOutCause =
      * `"compression <code>"`. For showing; not a key into any table.
      */
     codec: string;
+  }
+  /**
+   * An image rather than a data field, such as an RGB, palette or
+   * JPEG-compressed TIFF (#1975). Its pixels are not decoded.
+   */
+  | {
+    code: "imagery";
+    /**
+     * What kind of image, for showing: `"RGB"`, `"palette"`,
+     * `"separated color"`, `"YCbCr"`, `"CIE L*a*b*"`, `"JPEG"`,
+     * `"color map"`, or `"photometric interpretation <n>"`.
+     */
+    kind: string;
+  }
+  /**
+   * Readable, but the latitudes or longitudes of another array's
+   * grid: half of the 2-D pair its `coordinates` attribute names.
+   */
+  | {
+    code: "grid_coordinate";
+    /**
+     * `"latitude"` or `"longitude"`.
+     */
+    axis: string;
+    /**
+     * The array it places, path-qualified: the first one, by the
+     * container's order, when several name it.
+     */
+    of: string;
+  }
+  /**
+   * Stored as an HDF5 virtual dataset, whose values are mapped from
+   * other datasets, which this build does not read.
+   */
+  | {
+    code: "virtual_dataset";
+  }
+  /**
+   * Stored in a Zarr `rectilinear` chunk grid, whose chunks differ in
+   * size along a dimension, which this build does not read.
+   */
+  | {
+    code: "rectilinear_chunks";
   };
 
 /**
@@ -4656,11 +4722,16 @@ export interface Unreadable {
   /**
    * Why, as a code a host words for itself. This is what to branch
    * on, where `reason` is for showing. One of `unsupported_codec`,
-   * `unsupported_dtype`, `unsupported` or `unreadable_metadata`
-   * today; a host keeps a fallback wording for a code it does not
+   * `imagery`, `unsupported_dtype`, `unsupported` or
+   * `unreadable_metadata` today; a host keeps a fallback wording for a code it does not
    * know.
    */
   cause: LeftOutCause;
+  /**
+   * As `LeftOutArray::tracking_issue`: the issue that tracks
+   * reading what `cause` names, or `None`.
+   */
+  trackingIssue: number | null;
 }
 
 /**

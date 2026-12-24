@@ -495,7 +495,10 @@ fn each_array_left_out_says_why_in_a_code() {
             (
                 "x2".to_string(),
                 LeftOutCause::DimensionClash {
-                    dimension: "x".to_string()
+                    dimension: "x".to_string(),
+                    length: 5,
+                    other: "x1".to_string(),
+                    other_length: 3,
                 }
             ),
         ])
@@ -585,7 +588,7 @@ fn every_kind_of_refused_document_gets_its_own_code() {
             "ragged_half",
             v3(r#""float16""#, "rectilinear"),
             3,
-            LeftOutCause::Unsupported,
+            LeftOutCause::RectilinearChunks,
         ),
         ("text3", v3(r#""string""#, "regular"), 3, LeftOutCause::Text),
         (
@@ -621,6 +624,13 @@ fn every_kind_of_refused_document_gets_its_own_code() {
         (
             "ragged",
             v3(r#""float32""#, "rectilinear"),
+            3,
+            LeftOutCause::RectilinearChunks,
+        ),
+        // Any other chunk grid has no code of its own.
+        (
+            "irregular",
+            v3(r#""float32""#, "irregular"),
             3,
             LeftOutCause::Unsupported,
         ),

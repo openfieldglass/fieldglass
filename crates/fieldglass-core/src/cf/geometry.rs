@@ -653,13 +653,37 @@ pub struct RenderableArray {
 /// coordinates, not fields, and a picker offering them puts a picture of
 /// latitude in front of the user before anything else — RTOFS lists
 /// `Latitude` first, so it was the default a file opened on (#218).
-fn coordinate_planes(catalog: &Catalog<'_>) -> Vec<String> {
-    catalog
-        .entries
-        .iter()
-        .filter_map(|e| catalog.curvilinear(e))
-        .flat_map(|pair| [pair.lat, pair.lon])
-        .collect()
+///
+/// Each is named once, with the first array that names it, in the order the
+/// container lists them: what a host says it is the latitude or longitude of.
+fn coordinate_planes(catalog: &Catalog<'_>) -> Vec<CoordinatePlane> {
+    let mut planes: Vec<CoordinatePlane> = Vec::new();
+    for entry in &catalog.entries {
+        let Some(pair) = catalog.curvilinear(entry) else {
+            continue;
+        };
+        for (name, latitude) in [(pair.lat, true), (pair.lon, false)] {
+            if !planes.iter().any(|p| p.name == name) {
+                planes.push(CoordinatePlane {
+                    name,
+                    latitude,
+                    of: entry.name.clone(),
+                });
+            }
+        }
+    }
+    planes
+}
+
+/// One half of another array's 2-D lat/lon pair (#218).
+#[derive(Debug)]
+struct CoordinatePlane {
+    /// The plane's qualified name.
+    name: String,
+    /// Whether it holds the latitudes, rather than the longitudes.
+    latitude: bool,
+    /// The first array, by the container's order, that it places.
+    of: String,
 }
 
 /// Which rule keeps an array off the map. Plain and `Copy`, so
@@ -680,7 +704,7 @@ enum Undrawable {
 ///
 /// The order is the more useful answer first: text is text whatever its
 /// rank, and a 1-D `lat(lat)` is better called a coordinate than a line.
-fn undrawable(entry: &Entry<'_>, coordinate_planes: &[String]) -> Option<Undrawable> {
+fn undrawable(entry: &Entry<'_>, coordinate_planes: &[CoordinatePlane]) -> Option<Undrawable> {
     match &entry.array.element_type {
         ElementType::Int(_) | ElementType::Uint(_) | ElementType::Float(_) => {}
         ElementType::Text => return Some(Undrawable::Text),
@@ -689,7 +713,7 @@ fn undrawable(entry: &Entry<'_>, coordinate_planes: &[String]) -> Option<Undrawa
     if entry.is_coordinate() {
         return Some(Undrawable::Coordinate);
     }
-    if coordinate_planes.contains(&entry.name) {
+    if coordinate_planes.iter().any(|p| p.name == entry.name) {
         return Some(Undrawable::CoordinatePlane);
     }
     if entry.dims.len() < 2 {
@@ -699,8 +723,8 @@ fn undrawable(entry: &Entry<'_>, coordinate_planes: &[String]) -> Option<Undrawa
 }
 
 /// The code and the prose a [`LeftOut`] carries for `entry`, kept off the map
-/// by `rule`.
-fn undrawable_left_out(entry: &Entry<'_>, rule: Undrawable) -> LeftOut {
+/// by `rule`. `planes` are the group's [`coordinate_planes`].
+fn undrawable_left_out(entry: &Entry<'_>, rule: Undrawable, planes: &[CoordinatePlane]) -> LeftOut {
     let (cause, reason) = match rule {
         Undrawable::Text => (LeftOutCause::Text, "holds text, not numbers".to_string()),
         Undrawable::OtherType => {
@@ -721,10 +745,26 @@ fn undrawable_left_out(entry: &Entry<'_>, rule: Undrawable) -> LeftOut {
                 quoted(&entry.name)
             ),
         ),
-        Undrawable::CoordinatePlane => (
-            LeftOutCause::Coordinate,
-            "a coordinate: the latitude or longitude of another array's grid".to_string(),
-        ),
+        Undrawable::CoordinatePlane => {
+            let reason =
+                "a coordinate: the latitude or longitude of another array's grid".to_string();
+            // `undrawable` found it among the planes, so this always matches.
+            match planes.iter().find(|p| p.name == entry.name) {
+                Some(plane) => (
+                    LeftOutCause::GridCoordinate {
+                        axis: if plane.latitude {
+                            "latitude"
+                        } else {
+                            "longitude"
+                        }
+                        .to_string(),
+                        of: plane.of.clone(),
+                    },
+                    reason,
+                ),
+                None => (LeftOutCause::Coordinate, reason),
+            }
+        }
         Undrawable::TooFewDimensions => {
             let rank = entry.dims.len();
             (
@@ -756,7 +796,13 @@ pub fn undrawable_arrays(root: &Group) -> Vec<LeftOut> {
     catalog
         .entries
         .iter()
-        .filter_map(|e| Some(undrawable_left_out(e, undrawable(e, &coordinate_planes)?)))
+        .filter_map(|e| {
+            Some(undrawable_left_out(
+                e,
+                undrawable(e, &coordinate_planes)?,
+                &coordinate_planes,
+            ))
+        })
         .collect()
 }
 
@@ -1353,8 +1399,21 @@ mod tests {
                 ),
                 named("series", LeftOutCause::TooFewDimensions { rank: 1 }),
                 named("scalar", LeftOutCause::TooFewDimensions { rank: 0 }),
-                named("plane_lat", LeftOutCause::Coordinate),
-                named("plane_lon", LeftOutCause::Coordinate),
+                // A plane of positions names the array it places (#2389).
+                named(
+                    "plane_lat",
+                    LeftOutCause::GridCoordinate {
+                        axis: "latitude".into(),
+                        of: "swath".into()
+                    }
+                ),
+                named(
+                    "plane_lon",
+                    LeftOutCause::GridCoordinate {
+                        axis: "longitude".into(),
+                        of: "swath".into()
+                    }
+                ),
             ]
         );
     }

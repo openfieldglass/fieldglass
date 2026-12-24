@@ -703,9 +703,12 @@ fn mark_unreadable(meta: &mut DatasetMeta, undecodable: Vec<fieldglass::LeftOutA
     for u in undecodable {
         match meta.variables.iter_mut().find(|v| v.name == u.name) {
             Some(v) => {
+                // The API's `Unreadable`, every key of it, as the handle's
+                // `variables()` gives it (#2389).
                 v.unreadable = Some(serde_json::json!({
                     "reason": u.reason,
                     "cause": u.cause,
+                    "trackingIssue": u.tracking_issue,
                 }));
             }
             None => meta.unsupported_variables.push(UnsupportedVariableMeta {
@@ -6069,7 +6072,13 @@ mod zarr_handle_tests {
         assert_eq!(left[0]["cause"], serde_json::json!({ "code": "text" }));
         assert_eq!(
             left[1]["cause"],
-            serde_json::json!({ "code": "dimension_clash", "dimension": "x" })
+            serde_json::json!({
+                "code": "dimension_clash",
+                "dimension": "x",
+                "length": 5,
+                "other": "x1",
+                "otherLength": 3,
+            })
         );
         let undrawable = handle.undrawable().expect("serializes");
         let names: Vec<&str> = undrawable
@@ -6248,7 +6257,7 @@ mod netcdf_slice_tests {
             );
             assert_eq!(
                 err.to_string(),
-                "nothing to draw: \"time\" (dimension 0 of \"AGC_1202\") has length 0",
+                "the \"time\" dimension is empty, so there is nothing to draw (dimension 0 of \"AGC_1202\")",
                 "{what}"
             );
         };
@@ -11974,7 +11983,11 @@ mod grouped_metadata_name_tests {
                 .iter()
                 .find(|v| v.name == u.name)
                 .expect("listed");
-            let mark = serde_json::json!({"reason": u.reason, "cause": u.cause});
+            let mark = serde_json::json!({
+                "reason": u.reason,
+                "cause": u.cause,
+                "trackingIssue": u.tracking_issue,
+            });
             assert_eq!(v.unreadable.as_ref(), Some(&mark), "{}", u.name);
         }
     }

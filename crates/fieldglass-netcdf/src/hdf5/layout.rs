@@ -188,13 +188,21 @@ pub(crate) fn decode(body: &[u8], probe: &Hdf5Probe) -> Result<DataLayout, Field
         // CLASS_CHUNKED is dispatched above (its encoding is version-specific).
         // Class 3 is a virtual dataset (HDF5 1.10, layout message version 4):
         // valid, and not read here (#1061).
-        CLASS_VIRTUAL => Err(FieldglassError::UnsupportedSection(
-            "HDF5 virtual dataset layout (class 3) is not read".into(),
-        )),
+        CLASS_VIRTUAL => Err(FieldglassError::UnsupportedSection(VIRTUAL_REFUSAL.into())),
         other => Err(FieldglassError::Parse(format!(
             "HDF5 data layout class {other} is none the format defines (0 to 3)"
         ))),
     }
+}
+
+/// The refusal of a virtual dataset (layout class 3).
+const VIRTUAL_REFUSAL: &str = "HDF5 virtual dataset layout (class 3) is not read";
+
+/// Whether `e` is the refusal of a virtual dataset's layout, which a listing
+/// codes as [`LeftOutCause::VirtualDataset`](fieldglass_core::LeftOutCause)
+/// (#2389).
+pub(crate) fn refuses_a_virtual_dataset(e: &FieldglassError) -> bool {
+    matches!(e.kind(), FieldglassError::UnsupportedSection(m) if m == VIRTUAL_REFUSAL)
 }
 
 /// Decode the version-3 chunked layout: dimensionality, B-tree address, then the
@@ -669,6 +677,21 @@ mod tests {
         );
         let err = decode(&[4u8, 4, 0, 0], &probe()).unwrap_err();
         assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
+    }
+
+    /// The virtual layout's refusal is told apart from every other, also
+    /// once a caller has placed it in the file, so a listing can code it
+    /// (#2389).
+    #[test]
+    fn a_virtual_layouts_refusal_is_known_by_its_kind() {
+        let err = decode(&[4u8, CLASS_VIRTUAL, 0, 0], &probe()).unwrap_err();
+        assert!(refuses_a_virtual_dataset(&err), "{err:?}");
+        let placed = err.at(fieldglass_core::FieldglassErrorLocation::variable("v"));
+        assert!(refuses_a_virtual_dataset(&placed), "{placed:?}");
+        let other = decode(&[6u8, CLASS_CONTIGUOUS], &probe()).unwrap_err();
+        assert!(!refuses_a_virtual_dataset(&other), "{other:?}");
+        let corrupt = decode(&[4u8, 4, 0, 0], &probe()).unwrap_err();
+        assert!(!refuses_a_virtual_dataset(&corrupt), "{corrupt:?}");
     }
 
     #[test]

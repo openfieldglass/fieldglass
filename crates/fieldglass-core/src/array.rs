@@ -1154,21 +1154,26 @@ impl UnreadAttributeNames {
 /// Why an array is not one a map can be drawn from, as a code (#1129).
 ///
 /// Three kinds of answer share it. An array a container **left out**, one
-/// this build does not read, gets one of the first five, from the reader that
+/// this build does not read, gets one of the first five,
+/// [`VirtualDataset`](Self::VirtualDataset) or
+/// [`RectilinearChunks`](Self::RectilinearChunks), from the reader that
 /// declined it ([`ArraySource::left_out`]). A **readable** array that is no
 /// map gets [`Text`](Self::Text), [`UnsupportedDtype`](Self::UnsupportedDtype),
-/// [`TooFewDimensions`](Self::TooFewDimensions) or
-/// [`Coordinate`](Self::Coordinate), from [`crate::cf::undrawable_arrays`].
+/// [`TooFewDimensions`](Self::TooFewDimensions),
+/// [`Coordinate`](Self::Coordinate) or
+/// [`GridCoordinate`](Self::GridCoordinate), from
+/// [`crate::cf::undrawable_arrays`].
 /// An array a container lists but a read cannot decode
 /// ([`ArraySource::undecodable`]) gets
 /// [`UnsupportedCodec`](Self::UnsupportedCodec),
 /// [`UnsupportedDtype`](Self::UnsupportedDtype),
-/// [`Unsupported`](Self::Unsupported) or
+/// [`Imagery`](Self::Imagery), [`Unsupported`](Self::Unsupported) or
 /// [`UnreadableMetadata`](Self::UnreadableMetadata). One vocabulary, so a
 /// host words each case once.
 ///
 /// A code carries what names the thing at fault: the element type as the
-/// container spells it, the dimension, the rank.
+/// container spells it, the dimension and its two lengths, the rank, the
+/// kind of image.
 ///
 /// `#[non_exhaustive]`: a later release may add a code, when a reader declines
 /// something none of these name, so a `match` on it outside this crate keeps
@@ -1205,9 +1210,17 @@ pub enum LeftOutCause {
     DimensionClash {
         /// The dimension, as the array names it.
         dimension: String,
+        /// How many values the array gives it.
+        length: u64,
+        /// The array of the group that gave the dimension its length first,
+        /// path-qualified as [`Group::arrays_qualified`] spells it.
+        other: String,
+        /// The length `other` gives it.
+        other_length: u64,
     },
     /// The description is valid but uses something this build does not read,
-    /// such as a Zarr chunk grid other than `regular`.
+    /// and none of the codes below names it. A chunk grid other than
+    /// `regular` that is not rectilinear is one.
     Unsupported,
     /// The array's description does not parse.
     UnreadableMetadata,
@@ -1216,9 +1229,10 @@ pub enum LeftOutCause {
         /// How many it has: 0 for a single value, 1 for a line of them.
         rank: u32,
     },
-    /// Readable, but a coordinate: the values along another array's axis, or
-    /// the latitude or longitude of another array's grid, rather than a field
-    /// of its own.
+    /// Readable, but a coordinate: the values along a dimension, which place
+    /// the other arrays on it, rather than a field of its own. Half of
+    /// another array's 2-D latitude and longitude is
+    /// [`GridCoordinate`](Self::GridCoordinate) instead.
     Coordinate,
     /// Described, but stored through a codec this build does not decode
     /// (#1136): a Zarr codec, an HDF5 filter or a TIFF compression. Given
@@ -1234,6 +1248,31 @@ pub enum LeftOutCause {
         /// array's; not a key into any table.
         codec: String,
     },
+    /// An image rather than a data field: a TIFF whose pixels are colors,
+    /// such as an RGB, palette or JPEG-compressed image (#1975). Its pixels
+    /// are not decoded.
+    Imagery {
+        /// What kind of image, for showing: `"RGB"`, `"palette"`,
+        /// `"separated color"`, `"YCbCr"`, `"CIE L*a*b*"`, `"JPEG"`,
+        /// `"color map"`, or `"photometric interpretation <n>"`.
+        kind: String,
+    },
+    /// Readable, but the latitudes or longitudes of another array's grid:
+    /// half of the 2-D pair its `coordinates` attribute names (#218).
+    GridCoordinate {
+        /// `"latitude"` or `"longitude"`.
+        axis: String,
+        /// The array it places, path-qualified as
+        /// [`Group::arrays_qualified`] spells it: the first one, by the
+        /// container's order, when several name it.
+        of: String,
+    },
+    /// Stored as an HDF5 virtual dataset (layout class 3), whose values are
+    /// mapped from other datasets, which this build does not read.
+    VirtualDataset,
+    /// Stored in a Zarr v3 `rectilinear` chunk grid, whose chunks differ in
+    /// size along a dimension, which this build does not read (#2074).
+    RectilinearChunks,
 }
 
 impl LeftOutCause {
@@ -1255,6 +1294,9 @@ impl LeftOutCause {
             Self::Text,
             Self::DimensionClash {
                 dimension: "x".to_string(),
+                length: 360,
+                other: "tas".to_string(),
+                other_length: 720,
             },
             Self::Unsupported,
             Self::UnreadableMetadata,
@@ -1263,6 +1305,15 @@ impl LeftOutCause {
             Self::UnsupportedCodec {
                 codec: "bz2".to_string(),
             },
+            Self::Imagery {
+                kind: "RGB".to_string(),
+            },
+            Self::GridCoordinate {
+                axis: "latitude".to_string(),
+                of: "tas".to_string(),
+            },
+            Self::VirtualDataset,
+            Self::RectilinearChunks,
         ];
         for cause in &all {
             match cause {
@@ -1273,7 +1324,11 @@ impl LeftOutCause {
                 | Self::UnreadableMetadata
                 | Self::TooFewDimensions { .. }
                 | Self::Coordinate
-                | Self::UnsupportedCodec { .. } => {}
+                | Self::UnsupportedCodec { .. }
+                | Self::Imagery { .. }
+                | Self::GridCoordinate { .. }
+                | Self::VirtualDataset
+                | Self::RectilinearChunks => {}
             }
         }
         all

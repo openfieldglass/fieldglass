@@ -1532,6 +1532,9 @@ fn build(
     // One allocator per group, so an unnamed axis is shared only with arrays
     // beside it — the scope a named dimension has here too.
     let mut phony: BTreeMap<String, PhonyDimensions> = BTreeMap::new();
+    // The array that gave each dimension its length, by group and then by
+    // dimension: what a clash names as the other side (#2389).
+    let mut given_by: BTreeMap<(String, String), String> = BTreeMap::new();
     ensure_groups(&mut groups, "");
 
     for (path, node) in &nodes {
@@ -1645,6 +1648,14 @@ fn build(
                         ),
                         cause: LeftOutCause::DimensionClash {
                             dimension: name.clone(),
+                            length: *length,
+                            // Every dimension of the group was pushed
+                            // below, with the array that gave it.
+                            other: given_by
+                                .get(&(home.clone(), name.clone()))
+                                .cloned()
+                                .unwrap_or_default(),
+                            other_length: d.length,
                         },
                     })
             });
@@ -1658,6 +1669,7 @@ fn build(
                     name: name.clone(),
                     length: *length,
                 });
+                given_by.insert((home.clone(), name.clone()), path.clone());
             }
         }
         parts.arrays.push(description);
@@ -1765,15 +1777,18 @@ fn describe(
 /// rather than from everything wrong with it. The reader checks in a fixed
 /// order, so the element type is what refused it exactly when putting a type
 /// it does decode in its place changes the answer. Then the type is named,
-/// and text is told apart from the rest. Otherwise the refusal's own kind
-/// decides: "not implemented" is something else this crate does not read,
-/// and anything else is a document that does not parse.
+/// and text is told apart from the rest. A `rectilinear` chunk grid has a
+/// code of its own (#2389). Otherwise the refusal's own kind decides: "not
+/// implemented" is something else this crate does not read, and anything
+/// else is a document that does not parse.
 fn cause_of(error: &FieldglassError, document: &Value, edition: u8) -> LeftOutCause {
     let key = if edition == 3 { "data_type" } else { "dtype" };
     if dtype_refused(error, document, edition, key) {
         return dtype_cause(document, edition, key);
     }
-    if matches!(error, FieldglassError::UnsupportedSection(_)) {
+    if crate::metadata::refuses_rectilinear_chunks(error) {
+        LeftOutCause::RectilinearChunks
+    } else if matches!(error, FieldglassError::UnsupportedSection(_)) {
         LeftOutCause::Unsupported
     } else {
         LeftOutCause::UnreadableMetadata

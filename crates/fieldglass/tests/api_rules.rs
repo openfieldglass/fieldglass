@@ -1340,7 +1340,7 @@ fn every_wire_type_round_trips_through_json() {
     round_trip::<DimensionInfo>("DimensionInfo", r#"{"name":"time","length":12}"#);
     round_trip::<VariableInfo>(
         "VariableInfo",
-        r#"{"index":0,"name":"/g/sst","dims":[{"name":"lat","length":2}],"dtype":"float","wholeNumbers":false,"units":"K","standardName":"sea_surface_temperature","longName":null,"validRange":[-2.0,40.0],"cellMethods":"time: mean","detectedYDim":0,"detectedXDim":1,"defaultYDim":0,"defaultXDim":1,"detectedTimeDim":null,"attributesNotRead":"attribute `long_name` not read: the file's record of the text is damaged","placedByName":null,"notPlaced":null,"coordinatesNotWritten":null,"unreadable":{"reason":"unsupported: Zarr numcodecs id \"bz2\" is not decoded","cause":{"code":"unsupported_codec","codec":"bz2"}}}"#,
+        r#"{"index":0,"name":"/g/sst","dims":[{"name":"lat","length":2}],"dtype":"float","wholeNumbers":false,"units":"K","standardName":"sea_surface_temperature","longName":null,"validRange":[-2.0,40.0],"cellMethods":"time: mean","detectedYDim":0,"detectedXDim":1,"defaultYDim":0,"defaultXDim":1,"detectedTimeDim":null,"attributesNotRead":"attribute `long_name` not read: the file's record of the text is damaged","placedByName":null,"notPlaced":null,"coordinatesNotWritten":null,"unreadable":{"reason":"unsupported: Zarr numcodecs id \"bz2\" is not decoded","cause":{"code":"unsupported_codec","codec":"bz2"},"trackingIssue":null}}"#,
     );
     round_trip::<VectorOptions>(
         "VectorOptions",
@@ -1397,7 +1397,11 @@ fn every_wire_type_round_trips_through_json() {
     );
     round_trip::<LeftOutArray>(
         "LeftOutArray",
-        r#"{"name":"PRODUCT/sst","reason":"unsupported: Zarr dtype \"<f2\"","cause":{"code":"unsupported_dtype","dtype":"<f2"}}"#,
+        r#"{"name":"PRODUCT/sst","reason":"unsupported: Zarr dtype \"<f2\"","cause":{"code":"unsupported_dtype","dtype":"<f2"},"trackingIssue":null}"#,
+    );
+    round_trip::<LeftOutArray>(
+        "LeftOutArray",
+        r#"{"name":"sst","reason":"not read","cause":{"code":"rectilinear_chunks"},"trackingIssue":2074}"#,
     );
     // Every variant, because the tag spelling is per variant (#1129).
     round_trip::<LeftOutCause>(
@@ -1407,8 +1411,15 @@ fn every_wire_type_round_trips_through_json() {
     round_trip::<LeftOutCause>("LeftOutCause", r#"{"code":"text"}"#);
     round_trip::<LeftOutCause>(
         "LeftOutCause",
-        r#"{"code":"dimension_clash","dimension":"x"}"#,
+        r#"{"code":"dimension_clash","dimension":"x","length":360,"other":"tas","otherLength":720}"#,
     );
+    round_trip::<LeftOutCause>("LeftOutCause", r#"{"code":"imagery","kind":"RGB"}"#);
+    round_trip::<LeftOutCause>(
+        "LeftOutCause",
+        r#"{"code":"grid_coordinate","axis":"latitude","of":"tas"}"#,
+    );
+    round_trip::<LeftOutCause>("LeftOutCause", r#"{"code":"virtual_dataset"}"#);
+    round_trip::<LeftOutCause>("LeftOutCause", r#"{"code":"rectilinear_chunks"}"#);
     round_trip::<LeftOutCause>("LeftOutCause", r#"{"code":"unsupported"}"#);
     round_trip::<LeftOutCause>("LeftOutCause", r#"{"code":"unreadable_metadata"}"#);
     round_trip::<LeftOutCause>("LeftOutCause", r#"{"code":"too_few_dimensions","rank":1}"#);
@@ -1419,7 +1430,7 @@ fn every_wire_type_round_trips_through_json() {
     );
     round_trip::<Unreadable>(
         "Unreadable",
-        r#"{"reason":"unsupported: HDF5 filter id 6 is not supported","cause":{"code":"unsupported_codec","codec":"scaleoffset"}}"#,
+        r#"{"reason":"unsupported: HDF5 filter id 6 is not supported","cause":{"code":"unsupported_codec","codec":"scaleoffset"},"trackingIssue":null}"#,
     );
     round_trip::<RenderOptions>("RenderOptions", RENDER_OPTIONS_JSON);
     round_trip::<Projection>("Projection", r#""polar_stereographic""#);

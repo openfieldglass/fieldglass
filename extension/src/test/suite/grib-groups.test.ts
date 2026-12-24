@@ -45,6 +45,14 @@ const NCEP_MEMBERS = path.join(CRATES, "fieldglass-grib1", "tests", "fixtures", 
 const ECMWF_GRIB1 = path.join(CRATES, "fieldglass-grib1", "tests", "fixtures", "j_consecutive_latlon.grib1");
 const drawnOrRefused = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
 
+/** The Vectors note of a pair held with no V at the step, naming the V the
+ *  picker shows (#2389). Never the bare letter: the picker has one picked. */
+function heldV(state: { vectorPicked: [string | null, string | null] }): string {
+  const v = state.vectorPicked[1];
+  assert.ok(v && v !== "V", `a V is picked: ${String(v)}`);
+  return `Arrows hidden: this file has no "${v}" at this step.`;
+}
+
 /** A row's Details "Level" and "Level type". */
 function levelDetails(r: { details: ReadonlyArray<readonly [string, string, ...unknown[]]> }): [string | undefined, string | undefined] {
   const d = new Map(r.details.map(([k, v]) => [k, v]));
@@ -593,7 +601,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
         await panel.pageTimer(100);
         state = await panel.drive([]);
       }
-      assert.strictEqual(state.vectorStatus, "No V component at this step; arrows hidden.");
+      assert.strictEqual(state.vectorStatus, heldV(state), "the note names the V picked (#2389)");
       const controls = await panel.controls();
       assert.deepStrictEqual([controls["vector-field-u"], controls["vector-field-v"]], ["2", "4"], "the pair is held, not swapped for another");
       await panel.pageTimer(300);
@@ -628,7 +636,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
         await reopened.panel.pageTimer(100);
         after = await reopened.panel.drive([]);
       }
-      assert.strictEqual(after.vectorStatus, "No V component at this step; arrows hidden.", "the row says so again");
+      assert.strictEqual(after.vectorStatus, heldV(after), "the row says so again");
       const reloaded = await reopened.panel.controls();
       assert.deepStrictEqual([reloaded["vector-field-u"], reloaded["vector-field-v"]], ["2", "4"], "the pair, held");
       await reopened.panel.pageTimer(300);
@@ -661,7 +669,8 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       await slide(panel, 0, 0);
       await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 0, from, "TMP 80 m drawn");
       await panel.pageTimer(300);
-      assert.strictEqual((await panel.drive([])).vectorStatus, "No V component at this step; arrows hidden.");
+      const held = await panel.drive([]);
+      assert.strictEqual(held.vectorStatus, heldV(held));
       saved = await panel.saved();
     } finally {
       await opened.close();
@@ -671,7 +680,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       await reopened.panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 0, 0, "TMP 80 m drawn after the reload");
       await reopened.panel.pageTimer(500);
       const after = await reopened.panel.drive([]);
-      assert.strictEqual(after.vectorStatus, "No V component at this step; arrows hidden.", "the row says so again");
+      assert.strictEqual(after.vectorStatus, heldV(after), "the row says so again");
       const reloaded = await reopened.panel.controls();
       assert.deepStrictEqual([reloaded["vector-field-u"], reloaded["vector-field-v"]], ["3", "4"], "the pair, held");
       assert.deepStrictEqual(reopened.panel.received.filter(isType("vectorRequest")), [], "no arrows of 100 m over the map at 80 m");
@@ -915,6 +924,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       const rows = state.inventory!.rows;
       assert.deepStrictEqual(rows.map((r) => [r.name, r.button]), [["lat", null], ["lon", null]]);
       assert.ok(rows.every((r) => r.reason !== null), "each row says why it can't be drawn");
+      assert.ok(rows.every((r) => r.notDrawn?.text === "Not drawn" && r.notDrawn.shown), "and is marked, visibly (#2389)");
       // Nothing is drawn, so the exports and views are disabled, saying why,
       // and stay on the page (owner decision on #2293 question 5, #2309).
       assertExports(state, false, "nothing drawable");
