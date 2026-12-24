@@ -2589,6 +2589,18 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) and
   `of_two_repaired_keys_for_one_node_the_first_is_read`
   (`crates/fieldglass-zarr/src/store.rs`) cover it.
+- **#2415, one document that isn't JSON.** A store with one broken node now
+  opens. To see it, copy a v2 store folder with two arrays, write `not json`
+  into one array's `.zarray`, and open the folder: the other array draws,
+  and the broken one is listed as an array Fieldglass can't read, with a
+  reason saying its `.zarray` is not JSON. The rest is Rust API on
+  hand-written stores: `a_zarray_that_is_not_json_leaves_its_array_out`,
+  `a_zarr_json_that_is_not_json_leaves_its_node_out`,
+  `a_zattrs_that_is_not_json_reads_its_node_without_attributes`,
+  `a_zgroup_that_is_not_json_reads_its_group_without_attributes`,
+  `both_readers_ignore_a_node_renamed_below_an_array` and
+  `both_readers_read_a_root_stored_under_a_slash`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) cover it.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale
