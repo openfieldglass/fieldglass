@@ -90,8 +90,12 @@ pub(crate) fn decode_matrix_of_values(
     // Secondary bitmaps: N·datum bits, then the coded values start byte-aligned.
     let secondary = unpack_bitmap(&ds_payload[..sec_bytes], sec_count).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "grid_simple_matrix secondary bitmaps: {sec_bytes} bytes hold fewer than {sec_count} bits"
-        )).citing(&crate::rules::DATA_VALUES)
+            "grid_simple_matrix secondary bitmaps: {} {} fewer than {}",
+            counted(sec_bytes, "byte"),
+            if sec_bytes == 1 { "holds" } else { "hold" },
+            counted(sec_count, "bit")
+        ))
+        .citing(&crate::rules::DATA_VALUES)
     })?;
     let coded_count = count_present(&secondary);
     // §5.1 declares numberOfCodedValues — the §7 packed count. It must equal the
@@ -100,8 +104,9 @@ pub(crate) fn decode_matrix_of_values(
     if t.number_of_coded_values as usize != coded_count {
         return Err(FieldglassError::Parse(format!(
             "grid_simple_matrix declares numberOfCodedValues={} but the secondary bitmaps set \
-             {coded_count} cells",
-            t.number_of_coded_values
+             {}",
+            t.number_of_coded_values,
+            counted(coded_count, "cell")
         ))
         .citing(&crate::rules::DATA_VALUES));
     }
@@ -117,7 +122,8 @@ pub(crate) fn decode_matrix_of_values(
     let required_bits = coded_count.saturating_mul(t.bits_per_value as usize);
     if required_bits > available_bits {
         return Err(FieldglassError::Parse(format!(
-            "grid_simple_matrix needs {required_bits} coded bits but §7 holds only {available_bits}"
+            "grid_simple_matrix needs {} but §7 holds only {available_bits}",
+            counted(required_bits, "coded bit")
         ))
         .citing(&crate::rules::DATA_VALUES));
     }

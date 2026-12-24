@@ -105,8 +105,8 @@ pub(crate) fn parse_bit_map_with_header(
     }
     if bytes.len() < len {
         return Err(FieldglassError::Parse(format!(
-            "BMS declares length {len} but only {} bytes available",
-            bytes.len()
+            "BMS declares length {len} but only {} available",
+            counted(bytes.len(), "byte")
         ))
         .citing(&crate::rules::SECTION_LENGTH));
     }
@@ -146,9 +146,10 @@ pub(crate) fn parse_bit_map_with_header(
 fn decode_inline_bitmap(bytes: &[u8], grid_points: usize) -> Result<Vec<bool>, FieldglassError> {
     unpack_bitmap(bytes, grid_points).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "BMS bitmap needs {counted_a} for {grid_points} points, got {}",
+            "BMS bitmap needs {counted_a} for {counted_b}, got {}",
             bytes.len(),
-            counted_a = counted(grid_points.div_ceil(8), "byte")
+            counted_a = counted(grid_points.div_ceil(8), "byte"),
+            counted_b = counted(grid_points, "point")
         ))
         .citing(&crate::rules::BITMAP_LENGTH)
     })

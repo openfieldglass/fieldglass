@@ -16,6 +16,15 @@ use fieldglass_core::bytes::ByteSource;
 use fieldglass_core::bytes::ObjectSource;
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 use fieldglass_core::bytes::read_head;
+#[cfg(any(
+    feature = "netcdf",
+    feature = "zarr",
+    feature = "geotiff",
+    feature = "render",
+    feature = "grib1",
+    feature = "grib2"
+))]
+use fieldglass_core::error::counted;
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 use fieldglass_core::units::normalize_table_units;
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
@@ -2034,8 +2043,9 @@ fn line_selection_region(
     let rank = var.dims.len();
     if span && along >= rank {
         return Err(Error::invalid_option(format!(
-            "{} has {rank} dimensions, so along_dim {along} is outside them",
-            fieldglass_core::quoted(&var.name)
+            "{} has {}, so along_dim {along} is outside them",
+            fieldglass_core::quoted(&var.name),
+            counted(rank, "dimension")
         )));
     }
     let drawn: &[usize] = if span { &[along] } else { &[] };
@@ -2060,8 +2070,9 @@ fn line_region(
     let rank = var.dims.len();
     if span && along >= rank {
         return Err(Error::invalid_option(format!(
-            "{} has {rank} dimensions, so along_dim {along} is outside them",
-            fieldglass_core::quoted(&var.name)
+            "{} has {}, so along_dim {along} is outside them",
+            fieldglass_core::quoted(&var.name),
+            counted(rank, "dimension")
         )));
     }
     if indices.len() != rank {
@@ -2401,10 +2412,11 @@ pub fn line_through_combined(
         if line_a.dimension != line_b.dimension || n != line_b.mask.len() {
             return Err(Error::unsupported(format!(
                 "the two lines of a combined line run along the same axis; `a` runs along \
-                     {} ({n} points), `b` along {} ({} points)",
+                     {} ({}), `b` along {} ({})",
                 fieldglass_core::quoted(&line_a.dimension),
+                counted(n, "point"),
                 fieldglass_core::quoted(&line_b.dimension),
-                line_b.mask.len()
+                counted(line_b.mask.len(), "point")
             )));
         }
         let values_b = line_b.values.to_f64();
@@ -2452,9 +2464,9 @@ pub fn axis_values(source: &dyn ArraySource, array: &str, dim: u32) -> Result<Ax
         .dims
         .get(dim as usize)
         .ok_or(Error::invalid_option(format!(
-            "{} has {} dimensions, so dim {dim} is outside them",
+            "{} has {}, so dim {dim} is outside them",
             fieldglass_core::quoted(&var.name),
-            var.dims.len()
+            counted(var.dims.len(), "dimension")
         )))?;
     let coordinates = axis_coordinates(source, &axis.name, axis.length)?;
     Ok(AxisValues {
@@ -2488,7 +2500,8 @@ pub fn axis_values(source: &dyn ArraySource, array: &str, dim: u32) -> Result<Ax
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn no_such_array(array: &str, renderable: usize) -> Error {
     Error::invalid_option(format!(
-        "no renderable array is named {array}; the source lists {renderable} renderable arrays",
+        "no renderable array is named {array}; the source lists {}",
+        counted(renderable, "renderable array"),
         array = fieldglass_core::quoted(array)
     ))
 }
@@ -4222,8 +4235,8 @@ impl Session {
             let expected = (ni as usize).saturating_mul(nj as usize);
             if raw.len() != expected {
                 return Err(Error::decode(format!(
-                    "decoded {} values for a {ni}×{nj} grid, which needs {expected}",
-                    raw.len()
+                    "decoded {} for a {ni}×{nj} grid, which needs {expected}",
+                    counted(raw.len(), "value")
                 )));
             }
             let mut field = build_field(
@@ -5193,8 +5206,9 @@ impl Session {
                     let d = d as usize;
                     if d >= rank {
                         return Err(Error::invalid_option(format!(
-                            "{} has {rank} dimensions, so axis {d} is outside them",
-                            fieldglass_core::quoted(&var.name)
+                            "{} has {}, so axis {d} is outside them",
+                            fieldglass_core::quoted(&var.name),
+                            counted(rank, "dimension")
                         )));
                     }
                     axes.push(d);
@@ -6483,11 +6497,16 @@ fn require_field_shape(field: &Cells<'_>) -> Result<(), Error> {
         return Ok(());
     }
     Err(Error::invalid_option(format!(
-        "a {}×{} grid has {} cells, and {} values were given",
+        "a {}×{} grid has {}, and {} {} given",
         field.ni,
         field.nj,
-        cells.map_or_else(|| "too many".to_string(), |n| n.to_string()),
-        field.values.len()
+        cells.map_or_else(|| "too many cells".to_string(), |n| counted(n, "cell")),
+        counted(field.values.len(), "value"),
+        if field.values.len() == 1 {
+            "was"
+        } else {
+            "were"
+        }
     )))
 }
 
@@ -6742,8 +6761,9 @@ fn paint_cells(
     // before this, by name; this is for a field that came any other way.
     if field.ni == 0 || field.nj == 0 {
         return Err(Error::unsupported(format!(
-            "nothing to draw: the field is {} columns by {} rows",
-            field.ni, field.nj
+            "nothing to draw: the field is {} by {}",
+            counted(field.ni, "column"),
+            counted(field.nj, "row")
         )));
     }
     let (palette, range) = build_palette(extremes, options)?;
@@ -8011,6 +8031,62 @@ fn grib2_message(
 mod tests {
     use super::*;
     use fieldglass_core::{LatLonParams, RotatedLatLonParams, projection::GridGeometry};
+
+    /// The shape refusals give each noun and verb its count's number (#2366).
+    #[test]
+    fn a_field_shape_refusal_agrees_in_number() {
+        let geometry = GridGeometry::LatLon(LatLonParams {
+            ni: 1,
+            nj: 1,
+            lat_first: 0.0,
+            lon_first: 0.0,
+            lat_last: 0.0,
+            lon_last: 0.0,
+        });
+        let georef = Georef::from_geometry(&geometry, Scan::north_down());
+        let refused = |ni, nj, values: Vec<f64>| {
+            let values = Values::F64(values);
+            let mask = vec![1; values.len()];
+            require_field_shape(&Cells {
+                values: &values,
+                mask: &mask,
+                ni,
+                nj,
+                georef: &georef,
+            })
+            .expect_err("not one value per cell")
+            .message()
+            .to_string()
+        };
+        assert_eq!(
+            refused(1, 1, vec![1.0, 2.0]),
+            "a 1×1 grid has 1 cell, and 2 values were given"
+        );
+        assert_eq!(
+            refused(2, 1, vec![1.0]),
+            "a 2×1 grid has 2 cells, and 1 value was given"
+        );
+
+        let values = Values::F64(Vec::new());
+        let empty = Cells {
+            values: &values,
+            mask: &[],
+            ni: 1,
+            nj: 0,
+            georef: &georef,
+        };
+        let error = paint_cells(
+            &empty,
+            None,
+            &PaletteOptions::default(),
+            crate::Orientation::NorthUp,
+        )
+        .expect_err("no cells");
+        assert_eq!(
+            error.message(),
+            "nothing to draw: the field is 1 column by 0 rows"
+        );
+    }
 
     /// A whole number of hectopascals reads whole, 0 Pa as `0 hPa` (#1140).
     #[cfg(feature = "grib2")]

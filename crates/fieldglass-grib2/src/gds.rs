@@ -12,6 +12,7 @@
 use crate::code_table::Tables;
 use crate::pds::scaled_value_f64;
 use crate::section::SectionHeader;
+use fieldglass_core::error::counted;
 use fieldglass_core::{
     CornerPair, FieldglassError, GeostationaryParams, GridFingerprint, GridGeometry,
     LambertAzimuthalParams, LambertParams, PolarStereoParams, StoredRuns, TransverseMercatorParams,
@@ -1463,11 +1464,20 @@ impl GridDefinitionSection {
             } else if self.row_widths.is_empty() {
                 "no readable list".to_string()
             } else {
-                format!("a list of {} entries", self.row_widths.len())
+                format!(
+                    "a list of {} {}",
+                    self.row_widths.len(),
+                    if self.row_widths.len() == 1 {
+                        "entry"
+                    } else {
+                        "entries"
+                    }
+                )
             };
             return Some(format!(
-                "a {family} needs one number of points for each of its {nj} rows, \
-                 and this message has {found}"
+                "a {family} needs one number of points for each of its {}, \
+                 and this message has {found}",
+                counted(nj, "row")
             ));
         }
         let (along_parallel, along_meridian) = match &self.template {
@@ -2003,8 +2013,8 @@ pub(crate) fn parse_grid_definition_with_header(
     }
     if bytes.len() < len {
         return Err(FieldglassError::Parse(format!(
-            "GDS declares length {len} but only {} bytes available",
-            bytes.len()
+            "GDS declares length {len} but only {} available",
+            counted(bytes.len(), "byte")
         ))
         .citing(&crate::rules::SECTION_LENGTH));
     }

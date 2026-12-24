@@ -38,6 +38,7 @@
 //! CMYK), transparency (`r/g/b@50`), pattern fills, categorical tables (one
 //! key and one color per line), and slices that run backwards or leave a gap.
 
+use crate::error::counted;
 use crate::error::quoted;
 use std::fmt;
 
@@ -232,7 +233,10 @@ fn parse_slice(fields: &[&str], line: usize) -> Result<Slice, CptError> {
         n => {
             return Err(CptError::at(
                 line,
-                format!("expected `z0 color z1 color`, found {n} fields"),
+                format!(
+                    "expected `z0 color z1 color`, found {}",
+                    counted(n, "field")
+                ),
             ));
         }
     };

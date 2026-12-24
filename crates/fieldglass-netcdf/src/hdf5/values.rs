@@ -565,8 +565,9 @@ fn decode_elements(
     }
     if out.len() != total {
         return Err(FieldglassError::Parse(format!(
-            "dataset assembled {} of {total} elements",
-            out.len()
+            "dataset assembled {} of {}",
+            out.len(),
+            counted(total, "element")
         )));
     }
     Ok(out)
@@ -1448,7 +1449,8 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
     let (grid, grid_count) = chunk_grid(shape, chunk_dims, "Fixed Array")?;
     if grid_count != num_entries {
         return Err(FieldglassError::Parse(format!(
-            "Fixed Array holds {num_entries} entries but the chunk grid has {grid_count}"
+            "Fixed Array holds {num_entries} {} but the chunk grid has {grid_count}",
+            if num_entries == 1 { "entry" } else { "entries" }
         )));
     }
 
@@ -2010,8 +2012,8 @@ fn chunks_in_region<'a>(
     for chunk in chunks {
         if chunk.offset.len() != chunk_dims.len() {
             return Err(FieldglassError::Parse(format!(
-                "chunk record has {} offsets for a rank-{} dataset",
-                chunk.offset.len(),
+                "chunk record has {} for a rank-{} dataset",
+                counted(chunk.offset.len(), "offset"),
                 chunk_dims.len()
             )));
         }

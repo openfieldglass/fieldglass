@@ -35,6 +35,7 @@ use crate::array::{
     LeftOutCause, attribute,
 };
 use crate::bytes::checked_usize;
+use crate::error::counted;
 use crate::error::quoted;
 
 /// The horizontal axis a coordinate array represents.
@@ -967,8 +968,8 @@ pub fn read_plane(
     let nj = checked_usize(shape[y_dim], "NetCDF dimension length")?;
     if Some(raw.len()) != ni.checked_mul(nj) {
         return Err(FieldglassError::Parse(format!(
-            "a {nj} x {ni} plane read back {} values",
-            raw.len()
+            "a {nj} x {ni} plane read back {}",
+            counted(raw.len(), "value")
         )));
     }
     if y_dim < x_dim {

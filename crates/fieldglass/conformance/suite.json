@@ -53838,7 +53838,7 @@
           "action": "repaired",
           "byteLength": null,
           "expected": "/",
-          "found": "t\\0",
+          "found": "\\t\\0",
           "location": {
             "byteOffset": null,
             "fieldInMessage": null,
@@ -53847,12 +53847,12 @@
             "template": null,
             "variable": null
           },
-          "message": "the archive's entry names separate folders with a backslash, as \"t\\\\0\" does; each is read with a slash, as \"t/0\"",
-          "object": "t/0",
+          "message": "the archive's entry names separate folders with a backslash, as \"\\\\t\\\\0\" does; each is read with a slash, as \"/t/0\"",
+          "object": "/t/0",
           "rule": "zip.name.separator",
           "severity": "repaired",
           "unlisted": 0,
-          "used": "t/0"
+          "used": "/t/0"
         },
         {
           "action": "repaired",
@@ -53877,6 +53877,26 @@
         {
           "action": "repaired",
           "byteLength": null,
+          "expected": "2",
+          "found": null,
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "\".zgroup\" states no zarr_format; read as 2, the only edition that writes a .zgroup",
+          "object": ".zgroup",
+          "rule": "zarr.metadata.zarr-format",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": "2"
+        },
+        {
+          "action": "repaired",
+          "byteLength": null,
           "expected": null,
           "found": "/t/.zarray",
           "location": {
@@ -53887,7 +53907,7 @@
             "template": null,
             "variable": null
           },
-          "message": "read the .zmetadata key \"/t/.zarray\" as \"t/.zarray\": a store path does not begin with `/`",
+          "message": "read the store key \"/t/.zarray\" as \"t/.zarray\": a store path does not begin with `/`",
           "object": "/t/.zarray",
           "rule": "zarr.key.path",
           "severity": "repaired",
@@ -53907,8 +53927,8 @@
             "template": null,
             "variable": null
           },
-          "message": "\".zgroup\" states no zarr_format; read as 2, the only edition that writes a .zgroup",
-          "object": ".zgroup",
+          "message": "\"/t/.zarray\" states no zarr_format; read as 2, the only edition that writes a .zarray",
+          "object": "/t/.zarray",
           "rule": "zarr.metadata.zarr-format",
           "severity": "repaired",
           "unlisted": 0,
@@ -53953,26 +53973,6 @@
           "severity": "repaired",
           "unlisted": 0,
           "used": null
-        },
-        {
-          "action": "repaired",
-          "byteLength": null,
-          "expected": "2",
-          "found": null,
-          "location": {
-            "byteOffset": null,
-            "fieldInMessage": null,
-            "messageIndex": null,
-            "section": null,
-            "template": null,
-            "variable": null
-          },
-          "message": "\"t/.zarray\" states no zarr_format; read as 2, the only edition that writes a .zarray",
-          "object": "t/.zarray",
-          "rule": "zarr.metadata.zarr-format",
-          "severity": "repaired",
-          "unlisted": 0,
-          "used": "2"
         }
       ]
     },

@@ -414,7 +414,8 @@ fn read_ifd<S: ByteSource + ?Sized>(
         Stop::Malformed(
             &problem::IFD_CHAIN,
             format!(
-                "{count} entries and the next-IFD offset run past the end of the {size}-byte file"
+                "{count} {} and the next-IFD offset run past the end of the {size}-byte file",
+                if count == 1 { "entry" } else { "entries" }
             ),
         )
     })?;
@@ -1038,8 +1039,9 @@ fn build_ifd<S: ByteSource + ?Sized>(
         return bad(
             &problem::REQUIRED_FIELDS,
             format!(
-                "{} {kind} offsets for the {blocks_needed} {kind}s the image needs",
-                offsets.len()
+                "{} for the {} the image needs",
+                counted(offsets.len(), &format!("{kind} offset")),
+                counted(blocks_needed, kind)
             ),
         );
     }
@@ -1122,8 +1124,9 @@ fn build_ifd<S: ByteSource + ?Sized>(
         return bad(
             &problem::BYTE_COUNTS,
             format!(
-                "{} {kind} byte counts for the {blocks_needed} {kind}s the image needs",
-                in_use.len()
+                "{} for the {} the image needs",
+                counted(in_use.len(), &format!("{kind} byte count")),
+                counted(blocks_needed, kind)
             ),
         );
     }
@@ -1505,8 +1508,8 @@ fn color_map_fault(bits: u16) -> impl Fn(&Entry) -> Option<String> {
         let needed = 3u64 << bits;
         (entry.count != needed).then(|| {
             format!(
-                "tag {tag} holds {} values, where {bits}-bit samples need {needed}",
-                entry.count
+                "tag {tag} holds {}, where {bits}-bit samples need {needed}",
+                counted(entry.count, "value")
             )
         })
     }

@@ -266,7 +266,8 @@ pub fn decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, FieldglassError>
     let starts_end = HEADER_LEN + block_count * 4;
     let starts = data.get(HEADER_LEN..starts_end).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "blosc buffer holds no room for {block_count} block offsets"
+            "blosc buffer holds no room for {}",
+            counted(block_count, "block offset")
         ))
     })?;
 
@@ -287,9 +288,9 @@ pub fn decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, FieldglassError>
         ]) as usize;
         if offset < starts_end || offset > header.cbytes {
             return Err(FieldglassError::Parse(format!(
-                "blosc block {index} starts at byte {offset}, outside the {} compressed \
-                 bytes after the offset table",
-                header.cbytes
+                "blosc block {index} starts at byte {offset}, outside the {} after the \
+                 offset table",
+                counted(header.cbytes, "compressed byte")
             )));
         }
 

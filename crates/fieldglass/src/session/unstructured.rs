@@ -31,6 +31,7 @@
 //! that places one of them. An attach that completes a grid builds the index
 //! to check it, and keeps it as the placement (#2207).
 
+use fieldglass_core::error::counted;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -337,12 +338,12 @@ impl<'a> Budget<'a> {
             return Ok(());
         }
         Err(Error::decode(format!(
-            "{} uses an earlier message's bitmap, so its own bytes pay for {} of the {} points \
+            "{} uses an earlier message's bitmap, so its own bytes pay for {} of the {} \
              reading it passes over; with what was read before it, that is more than the \
              {MAX_UNPAID_POINTS} unpaid points this reader reads in {}",
             message_name(axis, grid),
             u64::from(grid.points()) - unpaid,
-            grid.points(),
+            counted(grid.points(), "point"),
             self.scope
         )))
     }
@@ -460,9 +461,9 @@ fn coordinate_values(
     let present = present_points(reader, msg, grid.points())?;
     if present == 0 {
         return Err(Error::decode(format!(
-            "{}'s bitmap marks none of its {} points present, so it gives no position",
+            "{}'s bitmap marks none of its {} present, so it gives no position",
             message_name(axis, grid),
-            grid.points()
+            counted(grid.points(), "point")
         )));
     }
     if present > 1 && constant_packing(&msg.drs().template) {
@@ -476,18 +477,20 @@ fn coordinate_values(
     let stored_bits = msg.ds_range().len.saturating_sub(5).saturating_mul(8);
     if stored_bits < present {
         return Err(Error::decode(format!(
-            "{} stores {stored_bits} bits for {present} points, less than one a point, \
+            "{} stores {} for {}, less than one a point, \
              so it does not list a position for each cell",
-            message_name(axis, grid)
+            message_name(axis, grid),
+            counted(stored_bits, "bit"),
+            counted(present, "point")
         )));
     }
     let raw = reader.decode_message_values(j)?;
     if raw.len() != grid.points() as usize {
         return Err(Error::decode(format!(
-            "{} decodes {} values for a grid of {} points",
+            "{} decodes {} for a grid of {}",
             message_name(axis, grid),
-            raw.len(),
-            grid.points()
+            counted(raw.len(), "value"),
+            counted(grid.points(), "point")
         )));
     }
     let template = &msg.drs().template;
@@ -861,9 +864,12 @@ fn both_present(
 /// points.
 fn crowded_reason(pair: &str, grid: &UnstructuredGrid, both: u64, lat: u64, lon: u64) -> String {
     format!(
-        "{pair} of {} give {both} points at most {lat} latitudes and {lon} longitudes, fewer \
+        "{pair} of {} give {} at most {} and {}, fewer \
          than one place a point, so they do not place each cell",
-        describe(grid)
+        describe(grid),
+        counted(both, "point"),
+        counted(lat, "latitude"),
+        counted(lon, "longitude")
     )
 }
 
@@ -1111,9 +1117,10 @@ fn past_decoded_limit(grid: &UnstructuredGrid, limit: Option<u64>) -> Option<Err
     (decoded > limit).then(|| {
         Error::decode(format!(
             "the coordinates of {} would be read into {decoded} bytes, 8 for each value of its \
-             {} points in each half, more than the {limit} bytes allowed here",
+             {} in each half, more than the {} allowed here",
             describe(grid),
-            grid.points()
+            counted(grid.points(), "point"),
+            counted(limit, "byte")
         ))
     })
 }

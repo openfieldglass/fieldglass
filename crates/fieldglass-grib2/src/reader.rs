@@ -1161,7 +1161,11 @@ impl<S: ByteSource> Grib2Reader<S> {
                 }
                 // No single column count: the rows are of differing width, so
                 // the boustrophedonic undo below has nothing uniform to act on.
-                (format!("reduced grid of {rows} rows"), stored, None)
+                (
+                    format!("reduced grid of {}", counted(rows, "row")),
+                    stored,
+                    None,
+                )
             }
             _ => {
                 // A count coded missing is named as what it is, never as the
@@ -1211,10 +1215,11 @@ impl<S: ByteSource> Grib2Reader<S> {
             return Err(FieldglassError::UnsupportedSection(format!(
                 "the {:?} grid covers only part of a circle of latitude, and this build \
                  cannot yet decode a reduced grid that does when its list counts each full \
-                 circle (Code Table 3.11 code 1): it stores {} of the {expected_count} \
-                 points the list adds up to",
+                 circle (Code Table 3.11 code 1): it stores {} of the {} the list adds \
+                 up to",
                 msg.gds.template_name(),
-                msg.gds.num_data_points
+                msg.gds.num_data_points,
+                counted(expected_count, "point")
             )));
         }
         if expected_count != msg.gds.num_data_points as usize {
@@ -1226,9 +1231,14 @@ impl<S: ByteSource> Grib2Reader<S> {
                 &rules::POINT_COUNT
             };
             return Err(FieldglassError::Parse(format!(
-                "{shape} = {expected_count} points disagree with the \
-                 GDS-declared {} data points",
-                msg.gds.num_data_points
+                "{shape} = {} {} with the GDS-declared {}",
+                counted(expected_count, "point"),
+                if expected_count == 1 {
+                    "disagrees"
+                } else {
+                    "disagree"
+                },
+                counted(msg.gds.num_data_points, "data point")
             ))
             .at(rules::at_octets(rule, msg.grid_location()))
             .citing(rule));
@@ -1600,9 +1610,14 @@ impl<S: ByteSource> Grib2Reader<S> {
         }
         if full_count != msg.gds.num_data_points as usize {
             return Err(FieldglassError::Parse(format!(
-                "grid dimensions {ni}×{nj} = {full_count} points disagree with the \
-                 GDS-declared {} data points",
-                msg.gds.num_data_points
+                "grid dimensions {ni}×{nj} = {} {} with the GDS-declared {}",
+                counted(full_count, "point"),
+                if full_count == 1 {
+                    "disagrees"
+                } else {
+                    "disagree"
+                },
+                counted(msg.gds.num_data_points, "data point")
             ))
             .at(rules::at_octets(&rules::POINT_COUNT, msg.grid_location()))
             .citing(&rules::POINT_COUNT));
@@ -1780,9 +1795,14 @@ impl<S: ByteSource> Grib2Reader<S> {
         // data is rejected here rather than driving a large allocation.
         if expected_count != msg.gds.num_data_points as usize {
             return Err(FieldglassError::Parse(format!(
-                "grid dimensions {ni}×{nj} = {expected_count} points disagree with the \
-                 GDS-declared {} data points",
-                msg.gds.num_data_points
+                "grid dimensions {ni}×{nj} = {} {} with the GDS-declared {}",
+                counted(expected_count, "point"),
+                if expected_count == 1 {
+                    "disagrees"
+                } else {
+                    "disagree"
+                },
+                counted(msg.gds.num_data_points, "data point")
             ))
             .at(rules::at_octets(&rules::POINT_COUNT, msg.grid_location()))
             .citing(&rules::POINT_COUNT));
@@ -2265,8 +2285,8 @@ impl<S: ByteSource> Grib2Reader<S> {
                 )
                 .ok_or_else(|| {
                     FieldglassError::Parse(format!(
-                        "HEALPix field has {} values, not the 12*{}^2 its geometry declares",
-                        pixels.len(),
+                        "HEALPix field has {}, not the 12*{}^2 its geometry declares",
+                        counted(pixels.len(), "value"),
                         t.nside
                     ))
                     .at(rules::at_octets(
@@ -2571,7 +2591,8 @@ fn budget_finding(
              without its values, at what that check reads instead: its groups in complex \
              packing, and nothing when it is constant. One that reuses an earlier field's \
              bit map (§6 indicator 254) counts at its points either way, and no field counts \
-             at fewer than the rows of its grid's list. The values of this field and of the {after} {fields} after it \
+             at fewer than the rows of its grid's list. The values of this field and of the \
+             {after} {fields} after it \
              are not decoded; every message's sections were read and checked before any \
              field was decoded"
         ),
@@ -2888,10 +2909,10 @@ fn read_sections<S: ByteSource + ?Sized>(
             "Section 0 and Section 8 alone, which leaves no room for Section 1".to_string()
         } else {
             let left = is.total_length - framing;
-            let octets = if left == 1 { "octet" } else { "octets" };
             format!(
-                "which leaves {left} {octets} between Section 0 and Section 8, no room for \
-                 Section 1's {SECTION_HEADER_LEN}-octet header"
+                "which leaves {} between Section 0 and Section 8, no room for \
+                 Section 1's {SECTION_HEADER_LEN}-octet header",
+                counted(left, "octet")
             )
         };
         return Err(FieldglassError::Parse(format!(
@@ -2913,9 +2934,14 @@ fn read_sections<S: ByteSource + ?Sized>(
         _ if prefix => size,
         _ => {
             return Err(FieldglassError::Parse(format!(
-                "message at offset {offset} claims length {} but only {} bytes remain",
+                "message at offset {offset} claims length {} but only {} {}",
                 is.total_length,
-                size.saturating_sub(offset)
+                counted(size.saturating_sub(offset), "byte"),
+                if size.saturating_sub(offset) == 1 {
+                    "remains"
+                } else {
+                    "remain"
+                }
             ))
             .at(rules::at_octets(&rules::MESSAGE_LENGTH, section_0))
             .citing(&rules::MESSAGE_LENGTH));
@@ -3330,9 +3356,14 @@ fn read_field<S: ByteSource + ?Sized>(
     // the source at decode time.
     if u64::from(bms_header.length) > cursor.remaining() {
         return Err(FieldglassError::Parse(format!(
-            "message at offset {offset}: BMS declares length {} but only {} bytes remain",
+            "message at offset {offset}: BMS declares length {} but only {} {}",
             bms_header.length,
-            cursor.remaining()
+            counted(cursor.remaining(), "byte"),
+            if cursor.remaining() == 1 {
+                "remains"
+            } else {
+                "remain"
+            }
         ))
         .at(rules::at_octets(
             &rules::SECTION_LENGTH,
@@ -3420,9 +3451,14 @@ fn read_field<S: ByteSource + ?Sized>(
     };
     if ds_len > cursor.remaining() {
         return Err(FieldglassError::Parse(format!(
-            "message at offset {offset}: DS declares length {} but only {} bytes remain",
+            "message at offset {offset}: DS declares length {} but only {} {}",
             ds_header.length,
-            cursor.remaining()
+            counted(cursor.remaining(), "byte"),
+            if cursor.remaining() == 1 {
+                "remains"
+            } else {
+                "remain"
+            }
         ))
         .at(rules::at_octets(
             &rules::SECTION_LENGTH,
@@ -3548,9 +3584,9 @@ fn stale_value_count(
             ReaderAction::Repaired,
             FieldglassErrorLocation::section(DRS_SECTION_NUMBER, drs_offset + 5),
             format!(
-                "section 5 states {} values where {against} {points} points; the reader \
-                 decodes {points}",
-                drs.num_data_points
+                "section 5 states {} where {against} {}; the reader decodes {points}",
+                counted(drs.num_data_points, "value"),
+                counted(points, "point")
             ),
         )
         .with_byte_length(4)

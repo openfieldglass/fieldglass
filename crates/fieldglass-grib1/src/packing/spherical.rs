@@ -117,8 +117,9 @@ fn check_declared_size(
 ) -> Result<(), FieldglassError> {
     if required_bits > available_bits {
         return Err(FieldglassError::Parse(format!(
-            "spectral truncation T={t} needs {required_bits} bits but the data \
-             section holds only {available_bits}"
+            "spectral truncation T={t} needs {} but the data section holds only \
+             {available_bits}",
+            counted(required_bits, "bit")
         )));
     }
     Ok(())
@@ -257,9 +258,10 @@ pub(crate) fn spectral_counts_disagree(
     (extra > 0).then(|| {
         format!(
             "the data section holds {counted_a} past the last value of truncation \
-             T{j} ({n} values), which {verb_a}. The coefficients were read by the \
+             T{j} ({values}), which {verb_a}. The coefficients were read by the \
              truncation.",
             counted_a = counted(extra, "octet"),
+            values = counted(n, "value"),
             verb_a = if extra == 1 {
                 "was not read"
             } else {
