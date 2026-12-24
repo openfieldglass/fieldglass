@@ -455,6 +455,7 @@ pub use fieldglass_core::ScaleMode;
 #[cfg(any(feature = "render", feature = "analysis"))]
 pub use fieldglass_core::UnknownName;
 pub use fieldglass_core::bytes::ByteRange;
+pub use fieldglass_core::bytes::RangeOrigin;
 pub use fieldglass_core::bytes::{ByteSource, MemoryObjects, ObjectSource, PrefetchedObjects};
 
 // Cancel a long call from another thread (#1527): run it under

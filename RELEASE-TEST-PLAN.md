@@ -2655,6 +2655,17 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   place in the message, the chunk's key, and the reference's object and
   offset) and the location of `Finding::refused`.
 
+- **#2398, `RangeOrigin`, and the two refusals of a grid a GRIB decoder
+  gave.** Library only: no shipped host answers `range_origin`, and only a
+  third-party `GribDecode` reaches the two refusals.
+  `a_reference_says_which_bytes_of_which_object_it_reads`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) pins the
+  object, offset and length `KerchunkObjects` gives for a range and for a
+  whole object. `a_refusal_of_what_the_decoder_gave_names_the_chunk`
+  (`crates/fieldglass-zarr/tests/grib_codec.rs`) pins the words of both
+  refusals with and without an origin, and `the_place_moves_into_the_words`
+  (`crates/fieldglass-zarr/src/grib.rs`) the words for a whole object.
+
 - **#2198 and #2251, the Vectors row starting on winds at the map's time and
   nearest its level.** The samples have one forecast step, so a manual pass
   could not see a wrong step. The Electron tests in
