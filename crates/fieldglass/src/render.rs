@@ -4874,7 +4874,7 @@ fn grid_north_at(
 fn grid_direction(frame: [(f64, f64); 2], bearing: f64) -> Option<(f64, f64)> {
     let (x, y) = grid_step(frame, bearing.sin_cos())?;
     let n = x.hypot(y);
-    (n.is_finite() && n > 0.0).then(|| (x / n, y / n))
+    (n.is_finite() && n > 0.0).then_some((x / n, y / n))
 }
 
 /// The step in cells, `(i, j)` with rows as stored, that goes `(east, north)`
