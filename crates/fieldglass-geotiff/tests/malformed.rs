@@ -1183,6 +1183,67 @@ fn an_ifd_inside_the_header_is_refused_first_and_ends_the_chain_later() {
     }
 }
 
+/// The rule the refusal of `bytes` cites.
+fn refused_rule(bytes: &[u8]) -> Option<&'static str> {
+    error(bytes).rule().map(fieldglass_core::Rule::id)
+}
+
+/// The rule of the one problem that ended the chain of `bytes` at IFD 0.
+fn ended_rule(bytes: &[u8]) -> &'static str {
+    let tiff = read(bytes);
+    assert_eq!(problems(&tiff), [(0, None, Action::ChainEnded)]);
+    tiff.problems()[0].rule().id()
+}
+
+/// A fault the first IFD is refused for cites the rule the same fault in a
+/// later IFD ends the chain under (#2376), so a host sees one rule for it
+/// wherever it is: an offset to no IFD, an IFD whose entries run past the
+/// end, and one that lacks a tag its image needs.
+#[test]
+fn a_fault_in_the_first_ifd_cites_the_rule_it_ends_a_later_chain_under() {
+    for spec in [CLASSIC_LE, BIG_BE] {
+        let (field, width) = if spec.big { (8, 8) } else { (4, 4) };
+        let len = two(spec).bytes.len() as u64;
+        for offset in [len, 2] {
+            let mut first = two(spec);
+            first.put(field, offset, width);
+            let mut later = two(spec);
+            later.set_next(0, offset);
+            assert_eq!(refused_rule(&first.bytes), Some(ended_rule(&later.bytes)));
+        }
+
+        let mut first = two(spec);
+        first.set_entry_count(0, 1000);
+        let mut later = two(spec);
+        later.set_entry_count(1, 1000);
+        assert_eq!(refused_rule(&first.bytes), Some(ended_rule(&later.bytes)));
+
+        let mut no_width = strip_image(spec, 2, 1, 8);
+        no_width.remove(0);
+        let first = build(spec, &[no_width.clone(), strip_image(spec, 4, 2, 8)]);
+        let later = build(spec, &[strip_image(spec, 4, 2, 8), no_width]);
+        assert_refused(&first.bytes, "no ImageWidth");
+        assert_eq!(refused_rule(&first.bytes), Some(ended_rule(&later.bytes)));
+        assert_eq!(ended_rule(&later.bytes), "tiff.ifd.chain");
+    }
+}
+
+/// A header whose first IFD offset is 0 leads to no IFD, which TIFF 6.0
+/// Section 2 says a file holds at least one of, so it cites the chain's rule
+/// too (#2376). A header TIFF does not define (its byte order, magic or
+/// BigTIFF offset size) is refused citing none: no rule of this crate's is
+/// about the header's own fields.
+#[test]
+fn a_first_ifd_offset_of_zero_cites_the_chain_rule_and_a_bad_header_none() {
+    let mut built = valid(CLASSIC_LE);
+    built.put(4, 0, 4);
+    assert_eq!(refused_rule(&built.bytes), Some("tiff.ifd.chain"));
+    let mut built = valid(BIG_LE);
+    built.put(4, 4, 2);
+    assert_refused(&built.bytes, "offset size of 8");
+    assert_eq!(refused_rule(&built.bytes), None);
+}
+
 /// Where the overlapping IFDs start.
 const OVERLAP_AT: u64 = 2000;
 

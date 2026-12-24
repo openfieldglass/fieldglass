@@ -398,11 +398,16 @@
       "references": [
         {
           "edition": "TIFF Revision 6.0, Final, June 3, 1992",
+          "label": "TIFF 6.0 Section 2, Image File Header",
+          "url": "https://download.osgeo.org/libtiff/doc/TIFF6.pdf#page=13"
+        },
+        {
+          "edition": "TIFF Revision 6.0, Final, June 3, 1992",
           "label": "TIFF 6.0 Section 2, Image File Directory",
           "url": "https://download.osgeo.org/libtiff/doc/TIFF6.pdf#page=14"
         }
       ],
-      "title": "Each IFD's next-IFD offset is 0 or the offset of another IFD, and the chain never returns to an IFD it has passed"
+      "title": "The header's first-IFD offset is the offset of an IFD, each IFD's next-IFD offset is 0 or the offset of another IFD, and the chain never returns to an IFD it has passed"
     },
     {
       "id": "tiff.ifd.duplicate-tag",
