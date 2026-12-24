@@ -205,15 +205,15 @@ api_type! {
         /// surface in the unit its label states, so in hectopascals on each
         /// type Code Table 4.5 states in pascals (a mixed-layer parcel's
         /// departure level, type 18, an isobaric surface, 100, and a
-        /// pressure difference from the ground, 108), and GRIB1's level as
-        /// eccodes' `level` reads it, in hectopascals on a level Code Table 3
-        /// states in pascals or kilopascals at the message's center (for
-        /// example type 210 from ECMWF). A GRIB1 layer's number is its top
-        /// as its label reads it, in the label's unit (#2364): `500` for a
-        /// 101 layer of 50 to 100 kPa, `1000` for a 121 layer whose top
-        /// octet is 100 (1100 hPa minus it), `0.5` for a 108 sigma layer
-        /// whose top octet is 50. So along a level dimension a layer's
-        /// numbers run in the order of its values.
+        /// pressure difference from the ground, 108), and GRIB1's level, a
+        /// layer's top, as its label reads it, in the label's unit (#2364):
+        /// so in hectopascals on a level Code Table 3 states in pascals or
+        /// kilopascals at the message's center (for example type 210 from
+        /// ECMWF, or 101), `0.99` for sigma 9900 (type 107, in ten
+        /// thousandths), and `1000` for a type 121 layer whose top octet is
+        /// 100 (1100 hPa minus it). Not eccodes' `level`, which is the
+        /// octets, and which a message filter compares. So along a level
+        /// dimension the numbers run in the order of the labels.
         /// `None`
         /// for a reference time, a forecast whose end is not a whole number
         /// of seconds from the reference time (a step in months), and a
@@ -697,22 +697,18 @@ mod rule {
             Reader::Grib1(r) => {
                 let pds = r.messages()[index].pds();
                 let (display_level, display_level_type) = super::super::grib1_display_level(pds);
-                // A level stated in pascals or kilopascals has its number in
-                // hectopascals, as its label.
+                // The number is the level's value as its label reads it
+                // (#2364): `fieldglass_grib1::level_numbers`, a layer's top,
+                // the value the levels are ordered by, so the two run
+                // together, in hectopascals where Code Table 3 states it in
+                // pascals or kilopascals. eccodes' `level` is the octets
+                // (9900 for sigma 0.99, 100 for a type 121 top that reads
+                // 1000 hPa); the message filter still compares that. A level
+                // coded missing has no number.
                 let pressure = super::super::grib1_pressure_unit(pds);
-                // A level coded missing has no number, a layer missing only
-                // its bottom included (#2364), whatever eccodes' `level`.
-                let level_missing = super::super::grib1_level_missing(pds);
                 let numbers = fieldglass_grib1::level_numbers(pds);
-                let level_number = match numbers {
-                    // A layer: its top as its label reads it, the value the
-                    // levels are ordered by, so the two run together
-                    // (#2364). eccodes' `level` is the top's octet, which
-                    // for 121 and 141 counts down from 1100 hPa or is in kPa.
-                    Some((top, Some(_))) => Some(top),
-                    _ => lookup::grib1_level(pds).filter(|_| !level_missing),
-                }
-                .map(|v| pressure.map_or(v, |unit| unit.number(v)));
+                let level_number =
+                    numbers.map(|(top, _)| pressure.map_or(top, |unit| unit.number(top)));
                 Described {
                     fingerprint: super::super::grib1_fingerprint(r, index),
                     // As `MessageInfo::forecast` words it, with N (#1623).
