@@ -144,6 +144,7 @@ Versioning is plain [Semantic Versioning](https://semver.org/spec/v2.0.0.html), 
 - **A saved view opens only a file on this machine.** A render panel restored after a reload, or a view opened from a file, refuses a `file:` URI that names another host, no longer takes `vscode-remote:`, and opens only a regular file, so a view naming a folder, a device or a pipe is refused. A saved message is matched only by an identity that states its parameter, level and time, and a NetCDF, Zarr or GeoTIFF panel whose view names no variable asks for one rather than drawing the first (#1528).
 - **GRIB and NetCDF files no longer show up as languages.** The language ids `fieldglass-grib1`, `fieldglass-grib2` and `fieldglass-netcdf` are gone from VS Code's language picker, so a `files.associations` entry that names one no longer applies. The catch-all Open With entry now reads "Fieldglass Viewer (any file)".
 - **`fieldglass-bufr`: `Identification::centre()` and `sub_centre()` take the WMO spelling of the field names.** They replace `center()` and `sub_center()`, which were never released.
+- **The workspace builds without warnings under Rust 1.101's clippy.** No behavior changes.
 
 ### Rust and JavaScript API
 
