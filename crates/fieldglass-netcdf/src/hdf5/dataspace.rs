@@ -17,7 +17,8 @@
 //! other maximum is at least its current dimension, or the message is
 //! damaged (#2399).
 //!
-//! Reference: HDF5 file format specification version 3, "Dataspace Message".
+//! Reference: HDF5 file format specification version 4.0, IV.A.3.b "The
+//! Dataspace Message".
 
 use super::object_header::{all_ones, read_uint_le};
 use fieldglass_core::FieldglassError;

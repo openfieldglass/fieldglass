@@ -1492,7 +1492,10 @@ h5py refuses it, and Fieldglass leaves it out as damaged. Both
 `whole_variable_budget.rs` tests (this crate's and the `fieldglass` crate's)
 therefore raise the first maximum extent, the 8 bytes at 6216, to 9,175,044
 before they open it. h5py opens the result as a 9,175,044 x 16 `float32`
-dataset in 4 x 16 chunks, none stored.
+dataset in 4 x 16 chunks, none stored. The fuzz corpus carries that patched
+file too, as `fuzz/corpus/parse/large_fill_dataset_valid_extent.h5`, so the
+fuzzer still reaches the budget path; the original stays beside it, and
+`packaged_fixture_copies.rs` keeps it identical to this copy.
 
 ## Classic record-layout fixtures (`record_single_*.nc`, `record_mixed_cdf1.nc`)
 
@@ -2226,23 +2229,35 @@ an exponent of 1 bit, and a maximum extent of 9 over a current 4.
 Fieldglass declines the four floats as a type it doesn't read, and reads
 the last.
 
-Three known divergences from libhdf5 2.0.0 stay for #2399, each because the
-format allows what the library refuses or the reverse:
+Where the format and libhdf5 2.0.0 draw the line apart for #2399, this is
+what Fieldglass does, and why:
 
 - libhdf5 refuses an integer or float whose unused bits are more than half
   its element ("datatype has unusually large # of unused bits", for example
   16 bits in a 5-byte element). That is an integrity heuristic of the
   library, which `H5Pset_relax_file_integrity_checks` turns off, not a rule
   of the format, so Fieldglass declines such a type as one it doesn't read.
-  In the single-byte sweep below it is 276 of the cases.
+  In the single-byte sweep below it is 276 of the cases. This is a known
+  divergence.
 - The format places a float's value "within the datatype" (IV.A.3.d, the
-  floating-point Bit Offset and Bit Precision), but libhdf5 checks neither
-  field and opens a float whose offset or precision runs past its element.
-  Fieldglass declines it as a non-IEEE float rather than refuse a dataset
-  libhdf5 reads.
+  floating-point Bit Offset and Bit Precision), and libhdf5 checks neither
+  field. A float whose offset or precision runs past its element is still
+  not damage: the sign, exponent and mantissa locations, which are checked,
+  place the value unambiguously in the element, and the offset and
+  precision add nothing a reader needs. With `v` patched to a precision of
+  40, an offset of 1 or an offset of 200, h5py reads the correct values
+  [0, 0.5, 1, 1.5]. Fieldglass declines such a float as non-IEEE; reading
+  it, with a note, is a separate change.
+- An integer of precision 0 is damage and a float of precision 0 is
+  declined as non-IEEE, both as libhdf5 treats them ("precision is zero"
+  for an integer; a float's precision is not checked), though the format
+  states the two fields alike.
 - The bits the format reserves as zero (fixed-point bits 4 to 23,
   floating-point bits 7 and 16 to 23) are not checked, as libhdf5 does not
   check them.
+- An exponent or a mantissa of 0 bits is damage. The format gives those
+  sizes no lower bound; this follows libhdf5 ("exponent size can't be
+  zero", "mantissa size can't be zero") where the format is silent.
 
 The sweep for #2399 is the one the #2331 review ran: every byte of the
 dataspace and datatype messages of `c`, `v`, `x` and `y`, their message

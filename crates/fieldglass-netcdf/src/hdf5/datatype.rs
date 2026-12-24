@@ -33,9 +33,9 @@
 //! (#2399). `fixed_point_bits` and `check_float_fields` draw that line, and
 //! run before the width is mapped to an `NcType`.
 //!
-//! Reference: HDF5 file format specification version 3, "Datatype Message"
-//! (IV.A.2.d), the Fixed-Point and Floating-Point bit field and property
-//! tables.
+//! Reference: HDF5 file format specification version 4.0, IV.A.3.d "The
+//! Datatype Message", the Fixed-Point and Floating-Point bit field and
+//! property tables.
 
 use super::object_header::read_uint_le;
 use crate::classic::NcType;
@@ -300,7 +300,7 @@ const VLEN_TYPE_STRING: u64 = 1;
 /// attribute is read this way; a dataset of this type is still declined
 /// ([`unsupported_cause`] reports it as text).
 ///
-/// Reference: HDF5 file format specification version 3, IV.A.2.d,
+/// Reference: HDF5 file format specification version 4.0, IV.A.3.d,
 /// "Variable-Length Bit Field Description".
 pub(crate) fn vlen_string_as_text(body: &[u8]) -> Option<Datatype> {
     if class_of(body).ok()? != CLASS_VARIABLE_LENGTH || body.len() < 8 {
@@ -460,19 +460,27 @@ fn fixed_point_bits(body: &[u8], size: u32) -> Result<(u16, u16), FieldglassErro
 /// - Byte order bits 6 and 0 as `1 0` is "Reserved". Bit 6 is a byte-order
 ///   bit from version 3 ("Used when a VAX byte-ordered type needs to be
 ///   encoded"); before that libhdf5 ignores it, so an older message with it
-///   set is declined as VAX order, not refused.
+///   set is declined, not refused.
 /// - The sign location, exponent location and mantissa location are each "the
 ///   bit position" of a field in the element, numbered from its least
 ///   significant bit, so each field lies inside the element's `size * 8`
-///   bits. An exponent or mantissa of no bits is no field at all.
+///   bits.
+/// - An exponent or mantissa of no bits. The format sets no lower bound on
+///   either size; where it is silent this follows libhdf5, which refuses
+///   both ("exponent size can't be zero", "mantissa size can't be zero").
 /// - The padding description names the sign bit, exponent and mantissa as
 ///   separate fields with bits "between" them, so no two overlap.
 ///
 /// libhdf5 2.0.0 refuses every one of these when it decodes the message
-/// (`H5O__dtype_decode_helper`), and h5py 3.16.0 then refuses the dataset. Two rules are not checked here, because libhdf5 does not
-/// check them and opens the dataset: the bit offset and precision lie
-/// "within the datatype", and the reserved bits (7, 16-23) are zero. A float
-/// that breaks only those is declined as non-IEEE (NOTICE.md, ADR-0016).
+/// (`H5O__dtype_decode_helper`), and h5py 3.16.0 then refuses the dataset.
+///
+/// Two of the format's statements are not checked here. The bit offset and
+/// precision place the value "within the datatype", but a float whose
+/// offset or precision runs past its element is not damage: the sign,
+/// exponent and mantissa locations checked above still place the value
+/// unambiguously, and libhdf5 reads it to the right values. Such a float is
+/// declined as non-IEEE. Nor are the bits the format reserves as zero (7,
+/// 16-23) checked, as libhdf5 does not check them (NOTICE.md, ADR-0016).
 fn check_float_fields(body: &[u8], bit_field: u32, size: u32) -> Result<(), FieldglassError> {
     if body.len() < 20 {
         return Err(FieldglassError::Parse(
@@ -538,7 +546,7 @@ fn check_float_fields(body: &[u8], bit_field: u32, size: u32) -> Result<(), Fiel
 /// binary64.
 ///
 /// The message spells out the whole layout: byte order (bit 0, with bit 6 for
-/// VAX order), mantissa normalization (bits 4-5) and sign position (bits 8-15)
+/// VAX order from version 3), mantissa normalization (bits 4-5) and sign position (bits 8-15)
 /// in the bit field, then as properties the bit offset, bit precision,
 /// exponent location and size, mantissa location and size, and exponent bias.
 /// An element is read as an IEEE `f32` / `f64` bit pattern, which is right only
@@ -548,7 +556,7 @@ fn check_float_fields(body: &[u8], bit_field: u32, size: u32) -> Result<(), Fiel
 /// padding flags (bits 1-3) do not matter here: an IEEE layout fills its
 /// container and has no internal gap.
 ///
-/// Reference: HDF5 file format specification version 3, IV.A.2.d,
+/// Reference: HDF5 file format specification version 4.0, IV.A.3.d,
 /// "Floating-Point Bit Field Description" and "Floating-Point Property
 /// Description".
 fn check_ieee_layout(body: &[u8], bit_field: u32, size: u32) -> Result<(), FieldglassError> {
@@ -562,10 +570,15 @@ fn check_ieee_layout(body: &[u8], bit_field: u32, size: u32) -> Result<(), Field
         4 => (31, 23, 8, 23, 127),
         _ => (63, 52, 11, 52, 1023),
     };
+    // Bits 6 and 0 together are VAX order from datatype message version 3;
+    // bit 6 without bit 0 there is refused as damage before this. Before
+    // version 3 bit 6 is not a byte-order bit, and libhdf5 ignores it; one
+    // set there is declined, deliberately conservative, as a stray bit.
+    let bit_6 = bit_field & 0x40 != 0;
+    let defines_vax = body[0] >> 4 >= 3;
     let found = FloatLayout {
-        // Bit 6 (VAX order) is defined only from datatype message version 3;
-        // refusing it on an older message too is deliberately conservative.
-        vax_order: bit_field & 0x40 != 0,
+        vax_order: bit_6 && defines_vax,
+        stray_bit_6: bit_6 && !defines_vax,
         normalization: (bit_field >> 4) & 0x03,
         sign: (bit_field >> 8) & 0xff,
         offset: read_uint_le(body, 8, 2)? as u32,
@@ -578,6 +591,7 @@ fn check_ieee_layout(body: &[u8], bit_field: u32, size: u32) -> Result<(), Field
     };
     let ieee = FloatLayout {
         vax_order: false,
+        stray_bit_6: false,
         normalization: 2, // implied leading 1
         sign,
         offset: 0,
@@ -620,15 +634,20 @@ impl FloatLayout {
         {
             text.push_str(", with its sign, exponent and mantissa in other places");
         }
+        // IEEE's is 2, and the reserved 3 is refused as damage before a
+        // layout is compared, so only 0 and 1 reach here.
         if self.normalization != ieee.normalization {
-            text.push_str(match self.normalization {
-                0 => ", with an unnormalized mantissa",
-                1 => ", with the mantissa's leading bit stored",
-                _ => ", with a reserved mantissa normalization",
+            text.push_str(if self.normalization == 0 {
+                ", with an unnormalized mantissa"
+            } else {
+                ", with the mantissa's leading bit stored"
             });
         }
         if self.vax_order {
             text.push_str(", in VAX byte order");
+        }
+        if self.stray_bit_6 {
+            text.push_str(", with bit 6 of its byte order set before version 3 defined it");
         }
         text
     }
@@ -640,6 +659,7 @@ impl FloatLayout {
 #[derive(Debug, PartialEq, Eq)]
 struct FloatLayout {
     vax_order: bool,
+    stray_bit_6: bool,
     normalization: u32,
     sign: u32,
     offset: u32,
@@ -752,7 +772,7 @@ impl Datatype {
     /// or for a fixed-point struct whose offset and precision do not describe
     /// bits inside a 64-bit value (the parser never produces one).
     ///
-    /// Reference: HDF5 file format specification version 3, IV.A.2.d,
+    /// Reference: HDF5 file format specification version 4.0, IV.A.3.d,
     /// "Fixed-Point Bit Field Description" (byte order, padding, signed) and
     /// "Fixed-Point Property Description" (bit offset, bit precision).
     pub(crate) fn element_bits(&self, bytes: &[u8]) -> Option<u64> {
@@ -1149,10 +1169,10 @@ mod tests {
                  exponent bias 127",
             ),
             (
-                "VAX order",
+                "bit 6 in a version-1 message",
                 1,
                 0x20 | 0x41,
-                "a 32-bit float, in VAX byte order",
+                "a 32-bit float, with bit 6 of its byte order set before version 3 defined it",
             ),
             (
                 "no normalization",
@@ -1172,6 +1192,18 @@ mod tests {
                 ),
                 other => panic!("{what}: {other}"),
             }
+        }
+        // VAX order is bits 6 and 0 together, from version 3.
+        let mut vax = base.clone();
+        vax[0] = 0x31;
+        vax[1] = 0x20 | 0x41;
+        match decode(&vax).unwrap_err() {
+            FieldglassError::UnsupportedSection(text) => assert_eq!(
+                text,
+                "HDF5 floating-point datatype with a non-IEEE layout: a 32-bit float, in VAX \
+                 byte order"
+            ),
+            other => panic!("VAX order: {other}"),
         }
         // Padding flags alone do not change how an IEEE element reads.
         let mut padded = base.clone();

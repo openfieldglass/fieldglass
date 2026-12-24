@@ -294,23 +294,27 @@ is too large (#1016).
    dataspace whose current extent passes a maximum other than unlimited is
    damage (HDF5 file format specification 4.0, IV.A.3.b). So is an integer
    or float whose fields break IV.A.3.d: an integer's bits outside its
-   element, a float's sign, exponent or mantissa outside the element, empty,
-   or overlapping, and a mantissa normalization or byte order the format
-   reserves. libhdf5 refuses each when it decodes the message. A type that
+   element, a float's sign, exponent or mantissa outside the element or
+   overlapping, and a mantissa normalization or byte order the format
+   reserves. libhdf5 refuses each when it decodes the message. An exponent
+   or mantissa of 0 bits is damage too, but there the format sets no lower
+   bound and this follows libhdf5, which refuses it. A type that
    keeps to those rules and is not one this build reads, such as an 8-bit
    float or a 3-byte integer, is declined as unsupported, and the line is
    checked first, so a damaged type is never named by its width.
 
-   **Three of libhdf5's choices are not followed, as known divergences.** It
-   refuses a numeric type whose unused bits are more than half its element,
-   which is an integrity heuristic of the library and not a rule of the
-   format; Fieldglass declines such a type. It does not check that a float's
-   bit offset and precision lie within the element, as the format says they
-   do, and opens such a dataset; Fieldglass declines it as non-IEEE rather
-   than refuse what libhdf5 reads. Neither checks the bits the format
-   reserves as zero. The cases and a single-byte sweep with h5py as the
-   oracle are in the fixtures' `NOTICE.md` ("Damaged dataset and attribute
-   headers").
+   **libhdf5's unused-bits check is not followed, as a known divergence.**
+   It refuses a numeric type whose unused bits are more than half its
+   element, which is an integrity heuristic of the library and not a rule
+   of the format; Fieldglass declines such a type. A float whose bit offset
+   or precision runs past its element is not damage either, though the
+   format places the value "within the datatype" and libhdf5 checks neither
+   field: the sign, exponent and mantissa locations still place the value
+   unambiguously, and h5py reads such a float to the correct values.
+   Fieldglass declines it as non-IEEE for now. Neither checks the bits the
+   format reserves as zero. The cases and a single-byte sweep with h5py as
+   the oracle are in the fixtures' `NOTICE.md` ("Damaged dataset and
+   attribute headers").
 
    **Reading an object's other attributes past a damaged one is a known
    divergence from libhdf5 2.0.0**, which refuses to iterate any attribute
