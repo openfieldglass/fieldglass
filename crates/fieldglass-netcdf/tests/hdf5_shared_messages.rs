@@ -317,9 +317,29 @@ fn sohm_patched(edits: &[(usize, &[u8], &[u8])]) -> Vec<u8> {
 /// met in the heap, the same damage left out each dataset that shares
 /// through it. h5py 3.16.0 (libhdf5 2.0.0) refuses the file on the same
 /// bytes, with "bad object header version number" for the extension and
-/// "incorrect metadata checksum" for the table.
+/// "incorrect metadata checksum" for the table and for a table message that
+/// lists no indexes.
 #[test]
 fn a_damaged_shared_message_table_or_superblock_extension_fails_the_file() {
+    // The Shared Message Table message's index count, 1, as 0, with the
+    // extension header's checksum (lookup3 over bytes 48..93) recomputed.
+    let no_indexes = sohm_patched(&[
+        (84, &[1], &[0]),
+        (
+            93,
+            &0x4724_f1abu32.to_le_bytes(),
+            &0xee75_a9a0u32.to_le_bytes(),
+        ),
+    ]);
+    let err = reader(&no_indexes)
+        .hdf5_metadata()
+        .err()
+        .unwrap_or_else(|| panic!("a table message listing no indexes: the file opened"));
+    assert!(
+        matches!(err.kind(), fieldglass_core::FieldglassError::Parse(m)
+            if m == "the superblock extension's shared message table message lists no table"),
+        "{err:?}"
+    );
     for (what, at, old, new, why) in [
         // The extension's `OHDR` signature, at 48.
         (
@@ -358,6 +378,12 @@ fn a_damaged_shared_message_table_or_superblock_extension_fails_the_file() {
 /// version above the newest this build reads may be a newer edition's
 /// (#1061): the file opens, and each dataset that shares a message through
 /// the table is left out as unsupported, not as damaged (#2331).
+///
+/// Both cases diverge from libhdf5, in opposite directions, under that
+/// policy. h5py 3.16.0 (libhdf5 2.0.0) fails the file on header version 3,
+/// and opens all seven datasets on table message version 1. Fieldglass opens
+/// the file in both and leaves out the six that share through the table as
+/// unsupported. Recorded in the fixtures' NOTICE.md.
 #[test]
 fn a_newer_superblock_extension_or_table_leaves_its_sharing_datasets_unsupported() {
     // The extension header's version, after its signature.
@@ -441,6 +467,68 @@ fn a_damaged_message_in_the_shared_heap_leaves_out_the_datasets_sharing_it() {
         values_of(&file, &meta, "v0"),
         some([0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
     );
+}
+
+/// A file whose superblock extension holds no shared message table, and
+/// whose objects still name messages in the shared message heap, opens, and
+/// each object that shares through the heap is left out as damaged, as
+/// libhdf5 opens it and refuses each of them (#2331). Two ways to lose the
+/// table: the extension's Shared Message Table message retyped as a NIL
+/// message, and the superblock's extension address made undefined, each with
+/// its checksum recomputed. h5py 3.16.0 (libhdf5 2.0.0) opens both, refuses
+/// `fill0`, `fill1`, `lzf0`, `lzf1`, `v1` and `v2` with "addr undefined", and
+/// opens `v0`.
+#[test]
+fn a_file_with_no_shared_message_table_leaves_out_the_datasets_sharing_through_the_heap() {
+    let retyped = sohm_patched(&[
+        (71, &[0x0f], &[0x00]),
+        (
+            93,
+            &0x4724_f1abu32.to_le_bytes(),
+            &0xffb8_1fc7u32.to_le_bytes(),
+        ),
+    ]);
+    // The superblock's checksum is lookup3 over its first 44 bytes.
+    let undefined = sohm_patched(&[
+        (20, &0x30u64.to_le_bytes(), &u64::MAX.to_le_bytes()),
+        (
+            44,
+            &0xa99a_2625u32.to_le_bytes(),
+            &0x50e3_82d5u32.to_le_bytes(),
+        ),
+    ]);
+    for (what, file) in [("retyped", retyped), ("undefined", undefined)] {
+        let meta = reader(&file)
+            .hdf5_metadata()
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        let left_out: Vec<&str> = meta.unsupported.iter().map(|u| u.name.as_str()).collect();
+        assert_eq!(
+            left_out,
+            ["fill0", "fill1", "lzf0", "lzf1", "v1", "v2"],
+            "{what}"
+        );
+        for u in &meta.unsupported {
+            assert_eq!(
+                u.cause,
+                LeftOutCause::UnreadableMetadata,
+                "{what}: {}",
+                u.name
+            );
+            assert!(
+                u.reason.contains("the file has no shared message table"),
+                "{what}: {}: {}",
+                u.name,
+                u.reason
+            );
+        }
+        let names: Vec<&str> = meta.variables.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["v0"], "{what}");
+        assert_eq!(
+            values_of(&file, &meta, "v0"),
+            some([0.0, 1.0, 2.0, 3.0, 4.0, 5.0]),
+            "{what}"
+        );
+    }
 }
 
 /// An attribute whose shared datatype cannot be read through is named as

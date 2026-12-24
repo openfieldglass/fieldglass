@@ -274,7 +274,20 @@ is too large (#1016).
    libhdf5 refuses the file for them), and the groups and B-trees the
    listing walks. A message in the shared message heap is one message, and
    damage to it leaves out only the objects that share it, as libhdf5
-   refuses only those.
+   refuses only those. So does a heap message in a file whose extension
+   holds no table message, or that has no extension: libhdf5 opens it and
+   refuses each object that shares through the heap. Whether the superblock
+   locates an extension comes from the probe's first read, so a file with
+   none pays no request for the check.
+
+   **An extension header or table message in a version above the newest is
+   a known divergence from libhdf5 2.0.0, in both directions.** It fails
+   the file on extension header version 3 and opens every object on table
+   message version 1. Fieldglass opens the file and leaves out each object
+   that shares through the table as unsupported, the rule for any newer
+   version (#1061). The cases are in the fixtures' `NOTICE.md`, checked by
+   `a_newer_superblock_extension_or_table_leaves_its_sharing_datasets_unsupported`
+   (`crates/fieldglass-netcdf/tests/hdf5_shared_messages.rs`).
 
    **Reading an object's other attributes past a damaged one is a known
    divergence from libhdf5 2.0.0**, which refuses to iterate any attribute

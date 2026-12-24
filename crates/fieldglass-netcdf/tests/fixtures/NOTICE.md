@@ -2214,3 +2214,27 @@ shared message heap's root direct block, at 30350, set to version 0 with the
 block's checksum at 30104 recomputed with `lookup3`: h5py refuses `fill0`,
 `fill1`, `v1` and `v2` ("wrong version number in dataspace message") and
 opens `v0`, `lzf0` and `lzf1`, and Fieldglass leaves out the same four.
+
+The Shared Message Table message's index count at 84 set from 1 to 0, with
+the extension header's checksum at 93 (`lookup3` over 48..93) recomputed:
+h5py fails to open the file ("incorrect metadata checksum"), and Fieldglass
+fails it, saying the table message lists no table.
+
+Two ways to lose the table while objects still share through the heap: the
+table message's type at 71 set from 0x0f to 0x00 (NIL), with the checksum at
+93 recomputed as 0xffb81fc7, and the superblock's extension address at 20
+set to undefined, with the superblock checksum at 44 (`lookup3` over 0..44)
+recomputed as 0x50e382d5. h5py opens both files, refuses `fill0`, `fill1`,
+`lzf0`, `lzf1`, `v1` and `v2` ("addr undefined") and opens `v0`; Fieldglass
+does the same, leaving the six out as damaged. Retyped as 0x10, a
+continuation message, the same bytes no longer decode and h5py fails the
+file; that is damage to the extension's header, which fails the file in
+Fieldglass too.
+
+`a_newer_superblock_extension_or_table_leaves_its_sharing_datasets_unsupported`
+diverges from libhdf5 in both directions. The extension header's version at
+52 set to 3: h5py fails the file. The table message's version at 75 set to
+1, with the checksum recomputed: h5py opens all seven datasets. In both,
+Fieldglass opens the file and leaves out the six that share through the
+table as unsupported, as it treats any version above the newest it reads
+(#1061).
