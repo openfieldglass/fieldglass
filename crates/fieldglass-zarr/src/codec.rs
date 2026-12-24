@@ -32,6 +32,7 @@ use crate::grib::GribCodec;
 use crate::shard::Sharding;
 use crate::{blosc, crc32c, deflate, lz4, shuffle, zstd};
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 use fieldglass_core::output_limits;
 use fieldglass_core::quoted;
 use serde_json::Value;
@@ -588,9 +589,9 @@ impl CodecChain {
         };
         if data.len() != expected {
             return Err(FieldglassError::Parse(format!(
-                "chunk decoded to {} bytes, not the {expected} its shape and element type \
+                "chunk decoded to {counted_a}, not the {expected} its shape and element type \
                  require",
-                data.len()
+                counted_a = counted(data.len(), "byte")
             )));
         }
         Ok(data)
@@ -638,9 +639,10 @@ impl CodecChain {
             data = undo(&self.steps[at + 1..end], &data, len, shape, width)?;
             if data.len() != len {
                 return Err(FieldglassError::Parse(format!(
-                    "chunk decoded to {} bytes of `fixedscaleoffset` codes, not the {len} its \
-                     {count} elements of {width} bytes require",
-                    data.len()
+                    "chunk decoded to {counted_a} of `fixedscaleoffset` codes, not the {len} its \
+                     {count} elements of {counted_b} require",
+                    counted_a = counted(data.len(), "byte"),
+                    counted_b = counted(width, "byte")
                 )));
             }
             data = filter.decode(&data)?;
@@ -953,9 +955,10 @@ pub(crate) fn untranspose(
     let bytes = count.checked_mul(element_size);
     if bytes != Some(data.len()) {
         return Err(FieldglassError::Parse(format!(
-            "a transposed chunk of {} bytes cannot hold {count} elements of \
-             {element_size} bytes",
-            data.len()
+            "a transposed chunk of {counted_a} cannot hold {count} elements of \
+             {counted_b}",
+            counted_a = counted(data.len(), "byte"),
+            counted_b = counted(element_size, "byte")
         )));
     }
     let mut out = vec![0u8; data.len()];
@@ -974,9 +977,10 @@ pub(crate) fn untranspose(
             .map(|(dst, src)| dst.copy_from_slice(src))
             .ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "a transposed chunk of {} bytes cannot hold {count} elements of \
-                     {element_size} bytes",
-                    data.len()
+                    "a transposed chunk of {counted_a} cannot hold {count} elements of \
+                     {counted_b}",
+                    counted_a = counted(data.len(), "byte"),
+                    counted_b = counted(element_size, "byte")
                 ))
             })?;
         // Odometer increment over the array's own axes.

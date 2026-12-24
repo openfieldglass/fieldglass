@@ -28,6 +28,7 @@ use crate::classic;
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::{ArrayError, UnreadAttributeNames};
 use fieldglass_core::bytes::ByteSource;
+use fieldglass_core::error::counted;
 use fieldglass_core::quoted;
 
 const MSG_ATTRIBUTE: u16 = 0x000C;
@@ -1320,8 +1321,9 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
     let layout = |t: u8, size: usize| match (t, size) {
         (8, 17) | (9, 13) => Ok(()),
         (8 | 9, _) => Err(FieldglassError::Parse(format!(
-            "B-tree v2 type {t} attribute records are {size} bytes; the format fixes {}",
-            if t == 8 { 17 } else { 13 }
+            "B-tree v2 type {t} attribute records are {counted_a}; the format fixes {}",
+            if t == 8 { 17 } else { 13 },
+            counted_a = counted(size, "byte")
         ))),
         _ => Err(FieldglassError::Parse(format!(
             "B-tree v2 type {t} is not one the format uses for attributes (8 or 9)"

@@ -10,6 +10,7 @@
 //! and keeps the rest. Nothing else about the payload changes.
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 
 /// Reflected CRC-32C generator (`0x1EDC6F41` reversed).
 const POLY: u32 = 0x82F6_3B78;
@@ -49,8 +50,8 @@ pub(crate) fn verify_and_strip(data: &[u8]) -> Result<Vec<u8>, FieldglassError> 
     if stored != computed {
         return Err(FieldglassError::Parse(format!(
             "crc32c mismatch: stored {stored:#010x}, computed {computed:#010x} over \
-             {} bytes — the shard index is corrupt",
-            body.len()
+             {counted_a} — the shard index is corrupt",
+            counted_a = counted(body.len(), "byte")
         )));
     }
     Ok(body.to_vec())
