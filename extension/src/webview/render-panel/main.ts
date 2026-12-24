@@ -6005,23 +6005,28 @@ function copyImage(out: HTMLCanvasElement) {
   // The browser writes to the clipboard only for a page with the focus.
   // A command run from the palette or the title bar gives it back to the
   // panel (the host reveals it), which can take a moment to arrive.
-  const focused = new Promise<void>((resolve) => {
-    if (document.hasFocus()) {
-      resolve();
-      return;
-    }
-    const timer = setTimeout(resolve, COPY_FOCUS_WAIT_MS);
-    window.addEventListener('focus', () => {
-      clearTimeout(timer);
-      resolve();
-    }, { once: true });
-  });
+  const focused = pageFocus(COPY_FOCUS_WAIT_MS);
   out.toBlob((blob) => {
     if (!blob) {
       failed('the image could not be encoded.');
       return;
     }
-    void focused.then(() => clipboard.write([new ClipboardItem({ 'image/png': blob })])).then(() => {
+    const write = () => clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    void (async () => {
+      const hadFocus = await focused;
+      try {
+        await write();
+      } catch (err) {
+        // VS Code can take the page's focus away as the reveal lands, after
+        // the page had it, and give it back a moment later (#2295). So a
+        // write the browser refuses (NotAllowedError, which is what a page
+        // without the focus gets) is tried once more when the page has the
+        // focus again within the wait. Not after a wait that already ran out.
+        const refused = err instanceof DOMException && err.name === 'NotAllowedError';
+        if (!hadFocus || !refused || !(await pageFocus(COPY_FOCUS_WAIT_MS))) throw err;
+        await write();
+      }
+    })().then(() => {
       document.body.dataset.copiedImageBytes = String(blob.size);
       setExportStatus('Copied the image.' + (exportKeyLeftOff ? ' ' + VECTOR_KEY_LEFT_OFF : ''));
     }, (err: unknown) => {
@@ -6033,6 +6038,26 @@ function copyImage(out: HTMLCanvasElement) {
 }
 // How long Copy Image waits for the focus to come back to the page.
 const COPY_FOCUS_WAIT_MS = 1500;
+
+// Resolves true once the page has the focus: at once when it has it now,
+// else when the window gets it within `ms`. False when it doesn't.
+function pageFocus(ms: number): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    if (document.hasFocus()) {
+      resolve(true);
+      return;
+    }
+    const arrived = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      window.removeEventListener('focus', arrived);
+      resolve(false);
+    }, ms);
+    window.addEventListener('focus', arrived, { once: true });
+  });
+}
 
 // The host owns the save dialog and the result notification, so the
 // panel only learns how the export ended from this reply. Resolve the

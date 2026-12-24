@@ -28,6 +28,7 @@ use crate::blosclz;
 use crate::lz4;
 use crate::shuffle::{unbitshuffle, unshuffle};
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 use fieldglass_core::output_limits;
 
 /// Fixed header size, and the offset the block-offset array starts at.
@@ -133,8 +134,8 @@ impl Header {
             .and_then(|h| h.try_into().ok())
             .ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "blosc buffer is {} bytes, shorter than its {HEADER_LEN}-byte header",
-                    data.len()
+                    "blosc buffer is {counted_a}, shorter than its {HEADER_LEN}-byte header",
+                    counted_a = counted(data.len(), "byte")
                 ))
             })?;
         // c-blosc numbers its container formats "starting at 1" (`blosc.h`,
@@ -251,10 +252,10 @@ pub fn decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, FieldglassError>
             .map(<[u8]>::to_vec)
             .ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "blosc buffer is stored uncompressed but holds {} of the {} bytes \
+                    "blosc buffer is stored uncompressed but holds {} of the {counted_a} \
                      its header declares",
                     data.len().saturating_sub(HEADER_LEN),
-                    header.nbytes
+                    counted_a = counted(header.nbytes, "byte")
                 ))
             });
     }
@@ -341,9 +342,9 @@ pub fn decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, FieldglassError>
         }
         if block.len() != block_bytes {
             return Err(FieldglassError::Parse(format!(
-                "blosc block {index} decoded to {} bytes, not the {block_bytes} its \
+                "blosc block {index} decoded to {counted_a}, not the {block_bytes} its \
                  position in the buffer requires",
-                block.len()
+                counted_a = counted(block.len(), "byte")
             )));
         }
 
@@ -360,9 +361,9 @@ pub fn decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, FieldglassError>
 
     if out.len() != header.nbytes {
         return Err(FieldglassError::Parse(format!(
-            "blosc buffer decoded to {} bytes, not the {} its header declares",
-            out.len(),
-            header.nbytes
+            "blosc buffer decoded to {counted_a}, not the {} its header declares",
+            header.nbytes,
+            counted_a = counted(out.len(), "byte")
         )));
     }
     Ok(out)

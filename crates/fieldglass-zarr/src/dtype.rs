@@ -17,6 +17,7 @@
 //! are named in the error rather than silently mis-decoded.
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 use fieldglass_core::quoted;
 
 /// The byte order of a multi-byte element as it is stored.
@@ -278,9 +279,9 @@ impl DType {
     pub fn read_values(&self, bytes: &[u8]) -> Result<Vec<f64>, FieldglassError> {
         if !bytes.len().is_multiple_of(self.size) {
             return Err(FieldglassError::Parse(format!(
-                "decoded chunk is {} bytes, not a whole number of {}-byte elements",
-                bytes.len(),
-                self.size
+                "decoded chunk is {counted_a}, not a whole number of {}-byte elements",
+                self.size,
+                counted_a = counted(bytes.len(), "byte")
             )));
         }
         let big = self.endian == Some(Endian::Big);

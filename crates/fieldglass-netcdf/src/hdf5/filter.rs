@@ -27,6 +27,7 @@ use fieldglass_aec::AecError;
 use fieldglass_aec::sz::{self, SzParams};
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::ArrayError;
+use fieldglass_core::error::counted;
 use fieldglass_core::output_limits;
 use ruzstd::decoding::errors::FrameDecoderError;
 // The shuffle filter's inverse is the byte transpose blosc and Zarr use too, so
@@ -781,8 +782,8 @@ fn unszip(
     let params = szip_params(cd_values)?;
     let (prefix, stream) = data.split_first_chunk::<SZIP_PREFIX_LEN>().ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "szip chunk of {} bytes is too short for its {SZIP_PREFIX_LEN}-byte size prefix",
-            data.len()
+            "szip chunk of {counted_a} is too short for its {SZIP_PREFIX_LEN}-byte size prefix",
+            counted_a = counted(data.len(), "byte")
         ))
     })?;
     // A `u32` fits a `usize` on every target this builds for (64-bit hosts and
@@ -790,22 +791,26 @@ fn unszip(
     let len = usize::try_from(u32::from_le_bytes(*prefix)).unwrap_or(usize::MAX);
     if len > limit {
         return Err(FieldglassError::Parse(format!(
-            "szip chunk declares {len} bytes, past the {limit}-byte ceiling"
+            "szip chunk declares {counted_a}, past the {limit}-byte ceiling",
+            counted_a = counted(len, "byte")
         )));
     }
     if let Some(expected) = exact
         && len != expected
     {
         return Err(FieldglassError::Parse(format!(
-            "szip chunk declares {len} bytes, but the chunk is {expected} bytes"
+            "szip chunk declares {counted_a}, but the chunk is {counted_b}",
+            counted_a = counted(len, "byte"),
+            counted_b = counted(expected, "byte")
         )));
     }
     let pixel = params.bytes_per_pixel();
     if !len.is_multiple_of(pixel) {
         return Err(FieldglassError::Parse(format!(
-            "szip chunk declares {len} bytes, not a whole number of {pixel}-byte pixels \
+            "szip chunk declares {counted_a}, not a whole number of {pixel}-byte pixels \
              at {} bits per pixel",
-            params.bits_per_pixel()
+            params.bits_per_pixel(),
+            counted_a = counted(len, "byte")
         )));
     }
     // The prefix is the file's number, not the stream's: a few bytes of
@@ -815,8 +820,10 @@ fn unszip(
     let most = params.max_decompressed_len(stream.len());
     if len > most {
         return Err(FieldglassError::Parse(format!(
-            "szip chunk declares {len} bytes, but its {}-byte stream can decode to at most {most} bytes",
-            stream.len()
+            "szip chunk declares {counted_a}, but its {}-byte stream can decode to at most {counted_b}",
+            stream.len(),
+            counted_a = counted(len, "byte"),
+            counted_b = counted(most, "byte")
         )));
     }
 
@@ -876,8 +883,8 @@ fn szip_error(e: AecError) -> FieldglassError {
 fn verify_fletcher32(data: &[u8]) -> Result<Vec<u8>, FieldglassError> {
     let split = data.len().checked_sub(FLETCHER32_LEN).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "chunk of {} bytes is too short to carry a fletcher32 checksum",
-            data.len()
+            "chunk of {counted_a} is too short to carry a fletcher32 checksum",
+            counted_a = counted(data.len(), "byte")
         ))
     })?;
     let (body, tail) = data.split_at(split);
@@ -893,8 +900,8 @@ fn verify_fletcher32(data: &[u8]) -> Result<Vec<u8>, FieldglassError> {
     if stored != computed && stored != legacy {
         return Err(FieldglassError::Parse(format!(
             "fletcher32 checksum mismatch: stored {stored:#010x}, computed \
-             {computed:#010x} over {} bytes — the chunk is corrupt",
-            body.len()
+             {computed:#010x} over {counted_a} — the chunk is corrupt",
+            counted_a = counted(body.len(), "byte")
         )));
     }
     Ok(body.to_vec())

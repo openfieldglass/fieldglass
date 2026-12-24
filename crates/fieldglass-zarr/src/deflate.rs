@@ -11,6 +11,7 @@
 //! (`FEXTRA`) is length-prefixed in a way a fixed-size skip gets wrong.
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 use fieldglass_core::output_limits;
 
 /// Inflate an RFC 1950 zlib stream to at most `limit` bytes.
@@ -117,8 +118,8 @@ pub(crate) fn inflate_gzip(data: &[u8], limit: usize) -> Result<Vec<u8>, Fieldgl
     ]);
     if out.len() as u32 != isize_field {
         return Err(FieldglassError::Parse(format!(
-            "gzip member decoded to {} bytes but its trailer declares {isize_field}",
-            out.len()
+            "gzip member decoded to {counted_a} but its trailer declares {isize_field}",
+            counted_a = counted(out.len(), "byte")
         )));
     }
     Ok(out)
@@ -131,8 +132,8 @@ fn gzip_body(data: &[u8]) -> Result<&[u8], FieldglassError> {
     const FIXED: usize = 10 + 8;
     if data.len() < FIXED {
         return Err(FieldglassError::Parse(format!(
-            "gzip member is {} bytes, too short to hold a header and a trailer",
-            data.len()
+            "gzip member is {counted_a}, too short to hold a header and a trailer",
+            counted_a = counted(data.len(), "byte")
         )));
     }
     if data[0] != 0x1F || data[1] != 0x8B {

@@ -27,6 +27,7 @@
 //! validated against its output on a real T63 message.
 
 use fieldglass_core::bits::{BitReader, ibm_float_to_f64};
+use fieldglass_core::error::counted;
 use fieldglass_core::unpacking::unpack_simple_into;
 use fieldglass_core::{FieldglassError, StoredRuns};
 
@@ -255,9 +256,15 @@ pub(crate) fn spectral_counts_disagree(
     let extra = (header.section_len as usize).checked_sub(end.checked_add(pad)?)?;
     (extra > 0).then(|| {
         format!(
-            "the data section holds {extra} octets past the last value of truncation \
-             T{j} ({n} values), which were not read. The coefficients were read by the \
-             truncation."
+            "the data section holds {counted_a} past the last value of truncation \
+             T{j} ({n} values), which {verb_a}. The coefficients were read by the \
+             truncation.",
+            counted_a = counted(extra, "octet"),
+            verb_a = if extra == 1 {
+                "was not read"
+            } else {
+                "were not read"
+            }
         )
     })
 }

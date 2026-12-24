@@ -28,6 +28,7 @@ use crate::drs::{
     packing_scaling,
 };
 use crate::gds::{BiFourierTemplate, SphericalHarmonicTemplate};
+use fieldglass_core::error::counted;
 use fieldglass_core::unpacking::{decimal_factor, unpack_simple_into};
 use fieldglass_core::{FieldglassError, bits::BitReader};
 
@@ -176,7 +177,13 @@ pub(crate) fn spectral_counts_disagree(
     }
     if extra > 0 {
         clauses.push(format!(
-            "§7 holds {extra} octets past the last value of truncation T{j}, which were not read"
+            "§7 holds {counted_a} past the last value of truncation T{j}, which {verb_a}",
+            counted_a = counted(extra, "octet"),
+            verb_a = if extra == 1 {
+                "was not read"
+            } else {
+                "were not read"
+            }
         ));
     }
     (!clauses.is_empty()).then(|| {
@@ -383,10 +390,7 @@ pub(crate) fn decode_spectral_complex(
     // and multiplied by the decimal scale (eccodes' `pen_j == sub_j` branch).
     if j == ks {
         let block = ds_payload.get(..unpacked_bytes).ok_or_else(|| {
-            FieldglassError::Parse(format!(
-                "spectral_complex: §7 holds {} bytes but the unpacked block needs {unpacked_bytes}",
-                ds_payload.len()
-            ))
+            FieldglassError::Parse(format!("spectral_complex: §7 holds {counted_a} but the unpacked block needs {unpacked_bytes}", counted_a = counted(ds_payload.len(), "byte")))
             .citing(&crate::rules::DATA_VALUES)
         })?;
         let coefficients = block

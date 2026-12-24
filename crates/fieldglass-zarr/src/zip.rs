@@ -57,6 +57,7 @@
 //! Bytes before the first entry, which a self-extracting archive has, are not
 //! looked for.
 
+use fieldglass_core::error::counted;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -340,8 +341,8 @@ impl<S: ByteSource> ZipObjects<S> {
             let out = deflate::inflate(&data, deflate::Framing::Raw, hint, size, &what)?;
             if out.len() != size {
                 return Err(FieldglassError::Parse(format!(
-                    "{what} inflates to {} bytes, and the central directory says {size}",
-                    out.len()
+                    "{what} inflates to {counted_a}, and the central directory says {size}",
+                    counted_a = counted(out.len(), "byte")
                 )));
             }
             Cow::Owned(out)
@@ -370,11 +371,11 @@ fn readable(key: &str, entry: &Entry) -> Result<(), FieldglassError> {
     }
     match entry.method {
         STORED if entry.compressed != entry.size => Err(FieldglassError::Parse(format!(
-            "ZIP entry {} is stored, but the central directory gives it {} bytes in the \
+            "ZIP entry {} is stored, but the central directory gives it {counted_a} in the \
              archive and {} uncompressed",
             quoted(key),
-            entry.compressed,
-            entry.size
+            entry.size,
+            counted_a = counted(entry.compressed, "byte")
         ))),
         STORED | DEFLATED => Ok(()),
         other => Err(FieldglassError::UnsupportedSection(format!(
@@ -528,8 +529,15 @@ impl Directory {
         let tail = read_exact(source, ByteRange::new(tail_start, tail_len))?;
         let at = find_eocd(&tail).ok_or_else(|| {
             FieldglassError::Parse(format!(
-                "no ZIP end of central directory record ends these {size} bytes: they are not \
-                 a ZIP archive, or the archive is truncated"
+                "no ZIP end of central directory record {verb_a} {counted_a}: {verb_b} \
+                 a ZIP archive, or the archive is truncated",
+                counted_a = counted(size, "byte"),
+                verb_a = if size == 1 { "ends this" } else { "ends these" },
+                verb_b = if size == 1 {
+                    "it is not"
+                } else {
+                    "they are not"
+                }
             ))
         })?;
         let eocd_at = tail_start + at as u64;
@@ -580,9 +588,10 @@ impl Directory {
         }
         if cd_offset.checked_add(cd_size).is_none_or(|e| e > limit) {
             return Err(FieldglassError::Parse(format!(
-                "the ZIP central directory is {cd_size} bytes at byte {cd_offset}, which runs \
+                "the ZIP central directory is {counted_a} at byte {cd_offset}, which runs \
                  past byte {limit}, where the records describing it begin: the archive is \
-                 truncated or damaged"
+                 truncated or damaged",
+                counted_a = counted(cd_size, "byte")
             )));
         }
         Ok(Self {

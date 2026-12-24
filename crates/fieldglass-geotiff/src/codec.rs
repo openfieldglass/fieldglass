@@ -91,7 +91,8 @@ pub(crate) fn unsupported_name(code: u16) -> Option<&'static str> {
 #[cfg(feature = "codecs")]
 fn past_limit(codec: &str, limit: usize) -> FieldglassError {
     FieldglassError::Parse(format!(
-        "TIFF: a {codec} block decodes past the {limit} bytes a block of this image holds"
+        "TIFF: a {codec} block decodes past the {counted_a} a block of this image holds",
+        counted_a = fieldglass_core::error::counted(limit, "byte")
     ))
 }
 

@@ -262,7 +262,7 @@
           "url": "https://library.wmo.int/idurl/4/35625"
         }
       ],
-      "title": "Section 0 states the length of the whole message, at least its own 16 octets and Section 8's 4, and the message ends within the file"
+      "title": "Section 0 states the length of the whole message, at least 25 octets (its own 16, Section 1's 5-octet header and Section 8's 4), and the message ends within the file"
     },
     {
       "id": "grib2.section.length",

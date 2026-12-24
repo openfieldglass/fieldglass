@@ -21,6 +21,7 @@
 use crate::section::{SECTION_HEADER_LEN, SectionHeader};
 use fieldglass_core::FieldglassError;
 use fieldglass_core::bitmap::unpack_bitmap;
+use fieldglass_core::error::counted;
 
 /// Section number for the Bit-Map Section.
 pub(crate) const BMS_SECTION_NUMBER: u8 = 6;
@@ -145,9 +146,9 @@ pub(crate) fn parse_bit_map_with_header(
 fn decode_inline_bitmap(bytes: &[u8], grid_points: usize) -> Result<Vec<bool>, FieldglassError> {
     unpack_bitmap(bytes, grid_points).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "BMS bitmap needs {} bytes for {grid_points} points, got {}",
-            grid_points.div_ceil(8),
-            bytes.len()
+            "BMS bitmap needs {counted_a} for {grid_points} points, got {}",
+            bytes.len(),
+            counted_a = counted(grid_points.div_ceil(8), "byte")
         ))
         .citing(&crate::rules::BITMAP_LENGTH)
     })
