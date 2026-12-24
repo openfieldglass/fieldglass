@@ -134,7 +134,12 @@ impl Problem {
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "IFD {}: {}", self.ifd, self.message)
+        // A message that opens by naming this IFD is not prefixed with it.
+        if self.message.starts_with(&format!("IFD {} ", self.ifd)) {
+            f.write_str(&self.message)
+        } else {
+            write!(f, "IFD {}: {}", self.ifd, self.message)
+        }
     }
 }
 
@@ -431,7 +436,7 @@ pub(crate) static ENTRY_LIMIT: Rule = Rule::new(
      one IFD, where BigTIFF sets no limit",
     &[Reference::new(
         "BigTIFF Design, the 8-byte entry count",
-        "BigTIFF Design, libtiff specification pages",
+        "BigTIFF Design, LibTIFF 4.7.2 documentation",
         "https://libtiff.gitlab.io/libtiff/specification/bigtiff.html",
     )],
 );

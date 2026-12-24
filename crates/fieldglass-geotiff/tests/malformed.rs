@@ -1969,3 +1969,76 @@ fn a_dropped_problem_with_none_of_its_action_listed_is_still_counted() {
     assert_eq!(found[0], (ReaderAction::Ignored, 2));
     assert_eq!(found[cap - 1], (ReaderAction::Repaired, 1));
 }
+
+/// Two actions a finding shows the same way (both `ignored`) are still counted
+/// apart: the chain's end takes an ignored tag's place in a full list, and the
+/// tags left out stay counted on an ignored tag.
+#[test]
+fn a_dropped_ignored_tag_is_counted_on_an_ignored_tag_not_on_the_chain_end() {
+    let cap = fieldglass_core::FINDINGS_PER_RULE;
+    let mut two_orders = strip_image(CLASSIC_LE, 4, 2, 8);
+    two_orders.push(e(266, SHORT, &[1, 1]));
+    let mut no_width = strip_image(CLASSIC_LE, 4, 2, 8);
+    no_width.remove(0);
+    for ignored in [cap - 1, cap, cap + 50] {
+        let mut ifds = vec![two_orders.clone(); ignored];
+        ifds.push(no_width.clone());
+        let arrays = GeoTiffArrays::open(build(CLASSIC_LE, &ifds).bytes).expect("opens");
+        let found: Vec<_> = arrays
+            .findings()
+            .into_iter()
+            .filter(|f| f.rule().id() == FIELDS)
+            .collect();
+        assert_eq!(found.len(), cap, "{ignored}");
+        let (end, tags) = found.split_last().expect("findings");
+        assert_eq!(end.object(), None, "{ignored}");
+        assert_eq!(end.unlisted(), 0, "{ignored}");
+        let (last, rest) = tags.split_last().expect("tags");
+        assert_eq!(last.object(), Some("tag 266"), "{ignored}");
+        assert_eq!(last.unlisted(), (ignored + 1 - cap) as u64, "{ignored}");
+        assert!(rest.iter().all(|f| f.unlisted() == 0), "{ignored}");
+    }
+}
+
+/// An offset inside the file with too little after it for an entry count does
+/// not start past the end.
+#[test]
+fn an_ifd_whose_entry_count_does_not_fit_says_so() {
+    for spec in [CLASSIC_LE, BIG_BE] {
+        let mut built = two(spec);
+        let last = built.bytes.len() as u64 - 1;
+        built.put(first_ifd_field(spec), last, if spec.big { 8 } else { 4 });
+        assert_refused(
+            &built.bytes,
+            &format!("the first IFD's entry count, at byte {last}, runs past the end of the"),
+        );
+        let mut built = two(spec);
+        built.set_next(0, last);
+        chain_ended(
+            &built.bytes,
+            &format!("IFD 1's entry count, at byte {last}, runs past the end of the"),
+        );
+    }
+}
+
+/// A problem shown with its IFD names that IFD once.
+#[test]
+fn a_problem_of_an_unreadable_ifd_names_it_once() {
+    let mut no_width = strip_image(BIG_LE, 4, 2, 8);
+    no_width.remove(0);
+    let fields = build(BIG_LE, &[strip_image(BIG_LE, 4, 2, 8), no_width]);
+    let limit = claiming(two(BIG_LE), 1, 65_536);
+    for (bytes, says) in [
+        (&fields.bytes, "no ImageWidth"),
+        (&limit.bytes, "has 65536 entries"),
+    ] {
+        let tiff = read(bytes);
+        let problem = the_end_of(&tiff);
+        for shown in [problem.to_string(), problem.message().to_owned()] {
+            assert_eq!(shown.matches("IFD 1").count(), 1, "{shown}");
+            assert!(shown.starts_with("IFD 1 "), "{shown}");
+            assert!(shown.contains(says), "{shown}");
+            assert!(shown.contains("the chain ends before it"), "{shown}");
+        }
+    }
+}

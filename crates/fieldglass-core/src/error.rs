@@ -1041,8 +1041,8 @@ impl Finding {
 
     /// How many more findings of this rule the reader found and did not
     /// list, past [`FINDINGS_PER_RULE`]. [`listed`] puts it on the last one it
-    /// keeps of a rule. A reader that counts by action puts it on the last of
-    /// the rule with that action.
+    /// keeps of a rule. A reader that counts what it did apart puts it on the
+    /// last of the rule for which it did the same, when one is listed.
     #[must_use]
     pub fn unlisted(&self) -> u64 {
         self.unlisted

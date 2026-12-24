@@ -323,8 +323,12 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
                 );
                 (last.index, last.offset, Some(next_field), message)
             } else {
-                let message =
-                    format!("this IFD can't be read, so the chain ends before it: {message}");
+                // Name the IFD once, whether or not its fault's words do.
+                let message = if message.starts_with(&format!("IFD {index} ")) {
+                    format!("{message}, so the chain ends before it")
+                } else {
+                    format!("IFD {index} can't be read, so the chain ends before it: {message}")
+                };
                 (index, next, None, message)
             };
             Problem {
@@ -442,10 +446,14 @@ fn read_ifd<S: ByteSource + ?Sized>(
         )));
     }
     let count_range = inside(at, shape.count, size).ok_or_else(|| {
-        nowhere(format!(
-            "{} starts past the end of the {size}-byte file",
-            subject()
-        ))
+        let subject = subject();
+        nowhere(if at < size {
+            format!(
+                "{subject}'s entry count, at byte {at}, runs past the end of the {size}-byte file"
+            )
+        } else {
+            format!("{subject} starts past the end of the {size}-byte file")
+        })
     })?;
     budget.spend(count_range.len, size)?;
     let count_bytes = fetch(source, count_range)?;

@@ -350,8 +350,9 @@ the same fault and is only ignored (#2407):
 
 The problem that ended a chain is kept even when its rule already holds as many
 problems as the reader keeps, in place of the last one. What is not kept is
-counted by rule and action, and each count goes on the last listed finding of
-that rule and action, so a dropped repair is not counted on the chain's end. No other GeoTIFF
+counted by rule and `Action`, and each count goes on the last listed finding of
+that rule whose problem had that `Action`, or of the rule when none did, so a
+dropped tag or repair is not counted on the chain's end. No other GeoTIFF
 refusal cites a rule yet. A header that is not TIFF's, the read budget, too
 many blocks, a block that does not decode, a GeoKey directory that does not
 parse and a CRS the crate can't place break no rule this table lists: each

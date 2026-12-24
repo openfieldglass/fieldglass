@@ -72086,7 +72086,7 @@
           "id": "fieldglass.tiff.entry-limit",
           "references": [
             {
-              "edition": "BigTIFF Design, libtiff specification pages",
+              "edition": "BigTIFF Design, LibTIFF 4.7.2 documentation",
               "label": "BigTIFF Design, the 8-byte entry count",
               "url": "https://libtiff.gitlab.io/libtiff/specification/bigtiff.html"
             }

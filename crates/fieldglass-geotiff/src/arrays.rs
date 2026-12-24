@@ -650,22 +650,26 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
     /// refusals and as many of its other problems (ADR-0022). The problems the
     /// reader did not keep
     /// ([`Tiff::problems_not_kept`](crate::Tiff::problems_not_kept)) are
-    /// counted on the last finding of their rule with the same action, or on
-    /// the last of the rule when none has it.
+    /// counted on the last finding of their rule whose problem had the same
+    /// [`Action`](crate::Action), or on the last of the rule when none did.
     /// Built from the problems when asked; nothing is kept for them.
     fn findings(&self) -> Vec<fieldglass_core::Finding> {
+        // One finding per problem, in order: the reader keeps no more of a
+        // rule than `listed` lists.
+        let problems = self.tiff.problems();
         let mut out = fieldglass_core::listed(
-            self.tiff.problems(),
+            problems,
             |p| (p.rule(), p.action().reader_action()),
             crate::Problem::finding,
         );
         for rule in crate::RULES {
             for (action, more) in self.tiff.not_kept_by_action(rule) {
                 let of_rule = |f: &fieldglass_core::Finding| std::ptr::eq(f.rule(), *rule);
-                let action = action.reader_action();
-                let at = out
+                // By the problem's action, not the finding's: an ignored tag
+                // and a chain's end are both `ignored`.
+                let at = problems
                     .iter()
-                    .rposition(|f| of_rule(f) && f.action() == action)
+                    .rposition(|p| std::ptr::eq(p.rule(), *rule) && p.action() == action)
                     .or_else(|| out.iter().rposition(of_rule));
                 if let Some(at) = at {
                     out[at] = out[at].clone().with_unlisted(out[at].unlisted() + more);
