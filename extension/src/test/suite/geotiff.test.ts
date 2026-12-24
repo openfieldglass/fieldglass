@@ -323,6 +323,32 @@ suite("GeoTIFF in the editor (#1980)", function () {
     assert.ok(!html.includes("unsupported section"), "and names no section");
   });
 
+  test("a directory the chain ends at is listed under Not read, by its index (#2416)", async () => {
+    // hand/second_ifd_no_width.tif: three one-row images, the second with no
+    // ImageWidth. GDAL reads the first and nothing after it; so does the
+    // reader, and the list says what it left out rather than nothing.
+    const opened = await openTiff(path.join("hand", "second_ifd_no_width.tif"), "chain.tif");
+    try {
+      const first = await opened.panel.waitSent((m: Msg) => m && (m.type === "gridReady" || m.type === "gridError"), 0, "the first answer");
+      assert.strictEqual(first.type, "gridReady", `the first image is drawn: ${first.error ?? ""}`);
+      const inv = (await opened.panel.drive([])).inventory!;
+      assert.deepStrictEqual(
+        inv.rows.map((r) => [r.section, r.name]),
+        [["variables", "band_data"], ["not-read", "IFD 1"]],
+        "the image read, then the directory not read, and no row for the image past it",
+      );
+      const lost = inv.rows[1];
+      assert.strictEqual(lost.button, null, "with nothing to draw");
+      assert.ok(lost.reason?.includes("no ImageWidth (256)"), `the reader's reason: ${lost.reason}`);
+      assert.ok(
+        lost.reason?.includes("how many images they hold is not known"),
+        `and no count it can't give: ${lost.reason}`,
+      );
+    } finally {
+      await opened.close();
+    }
+  });
+
   test("a damaged GeoTIFF is reported as a GeoTIFF file", async () => {
     // The CHIRPS crop cut to 60 bytes: its first directory runs past the end.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-1980-"));

@@ -29,6 +29,10 @@ pub struct Problem {
     /// knows them. Boxed: most problems have neither, and a crafted file can
     /// hold tens of thousands of problems.
     pub(crate) values: Option<Box<FoundUsed>>,
+    /// Whether `message` opens by naming the IFD, as the one that ended the
+    /// chain at an IFD it could not read does, so [`Display`](fmt::Display)
+    /// names it once.
+    pub(crate) names_ifd: bool,
     pub(crate) message: String,
 }
 
@@ -135,7 +139,7 @@ impl Problem {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // A message that opens by naming this IFD is not prefixed with it.
-        if self.message.starts_with(&format!("IFD {} ", self.ifd)) {
+        if self.names_ifd {
             f.write_str(&self.message)
         } else {
             write!(f, "IFD {}: {}", self.ifd, self.message)

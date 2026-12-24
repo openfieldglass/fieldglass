@@ -325,7 +325,7 @@ The build is reproducible (the same sha256 on a rerun).
 
 ## `hand/`: built byte by byte
 
-Four files are not GDAL's: `tools/build_geotiff_fixtures.py` writes them
+Five files are not GDAL's: `tools/build_geotiff_fixtures.py` writes them
 byte by byte, for cases GDAL never writes but reads all the same, and its
 pinned rasterio wheel (GDAL 3.12.2) gives each `<name>.values.ref.json`,
 every sample of every IFD, opened as `GTIFF_DIR:n:`. They are in their own
@@ -364,6 +364,12 @@ image per file, don't take them.
   `TIFFReverseBits`, for every codec that does not set `TIFF_NOBITREV`),
   and ignores a value TIFF does not define (1 or 2), so GDAL reads each
   image as it was before the reversal, and the last as stored.
+- `second_ifd_no_width.tif` (#2416): three one-row Byte images, the second
+  with no `ImageWidth` (256). GDAL reads the first and nothing after it:
+  its values file has one IFD, and `GTIFF_DIR:2:` and `GTIFF_DIR:3:` both
+  fail with "Requested directory n not found", though the third IFD is
+  sound and the second's next-IFD offset leads to it. The crate reads the
+  same one image, and lists the second IFD as left out.
 
 ## `masks/`: mask cases (#1980)
 

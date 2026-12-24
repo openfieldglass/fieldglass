@@ -1155,11 +1155,28 @@ def fill_order() -> bytes:
     return hand_tiff(ifds, blobs)
 
 
+def second_ifd_no_width() -> bytes:
+    """Three one-row Byte images whose second IFD has no `ImageWidth`: a
+    TIFF reader can't size that image, and the chain of IFDs ends before it
+    (#2416). The third image, after it, is sound."""
+    first = bytes([1, 2, 3, 4])
+    third = bytes([5, 6, 7, 8])
+    blobs = [first, b"\0" * 4, third]
+    no_width = [e for e in hand_image(4, 8, 1, 1, 1, 1, 4) if e[0] != 256]
+    ifds = [
+        hand_image(4, 8, 1, 1, 1, 0, len(first)),
+        no_width,
+        hand_image(4, 8, 1, 1, 1, 2, len(third)),
+    ]
+    return hand_tiff(ifds, blobs)
+
+
 HAND_FILES = {
     "predictor_ignored": predictor_ignored,
     "fill_order": fill_order,
     "nodata_casts": nodata_casts,
     "nodata_fractional": nodata_fractional,
+    "second_ifd_no_width": second_ifd_no_width,
 }
 
 

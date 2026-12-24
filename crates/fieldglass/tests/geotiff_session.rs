@@ -233,3 +233,38 @@ fn a_geotiff_raster_this_build_cannot_read_is_listed_unreadable() {
     let readable = Session::open(SCALED.to_vec()).expect("opens");
     assert!(readable.variables().iter().all(|v| v.unreadable.is_none()));
 }
+
+/// A GeoTIFF whose second IFD has no `ImageWidth` (#2416): the chain ends
+/// before it, so the session lists the first image and names the IFD it
+/// could not read among what it left out, with the reader's reason and the
+/// code for damaged metadata. The third image, past the damage, is in
+/// neither list, and the reason says how many images it cost is not known.
+#[test]
+fn an_ifd_the_chain_ends_before_is_left_out_by_index() {
+    let bytes =
+        include_bytes!("../../fieldglass-geotiff/tests/fixtures/hand/second_ifd_no_width.tif");
+    let session = Session::open(bytes.to_vec()).expect("a GeoTIFF opens");
+    let names: Vec<String> = session.variables().into_iter().map(|v| v.name).collect();
+    assert_eq!(names, ["band_data"]);
+    let left_out = session.left_out();
+    let [entry] = left_out.as_slice() else {
+        panic!("{left_out:?}")
+    };
+    assert_eq!(entry.name, "IFD 1");
+    assert_eq!(
+        serde_json::to_value(&entry.cause).unwrap(),
+        serde_json::json!({ "code": "unreadable_metadata" })
+    );
+    assert!(
+        entry.reason.contains("no ImageWidth (256)"),
+        "{}",
+        entry.reason
+    );
+    assert!(
+        entry
+            .reason
+            .contains("how many images they hold is not known"),
+        "{}",
+        entry.reason
+    );
+}
