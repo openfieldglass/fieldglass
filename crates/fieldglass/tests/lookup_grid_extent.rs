@@ -11,6 +11,7 @@
 
 #![cfg(feature = "render")]
 
+#[cfg(feature = "netcdf")]
 use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session, WarpOptions};
 

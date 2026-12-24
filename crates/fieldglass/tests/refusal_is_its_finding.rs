@@ -2,7 +2,8 @@
 //! decision 5, #2286): for every GRIB2 fixture a session refuses, the
 //! finding [`Finding::refused`] builds from the session's error is the one
 //! [`fieldglass::validate_grib2`] reports for the same message, rule,
-//! severity and the whole location, byte offset included.
+//! severity and the whole location, byte offset included, in the reader's
+//! words (#2376).
 //!
 //! The byte offset is the first byte the check is about: where the octets a
 //! narrow rule names start (§0 octets 9-16 for the length, §3 octets 7-10
@@ -64,6 +65,7 @@ fn validator_finding<'a>(found: &'a [Finding], refused: &Finding) -> Option<&'a 
 #[test]
 fn every_refusal_is_the_validators_fatal_finding() {
     let mut compared = Vec::new();
+    let mut searched = 0;
     for path in files() {
         let name = path.display().to_string();
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -83,6 +85,20 @@ fn every_refusal_is_the_validators_fatal_finding() {
             assert_eq!(f.severity(), refused.severity(), "{name}");
             assert_eq!(f.action(), refused.action(), "{name}");
             assert_eq!(f.location(), refused.location(), "{name}: {err}");
+            // The reader's words, once each: the place is the location's,
+            // not said again in the text (#2376). A validator that could not
+            // find the refused message's end says after them where its
+            // search for the next message led, which a session, stopping
+            // at the refusal, never does.
+            let Some(scan) = f.message().strip_prefix(refused.message()) else {
+                panic!("{name}: {:?} is not {:?}", f.message(), refused.message());
+            };
+            assert!(
+                scan.is_empty() || scan.starts_with("; its end could not be found, "),
+                "{name}: {scan:?}"
+            );
+            assert!(!refused.message().contains(" (at "), "{name}: {err}");
+            searched += usize::from(!scan.is_empty());
             assert!(refused.location().byte_offset.is_some(), "{name}: {err}");
             compared.push((name.clone(), refused.rule().to_string()));
         }
@@ -113,6 +129,10 @@ fn every_refusal_is_the_validators_fatal_finding() {
         "{compared:#?}"
     );
     assert!(compared.len() >= 25, "{compared:#?}");
+    // Both kinds of message are compared: the reader's words alone, and
+    // with the validator's search after them.
+    assert!(searched >= 1, "{compared:#?}");
+    assert!(searched < compared.len(), "{compared:#?}");
 }
 
 /// The case #2271 and #2286 were found on: one byte of zero padding before

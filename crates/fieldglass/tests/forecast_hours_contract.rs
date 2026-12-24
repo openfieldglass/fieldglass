@@ -9,6 +9,9 @@
 //! case reads a committed fixture, some restamped, through
 //! [`Session::message`], the path every host takes.
 
+// Every test here reads a GRIB message, of either edition.
+#![cfg(any(feature = "grib1", feature = "grib2"))]
+
 use fieldglass::{MessageInfo, Session};
 
 const GRIB1: &[u8] =

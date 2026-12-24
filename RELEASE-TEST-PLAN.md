@@ -2571,6 +2571,10 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `backslash_names_are_read_with_slashes` (`crates/fieldglass-zarr/src/zip.rs`)
   and the re-recorded `zarr/` conformance cases and `schema/rules.json`
   cover it.
+- **#2380, `KerchunkRefs` agrees with the store walk.** Rust API only, on
+  malformed reference documents. `both_readers_agree_on_each_arrays_document`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) reads each
+  case through both.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale
@@ -3275,6 +3279,18 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   the dataset out, that a damaged one fails it, and that an attribute's
   note names why it was left out. The fixtures are in the napi
   characterization golden.
+- **#2376, a refusal and its finding say the same words, and a TIFF
+  refused at its first IFD cites its rule.** Neither host shows a finding
+  built from a refusal yet, and the extension has no findings panel, so
+  there is nothing to see. `every_refusal_is_the_validators_fatal_finding`
+  (`crates/fieldglass/tests/refusal_is_its_finding.rs`) compares each
+  refusal's `Finding::refused` message with the validator's finding on
+  every committed GRIB2 fixture.
+  `a_fault_in_the_first_ifd_cites_the_rule_it_ends_a_later_chain_under`
+  and `a_first_ifd_offset_of_zero_cites_the_chain_rule_and_a_bad_header_none`
+  (`crates/fieldglass-geotiff/tests/malformed.rs`) and
+  `a_tiff_refused_at_its_first_ifd_is_a_fatal_chain_finding`
+  (`crates/fieldglass/tests/findings.rs`) cover the TIFF rule.
 
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of

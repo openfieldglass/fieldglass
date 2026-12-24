@@ -7,7 +7,12 @@
 //! is the one worth testing — if it did not hold, the split would have leaked
 //! into every operation instead of stopping at the decode.
 
-#![cfg(all(feature = "netcdf", feature = "grib2", feature = "render"))]
+#![cfg(all(
+    feature = "netcdf",
+    feature = "grib2",
+    feature = "render",
+    feature = "analysis"
+))]
 
 use fieldglass::Selection;
 use fieldglass::api::{Addressing, SourceFormat, Values};

@@ -13,6 +13,7 @@
 
 use fieldglass_core::{FINDINGS_PER_RULE, FieldglassErrorLocation, Finding, Reference, Rule};
 use fieldglass_core::{ReaderAction, quoted};
+use serde_json::Value;
 
 /// The edition of the Zarr storage specification the v2 rules cite.
 const V2: &str = "Zarr storage specification version 2";
@@ -217,6 +218,27 @@ impl Found {
         }
         out
     }
+}
+
+/// The finding for a v3 `zarr.json` under `key` whose `node_type` is left out,
+/// or is one v3 does not have, read as a group.
+pub(crate) fn read_as_group(key: &str, node_type: Option<&Value>) -> Finding {
+    let mut finding = finding(
+        &NODE_TYPE,
+        ReaderAction::Repaired,
+        key,
+        format!(
+            "{} states {}; read as a group",
+            quoted(key),
+            node_type.map_or_else(|| "no node_type".to_string(), |t| format!("node_type {t}"))
+        ),
+    )
+    .with_expected("array or group")
+    .with_used("group");
+    if let Some(t) = node_type {
+        finding = finding.with_found(t.to_string());
+    }
+    finding
 }
 
 /// The finding for a document under `key` that states no `zarr_format`, read

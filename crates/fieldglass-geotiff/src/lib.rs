@@ -169,6 +169,12 @@
 //! a TIFF's, and a file that is not a TIFF at all is
 //! [`FieldglassError::InvalidMagic`] itself, with no location.
 //!
+//! A first IFD refused for a fault that, in a later IFD, would end the chain
+//! there with a [`Problem`] of rule `tiff.ifd.chain`, cites that rule
+//! ([`FieldglassError::rule`]), and so does a first IFD offset of 0 (#2376).
+//! No other refusal cites a rule: not the header's, the two limits on
+//! memory, nor what is refused when a block is decoded.
+//!
 //! # Where an error is
 //!
 //! An error from [`Tiff::read`] carries a [`FieldglassErrorLocation`]

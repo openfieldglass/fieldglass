@@ -12,8 +12,10 @@
 // run an example. The native jobs do.
 #![cfg(not(target_family = "wasm"))]
 
+#[cfg(any(feature = "grib2", feature = "zarr"))]
 use std::process::{Command, Output};
 
+#[cfg(any(feature = "grib2", feature = "zarr"))]
 /// Every feature of this crate that takes part in a build, with whether this
 /// test binary was built with it.
 const FEATURES: [(&str, bool); 11] = [
@@ -30,6 +32,7 @@ const FEATURES: [(&str, bool); 11] = [
     ("conformance", cfg!(feature = "conformance")),
 ];
 
+#[cfg(any(feature = "grib2", feature = "zarr"))]
 /// Runs `name` from `dir` (so a file it writes lands there) and returns what
 /// it did.
 fn run_raw(name: &str, dir: &std::path::Path, env: &[(&str, &str)]) -> Output {
@@ -49,6 +52,7 @@ fn run_raw(name: &str, dir: &std::path::Path, env: &[(&str, &str)]) -> Output {
         .expect("cargo runs")
 }
 
+#[cfg(any(feature = "grib2", feature = "zarr"))]
 /// [`run_raw`], failing the test when the example exits with an error.
 fn run_example(name: &str, dir: &std::path::Path, env: &[(&str, &str)]) -> String {
     let output = run_raw(name, dir, env);
@@ -60,6 +64,7 @@ fn run_example(name: &str, dir: &std::path::Path, env: &[(&str, &str)]) -> Strin
     String::from_utf8(output.stdout).expect("utf-8 output")
 }
 
+#[cfg(any(feature = "grib2", feature = "zarr"))]
 /// The flags that make a nested `cargo run` build this crate with exactly the
 /// features this test binary has: none by default, then each one on.
 fn features() -> Vec<String> {
@@ -77,6 +82,7 @@ fn features() -> Vec<String> {
     flags
 }
 
+#[cfg(any(feature = "grib2", feature = "zarr"))]
 fn scratch(name: &str) -> std::path::PathBuf {
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("fieldglass-examples-{name}-{}", std::process::id()));

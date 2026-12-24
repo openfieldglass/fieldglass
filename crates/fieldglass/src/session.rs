@@ -1146,7 +1146,8 @@ pub(crate) fn no_container(detection: &fieldglass_core::Detection) -> String {
     feature = "grib2",
     feature = "netcdf",
     feature = "geotiff",
-    feature = "bufr"
+    feature = "bufr",
+    feature = "zarr"
 ))]
 fn detect_source(source: &Bytes) -> Result<fieldglass_core::Detection, Error> {
     Ok(fieldglass_core::detection_from_source(source)?)
@@ -3610,7 +3611,8 @@ impl Session {
         feature = "grib2",
         feature = "netcdf",
         feature = "geotiff",
-        feature = "bufr"
+        feature = "bufr",
+        feature = "zarr"
     ))]
     pub fn open_source<S: ByteSource + Send + Sync + 'static>(source: S) -> Result<Self, Error> {
         let source: Bytes = Box::new(source);
