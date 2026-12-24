@@ -500,3 +500,68 @@ pub(crate) const NO_GRIB_DECODER: &str = "kerchunk's `grib` codec stores each ch
 pub(crate) fn no_grib_decoder() -> FieldglassError {
     FieldglassError::UnsupportedSection(NO_GRIB_DECODER.to_string())
 }
+
+/// `error`, which a [`GribDecode`] gave for the message in a chunk, as an
+/// error of this store's (#2375).
+///
+/// A GRIB reader's location is a place in the message it was handed: its
+/// message 0, and a byte counted from the chunk's first. Neither is a place
+/// in anything the host gave, so a Zarr error carries no message, section,
+/// template or byte. That place moves into the words instead, with the
+/// chunk's key when the caller knows it and the object and offset the
+/// source reads it from when the source says (`ObjectSource::range_origin`).
+/// The rule the reader's check names is kept, so the refusal is still its
+/// `fatal` finding, and the kind is kept where its words can be added to.
+/// A cancel, and keys a source was never given, are not about the message
+/// and pass through as they are.
+pub(crate) fn in_chunk(
+    error: FieldglassError,
+    key: Option<&str>,
+    origin: Option<(String, u64)>,
+) -> FieldglassError {
+    if matches!(
+        error.kind(),
+        FieldglassError::Canceled | FieldglassError::NotFetched { .. }
+    ) {
+        return error;
+    }
+    let rule = error.rule();
+    let (mut place, kind) = error.into_parts();
+    // The chunk is one message, so which message or field of it is no news.
+    place.message_index = None;
+    place.field_in_message = None;
+    place.variable = None;
+    let mut chunk = match key {
+        Some(key) => format!("the GRIB message of chunk {}", quoted(key)),
+        None => "the GRIB message of this chunk".to_string(),
+    };
+    if let Some((object, offset)) = origin {
+        chunk.push_str(&format!(", read from byte {offset} of {}", quoted(&object)));
+    }
+    let suffix = if place.is_empty() {
+        format!(" (in {chunk})")
+    } else {
+        format!(" (at {place} of {chunk})")
+    };
+    let kind = match kind {
+        FieldglassError::Parse(said) => FieldglassError::Parse(said + &suffix),
+        FieldglassError::UnsupportedSection(said) => {
+            FieldglassError::UnsupportedSection(said + &suffix)
+        }
+        FieldglassError::WrongLayout(said) => FieldglassError::WrongLayout(said + &suffix),
+        // A read past the end of bytes already in memory is the message
+        // overstating itself, not a transfer to retry; and the rest are a
+        // damaged message whatever their kind. Their words are kept whole.
+        other @ (FieldglassError::ShortRead { .. }
+        | FieldglassError::InvalidMagic { .. }
+        | FieldglassError::OutOfRange { .. }
+        | FieldglassError::Io(_)) => FieldglassError::Parse(format!("{other}{suffix}")),
+        // An array error keeps its kind, which says whether the file is
+        // damaged or asked too much of; its words have no place to add to.
+        other => other,
+    };
+    match rule {
+        Some(rule) => kind.citing(rule),
+        None => kind,
+    }
+}

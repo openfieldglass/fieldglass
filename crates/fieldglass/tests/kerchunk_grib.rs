@@ -869,3 +869,102 @@ fn a_reduced_grid_in_a_chunk_is_refused() {
     let (said, _) = refusal(&doc, reduced, "t2m");
     assert!(said.contains("reduced grid"), "{said}");
 }
+
+/// `case`'s message, edited by `edit` at its `offset` in an object of 1000
+/// bytes of padding and then the message, with the reference moved there.
+fn padded(case: &Case, key: &str, edit: impl FnOnce(&mut Vec<u8>)) -> (Value, Vec<u8>) {
+    let mut message = case.grib.to_vec();
+    edit(&mut message);
+    let mut object = vec![0; 1000];
+    object.extend_from_slice(&message);
+    let mut doc = document(case);
+    doc["refs"][key][1] = 1000.into();
+    (doc, object)
+}
+
+/// A reader's refusal of the message in a chunk is a Zarr error, which
+/// places nothing in a GRIB message (#2375): its location names the
+/// variable and no message, section, template or byte, since those count
+/// within the chunk and not within anything the host gave. The words keep
+/// the reader's place in the chunk's message, beside the chunk's key and,
+/// through `KerchunkObjects`, the object and offset the reference reads it
+/// from. A rule the check names is kept, and the `fatal` finding built from
+/// the refusal places it the same way.
+#[test]
+fn a_refusal_in_a_chunk_places_nothing_in_a_grib_message() {
+    /// The case, its array, the padded reference and object, the place the
+    /// words give within the message, and the rule the check names.
+    type Refused = (
+        &'static Case,
+        &'static str,
+        Value,
+        Vec<u8>,
+        &'static str,
+        Option<&'static str>,
+    );
+    let mut cases: Vec<Refused> = Vec::new();
+    #[cfg(feature = "grib2")]
+    {
+        // Section 7's number, octet 5 of its header, made 9: a section out
+        // of order, which the reader places at that octet.
+        let (doc, object) = padded(&REGULAR, "t2m/0.0", |m| {
+            let data = section(m, 7);
+            m[data + 4] = 9;
+        });
+        cases.push((
+            &REGULAR,
+            "t2m",
+            doc,
+            object,
+            "(at section 7, byte 191 of the GRIB message of chunk \"t2m/0.0\"",
+            Some("grib2.section.order"),
+        ));
+    }
+    #[cfg(feature = "grib1")]
+    {
+        // The BDS, at byte 68 after a 28-byte PDS and a 32-byte GDS, stating
+        // a length past the message.
+        let (doc, object) = padded(&GRIB1, "z/0.0", |m| {
+            m[68..71].copy_from_slice(&[0xff; 3]);
+        });
+        cases.push((
+            &GRIB1,
+            "z",
+            doc,
+            object,
+            "(at section 4, byte 68 of the GRIB message of chunk \"z/0.0\"",
+            None,
+        ));
+    }
+    assert!(!cases.is_empty());
+    for (case, name, doc, object, place, rule) in cases {
+        let session = open_with(&doc, &object).expect("the store opens");
+        let err = read(&session, name).expect_err("the read is refused");
+        let said = err.message();
+        assert_eq!(err.code(), "decode", "{}: {said}", case.name);
+        let location = err.location().expect("a decode error has a location");
+        assert_eq!(location.variable.as_deref(), Some(name), "{}", case.name);
+        assert_eq!(location.message_index, None, "{}: {said}", case.name);
+        assert_eq!(location.section, None, "{}: {said}", case.name);
+        assert_eq!(location.byte_offset, None, "{}: {said}", case.name);
+        assert_eq!(location.template, None, "{}: {said}", case.name);
+        assert_eq!(location.field_in_message, None, "{}: {said}", case.name);
+        assert!(said.contains(place), "{}: {said}", case.name);
+        // `KerchunkObjects` knows where the reference reads the chunk from;
+        // the objects this test resolves itself without it do not.
+        let origin = format!(", read from byte 1000 of \"{}\")", case.name);
+        assert_eq!(
+            said.contains(&origin),
+            cfg!(feature = "fetchplan"),
+            "{}: {said}",
+            case.name
+        );
+        assert_eq!(err.rule(), rule, "{}: {said}", case.name);
+        let finding = fieldglass::Finding::refused(&err);
+        assert_eq!(finding.is_some(), rule.is_some(), "{}", case.name);
+        if let Some(finding) = finding {
+            assert_eq!(finding.location(), location, "{}", case.name);
+            assert_eq!(finding.rule(), rule.expect("a rule"));
+        }
+    }
+}

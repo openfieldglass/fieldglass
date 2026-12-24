@@ -455,10 +455,27 @@ impl ChunkDecoder {
     /// `(rows, columns)`, or a count of numbers other than their product.
     /// `grib` is asked for the chunk's grid ([`GribRequest::shape`]), and
     /// should refuse a message that states another before decoding it.
+    ///
+    /// An error `grib` gives has no message, section, template or byte in
+    /// its location, since those count within the chunk, not the store: its
+    /// words say them, as a place in the chunk's GRIB message (#2375).
     pub fn decode_grib(
         &self,
         stored: &[u8],
         grib: &dyn GribDecode,
+    ) -> Result<Vec<Option<f64>>, FieldglassError> {
+        self.decode_grib_in(stored, grib, None, || None)
+    }
+
+    /// [`decode_grib`](Self::decode_grib) of the chunk under `key`, which the
+    /// store's source reads from `origin` when it says. Asked only of a
+    /// refusal, so a read that succeeds looks nothing up.
+    pub(crate) fn decode_grib_in(
+        &self,
+        stored: &[u8],
+        grib: &dyn GribDecode,
+        key: Option<&str>,
+        origin: impl FnOnce() -> Option<(String, u64)>,
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         let codec = self.chain.grib().ok_or_else(|| {
             FieldglassError::WrongLayout(
@@ -466,7 +483,9 @@ impl ChunkDecoder {
             )
         })?;
         let (rows, columns) = crate::grib::grib_plane(&self.chunk_shape)?;
-        let decoded = grib.decode(GribRequest::new(stored, codec, rows, columns))?;
+        let decoded = grib
+            .decode(GribRequest::new(stored, codec, rows, columns))
+            .map_err(|e| crate::grib::in_chunk(e, key, origin()))?;
         // The decoder's own reading of the grid, checked rather than trusted:
         // a grid of the same count but another shape would land every point
         // in the wrong place.
