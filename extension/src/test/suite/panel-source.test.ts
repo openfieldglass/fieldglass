@@ -88,7 +88,7 @@ suite("A render panel names its file or store (#1038)", function () {
       assert.strictEqual(await tabLabel(panel), panel.title(), "the tab a user sees");
       const state = await panel.drive([]);
       // GRIB keeps its own word.
-      assert.strictEqual(state.title, composeTitleLine(meta, "message"));
+      assert.strictEqual(state.title, composeTitleLine({ ...meta, levelLabel: "2 m above ground" }, "message"));
       // The heading reads as the list row does; the number is in Details (#2422).
       assert.ok(state.title.startsWith(`${meta.parameter} · `) && !/Message/.test(state.title), state.title);
       assert.ok(

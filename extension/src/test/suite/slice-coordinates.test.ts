@@ -469,6 +469,7 @@ suite("Slice coordinates (#1041)", () => {
       assert.strictEqual(level.index, "3");
       assert.strictEqual(level.coordinate, "850 millibar", "the third level");
       assert.strictEqual(level.text, "level 850 millibar (3 of 17)");
+      assert.strictEqual(level.valueText, "3 of 17");
       const read = readViewRecord(await panel.saved());
       assert.ok(read.status === "read" && read.record.selection?.kind === "variable", JSON.stringify(read));
       assert.strictEqual(read.record.selection.indices.level, 2, "the saved view keeps the index");

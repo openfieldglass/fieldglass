@@ -165,7 +165,7 @@ suite("Swapping the image axes (#1387)", function () {
       assert.deepStrictEqual([swap.drawn.usedMin, swap.drawn.usedMax], [3200, 3224], "of the held slice");
       assert.ok(!/a slice draws two different dimensions/.test(swap.after.status), `no refusal in the status: ${swap.after.status}`);
       const held = swap.after.steppers?.main.map((s) => [s.dim, s.index]);
-      assert.deepStrictEqual(held, [[0, "3"], [1, "2"]], "the steppers still hold time 3 and level 2");
+      assert.deepStrictEqual(held, [[0, "4"], [1, "3"]], "the steppers still hold time 3 and level 2, by position");
       // The transposed pair is not the map: it is drawn in index space, and
       // Mollweide is held for the map's return.
       assert.strictEqual(swap.drawn.options.projection, "source", "the transpose is not reprojected");

@@ -135,7 +135,7 @@ async function playOneFrame(panel: RealPanel, step: number, steps = STEPS): Prom
   assert.strictEqual(frame.type, "gridReady", frame.error ?? "");
   const paused = await panel.drive([{ id: "anim-play", click: true }]);
   const next = (step + 1) % steps.length;
-  assert.ok((paused.animateLabel ?? "").includes(`step ${next} of`), `paused on step ${next}, got ${paused.animateLabel}`);
+  assert.ok((paused.animateLabel ?? "").includes(`step ${next + 1} of`), `paused on step ${next}, got ${paused.animateLabel}`);
   assert.deepStrictEqual(paused.colorbarLabels, labels(steps[step]), `step ${next} is drawn on step ${step}'s range`);
 }
 
@@ -258,7 +258,7 @@ suite("Time animation", () => {
         const m = await panel.waitSent(drawnOrFailed, from, `the render after ${what}`);
         assert.strictEqual(m.type, "gridReady", m.error ?? "");
         state = await panel.drive([]);
-        assert.match(state.animateLabel ?? "", /step 1 of/, `after ${what}, still on step 1`);
+        assert.match(state.animateLabel ?? "", /step 2 of/, `after ${what}, still on step 1`);
         assert.deepStrictEqual(state.colorbarLabels, labels(STEPS[0]), `after ${what}, step 1 keeps the held range`);
       }
 
@@ -320,7 +320,7 @@ suite("Time animation", () => {
         assert.deepStrictEqual([frame.rangeMin, frame.rangeMax], STEPS[0], "asked on the range playback holds");
         await waitUntil(() => gate.held.find(isType("gridReady")), "the frame, held back");
         const paused = await panel.drive([{ id: "anim-play", click: true }]);
-        assert.match(paused.animateLabel ?? "", /step 1 of/, "paused on step 1");
+        assert.match(paused.animateLabel ?? "", /step 2 of/, "paused on step 1");
         // The frame was for the page that goes.
         gate.held.splice(0);
         hiding = true;
@@ -360,7 +360,7 @@ suite("Time animation", () => {
       assert.strictEqual(m.type, "gridReady", m.error ?? "");
       await colorBar(panel, labels(CHANGED[1]), "step 1 of the changed file on its own range");
       let state = await panel.drive([]);
-      assert.ok((state.animateLabel ?? "").includes("step 1 of"), `still on step 1, got ${state.animateLabel}`);
+      assert.ok((state.animateLabel ?? "").includes("step 2 of"), `still on step 1, got ${state.animateLabel}`);
       from = panel.sent.length;
       await panel.hideShow();
       await panel.waitSent(isType("gridReady"), from, "the render after a hide and show");
@@ -406,7 +406,7 @@ suite("Time animation", () => {
       // Start on step 10, inside the empty run, so the data frame at step 7
       // is not played.
       await panel.drive([{ selector: '#slice-dims .slice-slider[data-dim="0"]', value: 10 }]);
-      await waitFor(panel, (s) => /step 10 of/.test(s.animateLabel ?? ""), "step 10 drawn");
+      await waitFor(panel, (s) => /step 11 of/.test(s.animateLabel ?? ""), "step 10 drawn");
       for (const [speed, seconds] of [[10, 4], [2, 6]] as const) {
         await panel.drive([{ id: "anim-speed", value: String(speed) }]);
         const from = panel.received.length;

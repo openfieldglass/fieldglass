@@ -89,7 +89,8 @@ suite("File: Revert File", function () {
         assert.ok(native);
         const h = native.open(after);
         const m = h.message(0);
-        const level = groupLevelLabels(h.messageGroups()).get(0);
+        // A level with no number is named by its type.
+        const level = groupLevelLabels(h.messageGroups()).get(0) ?? m.displayLevelType;
         assert.strictEqual(drawn.titleLine, `${m.parameter} · ${level}` + (m.units ? ` (${m.units})` : ""));
       } finally {
         panel.dispose();

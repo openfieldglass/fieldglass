@@ -582,8 +582,10 @@ export interface StepperState {
   text: string;
   /** The coordinate shown beside it, `""` for none. */
   coordinate: string | null;
-  /** The index in its number box. */
+  /** The position in its number box, counted from 1 (#2422). */
   index: string;
+  /** What a screen reader reads for its slider. */
+  valueText: string | null;
   box: Box;
   /** The name span and the range span: each is one line when its box is no
    *  taller than a line (#1393). */
@@ -1724,6 +1726,7 @@ const DRIVER = `
           coordinate: coord ? coord.textContent : null,
           coordinateLines: coord ? textLines(coord) : [],
           index: number.value,
+          valueText: el.querySelector('input[type="range"]').getAttribute('aria-valuetext'),
           box: boxOf(el),
           nameBox: boxOf(el.querySelector('.slice-name')),
           lenBox: boxOf(el.querySelector('.slice-len')),
