@@ -79,9 +79,7 @@ use crate::dtype::{DType, ScalarKind};
 use crate::metadata::{
     ArrayMetadata, check_edition, describes_an_array, stated_edition, stated_version, untyped_array,
 };
-use crate::rules::{
-    ATTRIBUTES, CONSOLIDATED_FORMAT, EDITION_LIMIT, Found, KEY_PATH, NODE_TYPE, ZARR_FORMAT,
-};
+use crate::rules::{ATTRIBUTES, CONSOLIDATED_FORMAT, EDITION_LIMIT, Found, KEY_PATH, ZARR_FORMAT};
 use fieldglass_core::ReaderAction;
 
 /// The most elements one region read — or one chunk it decodes — will hold.
@@ -630,23 +628,7 @@ fn v3_node(document: Value, key: impl Fn() -> String, found: &mut Found) -> Node
         // under it rather than refusing them for their parent's sake, and
         // the finding says so (#2338).
         if node_type.and_then(Value::as_str) != Some("group") {
-            let mut finding = crate::rules::finding(
-                &NODE_TYPE,
-                ReaderAction::Repaired,
-                &key(),
-                format!(
-                    "{} states {}; read as a group",
-                    quoted(&key()),
-                    node_type
-                        .map_or_else(|| "no node_type".to_string(), |t| format!("node_type {t}"))
-                ),
-            )
-            .with_expected("array or group")
-            .with_used("group");
-            if let Some(t) = node_type {
-                finding = finding.with_found(t.to_string());
-            }
-            found.push(finding);
+            found.push(crate::rules::read_as_group(&key(), node_type));
             // Read as a group, an array's description would be lost without
             // a word in a list a host shows today, so it is left out too.
             if describes_an_array(&document) {

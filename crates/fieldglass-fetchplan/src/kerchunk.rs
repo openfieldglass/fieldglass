@@ -414,16 +414,17 @@ impl KerchunkRefs {
         Ok(gave_way)
     }
 
-    /// What [`array`](Self::array) found in the array documents of this
-    /// reference document, each with the rule it broke (ADR-0022), in the
-    /// order of the arrays' names: a `.zarray` or `zarr.json` that states no
-    /// `zarr_format`, read as the edition its key fixes (repaired), whether
-    /// the document is then accepted or refused (a group's `zarr.json` is
-    /// refused as an array); and one refused for a rule its refusal names,
-    /// such as a v3 array with no `node_type` (ignored: not read as an
-    /// array). Each names its key as its `object`. Worked out on each call by reading every array's
-    /// document again, so a caller that wants them more than once keeps
-    /// the list. Empty when none needed a repair. At most
+    /// The repairs the array documents of this reference document needed, as
+    /// a walk of the store lists them, each with the rule it broke
+    /// (ADR-0022), in the order of the arrays' names: a `.zarray` or
+    /// `zarr.json` that states no `zarr_format`, read as the edition its key
+    /// fixes; and a v3 `zarr.json` whose `node_type` is left out or is one
+    /// v3 does not have, read as a group. A document that is then not an
+    /// array, such as a group's `zarr.json`, is listed too
+    /// ([`ArrayMetadata::stored_repairs`]). Each names its key as its
+    /// `object`. Worked out on each call by reading every array's document
+    /// again, so a caller that wants them more than once keeps the list.
+    /// Empty when no document needed a repair. At most
     /// [`fieldglass_core::FINDINGS_PER_RULE`] of each rule are listed, the
     /// last counting the rest in
     /// [`Finding::unlisted`](fieldglass_core::Finding::unlisted).
@@ -440,21 +441,10 @@ impl KerchunkRefs {
         for name in names {
             match self.stored(name) {
                 Ok(Some((_, Ok((_, repairs))))) => found.extend(repairs),
-                Ok(Some((key, Err(e)))) => {
+                Ok(Some((key, Err(_)))) => {
                     // A refusal does not hide a repair made before it.
                     if let Some(Ok(text)) = self.inline(&key).map(std::str::from_utf8) {
                         found.extend(ArrayMetadata::stored_repairs(&key, text));
-                    }
-                    if let Some(rule) = e.rule() {
-                        found.push(
-                            fieldglass_core::Finding::new(
-                                rule,
-                                fieldglass_core::ReaderAction::Ignored,
-                                fieldglass_core::FieldglassErrorLocation::default(),
-                                format!("{} is not read as an array: {e}", quoted(&key)),
-                            )
-                            .with_object(key),
-                        );
                     }
                 }
                 Ok(None) | Err(_) => {}

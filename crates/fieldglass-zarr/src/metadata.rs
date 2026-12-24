@@ -262,21 +262,33 @@ impl ArrayMetadata {
         ))
     }
 
-    /// The repairs [`parse_stored`](Self::parse_stored) makes to the
-    /// document stored under `key` before it accepts or refuses it. Its
-    /// error carries none of them, so a caller that lists repairs reads them
-    /// here for a document it refused (#2380).
+    /// The repairs a store walk lists for the array document stored under
+    /// `key`, whether or not the document is then read as an array. The
+    /// error of [`parse_stored`](Self::parse_stored) carries none of them,
+    /// so a caller that lists repairs reads them here for a document it
+    /// refused (#2380).
     ///
+    /// A missing `zarr_format`, as `parse_stored` repairs it; and, for a
+    /// `zarr.json` of version 3, a `node_type` that is left out or is one v3
+    /// does not have, which a walk reads as a group (`zarr.metadata.node-type`).
     /// For a document `parse_stored` accepts, these are the findings it
     /// returns. Empty for text that is not JSON, and for a key that ends in
     /// neither `.zarray` nor `zarr.json`.
     pub fn stored_repairs(key: &str, json: &str) -> Vec<fieldglass_core::Finding> {
-        let (Ok(mut doc), Some((edition, _))) = (document(json), key_edition(key)) else {
+        let (Ok(mut doc), Some((edition, file))) = (document(json), key_edition(key)) else {
             return Vec::new();
         };
-        stated_edition(&mut doc, edition, || key.to_string())
+        let mut repairs: Vec<_> = stated_edition(&mut doc, edition, || key.to_string())
             .into_iter()
-            .collect()
+            .collect();
+        let node_type = doc.get("node_type");
+        if edition == 3
+            && !matches!(node_type.and_then(Value::as_str), Some("array" | "group"))
+            && check_edition(&doc, edition, file).is_ok()
+        {
+            repairs.push(crate::rules::read_as_group(key, node_type));
+        }
+        repairs
     }
 
     /// Read either edition, deciding from the document's own `zarr_format`.

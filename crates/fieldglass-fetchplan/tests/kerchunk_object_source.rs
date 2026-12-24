@@ -19,7 +19,7 @@
 
 use fieldglass_core::bytes::{ByteRange, ObjectSource};
 use fieldglass_core::testing::{OneRange, Recording};
-use fieldglass_fetchplan::{FetchPlanError, KerchunkObjects, KerchunkRefs};
+use fieldglass_fetchplan::{FetchPlanError, Finding, KerchunkObjects, KerchunkRefs, ReaderAction};
 use fieldglass_zarr::{ArraySource, ZarrStore};
 
 const URL: &str = "s3://example-bucket/temp.bin";
@@ -224,13 +224,26 @@ fn inline_refs(documents: &[(&str, &str)]) -> KerchunkRefs {
 }
 
 /// What one reader makes of a store: the arrays it lists, with the edition
-/// each was read as; the arrays it refuses, with why; and each finding as
-/// `(rule, object)`.
+/// each was read as; the arrays it refuses, with why; and its findings,
+/// whole, so the readers' actions, words and fields are compared.
 #[derive(Debug, PartialEq)]
 struct Reading {
     arrays: Vec<(String, u8)>,
     refused: Vec<(String, String)>,
-    findings: Vec<(String, String)>,
+    findings: Vec<Finding>,
+}
+
+/// Each finding as `(rule, object)`.
+fn ids(findings: &[Finding]) -> Vec<(String, String)> {
+    findings
+        .iter()
+        .map(|f| {
+            (
+                f.rule().id().to_string(),
+                f.object().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
 }
 
 /// `refs` read as `KerchunkRefs` does: each array-document name `array`
@@ -251,16 +264,7 @@ fn as_refs(refs: &KerchunkRefs, names: &[&str]) -> Reading {
             Err(e) => Some(((*name).to_string(), e.to_string())),
         })
         .collect();
-    let findings = refs
-        .findings()
-        .iter()
-        .map(|f| {
-            (
-                f.rule().id().to_string(),
-                f.object().unwrap_or_default().to_string(),
-            )
-        })
-        .collect();
+    let findings = refs.findings();
     Reading {
         arrays,
         refused,
@@ -290,16 +294,7 @@ fn as_store(refs: KerchunkRefs) -> Reading {
         .into_iter()
         .map(|left| (left.name, left.reason))
         .collect();
-    let findings = source
-        .findings()
-        .iter()
-        .map(|f| {
-            (
-                f.rule().id().to_string(),
-                f.object().unwrap_or_default().to_string(),
-            )
-        })
-        .collect();
+    let findings = source.findings();
     Reading {
         arrays,
         refused,
@@ -367,7 +362,44 @@ fn both_readers_agree_on_each_arrays_document() {
         "zarr.metadata.node-type".to_string(),
         "t/zarr.json".to_string(),
     )];
-    assert_eq!((&refs.findings, &store.findings), (&finding, &finding));
+    assert_eq!(refs.findings, store.findings);
+    assert_eq!(ids(&refs.findings), finding);
+    let f = &refs.findings[0];
+    assert_eq!(f.action(), ReaderAction::Repaired);
+    assert_eq!(
+        (f.expected(), f.used(), f.found()),
+        (Some("array or group"), Some("group"), None)
+    );
+    assert_eq!(
+        f.message(),
+        "\"t/zarr.json\" states no node_type; read as a group"
+    );
+
+    // So for a `node_type` v3 does not have, and for a node with no array
+    // keys, which is a group to the walk and no array to either.
+    for document in [
+        no_node_type.replace(r#""shape""#, r#""node_type":"table","shape""#),
+        no_node_type.replace(r#""shape""#, r#""node_type":5,"shape""#),
+        r#"{"zarr_format":3}"#.to_string(),
+        r#"{"zarr_format":3,"node_type":"table"}"#.to_string(),
+        "{}".to_string(),
+        // A version neither reads: no word about its `node_type`.
+        r#"{"zarr_format":4,"shape":[4]}"#.to_string(),
+    ] {
+        let (refs, store) = both(&[V3_ROOT, ("t/zarr.json", &document)]);
+        assert!(
+            refs.arrays.is_empty() && store.arrays.is_empty(),
+            "{document}"
+        );
+        if document.contains(r#""zarr_format":4"#) {
+            // The walk refuses the group's version, which `KerchunkRefs`,
+            // having no groups, does not.
+            assert!(refs.findings.is_empty(), "{refs:?}");
+        } else {
+            assert_eq!(refs.findings, store.findings, "{document}");
+            assert!(!refs.findings.is_empty(), "{document}");
+        }
+    }
 
     // The same array stating no `zarr_format` either: the repair made before
     // the refusal is still a finding, ahead of the refusal's (#2380).
@@ -375,7 +407,8 @@ fn both_readers_agree_on_each_arrays_document() {
     let neither = no_node_type.replace(r#""zarr_format":3,"#, "");
     let (refs, store) = both(&[V3_ROOT, ("t/zarr.json", &neither)]);
     let findings = vec![repair("t/zarr.json"), finding[0].clone()];
-    assert_eq!((&refs.findings, &store.findings), (&findings, &findings));
+    assert_eq!(refs.findings, store.findings);
+    assert_eq!(ids(&refs.findings), findings);
 
     // Likewise for a refusal that cites no rule, under either edition, and
     // for a group's document, which is no array to either reader.
@@ -399,12 +432,8 @@ fn both_readers_agree_on_each_arrays_document() {
             refs.arrays.is_empty() && store.arrays.is_empty(),
             "{refs:?} {store:?}"
         );
-        let findings = vec![repair(key)];
-        assert_eq!(
-            (&refs.findings, &store.findings),
-            (&findings, &findings),
-            "{document}"
-        );
+        assert_eq!(refs.findings, store.findings, "{document}");
+        assert_eq!(ids(&refs.findings), [repair(key)], "{document}");
     }
 
     // A root array has no children: a `t` under it is not an array, and its
