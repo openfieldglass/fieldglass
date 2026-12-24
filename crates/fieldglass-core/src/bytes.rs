@@ -544,10 +544,10 @@ pub trait ObjectSource {
         Vec::new()
     }
 
-    /// The object the bytes of `key` are read out of, and the byte of it
-    /// they start at, when this source reads `key` as a range of another
-    /// object, as a kerchunk reference does (#2375). `None` when the key is
-    /// an object of its own, which is the default.
+    /// The object the bytes of `key` are read out of, when this source reads
+    /// `key` from another object, as a kerchunk reference does (#2375): a
+    /// range of it, or the whole of it. `None` when the key is an object of
+    /// its own, which is the default. [`RangeOrigin`] says which bytes.
     ///
     /// For words only: a reader that refuses what it found under `key` says
     /// where those bytes came from with it, since a place inside them is
@@ -555,9 +555,63 @@ pub trait ObjectSource {
     ///
     /// **A wrapper must forward this**, or a refusal through it names only
     /// the key.
-    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+    fn range_origin(&self, key: &str) -> Option<RangeOrigin> {
         let _ = key;
         None
+    }
+}
+
+/// Where a source reads the bytes of a key from, when they are another
+/// object's ([`ObjectSource::range_origin`], #2375): the object, the byte of
+/// it they start at, and how many bytes they are when the source states it.
+///
+/// A kerchunk reference `[url, offset, length]` is a range of `url`, with a
+/// length. A reference `[url]` is the whole of `url`: offset 0 and no length,
+/// since the bytes run to the end of the object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RangeOrigin {
+    object: String,
+    offset: u64,
+    length: Option<u64>,
+}
+
+impl RangeOrigin {
+    /// `length` bytes of `object` from byte `offset`, or every byte from
+    /// `offset` to its end when `length` is `None`.
+    #[must_use]
+    pub fn new(object: impl Into<String>, offset: u64, length: Option<u64>) -> Self {
+        Self {
+            object: object.into(),
+            offset,
+            length,
+        }
+    }
+
+    /// The whole of `object`: from byte 0, with no length.
+    #[must_use]
+    pub fn whole(object: impl Into<String>) -> Self {
+        Self::new(object, 0, None)
+    }
+
+    /// The object the bytes are read out of, as the source names it: a
+    /// kerchunk reference's URL.
+    #[must_use]
+    pub fn object(&self) -> &str {
+        &self.object
+    }
+
+    /// The byte of [`object`](Self::object) the bytes start at.
+    #[must_use]
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    /// How many bytes, when the source states it. `None` when they run to
+    /// the end of the object, as the whole of one does.
+    #[must_use]
+    pub fn length(&self) -> Option<u64> {
+        self.length
     }
 }
 
@@ -650,7 +704,7 @@ impl<O: ObjectSource + ?Sized> ObjectSource for &O {
         (**self).findings()
     }
 
-    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+    fn range_origin(&self, key: &str) -> Option<RangeOrigin> {
         (**self).range_origin(key)
     }
 }

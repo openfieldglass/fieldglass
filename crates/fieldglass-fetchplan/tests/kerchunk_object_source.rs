@@ -390,3 +390,35 @@ fn with_no_root_a_document_of_the_other_edition_gives_way() {
     let refs = inline_refs(&[("t/.zarray", &damaged), ("t/zarr.json", V3_ARRAY)]);
     assert!(refs.array("t").is_err());
 }
+
+/// Where a reference reads a key from (#2375, #2398): a byte range of its
+/// URL with the length it gives, or the whole of the URL with none. An
+/// inline key and one the document lacks are read from no other object.
+#[test]
+fn a_reference_says_which_bytes_of_which_object_it_reads() {
+    use fieldglass_core::bytes::RangeOrigin;
+    let refs = KerchunkRefs::parse(
+        r#"{"version": 1, "refs": {
+            ".zgroup": "{\"zarr_format\": 2}",
+            "t/0": ["s3://b/ranged.bin", 1000, 24],
+            "t/1": ["s3://b/whole.bin"]
+        }}"#,
+    )
+    .expect("the document parses");
+    // No object is needed: where a key is read from is the document's.
+    let objects = KerchunkObjects::<Vec<u8>>::new(refs);
+    let ranged = objects.range_origin("t/0").expect("a range of an object");
+    assert_eq!(
+        ranged,
+        RangeOrigin::new("s3://b/ranged.bin", 1000, Some(24))
+    );
+    assert_eq!(
+        (ranged.object(), ranged.offset(), ranged.length()),
+        ("s3://b/ranged.bin", 1000, Some(24))
+    );
+    let whole = objects.range_origin("t/1").expect("the whole of an object");
+    assert_eq!(whole, RangeOrigin::whole("s3://b/whole.bin"));
+    assert_eq!((whole.offset(), whole.length()), (0, None));
+    assert_eq!(objects.range_origin(".zgroup"), None, "inline");
+    assert_eq!(objects.range_origin("t/2"), None, "not in the document");
+}

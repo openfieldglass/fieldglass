@@ -81,7 +81,7 @@ impl ObjectSource for SharedObjects {
     }
 
     // Forwarded, as `ObjectSource::range_origin` asks of every wrapper (#2375).
-    fn range_origin(&self, key: &str) -> Option<(String, u64)> {
+    fn range_origin(&self, key: &str) -> Option<fieldglass_core::RangeOrigin> {
         self.0.range_origin(key)
     }
 }
