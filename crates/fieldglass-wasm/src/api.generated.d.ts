@@ -1126,7 +1126,9 @@ export interface Finding {
   object: string | null;
   /**
    * The value the file has, as text, bare (#2408): a string without its
-   * quotes, a number in digits, and its unit when it has one. Where no
+   * quotes, with a control or invisible character escaped (an empty one
+   * reads `an empty string`), a number in digits, and its unit when it
+   * has one. Where no
    * one value is there to show, such as a list where an object belongs,
    * or a value left out, it is a short phrase for what is there
    * (`a list`, `missing`). `null` when the reader shows nothing.

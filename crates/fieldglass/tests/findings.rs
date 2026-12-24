@@ -699,3 +699,46 @@ fn found_expected_and_used_are_bare() {
     let setting: Vec<&str> = setting.iter().map(String::as_str).collect();
     assert_eq!(setting, expected, "the rules that set a value");
 }
+
+/// Whether `message` carries a lead an error's text opens with, or a format
+/// named before the reader's words, which a finding leaves out (#2408).
+fn has_an_errors_lead(message: &str) -> bool {
+    ["parse error:", "unsupported:", "TIFF:"]
+        .iter()
+        .any(|lead| message.contains(lead))
+}
+
+/// Every finding object in `value`: one with a `rule`, an `action` and a
+/// `message`.
+fn finding_messages<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+    match value {
+        Value::Object(map) => {
+            if let (Some(_), Some(_), Some(Value::String(m))) =
+                (map.get("rule"), map.get("action"), map.get("message"))
+            {
+                out.push(m);
+            }
+            map.values().for_each(|v| finding_messages(v, out));
+        }
+        Value::Array(items) => items.iter().for_each(|v| finding_messages(v, out)),
+        _ => {}
+    }
+}
+
+/// No finding says `parse error:`, `unsupported:` or `TIFF:`: not one the
+/// conformance suite records, of every host and format, nor one the
+/// committed fixtures give here (#2408). An error's own text keeps them.
+#[test]
+fn no_finding_message_has_an_errors_lead() {
+    let suite: Value =
+        serde_json::from_str(include_str!("../conformance/suite.json")).expect("the suite");
+    let mut messages = Vec::new();
+    finding_messages(&suite, &mut messages);
+    assert!(messages.len() >= 30, "{}", messages.len());
+    for m in messages {
+        assert!(!has_an_errors_lead(m), "{m}");
+    }
+    for (name, f) in every_committed_finding() {
+        assert!(!has_an_errors_lead(f.message()), "{name}: {}", f.message());
+    }
+}

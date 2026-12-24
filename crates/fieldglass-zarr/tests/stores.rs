@@ -844,6 +844,27 @@ fn a_group_documents_zarr_format_follows_the_edition_rule() {
                     "{what}: {}",
                     f.message()
                 );
+                // The reader's words, without the lead its error's text
+                // opens with (#2408).
+                let words = f.message();
+                assert!(
+                    words.starts_with(&format!("\"{key}\" is not read (")),
+                    "{what}: {words}"
+                );
+                assert!(
+                    !words.contains("parse error:") && !words.contains("unsupported:"),
+                    "{what}: {words}"
+                );
+                let unread = if root {
+                    store.global_attributes_not_read()
+                } else {
+                    store.attributes_not_read("g")
+                };
+                let unread = unread.unwrap_or_default();
+                assert!(
+                    !unread.contains("parse error:") && !unread.contains("unsupported:"),
+                    "{what}: {unread}"
+                );
                 assert!(
                     group.attributes.is_empty(),
                     "{what}: {:?}",

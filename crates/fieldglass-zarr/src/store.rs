@@ -726,6 +726,9 @@ fn refused_group(why: &FieldglassError, key: &str, found: &mut Found) -> Node {
     } else {
         &ZARR_FORMAT
     };
+    // The reader's words, without the lead its kind's text puts first
+    // (#2408).
+    let why = why.finding_message();
     found.push(crate::rules::finding(
         rule,
         ReaderAction::Ignored,

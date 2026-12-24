@@ -2913,7 +2913,7 @@ fn read_sections<S: ByteSource + ?Sized>(
         _ if prefix => size,
         _ => {
             return Err(FieldglassError::Parse(format!(
-                "the message claims length {} but only {} bytes remain",
+                "the message claims length {} but only {} bytes are left from its start",
                 is.total_length,
                 size.saturating_sub(offset)
             ))

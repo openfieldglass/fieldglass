@@ -53923,7 +53923,7 @@
             "template": null,
             "variable": null
           },
-          "message": "\"g/.zgroup\" is not read (parse error: this .zgroup states zarr_format 3, not 2), so the group is listed without its attributes",
+          "message": "\"g/.zgroup\" is not read (this .zgroup states zarr_format 3, not 2), so the group is listed without its attributes",
           "object": "g/.zgroup",
           "rule": "zarr.metadata.zarr-format",
           "severity": "repaired",
@@ -71713,7 +71713,7 @@
             "template": null,
             "variable": null
           },
-          "message": "the message claims length 10000 but only 382 bytes remain; its end could not be found, so the scan searched on from byte 192 for the next `GRIB` and resumed at byte 382",
+          "message": "the message claims length 10000 but only 382 bytes are left from its start; its end could not be found, so the scan searched on from byte 192 for the next `GRIB` and resumed at byte 382",
           "object": null,
           "rule": "grib2.message.length",
           "severity": "fatal",

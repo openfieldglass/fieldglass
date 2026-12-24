@@ -270,6 +270,24 @@ pub use ifd::{
 pub use image::{Image, Overview};
 pub use problem::{Action, Problem, RULES};
 
+/// The format leads this crate puts before its words in an error's text.
+const LEADS: &[&str] = &["TIFF: ", "GeoTIFF: "];
+
+/// `words`, the text of one of this crate's errors past core's own lead,
+/// without the `TIFF: ` or `GeoTIFF: ` that names the format before them: a
+/// finding names the format by its rule (#2408). Other text is returned as
+/// it is.
+// Not advertised API: the `fieldglass` umbrella applies it when it builds a
+// refusal's finding, so core need not know this crate's strings.
+#[doc(hidden)]
+#[must_use]
+pub fn finding_words(words: &str) -> &str {
+    LEADS
+        .iter()
+        .find_map(|lead| words.strip_prefix(lead))
+        .unwrap_or(words)
+}
+
 /// The API this crate keeps internal stays internal (#2056, as #1076 did for
 /// the other format crates): each `compile_fail` block below must fail to
 /// compile. Stable rustdoc does not check the error code a block names, so a
@@ -578,6 +596,20 @@ fn headers_before_data(variant: TiffVariant, ifds: &[Ifd]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// A finding's words lose the format lead, and nothing else (#2408).
+    #[test]
+    fn finding_words_drop_only_the_format_lead() {
+        for (said, words) in [
+            ("TIFF: bad", "bad"),
+            ("GeoTIFF: bad", "bad"),
+            ("TIFF: mask: bad", "mask: bad"),
+            ("a TIFF: bad", "a TIFF: bad"),
+            ("bad", "bad"),
+        ] {
+            assert_eq!(super::finding_words(said), words);
+        }
+    }
+
     /// The limits are internal (#2056); the docs state them as numbers, and
     /// this holds the constants to those numbers.
     #[test]

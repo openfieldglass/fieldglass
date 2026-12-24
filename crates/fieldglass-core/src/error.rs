@@ -195,12 +195,6 @@ pub enum FieldglassError {
     },
 }
 
-/// The format names a reader puts before its words in a
-/// [`FieldglassError::Parse`] text, which a finding leaves out
-/// ([`FieldglassError::finding_message`]): `fieldglass-geotiff`'s, the one
-/// reader whose texts name their format.
-const FORMAT_LEADS: &[&str] = &["GeoTIFF: ", "TIFF: "];
-
 /// ` (at …)` for a [`FieldglassError::Located`] text, or nothing when no
 /// place is known.
 fn place_suffix(location: &FieldglassErrorLocation) -> String {
@@ -552,24 +546,20 @@ impl FieldglassError {
         }
     }
 
-    /// What a finding of this refusal says (ADR-0022 decision 5, #2408):
-    /// the reader's own words, without the place a
+    /// What a finding made from this error says (ADR-0022 decision 5,
+    /// #2408): the reader's own words, without the place a
     /// [`Located`](Self::Located) adds, which the finding carries as its
-    /// location. A [`Parse`](Self::Parse) error's words are its own, without
-    /// the `parse error: ` its text opens with and without the format a
-    /// reader names before them (`TIFF: `, `GeoTIFF: `), which the finding's
-    /// rule names. Any other kind gives its whole text: an invalid magic's
-    /// says what was expected and what was found.
+    /// location, and without the lead its kind puts first: the
+    /// `parse error: ` of a [`Parse`](Self::Parse) error and the
+    /// `unsupported: ` of an [`UnsupportedSection`](Self::UnsupportedSection)
+    /// one. Any other kind gives its whole text: an invalid magic's says what
+    /// was expected and what was found.
     ///
     /// The error's own text is unchanged: this is only the finding's.
     #[must_use]
     pub fn finding_message(&self) -> String {
         match self.kind() {
-            Self::Parse(said) => FORMAT_LEADS
-                .iter()
-                .find_map(|lead| said.strip_prefix(lead))
-                .unwrap_or(said)
-                .to_string(),
+            Self::Parse(said) | Self::UnsupportedSection(said) => said.clone(),
             other => other.to_string(),
         }
     }
@@ -982,7 +972,9 @@ impl Finding {
     }
 
     /// This finding, with the value the file has, bare: a string without
-    /// its quotes, a number in digits and its unit when it has one. A short
+    /// its quotes, with a control or invisible character escaped as
+    /// [`quoted`] escapes it, a number in digits and its unit when it has
+    /// one. A short
     /// phrase for what is there (`a list`, `missing`) only where no one
     /// value is (#2408).
     #[must_use]
@@ -1181,28 +1173,22 @@ mod tests {
     static OUTER: Rule = Rule::new("test.outer", "The outer rule", &[]);
     static INNER: Rule = Rule::new("test.inner", "The inner rule", &[]);
 
-    /// A finding's message is the reader's words: no place, no
-    /// `parse error: `, no format named before them; the error's own text
-    /// keeps all three (#2408).
+    /// A finding's message is the reader's words: no place, and not the
+    /// lead its kind puts first; the error's own text keeps both (#2408).
     #[test]
     fn a_findings_message_is_the_readers_words_alone() {
         let place = FieldglassErrorLocation::message(0).at_offset(8);
-        for (said, words) in [
-            ("bad", "bad"),
-            ("TIFF: bad", "bad"),
-            ("GeoTIFF: bad", "bad"),
-            ("TIFF: mask: bad", "mask: bad"),
-            ("a TIFF: bad", "a TIFF: bad"),
-        ] {
-            let e = FieldglassError::Parse(said.into())
-                .at(place.clone())
-                .citing(&OUTER);
-            assert_eq!(e.finding_message(), words);
-            assert_eq!(
-                e.to_string(),
-                format!("parse error: {said} (at message 0, byte 8)")
-            );
-        }
+        let parse = FieldglassError::Parse("bad".into())
+            .at(place.clone())
+            .citing(&OUTER);
+        assert_eq!(parse.finding_message(), "bad");
+        assert_eq!(parse.to_string(), "parse error: bad (at message 0, byte 8)");
+        let unsupported = FieldglassError::UnsupportedSection("no".into()).at(place.clone());
+        assert_eq!(unsupported.finding_message(), "no");
+        assert_eq!(
+            unsupported.to_string(),
+            "unsupported: no (at message 0, byte 8)"
+        );
         let magic = FieldglassError::invalid_magic("GRIB", b"GRIM").at(place);
         assert_eq!(
             magic.finding_message(),

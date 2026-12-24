@@ -242,11 +242,17 @@ pub(crate) fn read_as_group(key: &str, node_type: Option<&Value>) -> Finding {
 }
 
 /// A JSON value as a finding's `found` gives it (#2408): a string without
-/// its quotes, a number, `true`, `false` or `null` as JSON writes it, and a
-/// list or an object, which holds no one value, by its kind.
+/// its quotes, escaped as [`quoted`] escapes it so a control or invisible
+/// character shows, and an empty one as `an empty string`; a number, `true`,
+/// `false` or `null` as JSON writes them; and a list or an object, which
+/// holds no one value, by its kind.
 pub(crate) fn bare(value: &Value) -> String {
     match value {
-        Value::String(s) => s.clone(),
+        Value::String(s) if s.is_empty() => "an empty string".to_string(),
+        Value::String(s) => {
+            let q = quoted(s);
+            q[1..q.len() - 1].to_string()
+        }
         Value::Array(_) => "a list".to_string(),
         Value::Object(_) => "an object".to_string(),
         scalar => scalar.to_string(),
@@ -276,14 +282,18 @@ mod tests {
     use super::*;
 
     /// A node type's `found` is the value bare: a string without its JSON
-    /// quotes, a number as JSON gives it, and the kind only of a list or an
-    /// object, which hold no one value (#2408). The message still quotes
-    /// what the document states.
+    /// quotes but escaped as `quoted` escapes it, an empty one in words, a
+    /// number as JSON writes it, and the kind only of a list or an object,
+    /// which hold no one value (#2408). The message still quotes what the
+    /// document states.
     #[test]
     fn a_node_types_found_is_its_value_bare() {
         let found = |t: Option<Value>| read_as_group("a/zarr.json", t.as_ref());
         let cases = [
             (Some(serde_json::json!("table")), Some("table")),
+            (Some(serde_json::json!("a\nb")), Some("a\\nb")),
+            (Some(serde_json::json!("a\u{200b}b")), Some("a\\u{200b}b")),
+            (Some(serde_json::json!("")), Some("an empty string")),
             (Some(serde_json::json!(5)), Some("5")),
             (Some(serde_json::json!(false)), Some("false")),
             (Some(serde_json::json!(null)), Some("null")),

@@ -20,7 +20,6 @@
 use crate::Error;
 use crate::error::ErrorLocation;
 use crate::{ReaderAction, Severity};
-use fieldglass_core::FieldglassError;
 
 /// One document a [`Rule`] cites: which part, which edition, and a link to it.
 ///
@@ -161,7 +160,9 @@ pub struct Finding {
     /// when the location says it all.
     object: Option<String>,
     /// The value the file has, as text, bare (#2408): a string without its
-    /// quotes, a number in digits, and its unit when it has one. Where no
+    /// quotes, with a control or invisible character escaped (an empty one
+    /// reads `an empty string`), a number in digits, and its unit when it
+    /// has one. Where no
     /// one value is there to show, such as a list where an object belongs,
     /// or a value left out, it is a short phrase for what is there
     /// (`a list`, `missing`). `null` when the reader shows nothing.
@@ -301,17 +302,23 @@ impl Finding {
         let Error::Decode { detail, cause, .. } = error else {
             return None;
         };
-        // The reader's words, without the `parse error: ` or the format its
-        // error's text opens with (#2408). An error that crossed the wire
-        // has no cause, but its detail is that error's text, so the same
-        // words are taken from it.
-        let message = match cause.get() {
+        // The reader's words, without the `parse error: ` its error's text
+        // opens with (#2408). An error that crossed the wire has no cause,
+        // but its detail is that error's text, so the same words are taken
+        // from it.
+        let words = match cause.get() {
             Some(e) => e.finding_message(),
-            None => match detail.strip_prefix("parse error: ") {
-                Some(words) => FieldglassError::Parse(words.to_string()).finding_message(),
-                None => detail.clone(),
-            },
+            None => detail
+                .strip_prefix("parse error: ")
+                .unwrap_or(detail)
+                .to_string(),
         };
+        // And without the format a GeoTIFF error names first, which the rule
+        // names.
+        #[cfg(feature = "geotiff")]
+        let message = fieldglass_geotiff::finding_words(&words).to_string();
+        #[cfg(not(feature = "geotiff"))]
+        let message = words;
         let action = ReaderAction::Refused;
         Some(Self {
             rule: rule.to_string(),
