@@ -95,6 +95,17 @@ def wasm(after=4_000_000):
     return {"digest": DIGEST, "scenarios": rows}
 
 
+def shift(name: str, column: str, delta: int, tier: str) -> list[str]:
+    """The failures when one column of one row moves by `delta`."""
+    row = {key: None for key, _, _ in chk.COLUMNS} | {column: 4_000_000}
+    moved = row | {column: 4_000_000 + delta}
+    return chk.compare({name: row}, {name: moved}, {tier}, chk.INSTRUCTION_TOLERANCE)
+
+
+def wasm_shift(name: str, column: str, pages: int) -> list[str]:
+    return shift(name, column, pages * chk.WASM_PAGE, "wasm")
+
+
 class Workspace:
     """A temporary doc and a full set of inputs, which a test then perturbs."""
 
@@ -197,6 +208,35 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.failures(), [])
         self.ws.set(measured(), COUNTS, wasm(4_000_000 + 2 * chk.WASM_PAGE))
         self.assertTrue(any("wasm memory" in f for f in self.failures()))
+
+    def test_the_zlib_span_scrub_rows_get_four_pages(self):
+        # The names are spelled out, so emptying or misspelling the list fails.
+        for name in ("netcdf4-zlib-span-D/scrub", "netcdf4-zlib-span-S/scrub"):
+            for column in chk.WASM_BUILDS.values():
+                for pages in (-4, -3, 3, 4):
+                    self.assertEqual(wasm_shift(name, column, pages), [], (name, column, pages))
+                for pages in (-5, 5):
+                    failures = wasm_shift(name, column, pages)
+                    self.assertEqual(len(failures), 1, (name, column, pages, failures))
+
+    def test_every_other_row_still_gets_one_page(self):
+        for name in ("netcdf4-zlib-span-L/scrub", "netcdf4-zlib-span-D/slice", "netcdf4-zlib-D/scrub"):
+            for column in chk.WASM_BUILDS.values():
+                for pages in (-1, 1):
+                    self.assertEqual(wasm_shift(name, column, pages), [], (name, column, pages))
+                for pages in (-2, 2):
+                    failures = wasm_shift(name, column, pages)
+                    self.assertEqual(len(failures), 1, (name, column, pages, failures))
+
+    def test_the_wider_rows_are_still_exact_on_peak_heap(self):
+        for name in chk.WASM_PAGE_ALLOWANCE:
+            self.assertEqual(len(shift(name, "peak", 1, "heap")), 1, name)
+
+    def test_the_wider_rows_are_in_the_committed_table(self):
+        text = chk.DEFAULT_DOC.read_text(encoding="utf-8")
+        body = chk.section(text, chk.TABLE_BEGIN, chk.TABLE_END, chk.DEFAULT_DOC)
+        rows = chk.parse_table(body, chk.DEFAULT_DOC)
+        self.assertEqual(set(chk.WASM_PAGE_ALLOWANCE) - set(rows), set())
 
     def test_a_new_scenario_fails_until_recorded(self):
         m = measured()

@@ -314,7 +314,9 @@ impl PaletteDefault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "analysis")]
     use crate::render::Projection;
+    #[cfg(feature = "analysis")]
     use fieldglass_core::warp::Resampling;
 
     fn subject() -> PaletteSubject {

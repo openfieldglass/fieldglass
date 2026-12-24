@@ -1,6 +1,6 @@
 # 0024 — A GRIB1 level is missing only where all ones cannot be its value
 
-**Status:** Proposed (2026-12-23). #2364.
+**Status:** Accepted (2026-12-24). #2364.
 
 ## Context
 
@@ -48,6 +48,12 @@ Which layer bounds can be 255:
 | 141 isobaric layer, mixed precision | top, kPa | 2550 hPa | no: missing |
 | 141 | bottom, 1100 hPa minus it | 845 hPa | yes |
 | NCEP 236 ocean depth layer | both, dam | 2550 m | yes |
+
+On type 141, NCEP's ON388 Table 3 states the top bound in hPa, not kPa, and
+under that reading NCEP's 255 would be a real 255 hPa and would leave the
+out-of-range list. The crate shows 141's top in kPa at every center (decided
+before #2364) and no real NCEP 141 file has been checked, so revisit if one
+turns up.
 
 A level coded missing reads as its level type, as a GRIB2 surface with no
 value reads as its name. It has no number in a message group, and it is a

@@ -36,6 +36,22 @@
 // the remedy, ahead of the unresolved import it also causes, and is never a
 // skipped target that passes while checking nothing. `cargo test --workspace` has it on through
 // `fieldglass-napi`'s dev-dependency.
+//
+// A build that declines one of the default features the suite drives has no
+// suite to run, so this file is empty there and the rest of the crate's tests
+// still build (#2382).
+#![cfg(any(
+    feature = "conformance",
+    all(
+        feature = "grib1",
+        feature = "grib2",
+        feature = "netcdf",
+        feature = "geotiff",
+        feature = "render",
+        feature = "analysis",
+        feature = "view"
+    )
+))]
 #[cfg(not(feature = "conformance"))]
 compile_error!(
     "the conformance suite needs the `conformance` feature: \
