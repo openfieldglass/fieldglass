@@ -1,3 +1,4 @@
+use fieldglass_core::error::counted;
 use fieldglass_core::{
     CornerPair, FieldglassError, GridGeometry, LambertParams, PolarStereoParams,
     bits::ibm_float_to_f64, signed_grid_increments,
@@ -825,8 +826,8 @@ impl GridDescription {
 pub(crate) fn parse_grid_description(bytes: &[u8]) -> Result<GridDescription, FieldglassError> {
     if bytes.len() < 6 {
         return Err(FieldglassError::Parse(format!(
-            "GDS too short for header: {} bytes",
-            bytes.len()
+            "GDS too short for header: {counted_a}",
+            counted_a = counted(bytes.len(), "byte")
         )));
     }
 

@@ -13,6 +13,7 @@
 //! This is crate-private: what the array source needs from a mask, not a
 //! decode surface of its own.
 
+use fieldglass_core::error::counted;
 use std::ops::Range;
 
 use fieldglass_core::array::{ArrayError, MAX_PLANNED_CHUNKS};
@@ -244,8 +245,8 @@ fn read<S: ByteSource + ?Sized>(
         let needed = usize::try_from(needed).unwrap_or(usize::MAX);
         if raw.len() < needed {
             return Err(malformed(format!(
-                "block {index} holds {} bytes, short of the {needed} its rows take",
-                raw.len()
+                "block {index} holds {counted_a}, short of the {needed} its rows take",
+                counted_a = counted(raw.len(), "byte")
             )));
         }
         let row_len = usize::try_from(row_bytes).unwrap_or(usize::MAX);

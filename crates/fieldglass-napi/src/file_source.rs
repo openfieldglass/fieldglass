@@ -311,7 +311,7 @@ mod tests {
             9_007_199_254_740_992.0,
             1e300,
         ] {
-            let mut field = crate::Handle::from_vec(
+            let field = crate::Handle::from_vec(
                 std::fs::read(fixture("icon_d2_t_2m.grib2")).expect("fixture"),
             )
             .expect("opens");

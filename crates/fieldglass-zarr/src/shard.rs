@@ -19,6 +19,7 @@
 //! * **An absent chunk is both fields set to `2^64 − 1`**, not a zero length.
 //!   A zero-length chunk at offset zero is a legal thing to write.
 
+use fieldglass_core::error::counted;
 use std::borrow::Cow;
 
 use crate::codec::CodecChain;
@@ -533,7 +534,8 @@ impl ShardLayout {
             .map(|start| ByteRange::new(start, len))
             .ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "a shard of {shard_size} bytes cannot hold its {len}-byte index"
+                    "a shard of {counted_a} cannot hold its {len}-byte index",
+                    counted_a = counted(shard_size, "byte")
                 ))
             })
     }
@@ -594,9 +596,9 @@ impl ShardLayout {
         let at = self.index_at(entries, shard_size)?;
         if raw_index.len() as u64 != at.len {
             return Err(FieldglassError::Parse(format!(
-                "a shard index for {entries} inner chunks is {} bytes, not {}",
-                raw_index.len(),
-                at.len
+                "a shard index for {entries} inner chunks is {counted_a}, not {}",
+                at.len,
+                counted_a = counted(raw_index.len(), "byte")
             )));
         }
         // The index chain, backwards. `expected` is the bare entry array,

@@ -1101,9 +1101,10 @@ impl Handle {
     /// than DWD; `unsupported_format` for bytes that are neither GRIB2 nor
     /// NetCDF; `decode` for coordinates that are no positions, or whose
     /// reading passes the limit `Session::attach_grid` names on points read
-    /// that their messages' own bytes do not pay for (#2316); and
-    /// `wrong_addressing` on a NetCDF file or a store. A call that throws
-    /// keeps nothing. A half the file already has, given again with the same
+    /// that their messages' own bytes do not pay for (#2316);
+    /// `wrong_addressing` on a NetCDF file or a store; and `busy` while an
+    /// `*Async` call made on this handle has not settled, as the Node addon
+    /// refuses it (#2329). A call that throws keeps nothing. A half the file already has, given again with the same
     /// values, changes nothing and does not throw, and so do copies of one
     /// half in the bytes that agree, such as two ICON-EPS members' (#2257),
     /// within that limit.
@@ -1120,6 +1121,12 @@ impl Handle {
         // Read before the borrow: reading it runs the caller's JavaScript.
         let bytes = array_args::byte_array(&bytes, "bytes")?;
         let mut session = self.session.get_mut().ok_or_else(|| closed("handle"))?;
+        // A call made on the handle that has not settled holds the session
+        // too, and would see the grid attached halfway through its wait: the
+        // change is refused, as the Node addon refuses it (#2329).
+        if self.session.is_shared() {
+            return Err(throw(fieldglass::Error::busy("handle")));
+        }
         to_js(&session.attach_grid(bytes).map_err(throw)?)
     }
 

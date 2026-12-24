@@ -2,6 +2,7 @@
 
 use crate::dtype::{DType, Endian, ScalarKind};
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 use fieldglass_core::quoted;
 use serde_json::{Number, Value};
 
@@ -173,9 +174,14 @@ impl FixedScaleOffset {
         let width = self.astype.size;
         if !codes.len().is_multiple_of(width) {
             return Err(FieldglassError::Parse(format!(
-                "{} bytes of `fixedscaleoffset` codes are not a whole number of {width}-byte \
+                "{counted_a} of `fixedscaleoffset` codes {verb_a} a whole number of {width}-byte \
                  elements",
-                codes.len()
+                counted_a = counted(codes.len(), "byte"),
+                verb_a = if codes.len() == 1 {
+                    "is not"
+                } else {
+                    "are not"
+                }
             )));
         }
         let len = (codes.len() / width)

@@ -31,6 +31,7 @@ use super::{BtreeK, Hdf5Probe, Listing};
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::ArrayError;
 use fieldglass_core::bytes::{ByteSource, read_head};
+use fieldglass_core::error::counted;
 use std::collections::HashSet;
 
 // Object-header message types consulted here.
@@ -727,8 +728,9 @@ fn link_info_links<S: ByteSource + ?Sized>(
     let layout = |t: u8, size: usize| match (t, size) {
         (5, 11) | (6, 15) => Ok(()),
         (5 | 6, _) => Err(FieldglassError::Parse(format!(
-            "B-tree v2 type {t} link records are {size} bytes; the format fixes {}",
-            if t == 5 { 11 } else { 15 }
+            "B-tree v2 type {t} link records are {counted_a}; the format fixes {}",
+            if t == 5 { 11 } else { 15 },
+            counted_a = counted(size, "byte")
         ))),
         _ => Err(FieldglassError::Parse(format!(
             "B-tree v2 type {t} is not one the format uses for links (5 or 6)"

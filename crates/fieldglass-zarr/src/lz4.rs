@@ -27,6 +27,7 @@
 //! second grammar — so blosc's `lz4hc` blocks decode here too.
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::error::counted;
 
 /// The shortest match LZ4 encodes; the token's low nibble counts from it.
 const MIN_MATCH: usize = 4;
@@ -92,8 +93,8 @@ pub(crate) fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>, Field
         pos += 2;
         if offset == 0 || offset > out.len() {
             return Err(FieldglassError::Parse(format!(
-                "LZ4 match offset {offset} reaches outside the {} bytes decoded so far",
-                out.len()
+                "LZ4 match offset {offset} reaches outside the {counted_a} decoded so far",
+                counted_a = counted(out.len(), "byte")
             )));
         }
 
@@ -117,8 +118,8 @@ pub(crate) fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>, Field
 
     if out.len() != expected {
         return Err(FieldglassError::Parse(format!(
-            "LZ4 block decoded to {} bytes, not the {expected} the container declares",
-            out.len()
+            "LZ4 block decoded to {counted_a}, not the {expected} the container declares",
+            counted_a = counted(out.len(), "byte")
         )));
     }
     Ok(out)
@@ -172,7 +173,8 @@ fn read_extended_length(input: &[u8], pos: &mut usize) -> Result<usize, Fieldgla
 
 fn truncated(what: &str, pos: usize, len: usize, total: usize) -> FieldglassError {
     FieldglassError::Parse(format!(
-        "LZ4 {what} of {len} bytes at offset {pos} runs past the {total}-byte block"
+        "LZ4 {what} of {counted_a} at offset {pos} runs past the {total}-byte block",
+        counted_a = counted(len, "byte")
     ))
 }
 
@@ -184,7 +186,8 @@ fn truncated_offset(pos: usize) -> FieldglassError {
 
 fn overflow(would_be: usize, expected: usize) -> FieldglassError {
     FieldglassError::Parse(format!(
-        "LZ4 block decodes to at least {would_be} bytes, past the {expected} the container declares"
+        "LZ4 block decodes to at least {counted_a}, past the {expected} the container declares",
+        counted_a = counted(would_be, "byte")
     ))
 }
 

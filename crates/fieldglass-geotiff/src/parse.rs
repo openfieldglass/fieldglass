@@ -5,6 +5,7 @@
 //! and in one batch the values of the tags this crate reads. A remote source
 //! therefore makes three requests per IFD and never one per tag.
 
+use fieldglass_core::error::counted;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -1050,7 +1051,8 @@ fn build_ifd<S: ByteSource + ?Sized>(
         let (start, len) = (offsets[i], in_use[i]);
         if start != 0 && len != 0 && inside(start, len, size).is_none() {
             return bad(format!(
-                "{kind} {i} is {len} bytes at offset {start}, past the end of the {size}-byte file"
+                "{kind} {i} is {counted_a} at offset {start}, past the end of the {size}-byte file",
+                counted_a = counted(len, "byte")
             ));
         }
     }
@@ -1494,7 +1496,9 @@ fn bogus_byte_count(image: &ImageShape, offset: u64, count: u64, size: u64) -> O
     }
     if offset <= size && count > size - offset {
         return Some(format!(
-            "{count} bytes at offset {offset} run past the end of the {size}-byte file"
+            "{counted_a} at offset {offset} {verb_a} the end of the {size}-byte file",
+            counted_a = counted(count, "byte"),
+            verb_a = if count == 1 { "runs past" } else { "run past" }
         ));
     }
     if image.photometric == Some(6) && image.planes == 1 {
@@ -1514,7 +1518,9 @@ fn bogus_byte_count(image: &ImageShape, offset: u64, count: u64, size: u64) -> O
     match need {
         None => Some("the image's rows overflow a 64-bit size".to_owned()),
         Some(need) if count < need => Some(format!(
-            "{count} bytes are fewer than the {need} the image's rows take"
+            "{counted_a} {verb_a} than the {need} the image's rows take",
+            counted_a = counted(count, "byte"),
+            verb_a = if count == 1 { "is fewer" } else { "are fewer" }
         )),
         Some(_) => None,
     }

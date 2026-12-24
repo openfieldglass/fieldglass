@@ -30,6 +30,7 @@ use super::shared::{self, SharedReads};
 use super::source::{Cursor, Fields, FileCursor, check_btree_v1_level, read_at, within_file};
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
 use crate::classic::NcType;
+use fieldglass_core::error::counted;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -699,8 +700,8 @@ fn check_compact(data: &[u8], shape: &[u64], elem: usize) -> Result<usize, Field
     let whole = byte_span(shape, elem)?;
     if data.len() < whole {
         return Err(FieldglassError::Parse(format!(
-            "compact dataset holds {} bytes, needs {whole}",
-            data.len()
+            "compact dataset holds {counted_a}, needs {whole}",
+            counted_a = counted(data.len(), "byte")
         )));
     }
     Ok(whole)
@@ -1050,8 +1051,8 @@ fn check_groups<S: ByteSource + ?Sized>(
             super::filter::check_stored_chunk_size(pipeline, mask, chunk_bytes, stored)?;
         } else if u64::from(g[0].size) != chunk_bytes as u64 {
             return Err(FieldglassError::Parse(format!(
-                "chunk stored as {} bytes, expected {chunk_bytes}",
-                g[0].size
+                "chunk stored as {counted_a}, expected {chunk_bytes}",
+                counted_a = counted(g[0].size, "byte")
             )));
         } else {
             // Read at its stored size too, so one past the end of the file is
@@ -1154,8 +1155,8 @@ fn assemble_chunked<S: ByteSource + ?Sized>(
                 // when it was kept.
                 if expanded.len() != chunk_bytes {
                     return Err(FieldglassError::Parse(format!(
-                        "chunk decoded to {} bytes, expected {chunk_bytes}",
-                        expanded.len()
+                        "chunk decoded to {counted_a}, expected {chunk_bytes}",
+                        counted_a = counted(expanded.len(), "byte")
                     )));
                 }
                 let expanded = std::sync::Arc::new(expanded);
@@ -1761,8 +1762,9 @@ fn collect_v2_btree_chunks<S: ByteSource + ?Sized>(
             }
             BTREE_V2_TYPE_CHUNK_UNFILTERED | BTREE_V2_TYPE_CHUNK_FILTERED => {
                 Err(FieldglassError::Parse(format!(
-                    "B-tree v2 type {t} chunk records are {size} bytes, which no rank-{rank} \
-                     record measures"
+                    "B-tree v2 type {t} chunk records are {counted_a}, which no rank-{rank} \
+                     record measures",
+                    counted_a = counted(size, "byte")
                 )))
             }
             other => Err(FieldglassError::Parse(format!(
@@ -1807,16 +1809,16 @@ fn collect_v2_btree_chunks<S: ByteSource + ?Sized>(
                 .filter(|&w| (1..=8).contains(&w))
                 .ok_or_else(|| {
                     FieldglassError::Parse(format!(
-                        "filtered v2 B-tree chunk record is {} bytes, too small for rank {rank}",
-                        record.len()
+                        "filtered v2 B-tree chunk record is {counted_a}, too small for rank {rank}",
+                        counted_a = counted(record.len(), "byte")
                     ))
                 })?
         } else {
             if record.len() != o + scaled_bytes {
                 return Err(FieldglassError::Parse(format!(
-                    "unfiltered v2 B-tree chunk record is {} bytes, expected {}",
-                    record.len(),
-                    o + scaled_bytes
+                    "unfiltered v2 B-tree chunk record is {counted_a}, expected {}",
+                    o + scaled_bytes,
+                    counted_a = counted(record.len(), "byte")
                 )));
             }
             0

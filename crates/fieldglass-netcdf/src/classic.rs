@@ -17,6 +17,7 @@
 //! with one exception: the records of a file's only record variable are not
 //! padded. Where each variable's data lies is the `layout` kernel's to say.
 
+use fieldglass_core::error::counted;
 use fieldglass_core::quoted;
 use std::ops::Range;
 
@@ -693,19 +694,21 @@ fn variable_layout(
         && !layout::slabs_within(var.begin, stride, records, len, size)
     {
         return Err(FieldglassError::Parse(format!(
-            "variable {}: {records} slab(s) of {len} bytes from offset {} at stride \
+            "variable {}: {records} slab(s) of {counted_a} from offset {} at stride \
              {stride} exceeds source size {size}",
             quoted(&var.name),
-            var.begin
+            var.begin,
+            counted_a = counted(len, "byte")
         )));
     }
     let ranges = layout::slab_ranges(var.begin, stride, records, len)
         .ok_or_else(|| {
             FieldglassError::Parse(format!(
                 "variable {} has a slab whose end overflows u64 \
-                 ({records} slab(s) of {len} bytes from {} at stride {stride})",
+                 ({records} slab(s) of {counted_a} from {} at stride {stride})",
                 quoted(&var.name),
-                var.begin
+                var.begin,
+                counted_a = counted(len, "byte")
             ))
         })?
         // `(u64, u64)` and `ByteRange` have one size and alignment, so this
@@ -1216,10 +1219,10 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
         // `n as u64` cannot wrap: `usize` is at most 64 bits wide.
         if n as u64 > self.cursor.remaining() {
             return Err(FieldglassError::Parse(format!(
-                "truncated NetCDF header: needed {} bytes at offset {}, only {} remain",
-                n,
+                "truncated NetCDF header: needed {counted_a} at offset {}, only {} remain",
                 self.pos(),
-                self.cursor.remaining()
+                self.cursor.remaining(),
+                counted_a = counted(n, "byte")
             )));
         }
         // Checked before the read, so a header past the cap costs nothing to
