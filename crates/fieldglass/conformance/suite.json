@@ -72476,6 +72476,27 @@
           "title": "An IFD entry's value lies inside the file and has a type that can hold what its tag means"
         },
         {
+          "id": "tiff.ifd.required-fields",
+          "references": [
+            {
+              "edition": "TIFF Revision 6.0, Final, June 3, 1992",
+              "label": "TIFF 6.0 Section 7, Notes on Required Fields",
+              "url": "https://download.osgeo.org/libtiff/doc/TIFF6.pdf#page=27"
+            },
+            {
+              "edition": "TIFF Revision 6.0, Final, June 3, 1992",
+              "label": "TIFF 6.0 Section 8, Baseline Field Reference Guide",
+              "url": "https://download.osgeo.org/libtiff/doc/TIFF6.pdf#page=28"
+            },
+            {
+              "edition": "TIFF Revision 6.0, Final, June 3, 1992",
+              "label": "TIFF 6.0 Section 15, Tiled Images",
+              "url": "https://download.osgeo.org/libtiff/doc/TIFF6.pdf#page=67"
+            }
+          ],
+          "title": "An IFD holds the fields that give its image's size and strips or tiles, each field that shapes the image has as many values as TIFF gives it, each in range, and every strip or tile lies inside the file"
+        },
+        {
           "id": "tiff.ifd.tag-order",
           "references": [
             {
