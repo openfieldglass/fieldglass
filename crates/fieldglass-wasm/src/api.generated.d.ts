@@ -1622,7 +1622,10 @@ export interface GroupValue {
    * type Code Table 4.5 states in pascals (a mixed-layer parcel's
    * departure level, type 18, an isobaric surface, 100, and a
    * pressure difference from the ground, 108), and GRIB1's level as
-   * eccodes' `level` reads it, a layer's first octet. `None`
+   * eccodes' `level` reads it, a layer's first octet, in hectopascals
+   * on a level Code Table 3 states in pascals or kilopascals at the
+   * message's center (for example type 210 from ECMWF, or 101).
+   * `None`
    * for a reference time, a forecast whose end is not a whole number
    * of seconds from the reference time (a step in months), and a
    * level with no value.
@@ -2575,9 +2578,12 @@ export interface MessageGroup {
    * Table 4.5 states in pascals (a mixed-layer parcel's departure
    * level, type 18, an isobaric surface, 100, and a pressure
    * difference from the ground, 108), its `(Pa)` reads `(hPa)`, so
-   * `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`. Every
-   * other level type is `level_type` unchanged. `None` exactly when
-   * `level_type` is.
+   * `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`, and for
+   * a GRIB1 level Code Table 3 states in pascals or kilopascals at
+   * the message's center (for example an isobaric surface in Pa,
+   * type 210 from ECMWF, or a layer between two isobaric levels in
+   * kPa, 101) its `(Pa)` or `(kPa)` does. Every other level type is `level_type`
+   * unchanged. `None` exactly when `level_type` is.
    */
   displayLevelType: string | null;
   /**
@@ -3011,9 +3017,14 @@ export interface MessageInfo {
    * a pressure difference of 18000 Pa, and `"0.07"` for 7 Pa, written
    * out from the message's codes as `level` is, with no binary
    * rounding. Such a surface with no value is named, as in `level`,
-   * with the unit in its name in hectopascals. Every other level is
-   * `level` unchanged, a GRIB1 one included, since GRIB1 states
-   * pressure in hectopascals. `None` exactly when `level` is.
+   * with the unit in its name in hectopascals. A GRIB1 level that
+   * Code Table 3 states in pascals or kilopascals at the message's
+   * center reads in hectopascals too (#2354), each surface of a
+   * layer converted. For example an isobaric surface in pascals
+   * (type 210 from ECMWF) reads `"0.5"` for 50 Pa, and a layer
+   * between two isobaric levels in kilopascals (type 101) reads
+   * `"500 – 1000"` for 50 to 100 kPa. Every other level is `level`
+   * unchanged. `None` exactly when `level` is.
    *
    * Added in 0.7.0, after `MessageInfo` shipped, and a host passes a
    * `MessageInfo` back to `verifyMessage`: so the key may be absent on
@@ -3026,9 +3037,12 @@ export interface MessageInfo {
    * `level_type` in the unit
    * `display_level` states (#2328): for the
    * three GRIB2 types stated in pascals, its `(Pa)` reads `(hPa)`, so
-   * `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`. Every
-   * other level type is `level_type` unchanged. `None` exactly when
-   * `level_type` is.
+   * `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`, and for
+   * a GRIB1 level Code Table 3 states in pascals or kilopascals at
+   * the message's center its `(Pa)` or `(kPa)` does, so `"(kPa) Layer between two isobaric levels"` is
+   * `"(hPa) Layer between two isobaric levels"`. Every other level
+   * type is `level_type` unchanged. `None` exactly when `level_type`
+   * is.
    *
    * Added in 0.7.0, as `display_level`.
    */
