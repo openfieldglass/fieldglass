@@ -404,7 +404,7 @@ pub(crate) fn refused<S: fieldglass_core::bytes::ByteSource + ?Sized>(
     let rule = e
         .rule()
         .unwrap_or_else(|| section_default(location.section.unwrap_or(0)));
-    let message = e.kind().to_string();
+    let message = e.finding_message();
     let length = location
         .byte_offset
         .and_then(|at| span(rule, location.section, at, source));

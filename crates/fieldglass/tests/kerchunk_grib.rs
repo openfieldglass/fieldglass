@@ -971,3 +971,32 @@ fn a_refusal_in_a_chunk_places_nothing_in_a_grib_message() {
         }
     }
 }
+
+/// A GRIB2 chunk's refusal is a Zarr finding whose message is the GRIB
+/// reader's words and where in the chunk they are, since a Zarr location
+/// names no GRIB message or section; not the `parse error: ` its error's
+/// text opens with, nor the message's offset in the chunk (#2408). With
+/// `fetchplan`, whose objects say where they read a chunk from.
+#[cfg(all(feature = "grib2", feature = "fetchplan"))]
+#[test]
+fn a_refused_chunks_finding_says_the_readers_words_and_where_in_the_chunk() {
+    let doc = document(&REGULAR);
+    let mut cut = REGULAR.grib.to_vec();
+    let end = cut.len() - 4;
+    cut[end] = b'8';
+    let session = open_with(&doc, &cut).expect("the store opens");
+    let err = read(&session, "t2m").expect_err("the read is refused");
+    let refused = fieldglass::Finding::refused(&err).expect("a rule");
+    assert_eq!(refused.rule(), "grib2.message.end-marker");
+    let said = format!(
+        "the message is missing its trailing 7777 marker (at section 8, byte {end} of the \
+         GRIB message in chunk \"t2m/0.0\", read from byte 0 of \"{}\")",
+        doc["templates"]["u"].as_str().expect("a template `u`")
+    );
+    assert_eq!(refused.message(), said);
+    assert_eq!(refused.location().variable.as_deref(), Some("t2m"));
+    assert_eq!(
+        err.message(),
+        format!("parse error: {said} (at variable \"t2m\")")
+    );
+}

@@ -236,9 +236,21 @@ pub(crate) fn read_as_group(key: &str, node_type: Option<&Value>) -> Finding {
     .with_expected("array or group")
     .with_used("group");
     if let Some(t) = node_type {
-        finding = finding.with_found(t.to_string());
+        finding = finding.with_found(bare(t));
     }
     finding
+}
+
+/// A JSON value as a finding's `found` gives it (#2408): a string without
+/// its quotes, a number, `true`, `false` or `null` as JSON writes it, and a
+/// list or an object, which holds no one value, by its kind.
+pub(crate) fn bare(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Array(_) => "a list".to_string(),
+        Value::Object(_) => "an object".to_string(),
+        scalar => scalar.to_string(),
+    }
 }
 
 /// The finding for a document under `key` that states no `zarr_format`, read
@@ -262,6 +274,34 @@ pub(crate) fn no_zarr_format(key: &str, edition: u8) -> Finding {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A node type's `found` is the value bare: a string without its JSON
+    /// quotes, a number as JSON gives it, and the kind only of a list or an
+    /// object, which hold no one value (#2408). The message still quotes
+    /// what the document states.
+    #[test]
+    fn a_node_types_found_is_its_value_bare() {
+        let found = |t: Option<Value>| read_as_group("a/zarr.json", t.as_ref());
+        let cases = [
+            (Some(serde_json::json!("table")), Some("table")),
+            (Some(serde_json::json!(5)), Some("5")),
+            (Some(serde_json::json!(false)), Some("false")),
+            (Some(serde_json::json!(null)), Some("null")),
+            (Some(serde_json::json!(["array"])), Some("a list")),
+            (Some(serde_json::json!({"a": 1})), Some("an object")),
+            (None, None),
+        ];
+        for (stated, bare) in cases {
+            let f = found(stated.clone());
+            assert_eq!(f.found(), bare, "{stated:?}");
+            assert_eq!(f.expected(), Some("array or group"));
+            assert_eq!(f.used(), Some("group"));
+        }
+        assert_eq!(
+            found(Some(serde_json::json!("table"))).message(),
+            "\"a/zarr.json\" states node_type \"table\"; read as a group"
+        );
+    }
 
     /// Ids are unique, lowercase and start with the format; every rule cites
     /// a document, with an edition and an https link.

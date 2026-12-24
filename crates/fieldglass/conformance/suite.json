@@ -54035,7 +54035,7 @@
           "action": "repaired",
           "byteLength": null,
           "expected": "array or group",
-          "found": "\"Array\"",
+          "found": "Array",
           "location": {
             "byteOffset": null,
             "fieldInMessage": null,
@@ -71652,7 +71652,7 @@
             "template": null,
             "variable": null
           },
-          "message": "parse error: message at offset 191: expected PDS (section 4), got section 9",
+          "message": "expected PDS (section 4), got section 9",
           "object": null,
           "rule": "grib2.section.order",
           "severity": "fatal",
@@ -71713,7 +71713,7 @@
             "template": null,
             "variable": null
           },
-          "message": "parse error: message at offset 191 claims length 10000 but only 382 bytes remain; its end could not be found, so the scan searched on from byte 192 for the next `GRIB` and resumed at byte 382",
+          "message": "the message claims length 10000 but only 382 bytes remain; its end could not be found, so the scan searched on from byte 192 for the next `GRIB` and resumed at byte 382",
           "object": null,
           "rule": "grib2.message.length",
           "severity": "fatal",
@@ -71774,7 +71774,7 @@
             "template": "5.0",
             "variable": null
           },
-          "message": "parse error: DS holds 248 values but 372 are required",
+          "message": "DS holds 248 values but 372 are required",
           "object": null,
           "rule": "grib2.data.values",
           "severity": "fatal",
@@ -71835,7 +71835,7 @@
             "template": null,
             "variable": null
           },
-          "message": "parse error: grid dimensions 10000×10000 = 100000000 points exceeds cap of 67108864",
+          "message": "grid dimensions 10000×10000 = 100000000 points exceeds cap of 67108864",
           "object": null,
           "rule": "fieldglass.grib2.point-limit",
           "severity": "fatal",

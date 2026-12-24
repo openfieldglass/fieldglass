@@ -731,7 +731,7 @@ fn a_message_with_no_room_for_section_1s_header_is_refused_at_its_length() {
             };
             assert_eq!(
                 f.message(),
-                format!("parse error: message at offset 0 declares length {len}, {room}")
+                format!("the message declares length {len}, {room}")
             );
         } else {
             assert_eq!(f.rule().id(), "grib2.section.length", "{len}: {f:#?}");

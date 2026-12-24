@@ -195,6 +195,12 @@ pub enum FieldglassError {
     },
 }
 
+/// The format names a reader puts before its words in a
+/// [`FieldglassError::Parse`] text, which a finding leaves out
+/// ([`FieldglassError::finding_message`]): `fieldglass-geotiff`'s, the one
+/// reader whose texts name their format.
+const FORMAT_LEADS: &[&str] = &["GeoTIFF: ", "TIFF: "];
+
 /// ` (at …)` for a [`FieldglassError::Located`] text, or nothing when no
 /// place is known.
 fn place_suffix(location: &FieldglassErrorLocation) -> String {
@@ -543,6 +549,28 @@ impl FieldglassError {
         match self {
             Self::Located { error, .. } => error.kind(),
             other => other,
+        }
+    }
+
+    /// What a finding of this refusal says (ADR-0022 decision 5, #2408):
+    /// the reader's own words, without the place a
+    /// [`Located`](Self::Located) adds, which the finding carries as its
+    /// location. A [`Parse`](Self::Parse) error's words are its own, without
+    /// the `parse error: ` its text opens with and without the format a
+    /// reader names before them (`TIFF: `, `GeoTIFF: `), which the finding's
+    /// rule names. Any other kind gives its whole text: an invalid magic's
+    /// says what was expected and what was found.
+    ///
+    /// The error's own text is unchanged: this is only the finding's.
+    #[must_use]
+    pub fn finding_message(&self) -> String {
+        match self.kind() {
+            Self::Parse(said) => FORMAT_LEADS
+                .iter()
+                .find_map(|lead| said.strip_prefix(lead))
+                .unwrap_or(said)
+                .to_string(),
+            other => other.to_string(),
         }
     }
 
@@ -953,21 +981,27 @@ impl Finding {
         self
     }
 
-    /// This finding, with the value the file has.
+    /// This finding, with the value the file has, bare: a string without
+    /// its quotes, a number in digits and its unit when it has one. A short
+    /// phrase for what is there (`a list`, `missing`) only where no one
+    /// value is (#2408).
     #[must_use]
     pub fn with_found(mut self, found: impl Into<String>) -> Self {
         self.found = Some(found.into());
         self
     }
 
-    /// This finding, with what the rule allows.
+    /// This finding, with what the rule allows, bare as
+    /// [`with_found`](Self::with_found) says: the one value, or a short
+    /// phrase when the rule allows more than one (`array or group`).
     #[must_use]
     pub fn with_expected(mut self, expected: impl Into<String>) -> Self {
         self.expected = Some(expected.into());
         self
     }
 
-    /// This finding, with what the reader read in place of the file's value.
+    /// This finding, with what the reader read in place of the file's value,
+    /// bare as [`with_found`](Self::with_found) says.
     #[must_use]
     pub fn with_used(mut self, used: impl Into<String>) -> Self {
         self.used = Some(used.into());
@@ -1146,6 +1180,35 @@ mod tests {
 
     static OUTER: Rule = Rule::new("test.outer", "The outer rule", &[]);
     static INNER: Rule = Rule::new("test.inner", "The inner rule", &[]);
+
+    /// A finding's message is the reader's words: no place, no
+    /// `parse error: `, no format named before them; the error's own text
+    /// keeps all three (#2408).
+    #[test]
+    fn a_findings_message_is_the_readers_words_alone() {
+        let place = FieldglassErrorLocation::message(0).at_offset(8);
+        for (said, words) in [
+            ("bad", "bad"),
+            ("TIFF: bad", "bad"),
+            ("GeoTIFF: bad", "bad"),
+            ("TIFF: mask: bad", "mask: bad"),
+            ("a TIFF: bad", "a TIFF: bad"),
+        ] {
+            let e = FieldglassError::Parse(said.into())
+                .at(place.clone())
+                .citing(&OUTER);
+            assert_eq!(e.finding_message(), words);
+            assert_eq!(
+                e.to_string(),
+                format!("parse error: {said} (at message 0, byte 8)")
+            );
+        }
+        let magic = FieldglassError::invalid_magic("GRIB", b"GRIM").at(place);
+        assert_eq!(
+            magic.finding_message(),
+            "invalid magic bytes: expected GRIB, found GRIM"
+        );
+    }
 
     #[test]
     fn an_error_carries_the_rule_its_check_names() {

@@ -586,7 +586,8 @@ fn kind_of(value: &Value) -> &'static str {
 }
 
 /// The finding for attributes under `key` that are `value`, not an object,
-/// and were not read (#1970, #2338).
+/// and were not read (#1970, #2338). Its `found` is the value bare, or its
+/// kind when it is a list (#2408).
 fn attributes_unread(found: &mut Found, key: &str, value: Option<&Value>) {
     let kind = value.map_or("absent", kind_of);
     found.push(
@@ -599,7 +600,7 @@ fn attributes_unread(found: &mut Found, key: &str, value: Option<&Value>) {
                 quoted(key)
             ),
         )
-        .with_found(kind)
+        .with_found(value.map_or_else(|| kind.to_string(), crate::rules::bare))
         .with_expected("an object"),
     );
 }
@@ -2130,10 +2131,8 @@ mod tests {
             ]
         );
         let f = store.findings();
-        assert_eq!(
-            (f[0].found(), f[0].used()),
-            (Some("\"Array\""), Some("group"))
-        );
+        // The value bare, a JSON string without its quotes (#2408).
+        assert_eq!((f[0].found(), f[0].used()), (Some("Array"), Some("group")));
         assert_eq!(f[1].found(), None);
         // Neither holds an array's keys, so nothing is left out.
         assert!(store.left_out().is_empty());
@@ -2243,7 +2242,39 @@ mod tests {
                 ("zarr.attributes.object", "ignored", "v/.zattrs".into()),
             ]
         );
+        // Each `found` is the value bare where there is one, and its kind
+        // only where no one value is (#2408).
+        assert_eq!(v2.findings()[0].found(), Some("7"));
         assert_eq!(v2.findings()[1].found(), Some("null"));
+
+        let group = |attributes: &str| {
+            format!(r#"{{"zarr_format": 3, "node_type": "group", "attributes": {attributes}}}"#)
+        };
+        let scalars = open_with(&[
+            ("zarr.json", group("{}").as_str()),
+            ("s/zarr.json", group(r#""units""#).as_str()),
+            ("t/zarr.json", group("true").as_str()),
+            ("u/zarr.json", group("2.5").as_str()),
+            ("v/zarr.json", group(r#"{"a": 1}"#).as_str()),
+        ]);
+        let shown: Vec<_> = scalars
+            .findings()
+            .iter()
+            .map(|f| {
+                (
+                    f.object().map(str::to_string),
+                    f.found().map(str::to_string),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (Some("s/zarr.json".into()), Some("units".into())),
+                (Some("t/zarr.json".into()), Some("true".into())),
+                (Some("u/zarr.json".into()), Some("2.5".into())),
+            ]
+        );
     }
 
     /// `unread_attribute_names` is `Some` exactly when `attributes_not_read`
