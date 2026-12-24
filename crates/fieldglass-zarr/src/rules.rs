@@ -163,6 +163,11 @@ pub(crate) fn finding(
 /// The findings a walk kept: at most [`FINDINGS_PER_RULE`] of each rule, in
 /// the order they were met, and a count of the rest (ADR-0022). None of
 /// them is a refusal, so one cap per rule covers them.
+///
+/// This caps as findings arrive rather than collecting them all for
+/// [`fieldglass_core::capped`], which takes the whole list: a crafted store
+/// with a repair on every one of thousands of nodes would hold every
+/// finding until the end, and the perf gate counts allocations.
 #[derive(Debug, Default)]
 pub(crate) struct Found {
     kept: Vec<Finding>,
