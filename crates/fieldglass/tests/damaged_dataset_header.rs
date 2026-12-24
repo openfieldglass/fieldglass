@@ -14,6 +14,8 @@
 //! the damaged one is named. netCDF-C fails the whole file on all of them
 //! ("NetCDF: HDF error"), as Fieldglass did before #2331 for a dataset.
 
+#![cfg(feature = "netcdf")]
+
 use fieldglass::{LeftOutCause, Session};
 
 const EARLIEST: &[u8] =
