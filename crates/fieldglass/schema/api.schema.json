@@ -1445,7 +1445,7 @@
           "description": "How bad it is. A finding [`Session::findings`](crate::Session::findings)\nreturns has the severity its [`action`](Self::action) implies\n([`ReaderAction::severity`])."
         },
         "unlisted": {
-          "description": "How many more findings of this rule and kind the reader found in the\nfile and did not list, past the most it lists. A rule's refusals and\nits other findings are capped apart, so a refusal is never lost behind\nrepairs. 0 but on the last finding listed of a rule and kind that had\nmore.",
+          "description": "How many more findings of this rule and kind the reader found in the\nfile and did not list, past the most it lists. A rule's refusals and\nits other findings are capped apart, so a refusal is never lost behind\nrepairs. It is on the last finding listed of a rule and kind that had\nmore, and 0 on the rest. A GeoTIFF's counts go by action: each is on the\nlast listed finding of that rule and action, or of the rule when none\nwith that action is listed.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"

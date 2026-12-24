@@ -517,10 +517,13 @@ impl Tiff {
         self.problems.dropped(rule)
     }
 
-    /// [`problems_not_kept`](Self::problems_not_kept) of one kind: refusals
-    /// of `rule`, or its other problems, which are capped apart.
-    pub(crate) fn not_kept_of(&self, rule: &Rule, refusal: bool) -> u64 {
-        self.problems.dropped_of(rule, refusal)
+    /// [`problems_not_kept`](Self::problems_not_kept), for each action that
+    /// has any.
+    pub(crate) fn not_kept_by_action<'a>(
+        &'a self,
+        rule: &'a Rule,
+    ) -> impl Iterator<Item = (Action, u64)> + 'a {
+        self.problems.dropped_by_action(rule)
     }
 
     /// Whether the file's headers all come before its data, the layout a

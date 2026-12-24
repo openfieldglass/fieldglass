@@ -147,15 +147,18 @@ impl fmt::Display for Problem {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Kept {
     pub(crate) problems: Vec<Problem>,
-    /// Each rule's problems so far, kept or not, by the rule's address and
-    /// whether a refusal, which is capped apart.
-    counts: Vec<(&'static Rule, bool, u64)>,
+    /// How many of each rule's problems are in `problems`, by the rule's
+    /// address and whether a refusal, which is capped apart.
+    held: Vec<(&'static Rule, bool, usize)>,
+    /// Problems found and not kept, by the rule's address and the action.
+    dropped: Vec<(&'static Rule, Action, u64)>,
 }
 
 impl Kept {
     /// Keep the problem `build` makes, if `rule` has room for one the reader
-    /// meets with `action`; count it either way. The problem that ended the
-    /// chain is kept whether or not there is room.
+    /// meets with `action`; count it if not. The problem that ended the chain
+    /// is kept whether or not there is room, and the one it replaces is
+    /// counted instead, under its own action.
     pub(crate) fn offer(
         &mut self,
         rule: &'static Rule,
@@ -164,51 +167,60 @@ impl Kept {
     ) {
         let refusal = is_refusal(action);
         let i = match self
-            .counts
+            .held
             .iter()
             .position(|(r, f, _)| std::ptr::eq(*r, rule) && *f == refusal)
         {
             Some(i) => i,
             None => {
-                self.counts.push((rule, refusal, 0));
-                self.counts.len() - 1
+                self.held.push((rule, refusal, 0));
+                self.held.len() - 1
             }
         };
-        self.counts[i].2 += 1;
-        if self.counts[i].2 > fieldglass_core::FINDINGS_PER_RULE as u64 {
-            if action != Action::ChainEnded {
-                return;
-            }
+        if self.held[i].2 < fieldglass_core::FINDINGS_PER_RULE {
+            self.held[i].2 += 1;
+        } else if action != Action::ChainEnded {
+            self.count_dropped(rule, action);
+            return;
+        } else if let Some(at) = self
+            .problems
+            .iter()
+            .rposition(|p| std::ptr::eq(p.rule, rule) && is_refusal(p.action) == refusal)
+        {
             // Once a file at most, and a host must hear of it: it takes the
             // place of the last one kept of its rule and kind.
-            if let Some(at) = self
-                .problems
-                .iter()
-                .rposition(|p| std::ptr::eq(p.rule, rule) && is_refusal(p.action) == refusal)
-            {
-                self.problems.remove(at);
-            }
+            let replaced = self.problems.remove(at);
+            self.count_dropped(rule, replaced.action);
         }
         self.problems.push(build());
     }
 
-    /// How many problems of `rule` were found and not kept, of both kinds.
-    pub(crate) fn dropped(&self, rule: &Rule) -> u64 {
-        [false, true]
-            .into_iter()
-            .map(|refusal| self.dropped_of(rule, refusal))
-            .sum()
+    fn count_dropped(&mut self, rule: &'static Rule, action: Action) {
+        match self
+            .dropped
+            .iter_mut()
+            .find(|(r, a, _)| std::ptr::eq(*r, rule) && *a == action)
+        {
+            Some((.., n)) => *n += 1,
+            None => self.dropped.push((rule, action, 1)),
+        }
     }
 
-    /// How many refusals of `rule`, or how many of its other problems, were
-    /// found and not kept.
-    pub(crate) fn dropped_of(&self, rule: &Rule, refusal: bool) -> u64 {
-        self.counts
+    /// How many problems of `rule` were found and not kept.
+    pub(crate) fn dropped(&self, rule: &Rule) -> u64 {
+        self.dropped_by_action(rule).map(|(_, n)| n).sum()
+    }
+
+    /// How many problems of `rule` were found and not kept, for each action
+    /// that has any.
+    pub(crate) fn dropped_by_action<'a>(
+        &'a self,
+        rule: &'a Rule,
+    ) -> impl Iterator<Item = (Action, u64)> + 'a {
+        self.dropped
             .iter()
-            .find(|(r, f, _)| std::ptr::eq(*r, rule) && *f == refusal)
-            .map_or(0, |(.., n)| {
-                n.saturating_sub(fieldglass_core::FINDINGS_PER_RULE as u64)
-            })
+            .filter(move |(r, ..)| std::ptr::eq(*r, rule))
+            .map(|&(_, action, n)| (action, n))
     }
 }
 
@@ -373,8 +385,9 @@ pub(crate) static IFD_CHAIN: Rule = Rule::new(
 );
 
 /// A tag an image needs that is missing, a tag read that holds the wrong number
-/// of values or a value out of range, or a block outside the file: refused at
-/// the first IFD, and [`Action::ChainEnded`] at a later one (#2391).
+/// of values or a value out of range, or a block outside the file.
+/// [`Action::TagIgnored`] where the image can be read without the tag, else the
+/// refusal of the first IFD or [`Action::ChainEnded`] at a later one (#2391).
 pub(crate) static REQUIRED_FIELDS: Rule = Rule::new(
     "tiff.ifd.required-fields",
     "An IFD holds every tag its image needs, each tag it reads has the number \

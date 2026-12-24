@@ -320,6 +320,7 @@ the check that raised it, and `Problem::finding` builds core's `Finding`.
 | check | rule | `Action` | reader action |
 | --- | --- | --- | --- |
 | a value past the end of the file, or of a type that can't hold its tag | `tiff.ifd.entry-value` (TIFF 6.0 Section 2, IFD Entry) | `TagIgnored` | `ignored` |
+| a wrong number of values, or a value out of range, in a tag the image can do without | `tiff.ifd.required-fields` (TIFF 6.0 Sections 7, 8 and 15) | `TagIgnored` | `ignored` |
 | a second entry for a tag | `tiff.ifd.duplicate-tag` (TIFF 6.0 Section 2, IFD Entry) | `TagIgnored` | `ignored` |
 | entries out of ascending tag order | `tiff.ifd.tag-order` (TIFF 6.0 Section 2; GeoTIFF 1.1 Requirement 1.5) | `ReadAsWritten` | `read_as_written` |
 | a predictor on blocks no predictor applies to | `tiff.predictor` (TIFF 6.0 Section 14) | `TagIgnored` | `ignored` |
@@ -336,7 +337,8 @@ the check that raised it, and `Problem::finding` builds core's `Finding`.
 A fault that leaves an IFD unreadable ends the chain before it (`ChainEnded`,
 `ignored`), and at the first IFD leaves no image to read, so the file is
 refused, with a `fatal` `Finding::refused` (#2376). Both cite the rule the
-fault breaks (#2391):
+fault breaks (#2391). A tag the image can do without cites the same rule for
+the same fault and is only ignored (#2407):
 
 | fault | rule |
 | --- | --- |
@@ -347,7 +349,9 @@ fault breaks (#2391):
 | byte counts missing or too few, or one judged wrong, and none can be computed | `tiff.ifd.byte-counts` |
 
 The problem that ended a chain is kept even when its rule already holds as many
-problems as the reader keeps. No other GeoTIFF
+problems as the reader keeps, in place of the last one. What is not kept is
+counted by rule and action, and each count goes on the last listed finding of
+that rule and action, so a dropped repair is not counted on the chain's end. No other GeoTIFF
 refusal cites a rule yet. A header that is not TIFF's, the read budget, too
 many blocks, a block that does not decode, a GeoKey directory that does not
 parse and a CRS the crate can't place break no rule this table lists: each
@@ -367,7 +371,9 @@ with that field's length on a chain's end. That field is the next-IFD offset
 of the last IFD read, or, for the first IFD, the header's first-IFD offset
 (byte 4, or 8 in BigTIFF) in no message. Any other is a fault of the IFD
 itself and is at that IFD, under its own index, which on a chain's end is one
-past the last IFD read. The tag is the `object`, and `found` and
+past the last IFD read.
+
+The tag is the `object`, and `found` and
 `used` are filled where the check knows them (a predictor of 2 read as 1, a
 FillOrder of 3 read as 1, a byte count of 0 and the count computed in its place).
 

@@ -9,10 +9,12 @@
 mod common;
 
 use common::*;
+use fieldglass_core::ReaderAction;
+use fieldglass_core::array::ArraySource;
 use fieldglass_core::testing::CutOff;
 use fieldglass_geotiff::{
-    Action, Block, ByteRange, ByteSource, FieldglassError, FieldglassErrorLocation, Tiff,
-    ValueLocation,
+    Action, Block, ByteRange, ByteSource, FieldglassError, FieldglassErrorLocation, GeoTiffArrays,
+    Tiff, ValueLocation,
 };
 
 fn refusal(bytes: &[u8]) -> String {
@@ -1869,4 +1871,101 @@ fn the_reader_keeps_a_hundred_problems_of_a_rule_and_counts_the_rest() {
     let at = read(&past_end_entries(cap as u16));
     assert_eq!(at.problems().len(), cap);
     assert_eq!(at.problems_not_kept(rule), 0);
+}
+
+/// A count or range fault in a tag the image can do without breaks the same
+/// rule as in one it needs (ADR-0022 decision 8); only what the reader does
+/// differs. A wrong type is an entry-value fault either way.
+#[test]
+fn an_ignored_tag_cites_the_rule_of_its_fault() {
+    for (what, entry, rule) in [
+        ("two fill orders", e(266, SHORT, &[1, 1]), FIELDS),
+        ("a key past 16 bits", e(34735, LONG, &[70_000; 4]), FIELDS),
+        ("a fill order as a double", e(266, DOUBLE, &[0]), VALUE),
+        ("a pixel scale as text", text(33550, "1"), VALUE),
+    ] {
+        let mut entries = strip_image(CLASSIC_LE, 4, 2, 8);
+        entries.push(entry.clone());
+        let tiff = read(&build(CLASSIC_LE, &[entries]).bytes);
+        assert_eq!(
+            ruled(&tiff),
+            [(0, Some(entry.tag), Action::TagIgnored, rule)],
+            "{what}"
+        );
+    }
+}
+
+/// The findings of `bytes`, as (rule, reader action, unlisted) for those of
+/// `rule`.
+fn unlisted_of(bytes: Vec<u8>, rule: &str) -> Vec<(ReaderAction, u64)> {
+    let arrays = GeoTiffArrays::open(bytes).expect("opens");
+    arrays
+        .findings()
+        .iter()
+        .filter(|f| f.rule().id() == rule)
+        .map(|f| (f.action(), f.unlisted()))
+        .collect()
+}
+
+/// A problem the cap drops is counted on a finding of its own action: the
+/// chain's end takes the place of a computed byte count, and the count of
+/// those left out stays with the repairs.
+#[test]
+fn a_dropped_repair_is_counted_on_a_repair_not_on_the_chain_end() {
+    let spec = CLASSIC_LE;
+    let cap = fieldglass_core::FINDINGS_PER_RULE;
+    let uncounted = vec![
+        e(256, LONG, &[4]),
+        e(257, LONG, &[2]),
+        e(273, LONG, &[data(spec.big)]),
+    ];
+    // Old-style JPEG with no byte counts: none can be computed.
+    let mut bad = uncounted.clone();
+    bad.push(e(259, SHORT, &[6]));
+    for repaired in [cap - 1, cap, cap + 50] {
+        let mut ifds = vec![uncounted.clone(); repaired];
+        ifds.push(bad.clone());
+        let bytes = build(spec, &ifds).bytes;
+        let found = unlisted_of(bytes.clone(), COUNTS);
+        assert_eq!(found.len(), cap, "{repaired}");
+        let (end, repairs) = found.split_last().expect("findings");
+        assert_eq!(*end, (ReaderAction::Ignored, 0), "{repaired}");
+        let (last, rest) = repairs.split_last().expect("repairs");
+        let dropped = (repaired + 1 - cap) as u64;
+        assert_eq!(*last, (ReaderAction::Repaired, dropped), "{repaired}");
+        assert!(rest.iter().all(|f| *f == (ReaderAction::Repaired, 0)));
+        let tiff = read(&bytes);
+        let rule = tiff.problems()[0].rule();
+        assert_eq!(tiff.problems_not_kept(rule), dropped, "{repaired}");
+    }
+}
+
+/// With no finding of the dropped problem's action listed, its count is on the
+/// last of the rule, so it is not lost.
+#[test]
+fn a_dropped_problem_with_none_of_its_action_listed_is_still_counted() {
+    let cap = fieldglass_core::FINDINGS_PER_RULE;
+    let with_metadata = |xml: &str| {
+        let mut entries = strip_image(CLASSIC_LE, 4, 2, 8);
+        entries.push(text(42112, xml));
+        entries
+    };
+    // An unquoted attribute is repaired; XML that never closes is ignored.
+    let mut ifds = vec![with_metadata("<GDALMetadata><Item name=a>1</Item></GDALMetadata>"); cap];
+    ifds.push(with_metadata("<GDALMetadata><Item>"));
+    let found = unlisted_of(build(CLASSIC_LE, &ifds).bytes, "gdal.tiff.metadata");
+    assert_eq!(found.len(), cap);
+    assert!(found.iter().all(|f| f.0 == ReaderAction::Repaired));
+    assert_eq!(found[cap - 1].1, 1);
+
+    // With one of each action listed, each count goes to its own.
+    let repaired = ifds[0].clone();
+    let ignored = ifds[cap].clone();
+    let mut both = vec![ignored.clone()];
+    both.extend(vec![repaired; cap]);
+    both.extend([ignored.clone(), ignored]);
+    let found = unlisted_of(build(CLASSIC_LE, &both).bytes, "gdal.tiff.metadata");
+    assert_eq!(found.len(), cap);
+    assert_eq!(found[0], (ReaderAction::Ignored, 2));
+    assert_eq!(found[cap - 1], (ReaderAction::Repaired, 1));
 }

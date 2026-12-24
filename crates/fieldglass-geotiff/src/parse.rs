@@ -892,13 +892,8 @@ impl<S: ByteSource + ?Sized> Values<'_, S> {
             {
                 Ok(None)
             }
-            Err(Fault::Bad(_, message)) => {
-                found.push(Found::new(
-                    tag,
-                    Action::TagIgnored,
-                    &problem::ENTRY_VALUE,
-                    message,
-                ));
+            Err(Fault::Bad(rule, message)) => {
+                found.push(Found::new(tag, Action::TagIgnored, rule, message));
                 Ok(None)
             }
             Err(source) => Err(source),

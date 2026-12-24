@@ -3331,7 +3331,9 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   the tests read them. `a_first_ifd_offset_past_the_end_is_at_the_header_field`,
   `a_next_ifd_offset_past_the_end_is_at_its_field` and the tests beside them
   (`crates/fieldglass-geotiff/tests/malformed.rs`) assert each location and
-  message.
+  message. `an_ignored_tag_cites_the_rule_of_its_fault` and
+  `a_dropped_repair_is_counted_on_a_repair_not_on_the_chain_end` there cover
+  the rule of an ignored tag and the count of a capped list.
 
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of

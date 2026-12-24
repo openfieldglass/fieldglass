@@ -647,29 +647,28 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
     /// [`Tiff::problems`](crate::Tiff::problems) as findings, each with the
     /// rule its check enforces, at most
     /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a rule's
-    /// refusals and as many of its other problems (ADR-0022), the last of
-    /// each counting the problems the reader did
-    /// not keep ([`Tiff::problems_not_kept`](crate::Tiff::problems_not_kept)).
+    /// refusals and as many of its other problems (ADR-0022). The problems the
+    /// reader did not keep
+    /// ([`Tiff::problems_not_kept`](crate::Tiff::problems_not_kept)) are
+    /// counted on the last finding of their rule with the same action, or on
+    /// the last of the rule when none has it.
     /// Built from the problems when asked; nothing is kept for them.
     fn findings(&self) -> Vec<fieldglass_core::Finding> {
-        let refused = fieldglass_core::ReaderAction::Refused;
         let mut out = fieldglass_core::listed(
             self.tiff.problems(),
             |p| (p.rule(), p.action().reader_action()),
             crate::Problem::finding,
         );
         for rule in crate::RULES {
-            for refusal in [false, true] {
-                let more = self.tiff.not_kept_of(rule, refusal);
-                if more == 0 {
-                    continue;
-                }
-                if let Some(last) = out
-                    .iter_mut()
-                    .rev()
-                    .find(|f| std::ptr::eq(f.rule(), *rule) && (f.action() == refused) == refusal)
-                {
-                    *last = last.clone().with_unlisted(last.unlisted() + more);
+            for (action, more) in self.tiff.not_kept_by_action(rule) {
+                let of_rule = |f: &fieldglass_core::Finding| std::ptr::eq(f.rule(), *rule);
+                let action = action.reader_action();
+                let at = out
+                    .iter()
+                    .rposition(|f| of_rule(f) && f.action() == action)
+                    .or_else(|| out.iter().rposition(of_rule));
+                if let Some(at) = at {
+                    out[at] = out[at].clone().with_unlisted(out[at].unlisted() + more);
                 }
             }
         }
