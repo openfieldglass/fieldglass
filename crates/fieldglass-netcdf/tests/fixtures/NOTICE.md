@@ -2309,3 +2309,50 @@ diverges from libhdf5 in both directions. The extension header's version at
 Fieldglass opens the file and leaves out the six that share through the
 table as unsupported, as it treats any version above the newest it reads
 (#1061).
+
+## A dataspace that disagrees with its dimensions (patched `hdf5_no_userblock_earliest.h5`)
+
+No file is committed for #2412. `crates/fieldglass/tests/dataspace_rank_and_dimensions.rs`
+patches `hdf5_no_userblock_earliest.h5` in the test, checking the old bytes
+first. The rank bytes of the version-1 dataspaces are at 825 (`v`), 1425
+(`y`), 6281 (`x`) and 6705 (`c`), and at 993, 1041, 1753, 1561, 1617, 1961,
+6417, 6473 and 6641 for the attributes. `x`'s current and maximum extent
+are the 8 bytes at 6288 and 6296.
+
+The oracle is h5py 3.16.0 (libhdf5 2.0.0), each case opened in its own
+process, and netCDF4-python 1.7.4 (netCDF-C 4.9.3) on the named cases:
+
+- `v`'s rank 0 or 1: h5py reads `v` as a scalar or as 4 values. netCDF-C
+  lists it as `()` or `('y',)`, taking the first entries of its
+  `DIMENSION_LIST`. Fieldglass lists `v` among the arrays no map is drawn
+  from, for its rank, with the note of a damaged `DIMENSION_LIST` (#1695):
+  the list has 2 axes and `v` has fewer.
+- `c`'s rank 1: h5py opens `c` as 6 values and refuses to read it, as its
+  chunks are rank 2. `c` has no `DIMENSION_LIST`. Fieldglass lists `c` among
+  the arrays no map is drawn from, and a read of it is refused with "chunk
+  rank 2 disagrees with dataset rank 1". With rank 0, h5py refuses `c`
+  ("number of dimensions cannot be zero") and netCDF-C fails the file.
+- `x` or `y` made scalar: h5py reads it as one value and names it a scale
+  of `v`. netCDF-C 4.9.3 aborts with heap corruption. Fieldglass lists the
+  scalar as a variable and keeps `v` on anonymous axes, 4 x 5, with the
+  note.
+- `x` made 5 x 5 (rank 2, flags 0, so the 24-byte message holds two
+  extents): h5py opens it as a 5 x 5 scale of `v`; netCDF-C fails the file.
+  Fieldglass lists `x` as a 5 x 5 variable and keeps `v` on anonymous axes.
+- `x`'s extent 3 or 7, its maximum the same: h5py reads `v` as 4 x 5.
+  netCDF-C lists `v` as 4 x 3, which its dataspace contradicts. Fieldglass
+  keeps `v` on anonymous axes, 4 x 5, with the note, and reads all 20
+  values. With an unlimited maximum and extent 7, `v` stays on `y` and `x`,
+  as netCDF allows a variable fewer records than its unlimited dimension.
+
+Over every rank 0 to 255 in all 13 dataspaces (3,315 files), each of `c`,
+`v`, `x` and `y` is named exactly once among the variables, the arrays left
+out and the arrays no map is drawn from, and no listed `v` on `y` and `x`
+has a length other than 4 x 5.
+
+`crates/fieldglass/tests/damaged_dataset_header.rs` and
+`damaged_dimension_list.rs` also patch the dimension scales for the note on
+`v` when one is left out for a damaged dataspace or datatype: `y`'s datatype
+at 1456 set to class 12, `x`'s rank at 6281 set to 3, and in
+`hdf5_null_dataspace_scale.h5` `x`'s datatype at 1456 set to class 12. h5py
+refuses the damaged scale and reads `v` in each.
