@@ -3244,6 +3244,12 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   note names why it was left out. The fixtures are in the napi
   characterization golden.
 
+- **#2377, a classic NetCDF open makes no more allocations than before
+  #2286.** Nothing to see by eye. The perf gate counts the allocations of
+  `netcdf-classic-{D,S,L}/open` against `docs/performance.md`, and
+  `crates/fieldglass/tests/classic_header_names_the_variable.rs` still pins
+  where the header errors point.
+
 ## Recording the outcome
 
 Note pass/fail per section in the release PR or issue, and keep the record in
