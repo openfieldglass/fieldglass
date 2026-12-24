@@ -90,8 +90,14 @@ const ASYNC_OPTIONS: &str = r#"
  * gives. A call whose own signal aborted first rejects with that signal's
  * reason. If a getter of yours, such as a signal's `aborted`, throws while
  * `abortCalls` runs, every call is still stopped, and then `abortCalls`
- * throws the first such error. The handle stays open, and a call made
+ * throws the first such error, the value itself. Once a call's own signal
+ * has aborted, the call rejects with that signal's reason even if the signal
+ * later reports that it has not. The handle stays open, and a call made
  * afterwards runs as usual.
+ *
+ * `attachGrid` changes the handle, so it throws with `code: "busy"` while a
+ * call made on the handle has not settled. Once those calls have settled it
+ * runs as usual.
  *
  * The exception: a value wasm-bindgen converts itself, before the method's
  * own code runs, may throw rather than reject, whatever the signal. Those are
@@ -255,8 +261,21 @@ impl Signal {
                                     false
                                 }
                             });
-                    let first = own.unwrap_or(&signal_in);
-                    let why = Reflect::get(first, &"reason".into()).unwrap_or_else(|e| {
+                    // A `reason` getter that throws: on the caller's own
+                    // signal the call rejects with what it threw, as on
+                    // Node; during `abortCalls` the error is kept for it to
+                    // throw, and the handle's reason stands (#2342).
+                    let why = match own {
+                        Some(own) => Reflect::get(own, &"reason".into()).or_else(|e| {
+                            if error.is_none() {
+                                return Ok(e);
+                            }
+                            keep(e);
+                            Reflect::get(&signal_in, &"reason".into())
+                        }),
+                        None => Reflect::get(&signal_in, &"reason".into()),
+                    }
+                    .unwrap_or_else(|e| {
                         keep(e);
                         JsValue::UNDEFINED
                     });
@@ -350,7 +369,7 @@ impl Handle {
     /// handle too, where it stops the calls made before `close()`, and with
     /// no call waiting it does nothing. If a getter of yours, such as a
     /// signal's `aborted`, throws while it runs, every call is still stopped,
-    /// and then it throws the first such error.
+    /// and then it throws the first such error, the value thrown.
     ///
     /// Here a call runs on the page's thread, so the calls it reaches are the
     /// ones still waiting for theirs. Call it before `free()`, or before the

@@ -625,7 +625,9 @@ export interface Handle {
    *  are passed over and named in the result's `skipped` (#2282). Throws,
    *  keeping nothing, when none matches a field, when they are not GRIB2, or
    *  when they hold one half twice, or one the session has, with other
-   *  values. The same file again changes nothing (#1987). */
+   *  values, and with `code: "busy"` while an `*Async` call that reads the
+   *  handle has not settled (#2329). The same file again changes nothing
+   *  (#1987). */
   attachGrid(bytes: Uint8Array): GridAttachment;
   /** {@link attachGrid} from the file at `path`, read by range (#1987): a
    *  file that holds no coordinates for this file is refused from its
@@ -876,8 +878,15 @@ export interface Handle {
  *  gives. A call whose own signal aborted first rejects with that signal's
  *  reason. If a getter of yours, such as a signal's `aborted`, throws while
  *  `abortCalls` runs, every call is still stopped, and then `abortCalls`
- *  throws the first such error. The handle stays open, and a call made
- *  afterwards runs as usual.
+ *  throws the first such error, the value itself. Once a call's own signal
+ *  has aborted, the call rejects with that signal's reason even if the
+ *  signal later reports that it has not. The handle stays open, and a call
+ *  made afterwards runs as usual.
+ *
+ *  `attachGrid` and `attachGridFile` change the handle, so they throw with
+ *  `code: "busy"` while a call made on it has not settled, or while a call
+ *  that was handed it as `fileB` still reads it. Once those calls have
+ *  settled they run as usual.
  *
  *  In the Node addon the work runs on a libuv pool thread. An abort while it
  *  waits or runs sets a flag that most of the work checks as it goes, a row,

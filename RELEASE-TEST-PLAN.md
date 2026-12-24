@@ -3153,8 +3153,17 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `extension/src/test/suite/commands.test.ts`, "Compare With… keeps the
   focus on Compare when the page gets the focus after it moved it" makes the
   late focus happen on purpose, through VS Code, and checks that a press on
-  the map or a control put away ends it; "Copy Image to Clipboard leaves the
-  focus on the control that had it" covers the copy.
+  the map or a control put away ends it; "Copy Image to Clipboard puts the
+  PNG on the clipboard and leaves the focus on the control that had it"
+  covers the copy.
+- **#2343, Copy Image to Clipboard tries once more when the focus comes
+  back.** VS Code taking the map's focus away for a moment as it shows it is
+  rare by hand and can't be made to happen on purpose. In
+  `extension/src/test/suite/commands.test.ts`, the "Copy Image …" tests run
+  the command against a stand-in clipboard and focus in the page: a write
+  refused as the focus goes and tried again once it is back, tried only
+  once more, not tried again after the wait ran out or for another error.
+  Section 35's Copy Image check covers the copy itself.
 
 - **#2290, an HDF5 file with a named datatype or shared messages opens.** No
   sample in this plan has a committed datatype or a shared message heap,
