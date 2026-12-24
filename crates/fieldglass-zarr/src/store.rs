@@ -1248,11 +1248,15 @@ impl Walk {
                      directories that are not arrays, so it is not being walked further"
                 )));
             }
+            // A key that ends in `/` is listed as a child of the directory
+            // it names, and is that directory again: an object, not one
+            // below it, so a key `/` is not walked into `/`, `//`, `///` and
+            // so on to the cap (#2415).
             next.extend(
                 objects
                     .list_children(&parent)?
                     .into_iter()
-                    .filter(|key| key.ends_with('/')),
+                    .filter(|key| key.ends_with('/') && key.len() > parent.len()),
             );
         }
         if next.is_empty() {

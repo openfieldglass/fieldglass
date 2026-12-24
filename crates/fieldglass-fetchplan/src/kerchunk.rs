@@ -106,6 +106,10 @@ pub struct KerchunkRefs {
     entries: BTreeMap<String, Entry>,
     /// Array documents' names that sit under an array, so name none.
     under_arrays: BTreeSet<String>,
+    /// Whether a walk reads nothing below the directory `/`, an array or a
+    /// node it cannot read, so no directory under it either (#2415). Kept
+    /// apart from `under_arrays`, where `/`'s name is the root's.
+    below_slash: bool,
     /// What a walk reads as the store's nodes, worked out on the first call
     /// that needs it, so parsing a document costs no more for it (#2402).
     walked: std::sync::OnceLock<Walked>,
@@ -246,9 +250,13 @@ impl KerchunkRefs {
         let mut refs = Self {
             entries,
             under_arrays: BTreeSet::new(),
+            below_slash: false,
             walked: std::sync::OnceLock::new(),
         };
         refs.under_arrays = refs.names_under_arrays();
+        refs.below_slash = refs.root_edition().is_some_and(|edition| {
+            !refs.consolidated(edition) && refs.leaf("/", edition).is_some()
+        });
         Ok(refs)
     }
 
@@ -422,9 +430,16 @@ impl KerchunkRefs {
     /// Whether a walk of a store of `edition` never reaches the directory
     /// under `prefix`, as it is stored below an array (#2380).
     fn reaches_no(&self, prefix: &str, edition: u8) -> bool {
-        // `/` is the root's own child, so it is below a root array.
+        // `/` is the root's own child, so it is below a root array. Its name
+        // is the root's, so the names below arrays cannot say so.
         if prefix == "/" {
             return !self.consolidated(edition) && self.is_array("", edition);
+        }
+        // And every directory under `/` is below `/`, which a walk does not
+        // descend into when it is a leaf, though it reads it as no node of
+        // its own beside the root's documents (#2415).
+        if self.below_slash && prefix.starts_with('/') {
+            return true;
         }
         self.under_arrays.contains(dir_name(prefix))
     }
@@ -665,7 +680,10 @@ impl KerchunkRefs {
     fn stored(&self, name: &str) -> Result<Option<Stored>, FetchPlanError> {
         let walked = self.walked();
         let prefix = self.prefix_of(walked, name);
-        if self.under_arrays.contains(name) || walked.passed.contains_key(&prefix) {
+        let unreached = self
+            .root_edition()
+            .is_some_and(|edition| self.reaches_no(&prefix, edition));
+        if unreached || self.under_arrays.contains(name) || walked.passed.contains_key(&prefix) {
             return Ok(None);
         }
         let documents: &[&str] = match self.root_edition() {
@@ -734,7 +752,9 @@ impl KerchunkRefs {
     /// names the root: a walk reads those as the root's only when they hold
     /// a `.zarray` or `.zgroup` and the root's own documents hold neither,
     /// or there are none of the root's own, and otherwise ignores them, and
-    /// so does this.
+    /// so does this. Ignored, `/` is still a directory of the store: when it
+    /// holds an array, or a `zarr.json` that is not JSON, nothing under it
+    /// (`/a/.zarray`) is read, here or by a walk.
     ///
     /// Where this and a walk of the same objects differ:
     ///
