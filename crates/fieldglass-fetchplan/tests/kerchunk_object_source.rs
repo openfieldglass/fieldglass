@@ -652,6 +652,11 @@ fn both_readers_list_a_repaired_zgroup() {
     assert!(objects(&[(".zarray", V2_ARRAY), ("g/.zgroup", "{}")]).is_empty());
     // A name that sorts before `/` is under the root array too.
     assert!(objects(&[(".zarray", V2_ARRAY), ("-g/.zgroup", "{}")]).is_empty());
+    // A directory's `.zarray` given as a reference to an object, which is
+    // not read here, is still its array's.
+    let refs = r#"{"version":1,"refs":{".zgroup":"{\"zarr_format\":2}",
+        "t/.zgroup":"{}","t/.zarray":["s3://b/o",0,4]}}"#;
+    assert!(KerchunkRefs::parse(refs).unwrap().findings().is_empty());
     // A v3 store reads no `.zgroup`.
     assert!(objects(&[V3_ROOT, ("g/.zgroup", "{}")]).is_empty());
 }

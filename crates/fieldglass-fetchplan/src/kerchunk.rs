@@ -454,7 +454,8 @@ impl KerchunkRefs {
     ///
     /// Where this and a walk of the same objects differ:
     ///
-    /// * Only inline entries are read, never consolidated metadata
+    /// * Only documents written inline are read: not one given as a
+    ///   reference to an object, and not consolidated metadata
     ///   (`.zmetadata`, or `consolidated_metadata` in the root `zarr.json`).
     ///   What a walk says of that metadata itself, such as a `.zmetadata`
     ///   with no `zarr_consolidated_format` or a key with a leading `/`, is
@@ -504,7 +505,14 @@ impl KerchunkRefs {
                 continue;
             }
             if let Some(edition) = edition {
-                found.extend(node_findings(name, edition, |key| self.inline(key)));
+                // A directory with a `.zarray` is that array's even when the
+                // document is in an object, and its `.zgroup` is not read.
+                let array = join(name, V2_ARRAY_METADATA);
+                let fetched = self.entries.contains_key(&array) && self.inline(&array).is_none();
+                found.extend(node_findings(name, edition, |key| {
+                    let hidden = fetched && key.ends_with(V2_GROUP_METADATA);
+                    self.inline(key).filter(|_| !hidden)
+                }));
             } else if let Ok(Some((picked, _))) = self.stored(name) {
                 // No root, so no walk: only the repairs, in the edition of
                 // the document an array is read from. What a walk ignores
