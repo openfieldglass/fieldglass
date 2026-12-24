@@ -1839,7 +1839,7 @@
           "type": "string"
         },
         "number": {
-          "description": "The value as a number, where it has one: the member's number; the\nhours from the reference time to where the forecast ends (an\ninstant's lead, a statistic's end); for a level, GRIB2's first\nsurface in the unit its label states, so in hectopascals on each\ntype Code Table 4.5 states in pascals (a mixed-layer parcel's\ndeparture level, type 18, an isobaric surface, 100, and a\npressure difference from the ground, 108), and GRIB1's level as\neccodes' `level` reads it, a layer's first octet. `None`\nfor a reference time, a forecast whose end is not a whole number\nof seconds from the reference time (a step in months), and a\nlevel with no value.",
+          "description": "The value as a number, where it has one: the member's number; the\nhours from the reference time to where the forecast ends (an\ninstant's lead, a statistic's end); for a level, GRIB2's first\nsurface in the unit its label states, so in hectopascals on each\ntype Code Table 4.5 states in pascals (a mixed-layer parcel's\ndeparture level, type 18, an isobaric surface, 100, and a\npressure difference from the ground, 108), and GRIB1's level as\neccodes' `level` reads it, a layer's first octet, in hectopascals\non a level Code Table 3 states in pascals or kilopascals at the\nmessage's center (for example type 210 from ECMWF, or 101).\n`None`\nfor a reference time, a forecast whose end is not a whole number\nof seconds from the reference time (a step in months), and a\nlevel with no value.",
           "format": "double",
           "type": [
             "number",
@@ -3006,7 +3006,7 @@
           "type": "array"
         },
         "displayLevelType": {
-          "description": "[`level_type`](Self::level_type) in the unit the group's labels\nand level numbers state, as\n[`crate::MessageInfo::display_level_type`] gives it for every\nmessage of the group (#2328): for the three GRIB2 types Code\nTable 4.5 states in pascals (a mixed-layer parcel's departure\nlevel, type 18, an isobaric surface, 100, and a pressure\ndifference from the ground, 108), its `(Pa)` reads `(hPa)`, so\n`\"Isobaric surface (Pa)\"` is `\"Isobaric surface (hPa)\"`. Every\nother level type is `level_type` unchanged. `None` exactly when\n`level_type` is.",
+          "description": "[`level_type`](Self::level_type) in the unit the group's labels\nand level numbers state, as\n[`crate::MessageInfo::display_level_type`] gives it for every\nmessage of the group (#2328): for the three GRIB2 types Code\nTable 4.5 states in pascals (a mixed-layer parcel's departure\nlevel, type 18, an isobaric surface, 100, and a pressure\ndifference from the ground, 108), its `(Pa)` reads `(hPa)`, so\n`\"Isobaric surface (Pa)\"` is `\"Isobaric surface (hPa)\"`, and for\na GRIB1 level Code Table 3 states in pascals or kilopascals at\nthe message's center (for example an isobaric surface in Pa,\ntype 210 from ECMWF, or a layer between two isobaric levels in\nkPa, 101) its `(Pa)` or `(kPa)` does. Every other level type is `level_type`\nunchanged. `None` exactly when `level_type` is.",
           "type": [
             "string",
             "null"
@@ -3106,7 +3106,7 @@
         },
         "displayLevel": {
           "default": null,
-          "description": "[`level`](Self::level) as a host shows it, in the unit\n[`display_level_type`](Self::display_level_type) names (#2328). A\nGRIB2 level that Code Table 4.5 states in pascals reads in\nhectopascals: a mixed-layer parcel's departure level (type 18), an\nisobaric surface (100) and a pressure difference from the ground\n(108). So `\"850\"` for an isobaric surface at 85000 Pa, `\"180\"` for\na pressure difference of 18000 Pa, and `\"0.07\"` for 7 Pa, written\nout from the message's codes as `level` is, with no binary\nrounding. Such a surface with no value is named, as in `level`,\nwith the unit in its name in hectopascals. Every other level is\n`level` unchanged, a GRIB1 one included, since GRIB1 states\npressure in hectopascals. `None` exactly when `level` is.\n\nAdded in 0.7.0, after `MessageInfo` shipped, and a host passes a\n`MessageInfo` back to `verifyMessage`: so the key may be absent on\nthe way in, and the declarations make it optional, as with\n[`originating_centre_code`](Self::originating_centre_code). Every\n`MessageInfo` this version returns carries it.",
+          "description": "[`level`](Self::level) as a host shows it, in the unit\n[`display_level_type`](Self::display_level_type) names (#2328). A\nGRIB2 level that Code Table 4.5 states in pascals reads in\nhectopascals: a mixed-layer parcel's departure level (type 18), an\nisobaric surface (100) and a pressure difference from the ground\n(108). So `\"850\"` for an isobaric surface at 85000 Pa, `\"180\"` for\na pressure difference of 18000 Pa, and `\"0.07\"` for 7 Pa, written\nout from the message's codes as `level` is, with no binary\nrounding. Such a surface with no value is named, as in `level`,\nwith the unit in its name in hectopascals. A GRIB1 level that\nCode Table 3 states in pascals or kilopascals at the message's\ncenter reads in hectopascals too (#2354), each surface of a\nlayer converted. For example an isobaric surface in pascals\n(type 210 from ECMWF) reads `\"0.5\"` for 50 Pa, and a layer\nbetween two isobaric levels in kilopascals (type 101) reads\n`\"500 – 1000\"` for 50 to 100 kPa. Every other level is `level`\nunchanged. `None` exactly when `level` is.\n\nAdded in 0.7.0, after `MessageInfo` shipped, and a host passes a\n`MessageInfo` back to `verifyMessage`: so the key may be absent on\nthe way in, and the declarations make it optional, as with\n[`originating_centre_code`](Self::originating_centre_code). Every\n`MessageInfo` this version returns carries it.",
           "type": [
             "string",
             "null"
@@ -3115,7 +3115,7 @@
         },
         "displayLevelType": {
           "default": null,
-          "description": "[`level_type`](Self::level_type) in the unit\n[`display_level`](Self::display_level) states (#2328): for the\nthree GRIB2 types stated in pascals, its `(Pa)` reads `(hPa)`, so\n`\"Isobaric surface (Pa)\"` is `\"Isobaric surface (hPa)\"`. Every\nother level type is `level_type` unchanged. `None` exactly when\n`level_type` is.\n\nAdded in 0.7.0, as [`display_level`](Self::display_level).",
+          "description": "[`level_type`](Self::level_type) in the unit\n[`display_level`](Self::display_level) states (#2328): for the\nthree GRIB2 types stated in pascals, its `(Pa)` reads `(hPa)`, so\n`\"Isobaric surface (Pa)\"` is `\"Isobaric surface (hPa)\"`, and for\na GRIB1 level Code Table 3 states in pascals or kilopascals at\nthe message's center its `(Pa)` or `(kPa)` does, so `\"(kPa) Layer between two isobaric levels\"` is\n`\"(hPa) Layer between two isobaric levels\"`. Every other level\ntype is `level_type` unchanged. `None` exactly when `level_type`\nis.\n\nAdded in 0.7.0, as [`display_level`](Self::display_level).",
           "type": [
             "string",
             "null"
