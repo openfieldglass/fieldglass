@@ -61,7 +61,9 @@ use crate::tables::{
 /// decoded value for any other surface that carries one, written out by
 /// [`scaled_value_text`] in the decimals its scale factor gives it (#1844),
 /// and the name again when it carries none. The unit hint is in
-/// [`level_type_str`], which is the column beside it.
+/// [`level_type_str`], which is the column beside it. Where this returns the
+/// name it is exactly that function's text, so a caller that shows both drops
+/// the value when the two are equal.
 ///
 /// Reads `first_surface` only. For a layer product that is the *top* surface;
 /// the bottom is in `second_surface` and no host renders it today.
