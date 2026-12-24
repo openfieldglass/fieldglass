@@ -2174,3 +2174,67 @@ rebuild byte for byte.
   reads every attribute back. Object header timestamps are turned off, but
   libhdf5 still writes them in the superblock extension's header, so a
   rebuild differs in those four timestamps and that header's checksum.
+
+## Damaged dataset and attribute headers (patched `hdf5_no_userblock_earliest.h5`)
+
+No file is committed for #2331. `crates/fieldglass/tests/damaged_dataset_header.rs`
+patches the bytes of `hdf5_no_userblock_earliest.h5` (see the userblock
+fixtures above) in the test, one kind of damage per case, and checks the old
+bytes first so a rebuilt fixture fails there instead of patching the wrong
+place. The cases: `v`'s dataspace with class 3, version 0, a scalar or null
+class stating rank 2, and rank 9 so its dimensions run past the message;
+`v`'s datatype with the reserved class 12, version 0, or its message turned
+into a NIL message; `y`'s datatype with class 12; `units`' datatype with
+class 12 or a datatype size of 255, past its message; `scale`'s float turned
+into a fixed-point type of zero bits; and `scale`'s message shortened before
+its value, the freed 8 bytes made a NIL message counted in `v`'s header.
+
+The oracle is h5py 3.16.0 (libhdf5 2.0.0) on the same bytes. It refuses to
+open the damaged dataset and opens every other one. For a damaged attribute
+it refuses to iterate the attributes of that object, and reads every other
+object's. Fieldglass leaves out the damaged dataset, or the damaged
+attribute alone, and names it. That last part is a known divergence: each
+attribute message stands on its own (HDF5 file format specification 4.0,
+IV.A.3.m), so the object's other attributes are still read. netCDF-C fails
+the whole file on all of them ("NetCDF: HDF error").
+
+`tests/hdf5_shared_blocks.rs` patches `hdf5_hard_linked_dense_attributes.h5`
+the same way for #2331: `v`'s datatype set to class 12, and its version-2
+object header's checksum recomputed with `lookup3` from
+`tools/build_hdf5_fixed_array_count_fixture.py`. h5py refuses both `v` and
+`w`, the two links to that object, with "unknown datatype class found", and
+Fieldglass leaves both out.
+
+`tests/hdf5_shared_messages.rs` patches `hdf5_sohm.h5` for #2331 too. The
+superblock extension's `OHDR` signature at 48, its header version at 52 set
+to 0, and the shared message table's `SMTB` signature at 97: h5py fails to
+open the file for each ("bad object header version number", "incorrect
+metadata checksum"), and so does Fieldglass. The 2 x 3 dataspace in the
+shared message heap's root direct block, at 30350, set to version 0 with the
+block's checksum at 30104 recomputed with `lookup3`: h5py refuses `fill0`,
+`fill1`, `v1` and `v2` ("wrong version number in dataspace message") and
+opens `v0`, `lzf0` and `lzf1`, and Fieldglass leaves out the same four.
+
+The Shared Message Table message's index count at 84 set from 1 to 0, with
+the extension header's checksum at 93 (`lookup3` over 48..93) recomputed:
+h5py fails to open the file ("incorrect metadata checksum"), and Fieldglass
+fails it, saying the table message lists no table.
+
+Two ways to lose the table while objects still share through the heap: the
+table message's type at 71 set from 0x0f to 0x00 (NIL), with the checksum at
+93 recomputed as 0xffb81fc7, and the superblock's extension address at 20
+set to undefined, with the superblock checksum at 44 (`lookup3` over 0..44)
+recomputed as 0x50e382d5. h5py opens both files, refuses `fill0`, `fill1`,
+`lzf0`, `lzf1`, `v1` and `v2` ("addr undefined") and opens `v0`; Fieldglass
+does the same, leaving the six out as damaged. Retyped as 0x10, a
+continuation message, the same bytes no longer decode and h5py fails the
+file; that is damage to the extension's header, which fails the file in
+Fieldglass too.
+
+`a_newer_superblock_extension_or_table_leaves_its_sharing_datasets_unsupported`
+diverges from libhdf5 in both directions. The extension header's version at
+52 set to 3: h5py fails the file. The table message's version at 75 set to
+1, with the checksum recomputed: h5py opens all seven datasets. In both,
+Fieldglass opens the file and leaves out the six that share through the
+table as unsupported, as it treats any version above the newest it reads
+(#1061).

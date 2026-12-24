@@ -246,9 +246,11 @@ fn opening_an_hdf5_file_reads_its_superblock_only() {
         );
         let read = covered(&spans(&asked(&source)));
         // The cursor's first window, which holds a signature at byte 0; after
-        // a userblock, eight bytes at the offset it is at and sixteen of
-        // superblock too (#999).
-        let bound = FIRST_WINDOW_BYTES as u64 + 16;
+        // a userblock, eight bytes at the offset it is at and 28 of
+        // superblock too (#999): 16 hold the fields every version has, and
+        // 28 a version-2 or -3 superblock's extension address, which says
+        // whether the file has an extension at no cost of its own (#2331).
+        let bound = FIRST_WINDOW_BYTES as u64 + 28;
         assert!(read <= bound, "{name}: opening read {read} bytes");
     }
 }
