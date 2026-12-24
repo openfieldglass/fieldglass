@@ -1242,6 +1242,16 @@ fn a_pressure_difference_from_the_ground_reads_in_hectopascals() {
         "U-component of wind · 30–0 hPa above ground"
     );
 
+    // Each end is scaled by its own factor: a bottom of 35000 at scale 1 is
+    // 3500 Pa beside a top of 9000 at scale 0.
+    let mut raised = layer(9_000);
+    set2(&mut raised, 4, 30, 1, 1);
+    set2(&mut raised, 4, 31, 4, 35_000);
+    assert_eq!(
+        grouped(raised)[0].label,
+        "U-component of wind · 90–35 hPa above ground"
+    );
+
     // The one-range form is for two such differences only: a layer from one
     // to an isobaric surface keeps naming both.
     let mut mixed = layer(3_000);

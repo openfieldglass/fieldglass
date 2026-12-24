@@ -225,7 +225,7 @@ suite("A render panel names its file or store (#1038)", function () {
     // group; the message number only where no parameter is stated (#2422).
     const level = { level: "1000", levelType: "Isobaric surface (hPa)" };
     assert.strictEqual(composeTitleLine({ ...meta, ...level, levelLabel: "1000 hPa" }, "message"), "air · 1000 hPa (degK)");
-    assert.strictEqual(composeTitleLine({ ...meta, ...level }, "message"), "air · 1000 Isobaric surface (hPa) (degK)");
+    assert.strictEqual(composeTitleLine({ ...meta, ...level }, "message"), "air (degK) · 1000 Isobaric surface (hPa)");
     assert.strictEqual(composeTitleLine({ index: 2, parameter: "", units: "" }, "message"), "Message 2");
     assert.strictEqual(composeTitleLine(meta, "variable"), "air (degK)");
     assert.strictEqual(composeTitleLine({ index: 2, parameter: "air", units: "" }, "variable"), "air");

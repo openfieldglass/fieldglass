@@ -378,6 +378,10 @@ export interface PageState {
   /** The line the last Export PNG wrote under the map (#1528), `""` when
    *  nothing was exported. */
   exportedFooter: string;
+  /** The heading and the line under it that the last Export PNG drew over
+   *  the map, `""` when nothing was exported. */
+  exportedHeading: string;
+  exportedSubLine: string;
   /** The lines of that key as the PNG wrote them, top first (#1510). */
   exportedContourKeyLines: string[];
   /** Whether the color bar is on screen. */
@@ -1474,6 +1478,8 @@ const DRIVER = `
         // What the PNG wrote in the color bar's place under Contours "only".
         exportedContourKey: document.body.dataset.exportedContourKey || '',
         exportedFooter: document.body.dataset.exportedFooter || '',
+        exportedHeading: document.body.dataset.exportedHeading || '',
+        exportedSubLine: document.body.dataset.exportedSubLine || '',
         exportedContourKeyLines: document.body.dataset.exportedContourKeyLines
           ? JSON.parse(document.body.dataset.exportedContourKeyLines) : [],
         // Which of the bar and the contour key are on screen, and the key's text.

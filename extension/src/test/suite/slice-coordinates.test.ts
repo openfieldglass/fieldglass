@@ -494,19 +494,21 @@ suite("Slice coordinates (#1041)", () => {
 
   test("a pressure coordinate in Pa reads in hPa, and no other axis is converted (#2422)", async () => {
     const pressures = [100000, 85000, 50000];
-    const axis = (standardName?: string): ((root: string) => void) => (root) =>
+    const axis = (standardName?: string, units = "Pa", values = pressures): ((root: string) => void) => (root) =>
       writeStore(root, {
         ...GRID,
-        level: { dims: ["level"], shape: [3], values: pressures, units: "Pa", standardName },
+        level: { dims: ["level"], shape: [3], values, units, standardName },
         air: { dims: ["level", "lat", "lon"], shape: [3, 3, 4], values: planes(3), units: "K" },
       });
     const cases = [
       { name: "bare.zarr", standardName: undefined, shown: "850 hPa" },
       { name: "pressure.zarr", standardName: "air_pressure", shown: "850 hPa" },
       { name: "stress.zarr", standardName: "surface_downward_eastward_stress", shown: "85000 Pa" },
+      // Stated in hPa already: left as it is.
+      { name: "hecto.zarr", standardName: "air_pressure", units: "hPa", values: [1000, 850, 500], shown: "850 hPa" },
     ];
-    for (const { name, standardName, shown } of cases) {
-      const { panel, source, close } = await openStore(name, axis(standardName));
+    for (const { name, standardName, units, values, shown } of cases) {
+      const { panel, source, close } = await openStore(name, axis(standardName, units, values));
       try {
         await withAxes(panel, [0]);
         const state = await step(panel, 0, 1);

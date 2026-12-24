@@ -5233,11 +5233,17 @@ export interface Vertical {
    */
   logPressure: boolean;
   /**
-   * Whether this is an air pressure stated in pascals: `units` is
-   * `Pa` with no `standard_name` naming another quantity, or
-   * `standard_name` is `air_pressure` and `units` is `Pa`, `pascal`
-   * or `pascals`. A host may show such a coordinate in hectopascals.
-   * The coordinates and `units` beside it are as the file states them.
+   * Whether this is an air pressure stated in pascals: the array has no
+   * `standard_name` and its `units` is `Pa`, or its `standard_name` is
+   * `air_pressure` and its `units` is `Pa`, `pascal` or `pascals`.
+   * `false` for any other `standard_name`, whatever the units. A host
+   * may show such a coordinate in hectopascals. The coordinates and
+   * `units` beside it are as the file states them.
+   *
+   * `Session` sets it from the array's attributes. Converting a
+   * `VerticalAxis`, which carries none, gives
+   * `false`. An object written before 0.7.0 has no such key and reads
+   * as `false`.
    */
   pascals: boolean;
 }

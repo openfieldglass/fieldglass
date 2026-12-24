@@ -877,9 +877,10 @@ function buildSliceAxes() {
 // reads data-dim to drive the right index array, so both use data-dim.
 //
 // Each stepper names the coordinate at its index beside the number
-// (#1041), 'level 5 500 millibar', filled in by fillSliceCoordinates
-// once the axis's values are known; an axis with none shows the index
-// alone. Field B's are named as Field B's, since with the main
+// (#1041), 'level 6 500 millibar (6 of 17)', the number and the place
+// counted from 1 (#2422). The coordinate is filled in by
+// fillSliceCoordinates once the axis's values are known; an axis with
+// none shows the position and place alone. Field B's are named as Field B's, since with the main
 // steppers scrolled away they were taken for the panel's own. A
 // separator stands between two steppers, which ran together as
 // '0–11level'.
@@ -5982,6 +5983,9 @@ function exportPng(background: ExportBackground = 'theme', use: 'exportPng' | 'c
   g.textBaseline = 'alphabetic';
   haloText(g, footer, margin, mapY + colH + footerH - 4, halo);
   document.body.dataset.exportedFooter = footer;
+  // The two lines over the map, as drawn above.
+  document.body.dataset.exportedHeading = TITLE_LINE;
+  document.body.dataset.exportedSubLine = SUB_LINE;
   document.body.dataset.exportedBackground = background;
   document.body.dataset.exportedKey = exportedKey ? JSON.stringify(exportedKey) : '';
   // The color bar labels it wrote, top first, which a reader of the

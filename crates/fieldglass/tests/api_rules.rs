@@ -3940,6 +3940,16 @@ fn a_key_added_after_its_type_shipped_is_optional_and_nullable() {
     assert_eq!(info.forecast_hours, Some(6));
 }
 
+/// A `Vertical` kept from 0.6.2 has no `pascals` key (#2422) and still
+/// reads, as not stated in pascals.
+#[test]
+fn a_vertical_without_pascals_still_reads() {
+    let older = r#"{"positive":"down","logPressure":true}"#;
+    let vertical: Vertical = serde_json::from_str(older).expect("a 0.6.2 Vertical reads");
+    assert!(!vertical.pascals);
+    assert!(vertical.log_pressure);
+}
+
 /// The rule above walks every depth, not only a definition's own properties: a
 /// marked key on a struct variant of a tagged enum, on an object nested inline
 /// under a property, and on an object under an array's `items` is found and

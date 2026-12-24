@@ -623,11 +623,18 @@ api_type! {
         /// an atmospheric pressure. A sea pressure (`dbar`) runs down but is
         /// drawn linear, like the depth it stands for.
         pub log_pressure: bool,
-        /// Whether this is an air pressure stated in pascals: `units` is
-        /// `Pa` with no `standard_name` naming another quantity, or
-        /// `standard_name` is `air_pressure` and `units` is `Pa`, `pascal`
-        /// or `pascals`. A host may show such a coordinate in hectopascals.
-        /// The coordinates and `units` beside it are as the file states them.
+        /// Whether this is an air pressure stated in pascals: the array has no
+        /// `standard_name` and its `units` is `Pa`, or its `standard_name` is
+        /// `air_pressure` and its `units` is `Pa`, `pascal` or `pascals`.
+        /// `false` for any other `standard_name`, whatever the units. A host
+        /// may show such a coordinate in hectopascals. The coordinates and
+        /// `units` beside it are as the file states them.
+        ///
+        /// [`crate::Session`] sets it from the array's attributes. Converting a
+        /// `fieldglass_core::cf::VerticalAxis`, which carries none, gives
+        /// `false`. An object written before 0.7.0 has no such key and reads
+        /// as `false`.
+        #[serde(default)]
         pub pascals: bool,
     }
 
@@ -2898,7 +2905,8 @@ impl From<fieldglass_core::sht::SpectralTruncation> for SpectralTruncation {
 }
 
 /// The core reading of a vertical coordinate, as the wire type every host
-/// binds (#1043).
+/// binds (#1043). [`Vertical::pascals`] is `false`: a `VerticalAxis` does not
+/// carry the units and `standard_name` it is read from.
 impl From<fieldglass_core::cf::VerticalAxis> for Vertical {
     fn from(v: fieldglass_core::cf::VerticalAxis) -> Self {
         Self {

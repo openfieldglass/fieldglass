@@ -6626,7 +6626,8 @@
           "type": "boolean"
         },
         "pascals": {
-          "description": "Whether this is an air pressure stated in pascals: `units` is\n`Pa` with no `standard_name` naming another quantity, or\n`standard_name` is `air_pressure` and `units` is `Pa`, `pascal`\nor `pascals`. A host may show such a coordinate in hectopascals.\nThe coordinates and `units` beside it are as the file states them.",
+          "default": false,
+          "description": "Whether this is an air pressure stated in pascals: the array has no\n`standard_name` and its `units` is `Pa`, or its `standard_name` is\n`air_pressure` and its `units` is `Pa`, `pascal` or `pascals`.\n`false` for any other `standard_name`, whatever the units. A host\nmay show such a coordinate in hectopascals. The coordinates and\n`units` beside it are as the file states them.\n\n[`crate::Session`] sets it from the array's attributes. Converting a\n`fieldglass_core::cf::VerticalAxis`, which carries none, gives\n`false`. An object written before 0.7.0 has no such key and reads\nas `false`.",
           "type": "boolean"
         },
         "positive": {

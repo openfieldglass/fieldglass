@@ -866,7 +866,10 @@ export function composeDefaultPngName(
  *  message number left to Details (#2422); a message that states no
  *  parameter is named by its number, `Message 0`. A NetCDF or Zarr panel
  *  names its variable alone, `air (degK)`, since "message" is a GRIB word
- *  (#1038). The file or store is named on the line under it.
+ *  (#1038). Where a GRIB level's words end in a parenthesis, as a message
+ *  with no group reads (`1000 Isobaric surface (hPa)`), the units follow the
+ *  name instead, so two parentheses never stand together:
+ *  `Temperature (K) · 1000 Isobaric surface (hPa)`. The file or store is named on the line under it.
  *
  *  Exported because the heading has to be rebuilt whenever the drawn field
  *  changes — a NetCDF panel keeps one webview and switches variables inside it
@@ -880,7 +883,10 @@ export function composeTitleLine(
   const shownUnits = displayUnits(meta.units);
   const units = shownUnits ? ` (${shownUnits})` : "";
   if (kind === "variable") return (meta.parameter || `Variable ${meta.index}`) + units;
-  return [meta.parameter || `Message ${meta.index}`, levelDescription(meta)].filter((s) => !!s).join(" · ") + units;
+  const name = meta.parameter || `Message ${meta.index}`;
+  const level = levelDescription(meta);
+  if (!level) return name + units;
+  return level.endsWith(")") ? `${name}${units} · ${level}` : `${name} · ${level}${units}`;
 }
 
 /** The ensemble member a GRIB message is, as a message list and the panel's
@@ -970,27 +976,22 @@ function keepSeparatorsHtml(line: string): string {
  *  control per non-horizontal dimension — and every `rerenderRequest` /
  *  `overlayRequest` carries the chosen {@link SliceSpec}. */
 /** The line under a panel's heading before its notes: the file or store,
- *  then the field's level, times, and ensemble member or derived forecast.
- *  A GRIB editor sends it with each message picked from its list (#1055).
- *
- *  `level` is the bare value ("300", "100 – 85"); `levelType` carries the
- *  unit and surface name ("(hPa) Isobaric level", "Cloud base level").
- *  Together they read naturally as "300 (hPa) Isobaric level". A message
- *  whose group names its level (`levelLabel`, #2309) reads as the group's
- *  slider words it instead, "300 hPa". For surface
- *  types whose value is meaningless `level` is `null` (#775) and only the
- *  levelType is informative. Some level types have no meaningful value, and
- *  the decoder then reports the surface name in *both* fields (a spectral
- *  message reads level = levelType = "Ground or water surface"); it is said
- *  once. The source comes first, in every format and while a message is
+ *  then the field's times and ensemble member or derived forecast. Not its
+ *  level, which the heading states (#2422) and the exported PNG draws right
+ *  above this line. A GRIB editor sends it with each message picked from its
+ *  list (#1055). The source comes first, in every format and while a message is
  *  being picked: with several panels open on twins of the same data, it is
  *  what tells them apart (#1038). */
 export function composeSubBase(meta: PanelField, sourceName: string): string {
-  return [sourceName, ...fieldPlaceParts(meta)].filter((s) => !!s).join(" · ");
+  return [sourceName, ...fieldTimeParts(meta)].filter((s) => !!s).join(" · ");
 }
 
 /** A message's level and level type in words, or the level type alone where
- *  the value says nothing more. */
+ *  the value says nothing more. `level` is the bare value ("300",
+ *  "100 – 85") and `levelType` carries the unit and surface name ("(hPa)
+ *  Isobaric level", "Cloud base level"). A surface whose value is
+ *  meaningless has `level` `null` (#775), and one the decoder names in both
+ *  fields (a spectral message's "Ground or water surface") is said once. */
 export function levelPhrase(m: { level?: string | null; levelType?: string | null }): string | null {
   return m.level && m.level !== m.levelType
     ? [m.level, m.levelType].filter((s) => !!s).join(" ")
@@ -1003,11 +1004,10 @@ function levelDescription(meta: Partial<Pick<PanelField, "level" | "levelType" |
   return meta.levelLabel || levelPhrase(meta);
 }
 
-/** {@link composeSubBase}'s parts after the source, the ones it has: the
- *  level, the reference time, the forecast, and the ensemble member or
- *  derived forecast. */
-function fieldPlaceParts(meta: PanelField): string[] {
-  return [levelDescription(meta), meta.referenceTime, meta.forecast, memberLabel(meta), derivedLabel(meta)]
+/** A field's times and member, the ones it has: the reference time, the
+ *  forecast, and the ensemble member or derived forecast. */
+function fieldTimeParts(meta: PanelField): string[] {
+  return [meta.referenceTime, meta.forecast, memberLabel(meta), derivedLabel(meta)]
     .filter((s): s is string => !!s);
 }
 
@@ -1015,7 +1015,8 @@ function fieldPlaceParts(meta: PanelField): string[] {
  *  message, then where it sits, `gfs.grib2 › message 0 › 500 hPa ›
  *  2024-01-01 00:00`. The page joins them ({@link composeBreadcrumb}). */
 export function gribCrumbBase(meta: PanelField, sourceName: string): string[] {
-  return [sourceName, `message ${meta.index}`, ...fieldPlaceParts(meta)].filter((s) => !!s);
+  const level = levelDescription(meta) ?? "";
+  return [sourceName, `message ${meta.index}`, level, ...fieldTimeParts(meta)].filter((s) => !!s);
 }
 
 export function renderImagePanelHtml(
