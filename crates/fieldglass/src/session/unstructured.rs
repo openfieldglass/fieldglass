@@ -1392,7 +1392,7 @@ impl Session {
                     },
                 )
             }
-            other => return Err(no_coordinate_format(other)),
+            _ => return Err(no_coordinate_format(&detection)),
         };
         self.keep(staged, &budget)?;
         Ok(attachment)
@@ -2073,21 +2073,22 @@ fn twice(source: &str, axis: UnstructuredAxis, grid: &UnstructuredGrid) -> Error
     }
 }
 
-/// The refusal for coordinates handed over in `format`, which is neither of
-/// the two ADR-0019 D1 reads them from.
-fn no_coordinate_format(format: CoreFormat) -> Error {
-    let what = match format {
-        CoreFormat::NetCdf => "a NetCDF file, and this build was compiled without the `netcdf` \
-                               feature that reads a grid file"
+/// The refusal for coordinates handed over in bytes `detection` found to be
+/// neither of the two ADR-0019 D1 reads them from.
+fn no_coordinate_format(detection: &fieldglass_core::Detection) -> Error {
+    let what = match detection.format() {
+        CoreFormat::NetCdf => "these bytes are a NetCDF file, and this build was compiled \
+                               without the `netcdf` feature that reads a grid file"
             .to_string(),
-        CoreFormat::Unknown => "no container this build knows".to_string(),
-        CoreFormat::Grib1 => "a GRIB1 file".to_string(),
-        other => format!("a {other:?} file"),
+        // The refusal `Session::open` gives, with detection's reason.
+        CoreFormat::Unknown => super::no_container(detection),
+        CoreFormat::Grib1 => "these bytes are a GRIB1 file".to_string(),
+        other => format!("these bytes are a {other:?} file"),
     };
     Error::UnsupportedFormat {
         detail: format!(
             "grid coordinates are GRIB2 CLAT and CLON messages or an ICON grid NetCDF file, and \
-             these bytes are {what}"
+             {what}"
         ),
     }
 }

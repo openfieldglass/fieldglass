@@ -1121,6 +1121,16 @@ fn build_field(
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 const DETECT_PREFIX: usize = 8;
 
+/// What a refusal of bytes `detection` found no container in says: that,
+/// and detection's reason (#2336).
+pub(crate) fn no_container(detection: &fieldglass_core::Detection) -> String {
+    let refused = "the bytes match no container this build knows";
+    match detection.unknown_reason() {
+        Some(why) => format!("{refused}; {why}"),
+        None => refused.to_string(),
+    }
+}
+
 /// The container `source` holds, from its first bytes, and what detection
 /// read past to find it: what [`Session::open_source`] and
 /// `Session::attach_grid_source` open by.
@@ -3518,7 +3528,7 @@ impl Session {
             }
             CoreFormat::Unknown => {
                 return Err(Error::UnsupportedFormat {
-                    detail: "the bytes match no container this build knows".to_string(),
+                    detail: no_container(&detection),
                 });
             }
             // `Format` is `#[non_exhaustive]`: a format core learns to detect
