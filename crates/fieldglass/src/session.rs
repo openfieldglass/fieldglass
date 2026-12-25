@@ -7408,6 +7408,16 @@ type Surface = (u8, Option<(i64, i32)>);
 
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 impl LevelCodes {
+    /// The level type's code: a GRIB2 layer's first surface's.
+    fn first_kind(&self) -> u8 {
+        match self {
+            #[cfg(feature = "grib1")]
+            Self::Grib1(kind, _) => *kind,
+            #[cfg(feature = "grib2")]
+            Self::Grib2((kind, _), _) => *kind,
+        }
+    }
+
     fn of(info: &MessageInfo) -> Option<Self> {
         // `Session::message` always sets the center's code; GRIB1's is one
         // octet.
@@ -8011,8 +8021,12 @@ fn grib2_range_unit(kind: u8) -> Option<(i32, &'static str)> {
 /// (100) at 500 hPa and an isobaric surface in pascals (210) at 50000 Pa
 /// both read `500 hPa`, and a layer between two isobaric levels (101) reads
 /// as one in mixed precision (141) does (#2475). Then each label names its
-/// level type after it, `500 hPa, Isobaric level` beside `500 hPa,
-/// Isobaric surface`, so the note says what differs.
+/// level type after it, its first letter lowercased, `500 hPa, isobaric
+/// level` beside `500 hPa, isobaric surface`, so the note says what
+/// differs. Where the two types share a name too, as NCEP's isobaric level
+/// in pascals (126) shares 100's, each also gives its level type's code:
+/// `500 hPa, isobaric level (type 100)` beside `500 hPa, isobaric level
+/// (type 126)`.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn message_level_mismatch(u: &MessageInfo, v: &MessageInfo) -> Option<[String; 2]> {
     let (cu, cv) = (LevelCodes::of(u)?, LevelCodes::of(v)?);
@@ -8024,10 +8038,29 @@ fn message_level_mismatch(u: &MessageInfo, v: &MessageInfo) -> Option<[String; 2
         return Some(labels);
     }
     let named = |label: &str, info: &MessageInfo| match info.display_level_type.as_deref() {
-        Some(kind) => format!("{label}, {}", unitless_level_type(kind)),
+        Some(kind) => format!("{label}, {}", lowercase_first(unitless_level_type(kind))),
         None => label.to_string(),
     };
-    Some([named(&labels[0], u), named(&labels[1], v)])
+    let named = [named(&labels[0], u), named(&labels[1], v)];
+    if named[0] != named[1] {
+        return Some(named);
+    }
+    Some([
+        format!("{} (type {})", named[0], cu.first_kind()),
+        format!("{} (type {})", named[1], cv.first_kind()),
+    ])
+}
+
+/// `name` with its first letter lowercased, to follow a label after a
+/// comma: `Isobaric level` is `isobaric level`. No name in Code Table 3 or
+/// 4.5 starts with an acronym or a proper noun.
+#[cfg(any(feature = "grib1", feature = "grib2"))]
+fn lowercase_first(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 /// A level type's name without the `(<unit>) ` GRIB1's

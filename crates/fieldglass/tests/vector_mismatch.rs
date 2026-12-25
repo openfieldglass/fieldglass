@@ -635,7 +635,8 @@ fn a_grib1_level_coded_missing_is_not_compared() {
 }
 
 /// Two levels of different types whose labels read the same name their
-/// level types after them, so the note still says what differs (#2475): a
+/// level types after them, first letter lowercased, so the note still says
+/// what differs (#2475): a
 /// GRIB1 isobaric level at 500 hPa and an isobaric surface at 50000 Pa, a
 /// layer between two isobaric levels (101) and one in mixed (141) or high
 /// precision (121) from 900 to 1000 hPa, and a sigma layer in hundredths
@@ -660,24 +661,24 @@ fn two_level_types_that_read_alike_are_told_apart() {
     )
     .expect("opens");
     let cases = [
-        (0, 1, "500 hPa, Isobaric level", "500 hPa, Isobaric surface"),
+        (0, 1, "500 hPa, isobaric level", "500 hPa, isobaric surface"),
         (
             2,
             3,
-            "900 hPa to 1000 hPa, Layer between two isobaric levels",
-            "900 hPa to 1000 hPa, Layer between two isobaric surfaces (mixed precision)",
+            "900 hPa to 1000 hPa, layer between two isobaric levels",
+            "900 hPa to 1000 hPa, layer between two isobaric surfaces (mixed precision)",
         ),
         (
             4,
             3,
-            "900 hPa to 1000 hPa, Layer between two isobaric surfaces (high precision)",
-            "900 hPa to 1000 hPa, Layer between two isobaric surfaces (mixed precision)",
+            "900 hPa to 1000 hPa, layer between two isobaric surfaces (high precision)",
+            "900 hPa to 1000 hPa, layer between two isobaric surfaces (mixed precision)",
         ),
         (
             5,
             6,
-            "0.95–1 σ, Layer between two sigma levels",
-            "0.95–1 σ, Layer between two sigma levels (high precision)",
+            "0.95–1 σ, layer between two sigma levels",
+            "0.95–1 σ, layer between two sigma levels (high precision)",
         ),
         // Labels that already differ are left as they are.
         (0, 7, "500 hPa", P850),
@@ -685,4 +686,31 @@ fn two_level_types_that_read_alike_are_told_apart() {
     for (u, v, lu, lv) in cases {
         assert_eq!(mismatch(&s, u, v), (pair(lu, lv), None), "{u} {v}");
     }
+}
+
+/// Where two level types that read alike share a name too, each gives its
+/// code (#2475): at NCEP an isobaric level in pascals (126) is named as one
+/// in hectopascals (100) is.
+#[cfg(feature = "grib1")]
+#[test]
+fn two_level_types_that_share_a_name_give_their_codes() {
+    // WMO table 2 and its parameter 33 (u), at NCEP.
+    let ncep = |kind: u8, value: u16| {
+        let mut msg = grib1_at(kind, value);
+        msg[8 + 3] = 2;
+        msg[8 + 4] = 7;
+        msg[8 + 8] = 33;
+        msg
+    };
+    let s = Session::open([ncep(100, 500), ncep(126, 50_000)].concat()).expect("opens");
+    assert_eq!(
+        mismatch(&s, 0, 1),
+        (
+            pair(
+                "500 hPa, isobaric level (type 100)",
+                "500 hPa, isobaric level (type 126)"
+            ),
+            None
+        )
+    );
 }
