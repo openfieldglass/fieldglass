@@ -2079,7 +2079,7 @@
           "type": "string"
         },
         "trackingIssue": {
-          "description": "The number of the issue on github.com/openfieldglass/fieldglass\nthat tracks reading or drawing what `cause` names, or `None` when\nnone does (#2389): [`LeftOutCause::tracking_issue`]. A host links\nit beside its words for `cause`. Which causes have one changes\nbetween releases, as issues are opened and closed.",
+          "description": "The number of the issue on github.com/openfieldglass/fieldglass\nthat tracks reading or drawing what `cause` names, or `None` when\nnone does (#2389): [`LeftOutCause::tracking_issue`], or `None`\nwhen the list was not told its container (`left_out_of`,\n`undecodable_of`, `variables_of`). A host links it beside its\nwords for `cause`. Which causes have one changes\nbetween releases, as issues are opened and closed.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -2097,7 +2097,7 @@
       "type": "object"
     },
     "LeftOutCause": {
-      "description": "Why an array is not one a map can be drawn from, as a code (#1129):\n`{\"code\": \"unsupported_dtype\", \"dtype\": \"<f2\"}` on the wire.\n\nThe first five, `unreadable_document`, `virtual_dataset` and\n`rectilinear_chunks` are why a container left an array out; `text`, `unsupported_dtype`,\n`too_few_dimensions`, `coordinate` and `grid_coordinate` are why a\nreadable array is no map; `unsupported_codec`, `imagery`, and\n`unsupported_dtype`, `unsupported`, `unreadable_metadata` or\n`unreadable_document`, are why a listed array cannot be read in this\nbuild. A host should keep a\nfallback wording, since a later release may add a code.",
+      "description": "Why an array is not one a map can be drawn from, as a code (#1129):\n`{\"code\": \"unsupported_dtype\", \"dtype\": \"<f2\"}` on the wire.\n\nThe first five, `unreadable_document` and `rectilinear_chunks` are\nwhy a container left an array out; `text`, `unsupported_dtype`,\n`too_few_dimensions`, `coordinate` and `grid_coordinate` are why a\nreadable array is no map; `unsupported_codec`, `imagery`, and\n`unsupported_dtype`, `unsupported`, `unreadable_metadata` or\n`unreadable_document`, are why a listed array cannot be read in this\nbuild. A host should keep a\nfallback wording, since a later release may add a code.",
       "oneOf": [
         {
           "description": "An element type this build does not decode: a compound or\nvariable-length HDF5 type, a 16-bit float, a complex number.",
@@ -2300,19 +2300,6 @@
             "code",
             "axis",
             "of"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Stored as an HDF5 virtual dataset, whose values are mapped from\nother datasets, which this build does not read.",
-          "properties": {
-            "code": {
-              "const": "virtual_dataset",
-              "type": "string"
-            }
-          },
-          "required": [
-            "code"
           ],
           "type": "object"
         },
@@ -6211,7 +6198,7 @@
           "type": "string"
         },
         "trackingIssue": {
-          "description": "As [`LeftOutArray::tracking_issue`]: the issue that tracks\nreading what `cause` names, or `None`.",
+          "description": "As [`LeftOutArray::tracking_issue`]: the issue that tracks\nreading what `cause` names, or `None`, also when the list was\nnot told its container (`left_out_of`, `undecodable_of`,\n`variables_of`).",
           "format": "uint32",
           "minimum": 0,
           "type": [

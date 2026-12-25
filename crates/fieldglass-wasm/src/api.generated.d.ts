@@ -1841,8 +1841,10 @@ export interface LeftOutArray {
   /**
    * The number of the issue on github.com/openfieldglass/fieldglass
    * that tracks reading or drawing what `cause` names, or `None` when
-   * none does (#2389): `LeftOutCause::tracking_issue`. A host links
-   * it beside its words for `cause`. Which causes have one changes
+   * none does (#2389): `LeftOutCause::tracking_issue`, or `None`
+   * when the list was not told its container (`left_out_of`,
+   * `undecodable_of`, `variables_of`). A host links it beside its
+   * words for `cause`. Which causes have one changes
    * between releases, as issues are opened and closed.
    */
   trackingIssue: number | null;
@@ -1852,8 +1854,8 @@ export interface LeftOutArray {
  * Why an array is not one a map can be drawn from, as a code (#1129):
  * `{"code": "unsupported_dtype", "dtype": "<f2"}` on the wire.
  *
- * The first five, `unreadable_document`, `virtual_dataset` and
- * `rectilinear_chunks` are why a container left an array out; `text`, `unsupported_dtype`,
+ * The first five, `unreadable_document` and `rectilinear_chunks` are
+ * why a container left an array out; `text`, `unsupported_dtype`,
  * `too_few_dimensions`, `coordinate` and `grid_coordinate` are why a
  * readable array is no map; `unsupported_codec`, `imagery`, and
  * `unsupported_dtype`, `unsupported`, `unreadable_metadata` or
@@ -1993,13 +1995,6 @@ export type LeftOutCause =
      * container's order, when several name it.
      */
     of: string;
-  }
-  /**
-   * Stored as an HDF5 virtual dataset, whose values are mapped from
-   * other datasets, which this build does not read.
-   */
-  | {
-    code: "virtual_dataset";
   }
   /**
    * Stored in a Zarr `rectilinear` chunk grid, whose chunks differ in
@@ -4761,7 +4756,9 @@ export interface Unreadable {
   cause: LeftOutCause;
   /**
    * As `LeftOutArray::tracking_issue`: the issue that tracks
-   * reading what `cause` names, or `None`.
+   * reading what `cause` names, or `None`, also when the list was
+   * not told its container (`left_out_of`, `undecodable_of`,
+   * `variables_of`).
    */
   trackingIssue: number | null;
 }

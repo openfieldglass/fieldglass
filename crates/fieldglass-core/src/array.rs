@@ -1154,8 +1154,7 @@ impl UnreadAttributeNames {
 /// Why an array is not one a map can be drawn from, as a code (#1129).
 ///
 /// Three kinds of answer share it. An array a container **left out**, one
-/// this build does not read, gets one of the first five,
-/// [`VirtualDataset`](Self::VirtualDataset) or
+/// this build does not read, gets one of the first five or
 /// [`RectilinearChunks`](Self::RectilinearChunks), from the reader that
 /// declined it ([`ArraySource::left_out`]). A **readable** array that is no
 /// map gets [`Text`](Self::Text), [`UnsupportedDtype`](Self::UnsupportedDtype),
@@ -1281,9 +1280,6 @@ pub enum LeftOutCause {
         /// container's order, when several name it.
         of: String,
     },
-    /// Stored as an HDF5 virtual dataset (layout class 3), whose values are
-    /// mapped from other datasets, which this build does not read.
-    VirtualDataset,
     /// Stored in a Zarr v3 `rectilinear` chunk grid, whose chunks differ in
     /// size along a dimension, which this build does not read (#2074).
     RectilinearChunks,
@@ -1362,7 +1358,6 @@ impl LeftOutCause {
                 kind: "RGB".to_string(),
             },
             Self::grid_coordinate(crate::cf::geometry::AxisKind::Latitude, "tas"),
-            Self::VirtualDataset,
             Self::RectilinearChunks,
         ];
         for cause in &all {
@@ -1378,7 +1373,6 @@ impl LeftOutCause {
                 | Self::UnsupportedCodec { .. }
                 | Self::Imagery { .. }
                 | Self::GridCoordinate { .. }
-                | Self::VirtualDataset
                 | Self::RectilinearChunks => {}
             }
         }

@@ -212,7 +212,6 @@ suite("Open problems (#1040)", () => {
       ],
       [{ code: "unsupported" }, "is stored in a way Fieldglass doesn't read"],
       [{ code: "rectilinear_chunks" }, "uses uneven (rectilinear) chunks, which Fieldglass doesn't read"],
-      [{ code: "virtual_dataset" }, "is an HDF5 virtual dataset, which Fieldglass doesn't read"],
       [{ code: "unreadable_metadata" }, "has metadata Fieldglass couldn't read"],
       [{ code: "unreadable_document", document: "zarr.json" }, "has metadata Fieldglass couldn't read"],
       [{ code: "too_few_dimensions", rank: 0 }, "is a single value"],

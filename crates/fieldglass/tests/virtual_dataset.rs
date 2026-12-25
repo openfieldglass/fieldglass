@@ -8,8 +8,8 @@
 //!
 //! The listing reads no dataset's layout unless its filter pipeline may be
 //! refused, so `mosaic` is listed as a variable and named in no list, and
-//! only a read of it says it is virtual. Naming it in `undecodable` with the
-//! `virtual_dataset` code is the listing's to do, in the HDF5 walk.
+//! only a read of it says it is virtual. Naming it in `undecodable`, with a
+//! code of its own, is the HDF5 walk's to do (#2444).
 
 use fieldglass::{DecodeOptions, Selection, Session};
 

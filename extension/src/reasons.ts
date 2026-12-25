@@ -103,8 +103,6 @@ export function causeReason(cause: LeftOutCause, ctx: ReasonContext = {}): strin
       const filter = /^filter \d+$/.test(codec) ? codec : `the ${q(codec)} filter`;
       return `Stored with ${filter}, which Fieldglass doesn't read.`;
     }
-    case "virtual_dataset":
-      return "Stored as an HDF5 virtual dataset, which Fieldglass doesn't read.";
     case "rectilinear_chunks":
       return "Uses uneven (rectilinear) chunks, which Fieldglass doesn't read.";
     case "unsupported":
@@ -158,8 +156,6 @@ export function pickerNote(cause: LeftOutCause): string {
       return colorKnown(cause.kind) ? "color image, not drawn" : "image, not drawn";
     case "unsupported_codec":
       return `${cause.codec}, not read`;
-    case "virtual_dataset":
-      return "virtual dataset, not read";
     case "rectilinear_chunks":
       return "uneven chunks, not read";
     case "unsupported_dtype":
@@ -212,11 +208,6 @@ export function toastClause(cause: LeftOutCause, safe: (name: string) => string 
       return [
         "uses uneven (rectilinear) chunks, which Fieldglass doesn't read",
         "use uneven (rectilinear) chunks, which Fieldglass doesn't read",
-      ];
-    case "virtual_dataset":
-      return [
-        "is an HDF5 virtual dataset, which Fieldglass doesn't read",
-        "are HDF5 virtual datasets, which Fieldglass doesn't read",
       ];
     case "unsupported":
       return ["is stored in a way Fieldglass doesn't read", "are stored in a way Fieldglass doesn't read"];
