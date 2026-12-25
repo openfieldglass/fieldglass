@@ -479,16 +479,26 @@ fn superblock_at_base<S: ByteSource + ?Sized>(source: &S) -> Result<(), Fieldgla
 }
 
 #[cfg(test)]
-/// Probe the HDF5 superblock. Reads only the fields whose offsets are
-/// version-independent (signature + version byte + sizes), so this is safe
-/// against newer superblock layouts.
+/// Probe the HDF5 superblock: the signature, the version byte and the sizes,
+/// checked as [`probe_at`] checks them.
 pub(crate) fn probe<S: ByteSource + ?Sized>(source: &S) -> Result<Hdf5Probe, FieldglassError> {
     let off = find_signature(source)?.ok_or_else(|| not_hdf5(source))?;
     probe_at(source, off)
 }
 
+/// How many bytes [`probe_at`] reads from the signature on: a whole version-2
+/// or -3 superblock at 8-byte offsets, twelve fixed bytes, four addresses and
+/// the checksum. A version-0 or -1 superblock's version and size fields are
+/// within its first sixteen.
+const SUPERBLOCK_HEAD: usize = 12 + 4 * 8 + 4;
+
 /// [`probe`] for a caller that has already found the signature, at `off`
 /// ([`find_signature`]'s answer), so it is not searched for twice (#999).
+///
+/// A superblock that is damaged fails here, so the file fails at its
+/// superblock rather than every object below it looking damaged (#2462): a
+/// version-2 or -3 superblock whose checksum does not match, and a size of
+/// offsets or lengths that HDF5 does not use.
 pub(crate) fn probe_at<S: ByteSource + ?Sized>(
     source: &S,
     off: u64,
@@ -508,11 +518,11 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
     // We report sizes by branching on version.
     // The one bounded, plan-ahead read in the whole HDF5 path: the fields below
     // are all within 16 bytes of the signature, whatever the version. It asks
-    // for 28, which also covers a version-2 or -3 superblock's extension
-    // address at 8-byte offsets, so learning that a file has no extension
-    // costs no request of its own (#2331).
+    // for a whole version-2 or -3 superblock at 8-byte offsets, so the
+    // checksum is verified (#2462) and learning that a file has no extension
+    // (#2331) costs no request of its own.
     let need = off + 16;
-    let block = read_head(source, off, 28)?;
+    let block = read_head(source, off, SUPERBLOCK_HEAD)?;
     if block.len() < 16 {
         return Err(FieldglassError::Parse(format!(
             "HDF5 superblock truncated: need at least {need} bytes, have {}",
@@ -542,6 +552,14 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
         // edition.
         v => return Err(version_out_of_range("superblock", v, 0, 3)),
     };
+    // The checksum is found by the size of offsets, so it is verified first
+    // when that size is one this reader takes: a damaged byte anywhere in the
+    // superblock, a size included, is then reported as the checksum failure
+    // it is. Versions 0 and 1 have no checksum.
+    if matches!(version, 2 | 3) && is_read_size(offset_size) {
+        verify_superblock_checksum(&block, off, offset_size)?;
+    }
+    check_sizes(offset_size, length_size)?;
 
     // The superblock's own Base Address field is not read: libhdf5 overrides
     // it with the signature's offset when they differ (`H5F__super_read`), and
@@ -551,6 +569,73 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
         extension_stated: extension_stated(&block, version, offset_size),
         ..Hdf5Probe::new(version, offset_size, length_size)
     })
+}
+
+/// Whether `size` is a size of offsets or lengths this reader reads: 2, 4 or
+/// 8 bytes.
+fn is_read_size(size: u8) -> bool {
+    matches!(size, 2 | 4 | 8)
+}
+
+/// Hold the superblock's Size of Offsets and Size of Lengths to the widths
+/// HDF5 uses (#1061, #2462).
+///
+/// The specification gives each as "the number of bytes used to store" an
+/// address or a length and lists no widths. libhdf5 takes 2, 4, 8, 16 and 32
+/// and refuses any other ("bad byte number in an address", "bad byte number
+/// for object size", `H5F__superblock_prefix_decode`), so another width is a
+/// damaged superblock. 16 and 32 are valid and not read here: no address or
+/// length this reader holds is wider than 8 bytes.
+fn check_sizes(offset_size: u8, length_size: u8) -> Result<(), FieldglassError> {
+    for (what, size) in [("offset", offset_size), ("length", length_size)] {
+        match size {
+            2 | 4 | 8 => {}
+            16 | 32 => {
+                return Err(FieldglassError::UnsupportedSection(format!(
+                    "HDF5 {what} size {size} is not read (only {what}s of up to 8 bytes are)"
+                )));
+            }
+            _ => {
+                return Err(FieldglassError::Parse(format!(
+                    "HDF5 {what} size {size} is not one the format uses (2, 4, 8, 16 or 32)"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Verify a version-2 or -3 superblock's checksum, the Jenkins lookup3 hash
+/// of every byte before it (II.A, and I.A "All checksums used in the format
+/// are computed with the Jenkins' lookup3 algorithm"), as libhdf5 writes it
+/// (`H5F__cache_superblock_serialize`) and checks it
+/// (`H5F__cache_superblock_verify_chksum`). `block` is read from the signature,
+/// at file offset `off`, and `offset_size` is one [`is_read_size`] takes.
+fn verify_superblock_checksum(
+    block: &[u8],
+    off: u64,
+    offset_size: u8,
+) -> Result<(), FieldglassError> {
+    // Twelve fixed bytes and four addresses, then the checksum.
+    let checksum_at = 12 + 4 * usize::from(offset_size);
+    let Some(stored) = block.get(checksum_at..checksum_at + 4) else {
+        return Err(FieldglassError::Parse(format!(
+            "HDF5 superblock at byte {off} truncated: version {} with {offset_size}-byte \
+             offsets needs {} bytes and only {} remain",
+            block[8],
+            checksum_at + 4,
+            block.len()
+        )));
+    };
+    let stored = u32::from_le_bytes([stored[0], stored[1], stored[2], stored[3]]);
+    let computed = object_header::checksum_lookup3(&block[..checksum_at]);
+    if stored != computed {
+        return Err(FieldglassError::Parse(format!(
+            "HDF5 superblock at byte {off} is damaged: its checksum does not match \
+             (stored {stored:#010x}, computed {computed:#010x})"
+        )));
+    }
+    Ok(())
 }
 
 /// Whether the superblock in `block`, read from its signature on, may locate an
@@ -629,32 +714,11 @@ fn read_root_group_address<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
 ) -> Result<u64, FieldglassError> {
-    let o = probe.offset_size as usize;
-    // The format allows 16- and 32-byte offsets, which no address here holds
-    // (#1061); any other width over 8 is not an HDF5 offset size.
-    if o == 16 || o == 32 {
-        return Err(FieldglassError::UnsupportedSection(format!(
-            "HDF5 offset size {o} is not read (only offsets of up to 8 bytes are)"
-        )));
-    }
-    if o == 0 || o > 8 {
-        return Err(FieldglassError::Parse(format!(
-            "HDF5 offset size {o} is not one the format defines"
-        )));
-    }
-    // Lengths take the same widths, and are checked the same way, before a
-    // length field fails to read later as an integer width (#1061).
-    let l = probe.length_size;
-    if l == 16 || l == 32 {
-        return Err(FieldglassError::UnsupportedSection(format!(
-            "HDF5 length size {l} is not read (only lengths of up to 8 bytes are)"
-        )));
-    }
-    if l == 0 || l > 8 {
-        return Err(FieldglassError::Parse(format!(
-            "HDF5 length size {l} is not one the format defines"
-        )));
-    }
+    // A probe read from a superblock has its sizes checked already; one
+    // built by hand is checked here, before a field fails to read later as an
+    // integer width.
+    check_sizes(probe.offset_size, probe.length_size)?;
+    let o = usize::from(probe.offset_size);
     // Offsets are from the superblock signature, at 0. Layouts:
     //   v0: 24 fixed bytes (through file-consistency flags), then 4 addresses
     //       (base/free-space/eof/driver) and the root symbol-table entry whose
@@ -858,6 +922,27 @@ mod tests {
         assert!(btree_k_message(&[0u8; 7]).is_ok());
     }
 
+    /// Store a fresh checksum in the version-2 or -3 superblock at the start
+    /// of `bytes`, at 8-byte offsets, over the 44 bytes before it.
+    fn rechecksum_superblock(bytes: &mut [u8]) {
+        let sum = object_header::checksum_lookup3(&bytes[..44]);
+        bytes[44..48].copy_from_slice(&sum.to_le_bytes());
+    }
+
+    /// A whole version-2 or -3 superblock at 8-byte offsets, with its
+    /// checksum: the base address, `extension`, the end of the file and the
+    /// root group's header address.
+    fn synth_v23(version: u8, extension: u64) -> Vec<u8> {
+        let mut v = HDF5_SIGNATURE.to_vec();
+        v.extend_from_slice(&[version, 8, 8, 0]);
+        for address in [0, extension, 48, 48u64] {
+            v.extend_from_slice(&address.to_le_bytes());
+        }
+        v.extend_from_slice(&[0; 4]);
+        rechecksum_superblock(&mut v);
+        v
+    }
+
     fn synth(version: u8, size_offsets_v01: bool) -> Vec<u8> {
         // Build a fake superblock: signature, version, then a block of zeros
         // long enough to cover offset/length size fields at either layout.
@@ -890,23 +975,24 @@ mod tests {
     /// superblock locates an extension, so a listing need not ask (#2331).
     #[test]
     fn the_probe_knows_whether_the_superblock_locates_an_extension() {
-        let v2 = |extension: u64| {
-            let mut bytes = synth(2, false);
-            bytes.resize(12, 0);
-            bytes.extend_from_slice(&0u64.to_le_bytes()); // base address
-            bytes.extend_from_slice(&extension.to_le_bytes());
-            bytes
-        };
-        assert!(!probe(&v2(u64::MAX)).unwrap().may_have_extension());
-        assert!(probe(&v2(0x30)).unwrap().may_have_extension());
-        // Too short to hold the field: the probe cannot tell, and says it may.
-        assert!(probe(&synth(2, false)).unwrap().may_have_extension());
+        assert!(!probe(&synth_v23(2, u64::MAX)).unwrap().may_have_extension());
+        assert!(probe(&synth_v23(2, 0x30)).unwrap().may_have_extension());
+        assert!(!probe(&synth_v23(3, u64::MAX)).unwrap().may_have_extension());
         assert!(!probe(&synth(0, true)).unwrap().may_have_extension());
+        // At 4-byte offsets the field lies within the block too.
+        let mut short = HDF5_SIGNATURE.to_vec();
+        short.extend_from_slice(&[2, 4, 8, 0]);
+        for address in [0u32, u32::MAX, 32, 32] {
+            short.extend_from_slice(&address.to_le_bytes());
+        }
+        let sum = object_header::checksum_lookup3(&short);
+        short.extend_from_slice(&sum.to_le_bytes());
+        assert!(!probe(&short).unwrap().may_have_extension());
     }
 
     #[test]
     fn probe_v2() {
-        let bytes = synth(2, false);
+        let bytes = synth_v23(2, u64::MAX);
         let p = probe(&bytes).unwrap();
         assert_eq!(p.superblock_version, 2);
         assert_eq!(p.offset_size, 8);
@@ -946,46 +1032,90 @@ mod tests {
         }
     }
 
-    /// 16- and 32-byte offsets are valid and not read; any other width over 8
-    /// is not an offset size (#1061).
+    /// 16- and 32-byte offsets and lengths are valid and not read (#1061).
+    /// Any width but those and 2, 4 and 8 is one libhdf5 refuses, so the
+    /// superblock is damaged (#2462): the probe refuses it, and so does the
+    /// root read for a probe built by hand.
     #[test]
-    fn a_wide_offset_size_is_unsupported_and_an_undefined_one_is_corrupt() {
+    fn a_wide_size_is_unsupported_and_an_undefined_one_is_corrupt() {
         let bytes = vec![0u8; 256];
-        for o in [16, 32] {
-            let err = read_root_group_address(&bytes, &Hdf5Probe::new(2, o, 8)).unwrap_err();
-            assert!(
-                matches!(err, FieldglassError::UnsupportedSection(_)),
-                "size {o}: {err:?}"
-            );
-        }
-        for o in [0, 9, 12] {
-            let err = read_root_group_address(&bytes, &Hdf5Probe::new(2, o, 8)).unwrap_err();
-            assert!(
-                matches!(&err, FieldglassError::Parse(m)
-                    if *m == format!("HDF5 offset size {o} is not one the format defines")),
-                "size {o}: {err:?}"
-            );
+        for (what, sized) in [
+            ("offset", (|n| (n, 8)) as fn(u8) -> (u8, u8)),
+            ("length", |n| (8, n)),
+        ] {
+            for n in [16, 32] {
+                let (o, l) = sized(n);
+                let err = read_root_group_address(&bytes, &Hdf5Probe::new(2, o, l)).unwrap_err();
+                assert!(
+                    matches!(&err, FieldglassError::UnsupportedSection(m)
+                        if m.contains(&format!("{what} size {n}"))),
+                    "{what} size {n}: {err:?}"
+                );
+                let err = probe(&synth_v01_sizes(o, l)).unwrap_err();
+                assert!(
+                    matches!(err, FieldglassError::UnsupportedSection(_)),
+                    "{what} size {n}: {err:?}"
+                );
+            }
+            for n in [0, 1, 3, 5, 6, 7, 9, 12, 255] {
+                let (o, l) = sized(n);
+                let refused =
+                    format!("HDF5 {what} size {n} is not one the format uses (2, 4, 8, 16 or 32)");
+                let err = read_root_group_address(&bytes, &Hdf5Probe::new(2, o, l)).unwrap_err();
+                assert!(
+                    matches!(&err, FieldglassError::Parse(m) if *m == refused),
+                    "{what} size {n}: {err:?}"
+                );
+                for version in [0, 1] {
+                    let mut file = synth_v01_sizes(o, l);
+                    file[8] = version;
+                    let err = probe(&file).unwrap_err();
+                    assert!(
+                        matches!(&err, FieldglassError::Parse(m) if *m == refused),
+                        "version {version}, {what} size {n}: {err:?}"
+                    );
+                }
+            }
+            for n in [2, 4, 8] {
+                let (o, l) = sized(n);
+                assert!(probe(&synth_v01_sizes(o, l)).is_ok(), "{what} size {n}");
+            }
         }
     }
 
-    /// Lengths take the offsets' widths: 16 and 32 bytes are valid and not
-    /// read, and any other width over 8 is not a length size (#1061).
+    /// A version-0 superblock's first sixteen bytes with the given sizes.
+    fn synth_v01_sizes(o: u8, l: u8) -> Vec<u8> {
+        let mut v = synth(0, true);
+        v[13] = o;
+        v[14] = l;
+        v
+    }
+
+    /// A version-2 or -3 superblock is checked against its checksum, so a
+    /// damaged byte anywhere in it, its sizes included, fails the probe and
+    /// names where the superblock is (#2462).
     #[test]
-    fn a_wide_length_size_is_unsupported_and_an_undefined_one_is_corrupt() {
-        let bytes = vec![0u8; 256];
-        for l in [16, 32] {
-            let err = read_root_group_address(&bytes, &Hdf5Probe::new(0, 8, l)).unwrap_err();
+    fn a_version_2_or_3_superblock_that_fails_its_checksum_is_refused() {
+        for version in [2, 3] {
+            let good = synth_v23(version, u64::MAX);
+            assert!(probe(&good).is_ok(), "version {version}");
+            for at in 9..48 {
+                let mut bad = good.clone();
+                bad[at] ^= 0x01;
+                let err = probe(&bad).unwrap_err();
+                assert!(
+                    matches!(&err, FieldglassError::Parse(m)
+                        if m.starts_with("HDF5 superblock at byte 0 is damaged: its checksum \
+                            does not match")
+                        || (at == 9 && m.contains("offset size 9"))),
+                    "version {version}, byte {at}: {err:?}"
+                );
+            }
+            // Cut short of its checksum.
+            let err = probe(&good[..47]).unwrap_err();
             assert!(
-                matches!(&err, FieldglassError::UnsupportedSection(m) if m.contains("length size")),
-                "size {l}: {err:?}"
-            );
-        }
-        for l in [0, 9, 12] {
-            let err = read_root_group_address(&bytes, &Hdf5Probe::new(0, 8, l)).unwrap_err();
-            assert!(
-                matches!(&err, FieldglassError::Parse(m)
-                    if *m == format!("HDF5 length size {l} is not one the format defines")),
-                "size {l}: {err:?}"
+                matches!(&err, FieldglassError::Parse(m) if m.contains("needs 48 bytes and only 47 remain")),
+                "version {version}: {err:?}"
             );
         }
     }
@@ -1201,11 +1331,11 @@ mod tests {
         #[test]
         fn a_version_2_superblock_without_an_extension_takes_the_default_k() {
             // Clear the superblock extension address (after twelve fixed bytes and
-            // the base address). The superblock's checksum then no longer
-            // matches, which the reader does not check; libhdf5 would refuse the
-            // file outright.
+            // the base address), and checksum the superblock again so it still
+            // reads (#2462).
             let mut bytes = SB2.to_vec();
             bytes[20..28].fill(0xFF);
+            super::rechecksum_superblock(&mut bytes);
             let reader = NetcdfReader::from_bytes(bytes.clone()).unwrap();
             let NetcdfBacking::Hdf5(probe) = reader.backing() else {
                 unreachable!()

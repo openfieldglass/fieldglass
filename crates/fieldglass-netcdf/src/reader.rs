@@ -80,15 +80,18 @@ impl NetcdfReader {
 impl<S: ByteSource> NetcdfReader<S> {
     /// Open a NetCDF file through a [`ByteSource`], reading only its header.
     ///
-    /// Errors only for files that are neither classic CDF nor HDF5, and for a
-    /// classic header that does not parse. An HDF5 file succeeds carrying only
-    /// its superblock probe, and resolves the rest of its metadata on demand
-    /// through [`Self::hdf5_metadata`] or [`Self::view`].
+    /// Errors for files that are neither classic CDF nor HDF5, for a classic
+    /// header that does not parse, and for an HDF5 superblock that is
+    /// truncated, damaged (a version-2 or -3 checksum that does not match, a
+    /// size of offsets or lengths HDF5 does not use) or in a form this build
+    /// does not read. An HDF5 file succeeds carrying only its superblock
+    /// probe, and resolves the rest of its metadata on demand through
+    /// [`Self::hdf5_metadata`] or [`Self::view`].
     ///
     /// What it reads (#950): the four-byte magic and then the classic header,
     /// in windows that grow as the header turns out to be long, or the few
     /// fixed offsets an HDF5 signature may sit at and the superblock's first
-    /// sixteen bytes. No variable's data is read.
+    /// 48 bytes. No variable's data is read.
     ///
     /// # Give the source an identity
     ///
