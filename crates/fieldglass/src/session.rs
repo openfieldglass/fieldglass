@@ -7408,6 +7408,16 @@ type Surface = (u8, Option<(i64, i32)>);
 
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 impl LevelCodes {
+    /// The level type's code: a GRIB2 layer's first surface's.
+    fn first_kind(&self) -> u8 {
+        match self {
+            #[cfg(feature = "grib1")]
+            Self::Grib1(kind, _) => *kind,
+            #[cfg(feature = "grib2")]
+            Self::Grib2((kind, _), _) => *kind,
+        }
+    }
+
     fn of(info: &MessageInfo) -> Option<Self> {
         // `Session::message` always sets the center's code; GRIB1's is one
         // octet.
@@ -7515,22 +7525,36 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 }
 
 /// A message's level as a note words it. A level whose unit the level
-/// type's name states reads plainly, the value then its unit (#2427):
-/// `850 hPa`, `30 hPa above ground`, `10 m above ground`, `2 m above sea
-/// level`, `0.1 m below ground` (GRIB1's in `cm`), `320 K
-/// isentropic`, `263 K isotherm`, `2 PVU`, `10 m below sea level`. A GRIB2
-/// mixed-layer parcel's departure level and a level at a threshold put the
-/// value in the sentence: `Departure level of a 90 hPa mixed-layer parcel`,
-/// `Lowest level where cloud cover exceeds 50%`. Every other level reads as
-/// the message panel's heading words it, the value then the level type, and
-/// a surface that names a place reads as its name. A GRIB2 layer is its
-/// first surface `to` its second, except a layer of two surfaces of one of
-/// those types other than isobaric and height, which reads as one range:
-/// `90–0 hPa above ground` (also GRIB1 type 116), `0–0.1 m below ground`
-/// (GRIB1 112 in `cm`), `300–320 K isentropic` (GRIB1 114), `263–273 K
-/// isotherms`. A GRIB1 depth stays in `cm` and a GRIB2 one in `m`, each in
-/// its table's unit. A pressure reads in hectopascals, whatever unit the
-/// message states it in.
+/// type's name states reads plainly, the value then its unit (#2427,
+/// #2475): `850 hPa`, `30 hPa above ground`, `10 m above ground`, `2 m
+/// above sea level`, `0.1 m below ground` (GRIB1's in `cm`), `320 K
+/// isentropic`, `263 K isotherm`, `2 PVU`, `10 m below sea level`, and in
+/// GRIB2 `1500 m cumulonimbus base` (Code Table 4.5 types 11, 12, 26 and
+/// 27 alike), `50 m mixed layer depth` and `700000000 m from the center of
+/// the Sun` and `0.995 σ` (104), and in GRIB1 `150 cm above ground` (type
+/// 125), `0.995 σ` (107) and NCEP's `26 °C ocean isotherm` (235). A GRIB2 mixed-layer
+/// parcel's departure level, a level at a threshold and an ocean level at a
+/// difference from the near-surface value put the value in the sentence:
+/// `Departure level of a 90 hPa mixed-layer parcel`, `Lowest level where
+/// cloud cover exceeds 50%`, `Ocean level where water potential temperature
+/// differs from near-surface by 0.2 K` (169 to 171). That covers every
+/// GRIB1 type Code Table 3 states a unit for, and every GRIB2 type Code
+/// Table 4.5 does but 172, whose unit the table gives as `m` for a density
+/// difference. Every other level reads as the message panel's heading
+/// words it, the value then the level type, and a surface that names a
+/// place reads as its name. A GRIB2 layer is its first surface `to` its
+/// second, except a layer of two surfaces of one of the types other than
+/// isobaric, height, cloud base or top, mixed layer depth and radius from
+/// the Sun, which reads as one range: `90–0 hPa above ground` (also GRIB1
+/// type 116), `0–0.1 m below ground` (GRIB1 112 in `cm`), `300–320 K
+/// isentropic` (GRIB1 114), `263–273 K isotherms`. A GRIB1 layer reads
+/// the same way: `500 hPa to 1000 hPa` (101, 121 and 141), `1 hm above
+/// ground to 3 hm above ground` (104 and 106), and as one range
+/// `0.95–1 σ` (108 and 128) and NCEP's `0–3 dam below ocean surface`
+/// (236). Each edition's level stays in its table's unit: a GRIB1 soil
+/// depth in `cm` and a GRIB1 height layer in `hm`, where GRIB2 states both
+/// in `m`. A pressure reads in hectopascals, whatever unit the message
+/// states it in.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
     level_label_of(
@@ -7552,6 +7576,25 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
         #[cfg(feature = "grib1")]
         LevelCodes::Grib1(kind, octets) => {
             let value = octets.map(u16::from_be_bytes);
+            // A layer whose two surfaces each read in `words`, as a GRIB2
+            // isobaric or height layer does: `500 hPa to 1000 hPa`. `level`
+            // writes a layer `<top> – <bottom>`.
+            let to = |level: &str, words: &str| match level.split_once(" – ") {
+                Some((top, bottom)) => format!("{top} {words} to {bottom} {words}"),
+                None => format!("{level} {words}"),
+            };
+            // A layer that reads as one range: `0–10 cm below ground`.
+            let range = |level: &str, words: &str| format!("{} {words}", level.replace(" – ", "–"));
+            // NCEP's local types, which no other center defines: the level
+            // type's unit, as Code Table 3 states it at the message's
+            // center, says which table the code is from.
+            let unit_is = |unit: &str| {
+                level_type.is_some_and(|t| {
+                    t.strip_prefix('(')
+                        .and_then(|t| t.strip_prefix(unit))
+                        .is_some_and(|t| t.starts_with(") "))
+                })
+            };
             // An isobaric surface in pascals, which `level` gives in
             // hectopascals where Code Table 3 says so at the message's
             // center: 210 at every center but NCEP, which gives it another
@@ -7583,6 +7626,26 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
                 }
                 (117, Some(v), _) => format!("{} PVU", exact_decimal(v, 3)),
                 (160, Some(v), _) => format!("{v} m below sea level"),
+                // The rest of Code Table 3's types that state a unit (#2475),
+                // each in that unit, as `level` gives it. Layers of two
+                // isobaric surfaces (101 in kPa, which `level` gives in hPa,
+                // 121 and 141) and of two heights (104 and 106, in hm) read
+                // as GRIB2's isobaric and height layers do. A sigma level
+                // (107) and a layer of two (108, 128) read in σ.
+                (101 | 121 | 141, Some(_), Some(level)) => to(level, "hPa"),
+                (104, Some(_), Some(level)) => to(level, "hm above sea level"),
+                (106, Some(_), Some(level)) => to(level, "hm above ground"),
+                (107, Some(v), _) => format!("{} σ", exact_decimal(v, 4)),
+                (108 | 128, Some(_), Some(level)) => range(level, "σ"),
+                (125, Some(v), _) => format!("{v} cm above ground"),
+                // NCEP's ocean isotherm, in tenths of a degree Celsius, and
+                // layer between two depths below the ocean surface, in dam.
+                (235, Some(v), _) if unit_is("°C") => {
+                    format!("{} °C ocean isotherm", exact_decimal(v, 1))
+                }
+                (236, Some(_), Some(level)) if unit_is("dam") => {
+                    range(level, "dam below ocean surface")
+                }
                 _ => match (level, level_type) {
                     (Some(level), Some(kind)) => format!("{level} {kind}"),
                     (Some(level), None) => level.to_string(),
@@ -7683,9 +7746,20 @@ impl Grib1Pressure {
 fn exact_decimal(raw: u16, places: usize) -> String {
     let padded = format!("{raw:0>width$}", width = places + 1);
     let (whole, fraction) = padded.split_at(padded.len() - places);
-    match fraction.trim_end_matches('0') {
-        "" => whole.to_string(),
-        fraction => format!("{whole}.{fraction}"),
+    without_trailing_zeros(&format!("{whole}.{fraction}")).to_string()
+}
+
+/// `text`, a decimal, without the trailing zeros of its fraction, and
+/// without its point when no fraction is left: `2.000` is `2`, `263.10` is
+/// `263.1`, and `250` stays `250`. The rule [`exact_decimal`] writes by.
+#[cfg(feature = "grib1")]
+fn without_trailing_zeros(text: &str) -> &str {
+    match text.split_once('.') {
+        Some((whole, fraction)) => match fraction.trim_end_matches('0') {
+            "" => whole,
+            kept => &text[..=whole.len() + kept.len()],
+        },
+        None => text,
     }
 }
 
@@ -7708,9 +7782,13 @@ pub(super) fn grib1_pressure_unit(
 /// a GRIB1 message (#2354): its level and level type in hectopascals where
 /// [`grib1_pressure_unit`] says Code Table 3 states them in pascals or
 /// kilopascals, each of a layer's two surfaces converted, and as
-/// `level_value_str` and `level_type_str` give them otherwise. A level
-/// coded missing reads as its level type there too (#2364), as
-/// `level_value_str` gives it.
+/// `level_value_str` and `level_type_str` give them otherwise, except that
+/// each value is written without trailing zeros (#2475): `2` for a 2 PVU
+/// surface, which `level_value_str` writes `2.000`, and `0.95 – 1` for a
+/// sigma layer it writes `0.95 – 1.00`. That text is the exact decimal of
+/// the octets in the table's decimals, so dropping the zeros keeps it
+/// exact. A level coded missing reads as its level type there too (#2364),
+/// as `level_value_str` gives it.
 #[cfg(feature = "grib1")]
 pub(super) fn grib1_display_level(
     pds: &fieldglass_grib1::ProductDefinition,
@@ -7718,7 +7796,17 @@ pub(super) fn grib1_display_level(
     let level = fieldglass_grib1::level_value_str(pds);
     let level_type = fieldglass_grib1::level_type_str(pds);
     let Some(unit) = grib1_pressure_unit(pds) else {
-        return (level, level_type);
+        if grib1_level_missing(pds) {
+            return (level, level_type);
+        }
+        let shown = level.map(|level| {
+            level
+                .split(" – ")
+                .map(without_trailing_zeros)
+                .collect::<Vec<_>>()
+                .join(" – ")
+        });
+        return (shown, level_type);
     };
     let display_level_type = hectopascal_name(&level_type);
     if grib1_level_missing(pds) {
@@ -7853,6 +7941,22 @@ fn surface_label((kind, value): Surface) -> String {
         23 => ("Lowest level where air concentration exceeds", " Bq m-3"),
         24 => ("Highest level where air concentration exceeds", " Bq m-3"),
         25 => ("Highest level where radar reflectivity exceeds", " dBZ"),
+        // An ocean level the table defines by a difference from the
+        // near-surface value, which the value gives. Not 172, whose unit
+        // the table gives as `m`, which no density difference is in: that
+        // one keeps the table's own name.
+        169 => (
+            "Ocean level where water density (sigma-theta) differs from near-surface by",
+            " kg m-3",
+        ),
+        170 => (
+            "Ocean level where water potential temperature differs from near-surface by",
+            " K",
+        ),
+        171 => (
+            "Ocean level where vertical eddy diffusivity differs from near-surface by",
+            " m2 s-1",
+        ),
         _ => return format!("{} {}", decimal(v, scale), name()),
     };
     format!("{before} {}{unit}", decimal(v, scale))
@@ -7861,16 +7965,28 @@ fn surface_label((kind, value): Surface) -> String {
 /// The words a GRIB2 surface of Code Table 4.5 type `kind` reads in after
 /// its value, and the power of ten its value is shown at against the unit
 /// the table states it in, for the types whose name ends in that unit and
-/// that read as `850 hPa` does (#2309, #2427): pressure in hectopascals
-/// (100 and 108, stated in Pa), a height or depth in meters, a temperature
-/// in kelvin, and potential vorticity in PVU (109, stated in K m² kg⁻¹ s⁻¹,
-/// of which a PVU is 10⁻⁶). `None` for every other type.
+/// that read as `850 hPa` does (#2309, #2427, #2475): pressure in
+/// hectopascals (100 and 108, stated in Pa), a height, depth or radius in
+/// meters (a cloud base or top, 11, 12, 26 and 27, and a mixed layer depth,
+/// 117, among them), a sigma level in σ (104), a temperature in kelvin, and potential vorticity in
+/// PVU (109, stated in K m² kg⁻¹ s⁻¹, of which a PVU is 10⁻⁶). `None` for
+/// every other type.
 #[cfg(feature = "grib2")]
 fn grib2_unit_words(kind: u8) -> Option<(i32, &'static str)> {
     Some(match kind {
+        11 => (0, "m cumulonimbus base"),
+        12 => (0, "m cumulonimbus top"),
+        26 => (0, "m convective cloud layer base"),
+        27 => (0, "m convective cloud layer top"),
+        // Prose spells it American; the table's name keeps `centre`.
+        30 => (0, "m from the center of the Sun"),
+        117 => (0, "m mixed layer depth"),
         20 => (0, "K isotherm"),
         100 => (2, "hPa"),
         102 => (0, "m above sea level"),
+        // Table 4.5 gives its unit as the "sigma" value: `0.995 σ`, as
+        // GRIB1's type 107 reads.
+        104 => (0, "σ"),
         103 => (0, "m above ground"),
         106 => (0, "m below ground"),
         107 => (0, "K isentropic"),
@@ -7885,11 +8001,14 @@ fn grib2_unit_words(kind: u8) -> Option<(i32, &'static str)> {
 /// [`grib2_unit_words`] for the types whose layer, two surfaces of the type,
 /// reads as one range, `0–0.1 m below ground`: every one but an isobaric
 /// layer and a height above the ground or the sea, which read
-/// `1000 hPa to 850 hPa` as before.
+/// `1000 hPa to 850 hPa` as before, and a layer of two cloud bases or tops,
+/// mixed layer depths or radii from the Sun, which reads `1000 m
+/// cumulonimbus base to 2000 m cumulonimbus base`: as a range it would read
+/// as one base spread over both heights.
 #[cfg(feature = "grib2")]
 fn grib2_range_unit(kind: u8) -> Option<(i32, &'static str)> {
     match kind {
-        100 | 102 | 103 => None,
+        11 | 12 | 26 | 27 | 30 | 100 | 102 | 103 | 117 => None,
         _ => grib2_unit_words(kind),
     }
 }
@@ -7897,10 +8016,61 @@ fn grib2_range_unit(kind: u8) -> Option<(i32, &'static str)> {
 /// [`VectorMismatch::level`] for two messages: their labels when their level
 /// codes differ. Not when either states no level to compare. The two are
 /// always one edition, since a file holds one, so their codes compare.
+///
+/// Two levels of different types can read the same: a GRIB1 isobaric level
+/// (100) at 500 hPa and an isobaric surface in pascals (210) at 50000 Pa
+/// both read `500 hPa`, and a layer between two isobaric levels (101) reads
+/// as one in mixed precision (141) does (#2475). Then each label names its
+/// level type after it, its first letter lowercased, `500 hPa, isobaric
+/// level` beside `500 hPa, isobaric surface`, so the note says what
+/// differs. Where the two types share a name too, as NCEP's isobaric level
+/// in pascals (126) shares 100's, each also gives its level type's code:
+/// `500 hPa, isobaric level (type 100)` beside `500 hPa, isobaric level
+/// (type 126)`.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn message_level_mismatch(u: &MessageInfo, v: &MessageInfo) -> Option<[String; 2]> {
     let (cu, cv) = (LevelCodes::of(u)?, LevelCodes::of(v)?);
-    (cu != cv).then(|| [level_label(u, &cu), level_label(v, &cv)])
+    if cu == cv {
+        return None;
+    }
+    let labels = [level_label(u, &cu), level_label(v, &cv)];
+    if labels[0] != labels[1] {
+        return Some(labels);
+    }
+    let named = |label: &str, info: &MessageInfo| match info.display_level_type.as_deref() {
+        Some(kind) => format!("{label}, {}", lowercase_first(unitless_level_type(kind))),
+        None => label.to_string(),
+    };
+    let named = [named(&labels[0], u), named(&labels[1], v)];
+    if named[0] != named[1] {
+        return Some(named);
+    }
+    Some([
+        format!("{} (type {})", named[0], cu.first_kind()),
+        format!("{} (type {})", named[1], cv.first_kind()),
+    ])
+}
+
+/// `name` with its first letter lowercased, to follow a label after a
+/// comma: `Isobaric level` is `isobaric level`. No name in Code Table 3 or
+/// 4.5 starts with an acronym or a proper noun.
+#[cfg(any(feature = "grib1", feature = "grib2"))]
+fn lowercase_first(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// A level type's name without the `(<unit>) ` GRIB1's
+/// `fieldglass_grib1::level_type_str` puts before it, which the label it
+/// follows already states: `(hPa) Isobaric level` is `Isobaric level`.
+#[cfg(any(feature = "grib1", feature = "grib2"))]
+fn unitless_level_type(kind: &str) -> &str {
+    kind.strip_prefix('(')
+        .and_then(|rest| rest.split_once(") "))
+        .map_or(kind, |(_, name)| name)
 }
 
 /// [`VectorMismatch::time`] for two messages: their reference time and

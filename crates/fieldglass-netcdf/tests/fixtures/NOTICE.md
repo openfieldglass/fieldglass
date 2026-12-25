@@ -2592,6 +2592,75 @@ block to one owner, so only a file already damaged meets the choice. The
 sweep's files have no nested group, so it has no such case. No case
 made Fieldglass's own memory grow under an 8 GB cap.
 
+## Damaged superblocks (patched NetCDF-4 and HDF5 fixtures)
+
+No file is committed for #2462. `crates/fieldglass/tests/hdf5_superblock_damage.rs`
+changes one byte of a committed fixture in the test, checking the old byte
+first. The oracle is h5py 3.16.0 (libhdf5 2.0.0) under the same 4 GB cap,
+and it refuses to open every case.
+
+- Size of offsets or lengths. `hdf5_no_userblock_earliest.h5` (version 0)
+  with the size of offsets (13) set to 3 or 1, or the size of lengths (14)
+  to 5; `hdf5_btree_k_sb1.h5` (version 1) with the size of lengths set to 6
+  or the size of offsets to 7; `netcdf4_grouped.nc` (version 2) and
+  `hdf5_no_userblock_latest.h5` (version 3) with the size of offsets (9)
+  set to 3 and 6. h5py: "bad byte number in an address" or "bad byte number
+  for object size". The specification lists no sizes; libhdf5 takes 2, 4,
+  8, 16 and 32 (`H5F__superblock_prefix_decode`) and so does Fieldglass,
+  which reads the first three and reports the other two as unsupported. A
+  version-2 or -3 superblock at 16 or 32 is refused as unsupported before its
+  checksum is checked: the checksum follows four addresses of that size, past
+  the 48 bytes the probe reads, and no address of that width is read anyway,
+  so the file is refused either way.
+- Checksum. `netcdf4_grouped.nc` with the size of lengths (10) set to 1,
+  which is the case #2462 was found with, and with the low bit of its
+  end-of-file (28) or root group (36) address flipped;
+  `hdf5_no_userblock_latest.h5` with its consistency flags (11) set to 4 or
+  the low bit of its extension (20) or end-of-file address or its checksum
+  (44) flipped; `hdf5_userblock_latest.h5` with the end-of-file address
+  flipped after its 512-byte userblock. h5py: "incorrect metadata checksum
+  after all read attempts", except the size of lengths 1, which libhdf5
+  refuses for its value before it checks the checksum. Fieldglass checks the
+  checksum first whenever the size of offsets locates it, so that case is
+  refused as a checksum failure. Before #2462 it opened with all seven
+  datasets left out, and the others opened whole or failed on an object
+  header the damaged address pointed to.
+- Sizes other than 8. `hdf5_sizes_v3_o4_l4.h5` and `hdf5_sizes_v3_o2_l2.h5`
+  (below) put the checksum at byte 28 and byte 20, where every other
+  version-2 or -3 fixture has it at 44. Each opens whole, and the low bit of
+  its last address byte or first checksum byte flipped fails it. h5py:
+  "incorrect metadata checksum after all read attempts".
+- Group B-tree K. `hdf5_empty_earliest.h5` (below) and `hdf5_btree_k_sb1.h5`
+  with Group Leaf Node K (16) or Group Internal Node K (18) set to 0. The
+  specification says each "must be greater than zero". h5py: "bad symbol
+  table leaf node 1/2 rank", "bad 1/2 rank for btree internal nodes". Before
+  #2462 the empty file opened, as it has no symbol-table node for a zero K to
+  refuse, and `hdf5_btree_k_sb1.h5` failed on its first node. A zero Indexed
+  Storage Internal Node K, which libhdf5 takes, still fails only at a chunk
+  B-tree node.
+- Superblock extension. `hdf5_btree_k_sb2.h5` and `hdf5_sohm.h5` with the
+  low bit of byte 80 flipped, inside the version-2 header of the extension
+  at 48. h5py: "incorrect metadata checksum after all read attempts".
+  Fieldglass already failed these, on the header's own checksum.
+
+Every committed `.h5` and `.nc` file opens through `Session::open` with the
+same variables, left-out entries and errors as before the change.
+
+## Version-3 superblocks at small sizes, and an empty earliest-format file (`hdf5_sizes_v3_o4_l4.h5`, `hdf5_sizes_v3_o2_l2.h5`, `hdf5_empty_earliest.h5`)
+
+Three files for #2462, built by `tools/build_hdf5_v3_size_fixtures.py` with
+h5py 3.16.0 (libhdf5 2.0.0), reproducible byte for byte (object times are not
+tracked). The two size files use `set_libver_bounds(LATEST, LATEST)`, which
+writes a version-3 superblock, and `fcpl.set_sizes` (4, 4) and (2, 2), so
+the superblock's checksum is at byte 28 and byte 20. The builder checks the
+version byte, the sizes, and that the stored checksum is the lookup3 hash of
+the bytes before it. Each holds a contiguous `f4` dataset `v` (2 x 3, with a
+`units` attribute) and a nested group `g` holding `inner` (`i2`, 2 x 2), and
+each `.oracle.json` records what h5py reads. `hdf5_empty_earliest.h5` is an
+empty file in the earliest format (`set_libver_bounds(EARLIEST, V18)`,
+superblock version 0, the default Group Leaf Node K 4 and Group Internal
+Node K 16); the superblock damage test sets each K to 0.
+
 ## Coordinate variables of two dimensions (`netcdf4_multidim_coordinate.nc`)
 
 Built for #2412 by `tools/build_netcdf4_multidim_coordinate_fixture.py` (run

@@ -2354,7 +2354,7 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
 
 ---
 
-## 43. The grouped list reads as the owner judged it (#2309, #2422, #2427)
+## 43. The grouped list reads as the owner judged it (#2309, #2422, #2427, #2475)
 
 `extension/src/test/suite/grib-groups.test.ts` holds the row names, the
 Details' message number, the absent hint line, the disabled exports and the
@@ -2374,6 +2374,14 @@ GFS soil-layer group's row, slider and heading in the real editor. No
 committed sample holds a soil, isentropic or PV level, so there is no file
 to check them on by eye; what no test judges is whether the wording reads
 well, which the owner judges from the PR's before and after table.
+
+For #2475, `message_groups.rs` holds the rest of the compact labels (GRIB2
+cloud bases and tops, mixed layer depth, radius from the Sun and the ocean
+difference levels; GRIB1 isobaric, height and sigma layers, sigma levels,
+cm heights and NCEP's ocean levels), the 172 fallback, and GRIB1
+`displayLevel` without trailing zeros (`2`, not `2.000`). No committed
+sample holds any of these levels, so the owner judges the wording from the
+PR's before and after table.
 
 **`F: crates/fieldglass/tests/fixtures/gfs_1p00_groups.grib2`**, 37 GFS
 messages: RH from 1 hPa up to 0.04 hPa over four forecasts and two runs,
@@ -2502,6 +2510,13 @@ it.
   fails every read of opening and decoding five committed files in turn,
   and `crates/fieldglass-grib2/tests/byte_source.rs` every read of
   validating each validator fixture.
+
+- **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
+  No committed sample is 12-bit, complex or mixed, and the change is wording a
+  test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
+  (`a_sample_type_this_crate_does_not_read_is_named_in_words`) holds each
+  type's words, and `extension/src/test/unit/reasons.test.ts` the sentences
+  the extension shows for them.
 
 - **#2480, a Zarr folder with a link that loops back.** Links can't be
   committed portably, so the tests in
@@ -2715,6 +2730,12 @@ it.
   `both_readers_ignore_a_node_renamed_below_an_array` and
   `both_readers_read_a_root_stored_under_a_slash`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) cover it.
+- **#2467, a v3 consolidated path with a second leading `/`.** No sample or
+  writer has one. `both_readers_repair_a_second_leading_slash_in_a_v3_path`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) and
+  `a_v3_leading_slash_is_no_repair` and
+  `a_second_leading_slash_in_a_v3_path_is_a_repair`
+  (`crates/fieldglass-zarr/src/store.rs`) cover it.
 - **#2419, consolidated metadata held in about its own size.** Rust API
   only, and nothing a reader sees changes: the same arrays and findings come
   back, sooner and holding less. `the_consolidated_documents_are_held_in_about_their_size`
@@ -2836,6 +2857,18 @@ it.
   `crates/fieldglass-netcdf/tests/hdf5_shared_blocks.rs`
   (`headers_continuing_into_one_chunk_leave_all_but_the_first_out`,
   `damaged_headers_reading_one_chunk_are_refused_past_a_cap`).
+
+- **#2462, a NetCDF-4 file whose HDF5 superblock is damaged fails to
+  open.** No sample has a damaged superblock; each case changes one byte of
+  a committed fixture. What the editor shows is the error `Session::open`
+  returns. `crates/fieldglass/tests/hdf5_superblock_damage.rs` opens each
+  one: a size of offsets or lengths HDF5 does not use fails a version 0, 1,
+  2 or 3 superblock, any other changed byte of a version 2 or 3 superblock
+  fails its checksum with the position of the superblock (0, or 512 after
+  a userblock, and at 4- and 2-byte sizes as well as 8), a zero group
+  B-tree K fails a version 0 or 1 superblock, an empty file's included, and
+  a damaged superblock extension fails on its header's checksum. The same
+  test opens each fixture whole first.
 
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension
