@@ -292,8 +292,9 @@ pub struct ClassicVariable {
     /// Where the header writes `begin`, the byte a decode that finds the
     /// variable's data past the end of the file is placed at (#2443). A `u32`,
     /// which every header offset fits (a header is at most
-    /// [`MAX_HEADER_BYTES`]), so the struct keeps its size: it sits in the
-    /// padding after `nc_type`. 0 in a variable built rather than parsed.
+    /// [`MAX_HEADER_BYTES`]), so on 64-bit targets the struct keeps its size:
+    /// it sits in the padding after `nc_type`. 0 in a variable built rather
+    /// than parsed.
     pub(crate) begin_at: u32,
 }
 
@@ -707,8 +708,8 @@ fn variable_layout(
     if let Some(size) = file_size
         && !layout::slabs_within(var.begin, stride, records, len, size)
     {
-        let records = is_record_var.then(|| (header.numrecs.unwrap_or(0), stride));
-        return Err(past_the_end(var, Some(len), records, size));
+        let recsize = is_record_var.then_some(stride);
+        return Err(past_the_end(header, var, Some(len), recsize, size));
     }
     let ranges = layout::slab_ranges(var.begin, stride, records, len)
         .ok_or_else(|| {
@@ -734,51 +735,91 @@ fn variable_layout(
 /// error is placed at its field (#2286).
 ///
 /// `len` is the bytes of the variable's whole data for a fixed variable, or
-/// of one record for a record variable (`None` when that does not fit a
-/// `u64`), and `records` is a record variable's record count and stride.
-/// When that first slab fits and a later record does not, the header's
-/// `numrecs` counts records the file does not hold, and the refusal is at
-/// `numrecs`. Otherwise that first slab is not all in the file, and the
-/// refusal is at the variable's `begin`: a truncated file and a `begin` that
-/// is wrong look the same, and `begin` is the field that says where the data
-/// is.
+/// of one record for a record variable, and `None` when the shape gives more
+/// than a `u64` counts: that is the dimensions' fault, not one field's, so it
+/// carries the variable alone. `recsize` is a record variable's stride.
+///
+/// The refusal is at `begin` when that first slab is not all in the file, or
+/// when a record variable's slab runs past the end of its record: classic
+/// lays every record variable's slab inside one record, the records starting
+/// at the lowest record `begin`, `recsize` apart. A truncated file and a
+/// wrong `begin` look the same, and `begin` is the field that says where the
+/// data is. Otherwise the slab is where its record says, the first record is
+/// in the file and a later one `numrecs` counts is not, and the refusal is at
+/// `numrecs`.
 fn past_the_end(
+    header: &ClassicHeader,
     var: &ClassicVariable,
     len: Option<u64>,
-    records: Option<(u64, u64)>,
+    recsize: Option<u64>,
     size: u64,
 ) -> FieldglassError {
-    let first_end = len
-        .and_then(|len| var.begin.checked_add(len))
-        .filter(|&end| end <= size);
-    let (detail, at) = match (first_end, records) {
-        (Some(end), Some((numrecs, stride))) if stride > 0 => (
-            format!(
-                "numrecs says {}, and the {size}-byte file holds {} of its records",
-                counted(numrecs, "record"),
-                (size - end) / stride + 1
-            ),
-            NUMRECS_AT,
-        ),
-        _ => (
-            format!(
-                "{}, {} from its begin offset {}, runs past the end of the {size}-byte file",
-                if records.is_some() {
-                    "its first record"
-                } else {
-                    "its data"
-                },
-                len.map_or_else(
-                    || "more bytes than a file holds".to_string(),
-                    |len| counted(len, "byte"),
+    let named = FieldglassErrorLocation::variable(&var.name);
+    let refuse = |detail: String, at: Option<u64>| {
+        let location = match at {
+            Some(at) => named.clone().at_offset(at),
+            None => named.clone(),
+        };
+        FieldglassError::Parse(format!("variable {}: {detail}", quoted(&var.name))).at(location)
+    };
+    let Some(len) = len else {
+        return refuse(
+            "its shape gives more bytes than any file can hold".to_string(),
+            None,
+        );
+    };
+    let begin_at = Some(u64::from(var.begin_at));
+    let slab_end = var.begin.checked_add(len);
+    if let Some(recsize) = recsize {
+        // Where the records start: the lowest record `begin`, this
+        // variable's among them.
+        let records_start = header
+            .variables
+            .iter()
+            .filter(|v| is_record_variable(header, v))
+            .map(|v| v.begin)
+            .min()
+            .unwrap_or(var.begin);
+        let record_end = records_start.checked_add(recsize);
+        if slab_end.is_none() || record_end.is_none_or(|record_end| slab_end > Some(record_end)) {
+            return refuse(
+                format!(
+                    "its {len}-byte record slab at offset {} (its begin) runs past the end of \
+                     the {}-byte record that starts at offset {records_start}",
+                    var.begin, recsize
                 ),
+                begin_at,
+            );
+        }
+    }
+    match (slab_end.filter(|&end| end <= size), recsize) {
+        (Some(end), Some(recsize)) if recsize > 0 => refuse(
+            format!(
+                "numrecs says {}, and the {size}-byte file holds {} of this variable's records",
+                counted(header.numrecs.unwrap_or(0), "record"),
+                (size - end) / recsize + 1
+            ),
+            Some(NUMRECS_AT),
+        ),
+        (_, Some(_)) => refuse(
+            format!(
+                "the {} of its first record at offset {} (its begin) run past the end of the \
+                 {size}-byte file",
+                counted(len, "byte"),
                 var.begin
             ),
-            u64::from(var.begin_at),
+            begin_at,
         ),
-    };
-    FieldglassError::Parse(format!("variable {}: {detail}", quoted(&var.name)))
-        .at(FieldglassErrorLocation::variable(&var.name).at_offset(at))
+        (_, None) => refuse(
+            format!(
+                "its {} of data at offset {} (its begin) run past the end of the {size}-byte \
+                 file",
+                counted(len, "byte"),
+                var.begin
+            ),
+            begin_at,
+        ),
+    }
 }
 
 /// The variable at `var_index`, checked as a value decode needs it: numeric,
@@ -962,10 +1003,8 @@ fn region_layout<'h>(
             // first record, which the region's place is judged against.
             let first = layout::element_count(inner_shape)
                 .and_then(|count| layout::slab_bytes(count, elem));
-            let records = records
-                .as_ref()
-                .map(|(_, recsize)| (header.numrecs.unwrap_or(0), *recsize));
-            return Err(past_the_end(var, first, records, size));
+            let recsize = records.as_ref().map(|(_, recsize)| *recsize);
+            return Err(past_the_end(header, var, first, recsize, size));
         }
     }
     let bases = match records {
@@ -2738,7 +2777,7 @@ mod tests {
         assert_eq!(location.byte_offset, Some(NUMRECS_AT), "{err}");
         assert_eq!(location.variable.as_deref(), Some("a"), "{err}");
         assert!(
-            format!("{err}").contains("file holds 1 of its records"),
+            format!("{err}").contains("file holds 1 of this variable's records"),
             "{err}"
         );
     }
@@ -2983,7 +3022,7 @@ mod tests {
             let err = decode_variable_raw_from(&header, &truncated.to_vec(), index)
                 .expect_err("a short source must not decode");
             assert!(
-                format!("{err}").contains("runs past the end of the"),
+                format!("{err}").contains("run past the end of the"),
                 "unexpected error: {err}"
             );
         }

@@ -163,7 +163,8 @@ fn a_whole_read_of_records_the_file_lacks_is_refused_before_its_ranges_are_built
                 "{name} {var}: {err}"
             );
             assert!(
-                err.to_string().contains("holds 2 of its records"),
+                err.to_string()
+                    .contains("holds 2 of this variable's records"),
                 "{name} {var}: {err}"
             );
             assert_eq!(
@@ -200,7 +201,8 @@ fn a_region_past_the_records_the_file_holds_is_refused_before_its_ranges_are_bui
             let (peak, result) = peak_while(|| reader.decode_region_raw(i, &region));
             let err = result.expect_err("the region reaches past the file");
             assert!(
-                err.to_string().contains("holds 2 of its records"),
+                err.to_string()
+                    .contains("holds 2 of this variable's records"),
                 "{name} {region:?}: {err}"
             );
             assert_eq!(

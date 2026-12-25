@@ -142,8 +142,8 @@ fn a_fixed_variable_begin_past_the_file_is_at_its_begin_field() {
     assert_eq!(
         err.message(),
         format!(
-            "parse error: variable \"v\": its data, 16 bytes from its begin offset 10000, runs past \
-             the end of the {size}-byte file (at variable \"v\", byte {v_begin})"
+            "parse error: variable \"v\": its 16 bytes of data at offset 10000 (its begin) run \
+             past the end of the {size}-byte file (at variable \"v\", byte {v_begin})"
         ),
         "{err}"
     );
@@ -174,7 +174,7 @@ fn a_record_variable_begin_past_the_file_is_at_its_begin_field() {
         assert_eq!(place(&err), (Some("r"), Some(r_begin)), "record {t}: {err}");
         assert!(
             err.message()
-                .contains("its first record, 16 bytes from its begin offset 10000"),
+                .contains("the 16 bytes of its first record at offset 10000 (its begin) run past"),
             "{err}"
         );
     }
@@ -195,7 +195,7 @@ fn a_record_past_the_file_is_at_numrecs() {
         err.message(),
         format!(
             "parse error: variable \"r\": numrecs says 3 records, and the {size}-byte file holds 2 \
-             of its records (at variable \"r\", byte 4)"
+             of this variable's records (at variable \"r\", byte 4)"
         ),
         "{err}"
     );

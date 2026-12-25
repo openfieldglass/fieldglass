@@ -154,7 +154,7 @@ fn refused_past_the_file(name: &str, what: &str, err: Option<fieldglass::Error>)
     let err = err.unwrap_or_else(|| panic!("{name}: {what} is refused"));
     assert_eq!(err.code(), "decode", "{name}: {what}: {err}");
     assert!(
-        err.message().contains("holds 2 of its records"),
+        err.message().contains("holds 2 of this variable's records"),
         "{name}: {what}: {err}"
     );
     assert_eq!(

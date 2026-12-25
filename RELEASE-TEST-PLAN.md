@@ -3394,7 +3394,7 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   its header field.** Open `numrecs_huge_cdf1.nc` from
   `crates/fieldglass-netcdf/tests/fixtures/` in the extension and draw `v`.
   The error reads "numrecs says 60000000 records, and the 248-byte file
-  holds 2 of its records" and ends `(at variable "v", byte 4)`.
+  holds 2 of this variable's records" and ends `(at variable "v", byte 4)`.
   `crates/fieldglass/tests/classic_data_past_the_end.rs`, through `Session`,
   and `crates/fieldglass-netcdf/tests/classic_data_past_the_end.rs`, through
   the whole decode and the fetch plans, assert each location and message.
