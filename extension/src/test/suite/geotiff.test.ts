@@ -347,10 +347,14 @@ suite("GeoTIFF in the editor (#1980)", function () {
       );
       const lost = inv.rows[1];
       assert.strictEqual(lost.button, null, "with nothing to draw");
-      assert.ok(lost.reason?.includes("no ImageWidth (256)"), `the reader's reason: ${lost.reason}`);
+      // The row says why in plain words, and keeps the reader's own in its
+      // Details (#2389).
+      assert.strictEqual(lost.reason, "Fieldglass couldn't read its metadata.", "the plain reason");
+      const said = JSON.stringify(lost.details);
+      assert.ok(lost.details.some(([, v]) => v.includes("no ImageWidth (256)")), `the reader's reason: ${said}`);
       assert.ok(
-        lost.reason?.includes("any IFDs after it are not read, so how many there are is not known"),
-        `and no count it can't give: ${lost.reason}`,
+        lost.details.some(([, v]) => v.includes("any IFDs after it are not read, so how many there are is not known")),
+        `and no count it can't give: ${said}`,
       );
     } finally {
       await opened.close();
