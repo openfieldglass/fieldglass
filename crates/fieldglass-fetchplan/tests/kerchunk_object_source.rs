@@ -1194,7 +1194,7 @@ fn both_readers_find_a_consolidated_arrays_chunks_where_it_was_stored() {
 /// Of keys that name one node once empty segments are dropped, both readers
 /// read the same one and ignore the rest, each document with a finding: a
 /// node's document before a lone `.zattrs`, then a plain key, then the first
-/// a walk meets (#2402).
+/// (`ZarrStore`'s module docs say which that is) (#2402).
 #[test]
 fn both_readers_read_one_of_keys_that_name_one_node() {
     let ignored = |object: &str| {

@@ -49,7 +49,8 @@ What the readers do today, measured on master at `197829f0`:
   `{key: json_loads(store[key]) for key in store if is_zarr_key(key)}`;
   #2402); of two
   consolidated keys that
-  collide, the plain spelling wins and the slashed one is ignored; a non-root
+  collide, the plain spelling wins and the slashed one is ignored (decision
+  10 states the whole rule); a non-root
   group whose attributes are not a JSON object opens with its attributes
   unread. Two more losses are silent (#2028's review): a v3 node whose
   `node_type` is unknown falls to `_ => Node::Group` in `v3_node`, so an array
@@ -429,6 +430,35 @@ Each later step adds to that and changes none of it:
   walk's repairs, and a ZIP archive's through `ObjectSource::findings`.
 - The extension's findings panel and section map. The hosts' bindings came
   with #2004.
+
+### 10. Which of the Zarr keys that name one node is read
+
+A Zarr node is named without the empty segments of its stored prefix, so
+`t/`, `/t/` and `t//` all name `t` (#2402). One is read and the others are
+ignored whole. The keys and which documents a directory holds decide it,
+never a document's contents:
+
+1. A directory holding a node's document (`.zarray`, `.zgroup` or
+   `zarr.json`, JSON or not) beats one holding only a `.zattrs`
+   (`both_readers_read_one_of_keys_that_name_one_node`, in
+   `fieldglass-fetchplan`).
+2. Then a plain prefix beats a renamed one (`the_plain_key_wins_a_collision`,
+   in `fieldglass-zarr`).
+3. Then the first wins: in a walked v3 store the first the walk meets, level
+   by level; in a v2 store, walked or consolidated, the first stored
+   directory name compared byte by byte
+   (`the_first_of_two_renamed_directories_is_the_walks_in_v3_and_the_names_in_v2`).
+
+In v3 `consolidated_metadata` only steps 2 and 3 arise. A leading `/`, the
+spec's own spelling and no repair, still loses step 2 to the path without it,
+and step 3 is key order
+(`of_two_repaired_keys_for_one_node_the_first_is_read`).
+
+Each ignored document is a `zarr.key.path` finding with the action `ignored`,
+so severity `repaired` (decision 3), up to the cap of decision 4. A walk never
+lists inside an array's directory, or one whose `zarr.json` is not JSON, so a
+key stored there has no finding. A renamed directory whose name is below such
+a node is ignored with a finding of its own (#2415).
 
 ## What was rejected
 

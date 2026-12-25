@@ -66,6 +66,41 @@
 //! whether the store was walked or its `.zmetadata` lists it (#2402). A v3
 //! consolidated path is a node's path, so its chunks are where the path puts
 //! them.
+//!
+//! # Which of the keys that name one node is read
+//!
+//! `t/`, `/t/` and `t//` all name `t`. One of them is read. The others are
+//! ignored whole: none of their documents or chunks is read. Only the keys
+//! and which documents a directory holds decide it, never what a document
+//! says, so a `t/.zarray` that is not JSON leaves `t` out even beside a good
+//! `/t/.zarray`.
+//!
+//! 1. A directory holding a node's document (`.zarray`, `.zgroup` or
+//!    `zarr.json`, JSON or not) beats one holding only a `.zattrs`.
+//! 2. Then a plain prefix, with no empty segment, beats a renamed one.
+//! 3. Then the first wins. In a walked v3 store that is the first the walk
+//!    meets, level by level, so `/t/` before `//t/`. In a v2 store, walked or
+//!    consolidated, it is the first stored directory name, without its last
+//!    `/`, compared byte by byte, so `//t/` before `/t/`.
+//!
+//! In v3 `consolidated_metadata` every entry is a node's document, so the
+//! first step does not arise. A path written `v` beats `/v`: the leading `/`
+//! is the spec's spelling and no repair, but it is not plain here. Of two
+//! paths that are not plain, the first in key order is read (`/a/b` before
+//! `a//b`).
+//!
+//! Each ignored document is a `zarr.key.path` finding with the action
+//! `ignored`. Its object is the store key, or in v3 consolidated metadata the
+//! path as written. A renamed directory that is read has a `repaired` finding
+//! for each document, except for a v3 path's leading `/`. Past
+//! [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE), findings are
+//! counted and not listed.
+//!
+//! Two kinds of key are outside this rule. A walk never lists inside an
+//! array's directory, or one whose `zarr.json` is not JSON, so a `t//.zarray`
+//! under the array `t/` is not read and has no finding. A renamed directory
+//! whose name is below such a node, `/t/u/` beside the array `t/`, is ignored
+//! with its own `zarr.key.path` finding (#2415).
 
 #[cfg(feature = "codecs")]
 use fieldglass_core::error::counted;
@@ -1623,12 +1658,13 @@ fn is_plain_prefix(prefix: &str) -> bool {
 
 /// Not advertised API: shared with fieldglass-fetchplan.
 ///
-/// Of directories, given as `(prefix, holds a node document)` in the order
-/// a walk meets them, the prefixes a walk ignores because another names the
+/// Of directories, given as `(prefix, holds a node document)`, the prefixes a walk ignores because another names the
 /// same node once empty segments are dropped ([`node_name`], #2402). The one
 /// read is the one that holds a node's document (a `.zarray`, `.zgroup` or
 /// `zarr.json`) rather than only a `.zattrs`, then a plain prefix, then the
-/// first. Empty, without a lookup, when every prefix is plain.
+/// first given: a v3 walk gives them level by level, a v2 store or
+/// consolidated metadata in the order of their names. Empty, without a
+/// lookup, when every prefix is plain.
 #[doc(hidden)]
 pub fn ignored_prefixes<'a, I>(dirs: I) -> BTreeSet<String>
 where
@@ -2947,6 +2983,52 @@ mod tests {
             .map(|(name, _)| name)
             .collect();
         assert_eq!(names, ["v", "a/b"]);
+    }
+
+    /// Between two renamed directories a v3 walk reads the shallower, which
+    /// it meets first, and a v2 store the name that sorts first. A twin
+    /// stored inside an array's directory is never listed, so it has no
+    /// finding (#2432).
+    #[test]
+    fn the_first_of_two_renamed_directories_is_the_walks_in_v3_and_the_names_in_v2() {
+        let zarray = zarray().to_string();
+        let array = r#"{"zarr_format": 3, "node_type": "array", "shape": [2],
+            "data_type": "int16",
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [2]}},
+            "chunk_key_encoding": {"name": "default"}, "fill_value": 0,
+            "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}]}"#;
+        let store = open_with(&[
+            ("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("//t/zarr.json", array),
+            ("/t/zarr.json", array),
+        ]);
+        assert_eq!(
+            found(&store),
+            [
+                ("zarr.key.path", "repaired", "/t/zarr.json".into()),
+                ("zarr.key.path", "ignored", "//t/zarr.json".into()),
+            ]
+        );
+        let region = 0..1;
+        let keys = store
+            .chunk_keys("t", std::slice::from_ref(&region))
+            .unwrap();
+        assert_eq!(keys[0].1, "/t/c/0");
+
+        let store = open_with(&[
+            (".zgroup", r#"{"zarr_format": 2}"#),
+            ("//t/.zarray", &zarray),
+            ("/t/.zarray", &zarray),
+        ]);
+        let keys = store.chunk_keys("t", &[0..1, 0..1]).unwrap();
+        assert_eq!(keys[0].1, "//t/0.0");
+
+        let store = open_with(&[
+            (".zgroup", r#"{"zarr_format": 2}"#),
+            ("t/.zarray", &zarray),
+            ("t//.zarray", &zarray),
+        ]);
+        assert!(store.findings().is_empty());
     }
 
     /// A v3 path is written with its slash, so reading it is no repair.
