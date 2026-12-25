@@ -2425,15 +2425,31 @@ opened in its own process under a 4 GB memory cap
   and reads `v`; Fieldglass leaves `y` out as unsupported, and `v`'s note
   says its `DIMENSION_LIST` is in a version Fieldglass doesn't read,
   rather than calling the list damaged.
-- A header length past the 16 MiB one header may hold, in a file padded by
-  40 MiB of zeros so the length lies in it: `v`'s version-1 header size
-  (808) set to 17 MiB, its version-2 header (latest, 179) with the
-  chunk-0 size field widened to 4 bytes (flags at 184) and set to 17 MiB,
-  and `v`'s version-1 continuation length (880) set to 17 MiB. h5py refuses
-  `v` alone ("actual len exceeds EOA", "addr overflow"). Fieldglass leaves
-  `v` out, where before it failed the file as too large to list. Before
-  that, a file under 16 MiB met the end of the file first, which is why the
-  smaller fixtures did not show it.
+- A header past the 16 MiB Fieldglass holds of one. This is not damage,
+  so these cases are left out as unsupported, with a reason that says the
+  file is fine. Before #2403 each failed the whole file as too large to
+  list; a file under 16 MiB meets the end of the file first, which is why
+  the smaller fixtures did not show it.
+  - A valid one: `v`'s continuation chunk (136 bytes at 1672) copied to
+    the end of the file and followed by 272 NIL messages of 65,528 bytes,
+    the continuation message (872) and `v`'s message count (802, 10 to
+    282) raised to match, and the superblock's end-of-file address (40)
+    moved to the new end: a 17,838,896-byte file. h5py reads `v` whole
+    with its 3 attributes. A file h5py writes the same way, with 300
+    compact 60 KB attributes in a version-1 header, is about 18 MB, so
+    leaving `v` out is a known divergence (ADR-0016 decision 6).
+  - Lengths past the cap, in a file padded by 40 MiB of zeros with its
+    end-of-file address moved to match (40 in the version-0 superblock;
+    28 in the version-3 one, re-checksummed at 44): `v`'s version-1 header
+    size (808), its version-2 chunk-0 size (flags at 184 widened to a
+    4-byte field at 185), and its version-1 continuation length (880), each
+    17 MiB. Fieldglass refuses each before reading the bytes. h5py reads
+    them: it refuses `v` for the first two on what it finds ("message not
+    aligned", "incorrect metadata checksum"), and for the continuation it
+    opens `v` and reads it, with 4 attributes, from whatever bytes lie
+    there. An earlier run padded without moving the end-of-file address,
+    and h5py refused `v` there only because the length passed that address
+    ("actual len exceeds EOA"), which said nothing of the header size.
 - `netcdf4_grouped.nc`: `PRODUCT/SUPPORT_DATA`'s signature (10336), or its
   link message's version (10397, set to 0, chunk 10336 to 10523
   re-checksummed). h5py refuses to open the group, or opens it and refuses

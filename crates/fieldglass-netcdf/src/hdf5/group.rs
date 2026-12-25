@@ -123,8 +123,7 @@ impl ChildKind {
 }
 
 /// Why an object could not be read (#2403): its header, or for a group its
-/// links; the decoder's message; and whether it is damage or a version this
-/// build does not read.
+/// links, and what kept it from being read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Unreadable {
     /// The object-header address.
@@ -132,27 +131,61 @@ pub(crate) struct Unreadable {
     /// `true` for a group whose header was read and whose links could not
     /// be, `false` for an object whose header could not be read.
     group: bool,
-    /// `true` for a [`FieldglassError::Parse`], `false` for a
-    /// [`FieldglassError::UnsupportedSection`].
-    damaged: bool,
-    /// The error's message, without the prefix its kind adds.
-    message: String,
+    /// What kept it from being read.
+    why: Why,
+}
+
+/// What kept an object from being read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Why {
+    /// It is damaged: a [`FieldglassError::Parse`], with its message.
+    Damaged(String),
+    /// It is in a version this build does not read: a
+    /// [`FieldglassError::UnsupportedSection`], with its message.
+    Newer(String),
+    /// Its header states more than the `limit` bytes this reader holds of
+    /// one header. Valid: libhdf5 writes a version-1 header of compact
+    /// attributes as large as they come.
+    TooLarge {
+        /// The cap, in bytes.
+        limit: u64,
+    },
+}
+
+impl Why {
+    /// Why a walk that failed with `e` could not read the object, or `e`
+    /// itself when it is not the object's own, such as a failed read of the
+    /// source.
+    fn of(e: FieldglassError) -> Result<Self, FieldglassError> {
+        match e {
+            FieldglassError::Parse(m) => Ok(Self::Damaged(m)),
+            FieldglassError::UnsupportedSection(m) => Ok(Self::Newer(m)),
+            FieldglassError::Array(ArrayError::ListingTooLarge { what, limit })
+                if what == object_header::HEADER_BYTES =>
+            {
+                Ok(Self::TooLarge { limit })
+            }
+            other => Err(other),
+        }
+    }
 }
 
 impl Unreadable {
     /// The object's header error, as the walk met it.
     pub(crate) fn error(&self) -> FieldglassError {
-        if self.damaged {
-            FieldglassError::Parse(self.message.clone())
-        } else {
-            FieldglassError::UnsupportedSection(self.message.clone())
+        match &self.why {
+            Why::Damaged(m) => FieldglassError::Parse(m.clone()),
+            Why::Newer(m) => FieldglassError::UnsupportedSection(m.clone()),
+            Why::TooLarge { limit } => FieldglassError::Array(ArrayError::ListingTooLarge {
+                what: object_header::HEADER_BYTES,
+                limit: *limit,
+            }),
         }
     }
 
-    /// Whether the header is damaged, rather than in a version this build
-    /// does not read.
-    pub(crate) fn is_damage(&self) -> bool {
-        self.damaged
+    /// What kept the object from being read.
+    pub(crate) fn why(&self) -> &Why {
+        &self.why
     }
 
     /// Whether this is a group whose links could not be read, rather than an
@@ -463,9 +496,9 @@ fn walk_all_children<S: ByteSource + ?Sized>(
                     // group's damage (#2403): it is listed as an object left
                     // out, and nothing in it is.
                     Err(e) if !listing.past_unread_header_cap() => {
-                        let (damaged, message) = match e {
-                            FieldglassError::Parse(m) => (true, m),
-                            FieldglassError::UnsupportedSection(m) => (false, m),
+                        let why = match e {
+                            FieldglassError::Parse(m) => Why::Damaged(m),
+                            FieldglassError::UnsupportedSection(m) => Why::Newer(m),
                             other => return Err(other),
                         };
                         unreadable.insert(
@@ -473,8 +506,7 @@ fn walk_all_children<S: ByteSource + ?Sized>(
                             Unreadable {
                                 address: child.object_header_address,
                                 group: true,
-                                damaged,
-                                message,
+                                why,
                             },
                         );
                         child.kind = ChildKind::Unreadable;
@@ -520,8 +552,8 @@ fn walk_all_children<S: ByteSource + ?Sized>(
 /// goes on, as libhdf5 opens every other object. That covers its prefix,
 /// checksum, message framing and continuations, and a chunk that lies in a
 /// block the listing has read already, which libhdf5 refuses in the second
-/// header to name it too, and a header that states more bytes than one
-/// header may hold. A failed read of the source, or a listing past its
+/// header to name it too. A header that states more bytes than this reader
+/// holds of one is left out too, as one it does not read. A failed read of the source, or a listing past its
 /// caps, still fails the walk, and so do headers that fail once what they
 /// have read passes the listing's bound on it.
 fn classify<S: ByteSource + ?Sized>(
@@ -531,26 +563,14 @@ fn classify<S: ByteSource + ?Sized>(
     listing: &mut Listing,
     unreadable: &mut Unreadables,
 ) -> Result<ChildKind, FieldglassError> {
-    let (damaged, message) = match listing.header(source, probe, addr) {
+    // A header that states more than this reader holds of one header is
+    // refused before it is read. That is this build's limit, not damage:
+    // libhdf5 writes a version-1 header of compact attributes as large as
+    // they come. So the one object is left out as not read, and the rest of
+    // the file is listed, rather than the file being refused as too large.
+    let why = match listing.header(source, probe, addr) {
         Ok(header) => return Ok(kind_of(&header)),
-        Err(FieldglassError::Parse(message)) => (true, message),
-        Err(FieldglassError::UnsupportedSection(message)) => (false, message),
-        // A header that states more than one header may hold is refused
-        // before it is read. No writer makes one, so it is the one object's
-        // damage, as libhdf5 refuses that object alone, not a file too large
-        // to list.
-        Err(FieldglassError::Array(ArrayError::ListingTooLarge { what, limit }))
-            if what == object_header::HEADER_BYTES =>
-        {
-            (
-                true,
-                format!(
-                    "the object header states more than the {} MiB one header may hold",
-                    limit >> 20
-                ),
-            )
-        }
-        Err(other) => return Err(other),
+        Err(e) => Why::of(e)?,
     };
     // Headers that fail are left out, up to a bound on what they read.
     if listing.past_unread_header_cap() {
@@ -560,8 +580,7 @@ fn classify<S: ByteSource + ?Sized>(
     unreadable.entry(addr).or_insert(Unreadable {
         address: addr,
         group: false,
-        damaged,
-        message,
+        why,
     });
     Ok(ChildKind::Unreadable)
 }

@@ -295,12 +295,24 @@ is too large (#1016).
    left out the same way** (#2403, owner decision of 2026-12-24), by its
    path, as libhdf5 refuses only that object. For the header, that is a bad
    signature, version or checksum, a message that overruns its chunk, a
-   continuation that is out of the file or in a block already read, or a
-   length past the 16 MiB one header may hold (decision 5): no writer makes
-   such a header, so in a file large enough to hold the length it is still
-   that object's damage, not a listing too large. Only the header says what
+   continuation that is out of the file or in a block already read. Only the header says what
    kind of object it is, so its reason calls it an object, and says that if
-   it was a group nothing in it is listed. A nested group whose links do not
+   it was a group nothing in it is listed.
+
+   **A header past the 16 MiB this reader holds of one (decision 5) leaves
+   its object out as unsupported, not damaged, and the file opens.** Such a
+   header can be valid: a version-1 header keeps every attribute in it, and
+   h5py with `libver="earliest"` writes one of 300 compact 60 KB
+   attributes, about 18 MB, which libhdf5 reads back whole. So decision 5's
+   table understates what libhdf5 writes; the cap stays, as the most one
+   header may cost, and reading such a header is a known divergence from
+   libhdf5. Before #2403 it refused the whole file as too large to list. The
+   root group's header past the cap still does, as the file's own. The case
+   is built in code in
+   `a_valid_header_past_what_this_reader_holds_leaves_its_object_out_unsupported`
+   (`crates/fieldglass/tests/damaged_object_left_out.rs`).
+
+   A nested group whose links do not
    read is left out with all it holds. Damage to an object's attribute
    storage (its Attribute Info message, the dense attributes' fractal heap
    or name B-tree) leaves the object out rather than reading it without its

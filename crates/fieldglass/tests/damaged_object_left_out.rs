@@ -443,22 +443,77 @@ fn a_layout_that_holds_its_dataset_is_listed() {
     }
 }
 
-/// `base` with `pad` zero bytes appended, so a length the patch states
-/// lies in the file and meets the 16 MiB one header may hold rather than
-/// the end of the file.
+/// `file` with `pad` zero bytes appended and its superblock's end-of-file
+/// address moved to the new end, so a length the patch states lies in the
+/// file as both readers see it: version 0 keeps it at 40, version 3 at 28
+/// under the superblock's checksum at 44.
 fn padded(mut file: Vec<u8>, pad: usize) -> Vec<u8> {
     file.resize(file.len() + pad, 0);
+    let end = (file.len() as u64).to_le_bytes();
+    match file[8] {
+        0 => file[40..48].copy_from_slice(&end),
+        3 => {
+            file[28..36].copy_from_slice(&end);
+            let sum = lookup3(&file[..44]);
+            file[44..48].copy_from_slice(&sum.to_le_bytes());
+        }
+        other => panic!("superblock version {other}"),
+    }
     file
 }
 
-/// A header that states more than the 16 MiB one header may hold, in a file
-/// large enough to hold it, is that one object's damage, not a file too
-/// large to list: its version-1 size, its version-2 chunk-0 size (the size
-/// field widened to 4 bytes over the first message's type), and a
-/// continuation's length. Nothing past the stated length is read. h5py
-/// refuses `v` alone in each.
+/// What an object whose header is past what this reader holds is left out
+/// with: not damage, as a valid file can hold such a header.
+const TOO_LARGE: &str = "the object's header is larger than the 16 MiB this reader holds of \
+    one header, so whether it is a dataset or a group is not known, and if it is a group, \
+    nothing in it is listed. The file itself is fine.";
+
+/// A valid header past the 16 MiB this reader holds of one: `v`'s
+/// continuation chunk copied to the end of the file and followed by 272 NIL
+/// messages of 65,528 bytes, its continuation message and message count
+/// raised to match, about 17 MiB in all. libhdf5 writes headers this large,
+/// as a version-1 header keeps every attribute in it. h5py reads `v` whole
+/// with its 3 attributes. Fieldglass leaves `v` out as one it does not read,
+/// not as damaged, and lists the rest; before, the file was refused as too
+/// large to list. Reading it is a known divergence from libhdf5.
 #[test]
-fn a_header_past_what_one_header_may_hold_leaves_its_object_out() {
+fn a_valid_header_past_what_this_reader_holds_leaves_its_object_out_unsupported() {
+    const NILS: u64 = 272;
+    let mut file = EARLIEST.to_vec();
+    assert_eq!(
+        &file[872..888],
+        &[1672u64.to_le_bytes(), 136u64.to_le_bytes()].concat()
+    );
+    let chunk = file[1672..1672 + 136].to_vec();
+    let at = file.len() as u64;
+    file.extend_from_slice(&chunk);
+    for _ in 0..NILS {
+        file.extend_from_slice(&[0, 0, 0xf8, 0xff, 0, 0, 0, 0]);
+        file.resize(file.len() + 65_528, 0);
+    }
+    file[872..880].copy_from_slice(&at.to_le_bytes());
+    file[880..888].copy_from_slice(&(136 + NILS * 65_536).to_le_bytes());
+    let count = u16::from_le_bytes([file[802], file[803]]);
+    assert_eq!(count, 10, "v's message count");
+    file[802..804].copy_from_slice(&(count + NILS as u16).to_le_bytes());
+    let file = padded(file, 0);
+
+    let session = Session::open(file).expect("the file opens");
+    let (left, cause, why) = left_out_one(&session);
+    assert_eq!((left.as_str(), cause), ("v", LeftOutCause::Unsupported));
+    assert_eq!(why, TOO_LARGE);
+    assert!(listed(&session).contains(&"c".to_string()));
+}
+
+/// A header length past the same 16 MiB, in a file padded by 40 MiB so the
+/// length lies in it: `v`'s version-1 header size, its version-2 chunk-0
+/// size (the size field widened to 4 bytes over the first message's type),
+/// and a continuation's length. Each is refused before the bytes are read,
+/// so it is left out as one this reader does not hold, whether or not the
+/// bytes would parse. h5py refuses `v` for what it then finds there ("message
+/// not aligned", a checksum mismatch) or, for the continuation, reads it.
+#[test]
+fn a_header_length_past_what_this_reader_holds_leaves_its_object_out() {
     const BIG: u32 = 17 << 20;
     const PAD: usize = 40 << 20;
     for (what, file) in [
@@ -502,14 +557,41 @@ fn a_header_past_what_one_header_may_hold_leaves_its_object_out() {
         let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
         let (left, cause, why) = left_out_one(&session);
         assert_eq!(left, "v", "{what}");
-        assert_eq!(cause, LeftOutCause::UnreadableMetadata, "{what}");
-        assert_eq!(
-            why,
-            format!("{OBJECT}the object header states more than the 16 MiB one header may hold"),
-            "{what}"
-        );
+        assert_eq!(cause, LeftOutCause::Unsupported, "{what}");
+        assert_eq!(why, TOO_LARGE, "{what}");
         assert!(listed(&session).contains(&"c".to_string()), "{what}");
     }
+}
+
+/// A dimension scale whose header is past what this reader holds is left
+/// out as unsupported, and the variable naming it is kept on anonymous axes
+/// with a note that says the list names an object this build did not read,
+/// not that the list is damaged.
+#[test]
+fn a_scale_past_what_this_reader_holds_is_not_called_damage_in_the_note() {
+    let file = padded(
+        patched(
+            EARLIEST,
+            &[(1408, &256u32.to_le_bytes(), &(17u32 << 20).to_le_bytes())],
+            &[],
+        ),
+        40 << 20,
+    );
+    let session = Session::open(file).expect("the file opens");
+    let (left, cause, _) = left_out_one(&session);
+    assert_eq!((left.as_str(), cause), ("y", LeftOutCause::Unsupported));
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    assert_eq!(
+        v.attributes_not_read.as_deref(),
+        Some(
+            "attribute \"DIMENSION_LIST\" not read: a dimension it names was not read, so its \
+             axes are unnamed."
+        )
+    );
 }
 
 /// A second hard link to a nested group whose links do not read is left out

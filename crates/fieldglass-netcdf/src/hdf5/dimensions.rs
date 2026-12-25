@@ -555,17 +555,26 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
         // and names a dimension left out, or one in a newer version.
         if child.kind == ChildKind::Unreadable {
             if let Some(unreadable) = children.unreadable(child.object_header_address) {
-                let cause = if unreadable.is_damage() {
-                    scales
-                        .left_out
-                        .entry(child.object_header_address)
-                        .or_insert_with(|| child.name.clone());
-                    LeftOutCause::UnreadableMetadata
-                } else {
-                    scales
-                        .unread_for_version
-                        .insert(child.object_header_address);
-                    LeftOutCause::Unsupported
+                let address = child.object_header_address;
+                let cause = match unreadable.why() {
+                    group::Why::Damaged(_) => {
+                        scales
+                            .left_out
+                            .entry(address)
+                            .or_insert_with(|| child.name.clone());
+                        LeftOutCause::UnreadableMetadata
+                    }
+                    group::Why::Newer(_) => {
+                        scales.unread_for_version.insert(address);
+                        LeftOutCause::Unsupported
+                    }
+                    // Past what this reader holds: neither damage nor a
+                    // newer version, so a list naming it is not read for a
+                    // scale this build did not read.
+                    group::Why::TooLarge { .. } => {
+                        scales.not_read.insert(address);
+                        LeftOutCause::Unsupported
+                    }
                 };
                 unsupported.push(UnsupportedVariable {
                     name: child.name.clone(),
@@ -904,22 +913,27 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
 fn unreadable_reason(unreadable: &group::Unreadable) -> String {
     let e = unreadable.error();
     if unreadable.is_group() {
-        let why = if unreadable.is_damage() {
-            "the group's links are damaged"
-        } else {
-            "the group's links are in a form this build does not read"
+        let why = match unreadable.why() {
+            group::Why::Damaged(_) => "the group's links are damaged",
+            _ => "the group's links are in a form this build does not read",
         };
         return format!("{why}, so nothing in it is listed: {e}");
     }
-    let why = if unreadable.is_damage() {
-        "the object's header is damaged"
-    } else {
-        "the object's header is in a form this build does not read"
-    };
-    format!(
-        "{why}, so whether it is a dataset or a group is not known, and if it is a group, \
-         nothing in it is listed: {e}"
-    )
+    let unknown = "so whether it is a dataset or a group is not known, and if it is a group, \
+        nothing in it is listed";
+    match unreadable.why() {
+        group::Why::Damaged(_) => format!("the object's header is damaged, {unknown}: {e}"),
+        group::Why::Newer(_) => {
+            format!("the object's header is in a form this build does not read, {unknown}: {e}")
+        }
+        // The cap's own error says the same of the whole file; here it is
+        // said of the one object.
+        group::Why::TooLarge { limit } => format!(
+            "the object's header is larger than the {} MiB this reader holds of one header, \
+             {unknown}. The file itself is fine.",
+            limit >> 20
+        ),
+    }
 }
 
 /// What [`describe`] finds in one header: the dataset's facts, the attributes

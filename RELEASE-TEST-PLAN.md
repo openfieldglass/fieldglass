@@ -2786,7 +2786,8 @@ it.
   with everything in it, a damaged root group still fails the file, damaged
   dense attribute storage leaves the dataset out under both its names, and
   seven kinds of layout that do not hold the dataset leave it out. A header
-  length past 16 MiB in a padded file leaves only that object out, and a
+  past the 16 MiB the reader holds of one, valid or not, leaves only that
+  object out as unsupported, and a
   second link to a group left out is left out too. The
   amplification bounds are in
   `crates/fieldglass-netcdf/tests/hdf5_shared_blocks.rs`

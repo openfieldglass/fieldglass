@@ -1434,9 +1434,8 @@ mod declared_tests {
 
     /// The rewritten `file` is refused before the claimed read, and the
     /// fixture it came from resolves over the same declared source. A child's
-    /// header is that object's damage, left out (#2403), as no writer makes a
-    /// header past the cap; the root group's is the file's, refused as too
-    /// large.
+    /// header past the cap is left out as one this reader does not hold
+    /// (#2403); the root group's is the file's, refused as too large.
     fn assert_refused_before_the_read(original: &[u8], file: &[u8], what: &str) {
         let (outcome, _) = open_declared(original);
         outcome.expect("the fixture itself resolves over a declared source");
@@ -1448,10 +1447,8 @@ mod declared_tests {
             Ok(meta) => assert!(
                 meta.unsupported
                     .iter()
-                    .any(|u| u.cause == LeftOutCause::UnreadableMetadata
-                        && u.reason.ends_with(
-                            "the object header states more than the 16 MiB one header may hold"
-                        )),
+                    .any(|u| u.cause == LeftOutCause::Unsupported
+                        && u.reason.ends_with("The file itself is fine.")),
                 "{:?}",
                 meta.unsupported
             ),
