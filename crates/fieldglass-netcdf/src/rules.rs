@@ -152,19 +152,25 @@ impl Repair {
             Some(name) => FieldglassErrorLocation::variable(name.clone()),
             None => FieldglassErrorLocation::default(),
         };
+        // The subject of the message: the datatype, and whose it is.
         let whose = match (&self.owner.variable, &self.attribute) {
-            (Some(v), None) => format!("{}'s", quoted(v)),
-            (Some(v), Some(a)) => format!("{}'s attribute {}", quoted(v), quoted(a)),
-            (None, Some(a)) if self.owner.path == "/" => {
-                format!("the global attribute {}", quoted(a))
-            }
+            (Some(v), None) => format!("{}'s floating-point datatype", quoted(v)),
+            (Some(v), Some(a)) => format!(
+                "the floating-point datatype of {}'s attribute {}",
+                quoted(v),
+                quoted(a)
+            ),
+            (None, Some(a)) if self.owner.path == "/" => format!(
+                "the floating-point datatype of the global attribute {}",
+                quoted(a)
+            ),
             (None, Some(a)) => format!(
-                "group {}'s attribute {}",
+                "the floating-point datatype of group {}'s attribute {}",
                 quoted(&self.owner.path),
                 quoted(a)
             ),
             // A group has no datatype of its own; not made.
-            (None, None) => format!("{}'s", quoted(&self.owner.path)),
+            (None, None) => format!("{}'s floating-point datatype", quoted(&self.owner.path)),
         };
         let finding = match self.kind {
             RepairKind::BitsPast {
@@ -176,7 +182,7 @@ impl Repair {
                 ReaderAction::Repaired,
                 location,
                 format!(
-                    "{whose} floating-point datatype states bit offset {offset} and precision \
+                    "{whose} states bit offset {offset} and precision \
                      {precision}, which run past its {width}-bit element; read at offset 0 \
                      with precision {width}, where its sign, exponent and mantissa are"
                 ),
@@ -194,7 +200,7 @@ impl Repair {
                     ReaderAction::Repaired,
                     location,
                     format!(
-                        "{whose} floating-point datatype sets byte-order bit 6 in a version \
+                        "{whose} sets byte-order bit 6 in a version \
                          {version} message, before version 3 defines it; the bit is ignored, \
                          and the byte order is {order}, as bit 0 says"
                     ),

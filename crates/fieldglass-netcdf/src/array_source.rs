@@ -63,6 +63,9 @@ pub struct NetcdfArrays<R = NetcdfReader, V = DatasetView, S = Vec<u8>> {
     /// names this presents. Empty unless [`Self::open`] or
     /// [`Self::with_unread`] filled it.
     unread: AttributesNotRead,
+    /// [`ArraySource::findings`], made on the first call and kept: they
+    /// walk every group's attributes again (#2413).
+    findings: std::sync::OnceLock<Vec<fieldglass_core::Finding>>,
     /// `S` is named by `R`'s bound and nowhere in the fields, so it is held
     /// here; `fn() -> S` keeps it from asking anything of `S` itself.
     source: PhantomData<fn() -> S>,
@@ -113,6 +116,7 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> NetcdfAr
             view,
             group,
             unread: AttributesNotRead::default(),
+            findings: std::sync::OnceLock::new(),
             source: PhantomData,
         }
     }
@@ -224,10 +228,12 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a rule,
     /// the last counting the rest. Empty for a classic file and for a file
     /// whose types break neither rule; a variable left out of the view is
-    /// not read, and has none, nor do its attributes. Built when asked, from
-    /// the messages the listing read.
+    /// not read, and has none, nor do its attributes. Built on the first
+    /// call, from the messages the listing read, and kept for the next.
     fn findings(&self) -> Vec<fieldglass_core::Finding> {
-        self.reader().float_findings(&self.view().vars)
+        self.findings
+            .get_or_init(|| self.reader().float_findings(&self.view().vars))
+            .clone()
     }
 
     /// Reads the region alone, through [`NetcdfReader::decode_region_raw`]:

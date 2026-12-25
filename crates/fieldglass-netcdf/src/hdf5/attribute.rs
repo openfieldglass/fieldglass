@@ -1254,19 +1254,30 @@ pub(crate) fn raw_in_bodies(
 /// The attributes among an object's message bodies, once
 /// [`message_bodies_in`] has read them, whose floating-point datatype
 /// [`datatype::decode_repairing`] reads past a fault (#2413): each by name,
-/// with its datatype as read and what was read past. The ones
-/// [`parse_attribute_message`] reads the same way; a message that does not
-/// split, or whose type does not decode, is left to the listing to name.
-pub(crate) fn float_repairs_in(
+/// with its datatype as read and what was read past.
+///
+/// Only an attribute the listing reads: each one is parsed again, by
+/// [`parse_attribute_message`] through `heap`, and one it refuses (a
+/// damaged dataspace or value, a version it does not read) is left out
+/// here, as the listing leaves it out and names it in the object's note. A
+/// message that does not split, or whose type does not decode, is the
+/// listing's to name too.
+pub(crate) fn float_repairs_in<S: ByteSource + ?Sized>(
     bodies: &[Vec<u8>],
+    heap: &mut HeapText<'_, S>,
 ) -> Vec<(String, Datatype, datatype::FloatRepairs)> {
+    let length_size = heap.length_size;
     bodies
         .iter()
         .filter_map(|body| {
             let split = split_attribute_message(body).ok()?;
             let (datatype, repairs) = datatype::decode_repairing(split.datatype_bytes).ok()?;
-            (repairs != datatype::FloatRepairs::default())
-                .then_some((split.name, datatype, repairs))
+            if repairs == datatype::FloatRepairs::default() {
+                return None;
+            }
+            heap.kept_only(|heap| parse_attribute_message(body, length_size, heap))
+                .ok()?;
+            Some((split.name, datatype, repairs))
         })
         .collect()
 }

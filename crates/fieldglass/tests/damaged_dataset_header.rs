@@ -713,35 +713,75 @@ fn an_attribute_float_read_past_its_offset_is_read_and_named() {
             )
         })
         .collect();
-    let tail = "floating-point datatype states bit offset 1 and precision 32, which run \
-                past its 32-bit element; read at offset 0 with precision 32, where its \
-                sign, exponent and mantissa are";
+    let tail = "states bit offset 1 and precision 32, which run past its 32-bit element; \
+                read at offset 0 with precision 32, where its sign, exponent and mantissa \
+                are";
     let v = Some("v".to_string());
     let path = |p: &str| Some(p.to_string());
     assert_eq!(
         findings,
         [
-            (v.clone(), path("/v"), format!("\"v\"'s {tail}")),
             (
                 v.clone(),
                 path("/v"),
-                format!("\"v\"'s attribute \"_FillValue\" {tail}")
+                format!("\"v\"'s floating-point datatype {tail}")
             ),
             (
                 v.clone(),
                 path("/v"),
-                format!("\"v\"'s attribute \"scale_factor\" {tail}")
+                format!("the floating-point datatype of \"v\"'s attribute \"_FillValue\" {tail}")
+            ),
+            (
+                v.clone(),
+                path("/v"),
+                format!("the floating-point datatype of \"v\"'s attribute \"scale_factor\" {tail}")
             ),
             (
                 None,
                 path("/"),
-                format!("the global attribute \"offset_global\" {tail}")
+                format!(
+                    "the floating-point datatype of the global attribute \"offset_global\" {tail}"
+                )
             ),
             (
                 None,
                 path("/g"),
-                format!("group \"/g\"'s attribute \"offset_group\" {tail}")
+                format!(
+                    "the floating-point datatype of group \"/g\"'s attribute \"offset_group\" {tail}"
+                )
             ),
         ]
+    );
+}
+
+/// An attribute the listing does not read gives no finding that says it was
+/// read (#2413 review). Here `_FillValue`'s dataspace is made version 9,
+/// which no edition defines (byte 1000 of `hdf5_float_offset_attributes.h5`):
+/// the attribute is left out and named in `v`'s note, so a finding that it
+/// was read at offset 0 would be untrue. The other four still read and are
+/// listed.
+#[test]
+fn an_attribute_left_out_gives_no_repair_finding() {
+    let mut file = FLOAT_OFFSET.to_vec();
+    assert_eq!(file[1000], 1, "_FillValue's dataspace version");
+    file[1000] = 9;
+    let session = Session::open(file).expect("it opens");
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    let note = v.attributes_not_read.expect("_FillValue is named");
+    assert!(note.contains("\"_FillValue\" not read"), "{note}");
+    let findings = session.findings();
+    let messages: Vec<&str> = findings.iter().map(|f| f.message()).collect();
+    assert_eq!(messages.len(), 4, "{messages:#?}");
+    assert!(
+        messages.iter().all(|m| !m.contains("_FillValue")),
+        "{messages:#?}"
+    );
+    assert!(
+        messages.iter().any(|m| m.contains("\"scale_factor\"")),
+        "{messages:#?}"
     );
 }

@@ -2318,7 +2318,12 @@ type and its two attributes at the variable `v`, the root attribute and
 `v` reads `[0, 2, masked, 6]`, the fill masked and the rest scaled, as it
 does unpatched. Checked by
 `an_attribute_float_read_past_its_offset_is_read_and_named`
-(`crates/fieldglass/tests/damaged_dataset_header.rs`).
+(`crates/fieldglass/tests/damaged_dataset_header.rs`). `an_attribute_left_out_gives_no_repair_finding` sets `_FillValue`'s
+dataspace version (byte 1000) to 9, which no edition defines: the
+attribute is left out and named in `v`'s note, and no finding says it was
+read, so four findings remain. `tests/float_findings.rs` checks that the
+findings are made once per open, over a source the probe's memo cannot
+serve.
 
 `tests/hdf5_shared_blocks.rs` patches `hdf5_hard_linked_dense_attributes.h5`
 the same way for #2331: `v`'s datatype set to class 12, and its version-2

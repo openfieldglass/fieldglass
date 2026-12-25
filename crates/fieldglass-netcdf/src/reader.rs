@@ -546,9 +546,10 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// on each group, the root first. Empty for a classic file, whose types
     /// have no such fields.
     ///
-    /// Made when asked, from the messages the listing read: the group walk
-    /// and each object header come from the probe's memo, and are read again
-    /// only for a source that gives no identity. An object whose header or
+    /// Made from the messages the listing read: the walk of the datasets and
+    /// each object header come from the probe's memo, and are read again only
+    /// for a source that gives no identity; the groups are walked again.
+    /// [`NetcdfArrays`](crate::NetcdfArrays) asks once and keeps the answer. An object whose header or
     /// attributes cannot be read again here was read when the view was
     /// built, and gives no finding.
     pub(crate) fn float_findings(&self, vars: &[VarView]) -> Vec<fieldglass_core::Finding> {
@@ -574,7 +575,10 @@ impl<S: ByteSource> NetcdfReader<S> {
             if let Ok(bodies) =
                 hdf5::attribute::message_bodies_in(&file, address, probe, &mut claimed)
             {
-                for (name, datatype, found) in hdf5::attribute::float_repairs_in(&bodies.messages) {
+                let mut heap = hdf5::attribute::HeapText::numbers_only(&file, probe);
+                for (name, datatype, found) in
+                    hdf5::attribute::float_repairs_in(&bodies.messages, &mut heap)
+                {
                     repairs.extend(Repair::each(owner, Some(&name), &datatype, found));
                 }
             }
