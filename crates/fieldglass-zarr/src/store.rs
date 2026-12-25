@@ -85,16 +85,18 @@
 //!
 //! In v3 `consolidated_metadata` every entry is a node's document, so the
 //! first step does not arise. A path written `v` beats `/v`, as `v` is what
-//! zarr-python writes there; `/v` is read without a repair when it is the only
-//! spelling. Of two paths that are not plain, the first compared byte by byte
-//! is read (`/a/b` before `a//b`), in whatever order the metadata holds them.
+//! zarr-python writes there; `/v`, the spec's spelling, is read without a
+//! repair when no `v` is listed. Only that one leading `/` is the spec's, so
+//! either beats a path that needs a repair (`/a/b` before `a//b`, `/v` before
+//! `//v`). Of two paths that need one, the first compared byte by byte is
+//! read, in whatever order the metadata holds them.
 //!
 //! Each ignored document is a `zarr.key.path` finding with the action
 //! `ignored`. Its object is the store key, or in v3 consolidated metadata the
 //! path as written. A renamed directory that is read has a `repaired` finding
-//! for each document, except for a v3 consolidated path's leading `/`. Past
-//! [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE), findings are
-//! counted and not listed.
+//! for each document, except for the one leading `/` of a v3 consolidated
+//! path. Past [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE),
+//! findings are counted and not listed.
 //!
 //! In a walked store, two kinds of key are outside this rule. The walk never
 //! lists inside an array's directory (in v2, one holding a `.zarray`, JSON or
@@ -637,10 +639,10 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// a `.zarray`, `.zgroup` or `zarr.json` that states no `zarr_format`,
     /// read as the edition its file name fixes; a `.zmetadata` that states no
     /// `zarr_consolidated_format`, read as 1; a key with a leading `/`
-    /// (except a v3 consolidated path, which the spec writes so) or an empty
-    /// segment, read without them, and a key ignored because it names no
-    /// node or one another key gave; attributes that are not an object, not
-    /// read; a group whose stated version is refused, listed without its
+    /// (except the one a v3 consolidated path begins with, which the spec
+    /// writes) or an empty segment, read without them, and a key ignored
+    /// because it names no node or one another key gave; attributes that are
+    /// not an object, not read; a group whose stated version is refused, listed without its
     /// attributes; and a v3 node with no `node_type`, or one v3 does not
     /// have, read as a group. Each walk finding names, as its `object`, the
     /// key of the document, as the store or its consolidated metadata names
@@ -1118,10 +1120,12 @@ fn v3_leaf(document: &Doc) -> Option<bool> {
 /// read it: there is none, or the root is a group whose version is refused.
 ///
 /// The v3 core spec writes a node's path with a leading `/`, so `/v` is the
-/// spec's own spelling of `v`, and is read as it without a word (#1970). A
-/// path with an empty segment, `a//b`, is read as `a/b` with a repair. A
-/// plain path wins a collision; of two that are not plain the first by path,
-/// compared byte by byte, is read and the other ignored.
+/// spec's own spelling of `v`, and is read as it without a word (#1970). Only
+/// that one `/` is the spec's: a path with an empty segment past it, `//v` or
+/// `a//b`, is read as `v` or `a/b` with a repair (#2467). Of paths that name
+/// one node, a plain one is read, then the spec's spelling, then of those
+/// that need a repair the first by path, compared byte by byte; the others
+/// are ignored.
 fn v3_consolidated_entries(root: &Value, found: &mut Found) -> Option<BTreeMap<String, Value>> {
     // A root group whose version is refused is read as any group is: listed
     // without its attributes (#2338). Its `consolidated_metadata` is the same
@@ -1148,31 +1152,41 @@ fn v3_consolidated_entries(root: &Value, found: &mut Found) -> Option<BTreeMap<S
             held.push((path, document));
         }
     }
-    // By path, not as the map holds them: `serde_json`'s `preserve_order`,
-    // which any crate in a build can turn on, keeps them as written.
-    held.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    // The spec's own spelling, one `/` and a plain path, before those that
+    // need a repair, so that it wins a collision with one (`/v` before
+    // `//v`). Then by path, not as the map holds them: `serde_json`'s
+    // `preserve_order`, which any crate in a build can turn on, keeps them
+    // as written.
+    let spelled = |path: &str| path.strip_prefix('/').is_some_and(is_plain);
+    held.sort_unstable_by_key(|(path, _)| (!spelled(path), *path));
     for (path, document) in held {
-        let bare = path.trim_start_matches('/');
+        // Only the one `/` the spec writes is its; any other is a repair.
+        let bare = path.strip_prefix('/').unwrap_or(path);
+        let name = node_name(&format!("{bare}/")).into_owned();
         let quiet = |what: String| {
             crate::rules::finding(&KEY_PATH, ReaderAction::Ignored, path, what)
                 .with_found(fieldglass_core::bare_text(path))
         };
-        if bare.is_empty() {
+        if name.is_empty() {
             found.push(quiet(format!(
                 "ignored the consolidated_metadata key {key}: it names no node of its own",
                 key = quoted(path)
             )));
             continue;
         }
-        let name = node_name(&format!("{bare}/")).into_owned();
         if nodes.contains_key(&name) {
             found.push(key_taken("consolidated_metadata", path, &name));
             continue;
         }
         if name != bare {
-            // Its leading `/` is the spec's, so only the rest is a fault.
-            let fault = path_fault(bare);
-            found.push(key_renamed("consolidated_metadata", path, &name, fault));
+            // Without the spec's `/`, a path that is not its name has an
+            // empty segment: `//v`, `a//b` or `v/`.
+            found.push(key_renamed(
+                "consolidated_metadata",
+                path,
+                &name,
+                NO_EMPTY_SEGMENT,
+            ));
         }
         nodes.insert(name, document.clone());
     }
@@ -1197,6 +1211,9 @@ fn is_plain(dir: &str) -> bool {
     dir.split('/').all(|segment| !segment.is_empty())
 }
 
+/// What is wrong with a path that has an empty segment past its start.
+const NO_EMPTY_SEGMENT: &str = "a store path has no empty segment";
+
 /// What is wrong with a store path that has an empty segment.
 fn path_fault(path: &str) -> &'static str {
     let bare = path.trim_start_matches('/');
@@ -1204,7 +1221,7 @@ fn path_fault(path: &str) -> &'static str {
     let empty = bare.split('/').any(str::is_empty);
     match (leading, empty) {
         (true, false) => "a store path does not begin with `/`",
-        (false, _) => "a store path has no empty segment",
+        (false, _) => NO_EMPTY_SEGMENT,
         (true, true) => "a store path does not begin with `/` or hold an empty segment",
     }
 }
@@ -2250,9 +2267,7 @@ fn dtype_cause(document: &Value, edition: u8, key: &str) -> LeftOutCause {
         if is_text(dtype, edition, document) {
             LeftOutCause::Text
         } else {
-            LeftOutCause::UnsupportedDtype {
-                dtype: dtype.to_string(),
-            }
+            LeftOutCause::unsupported_dtype(dtype)
         }
     };
     match document.get(key) {
@@ -2275,9 +2290,7 @@ fn dtype_cause(document: &Value, edition: u8, key: &str) -> LeftOutCause {
         }
         // A v2 structured dtype is a list of fields, and a v3 type with
         // parameters an object naming itself: both valid, neither a number.
-        Some(Value::Array(_)) if edition == 2 => LeftOutCause::UnsupportedDtype {
-            dtype: "structured".to_string(),
-        },
+        Some(Value::Array(_)) if edition == 2 => LeftOutCause::unsupported_dtype("structured"),
         Some(Value::Object(spec)) if edition == 3 => named(
             spec.get("name")
                 .and_then(Value::as_str)
@@ -2448,16 +2461,14 @@ fn decode_refusal(_meta: &ArrayMetadata, _grib: GribRef<'_>) -> Option<Fieldglas
 fn refusal_cause(refusal: &FieldglassError, meta: &ArrayMetadata) -> LeftOutCause {
     #[cfg(feature = "codecs")]
     if let Some(codec) = crate::codec::refused_codec(refusal, meta.codecs()) {
-        return LeftOutCause::UnsupportedCodec { codec };
+        return LeftOutCause::unsupported_codec(codec);
     }
     // The codec is read, but its chunks are not decoded without a decoder,
     // which to a host is the same thing: this build cannot read `grib`.
     #[cfg(feature = "codecs")]
     if matches!(refusal.kind(), FieldglassError::UnsupportedSection(m) if m == crate::grib::NO_GRIB_DECODER)
     {
-        return LeftOutCause::UnsupportedCodec {
-            codec: "grib".to_string(),
-        };
+        return LeftOutCause::unsupported_codec("grib");
     }
     #[cfg(not(feature = "codecs"))]
     let _ = meta;
@@ -3156,6 +3167,75 @@ mod tests {
         let store = ZarrStore::open(objects).unwrap();
         assert!(store.findings().is_empty());
         assert_eq!(store.group().arrays_qualified()[0].0, "v");
+    }
+
+    /// Only the one leading `/` of a v3 consolidated path is the spec's. A
+    /// second is an empty segment, repaired as `a//b` is, and the spec's
+    /// `/v` is read before it, wherever they sort (#2467). A path of only
+    /// slashes names the root, which no entry gives.
+    #[test]
+    fn a_second_leading_slash_in_a_v3_path_is_a_repair() {
+        let array = serde_json::json!({"zarr_format": 3, "node_type": "array",
+            "shape": [2], "data_type": "int16",
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [2]}},
+            "chunk_key_encoding": {"name": "default"}, "fill_value": 0,
+            "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}]});
+        let open = |metadata: serde_json::Value| {
+            let root = serde_json::json!({"zarr_format": 3, "node_type": "group",
+                "consolidated_metadata": {"kind": "inline", "must_understand": false,
+                "metadata": metadata}});
+            ZarrStore::open(fieldglass_core::bytes::MemoryObjects::from_iter([(
+                "zarr.json",
+                root.to_string().into_bytes(),
+            )]))
+            .unwrap()
+        };
+        let names = |store: &ZarrStore<fieldglass_core::bytes::MemoryObjects>| -> Vec<String> {
+            let arrays = store.group().arrays_qualified();
+            arrays.into_iter().map(|(name, _)| name).collect()
+        };
+
+        let store = open(serde_json::json!({"//v": array}));
+        assert_eq!(names(&store), ["v"]);
+        assert_eq!(found(&store), [("zarr.key.path", "repaired", "//v".into())]);
+        let finding = &store.findings()[0];
+        assert_eq!(finding.used(), Some("v"));
+        assert!(
+            finding
+                .message()
+                .ends_with("a store path has no empty segment"),
+            "{}",
+            finding.message()
+        );
+        let region = 0..1;
+        let keys = store
+            .chunk_keys("v", std::slice::from_ref(&region))
+            .unwrap();
+        assert_eq!(keys[0].1, "v/c/0");
+
+        let store = open(serde_json::json!({"//v": array, "/v": array}));
+        assert_eq!(names(&store), ["v"]);
+        assert_eq!(found(&store), [("zarr.key.path", "ignored", "//v".into())]);
+
+        // `v` is still read before both.
+        let store = open(serde_json::json!({"//v": array, "/v": array, "v": array}));
+        assert_eq!(
+            found(&store),
+            [
+                ("zarr.key.path", "ignored", "/v".into()),
+                ("zarr.key.path", "ignored", "//v".into()),
+            ]
+        );
+
+        let store = open(serde_json::json!({"//": array, "///": array}));
+        assert!(names(&store).is_empty());
+        assert_eq!(
+            found(&store),
+            [
+                ("zarr.key.path", "ignored", "//".into()),
+                ("zarr.key.path", "ignored", "///".into()),
+            ]
+        );
     }
 
     /// The root group's note is the global one; another group's, and an

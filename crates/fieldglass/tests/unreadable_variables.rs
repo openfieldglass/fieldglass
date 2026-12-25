@@ -145,12 +145,7 @@ fn a_bz2_array_is_listed_and_marked_with_its_codec() {
     let bz = named(&vars, "a_bz");
     assert_eq!(bz.index, 0, "it keeps its place");
     let unreadable = bz.unreadable.as_ref().expect("a_bz is marked");
-    assert_eq!(
-        unreadable.cause,
-        LeftOutCause::UnsupportedCodec {
-            codec: "bz2".to_string()
-        }
-    );
+    assert_eq!(unreadable.cause, LeftOutCause::unsupported_codec("bz2"));
     assert!(unreadable.reason.contains("bz2"), "{}", unreadable.reason);
     let read = read_error(&session, bz);
     assert!(
@@ -198,9 +193,7 @@ fn a_v3_codec_is_named_where_it_sits() {
         let unreadable = v.unreadable.as_ref().expect("marked");
         assert_eq!(
             unreadable.cause,
-            LeftOutCause::UnsupportedCodec {
-                codec: codec.to_string()
-            },
+            LeftOutCause::unsupported_codec(codec),
             "{name}"
         );
         let read = read_error(&session, v);
@@ -255,9 +248,7 @@ fn an_hdf5_filter_is_named_too() {
         let unreadable = v.unreadable.as_ref().expect("marked");
         assert_eq!(
             unreadable.cause,
-            LeftOutCause::UnsupportedCodec {
-                codec: codec.to_string()
-            },
+            LeftOutCause::unsupported_codec(codec),
             "{file}"
         );
         assert!(

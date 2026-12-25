@@ -1284,8 +1284,8 @@ fn a_parcel_departure_level_reads_in_hectopascals() {
     assert_eq!(
         labels(group, GroupDimensionKind::Level),
         [
-            "90 Departure level of a mixed layer parcel of air with specified layer depth (hPa)",
-            "180 Departure level of a mixed layer parcel of air with specified layer depth (hPa)"
+            "Departure level of a 90 hPa mixed-layer parcel",
+            "Departure level of a 180 hPa mixed-layer parcel"
         ]
     );
     assert_eq!(
@@ -2109,10 +2109,7 @@ fn a_grib1_layer_counted_down_runs_from_the_lowest_value() {
     assert_eq!(groups.len(), 1, "{groups:?}");
     assert_eq!(
         labels(&groups[0], GroupDimensionKind::Level),
-        [
-            "300 – 375 (K) Layer between two isentropic levels",
-            "375 – 425 (K) Layer between two isentropic levels"
-        ]
+        ["300–375 K isentropic", "375–425 K isentropic"]
     );
     let groups = grouped(file(&[at(128, 100, 50), at(128, 200, 100)]));
     assert_eq!(groups.len(), 1, "{groups:?}");
@@ -2302,5 +2299,247 @@ fn a_grib1_pressure_difference_from_the_ground_reads_compactly() {
         let missing = label(kind, 0xFFFF);
         assert!(missing.starts_with(name), "{kind}: {missing}");
         assert!(!missing.contains("above ground"), "{kind}: {missing}");
+    }
+}
+
+/// A GRIB2 level whose Code Table 4.5 name ends in a unit reads compactly,
+/// its value then its unit, as an isobaric level reads `850 hPa` (#2427):
+/// a GFS soil layer (type 106) `0–0.1 m below ground`, not `0 Depth below
+/// land surface (m) to 0.1 Depth below land surface (m)`; an isentropic
+/// level (107) `320 K isentropic`; a potential vorticity surface (109),
+/// which §4 states in K m² kg⁻¹ s⁻¹, in PVU (10⁻⁶ of that), `2 PVU`; an
+/// isothermal level (20) `263 K isotherm`; a depth below the sea or a water
+/// surface (160, 161) as a soil depth reads. A mixed-layer parcel's
+/// departure level (18) and a level at a threshold (13, 19, 21 to 25) put
+/// the value in the sentence. A type with no compact form keeps the value
+/// then the table's name, and a surface that names a place (14 to 17, the
+/// level of free convection and the like) keeps its name.
+#[test]
+fn a_level_whose_name_ends_in_a_unit_reads_compactly() {
+    let messages = split(GFS);
+    // Message 8 on a first surface (type, scale factor, value) and a second,
+    // or none.
+    let at = |first: (u64, u64, u64), second: Option<(u64, u64, u64)>| {
+        let mut message = messages[8].clone();
+        let (kind, scale, value) = first;
+        set2(&mut message, 4, 23, 1, kind);
+        set2(&mut message, 4, 24, 1, scale);
+        set2(&mut message, 4, 25, 4, value);
+        let (kind, scale, value) = second.unwrap_or((255, 255, 0xFFFF_FFFF));
+        set2(&mut message, 4, 29, 1, kind);
+        set2(&mut message, 4, 30, 1, scale);
+        set2(&mut message, 4, 31, 4, value);
+        message
+    };
+    // The level, as a group of one names it after its parameter.
+    let level = |message: Vec<u8>| {
+        let groups = grouped(message);
+        let label = groups[0].label.clone();
+        label
+            .strip_prefix("U-component of wind · ")
+            .unwrap_or_else(|| panic!("{label}"))
+            .to_string()
+    };
+    // A surface's type, scale factor and value.
+    type At = (u64, u64, u64);
+    let cases: &[(At, Option<At>, &str)] = &[
+        // GFS's four soil layers: 0-0.1, 0.1-0.4, 0.4-1 and 1-2 m.
+        ((106, 0, 0), Some((106, 1, 1)), "0–0.1 m below ground"),
+        ((106, 1, 1), Some((106, 1, 4)), "0.1–0.4 m below ground"),
+        ((106, 1, 4), Some((106, 0, 1)), "0.4–1 m below ground"),
+        ((106, 0, 1), Some((106, 0, 2)), "1–2 m below ground"),
+        ((106, 2, 5), None, "0.05 m below ground"),
+        ((107, 0, 320), None, "320 K isentropic"),
+        ((107, 0, 300), Some((107, 0, 320)), "300–320 K isentropic"),
+        // GFS writes ±2 PVU as 2000 at scale factor 9.
+        ((109, 9, 2_000), None, "2 PVU"),
+        ((109, 6, 15), None, "15 PVU"),
+        ((109, 7, 15), None, "1.5 PVU"),
+        ((20, 0, 263), None, "263 K isotherm"),
+        ((20, 0, 263), Some((20, 0, 273)), "263–273 K isotherms"),
+        ((160, 0, 10), None, "10 m below sea level"),
+        ((160, 0, 0), Some((160, 0, 10)), "0–10 m below sea level"),
+        ((161, 1, 25), None, "2.5 m below water surface"),
+        (
+            (18, 0, 9_000),
+            None,
+            "Departure level of a 90 hPa mixed-layer parcel",
+        ),
+        (
+            (19, 0, 50),
+            None,
+            "Lowest level where cloud cover exceeds 50%",
+        ),
+        (
+            (13, 0, 50),
+            None,
+            "Lowest level where vertically integrated cloud cover exceeds 50%",
+        ),
+        (
+            (21, 3, 1),
+            None,
+            "Lowest level where mass density exceeds 0.001 kg m-3",
+        ),
+        (
+            (22, 3, 1),
+            None,
+            "Highest level where mass density exceeds 0.001 kg m-3",
+        ),
+        (
+            (23, 0, 5),
+            None,
+            "Lowest level where air concentration exceeds 5 Bq m-3",
+        ),
+        (
+            (24, 0, 5),
+            None,
+            "Highest level where air concentration exceeds 5 Bq m-3",
+        ),
+        (
+            (25, 0, 18),
+            None,
+            "Highest level where radar reflectivity exceeds 18 dBZ",
+        ),
+        // Two types in one layer name both, each compactly.
+        (
+            (106, 0, 0),
+            Some((160, 0, 10)),
+            "0 m below ground to 10 m below sea level",
+        ),
+        // An isobaric layer and one between two heights keep naming both
+        // surfaces, as before.
+        (
+            (100, 0, 100_000),
+            Some((100, 0, 85_000)),
+            "1000 hPa to 850 hPa",
+        ),
+        (
+            (103, 0, 0),
+            Some((103, 0, 1_000)),
+            "0 m above ground to 1000 m above ground",
+        ),
+        (
+            (102, 0, 0),
+            Some((102, 0, 1_000)),
+            "0 m above sea level to 1000 m above sea level",
+        ),
+        // The fallback: a type with no compact form, its value then its name.
+        ((117, 0, 50), None, "50 Mixed layer depth (m)"),
+        ((26, 0, 500), None, "500 Convective cloud layer base (m)"),
+    ];
+    for &(first, second, want) in cases {
+        assert_eq!(level(at(first, second)), want, "{first:?} {second:?}");
+    }
+
+    // A group of potential vorticity surfaces states PVU in its labels, its
+    // level type and its numbers, as GRIB1's 117 does; GFS writes -2 PVU
+    // as -2000 at scale factor 9.
+    let pv: Vec<Vec<u8>> = [(9, 2_000), (7, 15), (9, 0x8000_07D0)]
+        .iter()
+        .map(|&(scale, value)| at((109, scale, value), None))
+        .collect();
+    let session = Session::open(file(&pv)).expect("the file opens");
+    let info = session.message(0).expect("message 0");
+    assert_eq!(info.level.as_deref(), Some("0.000002"));
+    assert_eq!(info.display_level.as_deref(), Some("2"));
+    assert_eq!(
+        info.display_level_type.as_deref(),
+        Some("Potential vorticity surface (PVU)")
+    );
+    let groups = session.message_groups().expect("groups");
+    assert_partition(&groups, 3);
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    let group = &groups[0];
+    assert_eq!(
+        group.label,
+        "U-component of wind · Potential vorticity surface (PVU)"
+    );
+    assert_eq!(
+        group.display_level_type.as_deref(),
+        Some("Potential vorticity surface (PVU)")
+    );
+    assert_eq!(
+        labels(group, GroupDimensionKind::Level),
+        ["-2 PVU", "1.5 PVU", "2 PVU"]
+    );
+    assert_eq!(
+        numbers(group, GroupDimensionKind::Level),
+        [Some(-2.0), Some(1.5), Some(2.0)]
+    );
+
+    // A group of four soil layers names its level type, and each value its
+    // layer, from the top down.
+    let soil: Vec<Vec<u8>> = [
+        ((106, 0, 1), (106, 0, 2)),
+        ((106, 0, 0), (106, 1, 1)),
+        ((106, 1, 4), (106, 0, 1)),
+        ((106, 1, 1), (106, 1, 4)),
+    ]
+    .iter()
+    .map(|&(first, second)| at(first, Some(second)))
+    .collect();
+    let groups = grouped(file(&soil));
+    assert_partition(&groups, 4);
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(
+        groups[0].label,
+        "U-component of wind · Depth below land surface (m)"
+    );
+    assert_eq!(
+        labels(&groups[0], GroupDimensionKind::Level),
+        [
+            "0–0.1 m below ground",
+            "0.1–0.4 m below ground",
+            "0.4–1 m below ground",
+            "1–2 m below ground"
+        ]
+    );
+    assert_eq!(
+        numbers(&groups[0], GroupDimensionKind::Level),
+        [Some(0.0), Some(0.1), Some(0.4), Some(1.0)]
+    );
+}
+
+/// GRIB1's equivalents read as GRIB2's do (#2427): a depth below the land
+/// surface (Code Table 3 types 111 and 112, in cm), an isentropic level
+/// (113, and 114, a layer counted down from 475 K), a potential vorticity
+/// surface (117, in 10⁻⁹ K m² kg⁻¹ s⁻¹, so thousandths of a PVU), an
+/// isothermal level (20, in hundredths of a kelvin) and a depth below sea
+/// level (160). A value coded missing still reads as the level type.
+#[test]
+fn a_grib1_level_with_a_unit_reads_compactly() {
+    let label = |kind: u64, value: u64| {
+        let groups = grouped(grib1_level(GRIB1_BASE, 98, kind, value));
+        let label = groups[0].label.clone();
+        label
+            .split_once(" · ")
+            .map_or(label.clone(), |(_, level)| level.to_string())
+    };
+    for (kind, value, want) in [
+        (111, 10, "10 cm below ground"),
+        (112, 10, "0–10 cm below ground"),
+        (112, (10 << 8) | 40, "10–40 cm below ground"),
+        (113, 320, "320 K isentropic"),
+        // 475 K minus each octet.
+        (114, (175 << 8) | 155, "300–320 K isentropic"),
+        (117, 2_000, "2 PVU"),
+        (117, 1_500, "1.5 PVU"),
+        (117, 1, "0.001 PVU"),
+        (20, 26_315, "263.15 K isotherm"),
+        (20, 26_300, "263 K isotherm"),
+        (20, 26_310, "263.1 K isotherm"),
+        (160, 10, "10 m below sea level"),
+    ] {
+        assert_eq!(label(kind, value), want, "{kind} {value:#x}");
+    }
+    for (kind, name) in [
+        (111, "(cm) Depth below land surface"),
+        (113, "(K) Isentropic (theta) level"),
+        (117, "(PVU) Potential vorticity surface"),
+        (20, "(K) Isothermal level"),
+        (160, "(m) Depth below sea level"),
+    ] {
+        let missing = label(kind, 0xFFFF);
+        assert!(missing.starts_with(name), "{kind}: {missing}");
     }
 }

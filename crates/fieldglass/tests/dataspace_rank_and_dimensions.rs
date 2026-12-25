@@ -135,9 +135,7 @@ fn a_dataset_whose_rank_disagrees_with_its_dimensions_is_listed_for_its_rank() {
         assert_eq!(dims_of(&session, "v"), None, "rank {rank}");
         assert_eq!(
             undrawable_cause(&session, "v"),
-            Some(LeftOutCause::TooFewDimensions {
-                rank: u32::from(rank)
-            }),
+            Some(LeftOutCause::too_few_dimensions(u32::from(rank))),
             "rank {rank}"
         );
         assert_eq!(
@@ -187,7 +185,7 @@ fn a_scalar_dimension_scale_is_no_dimension_and_a_2d_one_is() {
         assert_eq!(v_values(&session), v_values(&whole), "{scale} scalar");
         assert_eq!(
             undrawable_cause(&session, scale),
-            Some(LeftOutCause::TooFewDimensions { rank: 0 })
+            Some(LeftOutCause::too_few_dimensions(0))
         );
         assert!(
             session.dimensions().iter().all(|d| d.name != scale),
