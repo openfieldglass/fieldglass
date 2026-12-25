@@ -187,9 +187,9 @@ suite("Open problems (#1040)", () => {
     assert.strictEqual(
       toast.message,
       "Fieldglass: Nothing in this store can be drawn as a map. A map needs a variable of numbers " +
-        "with at least two dimensions, such as latitude and longitude. In this store, names holds " +
-        'text, not numbers; x2 gives its "x" dimension a different length from "x1"; and ' +
-        "bz, ok and x1 have only one dimension.",
+        'with at least two dimensions, such as latitude and longitude. In this store, "names" holds ' +
+        'text, not numbers; "x2" gives its "x" dimension a different length from "x1"; and ' +
+        '"bz", "ok" and "x1" have only one dimension.',
     );
     assert.doesNotMatch(toast.message, /couldn't read/);
     assertPlain(toast.message);
@@ -214,18 +214,20 @@ suite("Open problems (#1040)", () => {
       [{ code: "rectilinear_chunks" }, "uses uneven (rectilinear) chunks, which Fieldglass doesn't read"],
       [{ code: "virtual_dataset" }, "is an HDF5 virtual dataset, which Fieldglass doesn't read"],
       [{ code: "unreadable_metadata" }, "has metadata Fieldglass couldn't read"],
+      [{ code: "unreadable_document", document: "zarr.json" }, "has metadata Fieldglass couldn't read"],
       [{ code: "too_few_dimensions", rank: 0 }, "is a single value"],
       [{ code: "too_few_dimensions", rank: 1 }, "has only one dimension"],
       [{ code: "coordinate" }, "is a coordinate, the positions along a dimension"],
       [{ code: "grid_coordinate", axis: "latitude", of: "tas" }, "holds the latitudes or longitudes of another variable's grid"],
       [{ code: "unsupported_codec", codec: "bz2" }, "uses a codec Fieldglass doesn't read"],
       [{ code: "imagery", kind: "RGB" }, "is a color image, not a data field"],
+      [{ code: "imagery", kind: "photometric interpretation 32844" }, "is an image, not a data field"],
       // A code a later build adds still reads as a sentence.
       [{ code: "from_the_future" } as unknown as LeftOutCause, "can't be drawn as a map"],
     ];
     for (const [cause, words] of cases) {
       const { summary } = nothingToDraw("/x", [{ name: "v", reason: "the reader's <f2 prose", cause, trackingIssue: null }]);
-      assert.ok(summary.endsWith(`In this store, v ${words}.`), summary);
+      assert.ok(summary.endsWith(`In this store, "v" ${words}.`), summary);
       assertPlain(summary);
       assert.doesNotMatch(summary, /<f2|prose/);
       // What is true now (#2302): never "yet", never "this build".
@@ -236,7 +238,7 @@ suite("Open problems (#1040)", () => {
       { name: "lat", reason: "r", cause: { code: "coordinate" }, trackingIssue: null },
       { name: "lon", reason: "r", cause: { code: "coordinate" }, trackingIssue: null },
     ]).summary;
-    assert.match(two, /In this store, lat and lon are coordinates, /);
+    assert.match(two, /In this store, "lat" and "lon" are coordinates, /);
     // A variable listed but unreadable is said first, without its codec,
     // which Details gives with the reader's reason (#1136). What a map needs
     // is not why nothing is drawn then, so the toast does not lead with it.
@@ -253,8 +255,8 @@ suite("Open problems (#1040)", () => {
     );
     assert.strictEqual(
       unreadable.summary,
-      "Fieldglass: Nothing in this store can be drawn as a map. In this store, t uses a codec Fieldglass " +
-        "doesn't read; and lat is a coordinate, the positions along a dimension.",
+      'Fieldglass: Nothing in this store can be drawn as a map. In this store, "t" uses a codec Fieldglass ' +
+        'doesn\'t read; and "lat" is a coordinate, the positions along a dimension.',
     );
     assertPlain(unreadable.summary);
     assert.strictEqual(unreadable.issue, undefined, "no issue tracks bz2");
@@ -265,7 +267,7 @@ suite("Open problems (#1040)", () => {
     ]);
     assert.strictEqual(
       all.summary,
-      "Fieldglass: Nothing in this store can be drawn as a map. In this store, t and u use codecs " +
+      'Fieldglass: Nothing in this store can be drawn as a map. In this store, "t" and "u" use codecs ' +
         "Fieldglass doesn't read.",
     );
     assertPlain(all.summary);

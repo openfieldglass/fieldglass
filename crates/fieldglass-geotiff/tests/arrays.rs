@@ -812,12 +812,7 @@ fn imagery_and_damage_are_listed_with_the_refusal_a_read_gives() {
     let listed = rgb.undecodable();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, BAND_DATA);
-    assert_eq!(
-        listed[0].cause,
-        LeftOutCause::Imagery {
-            kind: "YCbCr".to_string()
-        }
-    );
+    assert_eq!(listed[0].cause, LeftOutCause::imagery("YCbCr"));
     let read = rgb.read_region(BAND_DATA, &[0..1, 0..1, 0..1]).unwrap_err();
     assert_eq!(listed[0].reason, read.to_string());
 
@@ -889,12 +884,7 @@ fn a_compression_this_build_does_not_decode_is_named() {
     entries.push(e(258, SHORT, &[8]));
     entries.push(e(259, SHORT, &[7]));
     let jpeg = open(&build(CLASSIC_LE, &[entries]).bytes);
-    assert_eq!(
-        jpeg.undecodable()[0].cause,
-        LeftOutCause::Imagery {
-            kind: "JPEG".to_string()
-        }
-    );
+    assert_eq!(jpeg.undecodable()[0].cause, LeftOutCause::imagery("JPEG"));
 }
 
 /// Every kind of image is named by its kind in the code (#2389), so a host
@@ -921,9 +911,7 @@ fn imagery_names_its_kind_in_the_code() {
         assert_eq!(listed.len(), 1, "{photometric}");
         assert_eq!(
             listed[0].cause,
-            LeftOutCause::Imagery {
-                kind: kind.to_string()
-            },
+            LeftOutCause::imagery(kind),
             "{photometric}: {}",
             listed[0].reason
         );

@@ -356,6 +356,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         "hdf5_v4_chunk_index.h5",
         include_bytes!("fixtures/hdf5_v4_chunk_index.h5"),
     ),
+    (
+        "hdf5_virtual_dataset.h5",
+        include_bytes!("fixtures/hdf5_virtual_dataset.h5"),
+    ),
     ("hdf5_zstd.h5", include_bytes!("fixtures/hdf5_zstd.h5")),
     (
         "hdf5_zstd_wide_window.h5",

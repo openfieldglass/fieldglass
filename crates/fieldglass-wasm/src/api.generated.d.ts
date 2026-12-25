@@ -453,6 +453,20 @@ export interface ContourOptions {
 }
 
 /**
+ * Which half of a 2-D latitude and longitude pair a
+ * `LeftOutCause::GridCoordinate` is (#2389).
+ */
+export type CoordinateAxis =
+  /**
+   * The grid's latitudes.
+   */
+  | "latitude"
+  /**
+   * The grid's longitudes.
+   */
+  | "longitude";
+
+/**
  * How a decode should be shaped.
  *
  * A key this does not take is refused, not ignored (#1075): a misspelt
@@ -1838,12 +1852,13 @@ export interface LeftOutArray {
  * Why an array is not one a map can be drawn from, as a code (#1129):
  * `{"code": "unsupported_dtype", "dtype": "<f2"}` on the wire.
  *
- * The first five, `virtual_dataset` and `rectilinear_chunks` are why a
- * container left an array out; `text`, `unsupported_dtype`,
+ * The first five, `unreadable_document`, `virtual_dataset` and
+ * `rectilinear_chunks` are why a container left an array out; `text`, `unsupported_dtype`,
  * `too_few_dimensions`, `coordinate` and `grid_coordinate` are why a
  * readable array is no map; `unsupported_codec`, `imagery`, and
- * `unsupported_dtype`, `unsupported` or `unreadable_metadata`, are why a
- * listed array cannot be read in this build. A host should keep a
+ * `unsupported_dtype`, `unsupported`, `unreadable_metadata` or
+ * `unreadable_document`, are why a listed array cannot be read in this
+ * build. A host should keep a
  * fallback wording, since a later release may add a code.
  */
 export type LeftOutCause =
@@ -1902,6 +1917,19 @@ export type LeftOutCause =
     code: "unreadable_metadata";
   }
   /**
+   * The array's metadata document, named, does not parse (#2389): a
+   * Zarr array's `zarr.json` or `.zarray`. `unreadable_metadata` is the
+   * same for a container that names no document.
+   */
+  | {
+    code: "unreadable_document";
+    /**
+     * The document's file name, as the container spells it:
+     * `"zarr.json"`, `".zarray"`.
+     */
+    document: string;
+  }
+  /**
    * Readable, but with fewer than the two dimensions a map has.
    */
   | {
@@ -1957,9 +1985,9 @@ export type LeftOutCause =
   | {
     code: "grid_coordinate";
     /**
-     * `"latitude"` or `"longitude"`.
+     * Whether it holds the grid's latitudes or its longitudes.
      */
-    axis: string;
+    axis: CoordinateAxis;
     /**
      * The array it places, path-qualified: the first one, by the
      * container's order, when several name it.

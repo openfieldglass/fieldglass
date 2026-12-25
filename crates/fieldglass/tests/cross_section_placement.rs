@@ -100,7 +100,7 @@ fn a_time_series_file_places_instead_of_failing_on_its_depth_axis() {
         .expect_err("the plane has no cells");
     assert_eq!(
         err.to_string(),
-        "the \"time\" dimension is empty, so there is nothing to draw (dimension 0 of \"u_1205\")"
+        "nothing to draw: \"time\" (dimension 0 of \"u_1205\") has length 0"
     );
 }
 

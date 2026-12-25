@@ -177,12 +177,13 @@ api_type! {
     /// Why an array is not one a map can be drawn from, as a code (#1129):
     /// `{"code": "unsupported_dtype", "dtype": "<f2"}` on the wire.
     ///
-    /// The first five, `virtual_dataset` and `rectilinear_chunks` are why a
-    /// container left an array out; `text`, `unsupported_dtype`,
+    /// The first five, `unreadable_document`, `virtual_dataset` and
+    /// `rectilinear_chunks` are why a container left an array out; `text`, `unsupported_dtype`,
     /// `too_few_dimensions`, `coordinate` and `grid_coordinate` are why a
     /// readable array is no map; `unsupported_codec`, `imagery`, and
-    /// `unsupported_dtype`, `unsupported` or `unreadable_metadata`, are why a
-    /// listed array cannot be read in this build. A host should keep a
+    /// `unsupported_dtype`, `unsupported`, `unreadable_metadata` or
+    /// `unreadable_document`, are why a listed array cannot be read in this
+    /// build. A host should keep a
     /// fallback wording, since a later release may add a code.
     #[derive(Eq)]
     #[serde(tag = "code", rename_all = "snake_case", rename_all_fields = "camelCase")]
@@ -197,6 +198,7 @@ api_type! {
         Text,
         /// The array gives a dimension another array of its group gives a
         /// different length, so the two cannot share one axis.
+        #[non_exhaustive]
         DimensionClash {
             /// The dimension, as the array names it.
             dimension: String,
@@ -213,6 +215,15 @@ api_type! {
         Unsupported,
         /// The array's description does not parse.
         UnreadableMetadata,
+        /// The array's metadata document, named, does not parse (#2389): a
+        /// Zarr array's `zarr.json` or `.zarray`. `unreadable_metadata` is the
+        /// same for a container that names no document.
+        #[non_exhaustive]
+        UnreadableDocument {
+            /// The document's file name, as the container spells it:
+            /// `"zarr.json"`, `".zarray"`.
+            document: String,
+        },
         /// Readable, but with fewer than the two dimensions a map has.
         TooFewDimensions {
             /// How many it has: 0 for a single value, 1 for a line of them.
@@ -237,6 +248,7 @@ api_type! {
         },
         /// An image rather than a data field, such as an RGB, palette or
         /// JPEG-compressed TIFF (#1975). Its pixels are not decoded.
+        #[non_exhaustive]
         Imagery {
             /// What kind of image, for showing: `"RGB"`, `"palette"`,
             /// `"separated color"`, `"YCbCr"`, `"CIE L*a*b*"`, `"JPEG"`,
@@ -245,9 +257,10 @@ api_type! {
         },
         /// Readable, but the latitudes or longitudes of another array's
         /// grid: half of the 2-D pair its `coordinates` attribute names.
+        #[non_exhaustive]
         GridCoordinate {
-            /// `"latitude"` or `"longitude"`.
-            axis: String,
+            /// Whether it holds the grid's latitudes or its longitudes.
+            axis: CoordinateAxis,
             /// The array it places, path-qualified: the first one, by the
             /// container's order, when several name it.
             of: String,
@@ -258,6 +271,17 @@ api_type! {
         /// Stored in a Zarr `rectilinear` chunk grid, whose chunks differ in
         /// size along a dimension, which this build does not read.
         RectilinearChunks,
+    }
+
+    /// Which half of a 2-D latitude and longitude pair a
+    /// [`LeftOutCause::GridCoordinate`] is (#2389).
+    #[derive(Eq, Copy)]
+    #[serde(rename_all = "snake_case")]
+    pub enum CoordinateAxis {
+        /// The grid's latitudes.
+        Latitude,
+        /// The grid's longitudes.
+        Longitude,
     }
 
     /// Why a listed variable cannot be read in this build (#1136): the
@@ -2817,12 +2841,15 @@ api_type! {
 /// The issues on github.com/openfieldglass/fieldglass that track a cause
 /// (#2389): the one table every host links from, so none keeps a copy.
 ///
-/// A row goes when its issue closes, in the release that reads what it names.
-const TRACKING_ISSUES: &[(TrackedCause, u32)] = &[
+/// Each row names the container its issue is about: LERC is a TIFF
+/// compression that #1983 tracks, and a Zarr codec or HDF5 filter of the same
+/// name is another matter. A row goes when its issue closes, in the release
+/// that reads what it names.
+const TRACKING_ISSUES: &[(SourceFormat, TrackedCause, u32)] = &[
     // A TIFF's LERC compression, with Albers and the other placements.
-    (TrackedCause::Codec("LERC"), 1983),
+    (SourceFormat::GeoTiff, TrackedCause::Codec("LERC"), 1983),
     // Zarr's rectilinear (variable-size) chunk grids.
-    (TrackedCause::RectilinearChunks, 2074),
+    (SourceFormat::Zarr, TrackedCause::RectilinearChunks, 2074),
 ];
 
 /// What a [`TRACKING_ISSUES`] row matches.
@@ -2834,25 +2861,67 @@ enum TrackedCause {
 }
 
 impl LeftOutCause {
+    /// [`DimensionClash`](Self::DimensionClash): the array gives `dimension`
+    /// `length` values, where `other` gave it `other_length` first.
+    pub fn dimension_clash(
+        dimension: impl Into<String>,
+        length: u64,
+        other: impl Into<String>,
+        other_length: u64,
+    ) -> Self {
+        Self::DimensionClash {
+            dimension: dimension.into(),
+            length,
+            other: other.into(),
+            other_length,
+        }
+    }
+
+    /// [`UnreadableDocument`](Self::UnreadableDocument): the array's
+    /// `document` does not parse.
+    pub fn unreadable_document(document: impl Into<String>) -> Self {
+        Self::UnreadableDocument {
+            document: document.into(),
+        }
+    }
+
+    /// [`Imagery`](Self::Imagery) of `kind`.
+    pub fn imagery(kind: impl Into<String>) -> Self {
+        Self::Imagery { kind: kind.into() }
+    }
+
+    /// [`GridCoordinate`](Self::GridCoordinate): the `axis` half of `of`'s
+    /// 2-D latitude and longitude.
+    pub fn grid_coordinate(axis: CoordinateAxis, of: impl Into<String>) -> Self {
+        Self::GridCoordinate {
+            axis,
+            of: of.into(),
+        }
+    }
+
     /// The number of the issue on github.com/openfieldglass/fieldglass that
-    /// tracks reading or drawing what this code names, or `None` when none
-    /// does (#2389). What [`LeftOutArray::tracking_issue`] and
-    /// [`Unreadable::tracking_issue`] carry.
+    /// tracks reading or drawing what this code names in a `format`
+    /// container, or `None` when none does (#2389). What
+    /// [`LeftOutArray::tracking_issue`] and [`Unreadable::tracking_issue`]
+    /// carry.
     ///
     /// A code that is no fault, such as `text` or `coordinate`, has none.
     /// Which codes have one changes between releases, as issues are opened
     /// and closed.
-    pub fn tracking_issue(&self) -> Option<u32> {
-        TRACKING_ISSUES.iter().find_map(|(tracked, issue)| {
-            let matches = match (tracked, self) {
-                (TrackedCause::Codec(name), Self::UnsupportedCodec { codec }) => {
-                    codec.eq_ignore_ascii_case(name)
-                }
-                (TrackedCause::RectilinearChunks, Self::RectilinearChunks) => true,
-                _ => false,
-            };
-            matches.then_some(*issue)
-        })
+    pub fn tracking_issue(&self, format: &SourceFormat) -> Option<u32> {
+        TRACKING_ISSUES
+            .iter()
+            .find_map(|(container, tracked, issue)| {
+                let matches = container == format
+                    && match (tracked, self) {
+                        (TrackedCause::Codec(name), Self::UnsupportedCodec { codec }) => {
+                            codec.eq_ignore_ascii_case(name)
+                        }
+                        (TrackedCause::RectilinearChunks, Self::RectilinearChunks) => true,
+                        _ => false,
+                    };
+                matches.then_some(*issue)
+            })
     }
 }
 

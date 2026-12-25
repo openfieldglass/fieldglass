@@ -494,12 +494,7 @@ fn each_array_left_out_says_why_in_a_code() {
             ("names".to_string(), LeftOutCause::Text),
             (
                 "x2".to_string(),
-                LeftOutCause::DimensionClash {
-                    dimension: "x".to_string(),
-                    length: 5,
-                    other: "x1".to_string(),
-                    other_length: 3,
-                }
+                LeftOutCause::dimension_clash("x", 5, "x1", 3)
             ),
         ])
     );
@@ -543,13 +538,13 @@ fn every_kind_of_refused_document_gets_its_own_code() {
             "bad_kind",
             v2(r#""<x4""#),
             2,
-            LeftOutCause::UnreadableMetadata,
+            LeftOutCause::unreadable_document(".zarray"),
         ),
         (
             "bad_order",
             v2(r#""!f4""#),
             2,
-            LeftOutCause::UnreadableMetadata,
+            LeftOutCause::unreadable_document(".zarray"),
         ),
         // A datetime or timedelta with its unit is a valid type this crate
         // does not decode (#1061).
@@ -559,7 +554,7 @@ fn every_kind_of_refused_document_gets_its_own_code() {
             "no_dtype",
             br#"{"zarr_format": 2, "shape": [4], "chunks": [4]}"#.to_vec(),
             2,
-            LeftOutCause::UnreadableMetadata,
+            LeftOutCause::unreadable_document(".zarray"),
         ),
         // zarr-python 2 and xarray write strings as objects with a string
         // codec; an object array with none is not text.
@@ -582,7 +577,7 @@ fn every_kind_of_refused_document_gets_its_own_code() {
             "bad_shape",
             br#"{"zarr_format": 2, "shape": "four", "chunks": [4], "dtype": "<f2"}"#.to_vec(),
             2,
-            LeftOutCause::UnreadableMetadata,
+            LeftOutCause::unreadable_document(".zarray"),
         ),
         (
             "ragged_half",
@@ -683,12 +678,7 @@ fn an_array_documents_zarr_format_follows_the_edition_rule() {
         )
         .into_bytes()
     };
-    for (format, want) in [
-        (0, LeftOutCause::UnreadableMetadata),
-        (1, LeftOutCause::UnreadableMetadata),
-        (4, LeftOutCause::Unsupported),
-        (255, LeftOutCause::Unsupported),
-    ] {
+    for (format, damaged) in [(0, true), (1, true), (4, false), (255, false)] {
         for edition in [2u8, 3] {
             let (root, key, document) = if edition == 3 {
                 (
@@ -710,6 +700,12 @@ fn an_array_documents_zarr_format_follows_the_edition_rule() {
             let store = ZarrStore::open(&objects).expect("one array does not fail the store");
             let left = store.left_out();
             assert_eq!(left.len(), 1, "{key} {format}: {left:?}");
+            // Damage names the document it is in (#2389).
+            let want = if damaged {
+                LeftOutCause::unreadable_document(document_of(key))
+            } else {
+                LeftOutCause::Unsupported
+            };
             assert_eq!(left[0].cause, want, "{key} {format}: {}", left[0].reason);
         }
     }
@@ -727,8 +723,17 @@ fn an_array_documents_zarr_format_follows_the_edition_rule() {
         let store = ZarrStore::open(&objects).expect("opens");
         let left = store.left_out();
         assert_eq!(left.len(), 1, "{key}: {left:?}");
-        assert_eq!(left[0].cause, LeftOutCause::UnreadableMetadata, "{key}");
+        assert_eq!(
+            left[0].cause,
+            LeftOutCause::unreadable_document(document_of(key)),
+            "{key}"
+        );
     }
+}
+
+/// The file name of a store key: what an unreadable document's code names.
+fn document_of(key: &str) -> &str {
+    key.rsplit('/').next().unwrap_or(key)
 }
 
 /// A group's document states the edition too, and is held to the rule its

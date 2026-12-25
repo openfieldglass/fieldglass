@@ -8,6 +8,7 @@ import type { LeftOutCause } from "../../api.generated";
 import {
   causeReason,
   FALLBACK_REASON,
+  fallbackReason,
   issueUrl,
   nothingDrawable,
   NOTHING_TO_DRAW_ENTRY,
@@ -20,6 +21,7 @@ import { heldPairText } from "../../webview/render-panel/shared";
 /** One cause of every code, and a code a later reader may add. */
 const CAUSES: LeftOutCause[] = [
   { code: "imagery", kind: "RGB" },
+  { code: "imagery", kind: "photometric interpretation 32844" },
   { code: "unsupported_codec", codec: "bz2" },
   { code: "unsupported_codec", codec: "delta" },
   { code: "unsupported_codec", codec: "filter 32001" },
@@ -39,6 +41,7 @@ const CAUSES: LeftOutCause[] = [
   { code: "too_few_dimensions", rank: 1 },
   { code: "dimension_clash", dimension: "x", length: 360, other: "tas", otherLength: 720 },
   { code: "unreadable_metadata" },
+  { code: "unreadable_document", document: "zarr.json" },
   { code: "from_the_future" } as unknown as LeftOutCause,
 ];
 
@@ -55,7 +58,7 @@ suite("Reasons say what is true now (#2389)", () => {
       said.push(pickerNote(cause), ...toastClause(cause));
       said.push(pickerTooltip(cause, "", 2074).split("\n")[0]);
     }
-    said.push(nothingDrawable(), nothingDrawable(true), NOTHING_TO_DRAW_ENTRY, FALLBACK_REASON);
+    said.push(nothingDrawable(), nothingDrawable(true), NOTHING_TO_DRAW_ENTRY, FALLBACK_REASON, fallbackReason(true));
     said.push(heldPairText([false, true], ["UGRD", "VGRD"]), heldPairText([true, true], ["UGRD", "VGRD"]));
     for (const s of said) assert.doesNotMatch(s, STALE, s);
   });
@@ -91,10 +94,26 @@ suite("Reasons say what is true now (#2389)", () => {
         'Its "x" dimension has 360 values, but "x" has 720 in "tas", so Fieldglass can\'t line them up.',
       ],
       [{ code: "unreadable_metadata" }, "Fieldglass couldn't read its metadata."],
-      [{ code: "from_the_future" } as unknown as LeftOutCause, "Fieldglass can't draw this variable. Details has the reason."],
+      [{ code: "unreadable_document", document: "zarr.json" }, "Fieldglass couldn't read its metadata (zarr.json)."],
+      [{ code: "unreadable_document", document: ".zarray" }, "Fieldglass couldn't read its metadata (.zarray)."],
+      // A photometric interpretation TIFF doesn't define may not be color.
+      [
+        { code: "imagery", kind: "photometric interpretation 32844" },
+        "An image (photometric interpretation 32844), not a data field.",
+      ],
+      [{ code: "from_the_future" } as unknown as LeftOutCause, "Fieldglass can't draw this variable."],
+      // Pointing at Details only when they hold the reader's reason.
+      [{ code: "from_the_future" } as unknown as LeftOutCause, "Fieldglass can't draw this variable. Details has the reason.", { detail: true }],
+      [{ code: "grid_coordinate", axis: "longitude", of: "tas" }, 'The longitudes of the "tas" grid.'],
     ];
     for (const [cause, want, ctx] of cases) assert.strictEqual(causeReason(cause, ctx), want);
     assert.strictEqual(pickerNote({ code: "imagery", kind: "RGB" }), "color image, not drawn");
+    assert.strictEqual(pickerNote({ code: "imagery", kind: "photometric interpretation 32844" }), "image, not drawn");
+    assert.strictEqual(pickerNote({ code: "unreadable_document", document: ".zarray" }), ".zarray not read");
+    assert.deepStrictEqual(toastClause({ code: "imagery", kind: "photometric interpretation 9" }), [
+      "is an image, not a data field",
+      "are images, not data fields",
+    ]);
     assert.strictEqual(pickerNote({ code: "unsupported_codec", codec: "bz2" }), "bz2, not read");
     assert.strictEqual(nothingDrawable(), "Nothing in this file can be drawn as a map. The list says why for each one.");
     assert.strictEqual(nothingDrawable(true), "Nothing in this store can be drawn as a map. The list says why for each one.");

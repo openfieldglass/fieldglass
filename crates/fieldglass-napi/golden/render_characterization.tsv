@@ -2517,6 +2517,23 @@ netcdf/hdf5_v4_chunk_index.h5#single_chunk_filtered	combine/a_minus_b/render/sou
 netcdf/hdf5_v4_chunk_index.h5#single_chunk_filtered	meta	family=source ni=4 nj=4 reprojectable=false supports=source_view	60658c3436d6772f
 netcdf/hdf5_v4_chunk_index.h5#single_chunk_filtered	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/hdf5_v4_chunk_index.h5#single_chunk_filtered	render/source/nearest	ok w=4 h=4 opaque=16	20e3ebb7281147c6
+netcdf/hdf5_virtual_dataset.h5	file	parsed=true fields=4	fc2e3c9795c3162b
+netcdf/hdf5_virtual_dataset.h5#east	combine/a_minus_b/render/source/nearest	ok w=3 h=4 opaque=12	281a28a6bee0fed0
+netcdf/hdf5_virtual_dataset.h5#east	meta	family=source ni=3 nj=4 reprojectable=false supports=source_view	66e8b4899c022ca9
+netcdf/hdf5_virtual_dataset.h5#east	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/hdf5_virtual_dataset.h5#east	render/source/nearest	ok w=3 h=4 opaque=12	3c09ca264172aa58
+netcdf/hdf5_virtual_dataset.h5#field	combine/a_minus_b/render/source/nearest	ok w=6 h=4 opaque=24	3b9d7bd25d117514
+netcdf/hdf5_virtual_dataset.h5#field	meta	family=latlon ni=6 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	a67b33714dd756cb
+netcdf/hdf5_virtual_dataset.h5#field	render/equirectangular/nearest	ok w=720 h=480 opaque=345600	973930d66603313e
+netcdf/hdf5_virtual_dataset.h5#field	render/source/nearest	ok w=6 h=4 opaque=24	5fbc7760701c03ee
+netcdf/hdf5_virtual_dataset.h5#mosaic	combine/a_minus_b/render/source/nearest	err: unsupported: HDF# virtual dataset layout (class #) is not read (at variable "mosaic")	35ce816abee1ccd0
+netcdf/hdf5_virtual_dataset.h5#mosaic	meta	family=latlon ni=6 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	a67b33714dd756cb
+netcdf/hdf5_virtual_dataset.h5#mosaic	render/equirectangular/nearest	err: unsupported: HDF# virtual dataset layout (class #) is not read (at variable "mosaic")	35ce816abee1ccd0
+netcdf/hdf5_virtual_dataset.h5#mosaic	render/source/nearest	err: unsupported: HDF# virtual dataset layout (class #) is not read (at variable "mosaic")	35ce816abee1ccd0
+netcdf/hdf5_virtual_dataset.h5#west	combine/a_minus_b/render/source/nearest	ok w=3 h=4 opaque=12	281a28a6bee0fed0
+netcdf/hdf5_virtual_dataset.h5#west	meta	family=source ni=3 nj=4 reprojectable=false supports=source_view	66e8b4899c022ca9
+netcdf/hdf5_virtual_dataset.h5#west	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/hdf5_virtual_dataset.h5#west	render/source/nearest	ok w=3 h=4 opaque=12	80383672904781ba
 netcdf/hdf5_zstd.h5	file	parsed=true fields=5	fc2e3b9795c31478
 netcdf/hdf5_zstd.h5#plain_deflate	combine/a_minus_b/render/source/nearest	ok w=8 h=8 opaque=64	7143bcea0fd69304
 netcdf/hdf5_zstd.h5#plain_deflate	meta	family=source ni=8 nj=8 reprojectable=false supports=source_view	5028812219e09be7
@@ -2719,30 +2736,30 @@ netcdf/netcdf4_unread_axes.nc#tas	render/equirectangular/nearest	err: reprojecti
 netcdf/netcdf4_unread_axes.nc#tas	render/source/nearest	ok w=3 h=2 opaque=6	d2ca201945eb5321
 netcdf/netcdf4_unsupported_type.nc	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/netcdf_classic_dummy.nc	file	parsed=true fields=6	fc2e3e9795c31991
-netcdf/netcdf_classic_dummy.nc#AGC_1202	combine/a_minus_b/render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "AGC_#")	3f5b240851cfd3ab
+netcdf/netcdf_classic_dummy.nc#AGC_1202	combine/a_minus_b/render/source/nearest	err: nothing to draw: "time" (dimension # of "AGC_#") has length #	75eb8b2559393491
 netcdf/netcdf_classic_dummy.nc#AGC_1202	meta	family=source ni=8 nj=0 reprojectable=false supports=source_view	e0811f36f4d971e6
-netcdf/netcdf_classic_dummy.nc#AGC_1202	render/equirectangular/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "AGC_#")	3f5b240851cfd3ab
-netcdf/netcdf_classic_dummy.nc#AGC_1202	render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "AGC_#")	3f5b240851cfd3ab
-netcdf/netcdf_classic_dummy.nc#CD_310	combine/a_minus_b/render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "CD_#")	e88a974cb7d4378e
+netcdf/netcdf_classic_dummy.nc#AGC_1202	render/equirectangular/nearest	err: nothing to draw: "time" (dimension # of "AGC_#") has length #	75eb8b2559393491
+netcdf/netcdf_classic_dummy.nc#AGC_1202	render/source/nearest	err: nothing to draw: "time" (dimension # of "AGC_#") has length #	75eb8b2559393491
+netcdf/netcdf_classic_dummy.nc#CD_310	combine/a_minus_b/render/source/nearest	err: nothing to draw: "time" (dimension # of "CD_#") has length #	06b1134511ba10ba
 netcdf/netcdf_classic_dummy.nc#CD_310	meta	family=source ni=8 nj=0 reprojectable=false supports=source_view	e0811f36f4d971e6
-netcdf/netcdf_classic_dummy.nc#CD_310	render/equirectangular/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "CD_#")	e88a974cb7d4378e
-netcdf/netcdf_classic_dummy.nc#CD_310	render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "CD_#")	e88a974cb7d4378e
-netcdf/netcdf_classic_dummy.nc#CS_300	combine/a_minus_b/render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "CS_#")	d4df4837c46c63ea
+netcdf/netcdf_classic_dummy.nc#CD_310	render/equirectangular/nearest	err: nothing to draw: "time" (dimension # of "CD_#") has length #	06b1134511ba10ba
+netcdf/netcdf_classic_dummy.nc#CD_310	render/source/nearest	err: nothing to draw: "time" (dimension # of "CD_#") has length #	06b1134511ba10ba
+netcdf/netcdf_classic_dummy.nc#CS_300	combine/a_minus_b/render/source/nearest	err: nothing to draw: "time" (dimension # of "CS_#") has length #	8c21cf9cde0ce6c6
 netcdf/netcdf_classic_dummy.nc#CS_300	meta	family=source ni=8 nj=0 reprojectable=false supports=source_view	e0811f36f4d971e6
-netcdf/netcdf_classic_dummy.nc#CS_300	render/equirectangular/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "CS_#")	d4df4837c46c63ea
-netcdf/netcdf_classic_dummy.nc#CS_300	render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "CS_#")	d4df4837c46c63ea
-netcdf/netcdf_classic_dummy.nc#u_1205	combine/a_minus_b/render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "u_#")	67bcdf4d4d2a72ce
+netcdf/netcdf_classic_dummy.nc#CS_300	render/equirectangular/nearest	err: nothing to draw: "time" (dimension # of "CS_#") has length #	8c21cf9cde0ce6c6
+netcdf/netcdf_classic_dummy.nc#CS_300	render/source/nearest	err: nothing to draw: "time" (dimension # of "CS_#") has length #	8c21cf9cde0ce6c6
+netcdf/netcdf_classic_dummy.nc#u_1205	combine/a_minus_b/render/source/nearest	err: nothing to draw: "time" (dimension # of "u_#") has length #	2ac8ac16cb4bd3da
 netcdf/netcdf_classic_dummy.nc#u_1205	meta	family=source ni=8 nj=0 reprojectable=false supports=source_view	e0811f36f4d971e6
-netcdf/netcdf_classic_dummy.nc#u_1205	render/equirectangular/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "u_#")	67bcdf4d4d2a72ce
-netcdf/netcdf_classic_dummy.nc#u_1205	render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "u_#")	67bcdf4d4d2a72ce
-netcdf/netcdf_classic_dummy.nc#v_1206	combine/a_minus_b/render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "v_#")	843f282685245500
+netcdf/netcdf_classic_dummy.nc#u_1205	render/equirectangular/nearest	err: nothing to draw: "time" (dimension # of "u_#") has length #	2ac8ac16cb4bd3da
+netcdf/netcdf_classic_dummy.nc#u_1205	render/source/nearest	err: nothing to draw: "time" (dimension # of "u_#") has length #	2ac8ac16cb4bd3da
+netcdf/netcdf_classic_dummy.nc#v_1206	combine/a_minus_b/render/source/nearest	err: nothing to draw: "time" (dimension # of "v_#") has length #	c649865ecb88eb4c
 netcdf/netcdf_classic_dummy.nc#v_1206	meta	family=source ni=8 nj=0 reprojectable=false supports=source_view	e0811f36f4d971e6
-netcdf/netcdf_classic_dummy.nc#v_1206	render/equirectangular/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "v_#")	843f282685245500
-netcdf/netcdf_classic_dummy.nc#v_1206	render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "v_#")	843f282685245500
-netcdf/netcdf_classic_dummy.nc#w_1204	combine/a_minus_b/render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "w_#")	956d34f61e5ce777
+netcdf/netcdf_classic_dummy.nc#v_1206	render/equirectangular/nearest	err: nothing to draw: "time" (dimension # of "v_#") has length #	c649865ecb88eb4c
+netcdf/netcdf_classic_dummy.nc#v_1206	render/source/nearest	err: nothing to draw: "time" (dimension # of "v_#") has length #	c649865ecb88eb4c
+netcdf/netcdf_classic_dummy.nc#w_1204	combine/a_minus_b/render/source/nearest	err: nothing to draw: "time" (dimension # of "w_#") has length #	47a2d4864b875b31
 netcdf/netcdf_classic_dummy.nc#w_1204	meta	family=source ni=8 nj=0 reprojectable=false supports=source_view	e0811f36f4d971e6
-netcdf/netcdf_classic_dummy.nc#w_1204	render/equirectangular/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "w_#")	956d34f61e5ce777
-netcdf/netcdf_classic_dummy.nc#w_1204	render/source/nearest	err: the "time" dimension is empty, so there is nothing to draw (dimension # of "w_#")	956d34f61e5ce777
+netcdf/netcdf_classic_dummy.nc#w_1204	render/equirectangular/nearest	err: nothing to draw: "time" (dimension # of "w_#") has length #	47a2d4864b875b31
+netcdf/netcdf_classic_dummy.nc#w_1204	render/source/nearest	err: nothing to draw: "time" (dimension # of "w_#") has length #	47a2d4864b875b31
 netcdf/netcdf_numeric_calendar.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/netcdf_numeric_calendar.nc#t	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	5ca776aff4b01688
 netcdf/netcdf_numeric_calendar.nc#t	meta	family=latlon ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	488e980aad618839

@@ -140,7 +140,8 @@ export function nothingToDraw(
   for (const a of [...unreadable, ...leftOut, ...undrawable]) {
     const words = toastClause(a.cause, toastName);
     const group = groups.get(words[0]) ?? { words, names: [] };
-    group.names.push(toastName(a.name));
+    // Quoted, as a dimension a reason names is (#2389).
+    group.names.push(`"${toastName(a.name)}"`);
     groups.set(words[0], group);
   }
   const reasons = [...groups.values()]

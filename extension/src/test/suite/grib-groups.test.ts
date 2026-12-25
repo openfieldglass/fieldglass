@@ -898,6 +898,76 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     }
   });
 
+  test("a Zarr store of only coordinates and 2-D latitude and longitude planes opens its map page (#2389)", async () => {
+    const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2389-")), "planes.zarr");
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, ".zgroup"), JSON.stringify({ zarr_format: 2 }));
+    const array = (name: string, shape: number[], dims: string[], attrs: Record<string, string>) => {
+      const dir = path.join(root, name);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(
+        path.join(dir, ".zarray"),
+        JSON.stringify({ zarr_format: 2, shape, chunks: shape, dtype: "<f4", compressor: null, fill_value: null, order: "C", filters: null }),
+      );
+      fs.writeFileSync(path.join(dir, ".zattrs"), JSON.stringify({ _ARRAY_DIMENSIONS: dims, ...attrs }));
+      fs.writeFileSync(path.join(dir, shape.map(() => "0").join(".")), Buffer.alloc(shape.reduce((a, b) => a * b, 4)));
+    };
+    // The latitude plane names itself and the longitude plane as its pair,
+    // so both are planes of a grid, and nothing else in the store is a field.
+    array("lat", [2, 3], ["y", "x"], { units: "degrees_north", standard_name: "latitude", coordinates: "lat lon" });
+    array("lon", [2, 3], ["y", "x"], { units: "degrees_east", standard_name: "longitude" });
+    array("y", [2], ["y"], {});
+    array("x", [3], ["x"], {});
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const handle = native.openStore(root);
+    const codes = handle.undrawable().map((u) => u.cause.code).sort();
+    handle.close();
+    assert.deepStrictEqual(codes, ["coordinate", "coordinate", "grid_coordinate", "grid_coordinate"], "the case this needs");
+    const p = await provider();
+    const panel = await openReal(p, () => p.openZarrStore(vscode.Uri.file(root)));
+    try {
+      const first = await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(first.type, "gridError");
+      assert.strictEqual(first.error, NOTHING_DRAWABLE, "its map page, saying nothing can be drawn");
+      const state = await panel.drive([]);
+      assert.deepStrictEqual(state.sliceVariables, [NO_VARIABLE_ENTRY]);
+      const rows = state.inventory!.rows;
+      assert.ok(rows.every((r) => r.button === null && r.notDrawn?.text === "Not drawn"), JSON.stringify(rows));
+      assert.strictEqual(rows.find((r) => r.name === "lon")?.reason, 'The longitudes of the "lat" grid.');
+    } finally {
+      panel.dispose();
+      fs.rmSync(path.dirname(root), { recursive: true, force: true });
+    }
+  });
+
+  test("a Zarr array whose .zarray is not JSON names the file in its row (#2389)", async () => {
+    const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2389-")), "broken.zarr");
+    fs.mkdirSync(path.join(root, "tas"), { recursive: true });
+    fs.mkdirSync(path.join(root, "broken"));
+    fs.writeFileSync(path.join(root, ".zgroup"), JSON.stringify({ zarr_format: 2 }));
+    fs.writeFileSync(
+      path.join(root, "tas", ".zarray"),
+      JSON.stringify({ zarr_format: 2, shape: [2, 3], chunks: [2, 3], dtype: "<f4", compressor: null, fill_value: null, order: "C", filters: null }),
+    );
+    fs.writeFileSync(path.join(root, "tas", ".zattrs"), JSON.stringify({ _ARRAY_DIMENSIONS: ["y", "x"] }));
+    fs.writeFileSync(path.join(root, "tas", "0.0"), Buffer.alloc(24));
+    fs.writeFileSync(path.join(root, "broken", ".zarray"), '{"zarr_format": 2, "shape": ');
+    const p = await provider();
+    const panel = await openReal(p, () => p.openZarrStore(vscode.Uri.file(root)));
+    try {
+      await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      const rows = (await panel.drive([])).inventory!.rows;
+      const broken = rows.find((r) => r.name === "broken");
+      assert.ok(broken, JSON.stringify(rows.map((r) => r.name)));
+      assert.strictEqual(broken.reason, "Fieldglass couldn't read its metadata (.zarray).");
+      assert.strictEqual(broken.notDrawn?.text, "Not drawn");
+    } finally {
+      panel.dispose();
+      fs.rmSync(path.dirname(root), { recursive: true, force: true });
+    }
+  });
+
   test("a NetCDF file of only coordinates opens its map page, its Variable picker saying no variable can be drawn", async () => {
     const p = await provider();
     const bytes = classicNetcdf(

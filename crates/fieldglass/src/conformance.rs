@@ -1994,6 +1994,31 @@ pub fn cases() -> Vec<Case> {
             &format!("{ZIPS}written_v3.zarr.zip"),
             Op::Findings,
         ),
+        // The codes a host words for itself, each from a file that gives it
+        // (#2389). A hand-built zipped v3 store
+        // (`tools/build_zarr_left_out_fixture.py`) leaves out `ragged`, in a
+        // rectilinear chunk grid, as `rectilinear_chunks` with #2074 as its
+        // `trackingIssue`, the one tracked code a listing gives, and `broken`,
+        // whose `zarr.json` is not JSON, as `unreadable_document` naming it.
+        (
+            "zarr/left_out_v3/left_out",
+            &format!("{ZIPS}left_out_v3.zarr.zip"),
+            Op::LeftOut,
+        ),
+        // A YCbCr JPEG TIFF is listed with `unreadable` as `imagery`, naming
+        // its kind.
+        (
+            "geotiff_imagery/variables",
+            &format!("{TIF}rgb_jpeg_ycbcr.tif"),
+            Op::Variables,
+        ),
+        // A swath's 2-D latitude and longitude are `grid_coordinate`s, each
+        // naming its axis and the variable it places.
+        (
+            "curvilinear/undrawable",
+            &format!("{NC}mirs_swath_n21.nc"),
+            Op::Undrawable,
+        ),
         // Dimensions are shared names over arrays: a NetCDF-4 file that leaves
         // arrays out still lists them, and a message stream has none (#1205).
         ("unsupported_type/dimensions", &unsupported, Op::Dimensions),

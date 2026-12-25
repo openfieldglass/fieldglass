@@ -12,7 +12,7 @@
 import { counted } from "./counted";
 import { CODICON_FONT_CSS, codiconContent } from "./codicons";
 import { escapeHtml, FOCUS_RING_CSS } from "./html";
-import { FALLBACK_REASON, issueUrl, NOT_DRAWN } from "./reasons";
+import { fallbackReason, issueUrl, NOT_DRAWN } from "./reasons";
 import { steppedWidthCss } from "./stepped-width";
 import { INVENTORY_HIDE_TITLE } from "./webview/render-panel/shared";
 
@@ -308,9 +308,10 @@ export const STRING_LIST_CSS = `
 `;
 
 /** The sentence a row that can't be drawn shows after its marker: its
- *  reason, or the fallback for a row with none (#2389). */
+ *  reason, or the fallback for a row with none, which points at Details only
+ *  when they hold the reader's reason (#2389). */
 export function reasonLine(row: InventoryRow): string {
-  return row.reason ?? FALLBACK_REASON;
+  return row.reason ?? fallbackReason(!!row.fullReason);
 }
 
 /** The styles of {@link reasonHtml}, on the file page and in the list: the

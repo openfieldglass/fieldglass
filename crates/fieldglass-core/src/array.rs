@@ -1206,7 +1206,8 @@ pub enum LeftOutCause {
     Text,
     /// The array gives a dimension it shares with the rest of its group a
     /// length another array of the group does not, so the two cannot share
-    /// one axis.
+    /// one axis. Made with [`dimension_clash`](Self::dimension_clash).
+    #[non_exhaustive]
     DimensionClash {
         /// The dimension, as the array names it.
         dimension: String,
@@ -1224,6 +1225,16 @@ pub enum LeftOutCause {
     Unsupported,
     /// The array's description does not parse.
     UnreadableMetadata,
+    /// The array's metadata document, named, does not parse (#2389): a Zarr
+    /// array's `zarr.json` or `.zarray`. [`UnreadableMetadata`](Self::UnreadableMetadata)
+    /// is the same for a container that names no document. Made with
+    /// [`unreadable_document`](Self::unreadable_document).
+    #[non_exhaustive]
+    UnreadableDocument {
+        /// The document's file name, as the container spells it:
+        /// `"zarr.json"`, `".zarray"`.
+        document: String,
+    },
     /// Readable, but with fewer than the two dimensions a map has.
     TooFewDimensions {
         /// How many it has: 0 for a single value, 1 for a line of them.
@@ -1250,7 +1261,8 @@ pub enum LeftOutCause {
     },
     /// An image rather than a data field: a TIFF whose pixels are colors,
     /// such as an RGB, palette or JPEG-compressed image (#1975). Its pixels
-    /// are not decoded.
+    /// are not decoded. Made with [`imagery`](Self::imagery).
+    #[non_exhaustive]
     Imagery {
         /// What kind of image, for showing: `"RGB"`, `"palette"`,
         /// `"separated color"`, `"YCbCr"`, `"CIE L*a*b*"`, `"JPEG"`,
@@ -1258,10 +1270,12 @@ pub enum LeftOutCause {
         kind: String,
     },
     /// Readable, but the latitudes or longitudes of another array's grid:
-    /// half of the 2-D pair its `coordinates` attribute names (#218).
+    /// half of the 2-D pair its `coordinates` attribute names (#218). Made
+    /// with [`grid_coordinate`](Self::grid_coordinate).
+    #[non_exhaustive]
     GridCoordinate {
-        /// `"latitude"` or `"longitude"`.
-        axis: String,
+        /// Whether it holds the grid's latitudes or its longitudes.
+        axis: crate::cf::geometry::AxisKind,
         /// The array it places, path-qualified as
         /// [`Group::arrays_qualified`] spells it: the first one, by the
         /// container's order, when several name it.
@@ -1276,6 +1290,44 @@ pub enum LeftOutCause {
 }
 
 impl LeftOutCause {
+    /// [`DimensionClash`](Self::DimensionClash): the array gives `dimension`
+    /// `length` values, where `other` gave it `other_length` first.
+    pub fn dimension_clash(
+        dimension: impl Into<String>,
+        length: u64,
+        other: impl Into<String>,
+        other_length: u64,
+    ) -> Self {
+        Self::DimensionClash {
+            dimension: dimension.into(),
+            length,
+            other: other.into(),
+            other_length,
+        }
+    }
+
+    /// [`UnreadableDocument`](Self::UnreadableDocument): the array's
+    /// `document` does not parse.
+    pub fn unreadable_document(document: impl Into<String>) -> Self {
+        Self::UnreadableDocument {
+            document: document.into(),
+        }
+    }
+
+    /// [`Imagery`](Self::Imagery) of `kind`.
+    pub fn imagery(kind: impl Into<String>) -> Self {
+        Self::Imagery { kind: kind.into() }
+    }
+
+    /// [`GridCoordinate`](Self::GridCoordinate): the `axis` half of `of`'s
+    /// 2-D latitude and longitude.
+    pub fn grid_coordinate(axis: crate::cf::geometry::AxisKind, of: impl Into<String>) -> Self {
+        Self::GridCoordinate {
+            axis,
+            of: of.into(),
+        }
+    }
+
     /// One value of every code, for a test of code that maps or words each
     /// one. Behind the `testing` feature.
     ///
@@ -1300,6 +1352,7 @@ impl LeftOutCause {
             },
             Self::Unsupported,
             Self::UnreadableMetadata,
+            Self::unreadable_document("zarr.json"),
             Self::TooFewDimensions { rank: 1 },
             Self::Coordinate,
             Self::UnsupportedCodec {
@@ -1308,10 +1361,7 @@ impl LeftOutCause {
             Self::Imagery {
                 kind: "RGB".to_string(),
             },
-            Self::GridCoordinate {
-                axis: "latitude".to_string(),
-                of: "tas".to_string(),
-            },
+            Self::grid_coordinate(crate::cf::geometry::AxisKind::Latitude, "tas"),
             Self::VirtualDataset,
             Self::RectilinearChunks,
         ];
@@ -1322,6 +1372,7 @@ impl LeftOutCause {
                 | Self::DimensionClash { .. }
                 | Self::Unsupported
                 | Self::UnreadableMetadata
+                | Self::UnreadableDocument { .. }
                 | Self::TooFewDimensions { .. }
                 | Self::Coordinate
                 | Self::UnsupportedCodec { .. }

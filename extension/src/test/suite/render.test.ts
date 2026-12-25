@@ -2307,7 +2307,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     const handle = native.open(bytes);
     const meta = handle.metadata();
     // Both scale-offset variables a read refuses are listed, in their place,
-    // marked; neither is under Variables not decoded, which is for a datatype
+    // marked; neither is under Not drawn, which is for a datatype
     // the reader does not describe.
     assert.deepStrictEqual(meta.unsupportedVariables, [], "none is left out of the variables");
     const marked = meta.variables.filter((v) => v.unreadable !== null);
@@ -2338,7 +2338,7 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
       const full = html.slice(at + head.length, html.indexOf("</div></td>", at));
       assert.ok(full.includes("HDF5 filter id 6") && !full.includes("<"), `with the refusal in full as text: ${full}`);
     }
-    assert.ok(!html.includes("Variables not decoded"), "and nothing is under Variables not decoded");
+    assert.ok(!html.includes("<h2>Not drawn</h2>"), "and nothing is under Not drawn");
 
     // The handle names the same two. The render panel's picker lists packed,
     // marked with the filter by name, so it can show it grayed out with why
@@ -2518,14 +2518,14 @@ suite("NetCDF 2-D slice rendering (#122)", () => {
     assert.ok(/<h2>Variables<\/h2>/.test(html), "the variables table must render");
     assert.ok(html.includes("<td>temperature</td>"), "temperature must be in it");
     assert.ok(
-      /<h2>Variables not decoded<\/h2>/.test(html),
+      /<h2>Not drawn<\/h2>/.test(html),
       "and the skipped ones get a section of their own",
     );
     assert.ok(html.includes("<td>station_info</td>"), "naming the compound variable");
     // #1571: a file's global attributes can be left out past the metadata
     // budget with no report (#1556), so the legend must not vouch for the rest.
     const legend = /<div class="render-legend">([\s\S]*?)<\/div>/.exec(
-      html.slice(html.indexOf("<h2>Variables not decoded</h2>")),
+      html.slice(html.indexOf("<h2>Not drawn</h2>")),
     );
     assert.ok(legend, "the section carries a legend");
     assert.ok(

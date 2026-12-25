@@ -38,8 +38,12 @@ use crate::bytes::checked_usize;
 use crate::error::counted;
 use crate::error::quoted;
 
-/// The horizontal axis a coordinate array represents.
+/// The horizontal axis a coordinate array represents. Spelled `"latitude"`
+/// and `"longitude"` with serde, as [`LeftOutCause::GridCoordinate`] names
+/// it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum AxisKind {
     /// The array is the grid's latitude / y axis.
     Latitude,
@@ -662,11 +666,14 @@ fn coordinate_planes(catalog: &Catalog<'_>) -> Vec<CoordinatePlane> {
         let Some(pair) = catalog.curvilinear(entry) else {
             continue;
         };
-        for (name, latitude) in [(pair.lat, true), (pair.lon, false)] {
+        for (name, axis) in [
+            (pair.lat, AxisKind::Latitude),
+            (pair.lon, AxisKind::Longitude),
+        ] {
             if !planes.iter().any(|p| p.name == name) {
                 planes.push(CoordinatePlane {
                     name,
-                    latitude,
+                    axis,
                     of: entry.name.clone(),
                 });
             }
@@ -680,8 +687,8 @@ fn coordinate_planes(catalog: &Catalog<'_>) -> Vec<CoordinatePlane> {
 struct CoordinatePlane {
     /// The plane's qualified name.
     name: String,
-    /// Whether it holds the latitudes, rather than the longitudes.
-    latitude: bool,
+    /// Whether it holds the latitudes or the longitudes.
+    axis: AxisKind,
     /// The first array, by the container's order, that it places.
     of: String,
 }
@@ -751,15 +758,7 @@ fn undrawable_left_out(entry: &Entry<'_>, rule: Undrawable, planes: &[Coordinate
             // `undrawable` found it among the planes, so this always matches.
             match planes.iter().find(|p| p.name == entry.name) {
                 Some(plane) => (
-                    LeftOutCause::GridCoordinate {
-                        axis: if plane.latitude {
-                            "latitude"
-                        } else {
-                            "longitude"
-                        }
-                        .to_string(),
-                        of: plane.of.clone(),
-                    },
+                    LeftOutCause::grid_coordinate(plane.axis, plane.of.clone()),
                     reason,
                 ),
                 None => (LeftOutCause::Coordinate, reason),
@@ -1402,17 +1401,11 @@ mod tests {
                 // A plane of positions names the array it places (#2389).
                 named(
                     "plane_lat",
-                    LeftOutCause::GridCoordinate {
-                        axis: "latitude".into(),
-                        of: "swath".into()
-                    }
+                    LeftOutCause::grid_coordinate(AxisKind::Latitude, "swath")
                 ),
                 named(
                     "plane_lon",
-                    LeftOutCause::GridCoordinate {
-                        axis: "longitude".into(),
-                        of: "swath".into()
-                    }
+                    LeftOutCause::grid_coordinate(AxisKind::Longitude, "swath")
                 ),
             ]
         );

@@ -707,7 +707,7 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
                 // samples are, before they are read.
                 let cause = if let Some(kind) = crate::decode::refused_as_imagery(refused, &refusal)
                 {
-                    LeftOutCause::Imagery { kind }
+                    LeftOutCause::imagery(kind)
                 } else if ifd.sample_type().is_none() {
                     LeftOutCause::UnsupportedDtype { dtype: dtype(ifd) }
                 } else if let Some(codec) = crate::decode::refused_compression(refused, &refusal) {

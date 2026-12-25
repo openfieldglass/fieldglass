@@ -474,6 +474,21 @@
       },
       "type": "object"
     },
+    "CoordinateAxis": {
+      "description": "Which half of a 2-D latitude and longitude pair a\n[`LeftOutCause::GridCoordinate`] is (#2389).",
+      "oneOf": [
+        {
+          "const": "latitude",
+          "description": "The grid's latitudes.",
+          "type": "string"
+        },
+        {
+          "const": "longitude",
+          "description": "The grid's longitudes.",
+          "type": "string"
+        }
+      ]
+    },
     "DecodeOptions": {
       "additionalProperties": false,
       "description": "How a decode should be shaped.\n\nA key this does not take is refused, not ignored (#1075): a misspelt\n`dType` read as nothing would decode at the source's own width and say\nnothing.",
@@ -2082,7 +2097,7 @@
       "type": "object"
     },
     "LeftOutCause": {
-      "description": "Why an array is not one a map can be drawn from, as a code (#1129):\n`{\"code\": \"unsupported_dtype\", \"dtype\": \"<f2\"}` on the wire.\n\nThe first five, `virtual_dataset` and `rectilinear_chunks` are why a\ncontainer left an array out; `text`, `unsupported_dtype`,\n`too_few_dimensions`, `coordinate` and `grid_coordinate` are why a\nreadable array is no map; `unsupported_codec`, `imagery`, and\n`unsupported_dtype`, `unsupported` or `unreadable_metadata`, are why a\nlisted array cannot be read in this build. A host should keep a\nfallback wording, since a later release may add a code.",
+      "description": "Why an array is not one a map can be drawn from, as a code (#1129):\n`{\"code\": \"unsupported_dtype\", \"dtype\": \"<f2\"}` on the wire.\n\nThe first five, `unreadable_document`, `virtual_dataset` and\n`rectilinear_chunks` are why a container left an array out; `text`, `unsupported_dtype`,\n`too_few_dimensions`, `coordinate` and `grid_coordinate` are why a\nreadable array is no map; `unsupported_codec`, `imagery`, and\n`unsupported_dtype`, `unsupported`, `unreadable_metadata` or\n`unreadable_document`, are why a listed array cannot be read in this\nbuild. A host should keep a\nfallback wording, since a later release may add a code.",
       "oneOf": [
         {
           "description": "An element type this build does not decode: a compound or\nvariable-length HDF5 type, a 16-bit float, a complex number.",
@@ -2179,6 +2194,24 @@
           "type": "object"
         },
         {
+          "description": "The array's metadata document, named, does not parse (#2389): a\nZarr array's `zarr.json` or `.zarray`. `unreadable_metadata` is the\nsame for a container that names no document.",
+          "properties": {
+            "code": {
+              "const": "unreadable_document",
+              "type": "string"
+            },
+            "document": {
+              "description": "The document's file name, as the container spells it:\n`\"zarr.json\"`, `\".zarray\"`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "document"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Readable, but with fewer than the two dimensions a map has.",
           "properties": {
             "code": {
@@ -2251,8 +2284,8 @@
           "description": "Readable, but the latitudes or longitudes of another array's\ngrid: half of the 2-D pair its `coordinates` attribute names.",
           "properties": {
             "axis": {
-              "description": "`\"latitude\"` or `\"longitude\"`.",
-              "type": "string"
+              "$ref": "#/$defs/CoordinateAxis",
+              "description": "Whether it holds the grid's latitudes or its longitudes."
             },
             "code": {
               "const": "grid_coordinate",
@@ -7708,6 +7741,7 @@
       "CombineOpInfo",
       "ComponentFrame",
       "ContourOptions",
+      "CoordinateAxis",
       "DecodeOptions",
       "DimensionInfo",
       "DisplayDecodeOptions",

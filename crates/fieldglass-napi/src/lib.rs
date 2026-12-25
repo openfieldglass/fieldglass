@@ -6257,7 +6257,7 @@ mod netcdf_slice_tests {
             );
             assert_eq!(
                 err.to_string(),
-                "the \"time\" dimension is empty, so there is nothing to draw (dimension 0 of \"AGC_1202\")",
+                "nothing to draw: \"time\" (dimension 0 of \"AGC_1202\") has length 0",
                 "{what}"
             );
         };

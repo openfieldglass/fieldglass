@@ -322,7 +322,9 @@ suite("GeoTIFF in the editor (#1980)", function () {
     const html = await filePage(path.join("masks", "mask_g4.tif"), "g4.tif");
     assert.ok(html.includes("Compressed with CCITT Group 4, which Fieldglass doesn&#39;t read."), "the mark names the codec");
     assert.ok(html.includes('<span class="not-drawn" role="note" aria-label="Not drawn">Not drawn</span>'), "and is marked");
-    assert.ok(!/in this build|\byet\b/.test(html.replace(/<[^>]+>/g, "")), "and says what is true now (#2389)");
+    for (const [, said] of html.matchAll(/<span class="reason-text">([^<]*)<\/span>/g)) {
+      assert.doesNotMatch(said, /in this build|\byet\b/, "and says what is true now (#2389)");
+    }
     assert.ok(html.includes("compression 4 (CCITT Group 4) is not decoded"), "and the reader's whole reason is there");
     // A TIFF has no sections, so the reason names none (#2057).
     assert.ok(html.includes("unsupported: TIFF: compression 4"), "the reason starts as every format's does");

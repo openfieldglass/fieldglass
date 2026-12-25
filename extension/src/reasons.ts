@@ -24,8 +24,18 @@ export function issueUrl(n: number): string {
 /** The marker a row that can't be drawn carries, apart from its reason. */
 export const NOT_DRAWN = "Not drawn";
 
-/** What the list says of a variable none of its codes explains. */
-export const FALLBACK_REASON = "Fieldglass can't draw this variable. Details has the reason.";
+/** What the list says of a variable none of its codes explains, when
+ *  nothing more is known. */
+export const FALLBACK_REASON = "Fieldglass can't draw this variable.";
+
+/** The same, when the row's Details hold the reader's reason. */
+export const FALLBACK_WITH_DETAILS = "Fieldglass can't draw this variable. Details has the reason.";
+
+/** The fallback for a row: it points at Details only when `detail`, that
+ *  is, when the Details hold a reason to read (#2389). */
+export function fallbackReason(detail: boolean): string {
+  return detail ? FALLBACK_WITH_DETAILS : FALLBACK_REASON;
+}
 
 /** A name as a reason quotes it. */
 function q(name: string): string {
@@ -41,6 +51,9 @@ export interface ReasonContext {
    *  words: Fieldglass reads 16-bit floats in an HDF5 file but not in a Zarr
    *  store. */
   format?: string;
+  /** Whether the row's Details hold the reader's reason, which the fallback
+   *  for a code this build doesn't know may then point at. */
+  detail?: boolean;
 }
 
 /** Compressors, by the names the readers give them (case ignored): a codec
@@ -66,6 +79,12 @@ function isFloat16(dtype: string): boolean {
   return /^[<>|=]?f2$/.test(dtype) || dtype === "float16";
 }
 
+/** Whether an `imagery` code's kind is one TIFF defines as color, rather
+ *  than a photometric interpretation it names only by number. */
+function colorKnown(kind: string): boolean {
+  return !/^photometric interpretation /.test(kind);
+}
+
 /** The reason a list row and a file-page cell give for `cause`: one plain
  *  sentence, ending in a period. A coordinate listed under the list's
  *  Coordinates shows none, since its place says what it is; that is the
@@ -73,7 +92,11 @@ function isFloat16(dtype: string): boolean {
 export function causeReason(cause: LeftOutCause, ctx: ReasonContext = {}): string {
   switch (cause.code) {
     case "imagery":
-      return `A color image (${cause.kind}), not a data field, so Fieldglass doesn't draw it.`;
+      // A photometric interpretation TIFF doesn't define may not be color,
+      // and its number leaves no room in a row for the rest.
+      return colorKnown(cause.kind)
+        ? `A color image (${cause.kind}), not a data field, so Fieldglass doesn't draw it.`
+        : `An image (${cause.kind}), not a data field.`;
     case "unsupported_codec": {
       const codec = cause.codec;
       if (isCompression(codec)) return `Compressed with ${codec}, which Fieldglass doesn't read.`;
@@ -120,8 +143,10 @@ export function causeReason(cause: LeftOutCause, ctx: ReasonContext = {}): strin
         + "so Fieldglass can't line them up.";
     case "unreadable_metadata":
       return "Fieldglass couldn't read its metadata.";
+    case "unreadable_document":
+      return `Fieldglass couldn't read its metadata (${cause.document}).`;
     default:
-      return FALLBACK_REASON;
+      return fallbackReason(ctx.detail === true);
   }
 }
 
@@ -130,7 +155,7 @@ export function causeReason(cause: LeftOutCause, ctx: ReasonContext = {}): strin
 export function pickerNote(cause: LeftOutCause): string {
   switch (cause.code) {
     case "imagery":
-      return "color image, not drawn";
+      return colorKnown(cause.kind) ? "color image, not drawn" : "image, not drawn";
     case "unsupported_codec":
       return `${cause.codec}, not read`;
     case "virtual_dataset":
@@ -143,6 +168,8 @@ export function pickerNote(cause: LeftOutCause): string {
       return `type ${q(cause.dtype)}, not read`;
     case "unreadable_metadata":
       return "metadata not read";
+    case "unreadable_document":
+      return `${cause.document} not read`;
     case "text":
       return "text, not drawn";
     default:
@@ -194,6 +221,7 @@ export function toastClause(cause: LeftOutCause, safe: (name: string) => string 
     case "unsupported":
       return ["is stored in a way Fieldglass doesn't read", "are stored in a way Fieldglass doesn't read"];
     case "unreadable_metadata":
+    case "unreadable_document":
       return ["has metadata Fieldglass couldn't read", "have metadata Fieldglass couldn't read"];
     case "too_few_dimensions":
       return cause.rank === 0
@@ -212,7 +240,9 @@ export function toastClause(cause: LeftOutCause, safe: (name: string) => string 
     case "unsupported_codec":
       return ["uses a codec Fieldglass doesn't read", "use codecs Fieldglass doesn't read"];
     case "imagery":
-      return ["is a color image, not a data field", "are color images, not data fields"];
+      return colorKnown(cause.kind)
+        ? ["is a color image, not a data field", "are color images, not data fields"]
+        : ["is an image, not a data field", "are images, not data fields"];
     default:
       return ["can't be drawn as a map", "can't be drawn as a map"];
   }

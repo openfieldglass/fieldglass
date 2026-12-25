@@ -158,7 +158,7 @@ suite("A long attribute value can be read in full on the file page (#1232)", fun
   // A reader's reason for leaving a variable out goes through the same
   // preview, so a long one opens the same way. No committed file has a reason
   // that long, so this lengthens a real one.
-  test("a long reason in Variables not decoded opens to its whole text", () => {
+  test("a long reason in Not drawn opens to its whole text", () => {
     const native = loadNative();
     assert.ok(native, "native binding required");
     const file = path.join(
@@ -174,7 +174,7 @@ suite("A long attribute value can be read in full on the file page (#1232)", fun
       { ...meta, unsupportedVariables: [{ ...first, reason }, ...others] },
       undefined, false,
     );
-    const row = tableRows(html, "Variables not decoded").find((cells) => textOf(cells[0]) === first.name);
+    const row = tableRows(html, "Not drawn").find((cells) => textOf(cells[0]) === first.name);
     assert.ok(row, "the variable is listed");
     assert.ok(longValues(row[1]).some((d) => d.body === reason), "its whole reason can be read");
     const short = others[0];

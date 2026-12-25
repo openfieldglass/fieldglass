@@ -5,7 +5,7 @@ import * as assert from "assert";
 
 import { inventoryHtml, reasonLine, type Inventory } from "../../inventory";
 import { FALLBACK_REASON } from "../../reasons";
-import { MAX_SEED_LENGTH, seedOf } from "../../provider";
+import { MAX_SEED_LENGTH, seedOf, unrenderableReason } from "../../provider";
 
 const HOSTILE = `<img src=x onerror="alert(1)">&"'`;
 
@@ -79,7 +79,15 @@ suite("The editor's list as HTML (#1055)", () => {
     // A row with no reason of its own reads the fallback, and still says
     // nothing of "yet".
     assert.strictEqual(reasonLine({ target: null, name: "x", meta: "", reason: null, details: [] }), FALLBACK_REASON);
-    assert.ok(!/\byet\b|in this build/.test(html.replace(/<[^>]+>/g, "")), "nothing says yet");
+    assert.strictEqual(FALLBACK_REASON, "Fieldglass can't draw this variable.", "with nothing in Details to point at");
+    // One whose Details hold the reader's reason points at them.
+    assert.strictEqual(
+      reasonLine({ target: null, name: "x", meta: "", reason: null, fullReason: "parse error: x", details: [] }),
+      "Fieldglass can't draw this variable. Details has the reason.",
+    );
+    const said = [...html.matchAll(/<span class="reason-text">([^<]*)<\/span>/g)].map((m) => m[1]);
+    assert.ok(said.length > 0, "the rows have reasons");
+    for (const s of said) assert.doesNotMatch(s, /\byet\b|in this build/, "nothing says yet");
   });
 
   test("a drawable row's long line is cut plain inside its button, and its Details hold the whole", () => {
@@ -98,6 +106,17 @@ suite("The editor's list as HTML (#1055)", () => {
 
   test("a list of nothing current marks no row", () => {
     assert.ok(!inventoryHtml(inventory(), null).includes("aria-current"));
+  });
+});
+
+suite("A GRIB message with a placement this build doesn't know (#2389)", () => {
+  test("points at Details only when the reader gave a reason", () => {
+    const later = { placement: "from_the_future", grid: null } as unknown as Parameters<typeof unrenderableReason>[0];
+    assert.strictEqual(unrenderableReason({ ...later, placementRefusal: null }), "Fieldglass can't draw this message.");
+    assert.strictEqual(
+      unrenderableReason({ ...later, placementRefusal: "the grid is laid out some new way" }),
+      "Fieldglass can't draw this message. Details has the reason.",
+    );
   });
 });
 

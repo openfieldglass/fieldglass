@@ -1306,9 +1306,10 @@ fn left_out_for_its_document(documents: &[(&str, &str)], file: &str) {
     assert_eq!(refs.findings, store.findings);
     assert!(store.findings.is_empty(), "{store:?}");
     let cause = &opened(documents).left_out()[0].cause;
+    // The code names the document (#2389).
     assert_eq!(
         *cause,
-        fieldglass_core::array::LeftOutCause::UnreadableMetadata
+        fieldglass_core::array::LeftOutCause::unreadable_document(file)
     );
 }
 

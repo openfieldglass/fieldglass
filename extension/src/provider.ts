@@ -91,7 +91,7 @@ import {
   type RenderOptions,
 } from "./native";
 import type { LeftOutArray, MessageGroup, UnstructuredGridInfo, ViewSpec } from "./api.generated";
-import { causeReason, FALLBACK_REASON, nothingDrawable } from "./reasons";
+import { causeReason, FALLBACK_REASON, fallbackReason, nothingDrawable } from "./reasons";
 import { AsyncOffThread, CanceledError, isCanceled, isSuperseded, type OffThread } from "./off-thread";
 import { paletteDefaultOf, paletteNoteFor, withPaletteDefault } from "./palette-default";
 import {
@@ -6299,7 +6299,8 @@ function productionStatus(id: Identification): string | null {
  *  held index at 0. */
 /** Whether a file with no variable to draw opens on its map page all the
  *  same (#2293, the owner's judgement of #1055, point 3): when what it holds
- *  is only coordinates, or only variables this build can't decode. Its
+ *  is only coordinates (1-D, or 2-D latitude and longitude planes), or only
+ *  variables this build can't decode. Its
  *  Variable picker then says no variable can be drawn, and its list says why
  *  for each. Any other such file, such as one of 1-D series, keeps the file
  *  page and its tables. */
@@ -6311,7 +6312,9 @@ function opensNothingOnMap(handle: Handle, variables: readonly VariableInfo[]): 
   } catch {
     return false;
   }
-  return undrawable.length > 0 && undrawable.every((u) => u.cause.code === "coordinate");
+  // A 2-D latitude or longitude plane is a coordinate too (#2389).
+  return undrawable.length > 0
+    && undrawable.every((u) => u.cause.code === "coordinate" || u.cause.code === "grid_coordinate");
 }
 
 /** What the slice panel of a file with nothing to draw is written from
@@ -6690,7 +6693,7 @@ function renderDatasetBody(d: DatasetMeta, leftOut: readonly LeftOutArray[] = []
       </tr>`;
     }).join("");
     sections.push(`
-      <h2>Variables not decoded</h2>
+      <h2>Not drawn</h2>
       <div class="table-scroll">
       <table>
         <thead><tr><th>Name</th><th>Reason</th></tr></thead>
@@ -7075,7 +7078,10 @@ export function unrenderableReason(
       return "The grid has no points, so there is nothing to draw.";
     }
     default:
-      return "Fieldglass can't draw this message. Details has the reason.";
+      // Details point at a reason only where the reader gave one (#2389).
+      return m.placementRefusal != null
+        ? "Fieldglass can't draw this message. Details has the reason."
+        : "Fieldglass can't draw this message.";
   }
 }
 
@@ -7484,10 +7490,11 @@ export function sliceInventory(
   // A reason in plain words from the reader's code (#2389), with the
   // variable's own dimensions for a line of values; the reader's own words
   // go in the row's Details.
-  const because = (cause: LeftOutCause, dimList: readonly string[]): string =>
+  const because = (cause: LeftOutCause, dimList: readonly string[], detail: boolean): string =>
     causeReason(cause, {
       format,
       dims: dimList.map((name) => ({ name, length: dimLengths.get(name) ?? 0 })),
+      detail,
     });
   // A variable a read cannot decode is still listed (#1855), and marked with
   // the codec by name (#1136). The handle's list names a coordinate or other
@@ -7539,7 +7546,7 @@ export function sliceInventory(
         ? null
         : why == null
           ? FALLBACK_REASON
-          : coordinate && why.cause.code === "coordinate" ? "" : because(why.cause, dimList),
+          : coordinate && why.cause.code === "coordinate" ? "" : because(why.cause, dimList, !!why.reason),
       fullReason: why?.reason ?? null,
       issue: why?.trackingIssue ?? null,
       details,
@@ -7566,7 +7573,7 @@ export function sliceInventory(
       target: null,
       name: u.name,
       meta: "",
-      reason: why ? because(why.cause, []) : FALLBACK_REASON,
+      reason: why ? because(why.cause, [], !!why.reason) : fallbackReason(!!u.reason),
       fullReason: why?.reason ?? u.reason,
       issue: why?.trackingIssue ?? null,
       details: [],
@@ -7632,7 +7639,7 @@ export function renderHtml(
   // page of a file Fieldglass can't show (#1069).
   opened: OpenedFile = {},
   // What the reader left out of a NetCDF file, each with its code, for the
-  // page's "Variables not decoded" (#2389).
+  // page's "Not drawn" table (#2389).
   leftOut: readonly LeftOutArray[] = [],
 ): string {
   const readerMissing = opened.readerMissing === true;

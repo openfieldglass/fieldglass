@@ -168,7 +168,7 @@ const CASES: Case[] = [
  *  it (#2389). */
 function noteIn(html: string): { marker: string; reason: string } {
   const cell = /<div class="render-na">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
-  const read = (raw: string) => raw.replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, '"');
+  const read = (raw: string) => raw.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
   return {
     marker: read(/<span class="not-drawn"[^>]*>([^<]*)<\/span>/.exec(cell)?.[1] ?? ""),
     reason: read(/<span class="reason-text">([^<]*)<\/span>/.exec(cell)?.[1] ?? ""),
