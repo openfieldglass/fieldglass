@@ -2677,10 +2677,12 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   editor shows is what `Session` returns.
   `crates/fieldglass/tests/dataspace_rank_and_dimensions.rs` opens each
   rewritten file through `Session::open`: `v` or `c` with a lower rank is
-  among the arrays no map is drawn from, a scalar or 5 x 5 scale and a scale
-  of another fixed length leave `v` on anonymous axes of 4 x 5 with the
-  damaged-list note, and a sweep of every rank in every dataspace names each
-  dataset exactly once. The note naming a dimension left out for damage is
+  among the arrays no map is drawn from, a scalar scale leaves `v` on
+  anonymous axes of 4 x 5 with the damaged-list note, a scale of another
+  fixed length does so with a note giving both lengths, a 5 x 5 scale is a
+  dimension of 5, and a sweep of every rank in every dataspace names each
+  dataset exactly once. `netcdf4_multidim_coordinate.nc` checks that
+  netCDF-C's coordinates of two dimensions stay dimensions. The note naming a dimension left out for damage is
   checked in `damaged_dataset_header.rs` and `damaged_dimension_list.rs`.
 
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding

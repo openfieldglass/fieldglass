@@ -38,15 +38,15 @@
 //! - A `DIMENSION_LIST` that cannot be read for certain, such as a reference
 //!   two global-heap objects answer to, one in a collection that overlaps
 //!   another, a list that is not a vlen of object references, or one whose
-//!   own dataspace does not parse (#2323), or one that names a dimension of
-//!   fixed length on an axis of another length, or a dataset marked a scale
-//!   that is not one axis (#2412): the variable is kept on anonymous `phony_dim_N` axes rather
+//!   own dataspace does not parse (#2323), or one that names a scalar
+//!   dataset marked a scale (#2412): the variable is kept on anonymous `phony_dim_N` axes rather
 //!   than misread onto the wrong ones, and [`AttributesNotRead`] says its
 //!   dimension list is damaged (#1695). A list that names a scale this build
 //!   did not read is kept so too, with a note that does not call it damaged
 //!   (#2260, #2273), and so is one that names a dataset left out for a
-//!   damaged dataspace or datatype, with a note that names that dimension
-//!   (#2412). A scale left out as a variable for its type, such as a
+//!   damaged dataspace or datatype, with a note that names that dimension,
+//!   and one that names a dimension of fixed length on an axis of another
+//!   length, with a note that names both lengths (#2412). A scale left out as a variable for its type, such as a
 //!   string coordinate variable, is still read as a dimension (#2273).
 //!
 //! Anything else that does not parse still fails the file with a clear error,
@@ -230,8 +230,9 @@ pub struct Hdf5Metadata {
 /// version (#2260) or for another reason that is not damage, such as a
 /// listing cap (#2273), with a note that says which and does not call the
 /// file damaged. So is one that names a dimension left out for a damaged
-/// dataspace or datatype, whose note names that dimension and does not call
-/// the list damaged (#2412).
+/// dataspace or datatype, whose note names that dimension, and one that
+/// names a dimension of fixed length on an axis of another length, whose
+/// note gives both lengths; neither calls the list damaged (#2412).
 ///
 /// The text is for the file's reader: a damaged entry reads "the file's
 /// record of the text is damaged", without the parse error that says where
@@ -716,6 +717,9 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                     FieldglassError::UnsupportedSection(m) if m.starts_with(LEFT_OUT_SCALE) => {
                         ListFault::LeftOut(m[LEFT_OUT_SCALE.len()..].to_string())
                     }
+                    FieldglassError::UnsupportedSection(m) if m.starts_with(LENGTH_MISMATCH) => {
+                        ListFault::Length(m[LENGTH_MISMATCH.len()..].to_string())
+                    }
                     FieldglassError::UnsupportedSection(_) => ListFault::Newer,
                     _ => ListFault::Damaged,
                 };
@@ -797,6 +801,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
             Some(_) if named => None,
             Some(ListFault::Damaged) => Some(DAMAGED_LIST.to_string()),
             Some(ListFault::LeftOut(dimension)) => Some(left_out_list_note(dimension)),
+            Some(ListFault::Length(clause)) => Some(length_mismatch_note(clause)),
             Some(ListFault::Newer) => Some(NEWER_LIST.to_string()),
             Some(ListFault::NotRead) => Some(NOT_READ_LIST.to_string()),
             None => None,
@@ -930,20 +935,20 @@ fn describe<S: ByteSource + ?Sized>(
 
 /// The dimension scale a dataset named `name` is, from its dataspace and
 /// attributes: one whose `CLASS` is `DIMENSION_SCALE` and whose dataspace has
-/// one axis, or `None`.
+/// at least one axis, or `None`.
 ///
-/// A netCDF-4 dimension is one axis, the length of its scale. A dataset
-/// marked a scale with any other rank, which libhdf5 attaches without
-/// complaint, is not a dimension: it is listed as the variable it is, and a
-/// `DIMENSION_LIST` naming it is damaged, as one naming any other dataset is
-/// (#2412). Before, a scalar one was a dimension of length 0, and a variable
-/// on it was listed with a 0 in place of its own extent.
+/// The dimension's length is the scale's first axis. netCDF-C writes a
+/// coordinate variable of more than one dimension, such as `char
+/// time(time, strlen)` or `lat(lat, nv)`, as a scale of that rank, so one of
+/// rank 2 or more is a dimension. A scalar has no axis to be one: it is
+/// listed as the variable it is, and a `DIMENSION_LIST` naming it is
+/// damaged, as one naming any other dataset is (#2412). Before, a scalar
+/// one was a dimension of length 0, and a variable on it was listed with a 0
+/// in place of its own extent.
 fn scale_of(name: &str, dataspace: &Dataspace, attributes: &[Hdf5Attribute]) -> Option<DimScale> {
     let attr = |name: &str| attributes.iter().find(|a| a.name == name);
     let is_scale = attr("CLASS").is_some_and(|a| a.value == "DIMENSION_SCALE");
-    let &[length] = dataspace.dims.as_slice() else {
-        return None;
-    };
+    let &length = dataspace.dims.first()?;
     is_scale.then(|| {
         let placeholder =
             attr("NAME").is_some_and(|a| a.value.starts_with(PURE_DIMENSION_NAME_PREFIX));
@@ -1136,14 +1141,71 @@ fn resolve_variable_dimensions<S: ByteSource + ?Sized>(
     (phony, collections): (&mut PhonyDimensions, &mut global_heap::Collections),
 ) -> Result<Axes, FieldglassError> {
     if d.scale.is_some() {
-        // A coordinate variable carries no DIMENSION_LIST; its axis is its own
-        // dimension.
-        return Ok(Ok(vec![d.name.clone()]));
+        // A coordinate variable carries no DIMENSION_LIST; its first axis is
+        // its own dimension.
+        return Ok(Ok(coordinate_axes(d, scales, phony)));
     }
     match &d.dimension_list {
         Some(raw) => decode_dimension_list(source, probe, raw, (&d.extents, scales), collections),
         None => Ok(Ok(phony.axes_for(&d.extents, &d.unlimited_axes))),
     }
+}
+
+/// The axes of `d`, a dimension scale: its own dimension first. netCDF-C
+/// writes a coordinate variable of more than one dimension, such as `char
+/// time(time, strlen)`, as a scale of that rank, naming its axes in
+/// `_Netcdf4Coordinates` by each dimension's `_Netcdf4Dimid` (#2412). Those
+/// names are taken when every one after the first names a dimension of the
+/// axis's length. Otherwise the axes after the first are anonymous, so the
+/// variable is never described with fewer axes than it has, which a read of
+/// it would refuse.
+fn coordinate_axes(
+    d: &DatasetInfo,
+    scales: &Scales<'_>,
+    phony: &mut PhonyDimensions,
+) -> Vec<String> {
+    let mut axes = vec![d.name.clone()];
+    let Some(rest) = d.extents.get(1..).filter(|rest| !rest.is_empty()) else {
+        return axes;
+    };
+    // A dimid two scales carry names neither, so the answer does not hang
+    // on the order a map is walked in.
+    let by_dimid = scales.by_dimid.get_or_init(|| {
+        let mut by_dimid: HashMap<i64, Option<&DimScale>> = HashMap::new();
+        for scale in scales.names.values() {
+            if let Some(dimid) = scale.dimid {
+                by_dimid
+                    .entry(dimid)
+                    .and_modify(|held| *held = None)
+                    .or_insert(Some(*scale));
+            }
+        }
+        by_dimid
+    });
+    let named: Option<Vec<String>> = d
+        .attributes
+        .iter()
+        .find(|a| a.name == "_Netcdf4Coordinates")
+        .filter(|a| a.values.len() == d.extents.len())
+        .and_then(|a| {
+            a.values[1..]
+                .iter()
+                .zip(rest)
+                .map(|(&dimid, &extent)| {
+                    // A dimid is an `int`; one that is not a whole number in
+                    // range names nothing.
+                    let dimid = (dimid.fract() == 0.0 && dimid.abs() < 2f64.powi(53))
+                        .then_some(dimid as i64)?;
+                    let scale = (*by_dimid.get(&dimid)?)?;
+                    (scale.is_unlimited || scale.length == extent).then(|| scale.name.clone())
+                })
+                .collect()
+        });
+    match named {
+        Some(names) => axes.extend(names),
+        None => axes.extend(phony.axes_for(rest, &d.unlimited_axes[1..])),
+    }
+    axes
 }
 
 /// A variable's ordered dimension names, or what its `DIMENSION_LIST` met
@@ -1173,6 +1235,11 @@ struct Scales<'a> {
     /// reference to one is an intact list naming a dimension that is left
     /// out (#2412). Empty, and unallocated, for a file that has none.
     left_out: HashMap<u64, String>,
+    /// Each dimension scale with a `_Netcdf4Dimid`, by it, for the axes of a
+    /// coordinate variable of more than one dimension. Built on first need,
+    /// so a file with none allocates nothing for it.
+    /// A dimid two scales carry is held as `None`.
+    by_dimid: std::cell::OnceCell<HashMap<i64, Option<&'a DimScale>>>,
 }
 
 /// The note on a variable whose `DIMENSION_LIST` is damaged (#1695). Worded
@@ -1213,6 +1280,18 @@ fn left_out_list_note(dimension: &str) -> String {
 /// takes the name back from it for the note.
 const LEFT_OUT_SCALE: &str = "DIMENSION_LIST references a dataset left out for damage: ";
 
+/// What [`read_dimension_list`] refuses an axis on a dimension of fixed
+/// length other than the axis's with: this, then the clause the note gives
+/// (#2412).
+const LENGTH_MISMATCH: &str = "DIMENSION_LIST names a dimension of another length: ";
+
+/// The note on a variable whose `DIMENSION_LIST` names a dimension of fixed
+/// length other than its axis's, `clause` saying which (#2412). Valid HDF5,
+/// and not netCDF-4, so the list is not called damaged.
+fn length_mismatch_note(clause: &str) -> String {
+    format!("attribute \"DIMENSION_LIST\" not read: {clause}, so its axes are unnamed.")
+}
+
 /// What [`read_dimension_list`] refuses a reference to a dataset in
 /// [`Scales::not_read`] with, which the listing tells from a newer version
 /// by it.
@@ -1226,6 +1305,9 @@ enum ListFault {
     /// The list is intact and names this dimension, left out for a damaged
     /// dataspace or datatype (#2412).
     LeftOut(String),
+    /// The list names a dimension of fixed length other than its axis's,
+    /// this clause saying which (#2412).
+    Length(String),
     /// The file's record is valid and not read here.
     Newer,
     /// A dimension it names was not read, for neither reason (#2273).
@@ -1240,9 +1322,8 @@ enum ListFault {
 /// (#1695): the inner `Err`. That is a list of another datatype than a vlen
 /// of object references, a heap ID whose object index two objects carry, or
 /// whose count of references differs from its object (#1557), a collection
-/// that overlaps another, a reference to a dimension of fixed length other
-/// than the variable's extent on that axis (#2412), and what 0.6.0 refused
-/// too, such as a count of axes other than the variable's rank or a
+/// that overlaps another, a reference to a scalar dataset marked a scale
+/// (#2412), and what 0.6.0 refused too, such as a count of axes other than the variable's rank or a
 /// reference to no known dimension scale. A reference to a dataset left out, or whose `CLASS` was left out,
 /// for a newer version is not damage: that inner `Err` is `UnsupportedSection` (#2260).
 /// Nor is one to a dataset that may be a scale and was not read for a
@@ -1250,7 +1331,10 @@ enum ListFault {
 /// `UnsupportedSection` with [`UNREAD_SCALE`] (#2273). Nor is one to a
 /// dataset left out for a damaged dataspace or datatype: the damage is that
 /// dataset's, and the inner `Err` is `UnsupportedSection` starting with
-/// [`LEFT_OUT_SCALE`] (#2412). A scale left out as a
+/// [`LEFT_OUT_SCALE`] (#2412). Nor is an axis on a dimension of fixed
+/// length other than its own, valid HDF5 though not netCDF-4: that inner
+/// `Err` is `UnsupportedSection` starting with [`LENGTH_MISMATCH`] (#2412).
+/// A scale left out as a
 /// variable for its type, such as a string coordinate variable, is a scale
 /// all the same, and the reference names it. Every axis is read before a
 /// list is classed, so one that names such a dataset and is damaged on
@@ -1338,11 +1422,14 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
     // in axis order is kept; both read the same to the listing.
     let mut not_read: Option<FieldglassError> = None;
     // A dimension left out for damage (#2412) ranks between the two: it
-    // says more than a scale not read, and less than a newer edition.
+    // says more than a scale not read, and less than a newer edition. A
+    // dimension whose length disagrees with its axis ranks above all three:
+    // it is read, and what the file says is known not to fit.
     fn hold(refusal: FieldglassError, held: &mut Option<FieldglassError>) {
         let rank = |e: &FieldglassError| match e {
             FieldglassError::UnsupportedSection(m) if m == UNREAD_SCALE => 0,
             FieldglassError::UnsupportedSection(m) if m.starts_with(LEFT_OUT_SCALE) => 1,
+            FieldglassError::UnsupportedSection(m) if m.starts_with(LENGTH_MISMATCH) => 3,
             _ => 2,
         };
         match held {
@@ -1400,14 +1487,21 @@ fn read_dimension_list<S: ByteSource + ?Sized>(
             // dimension of another length would be read short or past its
             // values (#2412). An unlimited one may be longer than a variable
             // written with fewer records, so only a fixed one is held to it.
+            // Valid HDF5, which attaches a scale of any length, and not
+            // netCDF-4, so the note says what disagrees rather than calling
+            // the list damaged. Held, so damage on another axis still wins.
             if !scale.is_unlimited && scale.length != extent {
-                return Err(FieldglassError::Parse(format!(
-                    "DIMENSION_LIST names dimension {} of length {} on axis {axis}, \
-                     which has length {}",
-                    fieldglass_core::quoted(&scale.name),
-                    scale.length,
-                    extent
-                )));
+                let values = |n: u64| if n == 1 { "value" } else { "values" };
+                hold(
+                    FieldglassError::UnsupportedSection(format!(
+                        "{LENGTH_MISMATCH}its dimension {} has {} {} but this axis has {extent}",
+                        fieldglass_core::quoted(&scale.name),
+                        scale.length,
+                        values(scale.length)
+                    )),
+                    &mut not_read,
+                );
+                continue;
             }
             names.push(scale.name.clone());
             continue;

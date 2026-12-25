@@ -2335,14 +2335,18 @@ process, and netCDF4-python 1.7.4 (netCDF-C 4.9.3) on the named cases:
 - `x` or `y` made scalar: h5py reads it as one value and names it a scale
   of `v`. netCDF-C 4.9.3 aborts with heap corruption. Fieldglass lists the
   scalar as a variable and keeps `v` on anonymous axes, 4 x 5, with the
-  note.
+  damaged-list note.
 - `x` made 5 x 5 (rank 2, flags 0, so the 24-byte message holds two
   extents): h5py opens it as a 5 x 5 scale of `v`; netCDF-C fails the file.
-  Fieldglass lists `x` as a 5 x 5 variable and keeps `v` on anonymous axes.
-- `x`'s extent 3 or 7, its maximum the same: h5py reads `v` as 4 x 5.
-  netCDF-C lists `v` as 4 x 3, which its dataspace contradicts. Fieldglass
-  keeps `v` on anonymous axes, 4 x 5, with the note, and reads all 20
-  values. With an unlimited maximum and extent 7, `v` stays on `y` and `x`,
+  Fieldglass takes the dimension as its first axis, 5, as it reads a
+  netCDF-C coordinate of two dimensions (`netcdf4_multidim_coordinate.nc`
+  below), and `v` stays on `y` and `x`.
+- `x`'s extent 1, 3 or 7, its maximum the same: h5py reads `v` as 4 x 5.
+  netCDF-C lists `v` as 4 x 3 for extent 3, which its dataspace
+  contradicts. This is valid HDF5, which attaches a scale of any length,
+  and not valid netCDF-4. Fieldglass keeps `v` on anonymous axes, 4 x 5,
+  with a note giving both lengths ("its dimension "x" has 3 values but this
+  axis has 5"), and reads all 20 values. With an unlimited maximum and extent 7, `v` stays on `y` and `x`,
   as netCDF allows a variable fewer records than its unlimited dimension.
 
 Over every rank 0 to 255 in all 13 dataspaces (3,315 files), each of `c`,
@@ -2356,3 +2360,27 @@ has a length other than 4 x 5.
 at 1456 set to class 12, `x`'s rank at 6281 set to 3, and in
 `hdf5_null_dataspace_scale.h5` `x`'s datatype at 1456 set to class 12. h5py
 refuses the damaged scale and reads `v` in each.
+
+## Coordinate variables of two dimensions (`netcdf4_multidim_coordinate.nc`)
+
+Built for #2412 by `tools/build_netcdf4_multidim_coordinate_fixture.py` (run
+from the repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3, libhdf5
+1.14.6), reproducible byte for byte. netCDF-C writes a coordinate variable
+of more than one dimension as an HDF5 dimension scale of that rank with a
+`_Netcdf4Coordinates` attribute: here `char time(time, strlen)` (3 x 4) and
+`float lat(lat, nv)` (3 x 2), with `x(x)` (5), `v(time, lat, x)` and
+`w(lat, x)`. netCDF4-python reads the dimensions as `time` 3, `strlen` 4,
+`lat` 3, `nv` 2 and `x` 5, `time` as 3 x 4, `lat` as 3 x 2, `v` as 3 x 3 x 5
+and `w` as 3 x 5. Fieldglass takes each dimension as its scale's first axis,
+names a coordinate's other axes from its `_Netcdf4Coordinates`, and reads
+every variable (`crates/fieldglass/tests/dataspace_rank_and_dimensions.rs`).
+Before #2412 it described `time` and `lat` with one axis each, and a read
+of `v` or `w` failed with "the variable has 2 dimensions, and the region
+states 1".
+
+`netcdf4_multidim_coordinate_unnamed.nc` is the same file, written by the
+same script, with h5py 3.16.0 rewriting two `_Netcdf4Coordinates`: `lat`'s
+to `[2, 9]` (no dimension has dimid 9) and `time`'s to `[0, 3]` (dimid 3 is
+`nv`, of length 2, on an axis of 4). netCDF4-python fails to open it.
+Fieldglass puts the second axis of each on an anonymous dimension and reads
+the rest as before. The synthetic data is the project's own.

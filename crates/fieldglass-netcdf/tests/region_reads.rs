@@ -406,6 +406,14 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_huge_attributes.nc"),
     ),
     (
+        "netcdf4_multidim_coordinate.nc",
+        include_bytes!("fixtures/netcdf4_multidim_coordinate.nc"),
+    ),
+    (
+        "netcdf4_multidim_coordinate_unnamed.nc",
+        include_bytes!("fixtures/netcdf4_multidim_coordinate_unnamed.nc"),
+    ),
+    (
         "netcdf4_string_attributes.nc",
         include_bytes!("fixtures/netcdf4_string_attributes.nc"),
     ),

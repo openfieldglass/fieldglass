@@ -13,14 +13,18 @@
 //!   `DIMENSION_LIST` was not read (#1695). This was already so: the issue's
 //!   sweep did not look in [`Session::undrawable`].
 //! * `x` or `y` made scalar: h5py reads it as one value and still names it
-//!   a scale of `v`. A netCDF-4 dimension is one axis, and netCDF-C 4.9.3
-//!   aborts reading this file. Fieldglass now lists the scalar as a variable
-//!   and keeps `v` on anonymous axes with the note. Before, the scalar was a
-//!   dimension of length 0, and `v` was listed as 4 x 0 or 0 x 5.
+//!   a scale of `v`. A scalar has no axis to be a dimension, and netCDF-C
+//!   4.9.3 aborts reading this file. Fieldglass now lists the scalar as a
+//!   variable and keeps `v` on anonymous axes with the damaged-list note.
+//!   Before, the scalar was a dimension of length 0, and `v` was listed as
+//!   4 x 0 or 0 x 5. A scale of rank 2 or more is still a dimension, the
+//!   length of its first axis, as netCDF-C writes a coordinate variable of
+//!   more than one dimension.
 //! * `x` given length 3: h5py reads `v` as 4 x 5 and `x` as 3 values.
-//!   Fieldglass now keeps `v` on anonymous axes with the note. Before, `v`
-//!   was listed as 4 x 3 and a read of it returned 12 of its 20 values.
-//!   netCDF-C reports `v` as 4 x 3 too, which its dataspace contradicts.
+//!   Fieldglass now keeps `v` on anonymous axes with a note giving both
+//!   lengths. Before, `v` was listed as 4 x 3 and a read of it returned 12
+//!   of its 20 values. netCDF-C reports `v` as 4 x 3 too, which its
+//!   dataspace contradicts.
 
 use fieldglass::{DecodeOptions, LeftOutCause, Selection, Session};
 
@@ -141,11 +145,12 @@ fn a_dataset_whose_rank_disagrees_with_its_dimensions_is_listed_for_its_rank() {
     assert_eq!(dims_of(&session, "v"), dims_of(&whole, "v"));
 }
 
-/// A dataset marked a dimension scale that is not one axis is no dimension.
-/// The variable naming it is kept on anonymous axes of its own extents, with
-/// the note, and the scalar is listed as the variable it is.
+/// A scalar dataset marked a dimension scale is no dimension. The variable
+/// naming it is kept on anonymous axes of its own extents, with the note,
+/// and the scalar is listed as the variable it is. One of rank 2 is a
+/// dimension, the length of its first axis.
 #[test]
-fn a_dimension_scale_of_another_rank_is_no_dimension() {
+fn a_scalar_dimension_scale_is_no_dimension_and_a_2d_one_is() {
     let whole = Session::open(EARLIEST.to_vec()).expect("the whole file opens");
     for (at, scale) in [(X_RANK, "x"), (Y_RANK, "y")] {
         let file = with_byte(at, 1, 0);
@@ -170,33 +175,42 @@ fn a_dimension_scale_of_another_rank_is_no_dimension() {
     }
 
     // `x` made 5 x 5: its dataspace keeps its 24 bytes with no maximum
-    // extents. h5py opens it as a 5 x 5 scale of `v`; netCDF-C refuses the
-    // file. It is listed as a variable of its own extents.
+    // extents. h5py opens it as a 5 x 5 scale of `v`. The dimension is its
+    // first axis, so `v` stays on `y` and `x`, as master read it and as a
+    // netCDF-C coordinate such as `lat(lat, nv)` is read
+    // (`netcdf4_multidim_coordinate.nc`).
     let mut file = with_byte(X_RANK, 1, 2);
     assert_eq!(file[X_RANK + 1], 1, "x's dataspace flags");
     file[X_RANK + 1] = 0;
     let session = Session::open(file.clone()).expect("the file opens");
-    let dims = dims_of(&session, "v").expect("v is listed");
-    assert!(
-        dims.iter().all(|(name, _)| name.starts_with("phony_dim_")),
-        "x 5 x 5: {dims:?}"
+    assert_eq!(
+        dims_of(&session, "v").expect("v is listed"),
+        [("y".to_string(), 4), ("x".to_string(), 5)]
     );
-    assert_eq!(note_of(file, "v").as_deref(), Some(DAMAGED_NOTE));
-    assert_eq!(v_values(&session), v_values(&whole), "x 5 x 5");
-    assert!(session.dimensions().iter().all(|d| d.name != "x"));
+    assert_eq!(note_of(file, "v"), None);
+    assert!(
+        session
+            .dimensions()
+            .iter()
+            .any(|d| d.name == "x" && d.length == 5)
+    );
+    // `x` itself is read on both its axes, the second anonymous: it has no
+    // `_Netcdf4Coordinates` to name it.
     let x = dims_of(&session, "x").expect("x is listed");
-    assert_eq!(x.iter().map(|(_, l)| *l).collect::<Vec<_>>(), [5, 5]);
+    assert_eq!(x[0], ("x".to_string(), 5));
+    assert!(x[1].0.starts_with("phony_dim_") && x[1].1 == 5, "{x:?}");
 }
 
 /// A `DIMENSION_LIST` that names a dimension of fixed length on an axis of
-/// another length is damaged: the variable is kept on anonymous axes of its
-/// own extents, with the note, and every value is read. An unlimited
+/// another length, valid HDF5 though not netCDF-4, keeps the variable on
+/// anonymous axes of its own extents, with a note giving both lengths, and
+/// every value is read. An unlimited
 /// dimension may be longer than a variable written with fewer records, so
 /// one that is keeps the variable on it.
 #[test]
 fn a_dimension_of_another_fixed_length_leaves_the_variable_on_its_own_extents() {
     let whole = Session::open(EARLIEST.to_vec()).expect("the whole file opens");
-    for length in [3, 7] {
+    for length in [1, 3, 7] {
         let file = x_extent(length, length);
         let session = Session::open(file.clone()).expect("the file opens");
         let dims = dims_of(&session, "v").expect("v is listed");
@@ -208,7 +222,14 @@ fn a_dimension_of_another_fixed_length_leaves_the_variable_on_its_own_extents() 
             ],
             "x of length {length}"
         );
-        assert_eq!(note_of(file, "v").as_deref(), Some(DAMAGED_NOTE));
+        assert_eq!(
+            note_of(file, "v"),
+            Some(format!(
+                "attribute \"DIMENSION_LIST\" not read: its dimension \"x\" has {length} \
+                 {} but this axis has 5, so its axes are unnamed.",
+                if length == 1 { "value" } else { "values" }
+            ))
+        );
         assert_eq!(v_values(&session), v_values(&whole), "x of length {length}");
     }
 
@@ -265,4 +286,165 @@ fn no_dataset_disappears_for_any_rank() {
     }
     // Every patch opens: damage to one dataspace is kept to its object.
     assert_eq!(cases, 13 * 255);
+}
+
+/// A dimension of another length is held as the other refusals that are not
+/// damage are, so a list damaged on another axis is still called damaged,
+/// and it wins over a scale in a newer version, whichever axis comes first
+/// (#2291).
+#[test]
+fn a_dimension_of_another_length_ranks_below_damage_and_above_a_newer_scale() {
+    let v_note = |file: Vec<u8>| {
+        let session = Session::open(file.clone()).expect("the file opens");
+        let dims = dims_of(&session, "v").expect("v is listed");
+        assert!(
+            dims.iter().all(|(name, _)| name.starts_with("phony_dim_")),
+            "{dims:?}"
+        );
+        note_of(file, "v")
+    };
+    // `x` (axis 1) of length 3, and `y` (axis 0) left out whole for its
+    // datatype (at 1456) in version 6, a newer one.
+    let mut file = x_extent(3, 3);
+    assert_eq!(file[1456], 0x11, "y's datatype");
+    file[1456] = 0x61;
+    assert_eq!(
+        v_note(file).as_deref(),
+        Some(
+            "attribute \"DIMENSION_LIST\" not read: its dimension \"x\" has 3 values but \
+             this axis has 5, so its axes are unnamed."
+        )
+    );
+    // `y` (axis 0) of length 3, its extent and maximum at 1432 and 1440, and
+    // the list damaged on axis 1: its heap ID there, at 1792 in the list's
+    // data, claims no references.
+    let mut file = EARLIEST.to_vec();
+    for (at, was, value) in [
+        (1432, &4u64.to_le_bytes()[..], &3u64.to_le_bytes()[..]),
+        (1440, &4u64.to_le_bytes()[..], &3u64.to_le_bytes()[..]),
+        (1792, &1u32.to_le_bytes()[..], &0u32.to_le_bytes()[..]),
+    ] {
+        assert_eq!(
+            &file[at..at + was.len()],
+            was,
+            "the fixture's bytes at {at}"
+        );
+        file[at..at + value.len()].copy_from_slice(value);
+    }
+    assert_eq!(v_note(file).as_deref(), Some(DAMAGED_NOTE));
+}
+
+/// netCDF-C writes a coordinate variable of two dimensions as a dimension
+/// scale of rank 2: `char time(time, strlen)` and `lat(lat, nv)` in
+/// `netcdf4_multidim_coordinate.nc` (netCDF4-python 1.7.4, netCDF-C 4.9.3).
+/// Each is a dimension, the length of its first axis, and the variables on
+/// it are read on it, as netCDF-C reads them: `v(time, lat, x)` is 3 x 3 x 5
+/// and `w(lat, x)` 3 x 5.
+#[test]
+fn a_netcdf_c_coordinate_of_two_dimensions_is_its_first_axis() {
+    const FILE: &[u8] =
+        include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_multidim_coordinate.nc");
+    let session = Session::open(FILE.to_vec()).expect("the file opens");
+    let owned = |dims: &[(&str, u64)]| -> Vec<(String, u64)> {
+        dims.iter().map(|(n, l)| (n.to_string(), *l)).collect()
+    };
+    assert_eq!(
+        dims_of(&session, "v"),
+        Some(owned(&[("time", 3), ("lat", 3), ("x", 5)]))
+    );
+    assert_eq!(dims_of(&session, "w"), Some(owned(&[("lat", 3), ("x", 5)])));
+    for name in ["v", "w"] {
+        assert_eq!(note_of(FILE.to_vec(), name), None, "{name}");
+    }
+    let dimensions: Vec<(String, u64)> = session
+        .dimensions()
+        .into_iter()
+        .map(|d| (d.name, d.length))
+        .collect();
+    for want in [("time", 3), ("lat", 3), ("x", 5)] {
+        assert!(
+            dimensions.contains(&(want.0.to_string(), want.1)),
+            "{want:?} in {dimensions:?}"
+        );
+    }
+    assert!(session.left_out().is_empty(), "{:?}", session.left_out());
+    // The coordinates are read on every axis they have, as a read of them
+    // refuses fewer: `lat` is a 3 x 2 field, `time` text.
+    assert_eq!(
+        dims_of(&session, "lat"),
+        Some(owned(&[("lat", 3), ("nv", 2)]))
+    );
+    assert_eq!(view_dims(FILE, "time"), ["time", "strlen"]);
+    for name in ["v", "w", "lat"] {
+        let v = session
+            .variables()
+            .into_iter()
+            .find(|v| v.name == name)
+            .expect("listed");
+        let selection = Selection::new();
+        let selection = if name == "v" {
+            selection.with_index("time", 1)
+        } else {
+            selection
+        };
+        let field = session
+            .decode_slice(
+                v.index,
+                v.default_y_dim,
+                v.default_x_dim,
+                &selection,
+                &DecodeOptions::default(),
+            )
+            .unwrap_or_else(|e| panic!("{name} decodes: {e}"));
+        let first = match &field.values {
+            fieldglass::Values::F32(values) => values[0],
+            other => panic!("{other:?}"),
+        };
+        let want = match name {
+            "v" => 15.0,
+            "w" => 0.0,
+            _ => -15.0,
+        };
+        assert_eq!(first, want, "{name}");
+    }
+}
+
+/// `name`'s axes in the reader's own view, for a variable no map is drawn
+/// from.
+fn view_dims(file: &[u8], name: &str) -> Vec<String> {
+    let reader = fieldglass::netcdf::NetcdfReader::from_bytes(file.to_vec()).expect("opens");
+    let view = reader.view().expect("the view resolves");
+    view.vars
+        .into_iter()
+        .find(|v| v.array.name == name)
+        .unwrap_or_else(|| panic!("{name} in the view"))
+        .array
+        .dimensions
+}
+
+/// A coordinate of two dimensions whose `_Netcdf4Coordinates` does not name
+/// its second axis keeps that axis, anonymous: `lat`'s second dimid is 9,
+/// which no dimension carries, and `time`'s is 3, `nv`, of length 2 against
+/// an axis of 4 (`netcdf4_multidim_coordinate_unnamed.nc`, rewritten by
+/// h5py). netCDF4-python fails to open it. The variables on them are read
+/// as before.
+#[test]
+fn a_coordinate_axis_its_dimids_do_not_name_is_anonymous() {
+    const FILE: &[u8] = include_bytes!(
+        "../../fieldglass-netcdf/tests/fixtures/netcdf4_multidim_coordinate_unnamed.nc"
+    );
+    let session = Session::open(FILE.to_vec()).expect("the file opens");
+    let lat = dims_of(&session, "lat").expect("lat is listed");
+    assert_eq!(lat[0], ("lat".to_string(), 3));
+    assert!(
+        lat[1].0.starts_with("phony_dim_") && lat[1].1 == 2,
+        "{lat:?}"
+    );
+    let time = view_dims(FILE, "time");
+    assert_eq!(time[0], "time");
+    assert!(time[1].starts_with("phony_dim_"), "{time:?}");
+    assert_eq!(
+        dims_of(&session, "w"),
+        Some(vec![("lat".to_string(), 3), ("x".to_string(), 5)])
+    );
 }
