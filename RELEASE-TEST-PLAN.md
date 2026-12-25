@@ -3517,6 +3517,11 @@ it.
   `crates/fieldglass/tests/classic_header_names_the_variable.rs` still pins
   where the header errors point.
 
+- **#2449, the Zarr findings list's counts.** Nothing to see by eye: no
+  current output changes. The `truncated_findings_` tests and
+  `a_mark_past_the_cap_keeps_the_count` in
+  `crates/fieldglass-zarr/src/rules.rs` cover it.
+
 ## Recording the outcome
 
 Note pass/fail per section in the release PR or issue, and keep the record in
