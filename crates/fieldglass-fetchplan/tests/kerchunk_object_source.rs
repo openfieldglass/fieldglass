@@ -1041,6 +1041,32 @@ fn both_readers_list_a_renamed_key_as_stored() {
     assert_eq!((v2.as_str(), v3.as_str()), ("a", "a"));
 }
 
+/// A second leading `/` in a v3 consolidated path is a repair to both
+/// readers, and the spec's `/v` is the one read beside it (#2467).
+#[test]
+fn both_readers_repair_a_second_leading_slash_in_a_v3_path() {
+    let root = |metadata: &str| {
+        format!(
+            r#"{{"zarr_format":3,"node_type":"group","consolidated_metadata":{{"metadata":{{{metadata}}}}}}}"#
+        )
+    };
+    let key = |action: ReaderAction, object: &str| {
+        ("zarr.key.path".to_string(), action, object.to_string())
+    };
+    let alone = root(&format!(r#""//v":{V3_ARRAY}"#));
+    assert_eq!(
+        listed(&[("zarr.json", &alone)]),
+        [key(ReaderAction::Repaired, "//v")]
+    );
+    let beside = root(&format!(r#""//v":{V3_ARRAY},"/v":{V3_ARRAY}"#));
+    assert_eq!(
+        listed(&[("zarr.json", &beside)]),
+        [key(ReaderAction::Ignored, "//v")]
+    );
+    let refs = inline_refs(&[("zarr.json", &beside)]);
+    assert_eq!(refs.arrays(), ["v"]);
+}
+
 /// Under consolidated metadata both readers read the documents it holds,
 /// not those written inline beside it, in either direction (#2402).
 #[test]

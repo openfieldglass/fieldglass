@@ -2354,7 +2354,7 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
 
 ---
 
-## 43. The grouped list reads as the owner judged it (#2309, #2422)
+## 43. The grouped list reads as the owner judged it (#2309, #2422, #2427)
 
 `extension/src/test/suite/grib-groups.test.ts` holds the row names, the
 Details' message number, the absent hint line, the disabled exports and the
@@ -2366,6 +2366,14 @@ what the owner asked for.
 For #2422, `slice-coordinates.test.ts` holds the steppers' count from 1, the
 saved view's index and the hPa axis, `message_groups.rs` the `90–0 hPa above
 ground` layers, and `grib-groups.test.ts` the heading.
+
+For #2427, `message_groups.rs` holds every compact label, GRIB2 and GRIB1
+(`0–0.1 m below ground`, `320 K isentropic`, `2 PVU`, `263 K isotherm`, the
+threshold and parcel levels, and the fallback), and `grib-groups.test.ts` a
+GFS soil-layer group's row, slider and heading in the real editor. No
+committed sample holds a soil, isentropic or PV level, so there is no file
+to check them on by eye; what no test judges is whether the wording reads
+well, which the owner judges from the PR's before and after table.
 
 **`F: crates/fieldglass/tests/fixtures/gfs_1p00_groups.grib2`**, 37 GFS
 messages: RH from 1 hPa up to 0.04 hPa over four forecasts and two runs,
@@ -2962,6 +2970,11 @@ it.
   on the wire or in the extension changes. `every_core_code_has_a_wire_code_of_its_own`
   in `crates/fieldglass/src/session.rs` checks that every code core lists
   crosses to the wire as itself.
+- **#2468, three more `LeftOutCause` variants are `#[non_exhaustive]`.** Rust
+  API only: nothing on the wire or in the extension changes. The build is the
+  check, since every construction site in the workspace goes through the new
+  constructors, and the napi characterization golden and the conformance
+  suite pass unchanged.
 - **#2065, kerchunk's `grib` codec.** Library only: neither host opens a
   kerchunk reference, so nothing in the extension changes. `tests/kerchunk_grib.rs`
   in `crates/fieldglass` opens kerchunk 0.2.10's own references through

@@ -55,7 +55,7 @@ fn metadata(bytes: &[u8]) -> Hdf5Metadata {
         assert_eq!(left_out.len(), 1, "{left_out:?}");
         assert_eq!(left_out[0].0, "pairs");
         assert!(
-            matches!(left_out[0].1, LeftOutCause::UnsupportedDtype { dtype } if dtype == "compound"),
+            matches!(left_out[0].1, LeftOutCause::UnsupportedDtype { dtype, .. } if dtype == "compound"),
             "{left_out:?}"
         );
     }

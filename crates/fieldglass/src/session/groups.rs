@@ -135,7 +135,9 @@ api_type! {
         /// a GRIB1 level Code Table 3 states in pascals or kilopascals at
         /// the message's center (for example an isobaric surface in Pa,
         /// type 210 from ECMWF, or a layer between two isobaric levels in
-        /// kPa, 101) its `(Pa)` or `(kPa)` does. Every other level type is `level_type`
+        /// kPa, 101) its `(Pa)` or `(kPa)` does. A GRIB2 potential vorticity
+        /// surface (type 109) reads in PVU, its `(K m² kg⁻¹ s⁻¹)` reading
+        /// `(PVU)` (#2427). Every other level type is `level_type`
         /// unchanged. `None` exactly when `level_type` is.
         pub display_level_type: Option<String>,
         /// What varies across the group, each with two or more values, in
@@ -205,7 +207,9 @@ api_type! {
         /// surface in the unit its label states, so in hectopascals on each
         /// type Code Table 4.5 states in pascals (a mixed-layer parcel's
         /// departure level, type 18, an isobaric surface, 100, and a
-        /// pressure difference from the ground, 108), and GRIB1's level, a
+        /// pressure difference from the ground, 108) and in PVU on a
+        /// potential vorticity surface (109, stated in K m² kg⁻¹ s⁻¹, so 2
+        /// for 2 × 10⁻⁶; #2427), and GRIB1's level, a
         /// layer's top, as its label reads it, in the label's unit (#2364):
         /// so in hectopascals on a level Code Table 3 states in pascals or
         /// kilopascals at the message's center (for example type 210 from
@@ -291,7 +295,7 @@ mod rule {
     use fieldglass_core::cf::time::{Calendar, CfTime};
 
     #[cfg(feature = "grib2")]
-    use super::super::in_hectopascals;
+    use super::super::grib2_display_shift;
     use super::super::{LevelCodes, Reader, level_label_of};
     use super::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, HashMap, MessageGroup};
     use crate::api::MessageFingerprint;
@@ -732,17 +736,13 @@ mod rule {
                 let msg = &r.messages()[index];
                 let common = msg.pds().common();
                 // A level stated in pascals has its number in hectopascals,
-                // as its label.
+                // and a potential vorticity surface in PVU, as its label.
                 let level_number = common.and_then(|c| {
                     let first = &c.first_surface;
                     if fieldglass_grib2::is_named_surface(first.surface_type) {
                         return None;
                     }
-                    let shift = if in_hectopascals(first.surface_type) {
-                        2
-                    } else {
-                        0
-                    };
+                    let shift = grib2_display_shift(first.surface_type);
                     decimal(first.scaled_value?, i32::from(first.scale_factor?) + shift)
                 });
                 let level = common.and_then(fieldglass_grib2::level_value_str);
