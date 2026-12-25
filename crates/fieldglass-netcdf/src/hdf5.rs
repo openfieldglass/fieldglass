@@ -1432,23 +1432,41 @@ mod declared_tests {
         (outcome, longest)
     }
 
-    /// The rewritten `file` is refused as too large before the claimed read, and
-    /// the fixture it came from resolves over the same declared source.
+    /// The rewritten `file` is refused before the claimed read, and the
+    /// fixture it came from resolves over the same declared source. A child's
+    /// header is that object's damage, left out (#2403), as no writer makes a
+    /// header past the cap; the root group's is the file's, refused as too
+    /// large.
     fn assert_refused_before_the_read(original: &[u8], file: &[u8], what: &str) {
         let (outcome, _) = open_declared(original);
         outcome.expect("the fixture itself resolves over a declared source");
 
-        let (outcome, longest) = open_declared(file);
-        let err = outcome.expect_err("a claim past the cap");
-        assert!(
-            matches!(
-                &err,
-                FieldglassError::Array(ArrayError::ListingTooLarge { what: w, limit })
-                    if *w == what && *limit == MAX_METADATA_BYTES
+        let source = Recording::new(Declared::new(file, DECLARED));
+        let outcome = NetcdfReader::from_source(&source).and_then(|r| r.hdf5_metadata());
+        let longest = source.reads().iter().map(|r| r.len).max().unwrap_or(0);
+        match outcome {
+            Ok(meta) => assert!(
+                meta.unsupported
+                    .iter()
+                    .any(|u| u.cause == LeftOutCause::UnreadableMetadata
+                        && u.reason.ends_with(
+                            "the object header states more than the 16 MiB one header may hold"
+                        )),
+                "{:?}",
+                meta.unsupported
             ),
-            "{err:?}"
-        );
-        assert!(err.to_string().contains("The file itself is fine"), "{err}");
+            Err(err) => {
+                assert!(
+                    matches!(
+                        &err,
+                        FieldglassError::Array(ArrayError::ListingTooLarge { what: w, limit })
+                            if *w == what && *limit == MAX_METADATA_BYTES
+                    ),
+                    "{err:?}"
+                );
+                assert!(err.to_string().contains("The file itself is fine"), "{err}");
+            }
+        }
         assert!(
             longest <= MAX_WINDOW_BYTES as u64,
             "read {longest} bytes at once"
