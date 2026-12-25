@@ -30,7 +30,11 @@ whose own extent netCDF-C counts or does not:
   * `stn`, unlimited, with a string coordinate `stn(stn)` of 3 records and
     `v(stn)` of 1 (`_FillValue` -1). netCDF-C reads `stn` as 3: the string
     coordinate is a variable on it, though Fieldglass leaves it out for its
-    type.
+    type;
+  * `m(stn)`, made with `fill_value` -999 and `missing_value` -999, of 1
+    record; h5py then rewrites its `_FillValue` attribute to -5. netCDF-C
+    reads `m` past its record as the Fill Value message, -999, which is
+    `missing_value` and not `_FillValue`, so masking it takes both.
 
 Run from the repo root (needs netCDF4; the file was built with
 netCDF4-python 1.7.4, netCDF-C 4.9.3, libhdf5 1.14.6), under a memory cap as
@@ -105,8 +109,12 @@ def main() -> int:
         stn[0:3] = np.array(["A", "BB", "CCC"], dtype=object)
         v = f.createVariable("v", "f4", ("stn",), fill_value=np.float32(-1))
         v[0:1] = [5.0]
+        m = f.createVariable("m", "f4", ("stn",), fill_value=np.float32(-999))
+        m.missing_value = np.float32(-999)
+        m[0:1] = [7.0]
     with h5py.File(SCALES, "r+") as h:
         h["rec"].resize((7,))
+        h["m"].attrs.modify("_FillValue", np.array([-5], dtype="f4"))
     with netCDF4.Dataset(SCALES) as f:
         f.set_auto_mask(False)
         dims = {name: len(d) for name, d in f.dimensions.items()}

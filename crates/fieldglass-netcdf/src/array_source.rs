@@ -236,10 +236,10 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
             .clone()
     }
 
-    /// Reads the region alone, through [`NetcdfReader::decode_region_raw`]:
-    /// the bytes of its runs in a classic file, the chunks it overlaps in a
-    /// NetCDF-4 one (#939). The values are the raw decode's, fill and missing
-    /// sentinels already masked.
+    /// Reads the region alone: the bytes of its runs in a classic file, the
+    /// chunks it overlaps in a NetCDF-4 one (#939), as
+    /// [`NetcdfReader::decode_region_raw`] reads them. The values are the raw
+    /// decode's, fill and missing sentinels already masked.
     ///
     /// The region is checked against the shape [`Self::group`] gives the
     /// array. A NetCDF-4 unlimited dimension is as long as the longest

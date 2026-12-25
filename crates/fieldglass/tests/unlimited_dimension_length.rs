@@ -10,6 +10,14 @@
 //! every variable at that length, with the values recorded in the fixtures'
 //! NOTICE.md. Before, `time` was its coordinate's 2 records and `rec` 0, and
 //! records past those could not be read.
+//!
+//! One known divergence: on `d(y, time)`, whose record axis is last,
+//! netCDF-C 4.9.3 lays out a read of more than one row wrongly. `d[:, :]`
+//! comes back as `[[300, 301, 302, 303, 304], [305, 306, 307, -1, -1]]`,
+//! because `NC4_get_vars` fills the tail of the buffer in one block, which
+//! is right only when the unlimited axis comes first. Its one-row reads,
+//! `[300, 301, 302, 303, -1]` and `[304, 305, 306, 307, -1]`, are right,
+//! and Fieldglass reads `d` as those two rows. The evidence is in NOTICE.md.
 
 use std::ops::Range;
 
@@ -26,8 +34,9 @@ const FLOAT_FILL: f64 = 9.969_21e36_f32 as f64;
 const DOUBLE_FILL: f64 = 9.969_209_968_386_869e36;
 
 /// `rec` with its pure dimension's scale resized to 7 past its variables'
-/// 1 and 4 records, and `stn` with a string coordinate of 3 records and a
-/// variable of 1.
+/// 1 and 4 records, and `stn` with a string coordinate of 3 records and two
+/// variables of 1: `v`, and `m`, whose `missing_value` is its Fill Value
+/// message and whose `_FillValue` attribute is another value.
 const SCALES: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_scale_extents.nc");
 
@@ -130,7 +139,10 @@ fn a_variable_reads_past_its_own_records_as_its_fill_value() {
             Some(-32767.0)
         ]
     );
-    // The record axis last: `d(y, time)` holds 4 records of each row.
+    // The record axis last: `d(y, time)` holds 4 records of each row, and
+    // the fifth of each is fill. netCDF-C reads this whole region as
+    // `[300, 301, 302, 303, 304, 305, 306, 307, -1, -1]`, a known
+    // divergence where netCDF-C is wrong (see the module doc).
     assert_eq!(
         whole(&source, "d"),
         [300, 301, 302, 303, -1, 304, 305, 306, 307, -1].map(|v| (v >= 0).then_some(f64::from(v)))
@@ -300,4 +312,7 @@ fn a_pure_dimensions_scale_is_not_counted_and_a_string_coordinate_is() {
     assert_eq!(whole(&source, "r"), want);
     assert_eq!(whole(&source, "s"), [1.0, 2.0, 3.0, 4.0].map(Some));
     assert_eq!(whole(&source, "v"), [Some(5.0), None, None]);
+    // Past its record `m` is its Fill Value message, -999, which is its
+    // `missing_value`; its `_FillValue` attribute is -5. Both mask.
+    assert_eq!(whole(&source, "m"), [Some(7.0), None, None]);
 }
