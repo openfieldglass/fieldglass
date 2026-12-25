@@ -32,6 +32,8 @@ const CAUSES: LeftOutCause[] = [
   { code: "unsupported_dtype", dtype: "compound" },
   { code: "unsupported_dtype", dtype: "<f2" },
   { code: "unsupported_dtype", dtype: "|V8" },
+  { code: "unsupported_dtype", dtype: "12-bit unsigned integer" },
+  { code: "unsupported_dtype", dtype: "sample format 7" },
   { code: "text" },
   { code: "coordinate" },
   { code: "grid_coordinate", axis: "latitude", of: "tas" },
@@ -82,6 +84,27 @@ suite("Reasons say what is true now (#2389)", () => {
       [{ code: "unsupported" }, "Stored in a way Fieldglass doesn't read."],
       [{ code: "unsupported_dtype", dtype: "compound" }, "Holds compound values (records with several parts), which Fieldglass doesn't read."],
       [{ code: "unsupported_dtype", dtype: "<f2" }, "Holds 16-bit floats, which Fieldglass doesn't read in Zarr stores.", { format: "zarr" }],
+      // A GeoTIFF's type is its samples' size and format in words (#2470).
+      [
+        { code: "unsupported_dtype", dtype: "12-bit unsigned integer" },
+        'Holds values of type "12-bit unsigned integer", which Fieldglass doesn\'t read.',
+        { format: "geotiff" },
+      ],
+      [
+        { code: "unsupported_dtype", dtype: "mixed samples: 8-bit unsigned integer, 16-bit signed integer" },
+        'Holds values of type "mixed samples: 8-bit unsigned integer, 16-bit signed integer", which Fieldglass doesn\'t read.',
+        { format: "geotiff" },
+      ],
+      [
+        { code: "unsupported_dtype", dtype: "32-bit complex signed integer" },
+        'Holds values of type "32-bit complex signed integer", which Fieldglass doesn\'t read.',
+        { format: "geotiff" },
+      ],
+      [
+        { code: "unsupported_dtype", dtype: "sample format 7" },
+        'Holds values of type "sample format 7", which Fieldglass doesn\'t read.',
+        { format: "geotiff" },
+      ],
       [{ code: "text" }, "Holds text, not numbers."],
       [{ code: "coordinate" }, 'The positions along "lat", which put the other variables on the map.', { dims: [{ name: "lat", length: 3 }] }],
       [{ code: "grid_coordinate", axis: "latitude", of: "tas" }, 'The latitudes of the "tas" grid.'],
@@ -113,6 +136,7 @@ suite("Reasons say what is true now (#2389)", () => {
       "are images, not data fields",
     ]);
     assert.strictEqual(pickerNote({ code: "unsupported_codec", codec: "bz2" }), "bz2, not read");
+    assert.strictEqual(pickerNote({ code: "unsupported_dtype", dtype: "12-bit unsigned integer" }), 'type "12-bit unsigned integer", not read');
     assert.strictEqual(nothingDrawable(), "Nothing in this file can be drawn as a map. The list says why for each one.");
     assert.strictEqual(nothingDrawable(true), "Nothing in this store can be drawn as a map. The list says why for each one.");
     assert.strictEqual(heldPairText([false, true], ["UGRD", "VGRD"]), 'Arrows hidden: this file has no "VGRD" at this step.');
