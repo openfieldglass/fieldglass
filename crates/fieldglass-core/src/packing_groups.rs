@@ -32,8 +32,9 @@
 // trusted rather than proved, is listed in `docs/verification.md`.
 //
 // The file names only items both crates provide (`crate::FieldglassError`,
-// `crate::bits::BitReader`, and, under Verus only, `crate::bits_model`), and
-// its docs use plain backticks rather than intra-doc links.
+// `crate::error::counted`, `crate::bits::BitReader`, and, under Verus only,
+// `crate::bits_model`), and its docs use plain backticks rather than intra-doc
+// links.
 // `tools/check_verified_kernels.py` fails if the verification crate stops
 // including it.
 

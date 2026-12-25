@@ -52,10 +52,17 @@ pub fn bits_to_bytes(bits: usize) -> (out: usize)
 // The proofs over shipped code (#199: `unpacking`; #201: `packing_groups`; #202: `bitmap`). Each kernel file is the production
 // source itself, included by path, so there is one copy to keep verified.
 // Those files name `crate::FieldglassError`, which this re-export provides
-// here exactly as `fieldglass-core` does, `crate::bits::BitReader`, and
-// `crate::bits_model`, the specifications and the trusted statements they rest
-// on.
+// here exactly as `fieldglass-core` does, `crate::error::counted`,
+// `crate::bits::BitReader`, and `crate::bits_model`, the specifications and the
+// trusted statements they rest on.
 pub use fieldglass_core::{FieldglassError, FieldglassErrorLocation};
+
+/// The path the kernels name `counted` by, as in `fieldglass-core`. It words
+/// the count in an error message, and every kernel function that calls it is
+/// `external_body`, so no proof says anything about it.
+pub mod error {
+    pub use fieldglass_core::error::counted;
+}
 
 // The bit reader every packed-integer kernel reads through (#771). Core ships
 // this file as its private `bits::reader` and re-exports `BitReader` from
