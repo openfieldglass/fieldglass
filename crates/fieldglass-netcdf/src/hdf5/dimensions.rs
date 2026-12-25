@@ -545,7 +545,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // #1604: held through the walk, the parsed listing raised the peak heap of
     // opening a NetCDF-4 file by its size (docs/performance.md).
     drop(globals);
-    for child in children.iter().filter(|c| c.kind.takes_dataset_slot()) {
+    for child in children.dataset_slots() {
         // The slot the push of `datasets` below fills, which a dataset left
         // out keeps.
         let decode_index = datasets.len();
