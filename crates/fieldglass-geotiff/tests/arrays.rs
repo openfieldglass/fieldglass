@@ -927,7 +927,7 @@ fn a_sample_type_this_crate_does_not_read_is_named_in_words() {
 /// damage on a sample, and a short list whose values agree gives the rest
 /// its value. One value for every sample, or one per sample, is no repair.
 #[test]
-fn a_per_sample_count_libtiff_reads_past_is_a_listed_repair() {
+fn a_per_sample_count_other_than_one_or_each_is_a_listed_repair() {
     let repairs = |tiff: &Tiff| -> Vec<(Option<u16>, Action, String)> {
         tiff.problems()
             .iter()
@@ -935,7 +935,7 @@ fn a_per_sample_count_libtiff_reads_past_is_a_listed_repair() {
             .map(|p| (p.tag(), p.action(), p.message().to_owned()))
             .collect()
     };
-    let past = "the values past the last sample are ignored, as libtiff ignores them";
+    let past = "the values past the last sample are ignored";
     for (bits, formats, tag, message) in [
         (
             &[8, 16][..],
@@ -986,6 +986,21 @@ fn a_per_sample_count_libtiff_reads_past_is_a_listed_repair() {
         );
     }
 
+    // A list longer than the samples whose first values differ: the extra
+    // value is ignored, and the samples are mixed. libtiff refuses this
+    // IFD, so the message credits it with nothing.
+    let bytes = sample_image(2, &[8, 16, 32], None);
+    assert_eq!(
+        repairs(&Tiff::read(&bytes).unwrap()),
+        [(
+            Some(258),
+            Action::TagRepaired,
+            "BitsPerSample has 3 values for 2 samples; the values past the last sample are \
+             ignored"
+                .to_owned()
+        )]
+    );
+
     // A short list whose values agree: the rest are that value.
     let bytes = sample_image(3, &[8, 8], Some(&[1, 2, 1]));
     assert_eq!(
@@ -993,8 +1008,8 @@ fn a_per_sample_count_libtiff_reads_past_is_a_listed_repair() {
         [(
             Some(258),
             Action::TagRepaired,
-            "BitsPerSample has 2 values for 3 samples; the rest read as 8 (TIFF 6.0 and \
-             libtiff refuse)"
+            "BitsPerSample has 2 values for 3 samples; the rest read as 8 (libtiff refuses \
+             this)"
                 .to_owned()
         )]
     );

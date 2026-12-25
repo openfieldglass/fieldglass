@@ -1413,14 +1413,11 @@ fn build_ifd<S: ByteSource + ?Sized>(
     ] {
         let given = values.len();
         let read = if given > samples {
-            "the values past the last sample are ignored, as libtiff ignores them".to_owned()
+            "the values past the last sample are ignored".to_owned()
         } else if given > 1 && given < samples && values.iter().all(|&v| v == values[0]) {
             // Fieldglass's own repair: TIFF 6.0 asks for one value per
             // sample, and libtiff refuses the IFD.
-            format!(
-                "the rest read as {} (TIFF 6.0 and libtiff refuse)",
-                values[0]
-            )
+            format!("the rest read as {} (libtiff refuses this)", values[0])
         } else {
             continue;
         };
