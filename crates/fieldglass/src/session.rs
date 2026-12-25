@@ -7541,9 +7541,10 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 /// the same way: `500 hPa to 1000 hPa` (101, 121 and 141), `1 hm above
 /// ground to 3 hm above ground` (104 and 106), and as one range
 /// `0.95–1 σ` (108 and 128) and NCEP's `0–3 dam below ocean surface`
-/// (236). Each edition's level stays in its table's unit, a GRIB1 depth in
-/// `cm` and a height in `hm`, a GRIB2 one in `m`. A pressure reads in
-/// hectopascals, whatever unit the message states it in.
+/// (236). Each edition's level stays in its table's unit: a GRIB1 soil
+/// depth in `cm` and a GRIB1 height layer in `hm`, where GRIB2 states both
+/// in `m`. A pressure reads in hectopascals, whatever unit the message
+/// states it in.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
     level_label_of(
@@ -7988,9 +7989,9 @@ fn grib2_unit_words(kind: u8) -> Option<(i32, &'static str)> {
 /// reads as one range, `0–0.1 m below ground`: every one but an isobaric
 /// layer and a height above the ground or the sea, which read
 /// `1000 hPa to 850 hPa` as before, and a layer of two cloud bases or tops,
-/// mixed layer depths or radii from the Sun, whose range would read as one
-/// base spanning both heights (`1000 m cumulonimbus base to 2000 m
-/// cumulonimbus base`).
+/// mixed layer depths or radii from the Sun, which reads `1000 m
+/// cumulonimbus base to 2000 m cumulonimbus base`: as a range it would read
+/// as one base spread over both heights.
 #[cfg(feature = "grib2")]
 fn grib2_range_unit(kind: u8) -> Option<(i32, &'static str)> {
     match kind {
