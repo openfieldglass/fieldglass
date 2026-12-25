@@ -33,7 +33,6 @@ const CAUSES: LeftOutCause[] = [
   { code: "unsupported_dtype", dtype: "<f2" },
   { code: "unsupported_dtype", dtype: "|V8" },
   { code: "unsupported_dtype", dtype: "12-bit unsigned integer" },
-  { code: "unsupported_dtype", dtype: "sample format 7" },
   { code: "text" },
   { code: "coordinate" },
   { code: "grid_coordinate", axis: "latitude", of: "tas" },
@@ -96,13 +95,8 @@ suite("Reasons say what is true now (#2389)", () => {
         { format: "geotiff" },
       ],
       [
-        { code: "unsupported_dtype", dtype: "32-bit complex signed integer" },
-        'Holds values of type "32-bit complex signed integer", which Fieldglass doesn\'t read.',
-        { format: "geotiff" },
-      ],
-      [
-        { code: "unsupported_dtype", dtype: "sample format 7" },
-        'Holds values of type "sample format 7", which Fieldglass doesn\'t read.',
+        { code: "unsupported_dtype", dtype: "32-bit complex signed integer (two 16-bit parts)" },
+        'Holds values of type "32-bit complex signed integer (two 16-bit parts)", which Fieldglass doesn\'t read.',
         { format: "geotiff" },
       ],
       [{ code: "text" }, "Holds text, not numbers."],
