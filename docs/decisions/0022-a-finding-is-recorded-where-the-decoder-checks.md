@@ -455,10 +455,11 @@ and step 3 is key order
 (`of_two_repaired_keys_for_one_node_the_first_is_read`).
 
 Each ignored document is a `zarr.key.path` finding with the action `ignored`,
-so severity `repaired` (decision 3), up to the cap of decision 4. A walk never
-lists inside an array's directory, or one whose `zarr.json` is not JSON, so a
-key stored there has no finding. A renamed directory whose name is below such
-a node is ignored with a finding of its own (#2415).
+so severity `repaired` (decision 3), up to the cap of decision 4. In a walked
+store, the walk never lists inside an array's directory, or one whose
+`zarr.json` is not JSON, so a key stored there has no finding, and a renamed
+directory whose name is below such a node is ignored with a finding of its own
+(#2415).
 
 ## What was rejected
 

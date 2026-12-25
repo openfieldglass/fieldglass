@@ -96,11 +96,11 @@
 //! [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE), findings are
 //! counted and not listed.
 //!
-//! Two kinds of key are outside this rule. A walk never lists inside an
-//! array's directory, or one whose `zarr.json` is not JSON, so a `t//.zarray`
-//! under the array `t/` is not read and has no finding. A renamed directory
-//! whose name is below such a node, `/t/u/` beside the array `t/`, is ignored
-//! with its own `zarr.key.path` finding (#2415).
+//! In a walked store, two kinds of key are outside this rule. The walk never
+//! lists inside an array's directory, or one whose `zarr.json` is not JSON, so
+//! a `t//.zarray` under the array `t/` is not read and has no finding. A
+//! renamed directory whose name is below such a node, `/t/u/` beside the array
+//! `t/`, is ignored with its own `zarr.key.path` finding (#2415).
 
 #[cfg(feature = "codecs")]
 use fieldglass_core::error::counted;
