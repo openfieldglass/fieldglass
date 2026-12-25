@@ -2790,6 +2790,10 @@ it.
   `an_attribute_float_read_past_its_offset_is_read_and_named` does the same
   for `hdf5_float_offset_attributes.h5`, whose `_FillValue`, `scale_factor`
   and group attributes carry the fault too.
+- **#2477, findings are not kept from a walk a read failed in.** No manual
+  check: a local file does not fail a read on demand.
+  `crates/fieldglass-netcdf/tests/float_findings.rs` fails each read of the
+  walk in turn and asks again.
 
 - **#2412, a NetCDF-4 variable whose dataspace disagrees with its dimensions
   is listed on its own extents, never dropped.** No sample has one; each case
