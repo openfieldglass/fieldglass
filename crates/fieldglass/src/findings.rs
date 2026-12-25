@@ -287,13 +287,24 @@ impl Finding {
     /// as its [`location`](Self::location), so a host showing both says the
     /// place once (#2376), and without the `parse error: ` it opens with or
     /// the format a reader names before its words (`TIFF: `), which the
-    /// rule says (#2408). `None` for any other error: an `unsupported`, `short_read`
+    /// rule says (#2408).
+    ///
+    /// One place stays in the words: that of a GRIB message held in a Zarr
+    /// chunk, as a kerchunk reference holds it. Its refusal is a Zarr error,
+    /// whose location names no GRIB message, section or byte, since those
+    /// count within the chunk. So the message ends by saying them, in
+    /// parentheses: where in the GRIB message the fault is, when the reader
+    /// knows, then the chunk, by its key when there is one, and where it is
+    /// read from, when the source can say. The key is only in those words:
+    /// [`object`](Self::object) is `None`.
+    ///
+    /// `None` for any other error: an `unsupported`, `short_read`
     /// or `not_fetched` one, or the caller's own, says the build, the
     /// transport or the call fell short, not that the file broke a rule; and
     /// a `decode` error naming no rule has none to cite.
     ///
-    /// For a GRIB2 refusal its location, byte offset included, is the one
-    /// `validate_grib2` gives the same refusal's finding (#2286), and its
+    /// For a GRIB2 file's refusal its location, byte offset included, is the
+    /// one `validate_grib2` gives the same refusal's finding (#2286), and its
     /// message is the words that finding's starts with. When the validator
     /// could not find the refused message's end, the finding goes on to say
     /// where its search for the next message led, which a session, stopping

@@ -31,9 +31,13 @@ pub struct Problem {
     pub(crate) values: Option<Box<FoundUsed>>,
     /// Whether `ifd` is an IFD that could not be read and so is not in
     /// [`Tiff::ifds`](crate::Tiff::ifds): the one that ended the chain by
-    /// being unreadable. Its `message` then opens by naming the IFD, so
-    /// [`Display`](fmt::Display) names it once.
+    /// being unreadable.
     pub(crate) unreadable: bool,
+    /// Whether `message` opens by naming an IFD, so
+    /// [`Display`](fmt::Display) does not name one before it. True of both
+    /// kinds of chain end: the finding and the left-out reason use the words
+    /// alone, so they say which IFD themselves (#2460).
+    pub(crate) names_ifd: bool,
     pub(crate) message: String,
 }
 
@@ -160,9 +164,7 @@ impl Problem {
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The message of a problem about an IFD not read opens by naming it,
-        // so it is not prefixed with it.
-        if self.unreadable {
+        if self.names_ifd {
             f.write_str(&self.message)
         } else {
             write!(f, "IFD {}: {}", self.ifd, self.message)

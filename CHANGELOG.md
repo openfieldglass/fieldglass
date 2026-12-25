@@ -137,6 +137,7 @@ Versioning is plain [Semantic Versioning](https://semver.org/spec/v2.0.0.html), 
 - **A GeoTIFF whose chain of image directories ends early says what it left out.** When a later directory can't be read, for example one with no ImageWidth, the file opens with the images before it, as GDAL opens it. That directory, and any after it, used to vanish from the list without a word. It is now listed among what Fieldglass didn't read, named by its index (`IFD 1`), with the reason and a note that it and any directories after it are not read, so how many there are is not known. In the extension it shows under Not read. A directory past this reader's limits, 65,536 directories or 65,535 entries in one, is listed the same way, as one Fieldglass doesn't read rather than as damaged. Closes #2416.
 - **A classic NetCDF header error names its variable.** A classic NetCDF file whose header fails on a variable, such as one with a type no version of the format defines, now names the variable and the byte of the field it fails on, where it gave the reason alone. A classic file that opens without error makes no more allocations than before (#2377). See #2271.
 - **Internal:** the Zarr findings list now keeps its counts when it rolls back to an earlier point. No current output changes. Closes #2449.
+- **A GeoTIFF chain ended by a bad next-IFD offset is worded the same in the left-out reason and the finding.** Both now read `IFD 1's next IFD offset, …`, naming the IFD. See #2460.
 
 ### Changed
 
