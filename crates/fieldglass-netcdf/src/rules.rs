@@ -72,10 +72,13 @@ pub(crate) struct Repair {
     kind: RepairKind,
 }
 
-/// [`Owner`], as a finding names it: the location's variable, if any, and
-/// the HDF5 path of the object.
+/// [`Owner`], as a finding names it: a variable by the location's
+/// variable, a group by its HDF5 path.
 struct OwnerName {
     variable: Option<String>,
+    /// A group's HDF5 path, `/` or `/g`, which its attribute's finding names
+    /// it by in the object and the message, a group having no variable.
+    /// Empty for a variable, which the location's variable names.
     path: String,
 }
 
@@ -118,7 +121,8 @@ impl Repair {
                 let presented = crate::presented_name(name);
                 OwnerName {
                     variable: Some(presented.to_string()),
-                    path: format!("/{presented}"),
+                    // Not read: the variable names it.
+                    path: String::new(),
                 }
             }
             Owner::Group(path) => OwnerName {
@@ -145,8 +149,12 @@ impl Repair {
     }
 
     /// The finding: located at the variable for a variable's type or its
-    /// attribute's, and at no variable for a group's attribute; about the
-    /// owner's HDF5 path in either case. The message names the attribute.
+    /// attribute's, and at no variable for a group's attribute. Its object
+    /// is what within that location was repaired (#2476): `datatype` for a
+    /// variable's own type, `attribute "name"` for its attribute's, and the
+    /// group's HDF5 path before that for a group's attribute (`/ attribute
+    /// "title"` at the root, `/g attribute "units"` below it). The message
+    /// names the same.
     pub(crate) fn finding(&self) -> Finding {
         let location = match &self.owner.variable {
             Some(name) => FieldglassErrorLocation::variable(name.clone()),
@@ -210,6 +218,15 @@ impl Repair {
                 .with_used(order)
             }
         };
-        finding.with_object(self.owner.path.clone())
+        finding.with_object(self.object())
+    }
+
+    /// What [`finding`](Self::finding) is about within its location.
+    fn object(&self) -> String {
+        match (&self.owner.variable, &self.attribute) {
+            (_, None) => "datatype".to_string(),
+            (Some(_), Some(a)) => format!("attribute {}", quoted(a)),
+            (None, Some(a)) => format!("{} attribute {}", self.owner.path, quoted(a)),
+        }
     }
 }

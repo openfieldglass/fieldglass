@@ -182,14 +182,40 @@ pub static RULES: &[&Rule] = &[
 ];
 
 /// A repair or loss the walk met, at the store key `key`, with what the
-/// document had and what the reader read in its place.
+/// document had and what the reader read in its place. About no one array:
+/// a group's document, the root's, or a key the walk does not read as an
+/// array's.
 pub(crate) fn finding(
     rule: &'static Rule,
     action: ReaderAction,
     key: &str,
     message: impl Into<String>,
 ) -> Finding {
-    Finding::new(rule, action, FieldglassErrorLocation::default(), message).with_object(key)
+    finding_in(rule, action, key, None, message)
+}
+
+/// [`finding`], located at `array` when it is about that array's document
+/// (#2476): a key the walk reads as the document of the array of that name.
+/// `None` for any other document, and for an array at the store's root,
+/// which has no name in the store.
+pub(crate) fn finding_in(
+    rule: &'static Rule,
+    action: ReaderAction,
+    key: &str,
+    array: Option<&str>,
+    message: impl Into<String>,
+) -> Finding {
+    let location = match array {
+        Some(name) => FieldglassErrorLocation::variable(name),
+        None => FieldglassErrorLocation::default(),
+    };
+    Finding::new(rule, action, location, message).with_object(key)
+}
+
+/// The name a finding is located at for a document of the node `name`
+/// ([`finding_in`]): the node's, when it is an array and not the root.
+pub(crate) fn array_named(name: &str, is_array: bool) -> Option<&str> {
+    (is_array && !name.is_empty()).then_some(name)
 }
 
 /// The findings a walk kept: at most [`FINDINGS_PER_RULE`] of each rule, in
@@ -367,13 +393,15 @@ pub(crate) fn bare(value: &Value) -> String {
 }
 
 /// The finding for a document under `key` that states no `zarr_format`, read
-/// as `edition`, which its file name fixes.
-pub(crate) fn no_zarr_format(key: &str, edition: u8) -> Finding {
+/// as `edition`, which its file name fixes; at `array` when it is that
+/// array's document ([`finding_in`]).
+pub(crate) fn no_zarr_format(key: &str, edition: u8, array: Option<&str>) -> Finding {
     let file = key.rsplit('/').next().unwrap_or(key);
-    finding(
+    finding_in(
         &ZARR_FORMAT,
         ReaderAction::Repaired,
         key,
+        array,
         format!(
             "{key} states no zarr_format; read as {edition}, the only edition that writes a \
              {file}",
@@ -466,7 +494,7 @@ mod tests {
     /// two fewer than the cap, asked through `wants` or `push` (#2442).
     #[test]
     fn truncated_findings_are_as_they_were_at_the_mark() {
-        let at = |i: usize| no_zarr_format(&format!("{i}/zarr.json"), 3);
+        let at = |i: usize| no_zarr_format(&format!("{i}/zarr.json"), 3, None);
         let other = finding(&KEY_PATH, ReaderAction::Ignored, "/", "x");
         let mut found = Found::default();
         found.push(at(0));
@@ -518,7 +546,7 @@ mod tests {
     /// forgets what was met after it, of another rule too (#2449).
     #[test]
     fn a_mark_past_the_cap_keeps_the_count() {
-        let at = |i: usize| no_zarr_format(&format!("{i}/zarr.json"), 3);
+        let at = |i: usize| no_zarr_format(&format!("{i}/zarr.json"), 3, None);
         let mut found = Found::default();
         for i in 0..=FINDINGS_PER_RULE {
             found.push(at(i));
@@ -555,7 +583,7 @@ mod tests {
     #[should_panic(expected = "mark.kept")]
     fn a_mark_of_more_kept_findings_is_caught() {
         let mut other = Found::default();
-        other.push(no_zarr_format("zarr.json", 3));
+        other.push(no_zarr_format("zarr.json", 3, None));
         Found::past(&[&ZARR_FORMAT]).truncate(other.mark());
     }
 
@@ -566,7 +594,7 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_mark_from_another_set_is_caught() {
-        let zarr = || no_zarr_format("zarr.json", 3);
+        let zarr = || no_zarr_format("zarr.json", 3, None);
         let key = || finding(&KEY_PATH, ReaderAction::Ignored, "/", "x");
         let set = |findings: Vec<Finding>| {
             let mut found = Found::default();
@@ -602,7 +630,7 @@ mod tests {
     fn findings_past_the_cap_are_counted_not_kept() {
         let mut found = Found::default();
         for i in 0..FINDINGS_PER_RULE + 3 {
-            found.push(no_zarr_format(&format!("{i}/zarr.json"), 3));
+            found.push(no_zarr_format(&format!("{i}/zarr.json"), 3, None));
         }
         found.push(finding(&KEY_PATH, ReaderAction::Ignored, "/", "x"));
         let out = found.findings();
