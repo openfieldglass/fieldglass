@@ -347,8 +347,7 @@ impl ClassicVariable {
     /// declares one. Value decode reports points equal to this as `None`,
     /// matching how `libnetcdf` masks fills. Returns `None` when no
     /// `_FillValue` attribute is present. Value decode then masks the type's
-    /// default fill in its place, except for a one-byte type (#2496); see
-    /// [`NcType::assumed_missing`].
+    /// netCDF default fill in its place, except for a one-byte type (#2496).
     pub fn fill_value(&self) -> Option<f64> {
         self.attributes
             .iter()
