@@ -1093,6 +1093,41 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     }
   });
 
+  test("a group of potential vorticity surfaces reads in PVU in its row, slider, heading and numbers (#2427)", async () => {
+    const p = await provider();
+    // 2, 1.5 and -2 PVU, as GFS writes them: 2000 at scale factor 9, 15 at
+    // 7, and -2000 (sign bit set) at 9.
+    const pv = (scale: number, value: number): Buffer => {
+      const msg = onSurface(109, value);
+      msg[section(msg, 4) + 23] = scale;
+      return msg;
+    };
+    const bytes = Buffer.concat([pv(9, 2_000), pv(7, 15), pv(9, 0x8000_07d0)]);
+    const groups = loadNative()!.open(bytes).messageGroups();
+    assert.strictEqual(groups.length, 1, "one group of three surfaces");
+    assert.strictEqual(groups[0].displayLevelType, "Potential vorticity surface (PVU)");
+    const level = groups[0].dimensions.find((d) => d.kind === "level")!;
+    assert.deepStrictEqual(level.values.map((v) => [v.label, v.number]), [["-2 PVU", -2], ["1.5 PVU", 1.5], ["2 PVU", 2]]);
+    const opened = await openFile(p, "gfs_pv.grib2", bytes);
+    const { panel } = opened;
+    try {
+      const first = await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
+      assert.strictEqual(first.messageIndex, 2, "the lowest value first: -2 PVU");
+      const state = await panel.drive([]);
+      const row = state.inventory!.rows[0];
+      assert.deepStrictEqual([row.name, row.meta], ["Temperature · Potential vorticity surface (PVU)", "TMP · 3 levels · +24h"]);
+      assert.strictEqual(state.title, "Temperature · -2 PVU (K)");
+      assert.deepStrictEqual(
+        state.groupSteppers!.sliders.map(({ name, text, place }) => ({ name, text, place })),
+        [{ name: "Level", text: "-2 PVU", place: "(1 of 3)" }],
+      );
+      assert.ok(!/K m² kg⁻¹ s⁻¹|0\.000002/.test(state.text), "no level reads in SI units");
+    } finally {
+      await opened.close();
+    }
+  });
+
   test("without groups, a level stated in pascals still reads in hPa, its type with it (#2309)", () => {
     const h = loadNative()!.open(fs.readFileSync(GFS));
     const listings = [0, 18, 30].map((i) => h.messageListing(i));

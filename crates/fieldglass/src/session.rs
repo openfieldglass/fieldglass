@@ -7519,15 +7519,17 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 /// level`, `0.1 m below ground` (GRIB1's in `cm`), `320 K
 /// isentropic`, `263 K isotherm`, `2 PVU`, `10 m below sea level`. A GRIB2
 /// mixed-layer parcel's departure level and a level at a threshold put the
-/// value in the sentence: `Departure level of a 90 hPa mixed layer`,
+/// value in the sentence: `Departure level of a 90 hPa mixed-layer parcel`,
 /// `Lowest level where cloud cover exceeds 50%`. Every other level reads as
 /// the message panel's heading words it, the value then the level type, and
 /// a surface that names a place reads as its name. A GRIB2 layer is its
 /// first surface `to` its second, except a layer of two surfaces of one of
 /// those types other than isobaric and height, which reads as one range:
 /// `90–0 hPa above ground` (also GRIB1 type 116), `0–0.1 m below ground`
-/// (GRIB1 112 in `cm`), `300–320 K isentropic` (GRIB1 114). A pressure
-/// reads in hectopascals, whatever unit the message states it in.
+/// (GRIB1 112 in `cm`), `300–320 K isentropic` (GRIB1 114), `263–273 K
+/// isotherms`. A GRIB1 depth stays in `cm` and a GRIB2 one in `m`, each in
+/// its table's unit. A pressure reads in hectopascals, whatever unit the
+/// message states it in.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
     level_label_of(
@@ -7598,8 +7600,10 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
                 && let Some((shift, unit)) = grib2_range_unit(kind)
             {
                 use fieldglass_grib2::scaled_value_text as decimal;
+                // Two isotherms bound the layer: `263–273 K isotherms`.
+                let plural = if kind == 20 { "s" } else { "" };
                 return format!(
-                    "{}–{} {unit}",
+                    "{}–{} {unit}{plural}",
                     decimal(top, ts + shift),
                     decimal(bottom, bs + shift)
                 );
@@ -7749,8 +7753,9 @@ pub(super) fn grib1_level_missing(pds: &fieldglass_grib1::ProductDefinition) -> 
 /// [`MessageInfo::display_level`] and [`MessageInfo::display_level_type`] of
 /// a GRIB2 message whose [`MessageInfo::level`] and
 /// [`MessageInfo::level_type`] are `level` and `level_type` (#2328): the two
-/// in hectopascals where [`in_hectopascals`] says its first surface is shown
-/// so, and as they are otherwise.
+/// in the unit [`grib2_display_shift`] shows its first surface in, so in
+/// hectopascals for a surface stated in pascals and in PVU for a potential
+/// vorticity surface (#2427), and as they are otherwise.
 #[cfg(feature = "grib2")]
 pub(super) fn grib2_display_level(
     common: &fieldglass_grib2::HorizontalProductCommon,
@@ -7758,20 +7763,56 @@ pub(super) fn grib2_display_level(
     level_type: Option<&str>,
 ) -> (Option<String>, Option<String>) {
     let first = &common.first_surface;
-    if !in_hectopascals(first.surface_type) {
+    let kind = first.surface_type;
+    let shift = grib2_display_shift(kind);
+    if shift == 0 {
         return (level.map(str::to_string), level_type.map(str::to_string));
     }
     let display_level = match (level, first.scaled_value, first.scale_factor) {
         (None, ..) => None,
-        // The value `level` writes out, two places further on: Pa to hPa.
+        // The value `level` writes out, moved to the unit shown: Pa to hPa,
+        // K m² kg⁻¹ s⁻¹ to PVU.
         (Some(_), Some(value), Some(scale)) => Some(fieldglass_grib2::scaled_value_text(
             value,
-            i32::from(scale) + 2,
+            i32::from(scale) + shift,
         )),
         // No value: `level` is the surface's name.
-        (Some(name), ..) => Some(hectopascal_name(name)),
+        (Some(name), ..) => Some(grib2_display_name(kind, name)),
     };
-    (display_level, level_type.map(hectopascal_name))
+    (
+        display_level,
+        level_type.map(|name| grib2_display_name(kind, name)),
+    )
+}
+
+/// The power of ten a GRIB2 surface of Code Table 4.5 type `kind` is shown
+/// at against the unit the table states it in: 2 for a surface stated in
+/// pascals and shown in hectopascals ([`in_hectopascals`], #2309), -6 for a
+/// potential vorticity surface (109), stated in K m² kg⁻¹ s⁻¹ and shown in
+/// PVU, 10⁻⁶ of that (#2427), and 0 for every other type, shown as stated.
+/// The labels, [`MessageInfo::display_level`] and a group's level numbers
+/// all move by it, so they state one unit.
+#[cfg(feature = "grib2")]
+pub(super) fn grib2_display_shift(kind: u8) -> i32 {
+    match kind {
+        _ if in_hectopascals(kind) => 2,
+        109 => -6,
+        _ => 0,
+    }
+}
+
+/// A Code Table 4.5 type's name in the unit [`grib2_display_shift`] shows
+/// it in: `Isobaric surface (Pa)` reads `Isobaric surface (hPa)`
+/// ([`hectopascal_name`]), and `Potential vorticity surface (K m² kg⁻¹
+/// s⁻¹)` reads `Potential vorticity surface (PVU)`. Every other name is
+/// unchanged.
+#[cfg(feature = "grib2")]
+pub(super) fn grib2_display_name(kind: u8, name: &str) -> String {
+    match kind {
+        _ if in_hectopascals(kind) => hectopascal_name(name),
+        109 => name.replace("(K m² kg⁻¹ s⁻¹)", "(PVU)"),
+        _ => name.to_string(),
+    }
 }
 
 /// One GRIB2 surface as [`level_label`] words it, its value in the decimals
@@ -7785,12 +7826,8 @@ fn surface_label((kind, value): Surface) -> String {
     };
     let Some((v, scale)) = value else {
         // A surface stated in pascals is named in hectopascals, as its value
-        // would read (#2328).
-        return if in_hectopascals(kind) {
-            hectopascal_name(&name())
-        } else {
-            name()
-        };
+        // would read (#2328), and a potential vorticity surface in PVU.
+        return grib2_display_name(kind, &name());
     };
     if let Some((shift, unit)) = grib2_unit_words(kind) {
         return format!("{} {unit}", decimal(v, scale + shift));
@@ -7801,7 +7838,7 @@ fn surface_label((kind, value): Surface) -> String {
         // Pa to hPa (#2309): no level reads in pascals.
         18 => {
             return format!(
-                "Departure level of a {} hPa mixed layer",
+                "Departure level of a {} hPa mixed-layer parcel",
                 decimal(v, scale + 2)
             );
         }
@@ -7824,7 +7861,7 @@ fn surface_label((kind, value): Surface) -> String {
 /// its value, and the power of ten its value is shown at against the unit
 /// the table states it in, for the types whose name ends in that unit and
 /// that read as `850 hPa` does (#2309, #2427): pressure in hectopascals
-/// (100 and 108, stated in Pa), a height or depth in metres, a temperature
+/// (100 and 108, stated in Pa), a height or depth in meters, a temperature
 /// in kelvin, and potential vorticity in PVU (109, stated in K m² kg⁻¹ s⁻¹,
 /// of which a PVU is 10⁻⁶). `None` for every other type.
 #[cfg(feature = "grib2")]
@@ -8311,6 +8348,10 @@ mod tests {
         assert_eq!(
             surface_label((103, None)),
             "Specified height above ground (m)"
+        );
+        assert_eq!(
+            surface_label((109, None)),
+            "Potential vorticity surface (PVU)"
         );
         assert_eq!(surface_label((1, None)), "Ground or water surface");
     }

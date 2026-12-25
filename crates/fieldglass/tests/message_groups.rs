@@ -1284,8 +1284,8 @@ fn a_parcel_departure_level_reads_in_hectopascals() {
     assert_eq!(
         labels(group, GroupDimensionKind::Level),
         [
-            "Departure level of a 90 hPa mixed layer",
-            "Departure level of a 180 hPa mixed layer"
+            "Departure level of a 90 hPa mixed-layer parcel",
+            "Departure level of a 180 hPa mixed-layer parcel"
         ]
     );
     assert_eq!(
@@ -2356,13 +2356,14 @@ fn a_level_whose_name_ends_in_a_unit_reads_compactly() {
         ((109, 6, 15), None, "15 PVU"),
         ((109, 7, 15), None, "1.5 PVU"),
         ((20, 0, 263), None, "263 K isotherm"),
+        ((20, 0, 263), Some((20, 0, 273)), "263–273 K isotherms"),
         ((160, 0, 10), None, "10 m below sea level"),
         ((160, 0, 0), Some((160, 0, 10)), "0–10 m below sea level"),
         ((161, 1, 25), None, "2.5 m below water surface"),
         (
             (18, 0, 9_000),
             None,
-            "Departure level of a 90 hPa mixed layer",
+            "Departure level of a 90 hPa mixed-layer parcel",
         ),
         (
             (19, 0, 50),
@@ -2429,6 +2430,42 @@ fn a_level_whose_name_ends_in_a_unit_reads_compactly() {
     for &(first, second, want) in cases {
         assert_eq!(level(at(first, second)), want, "{first:?} {second:?}");
     }
+
+    // A group of potential vorticity surfaces states PVU in its labels, its
+    // level type and its numbers, as GRIB1's 117 does; GFS writes -2 PVU
+    // as -2000 at scale factor 9.
+    let pv: Vec<Vec<u8>> = [(9, 2_000), (7, 15), (9, 0x8000_07D0)]
+        .iter()
+        .map(|&(scale, value)| at((109, scale, value), None))
+        .collect();
+    let session = Session::open(file(&pv)).expect("the file opens");
+    let info = session.message(0).expect("message 0");
+    assert_eq!(info.level.as_deref(), Some("0.000002"));
+    assert_eq!(info.display_level.as_deref(), Some("2"));
+    assert_eq!(
+        info.display_level_type.as_deref(),
+        Some("Potential vorticity surface (PVU)")
+    );
+    let groups = session.message_groups().expect("groups");
+    assert_partition(&groups, 3);
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    let group = &groups[0];
+    assert_eq!(
+        group.label,
+        "U-component of wind · Potential vorticity surface (PVU)"
+    );
+    assert_eq!(
+        group.display_level_type.as_deref(),
+        Some("Potential vorticity surface (PVU)")
+    );
+    assert_eq!(
+        labels(group, GroupDimensionKind::Level),
+        ["-2 PVU", "1.5 PVU", "2 PVU"]
+    );
+    assert_eq!(
+        numbers(group, GroupDimensionKind::Level),
+        [Some(-2.0), Some(1.5), Some(2.0)]
+    );
 
     // A group of four soil layers names its level type, and each value its
     // layer, from the top down.
