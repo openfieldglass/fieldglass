@@ -179,6 +179,50 @@ pub(crate) struct Found {
 }
 
 impl Found {
+    /// One for a caller that keeps findings across many of these and
+    /// already has the most of each rule in `full`: one of those met here
+    /// is counted, not kept, and [`unkept`](Self::unkept) says how many
+    /// (#2419).
+    pub(crate) fn past(full: &[&'static Rule]) -> Self {
+        Self {
+            kept: Vec::new(),
+            counts: full
+                .iter()
+                .map(|&rule| (rule, FINDINGS_PER_RULE, 0))
+                .collect(),
+        }
+    }
+
+    /// Whether a finding of `rule` met now would be kept, so is worth
+    /// building. When it would not, it is counted as met, as
+    /// [`push`](Self::push) counts one past the cap.
+    pub(crate) fn wants(&mut self, rule: &'static Rule) -> bool {
+        match self
+            .counts
+            .iter_mut()
+            .find(|(r, ..)| std::ptr::eq(*r, rule))
+        {
+            Some((_, kept, more)) if *kept >= FINDINGS_PER_RULE => {
+                *more += 1;
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// How many were counted of each rule none of whose findings is kept
+    /// here, as for a rule [`past`](Self::past) was given: what
+    /// [`findings`](Self::findings) has no finding to count them on.
+    pub(crate) fn unkept(&self) -> Vec<(&'static Rule, u64)> {
+        self.counts
+            .iter()
+            .filter(|&&(rule, _, more)| {
+                more > 0 && !self.kept.iter().any(|f| std::ptr::eq(f.rule(), rule))
+            })
+            .map(|&(rule, _, more)| (rule, more))
+            .collect()
+    }
+
     /// Keep `finding`, or count it when its rule already has the most kept.
     pub(crate) fn push(&mut self, finding: Finding) {
         let rule = finding.rule();

@@ -445,12 +445,34 @@ pub fn node_findings(
     passed: Passed<'_>,
     document: impl Fn(&str) -> Option<Result<Value, String>>,
 ) -> Vec<fieldglass_core::Finding> {
+    node_findings_past(prefix, zarr_format, passed, document, &[]).0
+}
+
+/// Not advertised API: shared with fieldglass-fetchplan.
+///
+/// [`node_findings`], for a caller that keeps at most
+/// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a rule
+/// across many nodes and already holds that many of each rule in `full`:
+/// the findings of those are counted rather than listed, most of them
+/// without being built, and how many of each such rule is returned beside
+/// the findings (#2419). The rest are as [`node_findings`] lists them.
+#[doc(hidden)]
+pub fn node_findings_past(
+    prefix: &str,
+    zarr_format: u8,
+    passed: Passed<'_>,
+    document: impl Fn(&str) -> Option<Result<Value, String>>,
+    full: &[&'static fieldglass_core::Rule],
+) -> (
+    Vec<fieldglass_core::Finding>,
+    Vec<(&'static fieldglass_core::Rule, u64)>,
+) {
+    let mut found = Found::past(full);
     let key = |file: &str| format!("{prefix}{file}");
-    let mut found = Found::default();
     let files: &[&str] = match zarr_format {
         2 => &V2_DOCS,
         3 => &["zarr.json"],
-        _ => return Vec::new(),
+        _ => return (Vec::new(), Vec::new()),
     };
     let mut held = [None, None, None];
     for (slot, file) in held.iter_mut().zip(files) {
@@ -462,19 +484,18 @@ pub fn node_findings(
             .zip(&held)
             .filter_map(|(f, h)| h.as_ref().map(|_| *f))
     };
-    if passed.ignore(prefix, present(), &mut found) {
-        return found.findings();
+    if !passed.ignore(prefix, present(), &mut found) {
+        rename(prefix, "store", present(), &mut found);
+        let [first, second, third] = held;
+        if zarr_format == 2 {
+            v2_dir_node(prefix, first, second, third.as_ref(), &mut found);
+        } else if let Some(Ok(stored)) = first {
+            let key = || key("zarr.json");
+            let stored = stated_v3(stored, key, &mut found);
+            v3_node(stored, key, &mut found);
+        }
     }
-    rename(prefix, "store", present(), &mut found);
-    let [first, second, third] = held;
-    if zarr_format == 2 {
-        v2_dir_node(prefix, first, second, third.as_ref(), &mut found);
-    } else if let Some(Ok(stored)) = first {
-        let key = || key("zarr.json");
-        let stored = stated_v3(stored, key, &mut found);
-        v3_node(stored, key, &mut found);
-    }
-    found.findings()
+    (found.findings(), found.unkept())
 }
 
 /// Not advertised API: shared with fieldglass-fetchplan.
@@ -1186,6 +1207,9 @@ fn rename<'f>(
         return;
     };
     for file in files {
+        if !found.wants(&KEY_PATH) {
+            continue;
+        }
         let key = format!("{prefix}{file}");
         let fault = path_fault(&key);
         found.push(key_renamed(from, &key, &key_in(&name, file), fault));
@@ -1511,6 +1535,9 @@ impl Passed<'_> {
         }
         let name = node_name(prefix);
         for file in files {
+            if !found.wants(&KEY_PATH) {
+                continue;
+            }
             let key = format!("{prefix}{file}");
             let used = key_in(&name, file);
             found.push(match self {
