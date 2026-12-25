@@ -471,11 +471,11 @@ pub(crate) struct Catalog<'g> {
     pub(crate) entries: Vec<Entry<'g>>,
     pub(crate) globals: &'g [Attribute],
     /// The positions of `entries` in the order of their names, ties in
-    /// listing order, built once [`Self::find`] has searched them in turn
+    /// listing order, built once lookups by name have searched them in turn
     /// [`SEARCHES_BEFORE_SORTING`] times: one placement looks up a few names,
     /// and a listing looks up every array's (#2495).
     by_name: std::cell::OnceCell<Vec<u32>>,
-    /// How many times [`Self::find`] has searched `entries` in turn.
+    /// How many lookups by name have searched `entries` in turn.
     searches: std::cell::Cell<u32>,
 }
 
@@ -484,23 +484,40 @@ pub(crate) struct Catalog<'g> {
 /// more than that many searches.
 const SEARCHES_BEFORE_SORTING: u32 = 8;
 
+/// The fewest items a list of names holds before it is looked up by name
+/// rather than searched in turn (#2495). Below it a search is as quick, and
+/// a small tree allocates what it did before.
+const INDEXED_FROM: usize = 64;
+
 impl<'g> Catalog<'g> {
     pub(crate) fn new(root: &'g Group) -> Self {
         fn walk<'g>(group: &'g Group, path: &str, out: &mut Vec<Entry<'g>>) {
             // The first of a name the group declares, as a search of its
-            // dimensions in turn finds it, without one per axis (#2495).
-            let mut lengths: std::collections::HashMap<&str, u64> =
-                std::collections::HashMap::with_capacity(group.dimensions.len());
-            for d in &group.dimensions {
-                lengths.entry(d.name.as_str()).or_insert(d.length);
-            }
+            // dimensions in turn finds it: through a map when there are many,
+            // rather than a search per axis (#2495).
+            let lengths: Option<HashMap<&str, u64>> = (group.dimensions.len() >= INDEXED_FROM)
+                .then(|| {
+                    let mut lengths = HashMap::with_capacity(group.dimensions.len());
+                    for d in &group.dimensions {
+                        lengths.entry(d.name.as_str()).or_insert(d.length);
+                    }
+                    lengths
+                });
+            let length = |name: &str| match &lengths {
+                Some(lengths) => lengths.get(name).copied(),
+                None => group
+                    .dimensions
+                    .iter()
+                    .find(|d| d.name == name)
+                    .map(|d| d.length),
+            };
             for array in &group.arrays {
                 let dims = array
                     .dimensions
                     .iter()
                     .map(|name| Dimension {
                         name: qualify(path, name),
-                        length: lengths.get(name.as_str()).copied().unwrap_or(0),
+                        length: length(name).unwrap_or(0),
                     })
                     .collect();
                 out.push(Entry {
@@ -537,7 +554,10 @@ impl<'g> Catalog<'g> {
             let searches = self.searches.get();
             // Past `u32::MAX` entries a position does not fit: searched in
             // turn, which no tree that fits in memory reaches.
-            if searches < SEARCHES_BEFORE_SORTING || u32::try_from(self.entries.len()).is_err() {
+            if searches < SEARCHES_BEFORE_SORTING
+                || self.entries.len() < INDEXED_FROM
+                || u32::try_from(self.entries.len()).is_err()
+            {
                 self.searches.set(searches.saturating_add(1));
                 return None;
             }
@@ -678,11 +698,13 @@ pub fn curvilinear_pair(root: &Group, array: &str) -> Option<CurvilinearPair> {
 pub fn curvilinear_pairs(root: &Group) -> HashMap<String, CurvilinearPair> {
     let catalog = Catalog::new(root);
     let mut pairs = HashMap::new();
-    // Only the first array of a name, which is the one `curvilinear_pair`
-    // resolves the name to, whether or not it names a pair.
-    let mut seen = std::collections::HashSet::new();
     for entry in &catalog.entries {
-        if !seen.insert(entry.name.as_str()) {
+        // Only the first array of a name, which is the one `curvilinear_pair`
+        // resolves the name to, whether or not it names a pair.
+        if !catalog
+            .find(&entry.name)
+            .is_some_and(|first| std::ptr::eq(first, entry))
+        {
             continue;
         }
         if let Some(pair) = catalog.curvilinear(entry) {
@@ -739,10 +761,10 @@ pub struct RenderableArray {
 /// Each is named once, with the first array that names it, in the order the
 /// container lists them: what a host says it is the latitude or longitude of.
 ///
-/// Keyed by the plane's qualified name, so a listing asks of each array
+/// Looked up by the plane's qualified name, so a listing asks of each array
 /// whether it is one without searching them all (#2495).
-fn coordinate_planes(catalog: &Catalog<'_>) -> HashMap<String, CoordinatePlane> {
-    let mut planes: HashMap<String, CoordinatePlane> = HashMap::new();
+fn coordinate_planes(catalog: &Catalog<'_>) -> CoordinatePlanes {
+    let mut planes = CoordinatePlanes::default();
     for entry in &catalog.entries {
         let Some(pair) = catalog.curvilinear(entry) else {
             continue;
@@ -751,13 +773,61 @@ fn coordinate_planes(catalog: &Catalog<'_>) -> HashMap<String, CoordinatePlane> 
             (pair.lat, AxisKind::Latitude),
             (pair.lon, AxisKind::Longitude),
         ] {
-            planes.entry(name).or_insert_with(|| CoordinatePlane {
+            planes.insert_first(name, || CoordinatePlane {
                 axis,
                 of: entry.name.clone(),
             });
         }
     }
     planes
+}
+
+/// Items by name, in the order they were first named: searched in turn
+/// while there are few, so a small tree allocates what it did, and looked up
+/// through a map once there are [`INDEXED_FROM`] (#2495).
+#[derive(Debug)]
+struct Named<K, V> {
+    items: Vec<(K, V)>,
+    /// Each name's position in `items`, once there are many.
+    index: Option<HashMap<K, usize>>,
+}
+
+impl<K, V> Default for Named<K, V> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            index: None,
+        }
+    }
+}
+
+impl<K: std::borrow::Borrow<str> + std::hash::Hash + Eq + Clone, V> Named<K, V> {
+    /// What `name` holds, the first it was given.
+    fn get(&self, name: &str) -> Option<&V> {
+        let at = match &self.index {
+            Some(index) => *index.get(name)?,
+            None => self.items.iter().position(|(k, _)| k.borrow() == name)?,
+        };
+        self.items.get(at).map(|(_, v)| v)
+    }
+
+    /// Hold `value()` under `name`, unless it holds something already.
+    fn insert_first(&mut self, name: K, value: impl FnOnce() -> V) {
+        if self.get(name.borrow()).is_some() {
+            return;
+        }
+        if let Some(index) = &mut self.index {
+            index.insert(name.clone(), self.items.len());
+        }
+        self.items.push((name, value()));
+        if self.index.is_none() && self.items.len() >= INDEXED_FROM {
+            let mut index = HashMap::with_capacity(self.items.len());
+            for (at, (k, _)) in self.items.iter().enumerate() {
+                index.entry(k.clone()).or_insert(at);
+            }
+            self.index = Some(index);
+        }
+    }
 }
 
 /// One half of another array's 2-D lat/lon pair (#218), under its qualified
@@ -770,8 +840,8 @@ struct CoordinatePlane {
     of: String,
 }
 
-/// [`coordinate_planes`]' map.
-type CoordinatePlanes = HashMap<String, CoordinatePlane>;
+/// [`coordinate_planes`]' list.
+type CoordinatePlanes = Named<String, CoordinatePlane>;
 
 /// Which rule keeps an array off the map. Plain and `Copy`, so
 /// [`renderable_arrays`] asks it of every array without allocating; only
@@ -800,7 +870,7 @@ fn undrawable(entry: &Entry<'_>, coordinate_planes: &CoordinatePlanes) -> Option
     if entry.is_coordinate() {
         return Some(Undrawable::Coordinate);
     }
-    if coordinate_planes.contains_key(&entry.name) {
+    if coordinate_planes.get(&entry.name).is_some() {
         return Some(Undrawable::CoordinatePlane);
     }
     if entry.dims.len() < 2 {
@@ -899,12 +969,12 @@ pub fn renderable_arrays(root: &Group) -> Vec<RenderableArray> {
         .iter()
         .find(|(_, k)| *k == AxisKind::Longitude)
         .map(|(n, _)| *n);
-    let time_dims: std::collections::HashSet<&str> = catalog
-        .entries
-        .iter()
-        .filter(|e| e.is_coordinate() && is_time_axis(e.array))
-        .map(|e| e.name.as_str())
-        .collect();
+    let mut time_dims: Named<&str, ()> = Named::default();
+    for e in &catalog.entries {
+        if e.is_coordinate() && is_time_axis(e.array) {
+            time_dims.insert_first(e.name.as_str(), || ());
+        }
+    }
 
     catalog
         .entries
@@ -925,7 +995,7 @@ pub fn renderable_arrays(root: &Group) -> Vec<RenderableArray> {
             let names: Vec<&str> = e.dim_names().collect();
             let detected_time_dim = names
                 .iter()
-                .position(|d| time_dims.contains(d))
+                .position(|d| time_dims.get(d).is_some())
                 .or_else(|| {
                     names.iter().position(|d| {
                         d.rsplit('/')
@@ -1623,7 +1693,11 @@ mod tests {
                     );
                 }
             }
-            assert!(catalog.by_name.get().is_some(), "fill {fill}: never sorted");
+            assert_eq!(
+                catalog.by_name.get().is_some(),
+                catalog.entries.len() >= INDEXED_FROM,
+                "fill {fill}: sorted only when large"
+            );
         }
     }
 
@@ -1631,12 +1705,38 @@ mod tests {
     /// name, as before the lengths were kept by name.
     #[test]
     fn an_axis_takes_the_first_length_declared() {
-        let root = lookups(0);
-        let catalog = Catalog::new(&root);
-        let x = catalog.find("x").expect("listed");
-        assert_eq!(x.dims[1].length, 3);
-        let sub = catalog.find("sub/f").expect("listed");
-        assert_eq!((sub.dims[0].length, sub.dims[1].length), (6, 7));
+        for more in [0, INDEXED_FROM] {
+            let mut root = lookups(0);
+            // Enough more for the lengths to be kept by name.
+            root.dimensions.extend((0..more).map(|i| Dimension {
+                name: format!("d{i}"),
+                length: 1,
+            }));
+            let catalog = Catalog::new(&root);
+            let x = catalog.find("x").expect("listed");
+            assert_eq!(x.dims[1].length, 3, "{more}");
+            let sub = catalog.find("sub/f").expect("listed");
+            assert_eq!((sub.dims[0].length, sub.dims[1].length), (6, 7), "{more}");
+        }
+    }
+
+    /// A named list answers the first value given a name, before and after
+    /// it holds enough to look names up through a map.
+    #[test]
+    fn a_named_list_keeps_the_first_of_each_name() {
+        let mut named: Named<String, usize> = Named::default();
+        for i in 0..3 * INDEXED_FROM {
+            named.insert_first(format!("n{}", i % (2 * INDEXED_FROM)), || i);
+            if i == INDEXED_FROM - 2 {
+                assert!(named.index.is_none());
+            }
+        }
+        assert!(named.index.is_some());
+        assert_eq!(named.items.len(), 2 * INDEXED_FROM);
+        for i in 0..2 * INDEXED_FROM {
+            assert_eq!(named.get(&format!("n{i}")), Some(&i), "n{i}");
+        }
+        assert_eq!(named.get("n"), None);
     }
 
     /// `curvilinear_pairs` holds what `curvilinear_pair` answers for every

@@ -2989,10 +2989,10 @@ struct PlacementNotes<'s> {
     /// The arrays a read cannot decode ([`ArraySource::undecodable`]), by
     /// name, which placement takes as absent (#1855), as [`Arrays`] does.
     /// Empty, and so allocating nothing, for most sources.
-    undecodable: std::collections::HashSet<String>,
+    undecodable: std::collections::HashSet<&'s str>,
     /// The last part of each name in `undecodable`, which
     /// [`Self::may_skip`] compares.
-    undecodable_leaves: std::collections::HashSet<String>,
+    undecodable_leaves: std::collections::HashSet<&'s str>,
     /// Every array's 2-D coordinate pair, by name, read from the tree once
     /// when a variable first asks (#2495): asked one variable at a time,
     /// each would read the whole tree.
@@ -3003,14 +3003,12 @@ struct PlacementNotes<'s> {
 impl<'s> PlacementNotes<'s> {
     /// `undecodable` is what `source` names undecodable, asked once by the
     /// listing.
-    fn new(source: &'s dyn ArraySource, undecodable: &[fieldglass_core::LeftOut]) -> Self {
-        let undecodable: std::collections::HashSet<String> =
-            undecodable.iter().map(|l| l.name.clone()).collect();
+    fn new(source: &'s dyn ArraySource, undecodable: &'s [fieldglass_core::LeftOut]) -> Self {
         Self {
             source,
             ranges: std::cell::RefCell::new(HashMap::new()),
-            undecodable_leaves: undecodable.iter().map(|n| leaf(n).to_owned()).collect(),
-            undecodable,
+            undecodable_leaves: undecodable.iter().map(|l| leaf(&l.name)).collect(),
+            undecodable: undecodable.iter().map(|l| l.name.as_str()).collect(),
             pairs: std::cell::OnceCell::new(),
         }
     }
@@ -3050,7 +3048,7 @@ impl<'s> PlacementNotes<'s> {
         if let Some(named) = named {
             own.extend(named.split_whitespace().map(leaf));
         }
-        own.iter().any(|o| self.undecodable_leaves.contains(*o))
+        own.iter().any(|o| self.undecodable_leaves.contains(o))
     }
 
     /// [`VariableInfo::placed_by_name`] and [`VariableInfo::not_placed`] for
