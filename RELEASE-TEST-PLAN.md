@@ -2744,8 +2744,8 @@ it.
   errors for values the format does not define say so.** No sample fails
   to open this way; the damage is built by rewriting bytes, so the tests
   open the rewritten file through `Session::open`:
-  `a_dataset_header_that_fails_the_file_names_the_dataset` pins the error's
-  text and variable, and
+  `a_dataset_whose_attribute_storage_is_damaged_is_left_out` pins that the
+  case it was found on now leaves the dataset out (#2403), and
   `a_dataspace_class_the_format_does_not_define_is_called_so`
   (both in `crates/fieldglass/tests/dimensionless_dataspace_rank.rs`) pins
   the reason on the dataset left out (#2331).
@@ -2790,14 +2790,34 @@ it.
   is built by rewriting bytes of `hdf5_no_userblock_earliest.h5`. What the
   editor shows is what `Session` returns.
   `crates/fieldglass/tests/dataspace_rank_and_dimensions.rs` opens each
-  rewritten file through `Session::open`: `v` or `c` with a lower rank is
-  among the arrays no map is drawn from, a scalar scale leaves `v` on
-  anonymous axes of 4 x 5 with the damaged-list note, a scale of another
-  fixed length does so with a note giving both lengths, a 5 x 5 scale is a
-  dimension of 5, and a sweep of every rank in every dataspace names each
+  rewritten file through `Session::open`: `v` with a lower rank is among
+  the arrays no map is drawn from, `c` with a rank its chunks don't have is
+  left out (#2403), a scalar scale leaves `v` on anonymous axes of 4 x 5
+  with the damaged-list note, a scale of another fixed length does so with
+  a note giving both lengths, a 5 x 1 scale is a dimension of 5, and a sweep of every rank in every dataspace names each
   dataset exactly once. `netcdf4_multidim_coordinate.nc` checks that
   netCDF-C's coordinates of two dimensions stay dimensions. The note naming a dimension left out for damage is
   checked in `damaged_dataset_header.rs` and `damaged_dimension_list.rs`.
+
+- **#2403, a NetCDF-4 object whose header, attribute storage or data
+  layout is damaged is left out and the file opens.** No sample has such
+  damage; each case is built by rewriting bytes of a committed fixture.
+  What the editor shows is what `Session` returns: the object, by its path,
+  under the variables Fieldglass can't read, with a reason naming the
+  damage. `crates/fieldglass/tests/damaged_object_left_out.rs` opens each
+  rewritten file through `Session::open`: damage to a version-1 or
+  version-2 header's framing leaves that object out and `c` keeps its
+  values, a nested group whose header or links are damaged is left out
+  with everything in it, a damaged root group still fails the file, damaged
+  dense attribute storage leaves the dataset out under both its names, and
+  seven kinds of layout that do not hold the dataset leave it out. A header
+  past the 16 MiB the reader holds of one, valid or not, leaves only that
+  object out as unsupported, and a
+  second link to a group left out is left out too. The
+  amplification bounds are in
+  `crates/fieldglass-netcdf/tests/hdf5_shared_blocks.rs`
+  (`headers_continuing_into_one_chunk_leave_all_but_the_first_out`,
+  `damaged_headers_reading_one_chunk_are_refused_past_a_cap`).
 
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension

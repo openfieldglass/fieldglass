@@ -11,6 +11,7 @@ use super::filter::FilterPipeline;
 use super::layout::{self, DataLayout};
 use super::object_header::ObjectHeader;
 use super::shared::{self, SharedReads};
+use super::values;
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::LeftOutCause;
 use fieldglass_core::bytes::ByteSource;
@@ -67,6 +68,12 @@ pub(crate) fn describe_with_header<S: ByteSource + ?Sized>(
 /// those two messages, which the listing tells from damage to the header
 /// itself (#2331): a [`FieldglassError::Parse`] is damage to one of them,
 /// and leaves the one dataset out.
+///
+/// The data layout is checked here too (#2403): a dataset with none, one
+/// whose layout message does not parse, or one whose layout cannot hold the
+/// dataset ([`values::check_layout`]) is damage, as libhdf5 refuses to open
+/// the first three. A layout this build does not read, such as a virtual
+/// dataset's, is not refused here: a read of the dataset refuses it.
 pub(crate) fn shape_in<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
@@ -86,6 +93,17 @@ pub(crate) fn shape_in<S: ByteSource + ?Sized>(
     // A float whose offset or precision is read past is listed, and its
     // finding made when asked (`NetcdfReader::float_findings`, #2413).
     let (datatype, _) = datatype::decode_repairing(&body(MSG_DATATYPE, "datatype")?)?;
+    // A data layout is never shared: the walker refuses one flagged so.
+    let layout = header
+        .messages
+        .iter()
+        .find(|m| m.msg_type == MSG_DATA_LAYOUT)
+        .ok_or_else(|| FieldglassError::Parse("dataset has no data layout".into()))?;
+    match layout::decode(&layout.body, probe) {
+        Ok(layout) => values::check_layout(&layout, &dataspace.dims, datatype.size as usize)?,
+        Err(e @ FieldglassError::Parse(_)) => return Err(e),
+        Err(_) => {}
+    }
     Ok(DatasetShape {
         dataspace,
         datatype,

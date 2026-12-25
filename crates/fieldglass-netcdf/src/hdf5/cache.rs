@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use super::BtreeK;
-use super::group::GroupChild;
+use super::group::Children;
 use super::object_header::{self, HeaderChunks, ObjectHeader};
 use super::values::ChunkRecord;
 use fieldglass_core::FieldglassError;
@@ -189,7 +189,7 @@ pub(crate) struct Hdf5Cache {
     btree_k: Mutex<Option<BtreeK>>,
     /// Whole-file depth-first child list — the order that defines every
     /// dataset's decode index.
-    children: Mutex<Option<Arc<Vec<GroupChild>>>>,
+    children: Mutex<Option<Arc<Children>>>,
     /// Parsed object headers by file offset, with their retained size.
     headers: Mutex<HeaderStore>,
     /// Which bytes this memo was populated against, empty before the first
@@ -255,9 +255,29 @@ impl Hdf5Cache {
         offset_size: u8,
         length_size: u8,
     ) -> Result<WalkedHeader, FieldglassError> {
-        let walk = || -> Result<WalkedHeader, FieldglassError> {
-            let (header, chunks) =
-                object_header::walk_chunks(source, offset, offset_size, length_size)?;
+        self.header_checked(source, offset, (offset_size, length_size), &mut |_, _| {
+            Ok(())
+        })
+    }
+
+    /// [`Self::header`], asking `before_read` about each chunk before a walk
+    /// reads it ([`object_header::walk_chunks_checked`]). A header served
+    /// from the memo is not walked, so is not asked about.
+    pub(crate) fn header_checked<S: ByteSource + ?Sized>(
+        &self,
+        source: &S,
+        offset: u64,
+        (offset_size, length_size): (u8, u8),
+        before_read: &mut object_header::BeforeRead<'_>,
+    ) -> Result<WalkedHeader, FieldglassError> {
+        let mut walk = || -> Result<WalkedHeader, FieldglassError> {
+            let (header, chunks) = object_header::walk_chunks_checked(
+                source,
+                offset,
+                offset_size,
+                length_size,
+                before_read,
+            )?;
             Ok((Arc::new(header), Arc::new(chunks)))
         };
         if !self.usable(source) {
@@ -302,9 +322,9 @@ impl Hdf5Cache {
         &self,
         source: &S,
         build: F,
-    ) -> Result<Arc<Vec<GroupChild>>, FieldglassError>
+    ) -> Result<Arc<Children>, FieldglassError>
     where
-        F: FnOnce() -> Result<Vec<GroupChild>, FieldglassError>,
+        F: FnOnce() -> Result<Children, FieldglassError>,
     {
         if !self.usable(source) {
             return Ok(Arc::new(build()?));
