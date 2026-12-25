@@ -1357,20 +1357,43 @@ fn dtype_name(element_type: &ElementType) -> String {
     }
 }
 
-/// A reader's left-out or undrawable array, as the wire states it (#1129).
+/// A reader's left-out or undrawable array, as the wire states it (#1129),
+/// with the issue that tracks its cause in `format`, the container it came
+/// from. With no container named, it names no issue (#2389).
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
-fn left_out_wire(l: fieldglass_core::LeftOut) -> LeftOutArray {
-    use crate::api::LeftOutCause;
+fn left_out_wire(l: fieldglass_core::LeftOut, format: Option<&SourceFormat>) -> LeftOutArray {
+    use crate::api::{CoordinateAxis, LeftOutCause};
     use fieldglass_core::LeftOutCause as Core;
     let cause = match l.cause {
         Core::UnsupportedDtype { dtype } => LeftOutCause::UnsupportedDtype { dtype },
         Core::Text => LeftOutCause::Text,
-        Core::DimensionClash { dimension } => LeftOutCause::DimensionClash { dimension },
+        Core::DimensionClash {
+            dimension,
+            length,
+            other,
+            other_length,
+            ..
+        } => LeftOutCause::DimensionClash {
+            dimension,
+            length,
+            other,
+            other_length,
+        },
         Core::Unsupported => LeftOutCause::Unsupported,
         Core::UnreadableMetadata => LeftOutCause::UnreadableMetadata,
+        Core::UnreadableDocument { document, .. } => LeftOutCause::UnreadableDocument { document },
         Core::TooFewDimensions { rank } => LeftOutCause::TooFewDimensions { rank },
         Core::Coordinate => LeftOutCause::Coordinate,
         Core::UnsupportedCodec { codec } => LeftOutCause::UnsupportedCodec { codec },
+        Core::Imagery { kind, .. } => LeftOutCause::Imagery { kind },
+        Core::GridCoordinate { axis, of, .. } => LeftOutCause::GridCoordinate {
+            axis: match axis {
+                fieldglass_core::cf::AxisKind::Latitude => CoordinateAxis::Latitude,
+                fieldglass_core::cf::AxisKind::Longitude => CoordinateAxis::Longitude,
+            },
+            of,
+        },
+        Core::RectilinearChunks => LeftOutCause::RectilinearChunks,
         // Required because core's enum is `#[non_exhaustive]` (#2055). With
         // the workspace's `=` pins this arm should never run: the guard is
         // `left_out_wire_tests`, which fails for any core code with no arm
@@ -1381,6 +1404,7 @@ fn left_out_wire(l: fieldglass_core::LeftOut) -> LeftOutArray {
     LeftOutArray {
         name: l.name,
         reason: l.reason,
+        tracking_issue: format.and_then(|format| cause.tracking_issue(format)),
         cause,
     }
 }
@@ -1402,11 +1426,14 @@ mod left_out_wire_tests {
         let mut seen = std::collections::BTreeSet::new();
         for cause in LeftOutCause::one_of_each() {
             let core = serde_json::to_value(&cause).expect("core code serializes");
-            let wire = left_out_wire(LeftOut {
-                name: "group/t2m".to_string(),
-                reason: "the reader's words".to_string(),
-                cause,
-            });
+            let wire = left_out_wire(
+                LeftOut {
+                    name: "group/t2m".to_string(),
+                    reason: "the reader's words".to_string(),
+                    cause,
+                },
+                None,
+            );
             assert_eq!(wire.name, "group/t2m");
             assert_eq!(wire.reason, "the reader's words");
             let wire_cause = serde_json::to_value(&wire.cause).expect("wire code serializes");
@@ -1415,6 +1442,51 @@ mod left_out_wire_tests {
             assert!(
                 seen.insert(code.to_string()),
                 "two core codes share `{code}`"
+            );
+        }
+    }
+
+    /// A cause an open issue tracks carries its number across the wire, in
+    /// the container the issue is about, and every other cause none (#2389):
+    /// LERC in a TIFF is #1983, a rectilinear Zarr chunk grid #2074. A Zarr
+    /// codec or HDF5 filter called LERC is no TIFF compression, and a list
+    /// with no container named names no issue.
+    #[test]
+    fn a_tracked_cause_carries_its_issue() {
+        use crate::api::SourceFormat;
+        let issue = |cause: LeftOutCause, format: Option<&SourceFormat>| {
+            left_out_wire(
+                LeftOut {
+                    name: "t".to_string(),
+                    reason: "why".to_string(),
+                    cause,
+                },
+                format,
+            )
+            .tracking_issue
+        };
+        let codec = |name: &str| LeftOutCause::UnsupportedCodec {
+            codec: name.to_string(),
+        };
+        let tiff = Some(&SourceFormat::GeoTiff);
+        let zarr = Some(&SourceFormat::Zarr);
+        assert_eq!(issue(codec("LERC"), tiff), Some(1983));
+        assert_eq!(issue(codec("lerc"), tiff), Some(1983), "in any case");
+        assert_eq!(issue(codec("LERC"), zarr), None, "only in a TIFF");
+        assert_eq!(issue(codec("LERC"), Some(&SourceFormat::NetCdf)), None);
+        assert_eq!(issue(codec("LERC"), None), None, "no container, no issue");
+        assert_eq!(issue(codec("LZMA"), tiff), None);
+        assert_eq!(issue(LeftOutCause::RectilinearChunks, zarr), Some(2074));
+        assert_eq!(issue(LeftOutCause::RectilinearChunks, tiff), None);
+        for format in [tiff, zarr, Some(&SourceFormat::NetCdf)] {
+            let tracked = LeftOutCause::one_of_each()
+                .into_iter()
+                .filter(|cause| issue(cause.clone(), format).is_some())
+                .count();
+            let expected = usize::from(format == zarr);
+            assert_eq!(
+                tracked, expected,
+                "of one_of_each, only rectilinear_chunks in Zarr"
             );
         }
     }
@@ -1467,9 +1539,12 @@ mod left_out_wire_tests {
 ///
 /// Never canceled: a cancel flag in force is not read, so the listing is
 /// always whole (#2337).
+///
+/// A variable's [`Unreadable::tracking_issue`] is `None` here, as the
+/// container is not known; a [`Session`]'s list names it (#2389).
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn variables_of(source: &dyn ArraySource) -> Vec<VariableInfo> {
-    listing(source, &mut |_, _, _| None)
+    listing(source, None, &mut |_, _, _| None)
 }
 
 /// [`variables_of`], with each variable's
@@ -1485,10 +1560,13 @@ pub fn variables_of(source: &dyn ArraySource) -> Vec<VariableInfo> {
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn listing(
     source: &dyn ArraySource,
+    format: Option<&SourceFormat>,
     not_written: &mut dyn FnMut(&RenderableArray, usize, usize) -> Option<String>,
 ) -> Vec<VariableInfo> {
     let uncanceled = fieldglass_core::cancel::CancelFlag::new();
-    fieldglass_core::cancel::scope(&uncanceled, || uncanceled_listing(source, not_written))
+    fieldglass_core::cancel::scope(&uncanceled, || {
+        uncanceled_listing(source, format, not_written)
+    })
 }
 
 /// [`listing`], which runs it outside any cancel flag. Every read below
@@ -1498,6 +1576,7 @@ fn listing(
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn uncanceled_listing(
     source: &dyn ArraySource,
+    format: Option<&SourceFormat>,
     not_written: &mut dyn FnMut(&RenderableArray, usize, usize) -> Option<String>,
 ) -> Vec<VariableInfo> {
     // Asked once for the whole listing: a Zarr store answers it by building
@@ -1518,13 +1597,14 @@ fn uncanceled_listing(
             let coordinates_not_written = not_written(&v, default_y, default_x);
             // A read of it fails in this build, and says why (#1136). Listed
             // all the same, so no index moves with the build's codecs.
-            let unreadable = undecodable
-                .iter()
-                .find(|u| u.name == v.name)
-                .map(|u| Unreadable {
-                    reason: u.reason.clone(),
-                    cause: left_out_wire(u.clone()).cause,
-                });
+            let unreadable = undecodable.iter().find(|u| u.name == v.name).map(|u| {
+                let wire = left_out_wire(u.clone(), format);
+                Unreadable {
+                    reason: wire.reason,
+                    cause: wire.cause,
+                    tracking_issue: wire.tracking_issue,
+                }
+            });
             VariableInfo {
                 // Position in *this* list, not anything the reader numbers by: a
                 // host should never have to know that a reader counts every array
@@ -1971,31 +2051,56 @@ fn single_value(source: &dyn ArraySource, name: &str) -> Result<Option<f64>, Err
 /// `fieldglass-napi` reads NetCDF through its own reader and view, so without
 /// this its list would be a second derivation of one answer, and the two hosts
 /// could disagree about which arrays a file leaves out.
+///
+/// Each one's [`LeftOutArray::tracking_issue`] is `None` here, as the
+/// container is not known; a [`Session`]'s list names it (#2389).
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn left_out_of(source: &dyn ArraySource) -> Vec<LeftOutArray> {
-    source.left_out().into_iter().map(left_out_wire).collect()
+    left_out_in(source, None)
+}
+
+/// [`left_out_of`], with the issues that track each cause in `format`.
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+fn left_out_in(source: &dyn ArraySource, format: Option<&SourceFormat>) -> Vec<LeftOutArray> {
+    source
+        .left_out()
+        .into_iter()
+        .map(|l| left_out_wire(l, format))
+        .collect()
 }
 
 /// The arrays `source` reads that no map can be drawn from — the
 /// implementation behind [`Session::undrawable`], for the host
 /// [`left_out_of`] serves (#1073).
+///
+/// No undrawable cause has a tracking issue, so this is what a [`Session`]
+/// lists too.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn undrawable_of(source: &dyn ArraySource) -> Vec<LeftOutArray> {
     fieldglass_core::cf::undrawable_arrays(source.group())
         .into_iter()
-        .map(left_out_wire)
+        .map(|l| left_out_wire(l, None))
         .collect()
 }
 
 /// The arrays `source` lists that a read cannot decode — the implementation
 /// behind [`Session::undecodable`], for the host [`left_out_of`] serves
 /// (#1855).
+///
+/// Each one's [`LeftOutArray::tracking_issue`] is `None` here, as the
+/// container is not known; a [`Session`]'s list names it (#2389).
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn undecodable_of(source: &dyn ArraySource) -> Vec<LeftOutArray> {
+    undecodable_in(source, None)
+}
+
+/// [`undecodable_of`], with the issues that track each cause in `format`.
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+fn undecodable_in(source: &dyn ArraySource, format: Option<&SourceFormat>) -> Vec<LeftOutArray> {
     source
         .undecodable()
         .into_iter()
-        .map(left_out_wire)
+        .map(|l| left_out_wire(l, format))
         .collect()
 }
 
@@ -4549,7 +4654,7 @@ impl Session {
             #[cfg(feature = "grib2")]
             Reader::Grib2(_) => Vec::new(),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
-            Reader::Arrays(a) => left_out_of(a.source.as_ref()),
+            Reader::Arrays(a) => left_out_in(a.source.as_ref(), Some(&a.format)),
             #[cfg(feature = "bufr")]
             Reader::Bufr(_) => Vec::new(),
         }
@@ -4623,7 +4728,7 @@ impl Session {
             #[cfg(feature = "grib2")]
             Reader::Grib2(_) => Vec::new(),
             #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
-            Reader::Arrays(a) => undecodable_of(a.source.as_ref()),
+            Reader::Arrays(a) => undecodable_in(a.source.as_ref(), Some(&a.format)),
             #[cfg(feature = "bufr")]
             Reader::Bufr(_) => Vec::new(),
         }
@@ -4699,12 +4804,12 @@ impl Session {
             #[cfg(feature = "zarr")]
             Reader::Arrays(a) => {
                 let mut asked = HashMap::new();
-                listing(a.source.as_ref(), &mut |v, y, x| {
+                listing(a.source.as_ref(), Some(&a.format), &mut |v, y, x| {
                     a.coordinates_not_written(v, [y, x], &mut asked)
                 })
             }
             #[cfg(all(any(feature = "netcdf", feature = "geotiff"), not(feature = "zarr")))]
-            Reader::Arrays(a) => variables_of(a.source.as_ref()),
+            Reader::Arrays(a) => listing(a.source.as_ref(), Some(&a.format), &mut |_, _, _| None),
             #[cfg(feature = "bufr")]
             Reader::Bufr(_) => Vec::new(),
         }

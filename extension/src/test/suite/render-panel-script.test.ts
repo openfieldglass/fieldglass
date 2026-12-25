@@ -380,12 +380,18 @@ suite("The render panel's own script", function () {
       assert.strictEqual(opened.type, "gridReady", `${opened.error ?? ""}`);
       const state = await panel.drive([]);
       assert.strictEqual(state.sliceVariable, "field");
-      const marked = "packed (can't be read in this build: scaleoffset)";
+      // The picker names the filter and says it isn't read (#2389).
+      const marked = "packed (scaleoffset, not read)";
       assert.ok(state.sliceVariables?.includes(marked), `listed: ${JSON.stringify(state.sliceVariables)}`);
       assert.strictEqual(state.sliceVariablesDisabled?.length, 1, JSON.stringify(state.sliceVariablesDisabled));
       const [text, tooltip] = (state.sliceVariablesDisabled?.[0] ?? "").split(" | ");
       assert.strictEqual(text, marked, "only packed is grayed out");
       assert.match(tooltip ?? "", /HDF5 filter id 6/, "its tooltip is the read's refusal");
+      assert.ok(
+        (tooltip ?? "").startsWith('Stored with the "scaleoffset" filter, which Fieldglass doesn\'t read.'),
+        `its tooltip leads with the plain reason: ${tooltip}`,
+      );
+      assert.ok(!/\byet\b|in this build/.test(`${text} ${tooltip}`), "and says what is true now");
     } finally {
       done();
     }

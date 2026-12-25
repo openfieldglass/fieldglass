@@ -74,7 +74,7 @@ suite("GRIB1 spectral editor opens", () => {
           "the spectral message can be drawn from the list (#1055)",
         );
         assert.ok(
-          !html.includes("Render not available") && !html.includes('class="inv-reason"'),
+          !html.includes('class="render-na"') && !html.includes('class="inv-reason"'),
           "spectral message is not marked unrenderable",
         );
       } finally {
@@ -131,7 +131,7 @@ suite("GRIB2 spectral editor opens", () => {
           "the spectral message can be drawn from the list (#1055)",
         );
         assert.ok(
-          !html.includes("Render not available") && !html.includes('class="inv-reason"'),
+          !html.includes('class="render-na"') && !html.includes('class="inv-reason"'),
           "spectral message is not marked unrenderable",
         );
       } finally {
@@ -184,7 +184,7 @@ suite("GRIB2 HEALPix editor opens", () => {
         "a HEALPix message can be drawn from the list (#443 resamples it, #1055)",
       );
       assert.ok(
-        !html.includes("Render not available") && !html.includes('class="inv-reason"'),
+        !html.includes('class="render-na"') && !html.includes('class="inv-reason"'),
         "a HEALPix message is not marked unrenderable",
       );
       // #416: a grid-less message has no Ni×Nj, but it does state its size.

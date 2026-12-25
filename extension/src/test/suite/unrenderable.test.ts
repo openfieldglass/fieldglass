@@ -75,7 +75,7 @@ const CASES: Case[] = [
     name: "Bi-Fourier coefficients",
     bytes: () => grib2("bifourier_ellipse_ieee32.grib2"),
     placement: "no_raster",
-    reason: /^Bi-Fourier synthesis isn't supported, so these coefficients can't be drawn\.$/,
+    reason: /^Holds bi-Fourier coefficients, which Fieldglass doesn't draw\.$/,
   },
   {
     name: "a GRIB2 grid template this build does not model (3.4)",
@@ -85,7 +85,7 @@ const CASES: Case[] = [
       return b;
     },
     placement: "unsupported",
-    reason: /^grid template 3\.4 isn't supported yet\.$/,
+    reason: /^Uses grid template 3\.4, which Fieldglass doesn't draw\.$/,
   },
   {
     name: "a template this build does not model that states no points",
@@ -97,7 +97,7 @@ const CASES: Case[] = [
       return b;
     },
     placement: "no_raster",
-    reason: /^grid template 3\.4 isn't supported yet\.$/,
+    reason: /^Uses grid template 3\.4, which Fieldglass doesn't draw\.$/,
   },
   {
     name: "a GRIB1 data representation type this build does not model (90)",
@@ -109,7 +109,7 @@ const CASES: Case[] = [
       return b;
     },
     placement: "unsupported",
-    reason: /^grid type 90 isn't supported yet\.$/,
+    reason: /^Uses grid type 90, which Fieldglass doesn't draw\.$/,
   },
   {
     name: "a grid that declares no columns",
@@ -119,32 +119,32 @@ const CASES: Case[] = [
       return b;
     },
     placement: "no_raster",
-    reason: /^the grid declares no columns or rows\.$/,
+    reason: /^The grid has 0 columns, so there is nothing to draw\.$/,
   },
   {
     name: "a GRIB1 message that states no grid (255)",
     bytes: () => grib1Naming(255),
     placement: "no_raster",
-    reason: /^the message states no grid\.$/,
+    reason: /^The message has no grid description, so there is no map to draw\.$/,
   },
   {
     name: "a GRIB1 message naming a predefined grid this build lacks",
     bytes: () => grib1Naming(7),
     placement: "predefined_unresolved",
-    reason: /^the message names a predefined grid that Fieldglass doesn't have\.$/,
+    reason: /^Uses predefined grid 7, which Fieldglass has no definition for\.$/,
   },
   {
     name: "an unstructured grid whose positions are in another file (3.101, #1985)",
     bytes: () => grib2("icon_d2_t_2m.grib2"),
     placement: "grid_unresolved",
-    reason: /^the cell positions of grid 47 \(ICON-D2\) are in its CLAT and CLON files, which aren't open\. Run Fieldglass: Choose Grid File… to choose them, or the grid's NetCDF file, which holds them too\.$/,
+    reason: /^Its grid positions are in separate CLAT and CLON files\.$/,
     button: /<button type="button" class="choose-grid">/,
   },
   {
     name: "DWD's edge midpoints, whose positions are its ELAT and ELON (#2258)",
     bytes: onEdges,
     placement: "grid_unresolved",
-    reason: /^the positions of the edges of grid 47 \(ICON-D2\) are in its ELAT and ELON files, which aren't open\. Run Fieldglass: Choose Grid File… to choose them\.$/,
+    reason: /^Its grid positions are in separate ELAT and ELON files\.$/,
     button: /<button type="button" class="choose-grid">/,
     page: {
       says: /^A field in this file is on the edges of grid 47 \(ICON-D2\), whose positions are in two other files, its ELAT and ELON\. DWD publishes them at https:\S+ and https:\S+\.$/,
@@ -155,7 +155,7 @@ const CASES: Case[] = [
     name: "another center's unstructured grid, with no DWD file names (#2256)",
     bytes: meteoSwissHeight,
     placement: "grid_unresolved",
-    reason: /^the positions of grid 2 \(ICON-CH2\) are in other files, which aren't open: its latitudes and longitudes \(GRIB2 parameters 0\/191\/1 and 0\/191\/2\)\. Run Fieldglass: Choose Grid File… to choose them\.$/,
+    reason: /^Its grid positions are in separate latitude and longitude files\.$/,
     button: /<button type="button" class="choose-grid">/,
     page: {
       says: /^A field in this file is on grid 2 \(ICON-CH2\), whose positions are in other files, its latitudes and longitudes \(GRIB2 parameters 0\/191\/1 and 0\/191\/2\)\.$/,
@@ -164,10 +164,15 @@ const CASES: Case[] = [
   },
 ];
 
-/** The note in the message's row, as text. */
-function noteIn(html: string): string {
-  const raw = /<div class="render-na">([^<]*)<\/div>/.exec(html)?.[1] ?? "";
-  return raw.replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+/** The note in the message's row, as text: its marker, and the reason after
+ *  it (#2389). */
+function noteIn(html: string): { marker: string; reason: string } {
+  const cell = /<div class="render-na">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
+  const read = (raw: string) => raw.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+  return {
+    marker: read(/<span class="not-drawn"[^>]*>([^<]*)<\/span>/.exec(cell)?.[1] ?? ""),
+    reason: read(/<span class="reason-text">([^<]*)<\/span>/.exec(cell)?.[1] ?? ""),
+  };
 }
 
 suite("an unrenderable message names its reason (#1465)", () => {
@@ -178,11 +183,14 @@ suite("an unrenderable message names its reason (#1465)", () => {
       fs.writeFileSync(file, c.bytes());
       const editor = await openEditor(await provider(), file);
       try {
-        const note = noteIn(editor.html());
-        assert.ok(note.startsWith("Render not available: "), `the table says: ${note}`);
-        assert.ok(!/dimensions unknown/.test(note), `no stale wording: ${note}`);
-        const reason = note.slice("Render not available: ".length);
-        assert.match(reason, c.reason, `${c.name}: ${note}`);
+        const { marker, reason } = noteIn(editor.html());
+        // Marked apart from its reason, which no longer opens with a prefix
+        // of its own (#2389).
+        assert.strictEqual(marker, "Not drawn", `the table marks the row: ${editor.html().slice(0, 0)}${marker}`);
+        assert.ok(!/dimensions unknown|Render not available|yet\b/.test(reason), `no stale wording: ${reason}`);
+        assert.match(reason, c.reason, `${c.name}: ${reason}`);
+        // The reason column has a visible header (#2389).
+        assert.match(editor.html(), /<th class="render-cell">Why it can't be drawn<\/th>/);
         const buttons = editor.html().match(/<button[^>]*>/g) ?? [];
         if (c.page) {
           const html = editor.html();

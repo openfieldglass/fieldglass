@@ -451,6 +451,7 @@ export function bufrPageHtml(webview: vscode.Webview, data: BufrPageData): strin
     nav#messages details { margin: 0 0 0.35em; }
     nav#messages summary { cursor: pointer; }
     .refusal { color: var(--vscode-errorForeground); margin: 0.2em 0 0.4em 1em; }
+    .refusal-detail { color: var(--vscode-descriptionForeground); margin: 0 0 0.4em 1em; font-size: 0.9em; }
     .note { opacity: 0.8; margin: 0.2em 0 0.4em 1em; }
     .subsets { display: flex; flex-wrap: wrap; gap: 0.25em; margin: 0.25em 0 0.25em 1em; }
     .pager-row { display: flex; flex-basis: 100%; align-items: center; gap: 0.5em; margin: 0.25em 0; }

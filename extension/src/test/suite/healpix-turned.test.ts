@@ -156,7 +156,16 @@ suite("A HEALPix grid drawn turned says so (#2103)", function () {
         const row = rows[i];
         assert.strictEqual(row.button, null, `message ${i} offers no render`);
         assert.ok(row.reason, `message ${i} says why`);
-        assert.match(row.reason, names, `message ${i}`);
+        // The row says why plainly, and its Details keep the reader's words
+        // for a bug report (#2389).
+        assert.match(
+          row.reason,
+          /^(The grid description is damaged, so Fieldglass can't tell where its points go|Its grid is laid out in a way Fieldglass doesn't draw)\.$/,
+          `message ${i}`,
+        );
+        assert.strictEqual(row.notDrawn?.text, "Not drawn", `message ${i} is marked`);
+        const said = row.details.find(([k]) => k === "Reason")?.[1] ?? "";
+        assert.match(said, names, `message ${i}`);
         assert.ok(!row.reason.includes("declares no points"), row.reason);
       });
       assert.strictEqual(rows[5].reason, null, "the standard grid is drawn");
@@ -202,7 +211,17 @@ suite("A HEALPix grid drawn turned says so (#2103)", function () {
       assert.strictEqual(rows.length, 4);
       reasons.forEach((why, i) => {
         assert.strictEqual(rows[i].button, null, `message ${i} offers no render`);
-        assert.ok(rows[i].reason?.includes(why), `message ${i}: ${rows[i].reason}`);
+        // Damaged (`refused`) and laid out another way (`unsupported`) read
+        // apart, and Rust's words are the row's Details (#2389).
+        assert.strictEqual(
+          rows[i].reason,
+          i < 2
+            ? "The grid description is damaged, so Fieldglass can't tell where its points go."
+            : "Its grid is laid out in a way Fieldglass doesn't draw.",
+          `message ${i}`,
+        );
+        const said = rows[i].details.find(([k]) => k === "Reason")?.[1] ?? "";
+        assert.ok(said.includes(why), `message ${i}: ${said}`);
         assert.ok(!rows[i].reason?.includes("declares no points"), `message ${i}`);
         assert.ok(!rows[i].current, `message ${i} is not the one drawn`);
       });

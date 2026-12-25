@@ -32084,28 +32084,32 @@
             "code": "coordinate"
           },
           "name": "lat",
-          "reason": "a coordinate: the values along the \"lat\" axis"
+          "reason": "a coordinate: the values along the \"lat\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "lev",
-          "reason": "a coordinate: the values along the \"lev\" axis"
+          "reason": "a coordinate: the values along the \"lev\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "lon",
-          "reason": "a coordinate: the values along the \"lon\" axis"
+          "reason": "a coordinate: the values along the \"lon\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "time",
-          "reason": "a coordinate: the values along the \"time\" axis"
+          "reason": "a coordinate: the values along the \"time\" axis",
+          "trackingIssue": null
         }
       ]
     },
@@ -33341,28 +33345,32 @@
             "code": "coordinate"
           },
           "name": "lat",
-          "reason": "a coordinate: the values along the \"lat\" axis"
+          "reason": "a coordinate: the values along the \"lat\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "lon",
-          "reason": "a coordinate: the values along the \"lon\" axis"
+          "reason": "a coordinate: the values along the \"lon\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "time",
-          "reason": "a coordinate: the values along the \"time\" axis"
+          "reason": "a coordinate: the values along the \"time\" axis",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "zlev",
-          "reason": "a coordinate: the values along the \"zlev\" axis"
+          "reason": "a coordinate: the values along the \"zlev\" axis",
+          "trackingIssue": null
         }
       ]
     },
@@ -53426,7 +53434,8 @@
             "dtype": "compound"
           },
           "name": "station_info",
-          "reason": "unsupported: HDF5 datatype class 6 (compound)"
+          "reason": "unsupported: HDF5 datatype class 6 (compound)",
+          "trackingIssue": null
         },
         {
           "cause": {
@@ -53434,7 +53443,8 @@
             "dtype": "variable-length"
           },
           "name": "visits",
-          "reason": "unsupported: HDF5 datatype class 9 (variable-length)"
+          "reason": "unsupported: HDF5 datatype class 9 (variable-length)",
+          "trackingIssue": null
         }
       ]
     },
@@ -53483,14 +53493,16 @@
             "rank": 1
           },
           "name": "temperature",
-          "reason": "has 1 dimension(s), and a map needs two"
+          "reason": "has 1 dimension(s), and a map needs two",
+          "trackingIssue": null
         },
         {
           "cause": {
             "code": "coordinate"
           },
           "name": "time",
-          "reason": "a coordinate: the values along the \"time\" axis"
+          "reason": "a coordinate: the values along the \"time\" axis",
+          "trackingIssue": null
         }
       ]
     },
@@ -54116,6 +54128,208 @@
         "name": null
       },
       "expect": []
+    },
+    {
+      "id": "zarr/left_out_v3/left_out",
+      "fixture": "fieldglass-zarr/tests/fixtures/zips/left_out_v3.zarr.zip",
+      "op": "leftOut",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "cause": {
+            "code": "unreadable_document",
+            "document": "zarr.json"
+          },
+          "name": "broken",
+          "reason": "its zarr.json is not JSON (EOF while parsing a value at line 1 column 32), so the node and anything under it were not read",
+          "trackingIssue": null
+        },
+        {
+          "cause": {
+            "code": "rectilinear_chunks"
+          },
+          "name": "ragged",
+          "reason": "unsupported: Zarr v3 chunk grid \"rectilinear\" is not read (only `regular` is)",
+          "trackingIssue": 2074
+        }
+      ]
+    },
+    {
+      "id": "geotiff_imagery/variables",
+      "fixture": "fieldglass-geotiff/tests/fixtures/rgb_jpeg_ycbcr.tif",
+      "op": "variables",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "attributesNotRead": null,
+          "cellMethods": null,
+          "coordinatesNotWritten": null,
+          "defaultXDim": 2,
+          "defaultYDim": 1,
+          "detectedTimeDim": null,
+          "detectedXDim": null,
+          "detectedYDim": null,
+          "dims": [
+            {
+              "length": 3,
+              "name": "band"
+            },
+            {
+              "length": 48,
+              "name": "y"
+            },
+            {
+              "length": 64,
+              "name": "x"
+            }
+          ],
+          "dtype": "ubyte",
+          "index": 0,
+          "longName": null,
+          "name": "band_data",
+          "notPlaced": null,
+          "placedByName": null,
+          "standardName": null,
+          "units": null,
+          "unreadable": {
+            "cause": {
+              "code": "imagery",
+              "kind": "YCbCr"
+            },
+            "reason": "unsupported: TIFF: this is an image, not a data field (YCbCr color); its pixels aren't decoded (at message 0, byte 8)",
+            "trackingIssue": null
+          },
+          "validRange": null,
+          "wholeNumbers": true
+        }
+      ]
+    },
+    {
+      "id": "curvilinear/undrawable",
+      "fixture": "fieldglass-netcdf/tests/fixtures/mirs_swath_n21.nc",
+      "op": "undrawable",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "cause": {
+            "axis": "latitude",
+            "code": "grid_coordinate",
+            "of": "RR"
+          },
+          "name": "Latitude",
+          "reason": "a coordinate: the latitude or longitude of another array's grid",
+          "trackingIssue": null
+        },
+        {
+          "cause": {
+            "axis": "longitude",
+            "code": "grid_coordinate",
+            "of": "RR"
+          },
+          "name": "Longitude",
+          "reason": "a coordinate: the latitude or longitude of another array's grid",
+          "trackingIssue": null
+        }
+      ]
     },
     {
       "id": "unsupported_type/dimensions",
@@ -59814,7 +60028,8 @@
               "code": "unsupported_codec",
               "codec": "BZIP2"
             },
-            "reason": "unsupported: HDF5 filter id 307 is not supported (only deflate, shuffle, fletcher32, zstd, and szip are decoded)"
+            "reason": "unsupported: HDF5 filter id 307 is not supported (only deflate, shuffle, fletcher32, zstd, and szip are decoded)",
+            "trackingIssue": null
           },
           "validRange": null,
           "wholeNumbers": false
@@ -71037,7 +71252,7 @@
             "descriptor": null,
             "error": {
               "code": "decode",
-              "detail": "parse error: section 0 states a length of 4525 bytes, and the source ends 16 bytes after the message starts",
+              "detail": "parse error: section 0 says it is 4525 bytes long, but only 16 bytes of it are in the file",
               "location": {
                 "byteOffset": 0,
                 "fieldInMessage": null,

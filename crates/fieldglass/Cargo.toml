@@ -534,6 +534,10 @@ name = "view_spec"
 required-features = ["view"]
 
 [[test]]
+name = "virtual_dataset"
+required-features = ["netcdf"]
+
+[[test]]
 name = "wmo_bulletin_heading"
 required-features = ["bufr"]
 

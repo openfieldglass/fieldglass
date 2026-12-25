@@ -6,7 +6,7 @@
 // full size. These tests call the HTML builder with attribute values made
 // here, so they cover every place the page writes one: the Global attributes
 // table, a variable's attributes (the first three and the "+N more" ones) and
-// the reason in Variables not decoded.
+// the reason in Not drawn.
 
 import * as assert from "assert";
 
