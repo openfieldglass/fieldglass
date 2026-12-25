@@ -480,17 +480,274 @@ fn a_tiff_refused_at_its_first_ifd_is_a_fatal_chain_finding() {
     let mut at_the_offset = ErrorLocation::default();
     at_the_offset.byte_offset = Some(4);
     assert_eq!(*refused.location(), at_the_offset);
-    assert!(
-        refused
-            .message()
-            .contains("the first IFD starts past the end"),
-        "{err}"
+    // The reader's words alone (#2408): the error's own text says
+    // `parse error: TIFF: ` before them and the place after them.
+    assert_eq!(
+        refused.message(),
+        format!("the first IFD starts past the end of the {past_end}-byte file")
     );
     let place = format!(" (at {})", refused.location());
-    assert_eq!(err.message(), format!("{}{place}", refused.message()));
+    assert_eq!(
+        err.message(),
+        format!("parse error: TIFF: {}{place}", refused.message())
+    );
     assert!(
         !refused.message().contains(" (at "),
         "{}",
         refused.message()
     );
+}
+
+/// `bytes` opened by a session, which refuses them as damaged.
+fn refusal(bytes: Vec<u8>) -> fieldglass::Error {
+    let err = Session::open(bytes).expect_err("refused");
+    assert_eq!(err.code(), "decode", "{err}");
+    err
+}
+
+/// A refused finding's message is the reader's words and nothing else: no
+/// `parse error: ` its error's text opens with, no format named before them
+/// (`TIFF: `), and no place its location already carries (#2408). The
+/// thrown error keeps its text, its place after it in parentheses.
+#[test]
+fn a_refused_findings_message_is_the_readers_words_alone() {
+    // GRIB2: a message whose last octet is not the `7777`'s.
+    let mut grib2 = GRIB2.to_vec();
+    let last = grib2.len() - 1;
+    grib2[last] = b'8';
+    let err = refusal(grib2);
+    let refused = Finding::refused(&err).expect("a rule");
+    assert_eq!(refused.rule(), "grib2.message.end-marker");
+    assert_eq!(
+        refused.message(),
+        "the message is missing its trailing 7777 marker"
+    );
+    assert_eq!(refused.location().message_index, Some(0));
+    assert_eq!(
+        err.message(),
+        format!(
+            "parse error: the message is missing its trailing 7777 marker (at {})",
+            refused.location()
+        )
+    );
+
+    // GeoTIFF: a header whose first IFD offset is 0.
+    let mut tiff = CLEAN_TIFF.to_vec();
+    tiff[4..8].copy_from_slice(&[0; 4]);
+    let err = refusal(tiff);
+    let refused = Finding::refused(&err).expect("a rule");
+    assert_eq!(refused.rule(), "tiff.ifd.chain");
+    assert_eq!(
+        refused.message(),
+        "the header's first IFD offset is 0, so the file holds no image"
+    );
+    assert_eq!(
+        err.message(),
+        format!(
+            "parse error: TIFF: the header's first IFD offset is 0, so the file holds no \
+             image (at {})",
+            refused.location()
+        )
+    );
+
+    // The same error after it crosses the wire, with no cause, gives the
+    // same finding.
+    let crossed: fieldglass::Error =
+        serde_json::from_value(serde_json::to_value(&err).expect("serializes")).expect("reads");
+    assert!(std::error::Error::source(&crossed).is_none());
+    assert!(std::error::Error::source(&err).is_some());
+    assert_eq!(Finding::refused(&crossed), Some(refused));
+
+    // NetCDF cites no rule when it refuses, so its refusal is no finding.
+    let mut netcdf = NETCDF.to_vec();
+    netcdf.truncate(64);
+    let err = refusal(netcdf);
+    assert_eq!(Finding::refused(&err), None, "{err}");
+}
+
+/// GRIB1 cites no rule when it refuses, so its refusal is no finding
+/// (#2408).
+#[cfg(feature = "grib1")]
+#[test]
+fn a_grib1_refusal_is_no_finding() {
+    let mut grib1 =
+        include_bytes!("../../fieldglass-grib1/tests/fixtures/cmc_wind_300_2010052400_p012.grib")
+            .to_vec();
+    let last = grib1.len() - 1;
+    grib1[last] = b'8';
+    let err = refusal(grib1);
+    assert_eq!(Finding::refused(&err), None, "{err}");
+}
+
+/// BUFR cites no rule when it refuses, so its refusal is no finding
+/// (#2408).
+#[cfg(feature = "bufr")]
+#[test]
+fn a_bufr_refusal_is_no_finding() {
+    // Section 0 stating a message of 8 octets, too few for its sections. A
+    // session lists the message, and refuses it when it is read.
+    let session = Session::open(b"BUFR\x00\x00\x08\x04".to_vec()).expect("opens");
+    let err = session.report(0, 0).expect_err("refused");
+    assert_eq!(err.code(), "decode", "{err}");
+    assert_eq!(Finding::refused(&err), None, "{err}");
+}
+
+/// Every finding the committed fixtures give, through the paths a host
+/// takes: `validate_grib2` over each GRIB2 fixture the validator's tests
+/// read, and `Session::findings` over the GeoTIFF and Zarr ones.
+fn every_committed_finding() -> Vec<(String, Finding)> {
+    let mut out = Vec::new();
+    for dir in [
+        "../fieldglass-grib2/tests/validator_fixtures",
+        "../fieldglass-grib2/tests/fixtures",
+        "tests/fixtures",
+    ] {
+        let mut paths: Vec<_> = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("{dir}: {e}"))
+            .map(|e| e.expect("entry").path())
+            .filter(|p| p.extension().is_some_and(|x| x == "grib2" || x == "grb2"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let name = path.display().to_string();
+            let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            for f in fieldglass::validate_grib2(bytes).expect("in memory") {
+                out.push((name.clone(), f));
+            }
+        }
+    }
+    // A Lambert conformal message of shape of the earth 1, a sphere of a
+    // stated radius, that codes the radius as missing: repaired.
+    let mut earth =
+        include_bytes!("../../fieldglass-grib2/tests/fixtures/eta_lambert_msg0.grib2").to_vec();
+    let mut at = 16;
+    while earth[at + 4] != 3 {
+        at += u32::from_be_bytes(earth[at..at + 4].try_into().expect("4 bytes")) as usize;
+    }
+    earth[at + 14] = 1;
+    earth[at + 15..at + 20].fill(0xFF);
+    for f in fieldglass::validate_grib2(earth).expect("in memory") {
+        out.push(("radius missing".into(), f));
+    }
+    // A single strip whose byte count runs past the file: computed.
+    let mut counted = past_end_entries(0);
+    counted[56..60].copy_from_slice(&1000u32.to_le_bytes());
+    let mut tiffs: Vec<(String, Vec<u8>)> = vec![
+        ("past_end_entries".into(), past_end_entries(2)),
+        ("byte count past the end".into(), counted),
+        ("predictor_ignored".into(), PREDICTOR_IGNORED.to_vec()),
+        ("fill_order".into(), FILL_ORDER.to_vec()),
+    ];
+    for hand in ["nodata_casts", "nodata_fractional"] {
+        let path = format!("../fieldglass-geotiff/tests/fixtures/hand/{hand}.tif");
+        tiffs.push((hand.into(), std::fs::read(&path).expect("committed")));
+    }
+    #[cfg(feature = "zarr")]
+    for zip in ["repairs_v2", "repairs_v3"] {
+        let path = format!("../fieldglass-zarr/tests/fixtures/zips/{zip}.zarr.zip");
+        tiffs.push((zip.into(), std::fs::read(&path).expect("committed")));
+    }
+    for (name, bytes) in tiffs {
+        for f in findings(&bytes) {
+            out.push((name.clone(), f));
+        }
+    }
+    out
+}
+
+/// `found`, `expected` and `used` hold values bare, or a short phrase where
+/// no one value is: never a JSON string with its quotes, never a sentence,
+/// never empty (#2408). Each rule that sets one is listed, so a new one is
+/// held to this too.
+#[test]
+fn found_expected_and_used_are_bare() {
+    let mut setting: BTreeSet<String> = BTreeSet::new();
+    for (name, f) in every_committed_finding() {
+        for (key, value) in [
+            ("found", f.found()),
+            ("expected", f.expected()),
+            ("used", f.used()),
+        ] {
+            let Some(v) = value else { continue };
+            setting.insert(f.rule().to_string());
+            let what = format!("{name}: {} {key} {v:?}", f.rule());
+            assert!(!v.is_empty(), "{what}");
+            assert_eq!(v, v.trim(), "{what}");
+            assert!(!v.starts_with('"') && !v.ends_with('"'), "{what}");
+            assert!(!v.contains(['\n', ';']) && !v.ends_with('.'), "{what}");
+            assert!(v.split(' ').count() <= 4, "{what}");
+        }
+    }
+    // Every rule a reader sets one of the three for, as the readers stand.
+    let readers = [
+        "fieldglass.grib2.validation-budget",
+        "gdal.tiff.nodata",
+        "grib2.code-table.value",
+        "grib2.data.count",
+        "grib2.message.edition",
+        "grib2.message.end-marker",
+        "grib2.section.length",
+        "grib2.template.number",
+        "tiff.fill-order",
+        "tiff.ifd.byte-counts",
+        "tiff.predictor",
+    ];
+    let zarr: &[&str] = if cfg!(feature = "zarr") {
+        &[
+            "zarr.attributes.object",
+            "zarr.consolidated.format",
+            "zarr.key.path",
+            "zarr.metadata.node-type",
+            "zarr.metadata.zarr-format",
+            "zip.name.separator",
+        ]
+    } else {
+        &[]
+    };
+    let expected: Vec<&str> = readers.iter().chain(zarr).copied().collect();
+    let setting: Vec<&str> = setting.iter().map(String::as_str).collect();
+    assert_eq!(setting, expected, "the rules that set a value");
+}
+
+/// Whether `message` carries a lead an error's text opens with, or a format
+/// named before the reader's words, which a finding leaves out (#2408).
+fn has_an_errors_lead(message: &str) -> bool {
+    ["parse error:", "unsupported:", "TIFF:"]
+        .iter()
+        .any(|lead| message.contains(lead))
+}
+
+/// Every finding object in `value`: one with a `rule`, an `action` and a
+/// `message`.
+fn finding_messages<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
+    match value {
+        Value::Object(map) => {
+            if let (Some(_), Some(_), Some(Value::String(m))) =
+                (map.get("rule"), map.get("action"), map.get("message"))
+            {
+                out.push(m);
+            }
+            map.values().for_each(|v| finding_messages(v, out));
+        }
+        Value::Array(items) => items.iter().for_each(|v| finding_messages(v, out)),
+        _ => {}
+    }
+}
+
+/// No finding says `parse error:`, `unsupported:` or `TIFF:`: not one the
+/// conformance suite records, of every host and format, nor one the
+/// committed fixtures give here (#2408). An error's own text keeps them.
+#[test]
+fn no_finding_message_has_an_errors_lead() {
+    let suite: Value =
+        serde_json::from_str(include_str!("../conformance/suite.json")).expect("the suite");
+    let mut messages = Vec::new();
+    finding_messages(&suite, &mut messages);
+    assert!(messages.len() >= 30, "{}", messages.len());
+    for m in messages {
+        assert!(!has_an_errors_lead(m), "{m}");
+    }
+    for (name, f) in every_committed_finding() {
+        assert!(!has_an_errors_lead(f.message()), "{name}: {}", f.message());
+    }
 }

@@ -547,6 +547,24 @@ impl FieldglassError {
         }
     }
 
+    /// What a finding made from this error says (ADR-0022 decision 5,
+    /// #2408): the reader's own words, without the place a
+    /// [`Located`](Self::Located) adds, which the finding carries as its
+    /// location, and without the lead its kind puts first: the
+    /// `parse error: ` of a [`Parse`](Self::Parse) error and the
+    /// `unsupported: ` of an [`UnsupportedSection`](Self::UnsupportedSection)
+    /// one. Any other kind gives its whole text: an invalid magic's says what
+    /// was expected and what was found.
+    ///
+    /// The error's own text is unchanged: this is only the finding's.
+    #[must_use]
+    pub fn finding_message(&self) -> String {
+        match self.kind() {
+            Self::Parse(said) | Self::UnsupportedSection(said) => said.clone(),
+            other => other.to_string(),
+        }
+    }
+
     /// The location (empty if none) and the error itself, taken apart. The
     /// [`rule`](Self::rule) is not among the parts: read it first.
     #[must_use]
@@ -627,9 +645,32 @@ pub fn counted<N: std::fmt::Display + PartialEq + From<u8>>(count: N, noun: &str
 /// not a format to parse back.
 #[must_use]
 pub fn quoted(name: &str) -> String {
-    use std::fmt::Write as _;
     let mut out = String::with_capacity(name.len() + 2);
     out.push('"');
+    escape_into(&mut out, name);
+    out.push('"');
+    out
+}
+
+/// Text from a file as a finding's `found` or `used` gives it (#2408): what
+/// [`quoted`] writes between its quotes, so a control or invisible character
+/// shows as it does there, and an empty text as `an empty string`.
+///
+/// For format crates building a [`Finding`]; not advertised API.
+#[doc(hidden)]
+#[must_use]
+pub fn bare_text(text: &str) -> String {
+    if text.is_empty() {
+        return "an empty string".to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    escape_into(&mut out, text);
+    out
+}
+
+/// [`quoted`]'s escaping of `name`, without the quotes, onto `out`.
+fn escape_into(out: &mut String, name: &str) {
+    use std::fmt::Write as _;
     for (at, c) in name.chars().enumerate() {
         match c {
             // `escape_debug` escapes the grapheme-extending (combining) marks,
@@ -655,8 +696,6 @@ pub fn quoted(name: &str) -> String {
             c => out.push(c),
         }
     }
-    out.push('"');
-    out
 }
 
 /// A private-use character: the writer's own, drawn as the font draws it.
@@ -955,21 +994,29 @@ impl Finding {
         self
     }
 
-    /// This finding, with the value the file has.
+    /// This finding, with the value the file has, bare: a string without
+    /// its quotes, with a control or invisible character escaped as
+    /// [`quoted`] escapes it, a number in digits and its unit when it has
+    /// one. A short
+    /// phrase for what is there (`a list`, `missing`) only where no one
+    /// value is (#2408).
     #[must_use]
     pub fn with_found(mut self, found: impl Into<String>) -> Self {
         self.found = Some(found.into());
         self
     }
 
-    /// This finding, with what the rule allows.
+    /// This finding, with what the rule allows, bare as
+    /// [`with_found`](Self::with_found) says: the one value, or a short
+    /// phrase when the rule allows more than one (`array or group`).
     #[must_use]
     pub fn with_expected(mut self, expected: impl Into<String>) -> Self {
         self.expected = Some(expected.into());
         self
     }
 
-    /// This finding, with what the reader read in place of the file's value.
+    /// This finding, with what the reader read in place of the file's value,
+    /// bare as [`with_found`](Self::with_found) says.
     #[must_use]
     pub fn with_used(mut self, used: impl Into<String>) -> Self {
         self.used = Some(used.into());
@@ -1150,6 +1197,29 @@ mod tests {
     static OUTER: Rule = Rule::new("test.outer", "The outer rule", &[]);
     static INNER: Rule = Rule::new("test.inner", "The inner rule", &[]);
 
+    /// A finding's message is the reader's words: no place, and not the
+    /// lead its kind puts first; the error's own text keeps both (#2408).
+    #[test]
+    fn a_findings_message_is_the_readers_words_alone() {
+        let place = FieldglassErrorLocation::message(0).at_offset(8);
+        let parse = FieldglassError::Parse("bad".into())
+            .at(place.clone())
+            .citing(&OUTER);
+        assert_eq!(parse.finding_message(), "bad");
+        assert_eq!(parse.to_string(), "parse error: bad (at message 0, byte 8)");
+        let unsupported = FieldglassError::UnsupportedSection("no".into()).at(place.clone());
+        assert_eq!(unsupported.finding_message(), "no");
+        assert_eq!(
+            unsupported.to_string(),
+            "unsupported: no (at message 0, byte 8)"
+        );
+        let magic = FieldglassError::invalid_magic("GRIB", b"GRIM").at(place);
+        assert_eq!(
+            magic.finding_message(),
+            "invalid magic bytes: expected GRIB, found GRIM"
+        );
+    }
+
     #[test]
     fn an_error_carries_the_rule_its_check_names() {
         let bare = FieldglassError::Parse("bad".into());
@@ -1218,6 +1288,24 @@ mod tests {
         );
         // An emoji keeps its variation selector.
         assert_eq!(quoted("\u{2764}\u{fe0f}"), "\"\u{2764}\u{fe0f}\"");
+    }
+
+    #[test]
+    fn bare_text_is_what_quoted_writes_between_its_quotes() {
+        for text in [
+            "table",
+            "a\nb",
+            "a\u{200b}b",
+            "t\\0",
+            "say \"hi\"",
+            "\u{301}e",
+            "\0\x07",
+        ] {
+            let q = quoted(text);
+            assert_eq!(bare_text(text), q[1..q.len() - 1], "{text:?}");
+        }
+        assert_eq!(bare_text("-9999\x07"), "-9999\\u{7}");
+        assert_eq!(bare_text(""), "an empty string");
     }
 
     #[test]

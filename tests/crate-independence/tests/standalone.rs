@@ -148,7 +148,10 @@ fn grib2_errors_are_matchable() {
         panic!("a truncated message must not parse");
     };
     match truncated.kind() {
-        Grib2Error::Parse(message) => assert!(message.contains("bytes remain"), "{message}"),
+        Grib2Error::Parse(message) => assert!(
+            message.contains("bytes are left from its start"),
+            "{message}"
+        ),
         other => panic!("expected a parse error, got {other:?}"),
     }
 
