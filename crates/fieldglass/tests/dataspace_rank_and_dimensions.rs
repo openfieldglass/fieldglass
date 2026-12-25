@@ -448,3 +448,27 @@ fn a_coordinate_axis_its_dimids_do_not_name_is_anonymous() {
         Some(vec![("lat".to_string(), 3), ("x".to_string(), 5)])
     );
 }
+
+/// A dimid two dimensions carry names neither: `lat(lat, nv)`'s second
+/// dimid is `nv`'s, which `nb`, of the same length, carries too
+/// (`netcdf4_multidim_coordinate_dupdimid.nc`, rewritten by h5py).
+/// netCDF4-python fails to open it. Either would fit the axis, so naming
+/// one would hang on the order a map is walked in; the axis is anonymous.
+#[test]
+fn a_dimid_two_dimensions_carry_names_neither() {
+    const FILE: &[u8] = include_bytes!(
+        "../../fieldglass-netcdf/tests/fixtures/netcdf4_multidim_coordinate_dupdimid.nc"
+    );
+    let session = Session::open(FILE.to_vec()).expect("the file opens");
+    let lat = dims_of(&session, "lat").expect("lat is listed");
+    assert_eq!(lat[0], ("lat".to_string(), 3));
+    assert!(
+        lat[1].0.starts_with("phony_dim_") && lat[1].1 == 2,
+        "{lat:?}"
+    );
+    // `u` names its dimensions by `DIMENSION_LIST`, not by dimid.
+    assert_eq!(
+        dims_of(&session, "u"),
+        Some(vec![("lat".to_string(), 3), ("nb".to_string(), 2)])
+    );
+}

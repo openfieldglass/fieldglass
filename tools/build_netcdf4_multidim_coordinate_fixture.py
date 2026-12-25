@@ -19,6 +19,13 @@ which no dimension carries, and `time`'s to 3, `nv`, of length 2 against
 its axis of 4. Neither names its second axis, so the reader puts it on an
 anonymous one.
 
+A third, `netcdf4_multidim_coordinate_dupdimid.nc`, holds `lat(lat, nv)` and
+a second dimension of `nv`'s length, `nb`, with a variable `u(lat, nb)` on
+it. h5py then sets `nb`'s `_Netcdf4Dimid` to `nv`'s, so the dimid `lat`'s
+second axis names is carried by two dimensions of the right length. The
+reader names neither, so the answer does not depend on which it meets
+first.
+
 Run from the repo root (needs netCDF4; the file was built with
 netCDF4-python 1.7.4, netCDF-C 4.9.3, libhdf5 1.14.6):
 
@@ -36,6 +43,7 @@ import numpy as np
 
 PATH = Path("crates/fieldglass-netcdf/tests/fixtures/netcdf4_multidim_coordinate.nc")
 UNNAMED = PATH.with_name("netcdf4_multidim_coordinate_unnamed.nc")
+DUPDIMID = PATH.with_name("netcdf4_multidim_coordinate_dupdimid.nc")
 
 
 def main() -> int:
@@ -75,6 +83,22 @@ def main() -> int:
     with h5py.File(UNNAMED) as f:
         coords = {n: list(f[n].attrs["_Netcdf4Coordinates"]) for n in ("lat", "time")}
     print(f"wrote {UNNAMED} ({UNNAMED.stat().st_size} B)", coords)
+
+    with netCDF4.Dataset(DUPDIMID, "w", format="NETCDF4") as f:
+        f.createDimension("lat", 3)
+        f.createDimension("nv", 2)
+        f.createDimension("nb", 2)
+        lat = f.createVariable("lat", "f4", ("lat", "nv"))
+        lat[:] = np.array([[-15, -5], [-5, 5], [5, 15]], dtype="f4")
+        u = f.createVariable("u", "f4", ("lat", "nb"))
+        u[:] = np.arange(6, dtype="f4").reshape(3, 2)
+    with h5py.File(DUPDIMID, "r+") as f:
+        nv = f["nv"].attrs["_Netcdf4Dimid"]
+        f["nb"].attrs.modify("_Netcdf4Dimid", nv)
+    with h5py.File(DUPDIMID) as f:
+        dimids = {n: int(f[n].attrs["_Netcdf4Dimid"]) for n in ("lat", "nv", "nb")}
+        coords = list(f["lat"].attrs["_Netcdf4Coordinates"])
+    print(f"wrote {DUPDIMID} ({DUPDIMID.stat().st_size} B)", dimids, coords)
     return 0
 
 

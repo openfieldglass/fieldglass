@@ -2702,6 +2702,15 @@ netcdf/netcdf4_multidim_coordinate.nc#w	combine/a_minus_b/render/source/nearest	
 netcdf/netcdf4_multidim_coordinate.nc#w	meta	family=source ni=5 nj=3 reprojectable=false supports=source_view	f22aaeee80636fa3
 netcdf/netcdf4_multidim_coordinate.nc#w	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/netcdf4_multidim_coordinate.nc#w	render/source/nearest	ok w=5 h=3 opaque=15	c4533badc393cf83
+netcdf/netcdf4_multidim_coordinate_dupdimid.nc	file	parsed=true fields=2	fc2e429795c3205d
+netcdf/netcdf4_multidim_coordinate_dupdimid.nc#lat	combine/a_minus_b/render/source/nearest	ok w=2 h=3 opaque=6	4fbeb5a7bbc8530e
+netcdf/netcdf4_multidim_coordinate_dupdimid.nc#lat	meta	family=source ni=2 nj=3 reprojectable=false supports=source_view	f4c665321a74d6f5
+netcdf/netcdf4_multidim_coordinate_dupdimid.nc#lat	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_multidim_coordinate_dupdimid.nc#lat	render/source/nearest	ok w=2 h=3 opaque=6	1f56c147f0226fbc
+netcdf/netcdf4_multidim_coordinate_dupdimid.nc#u	combine/a_minus_b/render/source/nearest	ok w=2 h=3 opaque=6	4fbeb5a7bbc8530e
+netcdf/netcdf4_multidim_coordinate_dupdimid.nc#u	meta	family=source ni=2 nj=3 reprojectable=false supports=source_view	f4c665321a74d6f5
+netcdf/netcdf4_multidim_coordinate_dupdimid.nc#u	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_multidim_coordinate_dupdimid.nc#u	render/source/nearest	ok w=2 h=3 opaque=6	d11d2a3584f253c5
 netcdf/netcdf4_multidim_coordinate_unnamed.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/netcdf4_multidim_coordinate_unnamed.nc#lat	combine/a_minus_b/render/source/nearest	ok w=2 h=3 opaque=6	4fbeb5a7bbc8530e
 netcdf/netcdf4_multidim_coordinate_unnamed.nc#lat	meta	family=source ni=2 nj=3 reprojectable=false supports=source_view	f4c665321a74d6f5

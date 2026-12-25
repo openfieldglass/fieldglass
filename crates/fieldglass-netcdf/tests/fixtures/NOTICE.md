@@ -2383,4 +2383,11 @@ same script, with h5py 3.16.0 rewriting two `_Netcdf4Coordinates`: `lat`'s
 to `[2, 9]` (no dimension has dimid 9) and `time`'s to `[0, 3]` (dimid 3 is
 `nv`, of length 2, on an axis of 4). netCDF4-python fails to open it.
 Fieldglass puts the second axis of each on an anonymous dimension and reads
-the rest as before. The synthetic data is the project's own.
+the rest as before.
+
+`netcdf4_multidim_coordinate_dupdimid.nc`, from the same script, holds
+`lat(lat, nv)` and `u(lat, nb)`, where `nv` and `nb` both have length 2;
+h5py 3.16.0 then sets `nb`'s `_Netcdf4Dimid` to `nv`'s, 1. netCDF4-python
+fails to open it. Fieldglass names neither dimension for `lat`'s second
+axis, which is anonymous, and reads `u` on `lat` and `nb` from its
+`DIMENSION_LIST`. The synthetic data is the project's own.
