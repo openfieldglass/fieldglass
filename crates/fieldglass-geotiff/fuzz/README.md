@@ -5,7 +5,9 @@ structure reader and the pixel decode. `Tiff::read` follows offsets the file
 chooses: the first-IFD offset, each IFD's entry count and next-IFD offset, each
 entry's value offset and count, and the strip and tile arrays. The target reads
 arbitrary bytes and then walks everything the result exposes, and asserts
-nothing panics, loops, or reports a block outside the file. It then decodes
+nothing panics, loops, or reports a block outside the file, and that each
+problem's IFD is either one `ifds()` lists or the one unread IFD that ended
+the chain, which `left_out` names (#2439). It then decodes
 every block of every IFD whose blocks hold at most 1 MiB (the first 256 of
 them), and the whole image when it has at most 4 Mi samples, and asserts each
 decoded block holds exactly the cells it says it covers (#1977). Last it

@@ -25,7 +25,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-use fieldglass_geotiff::{ArraySource, Block, BlockLayout, GeoTiffArrays, Ifd, Tiff};
+use fieldglass_geotiff::{Action, ArraySource, Block, BlockLayout, GeoTiffArrays, Ifd, Tiff};
 
 /// Decode only IFDs whose blocks hold at most this many bytes, and images of
 /// at most this many samples, so one input takes milliseconds, not the
@@ -76,7 +76,9 @@ fn decode(ifd: &Ifd, data: &[u8]) {
 
 /// Every image as an array: its description, fill, band metadata,
 /// placement and, when it is small enough, its values in physical units.
-fn arrays(tiff: Tiff, data: &[u8]) {
+///
+/// `unread` is the IFD a problem says could not be read, if one does.
+fn arrays(tiff: Tiff, data: &[u8], unread: Option<usize>) {
     let arrays = GeoTiffArrays::new(data, tiff);
     let names: Vec<String> = arrays
         .group()
@@ -91,6 +93,10 @@ fn arrays(tiff: Tiff, data: &[u8]) {
     let _ = arrays.findings();
     let left_out = arrays.left_out();
     assert!(left_out.len() <= 1, "{left_out:?}");
+    if let Some(i) = unread {
+        let named: Vec<&str> = left_out.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(named, [format!("IFD {i}")], "{left_out:?}");
+    }
     for entry in &left_out {
         assert!(!names.contains(&entry.name), "{}", entry.name);
         assert!(
@@ -185,10 +191,23 @@ fuzz_target!(|data: &[u8]| {
     for &i in tiff.unattached_ifds() {
         let _ = &tiff.ifds()[i];
     }
+    // Exactly one of `ifd` and `unread_ifd` answers (#2439): `ifd` indexes
+    // `ifds()`, and `unread_ifd` is one past the last listed, the IFD that
+    // ended the chain, which `left_out` names.
+    let mut unread = None;
     for problem in tiff.problems() {
-        // One past the last read is the IFD that ended the chain.
-        assert!(problem.ifd() <= tiff.ifds().len());
+        match (problem.ifd(), problem.unread_ifd()) {
+            (Some(i), None) => {
+                assert_eq!(tiff.ifds()[i].index(), i);
+            }
+            (None, Some(i)) => {
+                assert_eq!(i, tiff.ifds().len(), "{problem}");
+                assert_eq!(problem.action(), Action::ChainEnded, "{problem}");
+                assert!(unread.replace(i).is_none(), "{problem}");
+            }
+            other => panic!("{other:?}: {problem}"),
+        }
         let _ = problem.to_string();
     }
-    arrays(tiff, data);
+    arrays(tiff, data, unread);
 });
