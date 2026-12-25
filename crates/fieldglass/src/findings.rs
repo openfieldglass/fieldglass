@@ -161,14 +161,23 @@ pub struct Finding {
     /// terms: a TIFF tag (`tag 317`), a store key, an object's path. `null`
     /// when the location says it all.
     object: Option<String>,
-    /// The value the file has, as text. `null` when there is no one value to
-    /// show.
+    /// The value the file has, as text, bare (#2408): a string without its
+    /// quotes, with a control or invisible character escaped (an empty one
+    /// reads `an empty string`), a number in digits, and its unit when it
+    /// has one. Where no
+    /// one value is there to show, such as a list where an object belongs,
+    /// or a value left out, it is a short phrase for what is there
+    /// (`a list`, `missing`). `null` when the reader shows nothing.
     found: Option<String>,
-    /// What the rule allows there, as text. `null` when there is no one value
-    /// to show.
+    /// What the rule allows there, as text, bare as
+    /// [`found`](Self::found) is: the one value (`7777`), or a short phrase
+    /// when the rule allows more than one (`an object`, `array or group`,
+    /// `at most 1024`). `null` when the reader shows nothing.
     expected: Option<String>,
     /// What the reader read in place of [`found`](Self::found) when it
-    /// repaired. `null` otherwise, and when it does not know.
+    /// repaired, bare as `found` is (`6378137 m`), or a short phrase when it
+    /// read more than one value. `null` otherwise, and when it does not
+    /// know.
     used: Option<String>,
     /// How many more findings of this rule and kind the reader found in the
     /// file and did not list, past the most it lists. A rule's refusals and
@@ -179,7 +188,8 @@ pub struct Finding {
     /// last listed finding of that rule for which it did the same, or of the
     /// rule when none is listed.
     unlisted: u64,
-    /// What was wrong, in words.
+    /// What was wrong, in the reader's words, with no lead such as
+    /// `parse error: ` or the format's name (#2408).
     message: String,
 }
 
@@ -275,7 +285,9 @@ impl Finding {
     /// `refused`. The words are the error's [`message`](Error::message)
     /// without the place it adds in parentheses, which the finding carries
     /// as its [`location`](Self::location), so a host showing both says the
-    /// place once (#2376). `None` for any other error: an `unsupported`, `short_read`
+    /// place once (#2376), and without the `parse error: ` it opens with or
+    /// the format a reader names before its words (`TIFF: `), which the
+    /// rule says (#2408). `None` for any other error: an `unsupported`, `short_read`
     /// or `not_fetched` one, or the caller's own, says the build, the
     /// transport or the call fell short, not that the file broke a rule; and
     /// a `decode` error naming no rule has none to cite.
@@ -292,9 +304,26 @@ impl Finding {
     #[must_use]
     pub fn refused(error: &Error) -> Option<Self> {
         let rule = error.rule()?;
-        let Error::Decode { detail, .. } = error else {
+        let Error::Decode { detail, cause, .. } = error else {
             return None;
         };
+        // The reader's words, without the `parse error: ` its error's text
+        // opens with (#2408). An error that crossed the wire has no cause,
+        // but its detail is that error's text, so the same words are taken
+        // from it.
+        let words = match cause.get() {
+            Some(e) => e.finding_message(),
+            None => detail
+                .strip_prefix("parse error: ")
+                .unwrap_or(detail)
+                .to_string(),
+        };
+        // And without the format a GeoTIFF error names first, which the rule
+        // names.
+        #[cfg(feature = "geotiff")]
+        let message = fieldglass_geotiff::finding_words(&words).to_string();
+        #[cfg(not(feature = "geotiff"))]
+        let message = words;
         let action = ReaderAction::Refused;
         Some(Self {
             rule: rule.to_string(),
@@ -307,7 +336,7 @@ impl Finding {
             expected: None,
             used: None,
             unlisted: 0,
-            message: detail.clone(),
+            message,
         })
     }
 }

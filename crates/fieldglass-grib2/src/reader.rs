@@ -2894,7 +2894,7 @@ fn read_sections<S: ByteSource + ?Sized>(
 
     if is.total_length < INDICATOR_SECTION_LEN as u64 + END_SECTION_LEN as u64 {
         return Err(FieldglassError::Parse(format!(
-            "message at offset {offset} declares an impossibly small length {}",
+            "the message declares an impossibly small length {}",
             is.total_length
         ))
         .at(rules::at_octets(&rules::MESSAGE_LENGTH, section_0))
@@ -2916,7 +2916,7 @@ fn read_sections<S: ByteSource + ?Sized>(
             )
         };
         return Err(FieldglassError::Parse(format!(
-            "message at offset {offset} declares length {}, {room}",
+            "the message declares length {}, {room}",
             is.total_length
         ))
         .at(rules::at_octets(&rules::MESSAGE_LENGTH, section_0))
@@ -2934,13 +2934,13 @@ fn read_sections<S: ByteSource + ?Sized>(
         _ if prefix => size,
         _ => {
             return Err(FieldglassError::Parse(format!(
-                "message at offset {offset} claims length {} but only {} {}",
+                "the message claims length {} but only {} {} left from its start",
                 is.total_length,
                 counted(size.saturating_sub(offset), "byte"),
                 if size.saturating_sub(offset) == 1 {
-                    "remains"
+                    "is"
                 } else {
-                    "remain"
+                    "are"
                 }
             ))
             .at(rules::at_octets(&rules::MESSAGE_LENGTH, section_0))
@@ -2953,9 +2953,9 @@ fn read_sections<S: ByteSource + ?Sized>(
     // locally so the subtraction below can't underflow even if that guard is
     // ever loosened.
     if msg_end < END_SECTION_LEN as u64 {
-        return Err(FieldglassError::Parse(format!(
-            "message at offset {offset} ends before its trailing 7777 marker"
-        ))
+        return Err(FieldglassError::Parse(
+            "the message ends before its trailing 7777 marker".to_string(),
+        )
         .at(rules::at_octets(&rules::MESSAGE_LENGTH, section_0))
         .citing(&rules::MESSAGE_LENGTH));
     }
@@ -2964,9 +2964,9 @@ fn read_sections<S: ByteSource + ?Sized>(
     // reached.
     let whole = offset.checked_add(is.total_length) == Some(msg_end);
     if whole && &*read_at(source, msg_end - END_SECTION_LEN as u64, END_SECTION_LEN)? != b"7777" {
-        return Err(FieldglassError::Parse(format!(
-            "message at offset {offset} is missing trailing 7777 marker"
-        ))
+        return Err(FieldglassError::Parse(
+            "the message is missing its trailing 7777 marker".to_string(),
+        )
         .at(rules::at_octets(
             &rules::END_MARKER,
             FieldglassErrorLocation::section(8, msg_end - END_SECTION_LEN as u64),
@@ -2995,7 +2995,7 @@ fn read_sections<S: ByteSource + ?Sized>(
     })?;
     if ids_header.number != IDS_SECTION_NUMBER {
         return Err(FieldglassError::Parse(format!(
-            "message at offset {offset}: expected IDS (section {IDS_SECTION_NUMBER}) \
+            "expected IDS (section {IDS_SECTION_NUMBER}) \
              immediately after IS, got section {}",
             ids_header.number
         ))
@@ -3029,7 +3029,6 @@ fn read_sections<S: ByteSource + ?Sized>(
         let entry = first_index + fields.len();
         let read = read_field(
             &mut cursor,
-            offset,
             field,
             end_section,
             whole,
@@ -3151,14 +3150,13 @@ struct FieldRead {
 /// to be one.
 fn repeat_header<S: ByteSource + ?Sized>(
     cursor: &mut FileCursor<'_, S>,
-    offset: u64,
     field: u32,
     wanted: u8,
     end_section: u64,
 ) -> Result<SectionHeader, FieldglassError> {
     if field > 1 && cursor.position() >= end_section {
         return Err(FieldglassError::Parse(format!(
-            "message at offset {offset}: field {field} reaches the end section before its \
+            "field {field} reaches the end section before its \
              section {wanted}; a repeated field carries every section up to 7 (FM 92 code \
              form, Note 4), so the message is cut short"
         ))
@@ -3204,7 +3202,6 @@ fn out_of_order(field: u32, wanted: u8, at: u64, detail: String) -> FieldglassEr
 /// its §7.
 fn read_field<S: ByteSource + ?Sized>(
     cursor: &mut FileCursor<'_, S>,
-    offset: u64,
     field: u32,
     end_section: u64,
     whole: bool,
@@ -3214,14 +3211,14 @@ fn read_field<S: ByteSource + ?Sized>(
     let first = field == 1;
     let mut repairs = Vec::new();
     let begins_at = cursor.position();
-    let mut next = repeat_header(cursor, offset, field, LUS_SECTION_NUMBER, end_section)?;
+    let mut next = repeat_header(cursor, field, LUS_SECTION_NUMBER, end_section)?;
     if !first && !(LUS_SECTION_NUMBER..=PDS_SECTION_NUMBER).contains(&next.number) {
         return Err(out_of_order(
             field,
             PDS_SECTION_NUMBER,
             begins_at,
             format!(
-                "message at offset {offset}: after field {}'s section 7, expected section 2, 3 \
+                "after field {}'s section 7, expected section 2, 3 \
                  or 4 to begin field {field}, or the end section, got section {}",
                 field - 1,
                 next.number
@@ -3242,7 +3239,7 @@ fn read_field<S: ByteSource + ?Sized>(
             u64::from(lus.section_length),
         ));
         cursor.skip(lus.section_length as usize)?;
-        next = repeat_header(cursor, offset, field, GDS_SECTION_NUMBER, end_section)?;
+        next = repeat_header(cursor, field, GDS_SECTION_NUMBER, end_section)?;
     }
 
     // §3 GDS — required by the WMO spec in every message, and in a repeat
@@ -3255,7 +3252,7 @@ fn read_field<S: ByteSource + ?Sized>(
                 GDS_SECTION_NUMBER,
                 at,
                 format!(
-                    "message at offset {offset}: expected GDS (section {GDS_SECTION_NUMBER}), \
+                    "expected GDS (section {GDS_SECTION_NUMBER}), \
                      got section {}",
                     next.number
                 ),
@@ -3285,7 +3282,7 @@ fn read_field<S: ByteSource + ?Sized>(
         }
         inherited.gds = Some(Arc::new(gds));
         cursor.skip(next.length as usize)?;
-        next = repeat_header(cursor, offset, field, PDS_SECTION_NUMBER, end_section)?;
+        next = repeat_header(cursor, field, PDS_SECTION_NUMBER, end_section)?;
     }
 
     // §4 PDS — required by the WMO spec in every message.
@@ -3296,7 +3293,7 @@ fn read_field<S: ByteSource + ?Sized>(
             PDS_SECTION_NUMBER,
             at,
             format!(
-                "message at offset {offset}: expected PDS (section {PDS_SECTION_NUMBER}), \
+                "expected PDS (section {PDS_SECTION_NUMBER}), \
                  got section {}",
                 next.number
             ),
@@ -3311,14 +3308,14 @@ fn read_field<S: ByteSource + ?Sized>(
 
     // §5 DRS — required by the WMO spec in every message.
     let drs_offset = cursor.position();
-    let drs_header = repeat_header(cursor, offset, field, DRS_SECTION_NUMBER, end_section)?;
+    let drs_header = repeat_header(cursor, field, DRS_SECTION_NUMBER, end_section)?;
     if drs_header.number != DRS_SECTION_NUMBER {
         return Err(out_of_order(
             field,
             DRS_SECTION_NUMBER,
             drs_offset,
             format!(
-                "message at offset {offset}: expected DRS (section {DRS_SECTION_NUMBER}), \
+                "expected DRS (section {DRS_SECTION_NUMBER}), \
                  got section {}",
                 drs_header.number
             ),
@@ -3336,14 +3333,14 @@ fn read_field<S: ByteSource + ?Sized>(
     // bitmap-present vs no-bitmap; we just record the byte range here
     // and defer body parsing to decode time).
     let bms_offset = cursor.position();
-    let bms_header = repeat_header(cursor, offset, field, BMS_SECTION_NUMBER, end_section)?;
+    let bms_header = repeat_header(cursor, field, BMS_SECTION_NUMBER, end_section)?;
     if bms_header.number != BMS_SECTION_NUMBER {
         return Err(out_of_order(
             field,
             BMS_SECTION_NUMBER,
             bms_offset,
             format!(
-                "message at offset {offset}: expected BMS (section {BMS_SECTION_NUMBER}), \
+                "expected BMS (section {BMS_SECTION_NUMBER}), \
                  got section {}",
                 bms_header.number
             ),
@@ -3356,7 +3353,7 @@ fn read_field<S: ByteSource + ?Sized>(
     // the source at decode time.
     if u64::from(bms_header.length) > cursor.remaining() {
         return Err(FieldglassError::Parse(format!(
-            "message at offset {offset}: BMS declares length {} but only {} {}",
+            "BMS declares length {} but only {} {}",
             bms_header.length,
             counted(cursor.remaining(), "byte"),
             if cursor.remaining() == 1 {
@@ -3430,14 +3427,14 @@ fn read_field<S: ByteSource + ?Sized>(
     // §7 DS — required by spec. Same lazy treatment as §6: record the
     // byte range, decode on demand.
     let ds_offset = cursor.position();
-    let ds_header = repeat_header(cursor, offset, field, DS_SECTION_NUMBER, end_section)?;
+    let ds_header = repeat_header(cursor, field, DS_SECTION_NUMBER, end_section)?;
     if ds_header.number != DS_SECTION_NUMBER {
         return Err(out_of_order(
             field,
             DS_SECTION_NUMBER,
             ds_offset,
             format!(
-                "message at offset {offset}: expected DS (section {DS_SECTION_NUMBER}), \
+                "expected DS (section {DS_SECTION_NUMBER}), \
                  got section {}",
                 ds_header.number
             ),
@@ -3451,7 +3448,7 @@ fn read_field<S: ByteSource + ?Sized>(
     };
     if ds_len > cursor.remaining() {
         return Err(FieldglassError::Parse(format!(
-            "message at offset {offset}: DS declares length {} but only {} {}",
+            "DS declares length {} but only {} {}",
             ds_header.length,
             counted(cursor.remaining(), "byte"),
             if cursor.remaining() == 1 {

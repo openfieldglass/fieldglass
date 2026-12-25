@@ -96,6 +96,17 @@ thing a reader found wrong, as plain data every host returns as is:
 | unlisted | `unlisted` | how many more findings of this rule the reader found and did not list (decision 4's cap), else 0 |
 | message | `message` | the reader's words |
 
+`found`, `expected` and `used` hold a value bare (#2408): a string without
+its JSON quotes (a control or invisible character escaped as `quoted`
+escapes it, an empty one written `an empty string`), a number in digits,
+with its unit when it has one. Where no one value is there to show, they
+hold a short phrase for it: a kind (`a list`, `an object`), `missing`, or
+what a rule allows when it allows more than one (`array or group`, `at most
+1024`). A message is the reader's words, with no lead: not the
+`parse error: ` or `unsupported: ` an error's text opens with, nor a
+format's name (`TIFF: `), which the rule gives. A refusal's message also
+leaves its place to the location (decision 5).
+
 A reader builds `fieldglass_core::Finding`, which holds the `&'static Rule`
 itself: `Finding::new(rule, action, location, message)` and `with_*`
 setters. The umbrella's `Finding` is its wire form, built from it and read
@@ -247,7 +258,14 @@ facts: the rule, the place, the reader's words. #2004 makes that exact:
   from the error's `detail`, action `refused`. That is `Error::message`
   without the place it adds in parentheses, which the finding carries as
   its location, so a host showing a finding's message beside its location
-  says the place once (#2376).
+  says the place once (#2376). It is also without the `parse error: ` the
+  error's text opens with (`FieldglassError::finding_message`, which also
+  drops `unsupported: `), and without the format a reader names first
+  (`TIFF: `). Core knows only its own leads, so the umbrella drops the
+  format's with the reader's helper (`fieldglass_geotiff::finding_words`),
+  and a refusal reads like every other finding (#2408). The error's own
+  text keeps both. A GRIB2 reader's words no longer give the message's
+  offset, which the location's message index and byte say.
 - The validator's finding for the same refusal has the same words. When it
   could not find the refused message's end, it adds after them where its
   search for the next message led (decision 6). That is a fact of the

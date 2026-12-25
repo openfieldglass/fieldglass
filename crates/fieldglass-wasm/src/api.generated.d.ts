@@ -1140,18 +1140,27 @@ export interface Finding {
    */
   object: string | null;
   /**
-   * The value the file has, as text. `null` when there is no one value to
-   * show.
+   * The value the file has, as text, bare (#2408): a string without its
+   * quotes, with a control or invisible character escaped (an empty one
+   * reads `an empty string`), a number in digits, and its unit when it
+   * has one. Where no
+   * one value is there to show, such as a list where an object belongs,
+   * or a value left out, it is a short phrase for what is there
+   * (`a list`, `missing`). `null` when the reader shows nothing.
    */
   found: string | null;
   /**
-   * What the rule allows there, as text. `null` when there is no one value
-   * to show.
+   * What the rule allows there, as text, bare as
+   * `found` is: the one value (`7777`), or a short phrase
+   * when the rule allows more than one (`an object`, `array or group`,
+   * `at most 1024`). `null` when the reader shows nothing.
    */
   expected: string | null;
   /**
    * What the reader read in place of `found` when it
-   * repaired. `null` otherwise, and when it does not know.
+   * repaired, bare as `found` is (`6378137 m`), or a short phrase when it
+   * read more than one value. `null` otherwise, and when it does not
+   * know.
    */
   used: string | null;
   /**
@@ -1166,7 +1175,8 @@ export interface Finding {
    */
   unlisted: number;
   /**
-   * What was wrong, in words.
+   * What was wrong, in the reader's words, with no lead such as
+   * `parse error: ` or the format's name (#2408).
    */
   message: string;
 }

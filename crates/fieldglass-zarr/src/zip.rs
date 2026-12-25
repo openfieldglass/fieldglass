@@ -472,9 +472,9 @@ impl<S: ByteSource> ObjectSource for ZipObjects<S> {
                 ),
             )
             .with_object(name.as_str())
-            .with_found(raw)
+            .with_found(fieldglass_core::bare_text(&raw))
             .with_expected("/")
-            .with_used(stored),
+            .with_used(fieldglass_core::bare_text(&stored)),
         ]
     }
 
@@ -1338,8 +1338,10 @@ mod tests {
         assert_eq!(found[0].rule().id(), "zip.name.separator");
         assert_eq!(
             (found[0].found(), found[0].used()),
-            (Some("t\\.zarray"), Some("t/.zarray"))
+            (Some("t\\\\.zarray"), Some("t/.zarray"))
         );
+        // Escaped as a quoted name is, so the backslash reads as itself and
+        // a control character shows (#2408).
         // Its object is the store key the entry is read under, as every
         // other finding of a store names one (#2370).
         assert_eq!(found[0].object(), Some("t/.zarray"));
@@ -1348,7 +1350,12 @@ mod tests {
         let zip = build(&[stored("air.zarr\\.zgroup", b"{}")]).open().unwrap();
         assert_eq!(zip.root_folder(), Some("air.zarr"));
         assert_eq!(zip.findings()[0].used(), Some("air.zarr/.zgroup"));
-        assert_eq!(zip.findings()[0].found(), Some("air.zarr\\.zgroup"));
+        assert_eq!(zip.findings()[0].found(), Some("air.zarr\\\\.zgroup"));
+        let zip = build(&[stored("a\nb\\.zgroup", b"{}")]).open().unwrap();
+        assert_eq!(
+            (zip.findings()[0].found(), zip.findings()[0].used()),
+            (Some("a\\nb\\\\.zgroup"), Some("a\\nb/.zgroup"))
+        );
         assert_eq!(zip.findings()[0].object(), Some(".zgroup"));
         // A name with no backslash is no finding.
         let zip = build(&[stored("air.zarr/.zgroup", b"{}")]).open().unwrap();

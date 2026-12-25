@@ -98,6 +98,13 @@ fn every_refusal_is_the_validators_fatal_finding() {
                 "{name}: {scan:?}"
             );
             assert!(!refused.message().contains(" (at "), "{name}: {err}");
+            // Nor the lead its error's text opens with, nor the message's
+            // offset, which the location's message index says (#2408).
+            assert!(
+                !refused.message().starts_with("parse error: "),
+                "{name}: {err}"
+            );
+            assert!(!refused.message().contains("at offset"), "{name}: {err}");
             searched += usize::from(!scan.is_empty());
             assert!(refused.location().byte_offset.is_some(), "{name}: {err}");
             compared.push((name.clone(), refused.rule().to_string()));

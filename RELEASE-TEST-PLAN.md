@@ -3414,6 +3414,16 @@ it.
   (`crates/fieldglass-geotiff/tests/malformed.rs`) and
   `a_tiff_refused_at_its_first_ifd_is_a_fatal_chain_finding`
   (`crates/fieldglass/tests/findings.rs`) cover the TIFF rule.
+- **#2408, a finding's message is the reader's words alone, and `found`
+  and `expected` hold bare values.** The extension shows no findings yet,
+  and the one change it does show, a GRIB2 refusal's error no longer
+  saying "message at offset N", is a rewording its own test still matches
+  (`open-problems.test.ts`). `a_refused_findings_message_is_the_readers_words_alone`
+  and `found_expected_and_used_are_bare` (`crates/fieldglass/tests/findings.rs`),
+  `a_refused_chunks_finding_says_the_readers_words_and_where_in_the_chunk`
+  (`crates/fieldglass/tests/kerchunk_grib.rs`) and
+  `every_refusal_is_the_validators_fatal_finding` cover the messages, and
+  the conformance suite records the validator's.
 - **#2366, count-built error and finding messages agree in number ("1 byte").**
   Wording only, on damaged input at exact sizes. Exact-text tests cover it
   (`fieldglass-core/tests/message_numbers.rs` and the tests beside each message).
