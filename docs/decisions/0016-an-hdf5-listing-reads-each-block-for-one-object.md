@@ -295,7 +295,8 @@ is too large (#1016).
    locates an extension comes from the probe's first read, so a file with
    none pays no request for the check. That read takes the whole of a
    version-2 or -3 superblock, and the probe verifies its checksum and
-   refuses a size of offsets or lengths HDF5 does not use (#2462): before,
+   refuses a size of offsets or lengths HDF5 does not use, and in version 0
+   or 1 a zero group B-tree K (#2462): before,
    a damaged superblock was read as valid and every object below it was
    left out as damaged.
 

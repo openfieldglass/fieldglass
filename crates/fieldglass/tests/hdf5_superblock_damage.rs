@@ -24,6 +24,10 @@ const USERBLOCK_LATEST: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_userblock_latest.h5");
 const SB2: &[u8] = include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_btree_k_sb2.h5");
 const SOHM: &[u8] = include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_sohm.h5");
+const O4: &[u8] = include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_sizes_v3_o4_l4.h5");
+const O2: &[u8] = include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_sizes_v3_o2_l2.h5");
+const EMPTY: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_empty_earliest.h5");
 
 /// `base` with the byte at `at` changed from `old` to `new`.
 fn with_byte(base: &[u8], at: usize, old: u8, new: u8) -> Vec<u8> {
@@ -60,6 +64,7 @@ fn the_fixtures_open_before_a_byte_is_changed() {
         ("userblock latest", USERBLOCK_LATEST),
         ("sb2", SB2),
         ("sohm", SOHM),
+        ("empty", EMPTY),
     ] {
         let session = Session::open(file.to_vec()).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(session.left_out().is_empty(), "{name}");
@@ -178,6 +183,87 @@ fn a_superblock_extension_that_fails_its_checksum_fails_the_file() {
             what,
             flipped(base, 80),
             "object-header chunk checksum mismatch",
+        );
+    }
+}
+
+/// Version-3 superblocks at 4- and 2-byte sizes put the checksum at byte 28
+/// and byte 20, not 44, so the reader must find it by the size of offsets.
+/// Each file opens whole, with h5py's values, and a byte changed in its
+/// superblock fails it at the checksum. h5py refuses each changed file with
+/// "incorrect metadata checksum after all read attempts".
+#[test]
+fn a_version_3_superblock_at_small_sizes_is_checked_where_its_checksum_is() {
+    for (what, file, checksum_at) in [("(4, 4)", O4, 28), ("(2, 2)", O2, 20)] {
+        assert_eq!(
+            (file[8], file[9], file[10]),
+            (3, file[9], file[9]),
+            "{what}"
+        );
+        let session = Session::open(file.to_vec()).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(session.left_out().is_empty(), "{what}");
+        let mut names: Vec<String> = session.variables().into_iter().map(|v| v.name).collect();
+        names.sort();
+        assert_eq!(names, ["g/inner", "v"], "{what}");
+        for (name, want) in [
+            ("v", vec![0.0, 0.5, 1.0, 1.5, 2.0, 2.5]),
+            ("g/inner", vec![-1.0, 0.0, 1.0, 2.0]),
+        ] {
+            let index = session
+                .variables()
+                .into_iter()
+                .find(|v| v.name == name)
+                .unwrap()
+                .index;
+            let field = session
+                .decode_slice(
+                    index,
+                    0,
+                    1,
+                    &fieldglass::Selection::new(),
+                    &fieldglass::DecodeOptions::default(),
+                )
+                .unwrap_or_else(|e| panic!("{what} {name}: {e}"));
+            let got: Vec<f64> = (0..field.values.len())
+                .map(|k| {
+                    assert_eq!(field.mask[k], 1, "{what} {name}: point {k} is masked");
+                    field.values.get(k).unwrap()
+                })
+                .collect();
+            assert_eq!(got, want, "{what} {name}");
+        }
+        // The last address byte, and the first checksum byte.
+        for at in [checksum_at - 1, checksum_at] {
+            refused(
+                what,
+                flipped(file, at),
+                "HDF5 superblock at byte 0 is damaged: its checksum does not match",
+            );
+        }
+    }
+}
+
+/// A version-0 or -1 superblock's Group Leaf Node K and Group Internal Node K
+/// "must be greater than zero" (HDF5 file format specification, II.A), and
+/// libhdf5 refuses a zero ("bad symbol table leaf node 1/2 rank", "bad 1/2
+/// rank for btree internal nodes"). An empty file has no symbol-table node a
+/// zero K could refuse, so before #2462 it opened.
+#[test]
+fn a_zero_group_k_in_a_version_0_or_1_superblock_fails_the_file() {
+    for (what, base, at) in [
+        ("empty, Group Leaf Node K", EMPTY, 16),
+        ("empty, Group Internal Node K", EMPTY, 18),
+        ("version 1, Group Leaf Node K", SB1, 16),
+        ("version 1, Group Internal Node K", SB1, 18),
+    ] {
+        let mut file = base.to_vec();
+        assert_ne!(&file[at..at + 2], &[0, 0], "{what}");
+        file[at..at + 2].fill(0);
+        let named = what.split(", ").nth(1).unwrap();
+        refused(
+            what,
+            file,
+            &format!("HDF5 superblock at byte 0 is damaged: its {named} is 0"),
         );
     }
 }

@@ -2826,8 +2826,10 @@ it.
   one: a size of offsets or lengths HDF5 does not use fails a version 0, 1,
   2 or 3 superblock, any other changed byte of a version 2 or 3 superblock
   fails its checksum with the position of the superblock (0, or 512 after
-  a userblock), and a damaged superblock extension fails on its header's
-  checksum. The same test opens each fixture whole first.
+  a userblock, and at 4- and 2-byte sizes as well as 8), a zero group
+  B-tree K fails a version 0 or 1 superblock, an empty file's included, and
+  a damaged superblock extension fails on its header's checksum. The same
+  test opens each fixture whole first.
 
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension

@@ -147,6 +147,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_duplicate_chunk_records.h5"),
     ),
     (
+        "hdf5_empty_earliest.h5",
+        include_bytes!("fixtures/hdf5_empty_earliest.h5"),
+    ),
+    (
         "hdf5_ea_chunk_index.h5",
         include_bytes!("fixtures/hdf5_ea_chunk_index.h5"),
     ),
@@ -286,6 +290,14 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "hdf5_sizes_o8_l4.h5",
         include_bytes!("fixtures/hdf5_sizes_o8_l4.h5"),
+    ),
+    (
+        "hdf5_sizes_v3_o2_l2.h5",
+        include_bytes!("fixtures/hdf5_sizes_v3_o2_l2.h5"),
+    ),
+    (
+        "hdf5_sizes_v3_o4_l4.h5",
+        include_bytes!("fixtures/hdf5_sizes_v3_o4_l4.h5"),
     ),
     (
         "hdf5_soft_links_earliest.h5",

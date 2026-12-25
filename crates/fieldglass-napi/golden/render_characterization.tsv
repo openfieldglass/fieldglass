@@ -1990,6 +1990,7 @@ netcdf/hdf5_dimension_lists.h5#v8	render/source/nearest	ok w=3 h=2 opaque=6	bad4
 netcdf/hdf5_duplicate_chunk_records.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_ea_chunk_index.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_ea_filtered.h5	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/hdf5_empty_earliest.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_fixed_array_huge_count.h5	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/hdf5_fixed_array_huge_count.h5#v	combine/a_minus_b/render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file itself is fine. (at variable "v")	6620675af7b4ad80
 netcdf/hdf5_fixed_array_huge_count.h5#v	meta	family=source ni=131072 nj=131072 reprojectable=false supports=source_view	b28112ffb715b55d
@@ -2198,6 +2199,24 @@ netcdf/hdf5_sizes_o8_l4.h5#v	combine/a_minus_b/render/source/nearest	ok w=4 h=3 
 netcdf/hdf5_sizes_o8_l4.h5#v	meta	family=source ni=4 nj=3 reprojectable=false supports=source_view	ccae335d28363df1
 netcdf/hdf5_sizes_o8_l4.h5#v	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/hdf5_sizes_o8_l4.h5#v	render/source/nearest	ok w=4 h=3 opaque=12	e09e98780faa0f28
+netcdf/hdf5_sizes_v3_o2_l2.h5	file	parsed=true fields=2	fc2e429795c3205d
+netcdf/hdf5_sizes_v3_o2_l2.h5#g/inner	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	97228097e2bd5808
+netcdf/hdf5_sizes_v3_o2_l2.h5#g/inner	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/hdf5_sizes_v3_o2_l2.h5#g/inner	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/hdf5_sizes_v3_o2_l2.h5#g/inner	render/source/nearest	ok w=2 h=2 opaque=4	36e293385e0318b8
+netcdf/hdf5_sizes_v3_o2_l2.h5#v	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=6	ac8e94f5f7c5939c
+netcdf/hdf5_sizes_v3_o2_l2.h5#v	meta	family=source ni=3 nj=2 reprojectable=false supports=source_view	2a4d559370525379
+netcdf/hdf5_sizes_v3_o2_l2.h5#v	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/hdf5_sizes_v3_o2_l2.h5#v	render/source/nearest	ok w=3 h=2 opaque=6	87ae736d3ce09935
+netcdf/hdf5_sizes_v3_o4_l4.h5	file	parsed=true fields=2	fc2e429795c3205d
+netcdf/hdf5_sizes_v3_o4_l4.h5#g/inner	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	97228097e2bd5808
+netcdf/hdf5_sizes_v3_o4_l4.h5#g/inner	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/hdf5_sizes_v3_o4_l4.h5#g/inner	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/hdf5_sizes_v3_o4_l4.h5#g/inner	render/source/nearest	ok w=2 h=2 opaque=4	36e293385e0318b8
+netcdf/hdf5_sizes_v3_o4_l4.h5#v	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=6	ac8e94f5f7c5939c
+netcdf/hdf5_sizes_v3_o4_l4.h5#v	meta	family=source ni=3 nj=2 reprojectable=false supports=source_view	2a4d559370525379
+netcdf/hdf5_sizes_v3_o4_l4.h5#v	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/hdf5_sizes_v3_o4_l4.h5#v	render/source/nearest	ok w=3 h=2 opaque=6	87ae736d3ce09935
 netcdf/hdf5_soft_links_earliest.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_soft_links_latest.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_sohm.h5	file	parsed=true fields=7	fc2e3d9795c317de

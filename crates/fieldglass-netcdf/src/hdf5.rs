@@ -497,8 +497,9 @@ const SUPERBLOCK_HEAD: usize = 12 + 4 * 8 + 4;
 ///
 /// A superblock that is damaged fails here, so the file fails at its
 /// superblock rather than every object below it looking damaged (#2462): a
-/// version-2 or -3 superblock whose checksum does not match, and a size of
-/// offsets or lengths that HDF5 does not use.
+/// version-2 or -3 superblock whose checksum does not match, a size of
+/// offsets or lengths that HDF5 does not use, and a zero group B-tree K in a
+/// version-0 or -1 superblock ([`check_group_k`]).
 pub(crate) fn probe_at<S: ByteSource + ?Sized>(
     source: &S,
     off: u64,
@@ -560,6 +561,9 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
         verify_superblock_checksum(&block, off, offset_size)?;
     }
     check_sizes(offset_size, length_size)?;
+    if version < 2 {
+        check_group_k(&block, off)?;
+    }
 
     // The superblock's own Base Address field is not read: libhdf5 overrides
     // it with the signature's offset when they differ (`H5F__super_read`), and
@@ -569,6 +573,32 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
         extension_stated: extension_stated(&block, version, offset_size),
         ..Hdf5Probe::new(version, offset_size, length_size)
     })
+}
+
+/// Refuse a zero Group Leaf Node K or Group Internal Node K in the version-0
+/// or -1 superblock in `block`, read from its signature at file offset `off`
+/// (#2462).
+///
+/// HDF5 file format specification 3.0, II.A: each "must be greater than
+/// zero", and libhdf5 refuses a zero ("bad symbol table leaf node 1/2 rank",
+/// "bad 1/2 rank for btree internal nodes", `H5F__cache_superblock_deserialize`).
+/// The Indexed Storage Internal Node K of version 1, and the K values a
+/// version-2 or -3 file keeps in its extension, are not checked here: the
+/// specification states no such rule for them and libhdf5 takes a zero, so a
+/// zero there fails only the walker that meets a node ([`read_btree_k`]).
+///
+/// A block too short to hold the two fields is passed over: the root read,
+/// which comes after them, refuses that superblock as truncated.
+fn check_group_k(block: &[u8], off: u64) -> Result<(), FieldglassError> {
+    for (what, at) in [("Group Leaf Node K", 16), ("Group Internal Node K", 18)] {
+        if block.get(at..at + 2) == Some(&[0, 0]) {
+            return Err(FieldglassError::Parse(format!(
+                "HDF5 superblock at byte {off} is damaged: its {what} is 0, and the format \
+                 specification requires it to be greater than zero"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Whether `size` is a size of offsets or lengths this reader reads: 2, 4 or
@@ -876,10 +906,11 @@ fn read_btree_k<S: ByteSource + ?Sized>(
         }
         v => return Err(version_out_of_range("superblock", v, 0, 3)),
     };
-    // A zero K is not refused here. It caps its nodes at no entries, so the
-    // walker that uses it refuses any node it finds, and a file that never
-    // needs it still opens: libhdf5 refuses a zero group K in a version-0 or
-    // -1 superblock, but not a zero chunk K or any zero in the K message.
+    // A zero K is not refused here. A zero group K in a version-0 or -1
+    // superblock was refused by the probe ([`check_group_k`]), as libhdf5
+    // refuses it. A zero chunk K or a zero in the K message caps its nodes at
+    // no entries, so the walker that uses it refuses any node it finds, and a
+    // file that never needs it still opens, as libhdf5 opens it.
     Ok(k)
 }
 
@@ -1008,6 +1039,8 @@ mod tests {
         v.extend_from_slice(&[0u8; 15]); // through the consistency flags
         v[13] = o;
         v[14] = l;
+        v[16] = 4; // Group Leaf Node K
+        v[18] = 16; // Group Internal Node K
         if version == 1 {
             v.extend_from_slice(&[0u8; 4]); // indexed-storage K + reserved
         }
@@ -1306,22 +1339,29 @@ mod tests {
 
         #[test]
         fn a_zero_k_refuses_only_the_nodes_it_bounds() {
-            // A zero K allows an empty node and nothing else. It is refused where
-            // a walker uses it, not when the file opens: libhdf5 does not check a
-            // zero chunk K, so a file whose chunk K is zero lists, and fails only
-            // at a chunk B-tree decode.
-            let cases = [
-                (LEAF_K_AT, "symbol-table node"),
-                (INTERNAL_K_AT, "group B-tree node"),
-                (CHUNK_K_AT, "chunk B-tree node"),
-            ];
-            for (at, named) in cases {
-                let err = read(&with_k(at, 0)).expect_err(named);
+            // A zero group K is damage the superblock shows, and fails the
+            // file when it opens, as libhdf5 refuses it (#2462).
+            for (at, named) in [
+                (LEAF_K_AT, "Group Leaf Node K"),
+                (INTERNAL_K_AT, "Group Internal Node K"),
+            ] {
+                let err = NetcdfReader::from_bytes(with_k(at, 0)).expect_err(named);
                 assert!(
-                    err.contains(named) && err.contains("more than 2K = 0"),
-                    "{named}: {err}"
+                    matches!(&err, fieldglass_core::FieldglassError::Parse(m)
+                        if *m == format!("HDF5 superblock at byte 0 is damaged: its {named} is \
+                            0, and the format specification requires it to be greater than zero")),
+                    "{named}: {err:?}"
                 );
             }
+            // A zero chunk K allows an empty node and nothing else. It is
+            // refused where a walker uses it, not when the file opens:
+            // libhdf5 does not check a zero chunk K, so a file whose chunk K is
+            // zero lists, and fails only at a chunk B-tree decode.
+            let err = read(&with_k(CHUNK_K_AT, 0)).expect_err("chunk K");
+            assert!(
+                err.contains("chunk B-tree node") && err.contains("more than 2K = 0"),
+                "{err}"
+            );
             let bytes = with_k(CHUNK_K_AT, 0);
             let reader = NetcdfReader::from_bytes(bytes.clone()).unwrap();
             let meta = reader.hdf5_metadata().expect("lists with a zero chunk K");
