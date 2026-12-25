@@ -1016,15 +1016,11 @@ fn describe<S: ByteSource + ?Sized>(
     let mut bodies =
         match attribute::message_bodies_in(source, child.object_header_address, probe, file) {
             Ok(bodies) => bodies,
-            Err(FieldglassError::Parse(e)) => return Ok(Err(attribute_storage_damage(&e))),
-            Err(e) if source::limit_of(&e).is_some() => return Ok(Err(e)),
-            Err(e) => return Err(e),
+            Err(e) => return attribute_storage_refusal(e).map(Err),
         };
     let attribute::Listed { attributes, unread } = match bodies.parse(text) {
         Ok(listed) => listed,
-        Err(FieldglassError::Parse(e)) => return Ok(Err(attribute_storage_damage(&e))),
-        Err(e) if source::limit_of(&e).is_some() => return Ok(Err(e)),
-        Err(e) => return Err(e),
+        Err(e) => return attribute_storage_refusal(e).map(Err),
     };
 
     let scale = scale_of(&child.name, &shape.dataspace, &attributes);
@@ -1058,6 +1054,18 @@ fn describe<S: ByteSource + ?Sized>(
     // Only a variable has values to read; a pure dimension is never read.
     let refused = refused.filter(|_| info.is_variable());
     Ok(Ok((info, unread, refused)))
+}
+
+/// What reading a dataset's attribute storage failing with `e` leaves the
+/// dataset out with: damage (#2403) or a limit of this reader on a size the
+/// file states (#2489), as `Ok`. Any other error, such as a read that
+/// failed, fails the listing, as `Err`.
+fn attribute_storage_refusal(e: FieldglassError) -> Result<FieldglassError, FieldglassError> {
+    match e {
+        FieldglassError::Parse(e) => Ok(attribute_storage_damage(&e)),
+        e if source::limit_of(&e).is_some() => Ok(e),
+        e => Err(e),
+    }
 }
 
 /// The error a dataset whose attribute storage is damaged is left out with

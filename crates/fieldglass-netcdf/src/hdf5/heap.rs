@@ -1746,28 +1746,33 @@ mod tests {
     fn records_past_this_readers_limit_are_a_limit() {
         const MIB: usize = 1 << 20;
         const PER_LEAF: usize = 95_000;
-        fn tree(leaves: usize) -> Vec<u8> {
+        const LEAVES: usize = 12;
+        // Eleven full leaves and the root's eleven records leave this many
+        // for the last leaf before the tree holds exactly the limit.
+        const LAST: usize = MAX_BTREE_V2_RECORDS - (LEAVES - 1) * (PER_LEAF + 1);
+        fn tree(last: usize) -> Vec<u8> {
             let rs = 11;
-            let mut buf = vec![0u8; (2 + leaves) * MIB];
-            btree_v2_header(&mut buf, 5, rs, 1, MIB as u64, leaves - 1);
+            let mut buf = vec![0u8; (2 + LEAVES) * MIB];
+            btree_v2_header(&mut buf, 5, rs, 1, MIB as u64, LEAVES - 1);
             put(&mut buf, 6, &(MIB as u32).to_le_bytes());
             put(&mut buf, MIB, SIG_BTREE_V2_INTERNAL);
             // Root records, then one pointer per leaf: an address and a
             // three-byte record count.
-            let mut p = MIB + 6 + (leaves - 1) * rs;
-            for i in 0..leaves {
+            let mut p = MIB + 6 + (LEAVES - 1) * rs;
+            for i in 0..LEAVES {
                 let leaf = (2 + i) * MIB;
+                let records = if i + 1 == LEAVES { last } else { PER_LEAF };
                 put(&mut buf, p, &(leaf as u64).to_le_bytes());
-                put(&mut buf, p + 8, &(PER_LEAF as u32).to_le_bytes()[..3]);
+                put(&mut buf, p + 8, &(records as u32).to_le_bytes()[..3]);
                 p += 11;
                 put(&mut buf, leaf, SIG_BTREE_V2_LEAF);
             }
             buf
         }
-        let (_, got) = btree_v2_records(&tree(11), 0, 8, 8, BTreeRole::Links, &|_, _| Ok(()))
-            .expect("eleven leaves are read");
-        assert_eq!(got.len(), 11 * PER_LEAF + 10);
-        let got = btree_v2_records(&tree(12), 0, 8, 8, BTreeRole::Links, &|_, _| Ok(()));
+        let (_, got) = btree_v2_records(&tree(LAST), 0, 8, 8, BTreeRole::Links, &|_, _| Ok(()))
+            .expect("a tree of exactly the limit is read");
+        assert_eq!(got.len(), MAX_BTREE_V2_RECORDS);
+        let got = btree_v2_records(&tree(LAST + 1), 0, 8, 8, BTreeRole::Links, &|_, _| Ok(()));
         assert!(
             is_limit(&got, "records in one HDF5 version-2 B-tree", 1 << 20),
             "{:?}",
