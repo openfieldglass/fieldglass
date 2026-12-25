@@ -28,7 +28,6 @@
 //! <https://docs.hdfgroup.org/hdf5/develop/_f_m_t3.html>.
 
 use fieldglass_core::FieldglassError;
-use fieldglass_core::array::ArrayError;
 use fieldglass_core::bytes::ByteSource;
 use fieldglass_core::bytes::read_head;
 use source::read_up_to;
@@ -335,10 +334,11 @@ pub(crate) struct Listing {
     /// What the headers that failed have read, which no claim bounds
     /// (#2403).
     unread_header_bytes: u64,
-    /// Whether one of the headers that failed was larger than this reader
-    /// holds, which a valid file can have, so a refusal past the cap is not
-    /// called damage.
+    /// Whether one of the headers that failed was past what this reader
+    /// holds of one header, which a valid file can have.
     unread_too_large: bool,
+    /// Whether one of the headers that failed was damaged.
+    unread_damaged: bool,
 }
 
 impl Listing {
@@ -382,12 +382,10 @@ impl Listing {
             Ok(walked) => walked,
             Err(e) => {
                 self.unread_header_bytes = self.unread_header_bytes.saturating_add(read);
-                if matches!(
-                    &e,
-                    FieldglassError::Array(ArrayError::ListingTooLarge { what, .. })
-                        if *what == object_header::HEADER_BYTES
-                ) {
+                if object_header::is_header_limit(&e) {
                     self.unread_too_large = true;
+                } else if matches!(e, FieldglassError::Parse(_)) {
+                    self.unread_damaged = true;
                 }
                 return Err(e);
             }
@@ -407,28 +405,44 @@ impl Listing {
     }
 
     /// The refusal of a listing whose failed object headers have read past
-    /// [`MAX_UNREAD_HEADER_BYTES`]. When one of them was only larger than
-    /// this reader holds, the file may be valid, so it is refused as too
-    /// large to list; libhdf5 writes a version-1 header across many chunks
-    /// when attributes are added over many sessions. Otherwise every one was
-    /// damaged, and so is the file.
+    /// [`MAX_UNREAD_HEADER_BYTES`], worded by what the headers read so far
+    /// were (#2489, #2472).
+    ///
+    /// When one of them was damaged, so is the file, and the refusal is a
+    /// parse error; if others were past what this reader holds of one
+    /// header, it names both. Only the headers read before the bound is met
+    /// count, and which those are depends on their order in the file: the
+    /// refusal is damage when a damaged header is read before the bound is
+    /// met, whether headers past the limit come before or after it. Headers
+    /// past the limit that meet the bound on their own, before any damaged
+    /// one is read, give the refusal below, which is still true of a file
+    /// that is damaged further on.
+    ///
+    /// When none was damaged, some were past what this reader holds of one
+    /// header, which a valid file can have (libhdf5 writes a version-1
+    /// header across many chunks when attributes are added over many
+    /// sessions), and so can damage to a size field, so the refusal is a
+    /// [`past_limit`](source::past_limit) one, which says the file may be
+    /// fine.
     pub(crate) fn unread_headers_past_cap(&self) -> FieldglassError {
-        if self.unread_too_large {
-            return FieldglassError::Array(ArrayError::ListingTooLarge {
-                what: UNREAD_HEADER_BYTES,
-                limit: MAX_UNREAD_HEADER_BYTES,
-            });
+        let mib = MAX_UNREAD_HEADER_BYTES >> 20;
+        match (self.unread_damaged, self.unread_too_large) {
+            (true, true) => FieldglassError::Parse(format!(
+                "the object headers that could not be read came to more than {mib} MiB, so \
+                 the file is not listed: some of them are damaged, and some are larger than \
+                 this reader holds of one header"
+            )),
+            (true, false) => FieldglassError::Parse(format!(
+                "the object headers that could not be read came to more than {mib} MiB; the \
+                 file is too damaged to list"
+            )),
+            (false, _) => source::past_limit(UNREAD_HEADER_BYTES, MAX_UNREAD_HEADER_BYTES),
         }
-        FieldglassError::Parse(format!(
-            "the object headers that could not be read came to more than {} MiB; the file is \
-             too damaged to list",
-            MAX_UNREAD_HEADER_BYTES >> 20
-        ))
     }
 }
 
 /// What [`Listing::unread_headers_past_cap`] counts, as
-/// [`ArrayError::ListingTooLarge`] names it.
+/// [`past_limit`](source::past_limit) names it.
 const UNREAD_HEADER_BYTES: &str = "bytes in object headers it could not read";
 
 /// How many bytes the object headers a listing leaves out may read between
@@ -1587,7 +1601,7 @@ mod tests {
 /// that declares a terabyte and holds the fixture. Before #997 each of these
 /// lengths was bounded only by the declared size, so the reader asked for the
 /// gigabytes in one read. Now each is refused before the read, as a listing
-/// too large (the file itself is fine), and no read anywhere near the claimed
+/// too large (the file may be fine or damaged, #2472), and no read anywhere near the claimed
 /// length is made.
 ///
 /// The tests live in the crate rather than under `tests/` because a rewritten
@@ -1644,7 +1658,8 @@ mod declared_tests {
                 meta.unsupported
                     .iter()
                     .any(|u| u.cause == LeftOutCause::Unsupported
-                        && u.reason.ends_with("The file itself is fine.")),
+                        && u.reason
+                            .ends_with("The file may be fine, or it may be damaged.")),
                 "{:?}",
                 meta.unsupported
             ),
@@ -1652,12 +1667,16 @@ mod declared_tests {
                 assert!(
                     matches!(
                         &err,
-                        FieldglassError::Array(ArrayError::ListingTooLarge { what: w, limit })
+                        FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what: w, limit })
                             if *w == what && *limit == MAX_METADATA_BYTES
                     ),
                     "{err:?}"
                 );
-                assert!(err.to_string().contains("The file itself is fine"), "{err}");
+                assert!(
+                    err.to_string()
+                        .ends_with("The file may be fine, or it may be damaged."),
+                    "{err}"
+                );
             }
         }
         assert!(
@@ -1896,7 +1915,7 @@ mod declared_tests {
     /// What `t` is said to lack when one of its dense attributes is past the
     /// heap-object cap: its name is in the message not read.
     fn one_attribute_past_the_cap() -> String {
-        let cap = FieldglassError::Array(ArrayError::ListingTooLarge {
+        let cap = FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
             what: "bytes in one HDF5 heap object",
             limit: MAX_METADATA_BYTES,
         });

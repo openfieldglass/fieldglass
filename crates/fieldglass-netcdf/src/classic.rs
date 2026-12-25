@@ -421,8 +421,11 @@ pub(crate) const MAX_NAME_LEN: u64 = 1 << 20; // 1 MiB
 /// kilobytes even with a long `history`.
 ///
 /// A policy cap, not a format limit: a valid file could pass it, so passing it
-/// is [`ArrayError::ListingTooLarge`](fieldglass_core::array::ArrayError),
-/// which says the file is fine, rather than a parse error.
+/// is [`ArrayError::ListingMayBeTooLarge`](fieldglass_core::array::ArrayError)
+/// rather than a parse error. The header's length follows from counts and
+/// lengths the header states, which a damaged field states as readily as a
+/// large valid one, so the refusal says the file may be fine or may be
+/// damaged (#2472).
 pub(crate) const MAX_HEADER_BYTES: u64 = 16 << 20;
 
 #[cfg(test)]
@@ -1700,7 +1703,7 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
             .checked_add(n as u64)
             .is_none_or(|end| end > MAX_HEADER_BYTES)
         {
-            return Err(FieldglassError::Array(ArrayError::ListingTooLarge {
+            return Err(FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
                 what: "bytes of classic NetCDF header",
                 limit: MAX_HEADER_BYTES,
             }));
