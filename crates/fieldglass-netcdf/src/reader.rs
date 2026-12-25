@@ -538,6 +538,83 @@ impl<S: ByteSource> NetcdfReader<S> {
     }
 }
 
+impl<S: ByteSource> NetcdfReader<S> {
+    /// The findings of `vars`, a view of this file's variables: each
+    /// floating-point datatype this reader read past a fault in (#2413),
+    /// one finding per fault. First each listed HDF5 variable's own type,
+    /// then the attributes on it, in the view's order; then the attributes
+    /// on each group, the root first. Empty for a classic file, whose types
+    /// have no such fields.
+    ///
+    /// Made from the messages the listing read: the walk of the datasets and
+    /// each object header come from the probe's memo, and are read again only
+    /// for a source that gives no identity; the groups are walked again.
+    /// [`NetcdfArrays`](crate::NetcdfArrays) asks once and keeps the answer. An object whose header or
+    /// attributes cannot be read again here was read when the view was
+    /// built, and gives no finding.
+    pub(crate) fn float_findings(&self, vars: &[VarView]) -> Vec<fieldglass_core::Finding> {
+        use crate::rules::{Owner, Repair};
+        let NetcdfBacking::Hdf5(probe) = &self.backing else {
+            return Vec::new();
+        };
+        let file = probe.addressed(&self.source);
+        let Ok(children) = hdf5::group::all_children(&file, probe) else {
+            return Vec::new();
+        };
+        let datasets: Vec<u64> = children
+            .iter()
+            .filter(|c| c.kind == hdf5::group::ChildKind::Dataset)
+            .map(|c| c.object_header_address)
+            .collect();
+        let mut reads = hdf5::shared::SharedReads::default();
+        let mut repairs = Vec::new();
+        // The attributes on the object at `address`, read as the listing
+        // reads them, that were read past a fault.
+        let on_object = |address: u64, owner: &Owner, repairs: &mut Vec<Repair>| {
+            let mut claimed = hdf5::source::ClaimedRanges::default();
+            if let Ok(bodies) =
+                hdf5::attribute::message_bodies_in(&file, address, probe, &mut claimed)
+            {
+                let mut heap = hdf5::attribute::HeapText::numbers_only(&file, probe);
+                for (name, datatype, found) in
+                    hdf5::attribute::float_repairs_in(&bodies.messages, &mut heap)
+                {
+                    repairs.extend(Repair::each(owner, Some(&name), &datatype, found));
+                }
+            }
+        };
+        for var in vars {
+            let Some(&address) = datasets.get(var.decode_index) else {
+                continue;
+            };
+            let owner = Owner::Variable(var.name().to_string());
+            if let Ok(header) = probe.header(&file, address)
+                && let Some(Ok(body)) = hdf5::shared::find(
+                    &file,
+                    probe,
+                    &header,
+                    hdf5::shared::MSG_DATATYPE,
+                    &mut reads,
+                )
+                && let Ok((datatype, found)) = hdf5::datatype::decode_repairing(&body)
+            {
+                repairs.extend(Repair::each(&owner, None, &datatype, found));
+            }
+            on_object(address, &owner, &mut repairs);
+        }
+        if let Ok(groups) = hdf5::group::list_groups(&file, probe) {
+            for (path, address) in groups {
+                on_object(address, &Owner::Group(path), &mut repairs);
+            }
+        }
+        fieldglass_core::listed(
+            &repairs,
+            |r| (r.rule(), fieldglass_core::ReaderAction::Repaired),
+            Repair::finding,
+        )
+    }
+}
+
 /// Resolve the object-header address of the `var_index`-th HDF5 dataset, in the
 /// whole-file depth-first order (groups excluded, committed datatypes excluded).
 /// This is the identical order [`hdf5::dimensions::resolve`] walks, so a

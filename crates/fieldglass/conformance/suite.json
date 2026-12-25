@@ -72768,6 +72768,28 @@
           "title": "A GRIB or BUFR message in a file starts at its first byte, or right after the WMO bulletin framing in front of it"
         },
         {
+          "id": "hdf5.datatype.float-bits",
+          "references": [
+            {
+              "edition": "HDF5 file format specification version 4.0",
+              "label": "HDF5 file format specification 4.0, IV.A.3.d The Datatype Message: the Floating-Point Bit Field and Property Descriptions",
+              "url": "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html#subsubsec_fmt4_dataobject_hdr_msg_dtmessage"
+            }
+          ],
+          "title": "A floating-point value's bit offset and precision place it within its element"
+        },
+        {
+          "id": "hdf5.datatype.float-byte-order",
+          "references": [
+            {
+              "edition": "HDF5 file format specification version 4.0",
+              "label": "HDF5 file format specification 4.0, IV.A.3.d The Datatype Message: the Floating-Point Bit Field and Property Descriptions",
+              "url": "https://support.hdfgroup.org/documentation/hdf5/latest/_f_m_t4.html#subsubsec_fmt4_dataobject_hdr_msg_dtmessage"
+            }
+          ],
+          "title": "Byte-order bit 6 of a floating-point datatype is defined from datatype message version 3"
+        },
+        {
           "id": "tiff.colormap",
           "references": [
             {
