@@ -1145,8 +1145,9 @@ export interface Finding {
   byteLength: number | null;
   /**
    * What within the location the finding is about, in the format's own
-   * terms: a TIFF tag (`tag 317`), a store key, an object's path. `null`
-   * when the location says it all.
+   * terms: a TIFF tag (`tag 317`), a store key, an HDF5 datatype or
+   * attribute (`datatype`, `attribute "units"`, or `/g attribute "units"`
+   * for a group's). `null` when the location says it all.
    */
   object: string | null;
   /**

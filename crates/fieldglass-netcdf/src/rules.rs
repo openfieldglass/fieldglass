@@ -72,10 +72,13 @@ pub(crate) struct Repair {
     kind: RepairKind,
 }
 
-/// [`Owner`], as a finding names it: the location's variable, if any, and
-/// the HDF5 path of the object.
+/// [`Owner`], as a finding names it: a variable by the location's
+/// variable, a group by its HDF5 path.
 struct OwnerName {
     variable: Option<String>,
+    /// A group's HDF5 path, `/` or `/g`, which its attribute's finding names
+    /// it by in the object and the message, a group having no variable.
+    /// Empty for a variable, which the location's variable names.
     path: String,
 }
 
@@ -118,7 +121,8 @@ impl Repair {
                 let presented = crate::presented_name(name);
                 OwnerName {
                     variable: Some(presented.to_string()),
-                    path: format!("/{presented}"),
+                    // Not read: the variable names it.
+                    path: String::new(),
                 }
             }
             Owner::Group(path) => OwnerName {

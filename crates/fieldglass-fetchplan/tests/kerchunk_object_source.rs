@@ -744,6 +744,8 @@ fn both_readers_place_a_finding_at_its_array() {
             ("g/t/.zarray", &unstated),
             ("g/t/.zattrs", "[]"),
             ("/u/.zarray", V2_ARRAY),
+            ("h/.zgroup", "{}"),
+            ("h/.zattrs", "[]"),
         ]),
         [
             at(".zgroup", None),
@@ -751,6 +753,8 @@ fn both_readers_place_a_finding_at_its_array() {
             at("g/.zgroup", None),
             at("g/t/.zarray", Some("g/t")),
             at("g/t/.zattrs", Some("g/t")),
+            at("h/.zgroup", None),
+            at("h/.zattrs", None),
         ]
     );
     let array = V3_ARRAY.replace(r#""zarr_format":3,"#, "");

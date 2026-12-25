@@ -90,7 +90,7 @@ thing a reader found wrong, as plain data every host returns as is:
 | action | `action` | what the reader did: `refused`, `repaired`, `ignored`, `read_as_written` |
 | location | `location` | an `ErrorLocation`, the same type an error carries |
 | byte length | `byteLength` | how many bytes from the location's `byteOffset` it covers, or `null` |
-| object | `object` | what within the location it is about, in the format's terms: a TIFF tag (`tag 317`), a store key, an HDF5 path; or `null` |
+| object | `object` | what within the location it is about, in the format's terms: a TIFF tag (`tag 317`), a store key, an HDF5 datatype or attribute (`datatype`, `attribute "units"`, `/g attribute "units"`); or `null` |
 | found | `found` | the value the file has, as text, or `null` |
 | expected | `expected` | what the rule allows there, as text, or `null` |
 | used | `used` | what the reader read in place of `found` when it repaired, or `null` |

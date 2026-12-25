@@ -158,8 +158,9 @@ pub struct Finding {
     /// `null` when the reader does not know.
     byte_length: Option<u64>,
     /// What within the location the finding is about, in the format's own
-    /// terms: a TIFF tag (`tag 317`), a store key, an object's path. `null`
-    /// when the location says it all.
+    /// terms: a TIFF tag (`tag 317`), a store key, an HDF5 datatype or
+    /// attribute (`datatype`, `attribute "units"`, or `/g attribute "units"`
+    /// for a group's). `null` when the location says it all.
     object: Option<String>,
     /// The value the file has, as text, bare (#2408): a string without its
     /// quotes, with a control or invisible character escaped (an empty one
