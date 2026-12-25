@@ -544,7 +544,7 @@ Instructions at `L` over `S`. Proportional work is a ratio of about 4
 | `grib1-spectral-simple/decode` | 121,995,951 | 252,726,458 | 2.07 |
 | `grib2-5.0/decode` | 3,160,816 | 12,538,650 | 3.97 |
 | `grib2-5.0/warp` | 6,956,846 | 27,658,190 | 3.98 |
-| `grib2-5.0/render` | 1,614,673 | 6,238,728 | 3.86 |
+| `grib2-5.0/render` | 1,565,527 | 6,043,242 | 3.86 |
 | `grib2-5.0/contours` | 3,941,853 | 15,214,059 | 3.86 |
 | `grib2-5.3/decode` | 3,876,055 | 14,742,924 | 3.80 |
 | `grib2-5.40/decode` | 10,243,678 | 29,217,958 | 2.85 |
@@ -572,7 +572,7 @@ Instructions at `L` over `S`. Proportional work is a ratio of about 4
 | `zarr-v3-zstd/scrub` | 48,548,475 | 190,825,279 | 3.93 |
 | `zarr-v3-zstd/codec` | 3,980,420 | 15,812,620 | 3.97 |
 | `zarr-v3-zstd/warp` | 6,960,544 | 27,655,858 | 3.97 |
-| `zarr-v3-zstd/render` | 1,618,731 | 6,236,764 | 3.85 |
+| `zarr-v3-zstd/render` | 1,565,818 | 6,041,239 | 3.86 |
 | `zarr-v3-zstd/contours` | 3,928,153 | 15,227,836 | 3.88 |
 
 #### Decode above its codec
