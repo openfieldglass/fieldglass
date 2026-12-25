@@ -714,7 +714,9 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
 
     /// The arrays whose pixels a read refuses, each with that refusal: see
     /// [`Ifd::decode_refusal`]. A compression this build doesn't decode is
-    /// [`LeftOutCause::UnsupportedCodec`], naming it (#1136). An image whose
+    /// [`LeftOutCause::UnsupportedCodec`], naming it (#1136), and an image
+    /// rather than a data field is [`LeftOutCause::Imagery`], naming its kind
+    /// (#2389). An image whose
     /// internal mask this crate can't read (a compression it does not decode,
     /// or a predictor or sample size it does not read) is listed with the
     /// mask's refusal, which every physical read of it gives, and a mask's
@@ -734,7 +736,12 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
                     .decode_refusal()
                     .map(|refusal| (ifd, refusal))
                     .or_else(mask)?;
-                let cause = if ifd.sample_type().is_none() {
+                // Imagery first: an image is refused as one whatever its
+                // samples are, before they are read.
+                let cause = if let Some(kind) = crate::decode::refused_as_imagery(refused, &refusal)
+                {
+                    LeftOutCause::imagery(kind)
+                } else if ifd.sample_type().is_none() {
                     LeftOutCause::UnsupportedDtype { dtype: dtype(ifd) }
                 } else if let Some(codec) = crate::decode::refused_compression(refused, &refusal) {
                     LeftOutCause::UnsupportedCodec { codec }

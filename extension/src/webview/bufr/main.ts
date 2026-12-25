@@ -25,7 +25,7 @@ import {
   pointLine,
   pointsSummary,
   rangeEnds,
-  refusalText,
+  refusalLines,
   reportRows,
   tablesNote,
 } from "./shared";
@@ -205,10 +205,17 @@ function writeMessage(m: BufrPageData["messages"][number]): HTMLDetailsElement {
     details.appendChild(p);
   }
   if (m.refusal) {
+    const { sentence, detail } = refusalLines(m.refusal);
     const p = document.createElement("p");
     p.className = "refusal";
-    p.textContent = `Can't be read: ${refusalText(m.refusal)}`;
+    p.textContent = sentence;
     details.appendChild(p);
+    if (detail) {
+      const d = document.createElement("p");
+      d.className = "refusal-detail";
+      d.textContent = detail;
+      details.appendChild(d);
+    }
     return details;
   }
   const list = document.createElement("div");

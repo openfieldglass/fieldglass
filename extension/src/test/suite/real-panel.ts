@@ -216,6 +216,9 @@ export interface PageState {
    *  (#1260) is on screen, `visible` or `hidden`, by element id. */
   fieldVisibility: Record<"graticule-spacing-label" | "contour-interval-label" | "contours-only-label" | "bounds-manual-fields", string | null>;
   vectorStatus: string;
+  /** The text of the option each of the U and V pickers shows, `null` for
+   *  one with none picked: the names the Vectors note quotes (#2389). */
+  vectorPicked: [string | null, string | null];
   /** The Vectors row's words for the arrow key's speed, `null` for a panel
    *  with no Vectors row. */
   vectorScale: string | null;
@@ -472,8 +475,16 @@ export interface InventoryState {
     button: { tag: string; type: string; message: string | null; variable: string | null; group?: string | null } | null;
     /** Marked as the field drawn (`aria-current`). */
     current: boolean;
-    /** Why it can't be drawn, `null` for a row that can be. */
+    /** Why it can't be drawn, the sentence after its marker: `null` for a
+     *  row that can be, and empty for one marked with no line (#2389). */
     reason: string | null;
+    /** The row's "Not drawn" marker (#2389): its text, its accessible name,
+     *  and whether it takes room on the page. `null` for a row with none. */
+    notDrawn: { text: string; label: string | null; shown: boolean } | null;
+    /** The link to the issue that tracks the row's cause, or `null`. */
+    issue: { href: string | null; text: string } | null;
+    /** Whether the reason offers Choose Grid File…. */
+    chooseGrid: boolean;
     /** Its details, as label and value pairs. */
     details: Array<[string, string]>;
   }>;
@@ -1377,6 +1388,11 @@ const DRIVER = `
           ['graticule-spacing-label', 'contour-interval-label', 'contours-only-label', 'bounds-manual-fields']
             .map((id) => [id, byId(id) ? seen(byId(id)) : null])),
         vectorStatus: byId('vector-status').textContent,
+        vectorPicked: ['vector-field-u', 'vector-field-v'].map((id) => {
+          const sel = byId(id);
+          const o = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+          return o ? o.textContent.trim() : null;
+        }),
         vectorScale: byId('vector-scale') ? byId('vector-scale').textContent : null,
         overlayStatus: byId('overlay-status').textContent,
         exportStatus: byId('export-status').textContent,
@@ -1580,13 +1596,19 @@ const DRIVER = `
           const b = row.querySelector('button.inv-draw');
           const section = row.closest('details.inv-section');
           const reason = row.querySelector('.inv-reason');
+          const said = reason && reason.querySelector('.reason-text');
+          const marker = reason && reason.querySelector('.not-drawn');
+          const issue = reason && reason.querySelector('a.reason-issue');
           return {
             section: section ? section.dataset.section : null,
             name: squish((row.querySelector('.inv-name') || {}).textContent || ''),
             meta: squish((row.querySelector('.inv-meta') || {}).textContent || ''),
             button: b ? { tag: b.tagName.toLowerCase(), type: b.type, message: b.dataset.messageIndex ?? null, variable: b.dataset.variableIndex ?? null, group: b.dataset.group ?? null } : null,
             current: !!b && b.getAttribute('aria-current') === 'true',
-            reason: reason ? squish(reason.textContent) : null,
+            reason: reason ? (said ? squish(said.textContent) : '') : null,
+            notDrawn: marker ? { text: squish(marker.textContent), label: marker.getAttribute('aria-label'), shown: marker.getClientRects().length > 0 } : null,
+            issue: issue ? { href: issue.getAttribute('href'), text: squish(issue.textContent) } : null,
+            chooseGrid: !!(reason && reason.querySelector('button.choose-grid')),
             details: Array.from(row.querySelectorAll('.inv-details dt')).map((dt) => [dt.textContent, squish(dt.nextElementSibling.textContent)]),
           };
         }),
@@ -2883,12 +2905,15 @@ export function inventoryOf(html: string): {
       const meta = /<span class="inv-meta">([\s\S]*?)<\/span><\/(?:button|div)>/.exec(row);
       const draws = /<button type="button" class="inv-draw" data-(?:message|variable)-index="(\d+)"/.exec(row);
       const reason = /<div class="inv-reason">([\s\S]*?)<\/div>/.exec(row);
+      // The sentence after the row's "Not drawn" marker (#2389), empty for a
+      // row marked with no line.
+      const said = reason ? /<span class="reason-text">([\s\S]*?)<\/span>/.exec(reason[1]) : null;
       rows.push({
         section: id,
         name: name ? readText(name[1]) : "",
         meta: meta ? readText(meta[1]) : "",
         draws: draws ? Number(draws[1]) : null,
-        reason: reason ? readText(reason[1]) : null,
+        reason: reason ? (said ? readText(said[1]) : "") : null,
       });
     }
   }

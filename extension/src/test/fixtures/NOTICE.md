@@ -78,8 +78,8 @@ point of #550: one such variable used to blank the table. Built by
 
 Synthetic HDF5 file written by h5py with datasets stored through HDF5's
 scale-offset filter, which Fieldglass does not decode, beside ones it does.
-The extension test needs it to confirm the page names `packed` and `x` under
-Variables not decoded and offers no Render for `packed`, while `skipped` and
+The extension test needs it to confirm the page names `packed` and `x` in
+the Not drawn table and offers no Render for `packed`, while `skipped` and
 `unwritten`, which a read never runs the filter on, keep theirs (#1855). Built
 by `tools/build_hdf5_scale_offset_listing_fixture.py`; canonical copy:
 `crates/fieldglass-netcdf/tests/fixtures/NOTICE.md`.
