@@ -583,7 +583,13 @@ impl<S: ByteSource> ByteSource for Watched<S> {
     }
 
     fn read(&self, range: ByteRange) -> Result<Cow<'_, [u8]>, FieldglassError> {
-        self.note(self.source.read(range))
+        let read = self.note(self.source.read(range));
+        // A source that serves short answers `Ok` with fewer bytes; the
+        // `ShortRead` is built by whoever reads through it, past this seam.
+        if read.as_ref().is_ok_and(|got| got.len() as u64 != range.len) {
+            self.failed.store(true, Ordering::Relaxed);
+        }
+        read
     }
 }
 
@@ -602,7 +608,7 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// read when the view was built, and gives no finding.
     ///
     /// Beside them, whether the walk is complete: `false` when a read of the
-    /// source failed during it, so the list may be short or empty and the
+    /// source failed or came back short during it, so the list may be short or empty and the
     /// next walk may give more. An object skipped for what the file holds
     /// does not count, since every walk skips it.
     /// [`NetcdfArrays`](crate::NetcdfArrays) keeps a complete answer only.

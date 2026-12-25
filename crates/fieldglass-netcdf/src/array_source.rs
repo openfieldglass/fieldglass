@@ -236,9 +236,9 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// A call during which the source fails a read
     /// ([`Io`](FieldglassError::Io), [`ShortRead`](FieldglassError::ShortRead),
     /// [`NotFetched`](FieldglassError::NotFetched) or
-    /// [`Canceled`](FieldglassError::Canceled)) answers what it could still
-    /// find, which may be nothing, and keeps none of it, so the next call
-    /// reads again.
+    /// [`Canceled`](FieldglassError::Canceled)), or serves a short one (fewer
+    /// bytes than were asked for), answers what it could still find, which
+    /// may be nothing, and keeps none of it, so the next call reads again.
     fn findings(&self) -> Vec<fieldglass_core::Finding> {
         if let Some(kept) = self.findings.get() {
             return kept.clone();

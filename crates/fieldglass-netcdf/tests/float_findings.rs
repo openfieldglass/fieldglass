@@ -23,7 +23,9 @@ const DENSE: &[u8] = include_bytes!("fixtures/netcdf4_string_attributes.nc");
 struct Flaky {
     bytes: &'static [u8],
     identified: bool,
-    error: fn() -> FieldglassError,
+    /// How the read numbered `fail_at` fails: the error it returns, or
+    /// `None` to serve half the bytes asked for, as a short read arrives.
+    error: fn() -> Option<FieldglassError>,
     reads: AtomicU64,
     fail_at: AtomicU64,
 }
@@ -61,11 +63,15 @@ impl ByteSource for Flaky {
 
     fn read(&self, range: ByteRange) -> Result<Cow<'_, [u8]>, FieldglassError> {
         let n = self.reads.fetch_add(1, Ordering::Relaxed);
+        let mut len = range.len as usize;
         if n == self.fail_at.load(Ordering::Relaxed) {
-            return Err((self.error)());
+            match (self.error)() {
+                Some(e) => return Err(e),
+                None => len /= 2,
+            }
         }
         let start = range.start as usize;
-        let end = start + range.len as usize;
+        let end = start + len;
         self.bytes
             .get(start..end)
             .map(Cow::Borrowed)
@@ -73,24 +79,32 @@ impl ByteSource for Flaky {
     }
 }
 
-fn io() -> FieldglassError {
-    FieldglassError::Io(std::io::Error::other("the read failed"))
+fn io() -> Option<FieldglassError> {
+    Some(FieldglassError::Io(std::io::Error::other(
+        "the read failed",
+    )))
 }
 
-fn short() -> FieldglassError {
-    FieldglassError::ShortRead {
+fn short() -> Option<FieldglassError> {
+    None
+}
+
+/// The error itself, from a source that reads through another by
+/// `read_exact`.
+fn short_error() -> Option<FieldglassError> {
+    Some(FieldglassError::ShortRead {
         at: 0,
         got: 0,
         wanted: 1,
-    }
+    })
 }
 
-fn not_fetched() -> FieldglassError {
-    FieldglassError::not_fetched(vec!["the object".to_string()])
+fn not_fetched() -> Option<FieldglassError> {
+    Some(FieldglassError::not_fetched(vec!["the object".to_string()]))
 }
 
-fn canceled() -> FieldglassError {
-    FieldglassError::Canceled
+fn canceled() -> Option<FieldglassError> {
+    Some(FieldglassError::Canceled)
 }
 
 fn open(
@@ -143,7 +157,7 @@ fn a_walk_any_read_failed_in_is_not_kept() {
     };
     assert!(walk(named).1 < walk(Flaky::new(FLOAT_OFFSET)).1);
     for identified in [false, true] {
-        for error in [io, short, not_fetched, canceled] {
+        for error in [io, short, short_error, not_fetched, canceled] {
             let source = || Flaky {
                 identified,
                 error,
@@ -160,10 +174,10 @@ fn a_walk_any_read_failed_in_is_not_kept() {
                 let first = arrays.findings();
                 partial += usize::from(!first.is_empty() && first.len() < whole.len());
                 let again = arrays.findings();
-                assert_eq!(again, whole, "read {nth}: {}", (error)());
+                assert_eq!(again, whole, "read {nth}: {:?}", (error)());
                 let kept = source.reads();
                 assert_eq!(arrays.findings(), whole);
-                assert_eq!(source.reads(), kept, "read {nth}: {}", (error)());
+                assert_eq!(source.reads(), kept, "read {nth}: {:?}", (error)());
             }
             // Without the probe's memo, a later failure leaves some
             // findings, which the failed call still answers.
@@ -172,22 +186,34 @@ fn a_walk_any_read_failed_in_is_not_kept() {
     }
 }
 
-/// The dense attributes' heap reports a failed read as damage, so the error a
-/// walk ends with does not say the source failed.
+/// Whichever read fails or comes back short, the walk is not kept. The
+/// dense attributes' heap reports either as damage, so the error a walk ends
+/// with does not say the source failed.
 #[test]
-fn a_failed_read_the_heap_calls_damage_is_not_kept() {
-    let (_, reads) = walk(Flaky::new(DENSE));
-    for nth in 0..reads {
-        let source = Flaky::new(DENSE);
-        let arrays = open(&source);
-        source.fail(nth);
-        arrays.findings();
-        let failed = source.reads();
-        arrays.findings();
-        let again = source.reads();
-        assert!(again > failed, "read {nth} of {reads}: the walk was kept");
-        arrays.findings();
-        assert_eq!(source.reads(), again, "read {nth} of {reads}");
+fn a_walk_is_never_kept_past_a_failed_or_short_read() {
+    for (name, bytes) in [("float offset", FLOAT_OFFSET), ("dense", DENSE)] {
+        for error in [io, short] {
+            let (_, reads) = walk(Flaky::new(bytes));
+            for nth in 0..reads {
+                let source = Flaky {
+                    error,
+                    ..Flaky::new(bytes)
+                };
+                let arrays = open(&source);
+                source.fail(nth);
+                arrays.findings();
+                let failed = source.reads();
+                arrays.findings();
+                let again = source.reads();
+                assert!(
+                    again > failed,
+                    "{name}, read {nth} of {reads}, {:?}: the walk was kept",
+                    (error)()
+                );
+                arrays.findings();
+                assert_eq!(source.reads(), again, "{name}, read {nth} of {reads}");
+            }
+        }
     }
 }
 
@@ -197,7 +223,7 @@ fn a_failed_read_the_heap_calls_damage_is_not_kept() {
 #[test]
 fn a_walk_that_skips_a_damaged_object_is_kept() {
     let source = || Flaky {
-        error: || FieldglassError::Parse("read past the end".into()),
+        error: || Some(FieldglassError::Parse("read past the end".into())),
         ..Flaky::new(FLOAT_OFFSET)
     };
     let (_, reads) = walk(source());
