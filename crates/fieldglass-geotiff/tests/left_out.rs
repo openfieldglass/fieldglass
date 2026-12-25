@@ -9,6 +9,7 @@
 mod common;
 
 use common::*;
+use fieldglass_core::ReaderAction;
 use fieldglass_core::array::{ArraySource, LeftOut, LeftOutCause};
 use fieldglass_geotiff::{GeoTiffArrays, Tiff};
 
@@ -31,6 +32,24 @@ fn the_one(bytes: &[u8], name: &str, cause: &LeftOutCause) -> String {
     assert_eq!(entry.name, name);
     assert_eq!(&entry.cause, cause, "{}", entry.reason);
     entry.reason.clone()
+}
+
+/// The entry's reason opens with the chain-end finding's message, so a host
+/// that shows both says one thing (#2460). Gives that message.
+fn says_what_the_finding_says(bytes: &[u8], rule: &str, reason: &str) -> String {
+    let findings = GeoTiffArrays::open(bytes.to_vec())
+        .expect("the file opens")
+        .findings();
+    let finding = findings
+        .iter()
+        .find(|f| f.rule().id() == rule && f.action() == ReaderAction::Ignored)
+        .unwrap_or_else(|| panic!("the chain's end is a finding: {findings:?}"));
+    assert!(
+        reason.starts_with(finding.message()),
+        "{reason}\n{}",
+        finding.message()
+    );
+    finding.message().to_string()
 }
 
 /// The words every chain-end entry closes with: what is not read, and that
@@ -61,13 +80,7 @@ fn a_second_ifd_with_no_width_is_left_out_by_index_and_the_first_is_listed() {
         "the problem's own words: {reason}"
     );
     says_the_rest_is_unknown(&reason, 1);
-    // One finding says the same, under the rule the IFD broke.
-    let finding = arrays
-        .findings()
-        .into_iter()
-        .find(|f| f.rule().id() == "tiff.ifd.required-fields")
-        .expect("the chain's end is a finding");
-    assert!(reason.starts_with(finding.message()), "{reason}");
+    says_what_the_finding_says(NO_WIDTH, "tiff.ifd.required-fields", &reason);
 }
 
 /// The crate reads the IFDs GDAL reads of the file, with GDAL's samples.
@@ -107,12 +120,18 @@ fn a_next_ifd_offset_to_no_ifd_leaves_out_the_ifd_it_names() {
         let len = built.bytes.len() as u64;
         built.set_next(1, len);
         let reason = the_one(&built.bytes, "IFD 2", &LeftOutCause::UnreadableMetadata);
+        // The words name the IFD that holds the offset themselves: a finding
+        // and a list row both show them with no "IFD 1:" before them.
+        let message = says_what_the_finding_says(&built.bytes, "tiff.ifd.chain", &reason);
         assert!(
-            reason.starts_with(&format!(
-                "IFD 1: its next IFD offset, {len}, leads to no IFD this reader can read"
+            message.starts_with(&format!(
+                "IFD 1's next IFD offset, {len}, leads to no IFD this reader can read"
             )),
-            "{reason}"
+            "{message}"
         );
+        // `Display` does not name it a second time.
+        let tiff = Tiff::read(&built.bytes).expect("the file reads");
+        assert_eq!(tiff.problems()[0].to_string(), message);
         assert!(reason.contains("IFD 2 starts past the end"), "{reason}");
         says_the_rest_is_unknown(&reason, 2);
     }
@@ -139,6 +158,7 @@ fn an_ifd_with_more_entries_than_this_reader_reads_is_left_out_as_unsupported() 
         ),
         "named once: {reason}"
     );
+    says_what_the_finding_says(&built.bytes, "fieldglass.tiff.entry-limit", &reason);
     says_the_rest_is_unknown(&reason, 1);
 }
 
@@ -152,6 +172,7 @@ fn a_chain_past_the_cap_leaves_out_the_ifds_past_it_as_unsupported() {
         reason.contains("past the 65536 one chain may hold"),
         "{reason}"
     );
+    says_what_the_finding_says(&over.bytes, "fieldglass.tiff.ifd-limit", &reason);
     says_the_rest_is_unknown(&reason, 65_536);
 }
 
