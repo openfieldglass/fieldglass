@@ -518,8 +518,8 @@ small, and it is *not* a substitute for the per-feature sections below it.
       column for both messages, and `B: samples/0.6.0/grib1_names.grib1`
       reads `+0h` for all six. Failure looks like `time range 0, …` or an
       empty Fcst cell.
-- [ ] **The "Variables not decoded" table still lists a file's unreadable
-      variables** (#1556 regression). On
+- [ ] **The "Not drawn" table (called "Variables not decoded" before
+      #2389) still lists a file's unreadable variables** (#1556 regression). On
       `F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_unsupported_type.nc`
       the table lists `station_info` with `unsupported: HDF5 datatype
       class 6 (compound)` and `visits` with a reason ending
@@ -537,10 +537,10 @@ small, and it is *not* a substitute for the per-feature sections below it.
       attribute is read through. Open `S: samples/oisst.nc` in 0.6.2
       and in this build. Both list the same 37 global attributes and the same
       attributes on `time`, `zlev`, `lat`, `lon`, `sst`, `anom`, `err` and
-      `ice`, with the same values. There is no "Variables not decoded"
-      table in either. The metadata page appears in about the same time in
+      `ice`, with the same values. There is no "Not drawn" table ("Variables
+      not decoded" in 0.6.2) in either. The metadata page appears in about the same time in
       both, no more than a second apart. Failure looks like an attribute
-      missing or changed in this build, a new "Variables not decoded" table, or a
+      missing or changed in this build, a new "Not drawn" table, or a
       page that is clearly slower to open.
       A variable's axes come from the same heap, through its
       `DIMENSION_LIST` (#1695, #1698). Render `sst` in both: the axis
@@ -2438,13 +2438,25 @@ with `cat`.**
 Zarr Store…)
 
 - [ ] **The toast.** It reads "Nothing in this store can be drawn as a
-      map." and says `x2 gives its "x" dimension a different length from
-      "x1"`. Failure looks like "array" as the noun, or "yet".
+      map." and says `"x2" gives its "x" dimension a different length from
+      "x1"`, every variable's name in quotes. Failure looks like "array" as
+      the noun, a bare name, or "yet".
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_scale_offset_listing.h5`**
+(open it as `packed.nc`)
+
+- [ ] **The file page's table.** The table of variables Fieldglass doesn't
+      read is headed "Not drawn". Failure looks like "Variables not
+      decoded".
 
 A row whose cause has a tracking issue links to it, today a LERC GeoTIFF
 (#1983) and a Zarr store with rectilinear chunks (#2074). No sample in this
 plan has either, so the link is checked by `inventory.test.ts` and
-`open-problems.test.ts`.
+`open-problems.test.ts`, and the conformance case
+`zarr/left_out_v3/left_out` holds both hosts to #2074. A Zarr array whose
+`zarr.json` or `.zarray` doesn't parse reads "Fieldglass couldn't read its
+metadata (zarr.json)."; `reasons.test.ts` and the same conformance case hold
+it.
 
 ---
 
