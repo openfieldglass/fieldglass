@@ -2387,9 +2387,7 @@ fn dtype_cause(document: &Value, edition: u8, key: &str) -> LeftOutCause {
         if is_text(dtype, edition, document) {
             LeftOutCause::Text
         } else {
-            LeftOutCause::UnsupportedDtype {
-                dtype: dtype.to_string(),
-            }
+            LeftOutCause::unsupported_dtype(dtype)
         }
     };
     match document.get(key) {
@@ -2412,9 +2410,7 @@ fn dtype_cause(document: &Value, edition: u8, key: &str) -> LeftOutCause {
         }
         // A v2 structured dtype is a list of fields, and a v3 type with
         // parameters an object naming itself: both valid, neither a number.
-        Some(Value::Array(_)) if edition == 2 => LeftOutCause::UnsupportedDtype {
-            dtype: "structured".to_string(),
-        },
+        Some(Value::Array(_)) if edition == 2 => LeftOutCause::unsupported_dtype("structured"),
         Some(Value::Object(spec)) if edition == 3 => named(
             spec.get("name")
                 .and_then(Value::as_str)
@@ -2585,16 +2581,14 @@ fn decode_refusal(_meta: &ArrayMetadata, _grib: GribRef<'_>) -> Option<Fieldglas
 fn refusal_cause(refusal: &FieldglassError, meta: &ArrayMetadata) -> LeftOutCause {
     #[cfg(feature = "codecs")]
     if let Some(codec) = crate::codec::refused_codec(refusal, meta.codecs()) {
-        return LeftOutCause::UnsupportedCodec { codec };
+        return LeftOutCause::unsupported_codec(codec);
     }
     // The codec is read, but its chunks are not decoded without a decoder,
     // which to a host is the same thing: this build cannot read `grib`.
     #[cfg(feature = "codecs")]
     if matches!(refusal.kind(), FieldglassError::UnsupportedSection(m) if m == crate::grib::NO_GRIB_DECODER)
     {
-        return LeftOutCause::UnsupportedCodec {
-            codec: "grib".to_string(),
-        };
+        return LeftOutCause::unsupported_codec("grib");
     }
     #[cfg(not(feature = "codecs"))]
     let _ = meta;

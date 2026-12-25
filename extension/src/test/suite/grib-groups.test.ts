@@ -93,6 +93,26 @@ function onSurface(kind: number, pa: number): Buffer {
   return msg;
 }
 
+/** The GFS fixture's first message as soil temperature (TSOIL, discipline
+ *  2, category 0, number 2, as GFS writes it) on a layer between two
+ *  surfaces of Code Table 4.5 type `kind`, each `[scale factor, value]`
+ *  (§4 octets 23-34). */
+function onLayer(kind: number, top: [number, number], bottom: [number, number]): Buffer {
+  const first = fs.readFileSync(GFS);
+  const msg = Buffer.from(first.subarray(0, Number(first.readBigUInt64BE(8))));
+  msg[6] = 2;
+  const s4 = section(msg, 4);
+  msg[s4 + 9] = 0;
+  msg[s4 + 10] = 2;
+  msg[s4 + 22] = kind;
+  msg[s4 + 23] = top[0];
+  msg.writeUInt32BE(top[1], s4 + 24);
+  msg[s4 + 28] = kind;
+  msg[s4 + 29] = bottom[0];
+  msg.writeUInt32BE(bottom[1], s4 + 30);
+  return msg;
+}
+
 interface Opened {
   panel: RealPanel;
   file: string;
@@ -1019,6 +1039,90 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
         ["V-component of wind · Mean sea level · earth-relative winds", "VGRD · +24h"],
         ["Temperature · 2 m above ground", "TMP · +0h"],
       ]);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("a GFS soil layer reads compactly in its slider, heading and line under it, and a PV surface in its row (#2427)", async () => {
+    const p = await provider();
+    // GFS's four soil layers, 0-0.1, 0.1-0.4, 0.4-1 and 1-2 m, then
+    // temperature on the 2 PVU surface, which GFS writes as 2000 at scale
+    // factor 9, a group of one.
+    const pv = onSurface(109, 2_000);
+    pv[section(pv, 4) + 23] = 9;
+    const bytes = Buffer.concat([
+      onLayer(106, [0, 0], [1, 1]),
+      onLayer(106, [1, 1], [1, 4]),
+      onLayer(106, [1, 4], [0, 1]),
+      onLayer(106, [0, 1], [0, 2]),
+      pv,
+    ]);
+    const opened = await openFile(p, "gfs_soil.grib2", bytes);
+    const { panel } = opened;
+    try {
+      const first = await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
+      assert.strictEqual(first.messageIndex, 0, "the top layer first");
+      let state = await panel.drive([]);
+      const rows = state.inventory!.rows;
+      assert.deepStrictEqual(
+        rows.map((r) => [r.name, r.meta]),
+        [
+          ["Soil temperature · Depth below land surface (m)", "TSOIL · 4 levels · +24h"],
+          ["Temperature · 2 PVU", "TMP · +24h"],
+        ],
+      );
+      assert.strictEqual(state.title, "Soil temperature · 0–0.1 m below ground (K)");
+      assert.ok(state.breadcrumb.includes(" › 0–0.1 m below ground › "), state.breadcrumb);
+      assert.deepStrictEqual(
+        state.groupSteppers!.sliders.map(({ name, text, place }) => ({ name, text, place })),
+        [{ name: "Level", text: "0–0.1 m below ground", place: "(1 of 4)" }],
+      );
+      const from = panel.sent.length;
+      state = await slide(panel, 0, 3);
+      const drawn = await panel.waitSent(drawnOrRefused, from, "1-2 m drawn");
+      assert.strictEqual(drawn.type, "gridReady", `${drawn.error ?? ""}`);
+      assert.strictEqual(drawn.messageIndex, 3);
+      state = await panel.drive([]);
+      assert.strictEqual(state.title, "Soil temperature · 1–2 m below ground (K)");
+      assert.strictEqual(state.groupSteppers!.sliders[0].text, "1–2 m below ground");
+      assert.ok(!/Depth below land surface \(m\) to/.test(state.text), "no layer names its type twice");
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("a group of potential vorticity surfaces reads in PVU in its row, slider, heading and numbers (#2427)", async () => {
+    const p = await provider();
+    // 2, 1.5 and -2 PVU, as GFS writes them: 2000 at scale factor 9, 15 at
+    // 7, and -2000 (sign bit set) at 9.
+    const pv = (scale: number, value: number): Buffer => {
+      const msg = onSurface(109, value);
+      msg[section(msg, 4) + 23] = scale;
+      return msg;
+    };
+    const bytes = Buffer.concat([pv(9, 2_000), pv(7, 15), pv(9, 0x8000_07d0)]);
+    const groups = loadNative()!.open(bytes).messageGroups();
+    assert.strictEqual(groups.length, 1, "one group of three surfaces");
+    assert.strictEqual(groups[0].displayLevelType, "Potential vorticity surface (PVU)");
+    const level = groups[0].dimensions.find((d) => d.kind === "level")!;
+    assert.deepStrictEqual(level.values.map((v) => [v.label, v.number]), [["-2 PVU", -2], ["1.5 PVU", 1.5], ["2 PVU", 2]]);
+    const opened = await openFile(p, "gfs_pv.grib2", bytes);
+    const { panel } = opened;
+    try {
+      const first = await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
+      assert.strictEqual(first.messageIndex, 2, "the lowest value first: -2 PVU");
+      const state = await panel.drive([]);
+      const row = state.inventory!.rows[0];
+      assert.deepStrictEqual([row.name, row.meta], ["Temperature · Potential vorticity surface (PVU)", "TMP · 3 levels · +24h"]);
+      assert.strictEqual(state.title, "Temperature · -2 PVU (K)");
+      assert.deepStrictEqual(
+        state.groupSteppers!.sliders.map(({ name, text, place }) => ({ name, text, place })),
+        [{ name: "Level", text: "-2 PVU", place: "(1 of 3)" }],
+      );
+      assert.ok(!/K m² kg⁻¹ s⁻¹|0\.000002/.test(state.text), "no level reads in SI units");
     } finally {
       await opened.close();
     }

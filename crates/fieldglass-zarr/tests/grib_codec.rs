@@ -84,7 +84,7 @@ fn a_store_without_a_decoder_names_the_codec() {
     let left = store.undecodable();
     assert_eq!(left.len(), 1);
     assert!(
-        matches!(&left[0].cause, LeftOutCause::UnsupportedCodec { codec } if codec == "grib"),
+        matches!(&left[0].cause, LeftOutCause::UnsupportedCodec { codec, .. } if codec == "grib"),
         "{left:?}"
     );
     let err = store.read_region("t", &[0..2, 0..3]).expect_err("refused");

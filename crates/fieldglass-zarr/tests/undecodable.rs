@@ -81,15 +81,7 @@ fn the_arrays_a_read_cannot_decode_are_named_with_its_refusal() {
     let codes: Vec<(&str, &LeftOutCause)> =
         named.iter().map(|l| (l.name.as_str(), &l.cause)).collect();
     if cfg!(feature = "codecs") {
-        assert_eq!(
-            codes,
-            [(
-                "bz",
-                &LeftOutCause::UnsupportedCodec {
-                    codec: "bz2".to_string()
-                }
-            )]
-        );
+        assert_eq!(codes, [("bz", &LeftOutCause::unsupported_codec("bz2"))]);
     } else {
         assert_eq!(
             codes,

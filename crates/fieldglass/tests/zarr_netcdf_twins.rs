@@ -206,7 +206,7 @@ fn every_array_a_store_does_not_offer_says_why_in_a_code() {
             ("x2".to_string(), x2)
         ]
     );
-    let line = LeftOutCause::TooFewDimensions { rank: 1 };
+    let line = LeftOutCause::too_few_dimensions(1);
     assert_eq!(
         codes(problems.undrawable()),
         [

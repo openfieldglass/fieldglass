@@ -523,9 +523,7 @@ fn every_kind_of_refused_document_gets_its_own_code() {
         )
         .into_bytes()
     };
-    let dtype = |d: &str| LeftOutCause::UnsupportedDtype {
-        dtype: d.to_string(),
-    };
+    let dtype = |d: &str| LeftOutCause::unsupported_dtype(d);
     let cases: Vec<(&str, Vec<u8>, u8, LeftOutCause)> = vec![
         ("half", v2(r#""<f2""#), 2, dtype("<f2")),
         ("complex", v2(r#""<c8""#), 2, dtype("<c8")),

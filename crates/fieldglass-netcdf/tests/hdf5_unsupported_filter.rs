@@ -99,9 +99,7 @@ fn scale_offset_datasets_are_named_undecodable_with_the_reads_reason() {
         );
         assert_eq!(
             u.cause,
-            LeftOutCause::UnsupportedCodec {
-                codec: "scaleoffset".to_string()
-            },
+            LeftOutCause::unsupported_codec("scaleoffset"),
             "{}",
             u.name
         );
@@ -322,9 +320,7 @@ fn of_several_chunks_an_optional_filter_that_ran_is_named() {
             // The filter by its registered name, as data (#1136).
             assert_eq!(
                 u.cause,
-                LeftOutCause::UnsupportedCodec {
-                    codec: codec.to_string()
-                },
+                LeftOutCause::unsupported_codec(codec),
                 "{}",
                 u.name
             );

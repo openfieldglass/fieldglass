@@ -195,6 +195,7 @@ api_type! {
     pub enum LeftOutCause {
         /// An element type this build does not decode: a compound or
         /// variable-length HDF5 type, a 16-bit float, a complex number.
+        #[non_exhaustive]
         UnsupportedDtype {
             /// The type as the container spells it (`"compound"`, `"<f2"`).
             dtype: String,
@@ -230,6 +231,7 @@ api_type! {
             document: String,
         },
         /// Readable, but with fewer than the two dimensions a map has.
+        #[non_exhaustive]
         TooFewDimensions {
             /// How many it has: 0 for a single value, 1 for a line of them.
             rank: u32,
@@ -242,6 +244,7 @@ api_type! {
         /// (#1136): a Zarr codec, an HDF5 filter or a TIFF compression. Given
         /// in [`VariableInfo::unreadable`] and [`crate::Session::undecodable`],
         /// never for an array left out.
+        #[non_exhaustive]
         UnsupportedCodec {
             /// The codec's name: a Zarr codec's id or name as the document
             /// spells it (`"bz2"`); an HDF5 filter's name in the library for
@@ -765,10 +768,12 @@ api_type! {
         /// the level type and value (both surfaces of a GRIB2 layer),
         /// compared as the message codes them: one height stated with two
         /// scale factors is one level, and a surface that names a place, such
-        /// as the ground, is one level whatever value it states. Worded
-        /// plainly for pressure and height, such as `850 hPa` and
-        /// `10 m above ground`, and as [`MessageInfo::level`] and
-        /// [`MessageInfo::level_type`] word any other. `None` when either
+        /// as the ground, is one level whatever value it states. A level
+        /// whose type states its unit reads as the value and that unit, such
+        /// as `850 hPa`, `10 m above ground`, `0–0.1 m below ground`, `320 K
+        /// isentropic` and `2 PVU` (#2427), and any other as
+        /// [`MessageInfo::level`] and [`MessageInfo::level_type`] word it.
+        /// A pressure reads in hectopascals. `None` when either
         /// message states no level to compare: a surface coded missing, or a
         /// value coded missing on a surface that takes one. For NetCDF and
         /// Zarr, a
@@ -1562,7 +1567,10 @@ api_type! {
         /// a pressure difference of 18000 Pa, and `"0.07"` for 7 Pa, written
         /// out from the message's codes as `level` is, with no binary
         /// rounding. Such a surface with no value is named, as in `level`,
-        /// with the unit in its name in hectopascals. A GRIB1 level that
+        /// with the unit in its name in hectopascals. A GRIB2 potential
+        /// vorticity surface (type 109), which Code Table 4.5 states in
+        /// K m² kg⁻¹ s⁻¹, reads in PVU, 10⁻⁶ of that, so `"2"` for
+        /// 2 × 10⁻⁶ (#2427). A GRIB1 level that
         /// Code Table 3 states in pascals or kilopascals at the message's
         /// center reads in hectopascals too (#2354), each surface of a
         /// layer converted. For example an isobaric surface in pascals
@@ -1584,7 +1592,9 @@ api_type! {
         /// [`level_type`](Self::level_type) in the unit
         /// [`display_level`](Self::display_level) states (#2328): for the
         /// three GRIB2 types stated in pascals, its `(Pa)` reads `(hPa)`, so
-        /// `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`, and for
+        /// `"Isobaric surface (Pa)"` is `"Isobaric surface (hPa)"`; for a
+        /// GRIB2 potential vorticity surface its `(K m² kg⁻¹ s⁻¹)` reads
+        /// `(PVU)` (#2427); and for
         /// a GRIB1 level Code Table 3 states in pascals or kilopascals at
         /// the message's center its `(Pa)` or `(kPa)` does, so `"(kPa) Layer between two isobaric levels"` is
         /// `"(hPa) Layer between two isobaric levels"`. Every other level
@@ -2865,6 +2875,14 @@ enum TrackedCause {
 }
 
 impl LeftOutCause {
+    /// [`UnsupportedDtype`](Self::UnsupportedDtype): the element type
+    /// `dtype`, as the container spells it, is not decoded.
+    pub fn unsupported_dtype(dtype: impl Into<String>) -> Self {
+        Self::UnsupportedDtype {
+            dtype: dtype.into(),
+        }
+    }
+
     /// [`DimensionClash`](Self::DimensionClash): the array gives `dimension`
     /// `length` values, where `other` gave it `other_length` first.
     pub fn dimension_clash(
@@ -2886,6 +2904,20 @@ impl LeftOutCause {
     pub fn unreadable_document(document: impl Into<String>) -> Self {
         Self::UnreadableDocument {
             document: document.into(),
+        }
+    }
+
+    /// [`TooFewDimensions`](Self::TooFewDimensions): the array has only
+    /// `rank` dimensions.
+    pub fn too_few_dimensions(rank: u32) -> Self {
+        Self::TooFewDimensions { rank }
+    }
+
+    /// [`UnsupportedCodec`](Self::UnsupportedCodec): the array is stored
+    /// through `codec`, named as the variant's field says.
+    pub fn unsupported_codec(codec: impl Into<String>) -> Self {
+        Self::UnsupportedCodec {
+            codec: codec.into(),
         }
     }
 
