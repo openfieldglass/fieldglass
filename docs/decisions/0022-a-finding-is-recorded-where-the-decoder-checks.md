@@ -449,15 +449,17 @@ never a document's contents:
    directory name compared byte by byte
    (`the_first_of_two_renamed_directories_is_the_walks_in_v3_and_the_names_in_v2`).
 
-In v3 `consolidated_metadata` only steps 2 and 3 arise. A leading `/`, the
-spec's own spelling and no repair, still loses step 2 to the path without it,
-and step 3 is key order
+In v3 `consolidated_metadata` only steps 2 and 3 arise. `v` beats `/v`
+because `v` is what zarr-python writes there (3.3.0, `ConsolidatedMetadata`);
+`/v` is read without a repair when it is the only spelling. Step 3 compares
+the paths byte by byte, sorting them first, so `serde_json`'s
+`preserve_order` feature does not change which is read
 (`of_two_repaired_keys_for_one_node_the_first_is_read`).
 
 Each ignored document is a `zarr.key.path` finding with the action `ignored`,
 so severity `repaired` (decision 3), up to the cap of decision 4. In a walked
-store, the walk never lists inside an array's directory, or one whose
-`zarr.json` is not JSON, so a key stored there has no finding, and a renamed
+store, the walk never lists inside an array's directory (in v2, one holding a
+`.zarray`, JSON or not) or one whose v3 `zarr.json` is not JSON, so a key stored there has no finding, and a renamed
 directory whose name is below such a node is ignored with a finding of its own
 (#2415).
 

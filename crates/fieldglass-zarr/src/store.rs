@@ -84,23 +84,24 @@
 //!    `/`, compared byte by byte, so `//t/` before `/t/`.
 //!
 //! In v3 `consolidated_metadata` every entry is a node's document, so the
-//! first step does not arise. A path written `v` beats `/v`: the leading `/`
-//! is the spec's spelling and no repair, but it is not plain here. Of two
-//! paths that are not plain, the first in key order is read (`/a/b` before
-//! `a//b`).
+//! first step does not arise. A path written `v` beats `/v`, as `v` is what
+//! zarr-python writes there; `/v` is read without a repair when it is the only
+//! spelling. Of two paths that are not plain, the first compared byte by byte
+//! is read (`/a/b` before `a//b`), in whatever order the metadata holds them.
 //!
 //! Each ignored document is a `zarr.key.path` finding with the action
 //! `ignored`. Its object is the store key, or in v3 consolidated metadata the
 //! path as written. A renamed directory that is read has a `repaired` finding
-//! for each document, except for a v3 path's leading `/`. Past
+//! for each document, except for a v3 consolidated path's leading `/`. Past
 //! [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE), findings are
 //! counted and not listed.
 //!
 //! In a walked store, two kinds of key are outside this rule. The walk never
-//! lists inside an array's directory, or one whose `zarr.json` is not JSON, so
-//! a `t//.zarray` under the array `t/` is not read and has no finding. A
-//! renamed directory whose name is below such a node, `/t/u/` beside the array
-//! `t/`, is ignored with its own `zarr.key.path` finding (#2415).
+//! lists inside an array's directory (in v2, one holding a `.zarray`, JSON or
+//! not) or one whose v3 `zarr.json` is not JSON, so a `t//.zarray` under the
+//! array `t/` is not read and has no finding. A renamed directory whose name is
+//! below such a node, `/t/u/` beside the array `t/`, is ignored with its own
+//! `zarr.key.path` finding (#2415).
 
 #[cfg(feature = "codecs")]
 use fieldglass_core::error::counted;
@@ -1113,8 +1114,8 @@ fn v3_leaf(document: &Doc) -> Option<bool> {
 /// The v3 core spec writes a node's path with a leading `/`, so `/v` is the
 /// spec's own spelling of `v`, and is read as it without a word (#1970). A
 /// path with an empty segment, `a//b`, is read as `a/b` with a repair. A
-/// plain path wins a collision; of two that are not plain the first is read
-/// and the other ignored.
+/// plain path wins a collision; of two that are not plain the first by path,
+/// compared byte by byte, is read and the other ignored.
 fn v3_consolidated_entries(root: &Value, found: &mut Found) -> Option<BTreeMap<String, Value>> {
     // A root group whose version is refused is read as any group is: listed
     // without its attributes (#2338). Its `consolidated_metadata` is the same
@@ -1141,6 +1142,9 @@ fn v3_consolidated_entries(root: &Value, found: &mut Found) -> Option<BTreeMap<S
             held.push((path, document));
         }
     }
+    // By path, not as the map holds them: `serde_json`'s `preserve_order`,
+    // which any crate in a build can turn on, keeps them as written.
+    held.sort_unstable_by(|a, b| a.0.cmp(b.0));
     for (path, document) in held {
         let bare = path.trim_start_matches('/');
         let quiet = |what: String| {
@@ -2946,6 +2950,18 @@ mod tests {
             ("/t/.zarray", &zarray().to_string()),
             ("//t/.zarray", &zarray().to_string()),
         ]);
+        assert_eq!(
+            found(&store),
+            [
+                ("zarr.key.path", "repaired", "//t/.zarray".into()),
+                ("zarr.key.path", "ignored", "/t/.zarray".into()),
+            ]
+        );
+        let keys = store.chunk_keys("t", &[0..1, 0..1]).unwrap();
+        assert_eq!(keys[0].1, "//t/0.0");
+
+        // A v2 `.zmetadata` takes the same one.
+        let store = ZarrStore::open(consolidated(&["/t/.zarray", "//t/.zarray"])).unwrap();
         assert_eq!(
             found(&store),
             [

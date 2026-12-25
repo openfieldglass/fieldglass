@@ -1228,6 +1228,17 @@ fn both_readers_read_one_of_keys_that_name_one_node() {
     ];
     assert_eq!(listed(&documents), [ignored("/t/zarr.json")]);
     assert_eq!(inline_refs(&documents).arrays(), ["t"]);
+    // Of two renamed v3 directories a walk reads the shallower.
+    let documents = [
+        V3_ROOT,
+        ("//t/zarr.json", V3_ARRAY),
+        ("/t/zarr.json", V3_ARRAY),
+    ];
+    assert_eq!(
+        listed(&documents),
+        [repaired("/t/zarr.json"), ignored("//t/zarr.json")]
+    );
+    assert_eq!(inline_refs(&documents).arrays(), ["/t"]);
     // An array's document beats a directory holding only a `.zattrs`.
     let documents = [
         V2_ROOT,
