@@ -240,6 +240,11 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// the bytes of its runs in a classic file, the chunks it overlaps in a
     /// NetCDF-4 one (#939). The values are the raw decode's, fill and missing
     /// sentinels already masked.
+    ///
+    /// The region is checked against the shape [`Self::group`] gives the
+    /// array. A NetCDF-4 unlimited dimension is as long as the longest
+    /// variable on it, and a variable written for fewer records reads past
+    /// them as its fill value, as netCDF-C reads it (#2433).
     fn read_region(
         &self,
         array: &str,
@@ -256,6 +261,27 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
                     array = quoted(array)
                 ))
             })?;
-        self.reader().decode_region_raw(var.decode_index, region)
+        // An axis whose dimension is not listed has length 0, as everywhere
+        // a shape is read off the group.
+        let listed: Vec<u64> = self
+            .group
+            .arrays
+            .iter()
+            .find(|a| a.name == array)
+            .map(|a| {
+                a.dimensions
+                    .iter()
+                    .map(|name| {
+                        self.group
+                            .dimensions
+                            .iter()
+                            .find(|d| &d.name == name)
+                            .map_or(0, |d| d.length)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.reader()
+            .decode_region_listed(var.decode_index, &listed, region)
     }
 }

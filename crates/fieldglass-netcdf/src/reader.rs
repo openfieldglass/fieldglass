@@ -206,6 +206,29 @@ impl<S: ByteSource> NetcdfReader<S> {
         }
     }
 
+    /// [`Self::decode_region_raw`] over the shape the view lists the variable
+    /// with, `listed` (#2433). A NetCDF-4 variable on an unlimited dimension
+    /// is listed as long as the longest variable on it, which may be longer
+    /// than its own dataset, and reads past the dataset as netCDF-C reads
+    /// it: as its fill value, masked by its `_FillValue` and
+    /// `missing_value`. A classic variable's shape is the one listed, so it
+    /// reads as [`Self::decode_region_raw`] reads it.
+    pub(crate) fn decode_region_listed(
+        &self,
+        var_index: usize,
+        listed: &[u64],
+        region: &[std::ops::Range<u64>],
+    ) -> Result<Vec<Option<f64>>, FieldglassError> {
+        match &self.backing {
+            NetcdfBacking::Classic(_) => self.decode_region_raw(var_index, region),
+            NetcdfBacking::Hdf5(probe) => {
+                let file = probe.addressed(&self.source);
+                let addr = hdf5_dataset_address(&file, probe, var_index)?;
+                hdf5::values::read_dataset_region_listed(&file, addr, probe, listed, region)
+            }
+        }
+    }
+
     /// Resolve a NetCDF-4 / HDF5 file's metadata — named dimensions, variables
     /// with ordered dimension lists, and global attributes — across the whole
     /// file, descending into nested groups (#219, variables path-qualified as

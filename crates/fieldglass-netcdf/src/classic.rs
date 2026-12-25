@@ -143,6 +143,29 @@ impl NcType {
         }
     }
 
+    /// The netCDF default fill value of this type (`NC_FILL_BYTE` and the
+    /// rest, netCDF-C `netcdf.h`), widened to `f64`: what netCDF-C reads
+    /// where nothing was written and no fill value is set. `Char`'s is 0.
+    /// `None` for [`Self::Float16`], which netCDF does not define.
+    pub(crate) fn default_fill(self) -> Option<f64> {
+        Some(match self {
+            Self::Byte => -127.0,
+            Self::Char => 0.0,
+            Self::Short => -32767.0,
+            Self::Int => -2_147_483_647.0,
+            Self::Float => f64::from(9.969_21e36_f32),
+            Self::Double => 9.969_209_968_386_869e36,
+            Self::UByte => 255.0,
+            Self::UShort => 65535.0,
+            Self::UInt => 4_294_967_295.0,
+            // Widened as a decoded element is, `as` being the read's own
+            // rounding to the nearest `f64`.
+            Self::Int64 => -9_223_372_036_854_775_806_i64 as f64,
+            Self::UInt64 => 18_446_744_073_709_551_614_u64 as f64,
+            Self::Float16 => return None,
+        })
+    }
+
     /// This type in `fieldglass-core`'s array model. One to one: `Char` is
     /// text, and every numeric type is its signedness and width.
     pub fn element_type(self) -> fieldglass_core::array::ElementType {

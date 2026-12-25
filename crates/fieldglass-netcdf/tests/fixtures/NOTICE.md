@@ -2622,3 +2622,35 @@ h5py 3.16.0 then sets `nb`'s `_Netcdf4Dimid` to `nv`'s, 1. netCDF4-python
 fails to open it. Fieldglass names neither dimension for `lat`'s second
 axis, which is anonymous, and reads `u` on `lat` and `nb` from its
 `DIMENSION_LIST`. The synthetic data is the project's own.
+
+## Variables longer than their unlimited dimension's coordinate (`netcdf4_unlimited_longer_variable.nc`)
+
+Built for #2433 by `tools/build_netcdf4_unlimited_dimension_fixture.py` (run
+from the repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3, libhdf5
+1.14.6), reproducible byte for byte. netCDF-C extends each dataset on an
+unlimited dimension only as far as it is written, so the datasets on one
+record axis have different extents. Here `time` is unlimited, and its
+coordinate `time(time)` (`hours since 2000-01-01 00:00:00`) holds 2 records,
+`a(time, y, x)` 3 (`_FillValue` -999), `b(time, y, x)` 5, `c(time, y, x)` 3
+(no `_FillValue`), `nf(time)` 1 (a `short` made with `fill_value=False`) and
+`d(y, time)` 4 (`_FillValue` -1), with `y` 2 and `x` 3. `rec` is a second
+unlimited dimension with no coordinate: its scale holds 0 records, `r(rec)`
+1 and `g/s(rec)`, in a nested group, 4.
+
+netCDF4-python, with `set_auto_mask(False)`, reads `time` as 5 and `rec` as
+4, and every variable at that length (`nc4_find_dim_len`, the largest extent
+of the variables on the dimension; a pure dimension's scale is not counted).
+Past its own records each reads as its fill value (`nc4_get_fill_value`):
+the HDF5 Fill Value message when it defines one, else netCDF's default fill
+for the type. So `a`'s records 4 and 5 are -999, `c`'s and `r`'s are
+9.96921e+36, `nf`'s are -32767 (not HDF5's 0), `d`'s fifth column is -1 and
+`time`'s records 3 to 5 are 9.969209968386869e+36. Two cases checked with
+h5py 3.16.0 on copies: with `a`'s `_FillValue` attribute rewritten to -5,
+netCDF-C still reads -999 past its records, the Fill Value message; with the
+`rec` scale resized to 7, netCDF-C still reads `rec` as 4.
+
+Fieldglass follows both rules
+(`crates/fieldglass/tests/unlimited_dimension_length.rs`), and masks the
+fill as it masks any value, by `_FillValue` and `missing_value`. Before
+#2433 it listed `time` as 2 and `rec` as 0, so records past them could not
+be read. The synthetic data is the project's own.

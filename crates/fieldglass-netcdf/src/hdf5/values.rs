@@ -89,6 +89,75 @@ pub(crate) fn read_dataset_region<S: ByteSource + ?Sized>(
     read_dataset(source, object_header_address, probe, Some(region))
 }
 
+/// [`read_dataset_region`] over the shape the listing gives the variable,
+/// `listed`, which may run past the dataset's own extent (#2433).
+///
+/// A NetCDF-4 unlimited dimension is as long as the longest variable on it,
+/// so a variable written for fewer records is listed longer than its
+/// dataset. netCDF-C reads it past its own extent as its fill value: the
+/// dataset's Fill Value message when it defines one, else the netCDF default
+/// fill for the type (`nc4_get_fill_value`). This does the same, and masks
+/// that value as any other is masked, by the `_FillValue` and
+/// `missing_value` attributes. A type netCDF defines no default fill for, a
+/// half float, has no value there, and reads as `None`.
+///
+/// The region is checked against `listed`. Inside the dataset's own extent
+/// it is read as [`read_dataset_region`] reads it, with the same result.
+pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    listed: &[u64],
+    region: &[Range<u64>],
+) -> Result<Vec<Option<f64>>, FieldglassError> {
+    let prepared = prepare(source, object_header_address, probe)?;
+    let total = crate::region::element_count(listed, region)?;
+    let own = prepared.dataspace.dims.as_slice();
+    if own.len() != region.len() || region.iter().zip(own).all(|(r, &n)| r.end <= n) {
+        return read_prepared(source, object_header_address, probe, prepared, Some(region));
+    }
+    let elem = element_width(&prepared.datatype)?;
+    let fill = match prepared.fill_default.as_deref() {
+        Some(bytes) if bytes.len() == elem => {
+            let datatype = &prepared.datatype;
+            if datatype.is_packed() {
+                datatype.read_packed_f64(bytes)
+            } else {
+                datatype.read_full_width_f64(bytes)
+            }
+        }
+        _ => prepared.datatype.nc_type.default_fill(),
+    };
+    let fills = missing_sentinels(source, object_header_address, probe)?;
+    let fill = fill.filter(|v| !fills.contains(v));
+    // The part of the region the dataset holds starts where the region does,
+    // or is empty.
+    let inner: Vec<Range<u64>> = region
+        .iter()
+        .zip(own)
+        .map(|(r, &n)| r.start.min(n)..r.end.min(n))
+        .collect();
+    let mut out = vec![fill; total];
+    if inner.iter().all(|r| r.start < r.end) {
+        let values = read_prepared(source, object_header_address, probe, prepared, Some(&inner))?;
+        let lens: Vec<u64> = region.iter().map(|r| r.end - r.start).collect();
+        let at: Vec<Range<u64>> = inner.iter().map(|r| 0..r.end - r.start).collect();
+        let mut values = values.into_iter();
+        for (offset, len) in crate::region::runs(&lens, &at)? {
+            // Each run lies inside the region, whose count `out` holds.
+            let run = usize::try_from(offset)
+                .ok()
+                .zip(usize::try_from(len).ok())
+                .and_then(|(offset, len)| out.get_mut(offset..offset.checked_add(len)?))
+                .ok_or_else(|| FieldglassError::Parse("a region run overran the region".into()))?;
+            for (slot, value) in run.iter_mut().zip(values.by_ref()) {
+                *slot = value;
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The refusal a read of the dataset whose object header is `header` would
 /// meet in its filter pipeline, found from the header alone: a filter id
 /// this build does not decode ([`FilterPipeline::check_reversible`], the
@@ -495,6 +564,18 @@ fn read_dataset<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     region: Option<&[Range<u64>]>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
+    let prepared = prepare(source, object_header_address, probe)?;
+    read_prepared(source, object_header_address, probe, prepared, region)
+}
+
+/// [`read_dataset`], from the messages [`prepare`] decoded.
+fn read_prepared<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    prepared: Prepared,
+    region: Option<&[Range<u64>]>,
+) -> Result<Vec<Option<f64>>, FieldglassError> {
     let Prepared {
         _header,
         dataspace,
@@ -502,7 +583,7 @@ fn read_dataset<S: ByteSource + ?Sized>(
         data_layout,
         pipeline,
         fill_default,
-    } = prepare(source, object_header_address, probe)?;
+    } = prepared;
 
     // `_FillValue` and CF `missing_value` *attributes* drive masking, matching
     // classic / libnetcdf.
