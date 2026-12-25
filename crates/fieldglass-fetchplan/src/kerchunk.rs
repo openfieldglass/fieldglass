@@ -838,7 +838,12 @@ impl KerchunkRefs {
     ///   (#2415).
     /// * An array whose path has more than 128 segments is read here, and
     ///   left out of a walk's tree (#2473). This builds no tree, so it has
-    ///   no depth to keep to.
+    ///   no depth to keep to. Under a v2 root with no consolidated metadata,
+    ///   a directory past that depth whose `.zarray` is a reference to an
+    ///   object, not inline, and whose `.zattrs` is inline, is a group here,
+    ///   since its `.zarray` is not read, so its `.zattrs` is listed as
+    ///   ignored for the depth; a walk fetches the `.zarray` and leaves the
+    ///   array out, with no finding.
     /// * With no root document there is no walk. Only repairs are listed,
     ///   for the document each array is read from
     ///   ([`array`](Self::array)), or a group's `zarr.json`.

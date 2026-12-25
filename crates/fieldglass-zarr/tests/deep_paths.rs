@@ -116,7 +116,8 @@ fn left_out_deep(store: &dyn ArraySource) -> Vec<String> {
 }
 
 /// A 10,000-deep key in consolidated metadata, an array's in one store and a
-/// group's in another, opens in both editions. The array is left out by name,
+/// group's in another, opens in both editions, and so does a v2 group that
+/// holds only a `.zattrs`. The array is left out by name,
 /// the group is a finding, and the tree is the root alone.
 #[test]
 fn a_ten_thousand_deep_consolidated_key_opens() {
@@ -132,8 +133,14 @@ fn a_ten_thousand_deep_consolidated_key_opens() {
             "v2",
             v2_consolidated(&[(format!("{deep}/.zgroup"), v2_group())]),
         ),
+        // A v2 group may hold only a `.zattrs`.
+        (
+            "v2 .zattrs",
+            v2_consolidated(&[(format!("{deep}/.zattrs"), json!({}))]),
+        ),
     ];
     for (i, (edition, objects)) in stores.into_iter().enumerate() {
+        // The first and third are arrays; the rest are groups.
         let store = ZarrStore::open(objects).unwrap_or_else(|e| panic!("{edition}: {e}"));
         let group = store.group();
         assert!(
@@ -141,7 +148,7 @@ fn a_ten_thousand_deep_consolidated_key_opens() {
             "{edition}"
         );
         let (found, _) = deep_findings(&store);
-        if i % 2 == 0 {
+        if i == 0 || i == 2 {
             assert_eq!(
                 left_out_deep(&store),
                 std::slice::from_ref(&deep),
@@ -151,7 +158,8 @@ fn a_ten_thousand_deep_consolidated_key_opens() {
         } else {
             let key = match edition {
                 "v3" => format!("{deep}/zarr.json"),
-                _ => format!("{deep}/.zgroup"),
+                "v2" => format!("{deep}/.zgroup"),
+                _ => format!("{deep}/.zattrs"),
             };
             assert_eq!(found, [key], "{edition}");
             assert!(store.left_out().is_empty(), "{edition}");
@@ -170,6 +178,8 @@ fn the_limit_is_128_segments() {
     let group_at = chain("c", LIMIT);
     let group_past = chain("d", LIMIT + 1);
     let deeper = chain("d", LIMIT + 2);
+    // A v2 group with only a `.zattrs`, past the limit.
+    let attrs_past = chain("e", LIMIT + 1);
 
     // Every group above a node is stated, so a walked store has a document
     // in each directory it descends into.
@@ -195,6 +205,7 @@ fn the_limit_is_128_segments() {
         (format!("{group_past}/.zgroup"), v2_group()),
         (format!("{group_past}/.zattrs"), json!({})),
         (format!("{deeper}/.zgroup"), v2_group()),
+        (format!("{attrs_past}/.zattrs"), json!({})),
     ];
     for leaf in [&at, &past, &group_at, &deeper] {
         v3.extend(ancestors(leaf, &|p| (p.to_string(), v3_group())));
@@ -233,6 +244,7 @@ fn the_limit_is_128_segments() {
         let mut expected = vec![format!("{group_past}{file}")];
         if zattrs {
             expected.push(format!("{group_past}/.zattrs"));
+            expected.push(format!("{attrs_past}/.zattrs"));
         }
         expected.push(format!("{deeper}{file}"));
         let (mut found, _) = deep_findings(&store);
@@ -310,24 +322,36 @@ fn many_groups_side_by_side_are_each_listed_once() {
     );
 }
 
-/// A tree at the limit can be walked, copied, compared, printed and dropped
-/// on a stack much smaller than any host gives: wasm's default is 1 MiB and
-/// a thread's 2 MiB. Each of those recurses one level per group.
+/// The deepest tree the limit allows, a group at 128 segments with an array
+/// at 128 beside it, can be listed in full, copied, compared, printed and
+/// dropped on a stack much smaller than any host gives: wasm's default is
+/// 1 MiB and a thread's 2 MiB. Each of those recurses one level per group.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn a_tree_at_the_limit_fits_a_small_stack() {
-    let path = chain("a", LIMIT);
-    let objects = v3_consolidated(&[(path.clone(), v3_array())]);
+    let group_path = chain("a", LIMIT);
+    let array_path = format!("{}/t", chain("a", LIMIT - 1));
+    let objects = v3_consolidated(&[
+        (group_path.clone(), v3_group()),
+        (array_path.clone(), v3_array()),
+    ]);
     let run = move || {
         let store = ZarrStore::open(objects).expect("opens");
-        let group = store.group();
-        assert_eq!(tree_depth(group), LIMIT - 1);
-        assert_eq!(group.arrays_qualified()[0].0, path);
+        let source: &dyn ArraySource = &store;
+        let group = source.group();
+        assert_eq!(tree_depth(group), LIMIT);
+        let variables = group.arrays_qualified();
+        assert_eq!(variables.len(), 1);
+        assert_eq!(variables[0].0, array_path);
         assert_eq!(group.dimensions_qualified().len(), 1);
-        assert!(group.array_qualified(&path).is_some());
+        assert!(group.array_qualified(&array_path).is_some());
+        assert!(source.findings().is_empty());
+        assert!(source.left_out().is_empty());
+        assert!(source.undecodable().is_empty());
         let copy = group.clone();
         assert_eq!(&copy, group);
-        assert!(format!("{copy:?}").len() > LIMIT);
+        assert!(format!("{copy:?}").contains("\"t\""));
+        assert!(format!("{store:?}").len() > LIMIT);
         drop(copy);
         drop(store);
     };
@@ -337,6 +361,29 @@ fn a_tree_at_the_limit_fits_a_small_stack() {
         .expect("a thread")
         .join()
         .expect("fits");
+}
+
+/// A v3 node past the limit whose `zarr.json` is not JSON, met by the plain
+/// walk (every directory spelled plainly): it may be an array, so it is left
+/// out for its document, not ignored as a group, and nothing is added to the
+/// tree for it.
+#[test]
+fn an_unreadable_node_past_the_limit_on_the_plain_walk() {
+    let unreadable = chain("f", LIMIT + 1);
+    let documents = [
+        ("zarr.json".to_string(), v3_group().to_string().into_bytes()),
+        (format!("{unreadable}/zarr.json"), b"not json".to_vec()),
+    ];
+    let store = ZarrStore::open(MemoryObjects::from_iter(documents)).expect("opens");
+    assert!(store.group().groups.is_empty());
+    assert!(deep_findings(&store).0.is_empty());
+    let left_out = store.left_out();
+    assert_eq!(left_out.len(), 1, "{left_out:?}");
+    assert_eq!(left_out[0].name, unreadable);
+    assert!(matches!(
+        left_out[0].cause,
+        LeftOutCause::UnreadableDocument { .. }
+    ));
 }
 
 /// The same in a walked v3 store that also holds a renamed directory, which

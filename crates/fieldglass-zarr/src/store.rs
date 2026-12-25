@@ -2105,7 +2105,10 @@ fn build(
     for (path, node) in nodes {
         let (document, attributes, unread, edition) = match node {
             Node::Array { .. } if too_deep(&path) => {
-                // Its group would be past the depth limit too (#2473).
+                // The limit is on a node's own path, an array's as a
+                // group's: one of 129 segments would sit in a group of 128,
+                // which the tree may hold, but is left out all the same, and
+                // no group is made for it (#2473).
                 problems.push(LeftOut {
                     reason: format!(
                         "its path has {} segments, deeper than the {MAX_NODE_DEPTH} this \
