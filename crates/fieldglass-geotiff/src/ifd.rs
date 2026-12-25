@@ -588,10 +588,16 @@ impl Ifd {
     /// combination of bits and format is not one of [`SampleType`]'s (one-bit
     /// masks, 12-bit or 24-bit floating point, complex numbers, an unknown
     /// format).
+    ///
+    /// Each of the `SamplesPerPixel` samples takes its own `BitsPerSample`
+    /// and `SampleFormat` value, as libtiff reads them: a tag of fewer values
+    /// gives the missing samples its first value, and values past the last
+    /// sample are ignored. An empty tag gives `None`.
     #[must_use]
     pub fn sample_type(&self) -> Option<SampleType> {
-        let bits = uniform(&self.bits_per_sample)?;
-        let format = uniform(&self.sample_format)?;
+        let samples = usize::from(self.samples_per_pixel);
+        let bits = uniform(&self.bits_per_sample, samples)?;
+        let format = uniform(&self.sample_format, samples)?;
         Some(match (format, bits) {
             (1, 8) => SampleType::U8,
             (1, 16) => SampleType::U16,
@@ -717,69 +723,106 @@ impl Ifd {
 }
 
 impl Ifd {
-    /// The samples' type in words, from `BitsPerSample` and `SampleFormat`
+    /// Each sample's `(BitsPerSample, SampleFormat)`, the distinct ones in
+    /// the order they first appear, or `None` when either tag is empty.
+    ///
+    /// The samples are the `SamplesPerPixel` ones, each taking its own value
+    /// of each tag. TIFF 6.0 says each tag has one value per sample; this is
+    /// libtiff's leniency (`tif_dirread.c:6952`, the `BitsPerSample` and
+    /// `SampleFormat` case of `TIFFReadDirectory`, and
+    /// `TIFFReadDirEntryPersampleShort` at `tif_dirread.c:4596`): a tag of fewer values gives the
+    /// missing samples its first value, and values past the last sample are
+    /// ignored. [`sample_type`](Self::sample_type) reads them the same way.
+    fn sample_types(&self) -> Option<Vec<(u16, u16)>> {
+        let samples = usize::from(self.samples_per_pixel);
+        let bits = per_sample(&self.bits_per_sample, samples)?;
+        let formats = per_sample(&self.sample_format, samples)?;
+        let mut seen = std::collections::HashSet::new();
+        Some(
+            bits.zip(formats)
+                .filter(|pair| seen.insert(*pair))
+                .collect(),
+        )
+    }
+
+    /// The samples' type in words, for a type [`SampleType`] doesn't name
     /// (#2470): `12-bit unsigned integer`, or for samples that differ
     /// `mixed samples: 8-bit unsigned integer, 16-bit signed integer`. TIFF
     /// names no types of its own, so this is what an unsupported type is
-    /// called where a container would give its spelling.
-    ///
-    /// Each sample pairs its `BitsPerSample` with its `SampleFormat`, a tag
-    /// of one value standing for every sample. Two tags of other lengths
-    /// can't be paired, and say so. At most `MIXED_LISTED` types are
-    /// listed, so a crafted list of thousands stays one short phrase.
+    /// called where a container would give its spelling. Samples are paired
+    /// as [`sample_type`](Self::sample_type) pairs them. At most
+    /// `MIXED_LISTED` types are listed, so a crafted list of thousands stays
+    /// one short phrase.
     pub(crate) fn sample_words(&self) -> String {
-        let (bits, formats) = (&self.bits_per_sample[..], &self.sample_format[..]);
-        let pairs = bits.len().max(formats.len());
-        let paired = |values: &[u16]| values.len() == 1 || values.len() == pairs;
-        if bits.is_empty() || formats.is_empty() || !paired(bits) || !paired(formats) {
-            return format!(
-                "{} against {}",
-                counted(bits.len(), "BitsPerSample value"),
-                counted(formats.len(), "SampleFormat value")
-            );
+        match self.sample_types().as_deref() {
+            None => "unstated sample type".to_owned(),
+            Some([(bits, format)]) => sample_word(*bits, *format),
+            Some(types) => format!("mixed samples: {}", listed(types)),
         }
-        let at = |values: &[u16], i: usize| values[if values.len() == 1 { 0 } else { i }];
-        let mut seen = std::collections::HashSet::new();
-        let mut types = Vec::new();
-        for i in 0..pairs {
-            let pair = (at(bits, i), at(formats, i));
-            if seen.insert(pair) {
-                types.push(pair);
-            }
+    }
+
+    /// The samples, named for a refusal to decode them: `12-bit unsigned
+    /// integer samples`, `mixed samples (8-bit unsigned integer, 16-bit
+    /// signed integer)`.
+    pub(crate) fn samples_named(&self) -> String {
+        match self.sample_types().as_deref() {
+            None => "samples of unstated type".to_owned(),
+            Some([(bits, format)]) => format!("{} samples", sample_word(*bits, *format)),
+            Some(types) => format!("mixed samples ({})", listed(types)),
         }
-        if let [(bits, format)] = types[..] {
-            return sample_word(bits, format);
-        }
-        let mut listed: Vec<String> = types
-            .iter()
-            .take(MIXED_LISTED)
-            .map(|&(bits, format)| sample_word(bits, format))
-            .collect();
-        let more = types.len().saturating_sub(MIXED_LISTED);
-        if more > 0 {
-            listed.push(format!("and {}", counted(more, "other type")));
-        }
-        format!("mixed samples: {}", listed.join(", "))
     }
 }
 
-/// How many of a mixed image's sample types
-/// [`Ifd::sample_words`] lists before counting the rest.
+/// Values of a per-sample tag for each of `samples` samples, libtiff's way
+/// (see [`Ifd::sample_types`]), or `None` when the tag has no values.
+pub(crate) fn per_sample(values: &[u16], samples: usize) -> Option<impl Iterator<Item = u16> + '_> {
+    let &first = values.first()?;
+    Some((0..samples).map(move |i| values.get(i).copied().unwrap_or(first)))
+}
+
+/// How many of a mixed image's sample types are listed before the rest are
+/// counted.
 const MIXED_LISTED: usize = 4;
+
+/// The first `MIXED_LISTED` of `types` in words, and a count of the rest.
+fn listed(types: &[(u16, u16)]) -> String {
+    let mut words: Vec<String> = types
+        .iter()
+        .take(MIXED_LISTED)
+        .map(|&(bits, format)| sample_word(bits, format))
+        .collect();
+    let more = types.len().saturating_sub(MIXED_LISTED);
+    if more > 0 {
+        words.push(format!("and {}", counted(more, "other type")));
+    }
+    words.join(", ")
+}
 
 /// One sample's type in words, from its `BitsPerSample` and `SampleFormat`.
 /// TIFF 6.0 defines formats 1 to 4; 5 and 6 are libtiff's complex integer
 /// and floating point, whose bits are those of the whole complex value, as
-/// GDAL writes them. A format no one defines is named by its code alone,
-/// since its bits say nothing without it.
+/// GDAL writes them, so the words name the two parts. A format no one
+/// defines is named by its code alone, since its bits say nothing without
+/// it: the decode refuses such an IFD as damaged, but its array is still
+/// listed with this as its type.
 fn sample_word(bits: u16, format: u16) -> String {
     let kind = match format {
         1 => "unsigned integer",
         2 => "signed integer",
         3 => "floating point",
         4 => "data of undefined format",
-        5 => "complex signed integer",
-        6 => "complex floating point",
+        5 | 6 => {
+            let kind = if format == 5 {
+                "complex signed integer"
+            } else {
+                "complex floating point"
+            };
+            return if bits.is_multiple_of(2) && bits > 0 {
+                format!("{bits}-bit {kind} (two {}-bit parts)", bits / 2)
+            } else {
+                format!("{bits}-bit {kind}")
+            };
+        }
         _ => return format!("sample format {format}"),
     };
     format!("{bits}-bit {kind}")
@@ -805,9 +848,10 @@ impl SampleType {
     }
 }
 
-/// The one value every element of `values` has, or `None` if they differ or
-/// there are none.
-fn uniform(values: &[u16]) -> Option<u16> {
-    let (&first, rest) = values.split_first()?;
-    rest.iter().all(|&v| v == first).then_some(first)
+/// The one value every one of `samples` samples has, read as
+/// [`per_sample`] reads them, or `None` if they differ or there are none.
+fn uniform(values: &[u16], samples: usize) -> Option<u16> {
+    let mut each = per_sample(values, samples)?;
+    let first = each.next()?;
+    each.all(|v| v == first).then_some(first)
 }

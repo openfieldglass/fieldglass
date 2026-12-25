@@ -728,11 +728,15 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
                     .map(|refusal| (ifd, refusal))
                     .or_else(mask)?;
                 // Imagery first: an image is refused as one whatever its
-                // samples are, before they are read.
+                // samples are, before they are read. Then the samples' type,
+                // unless the refusal is of damage (a sample format no TIFF
+                // defines, an empty BitsPerSample), which is no type.
                 let cause = if let Some(kind) = crate::decode::refused_as_imagery(refused, &refusal)
                 {
                     LeftOutCause::imagery(kind)
-                } else if ifd.sample_type().is_none() {
+                } else if ifd.sample_type().is_none()
+                    && !matches!(refusal.kind(), FieldglassError::Parse(_))
+                {
                     LeftOutCause::unsupported_dtype(ifd.sample_words())
                 } else if let Some(codec) = crate::decode::refused_compression(refused, &refusal) {
                     LeftOutCause::unsupported_codec(codec)
