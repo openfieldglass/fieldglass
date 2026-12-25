@@ -1656,6 +1656,160 @@ fn a_grib1_level_stated_in_pascals_or_kilopascals_is_shown_in_hectopascals() {
     }
 }
 
+/// A GRIB1 level that Code Table 3 states in hectometres (104, a layer
+/// between two altitudes above sea level, and 106, between two heights
+/// above the ground) or, at NCEP, in decametres (236, a layer between two
+/// depths below the ocean surface) reads in metres (#2497), as GRIB1's 103
+/// and 105 and GRIB2's height levels do, and as wgrib2 writes `%g m above
+/// ground`. Each octet is a bound in the table's unit (ON388 Table 3:
+/// "height of top (hm)", "depth of upper surface (dam)"; eccodes'
+/// `grib1/3.table` gives 104 and 106 in hm too), so `display_level`, `display_level_type`, the labels and the
+/// numbers all move to m together. `level` and `level_type` keep the
+/// table's unit, as eccodes 2.34.1 reads `topLevel` and `bottomLevel` in hm.
+/// A bound of 255 is a value (25500 m), and a layer coded missing reads as
+/// its level type, in m.
+#[test]
+fn a_grib1_level_in_hectometres_or_decametres_reads_in_metres() {
+    struct Case {
+        base: &'static [u8],
+        centre: u64,
+        kind: u64,
+        level_type: &'static str,
+        shown_type: &'static str,
+        words: &'static str,
+        to: bool,
+    }
+    let cases = [
+        Case {
+            base: GRIB1_BASE,
+            centre: 98,
+            kind: 104,
+            level_type: "(hm) Layer between two altitudes above MSL",
+            shown_type: "(m) Layer between two altitudes above MSL",
+            words: "m above sea level",
+            to: true,
+        },
+        Case {
+            base: GRIB1_BASE,
+            centre: 98,
+            kind: 106,
+            level_type: "(hm) Layer between two heights above ground",
+            shown_type: "(m) Layer between two heights above ground",
+            words: "m above ground",
+            to: true,
+        },
+        // NCEP's 106 reads the same.
+        Case {
+            base: NCEP_MEMBERS,
+            centre: 7,
+            kind: 106,
+            level_type: "(hm) Layer between two heights above ground",
+            shown_type: "(m) Layer between two heights above ground",
+            words: "m above ground",
+            to: true,
+        },
+        Case {
+            base: NCEP_MEMBERS,
+            centre: 7,
+            kind: 236,
+            level_type: "(dam) Layer between two depths below ocean surface",
+            shown_type: "(m) Layer between two depths below ocean surface",
+            words: "m below ocean surface",
+            to: false,
+        },
+    ];
+    for case in &cases {
+        let Case {
+            base,
+            centre,
+            kind,
+            level_type,
+            shown_type,
+            words,
+            to,
+        } = *case;
+        let scale = if kind == 236 { 10 } else { 100 };
+        let at = |top: u64, bottom: u64| grib1_level(base, centre, kind, (top << 8) | bottom);
+        let label = |top: u64, bottom: u64| {
+            let (top, bottom) = (top * scale, bottom * scale);
+            if to {
+                format!("{top} {words} to {bottom} {words}")
+            } else {
+                format!("{top}–{bottom} {words}")
+            }
+        };
+
+        // One message: `level` in the table's unit, the display pair in m.
+        let session = Session::open(at(1, 3)).expect("the message opens");
+        let info = session.message(0).expect("message 0");
+        assert_eq!(info.level.as_deref(), Some("1 – 3"), "{kind}");
+        assert_eq!(info.level_type.as_deref(), Some(level_type), "{kind}");
+        let shown = format!("{} – {}", scale, 3 * scale);
+        assert_eq!(info.display_level.as_deref(), Some(&*shown), "{kind}");
+        assert_eq!(
+            info.display_level_type.as_deref(),
+            Some(shown_type),
+            "{kind}"
+        );
+        let listing = session.message_listing(0).expect("message 0");
+        assert_eq!(listing.display_level, info.display_level, "{kind}");
+        // The label's level, after the parameter and before a member or
+        // message number.
+        let level_of = |label: &str| label.split(" · ").nth(1).map(str::to_string);
+        let group = &session.message_groups().expect("groups")[0];
+        assert_eq!(level_of(&group.label), Some(label(1, 3)), "{kind}");
+
+        // A group of three: the label, values, numbers (the top) and type
+        // in m, lowest first. A bound of 255 is 25500 m or 2550 m.
+        let groups = grouped(file(&[at(255, 0), at(2, 0), at(1, 3)]));
+        assert_partition(&groups, 3);
+        assert_eq!(groups.len(), 1, "{kind}: {groups:?}");
+        let group = &groups[0];
+        assert_eq!(group.level_type.as_deref(), Some(level_type), "{kind}");
+        assert_eq!(
+            group.display_level_type.as_deref(),
+            Some(shown_type),
+            "{kind}"
+        );
+        assert_eq!(
+            level_of(&group.label).as_deref(),
+            Some(shown_type),
+            "{kind}"
+        );
+        assert_eq!(
+            labels(group, GroupDimensionKind::Level),
+            [label(1, 3), label(2, 0), label(255, 0)],
+            "{kind}"
+        );
+        let top = |octet: u64| Some((octet * scale) as f64);
+        assert_eq!(
+            numbers(group, GroupDimensionKind::Level),
+            [top(1), top(2), top(255)],
+            "{kind}"
+        );
+
+        // Coded missing: both bounds all ones reads as the level type, in m.
+        let session = Session::open(at(255, 255)).expect("the message opens");
+        let info = session.message(0).expect("message 0");
+        assert_eq!(info.level.as_deref(), Some(level_type), "{kind}");
+        assert_eq!(info.display_level.as_deref(), Some(shown_type), "{kind}");
+        assert_eq!(info.display_level, info.display_level_type, "{kind}");
+        let group = &grouped(at(255, 255))[0];
+        assert_eq!(
+            level_of(&group.label).as_deref(),
+            Some(shown_type),
+            "{kind}"
+        );
+    }
+
+    // At a center that does not define 236 it keeps its code, its two
+    // octets one value.
+    let session = Session::open(grib1_level(GRIB1_BASE, 98, 236, 3)).expect("opens");
+    let info = session.message(0).expect("message 0");
+    assert_eq!(info.display_level.as_deref(), Some("3"));
+    assert_eq!(info.display_level_type.as_deref(), Some("Level type 236"));
+}
+
 /// A GRIB1 group at a level stated in pascals or kilopascals (#2354) reads
 /// in hectopascals in its label, its values' labels and numbers, and its
 /// `display_level_type`, which is each message's. An isobaric surface in
@@ -1940,7 +2094,7 @@ fn a_grib1_level_coded_missing_reads_as_missing_everywhere() {
             106,
             single,
             "(hm) Layer between two heights above ground",
-            "(hm) Layer between two heights above ground",
+            "(m) Layer between two heights above ground",
         ),
         (
             GRIB1_BASE,
@@ -1972,7 +2126,7 @@ fn a_grib1_level_coded_missing_reads_as_missing_everywhere() {
             236,
             single,
             "(dam) Layer between two depths below ocean surface",
-            "(dam) Layer between two depths below ocean surface",
+            "(m) Layer between two depths below ocean surface",
         ),
     ];
     for &(base, centre, kind, value, level, shown) in cases {
@@ -2111,10 +2265,11 @@ fn a_grib1_layer_counted_down_runs_from_the_lowest_value() {
     assert_eq!(groups.len(), 1, "{groups:?}");
     let names = labels(&groups[0], GroupDimensionKind::Level);
     assert_eq!(names, ["0.85–0.9 σ", "0.9–1 σ"]);
-    // A layer counted up runs the same way it did: 106 in hm.
+    // A layer counted up runs the same way it did: 106, in hm, which
+    // reads in m (#2497).
     let groups = grouped(file(&[at(106, 30, 0), at(106, 10, 0)]));
     let names = labels(&groups[0], GroupDimensionKind::Level);
-    assert_eq!(names[0], "10 hm above ground to 0 hm above ground");
+    assert_eq!(names[0], "1000 m above ground to 0 m above ground");
 }
 
 /// A GRIB1 level's `GroupValue.number` is its value as its label reads it,
@@ -2611,10 +2766,10 @@ fn a_level_whose_name_ends_in_a_unit_reads_compactly() {
 /// isothermal level (20, in hundredths of a kelvin) and a depth below sea
 /// level (160). So do the rest of the types Code Table 3 gives a unit
 /// (#2475): isobaric layers (101, 121, 141) and height layers (104, 106, in
-/// hm) name both surfaces, a sigma level (107) reads in σ and a sigma layer
-/// (108, 128) as one range, a height in cm (125), and NCEP's ocean isotherm
-/// (235) and depth layer (236). A value coded missing still reads as the
-/// level type.
+/// hm, which read in m since #2497) name both surfaces, a sigma level (107)
+/// reads in σ and a sigma layer (108, 128) as one range, a height in cm
+/// (125), and NCEP's ocean isotherm (235) and depth layer (236). A value
+/// coded missing still reads as the level type.
 #[test]
 fn a_grib1_level_with_a_unit_reads_compactly() {
     let label = |kind: u64, value: u64| {
@@ -2645,12 +2800,17 @@ fn a_grib1_level_with_a_unit_reads_compactly() {
         (121, (100 << 8) | 50, "1000 hPa to 1050 hPa"),
         // The top in kPa, the bottom 1100 hPa minus its octet.
         (141, (50 << 8) | 100, "500 hPa to 1000 hPa"),
+        // In hm, which read in m (#2497).
         (
             104,
             (10 << 8) | 20,
-            "10 hm above sea level to 20 hm above sea level",
+            "1000 m above sea level to 2000 m above sea level",
         ),
-        (106, (1 << 8) | 3, "1 hm above ground to 3 hm above ground"),
+        (
+            106,
+            (1 << 8) | 3,
+            "100 m above ground to 300 m above ground",
+        ),
         (107, 9_950, "0.995 σ"),
         (107, 10_000, "1 σ"),
         (108, (95 << 8) | 100, "0.95–1 σ"),
@@ -2667,8 +2827,8 @@ fn a_grib1_level_with_a_unit_reads_compactly() {
         (20, "(K) Isothermal level"),
         (160, "(m) Depth below sea level"),
         (101, "(hPa) Layer between two isobaric levels"),
-        (104, "(hm) Layer between two altitudes above MSL"),
-        (106, "(hm) Layer between two heights above ground"),
+        (104, "(m) Layer between two altitudes above MSL"),
+        (106, "(m) Layer between two heights above ground"),
         (107, "(σ) Sigma level"),
         (108, "(σ) Layer between two sigma levels"),
         (
@@ -2687,7 +2847,7 @@ fn a_grib1_level_with_a_unit_reads_compactly() {
     }
 
     // NCEP's local ocean isotherm (235, in tenths of a degree Celsius) and
-    // layer below the ocean surface (236, in dam). Another center does not
+    // layer below the ocean surface (236, in dam, read in m). Another center does not
     // define either, so there they keep the code.
     let at = |centre: u64, kind: u64, value: u64| {
         let groups = grouped(grib1_level(NCEP_MEMBERS, centre, kind, value));
@@ -2697,7 +2857,8 @@ fn a_grib1_level_with_a_unit_reads_compactly() {
     };
     assert_eq!(at(7, 235, 265), "26.5 °C ocean isotherm");
     assert_eq!(at(7, 235, 260), "26 °C ocean isotherm");
-    assert_eq!(at(7, 236, 3), "0–3 dam below ocean surface");
+    // In dam, which reads in m (#2497).
+    assert_eq!(at(7, 236, 3), "0–30 m below ocean surface");
     for (kind, value) in [(235, 265), (236, 3)] {
         let other = at(98, kind, value);
         assert!(
@@ -2707,7 +2868,7 @@ fn a_grib1_level_with_a_unit_reads_compactly() {
     }
     for (kind, name) in [
         (235, "(°C) Ocean isotherm level"),
-        (236, "(dam) Layer between two depths below ocean surface"),
+        (236, "(m) Layer between two depths below ocean surface"),
     ] {
         let missing = at(7, kind, 0xFFFF);
         assert!(missing.starts_with(name), "{kind}: {missing}");
