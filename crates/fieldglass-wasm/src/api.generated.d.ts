@@ -1683,8 +1683,10 @@ export interface GroupValue {
    * layer's top, as its label reads it, in the label's unit (#2364):
    * so in hectopascals on a level Code Table 3 states in pascals or
    * kilopascals at the message's center (for example type 210 from
-   * ECMWF, or 101), `0.99` for sigma 9900 (type 107, in ten
-   * thousandths), and `1000` for a type 121 layer whose top octet is
+   * ECMWF, or 101), in metres on one it states in hectometres or
+   * decametres (300 for a type 106 layer whose top octet is 3, and 30
+   * for NCEP's 236 with the same octet; #2497), `0.99` for sigma
+   * 9900 (type 107, in ten thousandths), and `1000` for a type 121 layer whose top octet is
    * 100 (1100 hPa minus it). Not eccodes' `level`, which is the
    * octets, and which a message filter compares. So along a level
    * dimension the numbers run in the order of the labels.
@@ -2725,8 +2727,10 @@ export interface MessageGroup {
    * a GRIB1 level Code Table 3 states in pascals or kilopascals at
    * the message's center (for example an isobaric surface in Pa,
    * type 210 from ECMWF, or a layer between two isobaric levels in
-   * kPa, 101) its `(Pa)` or `(kPa)` does. A GRIB2 potential vorticity
-   * surface (type 109) reads in PVU, its `(K m² kg⁻¹ s⁻¹)` reading
+   * kPa, 101) its `(Pa)` or `(kPa)` does, and for one it states in
+   * hectometres or decametres (types 104 and 106, and NCEP's 236)
+   * its `(hm)` or `(dam)` reads `(m)` (#2497). A GRIB2 potential
+   * vorticity surface (type 109) reads in PVU, its `(K m² kg⁻¹ s⁻¹)` reading
    * `(PVU)` (#2427). Every other level type is `level_type`
    * unchanged. `None` exactly when `level_type` is.
    */
@@ -3176,8 +3180,13 @@ export interface MessageInfo {
    * layer converted. For example an isobaric surface in pascals
    * (type 210 from ECMWF) reads `"0.5"` for 50 Pa, and a layer
    * between two isobaric levels in kilopascals (type 101) reads
-   * `"500 – 1000"` for 50 to 100 kPa. Such a level coded missing
-   * reads as `level` does, as its level type, here
+   * `"500 – 1000"` for 50 to 100 kPa. A GRIB1 level Code Table 3
+   * states in hectometres (a layer between two altitudes above sea
+   * level, type 104, or two heights above the ground, 106) or, at
+   * NCEP, in decametres (a layer between two depths below the ocean
+   * surface, 236) reads in metres, each surface converted, so
+   * `"100 – 300"` for a 106 layer from 1 to 3 hm (#2497). Such a
+   * level coded missing reads as `level` does, as its level type, here
    * `display_level_type` (#2364). Every
    * other GRIB1 level is `level` with the trailing zeros of each value
    * dropped, so `"2"` for a 2 PVU surface (type 117) where `level` is
@@ -3201,8 +3210,11 @@ export interface MessageInfo {
    * `(PVU)` (#2427); and for
    * a GRIB1 level Code Table 3 states in pascals or kilopascals at
    * the message's center its `(Pa)` or `(kPa)` does, so `"(kPa) Layer between two isobaric levels"` is
-   * `"(hPa) Layer between two isobaric levels"`. Every other level
-   * type is `level_type` unchanged. `None` exactly when `level_type`
+   * `"(hPa) Layer between two isobaric levels"`; and for one it
+   * states in hectometres or decametres, its `(hm)` or `(dam)` reads
+   * `(m)`, so `"(hm) Layer between two heights above ground"` is
+   * `"(m) Layer between two heights above ground"` (#2497). Every
+   * other level type is `level_type` unchanged. `None` exactly when `level_type`
    * is.
    *
    * Added in 0.7.0, as `display_level`.

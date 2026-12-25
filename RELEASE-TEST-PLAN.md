@@ -2354,7 +2354,7 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
 
 ---
 
-## 43. The grouped list reads as the owner judged it (#2309, #2422, #2427, #2475)
+## 43. The grouped list reads as the owner judged it (#2309, #2422, #2427, #2475, #2497)
 
 `extension/src/test/suite/grib-groups.test.ts` holds the row names, the
 Details' message number, the absent hint line, the disabled exports and the
@@ -2382,6 +2382,11 @@ cm heights and NCEP's ocean levels), the 172 fallback, and GRIB1
 `displayLevel` without trailing zeros (`2`, not `2.000`). No committed
 sample holds any of these levels, so the owner judges the wording from the
 PR's before and after table.
+
+For #2497, `message_groups.rs` holds GRIB1's hm and dam levels in m (types
+104, 106 and NCEP's 236): the labels, `displayLevel`, `displayLevelType`
+and group numbers, a bound of 255, and a layer coded missing. No committed
+sample holds one of these levels, so there is nothing to check by eye.
 
 **`F: crates/fieldglass/tests/fixtures/gfs_1p00_groups.grib2`**, 37 GFS
 messages: RH from 1 hPa up to 0.04 hPa over four forecasts and two runs,

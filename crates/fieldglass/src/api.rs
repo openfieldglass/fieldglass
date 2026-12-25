@@ -1587,8 +1587,13 @@ api_type! {
         /// layer converted. For example an isobaric surface in pascals
         /// (type 210 from ECMWF) reads `"0.5"` for 50 Pa, and a layer
         /// between two isobaric levels in kilopascals (type 101) reads
-        /// `"500 – 1000"` for 50 to 100 kPa. Such a level coded missing
-        /// reads as `level` does, as its level type, here
+        /// `"500 – 1000"` for 50 to 100 kPa. A GRIB1 level Code Table 3
+        /// states in hectometres (a layer between two altitudes above sea
+        /// level, type 104, or two heights above the ground, 106) or, at
+        /// NCEP, in decametres (a layer between two depths below the ocean
+        /// surface, 236) reads in metres, each surface converted, so
+        /// `"100 – 300"` for a 106 layer from 1 to 3 hm (#2497). Such a
+        /// level coded missing reads as `level` does, as its level type, here
         /// [`display_level_type`](Self::display_level_type) (#2364). Every
         /// other GRIB1 level is `level` with the trailing zeros of each value
         /// dropped, so `"2"` for a 2 PVU surface (type 117) where `level` is
@@ -1612,8 +1617,11 @@ api_type! {
         /// `(PVU)` (#2427); and for
         /// a GRIB1 level Code Table 3 states in pascals or kilopascals at
         /// the message's center its `(Pa)` or `(kPa)` does, so `"(kPa) Layer between two isobaric levels"` is
-        /// `"(hPa) Layer between two isobaric levels"`. Every other level
-        /// type is `level_type` unchanged. `None` exactly when `level_type`
+        /// `"(hPa) Layer between two isobaric levels"`; and for one it
+        /// states in hectometres or decametres, its `(hm)` or `(dam)` reads
+        /// `(m)`, so `"(hm) Layer between two heights above ground"` is
+        /// `"(m) Layer between two heights above ground"` (#2497). Every
+        /// other level type is `level_type` unchanged. `None` exactly when `level_type`
         /// is.
         ///
         /// Added in 0.7.0, as [`display_level`](Self::display_level).
