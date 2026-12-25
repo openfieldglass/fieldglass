@@ -7,11 +7,14 @@
 //! (5) and `y` (4) are its dimension scales. The oracle is h5py 3.16.0
 //! (libhdf5 2.0.0) on the same bytes, recorded in the fixtures' NOTICE.md:
 //!
-//! * `v`'s rank set to 0 or 1, or `c`'s to 1: h5py opens the dataset, `v`
-//!   as a scalar or as 4 values. Fieldglass lists it with the arrays no map
-//!   is drawn from, for its rank, and `v` keeps the note that its
-//!   `DIMENSION_LIST` was not read (#1695). This was already so: the issue's
-//!   sweep did not look in [`Session::undrawable`].
+//! * `v`'s rank set to 0 or 1: h5py opens the dataset, as a scalar or as 4
+//!   values. Fieldglass lists it with the arrays no map is drawn from, for
+//!   its rank, and `v` keeps the note that its `DIMENSION_LIST` was not read
+//!   (#1695). This was already so: the issue's sweep did not look in
+//!   [`Session::undrawable`].
+//! * `c`'s rank set to 1, against its rank-2 chunks: h5py opens `c`, and
+//!   grows without bound reading it (killed at a 4 GB cap). Fieldglass leaves
+//!   `c` out as damaged when the file is listed (#2403).
 //! * `x` or `y` made scalar: h5py reads it as one value and still names it
 //!   a scale of `v`. A scalar has no axis to be a dimension, and netCDF-C
 //!   4.9.3 aborts reading this file. Fieldglass now lists the scalar as a
@@ -59,8 +62,14 @@ fn with_byte(at: usize, was: u8, value: u8) -> Vec<u8> {
     file
 }
 
+/// The size of `x`'s contiguous storage, 8 bytes, in its version-3 data
+/// layout message: 40, its five float64 values.
+const X_STORAGE_SIZE: usize = 6370;
+
 /// `EARLIEST` with `x`'s current extent set to `length`, and its maximum to
-/// `max` (`u64::MAX` is unlimited).
+/// `max` (`u64::MAX` is unlimited). A length past 5 has its storage size
+/// raised to hold it, so the layout holds `x` (#2403); the bytes past the
+/// five values are whatever follows them in the file.
 fn x_extent(length: u64, max: u64) -> Vec<u8> {
     let mut file = EARLIEST.to_vec();
     for at in [X_EXTENT, X_MAX_EXTENT] {
@@ -68,6 +77,13 @@ fn x_extent(length: u64, max: u64) -> Vec<u8> {
     }
     file[X_EXTENT..X_EXTENT + 8].copy_from_slice(&length.to_le_bytes());
     file[X_MAX_EXTENT..X_MAX_EXTENT + 8].copy_from_slice(&max.to_le_bytes());
+    assert_eq!(
+        &file[X_STORAGE_SIZE..X_STORAGE_SIZE + 8],
+        &40u64.to_le_bytes(),
+        "x's storage size"
+    );
+    let size = (8 * length).max(40);
+    file[X_STORAGE_SIZE..X_STORAGE_SIZE + 8].copy_from_slice(&size.to_le_bytes());
     file
 }
 
@@ -130,15 +146,20 @@ fn a_dataset_whose_rank_disagrees_with_its_dimensions_is_listed_for_its_rank() {
         assert!(session.left_out().is_empty(), "rank {rank}");
     }
 
-    // `c` has no `DIMENSION_LIST`, so there is no list to disagree with and
-    // no note. Its rank-2 chunks refuse a read, as they refuse h5py's.
+    // `c` of rank 1 disagrees with its rank-2 chunks, which is damage to the
+    // one dataset: it is left out when the file is listed (#2403). Before, it
+    // was listed for its rank and refused on read.
     let file = with_byte(C_RANK, 2, 1);
-    let session = Session::open(file.clone()).expect("the file opens");
+    let session = Session::open(file).expect("the file opens");
+    assert_eq!(undrawable_cause(&session, "c"), None);
+    let left_out = session.left_out();
+    assert_eq!(left_out.len(), 1, "{left_out:?}");
+    assert_eq!(left_out[0].name, "c");
+    assert_eq!(left_out[0].cause, LeftOutCause::UnreadableMetadata);
     assert_eq!(
-        undrawable_cause(&session, "c"),
-        Some(LeftOutCause::too_few_dimensions(1))
+        left_out[0].reason,
+        "parse error: chunk rank 2 disagrees with dataset rank 1"
     );
-    assert_eq!(note_of(file, "c"), None);
     let whole = Session::open(EARLIEST.to_vec()).expect("the whole file opens");
     assert_eq!(dims_of(&session, "v"), dims_of(&whole, "v"));
 }
@@ -172,14 +193,17 @@ fn a_scalar_dimension_scale_is_no_dimension_and_a_2d_one_is() {
         );
     }
 
-    // `x` made 5 x 5: its dataspace keeps its 24 bytes with no maximum
-    // extents. h5py opens it as a 5 x 5 scale of `v`. The dimension is its
-    // first axis, so `v` stays on `y` and `x`, as master read it and as a
-    // netCDF-C coordinate such as `lat(lat, nv)` is read
-    // (`netcdf4_multidim_coordinate.nc`).
+    // `x` made 5 x 1: its dataspace keeps its 24 bytes with no maximum
+    // extents, the second dimension where the maximum was, and its 40 bytes
+    // of storage hold it. h5py opens it as a 5 x 1 scale of `v`. The
+    // dimension is its first axis, so `v` stays on `y` and `x`, as master
+    // read it and as a netCDF-C coordinate such as `lat(lat, nv)` is read
+    // (`netcdf4_multidim_coordinate.nc`). Made 5 x 5 instead, it needs 200
+    // bytes of its 40 and is left out (`contiguous_storage_size.rs`).
     let mut file = with_byte(X_RANK, 1, 2);
     assert_eq!(file[X_RANK + 1], 1, "x's dataspace flags");
     file[X_RANK + 1] = 0;
+    file[X_MAX_EXTENT..X_MAX_EXTENT + 8].copy_from_slice(&1u64.to_le_bytes());
     let session = Session::open(file.clone()).expect("the file opens");
     assert_eq!(
         dims_of(&session, "v").expect("v is listed"),
@@ -196,7 +220,7 @@ fn a_scalar_dimension_scale_is_no_dimension_and_a_2d_one_is() {
     // `_Netcdf4Coordinates` to name it.
     let x = dims_of(&session, "x").expect("x is listed");
     assert_eq!(x[0], ("x".to_string(), 5));
-    assert!(x[1].0.starts_with("phony_dim_") && x[1].1 == 5, "{x:?}");
+    assert!(x[1].0.starts_with("phony_dim_") && x[1].1 == 1, "{x:?}");
 }
 
 /// A `DIMENSION_LIST` that names a dimension of fixed length on an axis of

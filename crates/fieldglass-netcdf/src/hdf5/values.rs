@@ -359,6 +359,9 @@ fn prepare<S: ByteSource + ?Sized>(
             .ok_or_else(|| FieldglassError::Parse("dataset has no data layout".into()))?,
         probe,
     )?;
+    // A layout that cannot hold the dataset is refused here, with the words
+    // the listing left it out with (#2403).
+    check_layout(&data_layout, &dataspace.dims, datatype.size as usize)?;
     let pipeline = match body(MSG_FILTER_PIPELINE)? {
         Some(b) => FilterPipeline::decode(&b)?,
         None => FilterPipeline::default(),
@@ -694,6 +697,63 @@ fn byte_span(shape: &[u64], elem: usize) -> Result<usize, FieldglassError> {
         .iter()
         .try_fold(elem, |acc, &d| acc.checked_mul(usize::try_from(d).ok()?))
         .ok_or_else(|| FieldglassError::Parse("dataset byte size overflows usize".into()))
+}
+
+/// Refuse a data layout that cannot hold the dataset its dataspace and
+/// datatype describe, `shape` of `elem`-byte elements (#2403). Checked when
+/// the dataset is listed, which leaves it out, and before every read of it,
+/// which refuses with the same words:
+///
+/// - a compact layout whose inline data is shorter than the dataset;
+/// - a contiguous layout whose storage is allocated, and smaller than the
+///   dataset. The format gives its size as "the size allocated to store the
+///   raw data" (HDF5 file format specification 4.0, IV.A.3.i), so a read past
+///   it would take another object's bytes as values. libhdf5 2.0.0 does not
+///   check this field, and reads past it: a known divergence;
+/// - a chunked layout whose rank or element size is not the dataset's.
+///
+/// A layout whose storage is not allocated reads as the fill value, so its
+/// size is not checked.
+pub(crate) fn check_layout(
+    layout: &DataLayout,
+    shape: &[u64],
+    elem: usize,
+) -> Result<(), FieldglassError> {
+    match layout {
+        DataLayout::Compact { data } => check_compact(data, shape, elem).map(drop),
+        DataLayout::Contiguous {
+            address: Some(_),
+            size,
+        } => {
+            // In `u128`, so a shape whose size passes `u64` is refused as
+            // larger than any storage rather than wrapped.
+            let needed = shape
+                .iter()
+                .try_fold(elem as u128, |acc, &d| acc.checked_mul(u128::from(d)));
+            match needed {
+                Some(needed) if needed <= u128::from(*size) => Ok(()),
+                _ => Err(FieldglassError::Parse(format!(
+                    "contiguous storage of {counted_a} is smaller than the dataset, {}",
+                    match needed {
+                        Some(n) => counted_u128(n),
+                        None => "past 2^128 bytes".to_string(),
+                    },
+                    counted_a = counted(*size, "byte"),
+                ))),
+            }
+        }
+        DataLayout::Contiguous { address: None, .. } => Ok(()),
+        DataLayout::Chunked(chunked) => check_chunked(chunked, shape, elem),
+    }
+}
+
+/// `n` bytes, worded as [`counted`] words a count.
+fn counted_u128(n: u128) -> String {
+    if n == 1 {
+        "1 byte".to_string()
+    } else {
+        format!("{n} bytes")
+    }
 }
 
 /// The bytes a compact dataset of `shape` holds, refused when its inline
