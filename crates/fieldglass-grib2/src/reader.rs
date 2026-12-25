@@ -24,6 +24,7 @@ use crate::pds::{
     PDS_SECTION_NUMBER, ProductDefinitionSection, parse_product_definition_with_header,
 };
 use crate::reduced_resolution::{RasterOptions, ReducedRaster};
+use crate::rules::is_transport;
 use crate::rules::{self, FindingStore};
 use crate::section::{SECTION_HEADER_LEN, SectionHeader, parse_section_header};
 use crate::spectral::{
@@ -789,7 +790,7 @@ impl<S: ByteSource> Grib2Reader<S> {
         // order met; give back the error that stops the validation.
         let refused = |e: FieldglassError| -> Result<(), FieldglassError> {
             if rules::is_finding(&e) {
-                reader.store().keep(rules::refused(&e, &reader.source));
+                reader.store().keep(rules::refused(&e, &reader.source)?);
             } else if is_transport(&e) {
                 return Err(e);
             }
@@ -2602,18 +2603,6 @@ fn budget_finding(
     .with_expected(budget.to_string())
 }
 
-/// Whether `e` is the source failing rather than the file: a validating scan
-/// stops on these, since what follows cannot be read either.
-fn is_transport(e: &FieldglassError) -> bool {
-    matches!(
-        e.kind(),
-        FieldglassError::Io(_)
-            | FieldglassError::ShortRead { .. }
-            | FieldglassError::NotFetched { .. }
-            | FieldglassError::Canceled
-    )
-}
-
 /// Every edition-2 message in `source` from byte `start` on, with what the
 /// scan found wrong and read past recorded in `store`. The bytes before
 /// `start` are not searched, and are counted with the first gap's.
@@ -2690,7 +2679,7 @@ fn scan_messages<S: ByteSource + ?Sized>(
                 store.extend(found);
             }
             Err(e) if validate && rules::is_finding(&e) => {
-                let finding = rules::refused(&e, source);
+                let finding = rules::refused(&e, source)?;
                 if let Some(end) = delimited_end(source, offset)? {
                     store.keep(finding);
                     from = end;
