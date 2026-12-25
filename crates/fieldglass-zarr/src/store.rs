@@ -988,7 +988,7 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
     // an array is not (#2415). So on meeting one the walk starts again, from
     // the root's findings, and holds every document before reading any.
     let root_array = matches!(nodes.get(""), Some(Node::Array { .. }));
-    let mark = found.len();
+    let mark = found.mark();
     let plain = v3_descend(objects, root_array, |dir, key, document| {
         let Some(path) = dir.strip_suffix('/').filter(|path| is_plain(path)) else {
             return false;
