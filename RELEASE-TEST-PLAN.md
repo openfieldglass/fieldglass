@@ -2421,10 +2421,10 @@ reads only the first.
 - [ ] **The first image draws and the second directory is listed.** Open
       the file with Open With, Fieldglass Viewer. `band_data`, 4 by 1, is
       drawn. The list has a *Not read* section with one row, `IFD 1`, whose
-      reason says it can't be read for no ImageWidth (256) and that how many
-      images it and the directories after it hold is not known. Failure
-      looks like no *Not read* section, an `image_1` or `image_2` row, or a
-      count of images lost.
+      reason says it can't be read for no ImageWidth (256), and that it
+      and any IFDs after it are not read, so how many there are is not
+      known. Failure looks like no *Not read* section, an `image_1` or
+      `image_2` row, or a count of images lost.
 
 ---
 

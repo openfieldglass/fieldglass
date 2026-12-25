@@ -33,13 +33,13 @@ fn the_one(bytes: &[u8], name: &str, cause: &LeftOutCause) -> String {
     entry.reason.clone()
 }
 
-/// The words every chain-end entry closes with: what is not listed, and
-/// that how much it held is not known, rather than a count it can't give.
+/// The words every chain-end entry closes with: what is not read, and that
+/// how many IFDs that is is not known, rather than a count it can't give.
 fn says_the_rest_is_unknown(reason: &str, ifd: usize) {
     assert!(
         reason.ends_with(&format!(
-            "IFD {ifd} and any IFDs after it are not listed, so how many images they hold is \
-             not known."
+            "IFD {ifd} and any IFDs after it are not read, so how many there are is not \
+             known."
         )),
         "{reason}"
     );

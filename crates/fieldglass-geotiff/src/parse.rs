@@ -361,8 +361,8 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
             chain_end = Some(ChainEnd {
                 ifd: index,
                 reason: format!(
-                    "{ended}. IFD {index} and any IFDs after it are not listed, so how many \
-                     images they hold is not known."
+                    "{ended}. IFD {index} and any IFDs after it are not read, so how many \
+                     there are is not known."
                 ),
                 limit: std::ptr::eq(rule, &problem::IFD_LIMIT)
                     || std::ptr::eq(rule, &problem::ENTRY_LIMIT),

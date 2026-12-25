@@ -687,8 +687,8 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
     /// reader did not read (#2416): that IFD, named `IFD <n>` by the index it
     /// would have had in [`Tiff::ifds`], since whether it held an image, an
     /// overview or a mask is not known. Its reason is the problem that ended
-    /// the chain, and says that it and any IFDs after it are not listed and
-    /// that how many images they hold is not known; the file does not say,
+    /// the chain, and says that it and any IFDs after it are not read, so
+    /// how many there are is not known; the file does not say,
     /// so no entry is made up for them. The cause is
     /// [`LeftOutCause::UnreadableMetadata`] for a fault of the file's, and
     /// [`LeftOutCause::Unsupported`] at a limit of this reader's (more IFDs

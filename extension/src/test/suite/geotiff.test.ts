@@ -341,7 +341,7 @@ suite("GeoTIFF in the editor (#1980)", function () {
       assert.strictEqual(lost.button, null, "with nothing to draw");
       assert.ok(lost.reason?.includes("no ImageWidth (256)"), `the reader's reason: ${lost.reason}`);
       assert.ok(
-        lost.reason?.includes("how many images they hold is not known"),
+        lost.reason?.includes("any IFDs after it are not read, so how many there are is not known"),
         `and no count it can't give: ${lost.reason}`,
       );
     } finally {
