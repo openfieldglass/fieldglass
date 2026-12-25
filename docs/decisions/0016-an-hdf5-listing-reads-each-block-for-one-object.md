@@ -293,7 +293,12 @@ is too large (#1016).
    holds no table message, or that has no extension: libhdf5 opens it and
    refuses each object that shares through the heap. Whether the superblock
    locates an extension comes from the probe's first read, so a file with
-   none pays no request for the check.
+   none pays no request for the check. That read takes the whole of a
+   version-2 or -3 superblock, and the probe verifies its checksum and
+   refuses a size of offsets or lengths HDF5 does not use, and in version 0
+   or 1 a zero group B-tree K (#2462): before,
+   a damaged superblock was read as valid and every object below it was
+   left out as damaged.
 
    **An object whose header, attribute storage or data layout is damaged is
    left out the same way** (#2403, owner decision of 2026-12-24), by its
