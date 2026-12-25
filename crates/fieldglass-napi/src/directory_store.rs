@@ -171,6 +171,13 @@ fn open_plain_file(path: &Path) -> Result<Option<std::fs::File>, FieldglassError
     Ok(Some(file))
 }
 
+/// How many levels down a directory link may be.
+///
+/// Telling whether a link loops back costs a pass over the way to it at every
+/// level, so a tree of links a thousand levels deep would hold the extension
+/// host for seconds (#2480). A store's groups are a few levels deep.
+const MAX_LINK_DEPTH: usize = 64;
+
 /// A directory read as keyed objects.
 #[derive(Debug, Clone)]
 pub(crate) struct DirectoryObjects {
@@ -194,7 +201,9 @@ impl DirectoryObjects {
     /// What this contains is the key *string*. A symlink or junction inside
     /// the store is followed, as it always has been, so a store whose own
     /// folders link elsewhere is read through those links; that is the folder
-    /// the user chose, not a name in somebody's document.
+    /// the user chose, not a name in somebody's document. Listing is the one
+    /// exception: a directory link that loops back is not named (see
+    /// [`Self::real_ancestors`]).
     ///
     /// Each segment must pass [`is_plain_segment`], on every platform, so a
     /// key is refused the same way whichever host reads it.
@@ -209,31 +218,35 @@ impl DirectoryObjects {
         Some(path)
     }
 
-    /// Every key under `prefix`, by walking. See the module note on why the
-    /// walker does not use this.
-    fn walk(&self, dir: &Path, prefix: &str, out: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            // A directory that cannot be read lists as empty rather than
-            // failing the walk: a store with one unreadable group should still
-            // present the groups beside it, which is the same rule
-            // `ArraySource` states for an array that fails on its own.
-            return;
-        };
-        for entry in entries.flatten() {
-            let Ok(name) = entry.file_name().into_string() else {
-                continue; // a name that is not UTF-8 is not a Zarr key
-            };
-            let key = if prefix.is_empty() {
-                name
+    /// The real directories that the listing of `prefix` was reached through,
+    /// enough of them to tell whether a link there loops back (#2480).
+    ///
+    /// A symlinked directory is followed, as zarr-python follows it, so that
+    /// a group or an array kept elsewhere can be linked into a store. One
+    /// whose target holds a directory already on the way to it is different:
+    /// it holds itself, and a Zarr hierarchy is a tree (v3 core spec, "Zarr
+    /// hierarchy"). Followed, one `a -> .` repeats every node below it until
+    /// the system refuses the path, and two of them double at every level.
+    ///
+    /// The way to `prefix` runs down real directories and jumps at each link.
+    /// The last directory before each jump, and the one at the end, hold
+    /// every other one on their run in their path, so a link loops back
+    /// exactly when its target is a prefix of one of those returned here.
+    fn real_ancestors(&self, prefix: &str) -> Vec<PathBuf> {
+        let real_of = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+        let mut logical = self.root.clone();
+        let mut real = real_of(&logical);
+        let mut ends = Vec::new();
+        for segment in prefix.split_terminator('/') {
+            logical.push(segment);
+            if std::fs::symlink_metadata(&logical).is_ok_and(|m| m.is_symlink()) {
+                ends.push(std::mem::replace(&mut real, real_of(&logical)));
             } else {
-                format!("{prefix}/{name}")
-            };
-            if entry.path().is_dir() {
-                self.walk(&entry.path(), &key, out);
-            } else {
-                out.push(key);
+                real.push(segment);
             }
         }
+        ends.push(real);
+        ends
     }
 }
 
@@ -320,8 +333,18 @@ impl ObjectSource for DirectoryObjects {
     }
 
     fn list(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
+        // A stack and not recursion, so a deep tree costs heap (#2480).
         let mut out = Vec::new();
-        self.walk(&self.root, "", &mut out);
+        let mut dirs = vec![String::new()];
+        while let Some(dir) = dirs.pop() {
+            for child in self.list_children(&dir)? {
+                if child.ends_with('/') {
+                    dirs.push(child);
+                } else {
+                    out.push(child);
+                }
+            }
+        }
         out.retain(|key| key.starts_with(prefix));
         // The seam promises sorted keys, and `read_dir` promises nothing about
         // order — so two hosts listing one store hand their reader the same
@@ -345,16 +368,35 @@ impl ObjectSource for DirectoryObjects {
             return Ok(Vec::new());
         };
         let mut out = Vec::new();
+        // Found once per listing, and only when it holds a linked directory.
+        let mut ancestors = None;
         for entry in entries.flatten() {
             let Ok(name) = entry.file_name().into_string() else {
-                continue;
+                continue; // a name that is not UTF-8 is not a Zarr key
             };
             let child = format!("{prefix}{name}");
-            out.push(if entry.path().is_dir() {
-                format!("{child}/")
-            } else {
-                child
-            });
+            if !entry.path().is_dir() {
+                out.push(child);
+                continue;
+            }
+            if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+                if prefix.split_terminator('/').count() >= MAX_LINK_DEPTH {
+                    return Err(FieldglassError::WrongLayout(format!(
+                        "{key} is a linked directory more than {MAX_LINK_DEPTH} levels down \
+                         in this store, so the store is not being walked further",
+                        key = quoted(&child)
+                    )));
+                }
+                if let Ok(target) = std::fs::canonicalize(entry.path())
+                    && ancestors
+                        .get_or_insert_with(|| self.real_ancestors(prefix))
+                        .iter()
+                        .any(|dir| dir.starts_with(&target))
+                {
+                    continue;
+                }
+            }
+            out.push(format!("{child}/"));
         }
         out.sort_unstable();
         Ok(out)
@@ -706,6 +748,167 @@ mod tests {
             assert_eq!(size.expect("stats"), Some(5));
             assert_eq!(range.expect("reads").as_deref(), Some(&b"b"[..]));
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An empty directory of its own under `target`, for a test that needs
+    /// links, which a committed fixture cannot hold portably.
+    #[cfg(unix)]
+    fn scratch(name: &str) -> PathBuf {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("fieldglass-2480-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a directory");
+        root
+    }
+
+    /// A linked directory that holds one already on the way to it is not
+    /// listed, however it gets back: to itself, to a parent, through a
+    /// second link, above the root, or outside the store (#2480).
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_link_that_loops_back_is_not_listed() {
+        use std::os::unix::fs::symlink;
+
+        let base = scratch("loops");
+        let root = base.join("store");
+        for dir in ["store/a", "store/b", "store/sub", "outside/group"] {
+            std::fs::create_dir_all(base.join(dir)).expect("a directory");
+        }
+        symlink(".", root.join("self")).expect("a link");
+        symlink(".", root.join("self2")).expect("a link");
+        symlink("..", root.join("sub/up")).expect("a link");
+        symlink("..", root.join("above")).expect("a link");
+        symlink("../b", root.join("a/x")).expect("a link");
+        symlink("../a", root.join("b/y")).expect("a link");
+        symlink(base.join("outside/group"), root.join("ext")).expect("a link");
+        // Back to the folder that holds what `ext` links to, which is only
+        // seen by following `ext`.
+        symlink("..", base.join("outside/group/back")).expect("a link");
+
+        let dir = DirectoryObjects::new(&root);
+        let children = |prefix: &str| dir.list_children(prefix).expect("lists");
+        assert_eq!(children(""), ["a/", "b/", "ext/", "sub/"]);
+        assert!(children("sub/").is_empty());
+        // The first link into the other directory is followed, and the one
+        // there that comes back is not.
+        assert_eq!(children("a/"), ["a/x/"]);
+        assert!(children("a/x/").is_empty());
+        assert_eq!(children("b/"), ["b/y/"]);
+        assert!(children("b/y/").is_empty());
+        assert!(children("ext/").is_empty());
+        assert!(dir.list("").expect("lists").is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A store with loops in it opens with each array once. Without the rule,
+    /// one link to `.` listed `temp` 41 times and two refused the store
+    /// (#2480).
+    #[cfg(unix)]
+    #[test]
+    fn a_store_with_a_link_loop_lists_each_variable_once() {
+        use std::os::unix::fs::symlink;
+
+        let root = scratch("store");
+        std::fs::write(root.join(".zgroup"), br#"{"zarr_format":2}"#).expect("writes");
+        let temp = fixture("v2_slash/temp")
+            .canonicalize()
+            .expect("the fixture");
+        symlink(temp, root.join("temp")).expect("a link");
+        symlink(".", root.join("a")).expect("a link");
+        symlink(".", root.join("b")).expect("a link");
+
+        let session = fieldglass::Session::open_store(DirectoryObjects::new(&root)).expect("opens");
+        let names: Vec<_> = session.variables().into_iter().map(|v| v.name).collect();
+        assert_eq!(names, ["temp"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Links that do not loop are followed: an array kept elsewhere, two
+    /// links to one directory, and a chunk file that is a link (#2480).
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_does_not_loop_is_followed() {
+        use std::os::unix::fs::symlink;
+
+        let base = scratch("followed");
+        let root = base.join("store");
+        std::fs::create_dir_all(&root).expect("a directory");
+        std::fs::create_dir_all(base.join("shared")).expect("a directory");
+        std::fs::write(base.join("shared/0.0"), b"chunk").expect("a file");
+        symlink("../shared", root.join("one")).expect("a link");
+        symlink("../shared", root.join("two")).expect("a link");
+        symlink("../shared/0.0", root.join("chunk")).expect("a link");
+
+        let dir = DirectoryObjects::new(&root);
+        assert_eq!(
+            dir.list_children("").expect("lists"),
+            ["chunk", "one/", "two/"]
+        );
+        assert_eq!(
+            dir.list("").expect("lists"),
+            ["chunk", "one/0.0", "two/0.0"]
+        );
+        assert_eq!(
+            dir.get("chunk").expect("reads").as_deref(),
+            Some(&b"chunk"[..])
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A directory link is followed 64 levels down and refused below that,
+    /// by name, whatever it points at (#2480).
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_link_too_far_down_is_refused() {
+        use std::os::unix::fs::symlink;
+
+        let base = scratch("link-depth");
+        let root = base.join("store");
+        let at_limit = "d/".repeat(MAX_LINK_DEPTH - 1);
+        let past = "d/".repeat(MAX_LINK_DEPTH);
+        std::fs::create_dir_all(root.join(&past)).expect("directories");
+        std::fs::create_dir_all(base.join("shared")).expect("a directory");
+        symlink(base.join("shared"), root.join(&at_limit).join("link")).expect("a link");
+
+        let dir = DirectoryObjects::new(&root);
+        assert_eq!(
+            dir.list_children(&at_limit).expect("lists"),
+            [format!("{at_limit}d/"), format!("{at_limit}link/")]
+        );
+
+        symlink(base.join("shared"), root.join(&past).join("link")).expect("a link");
+        let err = dir.list_children(&past).expect_err("too far down");
+        assert!(
+            err.to_string().contains(&format!(
+                "\"{past}link\" is a linked directory more than 64"
+            )),
+            "{err}"
+        );
+        assert!(dir.list("").is_err(), "and `list` says so too");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `list` keeps its place in the heap, so a deep tree does not need a
+    /// stack as deep (#2480). The stack here is far too small for one frame
+    /// per level.
+    #[cfg(unix)]
+    #[test]
+    fn listing_a_deep_tree_does_not_recurse() {
+        let root = scratch("deep");
+        let key = format!("{}leaf", "d/".repeat(1000));
+        std::fs::create_dir_all(root.join(&key).parent().expect("a parent")).expect("directories");
+        std::fs::write(root.join(&key), b"x").expect("a file");
+
+        let dir = DirectoryObjects::new(root.clone());
+        let listed = std::thread::Builder::new()
+            .stack_size(96 * 1024)
+            .spawn(move || dir.list("").expect("lists"))
+            .expect("a thread")
+            .join()
+            .expect("no overflow");
+        assert_eq!(listed, [key]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
