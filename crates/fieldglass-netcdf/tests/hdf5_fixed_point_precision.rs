@@ -226,9 +226,7 @@ fn a_non_ieee_float_is_refused_not_misread() {
     // And as a code, naming the layout rather than the width (#1129).
     assert_eq!(
         meta.unsupported[0].cause,
-        fieldglass_core::array::LeftOutCause::UnsupportedDtype {
-            dtype: "non-IEEE floating-point".to_string()
-        }
+        fieldglass_core::array::LeftOutCause::unsupported_dtype("non-IEEE floating-point")
     );
 
     let decoded = decode_all();

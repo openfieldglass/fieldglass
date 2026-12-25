@@ -742,9 +742,9 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
                 {
                     LeftOutCause::imagery(kind)
                 } else if ifd.sample_type().is_none() {
-                    LeftOutCause::UnsupportedDtype { dtype: dtype(ifd) }
+                    LeftOutCause::unsupported_dtype(dtype(ifd))
                 } else if let Some(codec) = crate::decode::refused_compression(refused, &refusal) {
-                    LeftOutCause::UnsupportedCodec { codec }
+                    LeftOutCause::unsupported_codec(codec)
                 } else if matches!(refusal.kind(), FieldglassError::Parse(_)) {
                     LeftOutCause::UnreadableMetadata
                 } else {

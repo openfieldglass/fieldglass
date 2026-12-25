@@ -739,7 +739,7 @@ pub(crate) fn unsupported_cause(body: &[u8]) -> Option<LeftOutCause> {
         }
         other => class_name(other).to_string(),
     };
-    Some(LeftOutCause::UnsupportedDtype { dtype })
+    Some(LeftOutCause::unsupported_dtype(dtype))
 }
 
 impl Datatype {
@@ -1285,9 +1285,7 @@ mod tests {
         }
         assert_eq!(
             unsupported_cause(&body),
-            Some(LeftOutCause::UnsupportedDtype {
-                dtype: "non-IEEE floating-point".to_string()
-            })
+            Some(LeftOutCause::unsupported_dtype("non-IEEE floating-point"))
         );
     }
 
@@ -1419,11 +1417,7 @@ mod tests {
     /// variable-length string as text (#1129). A type that decodes has none.
     #[test]
     fn an_unsupported_datatype_is_named_as_a_code() {
-        let dtype = |d: &str| {
-            Some(LeftOutCause::UnsupportedDtype {
-                dtype: d.to_string(),
-            })
-        };
+        let dtype = |d: &str| Some(LeftOutCause::unsupported_dtype(d));
         assert_eq!(
             unsupported_cause(&datatype(CLASS_FLOATING_POINT, 0x00, 1)),
             dtype("8-bit floating-point")

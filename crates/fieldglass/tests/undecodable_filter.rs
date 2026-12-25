@@ -23,12 +23,7 @@ fn undecodable_names_them_beside_the_lists_that_still_hold_them() {
     assert_eq!(names, ["packed", "x"]);
     for u in &undecodable {
         assert!(u.reason.contains("HDF5 filter id 6"), "{}", u.reason);
-        assert_eq!(
-            u.cause,
-            LeftOutCause::UnsupportedCodec {
-                codec: "scaleoffset".to_string()
-            }
-        );
+        assert_eq!(u.cause, LeftOutCause::unsupported_codec("scaleoffset"));
     }
     let variables: Vec<String> = session.variables().into_iter().map(|v| v.name).collect();
     assert!(variables.contains(&"packed".to_string()), "{variables:?}");

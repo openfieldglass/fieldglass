@@ -2945,6 +2945,11 @@ it.
   on the wire or in the extension changes. `every_core_code_has_a_wire_code_of_its_own`
   in `crates/fieldglass/src/session.rs` checks that every code core lists
   crosses to the wire as itself.
+- **#2468, three more `LeftOutCause` variants are `#[non_exhaustive]`.** Rust
+  API only: nothing on the wire or in the extension changes. The build is the
+  check, since every construction site in the workspace goes through the new
+  constructors, and the napi characterization golden and the conformance
+  suite pass unchanged.
 - **#2065, kerchunk's `grib` codec.** Library only: neither host opens a
   kerchunk reference, so nothing in the extension changes. `tests/kerchunk_grib.rs`
   in `crates/fieldglass` opens kerchunk 0.2.10's own references through

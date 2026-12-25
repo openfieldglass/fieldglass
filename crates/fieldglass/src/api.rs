@@ -195,6 +195,7 @@ api_type! {
     pub enum LeftOutCause {
         /// An element type this build does not decode: a compound or
         /// variable-length HDF5 type, a 16-bit float, a complex number.
+        #[non_exhaustive]
         UnsupportedDtype {
             /// The type as the container spells it (`"compound"`, `"<f2"`).
             dtype: String,
@@ -230,6 +231,7 @@ api_type! {
             document: String,
         },
         /// Readable, but with fewer than the two dimensions a map has.
+        #[non_exhaustive]
         TooFewDimensions {
             /// How many it has: 0 for a single value, 1 for a line of them.
             rank: u32,
@@ -242,6 +244,7 @@ api_type! {
         /// (#1136): a Zarr codec, an HDF5 filter or a TIFF compression. Given
         /// in [`VariableInfo::unreadable`] and [`crate::Session::undecodable`],
         /// never for an array left out.
+        #[non_exhaustive]
         UnsupportedCodec {
             /// The codec's name: a Zarr codec's id or name as the document
             /// spells it (`"bz2"`); an HDF5 filter's name in the library for
@@ -2865,6 +2868,14 @@ enum TrackedCause {
 }
 
 impl LeftOutCause {
+    /// [`UnsupportedDtype`](Self::UnsupportedDtype): the element type
+    /// `dtype`, as the container spells it, is not decoded.
+    pub fn unsupported_dtype(dtype: impl Into<String>) -> Self {
+        Self::UnsupportedDtype {
+            dtype: dtype.into(),
+        }
+    }
+
     /// [`DimensionClash`](Self::DimensionClash): the array gives `dimension`
     /// `length` values, where `other` gave it `other_length` first.
     pub fn dimension_clash(
@@ -2886,6 +2897,20 @@ impl LeftOutCause {
     pub fn unreadable_document(document: impl Into<String>) -> Self {
         Self::UnreadableDocument {
             document: document.into(),
+        }
+    }
+
+    /// [`TooFewDimensions`](Self::TooFewDimensions): the array has only
+    /// `rank` dimensions.
+    pub fn too_few_dimensions(rank: u32) -> Self {
+        Self::TooFewDimensions { rank }
+    }
+
+    /// [`UnsupportedCodec`](Self::UnsupportedCodec): the array is stored
+    /// through `codec`, named as the variant's field says.
+    pub fn unsupported_codec(codec: impl Into<String>) -> Self {
+        Self::UnsupportedCodec {
+            codec: codec.into(),
         }
     }
 
