@@ -774,10 +774,38 @@ impl Ifd {
 }
 
 /// Values of a per-sample tag for each of `samples` samples, libtiff's way
-/// (see [`Ifd::sample_types`]), or `None` when the tag has no values.
+/// (see [`Ifd::sample_types`]), or `None` when the tag can't be read so
+/// ([`per_sample_fault`]).
 pub(crate) fn per_sample(values: &[u16], samples: usize) -> Option<impl Iterator<Item = u16> + '_> {
     let &first = values.first()?;
+    if short_and_differing(values, samples) {
+        return None;
+    }
     Some((0..samples).map(move |i| values.get(i).copied().unwrap_or(first)))
+}
+
+/// Why the per-sample tag `name` can't be read as one value per sample:
+/// it has none, or it has fewer values than samples and they differ, so
+/// no value is the missing samples' (libtiff refuses the IFD,
+/// `TIFFReadDirEntryPersampleShort`). `None` when [`per_sample`] reads it.
+pub(crate) fn per_sample_fault(name: &str, values: &[u16], samples: usize) -> Option<String> {
+    if values.is_empty() {
+        Some(format!("{name} has no values"))
+    } else if short_and_differing(values, samples) {
+        Some(format!(
+            "{name} has {} for {}, and they differ",
+            counted(values.len(), "value"),
+            counted(samples, "sample")
+        ))
+    } else {
+        None
+    }
+}
+
+/// Whether `values` are fewer than `samples` and not all the same, so
+/// more than one: not the one-for-all shorthand, and no value for the rest.
+fn short_and_differing(values: &[u16], samples: usize) -> bool {
+    values.len() < samples && values.iter().any(|&v| v != values[0])
 }
 
 /// How many of a mixed image's sample types are listed before the rest are

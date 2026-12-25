@@ -403,20 +403,24 @@ impl Plan {
         //
         // Each sample's value is read as libtiff reads it
         // ([`Ifd::sample_type`]), so a value past the last sample is ignored.
-        // A tag with no values at all, or a sample of no bits, says nothing
-        // about the pixels either.
+        // A tag with no values at all, or with fewer values than samples
+        // that differ, or a sample of no bits, says nothing about the pixels
+        // either.
         let samples = usize::from(ifd.samples_per_pixel());
-        let (Some(mut bits), Some(mut formats)) = (
-            crate::ifd::per_sample(ifd.bits_per_sample(), samples),
-            crate::ifd::per_sample(ifd.sample_format(), samples),
-        ) else {
-            let empty = if ifd.bits_per_sample().is_empty() {
-                "BitsPerSample"
-            } else {
-                "SampleFormat"
-            };
-            return Err(malformed(format!("{empty} has no values")));
-        };
+        for (name, values) in [
+            ("BitsPerSample", ifd.bits_per_sample()),
+            ("SampleFormat", ifd.sample_format()),
+        ] {
+            if let Some(why) = crate::ifd::per_sample_fault(name, values, samples) {
+                return Err(malformed(why));
+            }
+        }
+        let mut bits = crate::ifd::per_sample(ifd.bits_per_sample(), samples)
+            .into_iter()
+            .flatten();
+        let mut formats = crate::ifd::per_sample(ifd.sample_format(), samples)
+            .into_iter()
+            .flatten();
         if let Some(format) = formats.find(|f| !(1..=6).contains(f)) {
             return Err(malformed(format!(
                 "sample format {format} is none TIFF defines (1 to 4, and libtiff's 5 and 6)"

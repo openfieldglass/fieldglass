@@ -841,8 +841,8 @@ fn imagery_and_damage_are_listed_with_the_refusal_a_read_gives() {
 /// the type and in the refusal, not as Rust lists (#2470): a size or format
 /// TIFF defines and this crate doesn't read, libtiff's complex formats, and
 /// samples that differ. Each of the `SamplesPerPixel` samples takes its own
-/// value as libtiff reads it: missing values are the first, extra ones are
-/// ignored. A long list of types is cut short.
+/// value as libtiff reads it: a short list of one value gives the rest that
+/// value, and extra values are ignored. A long list of types is cut short.
 #[test]
 fn a_sample_type_this_crate_does_not_read_is_named_in_words() {
     let named = |samples: u64, bits: &[u64], formats: Option<&[u64]>| {
@@ -898,14 +898,10 @@ fn a_sample_type_this_crate_does_not_read_is_named_in_words() {
         named(3, &[8], Some(&[1, 2, 1])).0,
         "mixed samples: 8-bit unsigned integer, 8-bit signed integer"
     );
-    // Fewer values than samples: the missing ones are the first.
+    // Fewer values than samples, all the same: the rest are that value.
     assert_eq!(
-        named(3, &[8, 16], Some(&[1, 2, 1])).0,
-        "mixed samples: 8-bit unsigned integer, 16-bit signed integer"
-    );
-    assert_eq!(
-        named(3, &[16, 8], None).0,
-        "mixed samples: 16-bit unsigned integer, 8-bit unsigned integer"
+        named(3, &[8, 8], Some(&[1, 2, 1])).0,
+        "mixed samples: 8-bit unsigned integer, 8-bit signed integer"
     );
     // More values than samples: the extra ones name no sample.
     assert_eq!(
@@ -924,80 +920,177 @@ fn a_sample_type_this_crate_does_not_read_is_named_in_words() {
     );
 }
 
-/// Values past the last sample name no sample, as libtiff reads them: a
-/// one-band image with a second, different `BitsPerSample` or
-/// `SampleFormat` value decodes as its one sample's type, even when that
-/// value would be damage on a sample (#2470).
+/// A `BitsPerSample` or `SampleFormat` count other than 1 or
+/// `SamplesPerPixel` is read as libtiff reads it, and the repair is listed
+/// (#2470): values past the last sample are ignored, even one that would be
+/// damage on a sample, and a short list whose values agree gives the rest
+/// its value. One value for every sample, or one per sample, is no repair.
 #[test]
-fn per_sample_values_past_the_last_sample_are_ignored() {
-    for (bits, formats) in [
-        (&[8, 16][..], None),
-        (&[8, 0][..], None),
-        (&[8][..], Some(&[1, 3][..])),
-        (&[8][..], Some(&[1, 7][..])),
+fn a_per_sample_count_libtiff_reads_past_is_a_listed_repair() {
+    let repairs = |tiff: &Tiff| -> Vec<(Option<u16>, Action, String)> {
+        tiff.problems()
+            .iter()
+            .filter(|p| matches!(p.tag(), Some(258 | 339)))
+            .map(|p| (p.tag(), p.action(), p.message().to_owned()))
+            .collect()
+    };
+    let past = "the values past the last sample are ignored, as libtiff ignores them";
+    for (bits, formats, tag, message) in [
+        (
+            &[8, 16][..],
+            None,
+            258,
+            format!("BitsPerSample has 2 values for 1 sample; {past}"),
+        ),
+        (
+            &[8, 0][..],
+            None,
+            258,
+            format!("BitsPerSample has 2 values for 1 sample; {past}"),
+        ),
+        (
+            &[8][..],
+            Some(&[1, 3][..]),
+            339,
+            format!("SampleFormat has 2 values for 1 sample; {past}"),
+        ),
+        (
+            &[8][..],
+            Some(&[1, 7][..]),
+            339,
+            format!("SampleFormat has 2 values for 1 sample; {past}"),
+        ),
     ] {
         let mut entries = strip_image(CLASSIC_LE, 4, 1, 4);
         entries.push(e(258, SHORT, bits));
         if let Some(formats) = formats {
             entries.push(e(339, SHORT, formats));
         }
-        let arrays = open(&build(CLASSIC_LE, &[entries]).bytes);
+        let bytes = build(CLASSIC_LE, &[entries]).bytes;
+        let tiff = Tiff::read(&bytes).unwrap();
+        assert_eq!(
+            repairs(&tiff),
+            [(Some(tag), Action::TagRepaired, message)],
+            "{bits:?} {formats:?}"
+        );
+        let arrays = open(&bytes);
         assert_eq!(arrays.undecodable(), [], "{bits:?} {formats:?}");
         assert_eq!(arrays.group().arrays[0].element_type, ElementType::Uint(8));
+        assert_eq!(
+            arrays
+                .read_region(BAND_DATA, &[0..1, 0..1, 0..1])
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    // A short list whose values agree: the rest are that value.
+    let bytes = sample_image(3, &[8, 8], Some(&[1, 2, 1]));
+    assert_eq!(
+        repairs(&Tiff::read(&bytes).unwrap()),
+        [(
+            Some(258),
+            Action::TagRepaired,
+            "BitsPerSample has 2 values for 3 samples; the other samples are read as 8, \
+             as libtiff reads them"
+                .to_owned()
+        )]
+    );
+    // One value for all, and one per sample, are no repair.
+    for (bits, formats) in [
+        (&[8][..], Some(&[1, 2, 1][..])),
+        (&[8, 8, 16][..], Some(&[1][..])),
+    ] {
+        let bytes = sample_image(3, bits, formats);
+        assert_eq!(repairs(&Tiff::read(&bytes).unwrap()), [], "{bits:?}");
     }
 }
 
 /// Damage is no type (#2470): a sample format no TIFF defines, a sample of
-/// no bits, or a tag with no values is listed as metadata not read, and the
+/// no bits, a tag with no values, or one with fewer values than samples that
+/// differ (which libtiff refuses) is listed as metadata not read, and the
 /// array's type says what the tags hold.
 #[test]
 fn damaged_sample_tags_are_unreadable_metadata_not_a_type() {
-    for (bits, formats, element, why) in [
+    for (samples, bits, formats, element, why) in [
         (
+            1,
             &[8][..],
             Some(&[7][..]),
             "sample format 7",
             "sample format 7 is none",
         ),
         (
+            1,
             &[8][..],
             Some(&[0][..]),
             "sample format 0",
             "sample format 0 is none",
         ),
         (
+            2,
             &[8, 8][..],
             Some(&[1, 9][..]),
             "mixed samples: 8-bit unsigned integer, sample format 9",
             "sample format 9",
         ),
         (
+            1,
             &[0][..],
             None,
             "0-bit unsigned integer",
             "a sample has 0 bits",
         ),
         (
+            1,
             &[0][..],
             Some(&[5][..]),
             "0-bit complex signed integer",
             "a sample has 0 bits",
         ),
         (
+            1,
             &[][..],
             None,
             "unstated sample type",
             "BitsPerSample has no values",
         ),
         (
+            1,
             &[8][..],
             Some(&[][..]),
             "unstated sample type",
             "SampleFormat has no values",
         ),
+        // Fewer values than samples, and they differ: no value is the rest's.
+        (
+            3,
+            &[8, 16][..],
+            Some(&[1][..]),
+            "unstated sample type",
+            "BitsPerSample has 2 values for 3 samples, and they differ",
+        ),
+        (
+            3,
+            &[8][..],
+            Some(&[1, 2][..]),
+            "unstated sample type",
+            "SampleFormat has 2 values for 3 samples, and they differ",
+        ),
     ] {
-        let samples = if bits.len() == 2 { 2 } else { 1 };
-        let arrays = open(&sample_image(samples, bits, formats));
+        let bytes = sample_image(samples, bits, formats);
+        // Damage is no repair: nothing is listed against the tags.
+        let tiff = Tiff::read(&bytes).unwrap();
+        assert!(
+            !tiff
+                .problems()
+                .iter()
+                .any(|p| matches!(p.tag(), Some(258 | 339))),
+            "{:?}",
+            tiff.problems()
+        );
+        let arrays = open(&bytes);
         let listed = arrays.undecodable();
         assert_eq!(listed.len(), 1, "{listed:?}");
         assert_eq!(
