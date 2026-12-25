@@ -425,11 +425,9 @@ impl Plan {
         }
         let sample = ifd.sample_type().ok_or_else(|| {
             unsupported(format!(
-                "samples of {:?} bits with sample format {:?} are not decoded; this crate \
-                 decodes 8-, 16-, 32- and 64-bit integers and 16-, 32- and 64-bit floating point, \
-                 the same for every sample",
-                ifd.bits_per_sample(),
-                ifd.sample_format()
+                "samples of type \"{}\" are not decoded; this crate decodes 8-, 16-, 32- and \
+                 64-bit integers and 16-, 32- and 64-bit floating point, the same for every sample",
+                ifd.sample_words()
             ))
         })?;
         let codec = Codec::from_code(ifd.compression())
@@ -440,8 +438,9 @@ impl Plan {
             3 if matches!(sample, SampleType::F16 | SampleType::F32 | SampleType::F64) => {}
             3 => {
                 return Err(malformed(format!(
-                    "the floating-point predictor (3) is for floating-point samples, and \
-                     these are {sample:?}"
+                    "the floating-point predictor (3) is for floating-point samples, not \
+                     {} ones",
+                    sample.words()
                 )));
             }
             p => {

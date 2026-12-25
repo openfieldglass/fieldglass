@@ -828,13 +828,100 @@ fn imagery_and_damage_are_listed_with_the_refusal_a_read_gives() {
     let one_bit = open(&build(CLASSIC_LE, &[entries]).bytes);
     let listed = one_bit.undecodable();
     assert!(
-        matches!(&listed[0].cause, LeftOutCause::UnsupportedDtype { dtype, .. } if dtype.contains("[1]")),
+        matches!(&listed[0].cause, LeftOutCause::UnsupportedDtype { dtype, .. } if dtype == "1-bit unsigned integer"),
         "{listed:?}"
     );
     assert!(matches!(
         one_bit.group().arrays[0].element_type,
         ElementType::Other(_)
     ));
+}
+
+/// Samples of a type the model doesn't name are named in TIFF's words, as
+/// the type and in the refusal, not as Rust lists (#2470): one size or
+/// format TIFF defines and this crate doesn't read, libtiff's complex
+/// formats, a format no one defines, and samples that differ. Two tags of
+/// lengths that can't be paired say so, and a long list of types is cut
+/// short.
+#[test]
+fn a_sample_type_this_crate_does_not_read_is_named_in_words() {
+    let named = |samples: u64, bits: &[u64], formats: Option<&[u64]>| {
+        let mut entries = strip_image(CLASSIC_LE, 4, 1, 64);
+        entries.push(e(258, SHORT, bits));
+        entries.push(e(277, SHORT, &[samples]));
+        if let Some(formats) = formats {
+            entries.push(e(339, SHORT, formats));
+        }
+        let arrays = open(&build(CLASSIC_LE, &[entries]).bytes);
+        let listed = arrays.undecodable();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        let LeftOutCause::UnsupportedDtype { dtype, .. } = &listed[0].cause else {
+            panic!("{listed:?}");
+        };
+        assert_eq!(
+            arrays.group().arrays[0].element_type,
+            ElementType::Other(dtype.clone())
+        );
+        (dtype.clone(), listed[0].reason.clone())
+    };
+    let (twelve, reason) = named(1, &[12], None);
+    assert_eq!(twelve, "12-bit unsigned integer");
+    assert!(
+        reason.contains(r#"samples of type "12-bit unsigned integer" are not decoded"#),
+        "{reason}"
+    );
+    assert_eq!(named(1, &[24], Some(&[3])).0, "24-bit floating point");
+    assert_eq!(
+        named(1, &[8], Some(&[4])).0,
+        "8-bit data of undefined format"
+    );
+    assert_eq!(
+        named(1, &[32], Some(&[5])).0,
+        "32-bit complex signed integer"
+    );
+    assert_eq!(
+        named(1, &[64], Some(&[6])).0,
+        "64-bit complex floating point"
+    );
+    // A format no one defines: the IFD is damaged, and the type is its code.
+    let (unknown, reason) = named(1, &[8], Some(&[7]));
+    assert_eq!(unknown, "sample format 7");
+    assert!(
+        reason.contains("sample format 7 is none TIFF defines"),
+        "{reason}"
+    );
+
+    let (mixed, reason) = named(2, &[8, 16], Some(&[1, 2]));
+    assert_eq!(
+        mixed,
+        "mixed samples: 8-bit unsigned integer, 16-bit signed integer"
+    );
+    assert!(
+        reason.contains(&format!(r#"samples of type "{mixed}""#)),
+        "{reason}"
+    );
+    // One value stands for every sample; a type is named once.
+    assert_eq!(
+        named(3, &[8], Some(&[1, 2, 1])).0,
+        "mixed samples: 8-bit unsigned integer, 8-bit signed integer"
+    );
+    assert_eq!(
+        named(1, &[], Some(&[])).0,
+        "0 BitsPerSample values against 0 SampleFormat values"
+    );
+    assert_eq!(
+        named(3, &[8, 8, 8], Some(&[1, 2])).0,
+        "3 BitsPerSample values against 2 SampleFormat values"
+    );
+    assert_eq!(
+        named(3, &[8, 16], Some(&[1, 2, 1])).0,
+        "2 BitsPerSample values against 3 SampleFormat values"
+    );
+    assert_eq!(
+        named(6, &[8, 16, 32, 64, 8, 16], Some(&[1, 1, 1, 1, 2, 2])).0,
+        "mixed samples: 8-bit unsigned integer, 16-bit unsigned integer, \
+         32-bit unsigned integer, 64-bit unsigned integer, and 2 other types"
+    );
 }
 
 /// A compression this build doesn't decode is named as data, beside the

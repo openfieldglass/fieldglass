@@ -2497,6 +2497,13 @@ it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
+  No committed sample is 12-bit, complex or mixed, and the change is wording a
+  test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
+  (`a_sample_type_this_crate_does_not_read_is_named_in_words`) holds each
+  type's words, and `extension/src/test/unit/reasons.test.ts` the sentences
+  the extension shows for them.
+
 - **#2460, the words for a GeoTIFF chain ended by a bad next-IFD offset.**
   No committed sample has that fault, and the change is wording a test reads.
   `crates/fieldglass-geotiff/tests/left_out.rs` holds the left-out reason to

@@ -2,6 +2,7 @@
 //! where its strips or tiles are.
 
 use fieldglass_core::ByteRange;
+use fieldglass_core::error::counted;
 
 use crate::gdal_metadata::BandMetadata;
 use crate::tag;
@@ -712,6 +713,95 @@ impl Ifd {
         self.band_metadata
             .get(&band)
             .unwrap_or(&crate::gdal_metadata::EMPTY)
+    }
+}
+
+impl Ifd {
+    /// The samples' type in words, from `BitsPerSample` and `SampleFormat`
+    /// (#2470): `12-bit unsigned integer`, or for samples that differ
+    /// `mixed samples: 8-bit unsigned integer, 16-bit signed integer`. TIFF
+    /// names no types of its own, so this is what an unsupported type is
+    /// called where a container would give its spelling.
+    ///
+    /// Each sample pairs its `BitsPerSample` with its `SampleFormat`, a tag
+    /// of one value standing for every sample. Two tags of other lengths
+    /// can't be paired, and say so. At most `MIXED_LISTED` types are
+    /// listed, so a crafted list of thousands stays one short phrase.
+    pub(crate) fn sample_words(&self) -> String {
+        let (bits, formats) = (&self.bits_per_sample[..], &self.sample_format[..]);
+        let pairs = bits.len().max(formats.len());
+        let paired = |values: &[u16]| values.len() == 1 || values.len() == pairs;
+        if bits.is_empty() || formats.is_empty() || !paired(bits) || !paired(formats) {
+            return format!(
+                "{} against {}",
+                counted(bits.len(), "BitsPerSample value"),
+                counted(formats.len(), "SampleFormat value")
+            );
+        }
+        let at = |values: &[u16], i: usize| values[if values.len() == 1 { 0 } else { i }];
+        let mut seen = std::collections::HashSet::new();
+        let mut types = Vec::new();
+        for i in 0..pairs {
+            let pair = (at(bits, i), at(formats, i));
+            if seen.insert(pair) {
+                types.push(pair);
+            }
+        }
+        if let [(bits, format)] = types[..] {
+            return sample_word(bits, format);
+        }
+        let mut listed: Vec<String> = types
+            .iter()
+            .take(MIXED_LISTED)
+            .map(|&(bits, format)| sample_word(bits, format))
+            .collect();
+        let more = types.len().saturating_sub(MIXED_LISTED);
+        if more > 0 {
+            listed.push(format!("and {}", counted(more, "other type")));
+        }
+        format!("mixed samples: {}", listed.join(", "))
+    }
+}
+
+/// How many of a mixed image's sample types
+/// [`Ifd::sample_words`] lists before counting the rest.
+const MIXED_LISTED: usize = 4;
+
+/// One sample's type in words, from its `BitsPerSample` and `SampleFormat`.
+/// TIFF 6.0 defines formats 1 to 4; 5 and 6 are libtiff's complex integer
+/// and floating point, whose bits are those of the whole complex value, as
+/// GDAL writes them. A format no one defines is named by its code alone,
+/// since its bits say nothing without it.
+fn sample_word(bits: u16, format: u16) -> String {
+    let kind = match format {
+        1 => "unsigned integer",
+        2 => "signed integer",
+        3 => "floating point",
+        4 => "data of undefined format",
+        5 => "complex signed integer",
+        6 => "complex floating point",
+        _ => return format!("sample format {format}"),
+    };
+    format!("{bits}-bit {kind}")
+}
+
+impl SampleType {
+    /// The type in words, as [`Ifd::sample_words`] spells it.
+    pub(crate) fn words(self) -> String {
+        let (bits, format) = match self {
+            Self::U8 => (8, 1),
+            Self::U16 => (16, 1),
+            Self::U32 => (32, 1),
+            Self::U64 => (64, 1),
+            Self::I8 => (8, 2),
+            Self::I16 => (16, 2),
+            Self::I32 => (32, 2),
+            Self::I64 => (64, 2),
+            Self::F16 => (16, 3),
+            Self::F32 => (32, 3),
+            Self::F64 => (64, 3),
+        };
+        sample_word(bits, format)
     }
 }
 

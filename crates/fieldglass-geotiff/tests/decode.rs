@@ -827,7 +827,9 @@ fn a_predictor_tiff_does_not_define_or_misapplies_is_refused() {
     let bytes = with_strips(CLASSIC_LE, &ints, &[vec![0; 4]]);
     let err = first_error(&bytes);
     assert!(
-        matches!(err.kind(), FieldglassError::Parse(m) if m.contains("floating-point predictor")),
+        matches!(err.kind(), FieldglassError::Parse(m)
+            if m.contains("floating-point predictor (3) is for floating-point samples, \
+                           not 8-bit unsigned integer ones")),
         "{err}"
     );
     let mut unknown = strip_entries(4, 1, 1, 8);

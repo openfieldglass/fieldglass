@@ -138,6 +138,7 @@ Versioning is plain [Semantic Versioning](https://semver.org/spec/v2.0.0.html), 
 - **A classic NetCDF header error names its variable.** A classic NetCDF file whose header fails on a variable, such as one with a type no version of the format defines, now names the variable and the byte of the field it fails on, where it gave the reason alone. A classic file that opens without error makes no more allocations than before (#2377). See #2271.
 - **Internal:** the Zarr findings list now keeps its counts when it rolls back to an earlier point. No current output changes. Closes #2449.
 - **A GeoTIFF chain ended by a bad next-IFD offset is worded the same in the left-out reason and the finding.** Both now read `IFD 1's next IFD offset, …`, naming the IFD. See #2460.
+- **A GeoTIFF of samples Fieldglass doesn't read names their type in words.** A 12-bit, complex or mixed-sample image gave its type as `bits [12], sample format [1]`; it now reads `12-bit unsigned integer`, `32-bit complex signed integer` or `mixed samples: 8-bit unsigned integer, 16-bit signed integer`, in the list's reason and in the type a variable reports. A sample format no TIFF defines is named by its number, as in `sample format 7`. Closes #2470.
 
 ### Changed
 
