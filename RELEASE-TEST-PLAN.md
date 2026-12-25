@@ -3390,6 +3390,15 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `a_dropped_repair_is_counted_on_a_repair_not_on_the_chain_end` there cover
   the rule of an ignored tag and the count of a capped list.
 
+- **#2443, a classic NetCDF variable past the end of the file is placed at
+  its header field.** Open `numrecs_huge_cdf1.nc` from
+  `crates/fieldglass-netcdf/tests/fixtures/` in the extension and draw `v`.
+  The error reads "numrecs says 60000000 records, and the 248-byte file
+  holds 2 of its records" and ends `(at variable "v", byte 4)`.
+  `crates/fieldglass/tests/classic_data_past_the_end.rs`, through `Session`,
+  and `crates/fieldglass-netcdf/tests/classic_data_past_the_end.rs`, through
+  the whole decode and the fetch plans, assert each location and message.
+
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of
   `netcdf-classic-{D,S,L}/open` against `docs/performance.md`, and

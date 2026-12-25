@@ -289,6 +289,12 @@ pub struct ClassicVariable {
     pub vsize: u64,
     /// Byte offset of the variable's data from the start of the file.
     pub begin: u64,
+    /// Where the header writes `begin`, the byte a decode that finds the
+    /// variable's data past the end of the file is placed at (#2443). A `u32`,
+    /// which every header offset fits (a header is at most
+    /// [`MAX_HEADER_BYTES`]), so the struct keeps its size: it sits in the
+    /// padding after `nc_type`. 0 in a variable built rather than parsed.
+    pub(crate) begin_at: u32,
 }
 
 impl ClassicVariable {
@@ -339,6 +345,9 @@ pub struct ClassicHeader {
     /// Every variable, in header order.
     pub variables: Vec<ClassicVariable>,
 }
+
+/// Where a classic header writes `numrecs`: right after the 4-byte magic.
+const NUMRECS_AT: u64 = 4;
 
 /// Tag values for component lists in the header.
 const NC_DIMENSION: u32 = 0x0A;
@@ -698,13 +707,8 @@ fn variable_layout(
     if let Some(size) = file_size
         && !layout::slabs_within(var.begin, stride, records, len, size)
     {
-        return Err(FieldglassError::Parse(format!(
-            "variable {}: {records} slab(s) of {counted_a} from offset {} at stride \
-             {stride} exceeds source size {size}",
-            quoted(&var.name),
-            var.begin,
-            counted_a = counted(len, "byte")
-        )));
+        let records = is_record_var.then(|| (header.numrecs.unwrap_or(0), stride));
+        return Err(past_the_end(var, Some(len), records, size));
     }
     let ranges = layout::slab_ranges(var.begin, stride, records, len)
         .ok_or_else(|| {
@@ -723,6 +727,58 @@ fn variable_layout(
         .collect();
 
     Ok((var, VariableLayout { ranges, total }))
+}
+
+/// The refusal of a read of `var` that runs past the end of a file of `size`
+/// bytes, placed at the header field that is wrong (#2443), as a header
+/// error is placed at its field (#2286).
+///
+/// `len` is the bytes of the variable's whole data for a fixed variable, or
+/// of one record for a record variable (`None` when that does not fit a
+/// `u64`), and `records` is a record variable's record count and stride.
+/// When that first slab fits and a later record does not, the header's
+/// `numrecs` counts records the file does not hold, and the refusal is at
+/// `numrecs`. Otherwise that first slab is not all in the file, and the
+/// refusal is at the variable's `begin`: a truncated file and a `begin` that
+/// is wrong look the same, and `begin` is the field that says where the data
+/// is.
+fn past_the_end(
+    var: &ClassicVariable,
+    len: Option<u64>,
+    records: Option<(u64, u64)>,
+    size: u64,
+) -> FieldglassError {
+    let first_end = len
+        .and_then(|len| var.begin.checked_add(len))
+        .filter(|&end| end <= size);
+    let (detail, at) = match (first_end, records) {
+        (Some(end), Some((numrecs, stride))) if stride > 0 => (
+            format!(
+                "numrecs says {}, and the {size}-byte file holds {} of its records",
+                counted(numrecs, "record"),
+                (size - end) / stride + 1
+            ),
+            NUMRECS_AT,
+        ),
+        _ => (
+            format!(
+                "{}, {} from its begin offset {}, runs past the end of the {size}-byte file",
+                if records.is_some() {
+                    "its first record"
+                } else {
+                    "its data"
+                },
+                len.map_or_else(
+                    || "more bytes than a file holds".to_string(),
+                    |len| counted(len, "byte"),
+                ),
+                var.begin
+            ),
+            u64::from(var.begin_at),
+        ),
+    };
+    FieldglassError::Parse(format!("variable {}: {detail}", quoted(&var.name)))
+        .at(FieldglassErrorLocation::variable(&var.name).at_offset(at))
 }
 
 /// The variable at `var_index`, checked as a value decode needs it: numeric,
@@ -890,21 +946,26 @@ fn region_layout<'h>(
     };
     if let Some(size) = file_size {
         // The last record's array, and the end of the region's last element in
-        // it. The region is not empty, so every range has a last element.
+        // it. The region is not empty, so every range has a last element. An
+        // end past `u64` is past the end of any file.
         let last_base = match &records {
-            Some((records, recsize)) => record_base(records.end - 1, *recsize)?,
-            None => var.begin,
+            Some((records, recsize)) => record_base(records.end - 1, *recsize).ok(),
+            None => Some(var.begin),
         };
-        let end = crate::region::end(inner_shape, inner_region)
-            .and_then(|e| e.checked_mul(elem))
-            .and_then(|e| last_base.checked_add(e))
-            .ok_or_else(overflow)?;
-        if end > size {
-            return Err(FieldglassError::Parse(format!(
-                "variable {}: the region ends at byte {end}, which exceeds source \
-                 size {size}",
-                quoted(&var.name)
-            )));
+        let end = last_base.and_then(|base| {
+            crate::region::end(inner_shape, inner_region)
+                .and_then(|e| e.checked_mul(elem))
+                .and_then(|e| base.checked_add(e))
+        });
+        if end.is_none_or(|end| end > size) {
+            // The whole of a fixed variable's data, or a record variable's
+            // first record, which the region's place is judged against.
+            let first = layout::element_count(inner_shape)
+                .and_then(|count| layout::slab_bytes(count, elem));
+            let records = records
+                .as_ref()
+                .map(|(_, recsize)| (header.numrecs.unwrap_or(0), *recsize));
+            return Err(past_the_end(var, first, records, size));
         }
     }
     let bases = match records {
@@ -1565,6 +1626,15 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
         let vsize = Self::at(at, self.read_nonneg()).map_err(named)?;
         let at = self.pos();
         let begin = Self::at(at, self.read_offset()).map_err(named)?;
+        // `take` refused anything past `MAX_HEADER_BYTES` (16 MiB), so the
+        // offset of a field it read fits a `u32`.
+        let begin_at = Self::at(
+            at,
+            u32::try_from(at).map_err(|_| {
+                FieldglassError::Parse(format!("NetCDF header offset {at} overflows u32"))
+            }),
+        )
+        .map_err(named)?;
         Ok(ClassicVariable {
             name,
             dim_ids,
@@ -1572,6 +1642,7 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
             attributes,
             vsize,
             begin,
+            begin_at,
         })
     }
 }
@@ -2209,6 +2280,7 @@ mod tests {
             attributes: Vec::new(),
             vsize,
             begin,
+            begin_at: 0,
         }
     }
 
@@ -2506,7 +2578,7 @@ mod tests {
         };
         // Declares 4 doubles at offset 8 but the buffer is far too short.
         let err = decode_variable_raw(&header, &[0u8; 16], 0).unwrap_err();
-        assert!(matches!(err, FieldglassError::Parse(_)));
+        assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err}");
     }
 
     // #204: the record stride comes from shapes and types, never from `vsize`.
@@ -2644,8 +2716,54 @@ mod tests {
         // needs 32 bytes and has 31.
         let header = record_header(3, 1, vec![var("a", vec![0], NcType::Double, 8, 8)]);
         let err = decode_variable_raw(&header, &[0u8; 31], 0).unwrap_err();
-        assert!(format!("{err}").contains("exceeds source size 31"), "{err}");
+        assert!(
+            format!("{err}").contains("numrecs says 3 records, and the 31-byte file holds 2"),
+            "{err}"
+        );
         assert!(decode_variable_raw(&header, &[0u8; 32], 0).is_ok());
+    }
+
+    /// A region whose last record's offset overflows `u64` is past the end of
+    /// any file, and is refused at `numrecs` when the first record fits, as a
+    /// record past the end is (#2443), not as an overflow with no place.
+    // A one-axis region is one range, not a mistyped `Vec` of its values.
+    #[allow(clippy::single_range_in_vec_init)]
+    #[test]
+    fn a_region_record_past_u64_is_at_numrecs() {
+        let mut header = record_header(1, 1, vec![var("a", vec![0], NcType::Double, 8, 8)]);
+        header.numrecs = Some(u64::MAX / 4);
+        let last = u64::MAX / 4 - 1;
+        let err = region_fetch_plan(&header, 0, &[last..last + 1], 16).unwrap_err();
+        let location = err.location().expect("a location");
+        assert_eq!(location.byte_offset, Some(NUMRECS_AT), "{err}");
+        assert_eq!(location.variable.as_deref(), Some("a"), "{err}");
+        assert!(
+            format!("{err}").contains("file holds 1 of its records"),
+            "{err}"
+        );
+    }
+
+    /// `begin_at` sits in the padding after `nc_type`, so a parsed header
+    /// costs what it did before it was kept (#2443): the perf gate's peak
+    /// heap rows count every byte of every variable.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn keeping_where_begin_is_does_not_grow_a_variable() {
+        assert_eq!(std::mem::size_of::<ClassicVariable>(), 96);
+    }
+
+    /// A parsed variable knows where its `begin` field is.
+    #[test]
+    fn a_parsed_variable_knows_where_its_begin_is() {
+        const ERSST: &[u8] = include_bytes!("../tests/fixtures/ersst_v5_187001_cdf1.nc");
+        let header = parse_header(ERSST).expect("classic header");
+        assert!(!header.variables.is_empty());
+        for v in &header.variables {
+            // CDF-1 writes `begin` in 4 bytes.
+            let at = v.begin_at as usize;
+            let raw: [u8; 4] = ERSST[at..at + 4].try_into().expect("4 bytes");
+            assert_eq!(u64::from(u32::from_be_bytes(raw)), v.begin, "{}", v.name);
+        }
     }
 
     // NetCDF classic decodes through the `ByteSource` seam (#438, ADR-0005).
@@ -2865,7 +2983,7 @@ mod tests {
             let err = decode_variable_raw_from(&header, &truncated.to_vec(), index)
                 .expect_err("a short source must not decode");
             assert!(
-                format!("{err}").contains("exceeds source size"),
+                format!("{err}").contains("runs past the end of the"),
                 "unexpected error: {err}"
             );
         }
