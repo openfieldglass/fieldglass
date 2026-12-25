@@ -545,7 +545,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // #1604: held through the walk, the parsed listing raised the peak heap of
     // opening a NetCDF-4 file by its size (docs/performance.md).
     drop(globals);
-    for child in children.iter().filter(|c| c.kind.takes_dataset_slot()) {
+    for child in children.dataset_slots() {
         // The slot the push of `datasets` below fills, which a dataset left
         // out keeps.
         let decode_index = datasets.len();
@@ -827,7 +827,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
 
     // Pass 3: classify each dataset. `datasets` is
     // in the same whole-file depth-first order `decode_variable_raw` indexes
-    // (`hdf5_dataset_address` walks the identical `list_all_children` filter), so
+    // (`hdf5_dataset_address` walks the same `Children::dataset_slots`), so
     // the enumerate position is the variable's decode index — recorded now because
     // it survives the by-name sort below, where the vector position no longer does.
     let mut variables = Vec::new();
