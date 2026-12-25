@@ -496,6 +496,7 @@ mod tests {
 
     /// Of two marks, the later cannot be gone back to after the earlier.
     #[cfg(debug_assertions)]
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     #[should_panic(expected = "mark.counts")]
     fn a_mark_truncated_past_is_caught() {
@@ -509,6 +510,7 @@ mod tests {
 
     /// A mark holding more kept findings than there are is not this one's.
     #[cfg(debug_assertions)]
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     #[should_panic(expected = "mark.kept")]
     fn a_mark_of_more_kept_findings_is_caught() {
@@ -519,7 +521,9 @@ mod tests {
 
     /// A mark from another set is caught when it counts a rule this one does
     /// not, another rule in its place, or more of one kept.
+    /// Skipped on wasm, where a panic aborts, as are the two above.
     #[cfg(debug_assertions)]
+    #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_mark_from_another_set_is_caught() {
         let zarr = || no_zarr_format("zarr.json", 3);
