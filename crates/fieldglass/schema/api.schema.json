@@ -2107,7 +2107,7 @@
               "type": "string"
             },
             "dtype": {
-              "description": "The type as the container spells it (`\"compound\"`, `\"<f2\"`).",
+              "description": "The type as the container spells it (`\"compound\"`, `\"<f2\"`).\nTIFF names no types, so a GeoTIFF's is its samples' size and\nformat in words (`\"12-bit unsigned integer\"`).",
               "type": "string"
             }
           },

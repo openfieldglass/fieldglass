@@ -2266,6 +2266,8 @@ export type LeftOutCause =
     code: "unsupported_dtype";
     /**
      * The type as the container spells it (`"compound"`, `"<f2"`).
+     * TIFF names no types, so a GeoTIFF's is its samples' size and
+     * format in words (`"12-bit unsigned integer"`).
      */
     dtype: string;
   }

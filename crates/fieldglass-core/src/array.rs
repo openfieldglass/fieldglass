@@ -1203,6 +1203,8 @@ pub enum LeftOutCause {
     #[non_exhaustive]
     UnsupportedDtype {
         /// The type as the container spells it (`"compound"`, `"<f2"`).
+        /// TIFF names no types, so a GeoTIFF's is its samples' size and
+        /// format in words (`"12-bit unsigned integer"`).
         dtype: String,
     },
     /// Text rather than numbers: a Zarr string type, or a NetCDF `char` or
