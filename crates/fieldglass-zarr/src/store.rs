@@ -113,6 +113,12 @@
 //! array `t/` is not read and has no finding. A renamed directory whose name is
 //! below such a node, `/t/u/` beside the array `t/`, is ignored with its own
 //! `zarr.key.path` finding (#2415).
+//!
+//! Consolidated metadata lists every node, so nothing in it is out of sight
+//! the way a directory inside an array is. An array has no children there
+//! either: a node it lists whose name is below an array's, such as `t/u`
+//! or `/t/u` beside the array `t`, or that sits below a root array, is
+//! ignored with a `zarr.key.path` finding (#2469).
 
 #[cfg(feature = "codecs")]
 use fieldglass_core::error::counted;
@@ -264,6 +270,23 @@ struct StoredArray {
     /// Whether its `_FillValue` attribute is the v2 `fill_value`, presented
     /// because the array states none (see [`ArraySource::presents_attribute`]).
     presented_fill: bool,
+    /// Whether its metadata was read from the store's `.zmetadata`, which a
+    /// [`LeftOutCause::UnreadableDocument`] then names ([`array_document`],
+    /// #2469). A flag, so it fits beside the one above.
+    from_zmetadata: bool,
+}
+
+/// The document an array of `edition` was read from, as the store spells
+/// it, for a [`LeftOutCause::UnreadableDocument`] (#2389, #2469): a v2
+/// array's own `.zarray`, or the `.zmetadata` that holds it when the store
+/// was read `from_zmetadata`, and a v3 array's `zarr.json`, its own or the
+/// root's, whose `consolidated_metadata` holds it.
+fn array_document(edition: u8, from_zmetadata: bool) -> &'static str {
+    match (edition, from_zmetadata) {
+        (3, _) => "zarr.json",
+        (_, true) => ".zmetadata",
+        _ => ".zarray",
+    }
 }
 
 /// One node of the hierarchy as its documents state it, before the tree is
@@ -341,7 +364,10 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// and [`ArraySource::findings`] says so. A walked directory whose name
     /// has an empty segment is read under the name without it, and is not
     /// read at all when that name is below an array, such as `/t/u/` beside
-    /// the array `t/`; each is a finding too. A group, the root's included, whose
+    /// the array `t/`; each is a finding too. Consolidated metadata is read
+    /// by the same rule, since an array has no children: a node it lists
+    /// below an array, or below a root array, is not read, with a finding
+    /// (#2469). A group, the root's included, whose
     /// `.zgroup` or `zarr.json` states a `zarr_format` this crate does not
     /// read for it is listed without its attributes, and the arrays under it
     /// are read, since each states its own (#2338). A v3 root read so also
@@ -368,9 +394,11 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// As [`Self::open`].
     pub fn open_named(objects: O, root_name: &str) -> Result<Self, FieldglassError> {
         objects.prefetch(&ROOT_KEYS)?;
+        let mut from_zmetadata = false;
         let walked = if let Some(root) = document(&objects, "zarr.json")? {
             v3_nodes(&objects, root)?
         } else if let Some(consolidated) = document(&objects, ".zmetadata")? {
+            from_zmetadata = true;
             v2_consolidated_nodes(consolidated)?
         } else if objects.get(".zgroup")?.is_some() || objects.get(".zarray")?.is_some() {
             v2_listed_nodes(&objects)?
@@ -381,7 +409,7 @@ impl<O: ObjectSource> ZarrStore<O> {
                     .to_string(),
             ));
         };
-        let (root, arrays, problems, notes) = build(walked, root_name);
+        let (root, arrays, problems, notes) = build(walked, root_name, from_zmetadata);
         Ok(Self {
             objects,
             root,
@@ -659,7 +687,7 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
                         Some(LeftOut {
                             name: name.clone(),
                             reason: refusal.to_string(),
-                            cause: refusal_cause(&refusal, &stored.meta),
+                            cause: refusal_cause(&refusal, stored),
                         })
                     })
                     .collect()
@@ -675,7 +703,8 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// `zarr_consolidated_format`, read as 1; a key with a leading `/`
     /// (except the one a v3 consolidated path begins with, which the spec
     /// writes) or an empty segment, read without them, and a key ignored
-    /// because it names no node or one another key gave; attributes that are
+    /// because it names no node, one another key gave, or one below an
+    /// array (#2415, #2469); attributes that are
     /// not an object, not read; a group whose stated version is refused, listed without its
     /// attributes; a group whose path has more than 128 segments, not read
     /// (a reader limit, #2473); and a v3 node with no `node_type`, or one v3
@@ -684,14 +713,14 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// it. One about a document the walk reads as an array's (a v2
     /// directory's `.zarray` or `.zattrs` beside a `.zarray`, a v3
     /// `zarr.json` whose `node_type` is `array`, or the store key it is
-    /// under, in a `.zmetadata` too) is located at that array, by the name
-    /// the store lists or leaves it out under, as its `variable`. One about
-    /// the root's document, a path in its v3 `consolidated_metadata`
-    /// included, a group's, or a key the walk ignores is at no variable,
-    /// nor is one about an array at the root, which has no name in the
-    /// store (#2476). A source's finding
-    /// names the store key of the object it is about: for a ZIP archive, the
-    /// first entry read with `/` for `\`, which may be a chunk.
+    /// under, in a `.zmetadata` too, or its path in a v3 root's
+    /// `consolidated_metadata`) is located at that array, by the name the
+    /// store lists or leaves it out under, as its `variable` (#2476, #2499).
+    /// One about the root's document, a group's, or a key the walk ignores
+    /// is at no variable, nor is one about an array at the root, which has
+    /// no name in the store. A source's finding names the store key of the
+    /// object it is about: for a ZIP archive, the first entry read with `/`
+    /// for `\`, which may be a chunk.
     ///
     /// At most [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a
     /// rule from the walk, the last counting the rest. Empty for a store
@@ -1195,10 +1224,17 @@ fn v3_leaf(document: &Doc) -> Option<bool> {
 /// The v3 core spec writes a node's path with a leading `/`, so `/v` is the
 /// spec's own spelling of `v`, and is read as it without a word (#1970). Only
 /// that one `/` is the spec's: a path with an empty segment past it, `//v` or
-/// `a//b`, is read as `v` or `a/b` with a repair (#2467). Of paths that name
-/// one node, a plain one is read, then the spec's spelling, then of those
-/// that need a repair the first by path, compared byte by byte; the others
-/// are ignored.
+/// `a//b`, is read as `v` or `a/b` with a repair (#2467), placed at the array
+/// when the document is an array's (#2499). Of paths that name one node, a
+/// plain one is read, then the spec's spelling, then of those that need a
+/// repair the first by path, compared byte by byte; the others are ignored.
+///
+/// "An array may not have child nodes" (v3 core, *Concepts and
+/// terminology*), and consolidated metadata, which the spec keeps only "for
+/// historical reasons", sets no other rule. So a node whose name is below an
+/// array's, or below a root array, is ignored with a finding, as a walk
+/// ignores a directory renamed below one (#2415). Only an array listed here
+/// counts, not one stored beside the metadata.
 fn v3_consolidated_entries(root: &Value, found: &mut Found) -> Option<BTreeMap<String, Value>> {
     // A root group whose version is refused is read as any group is: listed
     // without its attributes (#2338). Its `consolidated_metadata` is the same
@@ -1232,41 +1268,93 @@ fn v3_consolidated_entries(root: &Value, found: &mut Found) -> Option<BTreeMap<S
     // as written.
     let spelled = |path: &str| path.strip_prefix('/').is_some_and(is_plain);
     held.sort_unstable_by_key(|(path, _)| (!spelled(path), *path));
+    // What each held path is read as. Its finding waits until it is known
+    // whether the node is below an array, which takes every name.
+    let mut read = Vec::with_capacity(held.len());
     for (path, document) in held {
         // Only the one `/` the spec writes is its; any other is a repair.
         let bare = path.strip_prefix('/').unwrap_or(path);
         let name = node_name(&format!("{bare}/")).into_owned();
-        let quiet = |what: String| {
-            crate::rules::finding(&KEY_PATH, ReaderAction::Ignored, path, what)
-                .with_found(fieldglass_core::bare_text(path))
-        };
+        let kept = !name.is_empty() && !nodes.contains_key(&name);
+        if kept {
+            nodes.insert(name.clone(), document.clone());
+        }
+        read.push((path, name, kept));
+    }
+    // The array each node is below, the shallowest, by the node's name.
+    let root_array = is_v3_array(root);
+    let below: BTreeMap<&str, &str> = nodes
+        .keys()
+        .filter_map(|name| {
+            let array = if root_array {
+                ""
+            } else {
+                array_above(name, |above| nodes.get(above).is_some_and(is_v3_array))?
+            };
+            Some((name.as_str(), array))
+        })
+        .collect();
+    // A plain path is its name. Past the cap a finding is counted, not
+    // built, so a root array over thousands of nodes formats a hundred.
+    for (name, array) in &below {
+        if entries.contains_key(*name) && found.wants(&KEY_PATH) {
+            found.push(key_below("consolidated_metadata", name, name, array, false));
+        }
+    }
+    for (path, name, kept) in &read {
         if name.is_empty() {
-            found.push(quiet(format!(
-                "ignored the consolidated_metadata key {key}: it names no node of its own",
-                key = quoted(path)
-            )));
-            continue;
-        }
-        if nodes.contains_key(&name) {
-            found.push(key_taken("consolidated_metadata", path, &name));
-            continue;
-        }
-        if name != bare {
+            found.push(
+                crate::rules::finding(
+                    &KEY_PATH,
+                    ReaderAction::Ignored,
+                    path,
+                    format!(
+                        "ignored the consolidated_metadata key {key}: it names no node of its own",
+                        key = quoted(path)
+                    ),
+                )
+                .with_found(fieldglass_core::bare_text(path)),
+            );
+        } else if !kept {
+            found.push(key_taken("consolidated_metadata", path, name));
+        } else if let Some(array) = below.get(name.as_str()) {
+            if found.wants(&KEY_PATH) {
+                found.push(key_below("consolidated_metadata", path, name, array, false));
+            }
+        } else if name != path.strip_prefix('/').unwrap_or(path) {
             // Without the spec's `/`, a path that is not its name has an
-            // empty segment: `//v`, `a//b` or `v/`.
+            // empty segment: `//v`, `a//b` or `v/`. It is the array's when
+            // its document is (#2499).
+            let array = nodes
+                .get(name)
+                .filter(|d| is_v3_array(d))
+                .map(|_| name.as_str());
             found.push(key_renamed(
                 "consolidated_metadata",
                 path,
-                &name,
+                name,
                 NO_EMPTY_SEGMENT,
-                // A path in the root's `consolidated_metadata`, not a
-                // document's own key, so the root's (#2476).
-                None,
+                array,
             ));
         }
-        nodes.insert(name, document.clone());
+    }
+    let below: Vec<String> = below.into_keys().map(str::to_string).collect();
+    for name in below {
+        nodes.remove(&name);
     }
     Some(nodes)
+}
+
+/// The shallowest proper ancestor of the node `name` for which `is_array`
+/// holds, of the first [`MAX_NODE_DEPTH`]: a node deeper than that is left
+/// out of the tree whatever is above it (#2473), so no more are looked up,
+/// and a crafted path of many segments costs no more than its length. The
+/// root is not among them.
+fn array_above(name: &str, is_array: impl Fn(&str) -> bool) -> Option<&str> {
+    name.match_indices('/')
+        .take(MAX_NODE_DEPTH)
+        .map(|(at, _)| &name[..at])
+        .find(|above| is_array(above))
 }
 
 /// The node a directory of the store names: its prefix (`a/b/`, or `""` at
@@ -1627,10 +1715,11 @@ impl PartialOrd for DirPrefix {
 /// named without it, its documents and chunks read where they are (#2402),
 /// and each document's key is a repair. Of directories that name one node,
 /// the one [`ignored_prefixes`] keeps is read and the others are ignored,
-/// each document with a finding. When the store was `walked`, not read from
-/// `.zmetadata`, a directory that is renamed below an array is ignored too
-/// ([`below_leaves`]), as the walk never reaches one stored below it
-/// (#2380, #2415).
+/// each document with a finding. A directory below an array is ignored too,
+/// as an array has no children. When the store was `walked`, not read from
+/// `.zmetadata`, that is one renamed below an array ([`below_leaves`]), as
+/// the walk never reaches one stored below it (#2380, #2415). From a
+/// `.zmetadata` it is any listed below an array ([`listed_below_arrays`]).
 fn v2_gather(
     documents: impl IntoIterator<Item = (String, Doc)>,
     mut found: Found,
@@ -1656,17 +1745,22 @@ fn v2_gather(
     let ignored = ignored_prefixes(dirs.iter().map(|(prefix, [zgroup, zarray, _])| {
         (prefix.0.as_str(), zgroup.is_some() || zarray.is_some())
     }));
-    let below = if walked {
-        below_leaves(
-            dirs.iter()
-                .filter(|(prefix, _)| !ignored.contains(&prefix.0))
-                .map(|(prefix, [_, zarray, _])| {
-                    (prefix.0.as_str(), zarray.is_some().then_some(false))
-                }),
-        )
-    } else {
-        BTreeMap::new()
-    };
+    let read = dirs
+        .iter()
+        .filter(|(prefix, _)| !ignored.contains(&prefix.0));
+    let below =
+        if walked {
+            below_leaves(read.map(|(prefix, [_, zarray, _])| {
+                (prefix.0.as_str(), zarray.is_some().then_some(false))
+            }))
+        } else {
+            listed_below_arrays(
+                read.map(|(prefix, [_, zarray, _])| (prefix.0.as_str(), zarray.is_some())),
+            )
+            .into_iter()
+            .map(|(prefix, array)| (prefix, (array, false)))
+            .collect()
+        };
     let mut nodes = BTreeMap::new();
     let mut prefixes = BTreeMap::new();
     for (DirPrefix(prefix), [zgroup, zarray, zattrs]) in dirs {
@@ -1746,7 +1840,7 @@ impl Passed<'_> {
             let key = format!("{prefix}{file}");
             let used = key_in(&name, file);
             found.push(match self {
-                Passed::Below(node, unread) => key_below(&key, &used, node, unread),
+                Passed::Below(node, unread) => key_below("store", &key, &used, node, unread),
                 _ => key_taken("store", &key, &used),
             });
         }
@@ -1754,22 +1848,35 @@ impl Passed<'_> {
     }
 }
 
-/// The store key `key`, ignored because `used`, which it would be read as,
+/// The `from` key `key`, ignored because `used`, which it would be read as,
 /// is below the node `node`: an array, or one whose `zarr.json` is not JSON
-/// when `unread`.
-fn key_below(key: &str, used: &str, node: &str, unread: bool) -> fieldglass_core::Finding {
-    let node = quoted(node);
-    let why = if unread {
-        format!("{node}, whose zarr.json is not JSON, so nothing under it is read")
+/// when `unread`. The root, `""`, is an array.
+fn key_below(
+    from: &str,
+    key: &str,
+    used: &str,
+    node: &str,
+    unread: bool,
+) -> fieldglass_core::Finding {
+    let why = if node.is_empty() {
+        "the root, which is an array, and an array has no children".to_string()
+    } else if unread {
+        format!(
+            "{node}, whose zarr.json is not JSON, so nothing under it is read",
+            node = quoted(node)
+        )
     } else {
-        format!("the array {node}, and an array has no children")
+        format!(
+            "the array {node}, and an array has no children",
+            node = quoted(node)
+        )
     };
     crate::rules::finding(
         &KEY_PATH,
         ReaderAction::Ignored,
         key,
         format!(
-            "ignored the store key {key}: read as {used}, it is below {why}",
+            "ignored the {from} key {key}: read as {used}, it is below {why}",
             key = quoted(key),
             used = quoted(used)
         ),
@@ -1813,6 +1920,57 @@ where
                 break;
             }
         }
+    }
+    below
+}
+
+/// Not advertised API: shared with fieldglass-fetchplan.
+///
+/// Of the directories a v2 `.zmetadata` lists and a walk reads, given as
+/// `(prefix, holds a .zarray)` in the order of their names, those whose
+/// node is below an array once renamed ([`node_name`]): by prefix, the
+/// shallowest such array's name, or `""` when the root is an array. Unlike
+/// [`below_leaves`], a plain prefix counts: a walk never reaches `t/u/`
+/// below the array `t/`, but consolidated metadata lists it as plainly as
+/// any other, and an array has no children (#2469 note 2). The v2 spec has
+/// a group, never an array, at each of an array's ancestor paths. Empty,
+/// without a lookup, when the root is no array and no node's name has a
+/// `/`.
+#[doc(hidden)]
+pub fn listed_below_arrays<'a, I>(dirs: I) -> BTreeMap<String, String>
+where
+    I: IntoIterator<Item = (&'a str, bool)>,
+    I::IntoIter: Clone,
+{
+    let dirs = dirs.into_iter();
+    // The root's documents are under `""`, or under `/` when a walk reads
+    // those as the root's.
+    let at_root = |prefix: &str| prefix.bytes().all(|b| b == b'/');
+    let root_array = dirs.clone().any(|(prefix, array)| array && at_root(prefix));
+    let nested = |prefix: &str| prefix.trim_end_matches('/').contains('/');
+    if !root_array && !dirs.clone().any(|(prefix, _)| nested(prefix)) {
+        return BTreeMap::new();
+    }
+    let arrays: BTreeSet<std::borrow::Cow<'a, str>> = dirs
+        .clone()
+        .filter(|(prefix, array)| *array && !at_root(prefix))
+        .map(|(prefix, _)| node_name(prefix))
+        .collect();
+    let mut below = BTreeMap::new();
+    for (prefix, _) in dirs {
+        if at_root(prefix) {
+            continue;
+        }
+        let array = if root_array {
+            String::new()
+        } else {
+            let name = node_name(prefix);
+            match array_above(&name, |above| arrays.contains(above)) {
+                Some(above) => above.to_string(),
+                None => continue,
+            }
+        };
+        below.insert(prefix.to_string(), array);
     }
     below
 }
@@ -2082,10 +2240,12 @@ fn ensure_groups(groups: &mut BTreeMap<String, GroupParts>, path: &str) {
     }
 }
 
-/// The tree, the readable arrays, and the arrays left out, from the nodes.
+/// The tree, the readable arrays, and the arrays left out, from the nodes,
+/// which were read `from_zmetadata` or not ([`array_document`]).
 fn build(
     walked: Walked,
     root_name: &str,
+    from_zmetadata: bool,
 ) -> (
     Group,
     BTreeMap<String, StoredArray>,
@@ -2225,8 +2385,9 @@ fn build(
             match describe(&path, &document, &attributes, edition, allocator) {
                 Ok(described) => described,
                 Err(why) => {
+                    let file = array_document(edition, from_zmetadata);
                     problems.push(LeftOut {
-                        cause: cause_of(&why, &document, edition),
+                        cause: cause_of(&why, &document, edition, file),
                         reason: why.to_string(),
                         name: path,
                     });
@@ -2289,6 +2450,7 @@ fn build(
                 prefix,
                 meta,
                 presented_fill,
+                from_zmetadata,
             },
         );
     }
@@ -2398,25 +2560,25 @@ fn describe(
 /// and text is told apart from the rest. A `rectilinear` chunk grid has a
 /// code of its own (#2389). Otherwise the refusal's own kind decides: "not
 /// implemented" is something else this crate does not read, and anything
-/// else is a document that does not parse.
-fn cause_of(error: &FieldglassError, document: &Value, edition: u8) -> LeftOutCause {
+/// else is a document that does not parse, named as `file`, the one the
+/// document was read from ([`array_document`]).
+fn cause_of(
+    error: &FieldglassError,
+    document: &Value,
+    edition: u8,
+    file: &'static str,
+) -> LeftOutCause {
     let key = if edition == 3 { "data_type" } else { "dtype" };
     if dtype_refused(error, document, edition, key) {
-        return dtype_cause(document, edition, key);
+        return dtype_cause(document, edition, key, file);
     }
     if crate::metadata::refuses_rectilinear_chunks(error) {
         LeftOutCause::RectilinearChunks
     } else if matches!(error, FieldglassError::UnsupportedSection(_)) {
         LeftOutCause::Unsupported
     } else {
-        unreadable_document(edition)
+        LeftOutCause::unreadable_document(file)
     }
-}
-
-/// [`LeftOutCause::UnreadableDocument`] for an array's document in
-/// `edition`: its `zarr.json`, or its `.zarray` (#2389).
-fn unreadable_document(edition: u8) -> LeftOutCause {
-    LeftOutCause::unreadable_document(if edition == 3 { "zarr.json" } else { ".zarray" })
 }
 
 /// Whether the element type is the rule that refused `document`: the same
@@ -2435,8 +2597,9 @@ fn dtype_refused(error: &FieldglassError, document: &Value, edition: u8, key: &s
     }
 }
 
-/// The code for an element type that refused its document.
-fn dtype_cause(document: &Value, edition: u8, key: &str) -> LeftOutCause {
+/// The code for an element type that refused its document, read from
+/// `file`.
+fn dtype_cause(document: &Value, edition: u8, key: &str, file: &'static str) -> LeftOutCause {
     let named = |dtype: &str| {
         if is_text(dtype, edition, document) {
             LeftOutCause::Text
@@ -2459,7 +2622,7 @@ fn dtype_cause(document: &Value, edition: u8, key: &str) -> LeftOutCause {
             if object || matches!(parsed, Err(FieldglassError::UnsupportedSection(_))) {
                 named(dtype)
             } else {
-                unreadable_document(edition)
+                LeftOutCause::unreadable_document(file)
             }
         }
         // A v2 structured dtype is a list of fields, and a v3 type with
@@ -2470,7 +2633,7 @@ fn dtype_cause(document: &Value, edition: u8, key: &str) -> LeftOutCause {
                 .and_then(Value::as_str)
                 .unwrap_or("extension"),
         ),
-        _ => unreadable_document(edition),
+        _ => LeftOutCause::unreadable_document(file),
     }
 }
 
@@ -2629,10 +2792,11 @@ fn decode_refusal(_meta: &ArrayMetadata, _grib: GribRef<'_>) -> Option<Fieldglas
     Some(no_codecs())
 }
 
-/// The code for [`decode_refusal`]'s refusal of `meta`'s array: the codec it
-/// names as one this crate does not decode, metadata that does not parse,
-/// or anything else unsupported.
-fn refusal_cause(refusal: &FieldglassError, meta: &ArrayMetadata) -> LeftOutCause {
+/// The code for [`decode_refusal`]'s refusal of `array`: the codec it names
+/// as one this crate does not decode, metadata that does not parse, or
+/// anything else unsupported.
+fn refusal_cause(refusal: &FieldglassError, array: &StoredArray) -> LeftOutCause {
+    let meta = &array.meta;
     #[cfg(feature = "codecs")]
     if let Some(codec) = crate::codec::refused_codec(refusal, meta.codecs()) {
         return LeftOutCause::unsupported_codec(codec);
@@ -2644,10 +2808,11 @@ fn refusal_cause(refusal: &FieldglassError, meta: &ArrayMetadata) -> LeftOutCaus
     {
         return LeftOutCause::unsupported_codec("grib");
     }
-    #[cfg(not(feature = "codecs"))]
-    let _ = meta;
     match refusal.kind() {
-        FieldglassError::Parse(_) => unreadable_document(meta.zarr_format()),
+        FieldglassError::Parse(_) => LeftOutCause::unreadable_document(array_document(
+            meta.zarr_format(),
+            array.from_zmetadata,
+        )),
         _ => LeftOutCause::Unsupported,
     }
 }
@@ -3431,20 +3596,300 @@ mod tests {
         let root = format!(
             r#"{{"zarr_format": 3, "node_type": "group", "consolidated_metadata":
                 {{"kind": "inline", "must_understand": false,
-                 "metadata": {{"//v": {array}, "//g": {{"node_type": "group"}}}}}}}}"#
+                 "metadata": {{"//v": {array}, "//g": {{"node_type": "group"}},
+                 "//u": {{"zarr_format": 3, "node_type": "Array"}}}}}}}}"#
         );
         let consolidated = open_with(&[("zarr.json", &root)]);
-        // The paths are in the root's `consolidated_metadata`, so the root's
-        // findings, where the arrays' own documents are the arrays'.
+        // A path's repair is the array's when its document is, as a walked
+        // key's is (#2499); a group's is at no variable.
         assert_eq!(
             placed(&consolidated),
             [
                 at("//g", None),
-                at("//v", None),
+                at("//u", None),
+                at("//v", Some("v")),
                 at("g/zarr.json", None),
+                at("u/zarr.json", None),
                 at("v/zarr.json", Some("v")),
                 at("v/zarr.json", Some("v")),
             ]
+        );
+    }
+
+    /// An array whose metadata does not parse is named by the document its
+    /// bytes came from: its own `.zarray` or `zarr.json` in a walked store,
+    /// the `.zmetadata` that holds it, or the root `zarr.json`, whose
+    /// `consolidated_metadata` holds it (#2469). That is so for a document
+    /// left out at the open and for a codec chain refused later.
+    #[test]
+    fn an_unreadable_document_is_the_one_its_bytes_came_from() {
+        let causes = |store: &ZarrStore<fieldglass_core::bytes::MemoryObjects>| {
+            let mut left = store.left_out();
+            left.extend(store.undecodable());
+            left.into_iter()
+                .map(|l| (l.name, l.cause))
+                .collect::<Vec<_>>()
+        };
+        let named = |names: &[&str], document: &str| {
+            names
+                .iter()
+                .map(|name| {
+                    (
+                        (*name).to_string(),
+                        LeftOutCause::unreadable_document(document),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        // `t`'s datetime has no unit, and `u`'s filters are no list, which
+        // only building its codec chain refuses.
+        let t = r#"{"zarr_format": 2, "shape": [2], "chunks": [2], "dtype": "<M8[]",
+            "fill_value": 0, "compressor": null, "filters": null, "order": "C"}"#;
+        let u = r#"{"zarr_format": 2, "shape": [2], "chunks": [2], "dtype": "<i2",
+            "fill_value": 0, "compressor": null, "filters": 5, "order": "C"}"#;
+        let walked = open_with(&[
+            (".zgroup", r#"{"zarr_format": 2}"#),
+            ("t/.zarray", t),
+            ("u/.zarray", u),
+        ]);
+        let mut want = named(&["t"], ".zarray");
+        if cfg!(feature = "codecs") {
+            want.extend(named(&["u"], ".zarray"));
+        }
+        assert_eq!(causes(&walked), want);
+
+        // The same documents in a `.zmetadata`, and no `t/.zarray` or
+        // `u/.zarray` in the store.
+        let zmetadata = format!(
+            r#"{{"zarr_consolidated_format": 1, "metadata": {{
+                ".zgroup": {{"zarr_format": 2}}, "t/.zarray": {t}, "u/.zarray": {u}}}}}"#
+        );
+        let consolidated = open_with(&[
+            (".zgroup", r#"{"zarr_format": 2}"#),
+            (".zmetadata", &zmetadata),
+        ]);
+        let mut want = named(&["t"], ".zmetadata");
+        if cfg!(feature = "codecs") {
+            want.extend(named(&["u"], ".zmetadata"));
+        }
+        assert_eq!(causes(&consolidated), want);
+
+        // v3, walked and consolidated: the array's own `zarr.json`, and the
+        // root's, which is spelled the same.
+        let v = r#"{"zarr_format": 3, "node_type": "array", "shape": [2],
+            "data_type": "int16", "chunk_grid": {"name": "regular",
+            "configuration": {"chunk_shape": "two"}},
+            "chunk_key_encoding": {"name": "default"}, "fill_value": 0,
+            "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}]}"#;
+        let group = r#"{"zarr_format": 3, "node_type": "group"}"#;
+        let walked = open_with(&[("zarr.json", group), ("v/zarr.json", v)]);
+        assert_eq!(causes(&walked), named(&["v"], "zarr.json"));
+        let root = format!(
+            r#"{{"zarr_format": 3, "node_type": "group", "consolidated_metadata":
+                {{"kind": "inline", "must_understand": false, "metadata": {{"v": {v}}}}}}}"#
+        );
+        let consolidated = open_with(&[("zarr.json", &root)]);
+        assert_eq!(causes(&consolidated), named(&["v"], "zarr.json"));
+    }
+
+    /// Of two v3 consolidated paths that both need a repair, the first by
+    /// path, compared byte by byte, is read, whether or not it begins with
+    /// the spec's `/` (#2469 note 1).
+    #[test]
+    fn of_two_v3_paths_that_need_a_repair_the_first_by_path_is_read() {
+        let array = |length: u64| {
+            serde_json::json!({"zarr_format": 3, "node_type": "array",
+                "shape": [length], "data_type": "int16",
+                "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [1]}},
+                "chunk_key_encoding": {"name": "default"}, "fill_value": 0,
+                "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}]})
+        };
+        let open = |metadata: serde_json::Value| {
+            let root = serde_json::json!({"zarr_format": 3, "node_type": "group",
+                "consolidated_metadata": {"kind": "inline", "must_understand": false,
+                "metadata": metadata}});
+            open_with(&[("zarr.json", &root.to_string())])
+        };
+        let length = |store: &ZarrStore<fieldglass_core::bytes::MemoryObjects>, name: &str| {
+            store.stored(name).unwrap().meta.grid().shape()[0]
+        };
+        // `!` sorts before `/`, so the path without a leading `/` is first.
+        let store = open(serde_json::json!({"/!//x": array(2), "!//x": array(3)}));
+        assert_eq!(
+            found(&store),
+            [
+                ("zarr.key.path", "repaired", "!//x".into()),
+                ("zarr.key.path", "ignored", "/!//x".into()),
+            ]
+        );
+        assert_eq!(length(&store, "!/x"), 3);
+        // And `/` sorts before `a`, so here the path with one is.
+        let store = open(serde_json::json!({"/a//b": array(2), "a//b": array(3)}));
+        assert_eq!(
+            found(&store),
+            [
+                ("zarr.key.path", "repaired", "/a//b".into()),
+                ("zarr.key.path", "ignored", "a//b".into()),
+            ]
+        );
+        assert_eq!(length(&store, "a/b"), 2);
+    }
+
+    /// An array has no children, in consolidated metadata as in a walk: a
+    /// node listed below an array, or below a root array, is ignored with a
+    /// `zarr.key.path` finding, as a walk ignores a directory renamed below
+    /// one (#2415, #2469 note 2). The array named is the shallowest. A node
+    /// below a group, or one that only shares a prefix with an array, is
+    /// read.
+    #[test]
+    fn consolidated_metadata_lists_no_node_below_an_array() {
+        let array = serde_json::json!({"zarr_format": 3, "node_type": "array",
+            "shape": [2], "data_type": "int16",
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [2]}},
+            "chunk_key_encoding": {"name": "default"}, "fill_value": 0,
+            "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}]});
+        let group = serde_json::json!({"zarr_format": 3, "node_type": "group"});
+        let open = |root: serde_json::Value, metadata: serde_json::Value| {
+            let mut root = root;
+            root["consolidated_metadata"] = serde_json::json!({"kind": "inline",
+                "must_understand": false, "metadata": metadata});
+            open_with(&[("zarr.json", &root.to_string())])
+        };
+        let names = |store: &ZarrStore<fieldglass_core::bytes::MemoryObjects>| -> Vec<String> {
+            let arrays = store.group().arrays_qualified();
+            arrays.into_iter().map(|(name, _)| name).collect()
+        };
+        let ignored = |key: &str| ("zarr.key.path", "ignored", key.to_string());
+
+        let store = open(
+            group.clone(),
+            serde_json::json!({"v": array, "/v/w": array, "v/x": group, "v//y": array,
+                "v/x/z": array, "v-u": array, "g": group, "g/a": array,
+                "g/a/b": group}),
+        );
+        assert_eq!(names(&store), ["v", "v-u", "g/a"]);
+        // The plain paths first, then the others in the order read.
+        assert_eq!(
+            found(&store),
+            [
+                ignored("g/a/b"),
+                ignored("v/x"),
+                ignored("v/x/z"),
+                ignored("/v/w"),
+                ignored("v//y"),
+            ]
+        );
+        let messages: Vec<String> = store
+            .findings()
+            .iter()
+            .map(|f| f.message().to_string())
+            .collect();
+        assert_eq!(
+            messages[3],
+            "ignored the consolidated_metadata key \"/v/w\": read as \"v/w\", it is below \
+             the array \"v\", and an array has no children"
+        );
+        assert!(
+            messages[0].contains("the array \"g/a\","),
+            "{}",
+            messages[0]
+        );
+        // `v/x/z` is below the group `v/x` and the array `v`, which is named.
+        assert!(messages[2].contains("the array \"v\","), "{}", messages[2]);
+        assert!(
+            store
+                .findings()
+                .iter()
+                .all(|f| f.location().variable.is_none())
+        );
+        assert!(store.left_out().is_empty());
+
+        // Under a root array, every node is below it. The root is left out
+        // for its version, and is still an array.
+        for root in [array.clone(), {
+            let mut root = array.clone();
+            root["zarr_format"] = 4.into();
+            root
+        }] {
+            let store = open(root, serde_json::json!({"t": array, "g": group}));
+            assert_eq!(found(&store), [ignored("g"), ignored("t")]);
+            assert_eq!(
+                store.findings()[1].message(),
+                "ignored the consolidated_metadata key \"t\": read as \"t\", it is below the \
+                 root, which is an array, and an array has no children"
+            );
+            assert!(!names(&store).contains(&"t".to_string()));
+        }
+
+        // Past a rule's cap they are counted.
+        let many: Map<String, Value> = (0..150)
+            .flat_map(|i| {
+                [
+                    (format!("t{i:03}"), array.clone()),
+                    (format!("/u{i:03}"), array.clone()),
+                ]
+            })
+            .collect();
+        let store = open(array.clone(), Value::Object(many));
+        let findings = store.findings();
+        assert_eq!(findings.len(), fieldglass_core::FINDINGS_PER_RULE);
+        assert_eq!(findings.last().map(|f| f.unlisted()), Some(200));
+        assert_eq!(findings[0].object(), Some("t000"));
+
+        // An array as deep as the tree goes has no children either.
+        let deepest = vec!["d"; MAX_NODE_DEPTH].join("/");
+        let store = open(
+            group.clone(),
+            serde_json::json!({deepest.clone(): array, format!("{deepest}/e"): array}),
+        );
+        assert_eq!(names(&store), std::slice::from_ref(&deepest));
+        assert_eq!(found(&store), [ignored(&format!("{deepest}/e"))]);
+        assert!(store.left_out().is_empty());
+
+        // v2's `.zmetadata` the same, for a plain key and a renamed one.
+        let store = ZarrStore::open(consolidated(&[
+            ".zgroup",
+            "t/.zarray",
+            "t/u/.zarray",
+            "t/g/.zgroup",
+            "/t/v/.zarray",
+            "t-u/.zarray",
+        ]))
+        .unwrap();
+        assert_eq!(names(&store), ["t", "t-u"]);
+        assert_eq!(
+            found(&store),
+            [
+                ignored("/t/v/.zarray"),
+                ignored("t/g/.zgroup"),
+                ignored("t/u/.zarray"),
+            ]
+        );
+        assert_eq!(
+            store.findings()[2].message(),
+            "ignored the store key \"t/u/.zarray\": read as \"t/u/.zarray\", it is below \
+             the array \"t\", and an array has no children"
+        );
+        let store = ZarrStore::open(consolidated(&[".zarray", "t/.zarray"])).unwrap();
+        assert_eq!(names(&store), [""]);
+        assert_eq!(found(&store), [ignored("t/.zarray")]);
+        // So is a root array read from `/`, as one is when the root has no
+        // document of its own (#2415).
+        let slashed = ZarrStore::open(consolidated(&["/.zarray", "/t/.zarray"])).unwrap();
+        assert_eq!(names(&slashed), [""]);
+        assert_eq!(
+            found(&slashed),
+            [
+                ("zarr.key.path", "repaired", "/.zarray".into()),
+                ignored("/t/.zarray")
+            ]
+        );
+        assert!(
+            store.findings()[0]
+                .message()
+                .contains("below the root, which is an array"),
+            "{}",
+            store.findings()[0].message()
         );
     }
 

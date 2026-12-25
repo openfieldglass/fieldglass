@@ -53,6 +53,11 @@ impl Documents {
     /// [`consolidated_documents`], so the keys a walk reads and what it says
     /// of them are its own. Last, `root` is scanned for where each document
     /// is.
+    ///
+    /// A v3 document that is an array's, its `node_type` `"array"`, is kept
+    /// as that one member beside its number, and nothing else of it is
+    /// (#2499): a walk places a repaired path's finding at the array, and
+    /// ignores a node below an array, so it needs to know which are.
     pub(crate) fn read(zarr_format: u8, root: &[u8]) -> Option<(Self, Vec<Finding>)> {
         let path = path_of(zarr_format);
         let mut de = serde_json::Deserializer::from_slice(root);
@@ -60,6 +65,7 @@ impl Documents {
         let outline = Outline {
             rest: path,
             numbered: &mut numbered,
+            arrays: zarr_format == 3,
         }
         .deserialize(&mut de)
         .ok()?;
@@ -72,7 +78,7 @@ impl Documents {
                 numbers
                     .into_iter()
                     .map(|(key, number)| {
-                        let at = usize::try_from(number.as_u64()?).ok()?;
+                        let at = usize::try_from(number_of(&number)?).ok()?;
                         Some((key, spans.get(at)?.clone()))
                     })
                     .collect::<Option<Vec<_>>>()
@@ -149,10 +155,22 @@ impl Documents {
 
 /// A JSON value read as [`Value`] reads it, except that below the members
 /// `rest` names, each member of the object there is only checked and is
-/// replaced by its number, counted in `numbered`.
+/// replaced by its number, counted in `numbered`. When `arrays`, one whose
+/// `node_type` is `"array"` is replaced by an object of that member and its
+/// number ([`NUMBER`]).
 struct Outline<'p> {
     rest: &'p [&'p str],
     numbered: &'p mut usize,
+    arrays: bool,
+}
+
+/// The member of a kept array's outline that holds its number. Not
+/// `node_type`, so the array is read as one.
+const NUMBER: &str = "number";
+
+/// The number a document's outline holds ([`Outline`]).
+fn number_of(outline: &Value) -> Option<u64> {
+    outline.as_u64().or_else(|| outline.get(NUMBER)?.as_u64())
 }
 
 impl<'de> DeserializeSeed<'de> for Outline<'_> {
@@ -211,14 +229,27 @@ impl<'de> Visitor<'de> for Outline<'_> {
         while let Some(key) = map.next_key::<String>()? {
             let value = match self.rest.split_first() {
                 None => {
-                    map.next_value::<Checked>()?;
-                    let number = *self.numbered;
+                    let array = if self.arrays {
+                        map.next_value::<IsArray>()?.0
+                    } else {
+                        map.next_value::<Checked>()?;
+                        false
+                    };
+                    let number = Value::from(*self.numbered);
                     *self.numbered += 1;
-                    Value::from(number)
+                    if array {
+                        let mut kept = Map::new();
+                        kept.insert("node_type".to_string(), Value::from("array"));
+                        kept.insert(NUMBER.to_string(), number);
+                        Value::Object(kept)
+                    } else {
+                        number
+                    }
                 }
                 Some((first, rest)) if *first == key => map.next_value_seed(Outline {
                     rest,
                     numbered: &mut *self.numbered,
+                    arrays: self.arrays,
                 })?,
                 Some(_) => map.next_value()?,
             };
@@ -280,6 +311,142 @@ impl<'de> Visitor<'de> for Checked {
             map.next_value::<Checked>()?;
         }
         Ok(Checked)
+    }
+}
+
+/// A JSON value checked as [`Checked`] checks it, and whether it is an
+/// object whose `node_type` is `"array"`, the last of that name read, as a
+/// value keeps the last.
+struct IsArray(bool);
+
+impl<'de> de::Deserialize<'de> for IsArray {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(IsArrayVisitor)
+    }
+}
+
+struct IsArrayVisitor;
+
+impl<'de> Visitor<'de> for IsArrayVisitor {
+    type Value = IsArray;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("any JSON value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<IsArray, E> {
+        Ok(IsArray(false))
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<IsArray, E> {
+        Ok(IsArray(false))
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<IsArray, E> {
+        Ok(IsArray(false))
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<IsArray, E> {
+        Ok(IsArray(false))
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<IsArray, E> {
+        Ok(IsArray(false))
+    }
+
+    fn visit_unit<E>(self) -> Result<IsArray, E> {
+        Ok(IsArray(false))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<IsArray, A::Error> {
+        Checked.visit_seq(seq).map(|_| IsArray(false))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<IsArray, A::Error> {
+        let mut array = false;
+        while let Some(NodeTypeKey(named)) = map.next_key()? {
+            if named {
+                array = map.next_value::<ArrayString>()?.0;
+            } else {
+                map.next_value::<Checked>()?;
+            }
+        }
+        Ok(IsArray(array))
+    }
+}
+
+/// A map key, read as a string, and whether it is `node_type`.
+struct NodeTypeKey(bool);
+
+impl<'de> de::Deserialize<'de> for NodeTypeKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_str(NodeTypeKeyVisitor)
+    }
+}
+
+struct NodeTypeKeyVisitor;
+
+impl Visitor<'_> for NodeTypeKeyVisitor {
+    type Value = NodeTypeKey;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a string")
+    }
+
+    fn visit_str<E>(self, key: &str) -> Result<NodeTypeKey, E> {
+        Ok(NodeTypeKey(key == "node_type"))
+    }
+}
+
+/// A JSON value checked as [`Checked`] checks it, and whether it is the
+/// string `"array"`.
+struct ArrayString(bool);
+
+impl<'de> de::Deserialize<'de> for ArrayString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(ArrayStringVisitor)
+    }
+}
+
+struct ArrayStringVisitor;
+
+impl<'de> Visitor<'de> for ArrayStringVisitor {
+    type Value = ArrayString;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("any JSON value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<ArrayString, E> {
+        Ok(ArrayString(false))
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<ArrayString, E> {
+        Ok(ArrayString(false))
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<ArrayString, E> {
+        Ok(ArrayString(false))
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<ArrayString, E> {
+        Ok(ArrayString(false))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<ArrayString, E> {
+        Ok(ArrayString(value == "array"))
+    }
+
+    fn visit_unit<E>(self) -> Result<ArrayString, E> {
+        Ok(ArrayString(false))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<ArrayString, A::Error> {
+        Checked.visit_seq(seq).map(|_| ArrayString(false))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<ArrayString, A::Error> {
+        Checked.visit_map(map).map(|_| ArrayString(false))
     }
 }
 
@@ -504,6 +671,52 @@ mod tests {
             read.keys().collect::<Vec<_>>(),
             ["v/zarr.json", "w/zarr.json"]
         );
+        // An array's `node_type` is kept, the last of that name however it
+        // is spelled, so a node below it is ignored and an array's repair
+        // placed as the whole reads them (#2499). Nothing else of it is.
+        let root = r#"{"zarr_format":3,"node_type":"group","consolidated_metadata":{"metadata":{
+            "v":{"node_type":"group","node\u005ftype":"array","n":[1]},"v/w":{},
+            "//x":{"node_type":"array"},"y":{"node_type":"array","node_type":["array"]},
+            "y/z":{},"u":"array","u/t":{}}}}"#;
+        let read = both(3, root).expect("consolidated");
+        assert_eq!(
+            read.keys().collect::<Vec<_>>(),
+            [
+                "u/t/zarr.json",
+                "u/zarr.json",
+                "v/zarr.json",
+                "x/zarr.json",
+                "y/z/zarr.json",
+                "y/zarr.json"
+            ]
+        );
+        let (outline, found) = {
+            let mut numbered = 0;
+            let mut de = serde_json::Deserializer::from_str(root);
+            let outline = Outline {
+                rest: path_of(3),
+                numbered: &mut numbered,
+                arrays: true,
+            }
+            .deserialize(&mut de)
+            .unwrap();
+            let found = consolidated_documents(3, &serde_json::to_vec(&outline).unwrap())
+                .unwrap()
+                .1;
+            (outline, found)
+        };
+        let metadata = &outline["consolidated_metadata"]["metadata"];
+        assert_eq!(
+            metadata["v"],
+            serde_json::json!({"node_type": "array", "number": 0})
+        );
+        assert_eq!(metadata["y"], serde_json::json!(3));
+        assert_eq!(metadata["u"], serde_json::json!(5));
+        let at: Vec<_> = found
+            .iter()
+            .map(|f| (f.object(), f.location().variable.as_deref()))
+            .collect();
+        assert_eq!(at, [(Some("v/w"), None), (Some("//x"), Some("x"))]);
     }
 
     #[test]

@@ -3690,6 +3690,17 @@ judges is that the editor offers every record.
   the conformance suite's `zarr/repairs_v2/findings` and
   `zarr/repairs_v3/findings` cases hold every
   host to it.
+- **#2469 and #2499, Zarr consolidated metadata read by a walk's rules.**
+  No writer makes a `.zmetadata` with an unreadable array or a node below
+  an array, so there is no sample to open. The picker's
+  `.zmetadata entry not read` and the reason's `(.zmetadata)` are pinned in
+  `extension/src/test/unit/reasons.test.ts`. The store is pinned by
+  `an_unreadable_document_is_the_one_its_bytes_came_from` and
+  `consolidated_metadata_lists_no_node_below_an_array`
+  (`crates/fieldglass-zarr/src/store.rs`), and the two readers' agreement by
+  `both_readers_ignore_what_v3_consolidated_metadata_lists_below_an_array`
+  and `both_readers_place_a_finding_at_its_array`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`).
 
 ## Recording the outcome
 
