@@ -1070,10 +1070,11 @@ fn qualify(prefix: &str, name: &str) -> String {
 /// 200,000 variables take minutes to list. A container keeps one of these
 /// beside its tree and answers [`ArraySource::array`] through it.
 ///
-/// It is built from the tree once [`Self::SEARCHES_BEFORE_BUILDING`]
-/// lookups have descended it, and kept, so a container asked for a few
-/// arrays, to open or decode one, builds nothing. Nor does a tree of fewer
-/// than [`Self::BUILT_FROM`] arrays, where the descent is as quick. The answer
+/// It is built from the tree once a few lookups have descended it, and
+/// kept, so a container asked for a few arrays, to open or decode one,
+/// builds nothing. Nor does a small tree, where the descent is as quick.
+/// How many lookups and how many arrays that takes are tuning values, not
+/// part of the API. The answer
 /// is always `root.array_qualified(name)`'s, the first array the walk
 /// [`Group::arrays_qualified`] spells as `name`, provided every call is
 /// given the tree the first one was. A holder passes the tree it owns and
@@ -1105,9 +1106,17 @@ impl std::fmt::Debug for ArrayIndex {
 
 impl ArrayIndex {
     /// The fewest arrays a tree must hold for an index to be built.
+    ///
+    /// A tuning value that may change in any release, not part of the API.
+    /// Public only so the format crates' tests can size a tree to reach it.
+    #[doc(hidden)]
     pub const BUILT_FROM: usize = 64;
 
     /// How many lookups descend the tree before the index is built.
+    ///
+    /// A tuning value that may change in any release, not part of the API.
+    /// Public only so the format crates' tests can ask enough lookups.
+    #[doc(hidden)]
     pub const SEARCHES_BEFORE_BUILDING: u32 = 16;
 
     /// An index not yet built.
