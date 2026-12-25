@@ -543,6 +543,60 @@ impl<S: ByteSource> NetcdfReader<S> {
 /// This is the identical order [`hdf5::dimensions::resolve`] walks, so a
 /// variable's `decode_index` from the resolved metadata indexes here directly —
 /// including variables in nested groups (#219).
+impl<S: ByteSource> NetcdfReader<S> {
+    /// The findings of `vars`, a view of this file's variables: each listed
+    /// HDF5 variable whose floating-point datatype was read past a fault
+    /// (#2413), one finding per fault, in the view's order. Empty for a
+    /// classic file, whose types have no such fields.
+    ///
+    /// Made when asked, from the datatype messages the listing read: the
+    /// group walk and each object header come from the probe's memo, and are
+    /// read again only for a source that gives no identity. A variable whose
+    /// header cannot be read again here was read when the view was built,
+    /// and gives no finding.
+    pub(crate) fn float_findings(&self, vars: &[VarView]) -> Vec<fieldglass_core::Finding> {
+        let NetcdfBacking::Hdf5(probe) = &self.backing else {
+            return Vec::new();
+        };
+        let file = probe.addressed(&self.source);
+        let Ok(children) = hdf5::group::all_children(&file, probe) else {
+            return Vec::new();
+        };
+        let datasets: Vec<u64> = children
+            .iter()
+            .filter(|c| c.kind == hdf5::group::ChildKind::Dataset)
+            .map(|c| c.object_header_address)
+            .collect();
+        let mut reads = hdf5::shared::SharedReads::default();
+        let mut repairs = Vec::new();
+        for var in vars {
+            let Some(&address) = datasets.get(var.decode_index) else {
+                continue;
+            };
+            let Ok(header) = probe.header(&file, address) else {
+                continue;
+            };
+            let Some(Ok(body)) = hdf5::shared::find(
+                &file,
+                probe,
+                &header,
+                hdf5::shared::MSG_DATATYPE,
+                &mut reads,
+            ) else {
+                continue;
+            };
+            if let Ok((datatype, found)) = hdf5::datatype::decode_repairing(&body) {
+                repairs.extend(crate::rules::Repair::each(var.name(), &datatype, found));
+            }
+        }
+        fieldglass_core::listed(
+            &repairs,
+            |r| (r.rule(), fieldglass_core::ReaderAction::Repaired),
+            crate::rules::Repair::finding,
+        )
+    }
+}
+
 fn hdf5_dataset_address<S: ByteSource + ?Sized>(
     file: &S,
     probe: &hdf5::Hdf5Probe,

@@ -342,7 +342,8 @@ fn prepare<S: ByteSource + ?Sized>(
             .ok_or_else(|| FieldglassError::Parse("dataset has no dataspace".into()))?,
         probe.length_size,
     )?;
-    let datatype = super::datatype::decode(
+    // Read past as the listing reads past it (#2413), which says so.
+    let (datatype, _) = super::datatype::decode_repairing(
         &body(MSG_DATATYPE)?
             .ok_or_else(|| FieldglassError::Parse("dataset has no datatype".into()))?,
     )?;

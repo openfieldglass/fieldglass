@@ -2702,6 +2702,15 @@ reads only the first.
   integer leaves `c` out, and a float attribute with its sign bit outside
   the element is named in `v`'s note. `a_valid_float_layout_or_extent_is_not_called_damaged`
   checks that a valid float Fieldglass doesn't read is still declined.
+- **#2413, an HDF5 float whose bit offset or precision runs past its
+  element, or whose byte-order bit 6 is set before datatype version 3, is
+  read with a finding.** No sample has one; the cases are built by
+  rewriting `v`'s datatype in `hdf5_no_userblock_earliest.h5`. The editor
+  does not show findings, so there is nothing to see beyond `v` drawing.
+  `a_float_read_past_its_offset_precision_or_bit_6_says_so` in
+  `crates/fieldglass/tests/damaged_dataset_header.rs` opens each file
+  through `Session::open`, reads `v` with `decode_slice`, compares the
+  values with h5py's, and checks each finding.
 
 - **#2412, a NetCDF-4 variable whose dataspace disagrees with its dimensions
   is listed on its own extents, never dropped.** No sample has one; each case
