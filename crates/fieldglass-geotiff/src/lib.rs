@@ -176,9 +176,12 @@
 //! there with a [`Problem`], cites the rule that problem would carry
 //! ([`FieldglassError::rule`]) (#2376, #2391):
 //!
-//! - `tiff.ifd.chain`: the offset leads to no IFD (past the end of the file,
-//!   inside the header, entries running past the end, more entries than an IFD
-//!   may hold). A first-IFD offset of 0 cites it too;
+//! - `tiff.ifd.chain`: the offset leads to no IFD: it is past the end of the
+//!   file or inside the header, or what is there has no room for an entry
+//!   count, has 0 entries, or has entries and a next-IFD offset that run past
+//!   the end of the file. A first-IFD offset of 0 cites it too;
+//! - `fieldglass.tiff.entry-limit`: the IFD has more than the 65,535 entries
+//!   this reader reads, and the file holds them;
 //! - `tiff.ifd.required-fields`: a tag the image needs is missing, a tag that
 //!   is read holds the wrong number of values or a value out of range, or a
 //!   strip or tile lies past the end of the file;
@@ -198,12 +201,18 @@
 //! no messages or sections in GRIB's sense, so each IFD counts as a message,
 //! by its index in the chain, and the byte offset is where that IFD starts.
 //! The section and template are empty. An error in the header is at byte 0
-//! of no message, and one in its first-IFD offset (0, or leading to no IFD)
-//! at that field, byte 4 or in BigTIFF byte 8. Any other error reading an
-//! IFD, the read budget's included, is at that IFD. A file that is not a
-//! TIFF has no location. An error decoding a block is at the IFD the block
-//! belongs to. When it is the block's own bytes that are wrong, a stream
-//! that is corrupt, ends short or runs past the block
+//! of no message, and one in its first-IFD offset (0, or leading to no IFD,
+//! as `tiff.ifd.chain` above lists) at that field, byte 4 or in BigTIFF byte
+//! 8. Any other error reading an IFD, the read budget's included, is at that
+//! IFD. A problem that ended the chain is placed the same way, at a next-IFD
+//! offset or at the IFD it leads to, as [`Action::ChainEnded`] lists. When it
+//! is at an IFD that could not be read, that IFD is not in [`Tiff::ifds`]: its
+//! message index is the one the IFD would have had, one past the last listed,
+//! and [`Problem::ifd`] is `None` while [`Problem::unreadable_ifd`] gives the
+//! index. Every other problem's [`Problem::ifd`] indexes [`Tiff::ifds`]. A
+//! file that is not a TIFF has no location. An error decoding a block is at
+//! the IFD the block belongs to. When it is the block's own bytes that are
+//! wrong, a stream that is corrupt, ends short or runs past the block
 //! ([`FieldglassError::Parse`]), the text also
 //! names the block by its index in TIFF order. Every other decode error
 //! names no block: one that holds for the whole IFD ([`Ifd::decode_refusal`]),

@@ -71,7 +71,7 @@ fn a_geotiff_problem_is_a_repaired_finding_with_its_rule_and_place() {
             assert_eq!(f.action(), p.action().reader_action(), "{name}");
             assert_eq!(
                 f.location().message_index,
-                Some(u32::try_from(p.ifd()).unwrap()),
+                Some(u32::try_from(p.ifd().unwrap()).unwrap()),
                 "{name}"
             );
             assert_eq!(f.location().byte_offset, p.location().byte_offset);
