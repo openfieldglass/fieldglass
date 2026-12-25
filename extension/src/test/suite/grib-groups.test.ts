@@ -93,6 +93,26 @@ function onSurface(kind: number, pa: number): Buffer {
   return msg;
 }
 
+/** The GFS fixture's first message as soil temperature (TSOIL, discipline
+ *  2, category 0, number 2, as GFS writes it) on a layer between two
+ *  surfaces of Code Table 4.5 type `kind`, each `[scale factor, value]`
+ *  (§4 octets 23-34). */
+function onLayer(kind: number, top: [number, number], bottom: [number, number]): Buffer {
+  const first = fs.readFileSync(GFS);
+  const msg = Buffer.from(first.subarray(0, Number(first.readBigUInt64BE(8))));
+  msg[6] = 2;
+  const s4 = section(msg, 4);
+  msg[s4 + 9] = 0;
+  msg[s4 + 10] = 2;
+  msg[s4 + 22] = kind;
+  msg[s4 + 23] = top[0];
+  msg.writeUInt32BE(top[1], s4 + 24);
+  msg[s4 + 28] = kind;
+  msg[s4 + 29] = bottom[0];
+  msg.writeUInt32BE(bottom[1], s4 + 30);
+  return msg;
+}
+
 interface Opened {
   panel: RealPanel;
   file: string;
@@ -1019,6 +1039,55 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
         ["V-component of wind · Mean sea level · earth-relative winds", "VGRD · +24h"],
         ["Temperature · 2 m above ground", "TMP · +0h"],
       ]);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("a GFS soil layer reads compactly in its slider, heading and line under it, and a PV surface in its row (#2427)", async () => {
+    const p = await provider();
+    // GFS's four soil layers, 0-0.1, 0.1-0.4, 0.4-1 and 1-2 m, then
+    // temperature on the 2 PVU surface, which GFS writes as 2000 at scale
+    // factor 9, a group of one.
+    const pv = onSurface(109, 2_000);
+    pv[section(pv, 4) + 23] = 9;
+    const bytes = Buffer.concat([
+      onLayer(106, [0, 0], [1, 1]),
+      onLayer(106, [1, 1], [1, 4]),
+      onLayer(106, [1, 4], [0, 1]),
+      onLayer(106, [0, 1], [0, 2]),
+      pv,
+    ]);
+    const opened = await openFile(p, "gfs_soil.grib2", bytes);
+    const { panel } = opened;
+    try {
+      const first = await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
+      assert.strictEqual(first.messageIndex, 0, "the top layer first");
+      let state = await panel.drive([]);
+      const rows = state.inventory!.rows;
+      assert.deepStrictEqual(
+        rows.map((r) => [r.name, r.meta]),
+        [
+          ["Soil temperature · Depth below land surface (m)", "TSOIL · 4 levels · +24h"],
+          ["Temperature · 2 PVU", "TMP · +24h"],
+        ],
+      );
+      assert.strictEqual(state.title, "Soil temperature · 0–0.1 m below ground (K)");
+      assert.ok(state.breadcrumb.includes(" › 0–0.1 m below ground › "), state.breadcrumb);
+      assert.deepStrictEqual(
+        state.groupSteppers!.sliders.map(({ name, text, place }) => ({ name, text, place })),
+        [{ name: "Level", text: "0–0.1 m below ground", place: "(1 of 4)" }],
+      );
+      const from = panel.sent.length;
+      state = await slide(panel, 0, 3);
+      const drawn = await panel.waitSent(drawnOrRefused, from, "1-2 m drawn");
+      assert.strictEqual(drawn.type, "gridReady", `${drawn.error ?? ""}`);
+      assert.strictEqual(drawn.messageIndex, 3);
+      state = await panel.drive([]);
+      assert.strictEqual(state.title, "Soil temperature · 1–2 m below ground (K)");
+      assert.strictEqual(state.groupSteppers!.sliders[0].text, "1–2 m below ground");
+      assert.ok(!/Depth below land surface \(m\) to/.test(state.text), "no layer names its type twice");
     } finally {
       await opened.close();
     }

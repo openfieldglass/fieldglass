@@ -7513,15 +7513,21 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
     (value, scale)
 }
 
-/// A message's level as a note words it. Pressure and height read plainly:
+/// A message's level as a note words it. A level whose unit the level
+/// type's name states reads plainly, the value then its unit (#2427):
 /// `850 hPa`, `30 hPa above ground`, `10 m above ground`, `2 m above sea
-/// level`. Every other level
-/// reads as the message panel's heading words it, the value then the level
-/// type, and a surface that names a place reads as its name. A GRIB2 layer
-/// is its first surface `to` its second, except a layer between two pressure
-/// differences from the ground (type 108, GRIB1 type 116), which reads
-/// `90–0 hPa above ground`. A pressure reads in hectopascals,
-/// whatever unit the message states it in.
+/// level`, `0.1 m below ground` (GRIB1's in `cm`), `320 K
+/// isentropic`, `263 K isotherm`, `2 PVU`, `10 m below sea level`. A GRIB2
+/// mixed-layer parcel's departure level and a level at a threshold put the
+/// value in the sentence: `Departure level of a 90 hPa mixed layer`,
+/// `Lowest level where cloud cover exceeds 50%`. Every other level reads as
+/// the message panel's heading words it, the value then the level type, and
+/// a surface that names a place reads as its name. A GRIB2 layer is its
+/// first surface `to` its second, except a layer of two surfaces of one of
+/// those types other than isobaric and height, which reads as one range:
+/// `90–0 hPa above ground` (also GRIB1 type 116), `0–0.1 m below ground`
+/// (GRIB1 112 in `cm`), `300–320 K isentropic` (GRIB1 114). A pressure
+/// reads in hectopascals, whatever unit the message states it in.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
     level_label_of(
@@ -7561,6 +7567,19 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
                     format!("{} hPa above ground", level.replace(" – ", "–"))
                 }
                 (103, Some(v), _) => format!("{v} m above sea level"),
+                // As GRIB2's types 20, 106, 107, 109 and 160 read (#2427),
+                // each in the unit Code Table 3 states it in.
+                (20, Some(v), _) => format!("{} K isotherm", exact_decimal(v, 2)),
+                (111, Some(v), _) => format!("{v} cm below ground"),
+                (112, Some(_), Some(level)) => {
+                    format!("{} cm below ground", level.replace(" – ", "–"))
+                }
+                (113, Some(v), _) => format!("{v} K isentropic"),
+                (114, Some(_), Some(level)) => {
+                    format!("{} K isentropic", level.replace(" – ", "–"))
+                }
+                (117, Some(v), _) => format!("{} PVU", exact_decimal(v, 3)),
+                (160, Some(v), _) => format!("{v} m below sea level"),
                 _ => match (level, level_type) {
                     (Some(level), Some(kind)) => format!("{level} {kind}"),
                     (Some(level), None) => level.to_string(),
@@ -7571,14 +7590,18 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
         }
         #[cfg(feature = "grib2")]
         LevelCodes::Grib2(first, second) => {
-            // A layer between two pressure differences from the ground, as
-            // wgrib2 writes it: `90–0 hPa above ground`.
-            if let ((108, Some((top, ts))), Some((108, Some((bottom, bs))))) = (*first, *second) {
+            // A layer between two surfaces of one type that reads as one
+            // range, as wgrib2 writes it: `90–0 hPa above ground`,
+            // `0–0.1 m below ground`.
+            if let ((kind, Some((top, ts))), Some((other, Some((bottom, bs))))) = (*first, *second)
+                && kind == other
+                && let Some((shift, unit)) = grib2_range_unit(kind)
+            {
                 use fieldglass_grib2::scaled_value_text as decimal;
                 return format!(
-                    "{}–{} hPa above ground",
-                    decimal(top, ts + 2),
-                    decimal(bottom, bs + 2)
+                    "{}–{} {unit}",
+                    decimal(top, ts + shift),
+                    decimal(bottom, bs + shift)
                 );
             }
             let first = surface_label(*first);
@@ -7632,14 +7655,7 @@ impl Grib1Pressure {
     /// build does not have.
     fn text(self, raw: u16) -> String {
         match self {
-            Grib1Pressure::Pascals => {
-                let (whole, hundredths) = (raw / 100, raw % 100);
-                match hundredths {
-                    0 => whole.to_string(),
-                    h if h % 10 == 0 => format!("{whole}.{}", h / 10),
-                    h => format!("{whole}.{h:02}"),
-                }
-            }
+            Grib1Pressure::Pascals => exact_decimal(raw, 2),
             Grib1Pressure::Kilopascals => (u32::from(raw) * 10).to_string(),
         }
     }
@@ -7650,6 +7666,21 @@ impl Grib1Pressure {
             Grib1Pressure::Pascals => raw / 100.0,
             Grib1Pressure::Kilopascals => raw * 10.0,
         }
+    }
+}
+
+/// `raw × 10^-places` written out exactly as a decimal with no trailing
+/// zeros: `exact_decimal(7, 2)` is `0.07`, `(26300, 2)` is `263` and
+/// `(1500, 3)` is `1.5`. The rule `fieldglass_grib2::scaled_value_text`
+/// writes a GRIB2 level by, here without that crate, which a GRIB1-only
+/// build does not have.
+#[cfg(feature = "grib1")]
+fn exact_decimal(raw: u16, places: usize) -> String {
+    let padded = format!("{raw:0>width$}", width = places + 1);
+    let (whole, fraction) = padded.split_at(padded.len() - places);
+    match fraction.trim_end_matches('0') {
+        "" => whole.to_string(),
+        fraction => format!("{whole}.{fraction}"),
     }
 }
 
@@ -7752,20 +7783,76 @@ fn surface_label((kind, value): Surface) -> String {
         fieldglass_grib2::lookup_fixed_surface(kind)
             .map_or_else(|| format!("Fixed surface {kind}"), str::to_string)
     };
-    match (kind, value) {
+    let Some((v, scale)) = value else {
         // A surface stated in pascals is named in hectopascals, as its value
         // would read (#2328).
-        (_, None) if in_hectopascals(kind) => hectopascal_name(&name()),
-        (_, None) => name(),
+        return if in_hectopascals(kind) {
+            hectopascal_name(&name())
+        } else {
+            name()
+        };
+    };
+    if let Some((shift, unit)) = grib2_unit_words(kind) {
+        return format!("{} {unit}", decimal(v, scale + shift));
+    }
+    // A level the table defines by a value in a sentence: the value goes
+    // where the table says "the specified" (#2427).
+    let (before, unit) = match kind {
         // Pa to hPa (#2309): no level reads in pascals.
-        (100, Some((v, scale))) => format!("{} hPa", decimal(v, scale + 2)),
-        (108, Some((v, scale))) => format!("{} hPa above ground", decimal(v, scale + 2)),
-        (18, Some((v, scale))) => {
-            format!("{} {}", decimal(v, scale + 2), hectopascal_name(&name()))
+        18 => {
+            return format!(
+                "Departure level of a {} hPa mixed layer",
+                decimal(v, scale + 2)
+            );
         }
-        (103, Some((v, scale))) => format!("{} m above ground", decimal(v, scale)),
-        (102, Some((v, scale))) => format!("{} m above sea level", decimal(v, scale)),
-        (_, Some((v, scale))) => format!("{} {}", decimal(v, scale), name()),
+        13 => (
+            "Lowest level where vertically integrated cloud cover exceeds",
+            "%",
+        ),
+        19 => ("Lowest level where cloud cover exceeds", "%"),
+        21 => ("Lowest level where mass density exceeds", " kg m-3"),
+        22 => ("Highest level where mass density exceeds", " kg m-3"),
+        23 => ("Lowest level where air concentration exceeds", " Bq m-3"),
+        24 => ("Highest level where air concentration exceeds", " Bq m-3"),
+        25 => ("Highest level where radar reflectivity exceeds", " dBZ"),
+        _ => return format!("{} {}", decimal(v, scale), name()),
+    };
+    format!("{before} {}{unit}", decimal(v, scale))
+}
+
+/// The words a GRIB2 surface of Code Table 4.5 type `kind` reads in after
+/// its value, and the power of ten its value is shown at against the unit
+/// the table states it in, for the types whose name ends in that unit and
+/// that read as `850 hPa` does (#2309, #2427): pressure in hectopascals
+/// (100 and 108, stated in Pa), a height or depth in metres, a temperature
+/// in kelvin, and potential vorticity in PVU (109, stated in K m² kg⁻¹ s⁻¹,
+/// of which a PVU is 10⁻⁶). `None` for every other type.
+#[cfg(feature = "grib2")]
+fn grib2_unit_words(kind: u8) -> Option<(i32, &'static str)> {
+    Some(match kind {
+        20 => (0, "K isotherm"),
+        100 => (2, "hPa"),
+        102 => (0, "m above sea level"),
+        103 => (0, "m above ground"),
+        106 => (0, "m below ground"),
+        107 => (0, "K isentropic"),
+        108 => (2, "hPa above ground"),
+        109 => (-6, "PVU"),
+        160 => (0, "m below sea level"),
+        161 => (0, "m below water surface"),
+        _ => return None,
+    })
+}
+
+/// [`grib2_unit_words`] for the types whose layer, two surfaces of the type,
+/// reads as one range, `0–0.1 m below ground`: every one but an isobaric
+/// layer and a height above the ground or the sea, which read
+/// `1000 hPa to 850 hPa` as before.
+#[cfg(feature = "grib2")]
+fn grib2_range_unit(kind: u8) -> Option<(i32, &'static str)> {
+    match kind {
+        100 | 102 | 103 => None,
+        _ => grib2_unit_words(kind),
     }
 }
 
