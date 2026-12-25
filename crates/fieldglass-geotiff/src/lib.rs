@@ -140,7 +140,10 @@
 //!   the end of the file or has the wrong type is ignored, and its entry kept;
 //! - a next-IFD offset after the first IFD that leads to an IFD that can't
 //!   be read, to one already read (a loop), or to one past this release's
-//!   limit (the 65,536th) ends the chain at the IFD that holds it;
+//!   limit (the 65,536th) ends the chain at the IFD that holds it.
+//!   [`GeoTiffArrays`] then names the IFD it did not read among what it
+//!   leaves out ([`ArraySource::left_out`]), except at a loop, whose IFD is
+//!   already read;
 //! - missing byte counts for one strip or tile per plane are computed, as
 //!   libtiff computes them, and so is the count of an image's one strip when
 //!   libtiff judges the stored one wrong: 0, or, uncompressed, past the end
@@ -429,6 +432,7 @@ pub struct Tiff {
     images: Vec<Image>,
     unattached: Vec<usize>,
     problems: problem::Kept,
+    chain_end: Option<parse::ChainEnd>,
     headers_before_data: bool,
 }
 
@@ -452,7 +456,7 @@ impl Tiff {
     /// the source returns when a read fails.
     pub fn read<S: ByteSource + ?Sized>(source: &S) -> Result<Self, FieldglassError> {
         let header = parse::read_header(source)?;
-        let (ifds, problems) = parse::read_ifds(source, &header)?;
+        let (ifds, problems, chain_end) = parse::read_ifds(source, &header)?;
         let (images, unattached) = image::group(&ifds);
         let headers_before_data = headers_before_data(header.variant, &ifds);
         Ok(Self {
@@ -463,6 +467,7 @@ impl Tiff {
             images,
             unattached,
             problems,
+            chain_end,
             headers_before_data,
         })
     }
@@ -533,6 +538,11 @@ impl Tiff {
     #[must_use]
     pub fn problems_not_kept(&self, rule: &Rule) -> u64 {
         self.problems.dropped(rule)
+    }
+
+    /// Where the chain ended at an IFD this reader did not read, if it did.
+    pub(crate) fn chain_end(&self) -> Option<&parse::ChainEnd> {
+        self.chain_end.as_ref()
     }
 
     /// [`problems_not_kept`](Self::problems_not_kept), for each action that

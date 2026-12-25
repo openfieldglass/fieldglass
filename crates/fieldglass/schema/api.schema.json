@@ -2071,7 +2071,7 @@
           "description": "Why, as a code a host words for itself (#1129). This is what to\nbranch on, where `reason` is for showing."
         },
         "name": {
-          "description": "The array's name, spelled as a readable one would be, so a host can\nmatch it against the list it did get.",
+          "description": "The array's name, spelled as a readable one would be, so a host can\nmatch it against the list it did get. Where the container can't\ntell what the item would have been called, the name is one no\nlisted array or dimension has, saying where the item is in the\nfile: a GeoTIFF IFD the reader could not read is `IFD 1`.",
           "type": "string"
         },
         "reason": {

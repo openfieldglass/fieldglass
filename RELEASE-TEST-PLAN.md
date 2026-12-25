@@ -2460,6 +2460,29 @@ it.
 
 ---
 
+## 44. A GeoTIFF whose chain ends early lists the directory it lost (#2416)
+
+`crates/fieldglass-geotiff/tests/left_out.rs` holds the left-out entry for
+each way a chain can end (a damaged directory, an offset to none, the
+reader's limits, a loop that loses nothing), and
+`crates/fieldglass/tests/geotiff_session.rs` the same through `Session`.
+`geotiff.test.ts` checks the row in the editor's list. What no test judges
+is how the row reads beside the image that drew.
+
+**`F: crates/fieldglass-geotiff/tests/fixtures/hand/second_ifd_no_width.tif`**,
+three one-row Byte images whose second directory has no ImageWidth. GDAL
+reads only the first.
+
+- [ ] **The first image draws and the second directory is listed.** Open
+      the file with Open With, Fieldglass Viewer. `band_data`, 4 by 1, is
+      drawn. The list has a *Not read* section with one row, `IFD 1`, whose
+      reason says it can't be read for no ImageWidth (256), and that it
+      and any IFDs after it are not read, so how many there are is not
+      known. Failure looks like no *Not read* section, an `image_1` or
+      `image_2` row, or a count of images lost.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
@@ -2663,6 +2686,15 @@ it.
   `both_readers_ignore_a_node_renamed_below_an_array` and
   `both_readers_read_a_root_stored_under_a_slash`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) cover it.
+- **#2419, consolidated metadata held in about its own size.** Rust API
+  only, and nothing a reader sees changes: the same arrays and findings come
+  back, sooner and holding less. `the_consolidated_documents_are_held_in_about_their_size`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_held.rs`) holds what the first
+  `arrays()` keeps to the size of the `.zmetadata`;
+  `both_readers_agree_on_generated_consolidated_stores` and
+  `both_readers_count_a_rule_past_the_cap`
+  (`crates/fieldglass-fetchplan/tests/readers_agree.rs`) and the tests in
+  `crates/fieldglass-fetchplan/src/kerchunk_documents.rs` cover the rest.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale

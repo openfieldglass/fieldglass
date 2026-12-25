@@ -158,7 +158,10 @@ api_type! {
     #[serde(rename_all = "camelCase")]
     pub struct LeftOutArray {
         /// The array's name, spelled as a readable one would be, so a host can
-        /// match it against the list it did get.
+        /// match it against the list it did get. Where the container can't
+        /// tell what the item would have been called, the name is one no
+        /// listed array or dimension has, saying where the item is in the
+        /// file: a GeoTIFF IFD the reader could not read is `IFD 1`.
         pub name: String,
         /// Why, as the reader phrased it: the prose a bug report needs, with
         /// the reader's own dtype spellings. It may be reworded.
