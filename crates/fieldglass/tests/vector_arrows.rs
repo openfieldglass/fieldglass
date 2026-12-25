@@ -15,6 +15,13 @@
 //! rotation about the Earth's axis, `u = cos(lat)`, `v = 0` — due east at every
 //! point, fastest at the equator.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::render::{VectorOptions, vector_polylines};
 use fieldglass::{RenderOptions, Scan, Source};
 use fieldglass_core::{GridGeometry, LatLonParams};
@@ -812,6 +819,7 @@ fn the_key_is_the_longest_arrow_on_every_target() {
 /// against itself, so every arrow points north-east at √2 × the cell's value.
 /// On Equirectangular, Orthographic, both polar views and the source view, the
 /// key is the longest arrow drawn, within a pixel.
+#[cfg(feature = "grib2")]
 #[test]
 fn the_key_is_the_longest_arrow_on_the_gfs_fixture() {
     /// Embedded rather than read, so the test runs under wasm32 too.
@@ -875,6 +883,7 @@ fn the_key_is_the_longest_arrow_on_the_gfs_fixture() {
 /// quarter of the map's shorter side, so the arrow from the cell in view is on
 /// the map whole, head and all, and is no longer than the key. Equirectangular,
 /// where the zoom happens, and Web Mercator, which zooms the same way.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_deep_zoom_holds_a_full_length_arrow_to_a_quarter_of_the_map() {
     /// Embedded rather than read, so the test runs under wasm32 too.
@@ -965,6 +974,7 @@ fn the_cap_leaves_the_whole_map_alone() {
 /// the automatic spacing, on every target at its own size, a full-length arrow
 /// is about a twelfth of the raster's shorter side (0.06 to 0.09 of it), so
 /// the quarter cap does not touch a whole-map view.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_whole_map_arrow_on_the_gfs_fixture_is_about_a_twelfth_of_the_map() {
     /// Embedded rather than read, so the test runs under wasm32 too.
@@ -1364,6 +1374,7 @@ fn a_v_on_another_grid_is_refused_as_combine_refuses_it() {
 /// the CMC wind file states grid-relative components (GRIB1 GDS octet 17,
 /// bit 5 set; eccodes `uvRelativeToGrid` 1) and the ECMWF one earth-relative
 /// (`uvRelativeToGrid` 0).
+#[cfg(feature = "grib1")]
 #[test]
 fn a_message_states_its_component_frame() {
     /// Embedded rather than read, so the test runs under wasm32 too.

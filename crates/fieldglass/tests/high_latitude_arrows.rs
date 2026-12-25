@@ -25,6 +25,10 @@
 //! `v = −cos λ`, so at either pole `(u, v)` sweeps a full turn along the row,
 //! as GFS's does.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(not(feature = "grib2"), allow(dead_code, unused_imports))]
+
 use fieldglass::render::{ARROW_VERTICES, VectorArrows, VectorOptions, vector_polylines};
 use fieldglass::{DecodeOptions, Field, RenderOptions, Scan, Session, Source};
 use fieldglass_core::{GridGeometry, RotatedLatLonParams};
@@ -112,6 +116,7 @@ fn arrows(field: &Field, u: &[Option<f64>], v: &[Option<f64>], o: &RenderOptions
 
 /// Equirectangular: nothing along the top or bottom edge, and every row that
 /// is not a pole keeps all of its arrows.
+#[cfg(feature = "grib2")]
 #[test]
 fn no_arrow_runs_along_the_top_or_bottom_of_an_equirectangular_map() {
     let field = gfs();
@@ -173,6 +178,7 @@ fn no_arrow_runs_along_the_top_or_bottom_of_an_equirectangular_map() {
 }
 
 /// Orthographic centered on each pole: no arrow starts at the pole, so no fan.
+#[cfg(feature = "grib2")]
 #[test]
 fn no_fan_of_arrows_at_either_pole_of_an_orthographic_globe() {
     let field = gfs();
@@ -292,6 +298,7 @@ fn no_arrow_starts_at_a_rotated_grid_s_own_pole() {
 /// on screen, so its shaft is straight and the head is checked in pixels, on
 /// the views where the old defect showed most: the high-latitude rows of an
 /// Equirectangular map and a globe seen from each pole.
+#[cfg(feature = "grib2")]
 #[test]
 fn arrowheads_sit_square_on_their_shafts_at_high_latitude() {
     let field = gfs();

@@ -25,6 +25,13 @@
 //! off by up to 1.1° on the edge rows of the 1,000 km `polar` and
 //! `polar_south_k` cells, and within 0.1° on the CMC grid.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::render::{ARROW_VERTICES, VectorArrows, VectorOptions, vector_polylines};
 use fieldglass::{ComponentFrame, DecodeOptions, RenderOptions, Scan, Selection, Session, Source};
 use fieldglass_core::{GridGeometry, LatLonParams};
@@ -213,6 +220,7 @@ fn assert_drawn_along_the_grid(
 }
 
 /// The `+y` a CF `y` coordinate states: the way its values increase.
+#[cfg(feature = "netcdf")]
 fn y_ascends(session: &Session, variable: u32, y_dim: u32) -> bool {
     let y = session
         .axis_values(variable, y_dim)
@@ -235,6 +243,7 @@ fn variable(session: &Session, name: &str) -> u32 {
 /// Every CF projected mapping the fixture places, in whichever order its `y`
 /// runs: `lcc`, `lcc_km`, `polar`, `laea` and `merc` ascend, `lcc_1sp`, `lcc_south`,
 /// `polar_south_k` and `tmerc` descend.
+#[cfg(feature = "netcdf")]
 #[test]
 fn x_and_y_winds_on_a_cf_projected_grid_point_along_its_axes_in_both_row_orders() {
     let session = Session::open(CF_PROJECTED.to_vec()).expect("opens");
@@ -269,6 +278,7 @@ fn x_and_y_winds_on_a_cf_projected_grid_point_along_its_axes_in_both_row_orders(
 /// A WRF domain, placed by its `MAP_PROJ` globals: `south_north` runs the way
 /// the model's `y` does, so `+y` is the next row. The positions are the file's
 /// own `XLAT` and `XLONG`, not the placement's.
+#[cfg(feature = "netcdf")]
 #[test]
 fn x_and_y_winds_on_a_wrf_grid_point_along_its_axes() {
     for (what, bytes) in [("wrf_lambert", WRF_LAMBERT), ("wrf_polar", WRF_POLAR)] {
@@ -334,6 +344,7 @@ fn with_j_scan(bytes: &[u8], j_positive: bool) -> Vec<u8> {
 
 /// GRIB Lambert and polar stereographic grids, as the readers place them, in
 /// both scan orders: the `+y` the scanning mode states.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn grib_grid_relative_arrows_follow_the_scanning_mode_in_both_orders() {
     for (what, bytes) in [

@@ -29,6 +29,13 @@
 //! and GRIB2 in both its reduced Gaussian and octahedral forms. The constants
 //! below were generated from that output rather than typed.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::{DecodeOptions, Dtype, Session};
 
 const GRIB1_SMOOTH_PL: [usize; 64] = [
@@ -203,6 +210,7 @@ fn holds_to_eccodes(path: &str, pl: &[usize], samples: &[(usize, usize, f64, f64
     }
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_reduced_grid_exports_the_points_eccodes_reports() {
     holds_to_eccodes(
@@ -212,6 +220,7 @@ fn a_grib1_reduced_grid_exports_the_points_eccodes_reports() {
     );
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grib2_reduced_gaussian_grid_exports_the_points_eccodes_reports() {
     holds_to_eccodes(
@@ -221,6 +230,7 @@ fn a_grib2_reduced_gaussian_grid_exports_the_points_eccodes_reports() {
     );
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grib2_octahedral_grid_exports_the_points_eccodes_reports() {
     holds_to_eccodes(
@@ -234,6 +244,7 @@ fn a_grib2_octahedral_grid_exports_the_points_eccodes_reports() {
 /// to it: row 0's twenty points are `0, 1, …, 19`, at 18° steps from 0°. This is
 /// the check that notices a value read from the column beside the right one,
 /// which a sample of a smooth field could round past.
+#[cfg(feature = "grib2")]
 #[test]
 fn every_point_of_the_octahedral_polar_row_is_its_own_value() {
     let (rows, _) = long_csv("../fieldglass-grib2/tests/fixtures/octahedral_gaussian_o32.grib2");
@@ -247,6 +258,7 @@ fn every_point_of_the_octahedral_polar_row_is_its_own_value() {
 
 /// The matrix layout is the raster, and stays widened: it has no coordinates to
 /// be wrong about, and a caller asking for a `ni × nj` table gets one.
+#[cfg(feature = "grib1")]
 #[test]
 fn the_matrix_layout_is_still_the_widened_raster() {
     let (_, field) = long_csv("../fieldglass-grib1/tests/fixtures/reduced_gg_n32_smooth.grib1");

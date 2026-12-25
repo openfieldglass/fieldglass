@@ -303,7 +303,7 @@ required-features = ["grib2", "render", "analysis"]
 
 [[test]]
 name = "decode_line"
-required-features = ["zarr", "analysis"]
+required-features = ["analysis"]
 
 [[test]]
 name = "derived_forecast_wording"
@@ -399,7 +399,7 @@ required-features = ["zarr"]
 
 [[test]]
 name = "non_finite_geometry"
-required-features = ["zarr", "render", "analysis"]
+required-features = ["render", "analysis"]
 
 [[test]]
 name = "not_placed"

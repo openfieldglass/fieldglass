@@ -14,6 +14,13 @@
 //! map on screen already takes, for axes and fixtures no hand-picked sample
 //! would reach.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib2", feature = "netcdf", feature = "zarr")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::{DecodeOptions, Dtype, Error, Line, Pick, ReadB, Selection, Session, Values};
 
 const DIMSCALE: &str = "../fieldglass-netcdf/tests/fixtures/netcdf4_dimscale.nc";
@@ -67,6 +74,7 @@ fn variable(session: &Session, name: &str) -> u32 {
         .unwrap_or_else(|| panic!("no variable {name}")) as u32
 }
 
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_line_along_time_matches_netcdf4_python() {
     let session = open(DIMSCALE);
@@ -90,6 +98,7 @@ fn a_line_along_time_matches_netcdf4_python() {
     );
 }
 
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_line_along_a_horizontal_axis_matches_netcdf4_python() {
     let session = open(DIMSCALE);
@@ -112,6 +121,7 @@ fn a_line_along_a_horizontal_axis_matches_netcdf4_python() {
 /// The axis being read along takes no step: one named in the selection is
 /// refused rather than ignored (#1075), and so is a held axis left out.
 /// Each was read without complaint when the API took one index per axis.
+#[cfg(feature = "netcdf")]
 #[test]
 fn the_along_axis_is_left_out_and_every_held_axis_named() {
     let session = open(DIMSCALE);
@@ -138,6 +148,7 @@ fn the_along_axis_is_left_out_and_every_held_axis_named() {
 /// `A − B`; along a held axis, Field A stepped along it against Field B where
 /// it is drawn (the owner's decision on #1208), so the point at `a`'s own
 /// entry is the map's value.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_combined_line_is_the_combined_map_along_the_axis() {
     use fieldglass::{CombineOp, LineRequest};
@@ -191,6 +202,7 @@ fn a_combined_line_is_the_combined_map_along_the_axis() {
 
 /// Each point of a combined line is the combine of the two slices' cells, on
 /// every axis, with `b` read along the axis or held at its own position.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_combined_line_is_the_combine_of_the_slices_it_crosses() {
     use fieldglass::{CombineOp, LineRequest};
@@ -252,6 +264,7 @@ fn a_combined_line_is_the_combine_of_the_slices_it_crosses() {
 
 /// What a combined line refuses: two axes, a held position off the axis, a
 /// message stream.
+#[cfg(all(feature = "grib2", feature = "netcdf"))]
 #[test]
 fn a_combined_line_refuses_what_it_cannot_read() {
     use fieldglass::{CombineOp, LineRequest};
@@ -297,6 +310,7 @@ fn a_combined_line_refuses_what_it_cannot_read() {
 ///
 /// Built in memory as a Zarr v2 store: `a(time=3, y, x) = 100·t + 10·y + x` and
 /// `b(time_b=2, y, x) = 1000·t + 10·y + x`.
+#[cfg(feature = "zarr")]
 #[test]
 fn a_held_combined_line_needs_only_bs_cell() {
     use fieldglass::{CombineOp, LineRequest};
@@ -376,6 +390,7 @@ fn a_held_combined_line_needs_only_bs_cell() {
 
 /// A held B cell that is not finite is a gap, as on the non-held path, not a
 /// divisor: `a / inf` would otherwise draw 0 where the map has no value (#1220).
+#[cfg(feature = "zarr")]
 #[test]
 fn a_held_combined_line_reads_a_non_finite_b_cell_as_a_gap() {
     use fieldglass::{CombineOp, LineRequest};
@@ -411,6 +426,7 @@ fn a_held_combined_line_reads_a_non_finite_b_cell_as_a_gap() {
 }
 
 /// Every point of every line equals the cell `decode_slice` reports there.
+#[cfg(feature = "netcdf")]
 #[test]
 fn every_line_is_the_intersection_of_the_slices_it_crosses() {
     let mut sessions: Vec<(String, Session)> = Vec::new();
@@ -426,6 +442,7 @@ fn every_line_is_the_intersection_of_the_slices_it_crosses() {
             sessions.push((path.display().to_string(), session));
         }
     }
+    #[cfg(feature = "zarr")]
     for store in ["cf_v2", "cf_v3", "v2_nested", "v3_nested", "v3_sharded"] {
         let dir = format!("../fieldglass-zarr/tests/fixtures/stores/{store}");
         if let Ok(session) = Session::open_store(load(&dir)) {
@@ -497,6 +514,7 @@ fn every_line_is_the_intersection_of_the_slices_it_crosses() {
     eprintln!("{lines} lines, {points_checked} points, each equal to its slice");
 }
 
+#[cfg(all(feature = "grib2", feature = "netcdf"))]
 #[test]
 fn the_refusals_name_what_was_wrong() {
     let session = open(DIMSCALE);
@@ -532,6 +550,7 @@ fn the_refusals_name_what_was_wrong() {
 }
 
 /// A fixture store directory as the objects a host would hand over.
+#[cfg(feature = "zarr")]
 fn load(dir: &str) -> fieldglass_core::bytes::MemoryObjects {
     fn walk(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
