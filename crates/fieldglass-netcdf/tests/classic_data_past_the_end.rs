@@ -234,10 +234,10 @@ fn a_slab_past_its_record_is_at_its_begin_not_numrecs() {
         );
         assert!(
             err.to_string()
-                .contains("its 16-byte record slab at offset ")
+                .contains("its 16 bytes per record at offset ")
                 && err
                     .to_string()
-                    .contains("runs past the end of the 32-byte record"),
+                    .contains("run past the end of the 32-byte record"),
             "{numrecs}: {err}"
         );
         let err = reader
