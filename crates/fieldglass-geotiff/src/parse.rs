@@ -308,7 +308,7 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
             }
             Err(Stop::Fatal(err)) => return Err(err.at(here)),
             Err(Stop::Pointer(rule, message)) => (rule, message, None),
-            Err(Stop::Malformed(rule, message, names_ifd)) => (rule, message, Some(names_ifd)),
+            Err(Stop::Malformed(rule, message, opens)) => (rule, message, Some(opens)),
         };
         let pointer = opens_with_ifd.is_none();
         // A fault that would end the chain at a later IFD refuses the first,
@@ -335,7 +335,7 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
                 rule,
                 field: Some(next_field),
                 values: None,
-                names_ifd: false,
+                unread: false,
                 message,
             }
         } else {
@@ -353,7 +353,7 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
                 rule,
                 field: None,
                 values: None,
-                names_ifd: true,
+                unread: true,
                 message,
             }
         };
@@ -604,7 +604,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
                 rule: &problem::ENTRY_VALUE,
                 field: Some(place(i)),
                 values: None,
-                names_ifd: false,
+                unread: false,
                 message: past_end(entry, range, size),
             });
         }
@@ -618,7 +618,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
             rule: &problem::DUPLICATE_TAG,
             field: Some(place(i)),
             values: None,
-            names_ifd: false,
+            unread: false,
             message: format!(
                 "tag {tag} has {n} entries; every one after the first is ignored, and \
                  the first read, as libtiff reads it"
@@ -640,7 +640,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
             rule: f.rule,
             field: entry,
             values: f.values,
-            names_ifd: false,
+            unread: false,
             message: f.message,
         });
     }

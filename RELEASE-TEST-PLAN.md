@@ -3422,6 +3422,15 @@ reads only the first.
   `a_dropped_repair_is_counted_on_a_repair_not_on_the_chain_end` there cover
   the rule of an ignored tag and the count of a capped list.
 
+- **#2439, a TIFF problem's IFD is `None` when that IFD could not be read.**
+  Rust API only: no host shows a problem's IFD, and the directory left out
+  is listed as before (section 44). `read`, which every test in
+  `crates/fieldglass-geotiff/tests/malformed.rs` reads through, indexes
+  `ifds()` from each problem's `ifd()` and checks `unread_ifd()`;
+  `each_chain_end_is_placed_where_its_doc_says` and
+  `a_loop_ends_at_a_listed_ifd` there pin where each chain end is placed,
+  and the parse fuzz target asserts the same.
+
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of
   `netcdf-classic-{D,S,L}/open` against `docs/performance.md`, and
