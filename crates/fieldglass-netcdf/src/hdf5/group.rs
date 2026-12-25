@@ -62,7 +62,12 @@ const LOCAL_HEAP: &str = "local heap";
 /// rather than a parse error. A million objects is far past any real NetCDF-4
 /// file.
 const MAX_CHILDREN: usize = 1 << 20;
-/// Upper bound on B-tree v1 nodes visited — guards cyclic sibling/child links.
+/// Upper bound on B-tree v1 nodes visited in one group — guards cyclic
+/// sibling/child links. A limit of this reader, not of the format: a group
+/// whose symbol table needs more nodes is valid (a small `K` makes many), so
+/// passing it is a [`past_limit`](super::source::past_limit) refusal (#2489).
+/// A version-1 node carries no checksum, so damage can lead the walk this far
+/// too, and the refusal does not call the file fine.
 const MAX_BTREE_NODES: usize = 4096;
 
 /// Ceiling on the bytes of the path-qualified names one whole-file listing
@@ -93,7 +98,10 @@ fn too_large(what: &'static str, limit: usize) -> FieldglassError {
 /// search ran to the end of the file image, which was free; through a
 /// transport it would fetch the whole object to fail. netCDF caps a name at
 /// `NC_MAX_NAME` (256 bytes) and HDF5 link names are of the same order, so this
-/// is several hundred times any real name and still a bounded read.
+/// is several hundred times any real name and still a bounded read. A longer
+/// name is valid, so a name with no terminator in a window this long, where
+/// the heap holds more, is a [`past_limit`](super::source::past_limit)
+/// refusal (#2489); one with none before the heap's end is damage.
 const MAX_LINK_NAME_BYTES: usize = 64 << 10;
 
 /// What an object header turned out to be.
@@ -143,11 +151,16 @@ pub(crate) enum Why {
     /// It is in a version this build does not read: a
     /// [`FieldglassError::UnsupportedSection`], with its message.
     Newer(String),
-    /// Its header states more than the `limit` bytes this reader holds of
-    /// one header. Valid: libhdf5 writes a version-1 header of compact
-    /// attributes as large as they come.
+    /// It is past one of this reader's limits on a size or count the file
+    /// states: for a header, the bytes, chunks or messages this reader holds
+    /// of one (#2489); for a group's links, a limit met reading them. Valid
+    /// files can pass these (libhdf5 writes a version-1 header of compact
+    /// attributes as large as they come), and so can damaged ones.
     TooLarge {
-        /// The cap, in bytes.
+        /// What the limit counts, as the [`past_limit`](super::source::past_limit)
+        /// refusal names it.
+        what: &'static str,
+        /// The limit.
         limit: u64,
     },
 }
@@ -160,12 +173,27 @@ impl Why {
         match e {
             FieldglassError::Parse(m) => Ok(Self::Damaged(m)),
             FieldglassError::UnsupportedSection(m) => Ok(Self::Newer(m)),
-            FieldglassError::Array(ArrayError::ListingTooLarge { what, limit })
-                if what == object_header::HEADER_BYTES =>
-            {
-                Ok(Self::TooLarge { limit })
-            }
+            e if object_header::is_header_limit(&e) => Self::too_large(e),
             other => Err(other),
+        }
+    }
+
+    /// Why a group whose links failed with `e` could not be read: as for a
+    /// header, and past any of this reader's limits on a size or count the
+    /// file states, met while the links are read (#2489).
+    fn of_links(e: FieldglassError) -> Result<Self, FieldglassError> {
+        match e {
+            e if super::source::limit_of(&e).is_some() => Self::too_large(e),
+            other => Self::of(other),
+        }
+    }
+
+    /// [`Self::TooLarge`] for a [`past_limit`](super::source::past_limit)
+    /// refusal `e`, or `e` itself for any other error.
+    fn too_large(e: FieldglassError) -> Result<Self, FieldglassError> {
+        match super::source::limit_of(&e) {
+            Some((what, limit)) => Ok(Self::TooLarge { what, limit }),
+            None => Err(e),
         }
     }
 }
@@ -176,10 +204,7 @@ impl Unreadable {
         match &self.why {
             Why::Damaged(m) => FieldglassError::Parse(m.clone()),
             Why::Newer(m) => FieldglassError::UnsupportedSection(m.clone()),
-            Why::TooLarge { limit } => FieldglassError::Array(ArrayError::ListingTooLarge {
-                what: object_header::HEADER_BYTES,
-                limit: *limit,
-            }),
+            Why::TooLarge { what, limit } => super::source::past_limit(what, *limit),
         }
     }
 
@@ -497,11 +522,7 @@ fn walk_all_children<S: ByteSource + ?Sized>(
                     // group's damage (#2403): it is listed as an object left
                     // out, and nothing in it is.
                     Err(e) if !listing.past_unread_header_cap() => {
-                        let why = match e {
-                            FieldglassError::Parse(m) => Why::Damaged(m),
-                            FieldglassError::UnsupportedSection(m) => Why::Newer(m),
-                            other => return Err(other),
-                        };
+                        let why = Why::of_links(e)?;
                         unreadable.insert(
                             child.object_header_address,
                             Unreadable {
@@ -722,8 +743,9 @@ fn collect_snods<S: ByteSource + ?Sized>(
     while let Some((node_addr, expected)) = pending.pop() {
         visited += 1;
         if visited > MAX_BTREE_NODES {
-            return Err(FieldglassError::Parse(
-                "B-tree v1 too large or cyclic".into(),
+            return Err(super::source::past_limit(
+                "B-tree nodes in one HDF5 group's symbol table",
+                MAX_BTREE_NODES as u64,
             ));
         }
         let mut cur = FileCursor::at(source, node_addr)?;
@@ -862,6 +884,7 @@ fn read_heap_name<S: ByteSource + ?Sized>(
     let start = heap::checked_add(heap.address, offset)?;
     let room = usize::try_from(heap.size - offset).unwrap_or(usize::MAX);
     let ceiling = MAX_LINK_NAME_BYTES.min(room);
+    let mut ended = false;
     for want in scan_windows(ceiling) {
         // `read_head`: a source error is the error, and a window served short
         // is `ShortRead`. Only a window clamped by the file's size comes back
@@ -874,6 +897,7 @@ fn read_heap_name<S: ByteSource + ?Sized>(
         // by its size): the name runs off the end rather than being longer than
         // the window.
         if window.len() < want {
+            ended = true;
             break;
         }
     }
@@ -882,7 +906,16 @@ fn read_heap_name<S: ByteSource + ?Sized>(
             "heap name runs past the end of its local heap's data segment".into(),
         ));
     }
-    Err(FieldglassError::Parse("unterminated heap name".into()))
+    // Damage, not a long name: the file ends before the name does (#2489).
+    if ended {
+        return Err(FieldglassError::Parse(
+            "heap name runs past the end of the file".into(),
+        ));
+    }
+    Err(super::source::past_limit(
+        "bytes in one HDF5 link name",
+        MAX_LINK_NAME_BYTES as u64,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -1134,6 +1167,90 @@ mod tests {
         let err = collect_snods(&buf, 0, (8, 8), 32, &mut out, &mut ClaimedRanges::default())
             .unwrap_err();
         assert!(matches!(err, FieldglassError::Parse(_)));
+    }
+
+    /// A group whose symbol table has more than the 4,096 B-tree nodes this
+    /// reader visits is past its limit, not damaged (#2489): a root over
+    /// 4,096 empty leaves is 4,097 nodes, and one over 4,095 is read.
+    #[test]
+    fn a_group_btree_past_this_readers_node_limit_is_a_limit() {
+        fn tree(leaves: usize) -> Vec<u8> {
+            let root_len = 8 + 16 + leaves * 16 + 8;
+            let mut buf = vec![0u8; root_len + leaves * 32];
+            put(&mut buf, 0, SIG_BTREE_V1);
+            buf[5] = 1;
+            put(&mut buf, 6, &(leaves as u16).to_le_bytes());
+            for i in 0..leaves {
+                let leaf = root_len + i * 32;
+                put(&mut buf, 24 + i * 16 + 8, &(leaf as u64).to_le_bytes());
+                put(&mut buf, leaf, SIG_BTREE_V1);
+            }
+            buf
+        }
+        let walk = |leaves| {
+            let mut out = Vec::new();
+            collect_snods(
+                &tree(leaves),
+                0,
+                (8, 8),
+                leaves,
+                &mut out,
+                &mut ClaimedRanges::default(),
+            )
+        };
+        walk(4095).expect("4,096 nodes are read");
+        let err = walk(4096).unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit: 4096 })
+                    if *what == "B-tree nodes in one HDF5 group's symbol table"
+            ),
+            "{err:?}"
+        );
+    }
+
+    /// A link name with no terminator in the 64 KiB this reader scans is
+    /// past its limit when the heap and the file hold more (#2489); a name
+    /// that runs off the end of the heap or of the file is damage.
+    #[test]
+    fn a_link_name_past_this_readers_limit_is_a_limit() {
+        const MAX: usize = 64 << 10;
+        let name = |file: &[u8], size: usize| {
+            read_heap_name(
+                file,
+                HeapSegment {
+                    address: 0,
+                    size: size as u64,
+                },
+                0,
+            )
+        };
+        let long = vec![b'a'; 2 * MAX];
+        let err = name(&long, 2 * MAX).unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit })
+                    if *what == "bytes in one HDF5 link name" && *limit == MAX as u64
+            ),
+            "{err:?}"
+        );
+        // The longest name scanned is read.
+        let mut at_max = long.clone();
+        at_max[MAX - 1] = 0;
+        assert_eq!(name(&at_max, 2 * MAX).unwrap().len(), MAX - 1);
+        // The heap ends first, or the file does.
+        let err = name(&long, MAX).unwrap_err();
+        assert!(
+            err.to_string().contains("past the end of its local heap"),
+            "{err}"
+        );
+        let err = name(&long[..MAX / 2], 2 * MAX).unwrap_err();
+        assert!(
+            err.to_string().contains("past the end of the file"),
+            "{err}"
+        );
     }
 
     #[test]

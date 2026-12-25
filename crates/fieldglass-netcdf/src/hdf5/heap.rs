@@ -22,10 +22,10 @@
 use super::filter::FilterPipeline;
 use super::object_header::{is_undefined_address, read_uint_le, read_usize_le};
 use super::source::{
-    ClaimedRanges, Fields, FileCursor, MAX_METADATA_BYTES, charge_metadata, read_at, within_file,
+    ClaimedRanges, Fields, FileCursor, MAX_METADATA_BYTES, charge_metadata, limit_of, past_limit,
+    read_at, within_file,
 };
 use fieldglass_core::FieldglassError;
-use fieldglass_core::array::ArrayError;
 use fieldglass_core::bytes::{ByteSource, checked_usize};
 
 /// What a second claim of a fractal heap or B-tree v2 header means: two
@@ -75,12 +75,16 @@ const SIG_FRACTAL_INDIRECT: &[u8; 4] = b"FHIB";
 /// Guards a malformed row count in a root indirect block.
 const MAX_HEAP_ROWS: usize = 64;
 
-/// Guards a malformed doubling-table width (columns per row).
+/// Guards a malformed doubling-table width (columns per row). A limit of
+/// this reader: libhdf5 writes widths up to 65,536 (`H5HF_WIDTH_LIMIT`), so
+/// a power of two past it is a [`past_limit`] refusal (#2489).
 const MAX_HEAP_TABLE_WIDTH: usize = 1024;
 
 /// Bounds child-indirect recursion against a crafted header. The doubling-table
 /// block size of a child indirect block is strictly smaller than the parent row
-/// that holds it, so real heaps nest only a handful of levels deep.
+/// that holds it, so real heaps nest only a handful of levels deep. A heap
+/// large enough to nest deeper is valid, so passing it is a [`past_limit`]
+/// refusal (#2489).
 const MAX_HEAP_INDIRECT_DEPTH: usize = 24;
 
 /// Upper bound on doubling-table entries traversed across a whole heap — the
@@ -90,6 +94,8 @@ const MAX_HEAP_INDIRECT_DEPTH: usize = 24;
 /// only per-block check is a signature plus a back-pointer an attacker can
 /// satisfy at a single reused address, so without a running tally the walk could
 /// blow up exponentially. A well-formed heap traverses only a handful of blocks.
+/// A valid heap can hold more entries than this, so passing it is a
+/// [`past_limit`] refusal (#2489).
 const MAX_HEAP_TABLE_ENTRIES: usize = 1 << 20;
 
 /// Upper bound on one I/O-filtered direct block, as stored and decompressed.
@@ -99,7 +105,8 @@ const MAX_HEAP_TABLE_ENTRIES: usize = 1 << 20;
 ///
 /// A policy cap: libhdf5 lets a heap declare direct blocks of up to 2 GiB
 /// (`H5HF_MAX_DIRECT_SIZE_LIMIT`), so a valid file could pass it, and passing
-/// it is [`ArrayError::ListingTooLarge`], which says the file is fine (#997).
+/// it is a [`past_limit`] refusal (#997). The size is the file's own, so the
+/// refusal says the file may be fine or damaged (#2472).
 const MAX_FILTERED_DIRECT_BLOCK_SIZE: u64 = 1 << 26;
 
 /// What [`charge_metadata`] counts for one heap object, managed or huge,
@@ -122,25 +129,35 @@ fn check_heap_object(len: u64) -> Result<(), FieldglassError> {
 /// grow a block of that size to ([`FilterPipeline::stored_limit`], #1016).
 fn check_filtered_block(len: u64, limit: u64) -> Result<(), FieldglassError> {
     if len > limit {
-        return Err(FieldglassError::Array(ArrayError::ListingTooLarge {
-            what: "bytes in one filtered HDF5 heap block",
-            limit: MAX_FILTERED_DIRECT_BLOCK_SIZE,
-        }));
+        return Err(past_limit(
+            "bytes in one filtered HDF5 heap block",
+            MAX_FILTERED_DIRECT_BLOCK_SIZE,
+        ));
     }
     Ok(())
 }
 
 /// Upper bound on B-tree v2 records gathered across all leaves — guards a
-/// malformed record or node count.
+/// malformed record or node count. A limit of this reader, not of the
+/// format, which counts records in eight bytes: passing it across the leaves
+/// is a [`past_limit`] refusal, [`BTREE_V2_RECORDS`] (#2489). A root node
+/// stating more is past what a node within [`MAX_BTREE_V2_NODE_SIZE`] holds,
+/// so that is damage, as is a node stating more than its size holds.
 const MAX_BTREE_V2_RECORDS: usize = 1 << 20;
+/// What [`MAX_BTREE_V2_RECORDS`] counts, as [`past_limit`] names it.
+const BTREE_V2_RECORDS: &str = "records in one HDF5 version-2 B-tree";
 
 /// Upper bound on B-tree v2 depth — guards a malformed header and bounds the
-/// node-walk recursion. Real indexes are only a few levels deep.
+/// node-walk recursion. Real indexes are only a few levels deep. The format
+/// states the depth in two bytes, so a deeper tree is valid: passing it is a
+/// [`past_limit`] refusal (#2489).
 const MAX_BTREE_V2_DEPTH: u16 = 32;
 
 /// Upper bound on a B-tree v2 node size — guards a malformed header. Real node
 /// sizes are a few KB; this cap keeps the per-level record counts (and the
-/// sizing recurrence) in a sane range rather than near `u32::MAX`.
+/// sizing recurrence) in a sane range rather than near `u32::MAX`. The
+/// format states the size in four bytes, so a larger node is valid: passing
+/// it is a [`past_limit`] refusal (#2489).
 const MAX_BTREE_V2_NODE_SIZE: usize = 1 << 20;
 
 /// Fixed overhead of any B-tree v2 node image: signature(4) + version(1) +
@@ -220,13 +237,23 @@ pub(crate) fn btree_v2_records_in<S: ByteSource + ?Sized>(
     // corrupt whoever else names it, so it is never reported as shared.
     record_layout(btree_type, record_size)?;
     claimed.claim_store(addr, header_len, role.header_label(), DENSE_STORE)?;
+    // A root node that runs past the end of the file is damage, whatever
+    // its size; only one that lies in the file can be past this reader's
+    // limit (#1017, #2489). libhdf5 refuses it too ("addr overflow").
+    if !is_undefined_address(root_addr, osize) {
+        within_file(source, root_addr, node_size as u64, "B-tree v2 root node")?;
+    }
     if node_size > MAX_BTREE_V2_NODE_SIZE {
-        return Err(FieldglassError::Parse(
-            "implausible B-tree v2 node size".into(),
+        return Err(past_limit(
+            "bytes in one HDF5 version-2 B-tree node",
+            MAX_BTREE_V2_NODE_SIZE as u64,
         ));
     }
     if depth > MAX_BTREE_V2_DEPTH {
-        return Err(FieldglassError::Parse("implausible B-tree v2 depth".into()));
+        return Err(past_limit(
+            "levels in one HDF5 version-2 B-tree",
+            u64::from(MAX_BTREE_V2_DEPTH),
+        ));
     }
     if root_nrec > MAX_BTREE_V2_RECORDS {
         return Err(FieldglassError::Parse(
@@ -366,10 +393,13 @@ fn walk_btree_v2_node<S: ByteSource + ?Sized>(
                 "B-tree v2 node level {level} exceeds the tree depth"
             ))
         })?;
-    if nrec > max_nrec || out.len() + nrec > MAX_BTREE_V2_RECORDS {
+    if nrec > max_nrec {
         return Err(FieldglassError::Parse(
             "B-tree v2 node record count out of range".into(),
         ));
+    }
+    if out.len() + nrec > MAX_BTREE_V2_RECORDS {
+        return Err(past_limit(BTREE_V2_RECORDS, MAX_BTREE_V2_RECORDS as u64));
     }
     claimed.claim(addr, node_size, "B-tree v2 node")?;
     let mut cur = FileCursor::at(source, addr)?;
@@ -788,7 +818,7 @@ impl FractalHeap {
     }
 
     /// [`object_within_cap`](Self::object_within_cap), with the cap an object
-    /// past it met, as the `what` and `limit` of its `ListingTooLarge`, in
+    /// past it met, as the `what` and `limit` of its `ListingMayBeTooLarge`, in
     /// place of `None`: for a listing that reports the item it skips (#1569).
     pub(crate) fn object_or_cap<S: ByteSource + ?Sized>(
         &self,
@@ -798,12 +828,10 @@ impl FractalHeap {
     ) -> Result<Result<Vec<u8>, (&'static str, u64)>, FieldglassError> {
         match self.object(source, id, reads) {
             Ok(object) => Ok(Ok(object)),
-            Err(FieldglassError::Array(ArrayError::ListingTooLarge { what, limit }))
-                if what == HEAP_OBJECT_BYTES =>
-            {
-                Ok(Err((what, limit)))
-            }
-            Err(e) => Err(e),
+            Err(e) => match limit_of(&e) {
+                Some(cap @ (HEAP_OBJECT_BYTES, _)) => Ok(Err(cap)),
+                _ => Err(e),
+            },
         }
     }
 
@@ -860,10 +888,7 @@ impl FractalHeap {
                     .pipeline
                     .stored_limit(filter_mask, memory_size, MAX_METADATA_BYTES);
                 if length > limit {
-                    return Err(FieldglassError::Array(ArrayError::ListingTooLarge {
-                        what: HEAP_OBJECT_BYTES,
-                        limit: MAX_METADATA_BYTES,
-                    }));
+                    return Err(past_limit(HEAP_OBJECT_BYTES, MAX_METADATA_BYTES));
                 }
             }
             None => check_heap_object(length)?,
@@ -1172,9 +1197,18 @@ impl DoublingTable {
         starting_block_size: u64,
         max_direct_block_size: u64,
     ) -> Result<Self, FieldglassError> {
-        if table_width == 0 || table_width > MAX_HEAP_TABLE_WIDTH {
+        if table_width == 0 {
             return Err(FieldglassError::Parse(
                 "implausible heap table width".into(),
+            ));
+        }
+        // A width that is a power of two is valid at any size; one past this
+        // reader's limit is refused as that (#2489), and one that is not a
+        // power of two below.
+        if table_width > MAX_HEAP_TABLE_WIDTH && table_width.is_power_of_two() {
+            return Err(past_limit(
+                "columns in one HDF5 fractal heap's doubling table",
+                MAX_HEAP_TABLE_WIDTH as u64,
             ));
         }
         // The format requires these three to be powers of two; the bit math below
@@ -1244,8 +1278,9 @@ fn walk_indirect<S: ByteSource + ?Sized>(
     (blocks, file): (&mut Vec<DirectBlock>, &mut ClaimedRanges),
 ) -> Result<(), FieldglassError> {
     if depth > MAX_HEAP_INDIRECT_DEPTH {
-        return Err(FieldglassError::Parse(
-            "fractal-heap indirect nesting too deep".into(),
+        return Err(past_limit(
+            "levels of indirect blocks in one HDF5 fractal heap",
+            MAX_HEAP_INDIRECT_DEPTH as u64,
         ));
     }
     if nrows == 0 || nrows > MAX_HEAP_ROWS {
@@ -1281,8 +1316,9 @@ fn walk_indirect<S: ByteSource + ?Sized>(
             // unboundedly (the depth cap only limits a single path's length).
             *entries_read += 1;
             if *entries_read > MAX_HEAP_TABLE_ENTRIES {
-                return Err(FieldglassError::Parse(
-                    "fractal-heap doubling table too large or cyclic".into(),
+                return Err(past_limit(
+                    "doubling-table entries in one HDF5 fractal heap",
+                    MAX_HEAP_TABLE_ENTRIES as u64,
                 ));
             }
             let entry_addr = cur.uint(osize)?;
@@ -1363,6 +1399,7 @@ pub(crate) fn checked_add(a: u64, b: u64) -> Result<u64, FieldglassError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fieldglass_core::array::ArrayError;
     use fieldglass_core::testing::{Declared, Recording};
 
     fn put(buf: &mut Vec<u8>, at: usize, data: &[u8]) {
@@ -1399,7 +1436,8 @@ mod tests {
     /// A depth-0 B-tree v2 (header + a single leaf) carrying `records`.
     fn btree_v2(btree_type: u8, record_size: usize, records: &[Vec<u8>]) -> Vec<u8> {
         let leaf_addr = 0x100usize;
-        let mut buf = vec![0u8; 0x200];
+        // The leaf's whole node lies in the buffer, as in a file.
+        let mut buf = vec![0u8; leaf_addr + NODE_SIZE];
         btree_v2_header(
             &mut buf,
             btree_type,
@@ -1675,14 +1713,66 @@ mod tests {
         assert_eq!(got, (0u8..9).map(rec).collect::<Vec<_>>());
     }
 
+    /// Whether `got` is the [`past_limit`] refusal for `what` at `limit`.
+    fn is_limit<T>(got: &Result<T, FieldglassError>, what: &str, limit: u64) -> bool {
+        matches!(
+            got,
+            Err(FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what: w, limit: l }))
+                if *w == what && *l == limit
+        )
+    }
+
+    /// A depth past the 32 levels this reader walks is its limit, not damage:
+    /// the format states the depth in two bytes (#2489). 32 itself is walked.
     #[test]
-    fn rejects_implausible_depth() {
+    fn a_depth_past_this_readers_limit_is_a_limit() {
+        const WHAT: &str = "levels in one HDF5 version-2 B-tree";
+        for depth in [33u16, 1000] {
+            let mut buf = btree_v2(5, 11, &[]);
+            put(&mut buf, 12, &depth.to_le_bytes());
+            let got = btree_v2_records(&buf, 0, 8, 8, BTreeRole::Links, &|_, _| Ok(()));
+            assert!(is_limit(&got, WHAT, 32), "{depth}: {:?}", got.err());
+        }
         let mut buf = btree_v2(5, 11, &[]);
-        put(&mut buf, 12, &1000u16.to_le_bytes()); // depth far past any real tree
-        assert!(matches!(
-            btree_v2_records(&buf, 0, 8, 8, BTreeRole::Links, &|_, _| Ok(())),
-            Err(FieldglassError::Parse(_))
-        ));
+        put(&mut buf, 12, &32u16.to_le_bytes());
+        let got = btree_v2_records(&buf, 0, 8, 8, BTreeRole::Links, &|_, _| Ok(()));
+        assert!(!is_limit(&got, WHAT, 32), "{:?}", got.err());
+    }
+
+    /// Records past the 1,048,576 this reader gathers from one tree are its
+    /// limit (#2489): twelve leaves of 95,000 records each under one root, in
+    /// nodes of 1 MiB. Eleven leaves are read; the twelfth would pass it.
+    #[test]
+    fn records_past_this_readers_limit_are_a_limit() {
+        const MIB: usize = 1 << 20;
+        const PER_LEAF: usize = 95_000;
+        fn tree(leaves: usize) -> Vec<u8> {
+            let rs = 11;
+            let mut buf = vec![0u8; (2 + leaves) * MIB];
+            btree_v2_header(&mut buf, 5, rs, 1, MIB as u64, leaves - 1);
+            put(&mut buf, 6, &(MIB as u32).to_le_bytes());
+            put(&mut buf, MIB, SIG_BTREE_V2_INTERNAL);
+            // Root records, then one pointer per leaf: an address and a
+            // three-byte record count.
+            let mut p = MIB + 6 + (leaves - 1) * rs;
+            for i in 0..leaves {
+                let leaf = (2 + i) * MIB;
+                put(&mut buf, p, &(leaf as u64).to_le_bytes());
+                put(&mut buf, p + 8, &(PER_LEAF as u32).to_le_bytes()[..3]);
+                p += 11;
+                put(&mut buf, leaf, SIG_BTREE_V2_LEAF);
+            }
+            buf
+        }
+        let (_, got) = btree_v2_records(&tree(11), 0, 8, 8, BTreeRole::Links, &|_, _| Ok(()))
+            .expect("eleven leaves are read");
+        assert_eq!(got.len(), 11 * PER_LEAF + 10);
+        let got = btree_v2_records(&tree(12), 0, 8, 8, BTreeRole::Links, &|_, _| Ok(()));
+        assert!(
+            is_limit(&got, "records in one HDF5 version-2 B-tree", 1 << 20),
+            "{:?}",
+            got.err()
+        );
     }
 
     #[test]
@@ -1693,14 +1783,32 @@ mod tests {
         assert!(btree_v2_records(&buf, 0, 8, 8, BTreeRole::Links, &|_, _| Ok(())).is_err());
     }
 
+    /// A node size past the 1 MiB this reader holds is its limit, not
+    /// damage: the format states it in four bytes (#2489). 1 MiB itself is
+    /// read. A root node that runs past the end of the file is damage,
+    /// whatever its size, as libhdf5 has it ("addr overflow").
     #[test]
-    fn rejects_implausible_node_size() {
-        let mut buf = btree_v2(5, 11, &[]);
-        put(&mut buf, 6, &u32::MAX.to_le_bytes()); // 4 GiB node size
-        assert!(matches!(
-            btree_v2_records(&buf, 0, 8, 8, BTreeRole::Links, &|_, _| Ok(())),
-            Err(FieldglassError::Parse(_))
-        ));
+    fn a_node_size_past_this_readers_limit_is_a_limit() {
+        const WHAT: &str = "bytes in one HDF5 version-2 B-tree node";
+        let tree = |size: u32, room: usize| {
+            let mut buf = btree_v2(5, 11, &[]);
+            put(&mut buf, 6, &size.to_le_bytes());
+            buf.resize(0x100 + room, 0);
+            btree_v2_records(&buf, 0, 8, 8, BTreeRole::Links, &|_, _| Ok(()))
+        };
+        let past = (1u32 << 20) + 1;
+        let got = tree(past, past as usize);
+        assert!(is_limit(&got, WHAT, 1 << 20), "{:?}", got.err());
+        let got = tree(1 << 20, 1 << 20);
+        assert!(got.is_ok(), "{:?}", got.err());
+        for (size, room) in [(past, past as usize - 1), (u32::MAX, 0x100)] {
+            let err = tree(size, room).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "parse error: B-tree v2 root node runs past end of file",
+                "{size}"
+            );
+        }
     }
 
     #[test]
@@ -2172,6 +2280,69 @@ mod tests {
         assert_eq!(dt.indirect_block_rows(512).unwrap(), 3);
     }
 
+    /// A table width past the 1,024 this reader walks is its limit when it
+    /// is a power of two (libhdf5 writes up to 65,536), and damage when it
+    /// is not, or is zero (#2489).
+    #[test]
+    fn a_table_width_past_this_readers_limit_is_a_limit() {
+        let table = |width| DoublingTable::new(8, 2, width, 64, 128).map(drop);
+        let what = "columns in one HDF5 fractal heap's doubling table";
+        assert!(table(1024).is_ok());
+        for width in [2048, 65_536] {
+            assert!(is_limit(&table(width), what, 1024), "{width}");
+        }
+        for width in [0, 1536] {
+            assert!(
+                matches!(table(width), Err(FieldglassError::Parse(_))),
+                "{width}"
+            );
+        }
+    }
+
+    /// Walk the root indirect block of [`frhp_child_indirect`] as if it were
+    /// at `depth`, with `entries` already counted.
+    fn walk_child_indirect(depth: usize, mut entries: usize) -> Result<(), FieldglassError> {
+        let buf = frhp_child_indirect();
+        let dtable = DoublingTable::new(8, 2, 2, 64, 128).unwrap();
+        let mut blocks = Vec::new();
+        let mut claimed = ClaimedRanges::default();
+        walk_indirect(
+            &buf,
+            &dtable,
+            HEAP_ADDR,
+            CI_ROOT_IB,
+            0,
+            4,
+            depth,
+            None,
+            &mut entries,
+            (&mut blocks, &mut claimed),
+        )
+    }
+
+    /// Indirect blocks nested past the 24 levels this reader walks are its
+    /// limit, not damage (#2489). The root's child is one level down.
+    #[test]
+    fn indirect_blocks_nested_past_this_readers_limit_are_a_limit() {
+        let what = "levels of indirect blocks in one HDF5 fractal heap";
+        walk_child_indirect(23, 0).expect("the child is at level 24");
+        assert!(is_limit(&walk_child_indirect(24, 0), what, 24));
+    }
+
+    /// Doubling-table entries past the 1,048,576 this reader visits in one
+    /// heap are its limit, not damage (#2489). The heap has 12 entries.
+    #[test]
+    fn table_entries_past_this_readers_limit_are_a_limit() {
+        let what = "doubling-table entries in one HDF5 fractal heap";
+        let max = MAX_HEAP_TABLE_ENTRIES;
+        walk_child_indirect(0, max - 12).expect("the 12 entries reach the limit");
+        assert!(is_limit(
+            &walk_child_indirect(0, max - 11),
+            what,
+            max as u64
+        ));
+    }
+
     #[test]
     fn rejects_non_power_of_two_block_sizes() {
         // A starting block size that is not a power of two would make the bit
@@ -2472,7 +2643,7 @@ mod tests {
     fn too_large(err: &FieldglassError, what: &str) -> bool {
         matches!(
             err,
-            FieldglassError::Array(ArrayError::ListingTooLarge { what: w, .. }) if *w == what
+            FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what: w, .. }) if *w == what
         )
     }
 

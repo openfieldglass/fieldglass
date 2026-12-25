@@ -23,7 +23,9 @@ use super::global_heap;
 use super::heap::{self, FractalHeap};
 use super::object_header::{self, MSG_FLAG_SHARED, read_uint_le};
 use super::shared::{self, SharedReads};
-use super::source::{ClaimedRanges, Cursor, Fields, MAX_METADATA_BYTES, charge_metadata};
+use super::source::{
+    ClaimedRanges, Cursor, Fields, MAX_METADATA_BYTES, charge_metadata, limit_of, past_limit,
+};
 use crate::classic;
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::{ArrayError, UnreadAttributeNames};
@@ -51,6 +53,8 @@ const ATTR_DATATYPE_SHARED: u8 = 0x01;
 const ATTR_DATASPACE_SHARED: u8 = 0x02;
 
 /// Upper bound on attributes per object — guards a malformed dense count.
+/// A limit of this reader: an object may hold more, so passing it is a
+/// [`past_limit`] refusal (#2489).
 const MAX_ATTRIBUTES: usize = 1 << 20;
 
 /// A decoded HDF5 attribute.
@@ -339,8 +343,9 @@ struct Cut {
 /// Why attributes were left out of a listing.
 #[derive(Debug)]
 enum Refusal {
-    /// A listing cap: the attributes are fine, and the file with them
-    /// (ADR-0016 decision 4).
+    /// A listing cap (ADR-0016 decision 4): the attributes are past a limit
+    /// of this reader. Its error says whether the file is fine or, for a
+    /// size the file's own fields set, may be fine or damaged (#2472).
     Cap(FieldglassError),
     /// Each string's text cannot be read for certain: its global-heap ID
     /// names no object, one that two objects carry (#1557), or one of
@@ -721,7 +726,10 @@ fn same_refusal(a: &FieldglassError, b: &FieldglassError) -> bool {
                 limit: other_limit,
             }),
         ) => what == other && limit == other_limit,
-        _ => a.to_string() == b.to_string(),
+        _ => match (limit_of(a), limit_of(b)) {
+            (Some(a), Some(b)) => a == b,
+            _ => a.to_string() == b.to_string(),
+        },
     }
 }
 
@@ -875,7 +883,9 @@ impl NotRead {
         match err {
             FieldglassError::Io(_)
             | FieldglassError::ShortRead { .. }
-            | FieldglassError::Array(ArrayError::ListingTooLarge { .. }) => err.into(),
+            | FieldglassError::Array(
+                ArrayError::ListingTooLarge { .. } | ArrayError::ListingMayBeTooLarge { .. },
+            ) => err.into(),
             other => Self::Shared(other),
         }
     }
@@ -940,7 +950,9 @@ impl From<FieldglassError> for NotRead {
             // and a host retries a short read (#707): the listing fails
             // rather than leave the attribute out as if the file lacked it.
             FieldglassError::Io(_) | FieldglassError::ShortRead { .. } => Self::Io(err),
-            FieldglassError::Array(ArrayError::ListingTooLarge { .. }) => Self::Refused(err),
+            FieldglassError::Array(
+                ArrayError::ListingTooLarge { .. } | ArrayError::ListingMayBeTooLarge { .. },
+            ) => Self::Refused(err),
             _ => Self::Skipped,
         }
     }
@@ -952,7 +964,7 @@ pub(crate) struct Bodies {
     /// Each attribute message read.
     pub(crate) messages: Vec<Vec<u8>>,
     /// The cap each dense attribute message past the cap on one heap object
-    /// met (#997), as the `what` and `limit` of its `ListingTooLarge`. Its
+    /// met (#997), as the `what` and `limit` of its `ListingMayBeTooLarge`. Its
     /// name is in the part not read.
     past_cap: Vec<(&'static str, u64)>,
     /// Each attribute message that shares a message which could not be read
@@ -1004,11 +1016,10 @@ impl Bodies {
             }
         }
         for &(what, limit) in &self.past_cap {
-            let refusal = ArrayError::ListingTooLarge { what, limit };
             listed
                 .unread
                 .get_or_insert_with(|| Unread { cuts: Vec::new() })
-                .push(None, Refusal::Cap(FieldglassError::Array(refusal)), false);
+                .push(None, Refusal::Cap(past_limit(what, limit)), false);
         }
         Ok(listed)
     }
@@ -1180,10 +1191,7 @@ impl<'a, S: ByteSource + ?Sized> HeapText<'a, S> {
     fn charge_read(&mut self, len: u64) -> Result<(), FieldglassError> {
         let read = self.read.saturating_add(len);
         if read > MAX_TEXT_READ {
-            return Err(FieldglassError::Array(ArrayError::ListingTooLarge {
-                what: TEXT_READ_BYTES,
-                limit: MAX_TEXT_READ,
-            }));
+            return Err(past_limit(TEXT_READ_BYTES, MAX_TEXT_READ));
         }
         self.read = read;
         Ok(())
@@ -1513,12 +1521,7 @@ fn charged(
     } else {
         SHARED_BYTES
     };
-    let past_cap = || {
-        NotRead::Refused(FieldglassError::Array(ArrayError::ListingTooLarge {
-            what,
-            limit: MAX_METADATA_BYTES,
-        }))
-    };
+    let past_cap = || NotRead::Refused(past_limit(what, MAX_METADATA_BYTES));
     if *shared_counter(reads) > MAX_METADATA_BYTES {
         return Err(past_cap());
     }
@@ -2099,8 +2102,9 @@ fn push_attribute(
     attr: Hdf5Attribute,
 ) -> Result<(), FieldglassError> {
     if out.len() >= MAX_ATTRIBUTES {
-        return Err(FieldglassError::Parse(
-            "object has too many attributes".into(),
+        return Err(past_limit(
+            "attributes in one HDF5 object",
+            MAX_ATTRIBUTES as u64,
         ));
     }
     out.push(attr);
@@ -2368,6 +2372,25 @@ mod tests {
         assert_eq!(lost.unnamed(), 1);
     }
 
+    /// An object with more than the 1,048,576 attributes this reader holds
+    /// is past its limit, not damaged (#2489).
+    #[test]
+    fn attributes_past_this_readers_limit_are_a_limit() {
+        let msg = attr_v1("a", &dt_int(4), &ds_scalar(), &5i32.to_le_bytes());
+        let attr = parse(&msg).unwrap();
+        let mut out = vec![attr.clone(); MAX_ATTRIBUTES - 1];
+        push_attribute(&mut out, attr.clone()).expect("the last one fits");
+        let err = push_attribute(&mut out, attr).unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit })
+                    if *what == "attributes in one HDF5 object" && *limit == 1 << 20
+            ),
+            "{err:?}"
+        );
+    }
+
     #[test]
     fn decodes_v1_scalar_int() {
         let msg = attr_v1("version", &dt_int(4), &ds_scalar(), &5i32.to_le_bytes());
@@ -2555,7 +2578,7 @@ mod tests {
             matches!(
                 r,
                 Err(NotRead::Refused(FieldglassError::Array(
-                    ArrayError::ListingTooLarge {
+                    ArrayError::ListingMayBeTooLarge {
                         what: SHARED_BYTES,
                         ..
                     }
@@ -2588,7 +2611,7 @@ mod tests {
             matches!(
                 r,
                 Err(NotRead::Refused(FieldglassError::Array(
-                    ArrayError::ListingTooLarge { what: w, .. }
+                    ArrayError::ListingMayBeTooLarge { what: w, .. }
                 ))) if w == what
             )
         };
@@ -2987,7 +3010,7 @@ mod tests {
         let kept = got.attributes.iter().find(|a| a.name == last).unwrap();
         assert_eq!(kept.value, "\u{1}", "its first element");
         assert!(!kept.is_string_array(), "text, not CDL");
-        let cap = FieldglassError::Array(ArrayError::ListingTooLarge {
+        let cap = FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
             what: TEXT_BYTES,
             limit: super::super::source::MAX_METADATA_BYTES,
         });
@@ -3148,7 +3171,7 @@ mod tests {
         assert!(
             matches!(
                 refusal,
-                FieldglassError::Array(ArrayError::ListingTooLarge { what, .. }) if *what == TEXT_BYTES
+                FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, .. }) if *what == TEXT_BYTES
             ),
             "{refusal:?}"
         );
@@ -3195,7 +3218,7 @@ mod tests {
                 names: (0..10).map(|i| format!("n{i}")).collect(),
                 unnamed: 0,
                 partial: false,
-                refusal: Refusal::Cap(FieldglassError::Array(ArrayError::ListingTooLarge {
+                refusal: Refusal::Cap(FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
                     what: TEXT_BYTES,
                     limit: 1,
                 })),
@@ -3249,7 +3272,7 @@ mod tests {
         assert!(
             matches!(
                 refusal,
-                FieldglassError::Array(ArrayError::ListingTooLarge { what, .. }) if *what == TEXT_BYTES
+                FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, .. }) if *what == TEXT_BYTES
             ),
             "{refusal:?}"
         );
@@ -3368,7 +3391,7 @@ mod tests {
         assert!(
             matches!(
                 &read_cut.refusal,
-                Refusal::Cap(FieldglassError::Array(ArrayError::ListingTooLarge { what, .. }))
+                Refusal::Cap(FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, .. }))
                     if *what == TEXT_READ_BYTES
             ),
             "{read_cut:?}"
@@ -3470,7 +3493,7 @@ mod tests {
     #[test]
     fn unnamed_attributes_are_counted() {
         let cap = || {
-            Refusal::Cap(FieldglassError::Array(ArrayError::ListingTooLarge {
+            Refusal::Cap(FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
                 what: TEXT_BYTES,
                 limit: 1,
             }))
@@ -3493,7 +3516,7 @@ mod tests {
     #[test]
     fn a_note_ends_in_one_period_whatever_the_order() {
         let cap = || {
-            Refusal::Cap(FieldglassError::Array(ArrayError::ListingTooLarge {
+            Refusal::Cap(FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
                 what: TEXT_BYTES,
                 limit: 1,
             }))
@@ -3542,7 +3565,7 @@ mod tests {
         let names: Vec<&str> = got.attributes.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["first"]);
         let too_large = |what| {
-            FieldglassError::Array(ArrayError::ListingTooLarge {
+            FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
                 what,
                 limit: super::super::source::MAX_METADATA_BYTES,
             })

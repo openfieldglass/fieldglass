@@ -2592,6 +2592,38 @@ block to one owner, so only a file already damaged meets the choice. The
 sweep's files have no nested group, so it has no such case. No case
 made Fieldglass's own memory grow under an 8 GB cap.
 
+### Headers and storage past this reader's limits (#2489, #2472)
+
+Built in code by `crates/fieldglass/tests/damaged_object_left_out.rs`; none
+is committed. `tools/hdf5_many_chunk_header_oracle.py` rebuilds each in
+Python and opens it with h5py 3.16.0 (libhdf5 2.0.0) under a 4 GB memory
+cap.
+
+- `many_chunks(5000)`: `hdf5_v1_symboltable.h5` with `compressed`'s
+  version-1 header continued over 5,000 chunks of 40 bytes, 211,216 bytes,
+  FNV-1a `0x0aac0d19603bd0c1` (the test pins both). h5py reads `compressed`
+  whole, shape (8, 8), values 0 to 63, and so it does over 100 chunks.
+  Fieldglass follows 4,096 chunks of one header and leaves `compressed` out
+  as unsupported; over 100 chunks it lists it with the same values.
+- `past_the_bound`: datasets of the same file continued over chunks of
+  about 1 MiB, each reading about 15 MiB before it stops: one over 17
+  chunks, which h5py reads whole, and one over 15 whose last message
+  overruns its chunk, which h5py refuses ("message size exceeds buffer
+  end"). The test combines five or six such headers in both orders.
+- `v2_messages_past_the_limit`: `hdf5_no_userblock_latest.h5` with `v`'s
+  continuation chunk (715, 104 bytes) copied to the end of the file with
+  65,537 NIL messages of no body added, chunk 0's continuation moved to it,
+  both re-checksummed and the end-of-file address moved. h5py reads `v`
+  whole, with its attributes. Fieldglass holds 65,536 messages of one
+  header and leaves `v` out as unsupported.
+- The version-2 B-tree name index of `hdf5_hard_linked_dense_attributes.h5`
+  (header at 731) and `g`'s link index in `hdf5_huge_link_name.h5` (at
+  1843), each stating a node size of 1 MiB and a byte for 512, re-checksummed,
+  with the file padded by 2 MiB and its end-of-file address moved. h5py reads
+  `v` and `w`'s 12 attributes and `g`'s 10 links. Unpadded, h5py refuses
+  to iterate them ("addr overflow"), as the root node runs past the end of
+  the file, and Fieldglass calls that damage.
+
 ## Damaged superblocks (patched NetCDF-4 and HDF5 fixtures)
 
 No file is committed for #2462. `crates/fieldglass/tests/hdf5_superblock_damage.rs`

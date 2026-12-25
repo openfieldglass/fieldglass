@@ -2857,6 +2857,26 @@ it.
   a damaged superblock extension fails on its header's checksum. The same
   test opens each fixture whole first.
 
+- **#2489 and #2472, an HDF5 object past a reader limit is unsupported, not
+  damaged, and a stated size may be either.** No sample reaches one of
+  these limits; each case is built by rewriting a committed fixture. What
+  the editor shows is the left-out reason `Session` returns.
+  `crates/fieldglass/tests/damaged_object_left_out.rs` opens each through
+  `Session::open`: a header over 5,000 chunks
+  (`a_header_of_more_chunks_than_this_reader_follows_is_not_called_damage`)
+  and one of 65,537 version-2 messages
+  (`a_header_of_more_messages_than_this_reader_holds_is_not_called_damage`)
+  leave their object out as unsupported, a dataset's dense attributes and
+  a nested group's links whose B-tree node is past 1 MiB leave the dataset
+  or the group out as unsupported, and failed headers past 64 MiB are
+  refused as damage in either order when one was damaged
+  (`past_the_bound_damage_decides_the_refusal_in_either_order`). The other
+  limits are unit tests in `crates/fieldglass-netcdf/src/hdf5/heap.rs`,
+  `group.rs`, `attribute.rs` and `object_header.rs`, each with `a_limit` in
+  its name.
+  The hedged wording of the string attribute budgets is pinned in
+  `crates/fieldglass/tests/string_attribute_budget.rs`.
+
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension
   shows no difference a person could check by eye. The samples open, so none
