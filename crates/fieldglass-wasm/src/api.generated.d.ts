@@ -996,7 +996,9 @@ export interface ErrorLocation {
    * known; on an error in a classic NetCDF header's lists of dimensions,
    * attributes and variables, the first byte of the field it fails on;
    * on a classic NetCDF variable's read that runs past the end of the
-   * file, or whose `begin` lies inside the header (#2447), the first byte
+   * file, whose `begin` lies inside the header (#2447), or whose `begin`
+   * puts a record variable's data before the end of the fixed variables'
+   * data or a fixed variable's among the records (#2453), the first byte
    * of its `begin` field, or of `numrecs` (byte 4)
    * when its first record is in the file and a later one is not (#2443);
    * else the first byte of the message the error is in, when the reader
