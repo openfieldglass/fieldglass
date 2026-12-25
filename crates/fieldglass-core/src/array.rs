@@ -402,6 +402,26 @@ pub enum ArrayError {
         limit: u64,
     },
 
+    /// A container past one of the reader's limits on a size or count that
+    /// the file's own fields set, such as the length of one metadata
+    /// structure (#2472).
+    ///
+    /// A valid file can be this large, but a damaged size field reads the
+    /// same as a large valid one, so the reader cannot tell which. Unlike
+    /// [`Self::ListingTooLarge`], the message does not say the file is fine:
+    /// it says the file may be fine or may be damaged.
+    #[error(
+        "this file has more than {limit} {what}, which is more than this reader \
+         holds at once. The file may be fine, or it may be damaged."
+    )]
+    ListingMayBeTooLarge {
+        /// What was counted, as the message names it
+        /// (`"bytes in one HDF5 object header"`).
+        what: &'static str,
+        /// The most the reader holds.
+        limit: u64,
+    },
+
     /// A container in which two objects share one block that a valid file may
     /// share but a reader would have to read once per object: a dense
     /// attribute or link store, a local heap (#987).
@@ -2129,6 +2149,22 @@ mod tests {
             message,
             "this file has more than 1048576 objects, which is more than this \
              reader holds at once. The file itself is fine."
+        );
+    }
+
+    /// A limit on a size the file states may be met by damage as well as by
+    /// a valid file, so its message says the file may be either (#2472).
+    #[test]
+    fn a_listing_past_a_stated_size_says_the_file_may_be_fine() {
+        let message = ArrayError::ListingMayBeTooLarge {
+            what: "bytes in one HDF5 object header",
+            limit: 16 << 20,
+        }
+        .to_string();
+        assert_eq!(
+            message,
+            "this file has more than 16777216 bytes in one HDF5 object header, which is \
+             more than this reader holds at once. The file may be fine, or it may be damaged."
         );
     }
 
