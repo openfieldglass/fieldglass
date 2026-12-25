@@ -520,9 +520,10 @@ fn walk_all_children<S: ByteSource + ?Sized>(
 /// goes on, as libhdf5 opens every other object. That covers its prefix,
 /// checksum, message framing and continuations, and a chunk that lies in a
 /// block the listing has read already, which libhdf5 refuses in the second
-/// header to name it too. A failed read of the source, or a header past the
-/// listing's caps, still fails the walk, and so do headers that fail once
-/// what they have read passes the listing's bound on it.
+/// header to name it too, and a header that states more bytes than one
+/// header may hold. A failed read of the source, or a listing past its
+/// caps, still fails the walk, and so do headers that fail once what they
+/// have read passes the listing's bound on it.
 fn classify<S: ByteSource + ?Sized>(
     source: &S,
     addr: u64,
@@ -534,6 +535,21 @@ fn classify<S: ByteSource + ?Sized>(
         Ok(header) => return Ok(kind_of(&header)),
         Err(FieldglassError::Parse(message)) => (true, message),
         Err(FieldglassError::UnsupportedSection(message)) => (false, message),
+        // A header that states more than one header may hold is refused
+        // before it is read. No writer makes one, so it is the one object's
+        // damage, as libhdf5 refuses that object alone, not a file too large
+        // to list.
+        Err(FieldglassError::Array(ArrayError::ListingTooLarge { what, limit }))
+            if what == object_header::HEADER_BYTES =>
+        {
+            (
+                true,
+                format!(
+                    "the object header states more than the {} MiB one header may hold",
+                    limit >> 20
+                ),
+            )
+        }
         Err(other) => return Err(other),
     };
     // Headers that fail are left out, up to a bound on what they read.

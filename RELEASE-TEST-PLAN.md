@@ -2728,7 +2728,9 @@ reads only the first.
   values, a nested group whose header or links are damaged is left out
   with everything in it, a damaged root group still fails the file, damaged
   dense attribute storage leaves the dataset out under both its names, and
-  seven kinds of layout that do not hold the dataset leave it out. The
+  seven kinds of layout that do not hold the dataset leave it out. A header
+  length past 16 MiB in a padded file leaves only that object out, and a
+  second link to a group left out is left out too. The
   amplification bounds are in
   `crates/fieldglass-netcdf/tests/hdf5_shared_blocks.rs`
   (`headers_continuing_into_one_chunk_leave_all_but_the_first_out`,

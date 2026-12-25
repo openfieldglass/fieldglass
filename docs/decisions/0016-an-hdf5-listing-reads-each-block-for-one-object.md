@@ -294,10 +294,13 @@ is too large (#1016).
    **An object whose header, attribute storage or data layout is damaged is
    left out the same way** (#2403, owner decision of 2026-12-24), by its
    path, as libhdf5 refuses only that object. For the header, that is a bad
-   signature, version or checksum, a message that overruns its chunk, or a
-   continuation that is out of the file or in a block already read. Only the
-   header says what kind of object it is, so its reason calls it an object, and says that if it
-   was a group nothing in it is listed. A nested group whose links do not
+   signature, version or checksum, a message that overruns its chunk, a
+   continuation that is out of the file or in a block already read, or a
+   length past the 16 MiB one header may hold (decision 5): no writer makes
+   such a header, so in a file large enough to hold the length it is still
+   that object's damage, not a listing too large. Only the header says what
+   kind of object it is, so its reason calls it an object, and says that if
+   it was a group nothing in it is listed. A nested group whose links do not
    read is left out with all it holds. Damage to an object's attribute
    storage (its Attribute Info message, the dense attributes' fractal heap
    or name B-tree) leaves the object out rather than reading it without its
@@ -306,7 +309,7 @@ is too large (#1016).
    layout and no dataspace is a damaged dataset, not a named datatype. A
    data layout that does not hold its dataset is damage found at listing,
    not on read: a chunk rank or element size other than the dataspace's and
-   datatype's, compact data of another size, and contiguous storage smaller
+   datatype's, less compact data than the dataset needs, and contiguous storage smaller
    than the dataset. The 4,588-case framing sweep, with h5py as the oracle,
    is in the fixtures' `NOTICE.md` ("Damaged object headers").
 

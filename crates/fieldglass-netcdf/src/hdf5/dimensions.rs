@@ -160,8 +160,11 @@ pub struct Hdf5Variable {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedVariable {
-    /// The dataset's name, path-qualified when it lives in a nested group —
-    /// the same spelling a decodable variable would carry.
+    /// The object's name, path-qualified when it lives in a nested group —
+    /// the same spelling a decodable variable would carry. In
+    /// [`Hdf5Metadata::unsupported`] it is usually a dataset's, but may be a
+    /// nested group's whose links could not be read, or an object's whose
+    /// header could not be, so its kind is not known (#2403).
     pub name: String,
     /// Why it was skipped, or, in [`AttributesNotRead::undecodable`], why a
     /// read of it fails, as the decoder phrased it (e.g.

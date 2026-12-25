@@ -60,7 +60,7 @@ const MAX_MESSAGES: usize = 65_536;
 /// read, and the cap bounds the header as a whole rather than each chunk.
 /// Each chunk is checked to lie in the file first ([`within_file`]), so a
 /// length past the end of a buffer is corrupt rather than too large (#1017).
-const HEADER_BYTES: &str = "bytes in one HDF5 object header";
+pub(crate) const HEADER_BYTES: &str = "bytes in one HDF5 object header";
 
 /// A decoded object header: its on-disk version and the flat sequence of header
 /// messages, with continuation chunks spliced in at the point they're followed.

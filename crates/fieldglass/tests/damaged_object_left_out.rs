@@ -443,6 +443,162 @@ fn a_layout_that_holds_its_dataset_is_listed() {
     }
 }
 
+/// `base` with `pad` zero bytes appended, so a length the patch states
+/// lies in the file and meets the 16 MiB one header may hold rather than
+/// the end of the file.
+fn padded(mut file: Vec<u8>, pad: usize) -> Vec<u8> {
+    file.resize(file.len() + pad, 0);
+    file
+}
+
+/// A header that states more than the 16 MiB one header may hold, in a file
+/// large enough to hold it, is that one object's damage, not a file too
+/// large to list: its version-1 size, its version-2 chunk-0 size (the size
+/// field widened to 4 bytes over the first message's type), and a
+/// continuation's length. Nothing past the stated length is read. h5py
+/// refuses `v` alone in each.
+#[test]
+fn a_header_past_what_one_header_may_hold_leaves_its_object_out() {
+    const BIG: u32 = 17 << 20;
+    const PAD: usize = 40 << 20;
+    for (what, file) in [
+        (
+            "a version-1 header size",
+            padded(
+                patched(
+                    EARLIEST,
+                    &[(808, &256u32.to_le_bytes(), &BIG.to_le_bytes())],
+                    &[],
+                ),
+                PAD,
+            ),
+        ),
+        (
+            "a version-2 chunk-0 size",
+            padded(
+                patched(
+                    LATEST,
+                    &[
+                        (184, &[1], &[2]),
+                        (185, &LATEST[185..189], &BIG.to_le_bytes()),
+                    ],
+                    &[],
+                ),
+                PAD,
+            ),
+        ),
+        (
+            "a continuation's length",
+            padded(
+                patched(
+                    EARLIEST,
+                    &[(880, &136u64.to_le_bytes(), &u64::from(BIG).to_le_bytes())],
+                    &[],
+                ),
+                PAD,
+            ),
+        ),
+    ] {
+        let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let (left, cause, why) = left_out_one(&session);
+        assert_eq!(left, "v", "{what}");
+        assert_eq!(cause, LeftOutCause::UnreadableMetadata, "{what}");
+        assert_eq!(
+            why,
+            format!("{OBJECT}the object header states more than the 16 MiB one header may hold"),
+            "{what}"
+        );
+        assert!(listed(&session).contains(&"c".to_string()), "{what}");
+    }
+}
+
+/// A second hard link to a nested group whose links do not read is left out
+/// too, by its own path: `PRODUCT/scanline` repointed at
+/// `PRODUCT/SUPPORT_DATA`, whose link message is damaged. h5py opens both
+/// names as the one group and refuses to iterate its links.
+#[test]
+fn a_second_link_to_a_group_left_out_is_left_out() {
+    let file = patched(
+        GROUPED,
+        &[
+            (10397, &[1], &[0]),
+            (4875, &3193u64.to_le_bytes(), &10336u64.to_le_bytes()),
+        ],
+        &[(10336, 10523), (4846, 4916)],
+    );
+    let session = Session::open(file).expect("the file opens");
+    let mut left: Vec<String> = session.left_out().into_iter().map(|l| l.name).collect();
+    left.sort();
+    assert_eq!(left, ["PRODUCT/SUPPORT_DATA", "PRODUCT/scanline"]);
+    for l in session.left_out() {
+        assert!(
+            l.reason
+                .starts_with("the group's links are damaged, so nothing in it is listed"),
+            "{}: {}",
+            l.name,
+            l.reason
+        );
+    }
+}
+
+/// A dimension scale whose header is in a version above the newest is left
+/// out as unsupported, and the variable naming it is kept on anonymous axes
+/// with a note that does not call its dimension list damaged: the list is
+/// intact, and names a scale this build does not read.
+#[test]
+fn a_scale_in_a_newer_header_version_is_not_called_damage_in_the_note() {
+    let file = patched(LATEST, &[(451, &[2], &[3])], &[(447, 711)]);
+    let session = Session::open(file).expect("the file opens");
+    let (left, cause, _) = left_out_one(&session);
+    assert_eq!((left.as_str(), cause), ("y", LeftOutCause::Unsupported));
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    assert!(
+        v.dims.iter().all(|d| d.name.starts_with("phony_dim_")),
+        "{:?}",
+        v.dims
+    );
+    let note = v.attributes_not_read.expect("v's note");
+    assert!(!note.contains("damaged"), "{note}");
+    assert_eq!(
+        note,
+        "attribute \"DIMENSION_LIST\" not read: the file's record of the variable's \
+         dimensions is written in a version Fieldglass doesn't read, so its axes are unnamed."
+    );
+}
+
+/// The read refuses the layout too: `x`'s slot, read by index through the
+/// reader, is refused rather than read past its storage, though the listing
+/// that leaves it out is not consulted on that path.
+#[test]
+fn a_read_by_index_refuses_contiguous_storage_smaller_than_the_dataset() {
+    let file = patched(
+        EARLIEST,
+        &[
+            (6281, &[1, 1], &[2, 0]),
+            (6296, &5u64.to_le_bytes(), &5u64.to_le_bytes()),
+        ],
+        &[],
+    );
+    let whole = NetcdfReader::from_bytes(EARLIEST.to_vec()).expect("opens");
+    let damaged = NetcdfReader::from_bytes(file).expect("opens");
+    let x = (0..)
+        .take_while(|&i| whole.variable_shape(i).is_ok())
+        .find(|&i| whole.variable_shape(i).unwrap() == [5])
+        .expect("x's slot");
+    let err = damaged
+        .decode_variable_raw(x)
+        .expect_err("x is past its storage");
+    assert!(
+        err.to_string()
+            .contains("contiguous storage of 40 bytes is smaller than the dataset, 200 bytes"),
+        "{err}"
+    );
+}
+
 /// Bob Jenkins' lookup3 `hashlittle` with seed 0, the checksum of a
 /// version-2 object-header chunk (HDF5 file format specification 4.0, III.E).
 fn lookup3(data: &[u8]) -> u32 {

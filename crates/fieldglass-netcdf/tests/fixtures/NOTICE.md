@@ -2394,12 +2394,28 @@ opened in its own process under a 4 GB memory cap
   and its header version (183, set to 3, chunk 179 to 443 re-checksummed).
   h5py refuses `v` ("bad object header version number", "incorrect metadata
   checksum", "wrong object header chunk signature"). Fieldglass leaves `v`
-  out, as unsupported for the version above the newest.
+  out, as unsupported for the version above the newest. With `y`'s header
+  version (451, chunk 447 to 711 re-checksummed) set to 3, h5py refuses `y`
+  and reads `v`; Fieldglass leaves `y` out as unsupported, and `v`'s note
+  says its `DIMENSION_LIST` is in a version Fieldglass doesn't read,
+  rather than calling the list damaged.
+- A header length past the 16 MiB one header may hold, in a file padded by
+  40 MiB of zeros so the length lies in it: `v`'s version-1 header size
+  (808) set to 17 MiB, its version-2 header (latest, 179) with the
+  chunk-0 size field widened to 4 bytes (flags at 184) and set to 17 MiB,
+  and `v`'s version-1 continuation length (880) set to 17 MiB. h5py refuses
+  `v` alone ("actual len exceeds EOA", "addr overflow"). Fieldglass leaves
+  `v` out, where before it failed the file as too large to list. Before
+  that, a file under 16 MiB met the end of the file first, which is why the
+  smaller fixtures did not show it.
 - `netcdf4_grouped.nc`: `PRODUCT/SUPPORT_DATA`'s signature (10336), or its
   link message's version (10397, set to 0, chunk 10336 to 10523
   re-checksummed). h5py refuses to open the group, or opens it and refuses
   to iterate its links ("bad version number for message"). Fieldglass leaves
-  the group out, and nothing in it is listed. The root group's damage
+  the group out, and nothing in it is listed. With the link version damaged
+  and `PRODUCT/scanline`'s address (4875) repointed at the group (chunk 4846
+  to 4916 re-checksummed), h5py opens both names as one group and refuses
+  its links; Fieldglass leaves both names out. The root group's damage
   (`hdf5_no_userblock_earliest.h5` at 96) still fails the file, as it fails
   h5py's.
 - `hdf5_hard_linked_dense_attributes.h5`: the `FRHP` signature (585) or the
@@ -2455,7 +2471,14 @@ version 2 in a version-1 header, which h5py ignores and Fieldglass declines
 as a newer version. The 1 is `v`'s continuation (880) moved into `y`'s
 header: Fieldglass lists `v`, reading `y`'s bytes as its continuation, and
 leaves `y` out for the overlap; h5py refuses `v` and opens `y`. Which of two
-headers naming one block is damaged can't be told from the block. No case
+headers naming one block is damaged can't be told from the block. The
+same holds for a nested group whose links fail part way through: the blocks
+its links read before the failure stay claimed, so a later object that
+names one of them is the one left out, whichever of the two is damaged.
+They are kept rather than released because a released block could be read
+again by every later object that names it, and a valid file gives each
+block to one owner, so only a file already damaged meets the choice. The
+sweep's files have no nested group, so it has no such case. No case
 made Fieldglass's own memory grow under an 8 GB cap.
 
 ## Coordinate variables of two dimensions (`netcdf4_multidim_coordinate.nc`)
