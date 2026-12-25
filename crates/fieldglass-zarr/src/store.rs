@@ -1608,7 +1608,7 @@ fn key_below(key: &str, used: &str, node: &str, unread: bool) -> fieldglass_core
             used = quoted(used)
         ),
     )
-    .with_found(key)
+    .with_found(fieldglass_core::bare_text(key))
 }
 
 /// Not advertised API: shared with fieldglass-fetchplan.
@@ -3029,6 +3029,19 @@ mod tests {
             ("t//.zarray", &zarray),
         ]);
         assert!(store.findings().is_empty());
+    }
+
+    /// A control character in a key ignored below an array is escaped in
+    /// `found`, as in every other finding (#2408).
+    #[test]
+    fn a_key_ignored_below_an_array_is_escaped_in_found() {
+        let zarray = zarray().to_string();
+        let store = open_with(&[
+            (".zgroup", r#"{"zarr_format": 2}"#),
+            ("t/.zarray", &zarray),
+            ("/t/a\nb/.zarray", &zarray),
+        ]);
+        assert_eq!(store.findings()[0].found(), Some("/t/a\\nb/.zarray"));
     }
 
     /// A v3 path is written with its slash, so reading it is no repair.
