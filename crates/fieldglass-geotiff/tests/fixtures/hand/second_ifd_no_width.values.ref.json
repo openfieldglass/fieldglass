@@ -1,0 +1,1 @@
+{"encoding":"row by row; float32 and float64 as their IEEE 754 bits","ifds":[{"bands":[[1,2,3,4]],"size":[4,1],"type":"uint8"}],"oracle":"rasterio 1.5.2, GDAL 3.12.2, DatasetReader.read of GTIFF_DIR:n:"}

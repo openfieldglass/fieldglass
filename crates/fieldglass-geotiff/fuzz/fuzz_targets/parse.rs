@@ -85,6 +85,30 @@ fn arrays(tiff: Tiff, data: &[u8]) {
         .map(|a| a.name.clone())
         .collect();
     let _ = arrays.undecodable();
+    // `findings` holds its debug assertion that it lines up with the
+    // problems; `left_out` names at most the IFD the chain ended at, by the
+    // index it would have had, under a name no array or dimension has.
+    let _ = arrays.findings();
+    let left_out = arrays.left_out();
+    assert!(left_out.len() <= 1, "{left_out:?}");
+    for entry in &left_out {
+        assert!(!names.contains(&entry.name), "{}", entry.name);
+        assert!(
+            !arrays
+                .group()
+                .dimensions
+                .iter()
+                .any(|d| d.name == entry.name),
+            "{}",
+            entry.name
+        );
+        assert_eq!(
+            entry.name,
+            format!("IFD {}", arrays.tiff().ifds().len()),
+            "{}",
+            entry.reason
+        );
+    }
     for name in &names {
         let Some(ifd) = arrays.ifd(name) else {
             panic!("{name} has no IFD");

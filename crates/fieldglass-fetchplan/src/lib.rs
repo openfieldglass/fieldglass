@@ -105,6 +105,7 @@ mod discovery;
 mod ecmwf;
 mod error;
 mod kerchunk;
+mod kerchunk_documents;
 mod kerchunk_objects;
 mod level;
 mod manifest;
