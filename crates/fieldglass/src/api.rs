@@ -777,7 +777,11 @@ api_type! {
         /// type that Code Table 4.5 gives one but 172 (#2475). Any other
         /// level reads as [`MessageInfo::display_level`] and
         /// [`MessageInfo::display_level_type`] word it. A pressure reads in
-        /// hectopascals. `None` when either
+        /// hectopascals. When two levels of different types read alike,
+        /// such as a GRIB1 isobaric level at 500 hPa and an isobaric
+        /// surface at 50000 Pa, each names its level type after it:
+        /// `500 hPa, Isobaric level` and `500 hPa, Isobaric surface`.
+        /// `None` when either
         /// message states no level to compare: a surface coded missing, or a
         /// value coded missing on a surface that takes one. For NetCDF and
         /// Zarr, a

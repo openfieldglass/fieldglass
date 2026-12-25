@@ -633,3 +633,56 @@ fn a_grib1_level_coded_missing_is_not_compared() {
     let s = Session::open([grib1_at(100, 850), grib1_at(100, 0xFFFE)].concat()).expect("opens");
     assert_eq!(mismatch(&s, 0, 1), (pair(P850, "65534 hPa"), None));
 }
+
+/// Two levels of different types whose labels read the same name their
+/// level types after them, so the note still says what differs (#2475): a
+/// GRIB1 isobaric level at 500 hPa and an isobaric surface at 50000 Pa, a
+/// layer between two isobaric levels (101) and one in mixed (141) or high
+/// precision (121) from 900 to 1000 hPa, and a sigma layer in hundredths
+/// (108) and in high precision (128) over the same values.
+#[cfg(feature = "grib1")]
+#[test]
+fn two_level_types_that_read_alike_are_told_apart() {
+    let s = Session::open(
+        [
+            grib1_at(100, 500),
+            grib1_at(210, 50_000),
+            // 90 to 100 kPa; 90 kPa above 1100 hPa minus 100; 1100 hPa
+            // minus 200 and minus 100: each 900 to 1000 hPa.
+            grib1_at(101, (90 << 8) | 100),
+            grib1_at(141, (90 << 8) | 100),
+            grib1_at(121, (200 << 8) | 100),
+            grib1_at(108, (95 << 8) | 100),
+            grib1_at(128, (150 << 8) | 100),
+            grib1_at(100, 850),
+        ]
+        .concat(),
+    )
+    .expect("opens");
+    let cases = [
+        (0, 1, "500 hPa, Isobaric level", "500 hPa, Isobaric surface"),
+        (
+            2,
+            3,
+            "900 hPa to 1000 hPa, Layer between two isobaric levels",
+            "900 hPa to 1000 hPa, Layer between two isobaric surfaces (mixed precision)",
+        ),
+        (
+            4,
+            3,
+            "900 hPa to 1000 hPa, Layer between two isobaric surfaces (high precision)",
+            "900 hPa to 1000 hPa, Layer between two isobaric surfaces (mixed precision)",
+        ),
+        (
+            5,
+            6,
+            "0.95–1 σ, Layer between two sigma levels",
+            "0.95–1 σ, Layer between two sigma levels (high precision)",
+        ),
+        // Labels that already differ are left as they are.
+        (0, 7, "500 hPa", P850),
+    ];
+    for (u, v, lu, lv) in cases {
+        assert_eq!(mismatch(&s, u, v), (pair(lu, lv), None), "{u} {v}");
+    }
+}

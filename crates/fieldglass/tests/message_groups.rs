@@ -2105,10 +2105,12 @@ fn a_grib1_layer_counted_down_runs_from_the_lowest_value() {
         labels(&groups[0], GroupDimensionKind::Level),
         ["300–375 K isentropic", "375–425 K isentropic"]
     );
-    let groups = grouped(file(&[at(128, 100, 50), at(128, 200, 100)]));
+    // σ 0.9 to 1 and 0.85 to 0.9: the raw octets would put 0.9 to 1
+    // first.
+    let groups = grouped(file(&[at(128, 200, 100), at(128, 250, 200)]));
     assert_eq!(groups.len(), 1, "{groups:?}");
     let names = labels(&groups[0], GroupDimensionKind::Level);
-    assert_eq!(names, ["0.9–1 σ", "1–1.05 σ"]);
+    assert_eq!(names, ["0.85–0.9 σ", "0.9–1 σ"]);
     // A layer counted up runs the same way it did: 106 in hm.
     let groups = grouped(file(&[at(106, 30, 0), at(106, 10, 0)]));
     let names = labels(&groups[0], GroupDimensionKind::Level);
@@ -2474,6 +2476,10 @@ fn a_level_whose_name_ends_in_a_unit_reads_compactly() {
             "0.03 Ocean level defined by water density (rho) difference from near-surface to level (m)",
         ),
         ((105, 0, 30), None, "30 Hybrid level"),
+        // A sigma level, whose unit Table 4.5 gives as the "sigma" value,
+        // reads in σ as GRIB1's 107 does, and a layer of two as one range.
+        ((104, 3, 995), None, "0.995 σ"),
+        ((104, 2, 95), Some((104, 0, 1)), "0.95–1 σ"),
     ];
     for &(first, second, want) in cases {
         assert_eq!(level(at(first, second)), want, "{first:?} {second:?}");
@@ -2648,8 +2654,8 @@ fn a_grib1_level_with_a_unit_reads_compactly() {
         (107, 9_950, "0.995 σ"),
         (107, 10_000, "1 σ"),
         (108, (95 << 8) | 100, "0.95–1 σ"),
-        // 1.1 minus each octet in thousandths.
-        (128, (100 << 8) | 200, "1–0.9 σ"),
+        // 1.1 minus each octet in thousandths: σ 0.9 to 1.
+        (128, (200 << 8) | 100, "0.9–1 σ"),
         (125, 150, "150 cm above ground"),
     ] {
         assert_eq!(label(kind, value), want, "{kind} {value:#x}");
@@ -2745,9 +2751,9 @@ fn a_grib1_scaled_display_level_has_no_trailing_zeros() {
             GRIB1_BASE,
             ECMWF,
             128,
-            (100 << 8) | 200,
-            "1.000 – 0.900",
-            "1 – 0.9",
+            (200 << 8) | 100,
+            "0.900 – 1.000",
+            "0.9 – 1",
         ),
         (NCEP_MEMBERS, 7, 235, 260, "26.0", "26"),
         // Whole numbers are unchanged.

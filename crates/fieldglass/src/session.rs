@@ -7521,8 +7521,8 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 /// isentropic`, `263 K isotherm`, `2 PVU`, `10 m below sea level`, and in
 /// GRIB2 `1500 m cumulonimbus base` (Code Table 4.5 types 11, 12, 26 and
 /// 27 alike), `50 m mixed layer depth` and `700000000 m from the center of
-/// the Sun`, and in GRIB1 `150 cm above ground` (type 125), `0.995 σ`
-/// (107) and NCEP's `26 °C ocean isotherm` (235). A GRIB2 mixed-layer
+/// the Sun` and `0.995 σ` (104), and in GRIB1 `150 cm above ground` (type
+/// 125), `0.995 σ` (107) and NCEP's `26 °C ocean isotherm` (235). A GRIB2 mixed-layer
 /// parcel's departure level, a level at a threshold and an ocean level at a
 /// difference from the near-surface value put the value in the sentence:
 /// `Departure level of a 90 hPa mixed-layer parcel`, `Lowest level where
@@ -7958,7 +7958,7 @@ fn surface_label((kind, value): Surface) -> String {
 /// that read as `850 hPa` does (#2309, #2427, #2475): pressure in
 /// hectopascals (100 and 108, stated in Pa), a height, depth or radius in
 /// meters (a cloud base or top, 11, 12, 26 and 27, and a mixed layer depth,
-/// 117, among them), a temperature in kelvin, and potential vorticity in
+/// 117, among them), a sigma level in σ (104), a temperature in kelvin, and potential vorticity in
 /// PVU (109, stated in K m² kg⁻¹ s⁻¹, of which a PVU is 10⁻⁶). `None` for
 /// every other type.
 #[cfg(feature = "grib2")]
@@ -7974,6 +7974,9 @@ fn grib2_unit_words(kind: u8) -> Option<(i32, &'static str)> {
         20 => (0, "K isotherm"),
         100 => (2, "hPa"),
         102 => (0, "m above sea level"),
+        // Table 4.5 gives its unit as the "sigma" value: `0.995 σ`, as
+        // GRIB1's type 107 reads.
+        104 => (0, "σ"),
         103 => (0, "m above ground"),
         106 => (0, "m below ground"),
         107 => (0, "K isentropic"),
@@ -8003,10 +8006,38 @@ fn grib2_range_unit(kind: u8) -> Option<(i32, &'static str)> {
 /// [`VectorMismatch::level`] for two messages: their labels when their level
 /// codes differ. Not when either states no level to compare. The two are
 /// always one edition, since a file holds one, so their codes compare.
+///
+/// Two levels of different types can read the same: a GRIB1 isobaric level
+/// (100) at 500 hPa and an isobaric surface in pascals (210) at 50000 Pa
+/// both read `500 hPa`, and a layer between two isobaric levels (101) reads
+/// as one in mixed precision (141) does (#2475). Then each label names its
+/// level type after it, `500 hPa, Isobaric level` beside `500 hPa,
+/// Isobaric surface`, so the note says what differs.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn message_level_mismatch(u: &MessageInfo, v: &MessageInfo) -> Option<[String; 2]> {
     let (cu, cv) = (LevelCodes::of(u)?, LevelCodes::of(v)?);
-    (cu != cv).then(|| [level_label(u, &cu), level_label(v, &cv)])
+    if cu == cv {
+        return None;
+    }
+    let labels = [level_label(u, &cu), level_label(v, &cv)];
+    if labels[0] != labels[1] {
+        return Some(labels);
+    }
+    let named = |label: &str, info: &MessageInfo| match info.display_level_type.as_deref() {
+        Some(kind) => format!("{label}, {}", unitless_level_type(kind)),
+        None => label.to_string(),
+    };
+    Some([named(&labels[0], u), named(&labels[1], v)])
+}
+
+/// A level type's name without the `(<unit>) ` GRIB1's
+/// `fieldglass_grib1::level_type_str` puts before it, which the label it
+/// follows already states: `(hPa) Isobaric level` is `Isobaric level`.
+#[cfg(any(feature = "grib1", feature = "grib2"))]
+fn unitless_level_type(kind: &str) -> &str {
+    kind.strip_prefix('(')
+        .and_then(|rest| rest.split_once(") "))
+        .map_or(kind, |(_, name)| name)
 }
 
 /// [`VectorMismatch::time`] for two messages: their reference time and
