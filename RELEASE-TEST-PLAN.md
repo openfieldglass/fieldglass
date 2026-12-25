@@ -2688,7 +2688,7 @@ reads only the first.
   `crates/fieldglass/tests/damaged_dataset_header.rs` opens each rewritten
   file through `Session::open`: eight kinds of damage to `v`'s dataspace or
   datatype leave `v` out with the reason, a damaged scale `y` leaves `v` on
-  anonymous axes with the damaged-list note, and four kinds of damage to an
+  anonymous axes with a note naming `y` as left out (#2412), and four kinds of damage to an
   attribute's message, datatype or value name it in `v`'s note.
 
 - **#2399, an HDF5 dataspace or numeric datatype the format rules out is
@@ -2702,6 +2702,20 @@ reads only the first.
   integer leaves `c` out, and a float attribute with its sign bit outside
   the element is named in `v`'s note. `a_valid_float_layout_or_extent_is_not_called_damaged`
   checks that a valid float Fieldglass doesn't read is still declined.
+
+- **#2412, a NetCDF-4 variable whose dataspace disagrees with its dimensions
+  is listed on its own extents, never dropped.** No sample has one; each case
+  is built by rewriting bytes of `hdf5_no_userblock_earliest.h5`. What the
+  editor shows is what `Session` returns.
+  `crates/fieldglass/tests/dataspace_rank_and_dimensions.rs` opens each
+  rewritten file through `Session::open`: `v` or `c` with a lower rank is
+  among the arrays no map is drawn from, a scalar scale leaves `v` on
+  anonymous axes of 4 x 5 with the damaged-list note, a scale of another
+  fixed length does so with a note giving both lengths, a 5 x 5 scale is a
+  dimension of 5, and a sweep of every rank in every dataspace names each
+  dataset exactly once. `netcdf4_multidim_coordinate.nc` checks that
+  netCDF-C's coordinates of two dimensions stay dimensions. The note naming a dimension left out for damage is
+  checked in `damaged_dataset_header.rs` and `damaged_dimension_list.rs`.
 
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension
@@ -3421,6 +3435,15 @@ reads only the first.
   message. `an_ignored_tag_cites_the_rule_of_its_fault` and
   `a_dropped_repair_is_counted_on_a_repair_not_on_the_chain_end` there cover
   the rule of an ignored tag and the count of a capped list.
+
+- **#2443, a classic NetCDF variable past the end of the file is placed at
+  its header field.** Open `numrecs_huge_cdf1.nc` from
+  `crates/fieldglass-netcdf/tests/fixtures/` in the extension and draw `v`.
+  The error reads "numrecs says 60000000 records, and the 248-byte file
+  holds 2 of this variable's records" and ends `(at variable "v", byte 4)`.
+  `crates/fieldglass/tests/classic_data_past_the_end.rs`, through `Session`,
+  and `crates/fieldglass-netcdf/tests/classic_data_past_the_end.rs`, through
+  the whole decode and the fetch plans, assert each location and message.
 
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of

@@ -275,14 +275,16 @@ fn a_valid_float_layout_or_extent_is_not_called_damaged() {
     assert_eq!(dims_of(&session, "v"), owned(&[("y", 4), ("x", 5)]));
 }
 
-/// The note on `v` when a dimension it names was left out for damage: the
-/// note of a damaged `DIMENSION_LIST` (#1695).
-const DAMAGED_LIST_NOTE: &str = "attribute \"DIMENSION_LIST\" not read: the file's record of \
-    the variable's dimensions is damaged, so its axes are unnamed.";
+/// The note on `v` when `y`, a dimension it names, was left out for damage.
+/// `v`'s `DIMENSION_LIST` is intact, so the note names `y` rather than
+/// calling the list damaged (#2412). Before, it was the note of a damaged
+/// list (#1695).
+const LEFT_OUT_Y_NOTE: &str = "attribute \"DIMENSION_LIST\" not read: its dimension \"y\" is \
+    left out, so its axes are unnamed.";
 
 /// A dimension scale whose header is damaged is left out, and so is its
 /// dimension. The variable that names it keeps its values on anonymous
-/// axes, with the note of a damaged `DIMENSION_LIST`, as h5py opens `v` and
+/// axes, with a note naming the dimension left out, as h5py opens `v` and
 /// refuses `y`.
 #[test]
 fn a_dimension_scale_whose_header_is_damaged_leaves_its_variable_on_anonymous_axes() {
@@ -302,11 +304,62 @@ fn a_dimension_scale_whose_header_is_damaged_leaves_its_variable_on_anonymous_ax
         .into_iter()
         .find(|v| v.name == "v")
         .expect("v is listed");
-    assert_eq!(v.attributes_not_read.as_deref(), Some(DAMAGED_LIST_NOTE));
+    assert_eq!(v.attributes_not_read.as_deref(), Some(LEFT_OUT_Y_NOTE));
     assert_eq!(v.units.as_deref(), Some("K"));
     assert_eq!(
         dims_of(&session, "v"),
         owned(&[("phony_dim_2", 4), ("phony_dim_3", 5)])
+    );
+}
+
+/// `x`'s dataspace rank byte. Rank 3 runs its dimensions past the message,
+/// so `x` is left out for damage, as h5py refuses it.
+const X_RANK: usize = 6281;
+
+/// The note on `v` names the dimension left out, the first in axis order
+/// when two are, and a list damaged on another axis is still called damaged
+/// (#2412), whichever axis comes first (#2291).
+#[test]
+fn the_note_names_the_first_dimension_left_out_unless_the_list_is_damaged() {
+    let note = |file: Vec<u8>| {
+        let session = Session::open(file).expect("it opens");
+        let v = session
+            .variables()
+            .into_iter()
+            .find(|v| v.name == "v")
+            .expect("v is listed");
+        assert_eq!(
+            dims_of(&session, "v"),
+            owned(&[("phony_dim_2", 4), ("phony_dim_3", 5)])
+        );
+        v.attributes_not_read
+    };
+    let x_left_out = (X_RANK, &[1u8][..], &[3u8][..]);
+    let y_left_out = (Y_DATATYPE, &[0x11u8][..], &[0x1cu8][..]);
+    assert_eq!(
+        note(patched(&[x_left_out])).as_deref(),
+        Some(
+            "attribute \"DIMENSION_LIST\" not read: its dimension \"x\" is left out, so its \
+             axes are unnamed."
+        )
+    );
+    assert_eq!(
+        note(patched(&[x_left_out, y_left_out])).as_deref(),
+        Some(LEFT_OUT_Y_NOTE)
+    );
+    // `v`'s second heap ID names object 1, and `x`'s object is renumbered 1,
+    // so two objects carry the index the second axis names: damage to the
+    // list, after the axis whose dimension is left out.
+    let repeated_index = [
+        (2200, &2u16.to_le_bytes()[..], &1u16.to_le_bytes()[..]),
+        (1792 + 12, &2u32.to_le_bytes()[..], &1u32.to_le_bytes()[..]),
+    ];
+    assert_eq!(
+        note(patched(&[y_left_out, repeated_index[0], repeated_index[1]])).as_deref(),
+        Some(
+            "attribute \"DIMENSION_LIST\" not read: the file's record of the variable's \
+             dimensions is damaged, so its axes are unnamed."
+        )
     );
 }
 
