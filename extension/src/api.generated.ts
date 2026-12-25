@@ -1210,7 +1210,10 @@ export interface ErrorLocation {
    * of its record, and else of `numrecs` (byte 4), a later record being
    * the one the file lacks (#2443), though no byte when its shape gives
    * more bytes than any file can hold; on one refused because its `begin`
-   * lies inside the header (#2447), the first byte of that `begin` field;
+   * lies inside the header (#2447), or because its `begin` puts a record
+   * variable's data before the end of the fixed variables' data, before
+   * the records or past the end of its record, or a fixed variable's
+   * among the records (#2453), the first byte of that `begin` field;
    * else the first byte of the message the error is in, when the reader
    * knows one (a TIFF's IFD counts as a message; an error in its header
    * is in none, at byte 0, or at the first-IFD offset, byte 4 or in BigTIFF
