@@ -157,7 +157,8 @@ impl VarView {
 /// the whole-file failure only: a single dataset whose *datatype* is outside
 /// the subset no longer costs the view, and lands in
 /// [`DatasetView::unsupported`] instead (#550), as does one whose dataspace or
-/// datatype message is damaged (#2331).
+/// datatype message is damaged (#2331), or whose header, attribute storage
+/// or data layout is (#2403).
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DatasetView {
@@ -172,8 +173,8 @@ pub struct DatasetView {
     /// `fieldglass_core::cf::resolvers` reads.
     pub global_attrs: Vec<Attribute>,
     /// The datasets left out of `vars` because their datatype is outside the
-    /// decoded subset, or their dataspace or datatype message is damaged
-    /// (#2331), and why (#550). Always empty for a classic backing,
+    /// decoded subset, or their own metadata is damaged (#2331, #2403), and
+    /// why (#550). Always empty for a classic backing,
     /// which has no such types. A host that lists variables should say these
     /// exist: everything else in the view is complete but for the
     /// attributes [`crate::AttributesNotRead`] names, which leave their

@@ -24,7 +24,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use fieldglass_core::array::ArrayError;
+use fieldglass_core::array::{ArrayError, LeftOutCause};
 use fieldglass_core::testing::Recording;
 use fieldglass_netcdf::{FieldglassError, NetcdfReader};
 
@@ -140,13 +140,6 @@ fn reads_of(source: &Recording<&[u8]>, len: u64) -> usize {
     source.reads().iter().filter(|r| r.len >= len).count()
 }
 
-/// A block named by two objects is refused as corrupt: libhdf5 refuses it too.
-fn refused_as_corrupt(result: Result<impl std::fmt::Debug, FieldglassError>, what: &str) {
-    let err = result.expect_err("a block named by two objects is refused");
-    assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err:?}");
-    assert!(err.to_string().contains(what), "{err}");
-}
-
 /// A store two objects share is refused by policy: libhdf5 reads it, so the
 /// file is valid and the class says so (#987).
 fn refused_by_policy(result: Result<impl std::fmt::Debug, FieldglassError>, store: &str) {
@@ -158,21 +151,67 @@ fn refused_by_policy(result: Result<impl std::fmt::Debug, FieldglassError>, stor
     assert!(err.to_string().contains("The file itself is fine"), "{err}");
 }
 
+/// 256 headers continuing into one chunk: the first header is listed, and
+/// each other one is left out as damaged, the chunk refused before it reads
+/// it (#2403). libhdf5 2.0.0 opens the first dataset and refuses the second
+/// the same way ("incorrect number of chunks after deserializing object
+/// header chunk").
 #[test]
-fn headers_continuing_into_one_chunk_are_refused() {
+fn headers_continuing_into_one_chunk_leave_all_but_the_first_out() {
     let reader = open(CONTINUATION);
     let source = reader.source();
-    let (peak, listed) = peak_while(|| list(&reader));
-    refused_as_corrupt(listed, "object-header chunk");
-    // The first header reads the chunk; the second reads it before the
-    // listing sees that it is the first one's. It was read 256 times.
-    assert!(
-        reads_of(source, 256 << 10) <= 2,
-        "{:?}",
-        source.reads().len()
-    );
-    // Before: 64 MiB of copies held in the header memo.
+    let (peak, resolved) = peak_while(|| reader.hdf5_metadata());
+    let meta = resolved.expect("the first header is listed");
+    assert_eq!(meta.variables.len(), 1, "{:?}", meta.variables);
+    assert_eq!(meta.unsupported.len(), 255);
+    for left_out in &meta.unsupported {
+        assert_eq!(left_out.cause, LeftOutCause::UnreadableMetadata);
+        assert!(
+            left_out
+                .reason
+                .starts_with("the object's header is damaged")
+                && left_out.reason.contains("object-header chunk at ")
+                && left_out.reason.contains("overlaps one already read"),
+            "{}",
+            left_out.reason
+        );
+    }
+    // The first header reads the chunk, and no other does. Before #921 it
+    // was read 256 times; from #921 to #2403, twice, as the second header
+    // read it before the listing refused it.
+    assert_eq!(reads_of(source, 256 << 10), 1, "{:?}", source.reads().len());
+    // Before #921: 64 MiB of copies held in the header memo.
     assert!(peak < 4 * MB, "peak {peak}");
+}
+
+/// The same 256 headers, with the chunk they share damaged: its last NIL
+/// message's size runs one byte past it. No header reads, so none claims the
+/// chunk, and each would read it again. What the headers that fail read is
+/// counted, and the listing is refused once it passes 64 MiB (#2403), so the
+/// chunk is read a bounded number of times rather than once per name.
+#[test]
+fn damaged_headers_reading_one_chunk_are_refused_past_a_cap() {
+    let mut file = CONTINUATION.to_vec();
+    // The chunk is the file's last 256 KiB: four NIL messages of 65,536
+    // bytes, each an 8-byte message header and 65,528 bytes of data.
+    let last = file.len() - 65_536;
+    assert_eq!(
+        &file[last..last + 4],
+        &[0, 0, 0xf8, 0xff],
+        "the last NIL message"
+    );
+    file[last + 2..last + 4].copy_from_slice(&65_529u16.to_le_bytes());
+    let file: &'static [u8] = Box::leak(file.into_boxed_slice());
+    let reader = open(file);
+    let source = reader.source();
+    let err = reader.hdf5_metadata().expect_err("the listing is refused");
+    assert!(
+        err.to_string()
+            .contains("the object headers that could not be read came to more than 64 MiB"),
+        "{err}"
+    );
+    let reads = reads_of(source, 256 << 10);
+    assert!((250..=256).contains(&reads), "{reads} reads of the chunk");
 }
 
 #[test]
@@ -218,15 +257,21 @@ fn groups_sharing_one_dense_link_store_are_refused() {
 /// tree is type 1, which no attribute index is, so the second read refuses
 /// its type. Before, the second claim repeated the first under one label for
 /// every B-tree, and the file was reported as two objects sharing a store.
+///
+/// That is damage to the one dataset's attribute storage, so it is left out
+/// and the rest of the file is listed (#2403).
 #[test]
 fn a_btree_named_in_two_roles_is_corrupt_not_shared() {
     let reader = NetcdfReader::from_bytes(TWO_ROLES.to_vec()).unwrap();
-    let err = reader.hdf5_metadata().expect_err("one tree in two roles");
-    assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err:?}");
-    assert!(
-        err.to_string()
-            .contains("B-tree v2 type 1 is not one the format uses for attributes (8 or 9)"),
-        "{err}"
+    let meta = reader.hdf5_metadata().expect("the file is listed");
+    assert_eq!(meta.unsupported.len(), 1, "{:?}", meta.unsupported);
+    let v = &meta.unsupported[0];
+    assert_eq!(v.name, "v");
+    assert_eq!(v.cause, LeftOutCause::UnreadableMetadata);
+    assert_eq!(
+        v.reason,
+        "parse error: the dataset's attribute storage is damaged: B-tree v2 type 1 is not one \
+         the format uses for attributes (8 or 9)"
     );
 }
 

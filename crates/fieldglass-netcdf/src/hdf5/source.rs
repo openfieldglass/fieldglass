@@ -385,6 +385,44 @@ impl ClaimedRanges {
         self.claim_as(start, len, what, Some((what, store)))
     }
 
+    /// Refuse `len` bytes at `start` for `what`, as [`claim`](Self::claim)
+    /// would, without claiming them: for a block about to be read whose
+    /// claim waits until the structure it belongs to has been read whole
+    /// (#2403).
+    pub(crate) fn check(&self, start: u64, len: u64, what: &str) -> Result<(), FieldglassError> {
+        let end = Self::end_of(start, len, what)?;
+        if self.overlaps(start, end) {
+            return Err(Self::overlap(start, what));
+        }
+        Ok(())
+    }
+
+    /// The exclusive end of `len` bytes at `start`; an empty range is its one
+    /// address.
+    fn end_of(start: u64, len: u64, what: &str) -> Result<u64, FieldglassError> {
+        start.checked_add(len.max(1)).ok_or_else(|| {
+            FieldglassError::Parse(format!("{what} at {start} runs past the address space"))
+        })
+    }
+
+    /// Whether `start..end` overlaps a range already claimed.
+    fn overlaps(&self, start: u64, end: u64) -> bool {
+        let before = self.ranges.range(..=start).next_back();
+        let after = self.ranges.range(start..).next();
+        self.inline[..self.held]
+            .iter()
+            .any(|&(s, e, _)| s < end && start < e)
+            || before.is_some_and(|(_, &(e, _))| e > start)
+            || after.is_some_and(|(&s, _)| s < end)
+    }
+
+    /// The refusal of a block at `start` that overlaps one already read.
+    fn overlap(start: u64, what: &str) -> FieldglassError {
+        FieldglassError::Parse(format!(
+            "{what} at {start} overlaps one already read; each is read once"
+        ))
+    }
+
     fn claim_as(
         &mut self,
         start: u64,
@@ -392,17 +430,8 @@ impl ClaimedRanges {
         what: &str,
         store: Option<(&'static str, &'static str)>,
     ) -> Result<(), FieldglassError> {
-        let end = start.checked_add(len.max(1)).ok_or_else(|| {
-            FieldglassError::Parse(format!("{what} at {start} runs past the address space"))
-        })?;
-        let before = self.ranges.range(..=start).next_back();
-        let after = self.ranges.range(start..).next();
-        let overlaps = self.inline[..self.held]
-            .iter()
-            .any(|&(s, e, _)| s < end && start < e)
-            || before.is_some_and(|(_, &(e, _))| e > start)
-            || after.is_some_and(|(&s, _)| s < end);
-        if overlaps {
+        let end = Self::end_of(start, len, what)?;
+        if self.overlaps(start, end) {
             // The same block, claimed again as a store.
             if let Some((kind, store)) = store
                 && self.is_store(start, end, kind)
@@ -411,9 +440,7 @@ impl ClaimedRanges {
                     what: store,
                 }));
             }
-            return Err(FieldglassError::Parse(format!(
-                "{what} at {start} overlaps one already read; each is read once"
-            )));
+            return Err(Self::overlap(start, what));
         }
         let kind = store.map(|(kind, _)| kind);
         if self.held < CLAIMS_INLINE {

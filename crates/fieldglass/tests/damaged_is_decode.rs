@@ -326,6 +326,15 @@ fn hdf5_with_layout_version(version: u8) -> Vec<u8> {
 fn an_hdf5_layout_version_follows_the_specification() {
     let outcome = |version: u8| match Session::open(hdf5_with_layout_version(version)) {
         Err(e) => Some(e.code()),
+        // A layout that does not parse leaves its dataset out when the file
+        // is listed, as libhdf5 refuses to open it (#2403).
+        Ok(s)
+            if s.left_out()
+                .iter()
+                .any(|l| l.cause == LeftOutCause::UnreadableMetadata) =>
+        {
+            Some("decode")
+        }
         Ok(s) => s
             .variables()
             .iter()

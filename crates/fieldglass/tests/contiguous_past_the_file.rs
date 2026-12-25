@@ -3,8 +3,9 @@
 //!
 //! `hdf5_phony_dims.h5` (provenance in the NetCDF fixtures' `NOTICE.md`) holds
 //! `c_4x6`, a contiguous 4 × 6 float32. The test rewrites its dataspace to
-//! 8,192 × 8,191, just under the 64 Mi-value field cap, and re-checksums the
-//! version-2 object header that holds it. The file is still a few KB, so the
+//! 8,192 × 8,191, just under the 64 Mi-value field cap, with the storage
+//! size its layout states to match, and re-checksums the version-2 object
+//! header that holds it. The file is still a few KB, so the
 //! data cannot be there. The reader used to build the region's run list and
 //! a 256 MiB fill buffer before its first read found that out; it now checks
 //! the region's end against the file first.
@@ -198,6 +199,17 @@ fn declares_more_than_it_holds() -> Vec<u8> {
     size[..width].copy_from_slice(&file[pos..pos + width]);
     let end = pos + width + u64::from_le_bytes(size) as usize;
     assert!(end > at, "the dataspace is in chunk 0");
+    // Its contiguous layout states the storage for the values it declares,
+    // so the layout holds the dataset (#2403) and only the file's end is
+    // short of it: a version-2 message of type 8, then a version-3
+    // contiguous layout, its address, and its size, 4 × 6 float32s.
+    let layout: Vec<usize> = (header..end - 22)
+        .filter(|&i| file[i] == 0x08 && file[i + 4..i + 6] == [3, 1])
+        .filter(|&i| file[i + 14..i + 22] == 96u64.to_le_bytes())
+        .collect();
+    assert_eq!(layout.len(), 1, "c_4x6's contiguous layout");
+    let stated = 8192u64 * 8191 * 4;
+    file[layout[0] + 14..layout[0] + 22].copy_from_slice(&stated.to_le_bytes());
     let stored = u32::from_le_bytes(file[end..end + 4].try_into().unwrap());
     assert_eq!(
         lookup3(&PHONY_DIMS[header..end]),

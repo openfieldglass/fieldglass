@@ -1,0 +1,496 @@
+//! A NetCDF-4 / HDF5 object whose header framing, links, attribute storage
+//! or data layout is damaged is left out, by its path, as
+//! `unreadable_metadata` with a reason naming the damage, and the rest of the
+//! file opens (#2403, owner decision of 2026-12-24). Damage to the root group
+//! still fails the file.
+//!
+//! Each file is a committed fixture with a few bytes patched here, and a
+//! version-2 header chunk re-checksummed where the patch is not meant to be a
+//! checksum failure. The fixtures' provenance is in the NetCDF fixtures'
+//! `NOTICE.md`. The oracle is libhdf5 2.0.0 through h5py 3.16.0 on the same
+//! bytes, run under a 4 GB memory cap: it refuses to open each damaged object
+//! named below and opens every other one, except where a test says
+//! otherwise. Before #2403 every case here but the layout ones failed the
+//! whole file, and the layout ones were listed and refused only on read, or
+//! read past their storage.
+
+use fieldglass::netcdf::NetcdfReader;
+use fieldglass::{DecodeOptions, FieldglassError, LeftOutCause, Selection, Session};
+
+const EARLIEST: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_no_userblock_earliest.h5");
+const LATEST: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_no_userblock_latest.h5");
+const GROUPED: &[u8] = include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_grouped.nc");
+const DENSE: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_hard_linked_dense_attributes.h5");
+const LAYOUTS: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_group_layouts.nc");
+
+/// The reason's opening for an object whose header does not read.
+const OBJECT: &str = "the object's header is damaged, so whether it is a dataset or a group is \
+    not known, and if it is a group, nothing in it is listed: parse error: ";
+
+/// `base` with each `(at, old, new)` applied, `old` checked first so a
+/// changed fixture fails here rather than patching the wrong bytes. Each
+/// `(start, end)` in `rechecksum` is a version-2 header chunk whose
+/// checksum, stored at `end`, is recomputed after the patch.
+fn patched(base: &[u8], edits: &[(usize, &[u8], &[u8])], rechecksum: &[(usize, usize)]) -> Vec<u8> {
+    let mut file = base.to_vec();
+    for &(start, end) in rechecksum {
+        let stored = u32::from_le_bytes(file[end..end + 4].try_into().unwrap());
+        assert_eq!(lookup3(&file[start..end]), stored, "the chunk at {start}");
+    }
+    for &(at, old, new) in edits {
+        assert_eq!(&file[at..at + old.len()], old, "the bytes at {at}");
+        file[at..at + new.len()].copy_from_slice(new);
+    }
+    for &(start, end) in rechecksum {
+        let sum = lookup3(&file[start..end]);
+        file[end..end + 4].copy_from_slice(&sum.to_le_bytes());
+    }
+    file
+}
+
+/// The listed variables and the arrays no map is drawn from, by name, sorted.
+fn listed(session: &Session) -> Vec<String> {
+    let mut names: Vec<String> = session.variables().into_iter().map(|v| v.name).collect();
+    names.extend(session.undrawable().into_iter().map(|a| a.name));
+    names.sort();
+    names
+}
+
+/// The one left-out entry: its name, cause and reason.
+fn left_out_one(session: &Session) -> (String, LeftOutCause, String) {
+    let left_out = session.left_out();
+    assert_eq!(left_out.len(), 1, "{left_out:?}");
+    let l = left_out.into_iter().next().unwrap();
+    (l.name, l.cause, l.reason)
+}
+
+/// `name`'s values, as a whole-field decode gives them.
+fn values(session: &Session, name: &str) -> String {
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == name)
+        .unwrap_or_else(|| panic!("{name} is listed"));
+    let field = session
+        .decode_slice(v.index, 0, 1, &Selection::new(), &DecodeOptions::default())
+        .expect("decodes");
+    format!("{:?}", field.values)
+}
+
+/// Header framing damage to `v` or `y` in the version-1 fixture: a header
+/// version of 0, a message that overruns its chunk, and a continuation past
+/// the end of the file. h5py refuses each with "bad object header version
+/// number", "message not aligned" and "addr overflow".
+#[test]
+fn a_version_1_header_that_does_not_read_leaves_its_object_out() {
+    let whole = Session::open(EARLIEST.to_vec()).expect("the whole file opens");
+    for (what, file, name, reason) in [
+        (
+            "version 0",
+            patched(EARLIEST, &[(800, &[1], &[0])], &[]),
+            "v",
+            "no recognizable object header at offset 800 (expected v1 prefix or OHDR)",
+        ),
+        (
+            "a message overrunning its chunk",
+            patched(EARLIEST, &[(818, &[40], &[0xff])], &[]),
+            "v",
+            "v1 header message data (255 bytes) overruns its chunk",
+        ),
+        (
+            "a continuation past the end",
+            patched(
+                EARLIEST,
+                &[(872, &1672u64.to_le_bytes(), &(1u64 << 40).to_le_bytes())],
+                &[],
+            ),
+            "v",
+            "object-header continuation chunk runs past end of file",
+        ),
+        (
+            "a dimension scale's version 0",
+            patched(EARLIEST, &[(1400, &[1], &[0])], &[]),
+            "y",
+            "no recognizable object header at offset 1400 (expected v1 prefix or OHDR)",
+        ),
+    ] {
+        let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let (left, cause, why) = left_out_one(&session);
+        assert_eq!(left, name, "{what}");
+        assert_eq!(cause, LeftOutCause::UnreadableMetadata, "{what}");
+        assert_eq!(why, format!("{OBJECT}{reason}"), "{what}");
+        let mut expected: Vec<String> = listed(&whole).into_iter().filter(|n| n != name).collect();
+        expected.sort();
+        assert_eq!(listed(&session), expected, "{what}");
+        // The datasets after the one left out keep their slots: `c`'s values
+        // are its own.
+        assert_eq!(values(&session, "c"), values(&whole, "c"), "{what}");
+    }
+}
+
+/// The reader refuses a per-variable call on the slot of an object left
+/// out, with the header's error, and the slots of the others are unchanged.
+#[test]
+fn the_slot_of_an_object_left_out_is_refused_and_the_others_keep_theirs() {
+    let whole = NetcdfReader::from_bytes(EARLIEST.to_vec()).expect("opens");
+    let damaged =
+        NetcdfReader::from_bytes(patched(EARLIEST, &[(800, &[1], &[0])], &[])).expect("opens");
+    let mut refused = Vec::new();
+    for i in 0.. {
+        match (whole.variable_shape(i), damaged.variable_shape(i)) {
+            (Err(FieldglassError::OutOfRange { .. }), Err(FieldglassError::OutOfRange { .. })) => {
+                break;
+            }
+            (Ok(shape), Ok(same)) => assert_eq!(shape, same, "slot {i}"),
+            (Ok(shape), Err(e)) => refused.push((i, shape, e.to_string())),
+            other => panic!("slot {i}: {other:?}"),
+        }
+    }
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(refused[0].1, [4, 5], "v's slot");
+    assert!(
+        refused[0]
+            .2
+            .contains("no recognizable object header at offset 800"),
+        "{}",
+        refused[0].2
+    );
+}
+
+/// Header framing damage to `v` in the version-2 fixture: its signature, a
+/// version above the newest, its checksum, and its continuation chunk's
+/// signature. A version above the newest may come from a newer edition, so
+/// that one is left out as unsupported. h5py refuses each ("bad object
+/// header version number", "incorrect metadata checksum", "wrong object
+/// header chunk signature").
+#[test]
+fn a_version_2_header_that_does_not_read_leaves_its_object_out() {
+    for (what, file, cause, reason) in [
+        (
+            "its signature",
+            patched(LATEST, &[(179, b"O", b"N")], &[]),
+            LeftOutCause::UnreadableMetadata,
+            format!(
+                "{OBJECT}no recognizable object header at offset 179 (expected v1 prefix or OHDR)"
+            ),
+        ),
+        (
+            "its checksum",
+            patched(LATEST, &[(187, &[LATEST[187]], &[LATEST[187] ^ 1])], &[]),
+            LeftOutCause::UnreadableMetadata,
+            format!("{OBJECT}object-header chunk checksum mismatch"),
+        ),
+        (
+            "its continuation's signature",
+            patched(LATEST, &[(715, b"O", b"N")], &[(715, 815)]),
+            LeftOutCause::UnreadableMetadata,
+            format!("{OBJECT}v2 continuation chunk missing OCHK signature"),
+        ),
+        (
+            "version 3",
+            patched(LATEST, &[(183, &[2], &[3])], &[(179, 443)]),
+            LeftOutCause::Unsupported,
+            "the object's header is in a form this build does not read, so whether it is a \
+             dataset or a group is not known, and if it is a group, nothing in it is listed: \
+             unsupported: HDF5 version 2 object header version 3 is above the highest this \
+             build knows (2)"
+                .to_string(),
+        ),
+    ] {
+        let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let (left, got, why) = left_out_one(&session);
+        assert_eq!((left.as_str(), got), ("v", cause), "{what}");
+        assert!(why.starts_with(&reason), "{what}: {why}");
+        assert!(listed(&session).contains(&"c".to_string()), "{what}");
+    }
+}
+
+/// A nested group whose header, or whose links, do not read is left out by
+/// its path, the reason says nothing in it is listed, and its parent's
+/// other members are listed. h5py refuses to open the group with the
+/// damaged header, and opens the other and refuses to iterate its links
+/// ("bad version number for message").
+#[test]
+fn a_nested_group_that_does_not_read_is_left_out_with_all_inside_it() {
+    let whole = Session::open(GROUPED.to_vec()).expect("the whole file opens");
+    assert!(
+        listed(&whole).contains(&"PRODUCT/SUPPORT_DATA/surface_altitude".to_string()),
+        "{:?}",
+        listed(&whole)
+    );
+    for (what, file, reason) in [
+        (
+            "its header",
+            patched(GROUPED, &[(10336, b"O", b"N")], &[]),
+            OBJECT.to_string(),
+        ),
+        (
+            "its links",
+            patched(GROUPED, &[(10397, &[1], &[0])], &[(10336, 10523)]),
+            "the group's links are damaged, so nothing in it is listed: parse error: HDF5 link \
+             message version 0"
+                .to_string(),
+        ),
+    ] {
+        let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let (left, cause, why) = left_out_one(&session);
+        assert_eq!(left, "PRODUCT/SUPPORT_DATA", "{what}");
+        assert_eq!(cause, LeftOutCause::UnreadableMetadata, "{what}");
+        assert!(why.starts_with(&reason), "{what}: {why}");
+        let expected: Vec<String> = listed(&whole)
+            .into_iter()
+            .filter(|n| !n.starts_with("PRODUCT/SUPPORT_DATA/"))
+            .collect();
+        assert_eq!(listed(&session), expected, "{what}");
+    }
+}
+
+/// Damage to the root group's header still fails the file, as it fails
+/// h5py's open.
+#[test]
+fn a_root_group_that_does_not_read_fails_the_file() {
+    let err = Session::open(patched(EARLIEST, &[(96, &[1], &[0])], &[]))
+        .expect_err("the root is damaged");
+    assert_eq!(err.code(), "decode", "{err:?}");
+}
+
+/// Damage to a dataset's dense attribute storage, its fractal heap or its
+/// attribute-name B-tree, leaves the dataset out under both of its names.
+/// h5py opens the dataset, reads its values and refuses its attributes;
+/// reading it without them was ruled out, as a lost `scale_factor` or
+/// `_FillValue` draws plausible wrong values.
+#[test]
+fn a_dataset_whose_dense_attribute_storage_is_damaged_is_left_out() {
+    for (what, file, damage) in [
+        (
+            "the fractal heap",
+            patched(DENSE, &[(585, b"F", b"X")], &[]),
+            "expected signature \"FRHP\", got \"XRHP\"",
+        ),
+        (
+            "the name B-tree",
+            patched(DENSE, &[(731, b"B", b"X")], &[]),
+            "expected signature \"BTHD\", got \"XTHD\"",
+        ),
+    ] {
+        let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let left_out = session.left_out();
+        let names: Vec<&str> = left_out.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["v", "w"], "{what}");
+        for l in &left_out {
+            assert_eq!(l.cause, LeftOutCause::UnreadableMetadata, "{what}");
+            assert_eq!(
+                l.reason,
+                format!("parse error: the dataset's attribute storage is damaged: {damage}"),
+                "{what}"
+            );
+        }
+    }
+}
+
+/// A data layout that does not hold the dataset it describes leaves the
+/// dataset out when the file is listed. Before, it was listed and refused
+/// only on read, or read past its storage.
+///
+/// * No layout message: h5py refuses to open the dataset ("message type not
+///   found").
+/// * `c`'s rank set to 1, against rank-2 chunks: h5py opens it and grows
+///   without bound reading it, killed at the 4 GB cap. Rank 0: h5py refuses
+///   to open it ("number of dimensions cannot be zero").
+/// * `c`'s chunk element size set to 4 for its 2-byte type: h5py refuses to
+///   open it ("stored datatype size in chunk layout does not match").
+/// * A compact dataset holding 3 of its 4 bytes: h5py refuses to open it
+///   ("bad value from dataset header - size of compact data").
+/// * `x`'s contiguous storage size set to 32 of its 40 bytes, or `x` made
+///   5 x 5 over its 40: h5py ignores the size and reads 5 values, or 25 of
+///   which 20 are the bytes that follow. The specification gives the field
+///   as the size allocated to store the raw data (4.0, IV.A.3.i), so
+///   Fieldglass reads no further, a divergence the fixtures' `NOTICE.md`
+///   records.
+/// * Missing its dataspace: h5py opens it as a dataset and refuses the read.
+///   Before, a header with a layout and no dataspace was taken for a named
+///   datatype and not listed at all.
+#[test]
+fn a_layout_that_does_not_hold_its_dataset_leaves_it_out() {
+    for (what, file, name, reason) in [
+        (
+            "no layout",
+            patched(EARLIEST, &[(912, &[8, 0], &[0, 0])], &[]),
+            "v",
+            "dataset has no data layout",
+        ),
+        (
+            "rank 1 over rank-2 chunks",
+            patched(EARLIEST, &[(6705, &[2], &[1])], &[]),
+            "c",
+            "chunk rank 2 disagrees with dataset rank 1",
+        ),
+        (
+            "rank 0 over rank-2 chunks",
+            patched(EARLIEST, &[(6705, &[2], &[0])], &[]),
+            "c",
+            "chunk rank 2 disagrees with dataset rank 0",
+        ),
+        (
+            "a chunk element of another size",
+            patched(
+                EARLIEST,
+                &[(6851, &2u32.to_le_bytes(), &4u32.to_le_bytes())],
+                &[],
+            ),
+            "c",
+            "chunk element size 4 disagrees with datatype size 2",
+        ),
+        (
+            "contiguous storage smaller than the dataset",
+            patched(
+                EARLIEST,
+                &[(6370, &40u64.to_le_bytes(), &32u64.to_le_bytes())],
+                &[],
+            ),
+            "x",
+            "contiguous storage of 32 bytes is smaller than the dataset, 40 bytes",
+        ),
+        (
+            "a dataspace past its contiguous storage",
+            patched(
+                EARLIEST,
+                &[
+                    (6281, &[1, 1], &[2, 0]),
+                    (6296, &5u64.to_le_bytes(), &5u64.to_le_bytes()),
+                ],
+                &[],
+            ),
+            "x",
+            "contiguous storage of 40 bytes is smaller than the dataset, 200 bytes",
+        ),
+        (
+            "no dataspace",
+            patched(EARLIEST, &[(6696, &[1, 0], &[0, 0])], &[]),
+            "c",
+            "dataset has no dataspace message",
+        ),
+    ] {
+        let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let (left, cause, why) = left_out_one(&session);
+        assert_eq!(left, name, "{what}");
+        assert_eq!(cause, LeftOutCause::UnreadableMetadata, "{what}");
+        assert_eq!(why, format!("parse error: {reason}"), "{what}");
+    }
+
+    let compact = patched(
+        LAYOUTS,
+        &[(24052, &4u16.to_le_bytes(), &3u16.to_le_bytes())],
+        &[],
+    );
+    let session = Session::open(compact).expect("the file opens");
+    let (left, cause, why) = left_out_one(&session);
+    assert_eq!(left, "compact_flags");
+    assert_eq!(cause, LeftOutCause::UnreadableMetadata);
+    assert_eq!(why, "parse error: compact dataset holds 3 bytes, needs 4");
+}
+
+/// Layouts that do hold their dataset are listed and read as before: more
+/// contiguous storage than the values need, storage not yet allocated, and
+/// `x` made 5 x 1 over its 40 bytes. h5py reads each whole.
+#[test]
+fn a_layout_that_holds_its_dataset_is_listed() {
+    let whole = Session::open(EARLIEST.to_vec()).expect("the whole file opens");
+    for (what, file) in [
+        (
+            "more storage than needed",
+            patched(
+                EARLIEST,
+                &[(6370, &40u64.to_le_bytes(), &48u64.to_le_bytes())],
+                &[],
+            ),
+        ),
+        (
+            "storage not allocated",
+            patched(
+                EARLIEST,
+                &[
+                    (6362, &8304u64.to_le_bytes(), &u64::MAX.to_le_bytes()),
+                    (6370, &40u64.to_le_bytes(), &0u64.to_le_bytes()),
+                ],
+                &[],
+            ),
+        ),
+        (
+            "5 x 1 over 40 bytes",
+            patched(
+                EARLIEST,
+                &[
+                    (6281, &[1, 1], &[2, 0]),
+                    (6296, &5u64.to_le_bytes(), &1u64.to_le_bytes()),
+                ],
+                &[],
+            ),
+        ),
+    ] {
+        let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert!(
+            session.left_out().is_empty(),
+            "{what}: {:?}",
+            session.left_out()
+        );
+        assert_eq!(listed(&session), listed(&whole), "{what}");
+        assert_eq!(values(&session, "v"), values(&whole, "v"), "{what}");
+    }
+}
+
+/// Bob Jenkins' lookup3 `hashlittle` with seed 0, the checksum of a
+/// version-2 object-header chunk (HDF5 file format specification 4.0, III.E).
+fn lookup3(data: &[u8]) -> u32 {
+    let mut a = 0xdead_beef_u32.wrapping_add(data.len() as u32);
+    let (mut b, mut c) = (a, a);
+    let word = |s: &[u8]| {
+        let mut w = [0u8; 4];
+        w[..s.len()].copy_from_slice(s);
+        u32::from_le_bytes(w)
+    };
+    let mut k = data;
+    while k.len() > 12 {
+        a = a.wrapping_add(word(&k[0..4]));
+        b = b.wrapping_add(word(&k[4..8]));
+        c = c.wrapping_add(word(&k[8..12]));
+        a = a.wrapping_sub(c) ^ c.rotate_left(4);
+        c = c.wrapping_add(b);
+        b = b.wrapping_sub(a) ^ a.rotate_left(6);
+        a = a.wrapping_add(c);
+        c = c.wrapping_sub(b) ^ b.rotate_left(8);
+        b = b.wrapping_add(a);
+        a = a.wrapping_sub(c) ^ c.rotate_left(16);
+        c = c.wrapping_add(b);
+        b = b.wrapping_sub(a) ^ a.rotate_left(19);
+        a = a.wrapping_add(c);
+        c = c.wrapping_sub(b) ^ b.rotate_left(4);
+        b = b.wrapping_add(a);
+        k = &k[12..];
+    }
+    if k.is_empty() {
+        return c;
+    }
+    a = a.wrapping_add(word(&k[..k.len().min(4)]));
+    b = b.wrapping_add(k.get(4..).map_or(0, |s| word(&s[..s.len().min(4)])));
+    c = c.wrapping_add(k.get(8..).map_or(0, word));
+    c ^= b;
+    c = c.wrapping_sub(b.rotate_left(14));
+    a ^= c;
+    a = a.wrapping_sub(c.rotate_left(11));
+    b ^= a;
+    b = b.wrapping_sub(a.rotate_left(25));
+    c ^= b;
+    c = c.wrapping_sub(b.rotate_left(16));
+    a ^= c;
+    a = a.wrapping_sub(c.rotate_left(4));
+    b ^= a;
+    b = b.wrapping_sub(a.rotate_left(14));
+    c ^= b;
+    c = c.wrapping_sub(b.rotate_left(24));
+    c
+}

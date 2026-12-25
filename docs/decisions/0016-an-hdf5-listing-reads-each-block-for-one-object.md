@@ -2,7 +2,7 @@
 
 **Status:** Accepted (2026-10-11). Answers #921. Widens decision 1 of
 [ADR-0014](0014-hdf5-group-names-are-held-to-their-heap.md) from one group to
-the whole listing. Decision 5 added for #997, and decision 2's B-tree rows split by role for #1005 (2026-10-11). Decision 3 gains a global-heap object's unique index for #1557 (2026-11-02). Decision 4 gains the string-text caps, and decision 5's oversized dense attribute is reported rather than skipped, for #1569 (2026-11-02). Decision 4's global-heap object budget is counted per collection again for `DIMENSION_LIST` references, as in 0.6.0, for #1698 (2026-11-04).
+the whole listing. Decision 5 added for #997, and decision 2's B-tree rows split by role for #1005 (2026-10-11). Decision 3 gains a global-heap object's unique index for #1557 (2026-11-02). Decision 4 gains the string-text caps, and decision 5's oversized dense attribute is reported rather than skipped, for #1569 (2026-11-02). Decision 4's global-heap object budget is counted per collection again for `DIMENSION_LIST` references, as in 0.6.0, for #1698 (2026-11-04). Decision 6 widened to object headers, attribute storage and data layouts, decision 1 to filtered heap blocks and to chunks checked before they are read, for #2403 (2026-12-24).
 
 ## Context
 
@@ -56,6 +56,18 @@ Measured with libhdf5 2.0.0 (h5py 3.16.0), the builder being
    these structure families, so a block of one family overlapping another's
    is refused too. Fractal-heap direct and indirect blocks need no claim:
    each carries a back-pointer to its one heap (ADR-0013's amendment, #888).
+   A filtered direct block is the exception and is claimed before it is
+   decoded (#2403): its back-pointer is inside the compressed bytes, so a
+   second name for it would decode it again before the check could run.
+
+   Each object-header chunk is checked against the claims before it is
+   read, not after, so a header that continues into a block already read
+   reads none of it (#2403). A header that does not read claims nothing:
+   claimed, a continuation that wrongly names a sound object's header would
+   leave that object out too. What such headers read is counted instead,
+   and past 64 MiB, four times the most one header may hold, the listing is
+   refused as too damaged to list. A block many damaged headers name is read
+   a bounded number of times.
 2. **Refusing shared dense attribute and link stores and shared local heaps
    is a known divergence from libhdf5**, which reads them. Unlike ADR-0014's
    shared name, these files break no rule the specification states; this is a
@@ -81,7 +93,7 @@ Measured with libhdf5 2.0.0 (h5py 3.16.0), the builder being
    | B-tree v2 header (a dense attribute or link index, or a heap's huge-object index) claimed again in the same role | `SharedStorage`, "dense attribute or link store" |
    | B-tree v2 header claimed again in another role, or whose type its role cannot read | `Parse` |
    | local heap header or data segment claimed again | `SharedStorage`, "local heap" |
-   | object-header chunk, B-tree v1 node, `SNOD`, group member name, B-tree v2 node, huge or managed heap object | `Parse`: the specification or libhdf5 treats a second name for these as corrupt (ADR-0014) |
+   | object-header chunk, B-tree v1 node, `SNOD`, group member name, B-tree v2 node, huge or managed heap object, filtered direct block | `Parse`: the specification or libhdf5 treats a second name for these as corrupt (ADR-0014). In an object's header or attribute storage it leaves that object out (decision 6) |
    | a store claim that overlaps anything but an identical earlier claim of the same kind (a local heap header laid on another heap's data segment is corrupt) | `Parse` |
 3. **Exempt:** an object reached by two hard links is one object. Its header
    chunks are claimed on its first visit, and resolution describes it once and
@@ -271,14 +283,41 @@ is too large (#1016).
    object alone and named in the object's note. The structures the whole
    file depends on still fail it: the superblock, its extension and the
    shared message table it locates (read when the listing starts, since
-   libhdf5 refuses the file for them), and the groups and B-trees the
-   listing walks. A message in the shared message heap is one message, and
+   libhdf5 refuses the file for them), and the root group. A message in the shared message heap is one message, and
    damage to it leaves out only the objects that share it, as libhdf5
    refuses only those. So does a heap message in a file whose extension
    holds no table message, or that has no extension: libhdf5 opens it and
    refuses each object that shares through the heap. Whether the superblock
    locates an extension comes from the probe's first read, so a file with
    none pays no request for the check.
+
+   **An object whose header, attribute storage or data layout is damaged is
+   left out the same way** (#2403, owner decision of 2026-12-24), by its
+   path, as libhdf5 refuses only that object. For the header, that is a bad
+   signature, version or checksum, a message that overruns its chunk, or a
+   continuation that is out of the file or in a block already read. Only the
+   header says what kind of object it is, so its reason calls it an object, and says that if it
+   was a group nothing in it is listed. A nested group whose links do not
+   read is left out with all it holds. Damage to an object's attribute
+   storage (its Attribute Info message, the dense attributes' fractal heap
+   or name B-tree) leaves the object out rather than reading it without its
+   attributes, as libhdf5 does: a lost `scale_factor`, `add_offset` or
+   `_FillValue` would draw plausible but wrong values. A header with a data
+   layout and no dataspace is a damaged dataset, not a named datatype. A
+   data layout that does not hold its dataset is damage found at listing,
+   not on read: a chunk rank or element size other than the dataspace's and
+   datatype's, compact data of another size, and contiguous storage smaller
+   than the dataset. The 4,588-case framing sweep, with h5py as the oracle,
+   is in the fixtures' `NOTICE.md` ("Damaged object headers").
+
+   **Contiguous storage smaller than its dataspace is a known divergence
+   from libhdf5 2.0.0**, which ignores the layout's size field and reads
+   the values the dataspace asks for from the address, including bytes past
+   the storage. The specification gives the field as "the size allocated
+   to store the raw data, in bytes" (4.0, IV.A.3.i), so Fieldglass leaves
+   the dataset out rather than read past it. The cases are in the fixtures'
+   `NOTICE.md`, checked by `a_layout_that_does_not_hold_its_dataset_leaves_it_out`
+   (`crates/fieldglass/tests/damaged_object_left_out.rs`).
 
    **An extension header or table message in a version above the newest is
    a known divergence from libhdf5 2.0.0, in both directions.** It fails
@@ -334,9 +373,9 @@ is too large (#1016).
   large the host says the file is.
 
 - A listing's cost is bounded by the file's own storage: each shared shape is
-  refused after reading the block at most twice (the second header reads a
-  shared chunk before it is claimed), in under 3 ms and 5 MB at four times the
-  objects. The 600-group chain lists in 1.5 ms at 3.8 MB.
+  refused after reading the block at most twice, in under 3 ms and 5 MB at
+  four times the objects. A shared continuation chunk is read once, since
+  #2403 checks a chunk before reading it. The 600-group chain lists in 1.5 ms at 3.8 MB.
 - A file libhdf5 reads can be refused: one whose objects share a dense
   attribute or link store, or whose groups share a local heap. It is
   reported as unsupported, not corrupt.

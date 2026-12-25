@@ -355,7 +355,8 @@ huge-object B-tree (type 1, unfiltered).
   B-tree checksum stale (libhdf5 refuses the node on it; Fieldglass does not
   verify B-tree checksums). Two records then name one object, the shape that
   made a 1.9 MB file use 34 GB in review; Fieldglass reads the object once and
-  refuses the second name.
+  refuses the second name. Since #2403 that leaves `v` out as damaged
+  attribute storage, and the file opens.
 
 - `hdf5_huge_only_heaps.h5` (209,787 bytes) is written by h5py with
   `libver='latest'` and holds fractal heaps of only huge objects, which
@@ -406,7 +407,9 @@ shapes with `K` times the objects, for measuring.
   datasets, each of whose version-1 headers turns its free-space message into
   a continuation to one appended 256 KiB chunk of NIL messages. libhdf5 opens
   the first dataset and refuses the second ("incorrect number of chunks after
-  deserializing object header chunk").
+  deserializing object header chunk"). Since #2403 Fieldglass does the same:
+  it lists the first and leaves the other 255 out as damaged, refusing the
+  chunk before it reads it again.
 - `hdf5_shared_attribute_storage.h5` (329,003 bytes, `libver='latest'`):
   dataset `owner` holds 64 attributes of 3,000 bytes in dense storage. 256
   datasets point their Attribute Info message at its fractal heap and name
@@ -441,7 +444,9 @@ shapes with `K` times the objects, for measuring.
   message's name-index address at that B-tree too and recomputes the header
   checksum. One tree is then named in two roles by one object. Type 1 is no
   attribute index, so the file is corrupt, and Fieldglass refuses it as
-  `Parse` (a host's `decode`), not as a shared store (#1005). h5py 3.16.0
+  `Parse` (a host's `decode`), not as a shared store (#1005). Since #2403
+  that is damage to `v`'s attribute storage, which leaves `v` out as
+  `unreadable_metadata` and opens the file. h5py 3.16.0
   (libhdf5 2.0.0) opens `v` and then crashes with a segmentation fault
   listing its attributes, so it is no oracle for the values; it does not read
   the file as valid either.
@@ -2328,20 +2333,28 @@ process, and netCDF4-python 1.7.4 (netCDF-C 4.9.3) on the named cases:
   from, for its rank, with the note of a damaged `DIMENSION_LIST` (#1695):
   the list has 2 axes and `v` has fewer.
 - `c`'s rank 1: h5py opens `c` as 6 values and refuses to read it, as its
-  chunks are rank 2. `c` has no `DIMENSION_LIST`. Fieldglass lists `c` among
-  the arrays no map is drawn from, and a read of it is refused with "chunk
-  rank 2 disagrees with dataset rank 1". With rank 0, h5py refuses `c`
-  ("number of dimensions cannot be zero") and netCDF-C fails the file.
+  chunks are rank 2. Read whole with `c[()]` under a 4 GB memory cap, the
+  h5py process grew until the cap killed it (#2403). `c` has no
+  `DIMENSION_LIST`. Fieldglass leaves `c` out as damaged when the file is
+  listed, with "chunk rank 2 disagrees with dataset rank 1" (#2403); from
+  #2412 to #2403 it was listed and refused on read. With rank 0, h5py
+  refuses `c` ("number of dimensions cannot be zero") and netCDF-C fails
+  the file.
 - `x` or `y` made scalar: h5py reads it as one value and names it a scale
   of `v`. netCDF-C 4.9.3 aborts with heap corruption. Fieldglass lists the
   scalar as a variable and keeps `v` on anonymous axes, 4 x 5, with the
   damaged-list note.
-- `x` made 5 x 5 (rank 2, flags 0, so the 24-byte message holds two
-  extents): h5py opens it as a 5 x 5 scale of `v`; netCDF-C fails the file.
+- `x` made 5 x 1 (rank 2, flags 0, so the 24-byte message holds two
+  extents, the second at 6296): h5py opens it as a 5 x 1 scale of `v`.
   Fieldglass takes the dimension as its first axis, 5, as it reads a
   netCDF-C coordinate of two dimensions (`netcdf4_multidim_coordinate.nc`
-  below), and `v` stays on `y` and `x`.
-- `x`'s extent 1, 3 or 7, its maximum the same: h5py reads `v` as 4 x 5.
+  below), and `v` stays on `y` and `x`. Made 5 x 5, it needs 200 bytes of
+  its 40-byte contiguous storage; netCDF-C fails the file, and h5py reads
+  25 values, 20 of them the bytes after `x`'s. Fieldglass leaves it out
+  (#2403, "Damaged object headers" below).
+- `x`'s extent 1, 3 or 7, its maximum the same, and for 7 its storage
+  size, the 8 bytes at 6370, raised from 40 to 56 so the layout holds it:
+  h5py reads `v` as 4 x 5.
   netCDF-C lists `v` as 4 x 3 for extent 3, which its dataspace
   contradicts. This is valid HDF5, which attaches a scale of any length,
   and not valid netCDF-4. Fieldglass keeps `v` on anonymous axes, 4 x 5,
@@ -2360,6 +2373,90 @@ has a length other than 4 x 5.
 at 1456 set to class 12, `x`'s rank at 6281 set to 3, and in
 `hdf5_null_dataspace_scale.h5` `x`'s datatype at 1456 set to class 12. h5py
 refuses the damaged scale and reads `v` in each.
+
+## Damaged object headers (patched NetCDF-4 and HDF5 fixtures)
+
+No file is committed for #2403. `crates/fieldglass/tests/damaged_object_left_out.rs`
+patches committed fixtures in the test, checking the old bytes first, and
+recomputes a version-2 header chunk's checksum where the case is not a
+checksum failure. The oracle is h5py 3.16.0 (libhdf5 2.0.0), each file
+opened in its own process under a 4 GB memory cap
+(`systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0`).
+
+- `hdf5_no_userblock_earliest.h5`: `v`'s header version (800) set to 0, its
+  first message's size (818) to 255, its continuation's address (872) to
+  2^40, and `y`'s header version (1400) to 0. h5py refuses the one object
+  ("bad object header version number", "message not aligned", "addr
+  overflow") and opens the others. Fieldglass leaves it out as an object
+  whose header is damaged, and `c` keeps its decode index and values.
+- `hdf5_no_userblock_latest.h5`: `v`'s signature (179), its checksum (187),
+  its continuation chunk's signature (715, chunk 715 to 815 re-checksummed)
+  and its header version (183, set to 3, chunk 179 to 443 re-checksummed).
+  h5py refuses `v` ("bad object header version number", "incorrect metadata
+  checksum", "wrong object header chunk signature"). Fieldglass leaves `v`
+  out, as unsupported for the version above the newest.
+- `netcdf4_grouped.nc`: `PRODUCT/SUPPORT_DATA`'s signature (10336), or its
+  link message's version (10397, set to 0, chunk 10336 to 10523
+  re-checksummed). h5py refuses to open the group, or opens it and refuses
+  to iterate its links ("bad version number for message"). Fieldglass leaves
+  the group out, and nothing in it is listed. The root group's damage
+  (`hdf5_no_userblock_earliest.h5` at 96) still fails the file, as it fails
+  h5py's.
+- `hdf5_hard_linked_dense_attributes.h5`: the `FRHP` signature (585) or the
+  `BTHD` signature (731) of the dense attributes. h5py opens `v` and `w`,
+  reads their values and refuses their attributes. Fieldglass leaves both
+  names out, by the owner's decision on #2403, as a lost `scale_factor` or
+  `_FillValue` would draw wrong values.
+- Data layouts in `hdf5_no_userblock_earliest.h5`: `v`'s layout message
+  (912) made a NIL message, `c`'s rank (6705) set to 1 or 0 against rank-2
+  chunks, `c`'s chunk element size (6851) set to 4 for its 2-byte type, and
+  `c`'s dataspace message (6696) made a NIL message. h5py refuses to open
+  each ("message type not found", "number of dimensions cannot be zero",
+  "stored datatype size in chunk layout does not match"), except rank 1,
+  where it opens `c` and grows past the 4 GB cap reading it, and the missing
+  dataspace, where it opens `c` and refuses the read. In
+  `netcdf4_group_layouts.nc`, `compact_flags`' compact size (24052) set to
+  3 of its 4 bytes: h5py refuses it ("size of compact data"). Fieldglass
+  leaves each out when the file is listed. Before, a header with a layout
+  and no dataspace was taken for a named datatype and not listed at all.
+- `x`'s contiguous storage size (6370) set to 32 of its 40 bytes, or `x`
+  made 5 x 5 over its 40: h5py reads 5 values, or 25, of which 20 are the
+  bytes after `x`'s storage. It ignores the size field. The specification
+  gives the field as "the size allocated to store the raw data, in bytes"
+  (4.0, IV.A.3.i), so Fieldglass leaves `x` out rather than read past it.
+  This is a known divergence (ADR-0016 decision 6). A size of 48, an
+  unallocated address with size 0, and `x` made 5 x 1 are read as before.
+
+The framing sweep: every byte of the object-header framing (prefix,
+message headers, continuation messages and chunks) of the root group, `c`,
+`v`, `x` and `y` in `hdf5_no_userblock_earliest.h5` and
+`hdf5_no_userblock_latest.h5`, each set to 0, 1, 255, its value with bit 0,
+4 or 7 flipped, and its value plus or minus 1; in the version-2 file each
+case is written once with its checksum stale and once recomputed. Of the
+4,588 cases, before #2403 2,601 failed the whole file with no object named
+where h5py refused one object. After it, none does:
+
+| h5py | Fieldglass after #2403 | Cases |
+| --- | --- | --- |
+| opens every object | opens every object | 1,177 |
+| refuses one object | leaves the same object out | 2,845 |
+| refuses one object | lists every object | 158 |
+| refuses one object | leaves another object out | 1 |
+| opens every object | leaves one object out as unsupported | 4 |
+| fails the file | fails the file | 376 |
+| fails the file | lists every object | 27 |
+
+The 158 are checks libhdf5 makes that Fieldglass does not: message flag
+combinations, alignment, a v1 header's message count, gaps without NIL
+messages, chunk sizes, a filter pipeline message's version, a renamed root
+link, and reads or attribute iterations h5py refuses after opening. The 27
+are the same checks on the root group. The 4 are an Attribute Info message
+version 2 in a version-1 header, which h5py ignores and Fieldglass declines
+as a newer version. The 1 is `v`'s continuation (880) moved into `y`'s
+header: Fieldglass lists `v`, reading `y`'s bytes as its continuation, and
+leaves `y` out for the overlap; h5py refuses `v` and opens `y`. Which of two
+headers naming one block is damaged can't be told from the block. No case
+made Fieldglass's own memory grow under an 8 GB cap.
 
 ## Coordinate variables of two dimensions (`netcdf4_multidim_coordinate.nc`)
 
