@@ -205,3 +205,65 @@ fn the_other_record_variables_are_not_blamed() {
     assert_eq!(values(&reader, 1), [2.0, 3.0, 7.0, 8.0]);
     assert_eq!(values(&reader, 2), [4.0, 5.0, 9.0, 10.0]);
 }
+
+/// A CDF-2 file with dimension `x` of 2 and fixed doubles `a(x)` and `b(x)`,
+/// whose `begin` fields are 8 bytes wide, `a`'s data right after the header
+/// and `b`'s after it. Returns the bytes, the header's length, and where `b`'s
+/// `begin` field starts.
+fn cdf2() -> (Vec<u8>, u64, u64) {
+    let mut b = b"CDF\x02".to_vec();
+    for v in [0, 0x0A, 1, 1] {
+        u32_at(&mut b, v); // numrecs, NC_DIMENSION, one, name length 1
+    }
+    b.extend_from_slice(b"x\0\0\0");
+    for v in [2, 0, 0, 0x0B, 2] {
+        u32_at(&mut b, v); // length 2, global attributes ABSENT, NC_VARIABLE, two
+    }
+    let mut begins = [0; 2];
+    for (i, name) in [b"a\0\0\0", b"b\0\0\0"].into_iter().enumerate() {
+        u32_at(&mut b, 1);
+        b.extend_from_slice(name);
+        for v in [1, 0, 0, 0, 6, 16] {
+            u32_at(&mut b, v); // one dim x; attributes ABSENT; NC_DOUBLE; vsize
+        }
+        begins[i] = b.len() as u64;
+        b.extend_from_slice(&0u64.to_be_bytes());
+    }
+    let header = b.len() as u64;
+    for (at, offset) in begins.into_iter().zip([0, 16]) {
+        let at = usize::try_from(at).expect("small");
+        b[at..at + 8].copy_from_slice(&(header + offset).to_be_bytes());
+    }
+    for i in 0..4 {
+        b.extend_from_slice(&f64::from(i).to_be_bytes());
+    }
+    (b, header, begins[1])
+}
+
+/// In CDF-2 a `begin` is 8 bytes, so the header ends 8 bytes after the last
+/// `begin` field starts: a `begin` 4 bytes short of that end is inside it.
+#[test]
+fn a_cdf2_begin_just_inside_the_header_is_refused() {
+    let (bytes, header, b_begin) = cdf2();
+    let reader = NetcdfReader::from_bytes(bytes.clone()).expect("opens");
+    assert_eq!(values(&reader, 0), [0.0, 1.0]);
+    assert_eq!(values(&reader, 1), [2.0, 3.0]);
+
+    let mut bytes = bytes;
+    let at = usize::try_from(b_begin).expect("small");
+    bytes[at..at + 8].copy_from_slice(&(header - 4).to_be_bytes());
+    let reader = NetcdfReader::from_bytes(bytes).expect("opens");
+    let err = reader
+        .decode_variable_raw(1)
+        .expect_err("b's begin is in the header");
+    assert_eq!(place(&err), (Some("b"), Some(b_begin)), "{err}");
+    assert!(
+        err.to_string().contains(&format!(
+            "its data at offset {} (its begin) lies inside the header, which ends at offset \
+             {header}",
+            header - 4
+        )),
+        "{err}"
+    );
+    assert_eq!(values(&reader, 0), [0.0, 1.0]);
+}
