@@ -307,6 +307,28 @@ pub(crate) fn within_file<S: ByteSource + ?Sized>(
     Ok(())
 }
 
+/// [`read_at`] of `len` bytes at `addr`, a range the caller has checked lies
+/// in the file, with `past` in place of an error that says the range does
+/// not (#2482).
+///
+/// Inside the size the source declares, a read fails because the source did:
+/// an I/O error, a short read, keys it was never given, a cancel. Those keep
+/// their kind, so a host can tell them from a damaged file and read again. A
+/// [`Parse`](FieldglassError::Parse) or
+/// [`OutOfRange`](FieldglassError::OutOfRange) error is a source refusing a
+/// range as outside it, and becomes `past`.
+pub(crate) fn read_in_file<'s, S: ByteSource + ?Sized>(
+    source: &'s S,
+    addr: u64,
+    len: usize,
+    past: impl FnOnce() -> FieldglassError,
+) -> Result<Cow<'s, [u8]>, FieldglassError> {
+    read_at(source, addr, len).map_err(|e| match e.kind() {
+        FieldglassError::Parse(_) | FieldglassError::OutOfRange { .. } => past(),
+        _ => e,
+    })
+}
+
 /// Refuse a version-1 B-tree node at `level` where its parent expects another
 /// level, as a parse error naming `what` (`"<what> node at level 2 where its
 /// parent expects 1"`). `expected` is `None` for the root, which may sit at any

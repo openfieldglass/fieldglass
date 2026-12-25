@@ -23,7 +23,7 @@ use super::filter::FilterPipeline;
 use super::object_header::{is_undefined_address, read_uint_le, read_usize_le, verify_lookup3};
 use super::source::{
     ClaimedRanges, Fields, FileCursor, MAX_METADATA_BYTES, charge_metadata, limit_of, past_limit,
-    read_at, within_file,
+    read_in_file, within_file,
 };
 use fieldglass_core::FieldglassError;
 use fieldglass_core::bytes::{ByteSource, checked_usize};
@@ -934,8 +934,9 @@ impl FractalHeap {
             None => check_heap_object(length)?,
         }
         let length = checked_usize(length, "huge heap object length")?;
-        let stored = read_at(source, address, length)
-            .map_err(|_| FieldglassError::Parse("huge heap object runs past end of file".into()))?;
+        let stored = read_in_file(source, address, length, || {
+            FieldglassError::Parse("huge heap object runs past end of file".into())
+        })?;
         match &self.filter {
             None => Ok(stored.into_owned()),
             Some(hf) => {
@@ -992,11 +993,10 @@ impl FractalHeap {
         match &block.content {
             BlockContent::InFile(file_addr) => {
                 let obj_addr = checked_add(*file_addr, within)?;
-                Ok(read_at(source, obj_addr, length)
-                    .map_err(|_| {
-                        FieldglassError::Parse("heap object runs past end of file".into())
-                    })?
-                    .into_owned())
+                Ok(read_in_file(source, obj_addr, length, || {
+                    FieldglassError::Parse("heap object runs past end of file".into())
+                })?
+                .into_owned())
             }
             BlockContent::Decoded(image) => {
                 // `within < size == image.len()`, so the start is in range —
@@ -1180,7 +1180,7 @@ fn decode_filtered_direct_block<S: ByteSource + ?Sized>(
     )?;
     let filtered_size = usize::try_from(filtered_size)
         .map_err(|_| FieldglassError::Parse("implausible filtered direct block size".into()))?;
-    let stored = read_at(source, block_addr, filtered_size).map_err(|_| {
+    let stored = read_in_file(source, block_addr, filtered_size, || {
         FieldglassError::Parse("filtered direct block runs past end of file".into())
     })?;
     // In range: checked against the 64 MiB cap above.
@@ -1440,7 +1440,9 @@ pub(crate) fn checked_add(a: u64, b: u64) -> Result<u64, FieldglassError> {
 mod tests {
     use super::*;
     use fieldglass_core::array::ArrayError;
+    use fieldglass_core::bytes::ByteRange;
     use fieldglass_core::testing::{Declared, Recording};
+    use std::borrow::Cow;
 
     /// Write `data` at `at`, then re-checksum the B-tree v2 or fractal-heap
     /// header the test images keep at offset 0, if there is one, so a test
@@ -2985,5 +2987,174 @@ mod tests {
 
         let err = read(cap + 5).expect_err("past what fletcher32 adds");
         assert!(too_large(&err, HEAP_OBJECT_BYTES), "{err:?}");
+    }
+
+    /// What a source answers a read it fails with.
+    type Fail = fn() -> Result<Vec<u8>, FieldglassError>;
+
+    /// A buffer whose reads of exactly `target` fail with what `fail`
+    /// makes, and whose other reads are served whole.
+    struct FailsRange<'a> {
+        buf: &'a [u8],
+        target: ByteRange,
+        fail: Fail,
+    }
+
+    impl ByteSource for FailsRange<'_> {
+        fn size(&self) -> u64 {
+            self.buf.size()
+        }
+
+        fn read(&self, range: ByteRange) -> Result<Cow<'_, [u8]>, FieldglassError> {
+            if range == self.target {
+                return (self.fail)().map(Cow::Owned);
+            }
+            self.buf.read(range)
+        }
+    }
+
+    /// How a source fails a read inside its size, and the kind the read must
+    /// still have: an I/O error, a short read (half of the bytes, as a cut-off
+    /// transfer serves), keys never given, a cancel.
+    fn source_failures() -> [(Fail, &'static str); 4] {
+        [
+            (
+                || Err(std::io::Error::other("the transport failed").into()),
+                "Io",
+            ),
+            (|| Ok(vec![0; 2]), "ShortRead"),
+            (
+                || Err(FieldglassError::not_fetched(vec!["object".into()])),
+                "NotFetched",
+            ),
+            (|| Err(FieldglassError::Canceled), "Canceled"),
+        ]
+    }
+
+    /// The variant name of `err`'s kind.
+    fn kind_of(err: &FieldglassError) -> &'static str {
+        match err.kind() {
+            FieldglassError::Io(_) => "Io",
+            FieldglassError::ShortRead { .. } => "ShortRead",
+            FieldglassError::NotFetched { .. } => "NotFetched",
+            FieldglassError::Canceled => "Canceled",
+            FieldglassError::Parse(_) => "Parse",
+            _ => "other",
+        }
+    }
+
+    /// How a source refuses a range as outside it, which the read words as
+    /// the range running past the end of the file, as it did before #2482.
+    fn refusals() -> [Fail; 2] {
+        [
+            || Err(FieldglassError::Parse("outside the source".into())),
+            || Err(FieldglassError::OutOfRange { index: 9, bound: 1 }),
+        ]
+    }
+
+    /// A read of a filtered direct block, which lies in the file, that the
+    /// source fails is the source's error, not a block past the end of the
+    /// file (#2482).
+    #[test]
+    fn a_failed_read_of_a_filtered_direct_block_keeps_its_kind() {
+        let on_disk = zlib(&fhdb_image(64, HEAP_ADDR, &[0x01]));
+        let buf = frhp_filtered_single(&on_disk, on_disk.len(), 0, &deflate_pipeline_body());
+        let target = ByteRange::new(BLOCK0_ADDR, on_disk.len() as u64);
+        let parse = |fail| {
+            let source = FailsRange {
+                buf: &buf,
+                target,
+                fail,
+            };
+            FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+                .err()
+                .expect("the block's read fails")
+        };
+        for (fail, kind) in source_failures() {
+            let err = parse(fail);
+            assert_eq!(kind_of(&err), kind, "{err:?}");
+        }
+        for fail in refusals() {
+            match parse(fail) {
+                FieldglassError::Parse(m) => {
+                    assert_eq!(m, "filtered direct block runs past end of file")
+                }
+                err => panic!("{err:?}"),
+            }
+        }
+    }
+
+    /// A read of a huge object, which lies in the file, that the source fails
+    /// is the source's error (#2482).
+    #[test]
+    fn a_failed_read_of_a_huge_object_keeps_its_kind() {
+        let mut buf = frhp_indirect();
+        put(&mut buf, 5, &17u16.to_le_bytes());
+        let heap =
+            FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
+        let mut id = vec![0x10];
+        id.extend_from_slice(&0x3E0u64.to_le_bytes());
+        id.extend_from_slice(&16u64.to_le_bytes());
+        let read = |fail| {
+            let source = FailsRange {
+                buf: &buf,
+                target: ByteRange::new(0x3E0, 16),
+                fail,
+            };
+            heap.object(
+                &source,
+                &id,
+                &mut HeapReads::new(&mut ClaimedRanges::default()),
+            )
+            .expect_err("the object's read fails")
+        };
+        for (fail, kind) in source_failures() {
+            let err = read(fail);
+            assert_eq!(kind_of(&err), kind, "{err:?}");
+        }
+        for fail in refusals() {
+            match read(fail) {
+                FieldglassError::Parse(m) => {
+                    assert_eq!(m, "huge heap object runs past end of file")
+                }
+                err => panic!("{err:?}"),
+            }
+        }
+    }
+
+    /// A read of a managed object in a direct block read in place, which the
+    /// heap's parse checked lies in the file, that the source fails is the
+    /// source's error (#2482).
+    #[test]
+    fn a_failed_read_of_a_managed_object_keeps_its_kind() {
+        let buf = frhp_indirect();
+        let heap =
+            FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).unwrap();
+        let mut id = vec![0u8];
+        id.extend_from_slice(&(64u16 + BLOCK_PREFIX as u16).to_le_bytes());
+        id.extend_from_slice(&4u16.to_le_bytes());
+        let read = |fail| {
+            let source = FailsRange {
+                buf: &buf,
+                target: ByteRange::new(BLOCK1_ADDR + BLOCK_PREFIX as u64, 4),
+                fail,
+            };
+            heap.object(
+                &source,
+                &id,
+                &mut HeapReads::new(&mut ClaimedRanges::default()),
+            )
+            .expect_err("the object's read fails")
+        };
+        for (fail, kind) in source_failures() {
+            let err = read(fail);
+            assert_eq!(kind_of(&err), kind, "{err:?}");
+        }
+        for fail in refusals() {
+            match read(fail) {
+                FieldglassError::Parse(m) => assert_eq!(m, "heap object runs past end of file"),
+                err => panic!("{err:?}"),
+            }
+        }
     }
 }
