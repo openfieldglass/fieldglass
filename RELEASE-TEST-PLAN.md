@@ -3510,6 +3510,15 @@ it.
   and `crates/fieldglass-netcdf/tests/classic_data_past_the_end.rs`, through
   the whole decode and the fetch plans, assert each location and message.
 
+- **#2447, a classic NetCDF variable whose `begin` lies inside the header is
+  refused at that field.** No committed file has such a `begin`, and the
+  files that show it are built in the tests.
+  `crates/fieldglass/tests/classic_begin_in_header.rs`, through `Session`,
+  and `crates/fieldglass-netcdf/tests/classic_begin_in_header.rs`, through
+  the whole decode and the fetch plans, assert the location and message for
+  a fixed and a record variable at `begin` 0, and that the other record
+  variables read and are not blamed.
+
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of
   `netcdf-classic-{D,S,L}/open` against `docs/performance.md`, and
