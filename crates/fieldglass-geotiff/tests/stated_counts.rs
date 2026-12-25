@@ -1,8 +1,9 @@
 //! Work over a count a file states, `SamplesPerPixel` above all, costs in
 //! proportion to the samples or to the bytes, not to the samples times
-//! either (#2507). `SamplesPerPixel` is one short, so a file of a few hundred bytes
-//! can state 65,535 samples, each of which takes its `BitsPerSample` and
-//! `SampleFormat` as libtiff reads them (#2470).
+//! either (#2507). `SamplesPerPixel` is one short, so a file of a few
+//! hundred bytes can state 65,535 samples, each of which takes its
+//! `BitsPerSample` and `SampleFormat` with the crate's repair of a short
+//! list (#2470).
 //!
 //! Each case is timed as a scaling: eight times the samples cost under 24
 //! times the time, where a cost of the samples squared is 64 times.

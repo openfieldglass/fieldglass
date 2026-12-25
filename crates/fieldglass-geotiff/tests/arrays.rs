@@ -841,8 +841,9 @@ fn imagery_and_damage_are_listed_with_the_refusal_a_read_gives() {
 /// the type and in the refusal, not as Rust lists (#2470): a size or format
 /// TIFF defines and this crate doesn't read, libtiff's complex formats, and
 /// samples that differ. Each of the `SamplesPerPixel` samples takes its own
-/// value as libtiff reads it: a short list of one value gives the rest that
-/// value, and extra values are ignored. A long list of types is cut short.
+/// value with the crate's repair: a short list of one value gives the rest
+/// that value, and extra values are ignored. A long list of types is cut
+/// short.
 #[test]
 fn a_sample_type_this_crate_does_not_read_is_named_in_words() {
     let named = |samples: u64, bits: &[u64], formats: Option<&[u64]>| {
@@ -921,7 +922,7 @@ fn a_sample_type_this_crate_does_not_read_is_named_in_words() {
 }
 
 /// A `BitsPerSample` or `SampleFormat` count other than 1 or
-/// `SamplesPerPixel` is read as libtiff reads it, and the repair is listed
+/// `SamplesPerPixel` is repaired, and the repair is listed
 /// (#2470): values past the last sample are ignored, even one that would be
 /// damage on a sample, and a short list whose values agree gives the rest
 /// its value. One value for every sample, or one per sample, is no repair.
@@ -992,8 +993,8 @@ fn a_per_sample_count_libtiff_reads_past_is_a_listed_repair() {
         [(
             Some(258),
             Action::TagRepaired,
-            "BitsPerSample has 2 values for 3 samples; the other samples are read as 8, \
-             as libtiff reads them"
+            "BitsPerSample has 2 values for 3 samples; the rest read as 8 (TIFF 6.0 and \
+             libtiff refuse)"
                 .to_owned()
         )]
     );
