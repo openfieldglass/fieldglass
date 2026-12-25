@@ -866,10 +866,16 @@ export function composeDefaultPngName(
  *  message number left to Details (#2422); a message that states no
  *  parameter is named by its number, `Message 0`. A NetCDF or Zarr panel
  *  names its variable alone, `air (degK)`, since "message" is a GRIB word
- *  (#1038). Where a GRIB level's words end in a parenthesis, as a message
- *  with no group reads (`1000 Isobaric surface (hPa)`), the units follow the
- *  name instead, so two parentheses never stand together:
- *  `Temperature (K) · 1000 Isobaric surface (hPa)`. The file or store is named on the line under it.
+ *  (#1038). Wherever a GRIB level's words end in a parenthesis, the units
+ *  follow the name instead, so two parentheses never stand together: a
+ *  message with no group (`Temperature (K) · 1000 Isobaric surface (hPa)`),
+ *  and in a group a level type with no compact words (`Temperature (K) ·
+ *  50 Mixed layer depth (m)`) or a surface whose name ends in one
+ *  (`CAPE (J kg-1) · Level of free convection (LFC)`). A soil layer or a
+ *  potential vorticity surface reads compactly in a group
+ *  (`Soil temperature · 0–0.1 m below ground (K)`, `Temperature · 2 PVU (K)`,
+ *  #2427), so its units stand at the end. The file or store is named on the
+ *  line under it.
  *
  *  Exported because the heading has to be rebuilt whenever the drawn field
  *  changes — a NetCDF panel keeps one webview and switches variables inside it
