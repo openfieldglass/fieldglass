@@ -125,6 +125,10 @@ overall interval ends at +24h and the one time range runs 6 hours from +18h.
     13 UGRD at 10 m, +24h
     14 VGRD at 10 m, +24h
 
+`pressure_levels.nc` is not about winds, but is written here for the classic
+NetCDF writer: air temperature on three pressure levels stated in `Pa`, for
+the `pressure_pa` cases (#2440).
+
 Usage:  python3 tools/build_conformance_uv_fixtures.py
 Needs:  nothing beyond the standard library.
 """
@@ -428,6 +432,31 @@ def uv_lambert() -> bytes:
     )
 
 
+def pressure_levels() -> bytes:
+    """`pressure_levels.nc`: air temperature on three pressure levels stated in
+    `Pa` (#2440), the one coordinate in the suite that `Vertical.pascals` is
+    true of. `t` is on (`plev`, `lat`, `lon`)."""
+    return netcdf_classic(
+        [("plev", 3), ("lat", 2), ("lon", 2)],
+        [
+            (
+                "plev",
+                [0],
+                [("standard_name", "air_pressure"), ("units", "Pa"), ("positive", "down")],
+                [100_000.0, 85_000.0, 50_000.0],
+            ),
+            ("lat", [1], [("units", "degrees_north")], [10.0, 20.0]),
+            ("lon", [2], [("units", "degrees_east")], [30.0, 40.0]),
+            (
+                "t",
+                [0, 1, 2],
+                [("standard_name", "air_temperature"), ("units", "K")],
+                [288.0, 289.0, 290.0, 291.0, 279.0, 280.0, 281.0, 282.0, 252.0, 253.0, 254.0, 255.0],
+            ),
+        ],
+    )
+
+
 def main() -> None:
     gfs = GFS.read_bytes()
     (OUT / "uv_pairs.grib2").write_bytes(
@@ -541,6 +570,7 @@ def main() -> None:
         + LATLON.read_bytes()
     )
     (OUT / "uv_lambert.nc").write_bytes(uv_lambert())
+    (OUT / "pressure_levels.nc").write_bytes(pressure_levels())
 
 
 if __name__ == "__main__":

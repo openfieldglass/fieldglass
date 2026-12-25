@@ -487,6 +487,17 @@ netCDF4-python reads it as `NETCDF3_CLASSIC` with these dimensions,
 attributes and values. 3,136 bytes, SHA-256
 `babb45c7235bbaa540140f3bc86d75ec26c23efc1f4b3747555a0b3d51e559da`.
 
+### `pressure_levels.nc`
+
+Not a real product. Built by the same script, written from nothing as
+`uv_lambert.nc` is, for the `pressure_pa` cases in `conformance/suite.json`
+(#2440). A NetCDF classic (CDF-1) file: `t` (`air_temperature`, K) on `plev`
+(100000, 85000, 50000 Pa, `air_pressure`, `positive = "down"`), `lat` (10, 20)
+and `lon` (30, 40), with 288 to 291 on the first level, 279 to 282 on the
+second and 252 to 255 on the third. netCDF4-python reads it as
+`NETCDF3_CLASSIC` with these dimensions, attributes and values. 596 bytes,
+SHA-256 `f949e1d218973f8b5fdba9ab49b7ad48e9a0e05d8ee733d66cbb73f973f54341`.
+
 ### `uv_steps.grib2`
 
 Not a real product. Built by the same script, for the pair the extension's

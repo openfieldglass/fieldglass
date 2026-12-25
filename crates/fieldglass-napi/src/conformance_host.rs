@@ -1086,7 +1086,7 @@ fn this_host_agrees_with_the_conformance_suite() {
     // its exact count, so a case that stops reaching this host is noticed by
     // op as well as in the total below.
     for (op, want) in [
-        ("AxisValues", 20),
+        ("AxisValues", 21),
         ("MessageListing", 24),
         ("VectorMismatch", 41),
         ("FindMessages", 29),
