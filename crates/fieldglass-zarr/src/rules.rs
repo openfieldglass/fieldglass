@@ -113,7 +113,7 @@ pub(crate) static CONSOLIDATED_FORMAT: Rule = Rule::new(
 ///
 /// Repaired for a key with a leading `/` (#1970) or an empty segment
 /// (#2402), which is read without them; a v3 consolidated path is written
-/// with its `/`, which is no repair. Ignored for a key that names no node
+/// with one leading `/`, which is no repair (a second is, #2467). Ignored for a key that names no node
 /// once its slashes are gone, and for one that names a node another key
 /// already gave.
 pub(crate) static KEY_PATH: Rule = Rule::new(
