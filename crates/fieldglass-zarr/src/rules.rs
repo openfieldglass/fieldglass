@@ -271,9 +271,18 @@ impl Found {
 
     /// Forget every finding met since `mark`, which [`mark`](Self::mark)
     /// took from this one: the findings kept and each rule's counts are as
-    /// they were then. Not for a mark taken after one this has since been
-    /// truncated to.
+    /// they were then. Not for a mark taken after the one last truncated to,
+    /// before that truncate.
     pub(crate) fn truncate(&mut self, mark: Mark) {
+        debug_assert!(mark.kept <= self.kept.len());
+        debug_assert!(
+            mark.counts.len() <= self.counts.len()
+                && mark
+                    .counts
+                    .iter()
+                    .zip(&self.counts)
+                    .all(|(a, b)| std::ptr::eq(a.0, b.0) && a.1 <= b.1 && a.2 <= b.2)
+        );
         self.kept.truncate(mark.kept);
         self.counts = mark.counts;
     }
@@ -483,6 +492,56 @@ mod tests {
         assert_eq!(found.findings(), before);
         assert_eq!(before.len(), FINDINGS_PER_RULE);
         assert_eq!(before[FINDINGS_PER_RULE - 1].unlisted(), 1);
+    }
+
+    /// Of two marks, the later cannot be gone back to after the earlier.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "mark.counts")]
+    fn a_mark_truncated_past_is_caught() {
+        let mut found = Found::past(&[&ZARR_FORMAT]);
+        let first = found.mark();
+        assert!(!found.wants(&ZARR_FORMAT));
+        let second = found.mark();
+        found.truncate(first);
+        found.truncate(second);
+    }
+
+    /// A mark holding more kept findings than there are is not this one's.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "mark.kept")]
+    fn a_mark_of_more_kept_findings_is_caught() {
+        let mut other = Found::default();
+        other.push(no_zarr_format("zarr.json", 3));
+        Found::past(&[&ZARR_FORMAT]).truncate(other.mark());
+    }
+
+    /// A mark from another set is caught when it counts a rule this one does
+    /// not, another rule in its place, or more of one kept.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_mark_from_another_set_is_caught() {
+        let zarr = || no_zarr_format("zarr.json", 3);
+        let key = || finding(&KEY_PATH, ReaderAction::Ignored, "/", "x");
+        let set = |findings: Vec<Finding>| {
+            let mut found = Found::default();
+            findings.into_iter().for_each(|f| found.push(f));
+            found
+        };
+        let cases = [
+            (Found::default(), Found::past(&[&ZARR_FORMAT])),
+            (Found::past(&[&KEY_PATH]), Found::past(&[&ZARR_FORMAT])),
+            (
+                set(vec![zarr(), key(), key()]),
+                set(vec![zarr(), zarr(), key()]),
+            ),
+        ];
+        for (i, (mut found, other)) in cases.into_iter().enumerate() {
+            let mark = other.mark();
+            let caught = std::panic::catch_unwind(move || found.truncate(mark));
+            assert!(caught.is_err(), "case {i}");
+        }
     }
 
     fn unkept_ids(found: &Found) -> Vec<(&'static str, u64)> {
