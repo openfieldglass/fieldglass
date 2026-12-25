@@ -39,12 +39,15 @@ impl Failure {
     const ALL: [Self; 4] = [Self::Io, Self::Short, Self::NotFetched, Self::Canceled];
 
     /// Whether `err` is this failure as a `Session` reports it. An I/O error
-    /// has no code of its own there, so it is known by its words.
+    /// has no code of its own there: it is a `decode` error whose source is
+    /// the reader's `Io`.
     fn is(self, err: &Error) -> bool {
         match self {
             Self::Io => {
                 err.code() == "decode"
-                    && err.message().starts_with("I/O error: the transport failed")
+                    && std::error::Error::source(err)
+                        .and_then(|s| s.downcast_ref::<FieldglassError>())
+                        .is_some_and(|e| matches!(e, FieldglassError::Io(_)))
             }
             Self::Short => err.code() == "short_read",
             Self::NotFetched => err.code() == "not_fetched",
