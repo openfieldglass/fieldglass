@@ -471,6 +471,7 @@ mod tests {
                 ],
                 vsize: 16,
                 begin: 0,
+                begin_at: 0,
             }],
         };
         let view = DatasetView::from_classic(&header);

@@ -2846,15 +2846,15 @@ netcdf/non_finite_coordinates.nc#placed	meta	family=latlon ni=4 nj=3 reprojectab
 netcdf/non_finite_coordinates.nc#placed	render/equirectangular/nearest	ok w=720 h=540 opaque=388800	855ac7094b356c90
 netcdf/non_finite_coordinates.nc#placed	render/source/nearest	ok w=4 h=3 opaque=12	43e28532cb232182
 netcdf/numrecs_huge_cdf1.nc	file	parsed=true fields=1	fc2e3f9795c31b44
-netcdf/numrecs_huge_cdf1.nc#v	combine/a_minus_b/render/source/nearest	err: parse error: variable "v": the region ends at byte #, which exceeds source size # (at variable "v")	196ea6b649d8db6f
+netcdf/numrecs_huge_cdf1.nc#v	combine/a_minus_b/render/source/nearest	err: parse error: variable "v": numrecs says # records, and the #-byte file holds # of this variable's records (at variable "v", byte #)	bb0b6c511af0049f
 netcdf/numrecs_huge_cdf1.nc#v	meta	family=source ni=1 nj=60000000 reprojectable=false supports=source_view	b813fb8879c337f7
-netcdf/numrecs_huge_cdf1.nc#v	render/equirectangular/nearest	err: parse error: variable "v": the region ends at byte #, which exceeds source size # (at variable "v")	196ea6b649d8db6f
-netcdf/numrecs_huge_cdf1.nc#v	render/source/nearest	err: parse error: variable "v": the region ends at byte #, which exceeds source size # (at variable "v")	196ea6b649d8db6f
+netcdf/numrecs_huge_cdf1.nc#v	render/equirectangular/nearest	err: parse error: variable "v": numrecs says # records, and the #-byte file holds # of this variable's records (at variable "v", byte #)	bb0b6c511af0049f
+netcdf/numrecs_huge_cdf1.nc#v	render/source/nearest	err: parse error: variable "v": numrecs says # records, and the #-byte file holds # of this variable's records (at variable "v", byte #)	bb0b6c511af0049f
 netcdf/numrecs_huge_cdf5.nc	file	parsed=true fields=1	fc2e3f9795c31b44
-netcdf/numrecs_huge_cdf5.nc#v	combine/a_minus_b/render/source/nearest	err: parse error: variable "v": the region ends at byte #, which exceeds source size # (at variable "v")	bc0ebf06f779fa36
+netcdf/numrecs_huge_cdf5.nc#v	combine/a_minus_b/render/source/nearest	err: parse error: variable "v": numrecs says # records, and the #-byte file holds # of this variable's records (at variable "v", byte #)	e34fe2fa15890638
 netcdf/numrecs_huge_cdf5.nc#v	meta	family=source ni=1 nj=60000000 reprojectable=false supports=source_view	b813fb8879c337f7
-netcdf/numrecs_huge_cdf5.nc#v	render/equirectangular/nearest	err: parse error: variable "v": the region ends at byte #, which exceeds source size # (at variable "v")	bc0ebf06f779fa36
-netcdf/numrecs_huge_cdf5.nc#v	render/source/nearest	err: parse error: variable "v": the region ends at byte #, which exceeds source size # (at variable "v")	bc0ebf06f779fa36
+netcdf/numrecs_huge_cdf5.nc#v	render/equirectangular/nearest	err: parse error: variable "v": numrecs says # records, and the #-byte file holds # of this variable's records (at variable "v", byte #)	e34fe2fa15890638
+netcdf/numrecs_huge_cdf5.nc#v	render/source/nearest	err: parse error: variable "v": numrecs says # records, and the #-byte file holds # of this variable's records (at variable "v", byte #)	e34fe2fa15890638
 netcdf/numrecs_streaming_cdf1.nc	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/numrecs_streaming_cdf1.nc#v	combine/a_minus_b/render/source/nearest	ok w=1 h=2 opaque=2	c0144a6192cc6d04
 netcdf/numrecs_streaming_cdf1.nc#v	meta	family=source ni=1 nj=2 reprojectable=false supports=source_view	f1b3dd2807ac3ee1

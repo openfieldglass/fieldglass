@@ -943,7 +943,7 @@ fn a_predictor_on_blocks_libtiff_runs_none_over_is_ignored_as_gdal_ignores_it() 
             assert!(ifd.decode_refusal().is_none(), "IFD {i}");
         }
         assert!(
-            tiff.problems().iter().any(|p| p.ifd() == i
+            tiff.problems().iter().any(|p| p.ifd() == Some(i)
                 && p.tag() == Some(317)
                 && p.action() == fieldglass_geotiff::Action::TagIgnored),
             "IFD {i}: {:?}",
@@ -966,7 +966,7 @@ fn bytes_stored_least_significant_bit_first_read_as_gdal_reads_them() {
         .filter(|p| p.tag() == Some(266))
         .map(|p| {
             assert_eq!(p.action(), fieldglass_geotiff::Action::TagIgnored);
-            p.ifd()
+            p.ifd().expect("an ignored tag is in a listed IFD")
         })
         .collect();
     assert_eq!(ignored, [3]);
