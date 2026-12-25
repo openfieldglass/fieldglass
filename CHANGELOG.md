@@ -159,8 +159,6 @@ Versioning is plain [Semantic Versioning](https://semver.org/spec/v2.0.0.html), 
 
 ### Rust and JavaScript API
 
-- **`vertical` gains `pascals`** (`Vertical::pascals` in Rust), on `axisValues` and on a line's `coordinateVertical`. It is true for an air pressure the file states in pascals. The values and `units` are still the file's. See #2422.
-- **A layer between two pressure differences from the ground has a shorter label.** A message group's level label and `VectorMismatch.level` read "90–0 hPa above ground" (GRIB2 level type 108, GRIB1 116). `MessageInfo.level` is unchanged. See #2422.
 - **`fieldglass-fetchplan`'s `KerchunkRefs` holds consolidated metadata in about its own size.** A `.zmetadata` written inline, or a v3 root's `consolidated_metadata`, was kept as parsed JSON from the first `arrays()`, `array()` or `findings()` call on, about eight times its size. Each document is now parsed when it is read, so a 22 MB `.zmetadata` of 100,000 arrays adds 11 MB instead of 175 MB. A later `arrays()` call returns the list worked out the first time, and `findings()`, like a `ZarrStore` walk, no longer builds a finding about a key's slashes past the 100 it lists. What these return is unchanged. Closes #2419.
 
 #### Breaking changes
