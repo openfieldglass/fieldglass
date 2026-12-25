@@ -109,9 +109,11 @@ and `cargo deny` run sees it.
 A kernel file follows three rules, because two crates compile it:
 
 - it names only items both crates provide. Today those are
-  `crate::FieldglassError`, `crate::bits::BitReader`, and, under Verus only,
-  `crate::bits_model`, the specifications and trusted statements below. The
-  verification crate re-exports `FieldglassError` from `fieldglass-core`.
+  `crate::FieldglassError`, `crate::error::counted`, `crate::bits::BitReader`,
+  and, under Verus only, `crate::bits_model`, the specifications and trusted
+  statements below. The verification crate re-exports `FieldglassError` and
+  `counted` from `fieldglass-core`; `counted` words a count in an error message
+  and is called only from `external_body` functions.
   `BitReader` is itself a kernel: core ships `bits/reader.rs` as the private
   module `bits::reader` and re-exports the type from `bits`, and the
   verification crate includes the same file and re-exports it from a `bits`
