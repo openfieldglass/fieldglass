@@ -263,25 +263,26 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
             })?;
         // An axis whose dimension is not listed has length 0, as everywhere
         // a shape is read off the group.
-        let listed: Vec<u64> = self
-            .group
-            .arrays
-            .iter()
-            .find(|a| a.name == array)
-            .map(|a| {
-                a.dimensions
-                    .iter()
-                    .map(|name| {
-                        self.group
-                            .dimensions
-                            .iter()
-                            .find(|d| &d.name == name)
-                            .map_or(0, |d| d.length)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let listed = || -> Vec<u64> {
+            self.group
+                .arrays
+                .iter()
+                .find(|a| a.name == array)
+                .map(|a| {
+                    a.dimensions
+                        .iter()
+                        .map(|name| {
+                            self.group
+                                .dimensions
+                                .iter()
+                                .find(|d| &d.name == name)
+                                .map_or(0, |d| d.length)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         self.reader()
-            .decode_region_listed(var.decode_index, &listed, region)
+            .decode_region_listed(var.decode_index, listed, region)
     }
 }

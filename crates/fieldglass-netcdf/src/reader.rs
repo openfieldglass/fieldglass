@@ -213,10 +213,13 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// it: as its fill value, masked by its `_FillValue` and
     /// `missing_value`. A classic variable's shape is the one listed, so it
     /// reads as [`Self::decode_region_raw`] reads it.
+    ///
+    /// `listed` is asked for only by a NetCDF-4 read past the dataset's own
+    /// extent, so a read inside it allocates nothing more.
     pub(crate) fn decode_region_listed(
         &self,
         var_index: usize,
-        listed: &[u64],
+        listed: impl FnOnce() -> Vec<u64>,
         region: &[std::ops::Range<u64>],
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
         match &self.backing {

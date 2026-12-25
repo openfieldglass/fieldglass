@@ -813,7 +813,12 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
         dimension_names[index] = phony.axes_for(&d.extents, &d.unlimited_axes);
     }
 
-    let longest = longest_on_each_dimension(&datasets, &dimension_names);
+    // Only an unlimited dimension reads it, so a file with none builds none.
+    let longest = if scales_in_order(&datasets, &declined_scales).any(|(_, s)| s.is_unlimited) {
+        longest_on_each_dimension(&datasets, &dimension_names)
+    } else {
+        HashMap::new()
+    };
     let dimensions = build_dimensions(
         scales_in_order(&datasets, &declined_scales),
         &longest,

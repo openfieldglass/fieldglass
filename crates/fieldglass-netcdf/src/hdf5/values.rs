@@ -101,21 +101,24 @@ pub(crate) fn read_dataset_region<S: ByteSource + ?Sized>(
 /// `missing_value` attributes. A type netCDF defines no default fill for, a
 /// half float, has no value there, and reads as `None`.
 ///
-/// The region is checked against `listed`. Inside the dataset's own extent
-/// it is read as [`read_dataset_region`] reads it, with the same result.
+/// A region inside the dataset's own extent is read as
+/// [`read_dataset_region`] reads it, with the same result and the same
+/// refusals. The listing gives each axis at least the dataset's extent, so
+/// `listed`, asked for only when the region runs past that extent, is what
+/// the rest is checked against.
 pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
-    listed: &[u64],
+    listed: impl FnOnce() -> Vec<u64>,
     region: &[Range<u64>],
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     let prepared = prepare(source, object_header_address, probe)?;
-    let total = crate::region::element_count(listed, region)?;
     let own = prepared.dataspace.dims.as_slice();
     if own.len() != region.len() || region.iter().zip(own).all(|(r, &n)| r.end <= n) {
         return read_prepared(source, object_header_address, probe, prepared, Some(region));
     }
+    let total = crate::region::element_count(&listed(), region)?;
     let elem = element_width(&prepared.datatype)?;
     let fill = match prepared.fill_default.as_deref() {
         Some(bytes) if bytes.len() == elem => {
