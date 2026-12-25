@@ -93,6 +93,34 @@ pub(crate) static EDITION_LIMIT: Rule = Rule::new(
     &[V2_GROUPS, V3_GROUP],
 );
 
+/// A node whose path has more segments than [`MAX_NODE_DEPTH`] (#2473).
+/// Zarr sets no limit, so this is a reader limit (ADR-0022): the store's
+/// tree is a group of groups, and each reader of it goes one call deeper per
+/// level, so a path thousands of segments deep would overflow the stack of
+/// the host that walks it. A group that deep is ignored, with this finding
+/// for each of its documents; an array that deep is left out, as
+/// [`LeftOutCause::Unsupported`](fieldglass_core::array::LeftOutCause::Unsupported).
+/// The references are where each edition says what a path is.
+pub(crate) static DEPTH_LIMIT: Rule = Rule::new(
+    "fieldglass.zarr.depth-limit",
+    "Reader limit, not a Zarr rule: this reader reads a node whose path has at most 128 \
+     segments, where Zarr sets no limit, and a group nested deeper is not read",
+    &[V2_PATHS, V3_PATHS],
+);
+
+/// The most segments a node's path may have and still be read: `a/b` has
+/// two, and the root none. One reader limit for both editions, consolidated
+/// or walked ([`DEPTH_LIMIT`]).
+///
+/// The bound is on the depth of the tree, which is how deep every walk of it
+/// recurses: this crate's, core's [`Group`](fieldglass_core::array::Group)
+/// listings, and the derived `Clone`, `Debug`, `PartialEq` and drop. 128
+/// levels of that fit well inside the smallest stack a host gives, wasm's
+/// default of 1 MiB: a debug build opens and walks a tree this deep in
+/// under 160 KiB. It is also the nesting serde_json allows in a JSON
+/// document.
+pub(crate) const MAX_NODE_DEPTH: usize = 128;
+
 /// A v2 `.zmetadata` states `zarr_consolidated_format` 1. Repaired, read as
 /// 1, when it states none.
 pub(crate) static CONSOLIDATED_FORMAT: Rule = Rule::new(
@@ -144,6 +172,7 @@ pub(crate) static NODE_TYPE: Rule = Rule::new(
 pub static RULES: &[&Rule] = &[
     &ZARR_FORMAT,
     &EDITION_LIMIT,
+    &DEPTH_LIMIT,
     &CONSOLIDATED_FORMAT,
     &KEY_PATH,
     &ATTRIBUTES,
@@ -358,6 +387,17 @@ pub(crate) fn no_zarr_format(key: &str, edition: u8) -> Finding {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The depth limit's title states the number the reader holds to.
+    #[test]
+    fn the_depth_limit_states_its_number() {
+        let number = format!("at most {MAX_NODE_DEPTH} segments");
+        assert!(
+            DEPTH_LIMIT.title().contains(&number),
+            "{}",
+            DEPTH_LIMIT.title()
+        );
+    }
 
     /// A node type's `found` is the value bare: a string without its JSON
     /// quotes but escaped as `quoted` escapes it, an empty one in words, a
