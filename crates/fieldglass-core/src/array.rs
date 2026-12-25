@@ -1896,6 +1896,21 @@ impl PhonyDimensions {
 /// A `NaN` survives the bounds test — both comparisons are false for `NaN` —
 /// and stays `NaN`, which is what the reference implementations do: they mask
 /// only the declared sentinels.
+///
+/// # A container's own fill, before this
+///
+/// The rule reads only attributes. A container whose format gives an
+/// undeclared fill a meaning masks it in
+/// [`ArraySource::read_region`] itself, before this runs, so step 1 also
+/// holds for it. A NetCDF file is the one case: a variable with no
+/// `_FillValue` is filled with its type's default (`NC_FILL_FLOAT`, -32767
+/// for a `short`, and the rest), and `ncdump` and netCDF4-python read that
+/// value as missing, so the NetCDF reader masks it, though not for a
+/// one-byte type, all of whose values are valid (#2496). The mask is in
+/// packed units, so a packed `short` loses its -32767 before it is scaled.
+/// A `_FillValue` replaces the default. The other formats have no assumed
+/// fill: a Zarr `fill_value` and a GeoTIFF's no-data are stated, and are
+/// masked only as they are stated.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CfUnpacking {
     scale: f64,

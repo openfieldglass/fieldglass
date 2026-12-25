@@ -166,6 +166,25 @@ impl NcType {
         })
     }
 
+    /// The value a reader takes as missing in a variable of this type that
+    /// sets no `_FillValue` (#2496): its [`default_fill`](Self::default_fill),
+    /// as `ncdump` and netCDF4-python treat it. `None` for the one-byte types,
+    /// `Byte` and `UByte`, and for `Char`: the netCDF attribute conventions
+    /// say that a byte variable with no `_FillValue` has every value valid,
+    /// and `ncdump` assumes no default fill for either byte type. `None` too
+    /// for [`Self::Float16`], which has no default fill.
+    ///
+    /// Whether filling was on does not matter. A NetCDF-4 variable made with
+    /// `NC_NOFILL` reads with its default fill masked in `ncdump` (netCDF-C
+    /// 4.9.2) and netCDF4-python 1.7.4 alike, and a classic file does not
+    /// record the fill mode at all.
+    pub(crate) fn assumed_missing(self) -> Option<f64> {
+        match self {
+            Self::Byte | Self::UByte | Self::Char => None,
+            other => other.default_fill(),
+        }
+    }
+
     /// This type in `fieldglass-core`'s array model. One to one: `Char` is
     /// text, and every numeric type is its signedness and width.
     pub fn element_type(self) -> fieldglass_core::array::ElementType {
@@ -327,8 +346,9 @@ impl ClassicVariable {
     /// Typed `_FillValue` (first element, widened to `f64`) when the variable
     /// declares one. Value decode reports points equal to this as `None`,
     /// matching how `libnetcdf` masks fills. Returns `None` when no
-    /// `_FillValue` attribute is present — the default fill is intentionally
-    /// *not* treated as missing, mirroring the oracle's accounting.
+    /// `_FillValue` attribute is present. Value decode then masks the type's
+    /// default fill in its place, except for a one-byte type (#2496); see
+    /// [`NcType::assumed_missing`].
     pub fn fill_value(&self) -> Option<f64> {
         self.attributes
             .iter()
@@ -336,9 +356,11 @@ impl ClassicVariable {
             .and_then(ClassicAttribute::first_value)
     }
 
-    /// Typed sentinel values that value-decode masks to `None`: the `_FillValue`
+    /// The sentinel values the variable's attributes declare: the `_FillValue`
     /// and the CF `missing_value` attribute, each contributing its typed first
-    /// element, in that order. `libnetcdf` masks a point equal to either. A
+    /// element, in that order. Value decode masks a point equal to either, as
+    /// `libnetcdf`'s tools do, and with no `_FillValue` it also masks the
+    /// type's default fill (#2496), which this does not list. A
     /// multi-valued `missing_value` masks only its first entry — the same
     /// first-element limit [`fill_value`](Self::fill_value) already carries (a
     /// scalar `missing_value` is the common form); the CF unpack that follows
@@ -350,6 +372,18 @@ impl ClassicVariable {
             .filter_map(|name| self.attributes.iter().find(|a| a.name == name))
             .filter_map(ClassicAttribute::first_value)
             .collect()
+    }
+
+    /// Every value value decode masks to `None`:
+    /// [`missing_sentinels`](Self::missing_sentinels), and, when the variable
+    /// has no [`fill_value`](Self::fill_value), the default fill
+    /// [`NcType::assumed_missing`] gives its type (#2496).
+    pub(crate) fn masked_values(&self) -> Vec<f64> {
+        let mut values = self.missing_sentinels();
+        if self.fill_value().is_none() {
+            values.extend(self.nc_type.assumed_missing());
+        }
+        values
     }
 }
 
@@ -945,7 +979,7 @@ pub(crate) fn decode_variable_raw_from<S: ByteSource>(
     // source turns this into its requests; `Vec<u8>` ignores it.
     source.prefetch(&layout.ranges)?;
 
-    let fills = var.missing_sentinels();
+    let fills = var.masked_values();
     let mut out: Vec<Option<f64>> = Vec::with_capacity(layout.total);
     for range in &layout.ranges {
         // Once a record, or once for a variable stored in one run (#1527).
@@ -1250,7 +1284,7 @@ pub(crate) fn decode_region_raw_from<S: ByteSource>(
     }
     source.prefetch(&layout.ranges)?;
 
-    let fills = var.missing_sentinels();
+    let fills = var.masked_values();
     let mut out: Vec<Option<f64>> = Vec::with_capacity(layout.total);
     for range in &layout.ranges {
         // Once a record, or once for a variable stored in one run (#1527).

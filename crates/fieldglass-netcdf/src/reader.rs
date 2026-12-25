@@ -147,7 +147,10 @@ impl<S: ByteSource> NetcdfReader<S> {
 
     /// Decode one variable's values into row-major (C / on-disk order)
     /// `Vec<Option<f64>>` — `Some(v)` for present points, `None` where the
-    /// element equals the variable's `_FillValue` or CF `missing_value`.
+    /// element equals the variable's `_FillValue` or CF `missing_value`, or,
+    /// when it has no `_FillValue`, its type's netCDF default fill
+    /// (`NC_FILL_FLOAT` and the rest), as `ncdump` and netCDF4-python mask
+    /// it. A one-byte type has no default fill masked (#2496).
     ///
     /// **These are the raw on-disk codes.** Masking the sentinels is the only
     /// thing done to them: the CF `scale_factor` / `add_offset` / `valid_range`
@@ -223,8 +226,8 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// with, `listed` (#2433). A NetCDF-4 variable on an unlimited dimension
     /// is listed as long as the longest variable on it, which may be longer
     /// than its own dataset, and reads past the dataset as netCDF-C reads
-    /// it: as its fill value, masked by its `_FillValue` and
-    /// `missing_value`. A classic variable's shape is the one listed, so it
+    /// it: as its fill value, masked as any value is (#2496). A classic
+    /// variable's shape is the one listed, so it
     /// reads as [`Self::decode_region_raw`] reads it.
     ///
     /// `listed` is asked for only by a NetCDF-4 read past the dataset's own

@@ -1,7 +1,9 @@
 //! HDF5 dataset value decode (issue #121, under #33). Reads a dataset's numeric
 //! elements into the same `Vec<Option<f64>>` surface the classic NetCDF path
 //! produces: `Some(v)` for a present point, `None` where the element equals the
-//! variable's `_FillValue` *attribute* (mirroring how `libnetcdf` masks). The
+//! variable's `_FillValue` or `missing_value` *attribute*, or, with no
+//! `_FillValue`, the type's netCDF default fill (mirroring how `libnetcdf`'s
+//! tools mask, #2496). The
 //! decode is decoupled from rendering — it yields the whole variable, or a
 //! region of it (#939), in row-major (C) order, and reads only what that
 //! region needs.
@@ -98,8 +100,9 @@ pub(crate) fn read_dataset_region<S: ByteSource + ?Sized>(
 /// dataset's Fill Value message when it defines one, else the netCDF default
 /// fill for the type (`nc4_get_fill_value`). This does the same, and masks
 /// that value as any other is masked, by the `_FillValue` and
-/// `missing_value` attributes. A type netCDF defines no default fill for, a
-/// half float, has no value there, and reads as `None`.
+/// `missing_value` attributes and, with no `_FillValue`, the default fill
+/// (#2496). A type netCDF defines no default fill for, a half float, has no
+/// value there, and reads as `None`.
 ///
 /// A region inside the dataset's own extent is read as
 /// [`read_dataset_region`] reads it, with the same result and the same
@@ -129,7 +132,7 @@ pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
             .and_then(|values| values.first().copied().flatten()),
         _ => prepared.datatype.nc_type.default_fill(),
     };
-    let fills = missing_sentinels(source, object_header_address, probe)?;
+    let fills = masked_values(source, object_header_address, probe, &prepared.datatype)?;
     let fill = fill.filter(|v| !fills.contains(v));
     // The part of the region the dataset holds starts where the region does,
     // or is empty.
@@ -521,7 +524,7 @@ pub(crate) fn dataset_plan<S: ByteSource + ?Sized>(
     let prepared = prepare(source, object_header_address, probe)?;
     // The read lists the dataset's attributes for its fill values before it
     // fetches, and refuses where they are damaged; so is the plan.
-    missing_sentinels(source, object_header_address, probe)?;
+    masked_values(source, object_header_address, probe, &prepared.datatype)?;
     let shape = prepared.dataspace.dims.as_slice();
     let elem = element_width(&prepared.datatype)?;
     let mut whole = Vec::new();
@@ -586,9 +589,10 @@ fn read_prepared<S: ByteSource + ?Sized>(
         fill_default,
     } = prepared;
 
-    // `_FillValue` and CF `missing_value` *attributes* drive masking, matching
-    // classic / libnetcdf.
-    let fills = missing_sentinels(source, object_header_address, probe)?;
+    // `_FillValue` and CF `missing_value` *attributes* drive masking, and
+    // with no `_FillValue` the type's default fill, matching classic and the
+    // netCDF tools (#2496).
+    let fills = masked_values(source, object_header_address, probe, &datatype)?;
 
     let shape: Vec<u64> = dataspace.dims.clone();
     let elem = element_width(&datatype)?;
@@ -2265,26 +2269,46 @@ fn fill_value_default(body: &[u8]) -> Result<Option<Vec<u8>>, FieldglassError> {
     Ok(Some(body[start..end].to_vec()))
 }
 
-/// The numeric sentinel values that mask a point: the `_FillValue` and the CF
-/// `missing_value` *attributes*, widened to `f64`. Mirrors the classic path
-/// ([`crate::classic::ClassicVariable::missing_sentinels`]): only explicit attributes
-/// mask (the HDF5 storage fill default does not), `libnetcdf` masks a point
-/// equal to either, and a multi-valued `missing_value` contributes only its
-/// first element here; the CF unpack that follows ([`crate::unpack_cf_data`])
-/// masks the rest.
-fn missing_sentinels<S: ByteSource + ?Sized>(
+/// The numeric values that mask a point: the `_FillValue` and the CF
+/// `missing_value` *attributes*, widened to `f64`, and, when there is no
+/// `_FillValue`, the default fill of the dataset's type (#2496). Mirrors the
+/// classic path ([`crate::classic::ClassicVariable::masked_values`]):
+/// `libnetcdf`'s tools mask a point equal to any of them, and a multi-valued
+/// `missing_value` contributes only its first element here; the CF unpack
+/// that follows ([`crate::unpack_cf_data`]) masks the rest.
+///
+/// The default fill is [`NcType::assumed_missing`](crate::classic::NcType::assumed_missing):
+/// none for a one-byte type. The dataset's Fill Value message plays no part,
+/// whether it defines a value or says the dataset is never filled
+/// (`H5D_FILL_TIME_NEVER`, netCDF's `NC_NOFILL`): `ncdump` and netCDF4-python
+/// mask the default fill of a variable made with `NC_NOFILL`, and of an h5py
+/// dataset whose message holds another value.
+fn masked_values<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    datatype: &Datatype,
 ) -> Result<Vec<f64>, FieldglassError> {
     let attrs = attribute::list_numeric_attributes(source, object_header_address, probe)?;
     // Use the typed first element, not the rendered display string: the display
     // text is rounded to a few decimals, so reparsing it would not bit-match the
     // decoded value and float sentinels would silently fail to mask.
-    Ok(["_FillValue", "missing_value"]
+    let declared = |name: &str| {
+        attrs
+            .iter()
+            .find(|a| a.name == name)
+            .and_then(|a| a.first_value())
+    };
+    let fill = declared("_FillValue");
+    let default = if fill.is_none() {
+        datatype.nc_type.assumed_missing()
+    } else {
+        None
+    };
+    Ok(fill
         .into_iter()
-        .filter_map(|name| attrs.iter().find(|a| a.name == name))
-        .filter_map(|a| a.first_value())
+        .chain(declared("missing_value"))
+        .chain(default)
         .collect())
 }
 
