@@ -1,0 +1,318 @@
+//! A NetCDF-4 unlimited dimension is as long as the longest variable on it,
+//! and a variable written for fewer records reads past them as its fill
+//! value, as netCDF-C reads it (#2433).
+//!
+//! `netcdf4_unlimited_longer_variable.nc` was written by netCDF4-python 1.7.4
+//! (netCDF-C 4.9.3), which extends each variable only as far as it is
+//! written: the `time` coordinate holds 2 records, `a` 3, `b` 5, `c` 3, `nf` 1
+//! and `d` 4, and on the second unlimited dimension `rec`, whose scale holds
+//! none, `r` 1 and `g/s` 4. netCDF-C reads `time` as 5 and `rec` as 4, and
+//! every variable at that length, with the values recorded in the fixtures'
+//! NOTICE.md. Before, `time` was its coordinate's 2 records and `rec` 0, and
+//! records past those could not be read.
+//!
+//! One known divergence: on `d(y, time)`, whose record axis is last,
+//! netCDF-C 4.9.3 lays out a read of more than one row wrongly. `d[:, :]`
+//! comes back as `[[300, 301, 302, 303, 304], [305, 306, 307, -1, -1]]`,
+//! because `NC4_get_vars` fills the tail of the buffer in one block, which
+//! is right only when the unlimited axis comes first. Its one-row reads,
+//! `[300, 301, 302, 303, -1]` and `[304, 305, 306, 307, -1]`, are right,
+//! and Fieldglass reads `d` as those two rows. The evidence is in NOTICE.md.
+
+use std::ops::Range;
+
+use fieldglass::netcdf::{NetcdfArrays, NetcdfReader};
+use fieldglass::{DecodeOptions, Selection, Session, Values};
+use fieldglass_core::array::ArraySource;
+
+const FILE: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_longer_variable.nc");
+
+/// netCDF's default `float` fill, as the reader widens it.
+const FLOAT_FILL: f64 = 9.969_21e36_f32 as f64;
+/// netCDF's default `double` fill.
+const DOUBLE_FILL: f64 = 9.969_209_968_386_869e36;
+
+/// `rec` with its pure dimension's scale resized to 7 past its variables'
+/// 1 and 4 records, and `stn` with a string coordinate of 3 records and two
+/// variables of 1: `v`, and `m`, whose `missing_value` is its Fill Value
+/// message and whose `_FillValue` attribute is another value.
+const SCALES: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_scale_extents.nc");
+
+fn arrays() -> NetcdfArrays {
+    arrays_of(FILE)
+}
+
+fn arrays_of(file: &[u8]) -> NetcdfArrays {
+    NetcdfArrays::open(NetcdfReader::from_bytes(file.to_vec()).expect("opens")).expect("lists")
+}
+
+/// The whole of `array` through the array seam, on the shape the group gives it.
+fn whole(source: &NetcdfArrays, array: &str) -> Vec<Option<f64>> {
+    let shape = shape_of(source, array);
+    let region: Vec<Range<u64>> = shape.iter().map(|&n| 0..n).collect();
+    source
+        .read_region(array, &region)
+        .unwrap_or_else(|e| panic!("{array} reads: {e}"))
+}
+
+fn shape_of(source: &NetcdfArrays, array: &str) -> Vec<u64> {
+    let group = source.group();
+    let a = group
+        .arrays
+        .iter()
+        .find(|a| a.name == array)
+        .unwrap_or_else(|| panic!("{array} listed"));
+    a.dimensions
+        .iter()
+        .map(|n| {
+            group
+                .dimensions
+                .iter()
+                .find(|d| &d.name == n)
+                .unwrap_or_else(|| panic!("{n} listed"))
+                .length
+        })
+        .collect()
+}
+
+#[test]
+fn an_unlimited_dimension_is_as_long_as_its_longest_variable() {
+    let session = Session::open(FILE.to_vec()).expect("the file opens");
+    let dimensions: Vec<(String, u64)> = session
+        .dimensions()
+        .into_iter()
+        .map(|d| (d.name, d.length))
+        .collect();
+    for want in [("time", 5), ("y", 2), ("x", 3), ("rec", 4)] {
+        assert!(
+            dimensions.contains(&(want.0.to_string(), want.1)),
+            "{want:?} in {dimensions:?}"
+        );
+    }
+    let source = arrays();
+    for (name, shape) in [
+        ("time", vec![5]),
+        ("a", vec![5, 2, 3]),
+        ("b", vec![5, 2, 3]),
+        ("c", vec![5, 2, 3]),
+        ("nf", vec![5]),
+        ("d", vec![2, 5]),
+        ("r", vec![4]),
+        ("g/s", vec![4]),
+    ] {
+        assert_eq!(shape_of(&source, name), shape, "{name}");
+    }
+    assert!(session.left_out().is_empty(), "{:?}", session.left_out());
+}
+
+#[test]
+fn a_variable_reads_past_its_own_records_as_its_fill_value() {
+    let source = arrays();
+    // `b` holds all 5 records.
+    let b = whole(&source, "b");
+    assert_eq!(
+        b,
+        (100..130).map(|v| Some(f64::from(v))).collect::<Vec<_>>()
+    );
+    // `a` holds 3, and its records 4 and 5 are its `_FillValue`, -999, masked.
+    let a = whole(&source, "a");
+    let mut want: Vec<Option<f64>> = (0..18).map(|v| Some(f64::from(v))).collect();
+    want.extend([None; 12]);
+    assert_eq!(a, want);
+    // `c` has no `_FillValue`: past its 3 records it is netCDF's default
+    // float fill, which is not masked, as an unwritten chunk of it is not.
+    let c = whole(&source, "c");
+    let mut want: Vec<Option<f64>> = (200..218).map(|v| Some(f64::from(v))).collect();
+    want.extend([Some(FLOAT_FILL); 12]);
+    assert_eq!(c, want);
+    // `nf` was made with no fill value: netCDF-C reads it past its record as
+    // the default short fill, not as HDF5's zero.
+    assert_eq!(
+        whole(&source, "nf"),
+        [
+            Some(3.0),
+            Some(-32767.0),
+            Some(-32767.0),
+            Some(-32767.0),
+            Some(-32767.0)
+        ]
+    );
+    // The record axis last: `d(y, time)` holds 4 records of each row, and
+    // the fifth of each is fill. netCDF-C reads this whole region as
+    // `[300, 301, 302, 303, 304, 305, 306, 307, -1, -1]`, a known
+    // divergence where netCDF-C is wrong (see the module doc).
+    assert_eq!(
+        whole(&source, "d"),
+        [300, 301, 302, 303, -1, 304, 305, 306, 307, -1].map(|v| (v >= 0).then_some(f64::from(v)))
+    );
+    // `rec` has no coordinate; `r` at the root holds 1 record, and `g/s` in
+    // the nested group 4.
+    let mut want = vec![Some(1.0)];
+    want.extend([Some(FLOAT_FILL); 3]);
+    assert_eq!(whole(&source, "r"), want);
+    assert_eq!(whole(&source, "g/s"), [1.0, 2.0, 3.0, 4.0].map(Some));
+    // The coordinate holds 2 records; past them it is netCDF's default
+    // double fill, as netCDF-C reads it.
+    assert_eq!(
+        whole(&source, "time"),
+        [
+            Some(0.0),
+            Some(6.0),
+            Some(DOUBLE_FILL),
+            Some(DOUBLE_FILL),
+            Some(DOUBLE_FILL)
+        ]
+    );
+}
+
+#[test]
+fn a_region_reads_the_part_the_dataset_holds_and_fill_past_it() {
+    let source = arrays();
+    // A region inside `a`'s own records reads as before.
+    assert_eq!(
+        source.read_region("a", &[1..2, 0..2, 1..3]).expect("reads"),
+        [7.0, 8.0, 10.0, 11.0].map(Some)
+    );
+    // One across the end of its records: record 3 (index 2), then fill.
+    assert_eq!(
+        source.read_region("a", &[2..4, 1..2, 0..2]).expect("reads"),
+        [Some(15.0), Some(16.0), None, None]
+    );
+    // One wholly past them.
+    assert_eq!(
+        source.read_region("a", &[4..5, 0..1, 0..3]).expect("reads"),
+        [None, None, None]
+    );
+    // An empty region past them has no values.
+    assert!(
+        source
+            .read_region("a", &[4..4, 0..2, 0..3])
+            .expect("reads")
+            .is_empty()
+    );
+    // On the record axis last, a column across the end.
+    assert_eq!(
+        source.read_region("d", &[0..2, 3..5]).expect("reads"),
+        [Some(303.0), None, Some(307.0), None]
+    );
+    // Past the listed length is still refused.
+    for region in [
+        vec![0..6, 0..2, 0..3],
+        vec![5..6, 0..2, 0..3],
+        vec![0..5, 0..3, 0..3],
+        vec![0..5, 0..2],
+    ] {
+        assert!(
+            source.read_region("a", &region).is_err(),
+            "{region:?} is refused"
+        );
+    }
+}
+
+/// The variable at `name` in the session's list.
+fn variable(session: &Session, name: &str) -> fieldglass::VariableInfo {
+    session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == name)
+        .unwrap_or_else(|| panic!("{name} listed"))
+}
+
+fn f32_values(values: &Values) -> Vec<f32> {
+    match values {
+        Values::F32(values) => values.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_slice_past_a_variables_records_draws_as_fill() {
+    let session = Session::open(FILE.to_vec()).expect("the file opens");
+    let a = variable(&session, "a");
+    let b = variable(&session, "b");
+    let slice = |v: &fieldglass::VariableInfo, record: u32| {
+        session
+            .decode_slice(
+                v.index,
+                v.default_y_dim,
+                v.default_x_dim,
+                &Selection::new().with_index("time", record),
+                &DecodeOptions::default(),
+            )
+            .unwrap_or_else(|e| panic!("{} record {record}: {e}", v.name))
+    };
+    // `b`'s fifth record, which could not be reached before.
+    let field = slice(&b, 4);
+    assert_eq!(
+        f32_values(&field.values),
+        [124.0, 125.0, 126.0, 127.0, 128.0, 129.0]
+    );
+    assert_eq!(field.mask, [1; 6]);
+    // `a`'s third record is its own, and its fourth and fifth are fill.
+    assert_eq!(slice(&a, 2).mask, [1; 6]);
+    for record in [3, 4] {
+        let field = slice(&a, record);
+        assert_eq!(field.mask, [0; 6], "record {record}");
+    }
+    // Each is placed where `a`'s own records are.
+    let placed = session
+        .place_slice(a.index, a.default_y_dim, a.default_x_dim)
+        .expect("placed");
+    assert_eq!((placed.ni(), placed.nj()), (3, 2));
+}
+
+#[test]
+fn the_time_axis_has_every_record() {
+    let session = Session::open(FILE.to_vec()).expect("the file opens");
+    let b = variable(&session, "b");
+    let axis = session.axis_values(b.index, 0).expect("the axis");
+    assert_eq!(axis.dimension, "time");
+    assert_eq!(axis.length, 5);
+    // Past the coordinate's 2 records its values are the default double
+    // fill, as netCDF-C reads them. That is no time, so the axis is not
+    // dated, though its units are read.
+    assert_eq!(
+        axis.coordinates,
+        Some(vec![0.0, 6.0, DOUBLE_FILL, DOUBLE_FILL, DOUBLE_FILL])
+    );
+    assert_eq!(
+        axis.units.as_deref(),
+        Some("hours since 2000-01-01 00:00:00")
+    );
+    assert_eq!(axis.dates, None);
+}
+
+#[test]
+fn a_pure_dimensions_scale_is_not_counted_and_a_string_coordinate_is() {
+    let session = Session::open(SCALES.to_vec()).expect("the file opens");
+    let dimensions: Vec<(String, u64)> = session
+        .dimensions()
+        .into_iter()
+        .map(|d| (d.name, d.length))
+        .collect();
+    // netCDF-C reads `rec` as its longest variable, 4, and not as its
+    // scale's 7; and `stn` as its string coordinate's 3 records, though
+    // that coordinate is left out for its type.
+    for want in [("rec", 4), ("stn", 3)] {
+        assert!(
+            dimensions.contains(&(want.0.to_string(), want.1)),
+            "{want:?} in {dimensions:?}"
+        );
+    }
+    assert!(
+        session.left_out().iter().any(|l| l.name == "stn"),
+        "{:?}",
+        session.left_out()
+    );
+    let source = arrays_of(SCALES);
+    let mut want = vec![Some(1.0)];
+    want.extend([Some(FLOAT_FILL); 3]);
+    assert_eq!(whole(&source, "r"), want);
+    assert_eq!(whole(&source, "s"), [1.0, 2.0, 3.0, 4.0].map(Some));
+    assert_eq!(whole(&source, "v"), [Some(5.0), None, None]);
+    // Past its record `m` is its Fill Value message, -999, which is its
+    // `missing_value`; its `_FillValue` attribute is -5. Both mask.
+    assert_eq!(whole(&source, "m"), [Some(7.0), None, None]);
+}

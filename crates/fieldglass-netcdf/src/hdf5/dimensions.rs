@@ -104,7 +104,8 @@ const HIDDEN_ATTRIBUTES: &[&str] = &[
 pub struct Hdf5Dimension {
     /// The dimension's name, path-qualified when it lives in a nested group.
     pub name: String,
-    /// The dimension's length — for the unlimited axis, its current extent.
+    /// The dimension's length. For an unlimited dimension, the longest extent
+    /// of the variables on it, as netCDF-C gives it (#2433).
     pub length: u64,
     /// `true` for the unlimited (`H5S_UNLIMITED`) dimension — the record axis.
     pub is_unlimited: bool,
@@ -812,7 +813,17 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
         dimension_names[index] = phony.axes_for(&d.extents, &d.unlimited_axes);
     }
 
-    let dimensions = build_dimensions(scales_in_order(&datasets, &declined_scales), &phony);
+    // Only an unlimited dimension reads it, so a file with none builds none.
+    let longest = if scales_in_order(&datasets, &declined_scales).any(|(_, s)| s.is_unlimited) {
+        longest_on_each_dimension(&datasets, &dimension_names)
+    } else {
+        HashMap::new()
+    };
+    let dimensions = build_dimensions(
+        scales_in_order(&datasets, &declined_scales),
+        &longest,
+        &phony,
+    );
 
     // Pass 3: classify each dataset. `datasets` is
     // in the same whole-file depth-first order `decode_variable_raw` indexes
@@ -1174,24 +1185,62 @@ impl DatasetInfo {
     }
 }
 
+/// The longest extent of any variable on each dimension it is named on, by
+/// dimension name: every axis of every variable whose axes were resolved,
+/// `names` holding them by slot. A pure dimension's placeholder is no
+/// variable and is not counted. Only an unlimited dimension reads this
+/// ([`build_dimensions`]); a variable on a fixed one has its length (#2412).
+fn longest_on_each_dimension<'a>(
+    datasets: &[Option<DatasetInfo>],
+    names: &'a [Vec<String>],
+) -> HashMap<&'a str, u64> {
+    let mut longest: HashMap<&str, u64> = HashMap::new();
+    for (d, axes) in datasets.iter().zip(names) {
+        let Some(d) = d.as_ref().filter(|d| d.is_variable()) else {
+            continue;
+        };
+        for (name, &extent) in axes.iter().zip(&d.extents) {
+            let held = longest.entry(name.as_str()).or_insert(0);
+            *held = (*held).max(extent);
+        }
+    }
+    longest
+}
+
 /// Build the dimension list, ordered by `_Netcdf4Dimid` (falling back to
 /// discovery order for scales an older writer left without one), then the
 /// anonymous dimensions invented for datasets that declared none.
+///
+/// An unlimited dimension is as long as the longest variable on it, a
+/// coordinate variable included, as netCDF-C has it (`nc4_find_dim_len`):
+/// `longest` holds those by name. netCDF-C extends each variable only as
+/// far as it is written, so the variables on one unlimited dimension, and
+/// its scale, may have different extents. A pure dimension's scale is no
+/// variable, and its own extent is not counted: netCDF-C leaves it at 0. A
+/// coordinate variable left out for its type, such as a string one, still
+/// counts its own extent, as netCDF-C reads it (#2433).
 fn build_dimensions<'a>(
     in_order: impl Iterator<Item = (u64, &'a DimScale)>,
+    longest: &HashMap<&str, u64>,
     phony: &PhonyDimensions,
 ) -> Vec<Hdf5Dimension> {
     let mut scales: Vec<(i64, Hdf5Dimension)> = in_order
         .map(|(_, s)| s)
         .enumerate()
         .map(|(discovery, s)| {
+            let length = if s.is_unlimited {
+                let own = if s.has_coordinate_values { s.length } else { 0 };
+                longest.get(s.name.as_str()).map_or(own, |&n| n.max(own))
+            } else {
+                s.length
+            };
             (
                 // Sort key only, and `discovery` counts dimension scales
                 // already held in memory, so the narrowing cannot wrap.
                 s.dimid.unwrap_or(discovery as i64),
                 Hdf5Dimension {
                     name: s.name.clone(),
-                    length: s.length,
+                    length,
                     is_unlimited: s.is_unlimited,
                 },
             )
