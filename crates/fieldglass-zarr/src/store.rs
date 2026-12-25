@@ -718,8 +718,9 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// store lists or leaves it out under, as its `variable` (#2476, #2499).
     /// One about the root's document, a group's, or a key the walk ignores
     /// is at no variable, nor is one about an array at the root, which has
-    /// no name in the store. A source's finding names the store key of the object it is about: for a ZIP archive, the
-    /// first entry read with `/` for `\`, which may be a chunk.
+    /// no name in the store. A source's finding names the store key of the
+    /// object it is about: for a ZIP archive, the first entry read with `/`
+    /// for `\`, which may be a chunk.
     ///
     /// At most [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a
     /// rule from the walk, the last counting the rest. Empty for a store
@@ -1293,9 +1294,10 @@ fn v3_consolidated_entries(root: &Value, found: &mut Found) -> Option<BTreeMap<S
             Some((name.as_str(), array))
         })
         .collect();
-    // A plain path is its name.
+    // A plain path is its name. Past the cap a finding is counted, not
+    // built, so a root array over thousands of nodes formats a hundred.
     for (name, array) in &below {
-        if entries.contains_key(*name) {
+        if entries.contains_key(*name) && found.wants(&KEY_PATH) {
             found.push(key_below("consolidated_metadata", name, name, array, false));
         }
     }
@@ -1316,7 +1318,9 @@ fn v3_consolidated_entries(root: &Value, found: &mut Found) -> Option<BTreeMap<S
         } else if !kept {
             found.push(key_taken("consolidated_metadata", path, name));
         } else if let Some(array) = below.get(name.as_str()) {
-            found.push(key_below("consolidated_metadata", path, name, array, false));
+            if found.wants(&KEY_PATH) {
+                found.push(key_below("consolidated_metadata", path, name, array, false));
+            }
         } else if name != path.strip_prefix('/').unwrap_or(path) {
             // Without the spec's `/`, a path that is not its name has an
             // empty segment: `//v`, `a//b` or `v/`. It is the array's when
@@ -3760,13 +3764,15 @@ mod tests {
         let store = open(
             group.clone(),
             serde_json::json!({"v": array, "/v/w": array, "v/x": group, "v//y": array,
-                "v/x/z": array, "v-u": array, "g": group, "g/a": array}),
+                "v/x/z": array, "v-u": array, "g": group, "g/a": array,
+                "g/a/b": group}),
         );
         assert_eq!(names(&store), ["v", "v-u", "g/a"]);
         // The plain paths first, then the others in the order read.
         assert_eq!(
             found(&store),
             [
+                ignored("g/a/b"),
                 ignored("v/x"),
                 ignored("v/x/z"),
                 ignored("/v/w"),
@@ -3779,12 +3785,17 @@ mod tests {
             .map(|f| f.message().to_string())
             .collect();
         assert_eq!(
-            messages[2],
+            messages[3],
             "ignored the consolidated_metadata key \"/v/w\": read as \"v/w\", it is below \
              the array \"v\", and an array has no children"
         );
+        assert!(
+            messages[0].contains("the array \"g/a\","),
+            "{}",
+            messages[0]
+        );
         // `v/x/z` is below the group `v/x` and the array `v`, which is named.
-        assert!(messages[1].contains("the array \"v\","), "{}", messages[1]);
+        assert!(messages[2].contains("the array \"v\","), "{}", messages[2]);
         assert!(
             store
                 .findings()
@@ -3809,6 +3820,31 @@ mod tests {
             );
             assert!(!names(&store).contains(&"t".to_string()));
         }
+
+        // Past a rule's cap they are counted.
+        let many: Map<String, Value> = (0..150)
+            .flat_map(|i| {
+                [
+                    (format!("t{i:03}"), array.clone()),
+                    (format!("/u{i:03}"), array.clone()),
+                ]
+            })
+            .collect();
+        let store = open(array.clone(), Value::Object(many));
+        let findings = store.findings();
+        assert_eq!(findings.len(), fieldglass_core::FINDINGS_PER_RULE);
+        assert_eq!(findings.last().map(|f| f.unlisted()), Some(200));
+        assert_eq!(findings[0].object(), Some("t000"));
+
+        // An array as deep as the tree goes has no children either.
+        let deepest = vec!["d"; MAX_NODE_DEPTH].join("/");
+        let store = open(
+            group.clone(),
+            serde_json::json!({deepest.clone(): array, format!("{deepest}/e"): array}),
+        );
+        assert_eq!(names(&store), std::slice::from_ref(&deepest));
+        assert_eq!(found(&store), [ignored(&format!("{deepest}/e"))]);
+        assert!(store.left_out().is_empty());
 
         // v2's `.zmetadata` the same, for a plain key and a renamed one.
         let store = ZarrStore::open(consolidated(&[
@@ -3837,6 +3873,17 @@ mod tests {
         let store = ZarrStore::open(consolidated(&[".zarray", "t/.zarray"])).unwrap();
         assert_eq!(names(&store), [""]);
         assert_eq!(found(&store), [ignored("t/.zarray")]);
+        // So is a root array read from `/`, as one is when the root has no
+        // document of its own (#2415).
+        let slashed = ZarrStore::open(consolidated(&["/.zarray", "/t/.zarray"])).unwrap();
+        assert_eq!(names(&slashed), [""]);
+        assert_eq!(
+            found(&slashed),
+            [
+                ("zarr.key.path", "repaired", "/.zarray".into()),
+                ignored("/t/.zarray")
+            ]
+        );
         assert!(
             store.findings()[0]
                 .message()
