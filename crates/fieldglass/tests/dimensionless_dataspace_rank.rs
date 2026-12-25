@@ -253,33 +253,33 @@ fn two_attributes_damaged_differently_share_a_line_that_names_neither_reason() {
     assert_eq!(v.units, None);
 }
 
-/// A dataset whose header fails the whole file names the dataset, as the
-/// error's variable and in its text (#2340). Damage to its dataspace or
-/// datatype leaves it out instead (#2331), but damage to its attribute
-/// storage still fails the file: here `v`'s 8-byte NIL message is made an
-/// Attribute Info message too short to hold the fractal heap's address.
+/// Damage to a dataset's attribute storage leaves the dataset out, named,
+/// and the rest of the file opens (#2403). Before, it failed the file, naming
+/// the dataset (#2340). Here `v`'s 8-byte NIL message is made an Attribute
+/// Info message too short to hold the fractal heap's address. libhdf5 2.0.0,
+/// through h5py 3.16.0, opens the file and refuses `v`'s attributes.
 #[test]
-fn a_dataset_header_that_fails_the_file_names_the_dataset() {
+fn a_dataset_whose_attribute_storage_is_damaged_is_left_out() {
     // The NIL message's header in `v`'s object header: type 0, size 8.
     const V_NIL: usize = 1056;
     let mut file = EARLIEST.to_vec();
     assert_eq!(&file[V_NIL..V_NIL + 4], &[0, 0, 8, 0], "v's NIL message");
     file[V_NIL] = 0x15;
-    let Err(err) = Session::open(file) else {
-        panic!("the file opened");
-    };
-    assert_eq!(err.code(), "decode", "{err:?}");
-    assert_eq!(
-        err.location().and_then(|l| l.variable.as_deref()),
-        Some("v"),
-        "{err:?}"
-    );
+    let session = Session::open(file).expect("the file opens");
+    let left_out = session.left_out();
+    assert_eq!(left_out.len(), 1, "{left_out:?}");
+    assert_eq!(left_out[0].name, "v");
+    assert_eq!(left_out[0].cause, LeftOutCause::UnreadableMetadata);
     assert!(
-        err.message().starts_with("parse error: ")
-            && err.message().ends_with(" (at variable \"v\")"),
+        left_out[0]
+            .reason
+            .starts_with("parse error: the dataset's attribute storage is damaged: "),
         "{}",
-        err.message()
+        left_out[0].reason
     );
+    let mut names: Vec<String> = session.variables().into_iter().map(|v| v.name).collect();
+    names.sort();
+    assert_eq!(names, ["c"]);
 }
 
 /// A version-2 dataspace class the format does not define is damage, and its

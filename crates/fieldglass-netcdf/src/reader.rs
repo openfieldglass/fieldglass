@@ -220,7 +220,9 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// skipped and listed in
     /// [`hdf5::dimensions::Hdf5Metadata::unsupported`] (#550). Nor is one
     /// whose dataspace or datatype message is damaged, listed there as
-    /// unreadable metadata (#2331).
+    /// unreadable metadata (#2331), nor an object whose header, attribute
+    /// storage or data layout is damaged, or a nested group whose links are
+    /// (#2403).
     pub fn hdf5_metadata(&self) -> Result<hdf5::dimensions::Hdf5Metadata, FieldglassError> {
         self.hdf5_metadata_with_unread().map(|(meta, _)| meta)
     }
@@ -446,7 +448,8 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// empty view. One dataset carrying an undecodable *datatype* is not such a
     /// failure: the view holds every other variable and names that one in
     /// [`DatasetView::unsupported`] (#550). Nor is one whose dataspace or
-    /// datatype message is damaged (#2331).
+    /// datatype message is damaged (#2331), nor an object whose header,
+    /// attribute storage or data layout is damaged (#2403).
     pub fn view(&self) -> Result<DatasetView, FieldglassError> {
         self.view_with_unread().map(|(view, _)| view)
     }
@@ -620,20 +623,24 @@ impl<S: ByteSource> NetcdfReader<S> {
 /// This is the identical order [`hdf5::dimensions::resolve`] walks, so a
 /// variable's `decode_index` from the resolved metadata indexes here directly —
 /// including variables in nested groups (#219).
+///
+/// An object whose header could not be read holds a slot too, as it may be a
+/// dataset, and is refused with its header's error (#2403).
 fn hdf5_dataset_address<S: ByteSource + ?Sized>(
     file: &S,
     probe: &hdf5::Hdf5Probe,
     var_index: usize,
 ) -> Result<u64, FieldglassError> {
     let children = hdf5::group::all_children(file, probe)?;
-    let datasets = children
-        .iter()
-        .filter(|c| c.kind == hdf5::group::ChildKind::Dataset);
+    let datasets = children.iter().filter(|c| c.kind.takes_dataset_slot());
     // The bound is the dataset count rather than the child count, because that
     // is the list `var_index` addresses; walking the filter twice is cheaper
     // than the traversal that produced it.
     match datasets.clone().nth(var_index) {
-        Some(c) => Ok(c.object_header_address),
+        Some(c) => match children.unreadable(c.object_header_address) {
+            Some(unreadable) => Err(unreadable.error()),
+            None => Ok(c.object_header_address),
+        },
         None => Err(FieldglassError::out_of_range(var_index, datasets.count())),
     }
 }

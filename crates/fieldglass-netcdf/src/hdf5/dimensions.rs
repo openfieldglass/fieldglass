@@ -25,6 +25,12 @@
 //! - A damaged dataspace or datatype message: the dataset is skipped and
 //!   listed in [`Hdf5Metadata::unsupported`] as
 //!   [`LeftOutCause::UnreadableMetadata`] (#2331).
+//! - A damaged object header (its signature, version, checksum, message
+//!   framing or a continuation), damaged attribute storage, or a data
+//!   layout that does not hold the dataset: the object is listed the same
+//!   way, by its path (#2403). An object whose header does not read may have
+//!   been a group, and nothing in it is listed; so is a nested group whose
+//!   links do not read.
 //! - A datatype outside the decoded subset: the dataset is skipped and listed
 //!   in [`Hdf5Metadata::unsupported`], so a station-record file or a TROPOMI
 //!   granule resolves everything but that variable (#550).
@@ -49,8 +55,9 @@
 //!   length, with a note that names both lengths (#2412). A scale left out as a variable for its type, such as a
 //!   string coordinate variable, is still read as a dimension (#2273).
 //!
-//! Anything else that does not parse still fails the file with a clear error,
-//! as does a failed read of the source or a listing cap.
+//! Damage to the superblock, its extension, the shared message table or the
+//! root group still fails the file with a clear error, as does a failed read
+//! of the source or a listing cap.
 //!
 //! Reference: HDF5 file format specification version 3; NetCDF User's Guide,
 //! "NetCDF-4 File Format"; Unidata, "NetCDF-4 use of dimension scales".
@@ -139,18 +146,25 @@ pub struct Hdf5Variable {
 /// everything but the one variable. A dataset whose dataspace or datatype
 /// message is damaged lands here too (#2331), with the cause
 /// [`LeftOutCause::UnreadableMetadata`], which tells "corrupt" from "not
-/// implemented". Damage to the superblock, its extension or the shared
-/// message table it locates, a group, or the dataset's object header or
-/// attribute storage still fails the file. Damage to one message in the
-/// shared message heap leaves out only the datasets that share it.
+/// implemented", and so does an object whose object header, attribute
+/// storage or data layout is damaged, or a nested group whose links are
+/// (#2403). Such an object may not be known to be a dataset: its reason
+/// calls it an object, and says that if it was a group, nothing in it is
+/// listed. Damage to the superblock, its extension or the shared message
+/// table it locates, or the root group, still fails the file. Damage to one
+/// message in the shared message heap leaves out only the datasets that
+/// share it.
 ///
 /// [`AttributesNotRead::undecodable`] uses this type too, for a variable
 /// that is listed but whose filter pipeline a read cannot undo (#1855).
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedVariable {
-    /// The dataset's name, path-qualified when it lives in a nested group —
-    /// the same spelling a decodable variable would carry.
+    /// The object's name, path-qualified when it lives in a nested group —
+    /// the same spelling a decodable variable would carry. In
+    /// [`Hdf5Metadata::unsupported`] it is usually a dataset's, but may be a
+    /// nested group's whose links could not be read, or an object's whose
+    /// header could not be, so its kind is not known (#2403).
     pub name: String,
     /// Why it was skipped, or, in [`AttributesNotRead::undecodable`], why a
     /// read of it fails, as the decoder phrased it (e.g.
@@ -160,7 +174,8 @@ pub struct UnsupportedVariable {
     /// Why, as a code a host can word for itself (#1129). In
     /// [`Hdf5Metadata::unsupported`] it is the datatype, when that is what
     /// was declined, [`LeftOutCause::UnreadableMetadata`] for a damaged
-    /// dataspace or datatype message (#2331), and
+    /// dataspace or datatype message (#2331), or a damaged object header,
+    /// attribute storage, data layout or group (#2403), and
     /// [`LeftOutCause::Unsupported`] for anything else.
     /// In [`AttributesNotRead::undecodable`] it is always
     /// [`LeftOutCause::UnsupportedCodec`], naming the filter the read
@@ -202,7 +217,8 @@ pub struct Hdf5Metadata {
     pub variables: Vec<Hdf5Variable>,
     /// The datasets that were skipped because their datatype is outside the
     /// decoded subset, or their dataspace or datatype message is damaged
-    /// (#2331), in the order they were met. Empty for a file every
+    /// (#2331), and the objects whose header, attribute storage, data layout
+    /// or links are damaged (#2403), in the order they were met. Empty for a file every
     /// dataset of which resolved. A host should surface these: the file's
     /// remaining metadata is complete but for the attributes
     /// [`AttributesNotRead`] names, and this list is the difference between
@@ -217,8 +233,8 @@ pub struct Hdf5Metadata {
 /// the string text one listing keeps (today 16 MiB), or to the cap on one heap
 /// object (#1556, #1569). A release may change either limit. The variable is
 /// still listed, without what it lost, as [`UnsupportedVariable`] promises:
-/// only a datatype outside the decoded subset, or a damaged dataspace or
-/// datatype (#2331), leaves a variable out (#1681).
+/// only a datatype outside the decoded subset, or damage to the dataset's
+/// own metadata (#2331, #2403), leaves a variable out (#1681).
 /// So are the global attributes that did fit. This is where those losses are
 /// named, so a host can say what it
 /// shows the file without. A lost `units`, `calendar`, `_FillValue` or
@@ -447,8 +463,9 @@ struct DatasetInfo {
 /// (#1695). [`resolve_with_unread`] names what all of those lost (#1604);
 /// this drops that report. A dataset whose dataspace or datatype message
 /// does not parse is skipped and recorded as well, with the cause
-/// [`LeftOutCause::UnreadableMetadata`] (#2331). Any other failure still
-/// propagates.
+/// [`LeftOutCause::UnreadableMetadata`] (#2331), and so is an object whose
+/// header, attribute storage or data layout does not, or a nested group
+/// whose links do not (#2403). Any other failure still propagates.
 pub(crate) fn resolve<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
@@ -527,10 +544,48 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // #1604: held through the walk, the parsed listing raised the peak heap of
     // opening a NetCDF-4 file by its size (docs/performance.md).
     drop(globals);
-    for child in children.iter().filter(|c| c.kind == ChildKind::Dataset) {
+    for child in children.iter().filter(|c| c.kind.takes_dataset_slot()) {
         // The slot the push of `datasets` below fills, which a dataset left
         // out keeps.
         let decode_index = datasets.len();
+        // An object whose header could not be read is left out by its path,
+        // as an object of unknown kind, and the rest of the file is read, as
+        // libhdf5 opens every other object (#2403). It is no dimension
+        // scale that is read, so a `DIMENSION_LIST` that names it is intact
+        // and names a dimension left out, or one in a newer version.
+        if child.kind == ChildKind::Unreadable {
+            if let Some(unreadable) = children.unreadable(child.object_header_address) {
+                let address = child.object_header_address;
+                let cause = match unreadable.why() {
+                    group::Why::Damaged(_) => {
+                        scales
+                            .left_out
+                            .entry(address)
+                            .or_insert_with(|| child.name.clone());
+                        LeftOutCause::UnreadableMetadata
+                    }
+                    group::Why::Newer(_) => {
+                        scales.unread_for_version.insert(address);
+                        LeftOutCause::Unsupported
+                    }
+                    // Past what this reader holds: neither damage nor a
+                    // newer version, so a list naming it is not read for a
+                    // scale this build did not read.
+                    group::Why::TooLarge { .. } => {
+                        scales.not_read.insert(address);
+                        LeftOutCause::Unsupported
+                    }
+                };
+                unsupported.push(UnsupportedVariable {
+                    name: child.name.clone(),
+                    reason: unreadable_reason(unreadable),
+                    cause,
+                    decode_index,
+                });
+            }
+            datasets.push(None);
+            continue;
+        }
         // An error that fails the file on this dataset's header names the
         // dataset, by its path, so the reader learns which one (#2340).
         let named = |e: FieldglassError| e.at(FieldglassErrorLocation::variable(&child.name));
@@ -849,6 +904,36 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     ))
 }
 
+/// The reason an object that could not be read is left out with (#2403):
+/// what kept it from being read, then the decoder's own error. An object
+/// whose header could not be read is of no known kind, so it is called an
+/// object, and if it is a group, nothing in it is listed.
+fn unreadable_reason(unreadable: &group::Unreadable) -> String {
+    let e = unreadable.error();
+    if unreadable.is_group() {
+        let why = match unreadable.why() {
+            group::Why::Damaged(_) => "the group's links are damaged",
+            _ => "the group's links are in a form this build does not read",
+        };
+        return format!("{why}, so nothing in it is listed: {e}");
+    }
+    let unknown = "so whether it is a dataset or a group is not known, and if it is a group, \
+        nothing in it is listed";
+    match unreadable.why() {
+        group::Why::Damaged(_) => format!("the object's header is damaged, {unknown}: {e}"),
+        group::Why::Newer(_) => {
+            format!("the object's header is in a form this build does not read, {unknown}: {e}")
+        }
+        // The cap's own error says the same of the whole file; here it is
+        // said of the one object.
+        group::Why::TooLarge { limit } => format!(
+            "the object's header is larger than the {} MiB this reader holds of one header, \
+             {unknown}. The file itself is fine.",
+            limit >> 20
+        ),
+    }
+}
+
 /// What [`describe`] finds in one header: the dataset's facts, the attributes
 /// a listing cap left out, and the filter refusal a read would meet with the
 /// id of the filter that refuses.
@@ -859,10 +944,10 @@ type Described = (
 );
 
 /// What [`describe`] makes of one dataset's header: the dataset, described,
-/// or, when its dataspace or datatype message is damaged, the error that
-/// says how. Such a dataset is left out, and the rest of the file is read
-/// (#2331). A `Result` rather than an enum of its own, which would be as
-/// large as `Described` in both arms.
+/// or, when its own metadata is damaged, the error that says how. Such a
+/// dataset is left out, and the rest of the file is read (#2331). A `Result`
+/// rather than an enum of its own, which would be as large as `Described` in
+/// both arms.
 type Outcome = Result<Described, FieldglassError>;
 
 /// Gather one dataset's name, element type, rank, attributes, and — if it is a
@@ -874,9 +959,10 @@ type Outcome = Result<Described, FieldglassError>;
 /// out, if any (#1556), and for a variable, the refusal a read of it would
 /// meet in its filter pipeline, if any (#1855), found in the same header.
 ///
-/// A dataspace or datatype message that does not parse is the one
-/// dataset's damage, the inner `Err` (#2331). Damage to the object
-/// header itself, or to its attribute storage, still fails the listing.
+/// A dataspace, datatype or data layout message that does not parse, or
+/// attribute storage that does not (#2403), is the one dataset's damage, the
+/// inner `Err` (#2331). Its header was read when its parent's links were
+/// listed, so damage to that is met there ([`group::Children`]).
 fn describe<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
@@ -894,9 +980,21 @@ fn describe<S: ByteSource + ?Sized>(
     let refused =
         values::filter_refusal(source, &header, probe, &shape.dataspace.dims, file.shared());
     drop(header);
+    // Damage to the attribute storage (the Attribute Info message, the
+    // dense attributes' fractal heap or name index) is the dataset's too
+    // (#2403). It is left out rather than read without its attributes, which
+    // could be the `scale_factor` or `_FillValue` its values need.
     let mut bodies =
-        attribute::message_bodies_in(source, child.object_header_address, probe, file)?;
-    let attribute::Listed { attributes, unread } = bodies.parse(text)?;
+        match attribute::message_bodies_in(source, child.object_header_address, probe, file) {
+            Ok(bodies) => bodies,
+            Err(FieldglassError::Parse(e)) => return Ok(Err(attribute_storage_damage(&e))),
+            Err(e) => return Err(e),
+        };
+    let attribute::Listed { attributes, unread } = match bodies.parse(text) {
+        Ok(listed) => listed,
+        Err(FieldglassError::Parse(e)) => return Ok(Err(attribute_storage_damage(&e))),
+        Err(e) => return Err(e),
+    };
 
     let scale = scale_of(&child.name, &shape.dataspace, &attributes);
     // A coordinate variable's axis is itself; any other reads its list.
@@ -929,6 +1027,14 @@ fn describe<S: ByteSource + ?Sized>(
     // Only a variable has values to read; a pure dimension is never read.
     let refused = refused.filter(|_| info.is_variable());
     Ok(Ok((info, unread, refused)))
+}
+
+/// The error a dataset whose attribute storage is damaged is left out with
+/// (#2403), `message` being what the storage's decoder said.
+fn attribute_storage_damage(message: &str) -> FieldglassError {
+    FieldglassError::Parse(format!(
+        "the dataset's attribute storage is damaged: {message}"
+    ))
 }
 
 /// The dimension scale a dataset named `name` is, from its dataspace and
@@ -1228,7 +1334,7 @@ struct Scales<'a> {
     /// declines. A reference to one is a list not read, not damage. Empty,
     /// and unallocated, for a file that has none.
     not_read: HashSet<u64>,
-    /// The datasets left out for a damaged dataspace or datatype (#2331), by
+    /// The datasets left out for damaged metadata (#2331, #2403), by
     /// address, with the name of the first link they are reached by. A
     /// reference to one is an intact list naming a dimension that is left
     /// out (#2412). Empty, and unallocated, for a file that has none.

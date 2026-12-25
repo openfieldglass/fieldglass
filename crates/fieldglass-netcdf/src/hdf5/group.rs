@@ -39,6 +39,7 @@ const MSG_DATASPACE: u16 = 0x0001;
 const MSG_LINK_INFO: u16 = 0x0002;
 const MSG_DATATYPE: u16 = 0x0003;
 const MSG_LINK: u16 = 0x0006;
+const MSG_DATA_LAYOUT: u16 = 0x0008;
 const MSG_SYMBOL_TABLE: u16 = 0x0011;
 
 // On-disk structure signatures owned by this module.
@@ -104,6 +105,125 @@ pub(crate) enum ChildKind {
     Dataset,
     /// A named datatype. Not a variable, and not descended into.
     CommittedDatatype,
+    /// An object whose header could not be read, so whether it is a dataset,
+    /// a group or a named datatype is not known (#2403). It is listed, left
+    /// out with the reason [`Children::unreadable`] gives, and not descended
+    /// into.
+    Unreadable,
+}
+
+impl ChildKind {
+    /// Whether an object of this kind takes a slot in the whole-file dataset
+    /// list, the index space of every per-variable call: a dataset, and an
+    /// object whose header could not be read, which may be one (#2403). The
+    /// listing and every lookup by index count the same objects.
+    pub(crate) fn takes_dataset_slot(self) -> bool {
+        matches!(self, Self::Dataset | Self::Unreadable)
+    }
+}
+
+/// Why an object could not be read (#2403): its header, or for a group its
+/// links, and what kept it from being read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unreadable {
+    /// The object-header address.
+    address: u64,
+    /// `true` for a group whose header was read and whose links could not
+    /// be, `false` for an object whose header could not be read.
+    group: bool,
+    /// What kept it from being read.
+    why: Why,
+}
+
+/// What kept an object from being read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Why {
+    /// It is damaged: a [`FieldglassError::Parse`], with its message.
+    Damaged(String),
+    /// It is in a version this build does not read: a
+    /// [`FieldglassError::UnsupportedSection`], with its message.
+    Newer(String),
+    /// Its header states more than the `limit` bytes this reader holds of
+    /// one header. Valid: libhdf5 writes a version-1 header of compact
+    /// attributes as large as they come.
+    TooLarge {
+        /// The cap, in bytes.
+        limit: u64,
+    },
+}
+
+impl Why {
+    /// Why a walk that failed with `e` could not read the object, or `e`
+    /// itself when it is not the object's own, such as a failed read of the
+    /// source.
+    fn of(e: FieldglassError) -> Result<Self, FieldglassError> {
+        match e {
+            FieldglassError::Parse(m) => Ok(Self::Damaged(m)),
+            FieldglassError::UnsupportedSection(m) => Ok(Self::Newer(m)),
+            FieldglassError::Array(ArrayError::ListingTooLarge { what, limit })
+                if what == object_header::HEADER_BYTES =>
+            {
+                Ok(Self::TooLarge { limit })
+            }
+            other => Err(other),
+        }
+    }
+}
+
+impl Unreadable {
+    /// The object's header error, as the walk met it.
+    pub(crate) fn error(&self) -> FieldglassError {
+        match &self.why {
+            Why::Damaged(m) => FieldglassError::Parse(m.clone()),
+            Why::Newer(m) => FieldglassError::UnsupportedSection(m.clone()),
+            Why::TooLarge { limit } => FieldglassError::Array(ArrayError::ListingTooLarge {
+                what: object_header::HEADER_BYTES,
+                limit: *limit,
+            }),
+        }
+    }
+
+    /// What kept the object from being read.
+    pub(crate) fn why(&self) -> &Why {
+        &self.why
+    }
+
+    /// Whether this is a group whose links could not be read, rather than an
+    /// object whose header could not be.
+    pub(crate) fn is_group(&self) -> bool {
+        self.group
+    }
+}
+
+/// The objects a listing could not read, by object-header address.
+pub(crate) type Unreadables = std::collections::BTreeMap<u64, Unreadable>;
+
+/// A whole-file listing: every dataset, committed datatype and object whose
+/// header could not be read, as [`list_all_children`] orders them, and why
+/// each of the last could not be read. It derefs to the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Children {
+    objects: Vec<GroupChild>,
+    /// By object-header address, so a file of many links to damaged
+    /// objects is looked up in log time. Empty, and unallocated, for a file
+    /// whose headers all read.
+    unreadable: Unreadables,
+}
+
+impl Children {
+    /// Why the header at `address`, an [`ChildKind::Unreadable`] object, could
+    /// not be read.
+    pub(crate) fn unreadable(&self, address: u64) -> Option<&Unreadable> {
+        self.unreadable.get(&address)
+    }
+}
+
+impl std::ops::Deref for Children {
+    type Target = Vec<GroupChild>;
+
+    fn deref(&self) -> &Vec<GroupChild> {
+        &self.objects
+    }
 }
 
 /// A child object of a group: its link name, the address of its object header,
@@ -142,18 +262,26 @@ pub(crate) fn list_group_children<S: ByteSource + ?Sized>(
     group_addr: u64,
     probe: &Hdf5Probe,
 ) -> Result<Vec<GroupChild>, FieldglassError> {
-    group_children(source, group_addr, probe, &mut Listing::default())
+    group_children(
+        source,
+        group_addr,
+        probe,
+        &mut Listing::default(),
+        &mut Unreadables::new(),
+    )
 }
 
 /// [`list_group_children`] as one step of a whole-file listing: the group's
 /// header, its link structures and each child's header are claimed in
 /// `listing`, so a block another group or object already used is refused
-/// (#921).
+/// (#921). A child whose header cannot be read is [`ChildKind::Unreadable`],
+/// with why in `unreadable` (#2403).
 fn group_children<S: ByteSource + ?Sized>(
     source: &S,
     group_addr: u64,
     probe: &Hdf5Probe,
     listing: &mut Listing,
+    unreadable: &mut Unreadables,
 ) -> Result<Vec<GroupChild>, FieldglassError> {
     let osize = probe.offset_size;
     let lsize = probe.length_size;
@@ -189,7 +317,7 @@ fn group_children<S: ByteSource + ?Sized>(
     links
         .into_iter()
         .map(|(name, addr)| {
-            let kind = classify(source, addr, probe, listing)?;
+            let kind = classify(source, addr, probe, listing, unreadable)?;
             Ok(GroupChild {
                 name,
                 object_header_address: addr,
@@ -230,7 +358,7 @@ pub(crate) fn list_all_children<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
 ) -> Result<Vec<GroupChild>, FieldglassError> {
-    all_children(source, probe).map(|c| (*c).clone())
+    all_children(source, probe).map(|c| c.objects.clone())
 }
 
 /// [`list_all_children`] without the copy, memoized on the probe (#414).
@@ -242,7 +370,7 @@ pub(crate) fn list_all_children<S: ByteSource + ?Sized>(
 pub(crate) fn all_children<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
-) -> Result<std::sync::Arc<Vec<GroupChild>>, FieldglassError> {
+) -> Result<std::sync::Arc<Children>, FieldglassError> {
     probe.cache().children(source, || {
         walk_all_children(source, probe, None, MAX_LISTED_NAME_BYTES)
     })
@@ -291,7 +419,7 @@ fn walk_all_children<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     mut groups: Option<&mut Vec<(String, u64)>>,
     name_cap: usize,
-) -> Result<Vec<GroupChild>, FieldglassError> {
+) -> Result<Children, FieldglassError> {
     /// One group's in-progress traversal: its children, the next to visit, and
     /// how much of the shared path is this group's prefix (`""` for the root,
     /// `/G` for a nested group `G`).
@@ -306,10 +434,11 @@ fn walk_all_children<S: ByteSource + ?Sized>(
     let mut listing = Listing::default();
     let root = super::root_group_address(source, probe)?;
     let mut out = Vec::new();
+    let mut unreadable = Unreadables::new();
     let mut visited = HashSet::new();
     visited.insert(root);
     let mut stack = vec![Frame {
-        children: group_children(source, root, probe, &mut listing)?,
+        children: group_children(source, root, probe, &mut listing, &mut unreadable)?,
         next: 0,
         prefix_len: 0,
     }];
@@ -334,31 +463,68 @@ fn walk_all_children<S: ByteSource + ?Sized>(
         }
         // Root-group children keep their bare name (`temp`); a child of a nested
         // group is qualified by that group's leading-slash path (`/G/temp`).
-        match child.kind {
-            ChildKind::Group => {
-                // A hard-link cycle (or a shared subgroup reached twice) would
-                // otherwise loop forever / double-count; skip an already-seen
-                // group object. Its path (e.g. `/G`) becomes the child prefix.
-                if visited.insert(child.object_header_address) {
-                    let children =
-                        group_children(source, child.object_header_address, probe, &mut listing)?;
-                    path.push('/');
-                    path.push_str(&child.name);
-                    if let Some(groups) = groups.as_deref_mut() {
-                        name_bytes = name_bytes.saturating_add(path.len());
-                        if name_bytes > name_cap {
-                            return Err(too_large("bytes of path-qualified names", name_cap));
+        let mut child = child;
+        if child.kind == ChildKind::Group {
+            // A hard-link cycle (or a shared subgroup reached twice) would
+            // otherwise loop forever / double-count; skip an already-seen
+            // group object. Its path (e.g. `/G`) becomes the child prefix.
+            if visited.insert(child.object_header_address) {
+                match group_children(
+                    source,
+                    child.object_header_address,
+                    probe,
+                    &mut listing,
+                    &mut unreadable,
+                ) {
+                    Ok(children) => {
+                        path.push('/');
+                        path.push_str(&child.name);
+                        if let Some(groups) = groups.as_deref_mut() {
+                            name_bytes = name_bytes.saturating_add(path.len());
+                            if name_bytes > name_cap {
+                                return Err(too_large("bytes of path-qualified names", name_cap));
+                            }
+                            groups.push((path.clone(), child.object_header_address));
                         }
-                        groups.push((path.clone(), child.object_header_address));
+                        stack.push(Frame {
+                            children,
+                            next: 0,
+                            prefix_len: path.len(),
+                        });
+                        continue;
                     }
-                    stack.push(Frame {
-                        children,
-                        next: 0,
-                        prefix_len: path.len(),
-                    });
+                    // A nested group whose links cannot be read is the one
+                    // group's damage (#2403): it is listed as an object left
+                    // out, and nothing in it is.
+                    Err(e) if !listing.past_unread_header_cap() => {
+                        let why = match e {
+                            FieldglassError::Parse(m) => Why::Damaged(m),
+                            FieldglassError::UnsupportedSection(m) => Why::Newer(m),
+                            other => return Err(other),
+                        };
+                        unreadable.insert(
+                            child.object_header_address,
+                            Unreadable {
+                                address: child.object_header_address,
+                                group: true,
+                                why,
+                            },
+                        );
+                        child.kind = ChildKind::Unreadable;
+                    }
+                    Err(e) => return Err(e),
                 }
+            } else if unreadable.contains_key(&child.object_header_address) {
+                // A second link to a group left out is left out too.
+                child.kind = ChildKind::Unreadable;
             }
-            ChildKind::Dataset | ChildKind::CommittedDatatype => {
+        }
+        match child.kind {
+            ChildKind::Group => {}
+            // An object whose header could not be read is listed by its
+            // path, to be left out with why (#2403). If it is a group,
+            // nothing in it is listed.
+            ChildKind::Dataset | ChildKind::CommittedDatatype | ChildKind::Unreadable => {
                 let name = if path.is_empty() {
                     child.name.clone()
                 } else {
@@ -372,30 +538,71 @@ fn walk_all_children<S: ByteSource + ?Sized>(
             }
         }
     }
-    Ok(out)
+    Ok(Children {
+        objects: out,
+        unreadable,
+    })
 }
 
 /// Classify a child by walking its object header and inspecting message types.
 /// The header's chunks are claimed in `listing` on its first visit.
+///
+/// A header that does not parse, or that states a version this build does
+/// not read, is the one object's (#2403): the child is
+/// [`ChildKind::Unreadable`], why is added to `unreadable` once, and the walk
+/// goes on, as libhdf5 opens every other object. That covers its prefix,
+/// checksum, message framing and continuations, and a chunk that lies in a
+/// block the listing has read already, which libhdf5 refuses in the second
+/// header to name it too. A header that states more bytes than this reader
+/// holds of one is left out too, as one it does not read. A failed read of the source, or a listing past its
+/// caps, still fails the walk, and so do headers that fail once what they
+/// have read passes the listing's bound on it.
 fn classify<S: ByteSource + ?Sized>(
     source: &S,
     addr: u64,
     probe: &Hdf5Probe,
     listing: &mut Listing,
+    unreadable: &mut Unreadables,
 ) -> Result<ChildKind, FieldglassError> {
-    let header = listing.header(source, probe, addr)?;
+    // A header that states more than this reader holds of one header is
+    // refused before it is read. That is this build's limit, not damage:
+    // libhdf5 writes a version-1 header of compact attributes as large as
+    // they come. So the one object is left out as not read, and the rest of
+    // the file is listed, rather than the file being refused as too large.
+    let why = match listing.header(source, probe, addr) {
+        Ok(header) => return Ok(kind_of(&header)),
+        Err(e) => Why::of(e)?,
+    };
+    // Headers that fail are left out, up to a bound on what they read.
+    if listing.past_unread_header_cap() {
+        return Err(listing.unread_headers_past_cap());
+    }
+    // A second link to the object meets the same error, and says so once.
+    unreadable.entry(addr).or_insert(Unreadable {
+        address: addr,
+        group: false,
+        why,
+    });
+    Ok(ChildKind::Unreadable)
+}
+
+/// What a header that was read is, from its message types.
+fn kind_of(header: &object_header::ObjectHeader) -> ChildKind {
     let has = |t: u16| header.messages.iter().any(|m| m.msg_type == t);
-    // Groups carry link structures; datasets carry a dataspace; a committed
-    // datatype is a bare datatype with no dataspace.
+    // Groups carry link structures; datasets carry a dataspace and a data
+    // layout; a committed datatype is a bare datatype with neither. A header
+    // with a layout and no dataspace is a damaged dataset, left out when it
+    // is described, not a named datatype passed over unlisted (#2403):
+    // libhdf5 opens it as a dataset and refuses the read.
     if has(MSG_SYMBOL_TABLE) || has(MSG_LINK_INFO) {
-        Ok(ChildKind::Group)
-    } else if has(MSG_DATASPACE) {
-        Ok(ChildKind::Dataset)
+        ChildKind::Group
+    } else if has(MSG_DATASPACE) || has(MSG_DATA_LAYOUT) {
+        ChildKind::Dataset
     } else if has(MSG_DATATYPE) {
-        Ok(ChildKind::CommittedDatatype)
+        ChildKind::CommittedDatatype
     } else {
         // No distinguishing message — treat as a group (the container default).
-        Ok(ChildKind::Group)
+        ChildKind::Group
     }
 }
 

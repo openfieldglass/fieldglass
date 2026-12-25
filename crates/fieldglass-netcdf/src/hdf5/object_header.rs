@@ -60,7 +60,7 @@ const MAX_MESSAGES: usize = 65_536;
 /// read, and the cap bounds the header as a whole rather than each chunk.
 /// Each chunk is checked to lie in the file first ([`within_file`]), so a
 /// length past the end of a buffer is corrupt rather than too large (#1017).
-const HEADER_BYTES: &str = "bytes in one HDF5 object header";
+pub(crate) const HEADER_BYTES: &str = "bytes in one HDF5 object header";
 
 /// A decoded object header: its on-disk version and the flat sequence of header
 /// messages, with continuation chunks spliced in at the point they're followed.
@@ -137,6 +137,25 @@ pub(crate) fn walk_chunks<S: ByteSource + ?Sized>(
     offset_size: u8,
     length_size: u8,
 ) -> Result<(ObjectHeader, HeaderChunks), FieldglassError> {
+    walk_chunks_checked(source, offset, offset_size, length_size, &mut |_, _| Ok(()))
+}
+
+/// What a walk asks before it reads a chunk: the chunk's start and length,
+/// refused by an error.
+pub(crate) type BeforeRead<'a> = dyn FnMut(u64, u64) -> Result<(), FieldglassError> + 'a;
+
+/// [`walk_chunks`], asking `before_read` about each chunk, prefix included,
+/// before it is read. A listing refuses there a chunk that lies in a block it
+/// has read already, so a header it leaves out for damage cannot have it
+/// read that block again (#2403). The 64-byte probe of the prefix is read
+/// first, unasked: it is what says how long chunk 0 is.
+pub(crate) fn walk_chunks_checked<S: ByteSource + ?Sized>(
+    source: &S,
+    offset: u64,
+    offset_size: u8,
+    length_size: u8,
+    before_read: &mut BeforeRead<'_>,
+) -> Result<(ObjectHeader, HeaderChunks), FieldglassError> {
     let prefix = read_head(source, offset, HEADER_PROBE_BYTES)?;
     let mut chunks = Vec::new();
     let header = if prefix.starts_with(OHDR_SIGNATURE) {
@@ -144,18 +163,18 @@ pub(crate) fn walk_chunks<S: ByteSource + ?Sized>(
             source,
             offset,
             &prefix,
-            offset_size,
-            length_size,
+            (offset_size, length_size),
             &mut chunks,
+            before_read,
         )
     } else if prefix.first() == Some(&1) {
         parse_v1(
             source,
             offset,
             &prefix,
-            offset_size,
-            length_size,
+            (offset_size, length_size),
             &mut chunks,
+            before_read,
         )
     } else {
         Err(FieldglassError::Parse(format!(
@@ -171,9 +190,9 @@ fn parse_v1<S: ByteSource + ?Sized>(
     source: &S,
     start: u64,
     prefix: &[u8],
-    offset_size: u8,
-    length_size: u8,
+    (offset_size, length_size): (u8, u8),
     chunks_read: &mut HeaderChunks,
+    before_read: &mut BeforeRead<'_>,
 ) -> Result<ObjectHeader, FieldglassError> {
     // Prefix: version(1) reserved(1) num_messages(2) ref_count(4) size(4) = 12,
     // then 4 bytes of padding so messages begin on an 8-byte boundary.
@@ -196,6 +215,8 @@ fn parse_v1<S: ByteSource + ?Sized>(
     // reached below.
     let mut header_bytes = 0u64;
     charge_metadata(&mut header_bytes, header_len, HEADER_BYTES)?;
+    // Chunk 0's messages are read as the first run below.
+    before_read(start, header_len)?;
 
     let mut chunks = 0usize;
     while let Some((run_start, run_len)) = queue.pop_front() {
@@ -216,6 +237,7 @@ fn parse_v1<S: ByteSource + ?Sized>(
             claimed.claim(run_start, run_len, "object-header continuation chunk")?;
             chunks_read.push((run_start, run_len));
             charge_metadata(&mut header_bytes, run_len, HEADER_BYTES)?;
+            before_read(run_start, run_len)?;
         }
         // Narrowed only once charged, so a length past the cap is refused as
         // too large on every target, not as one a 32-bit `usize` cannot hold.
@@ -265,9 +287,9 @@ fn parse_v2<S: ByteSource + ?Sized>(
     source: &S,
     start: u64,
     prefix: &[u8],
-    offset_size: u8,
-    length_size: u8,
+    (offset_size, length_size): (u8, u8),
     chunks_read: &mut HeaderChunks,
+    before_read: &mut BeforeRead<'_>,
 ) -> Result<ObjectHeader, FieldglassError> {
     // OHDR(4) version(1) flags(1), then optional time/phase-change fields.
     // The signature was matched by the caller; only version 2 is defined.
@@ -319,6 +341,7 @@ fn parse_v2<S: ByteSource + ?Sized>(
     within_file(source, start, image_len, "object header")?;
     let mut header_bytes = 0u64;
     charge_metadata(&mut header_bytes, image_len, HEADER_BYTES)?;
+    before_read(start, image_len)?;
     let image_len = checked_usize(image_len, "HDF5 length or offset")?;
     let checksum_at = image_len - 4;
     let image = read_at(source, start, image_len)?;
@@ -355,6 +378,7 @@ fn parse_v2<S: ByteSource + ?Sized>(
         claimed.claim(chunk_start, chunk_len, "object-header continuation chunk")?;
         chunks_read.push((chunk_start, chunk_len));
         charge_metadata(&mut header_bytes, chunk_len, HEADER_BYTES)?;
+        before_read(chunk_start, chunk_len)?;
         let chunk_len = checked_usize(chunk_len, "HDF5 length or offset")?;
         // OCHK(4) + messages + checksum(4): at least 8 bytes of framing.
         if chunk_len < 8 {

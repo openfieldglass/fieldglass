@@ -28,6 +28,7 @@
 //! <https://docs.hdfgroup.org/hdf5/develop/_f_m_t3.html>.
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::array::ArrayError;
 use fieldglass_core::bytes::ByteSource;
 use fieldglass_core::bytes::read_head;
 use source::read_up_to;
@@ -331,28 +332,110 @@ pub(crate) struct Listing {
     pub(crate) file: source::ClaimedRanges,
     /// The object headers whose chunks are claimed in `file`.
     headers: std::collections::HashSet<u64>,
+    /// What the headers that failed have read, which no claim bounds
+    /// (#2403).
+    unread_header_bytes: u64,
+    /// Whether one of the headers that failed was larger than this reader
+    /// holds, which a valid file can have, so a refusal past the cap is not
+    /// called damage.
+    unread_too_large: bool,
 }
 
 impl Listing {
     /// The object header at `offset`, its chunks claimed on its first visit.
+    ///
+    /// On that visit the walk asks, before it reads each chunk, whether the
+    /// chunk lies in a block already read, and is refused if so (#2403). The
+    /// listing leaves out an object whose header does not read and goes on,
+    /// so the chunks a header that fails has read are not claimed: claimed,
+    /// a continuation that wrongly names a sound object's header would leave
+    /// that object out too. What such headers read is counted instead, and
+    /// once it passes [`MAX_UNREAD_HEADER_BYTES`] the walk is refused
+    /// ([`Self::past_unread_header_cap`]), so a block many damaged headers
+    /// name is read a bounded number of times: the cap, and at most the one
+    /// header that passes it.
     pub(crate) fn header<S: ByteSource + ?Sized>(
         &mut self,
         source: &S,
         probe: &Hdf5Probe,
         offset: u64,
     ) -> Result<std::sync::Arc<object_header::ObjectHeader>, FieldglassError> {
-        let (header, chunks) =
-            probe
+        let sizes = (probe.offset_size, probe.length_size);
+        if self.headers.contains(&offset) {
+            // A second link to an object already listed: its chunks are
+            // claimed by its own first visit.
+            return probe
                 .cache
-                .header(source, offset, probe.offset_size, probe.length_size)?;
-        if self.headers.insert(offset) {
-            for &(start, len) in chunks.iter() {
-                self.file.claim(start, len, "object-header chunk")?;
+                .header(source, offset, sizes.0, sizes.1)
+                .map(|(header, _)| header);
+        }
+        let file = &self.file;
+        let mut read = 0u64;
+        let walked = probe
+            .cache
+            .header_checked(source, offset, sizes, &mut |start, len| {
+                file.check(start, len, "object-header chunk")?;
+                read = read.saturating_add(len);
+                Ok(())
+            });
+        let (header, chunks) = match walked {
+            Ok(walked) => walked,
+            Err(e) => {
+                self.unread_header_bytes = self.unread_header_bytes.saturating_add(read);
+                if matches!(
+                    &e,
+                    FieldglassError::Array(ArrayError::ListingTooLarge { what, .. })
+                        if *what == object_header::HEADER_BYTES
+                ) {
+                    self.unread_too_large = true;
+                }
+                return Err(e);
             }
+        };
+        self.headers.insert(offset);
+        for &(start, len) in chunks.iter() {
+            self.file.claim(start, len, "object-header chunk")?;
         }
         Ok(header)
     }
+
+    /// Whether the headers that failed have read past
+    /// [`MAX_UNREAD_HEADER_BYTES`], so the walk is refused rather than going
+    /// on without them.
+    pub(crate) fn past_unread_header_cap(&self) -> bool {
+        self.unread_header_bytes > MAX_UNREAD_HEADER_BYTES
+    }
+
+    /// The refusal of a listing whose failed object headers have read past
+    /// [`MAX_UNREAD_HEADER_BYTES`]. When one of them was only larger than
+    /// this reader holds, the file may be valid, so it is refused as too
+    /// large to list; libhdf5 writes a version-1 header across many chunks
+    /// when attributes are added over many sessions. Otherwise every one was
+    /// damaged, and so is the file.
+    pub(crate) fn unread_headers_past_cap(&self) -> FieldglassError {
+        if self.unread_too_large {
+            return FieldglassError::Array(ArrayError::ListingTooLarge {
+                what: UNREAD_HEADER_BYTES,
+                limit: MAX_UNREAD_HEADER_BYTES,
+            });
+        }
+        FieldglassError::Parse(format!(
+            "the object headers that could not be read came to more than {} MiB; the file is \
+             too damaged to list",
+            MAX_UNREAD_HEADER_BYTES >> 20
+        ))
+    }
 }
+
+/// What [`Listing::unread_headers_past_cap`] counts, as
+/// [`ArrayError::ListingTooLarge`] names it.
+const UNREAD_HEADER_BYTES: &str = "bytes in object headers it could not read";
+
+/// How many bytes the object headers a listing leaves out may read between
+/// them (#2403): four times the most one header may hold
+/// ([`MAX_METADATA_BYTES`](source::MAX_METADATA_BYTES)). A sound file reads
+/// none, as all its headers read.
+const MAX_UNREAD_HEADER_BYTES: u64 = 4 * source::MAX_METADATA_BYTES;
 
 /// The "this is not an HDF5 file" error, quoting the bytes that are there.
 ///
@@ -971,6 +1054,10 @@ mod tests {
         fn read(bytes: &[u8]) -> Result<(Vec<String>, Vec<Option<f64>>), String> {
             let reader = NetcdfReader::from_bytes(bytes.to_vec()).map_err(|e| e.to_string())?;
             let meta = reader.hdf5_metadata().map_err(|e| e.to_string())?;
+            // An object left out is refused, with its reason (#2403).
+            if let Some(left_out) = meta.unsupported.first() {
+                return Err(format!("{}: {}", left_out.name, left_out.reason));
+            }
             let v = meta
                 .variables
                 .iter()
@@ -1339,7 +1426,7 @@ mod tests {
 #[cfg(test)]
 mod declared_tests {
     use fieldglass_core::FieldglassError;
-    use fieldglass_core::array::ArrayError;
+    use fieldglass_core::array::{ArrayError, LeftOutCause};
     use fieldglass_core::bytes::MAX_WINDOW_BYTES;
     use fieldglass_core::testing::{Declared, Recording};
 
@@ -1371,23 +1458,38 @@ mod declared_tests {
         (outcome, longest)
     }
 
-    /// The rewritten `file` is refused as too large before the claimed read, and
-    /// the fixture it came from resolves over the same declared source.
+    /// The rewritten `file` is refused before the claimed read, and the
+    /// fixture it came from resolves over the same declared source. A child's
+    /// header past the cap is left out as one this reader does not hold
+    /// (#2403); the root group's is the file's, refused as too large.
     fn assert_refused_before_the_read(original: &[u8], file: &[u8], what: &str) {
         let (outcome, _) = open_declared(original);
         outcome.expect("the fixture itself resolves over a declared source");
 
-        let (outcome, longest) = open_declared(file);
-        let err = outcome.expect_err("a claim past the cap");
-        assert!(
-            matches!(
-                &err,
-                FieldglassError::Array(ArrayError::ListingTooLarge { what: w, limit })
-                    if *w == what && *limit == MAX_METADATA_BYTES
+        let source = Recording::new(Declared::new(file, DECLARED));
+        let outcome = NetcdfReader::from_source(&source).and_then(|r| r.hdf5_metadata());
+        let longest = source.reads().iter().map(|r| r.len).max().unwrap_or(0);
+        match outcome {
+            Ok(meta) => assert!(
+                meta.unsupported
+                    .iter()
+                    .any(|u| u.cause == LeftOutCause::Unsupported
+                        && u.reason.ends_with("The file itself is fine.")),
+                "{:?}",
+                meta.unsupported
             ),
-            "{err:?}"
-        );
-        assert!(err.to_string().contains("The file itself is fine"), "{err}");
+            Err(err) => {
+                assert!(
+                    matches!(
+                        &err,
+                        FieldglassError::Array(ArrayError::ListingTooLarge { what: w, limit })
+                            if *w == what && *limit == MAX_METADATA_BYTES
+                    ),
+                    "{err:?}"
+                );
+                assert!(err.to_string().contains("The file itself is fine"), "{err}");
+            }
+        }
         assert!(
             longest <= MAX_WINDOW_BYTES as u64,
             "read {longest} bytes at once"
@@ -1402,13 +1504,26 @@ mod declared_tests {
 
     /// The same rewritten `file`, opened from a buffer, is corrupt rather than
     /// too large: its claim runs past the end of the bytes in hand, so the
-    /// structure naming `what` is checked against the end of the file before
-    /// its size meets the cap (#1017).
+    /// header naming `what` is checked against the end of the file before
+    /// its size meets the cap (#1017). That is damage to the one object, so
+    /// it is left out and the rest of the file is listed (#2403), unless it
+    /// is the root group's header, which is the file's and still fails it.
     fn assert_corrupt_over_a_buffer(file: &[u8], what: &str) {
-        let err = NetcdfReader::from_bytes(file.to_vec())
-            .and_then(|r| r.hdf5_metadata().map(drop))
-            .expect_err("a claim past the end of a buffer");
-        assert!(past_the_end(&err, what), "{err:?}");
+        let meta = match NetcdfReader::from_bytes(file.to_vec()).and_then(|r| r.hdf5_metadata()) {
+            Ok(meta) => meta,
+            Err(err) => {
+                assert!(past_the_end(&err, what), "{err:?}");
+                return;
+            }
+        };
+        let past = FieldglassError::Parse(format!("{what} runs past end of file")).to_string();
+        assert!(
+            meta.unsupported.iter().any(|u| {
+                u.cause == LeftOutCause::UnreadableMetadata && u.reason.ends_with(&past)
+            }),
+            "{:?}",
+            meta.unsupported
+        );
     }
 
     fn u32_at(file: &[u8], at: usize) -> u32 {
@@ -1898,22 +2013,26 @@ mod declared_tests {
     }
 
     /// Two records naming one oversized object is shared storage, which is
-    /// corrupt whatever the object's size, so the listing is refused rather
-    /// than both skipped (#997, #899).
+    /// corrupt whatever the object's size, so it is refused rather than both
+    /// skipped (#997, #899). It is damage to the attribute storage of the
+    /// dataset it was met in, which is left out, named, and the rest of the
+    /// file listed (#2403).
     #[test]
     fn two_records_naming_one_oversized_object_are_refused_not_skipped() {
-        let (outcome, _) = open_declared(&dimension_list_past_the_cap(false));
-        let err = outcome.expect_err("a shared huge object");
+        let (meta, _) = metadata_declared(&dimension_list_past_the_cap(false));
+        let left_out: Vec<(&str, &LeftOutCause)> = meta
+            .unsupported
+            .iter()
+            .map(|u| (u.name.as_str(), &u.cause))
+            .collect();
+        assert_eq!(left_out, [("t", &LeftOutCause::UnreadableMetadata)]);
+        let reason = &meta.unsupported[0].reason;
         assert!(
-            matches!(err.kind(), FieldglassError::Parse(m) if m.contains("overlaps one already read")),
-            "{err:?}"
+            reason.starts_with("parse error: the dataset's attribute storage is damaged: ")
+                && reason.contains("overlaps one already read"),
+            "{reason}"
         );
-        // The dataset whose header it was met in (#2340).
-        assert_eq!(
-            err.location().and_then(|l| l.variable.as_deref()),
-            Some("t"),
-            "{err:?}"
-        );
+        assert!(meta.variables.iter().all(|v| v.name != "t"));
     }
 
     /// `netcdf4_string_coordinate.nc`: a string coordinate variable
@@ -2057,8 +2176,8 @@ mod declared_tests {
     /// A string coordinate variable whose dense attribute storage is damaged
     /// is not a scale the reader can know, so a reference to it is damage,
     /// and the file still opens, as it did before its attributes were read
-    /// (#2273). The same damage to a described scale fails the file, as it
-    /// always has.
+    /// (#2273). The same damage to a described scale leaves the scale out
+    /// (#2403), and the variable on it names its dimension as left out.
     #[test]
     fn a_declined_scale_with_damaged_attributes_is_damage() {
         let mut outcomes = Vec::new();
@@ -2072,22 +2191,30 @@ mod declared_tests {
                     let v = meta.variables.iter().find(|v| v.name == "v").unwrap();
                     assert!(v.dimensions.iter().all(|d| d.starts_with("phony_dim_")));
                     let note = unread.variable("v").expect("v is named").to_string();
-                    assert!(note.contains("damaged"), "{note}");
-                    // `x` is still a scale.
-                    assert!(meta.dimensions.iter().any(|d| d.name == "x"));
+                    if meta.unsupported.iter().any(|u| u.name == "x") {
+                        // The described scale `x`, left out for its attribute
+                        // storage.
+                        let x = meta.unsupported.iter().find(|u| u.name == "x").unwrap();
+                        assert_eq!(x.cause, LeftOutCause::UnreadableMetadata);
+                        assert!(
+                            x.reason.contains("overlaps one already read"),
+                            "{}",
+                            x.reason
+                        );
+                        assert!(note.contains("its dimension \"x\" is left out"), "{note}");
+                        assert!(meta.dimensions.iter().all(|d| d.name != "x"));
+                    } else {
+                        assert!(note.contains("damaged"), "{note}");
+                        // `x` is still a scale.
+                        assert!(meta.dimensions.iter().any(|d| d.name == "x"));
+                    }
                     "opens"
-                }
-                Err(err)
-                    if matches!(err.kind(), FieldglassError::Parse(m)
-                        if m.contains("overlaps one already read")) =>
-                {
-                    "fails"
                 }
                 Err(err) => panic!("{which}: {err:?}"),
             });
         }
         outcomes.sort_unstable();
-        assert_eq!(outcomes, ["fails", "opens"]);
+        assert_eq!(outcomes, ["opens", "opens"]);
     }
 
     /// Each scale's version-2 object header in `STRING_COORDINATE`, its

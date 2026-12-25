@@ -2758,8 +2758,8 @@ it.
   errors for values the format does not define say so.** No sample fails
   to open this way; the damage is built by rewriting bytes, so the tests
   open the rewritten file through `Session::open`:
-  `a_dataset_header_that_fails_the_file_names_the_dataset` pins the error's
-  text and variable, and
+  `a_dataset_whose_attribute_storage_is_damaged_is_left_out` pins that the
+  case it was found on now leaves the dataset out (#2403), and
   `a_dataspace_class_the_format_does_not_define_is_called_so`
   (both in `crates/fieldglass/tests/dimensionless_dataspace_rank.rs`) pins
   the reason on the dataset left out (#2331).
@@ -2804,14 +2804,34 @@ it.
   is built by rewriting bytes of `hdf5_no_userblock_earliest.h5`. What the
   editor shows is what `Session` returns.
   `crates/fieldglass/tests/dataspace_rank_and_dimensions.rs` opens each
-  rewritten file through `Session::open`: `v` or `c` with a lower rank is
-  among the arrays no map is drawn from, a scalar scale leaves `v` on
-  anonymous axes of 4 x 5 with the damaged-list note, a scale of another
-  fixed length does so with a note giving both lengths, a 5 x 5 scale is a
-  dimension of 5, and a sweep of every rank in every dataspace names each
+  rewritten file through `Session::open`: `v` with a lower rank is among
+  the arrays no map is drawn from, `c` with a rank its chunks don't have is
+  left out (#2403), a scalar scale leaves `v` on anonymous axes of 4 x 5
+  with the damaged-list note, a scale of another fixed length does so with
+  a note giving both lengths, a 5 x 1 scale is a dimension of 5, and a sweep of every rank in every dataspace names each
   dataset exactly once. `netcdf4_multidim_coordinate.nc` checks that
   netCDF-C's coordinates of two dimensions stay dimensions. The note naming a dimension left out for damage is
   checked in `damaged_dataset_header.rs` and `damaged_dimension_list.rs`.
+
+- **#2403, a NetCDF-4 object whose header, attribute storage or data
+  layout is damaged is left out and the file opens.** No sample has such
+  damage; each case is built by rewriting bytes of a committed fixture.
+  What the editor shows is what `Session` returns: the object, by its path,
+  under the variables Fieldglass can't read, with a reason naming the
+  damage. `crates/fieldglass/tests/damaged_object_left_out.rs` opens each
+  rewritten file through `Session::open`: damage to a version-1 or
+  version-2 header's framing leaves that object out and `c` keeps its
+  values, a nested group whose header or links are damaged is left out
+  with everything in it, a damaged root group still fails the file, damaged
+  dense attribute storage leaves the dataset out under both its names, and
+  seven kinds of layout that do not hold the dataset leave it out. A header
+  past the 16 MiB the reader holds of one, valid or not, leaves only that
+  object out as unsupported, and a
+  second link to a group left out is left out too. The
+  amplification bounds are in
+  `crates/fieldglass-netcdf/tests/hdf5_shared_blocks.rs`
+  (`headers_continuing_into_one_chunk_leave_all_but_the_first_out`,
+  `damaged_headers_reading_one_chunk_are_refused_past_a_cap`).
 
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension
@@ -3555,6 +3575,18 @@ it.
   a fixed and a record variable at `begin` 0, and that the other record
   variables read and are not blamed.
 
+- **#2453, a classic NetCDF variable whose data would overlap the other kind
+  of variable's is refused at its `begin` field.** No committed file has such
+  a `begin`, and the files that show it are built in the tests.
+  `crates/fieldglass/tests/classic_begin_in_fixed_data.rs`, through
+  `Session`, over CDF-1 and CDF-2, and
+  `crates/fieldglass-netcdf/tests/classic_begin_in_fixed_data.rs`, through
+  the whole decode and the fetch plans, assert the location and message for
+  a record variable inside the fixed data or its padding, a fixed variable
+  among the records, and a record variable past its record, and that the
+  other variables read and are not blamed, including when two wrong record
+  `begin`s outnumber the fixed variable they overlap.
+
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of
   `netcdf-classic-{D,S,L}/open` against `docs/performance.md`, and
@@ -3565,6 +3597,15 @@ it.
   current output changes. The `truncated_findings_` tests and
   `a_mark_past_the_cap_keeps_the_count` in
   `crates/fieldglass-zarr/src/rules.rs` cover it.
+- **#2473, a Zarr key nested past 128 segments.** No sample or writer has
+  one, and the store it takes is thousands of folders deep, which is no
+  check to make by hand. `crates/fieldglass-zarr/tests/deep_paths.rs` opens
+  10,000-deep consolidated keys of both editions and a 3,000-deep walked
+  store, each of which aborted the test binary before, and holds the limit
+  at 128 on every route; `a_ten_thousand_deep_key_opens_and_both_readers_agree`
+  and `both_readers_ignore_a_group_past_the_depth_limit`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) do the
+  same for a reference document.
 
 ## Recording the outcome
 

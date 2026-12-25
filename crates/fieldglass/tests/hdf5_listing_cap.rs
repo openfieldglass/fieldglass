@@ -13,7 +13,7 @@
 //! reads, except the continuation one, which it refuses too. The three it reads
 //! are `unsupported` and the continuation file is `decode` (#987).
 
-use fieldglass::Session;
+use fieldglass::{LeftOutCause, Session};
 
 const PAST_NAME_CAP: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_deep_group_chain_past_name_cap.h5");
@@ -31,7 +31,8 @@ fn a_listing_past_the_name_cap_is_unsupported_not_a_decode_error() {
 }
 
 // A file that shares a store libhdf5 reads is refused by policy, not as corrupt
-// (#987). The shared continuation chunk is refused by libhdf5 too, so it is.
+// (#987). The shared continuation chunk is refused by libhdf5 too, in every
+// header after the first, so those headers are left out as damaged (#2403).
 const ATTRIBUTES: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_shared_attribute_storage.h5");
 const LINKS: &[u8] =
@@ -56,8 +57,19 @@ fn a_store_libhdf5_reads_is_unsupported_and_a_block_it_refuses_is_decode() {
             "{name}: {message}"
         );
     }
-    let corrupt = Session::open(CONTINUATION.to_vec()).expect_err("shared continuation");
-    assert_eq!(corrupt.code(), "decode", "{corrupt:?}");
+    // Each header after the first that continues into the one chunk is
+    // damaged, and left out (#2403), as libhdf5 refuses it.
+    let session = Session::open(CONTINUATION.to_vec()).expect("shared continuation");
+    // The first, listed: a 1-D array, among those no map is drawn from.
+    assert_eq!(session.variables().len() + session.undrawable().len(), 1);
+    let left_out = session.left_out();
+    assert_eq!(left_out.len(), 255);
+    assert!(
+        left_out
+            .iter()
+            .all(|l| l.cause == LeftOutCause::UnreadableMetadata),
+        "{left_out:?}"
+    );
 }
 
 // One B-tree named in two roles, an attribute index that is its heap's
@@ -65,12 +77,17 @@ fn a_store_libhdf5_reads_is_unsupported_and_a_block_it_refuses_is_decode() {
 const TWO_ROLES: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_btree_in_two_roles.h5");
 
+/// It is damage to the one dataset's attribute storage, which is left out
+/// as unreadable, not as unsupported (#2403).
 #[test]
 fn a_btree_named_in_two_roles_is_decode_not_unsupported() {
-    let refused = Session::open(TWO_ROLES.to_vec()).expect_err("one tree in two roles");
-    assert_eq!(refused.code(), "decode", "{refused:?}");
+    let session = Session::open(TWO_ROLES.to_vec()).expect("one tree in two roles");
+    let left_out = session.left_out();
+    assert_eq!(left_out.len(), 1, "{left_out:?}");
+    assert_eq!(left_out[0].cause, LeftOutCause::UnreadableMetadata);
     assert!(
-        !refused.to_string().contains("The file itself is fine"),
-        "{refused}"
+        !left_out[0].reason.contains("The file itself is fine"),
+        "{}",
+        left_out[0].reason
     );
 }

@@ -643,6 +643,7 @@ impl FractalHeap {
                 }
                 Some(hf) => BlockContent::Decoded(decode_filtered_direct_block(
                     source,
+                    &mut *file,
                     root_block_addr,
                     hf.root_filtered_size,
                     hf.root_filter_mask,
@@ -681,7 +682,7 @@ impl FractalHeap {
                 0,
                 filter.as_ref(),
                 &mut entries_read,
-                &mut blocks,
+                (&mut blocks, &mut *file),
             )?;
             if blocks.is_empty() {
                 return Err(FieldglassError::Parse(
@@ -1077,9 +1078,16 @@ fn validate_direct_block<S: ByteSource + ?Sized>(
 /// must equal the block's `logical_size` and carry the `FHDB` signature and a
 /// back-pointer to the owning heap header — both checked here so a mis-decode
 /// surfaces as a clean error rather than feeding bad object bytes downstream.
+///
+/// The stored block is claimed in `file`, the file ranges the listing has
+/// read, before it is decoded (#2403). A valid heap stores each block once,
+/// so a second heap, or a second entry, naming it is refused before the
+/// decode rather than after: a listing leaves out the object whose heap that
+/// is and goes on, and would otherwise decode the block once per object.
 #[allow(clippy::too_many_arguments)]
 fn decode_filtered_direct_block<S: ByteSource + ?Sized>(
     source: &S,
+    file: &mut ClaimedRanges,
     block_addr: u64,
     filtered_size: u64,
     filter_mask: u32,
@@ -1095,6 +1103,7 @@ fn decode_filtered_direct_block<S: ByteSource + ?Sized>(
     // one past the end of a buffer is corrupt, not too large (#1017), as an
     // unfiltered block is checked by `block_fits_file`.
     within_file(source, block_addr, filtered_size, "filtered direct block")?;
+    file.claim(block_addr, filtered_size, "filtered direct block")?;
     // The stored size may pass the decoded cap by what the pipeline adds to
     // a block of the logical size: fletcher32's checksum, deflate's framing
     // (#1016). Both sizes stay `u64` to the cap, so a 32-bit target refuses a
@@ -1232,7 +1241,7 @@ fn walk_indirect<S: ByteSource + ?Sized>(
     depth: usize,
     filter: Option<&HeapFilter>,
     entries_read: &mut usize,
-    blocks: &mut Vec<DirectBlock>,
+    (blocks, file): (&mut Vec<DirectBlock>, &mut ClaimedRanges),
 ) -> Result<(), FieldglassError> {
     if depth > MAX_HEAP_INDIRECT_DEPTH {
         return Err(FieldglassError::Parse(
@@ -1305,6 +1314,7 @@ fn walk_indirect<S: ByteSource + ?Sized>(
                         }
                         Some(hf) => BlockContent::Decoded(decode_filtered_direct_block(
                             source,
+                            &mut *file,
                             entry_addr,
                             filtered_size,
                             filter_mask,
@@ -1335,7 +1345,7 @@ fn walk_indirect<S: ByteSource + ?Sized>(
                         depth + 1,
                         filter,
                         entries_read,
-                        blocks,
+                        (&mut *blocks, &mut *file),
                     )?;
                 }
             }
@@ -2334,6 +2344,44 @@ mod tests {
             )
             .unwrap(),
             payload
+        );
+    }
+
+    /// Two entries of an indirect block naming one filtered block: the
+    /// second is refused before it is decoded again (#2403), as the second
+    /// read of an unfiltered block is.
+    #[test]
+    fn a_filtered_block_named_twice_is_refused_before_its_second_decode() {
+        let block0 = zlib(&fhdb_image(64, HEAP_ADDR, &[]));
+        let pl = deflate_pipeline_body();
+        let mut buf = vec![0u8; 0x600];
+        put(&mut buf, 0, SIG_FRACTAL_HEAP);
+        put(&mut buf, 5, &5u16.to_le_bytes());
+        put(&mut buf, 7, &(pl.len() as u16).to_le_bytes());
+        put(&mut buf, 110, &2u16.to_le_bytes());
+        put(&mut buf, 112, &64u64.to_le_bytes());
+        put(&mut buf, 120, &65536u64.to_le_bytes());
+        put(&mut buf, 128, &16u16.to_le_bytes());
+        put(&mut buf, 132, &INDIRECT_ADDR.to_le_bytes());
+        put(&mut buf, 140, &1u16.to_le_bytes());
+        put(&mut buf, 154, &pl);
+        put(&mut buf, 0x100, SIG_FRACTAL_INDIRECT);
+        put(&mut buf, 0x100 + 5, &HEAP_ADDR.to_le_bytes());
+        let e0 = 0x100 + 15;
+        for entry in [e0, e0 + 20] {
+            put(&mut buf, entry, &BLOCK0_ADDR.to_le_bytes());
+            put(&mut buf, entry + 8, &(block0.len() as u64).to_le_bytes());
+        }
+        put(&mut buf, BLOCK0_ADDR as usize, &block0);
+
+        let Err(err) = FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+        else {
+            panic!("one block named twice was read");
+        };
+        let message = err.to_string();
+        assert!(
+            message.contains(&format!("filtered direct block at {BLOCK0_ADDR} overlaps")),
+            "{message}"
         );
     }
 
