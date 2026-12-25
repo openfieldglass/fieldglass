@@ -1422,8 +1422,9 @@ fn a_root_name_is_reduced_to_its_last_segment() {
             .unwrap_or_else(|e| panic!("{given:?} reads: {e}"));
     }
 
-    // A consolidated document that lists a child under a root array: the root
-    // does not take that child's name.
+    // A consolidated document that lists a child under a root array: an
+    // array has no children, so the child is ignored, with a finding, and
+    // the root takes the name (#2469 note 2).
     let mut document: Value = serde_json::from_slice(
         &std::fs::read("tests/fixtures/stores/v3_v2keys/k/zarr.json").expect("read"),
     )
@@ -1434,7 +1435,11 @@ fn a_root_name_is_reduced_to_its_last_segment() {
     let collided =
         MemoryObjects::from_iter([("zarr.json".to_string(), document.to_string().into_bytes())]);
     let store = ZarrStore::open_named(&collided, "air").expect("opens");
-    assert_eq!(listed_names(&store), ["", "air"]);
+    assert_eq!(listed_names(&store), ["air"]);
+    let findings = store.findings();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0].object(), Some("air"));
+    assert_eq!(findings[0].action(), ReaderAction::Ignored);
 }
 
 /// The qualified names of every array in `store`, in listing order.

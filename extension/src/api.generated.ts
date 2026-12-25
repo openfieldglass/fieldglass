@@ -2321,14 +2321,19 @@ export type LeftOutCause =
   }
   /**
    * The array's metadata document, named, does not parse (#2389): a
-   * Zarr array's `zarr.json` or `.zarray`. `unreadable_metadata` is the
-   * same for a container that names no document.
+   * Zarr array's `zarr.json` or `.zarray`, or the consolidated metadata
+   * it was read from (#2469). `unreadable_metadata` is the same for a
+   * container that names no document.
    */
   | {
     code: "unreadable_document";
     /**
-     * The document's file name, as the container spells it:
-     * `"zarr.json"`, `".zarray"`.
+     * The file name, as the container spells it, of the document the
+     * array's metadata was read from: `"zarr.json"`, `".zarray"`, or
+     * `".zmetadata"` for a v2 array read from the store's
+     * consolidated metadata. A v3 array read from its root's
+     * `consolidated_metadata` names the root's `"zarr.json"`, which
+     * holds it.
      */
     document: string;
   }
