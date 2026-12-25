@@ -16,6 +16,8 @@
 //! error of another kind. The filtered direct block has no committed file;
 //! `hdf5/heap.rs` checks it over a heap built in the test.
 
+#![cfg(feature = "netcdf")]
+
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
