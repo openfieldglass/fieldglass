@@ -70,9 +70,12 @@ Measured with libhdf5 2.0.0 (h5py 3.16.0), the builder being
    times. The refusal says what the headers read so far were (#2489,
    #2472). When one was damaged, so is the file: the refusal is a parse
    error, and when others were past what this reader holds of one header
-   (decision 6) it names both. Which headers are read before the bound is
-   met depends on their order, so damage decides the code: a damaged header
-   and one past the limit give the same refusal in either order. When none
+   (decision 6) it names both. Only the headers read before the bound is
+   met count, so the order of the headers matters: the refusal is damage
+   when a damaged header is read before the bound is met, whether headers
+   past the limit come before or after it. Five headers past the limit meet
+   the bound on their own, so a damaged one after them is never read, and
+   the file is refused as one that may be fine or damaged. When none
    was damaged, some were past that limit, which a valid file can be
    (libhdf5 spreads a version-1 header over many chunks when attributes are
    added over many sessions, and such headers read up to 16 MiB each before
@@ -433,7 +436,7 @@ is too large (#1016).
    | Guard | Limit | Why a valid file can pass it |
    | --- | ---: | --- |
    | chunks in one object header, chunk 0 included | 4,096 | libhdf5 adds a chunk each time a message no longer fits; h5py reads a header of 5,000 |
-   | messages in one version-2 object header | 65,536 | a version-2 header states no count |
+   | messages in one object header, either version | 65,536 | a version-2 header states no count; a version-1 header's two-byte count wraps, and libhdf5 writes and reads one of 66,000 attributes (it checks the count only under `H5_STRICT_FORMAT_CHECKS`) |
    | records in one version-2 B-tree | 1,048,576 | the format counts them in eight bytes |
    | bytes in one version-2 B-tree node | 1 MiB | the format states it in four bytes; h5py reads a node of 1 MiB and a byte |
    | levels in one version-2 B-tree | 32 | the format states it in two bytes |
@@ -444,13 +447,15 @@ is too large (#1016).
    | bytes in one link name | 64 KiB | the format puts no ceiling on a name |
    | attributes in one object | 1,048,576 | an object may hold more |
 
-   The same guards still refuse what no valid file has, as damage: more
-   messages in a version-1 header than its two-byte count can state, a
-   B-tree node stating more records than its size holds, a root node stating
-   more than the records limit (no node within the size limit holds that
-   many), a table width that is zero or not a power of two, a root B-tree
-   node that runs past the end of the file, and a link name that runs off
-   the end of its heap or of the file. Left as parse errors, because the
+   The same guards still refuse what no valid file has, as damage: a B-tree
+   node stating more records than its size holds, a table width that is
+   zero or not a power of two, a root B-tree node that runs past the end of
+   the file, and a link name that runs off the end of its heap or of the
+   file. A version-2 B-tree header and a fractal heap header each carry a
+   checksum over the fields these guards read, and it is checked first: a
+   field that a flipped bit puts past a limit fails the checksum and is
+   damage, as libhdf5 has it ("incorrect metadata checksum"). An empty
+   B-tree, with no root node, reads no node and is past no node limit. Left as parse errors, because the
    format bounds them: 32 filters in a pipeline (`H5Z_MAX_NFILTERS`), a
    chunk rank of 32 (`H5S_MAX_RANK`), and 64 rows in a fractal heap's
    doubling table, which its offset width bounds. A shared message chain
