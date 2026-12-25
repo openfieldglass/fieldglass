@@ -37,6 +37,7 @@ use crate::array::{
 use crate::bytes::checked_usize;
 use crate::error::counted;
 use crate::error::quoted;
+use std::collections::HashMap;
 
 /// The horizontal axis a coordinate array represents. Spelled `"latitude"`
 /// and `"longitude"` with serde, as [`LeftOutCause::GridCoordinate`] names
@@ -469,22 +470,54 @@ impl Entry<'_> {
 pub(crate) struct Catalog<'g> {
     pub(crate) entries: Vec<Entry<'g>>,
     pub(crate) globals: &'g [Attribute],
+    /// The positions of `entries` in the order of their names, ties in
+    /// listing order, built once lookups by name have searched them in turn
+    /// [`SEARCHES_BEFORE_SORTING`] times: one placement looks up a few names,
+    /// and a listing looks up every array's (#2495).
+    by_name: std::cell::OnceCell<Vec<u32>>,
+    /// How many lookups by name have searched `entries` in turn.
+    searches: std::cell::Cell<u32>,
 }
+
+/// How many searches of a [`Catalog`]'s entries in turn it takes before it
+/// sorts them: a placement asks for a handful of names, and sorting costs
+/// more than that many searches.
+const SEARCHES_BEFORE_SORTING: u32 = 8;
+
+/// The fewest items a list of names holds before it is looked up by name
+/// rather than searched in turn (#2495). Below it a search is as quick, and
+/// a small tree allocates what it did before.
+const INDEXED_FROM: usize = 64;
 
 impl<'g> Catalog<'g> {
     pub(crate) fn new(root: &'g Group) -> Self {
         fn walk<'g>(group: &'g Group, path: &str, out: &mut Vec<Entry<'g>>) {
+            // The first of a name the group declares, as a search of its
+            // dimensions in turn finds it: through a map when there are many,
+            // rather than a search per axis (#2495).
+            let lengths: Option<HashMap<&str, u64>> = (group.dimensions.len() >= INDEXED_FROM)
+                .then(|| {
+                    let mut lengths = HashMap::with_capacity(group.dimensions.len());
+                    for d in &group.dimensions {
+                        lengths.entry(d.name.as_str()).or_insert(d.length);
+                    }
+                    lengths
+                });
+            let length = |name: &str| match &lengths {
+                Some(lengths) => lengths.get(name).copied(),
+                None => group
+                    .dimensions
+                    .iter()
+                    .find(|d| d.name == name)
+                    .map(|d| d.length),
+            };
             for array in &group.arrays {
                 let dims = array
                     .dimensions
                     .iter()
                     .map(|name| Dimension {
                         name: qualify(path, name),
-                        length: group
-                            .dimensions
-                            .iter()
-                            .find(|d| &d.name == name)
-                            .map_or(0, |d| d.length),
+                        length: length(name).unwrap_or(0),
                     })
                     .collect();
                 out.push(Entry {
@@ -508,12 +541,56 @@ impl<'g> Catalog<'g> {
         Self {
             entries,
             globals: &root.attributes,
+            by_name: std::cell::OnceCell::new(),
+            searches: std::cell::Cell::new(0),
         }
+    }
+
+    /// The first entry, in listing order, named `name` that `keep` keeps:
+    /// searched in turn for the first few lookups, and then in the names'
+    /// order.
+    fn first_named(&self, name: &str, keep: impl Fn(&Entry<'g>) -> bool) -> Option<&Entry<'g>> {
+        let sorted = self.by_name.get().or_else(|| {
+            let searches = self.searches.get();
+            // Past `u32::MAX` entries a position does not fit: searched in
+            // turn, which no tree that fits in memory reaches.
+            if searches < SEARCHES_BEFORE_SORTING
+                || self.entries.len() < INDEXED_FROM
+                || u32::try_from(self.entries.len()).is_err()
+            {
+                self.searches.set(searches.saturating_add(1));
+                return None;
+            }
+            Some(self.by_name.get_or_init(|| {
+                let mut order: Vec<u32> = (0..self.entries.len())
+                    .map(|i| u32::try_from(i).unwrap_or(u32::MAX))
+                    .collect();
+                // Stable, so a name listed twice keeps its listing order.
+                order.sort_by(|&a, &b| self.entry(a).name.cmp(&self.entry(b).name));
+                order
+            }))
+        });
+        match sorted {
+            None => self.entries.iter().find(|e| e.name == name && keep(e)),
+            Some(order) => {
+                let first = order.partition_point(|&i| self.entry(i).name.as_str() < name);
+                order[first..]
+                    .iter()
+                    .map(|&i| self.entry(i))
+                    .take_while(|e| e.name == name)
+                    .find(|e| keep(e))
+            }
+        }
+    }
+
+    /// The entry at a position `by_name` holds, which is always one.
+    fn entry(&self, i: u32) -> &Entry<'g> {
+        &self.entries[i as usize]
     }
 
     /// An array by its qualified name.
     pub(crate) fn find(&self, name: &str) -> Option<&Entry<'g>> {
-        self.entries.iter().find(|e| e.name == name)
+        self.first_named(name, |_| true)
     }
 
     /// An array an attribute names, looked up in the group of the array that
@@ -524,9 +601,7 @@ impl<'g> Catalog<'g> {
 
     /// The coordinate array of an axis, if it has one: 1-D, and named for it.
     pub(crate) fn coordinate_of(&self, dim_name: &str) -> Option<&Entry<'g>> {
-        self.entries
-            .iter()
-            .find(|e| e.is_coordinate() && e.name == dim_name)
+        self.first_named(dim_name, Entry::is_coordinate)
     }
 
     /// Every axis with a coordinate array, and the horizontal kind that array
@@ -614,6 +689,31 @@ pub fn curvilinear_pair(root: &Group, array: &str) -> Option<CurvilinearPair> {
     catalog.curvilinear(catalog.find(array)?)
 }
 
+/// [`curvilinear_pair`] for every array of the tree that names a usable pair,
+/// by its qualified name, reading the tree once (#2495).
+///
+/// What a caller asking of many arrays uses: [`curvilinear_pair`] reads the
+/// whole tree for each array it is asked about, so asking it of every array
+/// in turn is quadratic in their number.
+pub fn curvilinear_pairs(root: &Group) -> HashMap<String, CurvilinearPair> {
+    let catalog = Catalog::new(root);
+    let mut pairs = HashMap::new();
+    for entry in &catalog.entries {
+        // Only the first array of a name, which is the one `curvilinear_pair`
+        // resolves the name to, whether or not it names a pair.
+        if !catalog
+            .find(&entry.name)
+            .is_some_and(|first| std::ptr::eq(first, entry))
+        {
+            continue;
+        }
+        if let Some(pair) = catalog.curvilinear(entry) {
+            pairs.insert(entry.name.clone(), pair);
+        }
+    }
+    pairs
+}
+
 /// Which of `array`'s axes are its image axes when its position comes from 2-D
 /// coordinates, as `(y, x)` positions in its own axes (#218).
 ///
@@ -660,8 +760,11 @@ pub struct RenderableArray {
 ///
 /// Each is named once, with the first array that names it, in the order the
 /// container lists them: what a host says it is the latitude or longitude of.
-fn coordinate_planes(catalog: &Catalog<'_>) -> Vec<CoordinatePlane> {
-    let mut planes: Vec<CoordinatePlane> = Vec::new();
+///
+/// Looked up by the plane's qualified name, so a listing asks of each array
+/// whether it is one without searching them all (#2495).
+fn coordinate_planes(catalog: &Catalog<'_>) -> CoordinatePlanes {
+    let mut planes = CoordinatePlanes::default();
     for entry in &catalog.entries {
         let Some(pair) = catalog.curvilinear(entry) else {
             continue;
@@ -670,28 +773,75 @@ fn coordinate_planes(catalog: &Catalog<'_>) -> Vec<CoordinatePlane> {
             (pair.lat, AxisKind::Latitude),
             (pair.lon, AxisKind::Longitude),
         ] {
-            if !planes.iter().any(|p| p.name == name) {
-                planes.push(CoordinatePlane {
-                    name,
-                    axis,
-                    of: entry.name.clone(),
-                });
-            }
+            planes.insert_first(name, || CoordinatePlane {
+                axis,
+                of: entry.name.clone(),
+            });
         }
     }
     planes
 }
 
-/// One half of another array's 2-D lat/lon pair (#218).
+/// Items by name, in the order they were first named: searched in turn
+/// while there are few, so a small tree allocates what it did, and looked up
+/// through a map once there are [`INDEXED_FROM`] (#2495).
+#[derive(Debug)]
+struct Named<K, V> {
+    items: Vec<(K, V)>,
+    /// Each name's position in `items`, once there are many.
+    index: Option<HashMap<K, usize>>,
+}
+
+impl<K, V> Default for Named<K, V> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            index: None,
+        }
+    }
+}
+
+impl<K: std::borrow::Borrow<str> + std::hash::Hash + Eq + Clone, V> Named<K, V> {
+    /// What `name` holds, the first it was given.
+    fn get(&self, name: &str) -> Option<&V> {
+        let at = match &self.index {
+            Some(index) => *index.get(name)?,
+            None => self.items.iter().position(|(k, _)| k.borrow() == name)?,
+        };
+        self.items.get(at).map(|(_, v)| v)
+    }
+
+    /// Hold `value()` under `name`, unless it holds something already.
+    fn insert_first(&mut self, name: K, value: impl FnOnce() -> V) {
+        if self.get(name.borrow()).is_some() {
+            return;
+        }
+        if let Some(index) = &mut self.index {
+            index.insert(name.clone(), self.items.len());
+        }
+        self.items.push((name, value()));
+        if self.index.is_none() && self.items.len() >= INDEXED_FROM {
+            let mut index = HashMap::with_capacity(self.items.len());
+            for (at, (k, _)) in self.items.iter().enumerate() {
+                index.entry(k.clone()).or_insert(at);
+            }
+            self.index = Some(index);
+        }
+    }
+}
+
+/// One half of another array's 2-D lat/lon pair (#218), under its qualified
+/// name.
 #[derive(Debug)]
 struct CoordinatePlane {
-    /// The plane's qualified name.
-    name: String,
     /// Whether it holds the latitudes or the longitudes.
     axis: AxisKind,
     /// The first array, by the container's order, that it places.
     of: String,
 }
+
+/// [`coordinate_planes`]' list.
+type CoordinatePlanes = Named<String, CoordinatePlane>;
 
 /// Which rule keeps an array off the map. Plain and `Copy`, so
 /// [`renderable_arrays`] asks it of every array without allocating; only
@@ -711,7 +861,7 @@ enum Undrawable {
 ///
 /// The order is the more useful answer first: text is text whatever its
 /// rank, and a 1-D `lat(lat)` is better called a coordinate than a line.
-fn undrawable(entry: &Entry<'_>, coordinate_planes: &[CoordinatePlane]) -> Option<Undrawable> {
+fn undrawable(entry: &Entry<'_>, coordinate_planes: &CoordinatePlanes) -> Option<Undrawable> {
     match &entry.array.element_type {
         ElementType::Int(_) | ElementType::Uint(_) | ElementType::Float(_) => {}
         ElementType::Text => return Some(Undrawable::Text),
@@ -720,7 +870,7 @@ fn undrawable(entry: &Entry<'_>, coordinate_planes: &[CoordinatePlane]) -> Optio
     if entry.is_coordinate() {
         return Some(Undrawable::Coordinate);
     }
-    if coordinate_planes.iter().any(|p| p.name == entry.name) {
+    if coordinate_planes.get(&entry.name).is_some() {
         return Some(Undrawable::CoordinatePlane);
     }
     if entry.dims.len() < 2 {
@@ -731,7 +881,7 @@ fn undrawable(entry: &Entry<'_>, coordinate_planes: &[CoordinatePlane]) -> Optio
 
 /// The code and the prose a [`LeftOut`] carries for `entry`, kept off the map
 /// by `rule`. `planes` are the group's [`coordinate_planes`].
-fn undrawable_left_out(entry: &Entry<'_>, rule: Undrawable, planes: &[CoordinatePlane]) -> LeftOut {
+fn undrawable_left_out(entry: &Entry<'_>, rule: Undrawable, planes: &CoordinatePlanes) -> LeftOut {
     let (cause, reason) = match rule {
         Undrawable::Text => (LeftOutCause::Text, "holds text, not numbers".to_string()),
         Undrawable::OtherType => {
@@ -756,7 +906,7 @@ fn undrawable_left_out(entry: &Entry<'_>, rule: Undrawable, planes: &[Coordinate
             let reason =
                 "a coordinate: the latitude or longitude of another array's grid".to_string();
             // `undrawable` found it among the planes, so this always matches.
-            match planes.iter().find(|p| p.name == entry.name) {
+            match planes.get(&entry.name) {
                 Some(plane) => (
                     LeftOutCause::grid_coordinate(plane.axis, plane.of.clone()),
                     reason,
@@ -819,12 +969,12 @@ pub fn renderable_arrays(root: &Group) -> Vec<RenderableArray> {
         .iter()
         .find(|(_, k)| *k == AxisKind::Longitude)
         .map(|(n, _)| *n);
-    let time_dims: Vec<&str> = catalog
-        .entries
-        .iter()
-        .filter(|e| e.is_coordinate() && is_time_axis(e.array))
-        .map(|e| e.name.as_str())
-        .collect();
+    let mut time_dims: Named<&str, ()> = Named::default();
+    for e in &catalog.entries {
+        if e.is_coordinate() && is_time_axis(e.array) {
+            time_dims.insert_first(e.name.as_str(), || ());
+        }
+    }
 
     catalog
         .entries
@@ -845,7 +995,7 @@ pub fn renderable_arrays(root: &Group) -> Vec<RenderableArray> {
             let names: Vec<&str> = e.dim_names().collect();
             let detected_time_dim = names
                 .iter()
-                .position(|d| time_dims.contains(d))
+                .position(|d| time_dims.get(d).is_some())
                 .or_else(|| {
                     names.iter().position(|d| {
                         d.rsplit('/')
@@ -1432,5 +1582,223 @@ mod tests {
             "{err}"
         );
         assert!(synthesize_geometry(&[10.0, 20.0], &lon).is_ok());
+    }
+
+    /// A tree for the catalog's lookups: 2-D fields on a curvilinear pair
+    /// and on 1-D axes, a name held twice where only the second is a
+    /// coordinate, a field named twice where only the second names a pair,
+    /// a group, and `fill` fields more so its lookups go past the searches
+    /// it makes in turn.
+    fn lookups(fill: usize) -> Group {
+        let with = |mut a: ArrayDescription, attrs: &[(&str, &str)]| {
+            a.attributes
+                .extend(attrs.iter().map(|(k, v)| Attribute::text(*k, *v)));
+            a
+        };
+        let f32 = ElementType::Float(32);
+        let mut arrays = vec![
+            with(array("x", f32.clone(), &["y", "x"]), &[]),
+            with(
+                array("x", f32.clone(), &["x"]),
+                &[("units", "degrees_east")],
+            ),
+            with(
+                array("y", f32.clone(), &["y"]),
+                &[("units", "degrees_north")],
+            ),
+            with(
+                array("plat", f32.clone(), &["j", "i"]),
+                &[("units", "degrees_north")],
+            ),
+            with(
+                array("plon", f32.clone(), &["j", "i"]),
+                &[("units", "degrees_east")],
+            ),
+            with(array("twice", f32.clone(), &["j", "i"]), &[]),
+            with(
+                array("twice", f32.clone(), &["j", "i"]),
+                &[("coordinates", "plat plon")],
+            ),
+        ];
+        for i in 0..fill {
+            let coordinates = if i % 2 == 0 { "plon plat" } else { "nothing" };
+            arrays.push(with(
+                array(&format!("f{i}"), f32.clone(), &["j", "i"]),
+                &[("coordinates", coordinates)],
+            ));
+            arrays.push(array(&format!("g{i}"), f32.clone(), &["y", "x"]));
+        }
+        let dim = |name: &str, length| Dimension {
+            name: name.to_string(),
+            length,
+        };
+        Group {
+            dimensions: vec![
+                dim("y", 2),
+                dim("x", 3),
+                dim("j", 4),
+                dim("i", 5),
+                dim("x", 9),
+            ],
+            arrays,
+            groups: vec![Group {
+                name: "sub".into(),
+                dimensions: vec![dim("j", 6), dim("i", 7)],
+                arrays: vec![
+                    with(
+                        array("plat", f32.clone(), &["j", "i"]),
+                        &[("units", "degrees_north")],
+                    ),
+                    with(
+                        array("plon", f32.clone(), &["j", "i"]),
+                        &[("units", "degrees_east")],
+                    ),
+                    with(
+                        array("f", f32, &["j", "i"]),
+                        &[("coordinates", "plat plon")],
+                    ),
+                ],
+                ..Group::default()
+            }],
+            ..Group::default()
+        }
+    }
+
+    /// Once sorted, the catalog finds what a search in turn does: the first
+    /// of a name, the first of a name that is a coordinate, and nothing for
+    /// a name it does not hold (#2495).
+    #[test]
+    fn a_sorted_catalog_finds_what_a_search_in_turn_finds() {
+        for fill in [0, 50] {
+            let root = lookups(fill);
+            let catalog = Catalog::new(&root);
+            let mut names: Vec<String> = catalog.entries.iter().map(|e| e.name.clone()).collect();
+            names.extend(["", "sub", "sub/", "zz", "j"].map(String::from));
+            // Twice over, so the second pass runs sorted whatever the first did.
+            for pass in 0..2 {
+                for name in &names {
+                    let find = catalog.entries.iter().find(|e| e.name == *name);
+                    let coordinate = catalog
+                        .entries
+                        .iter()
+                        .find(|e| e.is_coordinate() && e.name == *name);
+                    fn ptr(e: Option<&Entry<'_>>) -> Option<*const ()> {
+                        e.map(|e| std::ptr::from_ref(e).cast())
+                    }
+                    assert_eq!(ptr(catalog.find(name)), ptr(find), "{pass} {name:?}");
+                    assert_eq!(
+                        ptr(catalog.coordinate_of(name)),
+                        ptr(coordinate),
+                        "{pass} {name:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                catalog.by_name.get().is_some(),
+                catalog.entries.len() >= INDEXED_FROM,
+                "fill {fill}: sorted only when large"
+            );
+        }
+    }
+
+    /// A field's axis takes the first length its group declares for the
+    /// name, as before the lengths were kept by name.
+    #[test]
+    fn an_axis_takes_the_first_length_declared() {
+        for more in [0, INDEXED_FROM] {
+            let mut root = lookups(0);
+            // Enough more for the lengths to be kept by name.
+            root.dimensions.extend((0..more).map(|i| Dimension {
+                name: format!("d{i}"),
+                length: 1,
+            }));
+            let catalog = Catalog::new(&root);
+            let x = catalog.find("x").expect("listed");
+            assert_eq!(x.dims[1].length, 3, "{more}");
+            let sub = catalog.find("sub/f").expect("listed");
+            assert_eq!((sub.dims[0].length, sub.dims[1].length), (6, 7), "{more}");
+        }
+    }
+
+    /// A named list answers the first value given a name, before and after
+    /// it holds enough to look names up through a map.
+    #[test]
+    fn a_named_list_keeps_the_first_of_each_name() {
+        let mut named: Named<String, usize> = Named::default();
+        for i in 0..3 * INDEXED_FROM {
+            named.insert_first(format!("n{}", i % (2 * INDEXED_FROM)), || i);
+            if i == INDEXED_FROM - 2 {
+                assert!(named.index.is_none());
+            }
+        }
+        assert!(named.index.is_some());
+        assert_eq!(named.items.len(), 2 * INDEXED_FROM);
+        for i in 0..2 * INDEXED_FROM {
+            assert_eq!(named.get(&format!("n{i}")), Some(&i), "n{i}");
+        }
+        assert_eq!(named.get("n"), None);
+    }
+
+    /// `curvilinear_pairs` holds what `curvilinear_pair` answers for every
+    /// array, and only those: for a name held twice, the first one's.
+    #[test]
+    fn every_pair_is_the_one_asked_one_at_a_time() {
+        let root = lookups(20);
+        let pairs = curvilinear_pairs(&root);
+        let mut named = 0;
+        for (name, _) in root.arrays_qualified() {
+            assert_eq!(
+                pairs.get(&name),
+                curvilinear_pair(&root, &name).as_ref(),
+                "{name}"
+            );
+            named += usize::from(pairs.contains_key(&name));
+        }
+        assert_eq!(pairs.len(), named);
+        // The first `twice` names no pair; the ten even fields and `sub/f` do.
+        assert!(!pairs.contains_key("twice"));
+        assert_eq!(named, 11);
+    }
+
+    /// The planes and the time axes kept by name give the listing they
+    /// gave as lists: a plane is left out, and a field on it is listed.
+    #[test]
+    fn planes_and_time_axes_by_name_list_as_before() {
+        let root = lookups(3);
+        let drawable: Vec<String> = renderable_arrays(&root)
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
+        assert!(
+            !drawable.iter().any(|n| n == "plat" || n == "sub/plon"),
+            "{drawable:?}"
+        );
+        assert!(drawable.iter().any(|n| n == "sub/f") && drawable.iter().any(|n| n == "f0"));
+        let planes: Vec<(String, LeftOutCause)> = undrawable_arrays(&root)
+            .into_iter()
+            .filter(|l| l.name.contains("pl"))
+            .map(|l| (l.name, l.cause))
+            .collect();
+        assert_eq!(
+            planes,
+            [
+                (
+                    "plat".to_string(),
+                    LeftOutCause::grid_coordinate(AxisKind::Latitude, "twice")
+                ),
+                (
+                    "plon".to_string(),
+                    LeftOutCause::grid_coordinate(AxisKind::Longitude, "twice")
+                ),
+                (
+                    "sub/plat".to_string(),
+                    LeftOutCause::grid_coordinate(AxisKind::Latitude, "sub/f")
+                ),
+                (
+                    "sub/plon".to_string(),
+                    LeftOutCause::grid_coordinate(AxisKind::Longitude, "sub/f")
+                ),
+            ]
+        );
     }
 }

@@ -401,6 +401,46 @@ fn array_lookup_agrees_with_listing_on_every_fixture() {
     assert!(checked > 10, "only {checked} names compared");
 }
 
+/// A store of enough arrays that it answers from its index (#2495), in
+/// nested groups and at the root, finds what the descent finds, by address,
+/// for every name and for names it does not hold, asked more than once each.
+#[test]
+fn an_indexed_lookup_agrees_with_the_descent() {
+    let array = json!({
+        "zarr_format": 3, "node_type": "array", "shape": [1], "data_type": "float64",
+        "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [1]}},
+        "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+        "fill_value": 0.0, "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+        "dimension_names": ["x"], "attributes": {},
+    });
+    let group = br#"{"zarr_format":3,"node_type":"group","attributes":{}}"#.to_vec();
+    let mut objects = MemoryObjects::new();
+    for key in ["zarr.json", "g/zarr.json", "g/h/zarr.json"] {
+        objects.insert(key.to_string(), group.clone());
+    }
+    let n = fieldglass_core::ArrayIndex::BUILT_FROM;
+    for i in 0..n {
+        for prefix in ["", "g/", "g/h/"] {
+            objects.insert(
+                format!("{prefix}v{i}/zarr.json"),
+                array.to_string().into_bytes(),
+            );
+        }
+    }
+    let store = ZarrStore::open(&objects).expect("opens");
+    let tree = store.group();
+    let listed = tree.arrays_qualified();
+    assert_eq!(listed.len(), 3 * n);
+    let mut names: Vec<String> = listed.iter().map(|(name, _)| name.clone()).collect();
+    names.extend(["", "g", "g/", "g/h", "g/h/v", "h/v0", "v1000"].map(String::from));
+    for _ in 0..2 {
+        for name in &names {
+            let want = tree.array_qualified(name).map(std::ptr::from_ref);
+            assert_eq!(store.array(name).map(std::ptr::from_ref), want, "{name:?}");
+        }
+    }
+}
+
 /// The region cap is core's field cap, and it is one element wide.
 ///
 /// Three crates used to state this number and two of them disagreed while their

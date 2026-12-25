@@ -3701,6 +3701,15 @@ judges is that the editor offers every record.
   and `both_readers_ignore_a_group_past_the_depth_limit`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) do the
   same for a reference document.
+- **#2495, listing a file of many variables.** No sample has thousands of
+  variables, and the change is to how long a listing takes, not what it
+  says. `crates/fieldglass/tests/listing_scales_linearly.rs` lists classic
+  files of 400 to 8,000 fields and fails when twice the fields allocate
+  more than 2.5 times as often or four times the fields take more than nine
+  times as long. The `an_indexed_lookup_agrees_with_the_descent` tests in
+  `fieldglass-netcdf` and `fieldglass-zarr`, and the `array_index_tests` in
+  `crates/fieldglass-core/src/array.rs`, check that the index finds what the
+  old search did.
 - **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
   shows no findings, so there is nothing to see in it. The findings' JSON
   holds the change: `a_finding_about_an_arrays_document_is_at_the_array`

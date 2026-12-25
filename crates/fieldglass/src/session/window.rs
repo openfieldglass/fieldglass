@@ -1012,25 +1012,30 @@ impl Arrays {
     /// values. A coordinate that does not read otherwise names none.
     fn past_any_degree(&self, var: &RenderableArray, [y, x]: [usize; 2]) -> Result<String, Error> {
         let source = self.source.as_ref();
-        Ok(
-            axes_past_any_degree::<Error>(source, var, y, x, &|name, kind| {
+        Ok(axes_past_any_degree::<Error>(
+            source,
+            var,
+            y,
+            x,
+            &|array| fieldglass_core::cf::curvilinear_pair(source.group(), array),
+            &|name, kind| {
                 Ok(
                     passed_over(fieldglass_core::cf::coordinate_plane(source, name))?
                         .and_then(|v| values_out_of_range(kind, &v)),
                 )
-            })?
-            .iter()
-            .map(|past| {
-                // In the words the picker's note uses for the same values.
-                let (low, high, beyond) = past.values();
-                format!(
-                    "; its coordinate {} holds {} from {low} to {high}, {beyond}",
-                    fieldglass_core::quoted(&past.name),
-                    past.kind_plural(),
-                )
-            })
-            .collect(),
-        )
+            },
+        )?
+        .iter()
+        .map(|past| {
+            // In the words the picker's note uses for the same values.
+            let (low, high, beyond) = past.values();
+            format!(
+                "; its coordinate {} holds {} from {low} to {high}, {beyond}",
+                fieldglass_core::quoted(&past.name),
+                past.kind_plural(),
+            )
+        })
+        .collect())
     }
 
     /// What a refusal to window `var` adds about its horizontal axes' own
