@@ -14,8 +14,9 @@
 //! `width` bits of a byte string starting at a bit offset, read MSB-first. Every
 //! other kernel that reads packed bits states its result with it.
 //!
-//! The file names only `crate::FieldglassError`, which both crates provide, and
-//! its docs use plain backticks rather than intra-doc links.
+//! The file names only `crate::FieldglassError` and `crate::error::counted`,
+//! which both crates provide, and its docs use plain backticks rather than
+//! intra-doc links.
 //! `tools/check_verified_kernels.py` fails if the verification crate stops
 //! including it.
 
