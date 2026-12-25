@@ -72462,6 +72462,22 @@
           "title": "Reader limit, not a TIFF rule: this reader reads at most 65,536 IFDs of one chain, where TIFF sets no limit"
         },
         {
+          "id": "fieldglass.zarr.depth-limit",
+          "references": [
+            {
+              "edition": "Zarr storage specification version 2",
+              "label": "Zarr v2, Hierarchies, Logical storage paths: a path is normalized, with no leading /",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v2/v2.0.html#spec-v2-hierarchy-paths"
+            },
+            {
+              "edition": "Zarr core specification version 3.0",
+              "label": "Zarr v3 core, Concepts, Path: each node has one path, and a non-root path names a node",
+              "url": "https://zarr-specs.readthedocs.io/en/latest/v3/core/index.html#paths"
+            }
+          ],
+          "title": "Reader limit, not a Zarr rule: this reader reads a node whose path has at most 128 segments, where Zarr sets no limit, and a group nested deeper is not read"
+        },
+        {
           "id": "fieldglass.zarr.edition-limit",
           "references": [
             {

@@ -3583,6 +3583,15 @@ it.
   current output changes. The `truncated_findings_` tests and
   `a_mark_past_the_cap_keeps_the_count` in
   `crates/fieldglass-zarr/src/rules.rs` cover it.
+- **#2473, a Zarr key nested past 128 segments.** No sample or writer has
+  one, and the store it takes is thousands of folders deep, which is no
+  check to make by hand. `crates/fieldglass-zarr/tests/deep_paths.rs` opens
+  10,000-deep consolidated keys of both editions and a 3,000-deep walked
+  store, each of which aborted the test binary before, and holds the limit
+  at 128 on every route; `a_ten_thousand_deep_key_opens_and_both_readers_agree`
+  and `both_readers_ignore_a_group_past_the_depth_limit`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) do the
+  same for a reference document.
 
 ## Recording the outcome
 
