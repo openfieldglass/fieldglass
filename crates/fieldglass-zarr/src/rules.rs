@@ -421,25 +421,40 @@ mod tests {
     }
 
     /// Truncated to a mark, the findings and each rule's count are as they
-    /// were at the mark.
+    /// were at the mark. A rule with two kept before it still has room for
+    /// two fewer than the cap, asked through `wants` or `push` (#2442).
     #[test]
     fn truncated_findings_are_as_they_were_at_the_mark() {
+        let at = |i: usize| no_zarr_format(&format!("{i}/zarr.json"), 3);
+        let other = finding(&KEY_PATH, ReaderAction::Ignored, "/", "x");
         let mut found = Found::default();
-        found.push(no_zarr_format("zarr.json", 3));
+        found.push(at(0));
+        found.push(other.clone());
+        found.push(at(1));
         let mark = found.len();
-        for i in 0..FINDINGS_PER_RULE + 3 {
-            found.push(no_zarr_format(&format!("{i}/zarr.json"), 3));
+        // Fill the rule after the mark, then count past the cap both ways.
+        for i in 2..FINDINGS_PER_RULE + 3 {
+            found.push(at(i));
         }
-        found.push(finding(&KEY_PATH, ReaderAction::Ignored, "/", "x"));
+        assert!(!found.wants(&ZARR_FORMAT));
         assert_eq!(found.len(), FINDINGS_PER_RULE + 5);
+
         found.truncate(mark);
-        assert_eq!(found.findings(), [no_zarr_format("zarr.json", 3)]);
-        for i in 0..FINDINGS_PER_RULE {
-            found.push(no_zarr_format(&format!("{i}/zarr.json"), 3));
+        assert_eq!(found.len(), mark);
+        assert_eq!(found.findings(), [at(0), other.clone(), at(1)]);
+
+        for i in 2..FINDINGS_PER_RULE {
+            assert!(found.wants(&ZARR_FORMAT), "{i}");
+            found.push(at(i));
         }
+        assert!(!found.wants(&ZARR_FORMAT));
+        found.push(at(FINDINGS_PER_RULE));
         let out = found.findings();
-        assert_eq!(out.len(), FINDINGS_PER_RULE);
-        assert_eq!(out[FINDINGS_PER_RULE - 1].unlisted(), 1);
+        assert_eq!(out.len(), FINDINGS_PER_RULE + 1);
+        assert_eq!(
+            out[FINDINGS_PER_RULE],
+            at(FINDINGS_PER_RULE - 1).with_unlisted(2)
+        );
     }
 
     /// Past the cap a finding is counted, on the last one kept of its rule,
