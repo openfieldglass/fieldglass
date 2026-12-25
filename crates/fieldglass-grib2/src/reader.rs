@@ -24,6 +24,7 @@ use crate::pds::{
     PDS_SECTION_NUMBER, ProductDefinitionSection, parse_product_definition_with_header,
 };
 use crate::reduced_resolution::{RasterOptions, ReducedRaster};
+use crate::rules::is_transport;
 use crate::rules::{self, FindingStore};
 use crate::section::{SECTION_HEADER_LEN, SectionHeader, parse_section_header};
 use crate::spectral::{
@@ -789,7 +790,7 @@ impl<S: ByteSource> Grib2Reader<S> {
         // order met; give back the error that stops the validation.
         let refused = |e: FieldglassError| -> Result<(), FieldglassError> {
             if rules::is_finding(&e) {
-                reader.store().keep(rules::refused(&e, &reader.source));
+                reader.store().keep(rules::refused(&e, &reader.source)?);
             } else if is_transport(&e) {
                 return Err(e);
             }
@@ -2602,18 +2603,6 @@ fn budget_finding(
     .with_expected(budget.to_string())
 }
 
-/// Whether `e` is the source failing rather than the file: a validating scan
-/// stops on these, since what follows cannot be read either.
-fn is_transport(e: &FieldglassError) -> bool {
-    matches!(
-        e.kind(),
-        FieldglassError::Io(_)
-            | FieldglassError::ShortRead { .. }
-            | FieldglassError::NotFetched { .. }
-            | FieldglassError::Canceled
-    )
-}
-
 /// Every edition-2 message in `source` from byte `start` on, with what the
 /// scan found wrong and read past recorded in `store`. The bytes before
 /// `start` are not searched, and are counted with the first gap's.
@@ -2690,8 +2679,8 @@ fn scan_messages<S: ByteSource + ?Sized>(
                 store.extend(found);
             }
             Err(e) if validate && rules::is_finding(&e) => {
-                let finding = rules::refused(&e, source);
-                if let Some(end) = delimited_end(source, offset) {
+                let finding = rules::refused(&e, source)?;
+                if let Some(end) = delimited_end(source, offset)? {
                     store.keep(finding);
                     from = end;
                 } else {
@@ -2709,7 +2698,7 @@ fn scan_messages<S: ByteSource + ?Sized>(
             // the search from its second byte names what it passes as not
             // read.
             Err(e) if validate && !is_transport(&e) => {
-                from = delimited_end(source, offset).unwrap_or(offset + 1);
+                from = delimited_end(source, offset)?.unwrap_or(offset + 1);
             }
             Err(e) => return Err(e),
         }
@@ -2784,17 +2773,37 @@ fn outside(from: u64, to: u64) -> Finding {
 /// Where the message at `offset` ends, when its §0 states a length that ends
 /// within the source on a `7777`: the next message is looked for there,
 /// whatever went wrong inside this one.
-fn delimited_end<S: ByteSource + ?Sized>(source: &S, offset: u64) -> Option<u64> {
-    let is = parse_indicator(&read_head(source, offset, INDICATOR_SECTION_LEN).ok()?).ok()?;
+///
+/// A read the source fails is its error, not a message whose end could not
+/// be found (#2482): [`Grib2Reader::validate`] answers a failure of the
+/// source as an error.
+fn delimited_end<S: ByteSource + ?Sized>(
+    source: &S,
+    offset: u64,
+) -> Result<Option<u64>, FieldglassError> {
+    let head = match read_head(source, offset, INDICATOR_SECTION_LEN) {
+        Ok(head) => head,
+        Err(e) if is_transport(&e) => return Err(e),
+        Err(_) => return Ok(None),
+    };
+    let Ok(is) = parse_indicator(&head) else {
+        return Ok(None);
+    };
     if is.total_length < INDICATOR_SECTION_LEN as u64 + END_SECTION_LEN as u64 {
-        return None;
+        return Ok(None);
     }
-    let end = offset.checked_add(is.total_length)?;
-    if end > source.size() {
-        return None;
-    }
-    let tail = read_at(source, end - END_SECTION_LEN as u64, END_SECTION_LEN).ok()?;
-    (*tail == *b"7777").then_some(end)
+    let Some(end) = offset
+        .checked_add(is.total_length)
+        .filter(|&end| end <= source.size())
+    else {
+        return Ok(None);
+    };
+    let tail = match read_at(source, end - END_SECTION_LEN as u64, END_SECTION_LEN) {
+        Ok(tail) => tail,
+        Err(e) if is_transport(&e) => return Err(e),
+        Err(_) => return Ok(None),
+    };
+    Ok((*tail == *b"7777").then_some(end))
 }
 
 /// The common 5-byte header of the section at the cursor.

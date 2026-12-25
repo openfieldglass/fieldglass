@@ -2523,6 +2523,12 @@ judges is that the editor offers every record.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2482, a failed read of an HDF5 file reported as the failure.** No sample
+  in this plan fails a read on cue. `crates/fieldglass/tests/hdf5_failed_read_keeps_its_kind.rs`
+  fails every read of opening and decoding five committed files in turn,
+  and `crates/fieldglass-grib2/tests/byte_source.rs` every read of
+  validating each validator fixture.
+
 - **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
   No committed sample is 12-bit, complex or mixed, and the change is wording a
   test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
