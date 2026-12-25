@@ -2592,6 +2592,43 @@ block to one owner, so only a file already damaged meets the choice. The
 sweep's files have no nested group, so it has no such case. No case
 made Fieldglass's own memory grow under an 8 GB cap.
 
+## Damaged superblocks (patched NetCDF-4 and HDF5 fixtures)
+
+No file is committed for #2462. `crates/fieldglass/tests/hdf5_superblock_damage.rs`
+changes one byte of a committed fixture in the test, checking the old byte
+first. The oracle is h5py 3.16.0 (libhdf5 2.0.0) under the same 4 GB cap,
+and it refuses to open every case.
+
+- Size of offsets or lengths. `hdf5_no_userblock_earliest.h5` (version 0)
+  with the size of offsets (13) set to 3 or 1, or the size of lengths (14)
+  to 5; `hdf5_btree_k_sb1.h5` (version 1) with the size of lengths set to 6
+  or the size of offsets to 7; `netcdf4_grouped.nc` (version 2) and
+  `hdf5_no_userblock_latest.h5` (version 3) with the size of offsets (9)
+  set to 3 and 6. h5py: "bad byte number in an address" or "bad byte number
+  for object size". The specification lists no sizes; libhdf5 takes 2, 4,
+  8, 16 and 32 (`H5F__superblock_prefix_decode`) and so does Fieldglass,
+  which reads the first three and reports the other two as unsupported.
+- Checksum. `netcdf4_grouped.nc` with the size of lengths (10) set to 1,
+  which is the case #2462 was found with, and with the low bit of its
+  end-of-file (28) or root group (36) address flipped;
+  `hdf5_no_userblock_latest.h5` with its consistency flags (11) set to 4 or
+  the low bit of its extension (20) or end-of-file address or its checksum
+  (44) flipped; `hdf5_userblock_latest.h5` with the end-of-file address
+  flipped after its 512-byte userblock. h5py: "incorrect metadata checksum
+  after all read attempts", except the size of lengths 1, which libhdf5
+  refuses for its value before it checks the checksum. Fieldglass checks the
+  checksum first whenever the size of offsets locates it, so that case is
+  refused as a checksum failure. Before #2462 it opened with all seven
+  datasets left out, and the others opened whole or failed on an object
+  header the damaged address pointed to.
+- Superblock extension. `hdf5_btree_k_sb2.h5` and `hdf5_sohm.h5` with the
+  low bit of byte 80 flipped, inside the version-2 header of the extension
+  at 48. h5py: "incorrect metadata checksum after all read attempts".
+  Fieldglass already failed these, on the header's own checksum.
+
+Every committed `.h5` and `.nc` file opens through `Session::open` with the
+same variables, left-out entries and errors as before the change.
+
 ## Coordinate variables of two dimensions (`netcdf4_multidim_coordinate.nc`)
 
 Built for #2412 by `tools/build_netcdf4_multidim_coordinate_fixture.py` (run
