@@ -615,6 +615,8 @@ class TheRepoItselfPasses(unittest.TestCase):
                 # Why, as a code, on `UnsupportedVariable::cause` (#1129).
                 "LeftOutCause",
                 "SlicePlacement",
+                # What `RULES`, the rules a NetCDF-4 finding cites, lists (#2413).
+                "Rule",
                 # What `hdf5::Addressed`, the superblock-relative view of a
                 # file, answers for its memo identity (#936).
                 "SourceIdentity",

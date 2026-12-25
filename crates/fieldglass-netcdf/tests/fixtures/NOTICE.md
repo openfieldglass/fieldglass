@@ -2229,10 +2229,10 @@ bytes: h5py refuses `c` ("invalid datatype size"). `scale`'s float with its
 sign bit at 64: h5py refuses to iterate `v`'s attributes. Fieldglass leaves
 each dataset out as damaged and names the attribute. A layout that keeps to
 the format's rules is not damage, and h5py opens `v` in each of these:
-bit 6 set in a version-1 message, a precision of 40 bits, a 5-byte element,
-an exponent of 1 bit, and a maximum extent of 9 over a current 4.
-Fieldglass declines the four floats as a type it doesn't read, and reads
-the last.
+a 5-byte element, an exponent of 1 bit, and a maximum extent of 9 over a
+current 4. Fieldglass declines the two floats as a type it doesn't read,
+and reads the last. Bit 6 set before version 3 and a precision of 40 bits
+were in this list too; since #2413 Fieldglass reads them (below).
 
 Where the format and libhdf5 2.0.0 draw the line apart for #2399, this is
 what Fieldglass does, and why:
@@ -2249,10 +2249,29 @@ what Fieldglass does, and why:
   field. A float whose offset or precision runs past its element is still
   not damage: the sign, exponent and mantissa locations, which are checked,
   place the value unambiguously in the element, and the offset and
-  precision add nothing a reader needs. With `v` patched to a precision of
-  40, an offset of 1 or an offset of 200, h5py reads the correct values
-  [0, 0.5, 1, 1.5]. Fieldglass declines such a float as non-IEEE; reading
-  it, with a note, is a separate change.
+  precision add nothing a reader needs. Since #2413 Fieldglass reads such a
+  float through those locations, at offset 0 with the element's width, and
+  lists a `repaired` finding (`hdf5.datatype.float-bits`) with the offset
+  and precision the file states and the ones it used.
+
+  **Known divergence, a whole class:** a float whose offset and precision
+  fit inside the element (offset + precision at most its bits) but are not
+  offset 0 at the element's full width, while its sign, exponent and
+  mantissa sit at the IEEE positions. Then the two descriptions disagree:
+  the offset and precision call some of the bits the mantissa or sign
+  occupies padding. Fieldglass declines every such float as non-IEEE.
+  h5py 3.16.0 (libhdf5 2.0.0) reads each one to the IEEE values, as the
+  positions give them; measured on `v` at offset 1 with precision 31,
+  offset 8 with 24, offset 0 with 24, offset 4 with 28, offset 0 with 31
+  and offset 16 with 16. Offset 16 with precision 24 is not in the class:
+  together they run past the element (40 bits), so that one is read with a
+  finding.
+- Byte-order bit 6 is defined from datatype message version 3 ("Used when
+  a VAX byte-ordered type needs to be encoded"). libhdf5 ignores it in an
+  older message and takes the order from bit 0 alone
+  (`H5O__dtype_decode_helper`). Since #2413 Fieldglass does the same and
+  lists a `repaired` finding (`hdf5.datatype.float-byte-order`). In version
+  3 and later, bit 6 without bit 0 is reserved, and damage.
 - An integer of precision 0 is damage and a float of precision 0 is
   declined as non-IEEE, both as libhdf5 treats them ("precision is zero"
   for an integer; a float's precision is not checked), though the format
@@ -2273,6 +2292,43 @@ and after the change. 1,115 cases moved:
 to left out as damaged, and 310 numeric types from declined to left out as
 damaged. h5py refuses the dataset in every one of the 1,115, for the rule
 the reason names. No case h5py opens changed.
+
+For #2413, `a_float_read_past_its_offset_precision_or_bit_6_says_so` in the
+same test patches `v`'s float (at 1680) seven ways: precision 40; offset 1;
+offset 200; offset and precision both 65535; bit 6 without bit 0 in a
+version-1 message; the same with the message made version 2; and bits 6
+and 0 in a version-1 message together with precision 40. h5py 3.16.0
+(libhdf5 2.0.0) opens `v` as `float32` in each and reads 0, 0.5, 1, 1.5
+and on to 9.5, the values as written, except the last, which it reads as
+big-endian (`>f4`), each value's four bytes reversed (0.5 reads as
+8.83e-44). Fieldglass reads the same values in each case, and lists one
+finding per field read past. On the same bytes h5py reads precision 24 at
+offset 8 to the IEEE values too, and refuses precision 0 ("unusually large
+# of unused bits") and bit 6 without bit 0 in version 3 ("bad byte order
+for datatype message"); Fieldglass declines the first two and leaves the
+third out as damaged. The probe opened each patched file from memory with
+h5py, under a 4 GB memory cap.
+
+`hdf5_float_offset_attributes.h5` (built by
+`tools/build_hdf5_float_offset_fixture.py`, 2,432 bytes, reproducible) is
+for the attribute half of #2413. h5py writes it in the earliest format: a
+2 x 2 float32 `v` holding 0, 1, -999 and 3, with `_FillValue` = -999 and
+`scale_factor` = 2, a root attribute `offset_global` = 0.5 and an
+attribute `offset_group` = 1.5 on group `g`. Every one of those five
+float32 datatype messages then has its bit offset set from 0 to 1. h5py
+3.16.0 (libhdf5 2.0.0) reads them all as written. Fieldglass reads each
+the same way and lists five `hdf5.datatype.float-bits` findings: `v`'s own
+type and its two attributes at the variable `v`, the root attribute and
+`g`'s at no variable, with `/` and `/g` as their object. Through `Session`,
+`v` reads `[0, 2, masked, 6]`, the fill masked and the rest scaled, as it
+does unpatched. Checked by
+`an_attribute_float_read_past_its_offset_is_read_and_named`
+(`crates/fieldglass/tests/damaged_dataset_header.rs`). `an_attribute_left_out_gives_no_repair_finding` sets `_FillValue`'s
+dataspace version (byte 1000) to 9, which no edition defines: the
+attribute is left out and named in `v`'s note, and no finding says it was
+read, so four findings remain. `tests/float_findings.rs` checks that the
+findings are made once per open, over a source the probe's memo cannot
+serve.
 
 `tests/hdf5_shared_blocks.rs` patches `hdf5_hard_linked_dense_attributes.h5`
 the same way for #2331: `v`'s datatype set to class 12, and its version-2

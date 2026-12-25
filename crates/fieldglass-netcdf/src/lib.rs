@@ -39,6 +39,7 @@ mod hdf5;
 mod placement;
 mod reader;
 mod region;
+mod rules;
 mod storage;
 
 pub use classic::{
@@ -66,6 +67,9 @@ pub use fieldglass_core::{LeftOut, LeftOutCause};
 // `ByteSource` is what `NetcdfReader::from_source` reads through, and
 // `ByteRange` what a caller bringing its own source is asked for.
 pub use fieldglass_core::{ByteRange, ByteSource, FieldglassError, FieldglassErrorLocation};
+// What `ArraySource::findings` returns and what `RULES` lists (#2413), with
+// the names a finding is read through.
+pub use fieldglass_core::{Finding, ReaderAction, Reference, Rule, Severity};
 // What `ByteSource::identity` returns, so a caller's own source can say which
 // file it reads (#936).
 pub use fieldglass_core::SourceIdentity;
@@ -96,6 +100,7 @@ pub use hdf5::dimensions::{
     AttributesNotRead, Hdf5Dimension, Hdf5Metadata, Hdf5Variable, UnsupportedVariable,
 };
 pub use reader::{NetcdfBacking, NetcdfReader};
+pub use rules::RULES;
 pub use storage::{FetchPlan, Hdf5Filter, StorageLayout, VariableStorage};
 
 /// Compiles and runs the README's usage snippet as a doc test, so the crate's

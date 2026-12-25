@@ -2,7 +2,7 @@
 
 **Status:** Accepted (2026-10-11). Answers #921. Widens decision 1 of
 [ADR-0014](0014-hdf5-group-names-are-held-to-their-heap.md) from one group to
-the whole listing. Decision 5 added for #997, and decision 2's B-tree rows split by role for #1005 (2026-10-11). Decision 3 gains a global-heap object's unique index for #1557 (2026-11-02). Decision 4 gains the string-text caps, and decision 5's oversized dense attribute is reported rather than skipped, for #1569 (2026-11-02). Decision 4's global-heap object budget is counted per collection again for `DIMENSION_LIST` references, as in 0.6.0, for #1698 (2026-11-04). Decision 6 widened to object headers, attribute storage and data layouts, decision 1 to filtered heap blocks and to chunks checked before they are read, for #2403 (2026-12-24).
+the whole listing. Decision 5 added for #997, and decision 2's B-tree rows split by role for #1005 (2026-10-11). Decision 3 gains a global-heap object's unique index for #1557 (2026-11-02). Decision 4 gains the string-text caps, and decision 5's oversized dense attribute is reported rather than skipped, for #1569 (2026-11-02). Decision 4's global-heap object budget is counted per collection again for `DIMENSION_LIST` references, as in 0.6.0, for #1698 (2026-11-04). Decision 6 reads a float past an offset or precision that runs off its element, or past byte-order bit 6 before version 3, with a finding, for #2413 (2026-12-24). Decision 6 widened to object headers, attribute storage and data layouts, decision 1 to filtered heap blocks and to chunks checked before they are read, for #2403 (2026-12-24).
 
 ## Context
 
@@ -369,8 +369,18 @@ is too large (#1016).
    format places the value "within the datatype" and libhdf5 checks neither
    field: the sign, exponent and mantissa locations still place the value
    unambiguously, and h5py reads such a float to the correct values.
-   Fieldglass declines it as non-IEEE for now. Neither checks the bits the
-   format reserves as zero. The cases and a single-byte sweep with h5py as
+   Fieldglass reads it through those locations, at offset 0 with the
+   element's width, and lists a `repaired` finding,
+   `hdf5.datatype.float-bits` (#2413). So it does for byte-order bit 6 set
+   in a datatype message before version 3, which first defines the bit:
+   libhdf5 ignores it there and takes the order from bit 0, and Fieldglass
+   does the same, with the finding `hdf5.datatype.float-byte-order`. Both
+   repairs are made for a dataset and for an attribute, on a variable or a
+   group, and each one is a finding naming the attribute, at its variable
+   when it has one. An attribute's type has to be read the same way as
+   its variable's: a `_FillValue` or `scale_factor` declined beside a
+   repaired variable would leave the variable read unmasked and unscaled,
+   without a word. Neither checks the bits the format reserves as zero. The cases and a single-byte sweep with h5py as
    the oracle are in the fixtures' `NOTICE.md` ("Damaged dataset and
    attribute headers").
 

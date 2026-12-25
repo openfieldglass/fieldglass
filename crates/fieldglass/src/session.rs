@@ -4750,7 +4750,10 @@ impl Session {
     /// as the edition its file name fixes, a v2 consolidated key with a
     /// leading `/`, attributes that are not an object, a group whose version
     /// is refused, a v3 node with no known `node_type`, and a zipped store
-    /// whose names use `\` for folders. Every
+    /// whose names use `\` for folders; and a NetCDF-4 file's floating-point
+    /// variables and attributes read past a bit offset and precision that
+    /// run off the element, or past byte-order bit 6 before datatype message
+    /// version 3 (#2413), found from the messages the listing read. Every
     /// other reader adds nothing until it reports findings, which ADR-0022
     /// schedules format by format; an empty list does not yet mean the file
     /// broke no rule. A GRIB2 file's refusals are `validate_grib2`'s (not

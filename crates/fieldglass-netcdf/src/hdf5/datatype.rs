@@ -26,6 +26,10 @@
 //! binary16 / binary32 / binary64 layouts are decoded (binary16 as
 //! [`NcType::Float16`], #2064), and any other layout is refused
 //! with [`FieldglassError::UnsupportedSection`] rather than read as IEEE.
+//! [`decode_repairing`], which a dataset or attribute is read through, also reads an IEEE
+//! float whose bit offset and precision run past its element, or whose
+//! byte-order bit 6 is set before version 3, and says which it read past
+//! (#2413).
 //!
 //! A numeric message whose fields break the format's own rules (bits outside
 //! the element, overlapping fields, a value the format reserves) is
@@ -323,7 +327,56 @@ pub(crate) fn vlen_string_as_text(body: &[u8]) -> Option<Datatype> {
 }
 
 /// Decode a datatype message body.
+///
+/// A floating-point message that breaks one of the rules
+/// [`decode_repairing`] reads past is declined here, as a non-IEEE layout.
+/// Every read goes through [`decode_repairing`], which says what it read
+/// past; this is the classification [`unsupported_cause`] makes of a type
+/// that one declined, and the two decline in the same words.
 pub(crate) fn decode(body: &[u8]) -> Result<Datatype, FieldglassError> {
+    decode_with(body, false).map(|(datatype, _)| datatype)
+}
+
+/// [`decode`], reading past two faults of a floating-point message whose
+/// value's place is still unambiguous, and saying which it read past
+/// (#2413). The caller reports each one: a dataset's and an attribute's are
+/// the file's findings.
+///
+/// - A bit offset and precision that run past the element. The format
+///   places the value "within the datatype" (HDF5 file format specification
+///   4.0, IV.A.3.d, "Floating-Point Property Description"), so these two
+///   fields are wrong, but the sign, exponent and mantissa locations are
+///   checked to lie inside the element and still say where every bit of
+///   the value is. libhdf5 2.0.0 does not check the two fields, and reads
+///   the value through those locations.
+/// - Byte-order bit 6 set in a message before version 3, which first
+///   defines it ("Used when a VAX byte-ordered type needs to be encoded").
+///   libhdf5 2.0.0 ignores bit 6 there and takes the order from bit 0
+///   alone, and so does this.
+///
+/// Every other result is [`decode`]'s, errors included, word for word: a
+/// float that is non-IEEE in another way as well is declined in the same
+/// words, so a caller that asks [`unsupported_cause`] of a type this
+/// declined gets its cause.
+pub(crate) fn decode_repairing(body: &[u8]) -> Result<(Datatype, FloatRepairs), FieldglassError> {
+    decode_with(body, true)
+}
+
+/// What [`decode_repairing`] read past in a floating-point message (#2413).
+/// Both `None` for a message it read as written, and for every other class.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct FloatRepairs {
+    /// The bit offset and precision the message states, when together they
+    /// run past the element. The value is read at offset 0 with the
+    /// element's full width, where its sign, exponent and mantissa are.
+    pub bits_past: Option<(u16, u16)>,
+    /// The message's version, when byte-order bit 6 is set before version 3
+    /// defines it. The bit is ignored, and the order is bit 0's.
+    pub stray_bit_6: Option<u8>,
+}
+
+/// [`decode`] or, with `repair`, [`decode_repairing`].
+fn decode_with(body: &[u8], repair: bool) -> Result<(Datatype, FloatRepairs), FieldglassError> {
     // class-and-version (1) + class bit field (3) + size (4) = 8-byte fixed head.
     if body.len() < 8 {
         return Err(FieldglassError::Parse("datatype message too small".into()));
@@ -341,7 +394,7 @@ pub(crate) fn decode(body: &[u8]) -> Result<Datatype, FieldglassError> {
             // type this build does not read (#2399).
             let (bit_offset, bit_precision) = fixed_point_bits(body, size)?;
             let nc_type = fixed_point_nc_type(size, signed)?;
-            Ok(Datatype {
+            let datatype = Datatype {
                 class: DatatypeClass::FixedPoint,
                 size,
                 signed,
@@ -351,7 +404,8 @@ pub(crate) fn decode(body: &[u8]) -> Result<Datatype, FieldglassError> {
                 bit_precision,
                 variable_length: false,
                 first_element_only: false,
-            })
+            };
+            Ok((datatype, FloatRepairs::default()))
         }
         CLASS_FLOATING_POINT => {
             let byte_order = numeric_byte_order(bit_field);
@@ -369,8 +423,8 @@ pub(crate) fn decode(body: &[u8]) -> Result<Datatype, FieldglassError> {
                     )));
                 }
             };
-            check_ieee_layout(body, bit_field, size)?;
-            Ok(Datatype {
+            let repairs = check_ieee_layout(body, bit_field, size, repair)?;
+            let datatype = Datatype {
                 class: DatatypeClass::FloatingPoint,
                 size,
                 signed: false,
@@ -381,19 +435,23 @@ pub(crate) fn decode(body: &[u8]) -> Result<Datatype, FieldglassError> {
                 bit_precision: (size * 8) as u16,
                 variable_length: false,
                 first_element_only: false,
-            })
+            };
+            Ok((datatype, repairs))
         }
-        CLASS_STRING => Ok(Datatype {
-            class: DatatypeClass::FixedLengthString,
-            size,
-            signed: false,
-            byte_order: None,
-            nc_type: NcType::Char,
-            bit_offset: 0,
-            bit_precision: 0,
-            variable_length: false,
-            first_element_only: false,
-        }),
+        CLASS_STRING => Ok((
+            Datatype {
+                class: DatatypeClass::FixedLengthString,
+                size,
+                signed: false,
+                byte_order: None,
+                nc_type: NcType::Char,
+                bit_offset: 0,
+                bit_precision: 0,
+                variable_length: false,
+                first_element_only: false,
+            },
+            FloatRepairs::default(),
+        )),
         // The format specification (version 4.0, HDF5 2.0, which added the
         // complex class 11) defines classes 0 to 11 in a four-bit field. One
         // of those this reader does not decode is a valid type it leaves
@@ -461,7 +519,8 @@ fn fixed_point_bits(body: &[u8], size: u32) -> Result<(u16, u16), FieldglassErro
 /// - Byte order bits 6 and 0 as `1 0` is "Reserved". Bit 6 is a byte-order
 ///   bit from version 3 ("Used when a VAX byte-ordered type needs to be
 ///   encoded"); before that libhdf5 ignores it, so an older message with it
-///   set is declined, not refused.
+///   set is not refused: [`decode_repairing`] ignores the bit too, and says
+///   so, and [`decode`] declines the type.
 /// - The sign location, exponent location and mantissa location are each "the
 ///   bit position" of a field in the element, numbered from its least
 ///   significant bit, so each field lies inside the element's `size * 8`
@@ -479,9 +538,10 @@ fn fixed_point_bits(body: &[u8], size: u32) -> Result<(u16, u16), FieldglassErro
 /// precision place the value "within the datatype", but a float whose
 /// offset or precision runs past its element is not damage: the sign,
 /// exponent and mantissa locations checked above still place the value
-/// unambiguously, and libhdf5 reads it to the right values. Such a float is
-/// declined as non-IEEE. Nor are the bits the format reserves as zero (7,
-/// 16-23) checked, as libhdf5 does not check them (NOTICE.md, ADR-0016).
+/// unambiguously, and libhdf5 reads it to the right values.
+/// [`decode_repairing`] reads such a float through those locations and says
+/// so, and [`decode`] declines it as non-IEEE (#2413). Nor are the bits the
+/// format reserves as zero (7, 16-23) checked, as libhdf5 does not check them (NOTICE.md, ADR-0016).
 fn check_float_fields(body: &[u8], bit_field: u32, size: u32) -> Result<(), FieldglassError> {
     if body.len() < 20 {
         return Err(FieldglassError::Parse(
@@ -557,10 +617,21 @@ fn check_float_fields(body: &[u8], bit_field: u32, size: u32) -> Result<(), Fiel
 /// padding flags (bits 1-3) do not matter here: an IEEE layout fills its
 /// container and has no internal gap.
 ///
+/// With `repair`, the two faults [`decode_repairing`] reads past are set
+/// aside before the comparison, and returned: a bit offset and precision
+/// that run past the element are taken as offset 0 and the element's
+/// width, and bit 6 before version 3 is ignored. A layout still not IEEE is
+/// declined in the words of the message as written, as without `repair`.
+///
 /// Reference: HDF5 file format specification version 4.0, IV.A.3.d,
 /// "Floating-Point Bit Field Description" and "Floating-Point Property
 /// Description".
-fn check_ieee_layout(body: &[u8], bit_field: u32, size: u32) -> Result<(), FieldglassError> {
+fn check_ieee_layout(
+    body: &[u8],
+    bit_field: u32,
+    size: u32,
+    repair: bool,
+) -> Result<FloatRepairs, FieldglassError> {
     if body.len() < 20 {
         return Err(FieldglassError::Parse(
             "floating-point datatype message has no layout properties".into(),
@@ -576,7 +647,8 @@ fn check_ieee_layout(body: &[u8], bit_field: u32, size: u32) -> Result<(), Field
     // version 3 bit 6 is not a byte-order bit, and libhdf5 ignores it; one
     // set there is declined, deliberately conservative, as a stray bit.
     let bit_6 = bit_field & 0x40 != 0;
-    let defines_vax = body[0] >> 4 >= 3;
+    let version = body[0] >> 4;
+    let defines_vax = version >= 3;
     let found = FloatLayout {
         vax_order: bit_6 && defines_vax,
         stray_bit_6: bit_6 && !defines_vax,
@@ -603,8 +675,23 @@ fn check_ieee_layout(body: &[u8], bit_field: u32, size: u32) -> Result<(), Field
         m_size,
         bias,
     };
-    if found == ieee {
-        Ok(())
+    // The bit offset and precision together, wider than either field, so a
+    // crafted 65535 + 65535 cannot wrap.
+    let width = size * 8;
+    let bits_past = found.offset + found.precision > width;
+    let mut repairs = FloatRepairs::default();
+    let mut read = found.clone();
+    if repair && bits_past {
+        repairs.bits_past = Some((found.offset as u16, found.precision as u16));
+        read.offset = 0;
+        read.precision = width;
+    }
+    if repair && found.stray_bit_6 {
+        repairs.stray_bit_6 = Some(version);
+        read.stray_bit_6 = false;
+    }
+    if read == ieee {
+        Ok(repairs)
     } else {
         Err(FieldglassError::UnsupportedSection(format!(
             "HDF5 floating-point datatype with a non-IEEE layout: {}",
@@ -662,7 +749,7 @@ impl FloatLayout {
 /// The parts of a floating-point datatype message that decide how its bits
 /// are read, gathered so a non-IEEE one can be compared and reported by what
 /// differs.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct FloatLayout {
     vax_order: bool,
     stray_bit_6: bool,
@@ -1551,6 +1638,12 @@ mod tests {
                 "{what}: {err:?}"
             );
             assert_eq!(unsupported_cause(&body), None, "{what}");
+            // Nothing the format rules out is read past (#2413).
+            assert_eq!(
+                decode_repairing(&body).unwrap_err().to_string(),
+                err.to_string(),
+                "{what}"
+            );
         }
         // A wide element is held to the same rules: an f64 sign at 64.
         let mut body = datatype(CLASS_FLOATING_POINT, 0, 8);
@@ -1564,7 +1657,7 @@ mod tests {
     #[test]
     fn a_float_layout_inside_its_element_is_valid_and_not_read() {
         let base = datatype(CLASS_FLOATING_POINT, 0, 4);
-        let cases: [(&str, Edits); 12] = [
+        let cases: [(&str, Edits); 13] = [
             (
                 "an 8-bit float",
                 &[(4, 1), (10, 8), (2, 7), (12, 3), (13, 4), (15, 3)],
@@ -1585,6 +1678,7 @@ mod tests {
             // Before version 3, bit 6 was not a byte-order bit, and libhdf5
             // ignores it there.
             ("bit 6 without bit 0, version 1", &[(1, 0x60)]),
+            ("bit 6 without bit 0, version 2", &[(0, 0x21), (1, 0x60)]),
         ];
         for (what, edits) in cases {
             let mut body = base.clone();
@@ -1610,6 +1704,149 @@ mod tests {
         body[1] |= 0x80;
         body[3] = 0xff;
         assert_eq!(decode(&body).unwrap().nc_type, NcType::Float);
+    }
+
+    /// A float whose bit offset and precision run past its element is read
+    /// through its sign, exponent and mantissa locations, at offset 0 with
+    /// the element's width, and says what it read past (#2413). The strict
+    /// [`decode`] still declines it. h5py 3.16.0 (libhdf5 2.0.0) reads each
+    /// of these to the IEEE value; NOTICE.md has the cases.
+    #[test]
+    fn a_float_whose_bits_run_past_its_element_reads_through_its_fields() {
+        for (size, edits, stated) in [
+            (4, &[(10, 40u16)][..], (0u16, 40u16)),
+            (4, &[(8, 1)], (1, 32)),
+            (4, &[(8, 200)], (200, 32)),
+            (4, &[(8, 65535), (10, 65535)], (65535, 65535)),
+            (4, &[(8, 16), (10, 24)], (16, 24)),
+            (8, &[(8, 1)], (1, 64)),
+            (2, &[(10, 17)], (0, 17)),
+        ] {
+            let mut body = datatype(CLASS_FLOATING_POINT, 0, size);
+            for &(at, value) in edits {
+                body[at..at + 2].copy_from_slice(&value.to_le_bytes());
+            }
+            let (dt, repairs) = decode_repairing(&body).expect("read past");
+            assert_eq!(
+                dt,
+                decode(&datatype(CLASS_FLOATING_POINT, 0, size)).unwrap(),
+                "{size} {stated:?}"
+            );
+            assert_eq!(
+                repairs,
+                FloatRepairs {
+                    bits_past: Some(stated),
+                    stray_bit_6: None
+                },
+                "{size} {stated:?}"
+            );
+            assert!(
+                matches!(decode(&body), Err(FieldglassError::UnsupportedSection(_))),
+                "{size} {stated:?}"
+            );
+        }
+        // On the edge, offset + precision equal to the width, the two fields
+        // are inside the element and the float is not IEEE: not read past.
+        let mut body = datatype(CLASS_FLOATING_POINT, 0, 4);
+        body[8] = 8;
+        body[10] = 24;
+        assert_eq!(
+            decode_repairing(&body).unwrap_err().to_string(),
+            decode(&body).unwrap_err().to_string()
+        );
+        // An IEEE float reads as written, with nothing read past.
+        let ieee = datatype(CLASS_FLOATING_POINT, 0, 4);
+        assert_eq!(
+            decode_repairing(&ieee).unwrap(),
+            (decode(&ieee).unwrap(), FloatRepairs::default())
+        );
+    }
+
+    /// Byte-order bit 6 before datatype message version 3 is ignored, as
+    /// libhdf5 2.0.0 ignores it, and the order is bit 0's (#2413). From
+    /// version 3, bit 6 with bit 0 is VAX order, declined, and bit 6 alone is
+    /// damage. Versions 1 and 2 both come before it: the version-2 case is
+    /// what tells `version >= 3` from `version >= 2` (batch-6 review).
+    #[test]
+    fn byte_order_bit_6_before_version_3_is_ignored() {
+        for (version, bits, order) in [
+            (1u8, 0x60u8, ByteOrder::LittleEndian),
+            (2, 0x60, ByteOrder::LittleEndian),
+            (1, 0x61, ByteOrder::BigEndian),
+            (2, 0x61, ByteOrder::BigEndian),
+        ] {
+            let mut body = datatype(CLASS_FLOATING_POINT, 0, 4);
+            body[0] = (version << 4) | CLASS_FLOATING_POINT;
+            body[1] = bits;
+            let (dt, repairs) =
+                decode_repairing(&body).unwrap_or_else(|e| panic!("{version} {bits:#x}: {e}"));
+            assert_eq!(dt.byte_order, Some(order), "{version} {bits:#x}");
+            assert_eq!(dt.nc_type, NcType::Float, "{version} {bits:#x}");
+            assert_eq!(
+                repairs,
+                FloatRepairs {
+                    bits_past: None,
+                    stray_bit_6: Some(version)
+                },
+                "{version} {bits:#x}"
+            );
+            assert!(
+                matches!(decode(&body), Err(FieldglassError::UnsupportedSection(_))),
+                "{version} {bits:#x}"
+            );
+        }
+        let mut v3 = datatype(CLASS_FLOATING_POINT, 0, 4);
+        v3[0] = 0x31;
+        v3[1] = 0x60;
+        assert!(matches!(
+            decode_repairing(&v3),
+            Err(FieldglassError::Parse(_))
+        ));
+        v3[1] = 0x61;
+        assert_eq!(
+            decode_repairing(&v3).unwrap_err().to_string(),
+            "unsupported: HDF5 floating-point datatype with a non-IEEE layout: a 32-bit \
+             float, in VAX byte order"
+        );
+        // Both faults in one message are both read past.
+        let mut both = datatype(CLASS_FLOATING_POINT, 0, 4);
+        both[1] = 0x60;
+        both[10] = 40;
+        assert_eq!(
+            decode_repairing(&both).unwrap().1,
+            FloatRepairs {
+                bits_past: Some((0, 40)),
+                stray_bit_6: Some(1)
+            }
+        );
+    }
+
+    /// A float read past a fault that is also non-IEEE in another way is
+    /// declined by [`decode_repairing`] in [`decode`]'s words, which describe
+    /// the message as written, so `unsupported_cause` names it.
+    #[test]
+    fn a_float_non_ieee_past_its_repair_is_declined_as_written() {
+        let mut body = datatype(CLASS_FLOATING_POINT, 0, 4);
+        body[8] = 200;
+        body[16] = 100;
+        let err = decode_repairing(&body).unwrap_err();
+        assert_eq!(err.to_string(), decode(&body).unwrap_err().to_string());
+        assert!(matches!(err, FieldglassError::UnsupportedSection(_)));
+        let mut body = datatype(CLASS_FLOATING_POINT, 0, 4);
+        body[1] = 0x40;
+        body[16] = 100;
+        assert_eq!(
+            decode_repairing(&body).unwrap_err().to_string(),
+            decode(&body).unwrap_err().to_string()
+        );
+        // A precision of 0 does not run past the element: declined, as
+        // before.
+        let mut body = datatype(CLASS_FLOATING_POINT, 0, 4);
+        body[10] = 0;
+        assert!(matches!(
+            decode_repairing(&body),
+            Err(FieldglassError::UnsupportedSection(_))
+        ));
     }
 
     /// A fixed-point element too small for its bits is damage whatever its

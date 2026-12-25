@@ -385,7 +385,8 @@ pub(crate) fn all_children<S: ByteSource + ?Sized>(
 /// listing refuses is refused here too. A group reached by a second hard link
 /// is listed once, under the path it was first reached by, as the walk
 /// descends it once. Not memoized: the dataset listing is what every call
-/// starts from, and a file's groups are asked for once.
+/// starts from, and a file's groups are asked for once by the listing and
+/// once by the findings, which `NetcdfArrays` keeps (#2413).
 ///
 /// Each group's path counts toward the listing's cap on name bytes, as a
 /// dataset's does, since a chain of nested groups repeats every path above
