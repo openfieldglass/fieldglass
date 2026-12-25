@@ -1401,6 +1401,39 @@ fn build_ifd<S: ByteSource + ?Sized>(
         band_metadata,
     };
 
+    // `BitsPerSample` and `SampleFormat` hold one value per sample, or one
+    // for all. Any other count is read as libtiff reads it, and the repair
+    // is said: values past the last sample are ignored, and a short list
+    // whose values agree gives the rest its value. A short list whose values
+    // differ names no value for the rest; decoding refuses it.
+    let samples = usize::from(ifd.samples_per_pixel);
+    for (tag, name, values) in [
+        (tag::BITS_PER_SAMPLE, "BitsPerSample", &ifd.bits_per_sample),
+        (tag::SAMPLE_FORMAT, "SampleFormat", &ifd.sample_format),
+    ] {
+        let given = values.len();
+        let read = if given > samples {
+            "the values past the last sample are ignored, as libtiff ignores them".to_owned()
+        } else if given > 1 && given < samples && values.iter().all(|&v| v == values[0]) {
+            format!(
+                "the other samples are read as {}, as libtiff reads them",
+                values[0]
+            )
+        } else {
+            continue;
+        };
+        found.push(Found::new(
+            tag,
+            Action::TagRepaired,
+            &problem::REQUIRED_FIELDS,
+            format!(
+                "{name} has {} for {}; {read}",
+                counted(given, "value"),
+                counted(samples, "sample")
+            ),
+        ));
+    }
+
     // An integer band's no-data with a fraction names no value the band
     // holds. GDAL fills with it rounded and masks it truncated, so both are
     // masked, and that repair is said.

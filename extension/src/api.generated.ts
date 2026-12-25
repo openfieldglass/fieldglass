@@ -2269,6 +2269,9 @@ export type LeftOutCause =
     code: "unsupported_dtype";
     /**
      * The type as the container spells it (`"compound"`, `"<f2"`).
+     * TIFF names no types, so a GeoTIFF's is its samples' size and
+     * format in words (`"12-bit unsigned integer"`), worded for
+     * showing; it may be reworded.
      */
     dtype: string;
   }
@@ -6166,7 +6169,10 @@ export interface VariableInfo {
    */
   dims: DimensionInfo[];
   /**
-   * The element type as the file declares it, named.
+   * The element type as the file declares it, named. A GeoTIFF
+   * declares no type names, so one the model has no name for is its
+   * samples' size and format in words (`12-bit unsigned integer`),
+   * worded for showing; it may be reworded.
    */
   dtype: string;
   /**

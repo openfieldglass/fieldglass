@@ -2505,6 +2505,13 @@ it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
+  No committed sample is 12-bit, complex or mixed, and the change is wording a
+  test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
+  (`a_sample_type_this_crate_does_not_read_is_named_in_words`) holds each
+  type's words, and `extension/src/test/unit/reasons.test.ts` the sentences
+  the extension shows for them.
+
 - **#2480, a Zarr folder with a link that loops back.** Links can't be
   committed portably, so the tests in
   `crates/fieldglass-napi/src/directory_store.rs` make their own, on Unix only:

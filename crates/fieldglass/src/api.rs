@@ -198,6 +198,9 @@ api_type! {
         #[non_exhaustive]
         UnsupportedDtype {
             /// The type as the container spells it (`"compound"`, `"<f2"`).
+            /// TIFF names no types, so a GeoTIFF's is its samples' size and
+            /// format in words (`"12-bit unsigned integer"`), worded for
+            /// showing; it may be reworded.
             dtype: String,
         },
         /// Text rather than numbers.
@@ -326,7 +329,10 @@ api_type! {
         /// Its axes in declared (C) order — the order `y_dim` and `x_dim`
         /// index into. A slice's `selection` names them by `name`.
         pub dims: Vec<DimensionInfo>,
-        /// The element type as the file declares it, named.
+        /// The element type as the file declares it, named. A GeoTIFF
+        /// declares no type names, so one the model has no name for is its
+        /// samples' size and format in words (`12-bit unsigned integer`),
+        /// worded for showing; it may be reworded.
         pub dtype: String,
         /// Whether the variable's values are whole numbers as a reader sees
         /// them (#1950): its element type is an integer and any
