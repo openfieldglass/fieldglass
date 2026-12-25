@@ -45,6 +45,14 @@ const NCEP_MEMBERS = path.join(CRATES, "fieldglass-grib1", "tests", "fixtures", 
 const ECMWF_GRIB1 = path.join(CRATES, "fieldglass-grib1", "tests", "fixtures", "j_consecutive_latlon.grib1");
 const drawnOrRefused = (m: Msg) => m && (m.type === "gridReady" || m.type === "gridError");
 
+/** The Vectors note of a pair held with no V at the step, naming the V the
+ *  picker shows (#2389). Never the bare letter: the picker has one picked. */
+function heldV(state: { vectorPicked: [string | null, string | null] }): string {
+  const v = state.vectorPicked[1];
+  assert.ok(v && v !== "V", `a V is picked: ${String(v)}`);
+  return `Arrows hidden: this file has no "${v}" at this step.`;
+}
+
 /** A row's Details "Level" and "Level type". */
 function levelDetails(r: { details: ReadonlyArray<readonly [string, string, ...unknown[]]> }): [string | undefined, string | undefined] {
   const d = new Map(r.details.map(([k, v]) => [k, v]));
@@ -593,7 +601,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
         await panel.pageTimer(100);
         state = await panel.drive([]);
       }
-      assert.strictEqual(state.vectorStatus, "No V component at this step; arrows hidden.");
+      assert.strictEqual(state.vectorStatus, heldV(state), "the note names the V picked (#2389)");
       const controls = await panel.controls();
       assert.deepStrictEqual([controls["vector-field-u"], controls["vector-field-v"]], ["2", "4"], "the pair is held, not swapped for another");
       await panel.pageTimer(300);
@@ -628,7 +636,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
         await reopened.panel.pageTimer(100);
         after = await reopened.panel.drive([]);
       }
-      assert.strictEqual(after.vectorStatus, "No V component at this step; arrows hidden.", "the row says so again");
+      assert.strictEqual(after.vectorStatus, heldV(after), "the row says so again");
       const reloaded = await reopened.panel.controls();
       assert.deepStrictEqual([reloaded["vector-field-u"], reloaded["vector-field-v"]], ["2", "4"], "the pair, held");
       await reopened.panel.pageTimer(300);
@@ -661,7 +669,8 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       await slide(panel, 0, 0);
       await panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 0, from, "TMP 80 m drawn");
       await panel.pageTimer(300);
-      assert.strictEqual((await panel.drive([])).vectorStatus, "No V component at this step; arrows hidden.");
+      const held = await panel.drive([]);
+      assert.strictEqual(held.vectorStatus, heldV(held));
       saved = await panel.saved();
     } finally {
       await opened.close();
@@ -671,7 +680,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       await reopened.panel.waitSent((m) => isType("gridReady")(m) && m.messageIndex === 0, 0, "TMP 80 m drawn after the reload");
       await reopened.panel.pageTimer(500);
       const after = await reopened.panel.drive([]);
-      assert.strictEqual(after.vectorStatus, "No V component at this step; arrows hidden.", "the row says so again");
+      assert.strictEqual(after.vectorStatus, heldV(after), "the row says so again");
       const reloaded = await reopened.panel.controls();
       assert.deepStrictEqual([reloaded["vector-field-u"], reloaded["vector-field-v"]], ["3", "4"], "the pair, held");
       assert.deepStrictEqual(reopened.panel.received.filter(isType("vectorRequest")), [], "no arrows of 100 m over the map at 80 m");
@@ -889,6 +898,76 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
     }
   });
 
+  test("a Zarr store of only coordinates and 2-D latitude and longitude planes opens its map page (#2389)", async () => {
+    const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2389-")), "planes.zarr");
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, ".zgroup"), JSON.stringify({ zarr_format: 2 }));
+    const array = (name: string, shape: number[], dims: string[], attrs: Record<string, string>) => {
+      const dir = path.join(root, name);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(
+        path.join(dir, ".zarray"),
+        JSON.stringify({ zarr_format: 2, shape, chunks: shape, dtype: "<f4", compressor: null, fill_value: null, order: "C", filters: null }),
+      );
+      fs.writeFileSync(path.join(dir, ".zattrs"), JSON.stringify({ _ARRAY_DIMENSIONS: dims, ...attrs }));
+      fs.writeFileSync(path.join(dir, shape.map(() => "0").join(".")), Buffer.alloc(shape.reduce((a, b) => a * b, 4)));
+    };
+    // The latitude plane names itself and the longitude plane as its pair,
+    // so both are planes of a grid, and nothing else in the store is a field.
+    array("lat", [2, 3], ["y", "x"], { units: "degrees_north", standard_name: "latitude", coordinates: "lat lon" });
+    array("lon", [2, 3], ["y", "x"], { units: "degrees_east", standard_name: "longitude" });
+    array("y", [2], ["y"], {});
+    array("x", [3], ["x"], {});
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const handle = native.openStore(root);
+    const codes = handle.undrawable().map((u) => u.cause.code).sort();
+    handle.close();
+    assert.deepStrictEqual(codes, ["coordinate", "coordinate", "grid_coordinate", "grid_coordinate"], "the case this needs");
+    const p = await provider();
+    const panel = await openReal(p, () => p.openZarrStore(vscode.Uri.file(root)));
+    try {
+      const first = await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(first.type, "gridError");
+      assert.strictEqual(first.error, NOTHING_DRAWABLE, "its map page, saying nothing can be drawn");
+      const state = await panel.drive([]);
+      assert.deepStrictEqual(state.sliceVariables, [NO_VARIABLE_ENTRY]);
+      const rows = state.inventory!.rows;
+      assert.ok(rows.every((r) => r.button === null && r.notDrawn?.text === "Not drawn"), JSON.stringify(rows));
+      assert.strictEqual(rows.find((r) => r.name === "lon")?.reason, 'The longitudes of the "lat" grid.');
+    } finally {
+      panel.dispose();
+      fs.rmSync(path.dirname(root), { recursive: true, force: true });
+    }
+  });
+
+  test("a Zarr array whose .zarray is not JSON names the file in its row (#2389)", async () => {
+    const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2389-")), "broken.zarr");
+    fs.mkdirSync(path.join(root, "tas"), { recursive: true });
+    fs.mkdirSync(path.join(root, "broken"));
+    fs.writeFileSync(path.join(root, ".zgroup"), JSON.stringify({ zarr_format: 2 }));
+    fs.writeFileSync(
+      path.join(root, "tas", ".zarray"),
+      JSON.stringify({ zarr_format: 2, shape: [2, 3], chunks: [2, 3], dtype: "<f4", compressor: null, fill_value: null, order: "C", filters: null }),
+    );
+    fs.writeFileSync(path.join(root, "tas", ".zattrs"), JSON.stringify({ _ARRAY_DIMENSIONS: ["y", "x"] }));
+    fs.writeFileSync(path.join(root, "tas", "0.0"), Buffer.alloc(24));
+    fs.writeFileSync(path.join(root, "broken", ".zarray"), '{"zarr_format": 2, "shape": ');
+    const p = await provider();
+    const panel = await openReal(p, () => p.openZarrStore(vscode.Uri.file(root)));
+    try {
+      await panel.waitSent(drawnOrRefused, 0, "the first answer");
+      const rows = (await panel.drive([])).inventory!.rows;
+      const broken = rows.find((r) => r.name === "broken");
+      assert.ok(broken, JSON.stringify(rows.map((r) => r.name)));
+      assert.strictEqual(broken.reason, "Fieldglass couldn't read its metadata (.zarray).");
+      assert.strictEqual(broken.notDrawn?.text, "Not drawn");
+    } finally {
+      panel.dispose();
+      fs.rmSync(path.dirname(root), { recursive: true, force: true });
+    }
+  });
+
   test("a NetCDF file of only coordinates opens its map page, its Variable picker saying no variable can be drawn", async () => {
     const p = await provider();
     const bytes = classicNetcdf(
@@ -915,6 +994,7 @@ suite("A GRIB file listed by group, with sliders (#2293)", function () {
       const rows = state.inventory!.rows;
       assert.deepStrictEqual(rows.map((r) => [r.name, r.button]), [["lat", null], ["lon", null]]);
       assert.ok(rows.every((r) => r.reason !== null), "each row says why it can't be drawn");
+      assert.ok(rows.every((r) => r.notDrawn?.text === "Not drawn" && r.notDrawn.shown), "and is marked, visibly (#2389)");
       // Nothing is drawn, so the exports and views are disabled, saying why,
       // and stay on the page (owner decision on #2293 question 5, #2309).
       assertExports(state, false, "nothing drawable");

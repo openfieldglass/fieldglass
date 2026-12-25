@@ -169,17 +169,27 @@ api_type! {
         /// Why, as a code a host words for itself (#1129). This is what to
         /// branch on, where `reason` is for showing.
         pub cause: LeftOutCause,
+        /// The number of the issue on github.com/openfieldglass/fieldglass
+        /// that tracks reading or drawing what `cause` names, or `None` when
+        /// none does (#2389): [`LeftOutCause::tracking_issue`], or `None`
+        /// when the list was not told its container (`left_out_of`,
+        /// `undecodable_of`, `variables_of`). A host links it beside its
+        /// words for `cause`. Which causes have one changes
+        /// between releases, as issues are opened and closed.
+        pub tracking_issue: Option<u32>,
     }
 
     /// Why an array is not one a map can be drawn from, as a code (#1129):
     /// `{"code": "unsupported_dtype", "dtype": "<f2"}` on the wire.
     ///
-    /// The first five are why a container left an array out; `text`,
-    /// `unsupported_dtype`, `too_few_dimensions` and `coordinate` are why a
-    /// readable array is no map; `unsupported_codec`, and `unsupported_dtype`,
-    /// `unsupported` or `unreadable_metadata`, are why a listed array cannot
-    /// be read in this build. A host should keep a fallback wording, since a
-    /// later release may add a code.
+    /// The first five, `unreadable_document` and `rectilinear_chunks` are
+    /// why a container left an array out; `text`, `unsupported_dtype`,
+    /// `too_few_dimensions`, `coordinate` and `grid_coordinate` are why a
+    /// readable array is no map; `unsupported_codec`, `imagery`, and
+    /// `unsupported_dtype`, `unsupported`, `unreadable_metadata` or
+    /// `unreadable_document`, are why a listed array cannot be read in this
+    /// build. A host should keep a
+    /// fallback wording, since a later release may add a code.
     #[derive(Eq)]
     #[serde(tag = "code", rename_all = "snake_case", rename_all_fields = "camelCase")]
     pub enum LeftOutCause {
@@ -193,22 +203,40 @@ api_type! {
         Text,
         /// The array gives a dimension another array of its group gives a
         /// different length, so the two cannot share one axis.
+        #[non_exhaustive]
         DimensionClash {
             /// The dimension, as the array names it.
             dimension: String,
+            /// How many values the array gives it.
+            length: u64,
+            /// The array of the group that gave the dimension its length
+            /// first, path-qualified.
+            other: String,
+            /// The length `other` gives it.
+            other_length: u64,
         },
         /// The description is valid but uses something this build does not
-        /// read, such as a Zarr chunk grid other than `regular`.
+        /// read, and none of the other codes names it.
         Unsupported,
         /// The array's description does not parse.
         UnreadableMetadata,
+        /// The array's metadata document, named, does not parse (#2389): a
+        /// Zarr array's `zarr.json` or `.zarray`. `unreadable_metadata` is the
+        /// same for a container that names no document.
+        #[non_exhaustive]
+        UnreadableDocument {
+            /// The document's file name, as the container spells it:
+            /// `"zarr.json"`, `".zarray"`.
+            document: String,
+        },
         /// Readable, but with fewer than the two dimensions a map has.
         TooFewDimensions {
             /// How many it has: 0 for a single value, 1 for a line of them.
             rank: u32,
         },
-        /// Readable, but a coordinate: the values along another array's
-        /// axis, or the latitude or longitude of another array's grid.
+        /// Readable, but a coordinate: the values along a dimension, which
+        /// place the other arrays on it. Half of another array's 2-D
+        /// latitude and longitude is `grid_coordinate` instead.
         Coordinate,
         /// Listed, but stored through a codec this build does not decode
         /// (#1136): a Zarr codec, an HDF5 filter or a TIFF compression. Given
@@ -223,6 +251,39 @@ api_type! {
             /// `"compression <code>"`. For showing; not a key into any table.
             codec: String,
         },
+        /// An image rather than a data field, such as an RGB, palette or
+        /// JPEG-compressed TIFF (#1975). Its pixels are not decoded.
+        #[non_exhaustive]
+        Imagery {
+            /// What kind of image, for showing: `"RGB"`, `"palette"`,
+            /// `"separated color"`, `"YCbCr"`, `"CIE L*a*b*"`, `"JPEG"`,
+            /// `"color map"`, or `"photometric interpretation <n>"`.
+            kind: String,
+        },
+        /// Readable, but the latitudes or longitudes of another array's
+        /// grid: half of the 2-D pair its `coordinates` attribute names.
+        #[non_exhaustive]
+        GridCoordinate {
+            /// Whether it holds the grid's latitudes or its longitudes.
+            axis: CoordinateAxis,
+            /// The array it places, path-qualified: the first one, by the
+            /// container's order, when several name it.
+            of: String,
+        },
+        /// Stored in a Zarr `rectilinear` chunk grid, whose chunks differ in
+        /// size along a dimension, which this build does not read.
+        RectilinearChunks,
+    }
+
+    /// Which half of a 2-D latitude and longitude pair a
+    /// [`LeftOutCause::GridCoordinate`] is (#2389).
+    #[derive(Eq, Copy)]
+    #[serde(rename_all = "snake_case")]
+    pub enum CoordinateAxis {
+        /// The grid's latitudes.
+        Latitude,
+        /// The grid's longitudes.
+        Longitude,
     }
 
     /// Why a listed variable cannot be read in this build (#1136): the
@@ -240,10 +301,15 @@ api_type! {
         pub reason: String,
         /// Why, as a code a host words for itself. This is what to branch
         /// on, where `reason` is for showing. One of `unsupported_codec`,
-        /// `unsupported_dtype`, `unsupported` or `unreadable_metadata`
-        /// today; a host keeps a fallback wording for a code it does not
+        /// `imagery`, `unsupported_dtype`, `unsupported` or
+        /// `unreadable_metadata` today; a host keeps a fallback wording for a code it does not
         /// know.
         pub cause: LeftOutCause,
+        /// As [`LeftOutArray::tracking_issue`]: the issue that tracks
+        /// reading what `cause` names, or `None`, also when the list was
+        /// not told its container (`left_out_of`, `undecodable_of`,
+        /// `variables_of`).
+        pub tracking_issue: Option<u32>,
     }
 
     /// One renderable variable of an array dataset.
@@ -2773,6 +2839,93 @@ api_type! {
         Both,
         /// The center.
         Center,
+    }
+}
+
+/// The issues on github.com/openfieldglass/fieldglass that track a cause
+/// (#2389): the one table every host links from, so none keeps a copy.
+///
+/// Each row names the container its issue is about: LERC is a TIFF
+/// compression that #1983 tracks, and a Zarr codec or HDF5 filter of the same
+/// name is another matter. A row goes when its issue closes, in the release
+/// that reads what it names.
+const TRACKING_ISSUES: &[(SourceFormat, TrackedCause, u32)] = &[
+    // A TIFF's LERC compression, with Albers and the other placements.
+    (SourceFormat::GeoTiff, TrackedCause::Codec("LERC"), 1983),
+    // Zarr's rectilinear (variable-size) chunk grids.
+    (SourceFormat::Zarr, TrackedCause::RectilinearChunks, 2074),
+];
+
+/// What a [`TRACKING_ISSUES`] row matches.
+enum TrackedCause {
+    /// An `unsupported_codec` code naming this codec, in any case.
+    Codec(&'static str),
+    /// The `rectilinear_chunks` code.
+    RectilinearChunks,
+}
+
+impl LeftOutCause {
+    /// [`DimensionClash`](Self::DimensionClash): the array gives `dimension`
+    /// `length` values, where `other` gave it `other_length` first.
+    pub fn dimension_clash(
+        dimension: impl Into<String>,
+        length: u64,
+        other: impl Into<String>,
+        other_length: u64,
+    ) -> Self {
+        Self::DimensionClash {
+            dimension: dimension.into(),
+            length,
+            other: other.into(),
+            other_length,
+        }
+    }
+
+    /// [`UnreadableDocument`](Self::UnreadableDocument): the array's
+    /// `document` does not parse.
+    pub fn unreadable_document(document: impl Into<String>) -> Self {
+        Self::UnreadableDocument {
+            document: document.into(),
+        }
+    }
+
+    /// [`Imagery`](Self::Imagery) of `kind`.
+    pub fn imagery(kind: impl Into<String>) -> Self {
+        Self::Imagery { kind: kind.into() }
+    }
+
+    /// [`GridCoordinate`](Self::GridCoordinate): the `axis` half of `of`'s
+    /// 2-D latitude and longitude.
+    pub fn grid_coordinate(axis: CoordinateAxis, of: impl Into<String>) -> Self {
+        Self::GridCoordinate {
+            axis,
+            of: of.into(),
+        }
+    }
+
+    /// The number of the issue on github.com/openfieldglass/fieldglass that
+    /// tracks reading or drawing what this code names in a `format`
+    /// container, or `None` when none does (#2389). What
+    /// [`LeftOutArray::tracking_issue`] and [`Unreadable::tracking_issue`]
+    /// carry.
+    ///
+    /// A code that is no fault, such as `text` or `coordinate`, has none.
+    /// Which codes have one changes between releases, as issues are opened
+    /// and closed.
+    pub fn tracking_issue(&self, format: &SourceFormat) -> Option<u32> {
+        TRACKING_ISSUES
+            .iter()
+            .find_map(|(container, tracked, issue)| {
+                let matches = container == format
+                    && match (tracked, self) {
+                        (TrackedCause::Codec(name), Self::UnsupportedCodec { codec }) => {
+                            codec.eq_ignore_ascii_case(name)
+                        }
+                        (TrackedCause::RectilinearChunks, Self::RectilinearChunks) => true,
+                        _ => false,
+                    };
+                matches.then_some(*issue)
+            })
     }
 }
 

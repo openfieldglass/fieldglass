@@ -289,7 +289,7 @@ suite("GeoTIFF in the editor (#1980)", function () {
       const state = await opened.panel.drive([]);
       assert.strictEqual(state.badge, "GeoTIFF", "the format badge says GeoTIFF");
       // The picker says none can be drawn, and lists the image grayed out (#1136).
-      assert.deepStrictEqual(state.sliceVariables, [NO_VARIABLE_ENTRY, "band_data (can't be read in this build)"]);
+      assert.deepStrictEqual(state.sliceVariables, [NO_VARIABLE_ENTRY, "band_data (color image, not drawn)"]);
       assert.strictEqual(state.sliceVariable, NO_VARIABLE_ENTRY);
       const rows = state.inventory!.rows;
       const band = rows.find((r) => r.name === "band_data");
@@ -299,6 +299,11 @@ suite("GeoTIFF in the editor (#1980)", function () {
       const dims = state.inventory!.sections.find((x) => x.id === "dimensions");
       assert.deepStrictEqual(dims?.chips, ["band: 3", "y: 48", "x: 64"], "and the length of each axis");
       assert.ok(band.reason, "its row says why it isn't drawn");
+      // As imagery, by design, not as something Fieldglass can't read (#2389).
+      assert.strictEqual(band.reason, "A color image (YCbCr), not a data field, so Fieldglass doesn't draw it.");
+      assert.strictEqual(band.notDrawn?.text, "Not drawn");
+      assert.strictEqual(band.notDrawn?.label, "Not drawn", "the marker has an accessible name");
+      assert.ok(band.notDrawn?.shown, "the marker is on the page, not only for a screen reader");
       assert.ok(
         band.details.some(([, v]) => /its pixels aren't decoded/.test(v)),
         `the reader's reason is in its Details, not only in a tooltip: ${JSON.stringify(band.details)}`,
@@ -315,8 +320,11 @@ suite("GeoTIFF in the editor (#1980)", function () {
     // masks/mask_g4.tif: an image whose internal mask is CCITT Group 4, which
     // this build does not decode, though GDAL reads it.
     const html = await filePage(path.join("masks", "mask_g4.tif"), "g4.tif");
-    assert.ok(html.includes("Can&#39;t be read in this build: CCITT Group 4"), "the mark names the codec");
-    assert.ok(!html.includes("Can&#39;t be drawn: can&#39;t be read"), "once (#2057)");
+    assert.ok(html.includes("Compressed with CCITT Group 4, which Fieldglass doesn&#39;t read."), "the mark names the codec");
+    assert.ok(html.includes('<span class="not-drawn" role="note" aria-label="Not drawn">Not drawn</span>'), "and is marked");
+    for (const [, said] of html.matchAll(/<span class="reason-text">([^<]*)<\/span>/g)) {
+      assert.doesNotMatch(said, /in this build|\byet\b/, "and says what is true now (#2389)");
+    }
     assert.ok(html.includes("compression 4 (CCITT Group 4) is not decoded"), "and the reader's whole reason is there");
     // A TIFF has no sections, so the reason names none (#2057).
     assert.ok(html.includes("unsupported: TIFF: compression 4"), "the reason starts as every format's does");
@@ -339,10 +347,14 @@ suite("GeoTIFF in the editor (#1980)", function () {
       );
       const lost = inv.rows[1];
       assert.strictEqual(lost.button, null, "with nothing to draw");
-      assert.ok(lost.reason?.includes("no ImageWidth (256)"), `the reader's reason: ${lost.reason}`);
+      // The row says why in plain words, and keeps the reader's own in its
+      // Details (#2389).
+      assert.strictEqual(lost.reason, "Fieldglass couldn't read its metadata.", "the plain reason");
+      const said = JSON.stringify(lost.details);
+      assert.ok(lost.details.some(([, v]) => v.includes("no ImageWidth (256)")), `the reader's reason: ${said}`);
       assert.ok(
-        lost.reason?.includes("any IFDs after it are not read, so how many there are is not known"),
-        `and no count it can't give: ${lost.reason}`,
+        lost.details.some(([, v]) => v.includes("any IFDs after it are not read, so how many there are is not known")),
+        `and no count it can't give: ${said}`,
       );
     } finally {
       await opened.close();
@@ -369,7 +381,7 @@ suite("GeoTIFF in the editor (#1980)", function () {
       fs.rmSync(dir, { recursive: true, force: true });
     }
     assert.deepStrictEqual(errors, [
-      `Fieldglass: couldn't open "cut.tif" as a GeoTIFF file. It may be damaged or incomplete, or use a feature Fieldglass doesn't read yet.`,
+      `Fieldglass couldn't open "cut.tif": the file looks damaged or cut short. If it was downloaded, download it again.`,
     ]);
   });
 

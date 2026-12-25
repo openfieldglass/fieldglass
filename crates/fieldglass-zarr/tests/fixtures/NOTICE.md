@@ -334,9 +334,9 @@ Written by `tools/build_zstd_wide_window_fixtures.py`, reproducibly.
 
 ## Zipped stores (`zips/`, #2066)
 
-Eleven ZIP archives, each a whole store in one file as zarr-python's
-`ZipStore` keeps it. All but the two `repairs_` archives, which are built by
-hand (below), are written by `tools/build_zarr_fixtures.py --zips-only` with
+Twelve ZIP archives, each a whole store in one file as zarr-python's
+`ZipStore` keeps it. All but the two `repairs_` archives and `left_out_v3`,
+which are built by hand (below), are written by `tools/build_zarr_fixtures.py --zips-only` with
 zarr-python 3.3.0 and numcodecs 0.16.5, through Python 3.12's `zipfile` (which
 `ZipStore` writes with).
 
@@ -348,11 +348,13 @@ zarr-python 3.3.0 and numcodecs 0.16.5, through Python 3.12's `zipfile` (which
 | `v3_nested_zip64` | `v3_nested.zarr.zip` with every central directory size and offset moved into a Zip64 extra field and the Zip64 end records added (APPNOTE 4.3.14, 4.3.15, 4.5.3). The local headers and data are unchanged. | Zip64. zarr-python writes it only past 4 GiB or 65,535 entries, which no committed fixture can be. The script checks that Python's `zipfile` reads every entry of the rewrite as it reads the original. |
 | `v2_nested_in_folder` | The `v2_nested` store zipped by `zipfile` inside a `v2_nested.zarr/` folder, with an entry for each directory, as `zip -r` and file managers write it. | A store that is not at the archive's root. |
 | `repairs_v2` | Hand-written by `tools/build_zarr_repair_fixtures.py` (#2338), standard library only, entries stored (method 0). A consolidated v2 store: `.zmetadata` states no `zarr_consolidated_format`; the root `.zgroup` states no `zarr_format`; `/t/.zarray` has a leading `/` and states no `zarr_format` (`t` is a 4-element `<i2` array of 1..4, its one chunk at `/t/0`, the prefix its document is stored under: zarr-python 2.18.3 copies store keys into `.zmetadata` as they are, #2402); `g/.zgroup` states `zarr_format` 3; `h/.zattrs` is a list; and every entry name separates folders with `\`, as older .NET `ZipFile` writes them. | Every v2 metadata repair the reader makes, and the ZIP name separator, each a finding. No writer makes these faults. |
+| `left_out_v3` | Hand-written by `tools/build_zarr_left_out_fixture.py` (#2389), standard library only, stored. A v3 store: `tas`, a 2 x 3 `float32` array of 0..5 in one regular chunk; `ragged`, a 4 x 3 `float32` array in the zarr-extensions `rectilinear` chunk grid (rows in chunks of 1 and 3, inline), no chunk written; and `broken/zarr.json`, which is not JSON. | Two arrays left out with codes of their own: `ragged` as `rectilinear_chunks`, which #2074 tracks, and `broken` as `unreadable_document` naming `zarr.json`. No writer the repository pins writes a rectilinear grid. |
 | `repairs_v3` | Hand-written by the same script, stored. An unconsolidated v3 store: the root `zarr.json` states no `zarr_format`; `a/zarr.json` states `node_type` `"Array"`; `b/zarr.json`, a 4-element `int16` array of 1..4, states no `zarr_format`, its one chunk at `b/c/0`. | Every v3 metadata repair, each a finding. |
 
 Each entry's modification time is pinned to 2026-01-01 so a rebuild writes the
 same bytes. All but `written_v3` rebuild byte for byte (the `repairs_`
-archives are not in `zips_oracle.json`; `tests/repair_findings.rs` holds
+archives and `left_out_v3` are not in `zips_oracle.json`;
+`tests/zipped_stores.rs` and the conformance suite hold `left_out_v3`'s lists; `tests/repair_findings.rs` holds
 their values and findings); zarr-python writes that
 one's chunks in the order its asynchronous writes finish.
 

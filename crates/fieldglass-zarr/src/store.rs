@@ -66,6 +66,42 @@
 //! whether the store was walked or its `.zmetadata` lists it (#2402). A v3
 //! consolidated path is a node's path, so its chunks are where the path puts
 //! them.
+//!
+//! # Which of the keys that name one node is read
+//!
+//! `t/`, `/t/` and `t//` all name `t`. One of them is read. The others are
+//! ignored whole: none of their documents or chunks is read. Only the keys
+//! and which documents a directory holds decide it, never what a document
+//! says, so a `t/.zarray` that is not JSON leaves `t` out even beside a good
+//! `/t/.zarray`.
+//!
+//! 1. A directory holding a node's document (`.zarray`, `.zgroup` or
+//!    `zarr.json`, JSON or not) beats one holding only a `.zattrs`.
+//! 2. Then a plain prefix, with no empty segment, beats a renamed one.
+//! 3. Then the first wins. In a walked v3 store that is the first the walk
+//!    meets, level by level, so `/t/` before `//t/`. In a v2 store, walked or
+//!    consolidated, it is the first stored directory name, without its last
+//!    `/`, compared byte by byte, so `//t/` before `/t/`.
+//!
+//! In v3 `consolidated_metadata` every entry is a node's document, so the
+//! first step does not arise. A path written `v` beats `/v`, as `v` is what
+//! zarr-python writes there; `/v` is read without a repair when it is the only
+//! spelling. Of two paths that are not plain, the first compared byte by byte
+//! is read (`/a/b` before `a//b`), in whatever order the metadata holds them.
+//!
+//! Each ignored document is a `zarr.key.path` finding with the action
+//! `ignored`. Its object is the store key, or in v3 consolidated metadata the
+//! path as written. A renamed directory that is read has a `repaired` finding
+//! for each document, except for a v3 consolidated path's leading `/`. Past
+//! [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE), findings are
+//! counted and not listed.
+//!
+//! In a walked store, two kinds of key are outside this rule. The walk never
+//! lists inside an array's directory (in v2, one holding a `.zarray`, JSON or
+//! not) or one whose v3 `zarr.json` is not JSON, so a `t//.zarray` under the
+//! array `t/` is not read and has no finding. A renamed directory whose name is
+//! below such a node, `/t/u/` beside the array `t/`, is ignored with its own
+//! `zarr.key.path` finding (#2415).
 
 #[cfg(feature = "codecs")]
 use fieldglass_core::error::counted;
@@ -238,8 +274,12 @@ enum Node {
     },
     /// A node whose `.zarray` or `zarr.json` is not JSON, left out with
     /// `reason` (#2415). Nothing under it is read: a `.zarray` names an
-    /// array, and a `zarr.json` that cannot be read may be one.
-    Unreadable { reason: String },
+    /// array, and a `zarr.json` that cannot be read may be one. `document`
+    /// is the file's name, which the code names (#2389).
+    Unreadable {
+        reason: String,
+        document: &'static str,
+    },
 }
 
 /// A metadata document the store holds, parsed, or why it is not JSON.
@@ -278,8 +318,8 @@ impl<O: ObjectSource> ZarrStore<O> {
     ///
     /// What is not an error: a malformed *array* is left out and named in
     /// [`ArraySource::left_out`]. So is a node below the root whose `.zarray`
-    /// or `zarr.json` is not JSON, as [`LeftOutCause::UnreadableMetadata`]
-    /// with the reason, and nothing under it is read (#2415). One whose
+    /// or `zarr.json` is not JSON, as [`LeftOutCause::UnreadableDocument`]
+    /// naming the file, with the reason, and nothing under it is read (#2415). One whose
     /// `.zgroup` or `.zattrs` is not JSON is listed without its attributes,
     /// and [`ArraySource::findings`] says so. A walked directory whose name
     /// has an empty segment is read under the name without it, and is not
@@ -564,7 +604,8 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// builds, without fetching a chunk: a codec this crate does not decode
     /// is [`LeftOutCause::UnsupportedCodec`] naming it, as the document
     /// spells it; a codec configuration that does not parse is
-    /// [`LeftOutCause::UnreadableMetadata`]; anything else the chain refuses,
+    /// [`LeftOutCause::UnreadableDocument`] naming the array's document;
+    /// anything else the chain refuses,
     /// such as `fixedscaleoffset` as the compressor, is
     /// [`LeftOutCause::Unsupported`]. Without the `codecs` feature no chunk
     /// is decoded, so every array is named, as `Unsupported`.
@@ -671,8 +712,9 @@ fn node_document<O: ObjectSource>(objects: &O, key: &str) -> Result<Option<Doc>,
 }
 
 /// The reason a node whose `file` is not JSON, `why`, is left out.
-fn unreadable(file: &str, why: &str) -> Node {
+fn unreadable(file: &'static str, why: &str) -> Node {
     Node::Unreadable {
+        document: file,
         reason: format!(
             "its {file} is not JSON ({why}), so the node and anything under it were not read"
         ),
@@ -1078,8 +1120,8 @@ fn v3_leaf(document: &Doc) -> Option<bool> {
 /// The v3 core spec writes a node's path with a leading `/`, so `/v` is the
 /// spec's own spelling of `v`, and is read as it without a word (#1970). A
 /// path with an empty segment, `a//b`, is read as `a/b` with a repair. A
-/// plain path wins a collision; of two that are not plain the first is read
-/// and the other ignored.
+/// plain path wins a collision; of two that are not plain the first by path,
+/// compared byte by byte, is read and the other ignored.
 fn v3_consolidated_entries(root: &Value, found: &mut Found) -> Option<BTreeMap<String, Value>> {
     // A root group whose version is refused is read as any group is: listed
     // without its attributes (#2338). Its `consolidated_metadata` is the same
@@ -1106,6 +1148,9 @@ fn v3_consolidated_entries(root: &Value, found: &mut Found) -> Option<BTreeMap<S
             held.push((path, document));
         }
     }
+    // By path, not as the map holds them: `serde_json`'s `preserve_order`,
+    // which any crate in a build can turn on, keeps them as written.
+    held.sort_unstable_by(|a, b| a.0.cmp(b.0));
     for (path, document) in held {
         let bare = path.trim_start_matches('/');
         let quiet = |what: String| {
@@ -1573,7 +1618,7 @@ fn key_below(key: &str, used: &str, node: &str, unread: bool) -> fieldglass_core
             used = quoted(used)
         ),
     )
-    .with_found(key)
+    .with_found(fieldglass_core::bare_text(key))
 }
 
 /// Not advertised API: shared with fieldglass-fetchplan.
@@ -1623,12 +1668,13 @@ fn is_plain_prefix(prefix: &str) -> bool {
 
 /// Not advertised API: shared with fieldglass-fetchplan.
 ///
-/// Of directories, given as `(prefix, holds a node document)` in the order
-/// a walk meets them, the prefixes a walk ignores because another names the
+/// Of directories, given as `(prefix, holds a node document)`, the prefixes a walk ignores because another names the
 /// same node once empty segments are dropped ([`node_name`], #2402). The one
 /// read is the one that holds a node's document (a `.zarray`, `.zgroup` or
 /// `zarr.json`) rather than only a `.zattrs`, then a plain prefix, then the
-/// first. Empty, without a lookup, when every prefix is plain.
+/// first given: a v3 walk gives them level by level, a v2 store or
+/// consolidated metadata in the order of their names. Empty, without a
+/// lookup, when every prefix is plain.
 #[doc(hidden)]
 pub fn ignored_prefixes<'a, I>(dirs: I) -> BTreeSet<String>
 where
@@ -1839,6 +1885,22 @@ fn leaf(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, leaf)| leaf)
 }
 
+/// The array of `arrays`, in group `home`, that first named `dimension`,
+/// path-qualified: the other side of a dimension clash (#2389).
+fn given_by(arrays: &[ArrayDescription], home: &str, dimension: &str) -> String {
+    let Some(giver) = arrays
+        .iter()
+        .find(|a| a.dimensions.iter().any(|d| d == dimension))
+    else {
+        return String::new();
+    };
+    if home.is_empty() {
+        giver.name.clone()
+    } else {
+        format!("{home}/{}", giver.name)
+    }
+}
+
 /// What one group of the tree holds while it is being built.
 #[derive(Debug, Default)]
 struct GroupParts {
@@ -1903,7 +1965,8 @@ fn build(
                 problems.push(LeftOut {
                     name: name.to_string(),
                     reason: reason.clone(),
-                    cause: LeftOutCause::UnreadableMetadata,
+                    // Only a v3 `zarr.json` states a node type.
+                    cause: LeftOutCause::unreadable_document("zarr.json"),
                 });
             }
             // Another group's is in the walk's findings, which name it.
@@ -1942,7 +2005,7 @@ fn build(
             Node::Group { .. } => continue,
             // A node whose document is not JSON is left out by name, and has
             // a place in its parent group, as one refused on its keys does.
-            Node::Unreadable { reason } => {
+            Node::Unreadable { reason, document } => {
                 ensure_groups(&mut groups, parent(&path));
                 let name = if path.is_empty() {
                     root_key.clone()
@@ -1952,7 +2015,7 @@ fn build(
                 problems.push(LeftOut {
                     name,
                     reason,
-                    cause: LeftOutCause::UnreadableMetadata,
+                    cause: LeftOutCause::unreadable_document(document),
                 });
                 continue;
             }
@@ -2012,9 +2075,16 @@ fn build(
                             d.length,
                             name = quoted(name)
                         ),
-                        cause: LeftOutCause::DimensionClash {
-                            dimension: name.clone(),
-                        },
+                        cause: LeftOutCause::dimension_clash(
+                            name.clone(),
+                            *length,
+                            // The first array of the group to name the
+                            // dimension gave it its length, as it was pushed
+                            // below. Looked up only on a clash, so an open
+                            // with none allocates nothing for it.
+                            given_by(&parts.arrays, &home, name),
+                            d.length,
+                        ),
                     })
             });
         if let Some(left_out) = clash {
@@ -2134,19 +2204,28 @@ fn describe(
 /// rather than from everything wrong with it. The reader checks in a fixed
 /// order, so the element type is what refused it exactly when putting a type
 /// it does decode in its place changes the answer. Then the type is named,
-/// and text is told apart from the rest. Otherwise the refusal's own kind
-/// decides: "not implemented" is something else this crate does not read,
-/// and anything else is a document that does not parse.
+/// and text is told apart from the rest. A `rectilinear` chunk grid has a
+/// code of its own (#2389). Otherwise the refusal's own kind decides: "not
+/// implemented" is something else this crate does not read, and anything
+/// else is a document that does not parse.
 fn cause_of(error: &FieldglassError, document: &Value, edition: u8) -> LeftOutCause {
     let key = if edition == 3 { "data_type" } else { "dtype" };
     if dtype_refused(error, document, edition, key) {
         return dtype_cause(document, edition, key);
     }
-    if matches!(error, FieldglassError::UnsupportedSection(_)) {
+    if crate::metadata::refuses_rectilinear_chunks(error) {
+        LeftOutCause::RectilinearChunks
+    } else if matches!(error, FieldglassError::UnsupportedSection(_)) {
         LeftOutCause::Unsupported
     } else {
-        LeftOutCause::UnreadableMetadata
+        unreadable_document(edition)
     }
+}
+
+/// [`LeftOutCause::UnreadableDocument`] for an array's document in
+/// `edition`: its `zarr.json`, or its `.zarray` (#2389).
+fn unreadable_document(edition: u8) -> LeftOutCause {
+    LeftOutCause::unreadable_document(if edition == 3 { "zarr.json" } else { ".zarray" })
 }
 
 /// Whether the element type is the rule that refused `document`: the same
@@ -2191,7 +2270,7 @@ fn dtype_cause(document: &Value, edition: u8, key: &str) -> LeftOutCause {
             if object || matches!(parsed, Err(FieldglassError::UnsupportedSection(_))) {
                 named(dtype)
             } else {
-                LeftOutCause::UnreadableMetadata
+                unreadable_document(edition)
             }
         }
         // A v2 structured dtype is a list of fields, and a v3 type with
@@ -2204,7 +2283,7 @@ fn dtype_cause(document: &Value, edition: u8, key: &str) -> LeftOutCause {
                 .and_then(Value::as_str)
                 .unwrap_or("extension"),
         ),
-        _ => LeftOutCause::UnreadableMetadata,
+        _ => unreadable_document(edition),
     }
 }
 
@@ -2383,7 +2462,7 @@ fn refusal_cause(refusal: &FieldglassError, meta: &ArrayMetadata) -> LeftOutCaus
     #[cfg(not(feature = "codecs"))]
     let _ = meta;
     match refusal.kind() {
-        FieldglassError::Parse(_) => LeftOutCause::UnreadableMetadata,
+        FieldglassError::Parse(_) => unreadable_document(meta.zarr_format()),
         _ => LeftOutCause::Unsupported,
     }
 }
@@ -2660,6 +2739,45 @@ mod tests {
         .expect("opens")
     }
 
+    /// A dimension clash in a group names, path-qualified, the array of
+    /// that group that gave the dimension its length first, not one in
+    /// another group that gives it another length (#2389).
+    #[test]
+    fn a_clash_in_a_group_names_the_array_that_gave_the_length() {
+        let array = |len: u64, dim: &str| {
+            format!(
+                r#"{{"zarr_format": 3, "node_type": "array", "shape": [{len}],
+                "data_type": "int16", "chunk_grid": {{"name": "regular",
+                "configuration": {{"chunk_shape": [{len}]}}}},
+                "chunk_key_encoding": {{"name": "default"}}, "fill_value": 0,
+                "codecs": [{{"name": "bytes", "configuration": {{"endian": "little"}}}}],
+                "dimension_names": ["{dim}"]}}"#
+            )
+        };
+        let (a, b, c, d) = (array(4, "x"), array(4, "t"), array(4, "x"), array(5, "x"));
+        let store = open_with(&[
+            ("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("g/zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("top/zarr.json", &array(9, "x")),
+            ("g/a/zarr.json", &b),
+            ("g/b/zarr.json", &a),
+            ("g/c/zarr.json", &c),
+            ("g/d/zarr.json", &d),
+        ]);
+        let causes: Vec<_> = store
+            .left_out()
+            .into_iter()
+            .map(|l| (l.name, l.cause))
+            .collect();
+        assert_eq!(
+            causes,
+            [(
+                "g/d".to_string(),
+                LeftOutCause::dimension_clash("x", 5, "g/b", 4)
+            )]
+        );
+    }
+
     /// A v2 slash repair is a finding of what was read as what, and a key
     /// that collides is ignored with one. Nothing for a key spelled as the
     /// specs spell it.
@@ -2878,13 +2996,13 @@ mod tests {
             [
                 (
                     "a",
-                    LeftOutCause::UnreadableMetadata,
+                    LeftOutCause::unreadable_document("zarr.json"),
                     "its zarr.json describes an array but states node_type \"Array\", not \
                      \"array\", so it is read as a group"
                 ),
                 (
                     "a/b",
-                    LeftOutCause::UnreadableMetadata,
+                    LeftOutCause::unreadable_document("zarr.json"),
                     "its zarr.json describes an array but states no node_type, so it is read \
                      as a group"
                 ),
@@ -2910,6 +3028,18 @@ mod tests {
             ("/t/.zarray", &zarray().to_string()),
             ("//t/.zarray", &zarray().to_string()),
         ]);
+        assert_eq!(
+            found(&store),
+            [
+                ("zarr.key.path", "repaired", "//t/.zarray".into()),
+                ("zarr.key.path", "ignored", "/t/.zarray".into()),
+            ]
+        );
+        let keys = store.chunk_keys("t", &[0..1, 0..1]).unwrap();
+        assert_eq!(keys[0].1, "//t/0.0");
+
+        // A v2 `.zmetadata` takes the same one.
+        let store = ZarrStore::open(consolidated(&["/t/.zarray", "//t/.zarray"])).unwrap();
         assert_eq!(
             found(&store),
             [
@@ -2947,6 +3077,65 @@ mod tests {
             .map(|(name, _)| name)
             .collect();
         assert_eq!(names, ["v", "a/b"]);
+    }
+
+    /// Between two renamed directories a v3 walk reads the shallower, which
+    /// it meets first, and a v2 store the name that sorts first. A twin
+    /// stored inside an array's directory is never listed, so it has no
+    /// finding (#2432).
+    #[test]
+    fn the_first_of_two_renamed_directories_is_the_walks_in_v3_and_the_names_in_v2() {
+        let zarray = zarray().to_string();
+        let array = r#"{"zarr_format": 3, "node_type": "array", "shape": [2],
+            "data_type": "int16",
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [2]}},
+            "chunk_key_encoding": {"name": "default"}, "fill_value": 0,
+            "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}]}"#;
+        let store = open_with(&[
+            ("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("//t/zarr.json", array),
+            ("/t/zarr.json", array),
+        ]);
+        assert_eq!(
+            found(&store),
+            [
+                ("zarr.key.path", "repaired", "/t/zarr.json".into()),
+                ("zarr.key.path", "ignored", "//t/zarr.json".into()),
+            ]
+        );
+        let region = 0..1;
+        let keys = store
+            .chunk_keys("t", std::slice::from_ref(&region))
+            .unwrap();
+        assert_eq!(keys[0].1, "/t/c/0");
+
+        let store = open_with(&[
+            (".zgroup", r#"{"zarr_format": 2}"#),
+            ("//t/.zarray", &zarray),
+            ("/t/.zarray", &zarray),
+        ]);
+        let keys = store.chunk_keys("t", &[0..1, 0..1]).unwrap();
+        assert_eq!(keys[0].1, "//t/0.0");
+
+        let store = open_with(&[
+            (".zgroup", r#"{"zarr_format": 2}"#),
+            ("t/.zarray", &zarray),
+            ("t//.zarray", &zarray),
+        ]);
+        assert!(store.findings().is_empty());
+    }
+
+    /// A control character in a key ignored below an array is escaped in
+    /// `found`, as in every other finding (#2408).
+    #[test]
+    fn a_key_ignored_below_an_array_is_escaped_in_found() {
+        let zarray = zarray().to_string();
+        let store = open_with(&[
+            (".zgroup", r#"{"zarr_format": 2}"#),
+            ("t/.zarray", &zarray),
+            ("/t/a\nb/.zarray", &zarray),
+        ]);
+        assert_eq!(store.findings()[0].found(), Some("/t/a\\nb/.zarray"));
     }
 
     /// A v3 path is written with its slash, so reading it is no repair.
@@ -3170,7 +3359,13 @@ mod tests {
             .into_iter()
             .map(|l| (l.name, l.cause))
             .collect();
-        assert_eq!(left, [("c".to_string(), LeftOutCause::UnreadableMetadata)]);
+        assert_eq!(
+            left,
+            [(
+                "c".to_string(),
+                LeftOutCause::unreadable_document("zarr.json")
+            )]
+        );
     }
 
     /// [`node_findings`] reads only the two editions. A `.zgroup` that is not

@@ -395,7 +395,9 @@ suite("A BUFR file in the editor (#1998)", function () {
       const s = await page.read();
       assert.strictEqual(s.messages.length, 1);
       assert.strictEqual(s.refusals.length >= 1, true, JSON.stringify(s));
-      assert.match(s.refusals[0], /^Can't be read: damaged: parse error: section 0 states a length of 4525 bytes/, s.refusals[0]);
+      // One plain sentence naming the damage, without the reader's
+      // "parse error:" prefix (#2389).
+      assert.match(s.refusals[0], /^This message is damaged: section 0 says it is 4525 bytes long, but only \d+ bytes of it are in the file\.$/, s.refusals[0]);
       assert.strictEqual(s.subsets, 0);
       assert.strictEqual(s.reportStatus, "No message in this file can be read.");
     } finally {

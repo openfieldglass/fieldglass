@@ -196,8 +196,7 @@ suite("An ICON field whose grid isn't open (#1987)", () => {
       assert.ok(!page.includes("disagree"), "no files disagree");
       assert.ok(
         page.includes(
-          "Render not available: the cell positions of grid 47 (ICON-D2) are in its CLAT and CLON files, which aren't open. "
-            + "Run Fieldglass: Choose Grid File… to choose them, or the grid's NetCDF file, which holds them too.",
+          "Not drawn Its grid positions are in separate CLAT and CLON files.",
         ),
         page,
       );

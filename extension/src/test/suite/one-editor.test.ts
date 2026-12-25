@@ -180,7 +180,8 @@ suite("One editor per file: the list beside the map (#1055)", function () {
       assert.strictEqual(inv.cursor, "pointer", "a row looks clickable (#1525)");
       // The Bi-Fourier message says why it can't be drawn, in its row (#1525).
       assert.strictEqual(inv.rows[1].button, null);
-      assert.strictEqual(inv.rows[1].reason, "Can't be drawn: Bi-Fourier synthesis isn't supported, so these coefficients can't be drawn.");
+      assert.strictEqual(inv.rows[1].reason, "Holds bi-Fourier coefficients, which Fieldglass doesn't draw.");
+      assert.strictEqual(inv.rows[1].notDrawn?.text, "Not drawn", "marked apart from the reason (#2389)");
       // Every column of the old message table is in a message's details,
       // its number first, which the row no longer leads with (#2309).
       assert.deepStrictEqual(
@@ -464,7 +465,7 @@ suite("One editor per file: the list beside the map (#1055)", function () {
     }
   });
 
-  test("a message's \"Can't be drawn\" reason in the list is the refusal a pick of it gets", async () => {
+  test("a message's reason in the list is the refusal a pick of it gets", async () => {
     const p = await provider();
     const opened = await openFile(p, "refused.grib2", Buffer.concat([field(0, 270), bifourier()]));
     const { panel } = opened;
@@ -479,7 +480,8 @@ suite("One editor per file: the list beside the map (#1055)", function () {
       await panel.sendAsPage({ type: "rerenderRequest", page: pageNumberOf(panel.html()), seq: 900, message: 1 });
       const refusal = await panel.waitSent((m) => drawnOrRefused(m) && m.seq === 900, from, "the refusal");
       assert.strictEqual(refusal.type, "gridError");
-      assert.strictEqual(`Can't be drawn: ${refusal.error}`, reason, "the list and the refusal agree");
+      // The status line says what the row says (#2389).
+      assert.strictEqual(refusal.error, reason, "the list and the refusal agree");
       assert.strictEqual(refusal.picked, undefined, "and nothing moved");
       const after = await panel.drive([]);
       assert.deepStrictEqual(after.inventory?.rows.map((r) => r.current), [true, false], "message 0 is still the one drawn");
@@ -615,7 +617,10 @@ suite("One editor per file: the list beside the map (#1055)", function () {
       ]);
       assert.ok(named("t").button && named("q").button, "each variable is a button");
       assert.strictEqual(named("lat").button, null, "a 1-D coordinate can't be drawn");
-      assert.ok(named("lat").reason, "and says why");
+      // Under Coordinates its place says what it is, so it is marked "Not
+      // drawn" with no line of its own (#2389).
+      assert.strictEqual(named("lat").reason, "", "no line under Coordinates");
+      assert.strictEqual(named("lat").notDrawn?.text, "Not drawn", "and is marked");
       assert.match(named("t").meta, /\(lat, lon\)/);
       assert.ok(named("t").details.some(([k, v]) => k === "long_name" && v === "temperature"), "its attributes are in its details");
 
@@ -659,7 +664,7 @@ suite("One editor per file: the list beside the map (#1055)", function () {
         assert.ok(row, `${name} is listed`);
         assert.strictEqual(row.section, section, `${name} is in its place`);
         assert.strictEqual(row.button, null, `${name} has no Draw button`);
-        assert.strictEqual(row.reason, "Can't be read in this build: scaleoffset", `${name} says why once`);
+        assert.strictEqual(row.reason, 'Stored with the "scaleoffset" filter, which Fieldglass doesn\'t read.', `${name} says why once`);
         assert.strictEqual(row.details[0]?.[0], "Reason", `${name}'s Details open on the reason`);
         assert.match(row.details[0]?.[1] ?? "", /HDF5 filter id 6/, `${name}'s Details hold the read's refusal`);
       }

@@ -7,7 +7,8 @@
 
 import * as vscode from "vscode";
 
-import type { LeftOutArray, LeftOutCause } from "./api.generated";
+import type { LeftOutArray } from "./api.generated";
+import { issueUrl, toastClause } from "./reasons";
 
 /** One thing to tell the user: a plain toast, and the technical text behind it. */
 export interface Problem {
@@ -15,10 +16,16 @@ export interface Problem {
   summary: string;
   /** What "Details" shows and the log keeps. */
   details: string;
+  /** The issue that tracks what stops the file, which the toast offers to
+   *  open with {@link VIEW_ISSUE} (#2389). Absent for none. */
+  issue?: number;
 }
 
 /** The button that shows {@link Problem.details}. */
 export const DETAILS = "Details";
+
+/** The button that opens {@link Problem.issue} (#2389). */
+export const VIEW_ISSUE = "View issue";
 
 /** How many names a toast lists before it says "and N more". */
 const MAX_NAMES = 8;
@@ -101,54 +108,6 @@ export function notAStore(
   };
 }
 
-/** Why an array is no map, in plain words: what follows its name, as `[one,
- *  many]` for one array or several. `cause` is the reader's code (#1129); the
- *  words never repeat a dtype or codec spelling, which stay in Details. A code
- *  this build does not know yet gets a plain fallback rather than nothing. */
-function plainReason(cause: LeftOutCause): [string, string] {
-  switch (cause.code) {
-    case "text":
-      return ["holds text, not numbers", "hold text, not numbers"];
-    case "unsupported_dtype":
-      return [
-        "holds a kind of number or value Fieldglass doesn't read",
-        "hold a kind of number or value Fieldglass doesn't read",
-      ];
-    case "dimension_clash": {
-      const dim = toastName(cause.dimension);
-      return [
-        `gives dimension "${dim}" a different length from another array`,
-        `give dimension "${dim}" a different length from another array`,
-      ];
-    }
-    case "unsupported":
-      return [
-        "is stored in a way Fieldglass doesn't read yet",
-        "are stored in a way Fieldglass doesn't read yet",
-      ];
-    case "unreadable_metadata":
-      return ["has a description Fieldglass couldn't read", "have descriptions Fieldglass couldn't read"];
-    case "too_few_dimensions":
-      return cause.rank === 0
-        ? ["is a single value", "are single values"]
-        : ["has only one dimension", "have only one dimension"];
-    case "coordinate":
-      return [
-        "is a coordinate, the positions along another array's axes",
-        "are coordinates, the positions along other arrays' axes",
-      ];
-    // The codec's own name, like the other codes' dtype and codec spellings,
-    // is for Details (#1129); the toast says what it means (#1136).
-    case "unsupported_codec":
-      return [
-        "is encoded in a way this build of Fieldglass can't read",
-        "are encoded in a way this build of Fieldglass can't read",
-      ];
-    default:
-      return ["can't be drawn as a map", "can't be drawn as a map"];
-  }
-}
-
 /** A store that opened but holds nothing a map can be drawn from.
  *
  *  `leftOut` are the arrays the reader did not read, `undrawable` the ones it
@@ -173,56 +132,73 @@ export function nothingToDraw(
   // codec is, and that leads (#1136).
   const lead =
     unreadable.length > 0
-      ? "Fieldglass: Nothing in this store can be drawn"
-      : "Fieldglass: Nothing in this store can be drawn as a map. A map needs an array " +
+      ? "Fieldglass: Nothing in this store can be drawn as a map"
+      : "Fieldglass: Nothing in this store can be drawn as a map. A map needs a variable " +
         "of numbers with at least two dimensions, such as latitude and longitude";
   // Grouped by the words, in the order a reason first appears.
   const groups = new Map<string, { words: [string, string]; names: string[] }>();
   for (const a of [...unreadable, ...leftOut, ...undrawable]) {
-    const words = plainReason(a.cause);
+    const words = toastClause(a.cause, toastName);
     const group = groups.get(words[0]) ?? { words, names: [] };
-    group.names.push(toastName(a.name));
+    // Quoted, as a dimension a reason names is (#2389).
+    group.names.push(`"${toastName(a.name)}"`);
     groups.set(words[0], group);
   }
   const reasons = [...groups.values()]
     .slice(0, MAX_REASONS)
     .map(({ words, names }) => `${listNames(names, { and: true })} ${names.length === 1 ? words[0] : words[1]}`);
   // Past the cap, the rest are one clause, and Details has every array.
-  if (groups.size > MAX_REASONS) reasons.push("other arrays can't be drawn for other reasons; Details says why");
+  if (groups.size > MAX_REASONS) reasons.push("other variables can't be drawn for other reasons; Details says why");
   if (reasons.length > 1) reasons[reasons.length - 1] = `and ${reasons[reasons.length - 1]}`;
   const summary =
     reasons.length === 0 ? `${lead}, and this store has none.` : `${lead}. In this store, ${reasons.join("; ")}.`;
 
   const lines = [`Store: ${storePath}`];
   if (leftOut.length > 0) {
-    lines.push("Arrays left out, with the reader's reason:");
+    lines.push("Variables left out, with the reader's reason:");
     for (const l of leftOut) lines.push(`- ${l.name}: ${l.reason}`);
   }
   if (undrawable.length > 0) {
-    lines.push("Arrays read but not drawable as a map:");
+    lines.push("Variables read but not drawable as a map:");
     for (const l of undrawable) lines.push(`- ${l.name}: ${l.reason}`);
   }
   if (unreadable.length > 0) {
-    lines.push("Arrays listed but not readable in this build:");
+    lines.push("Variables listed that Fieldglass doesn't read:");
     for (const l of unreadable) lines.push(`- ${l.name}: ${l.reason}`);
   }
   if (leftOut.length === 0 && undrawable.length === 0 && unreadable.length === 0) {
-    lines.push("The store holds no arrays.");
+    lines.push("The store holds no variables.");
   }
-  return { summary, details: lines.join("\n") };
+  // One issue tracks every variable's cause: the toast offers it. Several
+  // are each in the editor's list, where each links its own.
+  const issues = new Set([...unreadable, ...leftOut, ...undrawable].map((a) => a.trackingIssue ?? null));
+  const [only] = issues;
+  const issue = issues.size === 1 && only != null ? only : undefined;
+  if (issue !== undefined) lines.push(`Tracked in ${issueUrl(issue)}`);
+  return { summary, details: lines.join("\n"), ...(issue !== undefined ? { issue } : {}) };
 }
 
 /** A file or store the reader refused. `what` names it the way the user knows
  *  it ("GRIB Edition 2 file", "Zarr store"), and `name` is the file or folder
- *  name. The reader's error goes to Details: it is the one part a bug report
- *  needs, and the one part a user cannot act on. */
+ *  name. The toast says which of the two it is, by the error's code (#2389):
+ *  damage, or something Fieldglass doesn't read. The reader's error goes to
+ *  Details: it is the one part a bug report needs, and the one part a user
+ *  cannot act on. */
 export function couldNotOpen(what: string, name: string, path: string, err: unknown): Problem {
-  return {
-    summary:
-      `Fieldglass: couldn't open "${toastName(name)}" as a ${what}. It may be damaged or incomplete, ` +
-      "or use a feature Fieldglass doesn't read yet.",
-    details: `${path}\n${errorText(err)}`,
-  };
+  const code = (err as { code?: unknown } | null)?.code;
+  const shown = `"${toastName(name)}"`;
+  const store = /\bstore\b/.test(what);
+  let summary: string;
+  if (code === "decode" || code === "short_read") {
+    summary =
+      `Fieldglass couldn't open ${shown}: the ${store ? "store" : "file"} looks damaged or cut short. ` +
+      "If it was downloaded, download it again.";
+  } else if (code === "unsupported") {
+    summary = `Fieldglass couldn't open ${shown}: it uses something Fieldglass doesn't read. Details says what.`;
+  } else {
+    summary = `Fieldglass couldn't open ${shown} as a ${what}. Details has the reason.`;
+  }
+  return { summary, details: `${path}\n${errorText(err)}` };
 }
 
 /** The native module did not load, so nothing can be opened.
@@ -244,16 +220,22 @@ export function nativeNotLoaded(modulePath: string, err: unknown): Problem {
 }
 
 /** Show `problem`: its summary as a toast with a Details button, which opens
- *  the technical text in a dialog. The text is logged as well, so it survives
+ *  the technical text in a dialog, and a View issue button where an issue
+ *  tracks it (#2389). The text is logged as well, so it survives
  *  a dismissed toast. Resolves once the user has dismissed the toast, or the
  *  dialog it led to. */
 export async function reportProblem(severity: "error" | "warning", problem: Problem): Promise<void> {
   console.error(`[Fieldglass] ${problem.summary}\n${problem.details}`);
   const w = vscode.window;
+  const actions = problem.issue !== undefined ? [DETAILS, VIEW_ISSUE] : [DETAILS];
   const choice =
     severity === "error"
-      ? await w.showErrorMessage(problem.summary, DETAILS)
-      : await w.showWarningMessage(problem.summary, DETAILS);
+      ? await w.showErrorMessage(problem.summary, ...actions)
+      : await w.showWarningMessage(problem.summary, ...actions);
+  if (choice === VIEW_ISSUE && problem.issue !== undefined) {
+    await vscode.env.openExternal(vscode.Uri.parse(issueUrl(problem.issue)));
+    return;
+  }
   if (choice !== DETAILS) return;
   const dialog = { modal: true, detail: problem.details };
   if (severity === "error") await w.showErrorMessage(problem.summary, dialog);

@@ -274,8 +274,9 @@ pub struct FieldglassErrorLocation {
     /// data or first record runs past the end of the file, or its record slab
     /// past the end of its record, and else of `numrecs` (byte 4), a later
     /// record being the one the file lacks (#2443), though no byte when its
-    /// shape gives more bytes than any file can hold; else the first byte of the
-    /// message the error is in,
+    /// shape gives more bytes than any file can hold; in one refused because
+    /// its `begin` lies inside the header (#2447), the first byte of that
+    /// `begin` field; else the first byte of the message the error is in,
     /// when the reader knows one (a TIFF's IFD counts as a message; an error
     /// in its header is in none, at byte 0, or at the first-IFD offset, byte 4
     /// or in BigTIFF 8, when that offset is at fault). `None` when the reader

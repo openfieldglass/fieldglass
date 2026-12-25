@@ -174,7 +174,8 @@ fn a_chain_that_does_not_build_is_marked_with_the_reads_refusal() {
     let session = v2_store();
     let vars = session.variables();
     for (name, cause) in [
-        ("c_malformed", LeftOutCause::UnreadableMetadata),
+        // Named by the document it is in (#2389).
+        ("c_malformed", LeftOutCause::unreadable_document(".zarray")),
         ("d_fsc", LeftOutCause::Unsupported),
     ] {
         let v = named(&vars, name);

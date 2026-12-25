@@ -290,11 +290,12 @@ pub struct ClassicVariable {
     /// Byte offset of the variable's data from the start of the file.
     pub begin: u64,
     /// Where the header writes `begin`, the byte a decode that finds the
-    /// variable's data past the end of the file is placed at (#2443). A `u32`,
-    /// which every header offset fits (a header is at most
-    /// [`MAX_HEADER_BYTES`]), so on 64-bit targets the struct keeps its size:
-    /// it sits in the padding after `nc_type`. 0 in a variable built rather
-    /// than parsed.
+    /// variable's data past the end of the file (#2443), or inside the header
+    /// (#2447), is placed at. A `u32`, which every header offset fits (a
+    /// header is at most [`MAX_HEADER_BYTES`]), so on 64-bit targets the
+    /// struct keeps its size: it sits in the padding after `nc_type`. 0 in a
+    /// variable built rather than parsed, which also tells such a header
+    /// from a parsed one, whose fields all lie past the magic.
     pub(crate) begin_at: u32,
 }
 
@@ -470,9 +471,10 @@ fn walk_header<S: ByteSource + ?Sized>(
 /// record count, written by a file still being appended to. The specification
 /// leaves the count to "other means, such as ... computing the current number
 /// of records from the file length and other information in the header". The
-/// record data starts at the lowest `begin` of the record variables and is
-/// `recsize` per record, so the count is the bytes from there to the end of
-/// the file over `recsize`, rounded down. A last record cut short by an
+/// record data starts at the lowest `begin` of the record variables (of those
+/// whose `begin` is after the header, #2447) and is `recsize` per record, so
+/// the count is the bytes from there to the end of the file over `recsize`,
+/// rounded down. A last record cut short by an
 /// interrupted write is not counted, and nothing of it is read. netCDF-Java
 /// infers the count the same way (`N3header`).
 ///
@@ -482,15 +484,70 @@ fn walk_header<S: ByteSource + ?Sized>(
 /// record reads' checks against the source's size (#1000) hold by
 /// construction for a well-formed header.
 fn streaming_record_count(header: &ClassicHeader, file_size: u64) -> u64 {
-    let start = header
-        .variables
-        .iter()
-        .filter(|v| is_record_variable(header, v))
-        .map(|v| v.begin)
-        .min();
-    match (start, record_size(header)) {
+    match (records_start(header), record_size(header)) {
         (Some(start), Ok(recsize)) if recsize > 0 => file_size.saturating_sub(start) / recsize,
         _ => 0,
+    }
+}
+
+/// The offset where a parsed header ends: the byte after the last variable's
+/// `begin`, which is the last field of the header (`var_list` is its last
+/// list, and `begin` each entry's last field). `None` for a header built
+/// rather than parsed, whose variables do not know where their `begin` is,
+/// and for one with no variables, which has no data to place.
+fn header_end(header: &ClassicHeader) -> Option<u64> {
+    let last = header
+        .variables
+        .iter()
+        .map(|v| v.begin_at)
+        .max()
+        .filter(|&at| at > 0)?;
+    let width = match header.version.offset_width() {
+        FieldWidth::Four => 4,
+        FieldWidth::Eight => 8,
+    };
+    Some(u64::from(last) + width)
+}
+
+/// Whether `var`'s `begin` lies inside the header that ends at `end` (#2447).
+/// The format puts every variable's data after the header, so such a `begin`
+/// is wrong, and reading there would read header bytes as values.
+fn begins_in_header(end: u64, var: &ClassicVariable) -> bool {
+    var.begin < end
+}
+
+/// Where the records start: the lowest `begin` of the record variables whose
+/// `begin` is after the header (#2447). A `begin` inside the header is
+/// refused when its own variable is read, and is not where any record is.
+/// `None` when no record variable has such a `begin`.
+fn records_start(header: &ClassicHeader) -> Option<u64> {
+    let end = header_end(header);
+    header
+        .variables
+        .iter()
+        .filter(|v| {
+            is_record_variable(header, v) && end.is_none_or(|end| !begins_in_header(end, v))
+        })
+        .map(|v| v.begin)
+        .min()
+}
+
+/// Refuse a read of `var` whose `begin` lies inside the header, placed at
+/// its `begin` field as a `begin` past the end of the file is (#2443, #2447).
+/// The variable is still listed, and every other variable still reads.
+fn begin_after_header(
+    header: &ClassicHeader,
+    var: &ClassicVariable,
+) -> Result<(), FieldglassError> {
+    match header_end(header) {
+        Some(end) if begins_in_header(end, var) => Err(FieldglassError::Parse(format!(
+            "variable {}: its data at offset {} (its begin) lies inside the header, which ends \
+             at offset {end}",
+            quoted(&var.name),
+            var.begin
+        ))
+        .at(FieldglassErrorLocation::variable(&var.name).at_offset(u64::from(var.begin_at)))),
+        _ => Ok(()),
     }
 }
 
@@ -683,6 +740,8 @@ fn variable_layout(
         ));
     }
 
+    begin_after_header(header, var)?;
+
     // A fixed variable is one contiguous slab at `begin`. A record variable is
     // `numrecs` slabs of one record's worth, `recsize` apart, because classic
     // interleaves the record variables record by record.
@@ -692,7 +751,7 @@ fn variable_layout(
         let per_record =
             layout::element_count(shape.get(1..).unwrap_or_default()).ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "variable {} record slab overflows the element count",
+                    "variable {}: the element count of one record overflows",
                     quoted(&var.name)
                 ))
             })?;
@@ -742,9 +801,9 @@ fn variable_layout(
 /// The refusal is at `begin` when that first slab is not all in the file, or
 /// when a record variable's slab runs past the end of its record: classic
 /// lays every record variable's slab inside one record, the records starting
-/// at the lowest record `begin`, `recsize` apart. A truncated file and a
-/// wrong `begin` look the same, and `begin` is the field that says where the
-/// data is. Otherwise the slab is where its record says, the first record is
+/// at the lowest record `begin` after the header, `recsize` apart. A
+/// truncated file and a wrong `begin` look the same, and `begin` is the field
+/// that says where the data is. Otherwise the slab is where its record says, the first record is
 /// in the file and a later one `numrecs` counts is not, and the refusal is at
 /// `numrecs`.
 fn past_the_end(
@@ -771,22 +830,18 @@ fn past_the_end(
     let begin_at = Some(u64::from(var.begin_at));
     let slab_end = var.begin.checked_add(len);
     if let Some(recsize) = recsize {
-        // Where the records start: the lowest record `begin`, this
-        // variable's among them.
-        let records_start = header
-            .variables
-            .iter()
-            .filter(|v| is_record_variable(header, v))
-            .map(|v| v.begin)
-            .min()
-            .unwrap_or(var.begin);
+        // Where the records start: the lowest record `begin` after the
+        // header, this variable's among them.
+        let records_start = records_start(header).unwrap_or(var.begin);
         let record_end = records_start.checked_add(recsize);
         if slab_end.is_none() || record_end.is_none_or(|record_end| slab_end > Some(record_end)) {
             return refuse(
                 format!(
-                    "its {len}-byte record slab at offset {} (its begin) runs past the end of \
-                     the {}-byte record that starts at offset {records_start}",
-                    var.begin, recsize
+                    "its {} per record at offset {} (its begin) run past the end of the \
+                     {}-byte record that starts at offset {records_start}",
+                    counted(len, "byte"),
+                    var.begin,
+                    recsize
                 ),
                 begin_at,
             );
@@ -960,6 +1015,7 @@ fn region_layout<'h>(
             quoted(&var.name)
         ))
     })?;
+    begin_after_header(header, var)?;
     let elem = var.nc_type.element_size() as u64;
     let overflow = || {
         FieldglassError::Parse(format!(
@@ -1150,7 +1206,7 @@ fn record_size(header: &ClassicHeader) -> Result<u64, FieldglassError> {
             .and_then(|count| layout::slab_bytes(count, v.nc_type.element_size() as u64))
             .ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "record variable {} has a record slab that overflows u64",
+                    "record variable {}: its bytes per record overflow u64",
                     quoted(&v.name)
                 ))
             })?;
@@ -2746,7 +2802,10 @@ mod tests {
             ],
         };
         let err = variable_plan(&header, 0).unwrap_err();
-        assert!(format!("{err}").contains("record slab"), "{err}");
+        assert!(
+            format!("{err}").contains("its bytes per record overflow"),
+            "{err}"
+        );
     }
 
     #[test]

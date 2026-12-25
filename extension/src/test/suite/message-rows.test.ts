@@ -42,7 +42,8 @@ function mixedFile(dir: string, more = 0): string {
   return file;
 }
 
-const BIFOURIER = "Render not available: Bi-Fourier synthesis isn't supported, so these coefficients can't be drawn.";
+// The cell's text: its "Not drawn" marker, then the reason (#2389).
+const BIFOURIER = "Not drawn Holds bi-Fourier coefficients, which Fieldglass doesn't draw.";
 
 interface Row {
   index: number;

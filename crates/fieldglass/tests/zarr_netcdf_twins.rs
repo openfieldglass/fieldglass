@@ -198,9 +198,7 @@ fn every_array_a_store_does_not_offer_says_why_in_a_code() {
     let codes = |list: Vec<fieldglass::LeftOutArray>| -> Vec<(String, LeftOutCause)> {
         list.into_iter().map(|l| (l.name, l.cause)).collect()
     };
-    let x2 = LeftOutCause::DimensionClash {
-        dimension: "x".to_string(),
-    };
+    let x2 = LeftOutCause::dimension_clash("x", 5, "x1", 3);
     assert_eq!(
         codes(problems.left_out()),
         [
