@@ -797,9 +797,11 @@ impl KerchunkRefs {
     /// group whose stated version is refused, or under a v2 root whose
     /// `.zgroup` is not JSON, and attributes (a v3 `attributes`, or a
     /// `.zattrs` under a v2 root) that are not an object or not JSON (#2415).
-    /// Each names its key as its `object`. Worked out on each call by reading
-    /// every such document again, so a caller that wants them more than once
-    /// keeps the list.
+    /// Also ignored, each of its documents, is a group whose path has more
+    /// than 128 segments, which a walk leaves out of its tree (a reader
+    /// limit, #2473). Each names its key as its `object`. Worked out on each
+    /// call by reading every such document again, so a caller that wants
+    /// them more than once keeps the list.
     ///
     /// Consolidated metadata a walk reads is read here too, when it is
     /// written inline: its documents are the ones listed, and so is what a
@@ -834,6 +836,9 @@ impl KerchunkRefs {
     ///   is not JSON. The other documents are still listed here. A document
     ///   below the root that is not JSON is the node's to answer for, to both
     ///   (#2415).
+    /// * An array whose path has more than 128 segments is read here, and
+    ///   left out of a walk's tree (#2473). This builds no tree, so it has
+    ///   no depth to keep to.
     /// * With no root document there is no walk. Only repairs are listed,
     ///   for the document each array is read from
     ///   ([`array`](Self::array)), or a group's `zarr.json`.

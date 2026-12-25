@@ -1857,3 +1857,105 @@ fn both_readers_tell_the_slash_directory_from_the_root() {
     assert_eq!(refs, store);
     assert_eq!(named(&store), ["t/u"]);
 }
+
+/// The most segments a node's path may have and still be in a walk's tree
+/// (#2473).
+const DEPTH_LIMIT: usize = 128;
+
+/// `name`, `depth` times over, joined by `/`.
+fn chain(name: &str, depth: usize) -> String {
+    vec![name; depth].join("/")
+}
+
+/// Each depth-limit finding's object.
+fn too_deep(findings: &[Finding]) -> Vec<String> {
+    findings
+        .iter()
+        .filter(|f| f.rule().id() == "fieldglass.zarr.depth-limit")
+        .map(|f| f.object().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// A key 10,000 segments deep in a reference document opens as a store,
+/// under consolidated metadata of either edition (#2473): the array there
+/// is left out by name, and the group is a finding of both readers.
+/// `KerchunkRefs` still addresses the array, as it builds no tree.
+#[test]
+fn a_ten_thousand_deep_key_opens_and_both_readers_agree() {
+    let deep = chain("x", 10_000);
+    let group = chain("y", 10_000);
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"{deep}/.zarray":{V2_ARRAY},"{group}/.zgroup":{{"zarr_format":2}}}}}}"#
+    );
+    let v3_root = format!(
+        r#"{{"zarr_format":3,"node_type":"group","consolidated_metadata":{{"metadata":{{"{deep}":{V3_ARRAY},"{group}":{{"zarr_format":3,"node_type":"group"}}}}}}}}"#
+    );
+    let cases = [
+        (
+            vec![(".zmetadata", zmetadata.as_str()), V2_ROOT],
+            format!("{group}/.zgroup"),
+        ),
+        (
+            vec![("zarr.json", v3_root.as_str())],
+            format!("{group}/zarr.json"),
+        ),
+    ];
+    for (documents, ignored) in cases {
+        let found = listed(&documents);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let (refs, store) = readings(&documents, &[&deep]);
+        assert_eq!(too_deep(&store.findings), [ignored]);
+        assert!(store.arrays.is_empty());
+        assert_eq!(store.refused.len(), 1);
+        assert_eq!(store.refused[0].0, deep);
+        assert!(store.refused[0].1.contains("10000 segments"));
+        assert_eq!(named(&refs), std::slice::from_ref(&deep));
+    }
+
+    // Walked, the store is refused, as a walk lists at most 4,096
+    // directories that are not arrays, and does not abort.
+    let key = format!("{deep}/.zarray");
+    let refs = inline_refs(&[V2_ROOT, (&key, V2_ARRAY)]);
+    let refused = ZarrStore::open(KerchunkObjects::<Vec<u8>>::new(refs));
+    assert!(refused.is_err());
+}
+
+/// Walked, past the limit, both readers ignore each group with the same
+/// finding in the same place, and the array is left out of the tree.
+#[test]
+fn both_readers_ignore_a_group_past_the_depth_limit() {
+    let past = chain("a", DEPTH_LIMIT + 1);
+    for (root, file, array) in [
+        (V2_ROOT, ".zgroup", V2_ARRAY),
+        (V3_ROOT, "zarr.json", V3_ARRAY),
+    ] {
+        let group = if file == ".zgroup" {
+            r#"{"zarr_format":2}"#
+        } else {
+            r#"{"zarr_format":3,"node_type":"group"}"#
+        };
+        let array_file = if file == ".zgroup" {
+            ".zarray"
+        } else {
+            "zarr.json"
+        };
+        // A group at every level to the limit and one past it, the one past
+        // it with no zarr_format, and an array below that.
+        let mut documents: Vec<(String, String)> = vec![(root.0.into(), root.1.into())];
+        for depth in 1..=DEPTH_LIMIT + 1 {
+            let body = if depth > DEPTH_LIMIT { "{}" } else { group };
+            documents.push((format!("{}/{file}", chain("a", depth)), body.into()));
+        }
+        documents.push((format!("{past}/b/{array_file}"), array.into()));
+        let found = agreed_findings(&documents);
+        assert_eq!(too_deep(&found), [format!("{past}/{file}")], "{file}");
+        assert_eq!(found.len(), 1, "{found:?}");
+        let documents: Vec<(&str, &str)> = documents
+            .iter()
+            .map(|(key, body)| (key.as_str(), body.as_str()))
+            .collect();
+        let store = opened(&documents);
+        assert!(store.group().arrays_qualified().is_empty());
+        assert_eq!(store.left_out()[0].name, format!("{past}/b"));
+    }
+}

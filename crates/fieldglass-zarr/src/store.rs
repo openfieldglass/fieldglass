@@ -58,6 +58,15 @@
 //! in [`ArraySource::left_out`] — one bad array is not a reason to refuse the
 //! store, which is the failure #550 fixed for HDF5.
 //!
+//! The tree is at most 128 groups deep, a reader limit, as Zarr sets none
+//! (#2473). Each walk of it, here and in a host, goes one call deeper per
+//! level, so one key nested thousands of segments deep would overflow the
+//! stack, which aborts the host rather than failing the open. A node whose
+//! path, without empty segments, has more than 128 is not in the tree: an
+//! array that deep is left out and named in [`ArraySource::left_out`], as
+//! [`LeftOutCause::Unsupported`], and a group is ignored, with a
+//! `fieldglass.zarr.depth-limit` finding for each of its documents.
+//!
 //! A node whose attributes are not a JSON object is listed without them, and
 //! [`ArraySource::attributes_not_read`] and
 //! [`ArraySource::global_attributes_not_read`] say so (#1970). A key with a
@@ -123,7 +132,10 @@ use crate::dtype::{DType, ScalarKind};
 use crate::metadata::{
     ArrayMetadata, check_edition, describes_an_array, stated_edition, stated_version, untyped_array,
 };
-use crate::rules::{ATTRIBUTES, CONSOLIDATED_FORMAT, EDITION_LIMIT, Found, KEY_PATH, ZARR_FORMAT};
+use crate::rules::{
+    ATTRIBUTES, CONSOLIDATED_FORMAT, DEPTH_LIMIT, EDITION_LIMIT, Found, KEY_PATH, MAX_NODE_DEPTH,
+    ZARR_FORMAT,
+};
 use fieldglass_core::ReaderAction;
 
 /// The most elements one region read — or one chunk it decodes — will hold.
@@ -321,7 +333,10 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// What is not an error: a malformed *array* is left out and named in
     /// [`ArraySource::left_out`]. So is a node below the root whose `.zarray`
     /// or `zarr.json` is not JSON, as [`LeftOutCause::UnreadableDocument`]
-    /// naming the file, with the reason, and nothing under it is read (#2415). One whose
+    /// naming the file, with the reason, and nothing under it is read (#2415).
+    /// So is an array whose path has more than 128 segments, as
+    /// [`LeftOutCause::Unsupported`], and a group that deep is not read,
+    /// which [`ArraySource::findings`] says (#2473). One whose
     /// `.zgroup` or `.zattrs` is not JSON is listed without its attributes,
     /// and [`ArraySource::findings`] says so. A walked directory whose name
     /// has an empty segment is read under the name without it, and is not
@@ -526,7 +541,19 @@ pub fn node_findings_past(
             .zip(&held)
             .filter_map(|(f, h)| h.as_ref().map(|_| *f))
     };
-    if !passed.ignore(prefix, present(), &mut found) {
+    // A group past the depth limit is ignored whole, as the walk ignores it.
+    let group = match zarr_format {
+        2 => held[1].is_none(),
+        _ => matches!(&held[0], Some(Ok(document)) if !is_v3_array(document)),
+    };
+    let name = node_name(prefix);
+    if passed.ignore(prefix, present(), &mut found) {
+        // What the walk says of a directory it does not read is all.
+    } else if group && too_deep(&name) {
+        for file in present() {
+            deep_group(&key(file), &name, &mut found);
+        }
+    } else {
         rename(prefix, "store", present(), &mut found);
         let [first, second, third] = held;
         if zarr_format == 2 {
@@ -590,8 +617,9 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     }
 
     /// The arrays left out of [`ArraySource::group`], each with why: a
-    /// document that does not parse, a type this crate does not read, or a
-    /// dimension given two lengths. One shape for every container (#709).
+    /// document that does not parse, a type this crate does not read, a
+    /// dimension given two lengths, or a path deeper than the tree goes
+    /// (#2473). One shape for every container (#709).
     fn left_out(&self) -> Vec<LeftOut> {
         self.problems.clone()
     }
@@ -643,8 +671,9 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// writes) or an empty segment, read without them, and a key ignored
     /// because it names no node or one another key gave; attributes that are
     /// not an object, not read; a group whose stated version is refused, listed without its
-    /// attributes; and a v3 node with no `node_type`, or one v3 does not
-    /// have, read as a group. Each walk finding names, as its `object`, the
+    /// attributes; a group whose path has more than 128 segments, not read
+    /// (a reader limit, #2473); and a v3 node with no `node_type`, or one v3
+    /// does not have, read as a group. Each walk finding names, as its `object`, the
     /// key of the document, as the store or its consolidated metadata names
     /// it. A source's finding names the store key of the object it is
     /// about: for a ZIP archive, the first entry read with `/` for `\`,
@@ -971,6 +1000,10 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
         }
         for (path, document) in entries {
             let key = || key_in(&path, "zarr.json");
+            if !is_v3_array(&document) && too_deep(&path) {
+                deep_group(&key(), &path, &mut found);
+                continue;
+            }
             let document = stated_v3(document, key, &mut found);
             let node = v3_node(document, key, &mut found);
             nodes.insert(path, node);
@@ -995,6 +1028,10 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
         let Some(path) = dir.strip_suffix('/').filter(|path| is_plain(path)) else {
             return false;
         };
+        if v3_leaf(&document).is_none() && too_deep(path) {
+            deep_group(key, path, &mut found);
+            return true;
+        }
         let node = match document {
             Ok(document) => {
                 let document = stated_v3(document, || key.clone(), &mut found);
@@ -1088,6 +1125,10 @@ fn v3_read_met(
             continue;
         }
         let path = node_name(&dir).into_owned();
+        if v3_leaf(&document).is_none() && too_deep(&path) {
+            deep_group(&key, &path, found);
+            continue;
+        }
         if !is_plain_prefix(&dir) {
             rename(&dir, "store", ["zarr.json"], found);
             prefixes.insert(path.clone(), dir.clone());
@@ -1108,9 +1149,7 @@ fn v3_read_met(
 /// JSON, which may be one (#2415), and `None` for any other node.
 fn v3_leaf(document: &Doc) -> Option<bool> {
     match document {
-        Ok(document) => {
-            (document.get("node_type").and_then(Value::as_str) == Some("array")).then_some(false)
-        }
+        Ok(document) => is_v3_array(document).then_some(false),
         Err(_) => Some(true),
     }
 }
@@ -1209,6 +1248,46 @@ fn node_name(prefix: &str) -> std::borrow::Cow<'_, str> {
 /// doubled `/`. The root, `""`, has one.
 fn is_plain(dir: &str) -> bool {
     dir.split('/').all(|segment| !segment.is_empty())
+}
+
+/// How many segments the node name `name` has: two for `a/b`, none for the
+/// root.
+fn depth(name: &str) -> usize {
+    if name.is_empty() {
+        0
+    } else {
+        name.bytes().filter(|&b| b == b'/').count() + 1
+    }
+}
+
+/// Whether the node named `name` is too deep to be in the tree: its path has
+/// more than [`MAX_NODE_DEPTH`] segments (#2473).
+fn too_deep(name: &str) -> bool {
+    depth(name) > MAX_NODE_DEPTH
+}
+
+/// Whether a v3 node's `document` is an array's.
+fn is_v3_array(document: &Value) -> bool {
+    document.get("node_type").and_then(Value::as_str) == Some("array")
+}
+
+/// The finding for the document `key` of the group `name`, ignored because
+/// it is too deep ([`too_deep`]).
+fn deep_group(key: &str, name: &str, found: &mut Found) {
+    if !found.wants(&DEPTH_LIMIT) {
+        return;
+    }
+    found.push(crate::rules::finding(
+        &DEPTH_LIMIT,
+        ReaderAction::Ignored,
+        key,
+        format!(
+            "ignored {key}: the group's path has {n} segments, more than the \
+             {MAX_NODE_DEPTH} this reader reads",
+            key = quoted(key),
+            n = depth(name),
+        ),
+    ));
 }
 
 /// What is wrong with a path that has an empty segment past its start.
@@ -1553,6 +1632,12 @@ fn v2_gather(
             Passed::Read
         };
         if passed.ignore(&prefix, files(), &mut found) {
+            continue;
+        }
+        if zarray.is_none() && too_deep(&path) {
+            for file in files() {
+                deep_group(&format!("{prefix}{file}"), &path, &mut found);
+            }
             continue;
         }
         rename(&prefix, "store", files(), &mut found);
@@ -1928,10 +2013,14 @@ struct GroupParts {
 
 /// Make sure `path` and every group above it exist, so an array under a group
 /// the store states no document for still has a place in the tree.
+///
+/// A group is only ever added with every group above it, so this stops at
+/// the first that is there: a node costs the groups it adds, not one lookup
+/// and one key for each level above it.
 fn ensure_groups(groups: &mut BTreeMap<String, GroupParts>, path: &str) {
     let mut at = path;
-    loop {
-        groups.entry(at.to_string()).or_default();
+    while !groups.contains_key(at) {
+        groups.insert(at.to_string(), GroupParts::default());
         if at.is_empty() {
             return;
         }
@@ -1967,6 +2056,8 @@ fn build(
     ensure_groups(&mut groups, "");
 
     for (path, node) in &nodes {
+        // The walk leaves a group past the depth limit out, with a finding.
+        debug_assert!(!matches!(node, Node::Group { .. }) || !too_deep(path));
         if let Node::Group {
             attributes,
             unread,
@@ -2013,6 +2104,19 @@ fn build(
 
     for (path, node) in nodes {
         let (document, attributes, unread, edition) = match node {
+            Node::Array { .. } if too_deep(&path) => {
+                // Its group would be past the depth limit too (#2473).
+                problems.push(LeftOut {
+                    reason: format!(
+                        "its path has {} segments, deeper than the {MAX_NODE_DEPTH} this \
+                         reader reads",
+                        depth(&path)
+                    ),
+                    name: path,
+                    cause: LeftOutCause::Unsupported,
+                });
+                continue;
+            }
             Node::Array {
                 document,
                 attributes,
@@ -2023,7 +2127,9 @@ fn build(
             // A node whose document is not JSON is left out by name, and has
             // a place in its parent group, as one refused on its keys does.
             Node::Unreadable { reason, document } => {
-                ensure_groups(&mut groups, parent(&path));
+                if !too_deep(&path) {
+                    ensure_groups(&mut groups, parent(&path));
+                }
                 let name = if path.is_empty() {
                     root_key.clone()
                 } else {
@@ -2132,27 +2238,38 @@ fn build(
 
     let notes = (notes.global.is_some() || !notes.unread.is_empty() || !notes.found.is_empty())
         .then(|| Box::new(notes));
-    (assemble("", &mut groups), arrays, problems, notes)
+    (assemble(groups), arrays, problems, notes)
 }
 
-/// One group and everything under it, out of the flat map of parts.
-fn assemble(path: &str, groups: &mut BTreeMap<String, GroupParts>) -> Group {
-    let parts = groups.remove(path).unwrap_or_default();
-    let children: Vec<String> = groups
-        .keys()
-        .filter(|candidate| !candidate.is_empty() && parent(candidate) == path)
-        .cloned()
-        .collect();
-    Group {
-        name: leaf(path).to_string(),
-        attributes: parts.attributes,
-        dimensions: parts.dimensions,
-        arrays: parts.arrays,
-        groups: children
-            .iter()
-            .map(|child| assemble(child, groups))
-            .collect(),
+/// The tree, out of the flat map of parts, which holds the root and every
+/// group above each of the others.
+///
+/// Without recursion, and in one pass over the map (#2473). A group's path
+/// sorts before every path below it, so the map read backwards meets each
+/// group after all of its children, which are built and waiting for it by
+/// its path. They wait in reverse name order, as met, and are turned round.
+fn assemble(groups: BTreeMap<String, GroupParts>) -> Group {
+    let mut waiting: BTreeMap<String, Vec<Group>> = BTreeMap::new();
+    for (path, parts) in groups.into_iter().rev() {
+        let mut children = waiting.remove(&path).unwrap_or_default();
+        children.reverse();
+        let group = Group {
+            name: leaf(&path).to_string(),
+            attributes: parts.attributes,
+            dimensions: parts.dimensions,
+            arrays: parts.arrays,
+            groups: children,
+        };
+        // The root's path, empty, sorts first, so it is met last.
+        if path.is_empty() {
+            return group;
+        }
+        waiting
+            .entry(parent(&path).to_string())
+            .or_default()
+            .push(group);
     }
+    Group::default()
 }
 
 /// One array's description, the metadata a read needs and whether the
