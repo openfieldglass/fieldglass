@@ -317,10 +317,12 @@ is too large (#1016).
    in a datatype message before version 3, which first defines the bit:
    libhdf5 ignores it there and takes the order from bit 0, and Fieldglass
    does the same, with the finding `hdf5.datatype.float-byte-order`. Both
-   repairs are made for a dataset, whose findings say so; an attribute's
-   float with either fault is still declined, since its read has nowhere
-   yet to list a finding. Neither checks the bits the format reserves as
-   zero. The cases and a single-byte sweep with h5py as
+   repairs are made for a dataset and for an attribute, on a variable or a
+   group, and each one is a finding naming the attribute, at its variable
+   when it has one. An attribute's type has to be read the same way as
+   its variable's: a `_FillValue` or `scale_factor` declined beside a
+   repaired variable would leave the variable read unmasked and unscaled,
+   without a word. Neither checks the bits the format reserves as zero. The cases and a single-byte sweep with h5py as
    the oracle are in the fixtures' `NOTICE.md` ("Damaged dataset and
    attribute headers").
 

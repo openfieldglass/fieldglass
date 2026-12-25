@@ -2247,12 +2247,20 @@ what Fieldglass does, and why:
   precision add nothing a reader needs. Since #2413 Fieldglass reads such a
   float through those locations, at offset 0 with the element's width, and
   lists a `repaired` finding (`hdf5.datatype.float-bits`) with the offset
-  and precision the file states and the ones it used. A float whose
-  offset and precision fit the element but differ from IEEE's, such as
-  precision 24 at offset 8, is still declined: the precision then says the
-  low 8 bits are padding and the mantissa location says they are part of
-  the value, and the two disagree. h5py reads that one to the IEEE values
-  as well, so it is a known divergence.
+  and precision the file states and the ones it used.
+
+  **Known divergence, a whole class:** a float whose offset and precision
+  fit inside the element (offset + precision at most its bits) but are not
+  offset 0 at the element's full width, while its sign, exponent and
+  mantissa sit at the IEEE positions. Then the two descriptions disagree:
+  the offset and precision call some of the bits the mantissa or sign
+  occupies padding. Fieldglass declines every such float as non-IEEE.
+  h5py 3.16.0 (libhdf5 2.0.0) reads each one to the IEEE values, as the
+  positions give them; measured on `v` at offset 1 with precision 31,
+  offset 8 with 24, offset 0 with 24, offset 4 with 28, offset 0 with 31
+  and offset 16 with 16. Offset 16 with precision 24 is not in the class:
+  together they run past the element (40 bits), so that one is read with a
+  finding.
 - Byte-order bit 6 is defined from datatype message version 3 ("Used when
   a VAX byte-ordered type needs to be encoded"). libhdf5 ignores it in an
   older message and takes the order from bit 0 alone
@@ -2294,8 +2302,23 @@ offset 8 to the IEEE values too, and refuses precision 0 ("unusually large
 # of unused bits") and bit 6 without bit 0 in version 3 ("bad byte order
 for datatype message"); Fieldglass declines the first two and leaves the
 third out as damaged. The probe opened each patched file from memory with
-h5py, under a 4 GB memory cap. An attribute's float is still declined for these
-faults, since an attribute's read has nowhere yet to list a finding.
+h5py, under a 4 GB memory cap.
+
+`hdf5_float_offset_attributes.h5` (built by
+`tools/build_hdf5_float_offset_fixture.py`, 2,432 bytes, reproducible) is
+for the attribute half of #2413. h5py writes it in the earliest format: a
+2 x 2 float32 `v` holding 0, 1, -999 and 3, with `_FillValue` = -999 and
+`scale_factor` = 2, a root attribute `offset_global` = 0.5 and an
+attribute `offset_group` = 1.5 on group `g`. Every one of those five
+float32 datatype messages then has its bit offset set from 0 to 1. h5py
+3.16.0 (libhdf5 2.0.0) reads them all as written. Fieldglass reads each
+the same way and lists five `hdf5.datatype.float-bits` findings: `v`'s own
+type and its two attributes at the variable `v`, the root attribute and
+`g`'s at no variable, with `/` and `/g` as their object. Through `Session`,
+`v` reads `[0, 2, masked, 6]`, the fill masked and the rest scaled, as it
+does unpatched. Checked by
+`an_attribute_float_read_past_its_offset_is_read_and_named`
+(`crates/fieldglass/tests/damaged_dataset_header.rs`).
 
 `tests/hdf5_shared_blocks.rs` patches `hdf5_hard_linked_dense_attributes.h5`
 the same way for #2331: `v`'s datatype set to class 12, and its version-2

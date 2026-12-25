@@ -2711,6 +2711,9 @@ reads only the first.
   `crates/fieldglass/tests/damaged_dataset_header.rs` opens each file
   through `Session::open`, reads `v` with `decode_slice`, compares the
   values with h5py's, and checks each finding.
+  `an_attribute_float_read_past_its_offset_is_read_and_named` does the same
+  for `hdf5_float_offset_attributes.h5`, whose `_FillValue`, `scale_factor`
+  and group attributes carry the fault too.
 
 - **#2412, a NetCDF-4 variable whose dataspace disagrees with its dimensions
   is listed on its own extents, never dropped.** No sample has one; each case

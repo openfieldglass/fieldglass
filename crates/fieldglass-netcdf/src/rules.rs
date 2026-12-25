@@ -2,8 +2,9 @@
 //! findings it makes for them (ADR-0022, #2413).
 //!
 //! A NetCDF-4 / HDF5 file's findings are the floating-point datatypes of its
-//! listed variables that break a rule of the datatype message while the
-//! value's place stays unambiguous, so the variable is read: a bit offset
+//! listed variables, and of the attributes on them and on its groups, that
+//! break a rule of the datatype message while the value's place stays
+//! unambiguous, so the value is read: a bit offset
 //! and precision that run past the element, and byte-order bit 6 set before
 //! datatype message version 3 defines it. A classic file has none.
 //!
@@ -54,11 +55,28 @@ pub(crate) static FLOAT_BYTE_ORDER: Rule = Rule::new(
 /// Every rule this crate's findings can cite, each once.
 pub static RULES: &[&Rule] = &[&FLOAT_BITS, &FLOAT_BYTE_ORDER];
 
-/// One repair of a listed variable's datatype: the variable as the view
-/// names it (`v`, or `/group/v` when nested), and what was read past.
+/// What a repaired datatype belongs to.
+pub(crate) enum Owner {
+    /// A listed variable, by its name in the view: `v`, or `/group/v` when
+    /// nested.
+    Variable(String),
+    /// A group, by its HDF5 path: `/` for the root, `/group` for another.
+    Group(String),
+}
+
+/// One repair of a datatype: whose it is, the attribute when it is an
+/// attribute's, and what was read past.
 pub(crate) struct Repair {
-    name: String,
+    owner: OwnerName,
+    attribute: Option<String>,
     kind: RepairKind,
+}
+
+/// [`Owner`], as a finding names it: the location's variable, if any, and
+/// the HDF5 path of the object.
+struct OwnerName {
+    variable: Option<String>,
+    path: String,
 }
 
 /// What one [`Repair`] read past.
@@ -75,9 +93,14 @@ enum RepairKind {
 }
 
 impl Repair {
-    /// Each repair `repairs` holds for `name`, whose datatype read as
-    /// `datatype`, one per rule.
-    pub(crate) fn each(name: &str, datatype: &Datatype, repairs: FloatRepairs) -> Vec<Self> {
+    /// Each repair `repairs` holds for the datatype of `owner`, or of its
+    /// attribute `attribute`, read as `datatype`: one per rule.
+    pub(crate) fn each(
+        owner: &Owner,
+        attribute: Option<&str>,
+        datatype: &Datatype,
+        repairs: FloatRepairs,
+    ) -> Vec<Self> {
         let width = datatype.size * 8;
         let bits = repairs
             .bits_past
@@ -90,10 +113,24 @@ impl Repair {
             version,
             order: datatype.byte_order.unwrap_or(ByteOrder::LittleEndian),
         });
+        let name = || match owner {
+            Owner::Variable(name) => {
+                let presented = crate::presented_name(name);
+                OwnerName {
+                    variable: Some(presented.to_string()),
+                    path: format!("/{presented}"),
+                }
+            }
+            Owner::Group(path) => OwnerName {
+                variable: None,
+                path: path.clone(),
+            },
+        };
         bits.into_iter()
             .chain(bit_6)
             .map(|kind| Self {
-                name: name.to_string(),
+                owner: name(),
+                attribute: attribute.map(str::to_string),
                 kind,
             })
             .collect()
@@ -107,11 +144,28 @@ impl Repair {
         }
     }
 
-    /// The finding: at the variable, by its presented name, about its HDF5
-    /// path.
+    /// The finding: located at the variable for a variable's type or its
+    /// attribute's, and at no variable for a group's attribute; about the
+    /// owner's HDF5 path in either case. The message names the attribute.
     pub(crate) fn finding(&self) -> Finding {
-        let presented = crate::presented_name(&self.name);
-        let location = FieldglassErrorLocation::variable(presented);
+        let location = match &self.owner.variable {
+            Some(name) => FieldglassErrorLocation::variable(name.clone()),
+            None => FieldglassErrorLocation::default(),
+        };
+        let whose = match (&self.owner.variable, &self.attribute) {
+            (Some(v), None) => format!("{}'s", quoted(v)),
+            (Some(v), Some(a)) => format!("{}'s attribute {}", quoted(v), quoted(a)),
+            (None, Some(a)) if self.owner.path == "/" => {
+                format!("the global attribute {}", quoted(a))
+            }
+            (None, Some(a)) => format!(
+                "group {}'s attribute {}",
+                quoted(&self.owner.path),
+                quoted(a)
+            ),
+            // A group has no datatype of its own; not made.
+            (None, None) => format!("{}'s", quoted(&self.owner.path)),
+        };
         let finding = match self.kind {
             RepairKind::BitsPast {
                 offset,
@@ -122,10 +176,9 @@ impl Repair {
                 ReaderAction::Repaired,
                 location,
                 format!(
-                    "{}'s floating-point datatype states bit offset {offset} and precision \
+                    "{whose} floating-point datatype states bit offset {offset} and precision \
                      {precision}, which run past its {width}-bit element; read at offset 0 \
-                     with precision {width}, where its sign, exponent and mantissa are",
-                    quoted(presented)
+                     with precision {width}, where its sign, exponent and mantissa are"
                 ),
             )
             .with_found(format!("offset {offset}, precision {precision}"))
@@ -141,10 +194,9 @@ impl Repair {
                     ReaderAction::Repaired,
                     location,
                     format!(
-                        "{}'s floating-point datatype sets byte-order bit 6 in a version \
+                        "{whose} floating-point datatype sets byte-order bit 6 in a version \
                          {version} message, before version 3 defines it; the bit is ignored, \
-                         and the byte order is {order}, as bit 0 says",
-                        quoted(presented)
+                         and the byte order is {order}, as bit 0 says"
                     ),
                 )
                 .with_found(format!("bit 6 set, version {version}"))
@@ -152,6 +204,6 @@ impl Repair {
                 .with_used(order)
             }
         };
-        finding.with_object(format!("/{presented}"))
+        finding.with_object(self.owner.path.clone())
     }
 }

@@ -26,7 +26,7 @@
 //! binary16 / binary32 / binary64 layouts are decoded (binary16 as
 //! [`NcType::Float16`], #2064), and any other layout is refused
 //! with [`FieldglassError::UnsupportedSection`] rather than read as IEEE.
-//! [`decode_repairing`], which a dataset is read through, also reads an IEEE
+//! [`decode_repairing`], which a dataset or attribute is read through, also reads an IEEE
 //! float whose bit offset and precision run past its element, or whose
 //! byte-order bit 6 is set before version 3, and says which it read past
 //! (#2413).
@@ -329,15 +329,18 @@ pub(crate) fn vlen_string_as_text(body: &[u8]) -> Option<Datatype> {
 /// Decode a datatype message body.
 ///
 /// A floating-point message that breaks one of the rules
-/// [`decode_repairing`] reads past is declined here, as a non-IEEE layout:
-/// this is the decode for a caller that has nowhere to say it repaired one.
+/// [`decode_repairing`] reads past is declined here, as a non-IEEE layout.
+/// Every read goes through [`decode_repairing`], which says what it read
+/// past; this is the classification [`unsupported_cause`] makes of a type
+/// that one declined, and the two decline in the same words.
 pub(crate) fn decode(body: &[u8]) -> Result<Datatype, FieldglassError> {
     decode_with(body, false).map(|(datatype, _)| datatype)
 }
 
 /// [`decode`], reading past two faults of a floating-point message whose
 /// value's place is still unambiguous, and saying which it read past
-/// (#2413). The caller reports each one: a dataset's are its findings.
+/// (#2413). The caller reports each one: a dataset's and an attribute's are
+/// the file's findings.
 ///
 /// - A bit offset and precision that run past the element. The format
 ///   places the value "within the datatype" (HDF5 file format specification

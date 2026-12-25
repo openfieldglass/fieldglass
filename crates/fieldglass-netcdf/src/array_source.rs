@@ -215,16 +215,17 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         self.unread.global().map(str::to_owned)
     }
 
-    /// What the reader read past in the variables' HDF5 floating-point
-    /// datatypes (#2413), each a [`RULES`](crate::RULES) finding naming the
-    /// variable: a bit offset and precision that run past the element, read
+    /// What the reader read past in the HDF5 floating-point datatypes of the
+    /// variables, their attributes and the groups' attributes (#2413), each
+    /// a [`RULES`](crate::RULES) finding naming the variable or group and
+    /// the attribute: a bit offset and precision that run past the element, read
     /// through the sign, exponent and mantissa locations, and byte-order bit
     /// 6 set before datatype message version 3, ignored. At most
     /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a rule,
     /// the last counting the rest. Empty for a classic file and for a file
-    /// whose variables break neither rule; a variable left out of the view
-    /// is not read, and has none. Built when asked, from the datatype
-    /// messages the listing read.
+    /// whose types break neither rule; a variable left out of the view is
+    /// not read, and has none, nor do its attributes. Built when asked, from
+    /// the messages the listing read.
     fn findings(&self) -> Vec<fieldglass_core::Finding> {
         self.reader().float_findings(&self.view().vars)
     }

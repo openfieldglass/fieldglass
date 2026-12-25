@@ -661,3 +661,87 @@ fn an_attribute_whose_type_or_value_is_damaged_is_named() {
         );
     }
 }
+
+/// Every float32 in `hdf5_float_offset_attributes.h5` states bit offset 1,
+/// running past its 32-bit element: the dataset `v`, its `_FillValue` (-999)
+/// and `scale_factor` (2), and the attributes `offset_global` on the root
+/// group and `offset_group` on group `g` (`tools/build_hdf5_float_offset_fixture.py`).
+const FLOAT_OFFSET: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_float_offset_attributes.h5");
+
+/// An attribute's float with the same fault is read as the dataset's is,
+/// and named (#2413). Were the `_FillValue` and `scale_factor` dropped, `v`
+/// would read `[0, 1, -999, 3]`, unscaled and with the fill shown, which the
+/// first version of this change did; read, they mask the fill and scale the
+/// rest. libhdf5 2.0.0, through h5py 3.16.0, reads every one of these values
+/// as written.
+#[test]
+fn an_attribute_float_read_past_its_offset_is_read_and_named() {
+    let session = Session::open(FLOAT_OFFSET.to_vec()).expect("it opens");
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    assert_eq!(v.attributes_not_read, None);
+    let field = session
+        .decode_slice(v.index, 0, 1, &Selection::new(), &DecodeOptions::default())
+        .expect("v decodes");
+    let values = match field.values {
+        Values::F32(values) => values,
+        other => panic!("v reads as f32: {other:?}"),
+    };
+    let read: Vec<Option<f32>> = values
+        .iter()
+        .zip(&field.mask)
+        .map(|(&x, &m)| (m == 1).then_some(x))
+        .collect();
+    assert_eq!(read, [Some(0.0), Some(2.0), None, Some(6.0)]);
+
+    let findings: Vec<_> = session
+        .findings()
+        .into_iter()
+        .map(|f| {
+            assert_eq!(f.rule(), "hdf5.datatype.float-bits");
+            assert_eq!(f.action(), ReaderAction::Repaired);
+            assert_eq!(f.found(), Some("offset 1, precision 32"));
+            assert_eq!(f.used(), Some("offset 0, precision 32"));
+            (
+                f.location().variable.clone(),
+                f.object().map(str::to_string),
+                f.message().to_string(),
+            )
+        })
+        .collect();
+    let tail = "floating-point datatype states bit offset 1 and precision 32, which run \
+                past its 32-bit element; read at offset 0 with precision 32, where its \
+                sign, exponent and mantissa are";
+    let v = Some("v".to_string());
+    let path = |p: &str| Some(p.to_string());
+    assert_eq!(
+        findings,
+        [
+            (v.clone(), path("/v"), format!("\"v\"'s {tail}")),
+            (
+                v.clone(),
+                path("/v"),
+                format!("\"v\"'s attribute \"_FillValue\" {tail}")
+            ),
+            (
+                v.clone(),
+                path("/v"),
+                format!("\"v\"'s attribute \"scale_factor\" {tail}")
+            ),
+            (
+                None,
+                path("/"),
+                format!("the global attribute \"offset_global\" {tail}")
+            ),
+            (
+                None,
+                path("/g"),
+                format!("group \"/g\"'s attribute \"offset_group\" {tail}")
+            ),
+        ]
+    );
+}
