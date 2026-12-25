@@ -2107,7 +2107,7 @@
               "type": "string"
             },
             "dtype": {
-              "description": "The type as the container spells it (`\"compound\"`, `\"<f2\"`).\nTIFF names no types, so a GeoTIFF's is its samples' size and\nformat in words (`\"12-bit unsigned integer\"`).",
+              "description": "The type as the container spells it (`\"compound\"`, `\"<f2\"`).\nTIFF names no types, so a GeoTIFF's is its samples' size and\nformat in words (`\"12-bit unsigned integer\"`), worded for\nshowing; it may be reworded.",
               "type": "string"
             }
           },
@@ -6454,7 +6454,7 @@
           "type": "array"
         },
         "dtype": {
-          "description": "The element type as the file declares it, named.",
+          "description": "The element type as the file declares it, named. A GeoTIFF\ndeclares no type names, so one the model has no name for is its\nsamples' size and format in words (`12-bit unsigned integer`),\nworded for showing; it may be reworded.",
           "type": "string"
         },
         "index": {
