@@ -174,8 +174,17 @@ pub(crate) fn finding(
 #[derive(Debug, Default)]
 pub(crate) struct Found {
     kept: Vec<Finding>,
-    /// For each rule met: how many were kept, and how many more were not.
-    counts: Vec<(&'static Rule, usize, u64)>,
+    counts: Counts,
+}
+
+/// For each rule met: how many were kept, and how many more were not.
+type Counts = Vec<(&'static Rule, usize, u64)>;
+
+/// A [`Found`] as it stood when [`Found::mark`] took this.
+#[derive(Debug)]
+pub(crate) struct Mark {
+    kept: usize,
+    counts: Counts,
 }
 
 impl Found {
@@ -246,44 +255,26 @@ impl Found {
         }
     }
 
-    /// Whether nothing was met.
+    /// Whether no finding is kept.
     pub(crate) fn is_empty(&self) -> bool {
         self.kept.is_empty()
     }
 
-    /// How many were met, kept or counted: a mark for
-    /// [`truncate`](Self::truncate).
-    pub(crate) fn len(&self) -> usize {
-        self.kept.len()
-            + self
-                .counts
-                .iter()
-                .map(|&(.., more)| more as usize)
-                .sum::<usize>()
+    /// Where this one stands now, for [`truncate`](Self::truncate) to go
+    /// back to.
+    pub(crate) fn mark(&self) -> Mark {
+        Mark {
+            kept: self.kept.len(),
+            counts: self.counts.clone(),
+        }
     }
 
-    /// Forget every finding met after `mark`, from [`len`](Self::len).
-    ///
-    /// # Panics
-    ///
-    /// When one past the cap was met before `mark`: the count of each rule
-    /// is rebuilt from the findings kept, so the mark must not have counted
-    /// one it did not keep.
-    pub(crate) fn truncate(&mut self, mark: usize) {
-        assert!(mark <= self.kept.len(), "a mark past the cap");
-        self.kept.truncate(mark);
-        self.counts.clear();
-        for finding in &self.kept {
-            let rule = finding.rule();
-            match self
-                .counts
-                .iter_mut()
-                .find(|(r, ..)| std::ptr::eq(*r, rule))
-            {
-                Some((_, kept, _)) => *kept += 1,
-                None => self.counts.push((rule, 1, 0)),
-            }
-        }
+    /// Forget every finding met since `mark`, which [`mark`](Self::mark)
+    /// took from this one: the findings kept and each rule's counts are as
+    /// they were then.
+    pub(crate) fn truncate(&mut self, mark: Mark) {
+        self.kept.truncate(mark.kept);
+        self.counts = mark.counts;
     }
 
     /// The kept findings, the last of each rule counting those not kept.
@@ -431,16 +422,15 @@ mod tests {
         found.push(at(0));
         found.push(other.clone());
         found.push(at(1));
-        let mark = found.len();
+        let mark = found.mark();
         // Fill the rule after the mark, then count past the cap both ways.
         for i in 2..FINDINGS_PER_RULE + 3 {
             found.push(at(i));
         }
         assert!(!found.wants(&ZARR_FORMAT));
-        assert_eq!(found.len(), FINDINGS_PER_RULE + 5);
+        assert_eq!(found.findings().last().map(Finding::unlisted), Some(4));
 
         found.truncate(mark);
-        assert_eq!(found.len(), mark);
         assert_eq!(found.findings(), [at(0), other.clone(), at(1)]);
 
         for i in 2..FINDINGS_PER_RULE {
@@ -455,6 +445,51 @@ mod tests {
             out[FINDINGS_PER_RULE],
             at(FINDINGS_PER_RULE - 1).with_unlisted(2)
         );
+    }
+
+    /// Truncating one made by `past` keeps what it was given as full, and
+    /// what it counted of those before the mark (#2449).
+    #[test]
+    fn truncated_findings_past_a_full_rule_stay_past_it() {
+        let mut found = Found::past(&[&ZARR_FORMAT]);
+        assert!(!found.wants(&ZARR_FORMAT));
+        let mark = found.mark();
+        assert!(!found.wants(&ZARR_FORMAT));
+        found.push(finding(&KEY_PATH, ReaderAction::Ignored, "/", "x"));
+
+        found.truncate(mark);
+        assert_eq!(unkept_ids(&found), [(ZARR_FORMAT.id(), 1)]);
+        assert!(found.findings().is_empty());
+        assert!(!found.wants(&ZARR_FORMAT));
+        assert_eq!(unkept_ids(&found), [(ZARR_FORMAT.id(), 2)]);
+    }
+
+    /// A mark taken past the cap keeps the count of those not kept, and
+    /// forgets what was met after it, of another rule too (#2449).
+    #[test]
+    fn a_mark_past_the_cap_keeps_the_count() {
+        let at = |i: usize| no_zarr_format(&format!("{i}/zarr.json"), 3);
+        let mut found = Found::default();
+        for i in 0..=FINDINGS_PER_RULE {
+            found.push(at(i));
+        }
+        let mark = found.mark();
+        let before = found.findings();
+        found.push(finding(&KEY_PATH, ReaderAction::Ignored, "/", "x"));
+        found.push(at(FINDINGS_PER_RULE + 1));
+
+        found.truncate(mark);
+        assert_eq!(found.findings(), before);
+        assert_eq!(before.len(), FINDINGS_PER_RULE);
+        assert_eq!(before[FINDINGS_PER_RULE - 1].unlisted(), 1);
+    }
+
+    fn unkept_ids(found: &Found) -> Vec<(&'static str, u64)> {
+        found
+            .unkept()
+            .into_iter()
+            .map(|(rule, more)| (rule.id(), more))
+            .collect()
     }
 
     /// Past the cap a finding is counted, on the last one kept of its rule,
