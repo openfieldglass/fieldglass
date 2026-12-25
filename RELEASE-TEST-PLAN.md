@@ -2608,6 +2608,15 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   `both_readers_ignore_a_node_renamed_below_an_array` and
   `both_readers_read_a_root_stored_under_a_slash`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) cover it.
+- **#2419, consolidated metadata held in about its own size.** Rust API
+  only, and nothing a reader sees changes: the same arrays and findings come
+  back, sooner and holding less. `the_consolidated_documents_are_held_in_about_their_size`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_held.rs`) holds what the first
+  `arrays()` keeps to the size of the `.zmetadata`;
+  `both_readers_agree_on_generated_consolidated_stores` and
+  `both_readers_count_a_rule_past_the_cap`
+  (`crates/fieldglass-fetchplan/tests/readers_agree.rs`) and the tests in
+  `crates/fieldglass-fetchplan/src/kerchunk_documents.rs` cover the rest.
 - **#2291, the rest of #2260's version fields.** No sample has any of
   these: each needs a byte or a JSON value changed by hand. The one thing a
   screen shows is the note on a variable whose dimension list names a scale

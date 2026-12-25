@@ -40,11 +40,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 
 use crate::error::{Dialect, FetchPlanError};
+use crate::kerchunk_documents::Documents;
 use crate::manifest::Manifest;
 use crate::plan::{Address, Expectation, PlanItem, PlanRange};
 use fieldglass_zarr::{
-    ArrayMetadata, ConsolidatedDocuments, Passed, below_leaves, consolidated_documents,
-    ignored_prefixes, node_findings,
+    ArrayMetadata, Passed, below_leaves, ignored_prefixes, node_findings, node_findings_past,
 };
 
 /// The metadata document names a Zarr v2 array is stored under.
@@ -113,6 +113,9 @@ pub struct KerchunkRefs {
     /// What a walk reads as the store's nodes, worked out on the first call
     /// that needs it, so parsing a document costs no more for it (#2402).
     walked: std::sync::OnceLock<Walked>,
+    /// What [`arrays`](Self::arrays) returns, worked out on its first call,
+    /// as it reads every array's document (#2419).
+    arrays: std::sync::OnceLock<Vec<String>>,
 }
 
 /// Two are equal when they hold the same entries: the rest is worked out
@@ -132,8 +135,10 @@ struct Walked {
     /// a walk reads each as, and what a walk says of that metadata itself,
     /// when a root `.zmetadata` or `zarr.json` written inline holds some a
     /// walk reads. The node documents are these, not the inline ones, as
-    /// they are to a walk.
-    consolidated: Option<ConsolidatedDocuments>,
+    /// they are to a walk. Each is held as where its text is in the root
+    /// document, not as parsed JSON, which takes several times the room
+    /// (#2419).
+    consolidated: Option<(Documents, Vec<fieldglass_core::Finding>)>,
     /// The prefixes (`t/`, `/t/`, `""`) of directories whose documents a
     /// walk does not read, and why: another directory names the same node
     /// once empty segments are dropped (`/t/` beside `t/`, #2402), or,
@@ -144,6 +149,72 @@ struct Walked {
     /// root's own hold neither, or there are none of the root's own: a
     /// `.zmetadata` listing `/.zarray` and no `.zarray` (#2415).
     slash_root: bool,
+}
+
+/// The findings of [`KerchunkRefs::findings`] in the order they are met,
+/// and how many of each rule's are not refusals, so that once a rule has
+/// as many as are listed, its findings are counted and not built (#2419).
+#[derive(Default)]
+struct Met {
+    found: Vec<fieldglass_core::Finding>,
+    counts: Vec<(&'static fieldglass_core::Rule, usize)>,
+    /// The rules that have as many as are listed.
+    full: Vec<&'static fieldglass_core::Rule>,
+    /// How many of each rule of `full` were met and not built.
+    unbuilt: Vec<(&'static fieldglass_core::Rule, u64)>,
+}
+
+impl Met {
+    fn extend(&mut self, findings: impl IntoIterator<Item = fieldglass_core::Finding>) {
+        for finding in findings {
+            // Refusals are capped apart, so they fill no rule here.
+            if finding.action() != ReaderAction::Refused {
+                let rule = finding.rule();
+                let at = match self.counts.iter().position(|(r, _)| std::ptr::eq(*r, rule)) {
+                    Some(at) => at,
+                    None => {
+                        self.counts.push((rule, 0));
+                        self.counts.len() - 1
+                    }
+                };
+                self.counts[at].1 += 1;
+                if self.counts[at].1 == fieldglass_core::FINDINGS_PER_RULE {
+                    self.full.push(rule);
+                }
+            }
+            self.found.push(finding);
+        }
+    }
+
+    fn unbuilt(&mut self, unbuilt: Vec<(&'static fieldglass_core::Rule, u64)>) {
+        for (rule, n) in unbuilt {
+            match self
+                .unbuilt
+                .iter_mut()
+                .find(|(r, _)| std::ptr::eq(*r, rule))
+            {
+                Some((_, count)) => *count += n,
+                None => self.unbuilt.push((rule, n)),
+            }
+        }
+    }
+
+    /// What [`fieldglass_core::capped`] makes of them, with the findings not
+    /// built counted on the last listed of their rule, as it counts the
+    /// ones it drops.
+    fn capped(self) -> Vec<fieldglass_core::Finding> {
+        let mut out = fieldglass_core::capped(self.found);
+        for (rule, n) in self.unbuilt {
+            let last = out
+                .iter_mut()
+                .rev()
+                .find(|f| std::ptr::eq(f.rule(), rule) && f.action() != ReaderAction::Refused);
+            if let Some(last) = last {
+                *last = last.clone().with_unlisted(last.unlisted() + n);
+            }
+        }
+        out
+    }
 }
 
 /// Why a walk does not read a directory: [`Passed`], owned.
@@ -162,27 +233,16 @@ impl Pass {
     }
 }
 
-/// A node document as it is held: parsed, out of consolidated metadata, or
-/// as the bytes written inline.
-enum Document<'a> {
-    Parsed(&'a Value),
-    Inline(&'a [u8]),
-}
-
-impl Document<'_> {
-    /// The document as JSON, or why it is not, in the words a walk gives.
-    fn read(&self) -> Result<Value, String> {
-        match self {
-            Document::Parsed(value) => Ok((*value).clone()),
-            Document::Inline(bytes) => serde_json::from_slice(bytes).map_err(|e| e.to_string()),
-        }
-    }
+/// A node document's bytes as JSON, or why they are not, in the words a
+/// walk gives.
+fn read_document(bytes: &[u8]) -> Result<Value, String> {
+    serde_json::from_slice(bytes).map_err(|e| e.to_string())
 }
 
 impl KerchunkRefs {
     /// Read a version 1 reference document.
     pub fn parse(text: &str) -> Result<Self, FetchPlanError> {
-        let doc: Value = serde_json::from_str(text).map_err(|e| FetchPlanError::Document {
+        let mut doc: Value = serde_json::from_str(text).map_err(|e| FetchPlanError::Document {
             dialect: Dialect::Kerchunk,
             detail: e.to_string(),
         })?;
@@ -219,9 +279,9 @@ impl KerchunkRefs {
             });
         }
 
-        let templates = match doc.get("templates") {
+        let templates = match doc.get_mut("templates") {
             None | Some(Value::Null) => Map::new(),
-            Some(Value::Object(map)) => map.clone(),
+            Some(Value::Object(map)) => std::mem::take(map),
             Some(_) => {
                 return Err(FetchPlanError::BadFieldType {
                     dialect: Dialect::Kerchunk,
@@ -231,9 +291,10 @@ impl KerchunkRefs {
             }
         };
 
-        let refs = match doc.get("refs") {
+        // Taken, not copied: the inline documents can be most of it.
+        let refs = match doc.get_mut("refs") {
             None | Some(Value::Null) => Map::new(),
-            Some(Value::Object(map)) => map.clone(),
+            Some(Value::Object(map)) => std::mem::take(map),
             Some(_) => {
                 return Err(FetchPlanError::BadFieldType {
                     dialect: Dialect::Kerchunk,
@@ -244,14 +305,16 @@ impl KerchunkRefs {
         };
 
         let mut entries = BTreeMap::new();
-        for (key, value) in &refs {
-            entries.insert(key.clone(), entry(key, value, &templates)?);
+        for (key, value) in refs {
+            let entry = entry(&key, value, &templates)?;
+            entries.insert(key, entry);
         }
         let mut refs = Self {
             entries,
             under_arrays: BTreeSet::new(),
             below_slash: false,
             walked: std::sync::OnceLock::new(),
+            arrays: std::sync::OnceLock::new(),
         };
         refs.under_arrays = refs.names_under_arrays();
         // `consolidated` asked last, as in `names_under_arrays`, so the root
@@ -364,15 +427,14 @@ impl KerchunkRefs {
     fn walked(&self) -> &Walked {
         self.walked.get_or_init(|| {
             let edition = self.root_edition();
-            let consolidated = match edition {
-                Some(3) => self
-                    .inline(V3_METADATA)
-                    .and_then(|root| consolidated_documents(3, root)),
-                Some(_) => self
-                    .inline(".zmetadata")
-                    .and_then(|root| consolidated_documents(2, root)),
-                None => None,
-            };
+            let consolidated = edition.and_then(|edition| {
+                let root = if edition == 3 {
+                    V3_METADATA
+                } else {
+                    ".zmetadata"
+                };
+                Documents::read(edition, self.inline(root)?)
+            });
             let mut walked = Walked {
                 consolidated,
                 passed: BTreeMap::new(),
@@ -479,20 +541,19 @@ impl KerchunkRefs {
     /// consolidated metadata when the store has some a walk reads, where a
     /// v3 root's own `zarr.json` is still the inline one, and otherwise the
     /// document written inline.
-    fn node_document<'a>(&'a self, walked: &'a Walked, key: &str) -> Option<Document<'a>> {
+    fn node_document<'a>(&'a self, walked: &'a Walked, key: &str) -> Option<&'a [u8]> {
         match &walked.consolidated {
-            Some((documents, _)) => documents.get(key).map(Document::Parsed).or_else(|| {
-                (key == V3_METADATA)
-                    .then(|| self.inline(key).map(Document::Inline))
-                    .flatten()
-            }),
-            None => self.inline(key).map(Document::Inline),
+            Some((documents, _)) => self
+                .inline(documents.root())
+                .and_then(|root| documents.get(root, key))
+                .or_else(|| (key == V3_METADATA).then(|| self.inline(key)).flatten()),
+            None => self.inline(key),
         }
     }
 
     /// The keys of every node document there is, in sorted order: see
     /// [`node_document`](Self::node_document).
-    fn node_keys<'a>(&'a self, walked: &'a Walked) -> Box<dyn Iterator<Item = &'a String> + 'a> {
+    fn node_keys<'a>(&'a self, walked: &'a Walked) -> Box<dyn Iterator<Item = &'a str> + 'a> {
         match &walked.consolidated {
             Some((documents, _)) => {
                 // A v3 root's own document is not in its consolidated metadata.
@@ -500,14 +561,14 @@ impl KerchunkRefs {
                     .entries
                     .get_key_value(V3_METADATA)
                     .filter(|_| self.root_edition() == Some(3))
-                    .map(|(key, _)| key);
+                    .map(|(key, _)| key.as_str());
                 Box::new(root.into_iter().chain(documents.keys()))
             }
             None => Box::new(
                 self.entries
                     .iter()
                     .filter(|(_, entry)| matches!(entry, Entry::Inline(_)))
-                    .map(|(key, _)| key),
+                    .map(|(key, _)| key.as_str()),
             ),
         }
     }
@@ -587,15 +648,19 @@ impl KerchunkRefs {
     /// ones, and a name a walk ignores for another that names the same node
     /// is left out (#2402).
     pub fn arrays(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .node_keys(self.walked())
-            .filter_map(|key| array_name(key))
-            .filter(|name| self.array(name).is_ok())
-            .map(str::to_string)
-            .collect();
-        out.sort();
-        out.dedup();
-        out
+        self.arrays
+            .get_or_init(|| {
+                let mut out: Vec<String> = self
+                    .node_keys(self.walked())
+                    .filter_map(array_name)
+                    .filter(|name| self.array(name).is_ok())
+                    .map(str::to_string)
+                    .collect();
+                out.sort();
+                out.dedup();
+                out
+            })
+            .clone()
     }
 
     /// Read one array's metadata for addressing.
@@ -699,24 +764,20 @@ impl KerchunkRefs {
         let mut gave_way = None;
         for document in documents {
             let key = format!("{prefix}{document}");
-            let (read, other) = match self.node_document(walked, &key) {
-                None => continue,
-                Some(Document::Parsed(value)) => (
-                    ArrayMetadata::parse_stored_value(&key, value.clone()),
-                    states_other_edition(Some(value), document),
-                ),
-                Some(Document::Inline(bytes)) => {
-                    let text =
-                        std::str::from_utf8(bytes).map_err(|e| FetchPlanError::Document {
-                            dialect: Dialect::ZarrMetadata,
-                            detail: format!("{key}: {e}", key = quoted(&key)),
-                        })?;
-                    let value = serde_json::from_str::<Value>(text).ok();
-                    (
-                        ArrayMetadata::parse_stored(&key, text),
-                        states_other_edition(value.as_ref(), document),
-                    )
+            let Some(bytes) = self.node_document(walked, &key) else {
+                continue;
+            };
+            let text = std::str::from_utf8(bytes).map_err(|e| FetchPlanError::Document {
+                dialect: Dialect::ZarrMetadata,
+                detail: format!("{key}: {e}", key = quoted(&key)),
+            })?;
+            // Parsed once, and read from text only to say why it is not JSON.
+            let (read, other) = match serde_json::from_str::<Value>(text) {
+                Ok(value) => {
+                    let other = states_other_edition(Some(&value), document);
+                    (ArrayMetadata::parse_stored_value(&key, value), other)
                 }
+                Err(_) => (ArrayMetadata::parse_stored(&key, text), false),
             };
             if other {
                 gave_way.get_or_insert((key, read));
@@ -784,7 +845,7 @@ impl KerchunkRefs {
     pub fn findings(&self) -> Vec<fieldglass_core::Finding> {
         let edition = self.root_edition();
         let walked = self.walked();
-        let mut found = Vec::new();
+        let mut found = Met::default();
         // What a walk says of the consolidated metadata itself comes first,
         // after only a v3 root's own findings.
         let mut listed = walked.consolidated.as_ref().map(|(_, found)| found);
@@ -806,11 +867,15 @@ impl KerchunkRefs {
                     && self.entries.contains_key(&array)
                     && self.inline(&array).is_none();
                 let passed = walked.passed.get(prefix).map_or(Passed::Read, Pass::passed);
-                found.extend(node_findings(prefix, edition, passed, |key| {
+                let document = |key: &str| {
                     let hidden = fetched && key.ends_with(V2_GROUP_METADATA);
                     let document = self.node_document(walked, key).filter(|_| !hidden)?;
-                    Some(document.read())
-                }));
+                    Some(read_document(document))
+                };
+                let (node, unbuilt) =
+                    node_findings_past(prefix, edition, passed, document, &found.full);
+                found.extend(node);
+                found.unbuilt(unbuilt);
                 if prefix.is_empty()
                     && let Some(listed) = listed.take()
                 {
@@ -823,7 +888,7 @@ impl KerchunkRefs {
                 let edition = if picked.ends_with(V3_METADATA) { 3 } else { 2 };
                 let only = |key: &str| {
                     let bytes = self.inline(key).filter(|_| key == picked)?;
-                    Some(serde_json::from_slice(bytes).map_err(|e| e.to_string()))
+                    Some(read_document(bytes))
                 };
                 let repairs = node_findings(prefix, edition, Passed::Read, only)
                     .into_iter()
@@ -832,7 +897,7 @@ impl KerchunkRefs {
             }
         }
         found.extend(listed.into_iter().flatten().cloned());
-        fieldglass_core::capped(found)
+        found.capped()
     }
 
     /// The fetch for one chunk of one array.
@@ -1060,11 +1125,7 @@ fn array_name(key: &str) -> Option<&str> {
 }
 
 /// One `refs` value, in the three shapes the spec allows.
-fn entry(
-    key: &str,
-    value: &Value,
-    templates: &Map<String, Value>,
-) -> Result<Entry, FetchPlanError> {
+fn entry(key: &str, value: Value, templates: &Map<String, Value>) -> Result<Entry, FetchPlanError> {
     match value {
         Value::String(text) => match text.strip_prefix("base64:") {
             Some(encoded) => fieldglass_zarr::base64::decode(encoded)
@@ -1076,7 +1137,7 @@ fn entry(
             // Not UTF-8 validated on the way in: an inline value is data, and
             // the metadata documents that arrive this way are checked when they
             // are read as JSON. A caller getting bytes back is the honest shape.
-            None => Ok(Entry::Inline(text.clone().into_bytes())),
+            None => Ok(Entry::Inline(text.into_bytes())),
         },
         Value::Array(parts) => match parts.as_slice() {
             [url] => Ok(Entry::Whole {
@@ -1112,7 +1173,7 @@ fn entry(
         // The spec allows an object, meaning "this key's data is this JSON".
         // Rendering it back to text is the one reading that does not invent
         // anything, and it is how a `.zattrs` sometimes arrives.
-        Value::Object(_) => Ok(Entry::Inline(value.to_string().into_bytes())),
+        Value::Object(map) => Ok(Entry::Inline(Value::Object(map).to_string().into_bytes())),
         other => Err(FetchPlanError::BadReference {
             key: key.to_string(),
             detail: format!(
