@@ -164,3 +164,54 @@ fn a_failed_read_of_contiguous_data_is_the_sources() {
 fn a_failed_read_of_a_managed_attribute_is_the_sources() {
     every_failed_read_is_the_sources("hdf5_hard_linked_dense_attributes.h5");
 }
+
+/// A failed read of a nested group's dense links, or of a dataset's dense
+/// attributes, fails the open: it never leaves the object out as damaged.
+/// Before, the heap read's failure was a parse error, so the open went on
+/// without the group, or the datasets, and the listing it kept said they
+/// were damaged for as long as the file stayed open.
+fn no_failed_read_leaves_an_object_out(name: &str, objects: &[&str]) {
+    let path = format!("../fieldglass-netcdf/tests/fixtures/{name}");
+    let bytes = Arc::new(std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}")));
+    let (count, clean) = open_and_decode(&bytes, None, Failure::Io);
+    let clean = clean.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    assert!(!clean.contains("LeftOutArray"), "{name}: {clean}");
+    // The heap reads among them: those whose failure, of any kind, leaves
+    // no reader, and so nothing to remember the failure by.
+    let mut failed_open = 0;
+    for how in Failure::ALL {
+        for fail in 0..count {
+            match open_and_decode(&bytes, Some(fail), how).1 {
+                Ok(seen) => {
+                    for object in objects {
+                        assert!(
+                            !seen.contains(&format!("LeftOutArray {{ name: \"{object}\"")),
+                            "{name}: {how:?} read {fail} left {object} out: {seen}"
+                        );
+                    }
+                }
+                Err(err) => {
+                    assert!(
+                        how.is(&err),
+                        "{name}: {how:?} read {fail}: {}",
+                        err.message()
+                    );
+                    failed_open += 1;
+                }
+            }
+        }
+    }
+    assert!(failed_open > 0, "{name}");
+}
+
+/// The group `g`, whose links are dense and one of them a huge object.
+#[test]
+fn a_failed_read_of_a_nested_groups_dense_links_fails_the_open() {
+    no_failed_read_leaves_an_object_out("hdf5_huge_link_name.h5", &["g"]);
+}
+
+/// The datasets `v` and `w`, whose attributes are dense.
+#[test]
+fn a_failed_read_of_a_datasets_dense_attributes_fails_the_open() {
+    no_failed_read_leaves_an_object_out("hdf5_hard_linked_dense_attributes.h5", &["v", "w"]);
+}
