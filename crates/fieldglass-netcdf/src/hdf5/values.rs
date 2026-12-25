@@ -23,7 +23,7 @@
 //! (#795).
 
 use super::cache::{ExpandedKey, MIN_KEPT_CHUNK_BYTES};
-use super::datatype::DatatypeClass;
+use super::datatype::{Datatype, DatatypeClass};
 use super::layout::{ChunkIndex, ChunkedLayout, DataLayout};
 use super::object_header::{self, read_usize_le};
 use super::shared::{self, SharedReads};
@@ -121,14 +121,12 @@ pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
     let total = crate::region::element_count(&listed(), region)?;
     let elem = element_width(&prepared.datatype)?;
     let fill = match prepared.fill_default.as_deref() {
-        Some(bytes) if bytes.len() == elem => {
-            let datatype = &prepared.datatype;
-            if datatype.is_packed() {
-                datatype.read_packed_f64(bytes)
-            } else {
-                datatype.read_full_width_f64(bytes)
-            }
-        }
+        // Through the decode a read makes, which keeps the element readers
+        // to one caller each: at `opt-level = "z"`, the wasm build's, a
+        // second caller keeps them out of the per-element loop (#2433).
+        Some(bytes) if bytes.len() == elem => decode_raw(&prepared.datatype, bytes, elem, 1, &[])
+            .ok()
+            .and_then(|values| values.first().copied().flatten()),
         _ => prepared.datatype.nc_type.default_fill(),
     };
     let fills = missing_sentinels(source, object_header_address, probe)?;
@@ -613,6 +611,18 @@ fn read_prepared<S: ByteSource + ?Sized>(
         probe,
     )?;
 
+    decode_raw(&datatype, &raw, elem, total, &fills)
+}
+
+/// Decode `total` elements of `elem` bytes of `datatype` from `raw`, masking
+/// any that equal one of `fills`.
+fn decode_raw(
+    datatype: &Datatype,
+    raw: &[u8],
+    elem: usize,
+    total: usize,
+    fills: &[f64],
+) -> Result<Vec<Option<f64>>, FieldglassError> {
     // Walk `raw` by the element width rather than indexing `off..off + elem`:
     // the stride and the bound are then the same value, so an assembly that
     // returned fewer bytes than `total * elem` is caught by the length check
@@ -621,11 +631,9 @@ fn read_prepared<S: ByteSource + ?Sized>(
     // Whether the type is packed is decided once here, not per element: each
     // branch gets its own copy of the loop with its reader inlined (#795).
     if datatype.is_packed() {
-        decode_elements(&raw, elem, total, &fills, |c| datatype.read_packed_f64(c))
+        decode_elements(raw, elem, total, fills, |c| datatype.read_packed_f64(c))
     } else {
-        decode_elements(&raw, elem, total, &fills, |c| {
-            datatype.read_full_width_f64(c)
-        })
+        decode_elements(raw, elem, total, fills, |c| datatype.read_full_width_f64(c))
     }
 }
 
