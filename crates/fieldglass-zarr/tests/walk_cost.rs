@@ -75,6 +75,71 @@ fn chain(root: (&str, &str), depth: usize) -> Vec<(String, Vec<u8>)> {
     objects
 }
 
+/// The CRC-32 a ZIP entry carries (ISO 3309), bit by bit.
+#[cfg(feature = "zip")]
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// `objects` as a ZIP archive of stored entries (APPNOTE 4.3), as a plain
+/// writer lays it out.
+#[cfg(feature = "zip")]
+fn zipped(objects: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in objects {
+        let at = u32::try_from(bytes.len()).expect("a small archive");
+        let size = u32::try_from(data.len()).expect("a small entry");
+        let name_len = u16::try_from(name.len()).expect("a short name");
+        let fields = |central: bool| {
+            let mut h = Vec::new();
+            if central {
+                h.extend_from_slice(&20u16.to_le_bytes()); // made by
+            }
+            h.extend_from_slice(&20u16.to_le_bytes()); // needed
+            h.extend_from_slice(&[0; 8]); // flags, method (stored), time, date
+            h.extend_from_slice(&crc32(data).to_le_bytes());
+            h.extend_from_slice(&size.to_le_bytes());
+            h.extend_from_slice(&size.to_le_bytes());
+            h.extend_from_slice(&name_len.to_le_bytes());
+            h.extend_from_slice(&0u16.to_le_bytes()); // extra
+            h
+        };
+        bytes.extend_from_slice(b"PK\x03\x04");
+        bytes.extend(fields(false));
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.extend_from_slice(data);
+        central.extend_from_slice(b"PK\x01\x02");
+        central.extend(fields(true));
+        central.extend_from_slice(&[0; 10]); // comment, disk, attributes
+        central.extend_from_slice(&at.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let start = u32::try_from(bytes.len()).expect("a small archive");
+    let entries = u16::try_from(objects.len()).expect("few entries");
+    let length = u32::try_from(central.len()).expect("a small directory");
+    bytes.extend(central);
+    bytes.extend_from_slice(b"PK\x05\x06");
+    bytes.extend_from_slice(&[0; 4]); // this disk, the directory's disk
+    bytes.extend_from_slice(&entries.to_le_bytes());
+    bytes.extend_from_slice(&entries.to_le_bytes());
+    bytes.extend_from_slice(&length.to_le_bytes());
+    bytes.extend_from_slice(&start.to_le_bytes());
+    bytes.extend_from_slice(&0u16.to_le_bytes()); // comment
+    bytes
+}
+
 /// The allocations an open of each store makes, at `depth` and at twice
 /// that.
 fn doubled<O: ObjectSource>(store: impl Fn(usize) -> O, depth: usize) -> (u64, u64) {
@@ -91,9 +156,9 @@ fn doubled<O: ObjectSource>(store: impl Fn(usize) -> O, depth: usize) -> (u64, u
 /// `list_children` filters a `list` of every key below the directory, so a
 /// walk down a chain copied every key below each level: quadratic in the
 /// depth, which made a 4,000-deep chain take seconds. Listed one child at a
-/// time, as each in-memory store now does, the walk's allocations grow with
-/// the depth: twice the depth, about twice the allocations, where a
-/// quadratic cost is four times.
+/// time, as each in-memory store and a ZIP archive now do, the walk's
+/// allocations grow with the depth: twice the depth, about twice the
+/// allocations, where a quadratic cost is four times.
 #[test]
 fn a_walk_allocates_in_proportion_to_its_depth() {
     let depth = 300;
@@ -108,10 +173,19 @@ fn a_walk_allocates_in_proportion_to_its_depth() {
             store.insert_absent(".zattrs");
             store
         };
-        let cases = [
+        // Without `zip` there is no archive to add.
+        #[cfg_attr(not(feature = "zip"), allow(unused_mut))]
+        let mut cases = vec![
             ("MemoryObjects", doubled(memory, depth)),
             ("PrefetchedObjects", doubled(prefetched, depth)),
         ];
+        #[cfg(feature = "zip")]
+        {
+            let zip = |depth| {
+                fieldglass_zarr::ZipObjects::new(zipped(&chain(root, depth))).expect("an archive")
+            };
+            cases.push(("ZipObjects", doubled(zip, depth)));
+        }
         for (what, (small, big)) in cases {
             println!("{what} under {}: {small} then {big}", root.0);
             assert!(

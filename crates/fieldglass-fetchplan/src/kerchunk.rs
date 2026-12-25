@@ -470,8 +470,9 @@ impl KerchunkRefs {
         if walked.consolidated.is_some() {
             return cut;
         }
-        // The groups a walk stops at. None is below another, so the one a
-        // prefix is below, if any, is the last of them that sorts before it.
+        // The directories a walk lists nothing below, as the walk decides
+        // it. None is below another, so the one a prefix is below, if any, is
+        // the last of them that sorts before it.
         let mut stops: BTreeSet<&str> = BTreeSet::new();
         // A walk meets a directory after every directory it is stored below.
         for prefix in self.walk_prefixes(walked, Some(edition)) {
@@ -487,7 +488,7 @@ impl KerchunkRefs {
                 .is_some_and(|stop| prefix.starts_with(stop));
             if below {
                 cut.insert(prefix.to_string());
-            } else if self.leaf(prefix, edition).is_none() && walk_stops_at(prefix, None) {
+            } else if walk_stops_at(prefix, self.leaf(prefix, edition)) {
                 stops.insert(prefix);
             }
         }
@@ -908,6 +909,9 @@ impl KerchunkRefs {
     /// * Only documents written inline are read, not one given as a
     ///   reference to an object. A walk fetches a `.zmetadata` given so and
     ///   reads its documents; here the inline documents are read instead.
+    ///   So too a group past the depth limit whose documents are all given
+    ///   so: a walk reads them and lists nothing below the group (#2479),
+    ///   where this lists what is below it.
     /// * A name keeps a stored key's empty segments: `a//zarr.json` is the
     ///   array `"a/"` here and `"a"` to a walk, and `/t/.zarray` is `"/t"`
     ///   here and `"t"` to a walk. Both look for its chunks under the key
