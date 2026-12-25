@@ -602,10 +602,14 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
             ifd.read_region(&self.source, &[span.clone(), rows.clone(), columns.clone()])?,
         );
         let per_band = values.len() / (span.end - span.start) as usize;
+        // `wanted` is part of the ascending `image.bands`, so each sample is
+        // looked up in it, not searched for (#2507).
         Ok(values
             .chunks(per_band.max(1))
             .zip(span)
-            .filter(|&(_, sample)| u16::try_from(sample).is_ok_and(|s| wanted.contains(&s)))
+            .filter(|&(_, sample)| {
+                u16::try_from(sample).is_ok_and(|s| wanted.binary_search(&s).is_ok())
+            })
             .flat_map(|(chunk, _)| chunk.iter().copied())
             .collect())
     }

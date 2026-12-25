@@ -15,13 +15,14 @@ use fieldglass_geotiff::{BAND_DATA, GeoTiffArrays, Tiff};
 
 /// The four regression inputs the parse fuzz target timed out on (#2507),
 /// each a file stating 47,361 to 65,535 samples, with one `BitsPerSample`
-/// and one `SampleFormat` value for all, and a `GDAL_NODATA` text. The fuzz
-/// corpus holds the same files; see its README.
+/// and one `SampleFormat` value for all, and a `GDAL_NODATA` text, copied
+/// from the fuzz corpus so the packaged crate holds them (see
+/// `fixtures/NOTICE.md`).
 const TIMEOUTS: [&[u8]; 4] = [
-    include_bytes!("../fuzz/corpus/parse/timeout-114916a9628e182a111474f99d7cc914041de1ff"),
-    include_bytes!("../fuzz/corpus/parse/timeout-447592a92439f24204f4dac9efa1a49161e3413d"),
-    include_bytes!("../fuzz/corpus/parse/timeout-9aad329daff4569665d135f994ff2f010410d3ce"),
-    include_bytes!("../fuzz/corpus/parse/timeout-fe91cad7ea706b3d4be41b7e8b752ae161d3c6cd"),
+    include_bytes!("fuzz_seeds/timeout-114916a9628e182a111474f99d7cc914041de1ff"),
+    include_bytes!("fuzz_seeds/timeout-447592a92439f24204f4dac9efa1a49161e3413d"),
+    include_bytes!("fuzz_seeds/timeout-9aad329daff4569665d135f994ff2f010410d3ce"),
+    include_bytes!("fuzz_seeds/timeout-fe91cad7ea706b3d4be41b7e8b752ae161d3c6cd"),
 ];
 
 /// A one-pixel image of `samples` 8-bit samples, the one `BitsPerSample`
@@ -75,11 +76,42 @@ fn many_alpha_samples_are_left_out_in_proportion() {
     assert_scales_linearly("alpha samples", 8, small, big);
 }
 
+/// Reading every band of an image with an alpha sample picks the bands out
+/// of the samples read by looking each one up, not by searching every band
+/// for it.
+#[test]
+fn every_band_of_an_image_with_alpha_is_read_in_proportion() {
+    // Planar, so each sample's byte is a strip of its own in the data area.
+    let file_of = |samples: u64| {
+        let mut entries = planar_entries(samples, 8);
+        entries.push(e(338, SHORT, &[2]));
+        build(CLASSIC_LE, &[entries]).bytes
+    };
+    let read = |bytes: &[u8]| {
+        let arrays = GeoTiffArrays::open(bytes.to_vec()).expect("opens");
+        let bands = arrays.group().dimensions[0].length;
+        arrays
+            .read_region(BAND_DATA, &[0..bands, 0..1, 0..1])
+            .expect("reads")
+            .len()
+    };
+    let (small, big) = (file_of(4096), file_of(32_768));
+    assert_eq!(read(&small), 4095);
+    assert_eq!(read(&big), 32_767);
+    let (small, big) = alternating(9, 36, || read(&small), || read(&big));
+    assert_scales_linearly("bands of an image with alpha", 8, small, big);
+}
+
 /// A planar image of `samples` samples of `bits` bits, a strip for each.
 fn planar(samples: u64, bits: u64) -> Vec<u8> {
+    build(CLASSIC_LE, &[planar_entries(samples, bits)]).bytes
+}
+
+/// The entries of [`planar`]'s image.
+fn planar_entries(samples: u64, bits: u64) -> Vec<E> {
     let start = data(false);
     let n = samples as usize;
-    let entries = vec![
+    vec![
         e(256, LONG, &[1]),
         e(257, LONG, &[1]),
         e(258, SHORT, &[bits]),
@@ -87,8 +119,7 @@ fn planar(samples: u64, bits: u64) -> Vec<u8> {
         e(277, SHORT, &[samples]),
         e(279, LONG, &vec![1; n]),
         e(284, SHORT, &[2]),
-    ];
-    build(CLASSIC_LE, &[entries]).bytes
+    ]
 }
 
 /// A planar image of `samples` one-byte samples has a strip per sample, and

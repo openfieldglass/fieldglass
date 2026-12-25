@@ -314,9 +314,9 @@ pub enum Action {
     /// outside the root element (skipped). In `GDAL_NODATA` on an integer
     /// band: a value with a fraction, which masks both the value rounded and
     /// the value truncated. In `BitsPerSample` or `SampleFormat`: a count
-    /// other than 1 or `SamplesPerPixel`, read as libtiff reads it, with the
-    /// values past the last sample ignored, or a short list whose values
-    /// agree giving the rest its value.
+    /// other than 1 or `SamplesPerPixel`, repaired: the values past the last
+    /// sample are ignored, and a short list whose values agree gives the rest
+    /// its value.
     TagRepaired,
     /// The IFD's entries are not in ascending order by tag, or its GeoKeys
     /// are not in ascending order by key. They are read as written, as
@@ -439,8 +439,8 @@ pub(crate) static IFD_CHAIN: Rule = Rule::new(
 /// of values or a value out of range, or a block outside the file.
 /// [`Action::TagIgnored`] where the image can be read without the tag,
 /// [`Action::TagRepaired`] for a `BitsPerSample` or `SampleFormat` count
-/// libtiff reads past (#2470), else the refusal of the first IFD or
-/// [`Action::ChainEnded`] at a later one (#2391).
+/// that is neither 1 nor one per sample (#2470), else the refusal of the
+/// first IFD or [`Action::ChainEnded`] at a later one (#2391).
 pub(crate) static REQUIRED_FIELDS: Rule = Rule::new(
     "tiff.ifd.required-fields",
     "An IFD holds every tag its image needs, each tag it reads has the number \

@@ -401,7 +401,7 @@ impl Plan {
         // alone. Damage is checked before any refusal of valid content, so a
         // palette image with a bad sample format reads as damaged (#1061).
         //
-        // Each sample's value is read as libtiff reads it
+        // Each sample's value is read with the crate's repair
         // ([`Ifd::sample_type`]), so a value past the last sample is ignored.
         // A tag with no values at all, or with fewer values than samples
         // that differ, or a sample of no bits, says nothing about the pixels

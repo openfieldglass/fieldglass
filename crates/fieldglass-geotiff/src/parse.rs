@@ -1402,7 +1402,7 @@ fn build_ifd<S: ByteSource + ?Sized>(
     };
 
     // `BitsPerSample` and `SampleFormat` hold one value per sample, or one
-    // for all. Any other count is read as libtiff reads it, and the repair
+    // for all. Any other count is repaired, and the repair
     // is said: values past the last sample are ignored, and a short list
     // whose values agree gives the rest its value. A short list whose values
     // differ names no value for the rest; decoding refuses it.

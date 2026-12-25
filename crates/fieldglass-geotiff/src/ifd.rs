@@ -590,9 +590,10 @@ impl Ifd {
     /// format).
     ///
     /// Each of the `SamplesPerPixel` samples takes its own `BitsPerSample`
-    /// and `SampleFormat` value, as libtiff reads them: a tag of fewer values
-    /// gives the missing samples its first value, and values past the last
-    /// sample are ignored. An empty tag gives `None`.
+    /// and `SampleFormat` value, read with Fieldglass's repair (see
+    /// `sample_types`): a tag of fewer values that agree gives the missing
+    /// samples its first value, and values past the last sample are ignored.
+    /// An empty tag gives `None`.
     #[must_use]
     pub fn sample_type(&self) -> Option<SampleType> {
         let samples = usize::from(self.samples_per_pixel);
@@ -727,12 +728,14 @@ impl Ifd {
     /// the order they first appear, or `None` when either tag is empty.
     ///
     /// The samples are the `SamplesPerPixel` ones, each taking its own value
-    /// of each tag. TIFF 6.0 says each tag has one value per sample; this is
-    /// libtiff's leniency (`tif_dirread.c:6952`, the `BitsPerSample` and
-    /// `SampleFormat` case of `TIFFReadDirectory`, and
-    /// `TIFFReadDirEntryPersampleShort` at `tif_dirread.c:4596`): a tag of fewer values gives the
-    /// missing samples its first value, and values past the last sample are
-    /// ignored. [`sample_type`](Self::sample_type) reads them the same way.
+    /// of each tag. TIFF 6.0 says each tag has one value per sample. Any
+    /// other count is read with a repair of Fieldglass's own, which is listed
+    /// as one: a tag of fewer values that agree gives the missing samples its
+    /// first value, and values past the last sample are ignored. libtiff
+    /// 4.7.1 is stricter (`TIFFReadDirEntryPersampleShort`): it takes a
+    /// single value for every sample, and refuses the IFD for a count below
+    /// `SamplesPerPixel` or for values that differ.
+    /// [`sample_type`](Self::sample_type) reads them the same way.
     ///
     /// Only the samples a tag holds a value for are paired: every later one
     /// takes both tags' first values, which are the first sample's pair, so
@@ -785,8 +788,8 @@ impl Ifd {
     }
 }
 
-/// The values a per-sample tag gives its `samples` samples, libtiff's way
-/// (see [`Ifd::sample_types`]): its first `samples` values, one for each
+/// The values a per-sample tag gives its `samples` samples, read as
+/// [`Ifd::sample_types`] reads them: its first `samples` values, one for each
 /// sample in order, where a sample past the last value takes the first.
 /// `None` when the tag can't be read so ([`per_sample_fault`]).
 ///
