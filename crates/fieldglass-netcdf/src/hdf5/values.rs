@@ -31,7 +31,7 @@ use super::object_header::{self, read_usize_le};
 use super::shared::{self, SharedReads};
 use super::source::{Cursor, Fields, FileCursor, check_btree_v1_level, read_at, within_file};
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
-use crate::classic::NcType;
+use crate::classic::{Masked, NcType};
 use fieldglass_core::error::counted;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -127,13 +127,15 @@ pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
         // Through the decode a read makes, which keeps the element readers
         // to one caller each: at `opt-level = "z"`, the wasm build's, a
         // second caller keeps them out of the per-element loop (#2433).
-        Some(bytes) if bytes.len() == elem => decode_raw(&prepared.datatype, bytes, elem, 1, &[])
-            .ok()
-            .and_then(|values| values.first().copied().flatten()),
+        Some(bytes) if bytes.len() == elem => {
+            decode_raw(&prepared.datatype, bytes, elem, 1, Masked::NONE)
+                .ok()
+                .and_then(|values| values.first().copied().flatten())
+        }
         _ => prepared.datatype.nc_type.default_fill(),
     };
     let fills = masked_values(source, object_header_address, probe, &prepared.datatype)?;
-    let fill = fill.filter(|v| !fills.contains(v));
+    let fill = fill.filter(|&v| !fills.contains(v));
     // The part of the region the dataset holds starts where the region does,
     // or is empty.
     let inner: Vec<Range<u64>> = region
@@ -615,7 +617,7 @@ fn read_prepared<S: ByteSource + ?Sized>(
         probe,
     )?;
 
-    decode_raw(&datatype, &raw, elem, total, &fills)
+    decode_raw(&datatype, &raw, elem, total, fills)
 }
 
 /// Decode `total` elements of `elem` bytes of `datatype` from `raw`, masking
@@ -625,7 +627,7 @@ fn decode_raw(
     raw: &[u8],
     elem: usize,
     total: usize,
-    fills: &[f64],
+    fills: Masked,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     // Walk `raw` by the element width rather than indexing `off..off + elem`:
     // the stride and the bound are then the same value, so an assembly that
@@ -648,7 +650,7 @@ fn decode_elements(
     raw: &[u8],
     elem: usize,
     total: usize,
-    fills: &[f64],
+    fills: Masked,
     read: impl Fn(&[u8]) -> Option<f64>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     let mut out = Vec::with_capacity(total);
@@ -660,7 +662,7 @@ fn decode_elements(
         for chunk in block.chunks_exact(elem) {
             let v = read(chunk)
                 .ok_or_else(|| FieldglassError::Parse("dataset element decode failed".into()))?;
-            out.push(if fills.contains(&v) { None } else { Some(v) });
+            out.push(if fills.contains(v) { None } else { Some(v) });
         }
     }
     if out.len() != total {
@@ -2288,7 +2290,7 @@ fn masked_values<S: ByteSource + ?Sized>(
     object_header_address: u64,
     probe: &Hdf5Probe,
     datatype: &Datatype,
-) -> Result<Vec<f64>, FieldglassError> {
+) -> Result<Masked, FieldglassError> {
     let attrs = attribute::list_numeric_attributes(source, object_header_address, probe)?;
     // Use the typed first element, not the rendered display string: the display
     // text is rounded to a few decimals, so reparsing it would not bit-match the
@@ -2299,17 +2301,10 @@ fn masked_values<S: ByteSource + ?Sized>(
             .find(|a| a.name == name)
             .and_then(|a| a.first_value())
     };
-    let fill = declared("_FillValue");
-    let default = if fill.is_none() {
-        datatype.nc_type.assumed_missing()
-    } else {
-        None
-    };
-    Ok(fill
-        .into_iter()
-        .chain(declared("missing_value"))
-        .chain(default)
-        .collect())
+    Ok(Masked::new(
+        declared("_FillValue").or_else(|| datatype.nc_type.assumed_missing()),
+        declared("missing_value"),
+    ))
 }
 
 #[cfg(test)]

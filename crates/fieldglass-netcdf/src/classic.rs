@@ -374,16 +374,47 @@ impl ClassicVariable {
             .collect()
     }
 
-    /// Every value value decode masks to `None`:
-    /// [`missing_sentinels`](Self::missing_sentinels), and, when the variable
-    /// has no [`fill_value`](Self::fill_value), the default fill
-    /// [`NcType::assumed_missing`] gives its type (#2496).
-    pub(crate) fn masked_values(&self) -> Vec<f64> {
-        let mut values = self.missing_sentinels();
-        if self.fill_value().is_none() {
-            values.extend(self.nc_type.assumed_missing());
-        }
-        values
+    /// Every value value decode masks to `None`: the first `_FillValue`, or,
+    /// with none, the default fill [`NcType::assumed_missing`] gives its type
+    /// (#2496); and the first `missing_value`.
+    pub(crate) fn masked_values(&self) -> Masked {
+        let first = |name: &str| {
+            self.attributes
+                .iter()
+                .find(|a| a.name == name)
+                .and_then(ClassicAttribute::first_value)
+        };
+        Masked::new(
+            first("_FillValue").or_else(|| self.nc_type.assumed_missing()),
+            first("missing_value"),
+        )
+    }
+}
+
+/// The values a value decode masks to `None`: at most two, a fill (the
+/// `_FillValue`, or the type's default fill in its place) and a
+/// `missing_value` (#2496).
+///
+/// Two slots compared without a branch, an absent one held as `NaN`, which
+/// equals nothing, so the per-element test is the same two comparisons
+/// whatever a variable declares, and building it allocates nothing. A `NaN`
+/// sentinel masks nothing, as before: no `NaN` equals another.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Masked([f64; 2]);
+
+impl Masked {
+    /// Nothing masked.
+    pub(crate) const NONE: Self = Self([f64::NAN; 2]);
+
+    /// A fill and a `missing_value`, either absent.
+    pub(crate) fn new(fill: Option<f64>, missing: Option<f64>) -> Self {
+        Self([fill.unwrap_or(f64::NAN), missing.unwrap_or(f64::NAN)])
+    }
+
+    /// Whether `value` is masked.
+    #[inline(always)]
+    pub(crate) fn contains(self, value: f64) -> bool {
+        (value == self.0[0]) | (value == self.0[1])
     }
 }
 
@@ -994,7 +1025,7 @@ pub(crate) fn decode_variable_raw_from<S: ByteSource>(
         // gets `FieldglassError::ShortRead` so a host can retry rather than
         // report a corrupt file (#707).
         let bytes = read_exact(source, *range)?;
-        decode_slab(&bytes, var.nc_type, &fills, &mut out);
+        decode_slab(&bytes, var.nc_type, fills, &mut out);
     }
     // The last slab stops short when canceled, rather than refuse a count.
     fieldglass_core::cancel::check()?;
@@ -1291,7 +1322,7 @@ pub(crate) fn decode_region_raw_from<S: ByteSource>(
         fieldglass_core::cancel::check()?;
         // `read_exact` for the reason the whole-variable decode gives (#707).
         let bytes = read_exact(source, *range)?;
-        decode_slab(&bytes, var.nc_type, &fills, &mut out);
+        decode_slab(&bytes, var.nc_type, fills, &mut out);
     }
     // The last slab stops short when canceled, rather than refuse a count.
     fieldglass_core::cancel::check()?;
@@ -1556,7 +1587,7 @@ fn record_size(header: &ClassicHeader) -> Result<u64, FieldglassError> {
 /// The type is matched once per slab, and each type runs its own loop: a
 /// match per element costs every type about 9%, which the compiler stops
 /// hoisting for itself as `NcType` grows (#2064).
-fn decode_slab(bytes: &[u8], nc_type: NcType, fills: &[f64], out: &mut Vec<Option<f64>>) {
+fn decode_slab(bytes: &[u8], nc_type: NcType, fills: Masked, out: &mut Vec<Option<f64>>) {
     match nc_type {
         NcType::Byte => slab::<1>(bytes, fills, out, |b| f64::from(b[0] as i8)),
         // `Char` is defensive: value decode rejects it before reaching here.
@@ -1577,7 +1608,7 @@ fn decode_slab(bytes: &[u8], nc_type: NcType, fills: &[f64], out: &mut Vec<Optio
 #[inline(always)]
 fn slab<const N: usize>(
     bytes: &[u8],
-    fills: &[f64],
+    fills: Masked,
     out: &mut Vec<Option<f64>>,
     read: impl Fn([u8; N]) -> f64,
 ) {
@@ -1596,7 +1627,7 @@ fn slab<const N: usize>(
             // `f64` domain, so for `int64` / `uint64` sentinels two values past
             // 2^53 apart can collide — the same precision limit the rest of this
             // pipeline carries.
-            out.push(if fills.contains(&v) { None } else { Some(v) });
+            out.push(if fills.contains(v) { None } else { Some(v) });
         }
     }
 }
@@ -2314,7 +2345,7 @@ mod tests {
         assert_eq!(render_numeric_values(&raw, NcType::Int), "1");
 
         let mut out = Vec::new();
-        decode_slab(&raw, NcType::Int, &[], &mut out);
+        decode_slab(&raw, NcType::Int, Masked::NONE, &mut out);
         assert_eq!(out, vec![Some(1.0)]);
     }
 
@@ -2353,18 +2384,19 @@ mod tests {
         ] {
             let w = nc_type.element_size();
             let present = decode_element_f64(&bytes[w..], nc_type).unwrap();
-            for fills in [vec![present], vec![f64::NAN], vec![0.123_456_789]] {
+            for fill in [present, f64::NAN, 0.123_456_789] {
+                let fills = Masked::new(Some(fill), None);
                 for len in [0, 1, w - 1, w, w + 1, bytes.len()] {
                     let slab = &bytes[..len];
                     let mut got = Vec::new();
-                    decode_slab(slab, nc_type, &fills, &mut got);
+                    decode_slab(slab, nc_type, fills, &mut got);
                     let want: Vec<f64> = slab
                         .chunks_exact(w)
                         .filter_map(|c| decode_element_f64(c, nc_type))
                         .collect();
                     assert_eq!(got.len(), want.len(), "{nc_type:?} {len}");
                     for (i, (got, want)) in got.iter().zip(&want).enumerate() {
-                        if fills.contains(want) {
+                        if fills.contains(*want) {
                             assert_eq!(*got, None, "{nc_type:?} {len} [{i}]");
                         } else {
                             let got = got.unwrap_or_else(|| panic!("{nc_type:?} {len} [{i}]"));
