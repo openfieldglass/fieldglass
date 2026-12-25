@@ -3579,7 +3579,11 @@ export interface MessageInfo {
    * `"500 – 1000"` for 50 to 100 kPa. Such a level coded missing
    * reads as `level` does, as its level type, here
    * `display_level_type` (#2364). Every
-   * other level is `level` unchanged. `None` exactly when `level` is.
+   * other GRIB1 level is `level` with the trailing zeros of each value
+   * dropped, so `"2"` for a 2 PVU surface (type 117) where `level` is
+   * `"2.000"`, and `"0.95 – 1"` for a sigma layer (108) where it is
+   * `"0.95 – 1.00"` (#2475). Every other level is `level` unchanged.
+   * `None` exactly when `level` is.
    *
    * Added in 0.7.0, after `MessageInfo` shipped, and a host passes a
    * `MessageInfo` back to `verifyMessage`: so the key may be absent on
@@ -6385,9 +6389,20 @@ export interface VectorMismatch {
    * as the ground, is one level whatever value it states. A level
    * whose type states its unit reads as the value and that unit, such
    * as `850 hPa`, `10 m above ground`, `0–0.1 m below ground`, `320 K
-   * isentropic` and `2 PVU` (#2427), and any other as
-   * `MessageInfo::level` and `MessageInfo::level_type` word it.
-   * A pressure reads in hectopascals. `None` when either
+   * isentropic` and `2 PVU` (#2427), or with the value in a sentence,
+   * such as `Lowest level where cloud cover exceeds 50%`. That is
+   * every GRIB1 type that Code Table 3 gives a unit, and every GRIB2
+   * type that Code Table 4.5 gives one but 172 (#2475). Any other
+   * level reads as `MessageInfo::display_level` and
+   * `MessageInfo::display_level_type` word it. A pressure reads in
+   * hectopascals. When two levels of different types read alike,
+   * such as a GRIB1 isobaric level at 500 hPa and an isobaric
+   * surface at 50000 Pa, each names its level type after it:
+   * `500 hPa, isobaric level` and `500 hPa, isobaric surface`. When
+   * the two types share a name too, as NCEP's isobaric level in
+   * pascals (type 126) shares the one in hectopascals (100), each
+   * also gives its type's code: `500 hPa, isobaric level (type 100)`.
+   * `None` when either
    * message states no level to compare: a surface coded missing, or a
    * value coded missing on a surface that takes one. For NetCDF and
    * Zarr, a

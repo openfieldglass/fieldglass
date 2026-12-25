@@ -563,7 +563,8 @@ fn grib1_at(kind: u8, value: u16) -> Vec<u8> {
 
 /// A GRIB1 level stated in pascals or kilopascals reads in hectopascals in
 /// the note too (#2354): an isobaric surface in Pa (210) and a layer between
-/// two isobaric levels in kPa (101).
+/// two isobaric levels in kPa (101), which names both surfaces as a GRIB2
+/// isobaric layer does (#2475).
 #[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_level_in_pascals_is_named_in_hectopascals() {
@@ -580,13 +581,7 @@ fn a_grib1_level_in_pascals_is_named_in_hectopascals() {
     assert_eq!(mismatch(&s, 0, 1), (pair("0.5 hPa", "0.07 hPa"), None));
     assert_eq!(
         mismatch(&s, 2, 3),
-        (
-            pair(
-                "500 – 1000 (hPa) Layer between two isobaric levels",
-                "700 – 1000 (hPa) Layer between two isobaric levels"
-            ),
-            None
-        )
+        (pair("500 hPa to 1000 hPa", "700 hPa to 1000 hPa"), None)
     );
 }
 
@@ -637,4 +632,85 @@ fn a_grib1_level_coded_missing_is_not_compared() {
     // One short of all ones is a level, and is compared.
     let s = Session::open([grib1_at(100, 850), grib1_at(100, 0xFFFE)].concat()).expect("opens");
     assert_eq!(mismatch(&s, 0, 1), (pair(P850, "65534 hPa"), None));
+}
+
+/// Two levels of different types whose labels read the same name their
+/// level types after them, first letter lowercased, so the note still says
+/// what differs (#2475): a
+/// GRIB1 isobaric level at 500 hPa and an isobaric surface at 50000 Pa, a
+/// layer between two isobaric levels (101) and one in mixed (141) or high
+/// precision (121) from 900 to 1000 hPa, and a sigma layer in hundredths
+/// (108) and in high precision (128) over the same values.
+#[cfg(feature = "grib1")]
+#[test]
+fn two_level_types_that_read_alike_are_told_apart() {
+    let s = Session::open(
+        [
+            grib1_at(100, 500),
+            grib1_at(210, 50_000),
+            // 90 to 100 kPa; 90 kPa above 1100 hPa minus 100; 1100 hPa
+            // minus 200 and minus 100: each 900 to 1000 hPa.
+            grib1_at(101, (90 << 8) | 100),
+            grib1_at(141, (90 << 8) | 100),
+            grib1_at(121, (200 << 8) | 100),
+            grib1_at(108, (95 << 8) | 100),
+            grib1_at(128, (150 << 8) | 100),
+            grib1_at(100, 850),
+        ]
+        .concat(),
+    )
+    .expect("opens");
+    let cases = [
+        (0, 1, "500 hPa, isobaric level", "500 hPa, isobaric surface"),
+        (
+            2,
+            3,
+            "900 hPa to 1000 hPa, layer between two isobaric levels",
+            "900 hPa to 1000 hPa, layer between two isobaric surfaces (mixed precision)",
+        ),
+        (
+            4,
+            3,
+            "900 hPa to 1000 hPa, layer between two isobaric surfaces (high precision)",
+            "900 hPa to 1000 hPa, layer between two isobaric surfaces (mixed precision)",
+        ),
+        (
+            5,
+            6,
+            "0.95–1 σ, layer between two sigma levels",
+            "0.95–1 σ, layer between two sigma levels (high precision)",
+        ),
+        // Labels that already differ are left as they are.
+        (0, 7, "500 hPa", P850),
+    ];
+    for (u, v, lu, lv) in cases {
+        assert_eq!(mismatch(&s, u, v), (pair(lu, lv), None), "{u} {v}");
+    }
+}
+
+/// Where two level types that read alike share a name too, each gives its
+/// code (#2475): at NCEP an isobaric level in pascals (126) is named as one
+/// in hectopascals (100) is.
+#[cfg(feature = "grib1")]
+#[test]
+fn two_level_types_that_share_a_name_give_their_codes() {
+    // WMO table 2 and its parameter 33 (u), at NCEP.
+    let ncep = |kind: u8, value: u16| {
+        let mut msg = grib1_at(kind, value);
+        msg[8 + 3] = 2;
+        msg[8 + 4] = 7;
+        msg[8 + 8] = 33;
+        msg
+    };
+    let s = Session::open([ncep(100, 500), ncep(126, 50_000)].concat()).expect("opens");
+    assert_eq!(
+        mismatch(&s, 0, 1),
+        (
+            pair(
+                "500 hPa, isobaric level (type 100)",
+                "500 hPa, isobaric level (type 126)"
+            ),
+            None
+        )
+    );
 }

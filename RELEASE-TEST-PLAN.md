@@ -2354,7 +2354,7 @@ reference). `grib_ls -p numberOfGridInReference ~/edges.grib2` reads 3.
 
 ---
 
-## 43. The grouped list reads as the owner judged it (#2309, #2422, #2427)
+## 43. The grouped list reads as the owner judged it (#2309, #2422, #2427, #2475)
 
 `extension/src/test/suite/grib-groups.test.ts` holds the row names, the
 Details' message number, the absent hint line, the disabled exports and the
@@ -2374,6 +2374,14 @@ GFS soil-layer group's row, slider and heading in the real editor. No
 committed sample holds a soil, isentropic or PV level, so there is no file
 to check them on by eye; what no test judges is whether the wording reads
 well, which the owner judges from the PR's before and after table.
+
+For #2475, `message_groups.rs` holds the rest of the compact labels (GRIB2
+cloud bases and tops, mixed layer depth, radius from the Sun and the ocean
+difference levels; GRIB1 isobaric, height and sigma layers, sigma levels,
+cm heights and NCEP's ocean levels), the 172 fallback, and GRIB1
+`displayLevel` without trailing zeros (`2`, not `2.000`). No committed
+sample holds any of these levels, so the owner judges the wording from the
+PR's before and after table.
 
 **`F: crates/fieldglass/tests/fixtures/gfs_1p00_groups.grib2`**, 37 GFS
 messages: RH from 1 hPa up to 0.04 hPa over four forecasts and two runs,
@@ -2709,6 +2717,12 @@ it.
   `both_readers_ignore_a_node_renamed_below_an_array` and
   `both_readers_read_a_root_stored_under_a_slash`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) cover it.
+- **#2467, a v3 consolidated path with a second leading `/`.** No sample or
+  writer has one. `both_readers_repair_a_second_leading_slash_in_a_v3_path`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) and
+  `a_v3_leading_slash_is_no_repair` and
+  `a_second_leading_slash_in_a_v3_path_is_a_repair`
+  (`crates/fieldglass-zarr/src/store.rs`) cover it.
 - **#2419, consolidated metadata held in about its own size.** Rust API
   only, and nothing a reader sees changes: the same arrays and findings come
   back, sooner and holding less. `the_consolidated_documents_are_held_in_about_their_size`

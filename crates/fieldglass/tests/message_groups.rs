@@ -1708,10 +1708,7 @@ fn a_grib1_group_in_pascals_or_kilopascals_reads_in_hectopascals() {
     );
     assert_eq!(
         labels(group, GroupDimensionKind::Level),
-        [
-            "700 – 1000 (hPa) Layer between two isobaric levels",
-            "500 – 1000 (hPa) Layer between two isobaric levels"
-        ]
+        ["700 hPa to 1000 hPa", "500 hPa to 1000 hPa"]
     );
     assert_eq!(
         numbers(group, GroupDimensionKind::Level),
@@ -2045,16 +2042,13 @@ fn grib1_pressure_layers_run_from_the_highest_pressure() {
         assert_partition(&groups, layers.len() as u32);
         assert_eq!(groups.len(), 1, "{kind}: {groups:?}");
         let group = &groups[0];
-        let suffix = format!(
-            " {}",
-            group.display_level_type.as_deref().expect("a level type")
-        );
+        // Each layer reads `<top> hPa to <bottom> hPa` (#2475).
         let names: Vec<String> = labels(group, GroupDimensionKind::Level)
             .iter()
             .map(|n| {
-                n.strip_suffix(&suffix)
+                n.strip_suffix(" hPa")
                     .expect("a layer's label")
-                    .to_string()
+                    .replace(" hPa to ", " – ")
             })
             .collect();
         // Each cell sits at its own message's level.
@@ -2111,15 +2105,16 @@ fn a_grib1_layer_counted_down_runs_from_the_lowest_value() {
         labels(&groups[0], GroupDimensionKind::Level),
         ["300–375 K isentropic", "375–425 K isentropic"]
     );
-    let groups = grouped(file(&[at(128, 100, 50), at(128, 200, 100)]));
+    // σ 0.9 to 1 and 0.85 to 0.9: the raw octets would put 0.9 to 1
+    // first.
+    let groups = grouped(file(&[at(128, 200, 100), at(128, 250, 200)]));
     assert_eq!(groups.len(), 1, "{groups:?}");
     let names = labels(&groups[0], GroupDimensionKind::Level);
-    assert!(names[0].starts_with("0.900 – 1.000"), "{names:?}");
-    assert!(names[1].starts_with("1.000 – 1.050"), "{names:?}");
+    assert_eq!(names, ["0.85–0.9 σ", "0.9–1 σ"]);
     // A layer counted up runs the same way it did: 106 in hm.
     let groups = grouped(file(&[at(106, 30, 0), at(106, 10, 0)]));
     let names = labels(&groups[0], GroupDimensionKind::Level);
-    assert!(names[0].starts_with("10 – 0"), "{names:?}");
+    assert_eq!(names[0], "10 hm above ground to 0 hm above ground");
 }
 
 /// A GRIB1 level's `GroupValue.number` is its value as its label reads it,
@@ -2159,8 +2154,9 @@ fn a_grib1_level_number_is_its_value_as_its_label_reads_it() {
             let labels = labels(group, GroupDimensionKind::Level);
             let numbers = numbers(group, GroupDimensionKind::Level);
             assert_eq!(labels.len(), 3, "{centre} {kind}: {labels:?}");
-            // A pressure-difference layer (116) has no spaces at its dash.
-            let layer = labels[0].contains('–');
+            // A pressure-difference layer (116) has no spaces at its dash,
+            // and an isobaric or height layer names both surfaces (#2475).
+            let layer = labels[0].contains('–') || labels[0].contains(" to ");
             if layer {
                 layers += 1;
             } else {
@@ -2311,9 +2307,13 @@ fn a_grib1_pressure_difference_from_the_ground_reads_compactly() {
 /// isothermal level (20) `263 K isotherm`; a depth below the sea or a water
 /// surface (160, 161) as a soil depth reads. A mixed-layer parcel's
 /// departure level (18) and a level at a threshold (13, 19, 21 to 25) put
-/// the value in the sentence. A type with no compact form keeps the value
-/// then the table's name, and a surface that names a place (14 to 17, the
-/// level of free convection and the like) keeps its name.
+/// the value in the sentence. A cloud base or top (11, 12, 26, 27), a mixed
+/// layer depth (117) and a radius from the Sun (30) read in meters, and an
+/// ocean level at a difference from the near-surface value (169 to 171)
+/// puts it in the sentence (#2475). A type with no compact form, 172 among
+/// them, keeps the value then the table's name, and a surface that names a
+/// place (14 to 17, the level of free convection and the like) keeps its
+/// name.
 #[test]
 fn a_level_whose_name_ends_in_a_unit_reads_compactly() {
     let messages = split(GFS);
@@ -2423,9 +2423,63 @@ fn a_level_whose_name_ends_in_a_unit_reads_compactly() {
             Some((102, 0, 1_000)),
             "0 m above sea level to 1000 m above sea level",
         ),
+        // A cloud base or top, a mixed layer depth and a radius from the
+        // Sun, each in meters (#2475).
+        ((11, 0, 1_500), None, "1500 m cumulonimbus base"),
+        ((12, 0, 9_000), None, "9000 m cumulonimbus top"),
+        ((26, 0, 500), None, "500 m convective cloud layer base"),
+        ((27, 1, 25), None, "2.5 m convective cloud layer top"),
+        ((117, 0, 50), None, "50 m mixed layer depth"),
+        (
+            (30, 0, 700_000_000),
+            None,
+            "700000000 m from the center of the Sun",
+        ),
+        // A layer from a cloud's base to its top names both.
+        (
+            (11, 0, 1_500),
+            Some((12, 0, 9_000)),
+            "1500 m cumulonimbus base to 9000 m cumulonimbus top",
+        ),
+        // Two of one of these types are not one range.
+        (
+            (26, 0, 500),
+            Some((26, 0, 800)),
+            "500 m convective cloud layer base to 800 m convective cloud layer base",
+        ),
+        (
+            (117, 0, 10),
+            Some((117, 0, 50)),
+            "10 m mixed layer depth to 50 m mixed layer depth",
+        ),
+        // An ocean level at a difference from the near-surface value.
+        (
+            (169, 2, 3),
+            None,
+            "Ocean level where water density (sigma-theta) differs from near-surface by 0.03 kg m-3",
+        ),
+        (
+            (170, 1, 2),
+            None,
+            "Ocean level where water potential temperature differs from near-surface by 0.2 K",
+        ),
+        (
+            (171, 4, 1),
+            None,
+            "Ocean level where vertical eddy diffusivity differs from near-surface by 0.0001 m2 s-1",
+        ),
         // The fallback: a type with no compact form, its value then its name.
-        ((117, 0, 50), None, "50 Mixed layer depth (m)"),
-        ((26, 0, 500), None, "500 Convective cloud layer base (m)"),
+        // Code Table 4.5 states 172, a density difference, in m.
+        (
+            (172, 2, 3),
+            None,
+            "0.03 Ocean level defined by water density (rho) difference from near-surface to level (m)",
+        ),
+        ((105, 0, 30), None, "30 Hybrid level"),
+        // A sigma level, whose unit Table 4.5 gives as the "sigma" value,
+        // reads in σ as GRIB1's 107 does, and a layer of two as one range.
+        ((104, 3, 995), None, "0.995 σ"),
+        ((104, 2, 95), Some((104, 0, 1)), "0.95–1 σ"),
     ];
     for &(first, second, want) in cases {
         assert_eq!(level(at(first, second)), want, "{first:?} {second:?}");
@@ -2467,6 +2521,56 @@ fn a_level_whose_name_ends_in_a_unit_reads_compactly() {
         [Some(-2.0), Some(1.5), Some(2.0)]
     );
 
+    // A group of the newly compact types states its level in the label's
+    // unit, meters, in `display_level` and the numbers too (#2475).
+    for (kind, words, name) in [
+        (11, "m cumulonimbus base", "Cumulonimbus (CB) base (m)"),
+        (12, "m cumulonimbus top", "Cumulonimbus (CB) top (m)"),
+        (
+            26,
+            "m convective cloud layer base",
+            "Convective cloud layer base (m)",
+        ),
+        (
+            27,
+            "m convective cloud layer top",
+            "Convective cloud layer top (m)",
+        ),
+        (
+            30,
+            "m from the center of the Sun",
+            "Specified radius from the centre of the Sun (m)",
+        ),
+        (117, "m mixed layer depth", "Mixed layer depth (m)"),
+    ] {
+        let heights: Vec<Vec<u8>> = [(1, 25), (0, 500)]
+            .iter()
+            .map(|&(scale, value)| at((kind, scale, value), None))
+            .collect();
+        // Two of one of these types are not one range.
+        assert_eq!(
+            level(at((kind, 0, 1), Some((kind, 0, 2)))),
+            format!("1 {words} to 2 {words}"),
+            "{kind}"
+        );
+        let session = Session::open(file(&heights)).expect("the file opens");
+        let info = session.message(0).expect("message 0");
+        assert_eq!(info.display_level.as_deref(), Some("2.5"), "{kind}");
+        assert_eq!(info.display_level_type.as_deref(), Some(name), "{kind}");
+        let groups = session.message_groups().expect("groups");
+        assert_eq!(groups.len(), 1, "{kind}: {groups:?}");
+        assert_eq!(
+            labels(&groups[0], GroupDimensionKind::Level),
+            [format!("2.5 {words}"), format!("500 {words}")],
+            "{kind}"
+        );
+        assert_eq!(
+            numbers(&groups[0], GroupDimensionKind::Level),
+            [Some(2.5), Some(500.0)],
+            "{kind}"
+        );
+    }
+
     // A group of four soil layers names its level type, and each value its
     // layer, from the top down.
     let soil: Vec<Vec<u8>> = [
@@ -2505,7 +2609,12 @@ fn a_level_whose_name_ends_in_a_unit_reads_compactly() {
 /// (113, and 114, a layer counted down from 475 K), a potential vorticity
 /// surface (117, in 10⁻⁹ K m² kg⁻¹ s⁻¹, so thousandths of a PVU), an
 /// isothermal level (20, in hundredths of a kelvin) and a depth below sea
-/// level (160). A value coded missing still reads as the level type.
+/// level (160). So do the rest of the types Code Table 3 gives a unit
+/// (#2475): isobaric layers (101, 121, 141) and height layers (104, 106, in
+/// hm) name both surfaces, a sigma level (107) reads in σ and a sigma layer
+/// (108, 128) as one range, a height in cm (125), and NCEP's ocean isotherm
+/// (235) and depth layer (236). A value coded missing still reads as the
+/// level type.
 #[test]
 fn a_grib1_level_with_a_unit_reads_compactly() {
     let label = |kind: u64, value: u64| {
@@ -2529,6 +2638,25 @@ fn a_grib1_level_with_a_unit_reads_compactly() {
         (20, 26_300, "263 K isotherm"),
         (20, 26_310, "263.1 K isotherm"),
         (160, 10, "10 m below sea level"),
+        // The rest of the types Code Table 3 states a unit for (#2475).
+        // 50 to 100 kPa, which reads in hPa.
+        (101, (50 << 8) | 100, "500 hPa to 1000 hPa"),
+        // 1100 hPa minus each octet.
+        (121, (100 << 8) | 50, "1000 hPa to 1050 hPa"),
+        // The top in kPa, the bottom 1100 hPa minus its octet.
+        (141, (50 << 8) | 100, "500 hPa to 1000 hPa"),
+        (
+            104,
+            (10 << 8) | 20,
+            "10 hm above sea level to 20 hm above sea level",
+        ),
+        (106, (1 << 8) | 3, "1 hm above ground to 3 hm above ground"),
+        (107, 9_950, "0.995 σ"),
+        (107, 10_000, "1 σ"),
+        (108, (95 << 8) | 100, "0.95–1 σ"),
+        // 1.1 minus each octet in thousandths: σ 0.9 to 1.
+        (128, (200 << 8) | 100, "0.9–1 σ"),
+        (125, 150, "150 cm above ground"),
     ] {
         assert_eq!(label(kind, value), want, "{kind} {value:#x}");
     }
@@ -2538,8 +2666,117 @@ fn a_grib1_level_with_a_unit_reads_compactly() {
         (117, "(PVU) Potential vorticity surface"),
         (20, "(K) Isothermal level"),
         (160, "(m) Depth below sea level"),
+        (101, "(hPa) Layer between two isobaric levels"),
+        (104, "(hm) Layer between two altitudes above MSL"),
+        (106, "(hm) Layer between two heights above ground"),
+        (107, "(σ) Sigma level"),
+        (108, "(σ) Layer between two sigma levels"),
+        (
+            121,
+            "(hPa) Layer between two isobaric surfaces (high precision)",
+        ),
+        (125, "(cm) Specified height above ground (high precision)"),
+        (128, "(σ) Layer between two sigma levels (high precision)"),
+        (
+            141,
+            "(hPa) Layer between two isobaric surfaces (mixed precision)",
+        ),
     ] {
         let missing = label(kind, 0xFFFF);
         assert!(missing.starts_with(name), "{kind}: {missing}");
     }
+
+    // NCEP's local ocean isotherm (235, in tenths of a degree Celsius) and
+    // layer below the ocean surface (236, in dam). Another center does not
+    // define either, so there they keep the code.
+    let at = |centre: u64, kind: u64, value: u64| {
+        let groups = grouped(grib1_level(NCEP_MEMBERS, centre, kind, value));
+        // After the parameter, before the member.
+        let label = groups[0].label.clone();
+        label.split(" · ").nth(1).unwrap_or(&label).to_string()
+    };
+    assert_eq!(at(7, 235, 265), "26.5 °C ocean isotherm");
+    assert_eq!(at(7, 235, 260), "26 °C ocean isotherm");
+    assert_eq!(at(7, 236, 3), "0–3 dam below ocean surface");
+    for (kind, value) in [(235, 265), (236, 3)] {
+        let other = at(98, kind, value);
+        assert!(
+            other.starts_with(&format!("{value} Level type {kind}")),
+            "{other}"
+        );
+    }
+    for (kind, name) in [
+        (235, "(°C) Ocean isotherm level"),
+        (236, "(dam) Layer between two depths below ocean surface"),
+    ] {
+        let missing = at(7, kind, 0xFFFF);
+        assert!(missing.starts_with(name), "{kind}: {missing}");
+    }
+}
+
+/// `MessageInfo::display_level` writes a GRIB1 value Code Table 3 scales
+/// without trailing zeros, as GRIB2's are written (#2475): a 2 PVU surface
+/// reads `2`, not `2.000`, and a layer of two sigma levels `0.95 – 1`.
+/// `MessageInfo::level` keeps the table's decimals.
+#[test]
+fn a_grib1_scaled_display_level_has_no_trailing_zeros() {
+    const ECMWF: u64 = 98;
+    for (base, centre, kind, value, level, shown) in [
+        (GRIB1_BASE, ECMWF, 117, 2_000, "2.000", "2"),
+        (GRIB1_BASE, ECMWF, 117, 1_500, "1.500", "1.5"),
+        (GRIB1_BASE, ECMWF, 117, 1, "0.001", "0.001"),
+        (GRIB1_BASE, ECMWF, 117, 0, "0.000", "0"),
+        (GRIB1_BASE, ECMWF, 20, 26_315, "263.15", "263.15"),
+        (GRIB1_BASE, ECMWF, 20, 26_300, "263.00", "263"),
+        (GRIB1_BASE, ECMWF, 20, 26_310, "263.10", "263.1"),
+        (GRIB1_BASE, ECMWF, 107, 9_950, "0.9950", "0.995"),
+        (GRIB1_BASE, ECMWF, 119, 9_900, "0.9900", "0.99"),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            108,
+            (95 << 8) | 100,
+            "0.95 – 1.00",
+            "0.95 – 1",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            120,
+            (10 << 8) | 20,
+            "0.10 – 0.20",
+            "0.1 – 0.2",
+        ),
+        (
+            GRIB1_BASE,
+            ECMWF,
+            128,
+            (200 << 8) | 100,
+            "0.900 – 1.000",
+            "0.9 – 1",
+        ),
+        (NCEP_MEMBERS, 7, 235, 260, "26.0", "26"),
+        // Whole numbers are unchanged.
+        (GRIB1_BASE, ECMWF, 100, 850, "850", "850"),
+        (GRIB1_BASE, ECMWF, 112, 10, "0 – 10", "0 – 10"),
+        (GRIB1_BASE, ECMWF, 105, 100, "100", "100"),
+    ] {
+        let session = Session::open(grib1_level(base, centre, kind, value)).expect("opens");
+        let info = session.message(0).expect("message 0");
+        assert_eq!(info.level.as_deref(), Some(level), "{kind} {value:#x}");
+        assert_eq!(
+            info.display_level.as_deref(),
+            Some(shown),
+            "{kind} {value:#x}"
+        );
+        assert_eq!(info.display_level_type, info.level_type, "{kind}");
+    }
+    // A value coded missing still reads as its level type in both.
+    let session = Session::open(grib1_level(GRIB1_BASE, ECMWF, 117, 0xFFFF)).expect("opens");
+    let info = session.message(0).expect("message 0");
+    assert_eq!(
+        info.display_level.as_deref(),
+        Some("(PVU) Potential vorticity surface")
+    );
+    assert_eq!(info.display_level, info.level);
 }
