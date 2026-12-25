@@ -380,7 +380,8 @@ fn zarr_with_dtype(dtype: &str) -> MemoryObjects {
 }
 
 /// A malformed datetime unit is damage in a store: the array is listed as
-/// left out with the cause `unreadableMetadata`, where a well-formed unit is
+/// left out with the cause `unreadableDocument` naming its `.zarray` (#2389;
+/// `unreadableMetadata` before), where a well-formed unit is
 /// `unsupportedDtype` (#1061). As the store's root array it is left out the
 /// same way: the store opens, and nothing throws `decode`.
 #[test]
@@ -390,7 +391,11 @@ fn a_malformed_zarr_datetime_unit_is_unreadable_metadata_not_an_unsupported_dtyp
         let left_out = session.left_out();
         let bad: Vec<_> = left_out.iter().filter(|l| l.name == "bad").collect();
         assert_eq!(bad.len(), 1, "{dtype}: {left_out:?}");
-        assert_eq!(bad[0].cause, LeftOutCause::UnreadableMetadata, "{dtype}");
+        assert_eq!(
+            bad[0].cause,
+            LeftOutCause::unreadable_document(".zarray"),
+            "{dtype}"
+        );
     }
     let session = Session::open_store(zarr_with_dtype("<M8[ns]")).expect("the store opens");
     let left_out = session.left_out();
@@ -412,7 +417,10 @@ fn a_malformed_zarr_datetime_unit_is_unreadable_metadata_not_an_unsupported_dtyp
     let session = Session::open_store(alone).expect("the store opens");
     let left_out = session.left_out();
     assert_eq!(left_out.len(), 1, "{left_out:?}");
-    assert_eq!(left_out[0].cause, LeftOutCause::UnreadableMetadata);
+    assert_eq!(
+        left_out[0].cause,
+        LeftOutCause::unreadable_document(".zarray")
+    );
 }
 
 /// `bytes` with `value` written at `at`.

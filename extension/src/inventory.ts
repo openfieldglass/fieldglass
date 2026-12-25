@@ -12,6 +12,7 @@
 import { counted } from "./counted";
 import { CODICON_FONT_CSS, codiconContent } from "./codicons";
 import { escapeHtml, FOCUS_RING_CSS } from "./html";
+import { fallbackReason, issueUrl, NOT_DRAWN } from "./reasons";
 import { steppedWidthCss } from "./stepped-width";
 import { INVENTORY_HIDE_TITLE } from "./webview/render-panel/shared";
 
@@ -66,15 +67,21 @@ export interface InventoryRow {
    *  `count` below 2, whose `meta` has its invisible characters drawn as a
    *  list's strings do. Absent for any row that is no attribute. */
   strings?: AttributeStrings;
-  /** Why the row cannot be drawn, as a sentence fragment; `null` for a row
-   *  that can be, and for an attribute, which is not a field. */
+  /** Why the row cannot be drawn, as one plain sentence (#2389); `null` for
+   *  a row that can be, and for an attribute, which is not a field. An
+   *  empty string for a row that says what it is by its place, as a
+   *  coordinate under Coordinates does: it is marked, with no line. */
   reason: string | null;
-  /** For a variable this build cannot read (#1136), the read's refusal in
-   *  full, as the reader gave it. Its `reason` is then the short mark,
-   *  `can't be read in this build: bz2`, which says by itself why the row
-   *  has no Draw button ({@link reasonLine}), and this is the first of its
-   *  Details, where a keyboard reaches it (#2057). Absent for none. */
+  /** The reader's own words for why, in full, as Rust gave them: the first
+   *  of the row's Details, where a keyboard reaches it (#2057), for a bug
+   *  report. Absent for none. */
   fullReason?: string | null;
+  /** The issue that tracks reading or drawing what stops the row, which its
+   *  reason links (#2389). Absent for none. */
+  issue?: number | null;
+  /** Whether the row's reason offers Choose Grid File…, for a field whose
+   *  grid positions are in files not open (#2389). */
+  chooseGrid?: boolean;
   /** Everything else known of it, shown when its details are opened: every
    *  column of the old message table, a variable's attributes. A third item
    *  says the row is an attribute, with its strings, shown as `strings` is. */
@@ -300,12 +307,43 @@ export const STRING_LIST_CSS = `
     .str-empty { font-style: italic; }
 `;
 
-/** The line a row that can't be drawn shows: `Can't be drawn: ` and its
- *  reason, or for a variable this build cannot read, its mark alone,
- *  `Can't be read in this build: bz2`, which already says it (#2057). */
+/** The sentence a row that can't be drawn shows after its marker: its
+ *  reason, or the fallback for a row with none, which points at Details only
+ *  when they hold the reader's reason (#2389). */
 export function reasonLine(row: InventoryRow): string {
-  const reason = row.reason ?? "this can't be drawn.";
-  return row.fullReason ? reason.charAt(0).toUpperCase() + reason.slice(1) : `Can't be drawn: ${reason}`;
+  return row.reason ?? fallbackReason(!!row.fullReason);
+}
+
+/** The styles of {@link reasonHtml}, on the file page and in the list: the
+ *  marker is a small outlined badge, in the theme's own colors, so it reads
+ *  in a high-contrast theme too. */
+export const NOT_DRAWN_CSS = `
+    .not-drawn {
+      display: inline-block;
+      padding: 0 0.3rem;
+      border: 1px solid var(--vscode-descriptionForeground);
+      border-radius: 3px;
+      font-size: 0.75rem;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+    .reason-issue { color: var(--vscode-textLink-foreground); white-space: nowrap; }
+    .reason-issue:focus-visible { ${FOCUS_RING_CSS} }
+`;
+
+/** The HTML of a row's reason, as the list and the file page show it: the
+ *  "Not drawn" marker, kept apart from the sentence so it reads as a mark
+ *  and a screen reader names it before the reason (#2389), then the
+ *  sentence, a link to its tracking issue, and Choose Grid File… for a field
+ *  whose positions are in other files. */
+export function reasonHtml(row: InventoryRow): string {
+  const line = reasonLine(row);
+  return `<span class="not-drawn" role="note" aria-label="${NOT_DRAWN}">${NOT_DRAWN}</span>`
+    + (line ? ` <span class="reason-text">${escapeHtml(line)}</span>` : "")
+    + (row.issue != null
+      ? ` <a class="reason-issue" href="${escapeHtml(issueUrl(row.issue))}">Issue #${Math.trunc(row.issue)}</a>`
+      : "")
+    + (row.chooseGrid ? ` <button type="button" class="choose-grid">Choose Grid File…</button>` : "");
 }
 
 function rowHtml(row: InventoryRow, current: InventoryTarget | null, section: InventorySection["id"]): string {
@@ -333,7 +371,7 @@ function rowHtml(row: InventoryRow, current: InventoryTarget | null, section: In
       const label = name + (value ? `<span class="inv-meta">${value}</span>` : "");
       return section === "attributes"
         ? `<div class="inv-static">${label}</div>`
-        : `<div class="inv-static">${label}</div><div class="inv-reason">${escapeHtml(reasonLine(row))}</div>`;
+        : `<div class="inv-static">${label}</div><div class="inv-reason">${reasonHtml(row)}</div>`;
     })();
   // The full reason is in the Details, not a tooltip, which neither a
   // keyboard nor a screen reader reaches (#2057).
@@ -459,6 +497,7 @@ ${steppedWidthCss(".inventory", "viewer", 13, 0.24, 22)}
     .inv-meta { display: block; color: var(--vscode-descriptionForeground); font-size: 0.8rem; overflow-wrap: anywhere; }
     button.inv-draw[aria-current="true"] .inv-meta { color: inherit; }
     .inv-reason { color: var(--vscode-descriptionForeground); font-size: 0.8rem; padding: 0 0.3rem 0.15rem; }
+    ${NOT_DRAWN_CSS}
     .inv-details > summary { cursor: pointer; color: var(--vscode-textLink-foreground); font-size: 0.8rem; padding: 0.15rem 0.2rem; list-style: none; }
     .inv-details > summary::-webkit-details-marker { display: none; }
     .inv-details > dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.05rem 0.6rem; margin: 0.1rem 0 0.3rem 0.3rem; font-size: 0.8rem; }

@@ -5,6 +5,7 @@
 // run the same functions. Nothing here may touch the DOM or Node.
 
 import type { PickerColormap } from "../../color-tables";
+import { nothingDrawable, NOTHING_TO_DRAW_ENTRY } from "../../reasons";
 import type { AxisValues, FieldSummary, GridSupport, ProbeProvenance, ProbeResult, ProbeSource, SummaryPoint, ValueOrigin } from "../../native";
 import type { CompareFieldOption, SlicePanelData } from "../../render-panel";
 import type { ViewSource } from "./view-record";
@@ -321,18 +322,22 @@ export const PICK_FROM_LIST = "Pick a field from the list to draw it.";
 
 /** The Vectors row's line for a picked pair a group step left with no
  *  message at the step (#2293): its arrows are hidden, not drawn from
- *  another step. */
-export const NO_U_AT_STEP = "No U component at this step; arrows hidden.";
-export const NO_V_AT_STEP = "No V component at this step; arrows hidden.";
-export const NO_PAIR_AT_STEP = "No U or V component at this step; arrows hidden.";
+ *  another step. `missing` says which of U and V has no message there, and
+ *  `names` are the two as the pickers show them (#2389). */
+export function heldPairText(missing: readonly [boolean, boolean], names: readonly [string, string]): string {
+  const absent = missing[0] && missing[1]
+    ? `"${names[0]}" or "${names[1]}"`
+    : `"${missing[0] ? names[0] : names[1]}"`;
+  return `Arrows hidden: this file has no ${absent} at this step.`;
+}
 
-/** What the editor of a file with nothing to draw says (#2293): only
- *  coordinates, or only variables this build can't read. The list says why
+/** What the editor of a file with nothing to draw says (#2293, #2389): only
+ *  coordinates, or only variables Fieldglass doesn't read. The list says why
  *  for each. */
-export const NOTHING_DRAWABLE = "Nothing in this file can be drawn. The list says why for each array.";
+export const NOTHING_DRAWABLE = nothingDrawable();
 
 /** The Variable picker's one entry on such a file, disabled (#2293, #1058). */
-export const NO_VARIABLE_ENTRY = "No variable can be drawn";
+export const NO_VARIABLE_ENTRY = NOTHING_TO_DRAW_ENTRY;
 
 /** The heading of a GRIB panel whose message is gone from its changed file,
  *  while it waits for one to be picked (#959). */

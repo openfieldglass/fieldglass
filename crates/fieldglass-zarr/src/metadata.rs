@@ -219,6 +219,21 @@ fn fill_edition(document: &mut Value, edition: u8) -> bool {
     true
 }
 
+/// The refusal of a Zarr v3 chunk grid named `name`, any but `regular`.
+fn chunk_grid_refusal(name: &str) -> FieldglassError {
+    FieldglassError::UnsupportedSection(format!(
+        "Zarr v3 chunk grid {name} is not read (only `regular` is)",
+        name = quoted(name)
+    ))
+}
+
+/// Whether `error` refuses a document for its `rectilinear` chunk grid, which
+/// a listing codes as
+/// [`LeftOutCause::RectilinearChunks`](fieldglass_core::LeftOutCause) (#2389).
+pub(crate) fn refuses_rectilinear_chunks(error: &FieldglassError) -> bool {
+    error.kind().to_string() == chunk_grid_refusal("rectilinear").to_string()
+}
+
 impl ArrayMetadata {
     /// Read the array document stored under `key`, a key ending in `.zarray`
     /// or `zarr.json`, held to the edition that file name fixes, as a store
@@ -435,12 +450,7 @@ impl ArrayMetadata {
         })?;
         match grid.get("name").and_then(Value::as_str) {
             Some("regular") => {}
-            Some(other) => {
-                return Err(FieldglassError::UnsupportedSection(format!(
-                    "Zarr v3 chunk grid {other} is not read (only `regular` is)",
-                    other = quoted(other)
-                )));
-            }
+            Some(other) => return Err(chunk_grid_refusal(other)),
             None => {
                 return Err(FieldglassError::Parse(
                     "Zarr v3 `chunk_grid` states no name".to_string(),

@@ -1190,9 +1190,12 @@ fn read_message<S: ByteSource + ?Sized>(
         && &*read_at(source, end - 4, 4)? == END_MARKER;
     if !ends_in_marker {
         message.refusal = Some(Refusal::malformed(if end > size {
+            // Counted from the message's start, which is the file's only
+            // for its first message (#2389).
             format!(
-                "section 0 states a length of {length} bytes, and the source ends {} bytes after the message starts",
-                size - offset
+                "section 0 says it is {length} bytes long, but only {} of it {} in the file",
+                counted(size - offset, "byte"),
+                if size - offset == 1 { "is" } else { "are" }
             )
         } else {
             format!(

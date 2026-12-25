@@ -30,9 +30,13 @@ import {
 
 const FIXTURE = path.join(extensionPath(), "src", "test", "fixtures", "netcdf_classic_dummy.nc");
 
-/** Rust's words for `name`'s empty `time` axis, which the panel shows as they
- *  are. */
-const refusal = (name: string) => `nothing to draw: "time" (dimension 0 of "${name}") has length 0`;
+/** What the panel says of an empty `time` axis (#2389): the dimension, in
+ *  the words the reasons use. `name` is the variable drawn, which the line
+ *  doesn't repeat since the picker shows it. */
+const refusal = (name: string) => {
+  void name;
+  return 'The "time" dimension is empty, so there is nothing to draw.';
+};
 
 /** A `gridError` the provider sent as a field with no cells, for `index`. */
 const noCells = (m: Msg, index: number) =>

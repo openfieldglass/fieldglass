@@ -314,6 +314,46 @@ fn imagery(why: &str) -> FieldglassError {
     ))
 }
 
+/// What kind of image `ifd` is, when it is imagery rather than a data field
+/// (#1975): the short name a `LeftOutCause::Imagery` code carries, and the
+/// words [`imagery`] gives it. `None` for a data field, and for a
+/// transparency mask, which is refused for its one-bit samples instead.
+///
+/// [`Plan::of`] asks it after the checks for damage, in this order, so an
+/// RGB JPEG is an RGB image.
+fn imagery_of(ifd: &Ifd) -> Option<(String, String)> {
+    let named = |kind: &str, why: &str| Some((kind.to_owned(), why.to_owned()));
+    match ifd.photometric() {
+        None | Some(0 | 1) => {}
+        Some(2) => return named("RGB", "photometric interpretation RGB"),
+        Some(3) => return named("palette", "a palette image"),
+        Some(4) => return None,
+        Some(5) => return named("separated color", "separated color, such as CMYK"),
+        Some(6) => return named("YCbCr", "YCbCr color"),
+        Some(8..=10) => return named("CIE L*a*b*", "CIE L*a*b* color"),
+        Some(p) => {
+            let kind = format!("photometric interpretation {p}");
+            return Some((kind.clone(), kind));
+        }
+    }
+    if matches!(ifd.compression(), 6 | 7) {
+        return named("JPEG", "JPEG-compressed");
+    }
+    if ifd.has_color_map() {
+        return named("color map", "it has a color map");
+    }
+    None
+}
+
+/// The kind of image `refusal` refuses `ifd` as, when it refuses it as
+/// imagery: [`imagery_of`]'s short name. `None` for any other refusal. Told by
+/// the refusal's words, which [`Plan::of`] builds by the same functions, as
+/// [`refused_compression`] tells a compression.
+pub(crate) fn refused_as_imagery(ifd: &Ifd, refusal: &FieldglassError) -> Option<String> {
+    let (kind, why) = imagery_of(ifd)?;
+    (imagery(&why).to_string() == refusal.kind().to_string()).then_some(kind)
+}
+
 fn unsupported(message: String) -> FieldglassError {
     FieldglassError::UnsupportedSection(format!("TIFF: {message}"))
 }
@@ -375,26 +415,13 @@ impl Plan {
         }
         // Imagery next: an RGB JPEG is refused as imagery, not as an
         // unsupported compression.
-        match ifd.photometric() {
-            None | Some(0 | 1) => {}
-            Some(2) => return Err(imagery("photometric interpretation RGB")),
-            Some(3) => return Err(imagery("a palette image")),
-            Some(4) => {
-                return Err(unsupported(
-                    "this IFD is a transparency mask, whose one-bit samples are not decoded"
-                        .to_owned(),
-                ));
-            }
-            Some(5) => return Err(imagery("separated color, such as CMYK")),
-            Some(6) => return Err(imagery("YCbCr color")),
-            Some(8..=10) => return Err(imagery("CIE L*a*b* color")),
-            Some(p) => return Err(imagery(&format!("photometric interpretation {p}"))),
+        if ifd.photometric() == Some(4) {
+            return Err(unsupported(
+                "this IFD is a transparency mask, whose one-bit samples are not decoded".to_owned(),
+            ));
         }
-        if matches!(ifd.compression(), 6 | 7) {
-            return Err(imagery("JPEG-compressed"));
-        }
-        if ifd.has_color_map() {
-            return Err(imagery("it has a color map"));
+        if let Some((_, why)) = imagery_of(ifd) {
+            return Err(imagery(&why));
         }
         let sample = ifd.sample_type().ok_or_else(|| {
             unsupported(format!(

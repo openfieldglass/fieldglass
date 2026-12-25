@@ -518,8 +518,8 @@ small, and it is *not* a substitute for the per-feature sections below it.
       column for both messages, and `B: samples/0.6.0/grib1_names.grib1`
       reads `+0h` for all six. Failure looks like `time range 0, …` or an
       empty Fcst cell.
-- [ ] **The "Variables not decoded" table still lists a file's unreadable
-      variables** (#1556 regression). On
+- [ ] **The "Not drawn" table (called "Variables not decoded" before
+      #2389) still lists a file's unreadable variables** (#1556 regression). On
       `F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_unsupported_type.nc`
       the table lists `station_info` with `unsupported: HDF5 datatype
       class 6 (compound)` and `visits` with a reason ending
@@ -537,10 +537,10 @@ small, and it is *not* a substitute for the per-feature sections below it.
       attribute is read through. Open `S: samples/oisst.nc` in 0.6.2
       and in this build. Both list the same 37 global attributes and the same
       attributes on `time`, `zlev`, `lat`, `lon`, `sst`, `anom`, `err` and
-      `ice`, with the same values. There is no "Variables not decoded"
-      table in either. The metadata page appears in about the same time in
+      `ice`, with the same values. There is no "Not drawn" table ("Variables
+      not decoded" in 0.6.2) in either. The metadata page appears in about the same time in
       both, no more than a second apart. Failure looks like an attribute
-      missing or changed in this build, a new "Variables not decoded" table, or a
+      missing or changed in this build, a new "Not drawn" table, or a
       page that is clearly slower to open.
       A variable's axes come from the same heap, through its
       `DIMENSION_LIST` (#1695, #1698). Render `sst` in both: the axis
@@ -2395,15 +2395,13 @@ and TMP at 2 m in one message.
       name in the line above the map, never `index n`.
 
 **`F:` a NetCDF file of only coordinates** (`extension/src/test/suite/grib-groups.test.ts`
-builds one; any file whose rows all say "Can't be drawn" will do).
+builds one; any file whose rows are all marked "Not drawn" will do).
 
 - [ ] **Exports disabled.** Its map page opens with Export PNG…, Export
       CSV…, Copy View as JSON and Save View… dimmed. Hovering one says
       "Nothing is drawn to export" or "Nothing is drawn to make a view of".
       Failure looks like the buttons gone, or a status line only after a
       click.
-
----
 
 ## 44. A GeoTIFF whose chain ends early lists the directory it lost (#2416)
 
@@ -2420,11 +2418,70 @@ reads only the first.
 
 - [ ] **The first image draws and the second directory is listed.** Open
       the file with Open With, Fieldglass Viewer. `band_data`, 4 by 1, is
-      drawn. The list has a *Not read* section with one row, `IFD 1`, whose
-      reason says it can't be read for no ImageWidth (256), and that it
-      and any IFDs after it are not read, so how many there are is not
-      known. Failure looks like no *Not read* section, an `image_1` or
-      `image_2` row, or a count of images lost.
+      drawn. The list has a *Not read* section with one row, `IFD 1`, with
+      the "Not drawn" marker and the plain reason "Fieldglass couldn't
+      read its metadata." Open the row's Details: its Reason says the
+      directory has no ImageWidth (256), and that it and any IFDs after it
+      are not read, so how many there are is not known. Failure looks like
+      no *Not read* section, an `image_1` or `image_2` row, the reader's
+      words in place of the plain reason, or a count of images lost.
+
+---
+
+## 45. A field Fieldglass can't draw says why in plain words (#2389, #2302)
+
+`extension/src/test/unit/reasons.test.ts` holds every sentence and checks
+that none says "yet" or "in this build". `inventory.test.ts`,
+`unrenderable.test.ts`, `render.test.ts`, `render-panel-script.test.ts`,
+`open-problems.test.ts`, `empty-axis.test.ts`, `grib-groups.test.ts` and
+`bufr-page.test.ts` hold each surface. What no test judges is whether the
+words read well, and how the "Not drawn" marker looks, which is what the
+owner judges on #2389.
+
+**`F:` a GRIB2 file of `regular_latlon_surface.grib2`,
+`bifourier_ellipse_ieee32.grib2`, `healpix_n4_ring_refused.grib2` and
+`icon_d2_t_2m.grib2` from `crates/fieldglass-grib2/tests/fixtures`, joined
+with `cat`.**
+
+- [ ] **Marked, then one sentence.** Each row that can't be drawn starts
+      with a small "Not drawn" badge, then one sentence: "Holds bi-Fourier
+      coefficients, which Fieldglass doesn't draw.", "The grid description
+      is damaged, so Fieldglass can't tell where its points go.", "Its grid
+      positions are in separate CLAT and CLON files." with a Choose Grid
+      File… button. Failure looks like "Can't be drawn:", "Render not
+      available:", "yet", or a row with a reason and no badge.
+- [ ] **Details keep the reader's words.** Open the first HEALPix row's
+      Details. Its Reason reads "GDS template 3.150 codes Lo, … as missing".
+
+**`F: crates/fieldglass-geotiff/tests/fixtures/rgb_jpeg_ycbcr.tif`**
+
+- [ ] **Imagery by design.** The list reads "A color image (YCbCr), not a
+      data field, so Fieldglass doesn't draw it." and the Variable picker
+      lists `band_data (color image, not drawn)`.
+
+**`F: crates/fieldglass-zarr/tests/fixtures/stores/v2_problems`** (Open
+Zarr Store…)
+
+- [ ] **The toast.** It reads "Nothing in this store can be drawn as a
+      map." and says `"x2" gives its "x" dimension a different length from
+      "x1"`, every variable's name in quotes. Failure looks like "array" as
+      the noun, a bare name, or "yet".
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_scale_offset_listing.h5`**
+(open it as `packed.nc`)
+
+- [ ] **The file page's table.** The table of variables Fieldglass doesn't
+      read is headed "Not drawn". Failure looks like "Variables not
+      decoded".
+
+A row whose cause has a tracking issue links to it, today a LERC GeoTIFF
+(#1983) and a Zarr store with rectilinear chunks (#2074). No sample in this
+plan has either, so the link is checked by `inventory.test.ts` and
+`open-problems.test.ts`, and the conformance case
+`zarr/left_out_v3/left_out` holds both hosts to #2074. A Zarr array whose
+`zarr.json` or `.zarray` doesn't parse reads "Fieldglass couldn't read its
+metadata (zarr.json)."; `reasons.test.ts` and the same conformance case hold
+it.
 
 ---
 
@@ -3456,6 +3513,15 @@ reads only the first.
   `crates/fieldglass/tests/classic_data_past_the_end.rs`, through `Session`,
   and `crates/fieldglass-netcdf/tests/classic_data_past_the_end.rs`, through
   the whole decode and the fetch plans, assert each location and message.
+
+- **#2447, a classic NetCDF variable whose `begin` lies inside the header is
+  refused at that field.** No committed file has such a `begin`, and the
+  files that show it are built in the tests.
+  `crates/fieldglass/tests/classic_begin_in_header.rs`, through `Session`,
+  and `crates/fieldglass-netcdf/tests/classic_begin_in_header.rs`, through
+  the whole decode and the fetch plans, assert the location and message for
+  a fixed and a record variable at `begin` 0, and that the other record
+  variables read and are not blamed.
 
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of

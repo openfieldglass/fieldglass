@@ -53,7 +53,7 @@ suite("An ICON field with its coordinates in the file is drawn (#420)", () => {
     const editor = await openEditor(p, file);
     try {
       assert.ok(
-        !editor.html().includes("which aren't open"),
+        !editor.html().includes("Its grid positions are in separate"),
         "no message says its positions are missing",
       );
       assert.match(
@@ -130,7 +130,7 @@ suite("An ICON field with its coordinates in the file is drawn (#420)", () => {
     fs.writeFileSync(file, bytes);
     const editor = await openEditor(await provider(), file);
     try {
-      assert.ok(!editor.html().includes("which aren't open"), "no message says its positions are missing");
+      assert.ok(!editor.html().includes("Its grid positions are in separate"), "no message says its positions are missing");
       assert.ok(!editor.html().includes('class="grid-needed"'), "no grid is asked for");
     } finally {
       editor.close();

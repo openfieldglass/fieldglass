@@ -239,3 +239,33 @@ fn an_archive_with_no_store_in_it_is_refused() {
     let err = ZarrStore::open(objects).expect_err("no store");
     assert!(err.to_string().contains("zarr.json"), "{err}");
 }
+
+/// `left_out_v3` (`tools/build_zarr_left_out_fixture.py`, #2389) leaves out
+/// two arrays, each with a code of its own, and reads the third: `ragged`
+/// for its rectilinear chunk grid, and `broken` for a `zarr.json` that is
+/// not JSON, named.
+#[test]
+fn a_store_names_what_it_leaves_out_by_code() {
+    use fieldglass_core::array::LeftOutCause;
+    let store = zipped("left_out_v3");
+    let left: Vec<(String, LeftOutCause)> = store
+        .left_out()
+        .into_iter()
+        .map(|l| (l.name, l.cause))
+        .collect();
+    assert_eq!(
+        left,
+        [
+            (
+                "broken".to_string(),
+                LeftOutCause::unreadable_document("zarr.json")
+            ),
+            ("ragged".to_string(), LeftOutCause::RectilinearChunks),
+        ]
+    );
+    let values = store
+        .read_region("tas", &whole(&[2, 3]))
+        .expect("tas reads");
+    let want: Vec<Option<f64>> = (0..6).map(|v| Some(f64::from(v))).collect();
+    assert_eq!(values, want);
+}

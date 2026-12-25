@@ -10,6 +10,7 @@
 /* eslint-disable security/detect-object-injection */
 
 import { counted } from "../../counted";
+import { pickerNote, pickerTooltip } from "../../reasons";
 import { readPageData } from "../page-data";
 import { Channels, firstId } from "./channels";
 import {
@@ -108,9 +109,7 @@ import {
   isExportBackground,
   PANEL_ACTIONS,
   type PanelAction,
-  NO_PAIR_AT_STEP,
-  NO_U_AT_STEP,
-  NO_V_AT_STEP,
+  heldPairText,
 } from "./shared";
 import {
   colorbarCaption,
@@ -140,7 +139,7 @@ import type {
   ZonalResultReply,
 } from "../../panel-protocol";
 import type { GridErrorMessage, GridReadyMessage, SliceAnswer } from "../../provider";
-import type { GridSupport, LeftOutCause, RangeRefusal, ViewSpec } from "../../api.generated";
+import type { GridSupport, RangeRefusal, ViewSpec } from "../../api.generated";
 import type { CompareFieldOption, SliceSpec } from "../../render-panel";
 import {
   type DrawerState,
@@ -569,13 +568,6 @@ function sliceVariable(idx: number) {
   return SLICE ? SLICE.variables.find((v) => v.index === idx) : undefined;
 }
 
-/** What the picker says beside a variable this build cannot read (#1136):
- *  the codec or filter by name when the reader names one. */
-function unreadableLabel(cause: LeftOutCause): string {
-  return cause.code === 'unsupported_codec'
-    ? "can't be read in this build: " + cause.codec
-    : "can't be read in this build";
-}
 
 // Extra fields merged into a rerender / overlay request: the slice spec
 // when this is a NetCDF panel, nothing otherwise.
@@ -1828,8 +1820,11 @@ function setupSlice() {
       .map((v) => {
         const value = ' value="' + escapeAttr(String(v.index)) + '"';
         if (v.unreadable == null) return '<option' + value + '>' + escapeAttr(v.name) + '</option>';
-        return '<option' + value + ' disabled title="' + escapeAttr(v.unreadable.reason) + '">' +
-          escapeAttr(v.name + ' (' + unreadableLabel(v.unreadable.cause) + ')') + '</option>';
+        // Its plain reason, its tracking issue and the reader's own words
+        // are the tooltip, which can hold no link (#2389).
+        const tip = pickerTooltip(v.unreadable.cause, v.unreadable.reason, v.unreadable.trackingIssue, { dims: v.dims });
+        return '<option' + value + ' disabled title="' + escapeAttr(tip) + '">' +
+          escapeAttr(v.name + ' (' + pickerNote(v.unreadable.cause) + ')') + '</option>';
       })
       .join('');
     varSel.value = String(sliceState.variableIndex);
@@ -4085,10 +4080,15 @@ let vectorPairChosen = false;
 let heldPair: { map: number; u: string; v: string } | null = null;
 let heldPairNote = '';
 
-// What the Vectors row says of a held pair, by which component is missing.
+// What the Vectors row says of a held pair, by which component is missing,
+// naming each as its picker shows it (#2389).
 function heldNote(missing: boolean[]): string {
-  if (missing[0] && missing[1]) return NO_PAIR_AT_STEP;
-  return missing[0] ? NO_U_AT_STEP : NO_V_AT_STEP;
+  const shown = (id: string): string => {
+    const sel = document.getElementById(id) as HTMLSelectElement | null;
+    const option = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    return option && option.textContent ? option.textContent.trim() : id === 'vector-field-u' ? 'U' : 'V';
+  };
+  return heldPairText([!!missing[0], !!missing[1]], [shown('vector-field-u'), shown('vector-field-v')]);
 }
 
 // A pair a saved view held at map message `map` (#2293), restored over the
@@ -6399,6 +6399,12 @@ function setupInventory() {
     });
   });
   inv.addEventListener('click', (ev) => {
+    // A row whose positions are in other files offers Choose Grid File…,
+    // which the editor runs for this file (#2389).
+    if (ev.target instanceof Element && ev.target.closest('button.choose-grid')) {
+      vscode.postMessage({ type: 'chooseGridFile' });
+      return;
+    }
     const btn = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>('button.inv-draw') : null;
     if (btn) drawFromList(btn);
   });

@@ -1194,7 +1194,7 @@ fn both_readers_find_a_consolidated_arrays_chunks_where_it_was_stored() {
 /// Of keys that name one node once empty segments are dropped, both readers
 /// read the same one and ignore the rest, each document with a finding: a
 /// node's document before a lone `.zattrs`, then a plain key, then the first
-/// a walk meets (#2402).
+/// (`ZarrStore`'s module docs say which that is) (#2402).
 #[test]
 fn both_readers_read_one_of_keys_that_name_one_node() {
     let ignored = |object: &str| {
@@ -1228,6 +1228,17 @@ fn both_readers_read_one_of_keys_that_name_one_node() {
     ];
     assert_eq!(listed(&documents), [ignored("/t/zarr.json")]);
     assert_eq!(inline_refs(&documents).arrays(), ["t"]);
+    // Of two renamed v3 directories a walk reads the shallower.
+    let documents = [
+        V3_ROOT,
+        ("//t/zarr.json", V3_ARRAY),
+        ("/t/zarr.json", V3_ARRAY),
+    ];
+    assert_eq!(
+        listed(&documents),
+        [repaired("/t/zarr.json"), ignored("//t/zarr.json")]
+    );
+    assert_eq!(inline_refs(&documents).arrays(), ["/t"]);
     // An array's document beats a directory holding only a `.zattrs`.
     let documents = [
         V2_ROOT,
@@ -1306,9 +1317,10 @@ fn left_out_for_its_document(documents: &[(&str, &str)], file: &str) {
     assert_eq!(refs.findings, store.findings);
     assert!(store.findings.is_empty(), "{store:?}");
     let cause = &opened(documents).left_out()[0].cause;
+    // The code names the document (#2389).
     assert_eq!(
         *cause,
-        fieldglass_core::array::LeftOutCause::UnreadableMetadata
+        fieldglass_core::array::LeftOutCause::unreadable_document(file)
     );
 }
 

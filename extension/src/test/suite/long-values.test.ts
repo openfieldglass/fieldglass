@@ -158,7 +158,7 @@ suite("A long attribute value can be read in full on the file page (#1232)", fun
   // A reader's reason for leaving a variable out goes through the same
   // preview, so a long one opens the same way. No committed file has a reason
   // that long, so this lengthens a real one.
-  test("a long reason in Variables not decoded opens to its whole text", () => {
+  test("a long reason in Not drawn opens to its whole text", () => {
     const native = loadNative();
     assert.ok(native, "native binding required");
     const file = path.join(
@@ -174,13 +174,19 @@ suite("A long attribute value can be read in full on the file page (#1232)", fun
       { ...meta, unsupportedVariables: [{ ...first, reason }, ...others] },
       undefined, false,
     );
-    const row = tableRows(html, "Variables not decoded").find((cells) => textOf(cells[0]) === first.name);
+    const row = tableRows(html, "Not drawn").find((cells) => textOf(cells[0]) === first.name);
     assert.ok(row, "the variable is listed");
     assert.ok(longValues(row[1]).some((d) => d.body === reason), "its whole reason can be read");
     const short = others[0];
     assert.ok(short && short.reason.length <= 120, "the other reason is short");
-    assert.strictEqual(cellTag(html, escapeHtml(short.reason)), `<td title="${escapeHtml(short.reason)}">`,
+    // Under its "Not drawn" mark and plain reason (#2389), the reader's
+    // words are drawn as before, the whole of them in the cell's tooltip.
+    const shortAt = html.indexOf(`<div class="render-legend unreadable-reason">${escapeHtml(short.reason)}</div></td>`);
+    assert.ok(shortAt >= 0, "the short reason is on the page");
+    const td = html.lastIndexOf("<td", shortAt);
+    assert.strictEqual(html.slice(td, html.indexOf(">", td) + 1), `<td title="${escapeHtml(short.reason)}">`,
       "and is drawn as before");
+    assert.ok(html.slice(td, shortAt).includes('<span class="not-drawn" role="note" aria-label="Not drawn">Not drawn</span>'), "marked");
   });
 
   test("a long value is escaped, not markup, and needs no script to open", async () => {
