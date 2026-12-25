@@ -16,7 +16,9 @@
 
 #![cfg(feature = "netcdf")]
 
-use fieldglass::{LeftOutCause, Session};
+use fieldglass::{
+    DecodeOptions, LeftOutCause, ReaderAction, Selection, Session, Severity, Values, rules,
+};
 
 const EARLIEST: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_no_userblock_earliest.h5");
@@ -243,14 +245,6 @@ fn an_integer_too_small_for_its_bits_is_left_out_as_damage() {
 fn a_valid_float_layout_or_extent_is_not_called_damaged() {
     for (what, file) in [
         (
-            "bit 6 without bit 0 in a version-1 message",
-            patched(&[(V_DATATYPE + 1, &[0x20], &[0x60])]),
-        ),
-        (
-            "a precision past the element, which libhdf5 does not check",
-            patched(&[(V_DATATYPE + 10, &[32], &[40])]),
-        ),
-        (
             "an f32 layout in a 5-byte element",
             patched(&[(V_DATATYPE + 4, &[4], &[5])]),
         ),
@@ -273,6 +267,214 @@ fn a_valid_float_layout_or_extent_is_not_called_damaged() {
     let session = Session::open(patched(&[(V_DATASPACE + 24, &[4], &[9])])).expect("it opens");
     assert_eq!(variable_names(&session), ["c", "v"]);
     assert_eq!(dims_of(&session, "v"), owned(&[("y", 4), ("x", 5)]));
+}
+
+/// `v`'s values as libhdf5 2.0.0, through h5py 3.16.0, reads them from the
+/// file as written: 0 to 9.5 in steps of 0.5.
+fn v_as_written() -> Vec<f32> {
+    (0..20u8).map(|i| f32::from(i) * 0.5).collect()
+}
+
+/// `v`'s values, read through `Session::decode_slice`.
+fn v_values(session: &Session) -> Vec<f32> {
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    let field = session
+        .decode_slice(v.index, 0, 1, &Selection::new(), &DecodeOptions::default())
+        .expect("v decodes");
+    match field.values {
+        Values::F32(values) => values,
+        other => panic!("v reads as f32: {other:?}"),
+    }
+}
+
+/// A float whose bit offset and precision run past its element, or whose
+/// byte-order bit 6 is set before datatype message version 3 defines it,
+/// still says where its value is: its sign, exponent and mantissa
+/// locations are inside the element, and bit 0 gives the order. So `v` is
+/// read, and a `repaired` finding names each field read past and what was
+/// used in its place (#2413). Before, `v` was declined as non-IEEE.
+///
+/// The oracle is libhdf5 2.0.0, through h5py 3.16.0, on each file: it opens
+/// `v` as `float32` and reads the values this does, in every case. With bit
+/// 0 set too it reads `v` as big-endian (`>f4`), each value's bytes
+/// reversed, as this does.
+#[test]
+fn a_float_read_past_its_offset_precision_or_bit_6_says_so() {
+    const BITS: &str = "hdf5.datatype.float-bits";
+    const ORDER: &str = "hdf5.datatype.float-byte-order";
+    // Each finding as (rule, found, expected, used).
+    type Expected = &'static [(&'static str, &'static str, &'static str, &'static str)];
+    const PAST_32: &str = "offset + precision at most 32";
+    const BEFORE_3: &str = "bit 6 clear before version 3";
+    let cases: [(&str, Vec<u8>, bool, Expected); 7] = [
+        (
+            "precision 40",
+            patched(&[(V_DATATYPE + 10, &[32], &[40])]),
+            false,
+            &[(
+                BITS,
+                "offset 0, precision 40",
+                PAST_32,
+                "offset 0, precision 32",
+            )],
+        ),
+        (
+            "offset 1",
+            patched(&[(V_DATATYPE + 8, &[0], &[1])]),
+            false,
+            &[(
+                BITS,
+                "offset 1, precision 32",
+                PAST_32,
+                "offset 0, precision 32",
+            )],
+        ),
+        (
+            "offset 200",
+            patched(&[(V_DATATYPE + 8, &[0], &[200])]),
+            false,
+            &[(
+                BITS,
+                "offset 200, precision 32",
+                PAST_32,
+                "offset 0, precision 32",
+            )],
+        ),
+        (
+            "offset and precision 65535",
+            patched(&[(V_DATATYPE + 8, &[0, 0, 32, 0], &[0xff; 4])]),
+            false,
+            &[(
+                BITS,
+                "offset 65535, precision 65535",
+                PAST_32,
+                "offset 0, precision 32",
+            )],
+        ),
+        (
+            "bit 6 without bit 0, version 1",
+            patched(&[(V_DATATYPE + 1, &[0x20], &[0x60])]),
+            false,
+            &[(ORDER, "bit 6 set, version 1", BEFORE_3, "little-endian")],
+        ),
+        (
+            "bit 6 without bit 0, version 2",
+            patched(&[(V_DATATYPE, &[0x11, 0x20], &[0x21, 0x60])]),
+            false,
+            &[(ORDER, "bit 6 set, version 2", BEFORE_3, "little-endian")],
+        ),
+        (
+            "bits 6 and 0, version 1, and precision 40",
+            patched(&[
+                (V_DATATYPE + 1, &[0x20], &[0x61]),
+                (V_DATATYPE + 10, &[32], &[40]),
+            ]),
+            true,
+            &[
+                (
+                    BITS,
+                    "offset 0, precision 40",
+                    PAST_32,
+                    "offset 0, precision 32",
+                ),
+                (ORDER, "bit 6 set, version 1", BEFORE_3, "big-endian"),
+            ],
+        ),
+    ];
+    for (what, file, big_endian, expected) in cases {
+        let session = Session::open(file).unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(variable_names(&session), ["c", "v"], "{what}");
+        assert!(
+            session.left_out().is_empty(),
+            "{what}: {:?}",
+            session.left_out()
+        );
+        let want: Vec<u32> = v_as_written()
+            .into_iter()
+            .map(|x| {
+                if big_endian {
+                    x.to_bits().swap_bytes()
+                } else {
+                    x.to_bits()
+                }
+            })
+            .collect();
+        let got: Vec<u32> = v_values(&session).iter().map(|x| x.to_bits()).collect();
+        assert_eq!(got, want, "{what}");
+
+        let findings = session.findings();
+        let listed: Vec<_> = findings
+            .iter()
+            .map(|f| (f.rule(), f.found(), f.expected(), f.used()))
+            .collect();
+        let want: Vec<_> = expected
+            .iter()
+            .map(|&(rule, found, expect, used)| (rule, Some(found), Some(expect), Some(used)))
+            .collect();
+        assert_eq!(listed, want, "{what}");
+        for f in &findings {
+            assert_eq!(f.severity(), Severity::Repaired, "{what}");
+            assert_eq!(f.action(), ReaderAction::Repaired, "{what}");
+            assert_eq!(f.location().variable.as_deref(), Some("v"), "{what}");
+            assert_eq!(f.object(), Some("/v"), "{what}");
+            assert!(
+                f.message().starts_with("\"v\"'s floating-point datatype"),
+                "{what}"
+            );
+            assert!(
+                rules().iter().any(|r| r.id() == f.rule()),
+                "{what}: {} is in the rule table",
+                f.rule()
+            );
+        }
+    }
+    // The file as written reads the same values, with nothing to say.
+    let session = Session::open(EARLIEST.to_vec()).expect("it opens");
+    assert_eq!(
+        v_values(&session)
+            .iter()
+            .map(|x| x.to_bits())
+            .collect::<Vec<_>>(),
+        v_as_written()
+            .iter()
+            .map(|x| x.to_bits())
+            .collect::<Vec<_>>()
+    );
+    assert!(session.findings().is_empty());
+}
+
+/// The whole message of each kind of finding, so a host shows what was read
+/// past in words.
+#[test]
+fn a_float_read_past_names_the_fields_and_what_was_used() {
+    let messages = |file: Vec<u8>| -> Vec<String> {
+        Session::open(file)
+            .expect("it opens")
+            .findings()
+            .iter()
+            .map(|f| f.message().to_string())
+            .collect()
+    };
+    assert_eq!(
+        messages(patched(&[(V_DATATYPE + 8, &[0], &[1])])),
+        [
+            "\"v\"'s floating-point datatype states bit offset 1 and precision 32, which run \
+          past its 32-bit element; read at offset 0 with precision 32, where its sign, \
+          exponent and mantissa are"
+        ]
+    );
+    assert_eq!(
+        messages(patched(&[(V_DATATYPE + 1, &[0x20], &[0x60])])),
+        [
+            "\"v\"'s floating-point datatype sets byte-order bit 6 in a version 1 message, \
+          before version 3 defines it; the bit is ignored, and the byte order is \
+          little-endian, as bit 0 says"
+        ]
+    );
 }
 
 /// The note on `v` when `y`, a dimension it names, was left out for damage.
@@ -458,4 +660,128 @@ fn an_attribute_whose_type_or_value_is_damaged_is_named() {
             "{what}"
         );
     }
+}
+
+/// Every float32 in `hdf5_float_offset_attributes.h5` states bit offset 1,
+/// running past its 32-bit element: the dataset `v`, its `_FillValue` (-999)
+/// and `scale_factor` (2), and the attributes `offset_global` on the root
+/// group and `offset_group` on group `g` (`tools/build_hdf5_float_offset_fixture.py`).
+const FLOAT_OFFSET: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_float_offset_attributes.h5");
+
+/// An attribute's float with the same fault is read as the dataset's is,
+/// and named (#2413). Were the `_FillValue` and `scale_factor` dropped, `v`
+/// would read `[0, 1, -999, 3]`, unscaled and with the fill shown, which the
+/// first version of this change did; read, they mask the fill and scale the
+/// rest. libhdf5 2.0.0, through h5py 3.16.0, reads every one of these values
+/// as written.
+#[test]
+fn an_attribute_float_read_past_its_offset_is_read_and_named() {
+    let session = Session::open(FLOAT_OFFSET.to_vec()).expect("it opens");
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    assert_eq!(v.attributes_not_read, None);
+    let field = session
+        .decode_slice(v.index, 0, 1, &Selection::new(), &DecodeOptions::default())
+        .expect("v decodes");
+    let values = match field.values {
+        Values::F32(values) => values,
+        other => panic!("v reads as f32: {other:?}"),
+    };
+    let read: Vec<Option<f32>> = values
+        .iter()
+        .zip(&field.mask)
+        .map(|(&x, &m)| (m == 1).then_some(x))
+        .collect();
+    assert_eq!(read, [Some(0.0), Some(2.0), None, Some(6.0)]);
+
+    let findings: Vec<_> = session
+        .findings()
+        .into_iter()
+        .map(|f| {
+            assert_eq!(f.rule(), "hdf5.datatype.float-bits");
+            assert_eq!(f.action(), ReaderAction::Repaired);
+            assert_eq!(f.found(), Some("offset 1, precision 32"));
+            assert_eq!(f.used(), Some("offset 0, precision 32"));
+            (
+                f.location().variable.clone(),
+                f.object().map(str::to_string),
+                f.message().to_string(),
+            )
+        })
+        .collect();
+    let tail = "states bit offset 1 and precision 32, which run past its 32-bit element; \
+                read at offset 0 with precision 32, where its sign, exponent and mantissa \
+                are";
+    let v = Some("v".to_string());
+    let path = |p: &str| Some(p.to_string());
+    assert_eq!(
+        findings,
+        [
+            (
+                v.clone(),
+                path("/v"),
+                format!("\"v\"'s floating-point datatype {tail}")
+            ),
+            (
+                v.clone(),
+                path("/v"),
+                format!("the floating-point datatype of \"v\"'s attribute \"_FillValue\" {tail}")
+            ),
+            (
+                v.clone(),
+                path("/v"),
+                format!("the floating-point datatype of \"v\"'s attribute \"scale_factor\" {tail}")
+            ),
+            (
+                None,
+                path("/"),
+                format!(
+                    "the floating-point datatype of the global attribute \"offset_global\" {tail}"
+                )
+            ),
+            (
+                None,
+                path("/g"),
+                format!(
+                    "the floating-point datatype of group \"/g\"'s attribute \"offset_group\" {tail}"
+                )
+            ),
+        ]
+    );
+}
+
+/// An attribute the listing does not read gives no finding that says it was
+/// read (#2413 review). Here `_FillValue`'s dataspace is made version 9,
+/// which no edition defines (byte 1000 of `hdf5_float_offset_attributes.h5`):
+/// the attribute is left out and named in `v`'s note, so a finding that it
+/// was read at offset 0 would be untrue. The other four still read and are
+/// listed.
+#[test]
+fn an_attribute_left_out_gives_no_repair_finding() {
+    let mut file = FLOAT_OFFSET.to_vec();
+    assert_eq!(file[1000], 1, "_FillValue's dataspace version");
+    file[1000] = 9;
+    let session = Session::open(file).expect("it opens");
+    let v = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "v")
+        .expect("v is listed");
+    let note = v.attributes_not_read.expect("_FillValue is named");
+    assert!(note.contains("\"_FillValue\" not read"), "{note}");
+    let findings = session.findings();
+    let messages: Vec<&str> = findings.iter().map(|f| f.message()).collect();
+    assert_eq!(messages.len(), 4, "{messages:#?}");
+    assert!(
+        messages.iter().all(|m| !m.contains("_FillValue")),
+        "{messages:#?}"
+    );
+    assert!(
+        messages.iter().any(|m| m.contains("\"scale_factor\"")),
+        "{messages:#?}"
+    );
 }
