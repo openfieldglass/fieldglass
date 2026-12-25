@@ -30,6 +30,8 @@ const LAYOUTS: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_group_layouts.nc");
 const HUGE_LINK_NAME: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_huge_link_name.h5");
+const DENSE_SCALE: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_dense_attribute_scale.h5");
 
 /// The reason's opening for an object whose header does not read.
 const OBJECT: &str = "the object's header is damaged, so whether it is a dataset or a group is \
@@ -919,6 +921,47 @@ fn a_header_of_more_messages_than_this_reader_holds_is_not_called_damage() {
     assert!(listed(&session).contains(&"c".to_string()));
 }
 
+/// `hdf5_v1_symboltable.h5` with `compressed`'s version-1 header continued
+/// into one chunk of `n` NIL messages of no body, its two-byte message count
+/// wrapping past 65,535 as libhdf5 writes it: h5py with `libver="earliest"`
+/// writes a dataset of 66,000 attributes with a count of 472, and reads them
+/// all back.
+fn v1_messages(n: usize) -> Vec<u8> {
+    let mut file = SYMBOL_TABLE.to_vec();
+    continued(&mut file, 8000, &[(nil(0).repeat(n), n)]);
+    padded(file, 0)
+}
+
+/// A version-1 header of more messages than the 65,536 this reader holds of
+/// one is left out as one it does not read, not as damaged: its count can't
+/// state that many, but libhdf5 writes and reads such headers (#2489).
+/// h5py reads `compressed` whole from the file built here; `NOTICE.md`
+/// records the run.
+#[test]
+fn a_version_1_header_of_more_messages_than_its_count_states_is_not_called_damage() {
+    let file = v1_messages(65_537);
+    assert_eq!(fnv1a(&file), V1_MESSAGES_FNV, "the file the oracle read");
+    let session = Session::open(file).expect("the file opens");
+    let (left, cause, why) = left_out_one(&session);
+    assert_eq!(
+        (left.as_str(), cause),
+        ("compressed", LeftOutCause::Unsupported)
+    );
+    assert_eq!(
+        why,
+        "the object's header has more than the 65536 messages this reader holds of one header, \
+         so whether it is a dataset or a group is not known, and if it is a group, nothing in \
+         it is listed. The file may be fine, or it may be damaged."
+    );
+    let whole = Session::open(SYMBOL_TABLE.to_vec()).expect("the fixture opens");
+    let within = Session::open(v1_messages(65_000)).expect("65,000 messages open");
+    assert!(within.left_out().is_empty(), "{:?}", within.left_out());
+    assert_eq!(values(&within, "compressed"), values(&whole, "compressed"));
+}
+
+/// The FNV-1a hash of `v1_messages(65_537)`, the file the oracle read.
+const V1_MESSAGES_FNV: u64 = 0x7d5b_94fb_be10_db79;
+
 /// `hdf5_v1_symboltable.h5` with each named dataset's header continued
 /// over chunks of about 1 MiB (16 NILs of 65,528 bytes each), so each reads
 /// about 15 MiB before it stops: `big` over 17 chunks, past the 16 MiB this
@@ -965,13 +1008,15 @@ const DAMAGED_AND_TOO_LARGE: &str = "the object headers that could not be read c
 const TOO_DAMAGED: &str = "the object headers that could not be read came to more than 64 MiB; the file is too \
      damaged to list";
 
-/// Past the 64 MiB bound, a damaged header makes the refusal damage, which
-/// it is, whether it comes before or after a header past the cap, and the
-/// message names both causes when both were read (#2489, #2472). Before,
-/// the file was called fine once one header past the cap had been read,
-/// and damaged otherwise: the order of the headers decided it.
+/// Past the 64 MiB bound, a damaged header read before the bound is met
+/// makes the refusal damage, which it is, whether it comes before or after
+/// a header past the cap, and the message names both causes when both were
+/// read (#2489, #2472). Before, the file was called fine once one header
+/// past the cap had been read. Only the headers read before the bound count:
+/// five past the cap meet it on their own, a damaged one after them is
+/// never read, and the file is refused as one that may be fine.
 #[test]
-fn past_the_bound_damage_decides_the_refusal_in_either_order() {
+fn past_the_bound_damage_read_before_it_decides_the_refusal() {
     let names: Vec<&str> = V1_DATASETS.iter().map(|&(n, _)| n).collect();
     // Five headers, all read before the bound is met: the one past the cap
     // first, or last.
@@ -992,6 +1037,14 @@ fn past_the_bound_damage_decides_the_refusal_in_either_order() {
     let e = Session::open(past_the_bound(&names[..1], &names[1..6])).expect_err("past the bound");
     assert_eq!(e.code(), "decode", "{e:?}");
     assert_eq!(e.message(), format!("parse error: {DAMAGED_AND_TOO_LARGE}"));
+    // Five past the cap meet the bound before the damaged sixth is read.
+    let e = Session::open(past_the_bound(&names[..5], &names[5..6])).expect_err("past the bound");
+    assert_eq!(e.code(), "unsupported", "{e:?}");
+    assert_eq!(
+        e.message(),
+        "this file has more than 67108864 bytes in object headers it could not read, which is \
+         more than this reader holds at once. The file may be fine, or it may be damaged."
+    );
     // Four damaged ones stay under the bound and are left out as damaged.
     let session = Session::open(past_the_bound(&[], &names[..4])).expect("four open");
     let left_out = session.left_out();
@@ -1063,6 +1116,82 @@ fn a_dataset_whose_attribute_storage_is_past_a_limit_is_left_out_unsupported() {
             "parse error: the dataset's attribute storage is damaged: B-tree v2 root node runs \
              past end of file"
         );
+    }
+}
+
+/// A dimension scale whose dense attribute storage is past one of this
+/// reader's limits is left out as one this build does not read, and the
+/// variable whose `DIMENSION_LIST` names it says its dimension was not read,
+/// not that it was left out for damage (#2489): `hdf5_dense_attribute_scale.h5`
+/// with [`node_past_limit`] on `x`'s name index (at 731). h5py reads `x`'s
+/// attributes and `t`'s scale through it.
+#[test]
+fn a_scale_whose_attribute_storage_is_past_a_limit_is_a_dimension_not_read() {
+    let whole = Session::open(DENSE_SCALE.to_vec()).expect("the fixture opens");
+    assert!(whole.left_out().is_empty(), "{:?}", whole.left_out());
+    let session = Session::open(node_past_limit(DENSE_SCALE, 731)).expect("the file opens");
+    let (left, cause, why) = left_out_one(&session);
+    assert_eq!((left.as_str(), cause), ("x", LeftOutCause::Unsupported));
+    assert_eq!(
+        why,
+        format!(
+            "the dataset's attribute storage is past a limit of this reader: {NODE_PAST_LIMIT}"
+        )
+    );
+    let (_, unread) = NetcdfReader::from_bytes(node_past_limit(DENSE_SCALE, 731))
+        .expect("the reader opens")
+        .view_with_unread()
+        .expect("the view resolves");
+    assert_eq!(
+        unread.variable("t"),
+        Some(
+            "attribute \"DIMENSION_LIST\" not read: a dimension it names was not read, so its \
+             axes are unnamed."
+        )
+    );
+}
+
+/// A version-2 B-tree or fractal-heap header whose field reads past a limit
+/// but whose checksum no longer matches is damage, not a limit: the
+/// checksum is checked first (#2489). h5py refuses both ("incorrect
+/// metadata checksum"). `hdf5_hard_linked_dense_attributes.h5` with the
+/// name index's node size (at 737) made 1 MiB and a byte, padded so the
+/// node lies in the file, and with the fractal heap's table width (at 695)
+/// made 2048, neither re-checksummed.
+#[test]
+fn a_dense_store_header_past_a_limit_that_fails_its_checksum_is_damage() {
+    let past = ((1u32 << 20) + 1).to_le_bytes();
+    let node = padded(
+        patched(DENSE, &[(737, &512u32.to_le_bytes(), &past)], &[]),
+        2 << 20,
+    );
+    let width = patched(
+        DENSE,
+        &[(695, &4u16.to_le_bytes(), &2048u16.to_le_bytes())],
+        &[],
+    );
+    for (what, file, damage) in [
+        ("node size", node, "B-tree v2 header checksum mismatch"),
+        (
+            "table width",
+            width,
+            "fractal heap header checksum mismatch",
+        ),
+    ] {
+        let session = Session::open(file).expect("the file opens");
+        let left_out = session.left_out();
+        let names: Vec<&str> = left_out.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["v", "w"], "{what}");
+        for l in &left_out {
+            assert_eq!(l.cause, LeftOutCause::UnreadableMetadata, "{what}: {l:?}");
+            assert!(
+                l.reason.starts_with(&format!(
+                    "parse error: the dataset's attribute storage is damaged: {damage}"
+                )),
+                "{what}: {}",
+                l.reason
+            );
+        }
     }
 }
 

@@ -1950,6 +1950,7 @@ netcdf/hdf5_conflicting_chunk_records.h5	file	parsed=true fields=0	fc2e409795c31
 netcdf/hdf5_conflicting_chunk_records_swapped.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_deep_group_chain.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_deep_group_chain_past_name_cap.h5	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/hdf5_dense_attribute_scale.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_dimension_lists.h5	file	parsed=true fields=9	fc2e379795c30dac
 netcdf/hdf5_dimension_lists.h5#v0	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=6	75878199f6c707a8
 netcdf/hdf5_dimension_lists.h5#v0	meta	family=latlon ni=3 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	7269bf7b40d16bf9

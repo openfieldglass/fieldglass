@@ -2889,13 +2889,20 @@ judges is that the editor offers every record.
   `crates/fieldglass/tests/damaged_object_left_out.rs` opens each through
   `Session::open`: a header over 5,000 chunks
   (`a_header_of_more_chunks_than_this_reader_follows_is_not_called_damage`)
-  and one of 65,537 version-2 messages
+  and one of 65,537 messages, version 2
   (`a_header_of_more_messages_than_this_reader_holds_is_not_called_damage`)
-  leave their object out as unsupported, a dataset's dense attributes and
+  or version 1
+  (`a_version_1_header_of_more_messages_than_its_count_states_is_not_called_damage`),
+  leave their object out as unsupported, a dimension scale past a limit
+  leaves its variable's dimension not read
+  (`a_scale_whose_attribute_storage_is_past_a_limit_is_a_dimension_not_read`),
+  a B-tree or fractal heap header past a limit with a stale checksum is
+  damage (`a_dense_store_header_past_a_limit_that_fails_its_checksum_is_damage`), a dataset's dense attributes and
   a nested group's links whose B-tree node is past 1 MiB leave the dataset
   or the group out as unsupported, and failed headers past 64 MiB are
-  refused as damage in either order when one was damaged
-  (`past_the_bound_damage_decides_the_refusal_in_either_order`). The other
+  refused as damage when a damaged header is read before the bound is
+  met, and as may be fine when five headers past the limit meet it first
+  (`past_the_bound_damage_read_before_it_decides_the_refusal`). The other
   limits are unit tests in `crates/fieldglass-netcdf/src/hdf5/heap.rs`,
   `group.rs`, `attribute.rs` and `object_header.rs`, each with `a_limit` in
   its name.

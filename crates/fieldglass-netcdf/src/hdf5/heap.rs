@@ -20,7 +20,7 @@
 //! "Version 2 B-trees".
 
 use super::filter::FilterPipeline;
-use super::object_header::{is_undefined_address, read_uint_le, read_usize_le};
+use super::object_header::{is_undefined_address, read_uint_le, read_usize_le, verify_lookup3};
 use super::source::{
     ClaimedRanges, Fields, FileCursor, MAX_METADATA_BYTES, charge_metadata, limit_of, past_limit,
     read_at, within_file,
@@ -76,8 +76,9 @@ const SIG_FRACTAL_INDIRECT: &[u8; 4] = b"FHIB";
 const MAX_HEAP_ROWS: usize = 64;
 
 /// Guards a malformed doubling-table width (columns per row). A limit of
-/// this reader: libhdf5 writes widths up to 65,536 (`H5HF_WIDTH_LIMIT`), so
-/// a power of two past it is a [`past_limit`] refusal (#2489).
+/// this reader: the format states the width in two bytes, so libhdf5 writes
+/// powers of two up to 32,768, and one past this is a [`past_limit`]
+/// refusal (#2489).
 const MAX_HEAP_TABLE_WIDTH: usize = 1024;
 
 /// Bounds child-indirect recursion against a crafted header. The doubling-table
@@ -140,9 +141,8 @@ fn check_filtered_block(len: u64, limit: u64) -> Result<(), FieldglassError> {
 /// Upper bound on B-tree v2 records gathered across all leaves — guards a
 /// malformed record or node count. A limit of this reader, not of the
 /// format, which counts records in eight bytes: passing it across the leaves
-/// is a [`past_limit`] refusal, [`BTREE_V2_RECORDS`] (#2489). A root node
-/// stating more is past what a node within [`MAX_BTREE_V2_NODE_SIZE`] holds,
-/// so that is damage, as is a node stating more than its size holds.
+/// is a [`past_limit`] refusal, [`BTREE_V2_RECORDS`] (#2489). A node stating
+/// more records than its size holds is damage.
 const MAX_BTREE_V2_RECORDS: usize = 1 << 20;
 /// What [`MAX_BTREE_V2_RECORDS`] counts, as [`past_limit`] names it.
 const BTREE_V2_RECORDS: &str = "records in one HDF5 version-2 B-tree";
@@ -217,10 +217,21 @@ pub(crate) fn btree_v2_records_in<S: ByteSource + ?Sized>(
     // tree's record count, and the checksum.
     let header_len = 22 + u64::from(osize) + u64::from(lsize);
     let mut hdr = FileCursor::at(source, addr)?;
+    // The checksum covers every field below, so it is checked before any of
+    // them is held to a limit: a flipped bit in the node size or depth is
+    // damage, not a tree past this reader's limits (#2489). Peeking fills
+    // the window the fields are then read from, so it costs no read of its
+    // own; the result waits for the signature and version, whose errors
+    // say more.
+    let checksum = {
+        let image = hdr.peek_up_to(header_len as usize)?;
+        verify_lookup3(image, header_len as usize - 4, "B-tree v2 header")
+    };
     hdr.tag(SIG_BTREE_V2_HDR)?;
     // HDF5 file format specification 3.0, III.A.2 "Version 2 B-trees": the
     // header, internal and leaf nodes each define only version 0.
     hdr.version("version 2 B-tree header", 0, 0)?;
+    checksum?;
     let btree_type = hdr.byte()?;
     let node_size = hdr.usize(4)?;
     let record_size = hdr.u16()? as usize;
@@ -237,12 +248,15 @@ pub(crate) fn btree_v2_records_in<S: ByteSource + ?Sized>(
     // corrupt whoever else names it, so it is never reported as shared.
     record_layout(btree_type, record_size)?;
     claimed.claim_store(addr, header_len, role.header_label(), DENSE_STORE)?;
+    // An empty tree has no root node, so no node is read and none is past a
+    // limit.
+    if is_undefined_address(root_addr, osize) {
+        return Ok((btree_type, Vec::new()));
+    }
     // A root node that runs past the end of the file is damage, whatever
     // its size; only one that lies in the file can be past this reader's
     // limit (#1017, #2489). libhdf5 refuses it too ("addr overflow").
-    if !is_undefined_address(root_addr, osize) {
-        within_file(source, root_addr, node_size as u64, "B-tree v2 root node")?;
-    }
+    within_file(source, root_addr, node_size as u64, "B-tree v2 root node")?;
     if node_size > MAX_BTREE_V2_NODE_SIZE {
         return Err(past_limit(
             "bytes in one HDF5 version-2 B-tree node",
@@ -255,12 +269,6 @@ pub(crate) fn btree_v2_records_in<S: ByteSource + ?Sized>(
             u64::from(MAX_BTREE_V2_DEPTH),
         ));
     }
-    if root_nrec > MAX_BTREE_V2_RECORDS {
-        return Err(FieldglassError::Parse(
-            "implausible B-tree v2 record count".into(),
-        ));
-    }
-
     // The width of a node pointer's "number of records" fields is derived from
     // how many records each level can hold, so precompute the per-level geometry
     // before walking. `levels[u]` describes a node sitting `u` levels above the
@@ -594,10 +602,33 @@ impl FractalHeap {
         let o = osize as usize;
         let l = lsize as usize;
         let mut cur = FileCursor::at(source, addr)?;
+        // The checksum covers every field below, so it is checked before any
+        // of them is held to a limit: a flipped bit in the table width is
+        // damage, not a heap past this reader's limits (#2489). The header's
+        // length is fixed by the offset and length sizes, plus the filter
+        // fields when the heap is filtered, whose length is at bytes 7 and 8.
+        // Peeking fills the window the fields are then read from; the result
+        // waits for the signature and version, whose errors say more.
+        let unfiltered = 22 + 12 * l + 3 * o;
+        let checksum = {
+            let image = cur.peek_up_to(unfiltered + 4)?;
+            match image
+                .get(7..9)
+                .map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
+            {
+                Some(0) | None => verify_lookup3(image, unfiltered, "fractal heap header"),
+                Some(filter_len) => {
+                    let len = unfiltered + l + 4 + filter_len;
+                    let image = cur.peek_up_to(len + 4)?;
+                    verify_lookup3(image, len, "fractal heap header")
+                }
+            }
+        };
         cur.tag(SIG_FRACTAL_HEAP)?;
         // HDF5 file format specification 3.0, III.G "Fractal Heap": the
         // header, direct and indirect blocks each define only version 0.
         cur.version("fractal heap header", 0, 0)?;
+        checksum?;
         let heap_id_len = cur.u16()? as usize;
         let io_filter_len = cur.u16()? as usize;
         cur.skip(1)?; // flags
@@ -640,7 +671,16 @@ impl FractalHeap {
         } else {
             None
         };
-        // The header ends with a checksum after the fields read here.
+        // The header ends with the checksum checked above.
+        debug_assert_eq!(
+            cur.position() - addr,
+            (unfiltered
+                + if io_filter_len == 0 {
+                    0
+                } else {
+                    l + 4 + io_filter_len
+                }) as u64
+        );
         file.claim_store(
             addr,
             cur.position() - addr + 4,
@@ -1402,11 +1442,33 @@ mod tests {
     use fieldglass_core::array::ArrayError;
     use fieldglass_core::testing::{Declared, Recording};
 
+    /// Write `data` at `at`, then re-checksum the B-tree v2 or fractal-heap
+    /// header the test images keep at offset 0, if there is one, so a test
+    /// that builds or patches a header field states a valid header, as a
+    /// writer would. Offset and length sizes are 8, as in every test here.
     fn put(buf: &mut Vec<u8>, at: usize, data: &[u8]) {
         if buf.len() < at + data.len() {
             buf.resize(at + data.len(), 0);
         }
         buf[at..at + data.len()].copy_from_slice(data);
+        seal(buf);
+    }
+
+    /// Re-checksum the header at offset 0 of `buf` (see [`put`]).
+    fn seal(buf: &mut Vec<u8>) {
+        let len = match buf.get(..4) {
+            Some(sig) if sig == SIG_BTREE_V2_HDR => 18 + 8 + 8,
+            Some(sig) if sig == SIG_FRACTAL_HEAP => {
+                let filter = usize::from(u16::from_le_bytes([buf[7], buf[8]]));
+                22 + 12 * 8 + 3 * 8 + if filter == 0 { 0 } else { 8 + 4 + filter }
+            }
+            _ => return,
+        };
+        if buf.len() < len + 4 {
+            buf.resize(len + 4, 0);
+        }
+        let sum = super::super::object_header::checksum_lookup3(&buf[..len]);
+        buf[len..len + 4].copy_from_slice(&sum.to_le_bytes());
     }
 
     // Node size every test B-tree advertises; with the small record sizes used
@@ -1425,7 +1487,7 @@ mod tests {
         // Header: sig(4) version(1) type(1) node_size(4) record_size(2) depth(2)
         //         split/merge(2) root_addr(8) root_nrec(2) total(8) checksum(4).
         put(buf, 0, SIG_BTREE_V2_HDR);
-        buf[5] = btree_type;
+        put(buf, 5, &[btree_type]);
         put(buf, 6, &(NODE_SIZE as u32).to_le_bytes());
         put(buf, 10, &(record_size as u16).to_le_bytes());
         put(buf, 12, &depth.to_le_bytes());
@@ -1814,6 +1876,77 @@ mod tests {
                 "{size}"
             );
         }
+    }
+
+    /// A B-tree v2 header whose node size or depth reads past a limit but
+    /// whose checksum does not match is damage, as libhdf5 has it
+    /// ("incorrect metadata checksum"), not a tree past this reader's
+    /// limits: the checksum is checked before the limits (#2489). The same
+    /// header re-checksummed is the limit.
+    #[test]
+    fn a_header_past_a_limit_that_fails_its_checksum_is_damage() {
+        let past = (1u32 << 20) + 1;
+        for (at, field) in [
+            (6, past.to_le_bytes().to_vec()),
+            (12, 33u16.to_le_bytes().to_vec()),
+        ] {
+            let mut buf = btree_v2(5, 11, &[]);
+            buf.resize(0x100 + past as usize, 0);
+            let sealed = {
+                let mut b = buf.clone();
+                put(&mut b, at, &field);
+                b
+            };
+            let got = btree_v2_records(&sealed, 0, 8, 8, BTreeRole::Links, &|_, _| Ok(()));
+            assert!(
+                matches!(&got, Err(e) if limit_of(e).is_some()),
+                "{at}: {:?}",
+                got.err()
+            );
+            buf[at..at + field.len()].copy_from_slice(&field);
+            let err =
+                btree_v2_records(&buf, 0, 8, 8, BTreeRole::Links, &|_, _| Ok(())).unwrap_err();
+            assert!(
+                matches!(&err, FieldglassError::Parse(m) if m.starts_with("B-tree v2 header checksum mismatch")),
+                "{at}: {err:?}"
+            );
+        }
+        let mut heap = frhp_indirect();
+        let sealed = {
+            let mut b = heap.clone();
+            put(&mut b, 110, &2048u16.to_le_bytes());
+            b
+        };
+        let got = FractalHeap::parse(&sealed, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default());
+        assert!(
+            is_limit(
+                &got,
+                "columns in one HDF5 fractal heap's doubling table",
+                1024
+            ),
+            "{:?}",
+            got.err()
+        );
+        heap[110..112].copy_from_slice(&2048u16.to_le_bytes());
+        let err = FractalHeap::parse(&heap, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+            .err()
+            .expect("a stale checksum is refused");
+        assert!(
+            matches!(&err, FieldglassError::Parse(m) if m.starts_with("fractal heap header checksum mismatch")),
+            "{err:?}"
+        );
+    }
+
+    /// An empty B-tree v2, with no root node, holds no records, whatever node
+    /// size it states: no node is read, so none is past a limit.
+    #[test]
+    fn an_empty_tree_past_the_node_limit_is_empty() {
+        let mut buf = btree_v2(5, 11, &[]);
+        put(&mut buf, 16, &u64::MAX.to_le_bytes());
+        put(&mut buf, 6, &((1u32 << 20) + 1).to_le_bytes());
+        let (_, records) =
+            btree_v2_records(&buf, 0, 8, 8, BTreeRole::Links, &|_, _| Ok(())).expect("empty");
+        assert!(records.is_empty());
     }
 
     #[test]
@@ -2286,14 +2419,14 @@ mod tests {
     }
 
     /// A table width past the 1,024 this reader walks is its limit when it
-    /// is a power of two (libhdf5 writes up to 65,536), and damage when it
+    /// is a power of two (the two-byte field holds up to 32,768), and damage when it
     /// is not, or is zero (#2489).
     #[test]
     fn a_table_width_past_this_readers_limit_is_a_limit() {
         let table = |width| DoublingTable::new(8, 2, width, 64, 128).map(drop);
         let what = "columns in one HDF5 fractal heap's doubling table";
         assert!(table(1024).is_ok());
-        for width in [2048, 65_536] {
+        for width in [2048, 32_768] {
             assert!(is_limit(&table(width), what, 1024), "{width}");
         }
         for width in [0, 1536] {

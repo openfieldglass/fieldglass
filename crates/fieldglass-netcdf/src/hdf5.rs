@@ -410,10 +410,13 @@ impl Listing {
     ///
     /// When one of them was damaged, so is the file, and the refusal is a
     /// parse error; if others were past what this reader holds of one
-    /// header, it names both. Which headers are read before the bound is met
-    /// depends on their order in the file, so damage decides the code
-    /// whatever the headers past the limit around it: a damaged header and
-    /// one past the limit give the same refusal in either order.
+    /// header, it names both. Only the headers read before the bound is met
+    /// count, and which those are depends on their order in the file: the
+    /// refusal is damage when a damaged header is read before the bound is
+    /// met, whether headers past the limit come before or after it. Headers
+    /// past the limit that meet the bound on their own, before any damaged
+    /// one is read, give the refusal below, which is still true of a file
+    /// that is damaged further on.
     ///
     /// When none was damaged, some were past what this reader holds of one
     /// header, which a valid file can have (libhdf5 writes a version-1

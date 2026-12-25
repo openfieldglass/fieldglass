@@ -22,6 +22,9 @@ file is written to a temporary directory, opened with h5py, and removed.
   * ``v2_messages_past_the_limit()``: ``hdf5_no_userblock_latest.h5`` with
     ``v``'s continuation chunk moved to the end and 65,537 NIL messages
     added. h5py reads ``v`` whole.
+  * ``v1_messages(n)``: ``compressed``'s version-1 header continued into one
+    chunk of ``n`` NIL messages, its two-byte count wrapping past 65,535 as
+    libhdf5 writes it. h5py reads ``compressed`` whole at 65,537.
 
 Run from the repo root under the memory cap every h5py run takes:
 
@@ -76,7 +79,8 @@ def continued(f: bytearray, header: int, runs: list[tuple[bytes, int]]) -> None:
             f.extend(continuation(start, length(i + 1)))
             f.extend(nil(8))
             count += 2
-    f[header + 2 : header + 4] = struct.pack("<H", count)
+    # The two-byte count wraps, as libhdf5 writes it.
+    f[header + 2 : header + 4] = struct.pack("<H", count & 0xFFFF)
 
 
 def padded(f: bytearray) -> bytearray:
@@ -90,6 +94,12 @@ def many_chunks(n: int) -> bytearray:
     runs = [(b"", 0)] * n
     runs[n - 1] = (nil(16) + nil(8), 2)
     continued(f, HEADERS["compressed"], runs)
+    return padded(f)
+
+
+def v1_messages(n: int) -> bytearray:
+    f = bytearray(BASE.read_bytes())
+    continued(f, HEADERS["compressed"], [(nil(0) * n, n)])
     return padded(f)
 
 
@@ -157,13 +167,14 @@ def lookup3(data: bytes) -> int:
     return c
 
 
-def node_past_limit(name: str, at: int, pad: bool) -> bytearray:
+def node_past_limit(name: str, at: int, pad: bool, seal: bool = True) -> bytearray:
     f = bytearray((FIXTURES / name).read_bytes())
     end = at + 34
     assert struct.unpack_from("<I", f, end)[0] == lookup3(bytes(f[at:end]))
     assert struct.unpack_from("<I", f, at + 6)[0] == 512
     f[at + 6 : at + 10] = struct.pack("<I", (1 << 20) + 1)
-    f[end : end + 4] = struct.pack("<I", lookup3(bytes(f[at:end])))
+    if seal:
+        f[end : end + 4] = struct.pack("<I", lookup3(bytes(f[at:end])))
     if pad:
         assert f[8] == 3, "a version-3 superblock"
         f.extend(b"\0" * (2 << 20))
@@ -209,6 +220,14 @@ def main() -> None:
             assert np.array_equal(values, expected), values
             print(f"many_chunks({n}): {len(data)} bytes, FNV-1a {fnv1a(data):#018x}: read whole")
 
+        data = v1_messages(65_537)
+        path = Path(tmp) / "v1_messages.h5"
+        path.write_bytes(data)
+        with h5py.File(path, "r") as f:
+            assert np.array_equal(f["compressed"][()], expected)
+        count = struct.unpack_from("<H", data, HEADERS["compressed"] + 2)[0]
+        print(f"v1_messages(65537): count {count}, FNV-1a {fnv1a(data):#018x}: read whole")
+
         path = Path(tmp) / "past_the_bound.h5"
         path.write_bytes(past_the_bound(["compressed"], ["label"]))
         with h5py.File(path, "r") as f:
@@ -228,6 +247,38 @@ def main() -> None:
             assert np.array_equal(f["v"][()], o["v"][()])
             assert dict(f["v"].attrs).keys() == dict(o["v"].attrs).keys()
             print("v2_messages_past_the_limit: v read whole, with its attributes")
+
+        # The same node size with the B-tree header's checksum left stale,
+        # and the fractal heap's table width (at 585 + 110) made 2048 with
+        # its checksum left stale: a flipped field, which is damage.
+        path = Path(tmp) / "stale.h5"
+        path.write_bytes(
+            node_past_limit("hdf5_hard_linked_dense_attributes.h5", 731, True, seal=False)
+        )
+        with h5py.File(path, "r") as f:
+            try:
+                print(f"dense, stale node size: v has {len(dict(f['v'].attrs))} attributes")
+            except Exception as e:  # noqa: BLE001 - the refusal is the answer
+                print(f"dense, stale node size: v refused: {e}")
+        data = bytearray((FIXTURES / "hdf5_hard_linked_dense_attributes.h5").read_bytes())
+        assert data[585:589] == b"FRHP"
+        assert struct.unpack_from("<I", data, 585 + 142)[0] == lookup3(bytes(data[585:727]))
+        data[585 + 110 : 585 + 112] = struct.pack("<H", 2048)
+        path.write_bytes(data)
+        with h5py.File(path, "r") as f:
+            try:
+                print(f"dense, stale table width: v has {len(dict(f['v'].attrs))} attributes")
+            except Exception as e:  # noqa: BLE001 - the refusal is the answer
+                print(f"dense, stale table width: v refused: {e}")
+
+        path = Path(tmp) / "scale.h5"
+        path.write_bytes(node_past_limit("hdf5_dense_attribute_scale.h5", 731, True))
+        with h5py.File(path, "r") as f:
+            scale = f["t"].dims[0][0]
+            print(
+                f"scale, padded: x has {len(dict(f['x'].attrs))} attributes, "
+                f"t's axis is {scale.name} {scale[()].tolist()}"
+            )
 
         for pad in (True, False):
             path = Path(tmp) / "dense.h5"

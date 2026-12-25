@@ -62,12 +62,15 @@ const MAX_CHUNKS: usize = 4096;
 pub(crate) const CHUNKS: &str = "chunks in one HDF5 object header";
 
 /// The most messages this reader holds of one object header. A limit of
-/// this reader in a version-2 header, which states no message count, so
-/// passing it is a [`past_limit`] refusal, [`MESSAGES`], as for
-/// [`MAX_CHUNKS`] (#2489). A version-1 header's message count is two bytes
-/// (HDF5 file format specification 4.0, IV.A.1.a), so one with more messages
-/// than that can state is damaged, and passing the cap there is a parse
-/// error.
+/// this reader, not of the format, so passing it is a [`past_limit`]
+/// refusal, [`MESSAGES`], as for [`MAX_CHUNKS`] (#2489). A version-2 header
+/// states no message count. A version-1 header's count is two bytes (HDF5
+/// file format specification 4.0, IV.A.1.a), but libhdf5 writes more
+/// messages than that can state, letting the count wrap, and reads them all
+/// back, since it checks the count only when built with
+/// `H5_STRICT_FORMAT_CHECKS`: h5py with `libver="earliest"` writes a dataset
+/// of 66,000 attributes with a count of 472. This reader does not read the
+/// count either, so one limit holds for both versions.
 const MAX_MESSAGES: usize = 65_536;
 /// What [`MAX_MESSAGES`] counts, as [`past_limit`] names it.
 pub(crate) const MESSAGES: &str = "messages in one HDF5 object header";
@@ -293,13 +296,7 @@ fn parse_v1<S: ByteSource + ?Sized>(
                     &mut queue,
                 )?;
             }
-            push_message(
-                &mut messages,
-                1,
-                msg_type,
-                flags,
-                &run[body_start..body_end],
-            )?;
+            push_message(&mut messages, msg_type, flags, &run[body_start..body_end])?;
             pos = body_end;
         }
     }
@@ -474,7 +471,7 @@ fn parse_v2_run(
         if msg_type == MSG_CONTINUATION {
             enqueue_continuation(&run[body_start..body_end], offset_size, length_size, queue)?;
         }
-        push_message(messages, 2, msg_type, flags, &run[body_start..body_end])?;
+        push_message(messages, msg_type, flags, &run[body_start..body_end])?;
         pos = body_end;
     }
     Ok(())
@@ -527,22 +524,14 @@ fn refuse_unshareable(msg_type: u16, flags: u8) -> Result<(), FieldglassError> {
     )))
 }
 
-/// Append a message to a header of `version`, enforcing [`MAX_MESSAGES`].
+/// Append a message to a header, enforcing [`MAX_MESSAGES`].
 fn push_message(
     messages: &mut Vec<HeaderMessage>,
-    version: u8,
     msg_type: u16,
     flags: u8,
     body: &[u8],
 ) -> Result<(), FieldglassError> {
     if messages.len() >= MAX_MESSAGES {
-        if version == 1 {
-            return Err(FieldglassError::Parse(format!(
-                "a version-1 object header holds more than the {} messages its message \
-                 count can state",
-                u16::MAX
-            )));
-        }
         return Err(past_limit(MESSAGES, MAX_MESSAGES as u64));
     }
     messages.push(HeaderMessage {
@@ -560,12 +549,23 @@ fn push_message(
 /// covered the checksum too, so re-reading it would be a second round trip for
 /// bytes already in hand.
 fn verify_checksum(image: &[u8], checksum_at: usize) -> Result<(), FieldglassError> {
+    verify_lookup3(image, checksum_at, "object-header chunk")
+}
+
+/// Verify the 4-byte little-endian lookup3 checksum the structure `what`
+/// stores at `checksum_at` of `image`, against everything before it: a
+/// mismatch, or an image too short to hold the checksum, is damage.
+pub(crate) fn verify_lookup3(
+    image: &[u8],
+    checksum_at: usize,
+    what: &str,
+) -> Result<(), FieldglassError> {
     let region = slice(image, 0, checksum_at)?;
     let stored = read_uint_le(image, checksum_at, 4)? as u32;
     let computed = checksum_lookup3(region);
     if stored != computed {
         return Err(FieldglassError::Parse(format!(
-            "object-header chunk checksum mismatch (stored {stored:#010x}, computed {computed:#010x})"
+            "{what} checksum mismatch (stored {stored:#010x}, computed {computed:#010x})"
         )));
     }
     Ok(())
@@ -1069,7 +1069,7 @@ mod tests {
     /// holds is past its limit (#2489). A version-1 header of as many is
     /// damaged, since its two-byte message count cannot state them.
     #[test]
-    fn messages_past_this_readers_limit_are_a_limit_in_version_2_only() {
+    fn messages_past_this_readers_limit_are_a_limit_in_either_version() {
         // Version 2: chunk 0 continues to one OCHK chunk of `n` NILs.
         let v2 = |n: usize| {
             let start = v2_header(&[(MSG_CONTINUATION, vec![0u8; 16])]).len() as u64;
@@ -1088,17 +1088,18 @@ mod tests {
             MAX_MESSAGES
         ));
 
+        // Version 1, whose two-byte count wraps past 65,535 as libhdf5
+        // writes it: the same limit.
         let v1 = |n: usize| v1_header(&vec![(0x0000, Vec::new()); n]);
         assert_eq!(
             walk(&v1(MAX_MESSAGES), 0, 8, 8).unwrap().messages.len(),
             MAX_MESSAGES
         );
-        let err = walk(&v1(MAX_MESSAGES + 1), 0, 8, 8).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "parse error: a version-1 object header holds more than the 65535 messages its \
-             message count can state"
-        );
+        assert!(is_limit(
+            &walk(&v1(MAX_MESSAGES + 1), 0, 8, 8),
+            MESSAGES,
+            MAX_MESSAGES
+        ));
     }
 
     #[test]
