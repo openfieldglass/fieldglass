@@ -27,7 +27,9 @@ use super::datatype::{Datatype, DatatypeClass};
 use super::layout::{ChunkIndex, ChunkedLayout, DataLayout};
 use super::object_header::{self, read_usize_le};
 use super::shared::{self, SharedReads};
-use super::source::{Cursor, Fields, FileCursor, check_btree_v1_level, read_at, within_file};
+use super::source::{
+    Cursor, Fields, FileCursor, check_btree_v1_level, read_at, read_in_file, within_file,
+};
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
 use crate::classic::NcType;
 use fieldglass_core::error::counted;
@@ -751,7 +753,7 @@ fn assemble_raw<S: ByteSource + ?Sized>(
                     fieldglass_core::cancel::check()?;
                     // Each run is part of the region, whose bytes fit `raw`.
                     let len = range.len as usize;
-                    let data = read_at(source, range.start, len).map_err(|_| {
+                    let data = read_in_file(source, range.start, len, || {
                         FieldglassError::Parse(format!(
                             "contiguous data [{}, +{len}) exceeds file size {}",
                             range.start,
