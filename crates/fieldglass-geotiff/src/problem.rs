@@ -33,7 +33,7 @@ pub struct Problem {
     /// [`Tiff::ifds`](crate::Tiff::ifds): the one that ended the chain by
     /// being unreadable. Its `message` then opens by naming the IFD, so
     /// [`Display`](fmt::Display) names it once.
-    pub(crate) unread: bool,
+    pub(crate) unreadable: bool,
     pub(crate) message: String,
 }
 
@@ -50,11 +50,11 @@ impl Problem {
     ///
     /// `None` when it is about an IFD that could not be read, and so ended
     /// the chain before it: that IFD is not listed, and
-    /// [`unread_ifd`](Self::unread_ifd) gives the index it would have had.
-    /// Exactly one of the two is `Some`.
+    /// [`unreadable_ifd`](Self::unreadable_ifd) gives the index it would have
+    /// had. Exactly one of the two is `Some`.
     #[must_use]
     pub fn ifd(&self) -> Option<usize> {
-        (!self.unread).then_some(self.ifd)
+        (!self.unreadable).then_some(self.ifd)
     }
 
     /// The IFD it is about when that IFD could not be read, by the index it
@@ -64,14 +64,19 @@ impl Problem {
     /// [`GeoTiffArrays`](crate::GeoTiffArrays) leaves out as `IFD <n>`.
     ///
     /// `None` for every other problem, whose IFD [`ifd`](Self::ifd) gives.
+    /// That includes a chain that ends at a fault of the offset, or at the cap
+    /// on IFDs: it too leaves out the IFD at index `ifds().len()`, which
+    /// [`GeoTiffArrays`](crate::GeoTiffArrays) names, but the problem is in
+    /// the IFD holding the offset, so this is `None` for it.
     #[must_use]
-    pub fn unread_ifd(&self) -> Option<usize> {
-        self.unread.then_some(self.ifd)
+    pub fn unreadable_ifd(&self) -> Option<usize> {
+        self.unreadable.then_some(self.ifd)
     }
 
     /// Where it is, in the terms an error gives a place: the IFD's index as
-    /// the message ([`ifd`](Self::ifd), or [`unread_ifd`](Self::unread_ifd)
-    /// for an IFD not read), and the byte the IFD starts at, or the byte its
+    /// the message ([`ifd`](Self::ifd), or
+    /// [`unreadable_ifd`](Self::unreadable_ifd) for an IFD that could not be
+    /// read), and the byte the IFD starts at, or the byte its
     /// entry or next-IFD offset starts at when it is about one of them. See
     /// [`FieldglassError::location`](fieldglass_core::FieldglassError::location)
     /// and the [crate docs](crate#where-an-error-is).
@@ -157,7 +162,7 @@ impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The message of a problem about an IFD not read opens by naming it,
         // so it is not prefixed with it.
-        if self.unread {
+        if self.unreadable {
             f.write_str(&self.message)
         } else {
             write!(f, "IFD {}: {}", self.ifd, self.message)
@@ -287,10 +292,11 @@ pub enum Action {
     ///   no IFD); it leads back to an IFD already read (`tiff.ifd.chain`); or
     ///   it is past the cap (`fieldglass.tiff.ifd-limit`);
     /// - at the IFD it leads to, which is not listed
-    ///   ([`Problem::unread_ifd`]), when that IFD is one the file holds but
+    ///   ([`Problem::unreadable_ifd`]), when that IFD is one the file holds but
     ///   can't be read: a field it needs is wrong (`tiff.ifd.required-fields`,
     ///   `tiff.ifd.entry-value`, `tiff.ifd.byte-counts`), or its entry count
-    ///   is over the 65,535 this reader reads (`fieldglass.tiff.entry-limit`).
+    ///   is over the 65,535 this reader reads and the file holds them
+    ///   (`fieldglass.tiff.entry-limit`).
     ChainEnded,
     /// The IFD has one strip or tile per plane and no byte counts for them,
     /// or one strip whose stored count libtiff judges wrong (0; or,

@@ -208,7 +208,7 @@
 //! offset or at the IFD it leads to, as [`Action::ChainEnded`] lists. When it
 //! is at an IFD that could not be read, that IFD is not in [`Tiff::ifds`]: its
 //! message index is the one the IFD would have had, one past the last listed,
-//! and [`Problem::ifd`] is `None` while [`Problem::unread_ifd`] gives the
+//! and [`Problem::ifd`] is `None` while [`Problem::unreadable_ifd`] gives the
 //! index. Every other problem's [`Problem::ifd`] indexes [`Tiff::ifds`]. A
 //! file that is not a TIFF has no location. An error decoding a block is at
 //! the IFD the block belongs to. When it is the block's own bytes that are

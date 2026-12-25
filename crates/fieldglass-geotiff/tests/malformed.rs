@@ -482,26 +482,32 @@ fn ifds_that_share_their_arrays_are_held_to_twice_the_file() {
 
 /// Read a file that reads, and hold every problem to the contract of
 /// `Problem::ifd` (#2439). Every file this suite expects to read goes through
-/// here, so each checks it.
+/// here or `held_to_contract`, so each checks it.
 fn read(bytes: &[u8]) -> Tiff {
     let tiff = Tiff::read(bytes).expect("the file reads");
-    let unread = tiff
-        .problems()
-        .iter()
-        .filter(|p| p.unread_ifd().is_some())
-        .count();
-    assert!(unread <= 1, "{:?}", tiff.problems());
-    for problem in tiff.problems() {
-        index_of(&tiff, problem);
-    }
+    held_to_contract(&tiff);
     tiff
 }
 
+/// Hold every problem of `tiff` to the contract of `Problem::ifd`: at most
+/// one is about an IFD that could not be read, and `index_of` holds for each.
+fn held_to_contract(tiff: &Tiff) {
+    let unreadable = tiff
+        .problems()
+        .iter()
+        .filter(|p| p.unreadable_ifd().is_some())
+        .count();
+    assert!(unreadable <= 1, "{:?}", tiff.problems());
+    for problem in tiff.problems() {
+        index_of(tiff, problem);
+    }
+}
+
 /// The index of the IFD `problem` is about. Exactly one of `ifd` and
-/// `unread_ifd` answers: `ifd` indexes `Tiff::ifds`, which this does, and
-/// `unread_ifd` is one past the last listed, the IFD that ended the chain.
+/// `unreadable_ifd` answers: `ifd` indexes `Tiff::ifds`, which this does, and
+/// `unreadable_ifd` is one past the last listed, the IFD that ended the chain.
 fn index_of(tiff: &Tiff, problem: &Problem) -> usize {
-    match (problem.ifd(), problem.unread_ifd()) {
+    match (problem.ifd(), problem.unreadable_ifd()) {
         (Some(i), None) => {
             let listed = &tiff.ifds()[i];
             assert_eq!(listed.index(), i);
@@ -864,8 +870,12 @@ fn more_block_addresses_than_the_cap_are_unsupported() {
         let mut built = two(spec);
         built.set_count(ifd, 2, cap);
         // At the cap, the array is only past the end of the file.
+        let at_cap = Tiff::read(&built.bytes[..]);
+        if let Ok(tiff) = &at_cap {
+            held_to_contract(tiff);
+        }
         assert!(!matches!(
-            Tiff::read(&built.bytes[..]).map_err(|e| e.into_parts().1),
+            at_cap.map_err(|e| e.into_parts().1),
             Err(FieldglassError::UnsupportedSection(_))
         ));
         built.set_count(ifd, 2, cap + 1);
@@ -1252,7 +1262,7 @@ fn a_chain_past_the_cap_ends_at_the_cap() {
     assert_eq!(over.problems().len(), 1);
     let problem = &over.problems()[0];
     assert_eq!(
-        (problem.ifd(), problem.unread_ifd(), problem.action()),
+        (problem.ifd(), problem.unreadable_ifd(), problem.action()),
         (Some(65_535), None, Action::ChainEnded)
     );
     assert!(
@@ -1964,6 +1974,7 @@ fn an_ignored_tag_cites_the_rule_of_its_fault() {
 /// `rule`.
 fn unlisted_of(bytes: Vec<u8>, rule: &str) -> Vec<(ReaderAction, u64)> {
     let arrays = GeoTiffArrays::open(bytes).expect("opens");
+    held_to_contract(arrays.tiff());
     arrays
         .findings()
         .iter()
@@ -2049,6 +2060,7 @@ fn a_dropped_ignored_tag_is_counted_on_an_ignored_tag_not_on_the_chain_end() {
         let mut ifds = vec![two_orders.clone(); ignored];
         ifds.push(no_width.clone());
         let arrays = GeoTiffArrays::open(build(CLASSIC_LE, &ifds).bytes).expect("opens");
+        held_to_contract(arrays.tiff());
         let found: Vec<_> = arrays
             .findings()
             .into_iter()
@@ -2189,7 +2201,7 @@ fn each_chain_end_is_placed_where_its_doc_says() {
             match at {
                 At::Offset => {
                     assert_eq!(
-                        (problem.ifd(), problem.unread_ifd()),
+                        (problem.ifd(), problem.unreadable_ifd()),
                         (Some(0), None),
                         "{what:?}"
                     );
@@ -2206,7 +2218,7 @@ fn each_chain_end_is_placed_where_its_doc_says() {
                 }
                 At::Ifd => {
                     assert_eq!(
-                        (problem.ifd(), problem.unread_ifd()),
+                        (problem.ifd(), problem.unreadable_ifd()),
                         (None, Some(1)),
                         "{what:?}"
                     );
@@ -2232,7 +2244,7 @@ fn a_loop_ends_at_a_listed_ifd() {
     let [problem] = tiff.problems() else {
         panic!("{:?}", tiff.problems())
     };
-    assert_eq!((problem.ifd(), problem.unread_ifd()), (Some(1), None));
+    assert_eq!((problem.ifd(), problem.unreadable_ifd()), (Some(1), None));
     assert_eq!(problem.rule().id(), CHAIN);
     assert_eq!(problem.location(), in_ifd(1, built.nexts[1] as u64));
 }

@@ -77,8 +77,8 @@ fn decode(ifd: &Ifd, data: &[u8]) {
 /// Every image as an array: its description, fill, band metadata,
 /// placement and, when it is small enough, its values in physical units.
 ///
-/// `unread` is the IFD a problem says could not be read, if one does.
-fn arrays(tiff: Tiff, data: &[u8], unread: Option<usize>) {
+/// `unreadable` is the IFD a problem says could not be read, if one does.
+fn arrays(tiff: Tiff, data: &[u8], unreadable: Option<usize>) {
     let arrays = GeoTiffArrays::new(data, tiff);
     let names: Vec<String> = arrays
         .group()
@@ -93,7 +93,7 @@ fn arrays(tiff: Tiff, data: &[u8], unread: Option<usize>) {
     let _ = arrays.findings();
     let left_out = arrays.left_out();
     assert!(left_out.len() <= 1, "{left_out:?}");
-    if let Some(i) = unread {
+    if let Some(i) = unreadable {
         let named: Vec<&str> = left_out.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(named, [format!("IFD {i}")], "{left_out:?}");
     }
@@ -191,23 +191,23 @@ fuzz_target!(|data: &[u8]| {
     for &i in tiff.unattached_ifds() {
         let _ = &tiff.ifds()[i];
     }
-    // Exactly one of `ifd` and `unread_ifd` answers (#2439): `ifd` indexes
-    // `ifds()`, and `unread_ifd` is one past the last listed, the IFD that
+    // Exactly one of `ifd` and `unreadable_ifd` answers (#2439): `ifd` indexes
+    // `ifds()`, and `unreadable_ifd` is one past the last listed, the IFD that
     // ended the chain, which `left_out` names.
-    let mut unread = None;
+    let mut unreadable = None;
     for problem in tiff.problems() {
-        match (problem.ifd(), problem.unread_ifd()) {
+        match (problem.ifd(), problem.unreadable_ifd()) {
             (Some(i), None) => {
                 assert_eq!(tiff.ifds()[i].index(), i);
             }
             (None, Some(i)) => {
                 assert_eq!(i, tiff.ifds().len(), "{problem}");
                 assert_eq!(problem.action(), Action::ChainEnded, "{problem}");
-                assert!(unread.replace(i).is_none(), "{problem}");
+                assert!(unreadable.replace(i).is_none(), "{problem}");
             }
             other => panic!("{other:?}: {problem}"),
         }
         let _ = problem.to_string();
     }
-    arrays(tiff, data, unread);
+    arrays(tiff, data, unreadable);
 });

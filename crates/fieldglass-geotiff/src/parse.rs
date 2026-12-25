@@ -335,7 +335,7 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
                 rule,
                 field: Some(next_field),
                 values: None,
-                unread: false,
+                unreadable: false,
                 message,
             }
         } else {
@@ -353,7 +353,7 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
                 rule,
                 field: None,
                 values: None,
-                unread: true,
+                unreadable: true,
                 message,
             }
         };
@@ -604,7 +604,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
                 rule: &problem::ENTRY_VALUE,
                 field: Some(place(i)),
                 values: None,
-                unread: false,
+                unreadable: false,
                 message: past_end(entry, range, size),
             });
         }
@@ -618,7 +618,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
             rule: &problem::DUPLICATE_TAG,
             field: Some(place(i)),
             values: None,
-            unread: false,
+            unreadable: false,
             message: format!(
                 "tag {tag} has {n} entries; every one after the first is ignored, and \
                  the first read, as libtiff reads it"
@@ -640,7 +640,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
             rule: f.rule,
             field: entry,
             values: f.values,
-            unread: false,
+            unreadable: false,
             message: f.message,
         });
     }
