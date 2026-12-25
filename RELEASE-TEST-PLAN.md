@@ -3541,6 +3541,18 @@ it.
   a fixed and a record variable at `begin` 0, and that the other record
   variables read and are not blamed.
 
+- **#2453, a classic NetCDF variable whose data would overlap the other kind
+  of variable's is refused at its `begin` field.** No committed file has such
+  a `begin`, and the files that show it are built in the tests.
+  `crates/fieldglass/tests/classic_begin_in_fixed_data.rs`, through
+  `Session`, over CDF-1 and CDF-2, and
+  `crates/fieldglass-netcdf/tests/classic_begin_in_fixed_data.rs`, through
+  the whole decode and the fetch plans, assert the location and message for
+  a record variable inside the fixed data or its padding, a fixed variable
+  among the records, and a record variable past its record, and that the
+  other variables read and are not blamed, including when two wrong record
+  `begin`s outnumber the fixed variable they overlap.
+
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of
   `netcdf-classic-{D,S,L}/open` against `docs/performance.md`, and
