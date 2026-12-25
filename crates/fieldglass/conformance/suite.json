@@ -36813,6 +36813,144 @@
       }
     },
     {
+      "id": "pressure_pa/axis_values/0",
+      "fixture": "fieldglass/tests/fixtures/pressure_levels.nc",
+      "op": "axisValues",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": 0,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": 0,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "calendar": null,
+        "calendarNotDated": null,
+        "coordinates": [
+          100000.0,
+          85000.0,
+          50000.0
+        ],
+        "dates": null,
+        "dimension": "plev",
+        "length": 3,
+        "notDated": null,
+        "units": "Pa",
+        "vertical": {
+          "logPressure": true,
+          "pascals": true,
+          "positive": "down"
+        }
+      }
+    },
+    {
+      "id": "pressure_pa/decode_line/level",
+      "fixture": "fieldglass/tests/fixtures/pressure_levels.nc",
+      "op": "decodeLine",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": "auto",
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": 0,
+        "yDim": null,
+        "xDim": null,
+        "selection": {
+          "lat": {
+            "index": 0
+          },
+          "lon": {
+            "index": 0
+          }
+        },
+        "alongDim": 0,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "coordinateCalendar": null,
+        "coordinateCalendarNotDated": null,
+        "coordinateDates": null,
+        "coordinateNotDated": null,
+        "coordinateUnits": "Pa",
+        "coordinateVertical": {
+          "logPressure": true,
+          "pascals": true,
+          "positive": "down"
+        },
+        "coordinates": [
+          100000.0,
+          85000.0,
+          50000.0
+        ],
+        "dimension": "plev",
+        "dtype": "f32",
+        "len": 3,
+        "maskLen": 3,
+        "maskOnes": 3,
+        "points": [
+          288.0,
+          279.0,
+          252.0
+        ],
+        "stats": {
+          "max": 288.0,
+          "min": 252.0,
+          "validCount": 3
+        },
+        "units": "K",
+        "variable": "t"
+      }
+    },
+    {
       "id": "latlon/message_listing",
       "fixture": "fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2",
       "op": "messageListing",
