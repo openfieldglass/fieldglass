@@ -97,6 +97,18 @@ pub struct GeoTiffArrays<S = Vec<u8>> {
     images: Vec<ImageArray>,
 }
 
+/// The `n` an image's array name spells: 0 for [`BAND_DATA`] and `n` for
+/// `image_<n>`, written as `GeoTiffArrays::new` writes it. `None` for any
+/// other name, `image_01` and `image_0` among them.
+fn image_number(name: &str) -> Option<usize> {
+    if name == BAND_DATA {
+        return Some(0);
+    }
+    let digits = name.strip_prefix("image_")?;
+    let n: usize = digits.parse().ok()?;
+    (digits.bytes().all(|b| b.is_ascii_digit()) && !digits.starts_with('0')).then_some(n)
+}
+
 impl<S> std::fmt::Debug for GeoTiffArrays<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GeoTiffArrays")
@@ -164,6 +176,7 @@ impl<S> GeoTiffArrays<S> {
             groups: Vec::new(),
         };
         let mut images = Vec::new();
+        let mut declared = std::collections::HashSet::new();
         let mut first_shape: Option<[u64; 3]> = None;
         for (n, image) in tiff.images().iter().enumerate() {
             let Some(ifd) = tiff.ifds().get(image.ifd()) else {
@@ -192,7 +205,9 @@ impl<S> GeoTiffArrays<S> {
                 })
                 .collect();
             for (dim, &length) in dims.iter().zip(&shape) {
-                if !group.dimensions.iter().any(|d| d.name == *dim) {
+                // Kept by name rather than searched, since every image of a
+                // shape of its own adds three (#2495).
+                if declared.insert(dim.clone()) {
                     group.dimensions.push(Dimension {
                         name: dim.clone(),
                         length,
@@ -265,7 +280,19 @@ impl<S> GeoTiffArrays<S> {
     }
 
     fn image(&self, array: &str) -> Option<&ImageArray> {
-        self.images.iter().find(|i| i.name == array)
+        self.images.get(self.image_position(array)?)
+    }
+
+    /// Where the image named `array` sits in `images`, and its array in the
+    /// group's. Found by the `n` its name spells, which the images hold in
+    /// increasing order, rather than by comparing every name: a file holds
+    /// up to [`MAX_IFDS`](crate::MAX_IFDS) images, and a listing asks for
+    /// each one's many times (#2495).
+    fn image_position(&self, array: &str) -> Option<usize> {
+        let n = image_number(array)?;
+        self.images
+            .binary_search_by_key(&n, |i| image_number(&i.name).unwrap_or(usize::MAX))
+            .ok()
     }
 
     /// Mask the cells of `values`, a region read band by band, that the
@@ -556,6 +583,15 @@ fn to_values(samples: Samples) -> Vec<Option<f64>> {
 impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
     fn group(&self) -> &Group {
         &self.group
+    }
+
+    /// The image's array, found as its image is: each image's array sits at
+    /// its image's position in the group.
+    fn array(&self, name: &str) -> Option<&fieldglass_core::ArrayDescription> {
+        self.group
+            .arrays
+            .get(self.image_position(name)?)
+            .filter(|a| a.name == name)
     }
 
     /// The image's samples over `region`, `(band, y, x)`, as stored: no

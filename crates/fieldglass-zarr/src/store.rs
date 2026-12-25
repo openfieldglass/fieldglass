@@ -207,6 +207,9 @@ pub struct ZarrStore<O> {
     /// arrays and their metadata do not change under an open store, and a
     /// session asks on every listing and placement (#1136).
     undecodable: std::sync::OnceLock<Vec<LeftOut>>,
+    /// [`ArraySource::array`] over `root`, which a listing asks of every
+    /// array many times (#2495).
+    index: fieldglass_core::ArrayIndex,
 }
 
 /// What a store holds to decode kerchunk's `grib` codec with.
@@ -389,6 +392,7 @@ impl<O: ObjectSource> ZarrStore<O> {
             problems,
             notes,
             undecodable: std::sync::OnceLock::new(),
+            index: fieldglass_core::ArrayIndex::new(),
         })
     }
 
@@ -614,6 +618,11 @@ fn keys_of(array: &StoredArray, covering: &[Vec<u64>]) -> Result<Vec<String>, Fi
 impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     fn group(&self) -> &Group {
         &self.root
+    }
+
+    /// Through an index of the tree, kept once a lookup has built it.
+    fn array(&self, name: &str) -> Option<&fieldglass_core::ArrayDescription> {
+        self.index.array(&self.root, name)
     }
 
     /// The arrays left out of [`ArraySource::group`], each with why: a

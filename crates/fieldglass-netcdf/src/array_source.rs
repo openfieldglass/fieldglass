@@ -67,6 +67,9 @@ pub struct NetcdfArrays<R = NetcdfReader, V = DatasetView, S = Vec<u8>> {
     /// it reads every group's attributes again (#2413). A walk a read of
     /// the source failed in is not kept (#2477).
     findings: std::sync::OnceLock<Vec<fieldglass_core::Finding>>,
+    /// [`ArraySource::array`] over `group`, which a listing asks of every
+    /// variable many times (#2495).
+    index: fieldglass_core::ArrayIndex,
     /// `S` is named by `R`'s bound and nowhere in the fields, so it is held
     /// here; `fn() -> S` keeps it from asking anything of `S` itself.
     source: PhantomData<fn() -> S>,
@@ -118,6 +121,7 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> NetcdfAr
             group,
             unread: AttributesNotRead::default(),
             findings: std::sync::OnceLock::new(),
+            index: fieldglass_core::ArrayIndex::new(),
             source: PhantomData,
         }
     }
@@ -169,6 +173,11 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
 {
     fn group(&self) -> &Group {
         &self.group
+    }
+
+    /// Through an index of the variables, kept once a lookup has built it.
+    fn array(&self, name: &str) -> Option<&fieldglass_core::ArrayDescription> {
+        self.index.array(&self.group, name)
     }
 
     /// The view's `unsupported` list, in the shape every container states it

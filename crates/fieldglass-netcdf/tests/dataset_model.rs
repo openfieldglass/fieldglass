@@ -61,6 +61,71 @@ fn array_lookup_agrees_with_listing_on_every_fixture() {
     assert!(checked > 10, "only {checked} names compared");
 }
 
+/// A classic file of `n` float variables `v0`, `v1`, ... on one dimension,
+/// listed in reverse so their names do not run in the file's order.
+fn many_variables(n: usize) -> Vec<u8> {
+    fn word(b: &mut Vec<u8>, v: usize) {
+        b.extend_from_slice(&u32::try_from(v).expect("small").to_be_bytes());
+    }
+    fn name(b: &mut Vec<u8>, name: &str) {
+        word(b, name.len());
+        b.extend_from_slice(name.as_bytes());
+        while !b.len().is_multiple_of(4) {
+            b.push(0);
+        }
+    }
+    let mut b = b"CDF\x01".to_vec();
+    word(&mut b, 0); // numrecs
+    word(&mut b, 0x0A); // NC_DIMENSION
+    word(&mut b, 1);
+    name(&mut b, "x");
+    word(&mut b, 1);
+    word(&mut b, 0); // global attributes ABSENT
+    word(&mut b, 0);
+    word(&mut b, 0x0B); // NC_VARIABLE
+    word(&mut b, n);
+    let mut begins = Vec::new();
+    for i in (0..n).rev() {
+        name(&mut b, &format!("v{i}"));
+        word(&mut b, 1);
+        word(&mut b, 0);
+        word(&mut b, 0); // attributes ABSENT
+        word(&mut b, 0);
+        word(&mut b, 5); // NC_FLOAT
+        word(&mut b, 4); // vsize
+        begins.push(b.len());
+        word(&mut b, 0);
+    }
+    for at in begins {
+        let begin = u32::try_from(b.len()).expect("small").to_be_bytes();
+        b[at..at + 4].copy_from_slice(&begin);
+        b.extend_from_slice(&[0; 4]);
+    }
+    b
+}
+
+/// A file of enough variables that `NetcdfArrays` answers from its index
+/// (#2495) finds what the descent finds, by address, for every name and
+/// for names it does not hold, asked more than once each.
+#[test]
+fn an_indexed_lookup_agrees_with_the_descent() {
+    use fieldglass_netcdf::array::ArraySource;
+
+    let n = 2 * fieldglass_core::ArrayIndex::BUILT_FROM;
+    let reader = NetcdfReader::from_bytes(many_variables(n)).expect("parses");
+    let arrays = fieldglass_netcdf::NetcdfArrays::open(reader).expect("a view");
+    let group = arrays.group();
+    assert_eq!(group.arrays.len(), n);
+    let mut names: Vec<String> = group.arrays.iter().map(|a| a.name.clone()).collect();
+    names.extend(["", "v", "v00", "v1000", "x"].map(String::from));
+    for _ in 0..2 {
+        for name in &names {
+            let want = group.array_qualified(name).map(std::ptr::from_ref);
+            assert_eq!(arrays.array(name).map(std::ptr::from_ref), want, "{name:?}");
+        }
+    }
+}
+
 /// The group a host walks names exactly what the view holds, on both backings
 /// and through a nested NetCDF-4 group.
 #[test]

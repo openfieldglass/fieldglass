@@ -804,6 +804,21 @@ fn later_pages_are_image_n_and_overviews_are_no_arrays() {
         arrays.read_region("image_1", &[0..1, 2..3, 0..2]).unwrap(),
         [Some(8.0), Some(9.0)]
     );
+
+    // An array is found by the number its name spells (#2495): each listed
+    // name finds its own array and IFD, and a name spelled otherwise finds
+    // nothing, though `image_01` and `image_+1` parse to a listed number.
+    for (i, listed) in group.arrays.iter().enumerate() {
+        let found = arrays.array(&listed.name).expect("listed");
+        assert!(std::ptr::eq(found, listed), "{}", listed.name);
+        assert_eq!(arrays.ifd(&listed.name).unwrap().index(), [0, 2, 3][i]);
+    }
+    for name in [
+        "image_0", "image_01", "image_+1", "image_3", "image_", "image_x", "band",
+    ] {
+        assert!(arrays.array(name).is_none(), "{name}");
+        assert!(arrays.ifd(name).is_none(), "{name}");
+    }
 }
 
 #[test]
