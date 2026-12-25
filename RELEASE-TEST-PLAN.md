@@ -2523,6 +2523,12 @@ judges is that the editor offers every record.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2482, a failed read of an HDF5 file reported as the failure.** No sample
+  in this plan fails a read on cue. `crates/fieldglass/tests/hdf5_failed_read_keeps_its_kind.rs`
+  fails every read of opening and decoding five committed files in turn,
+  and `crates/fieldglass-grib2/tests/byte_source.rs` every read of
+  validating each validator fixture.
+
 - **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
   No committed sample is 12-bit, complex or mixed, and the change is wording a
   test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
@@ -3664,6 +3670,17 @@ judges is that the editor offers every record.
   `fieldglass-netcdf` and `fieldglass-zarr`, and the `array_index_tests` in
   `crates/fieldglass-core/src/array.rs`, check that the index finds what the
   old search did.
+- **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
+  shows no findings, so there is nothing to see in it. The findings' JSON
+  holds the change: `a_finding_about_an_arrays_document_is_at_the_array`
+  (`crates/fieldglass-zarr/src/store.rs`) and
+  `both_readers_place_a_finding_at_its_array`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) pin the
+  Zarr variable, `an_attribute_float_read_past_its_offset_is_read_and_named`
+  (`crates/fieldglass/tests/damaged_dataset_header.rs`) the HDF5 object, and
+  the conformance suite's `zarr/repairs_v2/findings` and
+  `zarr/repairs_v3/findings` cases hold every
+  host to it.
 
 ## Recording the outcome
 

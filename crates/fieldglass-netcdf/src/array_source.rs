@@ -232,7 +232,11 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// What the reader read past in the HDF5 floating-point datatypes of the
     /// variables, their attributes and the groups' attributes (#2413), each
     /// a [`RULES`](crate::RULES) finding naming the variable or group and
-    /// the attribute: a bit offset and precision that run past the element, read
+    /// the attribute. A variable's is located at the variable, with
+    /// `datatype` or `attribute "name"` as its object; a group's attribute
+    /// is at no variable, with the group's HDF5 path and the attribute as
+    /// its object (`/g attribute "units"`, #2476). What is read past: a bit
+    /// offset and precision that run past the element, read
     /// through the sign, exponent and mantissa locations, and byte-order bit
     /// 6 set before datatype message version 3, ignored. At most
     /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a rule,

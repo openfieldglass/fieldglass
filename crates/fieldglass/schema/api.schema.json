@@ -1445,7 +1445,7 @@
           "type": "string"
         },
         "object": {
-          "description": "What within the location the finding is about, in the format's own\nterms: a TIFF tag (`tag 317`), a store key, an object's path. `null`\nwhen the location says it all.",
+          "description": "What within the location the finding is about, in the format's own\nterms: a TIFF tag (`tag 317`), a store key, an HDF5 datatype or\nattribute (`datatype`, `attribute \"units\"`, or `/g attribute \"units\"`\nfor a group's). `null` when the location says it all.",
           "type": [
             "string",
             "null"
