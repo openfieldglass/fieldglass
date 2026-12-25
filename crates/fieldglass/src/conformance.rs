@@ -1096,6 +1096,27 @@ pub fn cases() -> Vec<Case> {
         });
     }
 
+    // A pressure coordinate stated in `Pa` (#2440), the one axis here that
+    // `Vertical.pascals` is true of: read on its own, and along a line, the
+    // only one of the two the browser module binds.
+    let pressure = "fieldglass/tests/fixtures/pressure_levels.nc".to_string();
+    out.push(Case {
+        id: "pressure_pa/axis_values/0".to_string(),
+        fixture: pressure.clone(),
+        op: Op::AxisValues,
+        args: axis(0, 0),
+    });
+    out.push(Case {
+        id: "pressure_pa/decode_line/level".to_string(),
+        fixture: pressure,
+        op: Op::DecodeLine,
+        args: line(
+            0,
+            0,
+            Selection::new().with_index("lat", 0).with_index("lon", 0),
+        ),
+    });
+
     // ---- A message as a list shows it (#811) -------------------------------
     //
     // Message 0 of every GRIB subject, so the reduced Gaussian one is among
