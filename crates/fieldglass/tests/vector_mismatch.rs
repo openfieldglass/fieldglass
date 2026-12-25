@@ -563,7 +563,8 @@ fn grib1_at(kind: u8, value: u16) -> Vec<u8> {
 
 /// A GRIB1 level stated in pascals or kilopascals reads in hectopascals in
 /// the note too (#2354): an isobaric surface in Pa (210) and a layer between
-/// two isobaric levels in kPa (101).
+/// two isobaric levels in kPa (101), which names both surfaces as a GRIB2
+/// isobaric layer does (#2475).
 #[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_level_in_pascals_is_named_in_hectopascals() {
@@ -580,13 +581,7 @@ fn a_grib1_level_in_pascals_is_named_in_hectopascals() {
     assert_eq!(mismatch(&s, 0, 1), (pair("0.5 hPa", "0.07 hPa"), None));
     assert_eq!(
         mismatch(&s, 2, 3),
-        (
-            pair(
-                "500 – 1000 (hPa) Layer between two isobaric levels",
-                "700 – 1000 (hPa) Layer between two isobaric levels"
-            ),
-            None
-        )
+        (pair("500 hPa to 1000 hPa", "700 hPa to 1000 hPa"), None)
     );
 }
 
