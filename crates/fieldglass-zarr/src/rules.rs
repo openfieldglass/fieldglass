@@ -271,7 +271,8 @@ impl Found {
 
     /// Forget every finding met since `mark`, which [`mark`](Self::mark)
     /// took from this one: the findings kept and each rule's counts are as
-    /// they were then.
+    /// they were then. Not for a mark taken after one this has since been
+    /// truncated to.
     pub(crate) fn truncate(&mut self, mark: Mark) {
         self.kept.truncate(mark.kept);
         self.counts = mark.counts;
