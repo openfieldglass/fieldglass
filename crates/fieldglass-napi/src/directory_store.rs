@@ -176,7 +176,7 @@ fn open_plain_file(path: &Path) -> Result<Option<std::fs::File>, FieldglassError
 /// Telling whether a link loops back costs a pass over the way to it at every
 /// level, so a tree of links a thousand levels deep would hold the extension
 /// host for seconds (#2480). A store's groups are a few levels deep.
-const MAX_LINK_DEPTH: usize = 64;
+const MAX_LINK_DEPTH: usize = 128;
 
 /// A directory read as keyed objects.
 #[derive(Debug, Clone)]
@@ -803,7 +803,7 @@ mod tests {
     }
 
     /// A store with loops in it opens with each array once. Without the rule,
-    /// one link to `.` listed `temp` 41 times and two refused the store
+    /// one link to `.` listed `temp` 40 times, Linux's link limit, and two refused the store
     /// (#2480).
     #[cfg(unix)]
     #[test]
@@ -857,7 +857,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// A directory link is followed 64 levels down and refused below that,
+    /// A directory link is followed 128 levels down and refused below that,
     /// by name, whatever it points at (#2480).
     #[cfg(unix)]
     #[test]
@@ -882,7 +882,7 @@ mod tests {
         let err = dir.list_children(&past).expect_err("too far down");
         assert!(
             err.to_string().contains(&format!(
-                "\"{past}link\" is a linked directory more than 64"
+                "\"{past}link\" is a linked directory more than 128"
             )),
             "{err}"
         );
