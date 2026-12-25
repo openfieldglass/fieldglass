@@ -223,7 +223,11 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// What the reader read past in the HDF5 floating-point datatypes of the
     /// variables, their attributes and the groups' attributes (#2413), each
     /// a [`RULES`](crate::RULES) finding naming the variable or group and
-    /// the attribute: a bit offset and precision that run past the element, read
+    /// the attribute. A variable's is located at the variable, with
+    /// `datatype` or `attribute "name"` as its object; a group's attribute
+    /// is at no variable, with the group's HDF5 path and the attribute as
+    /// its object (`/g attribute "units"`, #2476). What is read past: a bit
+    /// offset and precision that run past the element, read
     /// through the sign, exponent and mantissa locations, and byte-order bit
     /// 6 set before datatype message version 3, ignored. At most
     /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a rule,
@@ -251,10 +255,15 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         findings
     }
 
-    /// Reads the region alone, through [`NetcdfReader::decode_region_raw`]:
-    /// the bytes of its runs in a classic file, the chunks it overlaps in a
-    /// NetCDF-4 one (#939). The values are the raw decode's, fill and missing
-    /// sentinels already masked.
+    /// Reads the region alone: the bytes of its runs in a classic file, the
+    /// chunks it overlaps in a NetCDF-4 one (#939), as
+    /// [`NetcdfReader::decode_region_raw`] reads them. The values are the raw
+    /// decode's, fill and missing sentinels already masked.
+    ///
+    /// The region is checked against the shape [`Self::group`] gives the
+    /// array. A NetCDF-4 unlimited dimension is as long as the longest
+    /// variable on it, and a variable written for fewer records reads past
+    /// them as its fill value, as netCDF-C reads it (#2433).
     fn read_region(
         &self,
         array: &str,
@@ -271,6 +280,28 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
                     array = quoted(array)
                 ))
             })?;
-        self.reader().decode_region_raw(var.decode_index, region)
+        // An axis whose dimension is not listed has length 0, as everywhere
+        // a shape is read off the group.
+        let listed = || -> Vec<u64> {
+            self.group
+                .arrays
+                .iter()
+                .find(|a| a.name == array)
+                .map(|a| {
+                    a.dimensions
+                        .iter()
+                        .map(|name| {
+                            self.group
+                                .dimensions
+                                .iter()
+                                .find(|d| &d.name == name)
+                                .map_or(0, |d| d.length)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        self.reader()
+            .decode_region_listed(var.decode_index, listed, region)
     }
 }

@@ -968,11 +968,16 @@ fn missing_byte_counts_of_a_compressed_image_are_the_space_left() {
     let bytes = without_byte_counts(spec, 4, 2, &lzw);
     let ifd_bytes = 2 + 4 * 12 + 4;
     assert_eq!(computed(&bytes), [bytes.len() as u64 - 8 - ifd_bytes]);
-    // Out-of-line values count as used, here a five-value BitsPerSample.
+    // Out-of-line values count as used, here a five-value BitsPerSample of
+    // five samples.
     let spec = BIG_BE;
-    let extra = [e(259, SHORT, &[5]), e(258, SHORT, &[8, 8, 8, 8, 8])];
+    let extra = [
+        e(259, SHORT, &[5]),
+        e(258, SHORT, &[8, 8, 8, 8, 8]),
+        e(277, SHORT, &[5]),
+    ];
     let bytes = without_byte_counts(spec, 4, 2, &extra);
-    let ifd_bytes = 8 + 5 * 20 + 8 + 10;
+    let ifd_bytes = 8 + 6 * 20 + 8 + 10;
     assert_eq!(computed(&bytes), [bytes.len() as u64 - 16 - ifd_bytes]);
 }
 

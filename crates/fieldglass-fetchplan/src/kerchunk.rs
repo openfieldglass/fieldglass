@@ -799,7 +799,12 @@ impl KerchunkRefs {
     /// `.zattrs` under a v2 root) that are not an object or not JSON (#2415).
     /// Also ignored, each of its documents, is a group whose path has more
     /// than 128 segments, which a walk leaves out of its tree (a reader
-    /// limit, #2473). Each names its key as its `object`. Worked out on each
+    /// limit, #2473). Each names its key as its `object`, and one about an
+    /// array's document is located at that array, as a walk places it, and
+    /// one about the root's or a group's at no variable (#2476). A
+    /// `zarr.key.path` repair of a path in a v3 root's
+    /// `consolidated_metadata`, such as `//v`, is the root's: the same
+    /// repair of a walked store's key is placed at the array. Worked out on each
     /// call by reading every such document again, so a caller that wants
     /// them more than once keeps the list.
     ///
@@ -832,6 +837,10 @@ impl KerchunkRefs {
     ///   the document has, `/t/0`. The name is kept because it is the prefix
     ///   [`chunk_at`](Self::chunk_at) joins a chunk's key to. A v3
     ///   consolidated path is a node's path, so `/v` there is `"v"` to both.
+    ///   A finding about such an array's document is located at the walk's
+    ///   name, not this one's, so both readers' findings are the same:
+    ///   `/u/.zarray` is the array `"/u"` in [`arrays`](Self::arrays), and
+    ///   its findings have `"u"` as their location's `variable` (#2476).
     /// * A walk refuses to open some stores, such as one whose root document
     ///   is not JSON. The other documents are still listed here. A document
     ///   below the root that is not JSON is the node's to answer for, to both

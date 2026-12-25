@@ -2723,3 +2723,64 @@ h5py 3.16.0 then sets `nb`'s `_Netcdf4Dimid` to `nv`'s, 1. netCDF4-python
 fails to open it. Fieldglass names neither dimension for `lat`'s second
 axis, which is anonymous, and reads `u` on `lat` and `nb` from its
 `DIMENSION_LIST`. The synthetic data is the project's own.
+
+## Variables longer than their unlimited dimension's coordinate (`netcdf4_unlimited_longer_variable.nc`, `netcdf4_unlimited_scale_extents.nc`)
+
+Built for #2433 by `tools/build_netcdf4_unlimited_dimension_fixture.py` (run
+from the repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3, libhdf5
+1.14.6), reproducible byte for byte. netCDF-C extends each dataset on an
+unlimited dimension only as far as it is written, so the datasets on one
+record axis have different extents. Here `time` is unlimited, and its
+coordinate `time(time)` (`hours since 2000-01-01 00:00:00`) holds 2 records,
+`a(time, y, x)` 3 (`_FillValue` -999), `b(time, y, x)` 5, `c(time, y, x)` 3
+(no `_FillValue`), `nf(time)` 1 (a `short` made with `fill_value=False`) and
+`d(y, time)` 4 (`_FillValue` -1), with `y` 2 and `x` 3. `rec` is a second
+unlimited dimension with no coordinate: its scale holds 0 records, `r(rec)`
+1 and `g/s(rec)`, in a nested group, 4.
+
+netCDF4-python, with `set_auto_mask(False)`, reads `time` as 5 and `rec` as
+4, and every variable at that length (`nc4_find_dim_len`, the largest extent
+of the variables on the dimension; a pure dimension's scale is not counted).
+Past its own records each reads as its fill value (`nc4_get_fill_value`):
+the HDF5 Fill Value message when it defines one, else netCDF's default fill
+for the type. So `a`'s records 4 and 5 are -999, `c`'s and `r`'s are
+9.96921e+36, `nf`'s are -32767 (not HDF5's 0), and `time`'s records 3 to
+5 are 9.969209968386869e+36. Two cases checked with
+h5py 3.16.0 on copies: with `a`'s `_FillValue` attribute rewritten to -5,
+netCDF-C still reads -999 past its records, the Fill Value message; with the
+`rec` scale resized to 7, netCDF-C still reads `rec` as 4.
+
+**Known divergence: `d(y, time)`, the record axis last.** `d` holds 4
+records of each of its 2 rows, 300 to 303 and 304 to 307, and its fifth
+column is past its records. netCDF4-python 1.7.4 on netCDF-C 4.9.3, with
+`set_auto_mask(False)`, reads one row at a time correctly (`d[0, :]` is
+`[300, 301, 302, 303, -1]`, `d[1, :]` is `[304, 305, 306, 307, -1]`), but
+reads more than one row wrongly: `d[:, :]` is
+`[[300, 301, 302, 303, 304], [305, 306, 307, -1, -1]]` and `d[:, 3:5]` is
+`[[303, 307], [-1, -1]]`. `NC4_get_vars` reads the part the dataset holds
+and then fills the rest of the buffer in one block from its end, which
+lays the values out right only when the unlimited axis comes first.
+Fieldglass places each value at its own index, so `d` reads as
+`[[300, 301, 302, 303, -1], [304, 305, 306, 307, -1]]`, which agrees with
+netCDF-C's one-row reads and with the file. Where the two disagree,
+Fieldglass is the one that is right.
+
+`netcdf4_unlimited_scale_extents.nc`, from the same script, holds those
+two cases of a scale's own extent. `rec` has no coordinate; `r(rec)` holds 1
+record, `s(rec)` 4, and h5py 3.16.0 then resizes the `rec` scale to 7.
+`stn` is unlimited with a string coordinate `stn(stn)` of 3 records
+(`A`, `BB`, `CCC`) and `v(stn)` of 1 (`_FillValue` -1). netCDF4-python reads
+`rec` as 4 and `stn` as 3, `r` as 1 then three default fills, and `v` as 5,
+-1, -1: the string coordinate counts as a variable on `stn`, and the pure
+dimension's scale does not count. `m(stn)` is made with `fill_value` -999
+and `missing_value` -999 and holds 1 record, 7; h5py then rewrites its
+`_FillValue` attribute to -5, leaving the Fill Value message at -999.
+netCDF4-python reads `m` as 7, -999, -999: past its record it is the Fill
+Value message, which is `missing_value` and not `_FillValue`, so masking
+it there takes both attributes.
+
+Fieldglass follows both rules
+(`crates/fieldglass/tests/unlimited_dimension_length.rs`), and masks the
+fill as it masks any value, by `_FillValue` and `missing_value`. Before
+#2433 it listed `time` as 2 and `rec` as 0, so records past them could not
+be read. The synthetic data is the project's own.

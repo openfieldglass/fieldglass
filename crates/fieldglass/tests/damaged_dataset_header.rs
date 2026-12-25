@@ -420,7 +420,8 @@ fn a_float_read_past_its_offset_precision_or_bit_6_says_so() {
             assert_eq!(f.severity(), Severity::Repaired, "{what}");
             assert_eq!(f.action(), ReaderAction::Repaired, "{what}");
             assert_eq!(f.location().variable.as_deref(), Some("v"), "{what}");
-            assert_eq!(f.object(), Some("/v"), "{what}");
+            // At `v`, about its datatype (#2476).
+            assert_eq!(f.object(), Some("datatype"), "{what}");
             assert!(
                 f.message().starts_with("\"v\"'s floating-point datatype"),
                 "{what}"
@@ -716,36 +717,39 @@ fn an_attribute_float_read_past_its_offset_is_read_and_named() {
     let tail = "states bit offset 1 and precision 32, which run past its 32-bit element; \
                 read at offset 0 with precision 32, where its sign, exponent and mantissa \
                 are";
+    // A variable's are at the variable, about its datatype or the
+    // attribute; a group's at no variable, about the group's attribute
+    // (#2476).
     let v = Some("v".to_string());
-    let path = |p: &str| Some(p.to_string());
+    let object = |o: &str| Some(o.to_string());
     assert_eq!(
         findings,
         [
             (
                 v.clone(),
-                path("/v"),
+                object("datatype"),
                 format!("\"v\"'s floating-point datatype {tail}")
             ),
             (
                 v.clone(),
-                path("/v"),
+                object("attribute \"_FillValue\""),
                 format!("the floating-point datatype of \"v\"'s attribute \"_FillValue\" {tail}")
             ),
             (
                 v.clone(),
-                path("/v"),
+                object("attribute \"scale_factor\""),
                 format!("the floating-point datatype of \"v\"'s attribute \"scale_factor\" {tail}")
             ),
             (
                 None,
-                path("/"),
+                object("/ attribute \"offset_global\""),
                 format!(
                     "the floating-point datatype of the global attribute \"offset_global\" {tail}"
                 )
             ),
             (
                 None,
-                path("/g"),
+                object("/g attribute \"offset_group\""),
                 format!(
                     "the floating-point datatype of group \"/g\"'s attribute \"offset_group\" {tail}"
                 )

@@ -2499,11 +2499,36 @@ plan has either, so the link is checked by `inventory.test.ts` and
 metadata (zarr.json)."; `reasons.test.ts` and the same conformance case hold
 it.
 
+## 46. A NetCDF-4 unlimited dimension is as long as its longest variable (#2433)
+
+`crates/fieldglass/tests/unlimited_dimension_length.rs` holds the lengths,
+every value past a variable's own records, region reads across the end of
+them, and the time axis, through `Session` and the array seam. What no test
+judges is that the editor offers every record.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_longer_variable.nc`**
+
+- [ ] **Every record is offered.** The file page lists `time` as 5 and
+      `rec` as 4, and `a`, `b` and `c` as 5 x 2 x 3. Draw `b` and step
+      `time` to its fifth record: the six cells read 124 to 129. Failure
+      looks like `time` listed as 2, `rec` as 0, or a `time` control that
+      stops at its second record.
+- [ ] **Past a variable's records is fill.** Draw `a` at its third record:
+      the cells read 12 to 17. At its fourth and fifth every cell is
+      missing. Failure looks like an error, or values at those records.
+
 ---
 
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
+
+- **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
+  No committed sample is 12-bit, complex or mixed, and the change is wording a
+  test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
+  (`a_sample_type_this_crate_does_not_read_is_named_in_words`) holds each
+  type's words, and `extension/src/test/unit/reasons.test.ts` the sentences
+  the extension shows for them.
 
 - **#2480, a Zarr folder with a link that loops back.** Links can't be
   committed portably, so the tests in
@@ -3650,6 +3675,17 @@ it.
   and `both_readers_ignore_a_group_past_the_depth_limit`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) do the
   same for a reference document.
+- **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
+  shows no findings, so there is nothing to see in it. The findings' JSON
+  holds the change: `a_finding_about_an_arrays_document_is_at_the_array`
+  (`crates/fieldglass-zarr/src/store.rs`) and
+  `both_readers_place_a_finding_at_its_array`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) pin the
+  Zarr variable, `an_attribute_float_read_past_its_offset_is_read_and_named`
+  (`crates/fieldglass/tests/damaged_dataset_header.rs`) the HDF5 object, and
+  the conformance suite's `zarr/repairs_v2/findings` and
+  `zarr/repairs_v3/findings` cases hold every
+  host to it.
 
 ## Recording the outcome
 

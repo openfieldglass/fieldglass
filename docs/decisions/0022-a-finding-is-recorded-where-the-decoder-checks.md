@@ -90,7 +90,7 @@ thing a reader found wrong, as plain data every host returns as is:
 | action | `action` | what the reader did: `refused`, `repaired`, `ignored`, `read_as_written` |
 | location | `location` | an `ErrorLocation`, the same type an error carries |
 | byte length | `byteLength` | how many bytes from the location's `byteOffset` it covers, or `null` |
-| object | `object` | what within the location it is about, in the format's terms: a TIFF tag (`tag 317`), a store key, an HDF5 path; or `null` |
+| object | `object` | what within the location it is about, in the format's terms: a TIFF tag (`tag 317`), a store key, an HDF5 datatype or attribute (`datatype`, `attribute "units"`, `/g attribute "units"`); or `null` |
 | found | `found` | the value the file has, as text, or `null` |
 | expected | `expected` | what the rule allows there, as text, or `null` |
 | used | `used` | what the reader read in place of `found` when it repaired, or `null` |
@@ -345,6 +345,7 @@ the check that raised it, and `Problem::finding` builds core's `Finding`.
 | --- | --- | --- | --- |
 | a value past the end of the file, or of a type that can't hold its tag | `tiff.ifd.entry-value` (TIFF 6.0 Section 2, IFD Entry) | `TagIgnored` | `ignored` |
 | a wrong number of values, or a value out of range, in a tag the image can do without | `tiff.ifd.required-fields` (TIFF 6.0 Sections 7, 8 and 15) | `TagIgnored` | `ignored` |
+| a `BitsPerSample` or `SampleFormat` count other than 1 or `SamplesPerPixel`, read as libtiff reads it (#2470) | `tiff.ifd.required-fields` (TIFF 6.0 Sections 7, 8 and 15) | `TagRepaired` | `repaired` |
 | a second entry for a tag | `tiff.ifd.duplicate-tag` (TIFF 6.0 Section 2, IFD Entry) | `TagIgnored` | `ignored` |
 | entries out of ascending tag order | `tiff.ifd.tag-order` (TIFF 6.0 Section 2; GeoTIFF 1.1 Requirement 1.5) | `ReadAsWritten` | `read_as_written` |
 | a predictor on blocks no predictor applies to | `tiff.predictor` (TIFF 6.0 Section 14) | `TagIgnored` | `ignored` |
