@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the NetCDF-4 fixture whose variables outrun their unlimited dimension (#2433).
+"""Build the NetCDF-4 fixtures whose variables outrun their unlimited dimension (#2433).
 
 netCDF4-python extends each variable on an unlimited dimension only as far as
 it is written, so the datasets on one record axis can have different extents.
@@ -21,6 +21,17 @@ holds:
 
 netCDF-C 4.9.3 reads `time` as 5 and `rec` as 4.
 
+A second file, `netcdf4_unlimited_scale_extents.nc`, holds the two scales
+whose own extent netCDF-C counts or does not:
+
+  * `rec`, unlimited with no coordinate, with `r(rec)` of 1 record and
+    `s(rec)` of 4; h5py 3.16.0 then resizes the `rec` scale to 7. A pure
+    dimension's scale is no variable, so netCDF-C still reads `rec` as 4;
+  * `stn`, unlimited, with a string coordinate `stn(stn)` of 3 records and
+    `v(stn)` of 1 (`_FillValue` -1). netCDF-C reads `stn` as 3: the string
+    coordinate is a variable on it, though Fieldglass leaves it out for its
+    type.
+
 Run from the repo root (needs netCDF4; the file was built with
 netCDF4-python 1.7.4, netCDF-C 4.9.3, libhdf5 1.14.6), under a memory cap as
 every HDF5 fixture builder is:
@@ -32,10 +43,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import h5py
 import netCDF4
 import numpy as np
 
 PATH = Path("crates/fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_longer_variable.nc")
+SCALES = PATH.with_name("netcdf4_unlimited_scale_extents.nc")
 
 
 def main() -> int:
@@ -80,6 +93,27 @@ def main() -> int:
     print("dimensions", dims)
     print("variables", shapes)
     print("a[:, 0, 0]", a_records, "nf", nf_values)
+
+    with netCDF4.Dataset(SCALES, "w", format="NETCDF4") as f:
+        f.createDimension("rec", None)
+        f.createDimension("stn", None)
+        r = f.createVariable("r", "f4", ("rec",))
+        r[0:1] = [1.0]
+        s = f.createVariable("s", "f4", ("rec",))
+        s[0:4] = [1.0, 2.0, 3.0, 4.0]
+        stn = f.createVariable("stn", str, ("stn",))
+        stn[0:3] = np.array(["A", "BB", "CCC"], dtype=object)
+        v = f.createVariable("v", "f4", ("stn",), fill_value=np.float32(-1))
+        v[0:1] = [5.0]
+    with h5py.File(SCALES, "r+") as h:
+        h["rec"].resize((7,))
+    with netCDF4.Dataset(SCALES) as f:
+        f.set_auto_mask(False)
+        dims = {name: len(d) for name, d in f.dimensions.items()}
+        values = {name: v[:].tolist() for name, v in f.variables.items()}
+    print(f"wrote {SCALES} ({SCALES.stat().st_size} B)")
+    print("dimensions", dims)
+    print("values", values)
     return 0
 
 

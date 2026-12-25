@@ -25,8 +25,18 @@ const FLOAT_FILL: f64 = 9.969_21e36_f32 as f64;
 /// netCDF's default `double` fill.
 const DOUBLE_FILL: f64 = 9.969_209_968_386_869e36;
 
+/// `rec` with its pure dimension's scale resized to 7 past its variables'
+/// 1 and 4 records, and `stn` with a string coordinate of 3 records and a
+/// variable of 1.
+const SCALES: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_scale_extents.nc");
+
 fn arrays() -> NetcdfArrays {
-    NetcdfArrays::open(NetcdfReader::from_bytes(FILE.to_vec()).expect("opens")).expect("lists")
+    arrays_of(FILE)
+}
+
+fn arrays_of(file: &[u8]) -> NetcdfArrays {
+    NetcdfArrays::open(NetcdfReader::from_bytes(file.to_vec()).expect("opens")).expect("lists")
 }
 
 /// The whole of `array` through the array seam, on the shape the group gives it.
@@ -260,4 +270,34 @@ fn the_time_axis_has_every_record() {
         Some("hours since 2000-01-01 00:00:00")
     );
     assert_eq!(axis.dates, None);
+}
+
+#[test]
+fn a_pure_dimensions_scale_is_not_counted_and_a_string_coordinate_is() {
+    let session = Session::open(SCALES.to_vec()).expect("the file opens");
+    let dimensions: Vec<(String, u64)> = session
+        .dimensions()
+        .into_iter()
+        .map(|d| (d.name, d.length))
+        .collect();
+    // netCDF-C reads `rec` as its longest variable, 4, and not as its
+    // scale's 7; and `stn` as its string coordinate's 3 records, though
+    // that coordinate is left out for its type.
+    for want in [("rec", 4), ("stn", 3)] {
+        assert!(
+            dimensions.contains(&(want.0.to_string(), want.1)),
+            "{want:?} in {dimensions:?}"
+        );
+    }
+    assert!(
+        session.left_out().iter().any(|l| l.name == "stn"),
+        "{:?}",
+        session.left_out()
+    );
+    let source = arrays_of(SCALES);
+    let mut want = vec![Some(1.0)];
+    want.extend([Some(FLOAT_FILL); 3]);
+    assert_eq!(whole(&source, "r"), want);
+    assert_eq!(whole(&source, "s"), [1.0, 2.0, 3.0, 4.0].map(Some));
+    assert_eq!(whole(&source, "v"), [Some(5.0), None, None]);
 }

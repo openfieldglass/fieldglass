@@ -442,6 +442,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_unlimited_longer_variable.nc"),
     ),
     (
+        "netcdf4_unlimited_scale_extents.nc",
+        include_bytes!("fixtures/netcdf4_unlimited_scale_extents.nc"),
+    ),
+    (
         "netcdf4_unread_axes.nc",
         include_bytes!("fixtures/netcdf4_unread_axes.nc"),
     ),

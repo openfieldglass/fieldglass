@@ -2623,7 +2623,7 @@ fails to open it. Fieldglass names neither dimension for `lat`'s second
 axis, which is anonymous, and reads `u` on `lat` and `nb` from its
 `DIMENSION_LIST`. The synthetic data is the project's own.
 
-## Variables longer than their unlimited dimension's coordinate (`netcdf4_unlimited_longer_variable.nc`)
+## Variables longer than their unlimited dimension's coordinate (`netcdf4_unlimited_longer_variable.nc`, `netcdf4_unlimited_scale_extents.nc`)
 
 Built for #2433 by `tools/build_netcdf4_unlimited_dimension_fixture.py` (run
 from the repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3, libhdf5
@@ -2648,6 +2648,15 @@ for the type. So `a`'s records 4 and 5 are -999, `c`'s and `r`'s are
 h5py 3.16.0 on copies: with `a`'s `_FillValue` attribute rewritten to -5,
 netCDF-C still reads -999 past its records, the Fill Value message; with the
 `rec` scale resized to 7, netCDF-C still reads `rec` as 4.
+
+`netcdf4_unlimited_scale_extents.nc`, from the same script, holds those
+two cases of a scale's own extent. `rec` has no coordinate; `r(rec)` holds 1
+record, `s(rec)` 4, and h5py 3.16.0 then resizes the `rec` scale to 7.
+`stn` is unlimited with a string coordinate `stn(stn)` of 3 records
+(`A`, `BB`, `CCC`) and `v(stn)` of 1 (`_FillValue` -1). netCDF4-python reads
+`rec` as 4 and `stn` as 3, `r` as 1 then three default fills, and `v` as 5,
+-1, -1: the string coordinate counts as a variable on `stn`, and the pure
+dimension's scale does not count.
 
 Fieldglass follows both rules
 (`crates/fieldglass/tests/unlimited_dimension_length.rs`), and masks the

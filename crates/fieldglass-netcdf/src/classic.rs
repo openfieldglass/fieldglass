@@ -3498,4 +3498,27 @@ mod tests {
             }
         }
     }
+
+    /// netCDF's default fills, each as netCDF4-python 1.7.4 (netCDF-C
+    /// 4.9.3) gives it in `default_fillvals`, widened to `f64` by NumPy
+    /// (#2433).
+    #[test]
+    fn the_default_fills_are_netcdf_cs() {
+        for (nc_type, fill) in [
+            (NcType::Byte, -127.0),
+            (NcType::Char, 0.0),
+            (NcType::Short, -32767.0),
+            (NcType::Int, -2147483647.0),
+            (NcType::Float, 9.969209968386869e36),
+            (NcType::Double, 9.969209968386869e36),
+            (NcType::UByte, 255.0),
+            (NcType::UShort, 65535.0),
+            (NcType::UInt, 4294967295.0),
+            (NcType::Int64, -9.223372036854776e18),
+            (NcType::UInt64, 1.8446744073709552e19),
+        ] {
+            assert_eq!(nc_type.default_fill(), Some(fill), "{nc_type:?}");
+        }
+        assert_eq!(NcType::Float16.default_fill(), None);
+    }
 }
