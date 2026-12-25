@@ -473,10 +473,13 @@ mod tests {
     fn each_document_reads_as_the_whole_reads_it() {
         let read = both(
             2,
-            r#" { "zarr_consolidated_format" : 1 , "metadata" : {
-                "a/.zarray" : { "s" : "a \" } ] \\" , "n" : [ 1 , { } , [ ] ] } ,
+            // Each of JSON's four whitespace bytes, around the tokens.
+            concat!(
+                " {\t\"zarr_consolidated_format\" :\r\n1 ,\t\"metadata\"\r: {\t\r\n",
+                r#"   "a/.zarray" : { "s" : "a \" } ] \\" , "n" : [ 1 , { } , [ ] ] } ,
                 "b/.zattrs" : "text" , "c/.zattrs" : -1.5e3 , "d/.zattrs":null,
-                "e/.zattrs":true, "a/.zarray": {"again": 1}, "//": {} } } "#,
+                "e/.zattrs":true, "a/.zarray": {"again": 1}, "//": {} } } "#
+            ),
         )
         .expect("consolidated");
         // The last of a key written twice is read, as a value reads it.

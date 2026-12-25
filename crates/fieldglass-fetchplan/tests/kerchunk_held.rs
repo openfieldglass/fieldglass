@@ -54,11 +54,11 @@ fn the_consolidated_documents_are_held_in_about_their_size() {
     assert_eq!(refs.arrays().len(), ARRAYS);
     let after = HELD.load(Ordering::Relaxed);
 
-    // A parsed tree held about 6.5 times the text; the text and its index
-    // about 1.3 times.
+    // A parsed tree held about 8 times the text, and compact copies of the
+    // documents about 1.4 times; where each is in the text, about half.
     let grown = after.saturating_sub(before);
     assert!(
-        grown <= 2 * zmetadata.len(),
+        grown <= zmetadata.len(),
         "the first arrays() kept {grown} bytes for a {}-byte .zmetadata",
         zmetadata.len()
     );

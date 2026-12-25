@@ -2612,7 +2612,7 @@ builds one; any file whose rows all say "Can't be drawn" will do).
   only, and nothing a reader sees changes: the same arrays and findings come
   back, sooner and holding less. `the_consolidated_documents_are_held_in_about_their_size`
   (`crates/fieldglass-fetchplan/tests/kerchunk_held.rs`) holds what the first
-  `arrays()` keeps to twice the `.zmetadata`;
+  `arrays()` keeps to the size of the `.zmetadata`;
   `both_readers_agree_on_generated_consolidated_stores` and
   `both_readers_count_a_rule_past_the_cap`
   (`crates/fieldglass-fetchplan/tests/readers_agree.rs`) and the tests in

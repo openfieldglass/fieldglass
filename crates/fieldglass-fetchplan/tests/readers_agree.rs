@@ -229,8 +229,8 @@ fn both_readers_count_a_rule_past_the_cap() {
     let mut metadata = serde_json::Map::new();
     for i in 0..ARRAYS {
         inline.push((format!("/v{i}/.zarray"), V2_ARRAY.to_string()));
-        // Every other one beside a plain key that takes it, and some below
-        // an array once renamed.
+        // Every other one beside a plain key that takes it, and with a
+        // document below it, which no walk reaches.
         taken.push((format!("/v{i}/.zarray"), V2_UNSTATED.to_string()));
         if i % 2 == 0 {
             taken.push((format!("v{i}/.zarray"), V2_ARRAY.to_string()));
@@ -244,6 +244,9 @@ fn both_readers_count_a_rule_past_the_cap() {
     let zmetadata = serde_json::json!({"zarr_consolidated_format": 1, "metadata": metadata});
     let mut consolidated = inline.clone();
     consolidated.push((".zmetadata".to_string(), zmetadata.to_string()));
+    // One finding per `/v{i}/.zarray`, read, renamed or taken. A
+    // `/v{i}/u/.zarray` is below the stored array `/v{i}`, which no walk
+    // descends into, so it is not met.
     for documents in [inline, taken, consolidated] {
         let store = ZarrStore::open(KerchunkObjects::<Vec<u8>>::new(refs_of(&documents)))
             .expect("the store opens");
@@ -256,7 +259,7 @@ fn both_readers_count_a_rule_past_the_cap() {
             .collect();
         let met: u64 = renamed.iter().map(|f| 1 + f.unlisted()).sum();
         assert_eq!(renamed.len(), fieldglass_core::FINDINGS_PER_RULE);
-        assert!(met >= ARRAYS as u64, "{met}");
+        assert_eq!(met, ARRAYS as u64);
     }
 }
 
