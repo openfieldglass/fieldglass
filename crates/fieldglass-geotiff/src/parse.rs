@@ -324,8 +324,9 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
         let index = ifds.len();
         let ended = if pointer {
             let message = format!(
-                "its next IFD offset, {next}, leads to no IFD this reader can read, so the \
-                 chain ends here: {message}"
+                "IFD {}'s next IFD offset, {next}, leads to no IFD this reader can read, so \
+                 the chain ends here: {message}",
+                last.index
             );
             Problem {
                 ifd: last.index,
@@ -336,6 +337,7 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
                 field: Some(next_field),
                 values: None,
                 unreadable: false,
+                names_ifd: true,
                 message,
             }
         } else {
@@ -354,6 +356,7 @@ pub(crate) fn read_ifds<S: ByteSource + ?Sized>(
                 field: None,
                 values: None,
                 unreadable: true,
+                names_ifd: true,
                 message,
             }
         };
@@ -605,6 +608,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
                 field: Some(place(i)),
                 values: None,
                 unreadable: false,
+                names_ifd: false,
                 message: past_end(entry, range, size),
             });
         }
@@ -619,6 +623,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
             field: Some(place(i)),
             values: None,
             unreadable: false,
+            names_ifd: false,
             message: format!(
                 "tag {tag} has {n} entries; every one after the first is ignored, and \
                  the first read, as libtiff reads it"
@@ -641,6 +646,7 @@ fn read_ifd<S: ByteSource + ?Sized>(
             field: entry,
             values: f.values,
             unreadable: false,
+            names_ifd: false,
             message: f.message,
         });
     }

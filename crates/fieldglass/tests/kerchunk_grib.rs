@@ -994,6 +994,8 @@ fn a_refused_chunks_finding_says_the_readers_words_and_where_in_the_chunk() {
         doc["templates"]["u"].as_str().expect("a template `u`")
     );
     assert_eq!(refused.message(), said);
+    // The chunk's key is in those words and in no field (#2460).
+    assert_eq!(refused.object(), None);
     assert_eq!(refused.location().variable.as_deref(), Some("t2m"));
     assert_eq!(
         err.message(),
