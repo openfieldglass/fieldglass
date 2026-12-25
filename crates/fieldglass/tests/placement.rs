@@ -10,6 +10,13 @@
 //! for. No producer in the corpus writes one, and the reader's own test builds
 //! the same shape (`fieldglass-grib1/tests/predefined_grid.rs`).
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Placement, Session};
 
@@ -22,6 +29,7 @@ fn open(path: &str) -> Session {
 }
 
 /// A regular lat/lon grid: placed, as declared and as decoded.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_regular_grid_is_placed() {
     let session = open(&format!("{G2}regular_latlon_surface.grib2"));
@@ -44,6 +52,7 @@ fn a_regular_grid_is_placed() {
 /// synthesized onto a global lat/lon raster. The declared grid is `no_raster`;
 /// the message, which answers for its values, is `placed` and reprojects. Both
 /// editions, because each is its own arm of `Session::message`.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_spectral_message_declares_no_raster_and_its_values_are_placed() {
     for path in [
@@ -67,6 +76,7 @@ fn a_spectral_message_declares_no_raster_and_its_values_are_placed() {
 }
 
 /// HEALPix is the other synthesized family, and answers the same way.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_healpix_message_declares_no_raster_and_its_values_are_placed() {
     let session = open(&format!("{G2}healpix_n4_ring.grib2"));
@@ -82,6 +92,7 @@ fn a_healpix_message_declares_no_raster_and_its_values_are_placed() {
 /// Bi-Fourier coefficients have no grid points and are not synthesized onto
 /// any: `no_raster` both as declared and for the values. This is what tells the
 /// family apart from spectral without a list of family names.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_bifourier_message_has_no_raster_to_place() {
     let session = open(&format!("{G2}bifourier_ellipse_keepaxes.grib2"));
@@ -101,6 +112,7 @@ fn a_bifourier_message_has_no_raster_to_place() {
 /// derived through the same geometry that calls the grid unplaceable: none, on
 /// the declared grid as on the decoded field (#1011). It used to come back as
 /// the first point a second time, beside "not placed".
+#[cfg(feature = "grib2")]
 #[test]
 fn a_zero_step_polar_grid_is_unplaceable() {
     let session = open(&format!("{G2}polar_stereographic_surface.grib2"));
@@ -150,6 +162,7 @@ fn grib1_without_gds(grid_number: u8) -> Vec<u8> {
 /// - `7` is a real ON388 Table B number this build has no entry for: the
 ///   message names a grid, and this build cannot say which.
 /// - `255` is Table B's "no predefined grid": there is nothing to place.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_message_without_a_grid_description() {
     let cases = [
@@ -171,6 +184,7 @@ fn a_grib1_message_without_a_grid_description() {
 /// cells that render in grid coordinates. A raster nothing places, so
 /// `unplaceable` — not `no_raster`, which would tell a host there is nothing
 /// to draw.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_coordinate_less_array_slice_is_unplaceable() {
     let session = open("../fieldglass-netcdf/tests/fixtures/hdf5_v2_linkinfo.h5");
@@ -220,6 +234,7 @@ fn grib2_with_grid_template(bytes: &[u8], template: u16) -> Vec<u8> {
 /// values — and nothing decodes it. Hand-built from the committed lat/lon
 /// fixture with its §3 template renumbered to 3.4 (variable-resolution
 /// lat/lon), which no committed producer writes and this build does not parse.
+#[cfg(feature = "grib2")]
 #[test]
 fn an_unmodeled_grib2_template_is_unsupported() {
     let bytes = std::fs::read(format!("{G2}regular_latlon_surface.grib2")).expect("fixture");
@@ -243,6 +258,7 @@ fn an_unmodeled_grib2_template_is_unsupported() {
 /// `unsupported` (owner decision 3 on #419). The values still decode, as one
 /// row of 542,040 cells, and the matrix export takes them; nothing that needs
 /// a position is offered.
+#[cfg(feature = "grib2")]
 #[test]
 fn an_unstructured_grid_without_coordinates_is_grid_unresolved() {
     let session = open(&format!("{G2}icon_d2_t_2m.grib2"));
@@ -308,6 +324,7 @@ fn an_unstructured_grid_without_coordinates_is_grid_unresolved() {
 /// with the same point count: the geometry carries the grid's identity, its
 /// UUID among it (#962's hazard, for the label `unstructured_grid`).
 /// The same field combines with itself.
+#[cfg(feature = "grib2")]
 #[test]
 fn unstructured_grids_on_different_meshes_do_not_combine() {
     let bytes = std::fs::read(format!("{G2}icon_d2_t_2m.grib2")).expect("fixture");
@@ -338,6 +355,7 @@ fn unstructured_grids_on_different_meshes_do_not_combine() {
 /// lists its cells, and a picture or an isoline of that row says nothing
 /// about the grid. Each refusal is `unsupported` (#1061), asked before the
 /// call does anything else.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grid_unresolved_field_is_not_drawn_warped_probed_or_contoured() {
     let session = Session::open(std::fs::read(format!("{G2}icon_d2_t_2m.grib2")).expect("fixture"))
@@ -410,6 +428,7 @@ fn a_grid_unresolved_field_is_not_drawn_warped_probed_or_contoured() {
 
 /// The GRIB1 half: a data representation type this parser does not model
 /// (90, space view), patched into GDS octet 6 of the committed CMC fixture.
+#[cfg(feature = "grib1")]
 #[test]
 fn an_unmodeled_grib1_grid_type_is_unsupported() {
     let mut bytes =
@@ -465,6 +484,7 @@ fn polar_stereo_on_an_earth_of(radius_m: u32) -> Vec<u8> {
 /// The control, a 120 km Earth under the same cells, shows the edit itself
 /// leaves a grid that places and takes every point operation: the line is at
 /// one cell of the declared Earth, not somewhere the edit moved it.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_polar_grid_on_an_earth_smaller_than_one_cell_is_unplaceable() {
     // No operation that needs a position; its cells as stored still paint
@@ -551,6 +571,7 @@ fn every_corner_pair(session: &Session) -> [Option<[f64; 4]>; 3] {
 /// alone still placed a far corner. The reader derived that corner, and the
 /// message table and the panel caption showed it beside "not placed". The
 /// real 60 km step, the control, keeps its corners and its placement.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_polar_grid_wider_than_its_earth_reports_no_corner() {
     let session = Session::open(grib1_polar_with_step(7_000_000)).expect("opens");
@@ -579,6 +600,7 @@ fn a_grib1_polar_grid_wider_than_its_earth_reports_no_corner() {
 
 /// The GRIB2 half of #1011: the #1002 grid on an 80 km Earth under 100 km
 /// cells reports no derived far corner either, where the 120 km control does.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grib2_polar_grid_on_an_earth_smaller_than_one_cell_reports_no_corner() {
     let session = Session::open(polar_stereo_on_an_earth_of(80_000)).expect("opens");

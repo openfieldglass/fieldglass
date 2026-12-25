@@ -14,7 +14,10 @@
 
 // A build without one of these leaves out the tests that read it, and so
 // leaves some helpers and fixtures here unused (#2394).
-#![cfg_attr(not(feature = "netcdf"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(all(feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
 
 use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Error, Session, check_slice_axes, check_slice_request};
@@ -191,7 +194,7 @@ fn decode_slice_refuses_with_the_check() {
 /// `resolve_selection` gives the step a value picks, 0 on the drawn axes, and
 /// refuses a drawn axis past the variable's rank before it reads the
 /// selection (#1075).
-#[cfg(feature = "netcdf")]
+#[cfg(all(feature = "grib2", feature = "netcdf"))]
 #[test]
 fn a_selection_resolves_to_one_index_per_axis() {
     let session = Session::open(std::fs::read(ERSST).expect("the fixture")).expect("opens");

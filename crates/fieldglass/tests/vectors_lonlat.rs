@@ -12,6 +12,13 @@
 //! 1,000 km cells is off the tangent by up to about a degree on an edge row,
 //! so the two are held to [`TOLERANCE_DEG`].
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::{
     ComponentFrame, Error, GridField, LonLatVectors, Selection, Session, SliceRequest, VectorPair,
     VectorPairing,
@@ -81,6 +88,7 @@ fn lambert() -> Session {
 
 /// The pair 0/1 states grid-relative components, is a recognized pair, and
 /// is drawn: the operation reports what `resolve_vector_pair` resolves.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grib_pair_reports_its_frame_and_pairing() {
     let session = frames();
@@ -124,6 +132,7 @@ fn a_grib_pair_reports_its_frame_and_pairing() {
 
 /// A pair whose two messages state different frames is refused, whatever the
 /// caller asks for (#805), by both halves of the operation.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grib_pair_in_two_frames_is_refused() {
     let session = frames();
@@ -154,6 +163,7 @@ fn a_grib_pair_in_two_frames_is_refused() {
 /// `over` on another grid than `u` is refused, naming the map's grid as `A`;
 /// over its own grid it changes nothing. A `u` and `v` on two grids are
 /// named first, `u` as `A`.
+#[cfg(feature = "grib2")]
 #[test]
 fn over_another_grid_is_refused_after_u_against_v() {
     let session = frames();
@@ -190,6 +200,7 @@ fn over_another_grid_is_refused_after_u_against_v() {
 
 /// A message index on a container of variables, and a slice on a message
 /// stream, are refused as every other call refuses them.
+#[cfg(all(feature = "grib2", feature = "netcdf"))]
 #[test]
 fn a_field_of_the_other_addressing_is_refused() {
     let grib = frames();
@@ -231,6 +242,7 @@ fn cone_constant(phi1: f64, phi2: f64) -> f64 {
 /// read grid-relative and turned to east and north by the grid's convergence
 /// angle; `eastward_wind` and `northward_wind` are drawn as they are; one of
 /// each is refused; and a frame asked for replaces the stated one.
+#[cfg(feature = "netcdf")]
 #[test]
 fn an_x_wind_pair_is_turned_to_east_and_north() {
     let nc = lambert();
@@ -303,6 +315,7 @@ fn an_x_wind_pair_is_turned_to_east_and_north() {
 
 /// A slice `over` another variable's grid is refused, naming the map's
 /// shape first; over a variable on the pair's grid it changes nothing.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_slice_over_another_grid_is_refused() {
     let nc = lambert();
@@ -319,6 +332,7 @@ fn a_slice_over_another_grid_is_refused() {
 
 /// The answer serializes as the wire documents it: its keys, every arrow
 /// four numbers, longitude first.
+#[cfg(feature = "netcdf")]
 #[test]
 fn the_answer_is_its_keys_on_the_wire() {
     let nc = lambert();
@@ -354,6 +368,7 @@ fn the_answer_is_its_keys_on_the_wire() {
 /// Each field is read at its own slice, not at the first: `ut` and `vt` are
 /// 10 and 0 at step 0, 20 and 5 at step 1, and a pair of two steps is read as
 /// it is asked.
+#[cfg(feature = "netcdf")]
 #[test]
 fn each_slice_is_read_at_its_own_step() {
     let nc = lambert();
@@ -390,6 +405,7 @@ fn each_slice_is_read_at_its_own_step() {
 /// No arrow starts on a pole row, where east and north have no direction,
 /// though the pole cells hold a flow: `up` and `vp` are 1 everywhere on rows
 /// at 90, 0 and -90, so only the equator's four cells are drawn.
+#[cfg(feature = "netcdf")]
 #[test]
 fn no_arrow_starts_at_a_pole() {
     let nc = lambert();

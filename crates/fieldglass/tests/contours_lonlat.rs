@@ -11,6 +11,13 @@
 //! Committed fixtures only, read by relative path so the wasm32-wasip1 run
 //! (`wasmtime --dir=. --dir=..`) reads them too.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::{
     ContourOptions, DecodeOptions, Error, Field, Isoline, LonLatIsoline, MAX_CONTOUR_LEVELS,
     RenderOptions, Session,
@@ -204,6 +211,7 @@ fn placed_like_probe(path: &str, index_tol: f64, value_tol: f64) -> Paired {
     found
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_lat_lon_grid_places_each_vertex_where_probe_reads_the_level() {
     // 16 × 31, 2° spacing. The forward map and the inverse are each other's
@@ -212,6 +220,7 @@ fn a_lat_lon_grid_places_each_vertex_where_probe_reads_the_level() {
     assert_eq!(found.cuts, 0);
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_lambert_grid_places_each_vertex_where_probe_reads_the_level() {
     // NCEP's 32 km Eta grid. A vertex between two grid points is placed
@@ -224,6 +233,7 @@ fn a_lambert_grid_places_each_vertex_where_probe_reads_the_level() {
     assert_eq!(found.cuts, 0);
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn a_polar_stereographic_grid_places_each_vertex_where_probe_reads_the_level() {
     // CMC's GRIB1 polar stereographic grid, a second projected family. As on
@@ -238,6 +248,7 @@ fn a_polar_stereographic_grid_places_each_vertex_where_probe_reads_the_level() {
     assert_eq!(found.cuts, 0);
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_global_grid_traces_its_seam_and_lines_run_on_across_180() {
     // GFS at 2.5°, columns 0 to 357.5: the grid's seam is at 0°, inside the
@@ -298,6 +309,7 @@ fn a_global_grid_traces_its_seam_and_lines_run_on_across_180() {
     );
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_global_grid_whose_seam_is_the_180_meridian_runs_on_across_it() {
     // ECMWF open data at 0.25°, columns from 180° east round to 179.75°: the
@@ -340,6 +352,7 @@ fn a_global_grid_whose_seam_is_the_180_meridian_runs_on_across_it() {
     );
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grid_with_no_position_on_a_map_is_refused_as_the_addon_refuses_it() {
     // Dx = Dy = 0: the conformance suite's grid that places no point.
@@ -383,6 +396,7 @@ fn a_grid_with_no_position_on_a_map_is_refused_as_the_addon_refuses_it() {
 
 /// More than `MAX_CONTOUR_LEVELS` levels is refused by both calls, before
 /// anything is traced (#2276).
+#[cfg(feature = "grib2")]
 #[test]
 fn more_levels_than_the_cap_are_refused() {
     let (session, field) = decoded(&format!("{G2}regular_latlon_surface.grib2"));

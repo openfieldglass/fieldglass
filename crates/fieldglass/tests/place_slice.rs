@@ -11,6 +11,13 @@
 //! sits could differ, and a host painting with one while captioning from the other
 //! would put a correct label on a wrong picture.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::Selection;
 use fieldglass::{DecodeOptions, Session};
 
@@ -59,6 +66,7 @@ fn sessions() -> Vec<(&'static str, Session)> {
 }
 
 /// The placement a host paints with is the placement the field reports.
+#[cfg(feature = "netcdf")]
 #[test]
 fn the_placement_agrees_with_the_decoded_field() {
     let mut checked = 0usize;
@@ -121,6 +129,7 @@ fn assert_answers_like_the_field(
 /// The same agreement for a slice with no coordinates at all, which is the case
 /// the rule exists for: nothing places it, and it still has cells to draw, so it
 /// is `unplaceable` rather than `no_raster` whichever way it is asked (#776).
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_coordinate_less_slice_answers_the_same_both_ways() {
     let session = Session::open(
@@ -158,6 +167,7 @@ fn a_coordinate_less_slice_answers_the_same_both_ways() {
 /// This is the claim `#659` needs: a host with a `Session` and nothing else can
 /// paint. No `MessageMeta`, no per-container metadata object, no knowledge of
 /// which reader answered.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_host_can_project_from_the_placement_alone() {
     for (name, session) in sessions() {
@@ -215,6 +225,7 @@ fn a_host_can_project_from_the_placement_alone() {
 /// sixty-five-field metadata object. `place_slice` earns its place only by
 /// placing a slice *without decoding it*, which a picker caption wants; it is not
 /// the route to a raster.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_field_alone_is_enough_to_project() {
     for (name, session) in sessions() {
@@ -272,6 +283,7 @@ fn a_field_alone_is_enough_to_project() {
 }
 
 /// A message stream has no slices, and says which call to make instead.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_message_stream_refuses_and_names_the_call() {
     let session = Session::open(
@@ -292,6 +304,7 @@ fn a_message_stream_refuses_and_names_the_call() {
 }
 
 /// The two axes have to be different and within the variable.
+#[cfg(feature = "netcdf")]
 #[test]
 fn the_axes_are_checked_before_anything_is_placed() {
     let (_, session) = sessions().into_iter().next().expect("a session");

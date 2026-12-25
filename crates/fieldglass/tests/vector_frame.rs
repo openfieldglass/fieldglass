@@ -8,6 +8,13 @@
 //! longitude from the cone's central meridian, so the two frames draw arrows
 //! about 20° apart there (`tools/build_netcdf_vector_frame_fixtures.py`).
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::render::{ARROW_VERTICES, VectorArrows, VectorOptions, vector_polylines};
 use fieldglass::{
     ComponentFrame, DecodeOptions, Error, FrameBasis, RenderOptions, Selection, Session,
@@ -128,6 +135,7 @@ fn largest_turn(a: &[f64], b: &[f64]) -> f64 {
 /// WRF writes `U10` and `V10` along the model grid with no `standard_name`.
 /// They are read so, by WRF's convention, and the note says the file did not
 /// state it. Before #2199 they were drawn as east and north with no note.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_wrf_wind_is_read_along_the_model_grid_and_says_so() {
     let session = Session::open(WRF_WINDS.to_vec()).expect("opens");
@@ -169,6 +177,7 @@ fn a_wrf_wind_is_read_along_the_model_grid_and_says_so() {
 
 /// On an unrotated WRF lat-lon domain the grid's axes run east and north, so
 /// the two frames draw the same arrows and there is nothing to say.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_frame_that_cannot_change_the_arrows_draws_no_note() {
     let session = Session::open(WRF_LATLON.to_vec()).expect("opens");
@@ -180,6 +189,7 @@ fn a_frame_that_cannot_change_the_arrows_draws_no_note() {
 /// cfgrib names a converted HRRR u `eastward_wind` from its parameter and
 /// copies the GRIB flag, `GRIB_uvRelativeToGrid = 1`, beside it. The flag is
 /// followed, and the note names both.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_grib_flag_copied_by_cfgrib_is_followed_over_its_standard_name() {
     let session = Session::open(CFGRIB_WINDS.to_vec()).expect("opens");
@@ -222,6 +232,7 @@ fn a_grib_flag_copied_by_cfgrib_is_followed_over_its_standard_name() {
 
 /// A flag that agrees with the `standard_name` is a plain statement, and a
 /// flag that is no flag value is not read and is said.
+#[cfg(feature = "netcdf")]
 #[test]
 fn an_agreeing_flag_states_the_frame_and_a_bad_one_is_named() {
     let session = Session::open(CFGRIB_WINDS.to_vec()).expect("opens");
@@ -247,6 +258,7 @@ fn an_agreeing_flag_states_the_frame_and_a_bad_one_is_named() {
 /// A pair that states nothing at all is drawn as east and north, and says the
 /// file did not state it; a field that states nothing takes its partner's
 /// frame; and two that state different frames are refused.
+#[cfg(feature = "netcdf")]
 #[test]
 fn an_unstated_pair_says_so_and_a_split_pair_is_refused() {
     let session = Session::open(CFGRIB_WINDS.to_vec()).expect("opens");
@@ -307,6 +319,7 @@ fn an_unstated_pair_says_so_and_a_split_pair_is_refused() {
 }
 
 /// A GRIB message states its frame by its flag: HRRR's is along the grid.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_grib_message_states_its_frame() {
     let session = Session::open(HRRR.to_vec()).expect("opens");

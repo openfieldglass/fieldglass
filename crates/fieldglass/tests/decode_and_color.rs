@@ -15,6 +15,10 @@
 //!    browser smoke page checks the real GLSL against this same rule; this
 //!    checks the rule itself, on real data, with no GPU.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(not(feature = "grib1"), allow(dead_code, unused_imports))]
+
 use fieldglass::{
     DecodeOptions, Dtype, Palette, PaletteOptions, RenderOptions, ScaleMode, Session, Values,
     colormaps, shader_index, shader_mask, shader_values,
@@ -61,6 +65,7 @@ fn open(path: &str) -> Session {
     Session::open(bytes).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn a_decode_fills_the_raster_its_geometry_describes() {
     for (label, path) in FIXTURES {
@@ -103,6 +108,7 @@ fn a_decode_fills_the_raster_its_geometry_describes() {
 }
 
 /// The grid places its own first point, through the field a host actually got.
+#[cfg(feature = "grib1")]
 #[test]
 fn probe_at_the_grids_own_corner_lands_on_cell_zero() {
     for (label, path) in FIXTURES {
@@ -123,6 +129,7 @@ fn probe_at_the_grids_own_corner_lands_on_cell_zero() {
 
 /// `Auto` never loses a digit. Whatever width it picked, converting back to
 /// `f64` must reproduce the `f64` decode exactly for every present cell.
+#[cfg(feature = "grib1")]
 #[test]
 fn the_automatic_dtype_is_lossless() {
     for (label, path) in FIXTURES {
@@ -149,6 +156,7 @@ fn the_automatic_dtype_is_lossless() {
 
 /// A warp with no window asked for covers the source's own extent and produces
 /// a raster the same size, with something in it.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_warp_covers_the_sources_own_extent() {
     for (label, path) in FIXTURES {
@@ -190,6 +198,7 @@ fn a_warp_covers_the_sources_own_extent() {
 /// the shader's `f32` arithmetic over the rebased field selects the same lookup
 /// entry the CPU painter does, never more than one entry away, and it agrees
 /// exactly about which cells have no color at all.
+#[cfg(feature = "grib1")]
 #[test]
 fn the_shader_arithmetic_matches_the_cpu_painter() {
     let mut reversed = PaletteOptions::default();
@@ -487,6 +496,7 @@ fn an_alternate_row_grid_is_not_flipped_twice() {
 ///
 /// The two fixtures are the control pair: without the north-down one, an
 /// implementation that flipped *everything* would pass.
+#[cfg(feature = "grib1")]
 #[test]
 fn render_and_the_pixel_probe_agree_about_which_row_a_pixel_is() {
     // (fixture, whether the message says its rows run south to north)

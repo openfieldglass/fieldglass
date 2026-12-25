@@ -10,6 +10,12 @@
 //! pole from one side only.
 
 #![cfg(feature = "render")]
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
 
 #[cfg(feature = "netcdf")]
 use fieldglass::Selection;
