@@ -21,6 +21,18 @@
 //! reaches say its geometry could not be built rather than calling a family
 //! this build supports unsupported (#843).
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(
+        feature = "grib1",
+        feature = "grib2",
+        feature = "netcdf",
+        feature = "zarr"
+    )),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::Selection;
 use fieldglass::{DecodeOptions, MessageInfo, Placement, Session};
 
@@ -175,6 +187,7 @@ fn assert_declined(edited: Vec<u8>, original: &[u8], what: &str) {
     assert_eq!(back, info, "{what}");
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_non_finite_grid_parameter_declines_the_grid() {
     for (fixture, offset, name, _) in CASES {
@@ -192,6 +205,7 @@ fn a_non_finite_grid_parameter_declines_the_grid() {
 
 /// The same parameters, finite, still place: the check is on finiteness, not
 /// on the value.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_finite_grid_parameter_still_places() {
     for (fixture, offset, name, finite) in CASES {
@@ -212,6 +226,7 @@ fn a_finite_grid_parameter_still_places() {
 /// the ratio of a distance on the map to the distance on the spheroid, and
 /// PROJ refuses `+k_0` at or below zero. On master `-1` and `-f32::MAX`
 /// reported `Placed`; zero was unplaceable but still wrote `+k_0=0`.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_scale_factor_that_is_not_positive_declines_the_grid() {
     let fixture = "transverse_mercator_ukv.grib2";
@@ -292,6 +307,7 @@ const PROJECTED: [&str; 4] = [
     "lambert_azimuthal_efas.grib2",
 ];
 
+#[cfg(feature = "grib2")]
 #[test]
 fn an_earth_that_is_no_body_declines_the_grid() {
     for fixture in PROJECTED {
@@ -308,6 +324,7 @@ fn an_earth_that_is_no_body_declines_the_grid() {
 
 /// The same codes stating a real Earth keep the grid the fixture had: the
 /// check is on the body, not on the shape code.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_stated_earth_that_is_a_body_still_builds_the_grid() {
     for fixture in PROJECTED {
@@ -373,6 +390,7 @@ fn mean_sphere() -> [u8; 16] {
 /// section states and no geometry to place it. `message` called it
 /// `unplaceable` and `decode` refused it, so a host offered a render that
 /// failed; it now decodes in grid coordinates, as the non-finite grids do.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_space_view_that_sees_no_earth_decodes_unplaced() {
     let session = Session::open(space_view_from_latlon(1_000_000, mean_sphere())).expect("opens");
@@ -403,6 +421,7 @@ fn a_space_view_that_sees_no_earth_decodes_unplaced() {
 /// §3.90 on an Earth that is no body: `r_pol / r_eq` is `NaN` on a zero
 /// radius, and the geometry used to carry it. Geostationary orbit, so only the
 /// Earth is wrong.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_space_view_on_an_earth_that_is_no_body_declines_the_grid() {
     let original =
@@ -475,6 +494,7 @@ fn slices(bytes: Vec<u8>) -> Vec<(String, fieldglass::Field)> {
 /// to fall back to the `source` label of a raster nothing places, and every
 /// refusal called that grid type unsupported (#961). A mapping missing one of
 /// its required attributes is the same case and is declined the same way.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_cf_geostationary_mapping_that_describes_no_camera_is_not_placed() {
     let want = slices(std::fs::read(GOES).expect("fixture"));
@@ -628,6 +648,7 @@ fn declined_grids() -> Vec<(String, Vec<u8>, &'static str)> {
 /// binding's render, probe, overlay, contour and CSV) and `Session::warp` (the
 /// browser binding's warp). The source projection and the matrix CSV still
 /// answer, since neither needs a position.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_declined_grids_refusals_say_its_geometry_could_not_be_built() {
     for (what, bytes, family) in declined_grids() {
@@ -765,6 +786,7 @@ fn assert_refused_with(
 /// The other half of #843: a template this build does not model keeps its
 /// "not yet supported" refusal. It has no raster to decode, so the source is
 /// the one a host builds from `place_message`, as the Node binding does.
+#[cfg(feature = "grib2")]
 #[test]
 fn an_unmodeled_templates_refusal_still_says_it_is_not_supported() {
     use fieldglass::{RenderOptions, Source};
@@ -838,6 +860,7 @@ fn windowed() -> fieldglass::WarpOptions {
 /// and return a raster with every cell masked (#843). Here for the slice no
 /// coordinates place: a committed HDF5 dataset with only phony dimensions.
 /// The declined GRIB2 grids are in the test above.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_warp_of_a_slice_nothing_places_is_refused_with_or_without_a_window() {
     use fieldglass::{RenderOptions, WarpOptions};
@@ -958,6 +981,7 @@ fn decoded(bytes: &[u8]) -> fieldglass::Field {
 ///
 /// Through `Session::combine` (the browser binding) and through
 /// `combine_values` over `place_message` (the Node binding's GRIB path).
+#[cfg(feature = "grib2")]
 #[test]
 fn two_declined_grids_combine_only_when_they_declare_the_same_grid() {
     use fieldglass::{CombineOp, Source, combine_values};
@@ -1030,6 +1054,7 @@ fn two_declined_grids_combine_only_when_they_declare_the_same_grid() {
 /// decoded again (#961, #962). A slice with no coordinates and no mapping keeps
 /// comparing by its `source` label, which `a_warp_of_a_slice_nothing_places…`
 /// and the umbrella's unit tests hold.
+#[cfg(feature = "netcdf")]
 #[test]
 fn two_declined_geostationary_slices_combine_only_when_they_declare_the_same_grid() {
     use fieldglass::CombineOp;
@@ -1072,6 +1097,7 @@ fn two_declined_geostationary_slices_combine_only_when_they_declare_the_same_gri
 /// attributes in another order, with a `long_name` the classic file does not
 /// have, and the axes stored as plain `f64` rather than scaled `int16`.
 /// `semi_major_axis` is `major`.
+#[cfg(feature = "zarr")]
 fn declined_goes_as_zarr(major: f64) -> fieldglass::MemoryObjects {
     let classic = Session::open(goes_with(6_378_137.0, 0.0)).expect("opens");
     let rad = classic
@@ -1130,6 +1156,7 @@ fn declined_goes_as_zarr(major: f64) -> fieldglass::MemoryObjects {
 /// a Zarr store whose mapping lists its attributes in another order, carries a
 /// `long_name`, and stores its axes unscaled still combines, and the store
 /// stating a different `semi_major_axis` does not (#962).
+#[cfg(all(feature = "netcdf", feature = "zarr"))]
 #[test]
 fn a_declined_mapping_combines_across_containers_when_it_declares_the_same_grid() {
     use fieldglass::CombineOp;
@@ -1291,6 +1318,7 @@ fn part_circle_grids() -> Vec<(String, Vec<u8>, &'static str)> {
 /// A reduced grid over part of a circle is valid, and this build cannot place
 /// it yet. Every refusal it reaches says so, as `unsupported`, rather than
 /// saying its parameters built no geometry (#1967).
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_reduced_grid_over_part_of_a_circle_is_refused_as_not_yet_placed() {
     for (what, bytes, family) in part_circle_grids() {
@@ -1337,6 +1365,7 @@ fn a_reduced_grid_over_part_of_a_circle_is_refused_as_not_yet_placed() {
 /// A reduced grid declined because its list is not one number per row has
 /// parameters that really are bad, and keeps the generic wording: the
 /// part-circle wording is for a grid whose list is usable.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_reduced_grid_whose_list_is_unusable_keeps_the_generic_refusal() {
     // Code Table 3.11 code 3: the list holds latitudes, so it is no row count.
@@ -1395,6 +1424,7 @@ fn refused_decode(bytes: Vec<u8>) -> fieldglass::Error {
 /// (`tools/build_reduced_sub_area_fixtures.py`); this build cannot decode one
 /// yet, and says so as `unsupported` rather than calling the message
 /// malformed (#1967).
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn an_area_cut_whose_list_counts_full_circles_is_refused_as_not_yet_decoded() {
     let cut = std::fs::read("tests/fixtures/reduced_gg_n32_sub_area.grib2").expect("fixture");
@@ -1451,6 +1481,7 @@ fn an_area_cut_whose_list_counts_full_circles_is_refused_as_not_yet_decoded() {
 
 /// A count that is wrong for any other reason keeps the refusal it had: the
 /// message is damaged, which is `decode`.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_count_wrong_for_another_reason_is_still_refused_as_damaged() {
     let cases = [
@@ -1605,6 +1636,7 @@ fn grib1_bitmap_cut_short(bytes: &[u8], by: usize) -> Vec<u8> {
 /// A reduced grid whose rows are all empty has no circle to cover part of:
 /// whatever its corners, neither reader declines it as a part circle. It is
 /// placed as the grid of no columns it is, which has no raster to draw.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_reduced_grid_of_empty_rows_is_not_a_part_circle() {
     let mut grib2 = grib2_with("reduced_latlon_10deg.grib2", 100_000_000, Some(2), Some(0));

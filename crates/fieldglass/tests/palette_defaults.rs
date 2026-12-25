@@ -12,6 +12,13 @@
 //! `long_name`, and a standard deviation of the direction by its
 //! `cell_methods`), built by `tools/build_palette_default_fixtures.py`.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::Selection;
 use fieldglass::{
     DecodeOptions, Field, Orientation, PaletteDefault, PaletteOptions, PaletteReason,
@@ -115,6 +122,7 @@ fn the_default(subject: &PaletteSubject) -> PaletteDefault {
         .expect("this field has a default")
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_wind_direction_message_is_drawn_cyclic_with_359_9_beside_0_1() {
     let s = session();
@@ -169,6 +177,7 @@ fn a_wind_direction_message_is_drawn_cyclic_with_359_9_beside_0_1() {
     );
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_difference_is_drawn_balance_symmetric_about_zero_with_zero_in_the_middle() {
     let s = session();
@@ -213,6 +222,7 @@ fn a_difference_is_drawn_balance_symmetric_about_zero_with_zero_in_the_middle() 
     assert_eq!(palette.index(-8.0), Some(0));
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn the_user_overrides_the_colormap_and_the_range_of_either_default() {
     let s = session();
@@ -268,6 +278,7 @@ fn the_user_overrides_the_colormap_and_the_range_of_either_default() {
     );
 }
 
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_netcdf_direction_is_recognized_by_its_standard_name() {
     let s = Session::open(NETCDF.to_vec()).expect("opens");
@@ -299,6 +310,7 @@ fn a_netcdf_direction_is_recognized_by_its_standard_name() {
     }
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_statistic_of_a_direction_that_is_not_a_value_is_no_direction_and_a_mean_is() {
     let s = session();
@@ -323,6 +335,7 @@ fn a_statistic_of_a_direction_that_is_not_a_value_is_no_direction_and_a_mean_is(
     assert_eq!(the_default(&mean).reason, PaletteReason::Direction);
 }
 
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_variable_whose_cell_methods_make_it_a_standard_deviation_is_no_direction() {
     let s = Session::open(NETCDF.to_vec()).expect("opens");
@@ -339,6 +352,7 @@ fn a_variable_whose_cell_methods_make_it_a_standard_deviation_is_no_direction() 
     assert_eq!(wdir.cell_methods, None);
 }
 
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_direction_declared_over_minus_180_to_180_is_drawn_over_it() {
     let s = Session::open(NETCDF.to_vec()).expect("opens");
@@ -413,6 +427,7 @@ fn a_direction_declared_over_minus_180_to_180_is_drawn_over_it() {
     );
 }
 
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_variable_with_only_a_long_name_is_recognized_by_it() {
     let s = Session::open(NETCDF.to_vec()).expect("opens");

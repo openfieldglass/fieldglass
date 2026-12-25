@@ -13,6 +13,13 @@
 //! naive mean really does differ on this file — otherwise the reduced handling
 //! would be tested by a fixture on which it makes no difference.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::{DecodeOptions, Dtype, Error, Line, Session, Values};
 
 /// `regular_latlon_surface.grib2`: 31 rows, eccodes 2.34.1.
@@ -392,6 +399,7 @@ fn holds_to_eccodes(path: &str, latitudes: &[f64], means: &[Option<f64>]) {
     }
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_regular_grid_averages_each_row_as_eccodes_does() {
     holds_to_eccodes(
@@ -401,6 +409,7 @@ fn a_regular_grid_averages_each_row_as_eccodes_does() {
     );
 }
 
+#[cfg(feature = "grib2")]
 #[test]
 fn a_gaussian_grid_places_each_row_at_its_gaussian_latitude() {
     holds_to_eccodes(
@@ -410,6 +419,7 @@ fn a_gaussian_grid_places_each_row_at_its_gaussian_latitude() {
     );
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn a_reduced_grid_averages_only_the_points_each_row_stores() {
     holds_to_eccodes(

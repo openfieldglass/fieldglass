@@ -12,6 +12,10 @@
 //! is pinned here is that the umbrella routes to them, places them where it
 //! says it does, and keeps the message list describing the file.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(not(feature = "grib1"), allow(dead_code, unused_imports))]
+
 use fieldglass::{DecodeOptions, Session, WarpOptions};
 use fieldglass_core::GlobalGrid;
 
@@ -78,6 +82,7 @@ fn session(path: &str) -> Session {
 /// `the_other_spelling_of_the_corner_really_does_disagree`). The independent
 /// work here is the `< 360.0` assertion that follows, which catches a declared
 /// corner at the seam — the shape that makes a warp read one column twice.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_synthesized_field_is_an_ordinary_latlon_field_on_the_declared_grid() {
     for &(name, path, (ni, nj)) in SUBJECTS {
@@ -132,6 +137,7 @@ fn a_synthesized_field_is_an_ordinary_latlon_field_on_the_declared_grid() {
 /// intent rather than a discriminating check. When it fails, a fixture has
 /// arrived that *can* tell the two apart — make the assertion above compare the
 /// declared scan with the synthesized one on that fixture, and delete this.
+#[cfg(feature = "grib1")]
 #[test]
 fn no_committed_synthesis_fixture_can_tell_the_scan_rule_apart_yet() {
     for &(name, path, _) in SUBJECTS {
@@ -151,6 +157,7 @@ fn no_committed_synthesis_fixture_can_tell_the_scan_rule_apart_yet() {
 }
 
 /// Every operation, not only the one that motivated the change (#330).
+#[cfg(feature = "grib1")]
 #[test]
 fn every_operation_runs_on_a_synthesized_field_with_no_special_case() {
     for &(name, path, _) in SUBJECTS {
@@ -215,6 +222,7 @@ fn every_operation_runs_on_a_synthesized_field_with_no_special_case() {
 ///
 /// A message view that reported only the synthesized raster would be describing
 /// Fieldglass rather than the data (`docs/architecture/planned/03-composition.md`).
+#[cfg(feature = "grib1")]
 #[test]
 fn the_message_list_still_reports_the_native_shape() {
     for (path, size_label, declared) in [

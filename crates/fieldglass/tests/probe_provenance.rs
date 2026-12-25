@@ -8,6 +8,13 @@
 //! truncation its values carry, a HEALPix field says it was resampled, and a
 //! masked cell or operand says so.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "grib2", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::Selection;
 use fieldglass::render::probe_pixel;
 use fieldglass::{
@@ -51,6 +58,7 @@ fn one(origin: ValueOrigin, masked: bool) -> Vec<ProbeSource> {
 /// A decoded grid names the cell it read, and that cell holds the value it
 /// reports: the readout's `nearest cell (i, j)` is the cell, not a rounding
 /// the host made up.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_decoded_grid_names_the_nearest_cell_it_read() {
     let s = session(&format!("{GRIB2}/ccsds_regular_latlon.grib2"));
@@ -77,6 +85,7 @@ fn a_decoded_grid_names_the_nearest_cell_it_read() {
 }
 
 /// A NetCDF slice is decoded too, scale and offset applied or not.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_netcdf_slice_is_decoded() {
     let s = session("../fieldglass-netcdf/tests/fixtures/goes16_abi_cmip.nc");
@@ -113,6 +122,7 @@ fn a_netcdf_slice_is_decoded() {
 /// A spectral message's values are synthesized, at the truncation the map
 /// carries: the declared one when the grid carries it all, the band limit
 /// when it does not (#637). Both editions, which are separate decode arms.
+#[cfg(all(feature = "grib1", feature = "grib2"))]
 #[test]
 fn a_spectral_field_is_synthesized_at_the_truncation_it_carries() {
     for (path, origin) in [
@@ -155,6 +165,7 @@ fn a_spectral_field_is_synthesized_at_the_truncation_it_carries() {
 }
 
 /// A HEALPix field is resampled: each cell holds a pixel's value.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_healpix_field_is_resampled() {
     for name in ["healpix_n4_ring.grib2", "healpix_n2_nested.grib2"] {
@@ -181,6 +192,7 @@ fn a_healpix_field_is_resampled() {
 
 /// A masked cell says so, with the cell named; the cell beside it, present,
 /// does not.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_masked_cell_says_so() {
     let s = session(&format!("{GRIB2}/spd2_bitmap_leading_masked.grib2"));
@@ -207,6 +219,7 @@ fn a_masked_cell_says_so() {
 
 /// A point outside a regional grid reads nothing, so there is no probe to
 /// describe; a provenance with no cell lists no field.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_point_outside_the_grid_reads_no_field() {
     let s = session(&format!("{GRIB2}/hrrr_complex_spd_lambert.grib2"));
@@ -221,6 +234,7 @@ fn a_point_outside_the_grid_reads_no_field() {
 /// A combined map lists both of its fields, each with whether it had a value
 /// at the cell, which the combined value alone cannot say. A combined field
 /// probed on its own says only that it is combined.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_combined_probe_says_how_each_side_was_obtained() {
     // Field 0 has a bitmap masking cells 1, 6 and 11; field 2 has none.
@@ -290,6 +304,7 @@ fn a_combined_probe_says_how_each_side_was_obtained() {
 /// The probe reads the nearest cell's value on a map drawn with bilinear
 /// resampling too, so its method says nearest: the readout never claims an
 /// interpolation it did not make.
+#[cfg(feature = "grib2")]
 #[test]
 fn a_bilinear_map_is_still_probed_at_the_nearest_cell() {
     let s = session(&format!("{GRIB2}/ccsds_regular_latlon.grib2"));

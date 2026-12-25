@@ -8,6 +8,13 @@
 //! here is the routing: that the label reaches the DTOs every host binds, and
 //! that the exact probe lands on the cell the ordinary probe does.
 
+// A build without one of these leaves out the tests that read it, and so
+// leaves some helpers and fixtures here unused (#2429).
+#![cfg_attr(
+    not(all(feature = "grib1", feature = "netcdf")),
+    allow(dead_code, unused_imports)
+)]
+
 use fieldglass::{DecodeOptions, Dtype, Session, SpectralTruncation};
 use serde_json::Value;
 
@@ -37,6 +44,7 @@ fn label() -> Option<SpectralTruncation> {
     serde_json::from_str(r#"{"declared":383,"truncatedTo":359}"#).expect("label")
 }
 
+#[cfg(feature = "grib1")]
 #[test]
 fn the_label_reaches_the_message_and_the_field() {
     for (fixture, _) in SUBJECTS {
@@ -55,6 +63,7 @@ fn the_label_reaches_the_message_and_the_field() {
 
 /// Below the limit nothing is labeled, and the exact probe is the ordinary
 /// one to the last bit, since the map is the full sum there.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_field_the_grid_carries_is_unlabeled_and_probes_the_same_either_way() {
     for fixture in [
@@ -104,6 +113,7 @@ fn a_field_the_grid_carries_is_unlabeled_and_probes_the_same_either_way() {
 /// the synthesis grid, so each probe lands exactly on its oracle point; the
 /// rest are off it, and the full-detail value is then the one at the node the
 /// probe snapped to, not at the raw click.
+#[cfg(feature = "grib1")]
 #[test]
 fn a_probe_reads_the_shown_value_and_the_full_detail_value_at_one_cell() {
     for (fixture, oracle_path) in SUBJECTS {
@@ -198,6 +208,7 @@ fn session_of(paths: &[&str]) -> Session {
 ///
 /// Three ops at one node per edition, since each call decodes both operands;
 /// the conformance cases hold every op (`conformance/probe_combined.json`).
+#[cfg(feature = "grib1")]
 #[test]
 fn a_combined_probe_reads_both_values_of_a_band_limited_operand() {
     for (fixture, _) in SUBJECTS {
@@ -290,6 +301,7 @@ fn a_combined_probe_reads_the_other_operand_as_it_is() {
 /// Off the grid is `None`, and the call refuses what `combine` refuses, an
 /// index past the end, and a container addressed by variables, each with its
 /// own code.
+#[cfg(feature = "netcdf")]
 #[test]
 fn a_combined_probe_refuses_what_combine_refuses() {
     let minus = fieldglass::op_from_wire("a_minus_b").expect("op");
