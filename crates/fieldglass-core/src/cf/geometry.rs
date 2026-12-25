@@ -743,7 +743,7 @@ fn undrawable_left_out(entry: &Entry<'_>, rule: Undrawable, planes: &[Coordinate
                 "its element type {dtype} is not one a decode turns into numbers",
                 dtype = quoted(&dtype)
             );
-            (LeftOutCause::UnsupportedDtype { dtype }, why)
+            (LeftOutCause::unsupported_dtype(dtype), why)
         }
         Undrawable::Coordinate => (
             LeftOutCause::Coordinate,
@@ -767,9 +767,7 @@ fn undrawable_left_out(entry: &Entry<'_>, rule: Undrawable, planes: &[Coordinate
         Undrawable::TooFewDimensions => {
             let rank = entry.dims.len();
             (
-                LeftOutCause::TooFewDimensions {
-                    rank: u32::try_from(rank).unwrap_or(u32::MAX),
-                },
+                LeftOutCause::too_few_dimensions(u32::try_from(rank).unwrap_or(u32::MAX)),
                 format!("has {rank} dimension(s), and a map needs two"),
             )
         }
@@ -1390,14 +1388,9 @@ mod tests {
             [
                 named("lat", LeftOutCause::Coordinate),
                 named("names", LeftOutCause::Text),
-                named(
-                    "packed",
-                    LeftOutCause::UnsupportedDtype {
-                        dtype: "compound".into()
-                    }
-                ),
-                named("series", LeftOutCause::TooFewDimensions { rank: 1 }),
-                named("scalar", LeftOutCause::TooFewDimensions { rank: 0 }),
+                named("packed", LeftOutCause::unsupported_dtype("compound")),
+                named("series", LeftOutCause::too_few_dimensions(1)),
+                named("scalar", LeftOutCause::too_few_dimensions(0)),
                 // A plane of positions names the array it places (#2389).
                 named(
                     "plane_lat",

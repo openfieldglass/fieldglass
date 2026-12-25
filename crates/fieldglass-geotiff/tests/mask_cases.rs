@@ -144,9 +144,7 @@ fn a_mask_in_a_compression_not_decoded_lists_its_image_as_undecodable() {
     assert_eq!(listed[0].name, BAND_DATA);
     assert_eq!(
         listed[0].cause,
-        LeftOutCause::UnsupportedCodec {
-            codec: "CCITT Group 4".to_owned()
-        }
+        LeftOutCause::unsupported_codec("CCITT Group 4")
     );
     assert!(
         listed[0].reason.contains("compression 4 (CCITT Group 4)"),

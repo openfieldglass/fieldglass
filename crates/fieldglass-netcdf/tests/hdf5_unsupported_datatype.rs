@@ -190,9 +190,7 @@ fn each_variable_not_offered_says_why_in_a_code() {
             })
             .collect()
     };
-    let dtype = |d: &str| LeftOutCause::UnsupportedDtype {
-        dtype: d.to_string(),
-    };
+    let dtype = |d: &str| LeftOutCause::unsupported_dtype(d);
     assert_eq!(
         codes(arrays.left_out()),
         [
@@ -205,7 +203,7 @@ fn each_variable_not_offered_says_why_in_a_code() {
         [
             (
                 "temperature".to_string(),
-                LeftOutCause::TooFewDimensions { rank: 1 }
+                LeftOutCause::too_few_dimensions(1)
             ),
             ("time".to_string(), LeftOutCause::Coordinate),
         ]
@@ -226,7 +224,7 @@ fn a_readable_string_dataset_is_named_as_text() {
     assert_eq!(causes.get("label"), Some(&LeftOutCause::Text), "{causes:?}");
     assert_eq!(
         causes.get("scalar_i32"),
-        Some(&LeftOutCause::TooFewDimensions { rank: 0 }),
+        Some(&LeftOutCause::too_few_dimensions(0)),
         "{causes:?}"
     );
 }

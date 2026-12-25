@@ -1365,7 +1365,7 @@ fn left_out_wire(l: fieldglass_core::LeftOut, format: Option<&SourceFormat>) -> 
     use crate::api::{CoordinateAxis, LeftOutCause};
     use fieldglass_core::LeftOutCause as Core;
     let cause = match l.cause {
-        Core::UnsupportedDtype { dtype } => LeftOutCause::UnsupportedDtype { dtype },
+        Core::UnsupportedDtype { dtype, .. } => LeftOutCause::UnsupportedDtype { dtype },
         Core::Text => LeftOutCause::Text,
         Core::DimensionClash {
             dimension,
@@ -1382,9 +1382,9 @@ fn left_out_wire(l: fieldglass_core::LeftOut, format: Option<&SourceFormat>) -> 
         Core::Unsupported => LeftOutCause::Unsupported,
         Core::UnreadableMetadata => LeftOutCause::UnreadableMetadata,
         Core::UnreadableDocument { document, .. } => LeftOutCause::UnreadableDocument { document },
-        Core::TooFewDimensions { rank } => LeftOutCause::TooFewDimensions { rank },
+        Core::TooFewDimensions { rank, .. } => LeftOutCause::TooFewDimensions { rank },
         Core::Coordinate => LeftOutCause::Coordinate,
-        Core::UnsupportedCodec { codec } => LeftOutCause::UnsupportedCodec { codec },
+        Core::UnsupportedCodec { codec, .. } => LeftOutCause::UnsupportedCodec { codec },
         Core::Imagery { kind, .. } => LeftOutCause::Imagery { kind },
         Core::GridCoordinate { axis, of, .. } => LeftOutCause::GridCoordinate {
             axis: match axis {
@@ -1465,9 +1465,7 @@ mod left_out_wire_tests {
             )
             .tracking_issue
         };
-        let codec = |name: &str| LeftOutCause::UnsupportedCodec {
-            codec: name.to_string(),
-        };
+        let codec = |name: &str| LeftOutCause::unsupported_codec(name);
         let tiff = Some(&SourceFormat::GeoTiff);
         let zarr = Some(&SourceFormat::Zarr);
         assert_eq!(issue(codec("LERC"), tiff), Some(1983));

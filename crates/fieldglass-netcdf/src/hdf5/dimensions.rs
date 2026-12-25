@@ -781,9 +781,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
             undecodable.push(UnsupportedVariable {
                 name: d.name.clone(),
                 reason: reason.clone(),
-                cause: LeftOutCause::UnsupportedCodec {
-                    codec: super::filter::filter_name(*id),
-                },
+                cause: LeftOutCause::unsupported_codec(super::filter::filter_name(*id)),
                 decode_index,
             });
         }

@@ -1198,7 +1198,9 @@ impl UnreadAttributeNames {
 #[non_exhaustive]
 pub enum LeftOutCause {
     /// An element type this build does not decode: a compound or
-    /// variable-length HDF5 type, a 16-bit float, a complex number.
+    /// variable-length HDF5 type, a 16-bit float, a complex number. Made
+    /// with [`unsupported_dtype`](Self::unsupported_dtype).
+    #[non_exhaustive]
     UnsupportedDtype {
         /// The type as the container spells it (`"compound"`, `"<f2"`).
         dtype: String,
@@ -1237,7 +1239,9 @@ pub enum LeftOutCause {
         /// `"zarr.json"`, `".zarray"`.
         document: String,
     },
-    /// Readable, but with fewer than the two dimensions a map has.
+    /// Readable, but with fewer than the two dimensions a map has. Made with
+    /// [`too_few_dimensions`](Self::too_few_dimensions).
+    #[non_exhaustive]
     TooFewDimensions {
         /// How many it has: 0 for a single value, 1 for a line of them.
         rank: u32,
@@ -1250,7 +1254,9 @@ pub enum LeftOutCause {
     /// Described, but stored through a codec this build does not decode
     /// (#1136): a Zarr codec, an HDF5 filter or a TIFF compression. Given
     /// for an array [`ArraySource::undecodable`] names, which is still
-    /// listed, and never for one left out.
+    /// listed, and never for one left out. Made with
+    /// [`unsupported_codec`](Self::unsupported_codec).
+    #[non_exhaustive]
     UnsupportedCodec {
         /// The codec's name: a Zarr codec's id or name as the document
         /// spells it (`"bz2"`); an HDF5 filter's name in the library for a
@@ -1289,6 +1295,14 @@ pub enum LeftOutCause {
 }
 
 impl LeftOutCause {
+    /// [`UnsupportedDtype`](Self::UnsupportedDtype): the element type
+    /// `dtype`, as the container spells it, is not decoded.
+    pub fn unsupported_dtype(dtype: impl Into<String>) -> Self {
+        Self::UnsupportedDtype {
+            dtype: dtype.into(),
+        }
+    }
+
     /// [`DimensionClash`](Self::DimensionClash): the array gives `dimension`
     /// `length` values, where `other` gave it `other_length` first.
     pub fn dimension_clash(
@@ -1310,6 +1324,20 @@ impl LeftOutCause {
     pub fn unreadable_document(document: impl Into<String>) -> Self {
         Self::UnreadableDocument {
             document: document.into(),
+        }
+    }
+
+    /// [`TooFewDimensions`](Self::TooFewDimensions): the array has only
+    /// `rank` dimensions.
+    pub fn too_few_dimensions(rank: u32) -> Self {
+        Self::TooFewDimensions { rank }
+    }
+
+    /// [`UnsupportedCodec`](Self::UnsupportedCodec): the array is stored
+    /// through `codec`, named as the variant's field says.
+    pub fn unsupported_codec(codec: impl Into<String>) -> Self {
+        Self::UnsupportedCodec {
+            codec: codec.into(),
         }
     }
 
@@ -1339,9 +1367,7 @@ impl LeftOutCause {
     #[cfg(any(feature = "testing", test))]
     pub fn one_of_each() -> Vec<Self> {
         let all = vec![
-            Self::UnsupportedDtype {
-                dtype: "<f2".to_string(),
-            },
+            Self::unsupported_dtype("<f2"),
             Self::Text,
             Self::DimensionClash {
                 dimension: "x".to_string(),
@@ -1352,11 +1378,9 @@ impl LeftOutCause {
             Self::Unsupported,
             Self::UnreadableMetadata,
             Self::unreadable_document("zarr.json"),
-            Self::TooFewDimensions { rank: 1 },
+            Self::too_few_dimensions(1),
             Self::Coordinate,
-            Self::UnsupportedCodec {
-                codec: "bz2".to_string(),
-            },
+            Self::unsupported_codec("bz2"),
             Self::Imagery {
                 kind: "RGB".to_string(),
             },

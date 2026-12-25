@@ -828,7 +828,7 @@ fn imagery_and_damage_are_listed_with_the_refusal_a_read_gives() {
     let one_bit = open(&build(CLASSIC_LE, &[entries]).bytes);
     let listed = one_bit.undecodable();
     assert!(
-        matches!(&listed[0].cause, LeftOutCause::UnsupportedDtype { dtype } if dtype.contains("[1]")),
+        matches!(&listed[0].cause, LeftOutCause::UnsupportedDtype { dtype, .. } if dtype.contains("[1]")),
         "{listed:?}"
     );
     assert!(matches!(
@@ -870,9 +870,7 @@ fn a_compression_this_build_does_not_decode_is_named() {
         assert_eq!(listed.len(), 1, "{compression}");
         assert_eq!(
             listed[0].cause,
-            LeftOutCause::UnsupportedCodec {
-                codec: codec.to_string()
-            },
+            LeftOutCause::unsupported_codec(codec),
             "{compression}"
         );
         let read = arrays
