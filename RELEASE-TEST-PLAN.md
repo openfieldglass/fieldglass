@@ -2867,6 +2867,11 @@ against `ncdump`. What no test judges is how the editor shows it.
   check: a local file does not fail a read on demand.
   `crates/fieldglass-netcdf/tests/float_findings.rs` fails each read of the
   walk in turn and asks again.
+- **#2488, each variable keeps its own float findings beside an object
+  Fieldglass can't read.** No manual check: no sample has such an object.
+  `crates/fieldglass-netcdf/tests/float_findings.rs` makes each object of
+  `hdf5_float_offset_slots.h5` unreadable in turn, and group `g` of
+  `hdf5_float_offset_attributes.h5`, and checks every finding that remains.
 
 - **#2412, a NetCDF-4 variable whose dataspace disagrees with its dimensions
   is listed on its own extents, never dropped.** No sample has one; each case

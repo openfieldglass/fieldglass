@@ -2330,6 +2330,31 @@ read, so four findings remain. `tests/float_findings.rs` checks that the
 findings are made once per open, over a source the probe's memo cannot
 serve.
 
+`hdf5_float_offset_slots.h5` (built by
+`tools/build_hdf5_float_offset_slots_fixture.py`, 3,512 bytes, reproducible)
+is for #2488. h5py writes it in the earliest format with the root objects
+`a` (a dataset), `a_type` (a named 32-bit integer datatype), `b` (a group
+holding the dataset `e`), `c` and `d` (datasets). Every float32 datatype
+message, eight in all, then has its bit offset set from 0 to 1, as above:
+the types of `a`, `/b/e`, `c` and `d`, `c`'s attribute `scale_factor`, `d`'s
+`add_offset` and `scale_factor`, and `b`'s attribute `in_b`. So each object
+but `a_type` gives its own `hdf5.datatype.float-bits` findings, one to three
+of them.
+The script prints each object's header address (`a` 800, `a_type` 1408, `b`
+1448, `/b/e` 2256, `c` 2864, `d` 3144). `tests/float_findings.rs` sets the
+version byte at each address in turn to 9, which no edition defines. h5py
+3.16.0 (libhdf5 2.0.0) then refuses that object, and for `b` also `/b/e`,
+with "bad object header version number", and reads every other object as
+written. Fieldglass leaves the same object out (for `b`, with nothing in it
+listed) and keeps it a slot in the dataset list, and every other variable
+keeps exactly its own findings. The test also sets the first byte of `b`'s
+B-tree signature (byte 1488, which the script prints) to `X`, so `b`'s
+header reads and its links do not. h5py then opens `b` with its attribute
+and refuses `/b/e` with "wrong B-tree signature". Fieldglass leaves `b` out
+as a group whose links are damaged, with nothing in it listed, so `in_b`
+gives no finding either; that is the #2403 behavior for such a group. `b`
+keeps its slot, and `c` and `d` keep their own findings.
+
 `tests/hdf5_shared_blocks.rs` patches `hdf5_hard_linked_dense_attributes.h5`
 the same way for #2331: `v`'s datatype set to class 12, and its version-2
 object header's checksum recomputed with `lookup3` from

@@ -237,3 +237,188 @@ fn a_walk_that_skips_a_damaged_object_is_kept() {
         assert_eq!(source.reads(), after, "read {nth}");
     }
 }
+
+/// Objects with float32 datatypes that state bit offset 1, and one named
+/// datatype that takes no slot, in the order the reader lists them: `a`,
+/// `a_type`, group `b`, `/b/e`, `c` and `d` (NOTICE.md).
+const SLOTS: &[u8] = include_bytes!("fixtures/hdf5_float_offset_slots.h5");
+
+/// Each object in [`SLOTS`]: its name as a finding gives it, as the listing
+/// leaves it out, and its object-header address, which
+/// `tools/build_hdf5_float_offset_slots_fixture.py` prints.
+const SLOT_HEADERS: [(&str, &str, usize); 6] = [
+    ("a", "a", 800),
+    ("a_type", "a_type", 1408),
+    ("b", "b", 1448),
+    ("b/e", "/b/e", 2256),
+    ("c", "c", 2864),
+    ("d", "d", 3144),
+];
+
+/// The address of group `b`'s B-tree in [`SLOTS`], which
+/// `tools/build_hdf5_float_offset_slots_fixture.py` prints.
+const B_BTREE: usize = 1488;
+
+/// [`SLOTS`] with `b`'s links damaged and its header intact: its B-tree's
+/// signature no longer reads `TREE`, so the listing leaves `b` out as a
+/// group whose links could not be read, and nothing in it is listed.
+fn b_links_damaged() -> &'static [u8] {
+    assert_eq!(&SLOTS[B_BTREE..B_BTREE + 4], b"TREE");
+    let mut patched = SLOTS.to_vec();
+    patched[B_BTREE] = b'X';
+    patched.leak()
+}
+
+/// `bytes` with the version of the version-1 object header at `at` set to 9,
+/// which no edition defines, so the object is left out as unreadable.
+fn unreadable_at(bytes: &[u8], at: usize) -> &'static [u8] {
+    assert_eq!(bytes[at], 1, "byte {at} is a version-1 header's version");
+    let mut patched = bytes.to_vec();
+    patched[at] = 9;
+    patched.leak()
+}
+
+/// Each finding as the variable it is at and what it is about there.
+fn keys(findings: &[Finding]) -> Vec<(Option<String>, Option<String>)> {
+    findings
+        .iter()
+        .map(|f| {
+            assert_eq!(f.rule().id(), "hdf5.datatype.float-bits", "{f:#?}");
+            (
+                f.location().variable.clone(),
+                f.object().map(str::to_string),
+            )
+        })
+        .collect()
+}
+
+/// The objects the listing of `bytes` leaves out.
+fn left_out(bytes: &'static [u8]) -> Vec<String> {
+    let source = Flaky::new(bytes);
+    let reader = NetcdfReader::from_source(&source).expect("it opens");
+    let metadata = reader.hdf5_metadata().expect("it lists");
+    metadata
+        .unsupported
+        .iter()
+        .map(|u| u.name.clone())
+        .collect()
+}
+
+fn key(variable: Option<&str>, object: &str) -> (Option<String>, Option<String>) {
+    (variable.map(str::to_string), Some(object.to_string()))
+}
+
+/// The findings of `bytes`, asked twice of one open, which must agree and
+/// the second read nothing: the first walk is complete, so it is kept.
+fn findings_kept(bytes: &'static [u8], identified: bool) -> Vec<Finding> {
+    let source = Flaky {
+        identified,
+        ..Flaky::new(bytes)
+    };
+    let arrays = open(&source);
+    let first = arrays.findings();
+    let after = source.reads();
+    assert_eq!(arrays.findings(), first);
+    assert_eq!(source.reads(), after, "the walk is kept");
+    first
+}
+
+/// The issue's case (#2488): group `g`, listed before `v`, is left out, and
+/// `v` keeps its three findings. Its slot in the dataset list once moved `v`
+/// onto an index past the list, and `v` lost them.
+#[test]
+fn an_unreadable_group_before_a_variable_leaves_its_findings_alone() {
+    let patched = unreadable_at(FLOAT_OFFSET, 1616);
+    assert_eq!(left_out(patched), ["g"]);
+    for identified in [false, true] {
+        assert_eq!(
+            keys(&findings_kept(patched, identified)),
+            [
+                key(Some("v"), "datatype"),
+                key(Some("v"), "attribute \"_FillValue\""),
+                key(Some("v"), "attribute \"scale_factor\""),
+                key(None, "/ attribute \"offset_global\""),
+            ],
+            "identified: {identified}"
+        );
+    }
+}
+
+/// An object left out keeps its slot wherever it is in the listing (first,
+/// a named datatype, a group, in a group, between datasets or last) and
+/// gives no finding, and a named datatype that reads takes none; every other
+/// object keeps exactly its own.
+#[test]
+fn an_object_left_out_takes_only_its_own_findings() {
+    // The owner of each finding, in the order they are listed: the
+    // variables in the view's order, then the groups.
+    let all = [
+        ("b/e", key(Some("b/e"), "datatype")),
+        ("a", key(Some("a"), "datatype")),
+        ("c", key(Some("c"), "datatype")),
+        ("c", key(Some("c"), "attribute \"scale_factor\"")),
+        ("d", key(Some("d"), "datatype")),
+        ("d", key(Some("d"), "attribute \"add_offset\"")),
+        ("d", key(Some("d"), "attribute \"scale_factor\"")),
+        ("b", key(None, "/b attribute \"in_b\"")),
+    ];
+    let expected = |left_out: Option<&str>| {
+        all.iter()
+            .filter(|(owner, _)| {
+                left_out
+                    .is_none_or(|gone| *owner != gone && !owner.starts_with(&format!("{gone}/")))
+            })
+            .map(|(_, k)| k.clone())
+            .collect::<Vec<_>>()
+    };
+    for identified in [false, true] {
+        assert_eq!(keys(&findings_kept(SLOTS, identified)), expected(None));
+        for (name, listed, at) in SLOT_HEADERS {
+            let patched = unreadable_at(SLOTS, at);
+            assert_eq!(left_out(patched), [listed]);
+            assert_eq!(
+                keys(&findings_kept(patched, identified)),
+                expected(Some(name)),
+                "{name} left out, identified: {identified}"
+            );
+        }
+        // `b`'s header reads and its links do not: `b` keeps its slot, as
+        // `/b/e` is not listed, and `c` and `d` keep their own findings.
+        let patched = b_links_damaged();
+        assert_eq!(left_out(patched), ["b"]);
+        assert_eq!(
+            keys(&findings_kept(patched, identified)),
+            expected(Some("b")),
+            "b's links damaged, identified: {identified}"
+        );
+    }
+}
+
+/// A view built by hand may name the slot of an object the listing left
+/// out. Here it is `b`, whose header reads and whose links do not: its
+/// attribute is a group's, and is not given as a variable's finding.
+#[test]
+fn a_hand_built_view_naming_a_slot_left_out_gets_no_finding_there() {
+    let patched = b_links_damaged();
+    let reader = NetcdfReader::from_bytes(patched.to_vec()).expect("it opens");
+    let mut view = reader.view().expect("it lists");
+    // The slots are `a`, `b`, `c` and `d`: `b` is slot 1.
+    let a = view
+        .vars
+        .iter()
+        .find(|v| v.name() == "a")
+        .expect("a is listed")
+        .clone();
+    assert_eq!(a.decode_index, 0);
+    let mut array = a.array.clone();
+    array.name = "x".to_string();
+    view.vars.push(fieldglass_netcdf::VarView::new(1, array));
+    let arrays = NetcdfArrays::new(&reader, &view);
+    let findings = arrays.findings();
+    assert!(
+        keys(&findings)
+            .iter()
+            .all(|(v, _)| v.as_deref() != Some("x")),
+        "{findings:#?}"
+    );
+}

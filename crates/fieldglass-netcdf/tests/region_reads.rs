@@ -183,6 +183,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_float_offset_attributes.h5"),
     ),
     (
+        "hdf5_float_offset_slots.h5",
+        include_bytes!("fixtures/hdf5_float_offset_slots.h5"),
+    ),
+    (
         "hdf5_hard_linked_dense_attributes.h5",
         include_bytes!("fixtures/hdf5_hard_linked_dense_attributes.h5"),
     ),
