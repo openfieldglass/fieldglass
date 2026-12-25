@@ -54055,7 +54055,7 @@
             "messageIndex": null,
             "section": null,
             "template": null,
-            "variable": null
+            "variable": "t"
           },
           "message": "read the store key \"/t/.zarray\" as \"t/.zarray\": a store path does not begin with `/`",
           "object": "/t/.zarray",
@@ -54075,7 +54075,7 @@
             "messageIndex": null,
             "section": null,
             "template": null,
-            "variable": null
+            "variable": "t"
           },
           "message": "\"/t/.zarray\" states no zarr_format; read as 2, the only edition that writes a .zarray",
           "object": "/t/.zarray",
@@ -54216,7 +54216,7 @@
             "messageIndex": null,
             "section": null,
             "template": null,
-            "variable": null
+            "variable": "b"
           },
           "message": "\"b/zarr.json\" states no zarr_format; read as 3, the only edition that writes a zarr.json",
           "object": "b/zarr.json",

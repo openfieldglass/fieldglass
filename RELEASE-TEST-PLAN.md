@@ -3604,6 +3604,17 @@ it.
   and `both_readers_ignore_a_group_past_the_depth_limit`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) do the
   same for a reference document.
+- **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
+  shows no findings, so there is nothing to see in it. The findings' JSON
+  holds the change: `a_finding_about_an_arrays_document_is_at_the_array`
+  (`crates/fieldglass-zarr/src/store.rs`) and
+  `both_readers_place_a_finding_at_its_array`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) pin the
+  Zarr variable, `an_attribute_float_read_past_its_offset_is_read_and_named`
+  (`crates/fieldglass/tests/damaged_dataset_header.rs`) the HDF5 object, and
+  the conformance suite's `zarr/repairs_v2/findings` and
+  `zarr/repairs_v3/findings` cases hold every
+  host to it.
 
 ## Recording the outcome
 

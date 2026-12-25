@@ -186,13 +186,16 @@ pub(crate) fn describes_an_array(document: &Value) -> bool {
 /// wrong is not repaired; [`check_edition`] refuses it as before.
 ///
 /// `key` is called only for the finding, so a document that states its
-/// edition builds no name for it (the perf gate counts allocations).
+/// edition builds no name for it (the perf gate counts allocations). The
+/// finding is at `array` when the document is that array's
+/// ([`finding_in`](crate::rules::finding_in)).
 pub(crate) fn stated_edition(
     document: &mut Value,
     edition: u8,
+    array: Option<&str>,
     key: impl FnOnce() -> String,
 ) -> Option<fieldglass_core::Finding> {
-    fill_edition(document, edition).then(|| crate::rules::no_zarr_format(&key(), edition))
+    fill_edition(document, edition).then(|| crate::rules::no_zarr_format(&key(), edition, array))
 }
 
 /// The edition a document's key fixes, and its file name. `None` for a key
@@ -242,7 +245,10 @@ impl ArrayMetadata {
     ///
     /// A document that states no `zarr_format` is read as that edition, and
     /// the repair is returned as a [`Finding`](fieldglass_core::Finding) of
-    /// the rule `zarr.metadata.zarr-format` (in [`RULES`](crate::RULES)).
+    /// the rule `zarr.metadata.zarr-format` (in [`RULES`](crate::RULES)),
+    /// with `key` as its object, at the array a store walk names for the
+    /// key's directory: `t` for `t/.zarray` or `/t/.zarray`, and no variable
+    /// for a document at the root, whose name is the host's (#2476).
     /// One that states the other edition is at odds with its own file name,
     /// and refused, as [`from_v2`](Self::from_v2) and
     /// [`from_v3`](Self::from_v3) refuse it. A `.zgroup` key holds a
@@ -282,7 +288,11 @@ impl ArrayMetadata {
         let Some((edition, file)) = key_edition(key) else {
             return Ok((Self::from_stated(&doc)?, Vec::new()));
         };
-        let repaired = stated_edition(&mut doc, edition, || key.to_string());
+        // The array is the node of the key's directory, named as a walk
+        // names it; one at the root has no name in the store.
+        let name = crate::store::node_name(&key[..key.len() - file.len()]);
+        let array = crate::rules::array_named(&name, true);
+        let repaired = stated_edition(&mut doc, edition, array, || key.to_string());
         Ok((
             Self::from_document(&doc, edition, file)?,
             repaired.into_iter().collect(),
@@ -853,12 +863,19 @@ mod tests {
         };
         assert_eq!(found.rule().id(), "zarr.metadata.zarr-format");
         assert_eq!(found.object(), Some("t/.zarray"));
+        assert_eq!(found.location().variable.as_deref(), Some("t"));
         assert_eq!(found.used(), Some("2"));
+        // At the array a walk names, without the key's empty segments
+        // (#2476).
+        let (_, found) = ArrayMetadata::parse_stored("/a//b/.zarray", v2).unwrap();
+        assert_eq!(found[0].location().variable.as_deref(), Some("a/b"));
         let v3 = r#"{"node_type": "array", "shape": [4], "data_type": "float32",
             "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [2]}},
             "codecs": []}"#;
         let (meta, found) = ArrayMetadata::parse_stored("zarr.json", v3).unwrap();
         assert_eq!(meta.zarr_format(), 3);
+        // An array at the root has no name in the store.
+        assert_eq!(found[0].location().variable, None);
         assert_eq!(
             found
                 .iter()

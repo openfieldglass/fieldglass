@@ -716,6 +716,58 @@ fn listed(documents: &[(&str, &str)]) -> Vec<(String, ReaderAction, String)> {
         .collect()
 }
 
+/// Both readers place a finding the same way (#2476): one about an array's
+/// document at that array, and one about a group's or the root's at none.
+#[test]
+fn both_readers_place_a_finding_at_its_array() {
+    let unstated = V2_ARRAY.replace(r#""zarr_format":2,"#, "");
+    let placed = |documents: &[(&str, &str)]| -> Vec<(String, Option<String>)> {
+        let documents: Vec<(String, String)> = documents
+            .iter()
+            .map(|(key, body)| ((*key).into(), (*body).into()))
+            .collect();
+        agreed_findings(&documents)
+            .iter()
+            .map(|f| {
+                (
+                    f.object().unwrap_or_default().to_string(),
+                    f.location().variable.clone(),
+                )
+            })
+            .collect()
+    };
+    let at = |key: &str, array: Option<&str>| (key.to_string(), array.map(str::to_string));
+    assert_eq!(
+        placed(&[
+            (".zgroup", "{}"),
+            ("g/.zgroup", "{}"),
+            ("g/t/.zarray", &unstated),
+            ("g/t/.zattrs", "[]"),
+            ("/u/.zarray", V2_ARRAY),
+        ]),
+        [
+            at(".zgroup", None),
+            at("/u/.zarray", Some("u")),
+            at("g/.zgroup", None),
+            at("g/t/.zarray", Some("g/t")),
+            at("g/t/.zattrs", Some("g/t")),
+        ]
+    );
+    let array = V3_ARRAY.replace(r#""zarr_format":3,"#, "");
+    assert_eq!(
+        placed(&[
+            ("zarr.json", r#"{"node_type":"group"}"#),
+            ("a/zarr.json", &array),
+            ("/b/zarr.json", V3_ARRAY),
+        ]),
+        [
+            at("zarr.json", None),
+            at("a/zarr.json", Some("a")),
+            at("/b/zarr.json", Some("b")),
+        ]
+    );
+}
+
 /// A group refused for its `zarr_format` is a finding of both readers, in
 /// the same words (#2387).
 #[test]
