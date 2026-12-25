@@ -216,6 +216,15 @@ impl Children {
     pub(crate) fn unreadable(&self, address: u64) -> Option<&Unreadable> {
         self.unreadable.get(&address)
     }
+
+    /// The objects that take a slot in the whole-file dataset list
+    /// ([`ChildKind::takes_dataset_slot`]), in order: the `n`-th is the one a
+    /// variable with `decode_index` `n` names. Every lookup by that index
+    /// walks this, so the listing and each lookup count the same objects
+    /// (#2403, #2488).
+    pub(crate) fn dataset_slots(&self) -> impl Iterator<Item = &GroupChild> + Clone {
+        self.objects.iter().filter(|c| c.kind.takes_dataset_slot())
+    }
 }
 
 impl std::ops::Deref for Children {

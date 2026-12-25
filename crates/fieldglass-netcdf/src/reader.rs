@@ -692,9 +692,10 @@ impl<S: ByteSource> NetcdfReader<S> {
         let Ok(children) = hdf5::group::all_children(&file, probe) else {
             return (Vec::new(), complete());
         };
+        // Indexed by `decode_index`, so an object the listing could not read
+        // keeps its slot (#2488).
         let datasets: Vec<u64> = children
-            .iter()
-            .filter(|c| c.kind == hdf5::group::ChildKind::Dataset)
+            .dataset_slots()
             .map(|c| c.object_header_address)
             .collect();
         let mut reads = hdf5::shared::SharedReads::default();
@@ -718,6 +719,13 @@ impl<S: ByteSource> NetcdfReader<S> {
             let Some(&address) = datasets.get(var.decode_index) else {
                 continue;
             };
+            // The listing leaves such an object out, so its own view names no
+            // variable there; a view built by hand may. It is no variable
+            // read, and may be a group whose header reads, whose attributes
+            // are no variable's.
+            if children.unreadable(address).is_some() {
+                continue;
+            }
             let owner = Owner::Variable(var.name().to_string());
             if let Ok(header) = probe.header(&file, address)
                 && let Some(Ok(body)) = hdf5::shared::find(
@@ -761,7 +769,7 @@ fn hdf5_dataset_address<S: ByteSource + ?Sized>(
     var_index: usize,
 ) -> Result<u64, FieldglassError> {
     let children = hdf5::group::all_children(file, probe)?;
-    let datasets = children.iter().filter(|c| c.kind.takes_dataset_slot());
+    let datasets = children.dataset_slots();
     // The bound is the dataset count rather than the child count, because that
     // is the list `var_index` addresses; walking the filter twice is cheaper
     // than the traversal that produced it.
