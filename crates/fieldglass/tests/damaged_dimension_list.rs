@@ -342,3 +342,41 @@ fn a_newer_scale_wins_over_one_not_read() {
     assert_eq!(v.attributes_not_read.as_deref(), Some(NEWER_NOTE));
     assert!(v.dims.iter().all(|d| d.name.starts_with("phony_dim_")));
 }
+
+/// A dimension left out for damage (#2412) ranks between a scale not read
+/// and a newer one, whichever axis each is on: the list names a dimension
+/// that is left out, which says more than one not read and less than a
+/// newer edition. `v` is on `y` then `x` in both files.
+#[test]
+fn a_dimension_left_out_ranks_between_one_not_read_and_a_newer_one() {
+    let v_note = |file: Vec<u8>| {
+        let session = Session::open(file).expect("the file opens");
+        let v = session
+            .variables()
+            .into_iter()
+            .find(|v| v.name == "v")
+            .expect("v is listed");
+        assert!(v.dims.iter().all(|d| d.name.starts_with("phony_dim_")));
+        v.attributes_not_read
+    };
+    // `y` left out for its datatype's reserved class 12 (at 1456), and `x`'s
+    // datatype (at 6312) in version 6, a newer one: called newer.
+    let mut file = EARLIEST.to_vec();
+    for (at, was, byte) in [(1456, 0x11, 0x1c), (6312, 0x11, 0x61)] {
+        assert_eq!(file[at], was, "the fixture's byte at {at}");
+        file[at] = byte;
+    }
+    assert_eq!(v_note(file).as_deref(), Some(NEWER_NOTE));
+    // `y` on the null dataspace, not read, and `x` (its datatype at 1456 in
+    // this file) left out for the reserved class 12: `x` is named.
+    let mut file = NULL_DATASPACE_SCALE.to_vec();
+    assert_eq!(file[1456], 0x11, "x's datatype");
+    file[1456] = 0x1c;
+    assert_eq!(
+        v_note(file).as_deref(),
+        Some(
+            "attribute \"DIMENSION_LIST\" not read: its dimension \"x\" is left out, so its \
+             axes are unnamed."
+        )
+    );
+}

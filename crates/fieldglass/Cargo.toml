@@ -290,6 +290,10 @@ name = "damaged_dimension_list"
 required-features = ["netcdf"]
 
 [[test]]
+name = "dataspace_rank_and_dimensions"
+required-features = ["netcdf"]
+
+[[test]]
 name = "declared_grid_family"
 required-features = ["grib1", "grib2"]
 
