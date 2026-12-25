@@ -2497,6 +2497,14 @@ it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2480, a Zarr folder with a link that loops back.** Links can't be
+  committed portably, so the tests in
+  `crates/fieldglass-napi/src/directory_store.rs` make their own, on Unix only:
+  `a_directory_link_that_loops_back_is_not_listed`,
+  `a_store_with_a_link_loop_lists_each_variable_once`,
+  `a_link_that_does_not_loop_is_followed` and
+  `a_directory_link_too_far_down_is_refused`.
+
 - **#2460, the words for a GeoTIFF chain ended by a bad next-IFD offset.**
   No committed sample has that fault, and the change is wording a test reads.
   `crates/fieldglass-geotiff/tests/left_out.rs` holds the left-out reason to
