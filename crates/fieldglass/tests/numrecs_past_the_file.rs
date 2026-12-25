@@ -148,12 +148,18 @@ fn v(session: &Session) -> (u32, Vec<u64>) {
 }
 
 /// A read refused because its records lie past the file's end, not for some
-/// other reason: the reader's decode error, naming the source's size.
+/// other reason: the reader's decode error, counting the records the file
+/// holds, at `numrecs` (byte 4), the field that claims the rest (#2443).
 fn refused_past_the_file(name: &str, what: &str, err: Option<fieldglass::Error>) {
     let err = err.unwrap_or_else(|| panic!("{name}: {what} is refused"));
     assert_eq!(err.code(), "decode", "{name}: {what}: {err}");
     assert!(
-        err.message().contains("source size"),
+        err.message().contains("holds 2 of this variable's records"),
+        "{name}: {what}: {err}"
+    );
+    assert_eq!(
+        err.location().and_then(|l| l.byte_offset),
+        Some(4),
         "{name}: {what}: {err}"
     );
 }
