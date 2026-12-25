@@ -307,3 +307,131 @@ fn a_short_indicator_read_at_an_offset_is_a_short_read() {
         "{err}"
     );
 }
+
+/// What [`FailsOne`] makes of the read it fails.
+#[derive(Clone, Copy, Debug)]
+enum Failure {
+    Io,
+    Short,
+    NotFetched,
+    Canceled,
+}
+
+impl Failure {
+    const ALL: [Self; 4] = [Self::Io, Self::Short, Self::NotFetched, Self::Canceled];
+
+    /// Whether `err` is this failure, as the reader passes it on.
+    fn is(self, err: &FieldglassError) -> bool {
+        match (self, err.kind()) {
+            (Self::Io, FieldglassError::Io(e)) => e.to_string() == "the transport failed",
+            (Self::Short, FieldglassError::ShortRead { .. })
+            | (Self::NotFetched, FieldglassError::NotFetched { .. })
+            | (Self::Canceled, FieldglassError::Canceled) => true,
+            _ => false,
+        }
+    }
+}
+
+/// A buffer whose read number `fail` (counted from 0) fails as `how`: a
+/// short read comes back with half the bytes, as a cut-off transfer does.
+struct FailsOne {
+    bytes: Vec<u8>,
+    fail: usize,
+    how: Failure,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+impl FailsOne {
+    fn new(bytes: Vec<u8>, fail: usize, how: Failure) -> Self {
+        Self {
+            bytes,
+            fail,
+            how,
+            reads: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+impl fieldglass_core::ByteSource for FailsOne {
+    fn size(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read(&self, range: ByteRange) -> Result<std::borrow::Cow<'_, [u8]>, FieldglassError> {
+        let n = self
+            .reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let got = self.bytes.read(range)?;
+        if n != self.fail {
+            return Ok(got);
+        }
+        match self.how {
+            Failure::Io => Err(std::io::Error::other("the transport failed").into()),
+            Failure::Short => Ok(got[..got.len() / 2].to_vec().into()),
+            Failure::NotFetched => Err(FieldglassError::not_fetched(vec!["object".into()])),
+            Failure::Canceled => Err(FieldglassError::Canceled),
+        }
+    }
+}
+
+/// Every read of validating `file`, failed in turn with each failure, is
+/// that failure: `validate` answers a failure of the source as an error,
+/// never as a finding about the file (#2482). A short window that still
+/// held what the parse asked for loses nothing, and validates as `clean`.
+fn every_failed_read_of_a_validation_is_the_sources(name: &str, file: &[u8]) {
+    let reads = Recording::new(file.to_vec());
+    let clean = Grib2Reader::validate(&reads).expect("in memory");
+    let count = reads.reads().len();
+    assert!(count > 0, "{name}");
+    for how in Failure::ALL {
+        for fail in 0..count {
+            let source = FailsOne::new(file.to_vec(), fail, how);
+            match Grib2Reader::validate(source) {
+                Err(err) => assert!(how.is(&err), "{name}: {how:?} read {fail}: {err:?}"),
+                Ok(found) if matches!(how, Failure::Short) => {
+                    assert_eq!(
+                        format!("{found:?}"),
+                        format!("{clean:?}"),
+                        "{name}: read {fail}"
+                    );
+                }
+                Ok(found) => {
+                    panic!("{name}: {how:?} read {fail} failed and validated: {found:#?}")
+                }
+            }
+        }
+    }
+}
+
+/// A broken message whose length and `7777` hold, between two whole ones:
+/// the scan reads the broken one's end again to step over it, and a failure
+/// of that read was taken for an end that could not be found.
+#[test]
+fn a_validating_scan_a_read_fails_in_is_the_sources_error() {
+    let file = fixture("tests/validator_fixtures/resume_after_delimited.grib2");
+    assert_eq!(
+        Grib2Reader::validate(file.clone())
+            .expect("in memory")
+            .len(),
+        1
+    );
+    every_failed_read_of_a_validation_is_the_sources("resume_after_delimited", &file);
+}
+
+/// Every validator fixture, each breaking a rule. A refusal's finding reads
+/// the length of the section it covers, and a failure of that read left the
+/// finding without its byte length rather than failing the validation.
+#[test]
+fn every_failed_read_of_validating_a_broken_file_is_the_sources_error() {
+    let mut paths: Vec<_> = std::fs::read_dir("tests/validator_fixtures")
+        .expect("fixture dir")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| p.extension().is_some_and(|e| e == "grib2"))
+        .collect();
+    paths.sort();
+    assert!(paths.len() > 30, "{} fixtures", paths.len());
+    for path in paths {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        every_failed_read_of_a_validation_is_the_sources(&name, &fixture(path.to_str().unwrap()));
+    }
+}

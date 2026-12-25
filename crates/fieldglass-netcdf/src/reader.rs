@@ -613,8 +613,8 @@ impl<S: ByteSource> NetcdfReader<S> {
 /// A source that notes whether a read of it failed, for a walk that goes on
 /// past what it cannot read and must still know whether it saw the whole file
 /// (#2477). The failure is noted here, at the source, and not from the error
-/// the walk ends with: the fractal heap words a failed read of an object as
-/// damage.
+/// the walk ends with: the walk goes on past an object it cannot read, so the
+/// error it ends with need not be the one a read gave.
 struct Watched<S> {
     source: S,
     failed: AtomicBool,

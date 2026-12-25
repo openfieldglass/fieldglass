@@ -396,18 +396,22 @@ pub(crate) fn is_finding(e: &FieldglassError) -> bool {
 /// neither is a message-level check, which every one in this crate names, so
 /// the fallback is the general section rule and never reached by a check
 /// here.
+///
+/// A read of the source that fails while the bytes are found is the
+/// source's error, returned as it is (#2482), not a finding without them.
 pub(crate) fn refused<S: fieldglass_core::bytes::ByteSource + ?Sized>(
     e: &FieldglassError,
     source: &S,
-) -> Finding {
+) -> Result<Finding, FieldglassError> {
     let location = e.location().cloned().unwrap_or_default();
     let rule = e
         .rule()
         .unwrap_or_else(|| section_default(location.section.unwrap_or(0)));
     let message = e.finding_message();
-    let length = location
-        .byte_offset
-        .and_then(|at| span(rule, location.section, at, source));
+    let length = match location.byte_offset {
+        Some(at) => span(rule, location.section, at, source)?,
+        None => None,
+    };
     let mut place = location;
     let mut finding = match length {
         Some((start, len)) => {
@@ -420,7 +424,7 @@ pub(crate) fn refused<S: fieldglass_core::bytes::ByteSource + ?Sized>(
     if let Some(expected) = expected_of(rule) {
         finding = finding.with_expected(expected);
     }
-    finding
+    Ok(finding)
 }
 
 /// What a rule allows, for a refusal whose check states one value.
@@ -437,21 +441,43 @@ fn expected_of(rule: &'static Rule) -> Option<&'static str> {
 /// The first byte and length of what a refusal of `rule` in section
 /// `section` covers, from `at`, the refusal's byte offset: the first of the
 /// octets its check is about ([`located`]), which for a check of the
-/// section as a whole is where the section starts.
+/// section as a whole is where the section starts. `None` when the
+/// section's length is not in the file; a read of it the source fails is
+/// the source's error.
 fn span<S: fieldglass_core::bytes::ByteSource + ?Sized>(
     rule: &'static Rule,
     section: Option<u8>,
     at: u64,
     source: &S,
-) -> Option<(u64, u64)> {
+) -> Result<Option<(u64, u64)>, FieldglassError> {
     match span_of(rule, section) {
-        Span::Octets(_, count) => Some((at, count)),
+        Span::Octets(_, count) => Ok(Some((at, count))),
         Span::Section => {
-            let head = fieldglass_core::bytes::read_at(source, at, 4).ok()?;
-            let declared = u64::from(u32::from_be_bytes(head.get(..4)?.try_into().ok()?));
-            Some((at, declared.min(source.size().saturating_sub(at))))
+            let head = match fieldglass_core::bytes::read_at(source, at, 4) {
+                Ok(head) => head,
+                Err(e) if is_transport(&e) => return Err(e),
+                Err(_) => return Ok(None),
+            };
+            let Some(declared) = head.get(..4).and_then(|h| <[u8; 4]>::try_from(h).ok()) else {
+                return Ok(None);
+            };
+            let declared = u64::from(u32::from_be_bytes(declared));
+            Ok(Some((at, declared.min(source.size().saturating_sub(at)))))
         }
     }
+}
+
+/// Whether `e` is the source failing rather than the file: an I/O error, a
+/// short read, keys it was never given, or a cancel. A validating scan
+/// stops on these, since what follows cannot be read either.
+pub(crate) fn is_transport(e: &FieldglassError) -> bool {
+    matches!(
+        e.kind(),
+        FieldglassError::Io(_)
+            | FieldglassError::ShortRead { .. }
+            | FieldglassError::NotFetched { .. }
+            | FieldglassError::Canceled
+    )
 }
 
 /// Findings a reader kept, at most [`FINDINGS_PER_RULE`] of a rule's
