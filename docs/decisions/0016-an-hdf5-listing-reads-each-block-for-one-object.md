@@ -66,8 +66,12 @@ Measured with libhdf5 2.0.0 (h5py 3.16.0), the builder being
    claimed, a continuation that wrongly names a sound object's header would
    leave that object out too. What such headers read is counted instead,
    and past 64 MiB, four times the most one header may hold, the listing is
-   refused as too damaged to list. A block many damaged headers name is read
-   a bounded number of times.
+   refused. A block many damaged headers name is read a bounded number of
+   times. When one of those headers was only larger than this reader holds
+   (decision 6), the file may be valid, so the refusal is
+   `ArrayError::ListingTooLarge`, not damage: libhdf5 spreads a version-1
+   header over many chunks when attributes are added over many sessions,
+   and such headers read up to 16 MiB each before the cap stops them.
 2. **Refusing shared dense attribute and link stores and shared local heaps
    is a known divergence from libhdf5**, which reads them. Unlike ADR-0014's
    shared name, these files break no rule the specification states; this is a

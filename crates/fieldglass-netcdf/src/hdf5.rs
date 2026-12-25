@@ -28,6 +28,7 @@
 //! <https://docs.hdfgroup.org/hdf5/develop/_f_m_t3.html>.
 
 use fieldglass_core::FieldglassError;
+use fieldglass_core::array::ArrayError;
 use fieldglass_core::bytes::ByteSource;
 use fieldglass_core::bytes::read_head;
 use source::read_up_to;
@@ -334,6 +335,10 @@ pub(crate) struct Listing {
     /// What the headers that failed have read, which no claim bounds
     /// (#2403).
     unread_header_bytes: u64,
+    /// Whether one of the headers that failed was larger than this reader
+    /// holds, which a valid file can have, so a refusal past the cap is not
+    /// called damage.
+    unread_too_large: bool,
 }
 
 impl Listing {
@@ -377,6 +382,13 @@ impl Listing {
             Ok(walked) => walked,
             Err(e) => {
                 self.unread_header_bytes = self.unread_header_bytes.saturating_add(read);
+                if matches!(
+                    &e,
+                    FieldglassError::Array(ArrayError::ListingTooLarge { what, .. })
+                        if *what == object_header::HEADER_BYTES
+                ) {
+                    self.unread_too_large = true;
+                }
                 return Err(e);
             }
         };
@@ -393,23 +405,37 @@ impl Listing {
     pub(crate) fn past_unread_header_cap(&self) -> bool {
         self.unread_header_bytes > MAX_UNREAD_HEADER_BYTES
     }
+
+    /// The refusal of a listing whose failed object headers have read past
+    /// [`MAX_UNREAD_HEADER_BYTES`]. When one of them was only larger than
+    /// this reader holds, the file may be valid, so it is refused as too
+    /// large to list; libhdf5 writes a version-1 header across many chunks
+    /// when attributes are added over many sessions. Otherwise every one was
+    /// damaged, and so is the file.
+    pub(crate) fn unread_headers_past_cap(&self) -> FieldglassError {
+        if self.unread_too_large {
+            return FieldglassError::Array(ArrayError::ListingTooLarge {
+                what: UNREAD_HEADER_BYTES,
+                limit: MAX_UNREAD_HEADER_BYTES,
+            });
+        }
+        FieldglassError::Parse(format!(
+            "the object headers that could not be read came to more than {} MiB; the file is \
+             too damaged to list",
+            MAX_UNREAD_HEADER_BYTES >> 20
+        ))
+    }
 }
+
+/// What [`Listing::unread_headers_past_cap`] counts, as
+/// [`ArrayError::ListingTooLarge`] names it.
+const UNREAD_HEADER_BYTES: &str = "bytes in object headers it could not read";
 
 /// How many bytes the object headers a listing leaves out may read between
 /// them (#2403): four times the most one header may hold
 /// ([`MAX_METADATA_BYTES`](source::MAX_METADATA_BYTES)). A sound file reads
 /// none, as all its headers read.
 const MAX_UNREAD_HEADER_BYTES: u64 = 4 * source::MAX_METADATA_BYTES;
-
-/// The refusal of a listing whose damaged object headers have read past
-/// [`MAX_UNREAD_HEADER_BYTES`].
-pub(crate) fn unread_headers_past_cap() -> FieldglassError {
-    FieldglassError::Parse(format!(
-        "the object headers that could not be read came to more than {} MiB; the file is \
-         too damaged to list",
-        MAX_UNREAD_HEADER_BYTES >> 20
-    ))
-}
 
 /// The "this is not an HDF5 file" error, quoting the bytes that are there.
 ///

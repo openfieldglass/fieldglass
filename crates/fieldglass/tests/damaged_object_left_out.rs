@@ -21,6 +21,8 @@ const EARLIEST: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_no_userblock_earliest.h5");
 const LATEST: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_no_userblock_latest.h5");
+const SYMBOL_TABLE: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_v1_symboltable.h5");
 const GROUPED: &[u8] = include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_grouped.nc");
 const DENSE: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_hard_linked_dense_attributes.h5");
@@ -561,6 +563,88 @@ fn a_header_length_past_what_this_reader_holds_leaves_its_object_out() {
         assert_eq!(why, TOO_LARGE, "{what}");
         assert!(listed(&session).contains(&"c".to_string()), "{what}");
     }
+}
+
+/// `hdf5_v1_symboltable.h5` with the version-1 headers of its first `n`
+/// datasets of five continued over 17 more chunks of 1 MiB each, about
+/// 17 MiB a header, as libhdf5 writes a header when attributes are added
+/// to it over many sessions: chunk 0's first NIL message of 40 bytes or
+/// more split into a continuation and a NIL, each chunk 16 NILs of 65,528
+/// bytes and a continuation to the next, the message counts raised to
+/// match, and the superblock's end-of-file address moved to the new end.
+/// h5py reads each such dataset whole, through all 18 chunks.
+fn chained(n: usize) -> Vec<u8> {
+    const DATASETS: [usize; 5] = [8000, 4912, 7728, 5360, 4640];
+    const NILS: usize = 16;
+    const CHUNKS: usize = 17;
+    const CHUNK: usize = NILS * 65_536 + 24;
+    fn nil(size: u16) -> Vec<u8> {
+        let mut m = vec![0, 0];
+        m.extend_from_slice(&size.to_le_bytes());
+        m.resize(8 + usize::from(size), 0);
+        m
+    }
+    fn continuation(at: usize, len: usize) -> Vec<u8> {
+        let mut m = vec![0x10, 0, 16, 0, 0, 0, 0, 0];
+        m.extend_from_slice(&(at as u64).to_le_bytes());
+        m.extend_from_slice(&(len as u64).to_le_bytes());
+        m
+    }
+    let mut file = SYMBOL_TABLE.to_vec();
+    for &header in &DATASETS[..n] {
+        let u16_at = |f: &[u8], i: usize| usize::from(u16::from_le_bytes([f[i], f[i + 1]]));
+        let mut at = header + 16;
+        while !(u16_at(&file, at) == 0 && u16_at(&file, at + 2) >= 40) {
+            at += 8 + u16_at(&file, at + 2);
+        }
+        let size = u16_at(&file, at + 2);
+        file.resize(file.len().next_multiple_of(8), 0);
+        let start = file.len();
+        let split = [continuation(start, CHUNK), nil(size as u16 - 24)].concat();
+        file[at..at + 8 + size].copy_from_slice(&split);
+        for i in 0..CHUNKS {
+            for _ in 0..NILS {
+                file.extend_from_slice(&nil(65_528));
+            }
+            if i + 1 == CHUNKS {
+                file.extend_from_slice(&nil(16));
+            } else {
+                file.extend_from_slice(&continuation(start + (i + 1) * CHUNK, CHUNK));
+            }
+        }
+        let count = u16_at(&file, header + 2) + 1 + CHUNKS * (NILS + 1);
+        file[header + 2..header + 4].copy_from_slice(&(count as u16).to_le_bytes());
+    }
+    padded(file, 0)
+}
+
+/// Headers past what this reader holds, each read across many chunks
+/// before it reaches the cap, count toward the 64 MiB the headers a
+/// listing leaves out may read. Four of about 15 MiB each stay under it
+/// and are left out as unsupported. Five pass it, and the file is refused
+/// as too large to list, not as damaged, since h5py reads all five.
+#[test]
+fn many_chunked_headers_past_what_this_reader_holds_are_not_called_damage() {
+    let session = Session::open(chained(4)).expect("four open");
+    let left_out = session.left_out();
+    assert_eq!(left_out.len(), 4, "{left_out:?}");
+    for l in &left_out {
+        assert_eq!(l.cause, LeftOutCause::Unsupported, "{l:?}");
+        assert_eq!(l.reason, TOO_LARGE, "{l:?}");
+    }
+    assert!(listed(&session).contains(&"temp_f64".to_string()));
+
+    let e = Session::open(chained(5)).expect_err("five pass the cap");
+    assert_eq!(
+        e.message(),
+        "this file has more than 67108864 bytes in object headers it could not read, which is \
+         more than this reader holds at once. The file itself is fine."
+    );
+    assert_eq!(
+        e.code(),
+        "unsupported",
+        "a resource refusal, not damage: {e:?}"
+    );
 }
 
 /// A dimension scale whose header is past what this reader holds is left

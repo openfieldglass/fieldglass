@@ -574,7 +574,7 @@ fn classify<S: ByteSource + ?Sized>(
     };
     // Headers that fail are left out, up to a bound on what they read.
     if listing.past_unread_header_cap() {
-        return Err(super::unread_headers_past_cap());
+        return Err(listing.unread_headers_past_cap());
     }
     // A second link to the object meets the same error, and says so once.
     unreadable.entry(addr).or_insert(Unreadable {

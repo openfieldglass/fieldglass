@@ -2450,6 +2450,19 @@ opened in its own process under a 4 GB memory cap
     there. An earlier run padded without moving the end-of-file address,
     and h5py refused `v` there only because the length passed that address
     ("actual len exceeds EOA"), which said nothing of the header size.
+  - Headers past the cap read across many chunks, from
+    `hdf5_v1_symboltable.h5`: the first n of `compressed` (8000), `label`
+    (4912), `masked` (7728), `record` (5360) and `scalar_i32` (4640) have
+    chunk 0's first NIL message of 40 bytes or more split into a
+    continuation and a NIL, and continue over 17 chunks of 16 NILs of
+    65,528 bytes plus a continuation to the next, with their message counts
+    and the end-of-file address raised to match. h5py reads each whole
+    (18 chunks, 17,826,472 header bytes). Each reads about 15 MiB in
+    Fieldglass before the cap stops it. With four, all four are left out
+    as unsupported. With five (89 MB) the unread headers pass 64 MiB, and
+    the file is refused with `ListingTooLarge`, not as damaged. That models
+    a file h5py writes with `libver="earliest"` when 300 attributes of 60 KB
+    are added to each of five datasets over 30 sessions.
 - `netcdf4_grouped.nc`: `PRODUCT/SUPPORT_DATA`'s signature (10336), or its
   link message's version (10397, set to 0, chunk 10336 to 10523
   re-checksummed). h5py refuses to open the group, or opens it and refuses
