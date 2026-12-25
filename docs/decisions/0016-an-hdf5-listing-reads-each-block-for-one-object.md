@@ -67,11 +67,18 @@ Measured with libhdf5 2.0.0 (h5py 3.16.0), the builder being
    leave that object out too. What such headers read is counted instead,
    and past 64 MiB, four times the most one header may hold, the listing is
    refused. A block many damaged headers name is read a bounded number of
-   times. When one of those headers was only larger than this reader holds
-   (decision 6), the file may be valid, so the refusal is
-   `ArrayError::ListingTooLarge`, not damage: libhdf5 spreads a version-1
-   header over many chunks when attributes are added over many sessions,
-   and such headers read up to 16 MiB each before the cap stops them.
+   times. The refusal says what the headers read so far were (#2489,
+   #2472). When one was damaged, so is the file: the refusal is a parse
+   error, and when others were past what this reader holds of one header
+   (decision 6) it names both. Which headers are read before the bound is
+   met depends on their order, so damage decides the code: a damaged header
+   and one past the limit give the same refusal in either order. When none
+   was damaged, some were past that limit, which a valid file can be
+   (libhdf5 spreads a version-1 header over many chunks when attributes are
+   added over many sessions, and such headers read up to 16 MiB each before
+   the cap stops them) and so can a damaged size field. The refusal is then
+   `ArrayError::ListingMayBeTooLarge`, code `unsupported`, which says the
+   file may be fine or damaged.
 2. **Refusing shared dense attribute and link stores and shared local heaps
    is a known divergence from libhdf5**, which reads them. Unlike ADR-0014's
    shared name, these files break no rule the specification states; this is a
@@ -147,9 +154,21 @@ Measured with libhdf5 2.0.0 (h5py 3.16.0), the builder being
    the first's refunds would let a file read again and again. Each string is
    checked against its heap ID and charged to both before any of it is read.
    A string whose heap ID is damaged is reported the same way, as damage
-   rather than a cap. `MAX_BTREE_NODES` (4,096 group B-tree node visits) is left a parse
-   error here: it predates this decision as the guard on a cyclic tree, and
-   whether a valid group can reach it is a separate question.
+   rather than a cap. `MAX_BTREE_NODES` (4,096 group B-tree node visits) was
+   left a parse error here, as the guard on a cyclic tree; claims now catch
+   a cycle, and a valid group with a small `K` can pass it, so since #2489
+   it is a limit (decision 7).
+
+   **Which caps say the file is fine** (#2472). `ListingTooLarge` says "The
+   file itself is fine." It is kept for counts of objects the listing found
+   and read, on a file whose structure parsed: the 1,048,576 objects, links
+   in one group and symbol-table nodes in one group, the 64 MiB of
+   path-qualified names, and the global-heap object budget. A cap on a
+   length or count that one field of the file states is
+   `ListingMayBeTooLarge`, which says the file may be fine or damaged,
+   because a damaged field reads the same as a large valid one: the string
+   attribute text and read budgets above, the shared-message budgets, and
+   every cap in decisions 5 and 7.
 
 5. **One metadata structure is read in at most 16 MiB** (#997). Claims stop a
    block being read twice; they do not bound one read. An object header's
@@ -227,7 +246,8 @@ Measured with libhdf5 2.0.0 (h5py 3.16.0), the builder being
      global attribute left out is named in the same report; a link left
      out is still dropped without one.
    - **Structure the listing stands on** is refused as
-     `ArrayError::ListingTooLarge`, as in decision 4: an object header, which
+     `ArrayError::ListingMayBeTooLarge` (`ListingTooLarge` before #2472),
+     as in decision 4: an object header, which
      holds a dataset's layout and its compact attributes together; a
      global-heap object, the `DIMENSION_LIST` references a lookup resolves;
      and a filtered heap block, which holds many objects. The filtered block
@@ -308,8 +328,11 @@ is too large (#1016).
    kind of object it is, so its reason calls it an object, and says that if
    it was a group nothing in it is listed.
 
-   **A header past the 16 MiB this reader holds of one (decision 5) leaves
-   its object out as unsupported, not damaged, and the file opens.** Such a
+   **A header past the 16 MiB this reader holds of one (decision 5), or
+   past the 4,096 chunks or 65,536 messages it holds of one (decision 7),
+   leaves its object out as unsupported, not damaged, and the file
+   opens.** Its reason says the file may be fine or damaged (#2472), since
+   a damaged size or continuation reads the same. Such a
    header can be valid: a version-1 header keeps every attribute in it, and
    h5py with `libver="earliest"` writes one of 300 compact 60 KB
    attributes, about 18 MB, which libhdf5 reads back whole. So decision 5's
@@ -399,6 +422,40 @@ is too large (#1016).
    dataset and attribute headers"), checked by
    `an_attribute_whose_type_or_value_is_damaged_is_named`
    (`crates/fieldglass/tests/damaged_dataset_header.rs`).
+
+7. **A guard a valid file can pass is a limit, not damage** (#2489). These
+   were parse errors, so an object past one was left out as damaged. Each is
+   now `ArrayError::ListingMayBeTooLarge`, code `unsupported`, and an object
+   header, a nested group's links or a dataset's attribute storage past one
+   leaves that object out as unsupported, with a reason that says the file
+   may be fine or damaged:
+
+   | Guard | Limit | Why a valid file can pass it |
+   | --- | ---: | --- |
+   | chunks in one object header, chunk 0 included | 4,096 | libhdf5 adds a chunk each time a message no longer fits; h5py reads a header of 5,000 |
+   | messages in one version-2 object header | 65,536 | a version-2 header states no count |
+   | records in one version-2 B-tree | 1,048,576 | the format counts them in eight bytes |
+   | bytes in one version-2 B-tree node | 1 MiB | the format states it in four bytes; h5py reads a node of 1 MiB and a byte |
+   | levels in one version-2 B-tree | 32 | the format states it in two bytes |
+   | columns in a fractal heap's doubling table, a power of two | 1,024 | the format states it in two bytes, so up to 32,768 |
+   | levels of indirect blocks in one fractal heap | 24 | a heap large enough nests deeper |
+   | doubling-table entries in one fractal heap | 1,048,576 | a heap that large is valid |
+   | B-tree nodes in one group's symbol table | 4,096 | a group with a small `K` needs more |
+   | bytes in one link name | 64 KiB | the format puts no ceiling on a name |
+   | attributes in one object | 1,048,576 | an object may hold more |
+
+   The same guards still refuse what no valid file has, as damage: more
+   messages in a version-1 header than its two-byte count can state, a
+   B-tree node stating more records than its size holds, a root node stating
+   more than the records limit (no node within the size limit holds that
+   many), a table width that is zero or not a power of two, a root B-tree
+   node that runs past the end of the file, and a link name that runs off
+   the end of its heap or of the file. Left as parse errors, because the
+   format bounds them: 32 filters in a pipeline (`H5Z_MAX_NFILTERS`), a
+   chunk rank of 32 (`H5S_MAX_RANK`), and 64 rows in a fractal heap's
+   doubling table, which its offset width bounds. A shared message chain
+   past 8 hops stays damage: libhdf5 never writes a committed message that
+   names another.
 
 ## Consequences
 
