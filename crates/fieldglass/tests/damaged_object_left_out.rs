@@ -32,6 +32,8 @@ const HUGE_LINK_NAME: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_huge_link_name.h5");
 const DENSE_SCALE: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_dense_attribute_scale.h5");
+const FILTERED_LINKS: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_filtered_link_heap.h5");
 
 /// The reason's opening for an object whose header does not read.
 const OBJECT: &str = "the object's header is damaged, so whether it is a dataset or a group is \
@@ -1149,6 +1151,46 @@ fn a_scale_whose_attribute_storage_is_past_a_limit_is_a_dimension_not_read() {
              axes are unnamed."
         )
     );
+}
+
+/// A group whose dense links sit in a deflate-filtered fractal heap lists
+/// every link, and the heap header's checksum, which follows its filter
+/// fields, guards them: `hdf5_filtered_link_heap.h5`, whose heap header (at
+/// 4948) is 166 bytes before its checksum, 24 of them the root block's
+/// filtered size and mask and the 12-byte pipeline. Its last byte, the high
+/// byte of deflate's level, changed without a new checksum still parses as
+/// a pipeline, so only the checksum tells it is damaged, and the group is
+/// left out as damaged, with all it holds.
+#[test]
+fn a_filtered_link_heap_lists_every_link_and_its_checksum_covers_the_filter() {
+    let at = 4948;
+    assert_eq!(&FILTERED_LINKS[at..at + 4], b"FRHP");
+    assert_eq!(&FILTERED_LINKS[at + 7..at + 9], &12u16.to_le_bytes());
+    let stored = u32::from_le_bytes(FILTERED_LINKS[at + 166..at + 170].try_into().unwrap());
+    assert_eq!(
+        lookup3(&FILTERED_LINKS[at..at + 166]),
+        stored,
+        "the checksum follows the filter"
+    );
+
+    let session = Session::open(FILTERED_LINKS.to_vec()).expect("the fixture opens");
+    assert!(session.left_out().is_empty(), "{:?}", session.left_out());
+    let names = listed(&session);
+    assert_eq!(names.len(), 40, "{names:?}");
+    assert!(names.iter().all(|n| n.starts_with("g/d")), "{names:?}");
+
+    let damaged = patched(FILTERED_LINKS, &[(at + 165, &[0], &[1])], &[]);
+    let session = Session::open(damaged).expect("the file opens");
+    let (left, cause, why) = left_out_one(&session);
+    assert_eq!(
+        (left.as_str(), cause),
+        ("g", LeftOutCause::UnreadableMetadata)
+    );
+    assert!(
+        why.contains("fractal heap header checksum mismatch"),
+        "{why}"
+    );
+    assert!(listed(&session).is_empty(), "{:?}", listed(&session));
 }
 
 /// A version-2 B-tree or fractal-heap header whose field reads past a limit

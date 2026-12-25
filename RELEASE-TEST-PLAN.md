@@ -2908,7 +2908,10 @@ judges is that the editor offers every record.
   leaves its variable's dimension not read
   (`a_scale_whose_attribute_storage_is_past_a_limit_is_a_dimension_not_read`),
   a B-tree or fractal heap header past a limit with a stale checksum is
-  damage (`a_dense_store_header_past_a_limit_that_fails_its_checksum_is_damage`), a dataset's dense attributes and
+  damage (`a_dense_store_header_past_a_limit_that_fails_its_checksum_is_damage`),
+  a group whose links sit in a deflate-filtered heap lists all 40 and is
+  left out as damaged when a filter byte changes under the checksum
+  (`a_filtered_link_heap_lists_every_link_and_its_checksum_covers_the_filter`), a dataset's dense attributes and
   a nested group's links whose B-tree node is past 1 MiB leave the dataset
   or the group out as unsupported, and failed headers past 64 MiB are
   refused as damage when a damaged header is read before the bound is

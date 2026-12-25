@@ -2608,6 +2608,17 @@ opens it with h5py 3.16.0 (libhdf5 2.0.0) under a 4 GB memory cap.
   below, h5py reads `x`'s 15 attributes and `t`'s axis as `/x`. Fieldglass
   leaves `x` out as unsupported, and `t`'s note says a dimension it names
   was not read.
+- `hdf5_filtered_link_heap.h5` (14,357 bytes), written by
+  `tools/build_hdf5_filtered_link_heap_fixture.py` with h5py 3.16.0
+  (libhdf5 2.0.0), `libver="latest"`: a group `g` of 40 scalar int32
+  datasets `d00` to `d39`, whose creation property list carries deflate
+  level 6, set with `H5Pset_deflate` through ctypes since h5py has no such
+  option. Its links are dense, in an I/O-filtered fractal heap at 4948 whose
+  header holds the filter fields (a 12-byte pipeline), so its checksum is at
+  4948 + 166. h5py lists every link and reads each value. Fieldglass lists
+  all 40. With byte 4948 + 165, the high byte of the deflate level, set to
+  1 and no new checksum, the pipeline still parses, and Fieldglass leaves
+  `g` out as damaged for the checksum.
 
 - `many_chunks(5000)`: `hdf5_v1_symboltable.h5` with `compressed`'s
   version-1 header continued over 5,000 chunks of 40 bytes, 211,216 bytes,

@@ -175,6 +175,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_fletcher32.h5"),
     ),
     (
+        "hdf5_filtered_link_heap.h5",
+        include_bytes!("fixtures/hdf5_filtered_link_heap.h5"),
+    ),
+    (
         "hdf5_float16.h5",
         include_bytes!("fixtures/hdf5_float16.h5"),
     ),

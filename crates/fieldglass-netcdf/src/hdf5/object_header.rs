@@ -1065,9 +1065,11 @@ mod tests {
         ));
     }
 
-    /// A version-2 header of more messages than the 65,536 this reader
-    /// holds is past its limit (#2489). A version-1 header of as many is
-    /// damaged, since its two-byte message count cannot state them.
+    /// A header of more messages than the 65,536 this reader holds is past
+    /// its limit, in either version (#2489). A version-1 header's two-byte
+    /// count cannot state that many, but libhdf5 writes such a header with
+    /// the count wrapped and reads it back, so it is no more damaged than a
+    /// version-2 one.
     #[test]
     fn messages_past_this_readers_limit_are_a_limit_in_either_version() {
         // Version 2: chunk 0 continues to one OCHK chunk of `n` NILs.
