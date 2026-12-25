@@ -342,6 +342,95 @@ fn a_grib2_layer_is_compared_by_both_surfaces() {
     assert_eq!(mismatch(&s, 0, 2), (None, None));
 }
 
+/// A second surface whose value is coded missing, its scale factor (§4
+/// octet 30) or scaled value (octets 31-34) all ones, leaves the layer's
+/// bottom unknown, not the level: the first surfaces are still compared and
+/// a mismatch is said (#2500). The note leaves the unknown bottom out, as
+/// the message panel's level does and as eccodes 2.34.1's `level` key reads
+/// only the first surface. Two levels that differ only there are not said
+/// to differ.
+#[cfg(feature = "grib2")]
+#[test]
+fn a_second_surface_coded_missing_leaves_the_first_compared() {
+    const P500: &str = "500 hPa";
+    let missing_scale = (100, 0xFF, 85_000);
+    let missing_value = (100, 0, u32::MAX);
+    let both_missing = (100, 0xFF, u32::MAX);
+    let no_second = (255, 0xFF, u32::MAX);
+    for (name, second) in [
+        ("a missing scale", missing_scale),
+        ("a missing value", missing_value),
+        ("both missing", both_missing),
+        ("type 255", no_second),
+    ] {
+        let s = Session::open(
+            [
+                gfs_at((100, 0, 50_000), second),
+                gfs_at((100, 0, 85_000), second),
+            ]
+            .concat(),
+        )
+        .expect("opens");
+        // The message panel reads the first surface alone, as before.
+        let level = |i| s.message(i).expect("lists").display_level;
+        assert_eq!(level(0).as_deref(), Some("500"), "{name}");
+        assert_eq!(level(1).as_deref(), Some("850"), "{name}");
+        assert_eq!(mismatch(&s, 0, 1), (pair(P500, P850), None), "{name}");
+        assert_eq!(mismatch(&s, 1, 0), (pair(P850, P500), None), "{name}");
+    }
+
+    // Against a valid layer: the first surfaces still differ, and the known
+    // layer reads whole.
+    let layer = (100, 0, 100_000);
+    let s = Session::open(
+        [
+            gfs_at((100, 0, 50_000), both_missing),
+            gfs_at((100, 0, 85_000), layer),
+            gfs_at((100, 0, 50_000), (100, 0, 92_500)),
+        ]
+        .concat(),
+    )
+    .expect("opens");
+    assert_eq!(
+        mismatch(&s, 0, 1),
+        (pair(P500, "850 hPa to 1000 hPa"), None),
+        "one bottom unknown"
+    );
+    // Two valid layers whose bottoms differ as well as their tops.
+    assert_eq!(
+        mismatch(&s, 2, 1),
+        (pair("500 hPa to 925 hPa", "850 hPa to 1000 hPa"), None),
+        "two valid layers"
+    );
+
+    // One first surface, and seconds that differ only where one is unknown:
+    // nothing to say.
+    let s = Session::open(
+        [
+            gfs_at((100, 0, 50_000), missing_scale),
+            gfs_at((100, 0, 50_000), missing_value),
+            gfs_at((100, 0, 50_000), both_missing),
+            gfs_at((100, 0, 50_000), no_second),
+            gfs_at((100, 0, 50_000), layer),
+        ]
+        .concat(),
+    )
+    .expect("opens");
+    for u in 0..3 {
+        for v in 0..5 {
+            assert_eq!(mismatch(&s, u, v), (None, None), "#{u} against #{v}");
+            assert_eq!(mismatch(&s, v, u), (None, None), "#{v} against #{u}");
+        }
+    }
+    // A known second surface is still compared: a single level is not a
+    // layer.
+    assert_eq!(
+        mismatch(&s, 3, 4),
+        (pair(P500, "500 hPa to 1000 hPa"), None),
+        "a level and a layer"
+    );
+}
+
 /// A surface that names a place (Code Table 4.5's 1, the ground) is the same
 /// level whatever value octets it carries: both read "Ground or water
 /// surface", so there is nothing to say.

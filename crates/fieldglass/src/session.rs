@@ -7382,8 +7382,9 @@ fn grib1_fingerprint(
 /// A message's level as its codes state it, for [`message_level_mismatch`]
 /// to compare, or `None` when the message states no level to compare: a
 /// GRIB2 product template the reader does not parse, a first surface coded
-/// missing (255), or a surface that takes a value whose value is coded
-/// missing.
+/// missing (255), or a first surface that takes a value whose value is coded
+/// missing. A GRIB2 second surface whose value is coded missing leaves the
+/// first to compare (#2500): see [`Second`].
 ///
 /// A value is compared only where it is the level. A surface that names a
 /// place ("Ground or water surface", or GRIB1's level types that take no
@@ -7391,14 +7392,39 @@ fn grib1_fingerprint(
 /// `scaled_value × 10^-scale_factor`, reduced to the fewest digits, so 3 with
 /// scale factor 1 and 30 with scale factor 2 are one height.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
-#[derive(PartialEq)]
 enum LevelCodes {
     /// The level type, and PDS octets 11-12 when the type takes a value.
     #[cfg(feature = "grib1")]
     Grib1(u8, Option<[u8; 2]>),
     /// The first surface, and a layer's second.
     #[cfg(feature = "grib2")]
-    Grib2(Surface, Option<Surface>),
+    Grib2(Surface, Second),
+}
+
+/// A GRIB2 message's second fixed surface as [`LevelCodes`] compares it.
+#[cfg(feature = "grib2")]
+#[derive(Clone, Copy, PartialEq)]
+enum Second {
+    /// A layer's second surface, or `None` for a single level: a second
+    /// surface coded missing (255), or a template that states none.
+    Stated(Option<Surface>),
+    /// A second surface whose type takes a value and whose scale factor or
+    /// scaled value is coded missing (all ones).
+    /// The layer's bottom is unknown, so it is not compared and the label
+    /// leaves it out, as eccodes 2.34.1's `level` key reads only the first
+    /// surface; the first surface is still compared (#2500).
+    Unknown,
+}
+
+#[cfg(feature = "grib2")]
+impl Second {
+    /// The surface a label words: none when it is unknown.
+    fn surface(self) -> Option<Surface> {
+        match self {
+            Self::Stated(surface) => surface,
+            Self::Unknown => None,
+        }
+    }
 }
 
 /// A GRIB2 surface's type, and its value as `(digits, scale)` reduced, or
@@ -7408,6 +7434,28 @@ type Surface = (u8, Option<(i64, i32)>);
 
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 impl LevelCodes {
+    /// Whether the two codes state one level: every code equal, except a
+    /// GRIB2 second surface that either states as [`Second::Unknown`],
+    /// which is left out.
+    fn same_level(&self, other: &Self) -> bool {
+        match (self, other) {
+            #[cfg(feature = "grib1")]
+            (Self::Grib1(kind, octets), Self::Grib1(other_kind, other_octets)) => {
+                kind == other_kind && octets == other_octets
+            }
+            #[cfg(feature = "grib2")]
+            (Self::Grib2(first, second), Self::Grib2(other_first, other_second)) => {
+                first == other_first
+                    && (*second == Second::Unknown
+                        || *other_second == Second::Unknown
+                        || second == other_second)
+            }
+            // A file holds one edition, so its messages' codes are one kind.
+            #[cfg(all(feature = "grib1", feature = "grib2"))]
+            _ => false,
+        }
+    }
+
     /// The level type's code: a GRIB2 layer's first surface's.
     fn first_kind(&self) -> u8 {
         match self {
@@ -7480,9 +7528,10 @@ impl LevelCodes {
                 ..
             } => {
                 let first = surface_codes(first_surface.as_ref()?)??;
-                let second = match second_surface {
-                    Some(second) => surface_codes(second)?,
-                    None => None,
+                let second = match second_surface.as_ref().map(surface_codes) {
+                    Some(Some(second)) => Second::Stated(second),
+                    Some(None) => Second::Unknown,
+                    None => Second::Stated(None),
                 };
                 Some(Self::Grib2(first, second))
             }
@@ -7494,7 +7543,8 @@ impl LevelCodes {
 
 /// One GRIB2 surface's codes as [`LevelCodes`] compares them: `Some(None)`
 /// for a surface coded missing (255), and `None` for a surface that takes a
-/// value whose value is coded missing, which leaves nothing to compare.
+/// value whose value is coded missing, which leaves nothing to compare on
+/// that surface.
 #[cfg(feature = "grib2")]
 fn surface_codes(s: &crate::api::SurfaceCodes) -> Option<Option<Surface>> {
     if s.surface_type == 255 {
@@ -7662,7 +7712,8 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
             // A layer between two surfaces of one type that reads as one
             // range, as wgrib2 writes it: `90–0 hPa above ground`,
             // `0–0.1 m below ground`.
-            if let ((kind, Some((top, ts))), Some((other, Some((bottom, bs))))) = (*first, *second)
+            if let ((kind, Some((top, ts))), Some((other, Some((bottom, bs))))) =
+                (*first, second.surface())
                 && kind == other
                 && let Some((shift, unit)) = grib2_range_unit(kind)
             {
@@ -7676,8 +7727,8 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
                 );
             }
             let first = surface_label(*first);
-            match second {
-                Some(second) => format!("{first} to {}", surface_label(*second)),
+            match second.surface() {
+                Some(second) => format!("{first} to {}", surface_label(second)),
                 None => first,
             }
         }
@@ -8062,7 +8113,7 @@ fn grib2_range_unit(kind: u8) -> Option<(i32, &'static str)> {
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn message_level_mismatch(u: &MessageInfo, v: &MessageInfo) -> Option<[String; 2]> {
     let (cu, cv) = (LevelCodes::of(u)?, LevelCodes::of(v)?);
-    if cu == cv {
+    if cu.same_level(&cv) {
         return None;
     }
     let labels = [level_label(u, &cu), level_label(v, &cv)];

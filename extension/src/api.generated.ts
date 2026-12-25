@@ -6428,8 +6428,11 @@ export interface VectorMismatch {
    * also gives its type's code: `500 hPa, isobaric level (type 100)`.
    * `None` when either
    * message states no level to compare: a surface coded missing, or a
-   * value coded missing on a surface that takes one. For NetCDF and
-   * Zarr, a
+   * value coded missing on a surface that takes one. A GRIB2 second
+   * surface whose value is coded missing leaves the layer's bottom
+   * unknown, not the level: the first surfaces are still compared,
+   * the second is not, and the label leaves it out (#2500). For
+   * NetCDF and Zarr, a
    * vertical coordinate each variable is held at whatever the slice:
    * a CF scalar coordinate (§5.7) or a vertical axis of length 1,
    * with its units.
