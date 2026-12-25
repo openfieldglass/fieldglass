@@ -52,7 +52,8 @@ pub const BAND_DATA: &str = "band_data";
 /// decision on #1975; a sample type or compression not decoded; an IFD a
 /// decode refuses as damaged) is still an array, so its structure shows,
 /// and is listed by [`ArraySource::undecodable`] with the refusal a read
-/// gives.
+/// gives. An IFD the chain ended at, unread, is no array:
+/// [`ArraySource::left_out`] names it, as `IFD <n>`.
 ///
 /// # Masks
 ///
@@ -662,6 +663,9 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
             |p| (p.rule(), p.action().reader_action()),
             crate::Problem::finding,
         );
+        // The placement below indexes `out` by a position in `problems`,
+        // which holds only because `Kept` caps by the key `listed` caps by.
+        debug_assert_eq!(out.len(), problems.len());
         for rule in crate::RULES {
             for (action, more) in self.tiff.not_kept_by_action(rule) {
                 let of_rule = |f: &fieldglass_core::Finding| std::ptr::eq(f.rule(), *rule);
@@ -677,6 +681,35 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
             }
         }
         out
+    }
+
+    /// What the end of the IFD chain cost, when it ended at an IFD this
+    /// reader did not read (#2416): that IFD, named `IFD <n>` by the index it
+    /// would have had in [`Tiff::ifds`], since whether it held an image, an
+    /// overview or a mask is not known. Its reason is the problem that ended
+    /// the chain, and says that it and any IFDs after it are not read, so
+    /// how many there are is not known; the file does not say,
+    /// so no entry is made up for them. The cause is
+    /// [`LeftOutCause::UnreadableMetadata`] for a fault of the file's, and
+    /// [`LeftOutCause::Unsupported`] at a limit of this reader's (more IFDs
+    /// or entries than it reads).
+    ///
+    /// Empty when the chain ends where the file says it does, and when it
+    /// ends at a loop, whose IFD is one already read and listed.
+    fn left_out(&self) -> Vec<LeftOut> {
+        self.tiff
+            .chain_end()
+            .map(|end| LeftOut {
+                name: format!("IFD {}", end.ifd),
+                reason: end.reason.clone(),
+                cause: if end.limit {
+                    LeftOutCause::Unsupported
+                } else {
+                    LeftOutCause::UnreadableMetadata
+                },
+            })
+            .into_iter()
+            .collect()
     }
 
     /// The arrays whose pixels a read refuses, each with that refusal: see
