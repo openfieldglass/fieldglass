@@ -2767,6 +2767,12 @@ The data is written as stored, with auto mask-and-scale off.
 - `sp`: a short with `scale_factor` 0.5 and `add_offset` 10, stored
   `-32767, 2, 4, 6`.
 - `fa`: `_FillValue` -999 in cell 0, and the default float fill in cell 1.
+- `i64n`: int64 `-9223372036854775808, -9223372036854775807,
+  -9223372036854775806, 5`, the last of the three being `NC_FILL_INT64`;
+  `u64n`: uint64 `18446744073709551615, 18446744073709551614,
+  18446744073709551613, 5`, the second being `NC_FILL_UINT64`; `i64f`:
+  `i64n`'s values with `_FillValue` -9223372036854775807. Widened to `f64`,
+  each variable's first three are one number.
 - `mv`: `missing_value` -5 in cell 0, the default float fill in cell 1, no
   `_FillValue`.
 - Classic CDF-5 only: `rw(t)` written for 4 records and `rv(t)` for 2, on an
@@ -2793,6 +2799,9 @@ classic and NetCDF-4 alike:
  i64 = _, 1, 2, 3 ;         u64 = _, 1, 2, 3 ;
  sp = _, 2, 4, 6 ;          fa = _, 9.96921e+36, 1, 2 ;
  mv = -5, _, 1, 2 ;
+ i64n = -9223372036854775808, -9223372036854775807, _, 5 ;
+ u64n = 18446744073709551615, _, 18446744073709551613, 5 ;
+ i64f = -9223372036854775808, _, -9223372036854775806, 5 ;
 classic:   rw = 1, 2, 3, 4 ;  rv = 5, 6, _, _ ;
 NetCDF-4:  uw = 1, 2, _, _ ;  nf = _, 1, 2, 3 ;  nfs = _, 1, 2, 3 ;
            nfb = -127, 1, 2, 3 ;
@@ -2802,7 +2811,9 @@ h5py:      hb = -127, 1, 2, 3 ;  hf = _, 1, 2, 3 ;  hfill = _, 7, 2, 3 ;
 (`ncdump` does not mask `missing_value`, so `mv`'s -5 is printed.)
 netCDF4-python 1.7.4 with auto-mask on agrees on every cell but the bytes:
 it masks `mv`'s -5 too, unpacks `sp` to `--, 11, 12, 13`, and reads `b` and
-`ub`, in both files, as `--, 1, 2, 3`.
+`ub`, in both files, as `--, 1, 2, 3`. Both mask only the one 64-bit
+value that is the fill, so Fieldglass compares a 64-bit integer variable's
+elements with its sentinels as integers, not as `f64`.
 
 **Known divergence: netCDF4-python masks a byte's default fill when
 filling is on.** It masks -127 in `b` and 255 in `ub`, and keeps -127 in

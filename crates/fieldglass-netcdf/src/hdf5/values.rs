@@ -33,7 +33,7 @@ use super::source::{
     Cursor, Fields, FileCursor, check_btree_v1_level, read_at, read_in_file, within_file,
 };
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
-use crate::classic::{Masked, NcType};
+use crate::classic::{Masked, NcType, Sentinel};
 use fieldglass_core::error::counted;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -638,11 +638,64 @@ fn decode_raw(
     //
     // Whether the type is packed is decided once here, not per element: each
     // branch gets its own copy of the loop with its reader inlined (#795).
-    if datatype.is_packed() {
+    if matches!(datatype.nc_type, NcType::Int64 | NcType::UInt64) {
+        // Masked on the element's own bits, which an `f64` cannot tell from
+        // their neighbors past 2^53 (#2496).
+        let signed = datatype.signed;
+        decode_elements_bits(
+            raw,
+            elem,
+            total,
+            fills,
+            |c| datatype.element_bits(c),
+            |bits| {
+                if signed {
+                    bits as i64 as f64
+                } else {
+                    bits as f64
+                }
+            },
+        )
+    } else if datatype.is_packed() {
         decode_elements(raw, elem, total, fills, |c| datatype.read_packed_f64(c))
     } else {
         decode_elements(raw, elem, total, fills, |c| datatype.read_full_width_f64(c))
     }
+}
+
+/// [`decode_elements`] for a 64-bit integer type: `read` gives each
+/// element's two's-complement bits, [`Masked::contains_bits`] masks them,
+/// and `widen` makes the rest `f64`.
+fn decode_elements_bits(
+    raw: &[u8],
+    elem: usize,
+    total: usize,
+    fills: Masked,
+    read: impl Fn(&[u8]) -> Option<u64>,
+    widen: impl Fn(u64) -> f64,
+) -> Result<Vec<Option<f64>>, FieldglassError> {
+    let mut out = Vec::with_capacity(total);
+    let n = (raw.len() / elem).min(total);
+    for block in raw[..n * elem].chunks(elem.saturating_mul(fieldglass_core::cancel::STRIDE)) {
+        fieldglass_core::cancel::check()?;
+        for chunk in block.chunks_exact(elem) {
+            let bits = read(chunk)
+                .ok_or_else(|| FieldglassError::Parse("dataset element decode failed".into()))?;
+            out.push(if fills.contains_bits(bits) {
+                None
+            } else {
+                Some(widen(bits))
+            });
+        }
+    }
+    if out.len() != total {
+        return Err(FieldglassError::Parse(format!(
+            "dataset assembled {} of {}",
+            out.len(),
+            counted(total, "element")
+        )));
+    }
+    Ok(out)
 }
 
 /// Decode `total` elements of `elem` bytes from `raw` with `read`, masking any
@@ -2298,14 +2351,17 @@ fn masked_values<S: ByteSource + ?Sized>(
     // text is rounded to a few decimals, so reparsing it would not bit-match the
     // decoded value and float sentinels would silently fail to mask.
     let declared = |name: &str| {
-        attrs
-            .iter()
-            .find(|a| a.name == name)
-            .and_then(|a| a.first_value())
+        let attribute = attrs.iter().find(|a| a.name == name)?;
+        Sentinel::of_attribute(
+            attribute.nc_type(),
+            attribute.first_value()?,
+            &attribute.value,
+        )
     };
     Ok(Masked::new(
-        declared("_FillValue").or_else(|| datatype.nc_type.assumed_missing()),
+        declared("_FillValue").or_else(|| Sentinel::assumed(datatype.nc_type)),
         declared("missing_value"),
+        datatype.nc_type,
     ))
 }
 

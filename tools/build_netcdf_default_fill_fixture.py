@@ -12,6 +12,12 @@ cell 0 holds its type's default fill unless the list says otherwise:
     value one past the short fill, which is data;
   * `b`, `ub`: byte and ubyte, -127 and 255, which stay data;
   * `us`, `ui`, `i64`, `u64`: the other integer types;
+  * `i64n`, `u64n`: an int64 holding the minimum, the minimum plus 1 and
+    the default fill (the minimum plus 2), and a uint64 holding the maximum,
+    the default fill (the maximum minus 1) and the maximum minus 2. As `f64`
+    the three are one value; only the default fill is missing;
+  * `i64f`: `i64n`'s values with a `_FillValue` of the minimum plus 1, the
+    only one then missing;
   * `sp`: a short packed by `scale_factor` 0.5 and `add_offset` 10, whose
     -32767 is masked before it is unpacked;
   * `fa`: a float whose `_FillValue` is -999, in cell 0, and which holds the
@@ -81,6 +87,15 @@ def variables(f: netCDF4.Dataset) -> None:
     var("ui", "u4", [4294967295, 1, 2, 3])
     var("i64", "i8", [-9223372036854775806, 1, 2, 3])
     var("u64", "u8", [18446744073709551614, 1, 2, 3])
+    # The 64-bit fills' neighbors, which an `f64` compare cannot tell apart.
+    var("i64n", "i8", [-9223372036854775808, -9223372036854775807, -9223372036854775806, 5])
+    var("u64n", "u8", [18446744073709551615, 18446744073709551614, 18446744073709551613, 5])
+    var(
+        "i64f",
+        "i8",
+        [-9223372036854775808, -9223372036854775807, -9223372036854775806, 5],
+        fill_value=np.int64(-9223372036854775807),
+    )
     var(
         "sp",
         "i2",

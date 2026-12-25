@@ -378,15 +378,66 @@ impl ClassicVariable {
     /// (#2496); and the first `missing_value`.
     pub(crate) fn masked_values(&self) -> Masked {
         let first = |name: &str| {
-            self.attributes
-                .iter()
-                .find(|a| a.name == name)
-                .and_then(ClassicAttribute::first_value)
+            let attribute = self.attributes.iter().find(|a| a.name == name)?;
+            Sentinel::of_attribute(
+                attribute.nc_type,
+                attribute.first_value()?,
+                &attribute.value,
+            )
         };
         Masked::new(
-            first("_FillValue").or_else(|| self.nc_type.assumed_missing()),
+            first("_FillValue").or_else(|| Sentinel::assumed(self.nc_type)),
             first("missing_value"),
+            self.nc_type,
         )
+    }
+}
+
+/// One value a decode masks: widened to `f64`, and, when it is a whole
+/// number, as that integer exactly, which is what a 64-bit integer variable
+/// is compared against (#2496).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sentinel {
+    value: f64,
+    whole: Option<i128>,
+}
+
+impl Sentinel {
+    /// The first value of an attribute of type `nc_type`: `first`, as it is
+    /// widened, and `display`, the attribute's rendered text, whose first
+    /// number is the exact integer for an integer attribute. A float
+    /// attribute is a whole number only when `first` is one, as NumPy casts
+    /// a fill to an integer variable's type.
+    pub(crate) fn of_attribute(nc_type: NcType, first: f64, display: &str) -> Option<Self> {
+        let integer = !matches!(
+            nc_type,
+            NcType::Float | NcType::Double | NcType::Float16 | NcType::Char
+        );
+        let parsed = integer
+            .then(|| display.split(',').next()?.trim().parse::<i128>().ok())
+            .flatten();
+        let whole = parsed.or_else(|| {
+            // Every finite `f64` below 2^127 in magnitude converts exactly.
+            (first.is_finite() && first.fract() == 0.0 && first.abs() < 1.7e38)
+                .then_some(first as i128)
+        });
+        Some(Self {
+            value: first,
+            whole,
+        })
+    }
+
+    /// The default fill a variable of type `nc_type` with no `_FillValue`
+    /// has masked, [`NcType::assumed_missing`], with the exact 64-bit fills
+    /// netCDF-C defines (`NC_FILL_INT64`, `NC_FILL_UINT64`).
+    pub(crate) fn assumed(nc_type: NcType) -> Option<Self> {
+        let value = nc_type.assumed_missing()?;
+        let whole = match nc_type {
+            NcType::Int64 => Some(-9_223_372_036_854_775_806),
+            NcType::UInt64 => Some(18_446_744_073_709_551_614),
+            _ => (value.fract() == 0.0).then_some(value as i128),
+        };
+        Some(Self { value, whole })
     }
 }
 
@@ -398,22 +449,59 @@ impl ClassicVariable {
 /// equals nothing, so the per-element test is the same two comparisons
 /// whatever a variable declares, and building it allocates nothing. A `NaN`
 /// sentinel masks nothing, as before: no `NaN` equals another.
+///
+/// A 64-bit integer variable is compared in its own domain, by
+/// [`contains_bits`](Self::contains_bits): widened to `f64`, `i64::MIN`, the
+/// value above it and `NC_FILL_INT64` are one number, and netCDF4-python
+/// masks only the fill. Each slot then holds the sentinel as the variable's
+/// integer, as two's-complement bits, or nothing when the sentinel is no
+/// integer of that type.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Masked([f64; 2]);
+pub(crate) struct Masked {
+    values: [f64; 2],
+    bits: [u64; 2],
+    exact: [bool; 2],
+}
 
 impl Masked {
     /// Nothing masked.
-    pub(crate) const NONE: Self = Self([f64::NAN; 2]);
+    pub(crate) const NONE: Self = Self {
+        values: [f64::NAN; 2],
+        bits: [0; 2],
+        exact: [false; 2],
+    };
 
-    /// A fill and a `missing_value`, either absent.
-    pub(crate) fn new(fill: Option<f64>, missing: Option<f64>) -> Self {
-        Self([fill.unwrap_or(f64::NAN), missing.unwrap_or(f64::NAN)])
+    /// A fill and a `missing_value`, either absent, for a variable of type
+    /// `nc_type`.
+    pub(crate) fn new(fill: Option<Sentinel>, missing: Option<Sentinel>, nc_type: NcType) -> Self {
+        let mut masked = Self::NONE;
+        for (slot, sentinel) in [fill, missing].into_iter().enumerate() {
+            let Some(sentinel) = sentinel else { continue };
+            masked.values[slot] = sentinel.value;
+            let bits = sentinel.whole.and_then(|whole| match nc_type {
+                NcType::Int64 => i64::try_from(whole).ok().map(|v| v as u64),
+                NcType::UInt64 => u64::try_from(whole).ok(),
+                _ => None,
+            });
+            if let Some(bits) = bits {
+                masked.bits[slot] = bits;
+                masked.exact[slot] = true;
+            }
+        }
+        masked
     }
 
     /// Whether `value` is masked.
     #[inline(always)]
     pub(crate) fn contains(self, value: f64) -> bool {
-        (value == self.0[0]) | (value == self.0[1])
+        (value == self.values[0]) | (value == self.values[1])
+    }
+
+    /// Whether a 64-bit integer element, as its two's-complement `bits`, is
+    /// masked.
+    #[inline(always)]
+    pub(crate) fn contains_bits(self, bits: u64) -> bool {
+        ((bits == self.bits[0]) & self.exact[0]) | ((bits == self.bits[1]) & self.exact[1])
     }
 }
 
@@ -1597,8 +1685,8 @@ fn decode_slab(bytes: &[u8], nc_type: NcType, fills: Masked, out: &mut Vec<Optio
         NcType::UInt => slab(bytes, fills, out, |b| f64::from(u32::from_be_bytes(b))),
         NcType::Float => slab(bytes, fills, out, |b| f64::from(f32::from_be_bytes(b))),
         NcType::Double => slab(bytes, fills, out, f64::from_be_bytes),
-        NcType::Int64 => slab(bytes, fills, out, |b| i64::from_be_bytes(b) as f64),
-        NcType::UInt64 => slab(bytes, fills, out, |b| u64::from_be_bytes(b) as f64),
+        NcType::Int64 => slab_bits(bytes, fills, out, |bits| bits as i64 as f64),
+        NcType::UInt64 => slab_bits(bytes, fills, out, |bits| bits as f64),
         NcType::Float16 => slab(bytes, fills, out, |b| half_to_f64(u16::from_be_bytes(b))),
     }
 }
@@ -1623,10 +1711,29 @@ fn slab<const N: usize>(
             // Mask on value equality, matching how `libnetcdf` / numpy compare a
             // masked array against `_FillValue` / `missing_value` (so a `NaN`
             // sentinel, like `NaN == NaN`, masks nothing). The compare is in the
-            // `f64` domain, so for `int64` / `uint64` sentinels two values past
-            // 2^53 apart can collide — the same precision limit the rest of this
-            // pipeline carries.
+            // `f64` domain, which holds every value of these types exactly;
+            // `int64` and `uint64` go through `slab_bits` instead.
             out.push(if fills.contains(v) { None } else { Some(v) });
+        }
+    }
+}
+
+/// [`slab`] for a 64-bit integer type, masked by [`Masked::contains_bits`]
+/// on the element's own bits and widened by `widen` (#2496).
+#[inline(always)]
+fn slab_bits(bytes: &[u8], fills: Masked, out: &mut Vec<Option<f64>>, widen: impl Fn(u64) -> f64) {
+    let (elements, _partial) = bytes.as_chunks::<8>();
+    for block in elements.chunks(fieldglass_core::cancel::STRIDE) {
+        if fieldglass_core::cancel::is_canceled() {
+            return;
+        }
+        for &element in block {
+            let bits = u64::from_be_bytes(element);
+            out.push(if fills.contains_bits(bits) {
+                None
+            } else {
+                Some(widen(bits))
+            });
         }
     }
 }
@@ -2383,8 +2490,19 @@ mod tests {
         ] {
             let w = nc_type.element_size();
             let present = decode_element_f64(&bytes[w..], nc_type).unwrap();
-            for fill in [present, f64::NAN, 0.123_456_789] {
-                let fills = Masked::new(Some(fill), None);
+            // A 64-bit element's exact text, as an attribute renders it.
+            let exact = render_element(&bytes[w..], nc_type).expect("an element");
+            let wide = matches!(nc_type, NcType::Int64 | NcType::UInt64);
+            for (fill, text) in [
+                (present, exact.clone()),
+                (f64::NAN, "NaN".to_string()),
+                (0.123_456_789, "0.123456789".to_string()),
+            ] {
+                let fills = Masked::new(
+                    Some(Sentinel::of_attribute(nc_type, fill, &text).expect("a value")),
+                    None,
+                    nc_type,
+                );
                 for len in [0, 1, w - 1, w, w + 1, bytes.len()] {
                     let slab = &bytes[..len];
                     let mut got = Vec::new();
@@ -2395,7 +2513,14 @@ mod tests {
                         .collect();
                     assert_eq!(got.len(), want.len(), "{nc_type:?} {len}");
                     for (i, (got, want)) in got.iter().zip(&want).enumerate() {
-                        if fills.contains(*want) {
+                        // A 64-bit element is masked when it is the element
+                        // itself, not every one that widens alike (#2496).
+                        let masked = if wide {
+                            slab[i * w..(i + 1) * w] == bytes[w..2 * w] && text == exact
+                        } else {
+                            fills.contains(*want)
+                        };
+                        if masked {
                             assert_eq!(*got, None, "{nc_type:?} {len} [{i}]");
                         } else {
                             let got = got.unwrap_or_else(|| panic!("{nc_type:?} {len} [{i}]"));
@@ -3562,6 +3687,35 @@ mod tests {
                 });
             }
         }
+    }
+
+    /// A 64-bit mask slot with no integer of the variable's type masks
+    /// nothing, zero included, and a whole one masks only itself (#2496).
+    #[test]
+    fn a_64_bit_mask_compares_integers_and_an_empty_slot_masks_nothing() {
+        for nc_type in [NcType::Int64, NcType::UInt64] {
+            assert!(!Masked::NONE.contains_bits(0), "{nc_type:?}");
+            assert!(!Masked::new(None, None, nc_type).contains_bits(0));
+            // A fraction is no integer, and 2^64 is past both types.
+            for (value, text) in [
+                (0.5, "0.5"),
+                (1.8446744073709552e19, "1.8446744073709552e19"),
+            ] {
+                let s = Sentinel::of_attribute(NcType::Double, value, text);
+                let masked = Masked::new(s, s, nc_type);
+                assert!(!masked.contains_bits(0), "{nc_type:?} {text}");
+                assert!(!masked.contains_bits(u64::MAX), "{nc_type:?} {text}");
+            }
+        }
+        let fill = Sentinel::assumed(NcType::Int64);
+        let masked = Masked::new(fill, None, NcType::Int64);
+        assert!(masked.contains_bits(-9_223_372_036_854_775_806_i64 as u64));
+        assert!(!masked.contains_bits(i64::MIN as u64));
+        assert!(!masked.contains_bits(0));
+        let missing = Sentinel::of_attribute(NcType::Int64, 0.0, "0");
+        let masked = Masked::new(None, missing, NcType::Int64);
+        assert!(masked.contains_bits(0));
+        assert!(!masked.contains_bits(1));
     }
 
     /// netCDF's default fills, each as netCDF4-python 1.7.4 (netCDF-C

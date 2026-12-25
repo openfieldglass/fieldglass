@@ -12,6 +12,8 @@
 //!   conventions count as valid when no `_FillValue` is set;
 //! - a `_FillValue` replaces the default, which is then data;
 //! - a `missing_value` does not, so both mask;
+//! - a 64-bit integer is compared as an integer, so the default fill's
+//!   neighbors, which widen to the same `f64`, stay data;
 //! - the mask is in packed units, before `scale_factor` and `add_offset`;
 //! - a NetCDF-4 variable made with `NC_NOFILL` masks its default fill too,
 //!   and so does an h5py dataset, whatever value its HDF5 fill holds.
@@ -35,6 +37,10 @@ const H5PY: &[u8] = include_bytes!("../../fieldglass-netcdf/tests/fixtures/h5py_
 
 /// netCDF's default `float` fill, as the reader widens it.
 const FLOAT_FILL: f64 = 9.969_21e36_f32 as f64;
+/// `i64::MIN`, and its two neighbors above, as `f64`.
+const I64_MIN: f64 = -9_223_372_036_854_775_808.0;
+/// `u64::MAX` and its two neighbors below, as `f64`: 2^64.
+const U64_TOP: f64 = 18_446_744_073_709_551_616.0;
 
 fn arrays(file: &[u8]) -> NetcdfArrays {
     NetcdfArrays::open(NetcdfReader::from_bytes(file.to_vec()).expect("opens")).expect("lists")
@@ -73,6 +79,12 @@ fn check_common(name: &str, file: &[u8]) {
         ("ui", first_masked()),
         ("i64", first_masked()),
         ("u64", first_masked()),
+        // 64-bit sentinels compare as integers: the default fill alone is
+        // masked, not its neighbors, which widen to the same `f64`.
+        ("i64n", vec![Some(I64_MIN), Some(I64_MIN), None, Some(5.0)]),
+        ("u64n", vec![Some(U64_TOP), None, Some(U64_TOP), Some(5.0)]),
+        // A `_FillValue` of the minimum plus 1 masks that value alone.
+        ("i64f", vec![Some(I64_MIN), None, Some(I64_MIN), Some(5.0)]),
         // A one-byte type has no default fill.
         ("b", vec![Some(-127.0), Some(1.0), Some(2.0), Some(3.0)]),
         ("ub", vec![Some(255.0), Some(1.0), Some(2.0), Some(3.0)]),
