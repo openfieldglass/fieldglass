@@ -44,7 +44,7 @@ fn assert_refused(bytes: &[u8], fragment: &str) {
 
 fn valid(spec: Spec) -> Built {
     let built = build(spec, &[strip_image(spec, 4, 2, 8)]);
-    Tiff::read(&built.bytes).expect("the unbroken file reads");
+    read(&built.bytes);
     built
 }
 
@@ -52,7 +52,7 @@ fn valid(spec: Spec) -> Built {
 fn every_variant_of_the_unbroken_file_reads() {
     for spec in [CLASSIC_LE, CLASSIC_BE, BIG_LE, BIG_BE] {
         let built = valid(spec);
-        let tiff = Tiff::read(&built.bytes).unwrap();
+        let tiff = read(&built.bytes);
         let ifd = &tiff.ifds()[0];
         assert_eq!((ifd.width(), ifd.height()), (4, 2));
         assert_eq!(
@@ -209,7 +209,7 @@ fn tile_image(spec: Spec, tile_width: u64, tile_length: u64) -> Vec<E> {
 #[test]
 fn zero_size_tiles_are_refused() {
     let spec = BIG_LE;
-    Tiff::read(&build(spec, &[tile_image(spec, 16, 16)]).bytes).unwrap();
+    read(&build(spec, &[tile_image(spec, 16, 16)]).bytes);
     assert_refused(
         &build(spec, &[tile_image(spec, 0, 16)]).bytes,
         "tiles are 0 x 16",
@@ -262,7 +262,7 @@ fn planar_configuration_two_needs_a_grid_per_sample() {
     );
     entries[2] = e(273, LONG, &[8, 16, 24]);
     entries[3] = e(279, LONG, &[8, 8, 8]);
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let blocks = tiff.ifds()[0].blocks();
     assert_eq!((blocks.planes(), blocks.down(), blocks.len()), (3, 1, 3));
     assert_eq!(blocks.at(2, 0, 0), Some(Block::At(ByteRange::new(24, 8))));
@@ -365,7 +365,7 @@ fn an_unwritten_block_is_sparse() {
     entries.push(e(278, LONG, &[1]));
     entries[2] = e(273, LONG, &[0, 8, 12]);
     entries[3] = e(279, LONG, &[0, 4, 0]);
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let blocks: Vec<Block> = tiff.ifds()[0].blocks().iter().collect();
     assert_eq!(
         blocks,
@@ -383,7 +383,7 @@ fn extra_block_addresses_are_kept_and_ignored() {
     let mut entries = strip_image(spec, 4, 2, 8);
     entries[2] = e(273, LONG, &[8, 16]);
     entries[3] = e(279, LONG, &[8, 8]);
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let blocks = tiff.ifds()[0].blocks();
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks.offsets(), [8, 16]);
@@ -395,7 +395,7 @@ fn a_duplicate_tag_is_kept_and_the_first_wins() {
     let spec = CLASSIC_LE;
     let mut entries = strip_image(spec, 4, 2, 8);
     entries.push(e(256, LONG, &[99]));
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let ifd = &tiff.ifds()[0];
     assert_eq!(ifd.width(), 4);
     assert_eq!(ifd.entries().iter().filter(|e| e.tag() == 256).count(), 2);
@@ -406,7 +406,7 @@ fn an_unknown_field_type_is_kept_unsized_and_skipped() {
     let spec = BIG_BE;
     let mut entries = strip_image(spec, 4, 2, 8);
     entries.push(e(65000, 99, &[1, 2, 3]));
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let entry = tiff.ifds()[0].entry(65000).unwrap();
     assert_eq!(entry.location(), &ValueLocation::Unsized);
     assert_eq!(entry.count(), 3);
@@ -417,7 +417,7 @@ fn rows_per_strip_past_the_height_means_one_strip() {
     let spec = CLASSIC_LE;
     let mut entries = strip_image(spec, 4, 2, 8);
     entries.push(e(278, LONG, &[u64::from(u32::MAX)]));
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let blocks = tiff.ifds()[0].blocks();
     assert_eq!(
         blocks.layout(),
@@ -450,7 +450,7 @@ fn sharing_arrays(ifds: usize) -> Vec<u8> {
     let mut layout = vec![big];
     layout.extend(std::iter::repeat_n(small, ifds - 1));
     let mut built = build(spec, &layout);
-    let first = Tiff::read(&built.bytes).unwrap();
+    let first = read(&built.bytes);
     let array = |tag| match first.ifds()[0].entry(tag).unwrap().location() {
         ValueLocation::At(range) => range.start,
         other => panic!("{other:?}"),
@@ -471,7 +471,7 @@ fn ifds_that_share_their_arrays_are_held_to_twice_the_file() {
     // Two sharing is within the budget, and reads as written: the arrays are
     // where the file says.
     let two = sharing_arrays(2);
-    let tiff = Tiff::read(&two).unwrap();
+    let tiff = read(&two);
     assert_eq!(tiff.ifds()[1].blocks().len(), 4000);
     // Ten would read the 32,000-byte pair ten times from a file of about
     // 33,000 bytes.
@@ -480,11 +480,11 @@ fn ifds_that_share_their_arrays_are_held_to_twice_the_file() {
     assert_refused(&ten, "overlap or share their values");
 }
 
-/// Read a file that reads with problems, and hold every problem to the
-/// contract of `Problem::ifd` (#2439), so every file this suite reads checks
-/// it.
+/// Read a file that reads, and hold every problem to the contract of
+/// `Problem::ifd` (#2439). Every file this suite expects to read goes through
+/// here, so each checks it.
 fn read(bytes: &[u8]) -> Tiff {
-    let tiff = Tiff::read(bytes).expect("the file reads, with problems");
+    let tiff = Tiff::read(bytes).expect("the file reads");
     let unread = tiff
         .problems()
         .iter()
