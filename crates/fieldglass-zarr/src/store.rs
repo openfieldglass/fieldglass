@@ -1818,6 +1818,22 @@ fn leaf(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, leaf)| leaf)
 }
 
+/// The array of `arrays`, in group `home`, that first named `dimension`,
+/// path-qualified: the other side of a dimension clash (#2389).
+fn given_by(arrays: &[ArrayDescription], home: &str, dimension: &str) -> String {
+    let Some(giver) = arrays
+        .iter()
+        .find(|a| a.dimensions.iter().any(|d| d == dimension))
+    else {
+        return String::new();
+    };
+    if home.is_empty() {
+        giver.name.clone()
+    } else {
+        format!("{home}/{}", giver.name)
+    }
+}
+
 /// What one group of the tree holds while it is being built.
 #[derive(Debug, Default)]
 struct GroupParts {
@@ -1864,9 +1880,6 @@ fn build(
     // One allocator per group, so an unnamed axis is shared only with arrays
     // beside it — the scope a named dimension has here too.
     let mut phony: BTreeMap<String, PhonyDimensions> = BTreeMap::new();
-    // The array that gave each dimension its length, by group and then by
-    // dimension: what a clash names as the other side (#2389).
-    let mut given_by: BTreeMap<(String, String), String> = BTreeMap::new();
     ensure_groups(&mut groups, "");
 
     for (path, node) in &nodes {
@@ -1998,12 +2011,11 @@ fn build(
                         cause: LeftOutCause::dimension_clash(
                             name.clone(),
                             *length,
-                            // Every dimension of the group was pushed
-                            // below, with the array that gave it.
-                            given_by
-                                .get(&(home.clone(), name.clone()))
-                                .cloned()
-                                .unwrap_or_default(),
+                            // The first array of the group to name the
+                            // dimension gave it its length, as it was pushed
+                            // below. Looked up only on a clash, so an open
+                            // with none allocates nothing for it.
+                            given_by(&parts.arrays, &home, name),
                             d.length,
                         ),
                     })
@@ -2018,7 +2030,6 @@ fn build(
                     name: name.clone(),
                     length: *length,
                 });
-                given_by.insert((home.clone(), name.clone()), path.clone());
             }
         }
         parts.arrays.push(description);
@@ -2659,6 +2670,45 @@ mod tests {
                 .map(|(k, v)| ((*k).to_string(), v.as_bytes().to_vec())),
         ))
         .expect("opens")
+    }
+
+    /// A dimension clash in a group names, path-qualified, the array of
+    /// that group that gave the dimension its length first, not one in
+    /// another group that gives it another length (#2389).
+    #[test]
+    fn a_clash_in_a_group_names_the_array_that_gave_the_length() {
+        let array = |len: u64, dim: &str| {
+            format!(
+                r#"{{"zarr_format": 3, "node_type": "array", "shape": [{len}],
+                "data_type": "int16", "chunk_grid": {{"name": "regular",
+                "configuration": {{"chunk_shape": [{len}]}}}},
+                "chunk_key_encoding": {{"name": "default"}}, "fill_value": 0,
+                "codecs": [{{"name": "bytes", "configuration": {{"endian": "little"}}}}],
+                "dimension_names": ["{dim}"]}}"#
+            )
+        };
+        let (a, b, c, d) = (array(4, "x"), array(4, "t"), array(4, "x"), array(5, "x"));
+        let store = open_with(&[
+            ("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("g/zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("top/zarr.json", &array(9, "x")),
+            ("g/a/zarr.json", &b),
+            ("g/b/zarr.json", &a),
+            ("g/c/zarr.json", &c),
+            ("g/d/zarr.json", &d),
+        ]);
+        let causes: Vec<_> = store
+            .left_out()
+            .into_iter()
+            .map(|l| (l.name, l.cause))
+            .collect();
+        assert_eq!(
+            causes,
+            [(
+                "g/d".to_string(),
+                LeftOutCause::dimension_clash("x", 5, "g/b", 4)
+            )]
+        );
     }
 
     /// A v2 slash repair is a finding of what was read as what, and a key
