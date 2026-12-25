@@ -65,4 +65,27 @@ fn the_consolidated_documents_are_held_in_about_their_size() {
     // And a later call keeps nothing more.
     assert_eq!(refs.arrays().len(), ARRAYS);
     assert_eq!(HELD.load(Ordering::Relaxed), after);
+
+    // A v3 root's `consolidated_metadata` is held the same way, though each
+    // array's `node_type` is read on the way (#2499).
+    let mut root = String::from(
+        r#"{"zarr_format":3,"node_type":"group","consolidated_metadata":{"kind":"inline","must_understand":false,"metadata":{"g":{"zarr_format":3,"node_type":"group"}"#,
+    );
+    for i in 0..ARRAYS {
+        root.push_str(&format!(r#","v{i:05}":{ZARR_JSON}"#));
+    }
+    root.push_str("}}}");
+    let doc = serde_json::json!({"version": 1, "refs": { "zarr.json": root }}).to_string();
+    let refs = KerchunkRefs::parse(&doc).expect("the document parses");
+    let before = HELD.load(Ordering::Relaxed);
+    assert_eq!(refs.arrays().len(), ARRAYS);
+    let after = HELD.load(Ordering::Relaxed);
+    let grown = after.saturating_sub(before);
+    assert!(
+        grown <= root.len(),
+        "the first arrays() kept {grown} bytes for a {}-byte zarr.json",
+        root.len()
+    );
 }
+
+const ZARR_JSON: &str = r#"{"zarr_format":3,"node_type":"array","shape":[8760,721,1440],"data_type":"float32","chunk_grid":{"name":"regular","configuration":{"chunk_shape":[24,721,1440]}},"chunk_key_encoding":{"name":"default"},"fill_value":"NaN","codecs":[{"name":"bytes","configuration":{"endian":"little"}},{"name":"zstd","configuration":{"level":0,"checksum":false}}]}"#;

@@ -165,7 +165,9 @@ export function pickerNote(cause: LeftOutCause): string {
     case "unreadable_metadata":
       return "metadata not read";
     case "unreadable_document":
-      return `${cause.document} not read`;
+      // A `.zmetadata` holds every array's metadata, and only this one's
+      // entry in it was not read (#2469).
+      return cause.document === ".zmetadata" ? ".zmetadata entry not read" : `${cause.document} not read`;
     case "text":
       return "text, not drawn";
     default:

@@ -111,6 +111,7 @@ suite("Reasons say what is true now (#2389)", () => {
       [{ code: "unreadable_metadata" }, "Fieldglass couldn't read its metadata."],
       [{ code: "unreadable_document", document: "zarr.json" }, "Fieldglass couldn't read its metadata (zarr.json)."],
       [{ code: "unreadable_document", document: ".zarray" }, "Fieldglass couldn't read its metadata (.zarray)."],
+      [{ code: "unreadable_document", document: ".zmetadata" }, "Fieldglass couldn't read its metadata (.zmetadata)."],
       // A photometric interpretation TIFF doesn't define may not be color.
       [
         { code: "imagery", kind: "photometric interpretation 32844" },
@@ -125,6 +126,7 @@ suite("Reasons say what is true now (#2389)", () => {
     assert.strictEqual(pickerNote({ code: "imagery", kind: "RGB" }), "color image, not drawn");
     assert.strictEqual(pickerNote({ code: "imagery", kind: "photometric interpretation 32844" }), "image, not drawn");
     assert.strictEqual(pickerNote({ code: "unreadable_document", document: ".zarray" }), ".zarray not read");
+    assert.strictEqual(pickerNote({ code: "unreadable_document", document: ".zmetadata" }), ".zmetadata entry not read");
     assert.deepStrictEqual(toastClause({ code: "imagery", kind: "photometric interpretation 9" }), [
       "is an image, not a data field",
       "are images, not data fields",

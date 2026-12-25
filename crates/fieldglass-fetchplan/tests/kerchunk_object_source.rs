@@ -310,7 +310,8 @@ fn as_store(refs: KerchunkRefs) -> Reading {
 /// at odds with its file name, or a v3 array that states no `node_type`,
 /// is refused by both with the same words. A repair made to a document that
 /// is then refused is a finding of both, and nothing under an array is an
-/// array to either, unless consolidated metadata lists it (#2380).
+/// array to either (#2380). Consolidated metadata that lists one has it
+/// ignored by both, with the same finding (#2469 note 2).
 #[test]
 fn both_readers_agree_on_each_arrays_document() {
     let no_node_type = V3_ARRAY.replace(r#""node_type":"array","#, "");
@@ -481,8 +482,10 @@ fn both_readers_agree_on_each_arrays_document() {
     assert_eq!(refs.arrays, [("t/u".to_string(), 2)]);
     assert_eq!(store.arrays, refs.arrays);
 
-    // Consolidated metadata says which nodes there are, so what it lists
-    // under an array stays listed by both.
+    // An array has no children in consolidated metadata either: what it
+    // lists under an array, a root array included, is ignored by both, with
+    // the same finding.
+    let below = |object: &str| ("zarr.key.path".to_string(), object.to_string());
     let zmetadata = format!(
         r#"{{"zarr_consolidated_format":1,"metadata":{{".zarray":{V2_ARRAY},"t/.zarray":{V2_ARRAY}}}}}"#
     );
@@ -492,28 +495,39 @@ fn both_readers_agree_on_each_arrays_document() {
         ("t/.zarray", V2_ARRAY),
     ]);
     assert_eq!(refs, store);
-    assert_eq!(refs.arrays.len(), 2);
+    assert_eq!(refs.arrays, root_only(2));
+    assert_eq!(ids(&refs.findings), [below("t/.zarray")]);
     let consolidated = format!(
         r#"{{"consolidated_metadata":{{"kind":"inline","must_understand":false,"metadata":{{"t":{V3_ARRAY}}}}},{}"#,
         &V3_ARRAY[1..]
     );
     let (refs, store) = both(&[("zarr.json", &consolidated), ("t/zarr.json", V3_ARRAY)]);
     assert_eq!(refs, store);
-    assert_eq!(refs.arrays.len(), 2);
-    // So it does from a group that states no `zarr_format`, and from a root
-    // array refused for its version.
+    assert_eq!(refs.arrays, root_only(3));
+    assert_eq!(ids(&refs.findings), [below("t")]);
+    // So it is from a group that states no `zarr_format`, and from a root
+    // array refused for its version, which is still an array.
     let metadata =
         format!(r#""consolidated_metadata":{{"metadata":{{"t":{V3_ARRAY},"t/u":{V3_ARRAY}}}}}"#);
     let group = format!(r#"{{"node_type":"group",{metadata}}}"#);
     let array = format!(r#"{{"zarr_format":4,"node_type":"array",{metadata}}}"#);
-    for root in [&group, &array] {
+    for (root, arrays, ignored) in [
+        (&group, listed(3), vec![below("t/u")]),
+        (&array, vec![], vec![below("t"), below("t/u")]),
+    ] {
         let (refs, store) = both(&[
             ("zarr.json", root),
             ("t/zarr.json", V3_ARRAY),
             ("t/u/zarr.json", V3_ARRAY),
         ]);
-        assert_eq!(refs.arrays.len(), 2, "{root}");
+        assert_eq!(refs.arrays, arrays, "{root}");
         assert_eq!(refs.arrays, store.arrays, "{root}");
+        assert_eq!(refs.findings, store.findings, "{root}");
+        let ids: Vec<_> = ids(&refs.findings)
+            .into_iter()
+            .filter(|(rule, _)| rule == "zarr.key.path")
+            .collect();
+        assert_eq!(ids, ignored, "{root}");
     }
     // A root group refused for its version has its consolidated metadata
     // left unread, so the arrays are walked, and stop at an array.
@@ -770,6 +784,69 @@ fn both_readers_place_a_finding_at_its_array() {
             at("/b/zarr.json", Some("b")),
         ]
     );
+    // A repaired path in v3 consolidated metadata is the array's when its
+    // document is (#2499). A group's, and a node whose `node_type` is not
+    // one v3 has, which is read as a group, are at none.
+    let root = format!(
+        r#"{{"zarr_format":3,"node_type":"group","consolidated_metadata":{{"kind":"inline","must_understand":false,"metadata":{{"//v":{V3_ARRAY},"//g":{{"zarr_format":3,"node_type":"group"}},"//u":{{"zarr_format":3,"node_type":"Array"}},"//w":{{"node_type":["array"]}}}}}}}}"#
+    );
+    assert_eq!(
+        placed(&[("zarr.json", &root)]),
+        [
+            at("//g", None),
+            at("//u", None),
+            at("//v", Some("v")),
+            at("//w", None),
+            at("u/zarr.json", None),
+            at("w/zarr.json", None),
+            at("w/zarr.json", None),
+        ]
+    );
+}
+
+/// What v3 consolidated metadata lists below an array is ignored by both
+/// readers, with the same findings, which `KerchunkRefs` works out from
+/// each document's `node_type` alone (#2469 note 2, #2499). That is the
+/// last `node_type` written, however it is spelled, as a JSON value reads
+/// it.
+#[test]
+fn both_readers_ignore_what_v3_consolidated_metadata_lists_below_an_array() {
+    let untyped = V3_ARRAY.replace(r#""node_type":"array","#, "");
+    let array = &untyped[1..];
+    let root = |v: &str| {
+        format!(
+            r#"{{"zarr_format":3,"node_type":"group","consolidated_metadata":{{"kind":"inline","must_understand":false,"metadata":{{"v":{v},"v/w":{V3_ARRAY},"/v/x":{V3_ARRAY},"v-y":{V3_ARRAY}}}}}}}"#
+        )
+    };
+    for (v, arrays) in [
+        (V3_ARRAY.to_string(), vec!["v", "v-y"]),
+        // An escaped name is `node_type` too, and the last is read.
+        (
+            format!(r#"{{"node_type":"group","node\u005ftype":"array",{array}"#),
+            vec!["v", "v-y"],
+        ),
+        // So a `node_type` that is not the last is not read.
+        (
+            format!(r#"{{"node\u005ftype":"array","node_type":"group",{array}"#),
+            vec!["v-y", "v/w", "v/x"],
+        ),
+    ] {
+        let root = root(&v);
+        let documents = [("zarr.json", root.as_str())];
+        let (refs, store) = readings(&documents, &[]);
+        let names: Vec<&str> = refs.arrays.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, arrays, "{v}");
+        assert_eq!(refs.arrays, store.arrays, "{v}");
+        assert_eq!(refs.findings, store.findings, "{v}");
+    }
+    // The document of `v` is all `KerchunkRefs` holds of it, as written.
+    let root = root(V3_ARRAY);
+    let refs = inline_refs(&[("zarr.json", root.as_str())]);
+    assert!(matches!(
+        refs.array("v/w"),
+        Err(FetchPlanError::NoSuchArray { .. })
+    ));
+    assert_eq!(refs.array("v").unwrap().zarr_format(), 3);
 }
 
 /// A group refused for its `zarr_format` is a finding of both readers, in
@@ -1380,6 +1457,32 @@ fn opened(documents: &[(&str, &str)]) -> ZarrStore<KerchunkObjects<Vec<u8>>> {
     ZarrStore::open(KerchunkObjects::<Vec<u8>>::new(inline_refs(documents))).expect("opens")
 }
 
+/// An array whose metadata does not parse is named by the document the
+/// reference document gives its bytes under (#2469): the array's own
+/// `.zarray` entry, or the `.zmetadata` entry that holds it.
+#[test]
+fn an_unreadable_document_is_the_entry_its_bytes_came_from() {
+    let undated = V2_ARRAY.replace(r#""<f4""#, r#""<M8[]""#);
+    let cause = |documents: &[(&str, &str)]| opened(documents).left_out()[0].cause.clone();
+    assert_eq!(
+        cause(&[V2_ROOT, ("t/.zarray", &undated)]),
+        fieldglass_core::array::LeftOutCause::unreadable_document(".zarray")
+    );
+    let zmetadata = format!(
+        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"t/.zarray":{undated}}}}}"#
+    );
+    assert_eq!(
+        cause(&[V2_ROOT, (".zmetadata", &zmetadata)]),
+        fieldglass_core::array::LeftOutCause::unreadable_document(".zmetadata")
+    );
+    // `KerchunkRefs` names the key a walk reads the document as.
+    let refs = inline_refs(&[V2_ROOT, (".zmetadata", &zmetadata)]);
+    assert!(matches!(
+        refs.array("t"),
+        Err(FetchPlanError::Metadata { key, .. }) if key == "t/.zarray"
+    ));
+}
+
 /// Both readers leave out the node `a` of `documents`, whose `file` is not
 /// JSON, with the walk's reason, and read `b` beside it; neither has a
 /// finding (#2415).
@@ -1694,14 +1797,25 @@ fn both_readers_ignore_a_node_renamed_below_an_array() {
         "ignored the store key \"/t/u/zarr.json\": read as \"t/u/zarr.json\", it is below \
          \"t\", whose zarr.json is not JSON, so nothing under it is read"
     );
-    // Consolidated metadata says which nodes there are, so both stay.
-    let zmetadata = format!(
-        r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"t/.zarray":{V2_ARRAY},"/t/u/.zarray":{V2_ARRAY}}}}}"#
-    );
-    let documents = [(".zmetadata", zmetadata.as_str())];
-    assert_eq!(listed(&documents), [repaired("/t/u/.zarray")]);
-    let (refs, store) = readings(&documents, &[]);
-    assert_eq!((refs.arrays.len(), store.arrays.len()), (2, 2));
+    // Consolidated metadata is read the same way, for a renamed key and a
+    // plain one (#2469 note 2).
+    for key in ["/t/u/.zarray", "t/u/.zarray"] {
+        let zmetadata = format!(
+            r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"t/.zarray":{V2_ARRAY},"{key}":{V2_ARRAY}}}}}"#
+        );
+        let documents = [(".zmetadata", zmetadata.as_str())];
+        assert_eq!(
+            listed(&documents),
+            [(
+                "zarr.key.path".to_string(),
+                ReaderAction::Ignored,
+                key.to_string()
+            )]
+        );
+        let (refs, store) = readings(&documents, &[]);
+        assert_eq!((refs.arrays.len(), store.arrays.len()), (1, 1));
+        assert_eq!(refs.findings, store.findings);
+    }
 }
 
 /// A key whose directory is a single `/` names the root. Where a walk reads
@@ -1886,7 +2000,8 @@ fn both_readers_tell_the_slash_directory_from_the_root() {
     let documents = [(".zmetadata", zmetadata.as_str()), (".zarray", V2_ARRAY)];
     assert_eq!(listed(&documents), [ignored("/.zattrs")]);
     // Nor is anything under `/` unreached when the `/` beside `.zmetadata`
-    // is an array: consolidated metadata lists `/a` all the same.
+    // is an array: `/` is ignored for the root's own `.zgroup`, so `/a` is
+    // below no array.
     let zmetadata = format!(
         r#"{{"zarr_consolidated_format":1,"metadata":{{".zgroup":{{"zarr_format":2}},"/.zarray":{V2_ARRAY},"/a/.zarray":{V2_ARRAY}}}}}"#
     );
