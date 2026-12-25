@@ -870,7 +870,9 @@ export function composeDefaultPngName(
  *  follow the name instead, so two parentheses never stand together: a
  *  message with no group (`Temperature (K) · 1000 Isobaric surface (hPa)`),
  *  and in a group a level type with no compact words (`Temperature (K) ·
- *  50 Mixed layer depth (m)`) or a surface whose name ends in one
+ *  0.03 Ocean level defined by water density (rho) difference from
+ *  near-surface to level (m)`, GRIB2 type 172) or a surface whose name ends
+ *  in one
  *  (`CAPE (J kg-1) · Level of free convection (LFC)`). A soil layer or a
  *  potential vorticity surface reads compactly in a group
  *  (`Soil temperature · 0–0.1 m below ground (K)`, `Temperature · 2 PVU (K)`,

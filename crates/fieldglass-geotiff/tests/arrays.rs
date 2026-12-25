@@ -843,13 +843,294 @@ fn imagery_and_damage_are_listed_with_the_refusal_a_read_gives() {
     let one_bit = open(&build(CLASSIC_LE, &[entries]).bytes);
     let listed = one_bit.undecodable();
     assert!(
-        matches!(&listed[0].cause, LeftOutCause::UnsupportedDtype { dtype, .. } if dtype.contains("[1]")),
+        matches!(&listed[0].cause, LeftOutCause::UnsupportedDtype { dtype, .. } if dtype == "1-bit unsigned integer"),
         "{listed:?}"
     );
     assert!(matches!(
         one_bit.group().arrays[0].element_type,
         ElementType::Other(_)
     ));
+}
+
+/// Samples of a type the model doesn't name are named in TIFF's words, as
+/// the type and in the refusal, not as Rust lists (#2470): a size or format
+/// TIFF defines and this crate doesn't read, libtiff's complex formats, and
+/// samples that differ. Each of the `SamplesPerPixel` samples takes its own
+/// value as libtiff reads it: a short list of one value gives the rest that
+/// value, and extra values are ignored. A long list of types is cut short.
+#[test]
+fn a_sample_type_this_crate_does_not_read_is_named_in_words() {
+    let named = |samples: u64, bits: &[u64], formats: Option<&[u64]>| {
+        let arrays = open(&sample_image(samples, bits, formats));
+        let listed = arrays.undecodable();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        let LeftOutCause::UnsupportedDtype { dtype, .. } = &listed[0].cause else {
+            panic!("{listed:?}");
+        };
+        assert_eq!(
+            arrays.group().arrays[0].element_type,
+            ElementType::Other(dtype.clone())
+        );
+        (dtype.clone(), listed[0].reason.clone())
+    };
+    let (twelve, reason) = named(1, &[12], None);
+    assert_eq!(twelve, "12-bit unsigned integer");
+    assert!(
+        reason.contains("TIFF: 12-bit unsigned integer samples are not decoded;"),
+        "{reason}"
+    );
+    assert_eq!(named(1, &[24], Some(&[3])).0, "24-bit floating point");
+    assert_eq!(
+        named(1, &[8], Some(&[4])).0,
+        "8-bit data of undefined format"
+    );
+    assert_eq!(
+        named(1, &[32], Some(&[5])).0,
+        "32-bit complex signed integer (two 16-bit parts)"
+    );
+    assert_eq!(
+        named(1, &[64], Some(&[6])).0,
+        "64-bit complex floating point (two 32-bit parts)"
+    );
+    assert_eq!(
+        named(1, &[33], Some(&[5])).0,
+        "33-bit complex signed integer"
+    );
+
+    let (mixed, reason) = named(2, &[8, 16], Some(&[1, 2]));
+    assert_eq!(
+        mixed,
+        "mixed samples: 8-bit unsigned integer, 16-bit signed integer"
+    );
+    assert!(
+        reason.contains(
+            "TIFF: mixed samples (8-bit unsigned integer, 16-bit signed integer) are not decoded;"
+        ),
+        "{reason}"
+    );
+    // One value stands for every sample; a type is named once.
+    assert_eq!(
+        named(3, &[8], Some(&[1, 2, 1])).0,
+        "mixed samples: 8-bit unsigned integer, 8-bit signed integer"
+    );
+    // Fewer values than samples, all the same: the rest are that value.
+    assert_eq!(
+        named(3, &[8, 8], Some(&[1, 2, 1])).0,
+        "mixed samples: 8-bit unsigned integer, 8-bit signed integer"
+    );
+    // More values than samples: the extra ones name no sample.
+    assert_eq!(
+        named(2, &[8, 16, 32], Some(&[1, 2, 3])).0,
+        "mixed samples: 8-bit unsigned integer, 16-bit signed integer"
+    );
+    assert_eq!(
+        named(5, &[8, 16, 32, 64, 8], Some(&[1, 1, 1, 1, 2])).0,
+        "mixed samples: 8-bit unsigned integer, 16-bit unsigned integer, \
+         32-bit unsigned integer, 64-bit unsigned integer, and 1 other type"
+    );
+    assert_eq!(
+        named(6, &[8, 16, 32, 64, 8, 16], Some(&[1, 1, 1, 1, 2, 2])).0,
+        "mixed samples: 8-bit unsigned integer, 16-bit unsigned integer, \
+         32-bit unsigned integer, 64-bit unsigned integer, and 2 other types"
+    );
+}
+
+/// A `BitsPerSample` or `SampleFormat` count other than 1 or
+/// `SamplesPerPixel` is read as libtiff reads it, and the repair is listed
+/// (#2470): values past the last sample are ignored, even one that would be
+/// damage on a sample, and a short list whose values agree gives the rest
+/// its value. One value for every sample, or one per sample, is no repair.
+#[test]
+fn a_per_sample_count_libtiff_reads_past_is_a_listed_repair() {
+    let repairs = |tiff: &Tiff| -> Vec<(Option<u16>, Action, String)> {
+        tiff.problems()
+            .iter()
+            .filter(|p| matches!(p.tag(), Some(258 | 339)))
+            .map(|p| (p.tag(), p.action(), p.message().to_owned()))
+            .collect()
+    };
+    let past = "the values past the last sample are ignored, as libtiff ignores them";
+    for (bits, formats, tag, message) in [
+        (
+            &[8, 16][..],
+            None,
+            258,
+            format!("BitsPerSample has 2 values for 1 sample; {past}"),
+        ),
+        (
+            &[8, 0][..],
+            None,
+            258,
+            format!("BitsPerSample has 2 values for 1 sample; {past}"),
+        ),
+        (
+            &[8][..],
+            Some(&[1, 3][..]),
+            339,
+            format!("SampleFormat has 2 values for 1 sample; {past}"),
+        ),
+        (
+            &[8][..],
+            Some(&[1, 7][..]),
+            339,
+            format!("SampleFormat has 2 values for 1 sample; {past}"),
+        ),
+    ] {
+        let mut entries = strip_image(CLASSIC_LE, 4, 1, 4);
+        entries.push(e(258, SHORT, bits));
+        if let Some(formats) = formats {
+            entries.push(e(339, SHORT, formats));
+        }
+        let bytes = build(CLASSIC_LE, &[entries]).bytes;
+        let tiff = Tiff::read(&bytes).unwrap();
+        assert_eq!(
+            repairs(&tiff),
+            [(Some(tag), Action::TagRepaired, message)],
+            "{bits:?} {formats:?}"
+        );
+        let arrays = open(&bytes);
+        assert_eq!(arrays.undecodable(), [], "{bits:?} {formats:?}");
+        assert_eq!(arrays.group().arrays[0].element_type, ElementType::Uint(8));
+        assert_eq!(
+            arrays
+                .read_region(BAND_DATA, &[0..1, 0..1, 0..1])
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    // A short list whose values agree: the rest are that value.
+    let bytes = sample_image(3, &[8, 8], Some(&[1, 2, 1]));
+    assert_eq!(
+        repairs(&Tiff::read(&bytes).unwrap()),
+        [(
+            Some(258),
+            Action::TagRepaired,
+            "BitsPerSample has 2 values for 3 samples; the other samples are read as 8, \
+             as libtiff reads them"
+                .to_owned()
+        )]
+    );
+    // One value for all, and one per sample, are no repair.
+    for (bits, formats) in [
+        (&[8][..], Some(&[1, 2, 1][..])),
+        (&[8, 8, 16][..], Some(&[1][..])),
+    ] {
+        let bytes = sample_image(3, bits, formats);
+        assert_eq!(repairs(&Tiff::read(&bytes).unwrap()), [], "{bits:?}");
+    }
+}
+
+/// Damage is no type (#2470): a sample format no TIFF defines, a sample of
+/// no bits, a tag with no values, or one with fewer values than samples that
+/// differ (which libtiff refuses) is listed as metadata not read, and the
+/// array's type says what the tags hold.
+#[test]
+fn damaged_sample_tags_are_unreadable_metadata_not_a_type() {
+    for (samples, bits, formats, element, why) in [
+        (
+            1,
+            &[8][..],
+            Some(&[7][..]),
+            "sample format 7",
+            "sample format 7 is none",
+        ),
+        (
+            1,
+            &[8][..],
+            Some(&[0][..]),
+            "sample format 0",
+            "sample format 0 is none",
+        ),
+        (
+            2,
+            &[8, 8][..],
+            Some(&[1, 9][..]),
+            "mixed samples: 8-bit unsigned integer, sample format 9",
+            "sample format 9",
+        ),
+        (
+            1,
+            &[0][..],
+            None,
+            "0-bit unsigned integer",
+            "a sample has 0 bits",
+        ),
+        (
+            1,
+            &[0][..],
+            Some(&[5][..]),
+            "0-bit complex signed integer",
+            "a sample has 0 bits",
+        ),
+        (
+            1,
+            &[][..],
+            None,
+            "unstated sample type",
+            "BitsPerSample has no values",
+        ),
+        (
+            1,
+            &[8][..],
+            Some(&[][..]),
+            "unstated sample type",
+            "SampleFormat has no values",
+        ),
+        // Fewer values than samples, and they differ: no value is the rest's.
+        (
+            3,
+            &[8, 16][..],
+            Some(&[1][..]),
+            "unstated sample type",
+            "BitsPerSample has 2 values for 3 samples, and they differ",
+        ),
+        (
+            3,
+            &[8][..],
+            Some(&[1, 2][..]),
+            "unstated sample type",
+            "SampleFormat has 2 values for 3 samples, and they differ",
+        ),
+    ] {
+        let bytes = sample_image(samples, bits, formats);
+        // Damage is no repair: nothing is listed against the tags.
+        let tiff = Tiff::read(&bytes).unwrap();
+        assert!(
+            !tiff
+                .problems()
+                .iter()
+                .any(|p| matches!(p.tag(), Some(258 | 339))),
+            "{:?}",
+            tiff.problems()
+        );
+        let arrays = open(&bytes);
+        let listed = arrays.undecodable();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(
+            listed[0].cause,
+            LeftOutCause::UnreadableMetadata,
+            "{listed:?}"
+        );
+        assert!(listed[0].reason.contains(why), "{listed:?}");
+        assert_eq!(
+            arrays.group().arrays[0].element_type,
+            ElementType::Other(element.to_owned())
+        );
+    }
+}
+
+/// A one-row, four-pixel strip image of `samples` samples with these
+/// `BitsPerSample` and, when given, `SampleFormat` values.
+fn sample_image(samples: u64, bits: &[u64], formats: Option<&[u64]>) -> Vec<u8> {
+    let mut entries = strip_image(CLASSIC_LE, 4, 1, 64);
+    entries.push(e(258, SHORT, bits));
+    entries.push(e(277, SHORT, &[samples]));
+    if let Some(formats) = formats {
+        entries.push(e(339, SHORT, formats));
+    }
+    build(CLASSIC_LE, &[entries]).bytes
 }
 
 /// A compression this build doesn't decode is named as data, beside the

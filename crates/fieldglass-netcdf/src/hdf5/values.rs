@@ -23,7 +23,7 @@
 //! (#795).
 
 use super::cache::{ExpandedKey, MIN_KEPT_CHUNK_BYTES};
-use super::datatype::DatatypeClass;
+use super::datatype::{Datatype, DatatypeClass};
 use super::layout::{ChunkIndex, ChunkedLayout, DataLayout};
 use super::object_header::{self, read_usize_le};
 use super::shared::{self, SharedReads};
@@ -87,6 +87,76 @@ pub(crate) fn read_dataset_region<S: ByteSource + ?Sized>(
     region: &[Range<u64>],
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     read_dataset(source, object_header_address, probe, Some(region))
+}
+
+/// [`read_dataset_region`] over the shape the listing gives the variable,
+/// `listed`, which may run past the dataset's own extent (#2433).
+///
+/// A NetCDF-4 unlimited dimension is as long as the longest variable on it,
+/// so a variable written for fewer records is listed longer than its
+/// dataset. netCDF-C reads it past its own extent as its fill value: the
+/// dataset's Fill Value message when it defines one, else the netCDF default
+/// fill for the type (`nc4_get_fill_value`). This does the same, and masks
+/// that value as any other is masked, by the `_FillValue` and
+/// `missing_value` attributes. A type netCDF defines no default fill for, a
+/// half float, has no value there, and reads as `None`.
+///
+/// A region inside the dataset's own extent is read as
+/// [`read_dataset_region`] reads it, with the same result and the same
+/// refusals. The listing gives each axis at least the dataset's extent, so
+/// `listed`, asked for only when the region runs past that extent, is what
+/// the rest is checked against.
+pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    listed: impl FnOnce() -> Vec<u64>,
+    region: &[Range<u64>],
+) -> Result<Vec<Option<f64>>, FieldglassError> {
+    let prepared = prepare(source, object_header_address, probe)?;
+    let own = prepared.dataspace.dims.as_slice();
+    if own.len() != region.len() || region.iter().zip(own).all(|(r, &n)| r.end <= n) {
+        return read_prepared(source, object_header_address, probe, prepared, Some(region));
+    }
+    let total = crate::region::element_count(&listed(), region)?;
+    let elem = element_width(&prepared.datatype)?;
+    let fill = match prepared.fill_default.as_deref() {
+        // Through the decode a read makes, which keeps the element readers
+        // to one caller each: at `opt-level = "z"`, the wasm build's, a
+        // second caller keeps them out of the per-element loop (#2433).
+        Some(bytes) if bytes.len() == elem => decode_raw(&prepared.datatype, bytes, elem, 1, &[])
+            .ok()
+            .and_then(|values| values.first().copied().flatten()),
+        _ => prepared.datatype.nc_type.default_fill(),
+    };
+    let fills = missing_sentinels(source, object_header_address, probe)?;
+    let fill = fill.filter(|v| !fills.contains(v));
+    // The part of the region the dataset holds starts where the region does,
+    // or is empty.
+    let inner: Vec<Range<u64>> = region
+        .iter()
+        .zip(own)
+        .map(|(r, &n)| r.start.min(n)..r.end.min(n))
+        .collect();
+    let mut out = vec![fill; total];
+    if inner.iter().all(|r| r.start < r.end) {
+        let values = read_prepared(source, object_header_address, probe, prepared, Some(&inner))?;
+        let lens: Vec<u64> = region.iter().map(|r| r.end - r.start).collect();
+        let at: Vec<Range<u64>> = inner.iter().map(|r| 0..r.end - r.start).collect();
+        let mut values = values.into_iter();
+        for (offset, len) in crate::region::runs(&lens, &at)? {
+            // Each run lies inside the region, whose count `out` holds.
+            let run = usize::try_from(offset)
+                .ok()
+                .zip(usize::try_from(len).ok())
+                .and_then(|(offset, len)| out.get_mut(offset..offset.checked_add(len)?))
+                .ok_or_else(|| FieldglassError::Parse("a region run overran the region".into()))?;
+            for (slot, value) in run.iter_mut().zip(values.by_ref()) {
+                *slot = value;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The refusal a read of the dataset whose object header is `header` would
@@ -495,6 +565,18 @@ fn read_dataset<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     region: Option<&[Range<u64>]>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
+    let prepared = prepare(source, object_header_address, probe)?;
+    read_prepared(source, object_header_address, probe, prepared, region)
+}
+
+/// [`read_dataset`], from the messages [`prepare`] decoded.
+fn read_prepared<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    prepared: Prepared,
+    region: Option<&[Range<u64>]>,
+) -> Result<Vec<Option<f64>>, FieldglassError> {
     let Prepared {
         _header,
         dataspace,
@@ -502,7 +584,7 @@ fn read_dataset<S: ByteSource + ?Sized>(
         data_layout,
         pipeline,
         fill_default,
-    } = prepare(source, object_header_address, probe)?;
+    } = prepared;
 
     // `_FillValue` and CF `missing_value` *attributes* drive masking, matching
     // classic / libnetcdf.
@@ -529,6 +611,18 @@ fn read_dataset<S: ByteSource + ?Sized>(
         probe,
     )?;
 
+    decode_raw(&datatype, &raw, elem, total, &fills)
+}
+
+/// Decode `total` elements of `elem` bytes of `datatype` from `raw`, masking
+/// any that equal one of `fills`.
+fn decode_raw(
+    datatype: &Datatype,
+    raw: &[u8],
+    elem: usize,
+    total: usize,
+    fills: &[f64],
+) -> Result<Vec<Option<f64>>, FieldglassError> {
     // Walk `raw` by the element width rather than indexing `off..off + elem`:
     // the stride and the bound are then the same value, so an assembly that
     // returned fewer bytes than `total * elem` is caught by the length check
@@ -537,11 +631,9 @@ fn read_dataset<S: ByteSource + ?Sized>(
     // Whether the type is packed is decided once here, not per element: each
     // branch gets its own copy of the loop with its reader inlined (#795).
     if datatype.is_packed() {
-        decode_elements(&raw, elem, total, &fills, |c| datatype.read_packed_f64(c))
+        decode_elements(raw, elem, total, fills, |c| datatype.read_packed_f64(c))
     } else {
-        decode_elements(&raw, elem, total, &fills, |c| {
-            datatype.read_full_width_f64(c)
-        })
+        decode_elements(raw, elem, total, fills, |c| datatype.read_full_width_f64(c))
     }
 }
 

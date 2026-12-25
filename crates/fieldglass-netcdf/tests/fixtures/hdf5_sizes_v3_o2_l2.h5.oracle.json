@@ -1,0 +1,37 @@
+{
+  "source": "h5py 3.16.0 (libhdf5 2.0.0), libver=(latest, latest), set_sizes(2, 2)",
+  "note": "version-3 superblock whose sizes are not 8, so its checksum is not at byte 44 (#2462)",
+  "superblock_version": 3,
+  "size_of_offsets": 2,
+  "size_of_lengths": 2,
+  "superblock_checksum_at": 20,
+  "datasets": {
+    "g/inner": {
+      "shape": [
+        2,
+        2
+      ],
+      "values": [
+        -1.0,
+        0.0,
+        1.0,
+        2.0
+      ]
+    },
+    "v": {
+      "shape": [
+        2,
+        3
+      ],
+      "values": [
+        0.0,
+        0.5,
+        1.0,
+        1.5,
+        2.0,
+        2.5
+      ]
+    }
+  },
+  "v_units": "K"
+}

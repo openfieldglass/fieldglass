@@ -532,17 +532,8 @@ fn element_type(ifd: &Ifd) -> ElementType {
         Some(SampleType::F32) => ElementType::Float(32),
         Some(SampleType::F64) => ElementType::Float(64),
         Some(SampleType::F16) => ElementType::Float(16),
-        None => ElementType::Other(dtype(ifd)),
+        None => ElementType::Other(ifd.sample_words()),
     }
-}
-
-/// The samples' bits and format, spelled for a type the model doesn't name.
-fn dtype(ifd: &Ifd) -> String {
-    format!(
-        "bits {:?}, sample format {:?}",
-        ifd.bits_per_sample(),
-        ifd.sample_format()
-    )
 }
 
 /// The strips or tiles as the array's chunks: one band of them for a planar
@@ -773,12 +764,16 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
                     .map(|refusal| (ifd, refusal))
                     .or_else(mask)?;
                 // Imagery first: an image is refused as one whatever its
-                // samples are, before they are read.
+                // samples are, before they are read. Then the samples' type,
+                // unless the refusal is of damage (a sample format no TIFF
+                // defines, an empty BitsPerSample), which is no type.
                 let cause = if let Some(kind) = crate::decode::refused_as_imagery(refused, &refusal)
                 {
                     LeftOutCause::imagery(kind)
-                } else if ifd.sample_type().is_none() {
-                    LeftOutCause::unsupported_dtype(dtype(ifd))
+                } else if ifd.sample_type().is_none()
+                    && !matches!(refusal.kind(), FieldglassError::Parse(_))
+                {
+                    LeftOutCause::unsupported_dtype(ifd.sample_words())
                 } else if let Some(codec) = crate::decode::refused_compression(refused, &refusal) {
                     LeftOutCause::unsupported_codec(codec)
                 } else if matches!(refusal.kind(), FieldglassError::Parse(_)) {

@@ -400,10 +400,34 @@ impl Plan {
         // format, so the IFD is damaged rather than one this crate leaves
         // alone. Damage is checked before any refusal of valid content, so a
         // palette image with a bad sample format reads as damaged (#1061).
-        if let Some(&format) = ifd.sample_format().iter().find(|f| !(1..=6).contains(*f)) {
+        //
+        // Each sample's value is read as libtiff reads it
+        // ([`Ifd::sample_type`]), so a value past the last sample is ignored.
+        // A tag with no values at all, or with fewer values than samples
+        // that differ, or a sample of no bits, says nothing about the pixels
+        // either.
+        let samples = usize::from(ifd.samples_per_pixel());
+        for (name, values) in [
+            ("BitsPerSample", ifd.bits_per_sample()),
+            ("SampleFormat", ifd.sample_format()),
+        ] {
+            if let Some(why) = crate::ifd::per_sample_fault(name, values, samples) {
+                return Err(malformed(why));
+            }
+        }
+        let mut bits = crate::ifd::per_sample(ifd.bits_per_sample(), samples)
+            .into_iter()
+            .flatten();
+        let mut formats = crate::ifd::per_sample(ifd.sample_format(), samples)
+            .into_iter()
+            .flatten();
+        if let Some(format) = formats.find(|f| !(1..=6).contains(f)) {
             return Err(malformed(format!(
                 "sample format {format} is none TIFF defines (1 to 4, and libtiff's 5 and 6)"
             )));
+        }
+        if bits.any(|b| b == 0) {
+            return Err(malformed("a sample has 0 bits".to_owned()));
         }
         // `PhotometricInterpretation`, the same way: a value no TIFF
         // specification or registered extension defines says nothing about
@@ -425,11 +449,9 @@ impl Plan {
         }
         let sample = ifd.sample_type().ok_or_else(|| {
             unsupported(format!(
-                "samples of {:?} bits with sample format {:?} are not decoded; this crate \
-                 decodes 8-, 16-, 32- and 64-bit integers and 16-, 32- and 64-bit floating point, \
-                 the same for every sample",
-                ifd.bits_per_sample(),
-                ifd.sample_format()
+                "{} are not decoded; this crate decodes 8-, 16-, 32- and 64-bit integers and \
+                 16-, 32- and 64-bit floating point, the same for every sample",
+                ifd.samples_named()
             ))
         })?;
         let codec = Codec::from_code(ifd.compression())
@@ -440,8 +462,9 @@ impl Plan {
             3 if matches!(sample, SampleType::F16 | SampleType::F32 | SampleType::F64) => {}
             3 => {
                 return Err(malformed(format!(
-                    "the floating-point predictor (3) is for floating-point samples, and \
-                     these are {sample:?}"
+                    "the floating-point predictor (3) is for floating-point samples, not \
+                     {} ones",
+                    sample.words()
                 )));
             }
             p => {

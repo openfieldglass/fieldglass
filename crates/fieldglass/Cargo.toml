@@ -294,7 +294,15 @@ name = "damaged_object_left_out"
 required-features = ["netcdf"]
 
 [[test]]
+name = "hdf5_superblock_damage"
+required-features = ["netcdf"]
+
+[[test]]
 name = "dataspace_rank_and_dimensions"
+required-features = ["netcdf"]
+
+[[test]]
+name = "unlimited_dimension_length"
 required-features = ["netcdf"]
 
 [[test]]

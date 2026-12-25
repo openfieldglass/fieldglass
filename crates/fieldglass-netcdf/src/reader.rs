@@ -82,15 +82,19 @@ impl NetcdfReader {
 impl<S: ByteSource> NetcdfReader<S> {
     /// Open a NetCDF file through a [`ByteSource`], reading only its header.
     ///
-    /// Errors only for files that are neither classic CDF nor HDF5, and for a
-    /// classic header that does not parse. An HDF5 file succeeds carrying only
-    /// its superblock probe, and resolves the rest of its metadata on demand
+    /// Errors for files that are neither classic CDF nor HDF5, for a classic
+    /// header that does not parse, and for an HDF5 superblock that is
+    /// truncated, damaged (a version-2 or -3 checksum that does not match, a
+    /// size of offsets or lengths HDF5 does not use, a zero Group Leaf Node K
+    /// or Group Internal Node K in a version-0 or -1 superblock) or in a form
+    /// this build does not read. An HDF5 file succeeds carrying only its
+    /// superblock probe, and resolves the rest of its metadata on demand
     /// through [`Self::hdf5_metadata`] or [`Self::view`].
     ///
     /// What it reads (#950): the four-byte magic and then the classic header,
     /// in windows that grow as the header turns out to be long, or the few
     /// fixed offsets an HDF5 signature may sit at and the superblock's first
-    /// sixteen bytes. No variable's data is read.
+    /// 48 bytes. No variable's data is read.
     ///
     /// # Give the source an identity
     ///
@@ -186,6 +190,13 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// that is too large to read whole drawable. Every value equals the one
     /// [`Self::decode_variable_raw`] holds at the same position.
     ///
+    /// The variable's shape is [`Self::variable_shape`].
+    /// For a NetCDF-4 variable that is the dataset's own extent, and the
+    /// listing can make the variable longer: an unlimited dimension is as
+    /// long as the longest variable on it (#2433).
+    /// [`NetcdfArrays`](crate::NetcdfArrays) reads the listed shape,
+    /// through its `ArraySource::read_region`.
+    ///
     /// # Errors
     ///
     /// A region of the wrong rank or past the variable's shape, one of more
@@ -204,6 +215,32 @@ impl<S: ByteSource> NetcdfReader<S> {
                 let file = probe.addressed(&self.source);
                 let addr = hdf5_dataset_address(&file, probe, var_index)?;
                 hdf5::values::read_dataset_region(&file, addr, probe, region)
+            }
+        }
+    }
+
+    /// [`Self::decode_region_raw`] over the shape the view lists the variable
+    /// with, `listed` (#2433). A NetCDF-4 variable on an unlimited dimension
+    /// is listed as long as the longest variable on it, which may be longer
+    /// than its own dataset, and reads past the dataset as netCDF-C reads
+    /// it: as its fill value, masked by its `_FillValue` and
+    /// `missing_value`. A classic variable's shape is the one listed, so it
+    /// reads as [`Self::decode_region_raw`] reads it.
+    ///
+    /// `listed` is asked for only by a NetCDF-4 read past the dataset's own
+    /// extent, so a read inside it allocates nothing more.
+    pub(crate) fn decode_region_listed(
+        &self,
+        var_index: usize,
+        listed: impl FnOnce() -> Vec<u64>,
+        region: &[std::ops::Range<u64>],
+    ) -> Result<Vec<Option<f64>>, FieldglassError> {
+        match &self.backing {
+            NetcdfBacking::Classic(_) => self.decode_region_raw(var_index, region),
+            NetcdfBacking::Hdf5(probe) => {
+                let file = probe.addressed(&self.source);
+                let addr = hdf5_dataset_address(&file, probe, var_index)?;
+                hdf5::values::read_dataset_region_listed(&file, addr, probe, listed, region)
             }
         }
     }
@@ -262,6 +299,12 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// Runtime shape of a variable in declared (C) order. For classic backings
     /// the record dimension resolves to `numrecs`; for HDF5 it is the dataset's
     /// current dataspace dimensions (empty for a scalar).
+    ///
+    /// For a NetCDF-4 variable this is the dataset's own extent, which can be
+    /// shorter than the shape the listing gives it: an unlimited dimension is
+    /// as long as the longest variable on it (#2433).
+    /// [`NetcdfArrays`](crate::NetcdfArrays) reads the listed shape, through
+    /// its `ArraySource::read_region`.
     pub fn variable_shape(&self, var_index: usize) -> Result<Vec<u64>, FieldglassError> {
         match &self.backing {
             NetcdfBacking::Classic(header) => classic::variable_shape(header, var_index),
@@ -373,6 +416,13 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// that metadata. A read fetches this plan less any chunk the file's memo
     /// still holds decompressed from an earlier read.
     ///
+    /// The whole variable is [`Self::variable_shape`].
+    /// For a NetCDF-4 variable that is the dataset's own extent, and the
+    /// listing can make the variable longer: an unlimited dimension is as
+    /// long as the longest variable on it (#2433).
+    /// [`NetcdfArrays`](crate::NetcdfArrays) reads the listed shape,
+    /// through its `ArraySource::read_region`.
+    ///
     /// # Errors
     ///
     /// Where the read refuses before it fetches: an index past the variable
@@ -395,6 +445,13 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// the distinct stored chunks the region overlaps. What a host reading a
     /// slice over a transport fetches, so it can fetch it first, or say what
     /// the slice will cost.
+    ///
+    /// The region is checked against [`Self::variable_shape`].
+    /// For a NetCDF-4 variable that is the dataset's own extent, and the
+    /// listing can make the variable longer: an unlimited dimension is as
+    /// long as the longest variable on it (#2433).
+    /// [`NetcdfArrays`](crate::NetcdfArrays) reads the listed shape,
+    /// through its `ArraySource::read_region`.
     ///
     /// # Errors
     ///
@@ -524,6 +581,13 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// Reads the plane alone through [`Self::decode_region_raw`] (#939), so it
     /// costs one plane whatever the variable's size, and a caller pulling many
     /// planes out of one variable needs no decode of its own to hold.
+    ///
+    /// The plane is cut from [`Self::variable_shape`].
+    /// For a NetCDF-4 variable that is the dataset's own extent, and the
+    /// listing can make the variable longer: an unlimited dimension is as
+    /// long as the longest variable on it (#2433).
+    /// [`NetcdfArrays`](crate::NetcdfArrays) reads the listed shape,
+    /// through its `ArraySource::read_region`.
     ///
     /// Takes the [`VarView`] rather than a bare index because the CF attributes
     /// live on it: passing it in is what keeps this from re-resolving the view
