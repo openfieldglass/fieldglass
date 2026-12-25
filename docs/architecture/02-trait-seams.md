@@ -32,7 +32,9 @@ The implementers today are the byte buffers the readers already hold (`[u8]`
 and `Vec<u8>`), which is what makes the migration incremental: passing a
 `Vec<u8>` where a `ByteSource` is wanted already works. `Box`, `Arc` and `&`
 forward to the source they hold, and core's `testing` module wraps sources for
-tests. One more is NetCDF's `Addressed`, described below. HTTP range (#247)
+tests. NetCDF has two of its own: `Addressed`, described below, and
+`Watched`, which notes a failed read so that findings from a walk that hit
+one are not kept (#2477). HTTP range (#247)
 would add another. A store of named objects goes through a sibling trait,
 `ObjectSource` (#680), so a remote Zarr store on S3 (#252, still open) will be
 a host filling that trait rather than `ByteSource`.
@@ -286,6 +288,7 @@ classDiagram
 
     ByteSource <|.. Vec
     ByteSource <|.. Addressed
+    ByteSource <|.. Watched
     ByteSource <|.. FileSource
     ObjectSource <|.. MemoryObjects
     ObjectSource <|.. PrefetchedObjects

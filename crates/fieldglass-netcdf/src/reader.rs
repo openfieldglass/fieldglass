@@ -9,9 +9,11 @@ use crate::hdf5::{self, Hdf5Probe};
 use crate::storage::{FetchPlan, VariableStorage};
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::CfUnpacking;
-use fieldglass_core::bytes::ByteSource;
+use fieldglass_core::bytes::{ByteRange, ByteSource, SourceIdentity};
 #[cfg(doc)]
 use fieldglass_core::cf::extract_plane;
+use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Which on-disk layout backs a NetCDF file.
 #[non_exhaustive]
@@ -538,6 +540,53 @@ impl<S: ByteSource> NetcdfReader<S> {
     }
 }
 
+/// A source that notes whether a read of it failed, for a walk that goes on
+/// past what it cannot read and must still know whether it saw the whole file
+/// (#2477). The failure is noted here, at the source, and not from the error
+/// the walk ends with: the fractal heap words a failed read of an object as
+/// damage.
+struct Watched<S> {
+    source: S,
+    failed: AtomicBool,
+}
+
+impl<S> Watched<S> {
+    /// Note a source that failed, as against a range the file should not have
+    /// named, which fails the same way on every read.
+    fn note<T>(&self, read: Result<T, FieldglassError>) -> Result<T, FieldglassError> {
+        if let Err(e) = &read
+            && matches!(
+                e.kind(),
+                FieldglassError::Io(_)
+                    | FieldglassError::ShortRead { .. }
+                    | FieldglassError::NotFetched { .. }
+                    | FieldglassError::Canceled
+            )
+        {
+            self.failed.store(true, Ordering::Relaxed);
+        }
+        read
+    }
+}
+
+impl<S: ByteSource> ByteSource for Watched<S> {
+    fn size(&self) -> u64 {
+        self.source.size()
+    }
+
+    fn identity(&self) -> Option<SourceIdentity> {
+        self.source.identity()
+    }
+
+    fn prefetch(&self, ranges: &[ByteRange]) -> Result<(), FieldglassError> {
+        self.note(self.source.prefetch(ranges))
+    }
+
+    fn read(&self, range: ByteRange) -> Result<Cow<'_, [u8]>, FieldglassError> {
+        self.note(self.source.read(range))
+    }
+}
+
 impl<S: ByteSource> NetcdfReader<S> {
     /// The findings of `vars`, a view of this file's variables: each
     /// floating-point datatype this reader read past a fault in (#2413),
@@ -549,17 +598,26 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// Made from the messages the listing read: the walk of the datasets and
     /// each object header come from the probe's memo, and are read again only
     /// for a source that gives no identity; the groups are walked again.
-    /// [`NetcdfArrays`](crate::NetcdfArrays) asks once and keeps the answer. An object whose header or
-    /// attributes cannot be read again here was read when the view was
-    /// built, and gives no finding.
-    pub(crate) fn float_findings(&self, vars: &[VarView]) -> Vec<fieldglass_core::Finding> {
+    /// An object whose header or attributes cannot be read again here was
+    /// read when the view was built, and gives no finding.
+    ///
+    /// Beside them, whether the walk is complete: `false` when a read of the
+    /// source failed during it, so the list may be short or empty and the
+    /// next walk may give more. An object skipped for what the file holds
+    /// does not count, since every walk skips it.
+    /// [`NetcdfArrays`](crate::NetcdfArrays) keeps a complete answer only.
+    pub(crate) fn float_findings(&self, vars: &[VarView]) -> (Vec<fieldglass_core::Finding>, bool) {
         use crate::rules::{Owner, Repair};
         let NetcdfBacking::Hdf5(probe) = &self.backing else {
-            return Vec::new();
+            return (Vec::new(), true);
         };
-        let file = probe.addressed(&self.source);
+        let file = Watched {
+            source: probe.addressed(&self.source),
+            failed: AtomicBool::new(false),
+        };
+        let complete = || !file.failed.load(Ordering::Relaxed);
         let Ok(children) = hdf5::group::all_children(&file, probe) else {
-            return Vec::new();
+            return (Vec::new(), complete());
         };
         let datasets: Vec<u64> = children
             .iter()
@@ -607,11 +665,12 @@ impl<S: ByteSource> NetcdfReader<S> {
                 on_object(address, &Owner::Group(path), &mut repairs);
             }
         }
-        fieldglass_core::listed(
+        let findings = fieldglass_core::listed(
             &repairs,
             |r| (r.rule(), fieldglass_core::ReaderAction::Repaired),
             Repair::finding,
-        )
+        );
+        (findings, complete())
     }
 }
 
