@@ -692,9 +692,8 @@ impl<S: ByteSource> NetcdfReader<S> {
         let Ok(children) = hdf5::group::all_children(&file, probe) else {
             return (Vec::new(), complete());
         };
-        // Indexed by `decode_index`, so an object whose header could not be
-        // read keeps its slot (#2488). It gives no finding: the listing
-        // leaves it out, so no variable in `vars` has its index.
+        // Indexed by `decode_index`, so an object the listing could not read
+        // keeps its slot (#2488).
         let datasets: Vec<u64> = children
             .dataset_slots()
             .map(|c| c.object_header_address)
@@ -720,6 +719,13 @@ impl<S: ByteSource> NetcdfReader<S> {
             let Some(&address) = datasets.get(var.decode_index) else {
                 continue;
             };
+            // The listing leaves such an object out, so its own view names no
+            // variable there; a view built by hand may. It is no variable
+            // read, and may be a group whose header reads, whose attributes
+            // are no variable's.
+            if children.unreadable(address).is_some() {
+                continue;
+            }
             let owner = Owner::Variable(var.name().to_string());
             if let Ok(header) = probe.header(&file, address)
                 && let Some(Ok(body)) = hdf5::shared::find(

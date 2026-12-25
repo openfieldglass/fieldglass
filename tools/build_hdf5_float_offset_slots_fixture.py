@@ -19,8 +19,9 @@ depth-first, name-sorted order the reader lists objects in, they are:
     ``scale_factor`` (3).
 
 The script prints each object's header address, which the test patches, and
-h5py's reading of the file and of each patched copy, the oracle the tests
-hold Fieldglass to.
+the address of group ``b``'s B-tree, whose signature the test damages so that
+``b``'s header reads and its links do not. It prints h5py's reading of the
+file and of each patched copy, the oracle the tests hold Fieldglass to.
 
 Run from the repo root (needs ``h5py``), under a memory cap:
 
@@ -30,6 +31,7 @@ Run from the repo root (needs ``h5py``), under a memory cap:
 from __future__ import annotations
 
 import io
+import struct
 from pathlib import Path
 
 import h5py
@@ -68,6 +70,31 @@ def build() -> bytes:
     return bytes(data)
 
 
+def symbol_table_btree(data: bytes, header: int) -> int:
+    """The B-tree address in the Symbol Table message of the version-1 group
+    header at ``header``, following continuation messages."""
+
+    def walk(at: int, end: int) -> int | None:
+        while at < end:
+            kind, size = struct.unpack_from("<HH", data, at)
+            body = at + 8
+            if kind == 0x10:  # continuation
+                offset, length = struct.unpack_from("<QQ", data, body)
+                found = walk(offset, offset + length)
+                if found is not None:
+                    return found
+            if kind == 0x11:  # symbol table
+                return struct.unpack_from("<Q", data, body)[0]
+            at = body + size
+        return None
+
+    assert data[header] == 1, "a version-1 header"
+    size = struct.unpack_from("<I", data, header + 8)[0]
+    found = walk(header + 16, header + 16 + size)
+    assert found is not None, "a symbol table"
+    return found
+
+
 def describe(data: bytes) -> None:
     with h5py.File(io.BytesIO(data), "r") as f:
         for name in OBJECTS:
@@ -99,6 +126,12 @@ def main() -> None:
         patched[addr] = 9
         print(f"{name}'s header version set to 9 (byte {addr}):")
         describe(bytes(patched))
+    btree = symbol_table_btree(data, addresses["b"])
+    assert data[btree : btree + 4] == b"TREE", f"b's B-tree at {btree}"
+    patched = bytearray(data)
+    patched[btree] = ord("X")
+    print(f"b's links damaged: its B-tree signature set to XREE (byte {btree}):")
+    describe(bytes(patched))
 
 
 if __name__ == "__main__":

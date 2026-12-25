@@ -2347,7 +2347,13 @@ version byte at each address in turn to 9, which no edition defines. h5py
 with "bad object header version number", and reads every other object as
 written. Fieldglass leaves the same object out (for `b`, with nothing in it
 listed) and keeps it a slot in the dataset list, and every other variable
-keeps exactly its own findings.
+keeps exactly its own findings. The test also sets the first byte of `b`'s
+B-tree signature (byte 1488, which the script prints) to `X`, so `b`'s
+header reads and its links do not. h5py then opens `b` with its attribute
+and refuses `/b/e` with "wrong B-tree signature". Fieldglass leaves `b` out
+as a group whose links are damaged, with nothing in it listed, so `in_b`
+gives no finding either; that is the #2403 behavior for such a group. `b`
+keeps its slot, and `c` and `d` keep their own findings.
 
 `tests/hdf5_shared_blocks.rs` patches `hdf5_hard_linked_dense_attributes.h5`
 the same way for #2331: `v`'s datatype set to class 12, and its version-2

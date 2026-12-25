@@ -827,7 +827,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
 
     // Pass 3: classify each dataset. `datasets` is
     // in the same whole-file depth-first order `decode_variable_raw` indexes
-    // (`hdf5_dataset_address` walks the identical `list_all_children` filter), so
+    // (`hdf5_dataset_address` walks the same `Children::dataset_slots`), so
     // the enumerate position is the variable's decode index — recorded now because
     // it survives the by-name sort below, where the vector position no longer does.
     let mut variables = Vec::new();

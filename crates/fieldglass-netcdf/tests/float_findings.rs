@@ -255,6 +255,20 @@ const SLOT_HEADERS: [(&str, &str, usize); 6] = [
     ("d", "d", 3144),
 ];
 
+/// The address of group `b`'s B-tree in [`SLOTS`], which
+/// `tools/build_hdf5_float_offset_slots_fixture.py` prints.
+const B_BTREE: usize = 1488;
+
+/// [`SLOTS`] with `b`'s links damaged and its header intact: its B-tree's
+/// signature no longer reads `TREE`, so the listing leaves `b` out as a
+/// group whose links could not be read, and nothing in it is listed.
+fn b_links_damaged() -> &'static [u8] {
+    assert_eq!(&SLOTS[B_BTREE..B_BTREE + 4], b"TREE");
+    let mut patched = SLOTS.to_vec();
+    patched[B_BTREE] = b'X';
+    patched.leak()
+}
+
 /// `bytes` with the version of the version-1 object header at `at` set to 9,
 /// which no edition defines, so the object is left out as unreadable.
 fn unreadable_at(bytes: &[u8], at: usize) -> &'static [u8] {
@@ -368,5 +382,43 @@ fn an_object_left_out_takes_only_its_own_findings() {
                 "{name} left out, identified: {identified}"
             );
         }
+        // `b`'s header reads and its links do not: `b` keeps its slot, as
+        // `/b/e` is not listed, and `c` and `d` keep their own findings.
+        let patched = b_links_damaged();
+        assert_eq!(left_out(patched), ["b"]);
+        assert_eq!(
+            keys(&findings_kept(patched, identified)),
+            expected(Some("b")),
+            "b's links damaged, identified: {identified}"
+        );
     }
+}
+
+/// A view built by hand may name the slot of an object the listing left
+/// out. Here it is `b`, whose header reads and whose links do not: its
+/// attribute is a group's, and is not given as a variable's finding.
+#[test]
+fn a_hand_built_view_naming_a_slot_left_out_gets_no_finding_there() {
+    let patched = b_links_damaged();
+    let reader = NetcdfReader::from_bytes(patched.to_vec()).expect("it opens");
+    let mut view = reader.view().expect("it lists");
+    // The slots are `a`, `b`, `c` and `d`: `b` is slot 1.
+    let a = view
+        .vars
+        .iter()
+        .find(|v| v.name() == "a")
+        .expect("a is listed")
+        .clone();
+    assert_eq!(a.decode_index, 0);
+    let mut array = a.array.clone();
+    array.name = "x".to_string();
+    view.vars.push(fieldglass_netcdf::VarView::new(1, array));
+    let arrays = NetcdfArrays::new(&reader, &view);
+    let findings = arrays.findings();
+    assert!(
+        keys(&findings)
+            .iter()
+            .all(|(v, _)| v.as_deref() != Some("x")),
+        "{findings:#?}"
+    );
 }
