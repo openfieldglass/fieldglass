@@ -83,7 +83,9 @@ pub(crate) fn shape_in<S: ByteSource + ?Sized>(
     };
 
     let dataspace = dataspace::decode(&body(MSG_DATASPACE, "dataspace")?, probe.length_size)?;
-    let datatype = datatype::decode(&body(MSG_DATATYPE, "datatype")?)?;
+    // A float whose offset or precision is read past is listed, and its
+    // finding made when asked (`NetcdfReader::float_findings`, #2413).
+    let (datatype, _) = datatype::decode_repairing(&body(MSG_DATATYPE, "datatype")?)?;
     Ok(DatasetShape {
         dataspace,
         datatype,

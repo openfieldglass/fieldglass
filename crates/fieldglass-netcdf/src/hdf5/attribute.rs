@@ -1251,6 +1251,37 @@ pub(crate) fn raw_in_bodies(
     Ok(None)
 }
 
+/// The attributes among an object's message bodies, once
+/// [`message_bodies_in`] has read them, whose floating-point datatype
+/// [`datatype::decode_repairing`] reads past a fault (#2413): each by name,
+/// with its datatype as read and what was read past.
+///
+/// Only an attribute the listing reads: each one is parsed again, by
+/// [`parse_attribute_message`] through `heap`, and one it refuses (a
+/// damaged dataspace or value, a version it does not read) is left out
+/// here, as the listing leaves it out and names it in the object's note. A
+/// message that does not split, or whose type does not decode, is the
+/// listing's to name too.
+pub(crate) fn float_repairs_in<S: ByteSource + ?Sized>(
+    bodies: &[Vec<u8>],
+    heap: &mut HeapText<'_, S>,
+) -> Vec<(String, Datatype, datatype::FloatRepairs)> {
+    let length_size = heap.length_size;
+    bodies
+        .iter()
+        .filter_map(|body| {
+            let split = split_attribute_message(body).ok()?;
+            let (datatype, repairs) = datatype::decode_repairing(split.datatype_bytes).ok()?;
+            if repairs == datatype::FloatRepairs::default() {
+                return None;
+            }
+            heap.kept_only(|heap| parse_attribute_message(body, length_size, heap))
+                .ok()?;
+            Some((split.name, datatype, repairs))
+        })
+        .collect()
+}
+
 /// Collect the raw bodies of every Attribute message on an object header — both
 /// inline (messages in the header) and dense (Attribute Info → fractal heap +
 /// B-tree v2). The single source of attribute messages for both the human and
@@ -1762,8 +1793,13 @@ fn parse_attribute_message<S: ByteSource + ?Sized>(
     // dataspace is decoded, which allocates its dimensions.
     let (datatype, vlen_text) = match datatype::vlen_string_as_text(split.datatype_bytes) {
         Some(datatype) => (datatype, true),
+        // A float read past an offset, precision or bit 6 the message gets
+        // wrong is read as a dataset's is, and `float_repairs_in` names it
+        // for the findings (#2413).
         None => (
-            datatype::decode(split.datatype_bytes).map_err(NotRead::in_part(Part::Type))?,
+            datatype::decode_repairing(split.datatype_bytes)
+                .map_err(NotRead::in_part(Part::Type))?
+                .0,
             false,
         ),
     };

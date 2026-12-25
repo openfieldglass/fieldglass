@@ -503,6 +503,10 @@ fn statics() -> impl Iterator<Item = &'static fieldglass_core::Rule> {
     let grib2 = fieldglass_grib2::RULES;
     #[cfg(not(feature = "grib2"))]
     let grib2: &[&fieldglass_core::Rule] = &[];
+    #[cfg(feature = "netcdf")]
+    let netcdf = fieldglass_netcdf::RULES;
+    #[cfg(not(feature = "netcdf"))]
+    let netcdf: &[&fieldglass_core::Rule] = &[];
     #[cfg(feature = "zarr")]
     let zarr = fieldglass_zarr::RULES;
     #[cfg(not(feature = "zarr"))]
@@ -512,6 +516,7 @@ fn statics() -> impl Iterator<Item = &'static fieldglass_core::Rule> {
         .iter()
         .chain(geotiff)
         .chain(grib2)
+        .chain(netcdf)
         .chain(zarr)
         .copied()
 }
