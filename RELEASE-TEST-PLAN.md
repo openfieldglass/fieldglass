@@ -3518,8 +3518,10 @@ it.
   `Session`, over CDF-1 and CDF-2, and
   `crates/fieldglass-netcdf/tests/classic_begin_in_fixed_data.rs`, through
   the whole decode and the fetch plans, assert the location and message for
-  a record variable inside the fixed data and a fixed variable among the
-  records, and that the other variables read and are not blamed.
+  a record variable inside the fixed data or its padding, a fixed variable
+  among the records, and a record variable past its record, and that the
+  other variables read and are not blamed, including when two wrong record
+  `begin`s outnumber the fixed variable they overlap.
 
 - **#2377, a classic NetCDF open makes no more allocations than before
   #2286.** Nothing to see by eye. The perf gate counts the allocations of

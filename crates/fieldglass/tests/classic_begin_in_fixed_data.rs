@@ -313,12 +313,70 @@ fn a_fixed_variable_among_the_records_is_at_its_begin_field() {
         f.set_begin("w", records + 16);
         let session = Session::open(f.bytes.clone()).expect("opens");
         let detail = format!(
-            "its 16 bytes of data at offset {} (its begin) run past offset {records}, where the \
-             records start",
+            "its data at offset {} (its begin) lies among the records, which start at offset \
+             {records}",
             records + 16
         );
         refused_at_begin(&session, &f, "w", None, &detail);
         the_others_read(&session, &f, &["w"], &why);
+
+        // Its data may end exactly at the end of the file, and it is still
+        // in the file.
+        let mut f = file(version, 2, &["v", "w"], &["a", "b"]);
+        let size = f.bytes.len() as u64;
+        f.set_begin("w", size - 16);
+        let session = Session::open(f.bytes.clone()).expect("opens");
+        let detail = format!(
+            "its data at offset {} (its begin) lies among the records, which start at offset \
+             {records}",
+            size - 16
+        );
+        refused_at_begin(&session, &f, "w", None, &detail);
+        the_others_read(&session, &f, &["w"], &why);
+    }
+}
+
+/// The review's probe: two record variables, `a` and `b`, with wrong
+/// `begin`s inside the fixed `v`'s data, and `c` where it should be. Taking
+/// the records to start at `a` would leave `c`'s slab outside its record,
+/// so `a` and `b` are the ones out of place, not `v`: `v` and `c` read.
+#[test]
+fn record_variables_in_the_fixed_data_do_not_outvote_it() {
+    for version in [1, 2] {
+        let why = format!("CDF-{version}");
+        let mut f = file(version, 2, &["v"], &["a", "b", "c"]);
+        f.set_begin("a", f.header);
+        f.set_begin("b", f.header + 8);
+        let session = Session::open(f.bytes.clone()).expect("opens");
+        for (name, begin) in [("a", f.header), ("b", f.header + 8)] {
+            let detail = format!(
+                "its records at offset {begin} (its begin) would start before the end of the \
+                 fixed variables' data, at offset {}",
+                f.header + 16
+            );
+            refused_at_begin(&session, &f, name, Some(0), &detail);
+        }
+        the_others_read(&session, &f, &["a", "b"], &why);
+    }
+}
+
+/// A record variable whose `begin` is past its record, and inside the file,
+/// is refused at its `begin`, rather than reading the next record's bytes.
+#[test]
+fn a_record_variable_past_its_record_is_at_its_begin_field() {
+    for version in [1, 2] {
+        let why = format!("CDF-{version}");
+        let mut f = file(version, 2, &["v"], &["a", "b"]);
+        let records = f.begin("a");
+        f.set_begin("b", records + 32);
+        let session = Session::open(f.bytes.clone()).expect("opens");
+        let detail = format!(
+            "its 16 bytes per record at offset {} (its begin) run past the end of the 32-byte \
+             record that starts at offset {records}",
+            records + 32
+        );
+        refused_at_begin(&session, &f, "b", Some(0), &detail);
+        the_others_read(&session, &f, &["b"], &why);
     }
 }
 
@@ -345,22 +403,32 @@ fn a_fixed_and_a_record_variable_at_one_begin_refuse_the_record_variable() {
 
 /// A fixed variable whose data runs past the end of the file says nothing
 /// about where the records start: it is refused for that, and the record
-/// variables, all below its `begin`, read.
+/// variables, all below its `begin`, read, as written and as STREAMING,
+/// whose count is still the 2 records held.
 #[test]
 fn a_fixed_variable_past_the_end_does_not_move_the_records() {
     for version in [1, 2] {
         let why = format!("CDF-{version}");
-        let mut f = file(version, 2, &["v"], &["r"]);
-        let size = f.bytes.len() as u64;
-        f.set_begin("v", size - 8);
-        let session = Session::open(f.bytes.clone()).expect("opens");
-        let detail = format!(
-            "its 16 bytes of data at offset {} (its begin) run past the end of the {size}-byte \
-             file",
-            size - 8
-        );
-        refused_at_begin(&session, &f, "v", None, &detail);
-        the_others_read(&session, &f, &["v"], &why);
+        for numrecs in [2, STREAMING] {
+            let why = format!("{why}, numrecs {numrecs:#x}");
+            let mut f = file(version, numrecs, &["v"], &["r"]);
+            let size = f.bytes.len() as u64;
+            f.set_begin("v", size - 8);
+            let session = Session::open(f.bytes.clone()).expect("opens");
+            let t = session
+                .dimensions()
+                .into_iter()
+                .find(|d| d.name == "t")
+                .expect("t is listed");
+            assert_eq!(t.length, 2, "{why}");
+            let detail = format!(
+                "its 16 bytes of data at offset {} (its begin) run past the end of the \
+                 {size}-byte file",
+                size - 8
+            );
+            refused_at_begin(&session, &f, "v", None, &detail);
+            the_others_read(&session, &f, &["v"], &why);
+        }
     }
 }
 

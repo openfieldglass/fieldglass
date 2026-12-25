@@ -158,8 +158,7 @@ fn a_fixed_variable_among_the_records_is_at_its_begin_field() {
     assert_eq!(place(&err), (Some("v"), Some(begins[0])), "{err}");
     assert!(
         err.to_string().contains(&format!(
-            "its 16 bytes of data at offset {} (its begin) run past offset {}, where the \
-             records start",
+            "its data at offset {} (its begin) lies among the records, which start at offset {}",
             header + 32,
             header + 16
         )),
@@ -174,4 +173,188 @@ fn a_fixed_variable_among_the_records_is_at_its_begin_field() {
     assert_eq!(values(&reader, 1), [2.0, 3.0, 7.0, 8.0]);
     assert_eq!(values(&reader, 2), [4.0, 5.0, 9.0, 10.0]);
     assert_eq!(values(&reader, 3), [6.0, 11.0]);
+}
+
+/// A CDF-1 file with the dimensions `dims` (a length of 0 is the unlimited
+/// one), the variables `vars` (name, dimension ids, `nc_type`), `numrecs`
+/// 2, and `data` after the header. Every `begin` is 0. Returns the bytes,
+/// the header's length, and where each variable's `begin` field starts.
+fn build(
+    dims: &[(&str, u32)],
+    vars: &[(&str, &[u32], u32)],
+    data: &[u8],
+) -> (Vec<u8>, u32, Vec<u64>) {
+    fn name(b: &mut Vec<u8>, name: &str) {
+        u32_at(b, u32::try_from(name.len()).expect("short"));
+        b.extend_from_slice(name.as_bytes());
+        while !b.len().is_multiple_of(4) {
+            b.push(0);
+        }
+    }
+    let mut b = b"CDF\x01".to_vec();
+    u32_at(&mut b, 2);
+    u32_at(&mut b, 0x0A);
+    u32_at(&mut b, u32::try_from(dims.len()).expect("few"));
+    for &(n, len) in dims {
+        name(&mut b, n);
+        u32_at(&mut b, len);
+    }
+    for v in [0, 0, 0x0B, u32::try_from(vars.len()).expect("few")] {
+        u32_at(&mut b, v); // global attributes ABSENT, NC_VARIABLE, the count
+    }
+    let mut begins = Vec::new();
+    for &(n, ids, nc_type) in vars {
+        name(&mut b, n);
+        u32_at(&mut b, u32::try_from(ids.len()).expect("few"));
+        for &d in ids {
+            u32_at(&mut b, d);
+        }
+        for v in [0, 0, nc_type, 0] {
+            u32_at(&mut b, v); // attributes ABSENT; the type; vsize, not read
+        }
+        begins.push(u32_at(&mut b, 0));
+    }
+    let header = u32::try_from(b.len()).expect("small");
+    b.extend_from_slice(data);
+    (b, header, begins)
+}
+
+/// The fixed data ends where its padding to 4 bytes ends. A byte variable
+/// `v` of 3 bytes at the header's end is followed by a byte of padding, and
+/// a record variable whose `begin` is that byte is inside the fixed data:
+/// it is refused, and the records start at `r1`, which reads.
+#[test]
+fn the_fixed_data_ends_after_its_padding() {
+    let mut data = vec![1, 2, 3, 0];
+    for record in 0..2u8 {
+        for var in [10.0, 20.0] {
+            data.extend_from_slice(&(var + f64::from(record)).to_be_bytes());
+        }
+    }
+    let (mut bytes, header, begins) = build(
+        &[("t", 0), ("n", 3)],
+        &[("v", &[1], 1), ("r1", &[0], 6), ("r2", &[0], 6)],
+        &data,
+    );
+    for (&at, offset) in begins.iter().zip([0, 4, 12]) {
+        set(&mut bytes, at, header + offset);
+    }
+    let reader = NetcdfReader::from_bytes(bytes.clone()).expect("opens");
+    assert_eq!(values(&reader, 0), [1.0, 2.0, 3.0]);
+    assert_eq!(values(&reader, 1), [10.0, 11.0]);
+    assert_eq!(values(&reader, 2), [20.0, 21.0]);
+
+    set(&mut bytes, begins[2], header + 3);
+    let reader = NetcdfReader::from_bytes(bytes).expect("opens");
+    let err = reader
+        .decode_variable_raw(2)
+        .expect_err("r2 is in the fixed data's padding");
+    assert_eq!(place(&err), (Some("r2"), Some(begins[2])), "{err}");
+    assert!(
+        err.to_string().contains(&format!(
+            "its records at offset {} (its begin) would start before the end of the fixed \
+             variables' data, at offset {}",
+            header + 3,
+            header + 4
+        )),
+        "{err}"
+    );
+    assert_eq!(values(&reader, 0), [1.0, 2.0, 3.0]);
+    assert_eq!(values(&reader, 1), [10.0, 11.0]);
+}
+
+/// A 48-byte fixed variable `big` whose `begin` makes its data cover the
+/// first two record variables' `begin`s is refused, and the message says
+/// it runs into the records, which the three record variables say start
+/// where they are.
+#[test]
+fn a_fixed_variable_that_runs_into_the_records_is_at_its_begin_field() {
+    let mut data = Vec::new();
+    for i in 0..6 + 2 * 3 {
+        data.extend_from_slice(&f64::from(i).to_be_bytes());
+    }
+    let (mut bytes, header, begins) = build(
+        &[("t", 0), ("z", 6)],
+        &[
+            ("big", &[1], 6),
+            ("a", &[0], 6),
+            ("b", &[0], 6),
+            ("c", &[0], 6),
+        ],
+        &data,
+    );
+    for (&at, offset) in begins.iter().zip([0, 48, 56, 64]) {
+        set(&mut bytes, at, header + offset);
+    }
+    let reader = NetcdfReader::from_bytes(bytes.clone()).expect("opens");
+    assert_eq!(values(&reader, 0), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+
+    set(&mut bytes, begins[0], header + 16);
+    let reader = NetcdfReader::from_bytes(bytes).expect("opens");
+    let err = reader
+        .decode_variable_raw(0)
+        .expect_err("big runs into the records");
+    assert_eq!(place(&err), (Some("big"), Some(begins[0])), "{err}");
+    assert!(
+        err.to_string().contains(&format!(
+            "its 48 bytes of data at offset {} (its begin) run past offset {}, where the \
+             records start",
+            header + 16,
+            header + 48
+        )),
+        "{err}"
+    );
+    assert_eq!(values(&reader, 1), [6.0, 9.0]);
+    assert_eq!(values(&reader, 2), [7.0, 10.0]);
+    assert_eq!(values(&reader, 3), [8.0, 11.0]);
+}
+
+/// A scalar fixed `s` at the header's end, then `big`, then the records.
+/// With `big`'s `begin` past the end of the file, the fixed data in place
+/// ends after `s`. A record variable `a` whose `begin` is `big`'s old place
+/// would put `b` and `c` outside their record, so `a` is the one out of
+/// place, and as its `begin` is past the fixed data, the message says it
+/// starts before the records.
+#[test]
+fn a_record_variable_before_the_records_is_at_its_begin_field() {
+    let mut data = Vec::new();
+    for i in 0..1 + 6 + 2 * 3 {
+        data.extend_from_slice(&f64::from(i).to_be_bytes());
+    }
+    let (mut bytes, header, begins) = build(
+        &[("t", 0), ("z", 6)],
+        &[
+            ("s", &[], 6),
+            ("big", &[1], 6),
+            ("a", &[0], 6),
+            ("b", &[0], 6),
+            ("c", &[0], 6),
+        ],
+        &data,
+    );
+    for (&at, offset) in begins.iter().zip([0, 8, 56, 64, 72]) {
+        set(&mut bytes, at, header + offset);
+    }
+    let reader = NetcdfReader::from_bytes(bytes.clone()).expect("opens");
+    assert_eq!(values(&reader, 2), [7.0, 10.0]);
+
+    set(&mut bytes, begins[1], header + 1000);
+    set(&mut bytes, begins[2], header + 8);
+    let reader = NetcdfReader::from_bytes(bytes).expect("opens");
+    let err = reader
+        .decode_variable_raw(2)
+        .expect_err("a is before the records");
+    assert_eq!(place(&err), (Some("a"), Some(begins[2])), "{err}");
+    assert!(
+        err.to_string().contains(&format!(
+            "its records at offset {} (its begin) would start before the records, which \
+             start at offset {}",
+            header + 8,
+            header + 64
+        )),
+        "{err}"
+    );
+    assert_eq!(values(&reader, 0), [0.0]);
+    assert_eq!(values(&reader, 3), [8.0, 11.0]);
+    assert_eq!(values(&reader, 4), [9.0, 12.0]);
 }

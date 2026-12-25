@@ -524,26 +524,33 @@ fn begins_in_header(end: u64, var: &ClassicVariable) -> bool {
 /// the `begin`s (#2453).
 ///
 /// The format lays out every fixed variable's data after the header, and
-/// every record after all of it. Here `at` is the offset that splits them:
-/// a record variable whose `begin` is below it, or a fixed variable whose
-/// data runs past it, is out of place, and is refused when it is read.
+/// every record after all of it, each record variable's slab inside one
+/// record. Here `at` is the offset that splits them: a record variable whose
+/// `begin` is below it or whose slab does not fit in the record that starts
+/// at `records_start`, or a fixed variable whose data runs past it, is out
+/// of place, and is refused when it is read.
 struct DataSplit {
     /// No record starts below this offset.
     at: u64,
-    /// The end of the fixed data in place: the highest end at or below `at`.
+    /// The end of the fixed data in place, padded: the highest end at or
+    /// below `at`.
     fixed_end: Option<u64>,
-    /// The lowest `begin` of a record variable in place, at or above `at`.
+    /// The lowest `begin` of a record variable at or above `at`.
     records_start: Option<u64>,
+    /// `recsize`, when it can be computed and is not 0.
+    recsize: Option<u64>,
 }
 
-/// The bytes of a fixed variable's data, from its shape and type, as the
-/// decode computes them. `None` when a dimension is missing or the count
-/// overflows a `u64`, which the decode refuses for its own reasons.
-fn fixed_data_bytes(header: &ClassicHeader, var: &ClassicVariable) -> Option<u64> {
+/// The bytes of data that the dimensions `dim_ids` of `var` give, as the
+/// decode computes them: a fixed variable's whole data, or with the record
+/// dimension left out, one record's slab. `None` when a dimension is
+/// missing or the count overflows a `u64`, which the decode refuses for its
+/// own reasons.
+fn data_bytes(header: &ClassicHeader, var: &ClassicVariable, dim_ids: &[u32]) -> Option<u64> {
     let numrecs = header.numrecs.unwrap_or(0);
     let mut count = Some(1u64);
     let mut empty = false;
-    for &dim_id in &var.dim_ids {
+    for &dim_id in dim_ids {
         let dim = header.dimensions.get(dim_id as usize)?;
         let len = if dim.is_record { numrecs } else { dim.length };
         empty |= len == 0;
@@ -555,11 +562,18 @@ fn fixed_data_bytes(header: &ClassicHeader, var: &ClassicVariable) -> Option<u64
     layout::slab_bytes(count?, var.nc_type.element_size() as u64)
 }
 
-/// Where a fixed variable's data ends, when the split is judged from it: it
-/// has data, its `begin` is past the header that ends at `header_end`, and,
-/// with the file's size, all of its data is in the file. A fixed variable
-/// that fails that reads nothing or is refused by its own check, and its
-/// `begin` says nothing about where the records are.
+/// The bytes of one record of a record variable's data.
+fn record_slab_bytes(header: &ClassicHeader, var: &ClassicVariable) -> Option<u64> {
+    data_bytes(header, var, var.dim_ids.get(1..).unwrap_or_default())
+}
+
+/// Where a fixed variable's data ends, padded to 4 bytes as the format lays
+/// it out, when the split is judged from it: it has data, its `begin` is
+/// past the header that ends at `header_end`, and, with the file's size,
+/// all of its data is in the file (the padding after the last fixed
+/// variable need not be). A fixed variable that fails that reads nothing
+/// or is refused by its own check, and its `begin` says nothing about where
+/// the records are.
 fn fixed_data_end(
     header: &ClassicHeader,
     var: &ClassicVariable,
@@ -569,10 +583,61 @@ fn fixed_data_end(
     if is_record_variable(header, var) || begins_in_header(header_end, var) {
         return None;
     }
-    let len = fixed_data_bytes(header, var).filter(|&len| len > 0)?;
+    let len = data_bytes(header, var, &var.dim_ids).filter(|&len| len > 0)?;
     var.begin
         .checked_add(len)
-        .filter(|&end| file_size.is_none_or(|size| end <= size))
+        .filter(|&end| file_size.is_none_or(|size| end <= size))?
+        .checked_next_multiple_of(4)
+}
+
+/// A count of set positions, by prefix (a Fenwick tree).
+struct Counts(Vec<usize>);
+
+impl Counts {
+    fn add(&mut self, i: usize) {
+        let mut i = i + 1;
+        while let Some(slot) = self.0.get_mut(i - 1) {
+            *slot += 1;
+            i += i & i.wrapping_neg();
+        }
+    }
+
+    /// How many positions below `end` are set.
+    fn below(&self, end: usize) -> usize {
+        let (mut i, mut n) = (end, 0);
+        while i > 0 {
+            n += self.0[i - 1];
+            i &= i - 1;
+        }
+        n
+    }
+}
+
+/// For each `k`, how many of the record variables from the `k`th on
+/// (`records` is each one's `begin` and the end of its slab, sorted by
+/// `begin`) have a slab that does not fit in a record of `recsize` bytes
+/// starting at the `k`th `begin`. The record ends rise with `k`, so the
+/// slabs that end past one are added in order of their ends, from the last
+/// `k` down, and each count is a suffix of the tree: `O(n log n)`.
+fn misfits(records: &[(u64, u128)], recsize: u64) -> Vec<usize> {
+    let m = records.len();
+    let mut by_end: Vec<usize> = (0..m).collect();
+    by_end.sort_unstable_by_key(|&i| std::cmp::Reverse(records[i].1));
+    let mut set = Counts(vec![0; m]);
+    let mut next = by_end.iter().peekable();
+    let mut out = vec![0; m];
+    for k in (0..m).rev() {
+        let record_end = u128::from(records[k].0) + u128::from(recsize);
+        while let Some(&&i) = next.peek() {
+            if records[i].1 <= record_end {
+                break;
+            }
+            set.add(i);
+            next.next();
+        }
+        out[k] = set.below(m) - set.below(k);
+    }
+    out
 }
 
 /// Split the fixed data from the records (#2453), or `None` for a header
@@ -582,24 +647,34 @@ fn fixed_data_end(
 /// One wrong `begin` must not move the split so that the variables around
 /// it are blamed. So the split is the offset that leaves the fewest
 /// variables out of place: the fixed variables whose data ends past it,
-/// with the record variables whose `begin` is below it. On a tie it is the
-/// highest such offset, so a record variable whose `begin` lies in the
+/// the record variables whose `begin` is below it, and those whose slab
+/// does not fit in the record that starts at the lowest record `begin` at
+/// or above it. On a tie it is the offset that leaves the fewest fixed
+/// variables out of place, so a record variable whose `begin` lies in the
 /// fixed data is the one out of place, not the fixed variable whose data is
-/// there. Only the `begin`s of [`fixed_data_end`]'s fixed variables, and
-/// of record variables past the header, take part.
+/// there, and then the lowest, so the records start where the fixed data
+/// ends and a record variable past its record is the one out of place, not
+/// the one at the start of the records. Only the `begin`s of
+/// [`fixed_data_end`]'s fixed variables, and of record variables past the
+/// header, take part. When as many record variables are wrong as right,
+/// the count cannot tell them apart either, and the tie decides.
 ///
 /// The candidates are the header's end, every fixed end and every record
-/// `begin`, and each is counted with two binary searches, so a header of
-/// `n` variables costs `O(n log n)`.
+/// `begin`, and each is counted with binary searches and [`misfits`], so a
+/// header of `n` variables costs `O(n log n)`.
 fn data_split(header: &ClassicHeader, file_size: Option<u64>) -> Option<DataSplit> {
     let header_end = header_end(header)?;
-    let mut begins: Vec<u64> = header
+    let recsize = record_size(header).ok().filter(|&r| r > 0);
+    let mut records: Vec<(u64, u128)> = header
         .variables
         .iter()
         .filter(|v| is_record_variable(header, v) && !begins_in_header(header_end, v))
-        .map(|v| v.begin)
+        .map(|v| {
+            let len = record_slab_bytes(header, v).unwrap_or(0);
+            (v.begin, u128::from(v.begin) + u128::from(len))
+        })
         .collect();
-    if begins.is_empty() {
+    if records.is_empty() {
         return None;
     }
     let mut ends: Vec<u64> = header
@@ -607,34 +682,47 @@ fn data_split(header: &ClassicHeader, file_size: Option<u64>) -> Option<DataSpli
         .iter()
         .filter_map(|v| fixed_data_end(header, v, header_end, file_size))
         .collect();
-    begins.sort_unstable();
+    records.sort_unstable();
     ends.sort_unstable();
+    let misfit = recsize.map_or_else(|| vec![0; records.len()], |r| misfits(&records, r));
+    // The fixed variables, then the record variables, out of place.
     let out_of_place = |at: u64| {
-        ends.len() - ends.partition_point(|&e| e <= at) + begins.partition_point(|&b| b < at)
+        let k = records.partition_point(|&(b, _)| b < at);
+        (
+            ends.len() - ends.partition_point(|&e| e <= at),
+            k + misfit.get(k).copied().unwrap_or(0),
+        )
     };
     let at = std::iter::once(header_end)
         .chain(ends.iter().copied())
-        .chain(begins.iter().copied())
-        .min_by_key(|&at| (out_of_place(at), std::cmp::Reverse(at)))
+        .chain(records.iter().map(|&(b, _)| b))
+        .min_by_key(|&at| {
+            let (fixed, records) = out_of_place(at);
+            (fixed + records, fixed, at)
+        })
         .unwrap_or(header_end);
     let fixed_end = ends
         .partition_point(|&e| e <= at)
         .checked_sub(1)
         .map(|i| ends[i]);
-    let records_start = begins.get(begins.partition_point(|&b| b < at)).copied();
+    let records_start = records
+        .get(records.partition_point(|&(b, _)| b < at))
+        .map(|&(b, _)| b);
     Some(DataSplit {
         at,
         fixed_end,
         records_start,
+        recsize,
     })
 }
 
-/// Where the records start: the lowest `begin` of the record variables in
-/// place, past the header (#2447) and the fixed data (#2453), in a file of
-/// `file_size` bytes when that is known. A `begin` out of place is refused
-/// when its own variable is read, and is not where any record is. `None`
-/// when no record variable is in place. A header built rather than parsed
-/// knows no header end, and its records start at the lowest record `begin`.
+/// Where the records start: the lowest `begin` at or above the split
+/// between the fixed data and the records (#2453), so past the header
+/// (#2447), in a file of `file_size` bytes when that is known. A `begin`
+/// out of place is refused when its own variable is read, and is not where
+/// any record is. `None` when no record variable is in place. A header
+/// built rather than parsed knows no header end, and its records start at
+/// the lowest record `begin`.
 fn records_start(header: &ClassicHeader, file_size: Option<u64>) -> Option<u64> {
     if header_end(header).is_none() {
         return header
@@ -649,11 +737,11 @@ fn records_start(header: &ClassicHeader, file_size: Option<u64>) -> Option<u64> 
 
 /// Refuse a read of `var` whose `begin` is out of place, placed at its
 /// `begin` field as a `begin` past the end of the file is (#2443): one that
-/// lies inside the header (#2447), a record variable's that lies before the
-/// end of the fixed data, and a fixed variable's whose data runs into the
-/// records (#2453), split as [`data_split`] says. `file_size` is the file's
-/// size, when it is known. The variable is still listed, and every other
-/// variable still reads.
+/// lies inside the header (#2447); a record variable's that lies before the
+/// split, or whose slab does not fit in its record; and a fixed variable's
+/// whose data runs into the records (#2453), split as [`data_split`] says.
+/// `file_size` is the file's size, when it is known. The variable is still
+/// listed, and every other variable still reads.
 fn begin_in_place(
     header: &ClassicHeader,
     var: &ClassicVariable,
@@ -679,24 +767,53 @@ fn begin_in_place(
     let Some(split) = data_split(header, file_size) else {
         return Ok(());
     };
+    let records_start = split.records_start.unwrap_or(split.at);
     if is_record_variable(header, var) {
         if var.begin < split.at {
+            return match split.fixed_end.filter(|&e| e > var.begin) {
+                Some(fixed_end) => refuse(format!(
+                    "its records at offset {} (its begin) would start before the end of the \
+                     fixed variables' data, at offset {fixed_end}",
+                    var.begin
+                )),
+                None => refuse(format!(
+                    "its records at offset {} (its begin) would start before the records, \
+                     which start at offset {records_start}",
+                    var.begin
+                )),
+            };
+        }
+        if let (Some(recsize), Some(len)) = (split.recsize, record_slab_bytes(header, var))
+            && u128::from(var.begin) + u128::from(len)
+                > u128::from(records_start) + u128::from(recsize)
+        {
             return refuse(format!(
-                "its records at offset {} (its begin) would start before the end of the fixed \
-                 variables' data, at offset {}",
-                var.begin,
-                split.fixed_end.unwrap_or(split.at)
+                "its {} per record at offset {} (its begin) run past the end of the \
+                 {recsize}-byte record that starts at offset {records_start}",
+                counted(len, "byte"),
+                var.begin
             ));
         }
     } else if let Some(data_end) = fixed_data_end(header, var, end, file_size)
         && data_end > split.at
     {
-        return refuse(format!(
-            "its {} of data at offset {} (its begin) run past offset {}, where the records start",
-            counted(data_end - var.begin, "byte"),
-            var.begin,
-            split.records_start.unwrap_or(split.at)
-        ));
+        return if var.begin < records_start {
+            refuse(format!(
+                "its {} of data at offset {} (its begin) run past offset {records_start}, \
+                 where the records start",
+                counted(
+                    data_bytes(header, var, &var.dim_ids).unwrap_or_default(),
+                    "byte"
+                ),
+                var.begin
+            ))
+        } else {
+            refuse(format!(
+                "its data at offset {} (its begin) lies among the records, which start at \
+                 offset {records_start}",
+                var.begin
+            ))
+        };
     }
     Ok(())
 }
