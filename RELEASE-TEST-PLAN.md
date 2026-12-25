@@ -2515,6 +2515,14 @@ judges is that the editor offers every record.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2480, a Zarr folder with a link that loops back.** Links can't be
+  committed portably, so the tests in
+  `crates/fieldglass-napi/src/directory_store.rs` make their own, on Unix only:
+  `a_directory_link_that_loops_back_is_not_listed`,
+  `a_store_with_a_link_loop_lists_each_variable_once`,
+  `a_link_that_does_not_loop_is_followed` and
+  `a_directory_link_too_far_down_is_refused`.
+
 - **#2460, the words for a GeoTIFF chain ended by a bad next-IFD offset.**
   No committed sample has that fault, and the change is wording a test reads.
   `crates/fieldglass-geotiff/tests/left_out.rs` holds the left-out reason to
@@ -2802,6 +2810,10 @@ judges is that the editor offers every record.
   `an_attribute_float_read_past_its_offset_is_read_and_named` does the same
   for `hdf5_float_offset_attributes.h5`, whose `_FillValue`, `scale_factor`
   and group attributes carry the fault too.
+- **#2477, findings are not kept from a walk a read failed in.** No manual
+  check: a local file does not fail a read on demand.
+  `crates/fieldglass-netcdf/tests/float_findings.rs` fails each read of the
+  walk in turn and asks again.
 
 - **#2412, a NetCDF-4 variable whose dataspace disagrees with its dimensions
   is listed on its own extents, never dropped.** No sample has one; each case

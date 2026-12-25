@@ -63,8 +63,9 @@ pub struct NetcdfArrays<R = NetcdfReader, V = DatasetView, S = Vec<u8>> {
     /// names this presents. Empty unless [`Self::open`] or
     /// [`Self::with_unread`] filled it.
     unread: AttributesNotRead,
-    /// [`ArraySource::findings`], made on the first call and kept: they
-    /// walk every group's attributes again (#2413).
+    /// [`ArraySource::findings`], kept once a walk for them is complete:
+    /// it reads every group's attributes again (#2413). A walk a read of
+    /// the source failed in is not kept (#2477).
     findings: std::sync::OnceLock<Vec<fieldglass_core::Finding>>,
     /// `S` is named by `R`'s bound and nowhere in the fields, so it is held
     /// here; `fn() -> S` keeps it from asking anything of `S` itself.
@@ -228,12 +229,26 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a rule,
     /// the last counting the rest. Empty for a classic file and for a file
     /// whose types break neither rule; a variable left out of the view is
-    /// not read, and has none, nor do its attributes. Built on the first
-    /// call, from the messages the listing read, and kept for the next.
+    /// not read, and has none, nor do its attributes. Built when first
+    /// asked, from the messages the listing read, and kept for the next
+    /// call.
+    ///
+    /// A call during which the source fails a read
+    /// ([`Io`](FieldglassError::Io), [`ShortRead`](FieldglassError::ShortRead),
+    /// [`NotFetched`](FieldglassError::NotFetched) or
+    /// [`Canceled`](FieldglassError::Canceled)), or serves a short one (fewer
+    /// bytes than were asked for), answers what it could still find, which
+    /// may be nothing, and keeps none of it, so the next call reads again.
     fn findings(&self) -> Vec<fieldglass_core::Finding> {
-        self.findings
-            .get_or_init(|| self.reader().float_findings(&self.view().vars))
-            .clone()
+        if let Some(kept) = self.findings.get() {
+            return kept.clone();
+        }
+        let (findings, complete) = self.reader().float_findings(&self.view().vars);
+        if complete {
+            // Another thread may have kept its own walk meanwhile.
+            return self.findings.get_or_init(|| findings).clone();
+        }
+        findings
     }
 
     /// Reads the region alone: the bytes of its runs in a classic file, the
