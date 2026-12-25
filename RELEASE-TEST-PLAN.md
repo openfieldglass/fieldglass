@@ -2432,6 +2432,11 @@ reads only the first.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2460, the words for a GeoTIFF chain ended by a bad next-IFD offset.**
+  No committed sample has that fault, and the change is wording a test reads.
+  `crates/fieldglass-geotiff/tests/left_out.rs` holds the left-out reason to
+  the finding's message for every way a chain ends.
+
 - **#2197 and #2200, grid-relative arrows on a CF projected or WRF grid, and
   the frame of a pair that draws nothing.** No sample in this plan has an
   `x_wind`/`y_wind` pair on a projected grid, and the panel cannot ask for a
