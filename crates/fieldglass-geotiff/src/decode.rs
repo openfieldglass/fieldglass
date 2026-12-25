@@ -415,18 +415,14 @@ impl Plan {
                 return Err(malformed(why));
             }
         }
-        let mut bits = crate::ifd::per_sample(ifd.bits_per_sample(), samples)
-            .into_iter()
-            .flatten();
-        let mut formats = crate::ifd::per_sample(ifd.sample_format(), samples)
-            .into_iter()
-            .flatten();
-        if let Some(format) = formats.find(|f| !(1..=6).contains(f)) {
+        let bits = crate::ifd::per_sample(ifd.bits_per_sample(), samples).unwrap_or_default();
+        let formats = crate::ifd::per_sample(ifd.sample_format(), samples).unwrap_or_default();
+        if let Some(format) = formats.iter().find(|f| !(1..=6).contains(*f)) {
             return Err(malformed(format!(
                 "sample format {format} is none TIFF defines (1 to 4, and libtiff's 5 and 6)"
             )));
         }
-        if bits.any(|b| b == 0) {
+        if bits.contains(&0) {
             return Err(malformed("a sample has 0 bits".to_owned()));
         }
         // `PhotometricInterpretation`, the same way: a value no TIFF

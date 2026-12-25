@@ -733,13 +733,25 @@ impl Ifd {
     /// `TIFFReadDirEntryPersampleShort` at `tif_dirread.c:4596`): a tag of fewer values gives the
     /// missing samples its first value, and values past the last sample are
     /// ignored. [`sample_type`](Self::sample_type) reads them the same way.
+    ///
+    /// Only the samples a tag holds a value for are paired: every later one
+    /// takes both tags' first values, which are the first sample's pair, so
+    /// the cost is the values the file holds, not the samples it states
+    /// (#2507).
     fn sample_types(&self) -> Option<Vec<(u16, u16)>> {
         let samples = usize::from(self.samples_per_pixel);
         let bits = per_sample(&self.bits_per_sample, samples)?;
         let formats = per_sample(&self.sample_format, samples)?;
+        let (&first_bits, &first_format) = (bits.first()?, formats.first()?);
         let mut seen = std::collections::HashSet::new();
         Some(
-            bits.zip(formats)
+            (0..bits.len().max(formats.len()))
+                .map(|i| {
+                    (
+                        bits.get(i).copied().unwrap_or(first_bits),
+                        formats.get(i).copied().unwrap_or(first_format),
+                    )
+                })
                 .filter(|pair| seen.insert(*pair))
                 .collect(),
         )
@@ -773,15 +785,21 @@ impl Ifd {
     }
 }
 
-/// Values of a per-sample tag for each of `samples` samples, libtiff's way
-/// (see [`Ifd::sample_types`]), or `None` when the tag can't be read so
-/// ([`per_sample_fault`]).
-pub(crate) fn per_sample(values: &[u16], samples: usize) -> Option<impl Iterator<Item = u16> + '_> {
-    let &first = values.first()?;
+/// The values a per-sample tag gives its `samples` samples, libtiff's way
+/// (see [`Ifd::sample_types`]): its first `samples` values, one for each
+/// sample in order, where a sample past the last value takes the first.
+/// `None` when the tag can't be read so ([`per_sample_fault`]).
+///
+/// A slice of what the file holds rather than a value for every sample, so
+/// that a check over the samples costs the values the file holds, not the
+/// samples it states (#2507): each sample's value is in it, and each value in
+/// it is a sample's.
+pub(crate) fn per_sample(values: &[u16], samples: usize) -> Option<&[u16]> {
+    values.first()?;
     if short_and_differing(values, samples) {
         return None;
     }
-    Some((0..samples).map(move |i| values.get(i).copied().unwrap_or(first)))
+    Some(&values[..values.len().min(samples)])
 }
 
 /// Why the per-sample tag `name` can't be read as one value per sample:
@@ -879,7 +897,6 @@ impl SampleType {
 /// The one value every one of `samples` samples has, read as
 /// [`per_sample`] reads them, or `None` if they differ or there are none.
 fn uniform(values: &[u16], samples: usize) -> Option<u16> {
-    let mut each = per_sample(values, samples)?;
-    let first = each.next()?;
-    each.all(|v| v == first).then_some(first)
+    let (&first, rest) = per_sample(values, samples)?.split_first()?;
+    rest.iter().all(|&v| v == first).then_some(first)
 }
