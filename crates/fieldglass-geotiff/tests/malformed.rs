@@ -14,7 +14,7 @@ use fieldglass_core::array::ArraySource;
 use fieldglass_core::testing::CutOff;
 use fieldglass_geotiff::{
     Action, Block, ByteRange, ByteSource, FieldglassError, FieldglassErrorLocation, GeoTiffArrays,
-    Tiff, ValueLocation,
+    Problem, Tiff, ValueLocation,
 };
 
 fn refusal(bytes: &[u8]) -> String {
@@ -44,7 +44,7 @@ fn assert_refused(bytes: &[u8], fragment: &str) {
 
 fn valid(spec: Spec) -> Built {
     let built = build(spec, &[strip_image(spec, 4, 2, 8)]);
-    Tiff::read(&built.bytes).expect("the unbroken file reads");
+    read(&built.bytes);
     built
 }
 
@@ -52,7 +52,7 @@ fn valid(spec: Spec) -> Built {
 fn every_variant_of_the_unbroken_file_reads() {
     for spec in [CLASSIC_LE, CLASSIC_BE, BIG_LE, BIG_BE] {
         let built = valid(spec);
-        let tiff = Tiff::read(&built.bytes).unwrap();
+        let tiff = read(&built.bytes);
         let ifd = &tiff.ifds()[0];
         assert_eq!((ifd.width(), ifd.height()), (4, 2));
         assert_eq!(
@@ -209,7 +209,7 @@ fn tile_image(spec: Spec, tile_width: u64, tile_length: u64) -> Vec<E> {
 #[test]
 fn zero_size_tiles_are_refused() {
     let spec = BIG_LE;
-    Tiff::read(&build(spec, &[tile_image(spec, 16, 16)]).bytes).unwrap();
+    read(&build(spec, &[tile_image(spec, 16, 16)]).bytes);
     assert_refused(
         &build(spec, &[tile_image(spec, 0, 16)]).bytes,
         "tiles are 0 x 16",
@@ -262,7 +262,7 @@ fn planar_configuration_two_needs_a_grid_per_sample() {
     );
     entries[2] = e(273, LONG, &[8, 16, 24]);
     entries[3] = e(279, LONG, &[8, 8, 8]);
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let blocks = tiff.ifds()[0].blocks();
     assert_eq!((blocks.planes(), blocks.down(), blocks.len()), (3, 1, 3));
     assert_eq!(blocks.at(2, 0, 0), Some(Block::At(ByteRange::new(24, 8))));
@@ -365,7 +365,7 @@ fn an_unwritten_block_is_sparse() {
     entries.push(e(278, LONG, &[1]));
     entries[2] = e(273, LONG, &[0, 8, 12]);
     entries[3] = e(279, LONG, &[0, 4, 0]);
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let blocks: Vec<Block> = tiff.ifds()[0].blocks().iter().collect();
     assert_eq!(
         blocks,
@@ -383,7 +383,7 @@ fn extra_block_addresses_are_kept_and_ignored() {
     let mut entries = strip_image(spec, 4, 2, 8);
     entries[2] = e(273, LONG, &[8, 16]);
     entries[3] = e(279, LONG, &[8, 8]);
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let blocks = tiff.ifds()[0].blocks();
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks.offsets(), [8, 16]);
@@ -395,7 +395,7 @@ fn a_duplicate_tag_is_kept_and_the_first_wins() {
     let spec = CLASSIC_LE;
     let mut entries = strip_image(spec, 4, 2, 8);
     entries.push(e(256, LONG, &[99]));
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let ifd = &tiff.ifds()[0];
     assert_eq!(ifd.width(), 4);
     assert_eq!(ifd.entries().iter().filter(|e| e.tag() == 256).count(), 2);
@@ -406,7 +406,7 @@ fn an_unknown_field_type_is_kept_unsized_and_skipped() {
     let spec = BIG_BE;
     let mut entries = strip_image(spec, 4, 2, 8);
     entries.push(e(65000, 99, &[1, 2, 3]));
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let entry = tiff.ifds()[0].entry(65000).unwrap();
     assert_eq!(entry.location(), &ValueLocation::Unsized);
     assert_eq!(entry.count(), 3);
@@ -417,7 +417,7 @@ fn rows_per_strip_past_the_height_means_one_strip() {
     let spec = CLASSIC_LE;
     let mut entries = strip_image(spec, 4, 2, 8);
     entries.push(e(278, LONG, &[u64::from(u32::MAX)]));
-    let tiff = Tiff::read(&build(spec, &[entries]).bytes).unwrap();
+    let tiff = read(&build(spec, &[entries]).bytes);
     let blocks = tiff.ifds()[0].blocks();
     assert_eq!(
         blocks.layout(),
@@ -450,7 +450,7 @@ fn sharing_arrays(ifds: usize) -> Vec<u8> {
     let mut layout = vec![big];
     layout.extend(std::iter::repeat_n(small, ifds - 1));
     let mut built = build(spec, &layout);
-    let first = Tiff::read(&built.bytes).unwrap();
+    let first = read(&built.bytes);
     let array = |tag| match first.ifds()[0].entry(tag).unwrap().location() {
         ValueLocation::At(range) => range.start,
         other => panic!("{other:?}"),
@@ -471,7 +471,7 @@ fn ifds_that_share_their_arrays_are_held_to_twice_the_file() {
     // Two sharing is within the budget, and reads as written: the arrays are
     // where the file says.
     let two = sharing_arrays(2);
-    let tiff = Tiff::read(&two).unwrap();
+    let tiff = read(&two);
     assert_eq!(tiff.ifds()[1].blocks().len(), 4000);
     // Ten would read the 32,000-byte pair ten times from a file of about
     // 33,000 bytes.
@@ -480,15 +480,53 @@ fn ifds_that_share_their_arrays_are_held_to_twice_the_file() {
     assert_refused(&ten, "overlap or share their values");
 }
 
+/// Read a file that reads, and hold every problem to the contract of
+/// `Problem::ifd` (#2439). Every file this suite expects to read goes through
+/// here or `held_to_contract`, so each checks it.
 fn read(bytes: &[u8]) -> Tiff {
-    Tiff::read(bytes).expect("the file reads, with problems")
+    let tiff = Tiff::read(bytes).expect("the file reads");
+    held_to_contract(&tiff);
+    tiff
 }
 
-/// Each problem as `(ifd, tag, action)`.
+/// Hold every problem of `tiff` to the contract of `Problem::ifd`: at most
+/// one is about an IFD that could not be read, and `index_of` holds for each.
+fn held_to_contract(tiff: &Tiff) {
+    let unreadable = tiff
+        .problems()
+        .iter()
+        .filter(|p| p.unreadable_ifd().is_some())
+        .count();
+    assert!(unreadable <= 1, "{:?}", tiff.problems());
+    for problem in tiff.problems() {
+        index_of(tiff, problem);
+    }
+}
+
+/// The index of the IFD `problem` is about. Exactly one of `ifd` and
+/// `unreadable_ifd` answers: `ifd` indexes `Tiff::ifds`, which this does, and
+/// `unreadable_ifd` is one past the last listed, the IFD that ended the chain.
+fn index_of(tiff: &Tiff, problem: &Problem) -> usize {
+    match (problem.ifd(), problem.unreadable_ifd()) {
+        (Some(i), None) => {
+            let listed = &tiff.ifds()[i];
+            assert_eq!(listed.index(), i);
+            i
+        }
+        (None, Some(i)) => {
+            assert_eq!(i, tiff.ifds().len(), "{problem}");
+            assert_eq!(problem.action(), Action::ChainEnded, "{problem}");
+            i
+        }
+        other => panic!("{other:?}: {problem}"),
+    }
+}
+
+/// Each problem as `(ifd, tag, action)`, `ifd` from `index_of`.
 fn problems(tiff: &Tiff) -> Vec<(usize, Option<u16>, Action)> {
     tiff.problems()
         .iter()
-        .map(|p| (p.ifd(), p.tag(), p.action()))
+        .map(|p| (index_of(tiff, p), p.tag(), p.action()))
         .collect()
 }
 
@@ -832,8 +870,12 @@ fn more_block_addresses_than_the_cap_are_unsupported() {
         let mut built = two(spec);
         built.set_count(ifd, 2, cap);
         // At the cap, the array is only past the end of the file.
+        let at_cap = Tiff::read(&built.bytes[..]);
+        if let Ok(tiff) = &at_cap {
+            held_to_contract(tiff);
+        }
         assert!(!matches!(
-            Tiff::read(&built.bytes[..]).map_err(|e| e.into_parts().1),
+            at_cap.map_err(|e| e.into_parts().1),
             Err(FieldglassError::UnsupportedSection(_))
         ));
         built.set_count(ifd, 2, cap + 1);
@@ -1220,8 +1262,8 @@ fn a_chain_past_the_cap_ends_at_the_cap() {
     assert_eq!(over.problems().len(), 1);
     let problem = &over.problems()[0];
     assert_eq!(
-        (problem.ifd(), problem.action()),
-        (65_535, Action::ChainEnded)
+        (problem.ifd(), problem.unreadable_ifd(), problem.action()),
+        (Some(65_535), None, Action::ChainEnded)
     );
     assert!(
         problem.message().contains("past the 65536"),
@@ -1730,7 +1772,7 @@ fn ifds_that_overlap_are_held_to_twice_the_file() {
 fn ruled(tiff: &Tiff) -> Vec<(usize, Option<u16>, Action, &'static str)> {
     tiff.problems()
         .iter()
-        .map(|p| (p.ifd(), p.tag(), p.action(), p.rule().id()))
+        .map(|p| (index_of(tiff, p), p.tag(), p.action(), p.rule().id()))
         .collect()
 }
 
@@ -1932,6 +1974,7 @@ fn an_ignored_tag_cites_the_rule_of_its_fault() {
 /// `rule`.
 fn unlisted_of(bytes: Vec<u8>, rule: &str) -> Vec<(ReaderAction, u64)> {
     let arrays = GeoTiffArrays::open(bytes).expect("opens");
+    held_to_contract(arrays.tiff());
     arrays
         .findings()
         .iter()
@@ -2017,6 +2060,7 @@ fn a_dropped_ignored_tag_is_counted_on_an_ignored_tag_not_on_the_chain_end() {
         let mut ifds = vec![two_orders.clone(); ignored];
         ifds.push(no_width.clone());
         let arrays = GeoTiffArrays::open(build(CLASSIC_LE, &ifds).bytes).expect("opens");
+        held_to_contract(arrays.tiff());
         let found: Vec<_> = arrays
             .findings()
             .into_iter()
@@ -2074,4 +2118,133 @@ fn a_problem_of_an_unreadable_ifd_names_it_once() {
             assert!(shown.contains("the chain ends before it"), "{shown}");
         }
     }
+}
+
+/// Where a two-IFD file's chain end is placed, by what broke it: at IFD 0's
+/// next-IFD offset (`At::Offset`), or at IFD 1 itself, which is then not
+/// listed (`At::Ifd`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum At {
+    Offset,
+    Ifd,
+}
+
+/// Each way the chain can end after its first IFD, the rule it cites and
+/// where the problem is placed: `Action::ChainEnded`'s doc, case by case
+/// (#2439). The offset is at fault when what it names is no IFD, even when
+/// that is down to the entry count (0, or more entries than the file has
+/// room for); the IFD is, when the file holds it but it can't be read.
+#[test]
+fn each_chain_end_is_placed_where_its_doc_says() {
+    type Break = fn(&mut Built);
+    let cases: [(&str, Break, &str, At); 7] = [
+        (
+            "starts past the end",
+            |b| b.set_next(0, b.bytes.len() as u64),
+            CHAIN,
+            At::Offset,
+        ),
+        ("starts inside the", |b| b.set_next(0, 2), CHAIN, At::Offset),
+        (
+            "entry count, at byte",
+            |b| b.set_next(0, b.bytes.len() as u64 - 1),
+            CHAIN,
+            At::Offset,
+        ),
+        (
+            "IFD 1 has no entries",
+            |b| b.set_entry_count(1, 0),
+            CHAIN,
+            At::Offset,
+        ),
+        (
+            "1000 entries and the next-IFD offset run past the end",
+            |b| b.set_entry_count(1, 1000),
+            CHAIN,
+            At::Offset,
+        ),
+        (
+            "IFD 1 has 65536 entries",
+            |b| *b = claiming(two(b.spec), 1, 65_536),
+            ENTRY_LIMIT,
+            At::Ifd,
+        ),
+        (
+            "no ImageWidth",
+            |b| {
+                let spec = b.spec;
+                let mut no_width = strip_image(spec, 2, 1, 8);
+                no_width.remove(0);
+                *b = build(spec, &[strip_image(spec, 4, 2, 8), no_width]);
+            },
+            FIELDS,
+            At::Ifd,
+        ),
+    ];
+    for spec in [CLASSIC_LE, BIG_BE] {
+        for (says, broken, rule, at) in cases {
+            // The entry limit can only be passed in BigTIFF.
+            if rule == ENTRY_LIMIT && !spec.big {
+                continue;
+            }
+            let mut built = two(spec);
+            broken(&mut built);
+            let tiff = read(&built.bytes);
+            let what = (says, spec.big);
+            assert_eq!(tiff.ifds().len(), 1, "{what:?}");
+            let [problem] = tiff.problems() else {
+                panic!("{what:?}: {:?}", tiff.problems())
+            };
+            assert!(problem.message().contains(says), "{what:?}: {problem}");
+            assert_eq!(problem.action(), Action::ChainEnded, "{what:?}");
+            assert_eq!(problem.rule().id(), rule, "{what:?}");
+            match at {
+                At::Offset => {
+                    assert_eq!(
+                        (problem.ifd(), problem.unreadable_ifd()),
+                        (Some(0), None),
+                        "{what:?}"
+                    );
+                    assert_eq!(
+                        problem.location(),
+                        in_ifd(0, built.nexts[0] as u64),
+                        "{what:?}"
+                    );
+                    assert_eq!(
+                        problem.byte_length(),
+                        Some(if spec.big { 8 } else { 4 }),
+                        "{what:?}"
+                    );
+                }
+                At::Ifd => {
+                    assert_eq!(
+                        (problem.ifd(), problem.unreadable_ifd()),
+                        (None, Some(1)),
+                        "{what:?}"
+                    );
+                    assert_eq!(problem.location(), in_ifd(1, built.ifds[1]), "{what:?}");
+                    assert_eq!(problem.byte_length(), None, "{what:?}");
+                }
+            }
+            // Either way the IFD it ended before is the one left out.
+            let arrays = GeoTiffArrays::new(&built.bytes[..], tiff);
+            let left_out: Vec<String> = arrays.left_out().into_iter().map(|l| l.name).collect();
+            assert_eq!(left_out, ["IFD 1"], "{what:?}");
+        }
+    }
+}
+
+/// A loop's end is at the offset that closes it, in a listed IFD, and leaves
+/// nothing out: the IFD it leads back to is read.
+#[test]
+fn a_loop_ends_at_a_listed_ifd() {
+    let mut built = two(CLASSIC_BE);
+    built.set_next(1, built.ifds[0]);
+    let tiff = read(&built.bytes);
+    let [problem] = tiff.problems() else {
+        panic!("{:?}", tiff.problems())
+    };
+    assert_eq!((problem.ifd(), problem.unreadable_ifd()), (Some(1), None));
+    assert_eq!(problem.rule().id(), CHAIN);
+    assert_eq!(problem.location(), in_ifd(1, built.nexts[1] as u64));
 }
