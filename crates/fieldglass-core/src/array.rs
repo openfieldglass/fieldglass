@@ -1236,13 +1236,17 @@ pub enum LeftOutCause {
     /// The array's description does not parse.
     UnreadableMetadata,
     /// The array's metadata document, named, does not parse (#2389): a Zarr
-    /// array's `zarr.json` or `.zarray`. [`UnreadableMetadata`](Self::UnreadableMetadata)
+    /// array's `zarr.json` or `.zarray`, or the consolidated metadata it was
+    /// read from (#2469). [`UnreadableMetadata`](Self::UnreadableMetadata)
     /// is the same for a container that names no document. Made with
     /// [`unreadable_document`](Self::unreadable_document).
     #[non_exhaustive]
     UnreadableDocument {
-        /// The document's file name, as the container spells it:
-        /// `"zarr.json"`, `".zarray"`.
+        /// The file name, as the container spells it, of the document the
+        /// array's metadata was read from: `"zarr.json"`, `".zarray"`, or
+        /// `".zmetadata"` for a v2 array read from the store's consolidated
+        /// metadata. A v3 array read from its root's `consolidated_metadata`
+        /// names the root's `"zarr.json"`, which holds it.
         document: String,
     },
     /// Readable, but with fewer than the two dimensions a map has. Made with

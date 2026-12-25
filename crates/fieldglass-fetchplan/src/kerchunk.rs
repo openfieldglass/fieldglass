@@ -44,7 +44,8 @@ use crate::kerchunk_documents::Documents;
 use crate::manifest::Manifest;
 use crate::plan::{Address, Expectation, PlanItem, PlanRange};
 use fieldglass_zarr::{
-    ArrayMetadata, Passed, below_leaves, ignored_prefixes, node_findings, node_findings_past,
+    ArrayMetadata, Passed, below_leaves, ignored_prefixes, listed_below_arrays, node_findings,
+    node_findings_past,
 };
 
 /// The metadata document names a Zarr v2 array is stored under.
@@ -142,7 +143,8 @@ struct Walked {
     /// The prefixes (`t/`, `/t/`, `""`) of directories whose documents a
     /// walk does not read, and why: another directory names the same node
     /// once empty segments are dropped (`/t/` beside `t/`, #2402), or,
-    /// renamed, it is below an array (`/t/u/` beside the array `t/`, #2415).
+    /// renamed, it is below an array (`/t/u/` beside the array `t/`, #2415),
+    /// or a `.zmetadata` lists it below an array, renamed or not (#2469).
     passed: BTreeMap<String, Pass>,
     /// Whether the root's documents are the ones under `/`, which a walk
     /// reads as the root's when they hold a `.zarray` or `.zgroup` and the
@@ -328,7 +330,9 @@ impl KerchunkRefs {
     /// The names of documents that sit under an array. An array has no
     /// children, so a walk of the store never reaches them (#2380). None for
     /// a store with no root, which cannot be walked, or with consolidated
-    /// metadata, where the walk does not descend.
+    /// metadata, where the walk does not descend: what that lists below an
+    /// array is passed over in [`Walked::passed`], or for v3 is not among
+    /// its documents (#2469).
     fn names_under_arrays(&self) -> BTreeSet<String> {
         let mut under = BTreeSet::new();
         let Some(edition) = self.root_edition() else {
@@ -471,17 +475,24 @@ impl KerchunkRefs {
                     .any(|file| holds(format!("{prefix}{file}")));
             (*prefix, node)
         }));
-        // Consolidated metadata says which nodes there are, so what it lists
-        // below an array stays listed (#2380).
+        // A v3 root's consolidated metadata leaves out what it lists below
+        // an array, as the walk does (#2469 note 2), so no prefix of it is
+        // below one. A `.zmetadata` is read as the walk reads it, where a
+        // plain prefix below an array is ignored too.
+        let read = prefixes.iter().filter(|prefix| !ignored.contains(**prefix));
         let below = if self.consolidated(edition) {
-            BTreeMap::new()
+            if edition == 2 {
+                listed_below_arrays(
+                    read.map(|prefix| (*prefix, holds(format!("{prefix}{V2_ARRAY_METADATA}")))),
+                )
+                .into_iter()
+                .map(|(prefix, array)| (prefix, (array, false)))
+                .collect()
+            } else {
+                BTreeMap::new()
+            }
         } else {
-            below_leaves(
-                prefixes
-                    .iter()
-                    .filter(|prefix| !ignored.contains(**prefix))
-                    .map(|prefix| (*prefix, self.leaf(prefix, edition))),
-            )
+            below_leaves(read.map(|prefix| (*prefix, self.leaf(prefix, edition))))
         };
         let mut passed: BTreeMap<String, Pass> = below
             .into_iter()
@@ -698,8 +709,9 @@ impl KerchunkRefs {
     /// that holds an array is [`FetchPlanError::NoSuchArray`], as a walk of
     /// the store does not reach it (#2380). With consolidated metadata
     /// (`.zmetadata`, or `consolidated_metadata` in the root `zarr.json`),
-    /// which says which nodes there are, no name is left out this way.
-    /// Nor is a name read that is below an array only once its empty
+    /// a name it lists below an array it lists, or below a root array it
+    /// lists, is `NoSuchArray` too, as a walk ignores it (#2469). Nor is a
+    /// name read that is below an array only once its empty
     /// segments are dropped, such as `/t/u` beside the array `t`, as a walk
     /// ignores it (#2415). A v3 node whose `zarr.json` is written inline and
     /// is not JSON may be an array, and is treated as one here: a walk does
@@ -801,10 +813,10 @@ impl KerchunkRefs {
     /// than 128 segments, which a walk leaves out of its tree (a reader
     /// limit, #2473). Each names its key as its `object`, and one about an
     /// array's document is located at that array, as a walk places it, and
-    /// one about the root's or a group's at no variable (#2476). A
-    /// `zarr.key.path` repair of a path in a v3 root's
-    /// `consolidated_metadata`, such as `//v`, is the root's: the same
-    /// repair of a walked store's key is placed at the array. Worked out on each
+    /// one about the root's or a group's at no variable (#2476). That
+    /// includes the `zarr.key.path` repair of a path in a v3 root's
+    /// `consolidated_metadata`, such as `//v`, which is the array's when its
+    /// document is (#2499). Worked out on each
     /// call by reading every such document again, so a caller that wants
     /// them more than once keeps the list.
     ///
@@ -818,7 +830,9 @@ impl KerchunkRefs {
     /// listed as ignored, not read, and not among [`arrays`](Self::arrays).
     /// So is a key whose node is below an array once they are dropped
     /// (`/t/u/.zarray` beside `t/.zarray`), as a walk never reads an array
-    /// below an array (#2415). A document under `/`, such as `/.zarray`,
+    /// below an array (#2415), and in consolidated metadata any key or path
+    /// whose node is below an array it lists, or below a root array
+    /// (#2469). A document under `/`, such as `/.zarray`,
     /// names the root: a walk reads those as the root's only when they hold
     /// a `.zarray` or `.zgroup` and the root's own documents hold neither,
     /// or there are none of the root's own, and otherwise ignores them, and
@@ -1535,12 +1549,34 @@ mod tests {
     }
 
     /// A chunk of a nested array belongs to that array and not to the group
-    /// above it, which is itself an array here; and the unnamed root owns only
-    /// what no named array does. Only consolidated metadata lists an array
-    /// under an array (#2380), so the document has a `.zmetadata`.
+    /// above it, which is itself an array here. Only a document with no root,
+    /// which no walk reads, lists an array under an array: a walk does not
+    /// descend into one, and consolidated metadata that lists one has it
+    /// ignored (#2380, #2469).
     #[test]
     fn a_chunk_belongs_to_the_longest_array_name_it_sits_under() {
         let one = r#"{\"zarr_format\":2,\"shape\":[2],\"chunks\":[1],\"dtype\":\"<f4\"}"#;
+        let doc = format!(
+            r#"{{"version": 1, "refs": {{
+                "a/.zarray": "{one}", "a/g/.zarray": "{one}", "a/g/t/.zarray": "{one}",
+                "a/0": ["s3://b/o", 0, 4], "a/g/1": ["s3://b/o", 4, 4],
+                "a/g/t/0": ["s3://b/o", 8, 4]
+            }}}}"#
+        );
+        let refs = KerchunkRefs::parse(&doc).unwrap();
+        assert_eq!(refs.arrays(), ["a", "a/g", "a/g/t"]);
+        let addresses: Vec<Address> = refs.items().into_iter().map(|item| item.address).collect();
+        let chunk = |array: &str, i: u64| Address::Chunk {
+            array: array.into(),
+            index: vec![i],
+        };
+        assert_eq!(
+            addresses,
+            vec![chunk("a", 0), chunk("a/g", 1), chunk("a/g/t", 0)]
+        );
+
+        // Under a `.zmetadata` that lists them, the root array is the only
+        // one, to both readers, and the keys under it are no chunks of it.
         let doc = format!(
             r#"{{"version": 1, "refs": {{
                 ".zmetadata": "{{\"zarr_consolidated_format\":1,\"metadata\":{{\".zarray\":{one},\"g/.zarray\":{one},\"g/t/.zarray\":{one}}}}}",
@@ -1549,7 +1585,6 @@ mod tests {
             }}}}"#
         );
         let refs = KerchunkRefs::parse(&doc).unwrap();
-        // A walk of the store lists the same three arrays.
         let store =
             fieldglass_zarr::ZarrStore::open(crate::KerchunkObjects::<Vec<u8>>::new(refs.clone()))
                 .unwrap();
@@ -1557,18 +1592,16 @@ mod tests {
             fieldglass_zarr::ArraySource::group(&store)
                 .arrays_qualified()
                 .len(),
-            3
+            1
         );
-        assert_eq!(refs.arrays(), ["", "g", "g/t"]);
-        let addresses: Vec<Address> = refs.items().into_iter().map(|item| item.address).collect();
-        let chunk = |array: &str, i: u64| Address::Chunk {
-            array: array.into(),
-            index: vec![i],
-        };
+        assert_eq!(refs.arrays(), [""]);
         assert_eq!(
-            addresses,
-            vec![chunk("", 0), chunk("g", 1), chunk("g/t", 0)]
+            refs.findings(),
+            fieldglass_zarr::ArraySource::findings(&store)
         );
+        let addresses: Vec<Address> = refs.items().into_iter().map(|item| item.address).collect();
+        let key = |key: &str| Address::Key { key: key.into() };
+        assert_eq!(addresses, vec![chunk("", 0), key("g/1"), key("g/t/0")]);
     }
 
     /// An inline `zarr.json` or `.zarray` that states no `zarr_format` is read
