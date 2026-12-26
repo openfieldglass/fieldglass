@@ -1,6 +1,6 @@
 use crate::bms::{
-    BMS_INDICATOR_NONE, BMS_INDICATOR_OFFSET, BMS_INDICATOR_PREVIOUS, BMS_SECTION_NUMBER,
-    parse_bit_map_with_header,
+    BMS_INDICATOR_NONE, BMS_INDICATOR_OFFSET, BMS_INDICATOR_PRESENT, BMS_INDICATOR_PREVIOUS,
+    BMS_SECTION_NUMBER, bitmap_short, parse_bit_map_with_header,
 };
 use crate::code_table::Tables;
 use crate::drs::{
@@ -8,7 +8,8 @@ use crate::drs::{
 };
 use crate::ds::{
     DS_SECTION_NUMBER, decode_jpeg2000_level, decode_jpeg2000_reduced, decode_values,
-    jpeg2000_prefix_level, parse_data_section_body, undo_second_order_boustrophedonic,
+    fixed_width_values_held, jpeg2000_prefix_level, parse_data_section_body,
+    undo_second_order_boustrophedonic, values_short,
 };
 use crate::gds::{
     GDS_SECTION_NUMBER, GridDefinitionSection, GridTemplate, HealpixTemplate, ListChecks,
@@ -1062,6 +1063,58 @@ impl<S: ByteSource> Grib2Reader<S> {
         }
     }
 
+    /// The refusal of `msg`, whose grid, named `grid`, has `points` points,
+    /// past [`MAX_GRID_POINTS`] (#2556).
+    ///
+    /// A grid this large can be valid, so it is the reader's limit,
+    /// [`FieldglassError::too_many_points`], citing
+    /// [`rules::POINT_LIMIT`], unless its own sections are too short for the
+    /// points §3 states, which no valid message is, whatever its size. Those
+    /// are refused as damage first, as the decode under the cap refuses
+    /// them: an inline bit map of fewer bytes than one bit a point
+    /// (`grib2.bitmap.length`), and with no bit map, a §7 whose values each
+    /// take one width ([`crate::ds::fixed_width_values_held`]) and are fewer
+    /// than the points (`grib2.data.values`). Only §6's header and indicator
+    /// are read; a failure of the source reading them is returned as it is.
+    fn past_point_limit(&self, msg: &Grib2Message, grid: &str, points: u64) -> FieldglassError {
+        match self.sections_hold_stated_points(msg) {
+            Err(e) => e,
+            Ok(()) => FieldglassError::too_many_points(grid, points)
+                .at(msg.grid_location())
+                .citing(&rules::POINT_LIMIT),
+        }
+    }
+
+    /// [`past_point_limit`](Self::past_point_limit)'s checks of §6 and §7
+    /// against §3's number of data points.
+    fn sections_hold_stated_points(&self, msg: &Grib2Message) -> Result<(), FieldglassError> {
+        let stated = u64::from(msg.gds.num_data_points);
+        let prefix = ByteRange::new(
+            msg.bms_range.start,
+            msg.bms_range.len.min(BMS_INDICATOR_OFFSET as u64 + 1),
+        );
+        let bms = read_exact(&self.source, prefix)?;
+        let header = parse_section_header(&bms).map_err(|e| msg.bitmap_refusal(e))?;
+        match bms.get(BMS_INDICATOR_OFFSET) {
+            Some(&BMS_INDICATOR_PRESENT) => {
+                let held = u64::from(header.length).saturating_sub(BMS_INDICATOR_OFFSET as u64 + 1);
+                if held < stated.div_ceil(8) {
+                    return Err(msg.bitmap_refusal(bitmap_short(held, stated)));
+                }
+            }
+            Some(&BMS_INDICATOR_NONE) => {
+                let payload = msg.ds_range.len.saturating_sub(SECTION_HEADER_LEN as u64);
+                if let Some((held, noun)) = fixed_width_values_held(&msg.drs.template, payload)
+                    && held < stated
+                {
+                    return Err(msg.data_refusal(values_short(held, noun, stated)));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// [`decode_message_values`](Self::decode_message_values), or under
     /// [`Fill::ForChecks`] only the checks it makes when the field is
     /// constant ([`crate::ds::is_constant_field`]) or complex-packed with
@@ -1111,20 +1164,28 @@ impl<S: ByteSource> Grib2Reader<S> {
         // it from `ni × nj`; HEALPix has no raster shape but states `Nside`,
         // and `12·Nside²` is the same fact by a different route. Either way it
         // is cross-checked against §3's own count below, so a template that
-        // disagrees with its section is refused rather than decoded.
-        let (shape, expected_count, raster_dims) = match msg.gds.template {
+        // disagrees with its section is refused rather than decoded. Counted
+        // in `u64`, where neither can overflow, so that a count past `usize`
+        // on a 32-bit platform is past the cap like any other.
+        //
+        // `raster` is what a consumer allocates: for a reduced grid the
+        // rectangle its rows expand into, which can be far larger than the
+        // field it stores. One wide row among a million narrow ones is a
+        // small file describing a 10^14-point rectangle, so it is held to
+        // the cap here, where the shape is known, rather than at the
+        // allocation.
+        let (shape, grid, stated, raster, raster_dims) = match msg.gds.template {
             GridTemplate::Healpix(t) => {
-                let npix = usize::try_from(t.npix()).map_err(|_| {
-                    FieldglassError::Parse(format!(
-                        "HEALPix Nside {} implies more points than this platform can address",
-                        t.nside
-                    ))
-                    .at(msg.grid_location())
-                    .citing(&rules::POINT_LIMIT)
-                })?;
+                let npix = t.npix();
                 // No rows to alternate: HEALPix is one list of pixels, so the
                 // boustrophedonic undo below has nothing to act on.
-                (format!("HEALPix Nside {}", t.nside), npix, None)
+                (
+                    format!("HEALPix Nside {}", t.nside),
+                    format!("the HEALPix grid of Nside {}", t.nside),
+                    npix,
+                    npix,
+                    None,
+                )
             }
             // A reduced grid stores `sum(PL)` points, not `Ni·Nj` — its rows
             // differ in width, so `dimensions()` reports the raster they expand
@@ -1135,35 +1196,12 @@ impl<S: ByteSource> Grib2Reader<S> {
             _ if list.is_some() => {
                 let list = list.expect("just matched");
                 let rows = msg.gds.points_per_row().map_or(0, <[u32]>::len);
-                // Past `usize`, which only a 32-bit platform reaches, is past
-                // the cap.
-                let stored = usize::try_from(list.stored).unwrap_or(usize::MAX);
-                // The raster is what a consumer allocates after expanding, and
-                // it can be far larger than the stored field: one wide row
-                // among a million narrow ones is a small file describing a
-                // 10^14-point rectangle. Cap it here, where the shape is known,
-                // rather than at the allocation.
-                let width = list.width as usize;
-                let raster = width.checked_mul(rows).ok_or_else(|| {
-                    FieldglassError::Parse(format!(
-                        "reduced grid raster {width}×{rows} overflows usize"
-                    ))
-                    .at(msg.grid_location())
-                    .citing(&rules::POINT_LIMIT)
-                })?;
-                if raster > MAX_GRID_POINTS {
-                    return Err(FieldglassError::Parse(format!(
-                        "reduced grid expands to a raster of {raster} points, \
-                         exceeding the cap of {MAX_GRID_POINTS}"
-                    ))
-                    .at(msg.grid_location())
-                    .citing(&rules::POINT_LIMIT));
-                }
-                // No single column count: the rows are of differing width, so
-                // the boustrophedonic undo below has nothing uniform to act on.
+                let rows_n = counted(rows, "row");
                 (
-                    format!("reduced grid of {}", counted(rows, "row")),
-                    stored,
+                    format!("reduced grid of {rows_n}"),
+                    format!("the raster a reduced grid of {rows_n} expands to"),
+                    list.stored,
+                    u64::from(list.width).saturating_mul(rows as u64),
                     None,
                 )
             }
@@ -1178,33 +1216,16 @@ impl<S: ByteSource> Grib2Reader<S> {
                         msg.gds.section_offset,
                     )
                 })?;
-                // checked_mul guards 32-bit usize overflow; MAX_GRID_POINTS
-                // guards OOM.
-                let count = (ni as usize).checked_mul(nj as usize).ok_or_else(|| {
-                    FieldglassError::Parse(format!("grid dimensions {ni}×{nj} overflow usize"))
-                        .at(msg.grid_location())
-                        .citing(&rules::POINT_LIMIT)
-                })?;
-                (format!("grid dimensions {ni}×{nj}"), count, Some((ni, nj)))
+                let count = u64::from(ni) * u64::from(nj);
+                (
+                    format!("grid dimensions {ni}×{nj}"),
+                    format!("the grid {ni}×{nj}"),
+                    count,
+                    count,
+                    Some((ni, nj)),
+                )
             }
         };
-        if expected_count > MAX_GRID_POINTS {
-            return Err(FieldglassError::Parse(format!(
-                "{shape} = {expected_count} points exceeds cap of {MAX_GRID_POINTS}"
-            ))
-            .at(msg.grid_location())
-            .citing(&rules::POINT_LIMIT));
-        }
-        // The grid geometry (ni×nj) must agree with the point count the GDS
-        // declares for itself (§3 octets 7–10). A mismatch means the grid
-        // template and the section's own count disagree — a malformed message.
-        // Without this, a corrupted ni/nj can name a hundred-million-point grid
-        // (still under MAX_GRID_POINTS) whose constant-field decode then
-        // allocates gigabytes, even though the file carries no such data — an
-        // OOM found by the decode fuzz target. A reduced grid checks the same
-        // fact about its own layout: `sum(PL)` must be the count §3 declares,
-        // which is what makes the `PL` list trustworthy enough to expand by.
-        //
         // One disagreement is no damage: an area cut of a reduced Gaussian
         // grid whose list still counts each full circle (Code Table 3.11
         // code 1) stores exactly the points inside its corners. That file is
@@ -1219,10 +1240,23 @@ impl<S: ByteSource> Grib2Reader<S> {
                  up to",
                 msg.gds.template_name(),
                 msg.gds.num_data_points,
-                counted(expected_count, "point")
+                counted(stated, "point")
             )));
         }
-        if expected_count != msg.gds.num_data_points as usize {
+        // The grid geometry (ni×nj) must agree with the point count the GDS
+        // declares for itself (§3 octets 7–10). A mismatch means the grid
+        // template and the section's own count disagree — a malformed message.
+        // Without this, a corrupted ni/nj can name a hundred-million-point grid
+        // (still under MAX_GRID_POINTS) whose constant-field decode then
+        // allocates gigabytes, even though the file carries no such data — an
+        // OOM found by the decode fuzz target. A reduced grid checks the same
+        // fact about its own layout: `sum(PL)` must be the count §3 declares,
+        // which is what makes the `PL` list trustworthy enough to expand by.
+        //
+        // It comes before the cap: a count two fields of the file disagree
+        // on is damage, whatever its size, and only a grid whose fields
+        // agree is one that may be valid and too large (#2556).
+        if stated != u64::from(msg.gds.num_data_points) {
             // A reduced grid's count is its `PL` list's sum; any other's, the
             // points its template defines.
             let rule = if msg.gds.points_per_row().is_some() {
@@ -1232,17 +1266,18 @@ impl<S: ByteSource> Grib2Reader<S> {
             };
             return Err(FieldglassError::Parse(format!(
                 "{shape} = {} {} with the GDS-declared {}",
-                counted(expected_count, "point"),
-                if expected_count == 1 {
-                    "disagrees"
-                } else {
-                    "disagree"
-                },
+                counted(stated, "point"),
+                if stated == 1 { "disagrees" } else { "disagree" },
                 counted(msg.gds.num_data_points, "data point")
             ))
             .at(rules::at_octets(rule, msg.grid_location()))
             .citing(rule));
         }
+        if raster > MAX_GRID_POINTS as u64 {
+            return Err(self.past_point_limit(msg, &grid, raster));
+        }
+        // At most `raster`, which is under the cap.
+        let expected_count = stated as usize;
 
         // §6 BMS — decode the bitmap once (or skip it when indicator == 255).
         // §6 and §7 are one batch, so a remote source is asked once for the
@@ -1592,23 +1627,13 @@ impl<S: ByteSource> Grib2Reader<S> {
             }
         }
         // The same two guards `decode_message_values` applies before it sizes
-        // anything, restated because this path does not go through it: the
-        // product must fit and stay under the cap, and §3's own point count
-        // must agree with the shape the template declares. Without the second,
-        // a corrupted `ni`/`nj` names a grid the file has no data for.
-        let full_count = (ni as usize).checked_mul(nj as usize).ok_or_else(|| {
-            FieldglassError::Parse(format!("grid dimensions {ni}×{nj} overflow usize"))
-                .at(msg.grid_location())
-                .citing(&rules::POINT_LIMIT)
-        })?;
-        if full_count > MAX_GRID_POINTS {
-            return Err(FieldglassError::Parse(format!(
-                "grid dimensions {ni}×{nj} = {full_count} points exceeds cap of {MAX_GRID_POINTS}"
-            ))
-            .at(msg.grid_location())
-            .citing(&rules::POINT_LIMIT));
-        }
-        if full_count != msg.gds.num_data_points as usize {
+        // anything, restated because this path does not go through it: §3's
+        // own point count must agree with the shape the template declares,
+        // and the product must stay under the cap. Without the first, a
+        // corrupted `ni`/`nj` names a grid the file has no data for. The
+        // first is damage at any size, so it comes before the cap (#2556).
+        let full_count = u64::from(ni) * u64::from(nj);
+        if full_count != u64::from(msg.gds.num_data_points) {
             return Err(FieldglassError::Parse(format!(
                 "grid dimensions {ni}×{nj} = {} {} with the GDS-declared {}",
                 counted(full_count, "point"),
@@ -1621,6 +1646,9 @@ impl<S: ByteSource> Grib2Reader<S> {
             ))
             .at(rules::at_octets(&rules::POINT_COUNT, msg.grid_location()))
             .citing(&rules::POINT_COUNT));
+        }
+        if full_count > MAX_GRID_POINTS as u64 {
+            return Err(self.past_point_limit(msg, &format!("the grid {ni}×{nj}"), full_count));
         }
 
         // §6's indicator byte, and nothing else. `parse_bit_map_with_header`
@@ -1778,35 +1806,26 @@ impl<S: ByteSource> Grib2Reader<S> {
                 msg.gds.section_offset,
             )
         })?;
-        let expected_count = (ni as usize).checked_mul(nj as usize).ok_or_else(|| {
-            FieldglassError::Parse(format!("grid dimensions {ni}×{nj} overflow usize"))
-                .at(msg.grid_location())
-                .citing(&rules::POINT_LIMIT)
-        })?;
-        if expected_count > MAX_GRID_POINTS {
-            return Err(FieldglassError::Parse(format!(
-                "grid {ni}×{nj} = {expected_count} points exceeds cap of {MAX_GRID_POINTS}"
-            ))
-            .at(msg.grid_location())
-            .citing(&rules::POINT_LIMIT));
-        }
         // Keep the ni×nj geometry and the GDS-declared point count in agreement,
         // like the scalar path — a corrupted ni/nj naming a huge grid unbacked by
-        // data is rejected here rather than driving a large allocation.
-        if expected_count != msg.gds.num_data_points as usize {
+        // data is rejected here rather than driving a large allocation. Damage
+        // at any size, so before the cap (#2556).
+        let stated = u64::from(ni) * u64::from(nj);
+        if stated != u64::from(msg.gds.num_data_points) {
             return Err(FieldglassError::Parse(format!(
                 "grid dimensions {ni}×{nj} = {} {} with the GDS-declared {}",
-                counted(expected_count, "point"),
-                if expected_count == 1 {
-                    "disagrees"
-                } else {
-                    "disagree"
-                },
+                counted(stated, "point"),
+                if stated == 1 { "disagrees" } else { "disagree" },
                 counted(msg.gds.num_data_points, "data point")
             ))
             .at(rules::at_octets(&rules::POINT_COUNT, msg.grid_location()))
             .citing(&rules::POINT_COUNT));
         }
+        if stated > MAX_GRID_POINTS as u64 {
+            return Err(self.past_point_limit(msg, &format!("the grid {ni}×{nj}"), stated));
+        }
+        // Under the cap, so it fits.
+        let expected_count = stated as usize;
 
         let bms_bytes = self.prefetch_then_read(&[msg.bms_range, msg.ds_range])?;
         let bms_header = parse_section_header(&bms_bytes).map_err(|e| msg.bitmap_refusal(e))?;
@@ -3604,6 +3623,7 @@ fn stale_value_count(
 #[cfg(test)]
 mod budget_tests {
     use super::{Fill, Grib2Reader};
+    use fieldglass_core::{FieldglassError, ReaderAction};
 
     /// Checking a constant field, or a complex one's groups, without
     /// filling in the values finds what decoding every field whole finds
@@ -4002,14 +4022,33 @@ mod budget_tests {
         file[109 + 2 * 1100..109 + 2 * 1101].copy_from_slice(&u16::MAX.to_be_bytes());
         assert_eq!(file[2345 + 4], 5);
         file[2350..2354].copy_from_slice(&stored.to_be_bytes());
-        let found = Grib2Reader::validate(file).expect("in memory");
+        let found = Grib2Reader::validate(file.clone()).expect("in memory");
         assert_eq!(found.len(), 1, "{found:#?}");
         assert_eq!(found[0].rule().id(), "fieldglass.grib2.point-limit");
-        assert!(
-            found[0].message().contains("raster of 72154035 points"),
-            "{}",
-            found[0].message()
+        assert_eq!(found[0].action(), ReaderAction::Refused);
+        assert_eq!(
+            found[0].message(),
+            "the raster a reduced grid of 1101 rows expands to has 72154035 points, more \
+             than the 67108864 this reader decodes in one field. The file may be fine, or \
+             it may be damaged."
         );
+        // A limit of the reader, not damage (#2556).
+        let err = Grib2Reader::from_bytes(file.clone())
+            .expect("opens")
+            .decode_message_values(0)
+            .expect_err("past the cap");
+        assert!(
+            matches!(err.kind(), FieldglassError::UnsupportedSection(_)),
+            "{err}"
+        );
+
+        // A list that does not add up to §3's count is damage, past the cap
+        // as under it, and is found first.
+        file[43..47].copy_from_slice(&(stored - 1).to_be_bytes());
+        file[2350..2354].copy_from_slice(&(stored - 1).to_be_bytes());
+        let found = Grib2Reader::validate(file).expect("in memory");
+        let rules: Vec<&str> = found.iter().map(|f| f.rule().id()).collect();
+        assert_eq!(rules, ["grib2.grid.pl-sum"], "{found:#?}");
     }
 
     /// Every field counts at least at the rows of its grid's list of points

@@ -72773,7 +72773,7 @@
             "template": null,
             "variable": null
           },
-          "message": "grid dimensions 10000×10000 = 100000000 points exceeds cap of 67108864",
+          "message": "the grid 10000×10000 has 100000000 points, more than the 67108864 this reader decodes in one field. The file may be fine, or it may be damaged.",
           "object": null,
           "rule": "fieldglass.grib2.point-limit",
           "severity": "fatal",

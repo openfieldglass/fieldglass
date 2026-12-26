@@ -2587,6 +2587,14 @@ test judges is how the labels look.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2556, a GRIB grid past 67,108,864 points is a reader limit, and damage
+  is found first.** No sample in this plan has a grid that large, and one
+  would take a gigabyte to decode. `crates/fieldglass/tests/grid_point_limit.rs`
+  rewrites committed GRIB1 and GRIB2 messages in memory: past the cap a
+  session refuses them as `unsupported` in the hedged words, the validator
+  reports `fieldglass.grib2.point-limit`, a short bit map, short data or a
+  disagreeing count is `decode`, and exactly 67,108,864 points pass.
+
 - **#2564, a level coded missing when ranking the Vectors row's starting
   pair.** No sample in this plan has such a level.
   `extension/src/test/unit/vector-level.test.ts` reads the level of GRIB1 and

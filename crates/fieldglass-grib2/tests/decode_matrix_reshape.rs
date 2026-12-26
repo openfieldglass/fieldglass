@@ -119,3 +119,50 @@ fn a_matrix_on_a_grid_with_no_size_is_refused_at_section_3() {
     let err = reader.decode_matrix_message(0).expect_err("refused");
     assert_eq!(err.location().and_then(|l| l.section), Some(3), "{err:?}");
 }
+
+/// The matrix decode holds its grid to the point cap as the scalar decode
+/// does (#2556): past it, a grid whose sections agree with it is the
+/// reader's limit, and one whose sections are too short for it is damage,
+/// found first. §3 is at byte 37 and §6, of no bit map, at 178.
+#[test]
+fn a_matrix_grid_past_the_cap_is_a_limit_unless_its_sections_are_short() {
+    use fieldglass_grib2::{FieldglassError, Rule};
+    let grid = |count: u32, indicator: u8| {
+        let mut b = FIXTURE.to_vec();
+        b[43..47].copy_from_slice(&count.to_be_bytes());
+        b[67..71].copy_from_slice(&10_000u32.to_be_bytes());
+        b[71..75].copy_from_slice(&10_000u32.to_be_bytes());
+        assert_eq!(
+            &b[178..183],
+            [0, 0, 0, 6, 6],
+            "§6 is where the fixture has it"
+        );
+        b[183] = indicator;
+        Grib2Reader::from_bytes(b)
+            .expect("the framing is whole")
+            .decode_matrix_message(0)
+            .expect_err("past the cap")
+    };
+    let limit = grid(100_000_000, 255);
+    assert!(
+        matches!(limit.kind(), FieldglassError::UnsupportedSection(_)),
+        "{limit}"
+    );
+    assert_eq!(
+        limit.rule().map(Rule::id),
+        Some("fieldglass.grib2.point-limit")
+    );
+    assert!(
+        limit
+            .to_string()
+            .contains("the grid 10000×10000 has 100000000 points"),
+        "{limit}"
+    );
+    for (err, rule) in [
+        (grid(99_999_999, 255), "grib2.grid.point-count"),
+        (grid(100_000_000, 0), "grib2.bitmap.length"),
+    ] {
+        assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err}");
+        assert_eq!(err.rule().map(Rule::id), Some(rule), "{err}");
+    }
+}

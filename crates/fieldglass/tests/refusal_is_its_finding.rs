@@ -112,13 +112,16 @@ fn every_refusal_is_the_validators_fatal_finding() {
     }
     // Every rule a session refuses a committed file for is compared at least
     // once, and as many refusals as the fixtures held when this was written.
+    // `fieldglass.grib2.point-limit` is not among them: a grid past the cap
+    // is the reader's limit, `unsupported`, which is no finding of a session
+    // (#2556). `grid_point_limit.rs` holds the validator's finding for it to
+    // the session's words.
     let mut rules: Vec<&str> = compared.iter().map(|(_, r)| r.as_str()).collect();
     rules.sort_unstable();
     rules.dedup();
     assert_eq!(
         rules,
         [
-            "fieldglass.grib2.point-limit",
             "grib2.bitmap.length",
             "grib2.bitmap.previous",
             "grib2.code-table.value",
