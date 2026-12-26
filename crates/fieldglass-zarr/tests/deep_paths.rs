@@ -8,12 +8,16 @@
 //! deeper than that is left out, and a group is ignored with a
 //! `fieldglass.zarr.depth-limit` finding, so the store still opens.
 //!
+//! A walk lists nothing below such a group, so a walked store thousands of
+//! levels deep opens after reading 129 of them (#2479).
+//!
 //! The 10,000-deep cases run on the test harness's own thread, as a host
 //! would call the reader, so on a build without the limit they abort the
 //! test binary rather than fail one test.
 
 use fieldglass_core::array::{ArraySource, Group, LeftOutCause};
 use fieldglass_core::bytes::MemoryObjects;
+use fieldglass_core::testing::Recording;
 use fieldglass_zarr::ZarrStore;
 use serde_json::{Map, Value, json};
 
@@ -168,9 +172,11 @@ fn a_ten_thousand_deep_consolidated_key_opens() {
 }
 
 /// A node whose path has 128 segments is read, and one with 129 is not:
-/// the array is left out with why, and the group, and every group below it,
-/// is ignored with a finding, in either edition and whether the store is
-/// consolidated or walked.
+/// the array is left out with why, and the group is ignored with a finding,
+/// in either edition and whether the store is consolidated or walked.
+/// Consolidated metadata lists every group below it, and each is a finding
+/// too. A walk lists nothing below it, so a group there is not met, and the
+/// finding says so (#2479).
 #[test]
 fn the_limit_is_128_segments() {
     let at = chain("a", LIMIT);
@@ -223,12 +229,24 @@ fn the_limit_is_128_segments() {
         .collect();
 
     let cases = [
-        ("v3 consolidated", v3_consolidated(&v3), "/zarr.json", false),
-        ("v3 walked", listed(&walked_v3), "/zarr.json", false),
-        ("v2 consolidated", v2_consolidated(&v2), "/.zgroup", true),
-        ("v2 walked", listed(&walked_v2), "/.zgroup", true),
+        (
+            "v3 consolidated",
+            v3_consolidated(&v3),
+            "/zarr.json",
+            false,
+            false,
+        ),
+        ("v3 walked", listed(&walked_v3), "/zarr.json", false, true),
+        (
+            "v2 consolidated",
+            v2_consolidated(&v2),
+            "/.zgroup",
+            true,
+            false,
+        ),
+        ("v2 walked", listed(&walked_v2), "/.zgroup", true, true),
     ];
-    for (what, objects, file, zattrs) in cases {
+    for (what, objects, file, zattrs, walked) in cases {
         let store = ZarrStore::open(objects).unwrap_or_else(|e| panic!("{what}: {e}"));
         let names: Vec<String> = store
             .group()
@@ -246,11 +264,19 @@ fn the_limit_is_128_segments() {
             expected.push(format!("{group_past}/.zattrs"));
             expected.push(format!("{attrs_past}/.zattrs"));
         }
-        expected.push(format!("{deeper}{file}"));
+        if !walked {
+            expected.push(format!("{deeper}{file}"));
+        }
         let (mut found, _) = deep_findings(&store);
         found.sort();
         expected.sort();
         assert_eq!(found, expected, "{what}");
+        for finding in store.findings() {
+            if finding.rule().id() == DEPTH_LIMIT {
+                let says = finding.message().contains("so nothing below it is read");
+                assert_eq!(says, walked, "{what}: {}", finding.message());
+            }
+        }
         // The group at the limit is in the tree, and has no groups below it.
         let mut group = store.group();
         for level in 0..LIMIT {
@@ -265,10 +291,11 @@ fn the_limit_is_128_segments() {
 }
 
 /// A walked store thousands of directories deep opens, as the walk allows
-/// up to 4,096: the group and the array there are left out, and nothing is
-/// added to the tree. Hundreds deep with a group at every level, each group
-/// past the limit is a finding, counted past the most a rule lists, and the
-/// tree stops at the limit.
+/// up to 4,096 directories that hold no document: the group there is a
+/// finding, nothing below it is read, and nothing is added to the tree.
+/// Hundreds deep with a group at every level, the walk stops at the first
+/// group past the limit, which is the one finding (#2479), and the tree
+/// stops at the limit.
 #[test]
 fn a_walked_store_thousands_deep_opens() {
     let deep = chain("g", 3_000);
@@ -280,7 +307,7 @@ fn a_walked_store_thousands_deep_opens() {
     let store = ZarrStore::open(listed(&documents)).expect("opens");
     assert!(store.group().groups.is_empty());
     assert_eq!(deep_findings(&store).0, [format!("{deep}/zarr.json")]);
-    assert_eq!(left_out_deep(&store), [format!("{deep}/t")]);
+    assert!(store.left_out().is_empty(), "{:?}", store.left_out());
 
     let depth = 400;
     let mut documents = vec![("zarr.json".to_string(), v3_group())];
@@ -290,12 +317,46 @@ fn a_walked_store_thousands_deep_opens() {
     let store = ZarrStore::open(listed(&documents)).expect("opens");
     assert_eq!(tree_depth(store.group()), LIMIT);
     let (found, unlisted) = deep_findings(&store);
-    assert_eq!(found.len(), fieldglass_core::FINDINGS_PER_RULE);
-    assert_eq!(
-        found.len() as u64 + unlisted,
-        (depth - LIMIT) as u64,
-        "one finding for each group past the limit"
-    );
+    assert_eq!(found, [format!("{}/zarr.json", chain("g", LIMIT + 1))]);
+    assert_eq!(unlisted, 0);
+}
+
+/// A walked store 5,000 directories deep, with a group at every level, opens
+/// in either edition: the walk lists the root and each group to the limit,
+/// 129 directories, and stops at the first group past it, the one
+/// depth-limit finding. Before #2479 it listed 4,096 and refused the store
+/// as `WrongLayout`. An array below the stop is not read.
+#[test]
+fn a_walk_stops_at_the_first_group_past_the_limit() {
+    let depth = 5_000;
+    for (root, file, group, array, array_file) in [
+        (
+            "zarr.json",
+            "zarr.json",
+            v3_group(),
+            v3_array(),
+            "zarr.json",
+        ),
+        (".zgroup", ".zgroup", v2_group(), v2_array(), ".zarray"),
+    ] {
+        let mut documents = vec![(root.to_string(), group.clone())];
+        let mut path = String::new();
+        for _ in 0..depth {
+            if !path.is_empty() {
+                path.push('/');
+            }
+            path.push('g');
+            documents.push((format!("{path}/{file}"), group.clone()));
+        }
+        documents.push((format!("{path}/t/{array_file}"), array));
+        let objects = Recording::new(listed(&documents));
+        let store = ZarrStore::open(&objects).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!(objects.listings().len(), LIMIT + 1, "{file}");
+        assert_eq!(tree_depth(store.group()), LIMIT, "{file}");
+        let stop = format!("{}/{file}", chain("g", LIMIT + 1));
+        assert_eq!(deep_findings(&store), (vec![stop], 0), "{file}");
+        assert!(store.left_out().is_empty(), "{file}");
+    }
 }
 
 /// Many groups side by side, each with an array, are each in the tree once,
@@ -389,18 +450,20 @@ fn an_unreadable_node_past_the_limit_on_the_plain_walk() {
 /// The same in a walked v3 store that also holds a renamed directory, which
 /// the walk reads by holding every document first, and for a node past the
 /// limit whose `zarr.json` is not JSON: it is left out for that, and adds no
-/// group past the limit to the tree.
+/// group past the limit to the tree. The walk stops at the group past the
+/// limit there too, so the group below it is not met (#2479).
 #[test]
 fn a_renamed_or_unreadable_node_past_the_limit() {
     let mut documents: Vec<(String, Vec<u8>)> = vec![
         ("zarr.json".into(), v3_group().to_string().into_bytes()),
         ("/r/zarr.json".into(), v3_group().to_string().into_bytes()),
     ];
-    for depth in 1..=LIMIT + 1 {
+    for depth in 1..=LIMIT + 2 {
         let key = format!("{}/zarr.json", chain("d", depth));
         documents.push((key, v3_group().to_string().into_bytes()));
     }
-    let unreadable = chain("d", LIMIT + 2);
+    // Under directories that hold no document, so the walk reaches it.
+    let unreadable = chain("u", LIMIT + 1);
     documents.push((format!("{unreadable}/zarr.json"), b"not json".to_vec()));
     let store = ZarrStore::open(MemoryObjects::from_iter(documents)).expect("opens");
     assert_eq!(tree_depth(store.group()), LIMIT);

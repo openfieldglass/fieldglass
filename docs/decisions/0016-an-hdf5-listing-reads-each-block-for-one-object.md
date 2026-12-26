@@ -321,7 +321,10 @@ is too large (#1016).
    refuses a size of offsets or lengths HDF5 does not use, and in version 0
    or 1 a zero group B-tree K (#2462): before,
    a damaged superblock was read as valid and every object below it was
-   left out as damaged.
+   left out as damaged. The root group and extension addresses the walk
+   follows are taken from that same read, not read again, so they are the
+   ones the checksum covered even when the source changes between requests
+   (#2494).
 
    **An object whose header, attribute storage or data layout is damaged is
    left out the same way** (#2403, owner decision of 2026-12-24), by its
