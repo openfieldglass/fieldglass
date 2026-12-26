@@ -127,12 +127,14 @@ const MSG_BTREE_K: u16 = 0x0013;
 /// A probe is only valid against the file it was read from — it
 /// carries that file's offset sizes, a version-2 or -3 file's root and
 /// extension addresses, and the memo is keyed by that file's offsets.
-/// Pairing one with a different file is guarded: the memo binds to its
-/// source's [identity](fieldglass_core::bytes::ByteSource::identity) on first
-/// use and steps aside for any other, so a mismatch is slow rather than wrong.
-/// That guard used to be the slice's *length*, which two files of equal size
-/// pass — they aliased, and the second was answered with the first's structure
-/// (#681).
+/// Pairing one with a different file is a misuse: the probe's own sizes and
+/// addresses are the first file's, so the walk of the second is usually an
+/// error. What is guarded is the memo: it binds to its source's
+/// [identity](fieldglass_core::bytes::ByteSource::identity) on first use and
+/// steps aside for any other, so a mismatch is never answered from the first
+/// file's memo. That guard used to be the slice's *length*, which two files of
+/// equal size pass — they aliased, and the second was answered with the first's
+/// structure (#681).
 ///
 /// Every traversal function takes the file as the probe addresses it, so
 /// that the addresses the file states are offsets into what it reads. The superblock readers refuse a file whose superblock is not at 0 in

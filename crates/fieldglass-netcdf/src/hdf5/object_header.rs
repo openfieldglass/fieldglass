@@ -849,6 +849,85 @@ mod tests {
         buf
     }
 
+    /// A version-2 header with times and phase-change values (flags 0x30) and
+    /// a 1-byte chunk-0 size, read twice: the 64-byte prefix, then chunk 0.
+    /// Each version a source could serve on the second read, with any byte of
+    /// the prefix changed under a checksum at the first version's length, is
+    /// refused as a change between the reads, whichever field the byte is in
+    /// (#2494). Unchanged, the header parses.
+    #[test]
+    fn a_v2_prefix_that_changes_before_chunk_0_is_read_is_refused() {
+        use std::borrow::Cow;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        /// `first` for the first read, `then` for every read after it.
+        struct Changes {
+            first: Vec<u8>,
+            then: Vec<u8>,
+            reads: AtomicUsize,
+        }
+        impl ByteSource for Changes {
+            fn size(&self) -> u64 {
+                self.first.len() as u64
+            }
+            fn read(
+                &self,
+                range: fieldglass_core::bytes::ByteRange,
+            ) -> Result<Cow<'_, [u8]>, FieldglassError> {
+                let bytes = if self.reads.fetch_add(1, Ordering::Relaxed) == 0 {
+                    &self.first
+                } else {
+                    &self.then
+                };
+                bytes.as_slice().read(range)
+            }
+        }
+
+        // Signature, version, flags; four times (16); max compact and min
+        // dense (4); chunk-0 size (1); one NIL message of 4 bytes; checksum;
+        // padding so the prefix read is 64 bytes.
+        const TIME: usize = 10;
+        const PHASE: usize = 23;
+        const SIZE: usize = 26;
+        let mut header = OHDR_SIGNATURE.to_vec();
+        header.extend_from_slice(&[2, 0x30]);
+        header.extend((0..16u8).map(|i| i + 1));
+        header.extend_from_slice(&[8, 0, 6, 0]);
+        let body = [0u8, 4, 0, 0, 0, 0, 0, 0];
+        header.push(body.len() as u8);
+        assert_eq!(header.len(), SIZE + 1);
+        header.extend_from_slice(&body);
+        let checksum_at = header.len();
+        let sum = checksum_lookup3(&header);
+        header.extend_from_slice(&sum.to_le_bytes());
+        header.resize(64, 0);
+
+        let walked = |then: Vec<u8>| {
+            let source = Changes {
+                first: header.clone(),
+                then,
+                reads: AtomicUsize::new(0),
+            };
+            walk(&source, 0, 8, 8)
+        };
+        assert!(walked(header.clone()).is_ok(), "the header as written");
+        for (what, at) in [
+            ("time", TIME),
+            ("phase change", PHASE),
+            ("chunk-0 size", SIZE),
+        ] {
+            let mut then = header.clone();
+            then[at] = then[at].wrapping_sub(1);
+            let sum = checksum_lookup3(&then[..checksum_at]);
+            then[checksum_at..checksum_at + 4].copy_from_slice(&sum.to_le_bytes());
+            let err = walked(then).unwrap_err();
+            assert!(
+                matches!(&err, FieldglassError::Parse(m) if m.contains("changed between two reads")),
+                "{what}: {err:?}"
+            );
+        }
+    }
+
     /// Build a v2 `OCHK` continuation chunk: signature + messages + checksum.
     fn ochk_chunk(messages: &[(u16, Vec<u8>)]) -> Vec<u8> {
         let mut buf = Vec::new();

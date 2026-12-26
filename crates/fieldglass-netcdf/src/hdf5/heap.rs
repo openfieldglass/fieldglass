@@ -617,10 +617,11 @@ impl FractalHeap {
                 Some(0) | None => verify_lookup3(image, unfiltered, "fractal heap header"),
                 Some(filter_len) => {
                     let len = unfiltered + l + 4 + filter_len;
-                    // A longer peek reads the header again, and the fields
-                    // below come from that read. The length it was sized by
-                    // must be the one it holds, or the checksum would cover a
-                    // header of another length than the one parsed (#2494).
+                    // A peek past the first window reads the header again,
+                    // as it does at 8-byte sizes, and the fields below come
+                    // from that read. The length it was sized by must be the
+                    // one it holds, or the checksum would cover a header of
+                    // another length than the one parsed (#2494).
                     let image = cur.peek_up_to(len + 4)?;
                     if image.get(7..9) == stated.as_ref().map(|b| &b[..]) {
                         verify_lookup3(image, len, "fractal heap header")

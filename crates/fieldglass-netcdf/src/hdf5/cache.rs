@@ -744,14 +744,15 @@ mod tests {
         ///
         /// The traversal functions are public and take `(bytes, .., probe)`
         /// separately, so nothing stops a caller from reusing a probe across files. It
-        /// was always a misuse — the probe carries its own file's offset sizes — but
-        /// before the memo it merely parsed the wrong layout, which fails loudly.
-        /// Served from a memo keyed by file offset it would instead return the first
-        /// file's structure for the second: a wrong answer wearing the right shape.
+        /// was always a misuse — the probe carries its own file's offset sizes and,
+        /// for a version-2 or -3 superblock, its root address — but before the memo
+        /// it merely walked the wrong layout, which usually fails loudly. Served
+        /// from a memo keyed by file offset it would instead return the first file's
+        /// structure for the second: a wrong answer wearing the right shape.
         ///
         /// The memo binds to its source's identity and steps aside for any other, so
-        /// the second file is walked properly. Asserted against a fresh probe's answer,
-        /// which is the ground truth.
+        /// the second file is never answered from the first's memo. Asserted against
+        /// a cold clone's answer, the walk without any memo.
         ///
         /// This covers the pairs that differ in length. The equal-length pair — which
         /// this test used to skip, because length was the whole guard — is
