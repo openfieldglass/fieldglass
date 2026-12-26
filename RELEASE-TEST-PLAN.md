@@ -2964,6 +2964,17 @@ judges is that the editor offers every record.
   The hedged wording of the string attribute budgets is pinned in
   `crates/fieldglass/tests/string_attribute_budget.rs`.
 
+- **#2494, an HDF5 file whose bytes change while it is read is not read as
+  a mix of the two versions.** It needs a source that changes between
+  requests, which no sample or host in this plan is.
+  `crates/fieldglass/tests/hdf5_source_rewritten_mid_read.rs` opens
+  committed fixtures through `Session::open_source` with a source that
+  rewrites one structure after its first read: a version 2 or 3
+  superblock's root and extension addresses (`hdf5_sohm.h5`, and
+  `hdf5_userblock_latest.h5` after its userblock) are the ones its checksum
+  covered, and a version 2 object header and a filtered fractal heap header
+  that change between their two reads are left out as damaged.
+
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension
   shows no difference a person could check by eye. The samples open, so none
@@ -3746,6 +3757,17 @@ judges is that the editor offers every record.
   `fieldglass-netcdf` and `fieldglass-zarr`, and the `array_index_tests` in
   `crates/fieldglass-core/src/array.rs`, check that the index finds what the
   old search did.
+- **#2479, a walked Zarr store that nests groups deep.** No writer makes
+  one, and a chain of thousands of folders is no check to make by hand.
+  `a_walk_stops_at_the_first_group_past_the_limit`
+  (`crates/fieldglass-zarr/tests/deep_paths.rs`) opens 5,000-deep stores of
+  both editions and counts the 129 folders listed,
+  `crates/fieldglass-zarr/tests/walk_cost.rs` and
+  `crates/fieldglass-fetchplan/tests/kerchunk_walk_cost.rs` count what the
+  walk and the tree allocate, and
+  `both_readers_stop_a_walk_at_the_first_group_past_the_depth_limit`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) holds
+  `KerchunkRefs::findings` to the walk's.
 - **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
   shows no findings, so there is nothing to see in it. The findings' JSON
   holds the change: `a_finding_about_an_arrays_document_is_at_the_array`
