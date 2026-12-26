@@ -12,6 +12,7 @@ on:
       - 'crates/fieldglass-zarr/**'
       - 'crates/fieldglass-geotiff/**'
       - 'crates/fieldglass-fetchplan/**'
+      - 'crates/fieldglass-bufr/**'
       - '.github/workflows/fuzz.yml'
   pull_request:
     paths:
@@ -23,6 +24,7 @@ on:
       - 'crates/fieldglass-zarr/**'
       - 'crates/fieldglass-geotiff/**'
       - 'crates/fieldglass-fetchplan/**'
+      - 'crates/fieldglass-bufr/**'
       - '.github/workflows/fuzz.yml'
 
 permissions:
@@ -46,8 +48,8 @@ jobs:
   # `pre-commit` job in `ci.yml` has no path filter and runs the checker and its
   # self-test on every pull request, which is what covers `fieldglass-verify`
   # and an edit to the checker itself. Adding those paths here instead would
-  # start five 15-minute fuzz campaigns for a change that cannot reach a fuzz
-  # target.
+  # start every fuzz campaign, each its own job, for a change that cannot reach
+  # a fuzz target.
   #
   # The fuzz jobs depend on this, which does mean a bumped dependency whose
   # fuzz lock was not refreshed blocks fuzzing until someone runs
@@ -484,4 +486,108 @@ jobs:
         with:
           name: fuzz-artifacts-fetchplan-parse
           path: crates/fieldglass-fetchplan/fuzz/artifacts/
+          if-no-files-found: ignore
+
+  bufr-scan:
+    name: BUFR scan (cargo-fuzz, time-boxed)
+    needs: lockfiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # cargo-fuzz needs the nightly libFuzzer sanitizer runtime; the normal
+      # gates stay on stable — the fuzz crate is excluded from the workspace so
+      # they never touch it.
+      - name: Set up Rust nightly
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: nightly
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: crates/fieldglass-bufr/fuzz
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-fuzz
+
+      # Time-boxed run seeded by the committed corpus (the crate's BUFR
+      # fixtures and two built seeds). Not the normal `cargo test` gate — this
+      # is a bounded smoke fuzz that asserts the scan and the descriptor
+      # expansion neither panic nor hang, and that every message and section
+      # they report lies inside the file.
+      #
+      # `--target` is pinned to the gnu host: left to its default, cargo-fuzz
+      # selects the musl target on the hosted runner, which can't link the
+      # ASan runtime against a static libc.
+      - name: Fuzz the BUFR scan and descriptor expansion
+        run: cargo fuzz run scan --target x86_64-unknown-linux-gnu -- -max_total_time=120 -timeout=10
+        working-directory: crates/fieldglass-bufr/fuzz
+
+      # A timeout or crash leaves its input under artifacts/. Keep it, or the
+      # finding can't be reproduced: #1862 lost one this way.
+      - name: Upload fuzz artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts-bufr-scan
+          path: crates/fieldglass-bufr/fuzz/artifacts/
+          if-no-files-found: ignore
+
+  bufr-decode:
+    name: BUFR decode (cargo-fuzz, time-boxed)
+    needs: lockfiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # cargo-fuzz needs the nightly libFuzzer sanitizer runtime; the normal
+      # gates stay on stable — the fuzz crate is excluded from the workspace so
+      # they never touch it.
+      - name: Set up Rust nightly
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: nightly
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: crates/fieldglass-bufr/fuzz
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-fuzz
+
+      # Time-boxed run seeded by the committed corpus (the decoder's BUFR
+      # fixtures and two built seeds). Not the normal `cargo test` gate — this
+      # is a bounded smoke fuzz that asserts reading a subset neither panics
+      # nor hangs, that a message refused in the listing never decodes, and
+      # that no subset exceeds the entry limit.
+      #
+      # `--target` is pinned to the gnu host: left to its default, cargo-fuzz
+      # selects the musl target on the hosted runner, which can't link the
+      # ASan runtime against a static libc.
+      - name: Fuzz the BUFR subset decode
+        run: cargo fuzz run decode --target x86_64-unknown-linux-gnu -- -max_total_time=120 -timeout=10
+        working-directory: crates/fieldglass-bufr/fuzz
+
+      # A timeout or crash leaves its input under artifacts/. Keep it, or the
+      # finding can't be reproduced: #1862 lost one this way.
+      - name: Upload fuzz artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts-bufr-decode
+          path: crates/fieldglass-bufr/fuzz/artifacts/
           if-no-files-found: ignore
