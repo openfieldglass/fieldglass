@@ -2524,6 +2524,27 @@ judges is that the editor offers every record.
 
 ---
 
+## 47. netCDF's default fill reads as missing (#2496)
+
+`crates/fieldglass/tests/default_fill_mask.rs` holds every type's default
+fill on the classic and NetCDF-4 backings, the byte exception, a
+`_FillValue` that replaces the default, a packed short and `NC_NOFILL`,
+against `ncdump`. What no test judges is how the editor shows it.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_longer_variable.nc`**
+
+- [ ] **A variable with no `_FillValue` shows its unwritten records as
+      missing.** Draw `c` and step `time` to its third record: the cells
+      read 212 to 217. At its fourth and fifth every cell is missing, and
+      the color bar's range is not stretched to 9.97e36. Failure looks like
+      a cell reading 9.96921e+36, or a range that ends there.
+- [ ] **known: the time axis reads as positions.** The `time` control
+      shows positions 1 to 5, not dates, because its last three records are
+      missing and an axis with a gap has no coordinates. Failure looks like
+      9.97e36 shown as a time.
+
+---
+
 ## No manual check
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
@@ -2584,6 +2605,14 @@ judges is that the editor offers every record.
   strip of a planar image as each grows eightfold, and reads the four fuzz
   inputs that timed out, committed in `tests/fuzz_seeds/` and the fuzz
   corpus.
+
+- **#2519, a GeoTIFF of many images of many samples opened in proportion
+  to its size.** No committed sample has more than a few images or bands,
+  and the change is memory on crafted files.
+  `crates/fieldglass-geotiff/tests/band_memory.rs` bounds the heap an open
+  and listing take for 1, 8 and 64 images of 65,535 samples, and for the
+  256-image fuzz seed committed in `tests/fuzz_seeds/` and the fuzz corpus,
+  and checks the bands that keep a scale or offset of their own.
 
 - **#2480, a Zarr folder with a link that loops back.** Links can't be
   committed portably, so the tests in
