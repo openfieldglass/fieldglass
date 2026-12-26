@@ -198,6 +198,13 @@ pub(crate) enum DocKey {
 /// The key of a v3 root's document, which holds its `consolidated_metadata`.
 pub(crate) const V3_ROOT: &str = "zarr.json";
 
+/// What a refusal calls a [`DocKey::Entry`] after "this", where a stored
+/// document is called by its file name (#2579).
+pub(crate) const ENTRY: &str = "entry";
+
+/// How a message about a node names the entry it was read from (#2511).
+pub(crate) const ITS_ENTRY: &str = "its entry in the root's consolidated_metadata";
+
 impl DocKey {
     /// The store key a finding names as its `object`.
     pub(crate) fn object(&self) -> &str {
@@ -229,12 +236,21 @@ impl DocKey {
         }
     }
 
+    /// What a refusal of the document calls it after "this": its file name,
+    /// or `entry` for one with no file of its own (#2579).
+    pub(crate) fn this(&self) -> &str {
+        match self {
+            Self::Stored(_) => self.file(),
+            Self::Entry(_) => ENTRY,
+        }
+    }
+
     /// How a note on the node names the document it read: `its zarr.json`,
     /// or its entry, as the node has no document of its own (#2511).
     pub(crate) fn its(&self) -> String {
         match self {
             Self::Stored(_) => format!("its {}", self.file()),
-            Self::Entry(_) => "its entry in the root's consolidated_metadata".to_string(),
+            Self::Entry(_) => ITS_ENTRY.to_string(),
         }
     }
 }
