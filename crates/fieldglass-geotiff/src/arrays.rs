@@ -188,8 +188,10 @@ impl<S> GeoTiffArrays<S> {
                 format!("image_{n}")
             };
             let alphas = alpha_samples(ifd);
+            // `alphas` ascends, so each sample is looked up, not searched
+            // for, among what may be thousands (#2507).
             let bands: Vec<u16> = (0..ifd.samples_per_pixel())
-                .filter(|sample| !alphas.contains(sample))
+                .filter(|sample| alphas.binary_search(sample).is_err())
                 .collect();
             let shape = [bands.len() as u64, ifd.height(), ifd.width()];
             let first = *first_shape.get_or_insert(shape);
@@ -214,9 +216,12 @@ impl<S> GeoTiffArrays<S> {
                     });
                 }
             }
+            // The fill is the image's, so it is read once, not once a band
+            // (#2507).
+            let fill = fill_attributes(ifd);
             let rules: Vec<CfUnpacking> = bands
                 .iter()
-                .map(|&band| CfUnpacking::from_attributes(&band_attributes(ifd, band)))
+                .map(|&band| CfUnpacking::from_attributes(&band_attributes(ifd, &fill, band)))
                 .collect();
             let pairs = bands
                 .iter()
@@ -395,11 +400,11 @@ fn fill_attributes(ifd: &Ifd) -> Vec<Attribute> {
     attributes
 }
 
-/// The CF attributes one band's values are unpacked by.
-fn band_attributes(ifd: &Ifd, band: u16) -> Vec<Attribute> {
+/// The CF attributes one band's values are unpacked by: the image's `fill`
+/// ([`fill_attributes`]), then the band's scale and offset.
+fn band_attributes(ifd: &Ifd, fill: &[Attribute], band: u16) -> Vec<Attribute> {
     let meta = ifd.band_metadata(band);
-    let mut attributes = Vec::new();
-    attributes.extend(fill_attributes(ifd));
+    let mut attributes = fill.to_vec();
     attributes.push(Attribute::number(
         "scale_factor",
         meta.scale().unwrap_or(1.0),
@@ -413,8 +418,8 @@ fn band_attributes(ifd: &Ifd, band: u16) -> Vec<Attribute> {
 
 /// The samples that are alpha: those whose `ExtraSamples` (338) entry is 1
 /// (associated alpha) or 2 (unassociated), the entries naming the last
-/// samples of the pixel. None when every sample would be, so an image always
-/// has a band.
+/// samples of the pixel, in ascending order. None when every sample would
+/// be, so an image always has a band.
 fn alpha_samples(ifd: &Ifd) -> Vec<u16> {
     let samples = ifd.samples_per_pixel();
     let extra = ifd.extra_samples();
@@ -633,10 +638,14 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
             ifd.read_region(&self.source, &[span.clone(), rows.clone(), columns.clone()])?,
         );
         let per_band = values.len() / (span.end - span.start) as usize;
+        // `wanted` is part of the ascending `image.bands`, so each sample is
+        // looked up in it, not searched for (#2507).
         Ok(values
             .chunks(per_band.max(1))
             .zip(span)
-            .filter(|&(_, sample)| u16::try_from(sample).is_ok_and(|s| wanted.contains(&s)))
+            .filter(|&(_, sample)| {
+                u16::try_from(sample).is_ok_and(|s| wanted.binary_search(&s).is_ok())
+            })
             .flat_map(|(chunk, _)| chunk.iter().copied())
             .collect())
     }
