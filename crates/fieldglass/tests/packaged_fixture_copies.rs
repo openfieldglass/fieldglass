@@ -15,7 +15,7 @@
 
 /// Each copy, and the original it must match, both from this crate's
 /// directory.
-const COPIES: [(&str, &str); 10] = [
+const COPIES: [(&str, &str); 11] = [
     (
         "../fieldglass-grib1/tests/other_edition/regular_latlon_surface.grib2",
         "../fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2",
@@ -55,6 +55,10 @@ const COPIES: [(&str, &str); 10] = [
     (
         "../fieldglass-geotiff/tests/fuzz_seeds/timeout-fe91cad7ea706b3d4be41b7e8b752ae161d3c6cd",
         "../fieldglass-geotiff/fuzz/corpus/parse/timeout-fe91cad7ea706b3d4be41b7e8b752ae161d3c6cd",
+    ),
+    (
+        "../fieldglass-geotiff/tests/fuzz_seeds/many_images_of_65535_samples.tif",
+        "../fieldglass-geotiff/fuzz/corpus/parse/many_images_of_65535_samples.tif",
     ),
 ];
 
