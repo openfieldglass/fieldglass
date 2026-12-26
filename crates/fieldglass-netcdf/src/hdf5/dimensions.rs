@@ -111,8 +111,10 @@ pub struct Hdf5Dimension {
     pub name: String,
     /// The dimension's length. For an unlimited dimension, the longest extent
     /// of the variables on it, as netCDF-C gives it (#2433). A variable left
-    /// out for its type counts when netCDF-C reads its type and its
-    /// `DIMENSION_LIST` reads (#2491).
+    /// out for its type counts when netCDF-C reads a variable of its type
+    /// (a part of a user-defined type only as a committed datatype of the
+    /// file), and its `DIMENSION_LIST` reads and names dimensions as long as
+    /// its axes (#2491).
     pub length: u64,
     /// `true` for the unlimited (`H5S_UNLIMITED`) dimension — the record axis.
     pub is_unlimited: bool,
@@ -844,7 +846,13 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // allocates nothing for them either (docs/performance.md).
     let unlimited = scales_in_order(&datasets, &declined_scales).any(|(_, s)| s.is_unlimited);
     let left_out = if unlimited && !left_out_axes.is_empty() {
-        left_out_axes_named(source, probe, &left_out_axes, &scales, file.shared())?
+        left_out_axes_named(
+            source,
+            probe,
+            &left_out_axes,
+            (&scales, &children),
+            file.shared(),
+        )?
     } else {
         Vec::new()
     };
@@ -1195,10 +1203,11 @@ enum LeftOutAxes {
         /// Its `_Netcdf4Coordinates`.
         coordinates: Hdf5Attribute,
     },
-    /// A dataset that is no scale, at `address`, with its `DIMENSION_LIST`
-    /// raw. Its dataspace and datatype are read only when the file has an
+    /// A dataset that is no scale, `name`, at `address`, with its
+    /// `DIMENSION_LIST` raw. Its dataspace and datatype are read only when the file has an
     /// unlimited dimension ([`left_out_axes_named`]).
     Listed {
+        name: String,
         address: u64,
         list: attribute::RawAttribute,
     },
@@ -1279,7 +1288,11 @@ fn declined_scale<S: ByteSource + ?Sized>(
     // not read: libhdf5 attaches no scale to a dimension scale
     // (`H5DSattach_scale` refuses one), so a dataset with a list is a
     // variable, whatever that `CLASS` says.
-    let axes = list.map(|list| LeftOutAxes::Listed { address, list });
+    let axes = list.map(|list| LeftOutAxes::Listed {
+        name: child.name.clone(),
+        address,
+        list,
+    });
     Ok((unread_class(&attributes, unread.as_ref()), axes))
 }
 
@@ -1347,9 +1360,11 @@ fn longest_on_each_dimension<'a>(
 /// it counts any other, so a compound, enumeration, variable-length or
 /// opaque variable, or a string one that is no coordinate, lengthens it.
 ///
-/// A dataset of a datatype netCDF-C does not read, such as a reference or
-/// an array, is on no dimension of netCDF-C's and is not counted
-/// ([`datatype::netcdf_c_reads`]). Nor is one whose axes cannot be named for
+/// A dataset of a datatype netCDF-C does not read, such as a reference, an
+/// array, or a compound with a compound member the file does not commit,
+/// is on no dimension of netCDF-C's and is not counted
+/// ([`datatype::netcdf_c_reads`], over the file's committed datatypes,
+/// read once and only when a left-out dataset has a list). Nor is one whose axes cannot be named for
 /// certain: a `DIMENSION_LIST` that does not read, one that names a
 /// dimension not read or of another length, or a dataspace that does not
 /// parse. A listed variable whose list does not read is kept on anonymous
@@ -1366,11 +1381,14 @@ fn left_out_axes_named<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
     left_out: &[LeftOutAxes],
-    scales: &Scales<'_>,
+    (scales, children): (&Scales<'_>, &group::Children),
     shared: &mut super::shared::SharedReads,
 ) -> Result<Vec<NamedAxes>, FieldglassError> {
     let mut named = Vec::new();
     let mut collections = global_heap::Collections::per_collection();
+    // Read on the first listed dataset, so a file of none reads no
+    // committed datatype.
+    let mut committed: Option<HashSet<Vec<u8>>> = None;
     for axes in left_out {
         match axes {
             LeftOutAxes::Coordinate {
@@ -1383,11 +1401,21 @@ fn left_out_axes_named<S: ByteSource + ?Sized>(
                     named.push((extents[1..].to_vec(), rest));
                 }
             }
-            LeftOutAxes::Listed { address, list } => {
-                let dataspace = match dataset::declined_dataspace(source, *address, probe, shared) {
+            LeftOutAxes::Listed {
+                name,
+                address,
+                list,
+            } => {
+                let at = |e: FieldglassError| e.at(FieldglassErrorLocation::variable(name));
+                let committed = match &mut committed {
+                    Some(committed) => committed,
+                    None => committed.insert(committed_types(source, probe, children, shared)?),
+                };
+                let read = dataset::declined_dataspace(source, *address, probe, shared, committed);
+                let dataspace = match read {
                     Ok(Some(dataspace)) => dataspace,
                     Ok(None) => continue,
-                    Err(e) if source::failed(&e) => return Err(e),
+                    Err(e) if source::failed(&e) => return Err(at(e)),
                     Err(_) => continue,
                 };
                 // Both the list's refusal and what fails the listing are
@@ -1403,13 +1431,36 @@ fn left_out_axes_named<S: ByteSource + ?Sized>(
                 );
                 match read {
                     Ok(Ok(names)) => named.push((dataspace.dims, names)),
-                    Ok(Err(e)) | Err(e) if source::failed(&e) => return Err(e),
+                    Ok(Err(e)) | Err(e) if source::failed(&e) => return Err(at(e)),
                     Ok(Err(_)) | Err(_) => {}
                 }
             }
         }
     }
     Ok(named)
+}
+
+/// The datatype message of every committed datatype in the file netCDF-C
+/// reads a type of ([`dataset::committed_type`]), for
+/// [`datatype::netcdf_c_reads`]: a part of a user-defined type counts only
+/// when it is one of them. A source that fails a read fails the listing,
+/// named by the datatype; a header that does not read is left out.
+fn committed_types<S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+    children: &group::Children,
+    shared: &mut super::shared::SharedReads,
+) -> Result<HashSet<Vec<u8>>, FieldglassError> {
+    let mut committed = HashSet::new();
+    for child in children.iter() {
+        if child.kind != group::ChildKind::CommittedDatatype {
+            continue;
+        }
+        let read = dataset::committed_type(source, child.object_header_address, probe, shared);
+        let at = |e: FieldglassError| e.at(FieldglassErrorLocation::variable(&child.name));
+        committed.extend(read.map_err(at)?);
+    }
+    Ok(committed)
 }
 
 /// The extents of a variable's axes, and the name of the dimension each is

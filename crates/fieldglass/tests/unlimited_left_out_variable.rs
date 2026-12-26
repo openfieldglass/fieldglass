@@ -7,27 +7,34 @@
 //! than a variable Fieldglass leaves out for its type: on `t`, `field` has 4
 //! records, a string `names` 6 and a compound `cv` 7; on `u` an enum of 5; on
 //! `w` a vlen of 6; on `o` an opaque of 3; on `n` a compound in the nested
-//! group `g` of 4; and on `q` the string coordinate `stn(stn, q)` of 5. netCDF-C
-//! reads `t` as 7, `u` 5, `w` 6, `o` 3, `n` 4 and `q` 5. On `r` it skips a
+//! group `g` of 4; on `q` the string coordinate `stn(stn, q)` of 5; on `p` a
+//! vlen of the committed compound `pair`, of 8; and on `m` a compound with a
+//! member of the committed vlen `ragged`, of 3. netCDF-C reads `t` as 7, `u`
+//! 5, `w` 6, `o` 3, `n` 4, `q` 5, `p` 8 and `m` 3. On `r` it skips a
 //! reference, an array and a bit field of 9 each, as datasets of no type it
-//! has, so `r` is its field's 2. Before, Fieldglass gave every one of those
-//! dimensions its field's length, and the records past it could not be read.
+//! has, so `r` is its field's 2. On `s` it skips five datasets of 6 whose
+//! types have a part of a user-defined type the file commits nothing equal
+//! to: a vlen of a compound, a compound with a compound, an enum or a vlen
+//! member, and a vlen of an enum. netCDF-C resolves such a part only through
+//! a type it has already read, so `s` is 2. Before, Fieldglass gave every
+//! one of those dimensions its field's length, and the records past it could
+//! not be read.
 //!
-//! One known divergence: netCDF-C also skips a compound with a reference
-//! member, and Fieldglass, which does not read a compound's members, counts
-//! one. netCDF-C cannot write such a type.
-//!
-//! `netcdf4_unlimited_left_out_unread_list.nc` holds four compounds of 9
-//! records on `t`, beside `field` of 2, whose `DIMENSION_LIST` cannot be read:
-//! an `int` in its place, a list naming the dataset itself, three axes on a
-//! dataset of one, and one axis naming the fixed `x` of 2. None is counted, as
-//! a listed variable with such a list is kept on anonymous axes, so `t` is 2.
-//! netCDF-C 4.9.3 crashes on the first two kinds (a segmentation fault, and
-//! "double free or corruption"). It reads the other two as 9 records of `t`,
-//! from the `_Netcdf4Coordinates` it writes beside the list: Fieldglass names
-//! a variable's dimensions from the list, the dimension scales the format
-//! defines, for a listed variable as for one left out. The evidence is in
-//! the fixtures' NOTICE.md.
+//! `netcdf4_unlimited_left_out_unread_list.nc` holds five compounds on `t`,
+//! beside `field` of 2. Four of 9 records have a `DIMENSION_LIST` that cannot
+//! be read: an `int` in its place, a list naming the dataset itself, three
+//! axes on a dataset of one, and one axis naming the fixed `x` of 2. The
+//! fifth, `wide(t, x)` of 8 by 3, has a list naming `t` and `x`, but `x` is 2
+//! long. None is counted, as a listed variable with such a list is kept on
+//! anonymous axes, so `t` is 2. netCDF-C 4.9.3 crashes on the `int` and on
+//! the three axes (a segmentation fault, and "double free or corruption").
+//! It reads the dataset naming itself and the one naming `x` as 9 records of
+//! `t`, from the `_Netcdf4Coordinates` it writes beside the list, and `wide`,
+//! which has none, as 8 records of `t` from its list. netCDF-C checks no
+//! axis against its dimension's length: Fieldglass names a variable's
+//! dimensions from the list, the dimension scales the format defines, and
+//! counts a variable only on axes that match them, for a listed variable as
+//! for one left out. The evidence is in the fixtures' NOTICE.md.
 
 #![cfg(feature = "netcdf")]
 
@@ -97,10 +104,13 @@ fn a_variable_left_out_for_its_type_lengthens_its_unlimited_dimension() {
     let session = Session::open(FILE.to_vec()).expect("the file opens");
     // netCDF-C 4.9.3's lengths, every one.
     let want: Vec<(String, u64)> = [
+        ("m", 3),
         ("n", 4),
         ("o", 3),
+        ("p", 8),
         ("q", 5),
         ("r", 2),
+        ("s", 2),
         ("stn", 2),
         ("t", 7),
         ("u", 5),
@@ -115,7 +125,8 @@ fn a_variable_left_out_for_its_type_lengthens_its_unlimited_dimension() {
     assert_eq!(
         left_out(&session),
         [
-            "arr", "bits", "cv", "e", "g/cn", "names", "op", "ref", "stn", "vl"
+            "arr", "bits", "ce", "cr", "cv", "cvl", "e", "g/cn", "names", "nest", "op", "ref",
+            "stn", "vc", "ve", "vl", "vp"
         ]
     );
 }
@@ -131,6 +142,9 @@ fn a_field_reads_past_its_records_to_the_left_out_variables_length() {
         ("on_r", 2),
         ("on_n", 4),
         ("on_q", 5),
+        ("on_s", 2),
+        ("on_p", 8),
+        ("on_m", 3),
     ] {
         assert_eq!(shape_of(&source, name), [records, 2], "{name}");
     }
@@ -172,7 +186,7 @@ fn a_left_out_variable_whose_list_does_not_read_is_not_counted() {
     );
     assert_eq!(
         left_out(&session),
-        ["itself", "not_a_list", "on_fixed", "too_many"]
+        ["itself", "not_a_list", "on_fixed", "too_many", "wide"]
     );
     let source = arrays_of(UNREAD);
     assert_eq!(shape_of(&source, "field"), [2, 2]);

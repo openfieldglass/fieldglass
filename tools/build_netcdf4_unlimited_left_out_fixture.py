@@ -21,7 +21,18 @@ read, such as a reference, an array or a bit field, so that one does not count.
   * `n`: `on_n(n, x)` of 2 and a compound `g/cn(n)` of 4 in a nested group.
     `n` is 4;
   * `q`: `on_q(q, x)` of 2 and a string coordinate `stn(stn, q)` of 5, `stn`
-    being fixed at 2. `q` is 5.
+    being fixed at 2. `q` is 5;
+  * `s`: `on_s(s, x)` of 2, and five datasets of 6 made by h5py and attached
+    to `s`, each with a part of a user-defined type the file does not
+    commit: a vlen of a compound `vc`, a compound with a compound member
+    `nest`, a compound with an enum member `ce`, a compound with a vlen
+    member `cvl` and a vlen of an enum `ve`. netCDF-C resolves such a part
+    only through a type it has already read, a committed one, so it skips
+    all five and `s` is 2;
+  * `p` and `m`: `on_p(p, x)` and `on_m(m, x)` of 2, and a dataset on each
+    made by h5py whose part equals a type netCDF-C committed: a vlen of
+    `pair`, `vp(p)` of 8, and a compound with a `ragged` member, `cr(m)` of
+    3. netCDF-C reads both, so `p` is 8 and `m` is 3.
 
 `netcdf4_unlimited_left_out_unread_list.nc` holds `t`, unlimited with no
 coordinate, with `field(t, x)` of 2 records, and four compounds of 9 records
@@ -32,7 +43,9 @@ whose `DIMENSION_LIST` h5py rewrites so that it cannot be read:
   * `too_many`: three axes on a dataset of one, each naming `t`;
   * `on_fixed`: one axis naming `x`, of 2, on a dataset of 9.
 
-None of the four is counted, so `t` is 2.
+Beside them, h5py adds `wide(t, x)`, a compound of 8 by 3 attached to `t`
+and `x`, with no `_Netcdf4Coordinates`: its second axis is 3 long, and `x`
+is 2. None of the five is counted, so `t` is 2.
 
 Run from the repo root (needs netCDF4 and h5py; the files were built with
 netCDF4-python 1.7.4, netCDF-C 4.9.3, libhdf5 1.14.6 and h5py 3.16.0), under a
@@ -60,6 +73,9 @@ PATH = DIR / "netcdf4_unlimited_left_out_variable.nc"
 UNREAD = DIR / "netcdf4_unlimited_left_out_unread_list.nc"
 FILL = np.float32(-999)
 PAIR = np.dtype([("a", "f4"), ("b", "i4")])
+# Parts of types the file commits nothing equal to.
+LATLON = np.dtype([("lat", "f8"), ("lon", "f8")])
+LEVEL = h5py.enum_dtype({"lo": 0, "hi": 1}, basetype="i1")
 
 
 def field(f: netCDF4.Dataset, name: str, dim: str, records: int) -> None:
@@ -202,7 +218,7 @@ def report(path: Path) -> None:
 
 def main() -> int:
     with netCDF4.Dataset(PATH, "w", format="NETCDF4") as f:
-        for dim in ["t", "u", "w", "o", "r", "n", "q"]:
+        for dim in ["t", "u", "w", "o", "r", "n", "q", "s", "p", "m"]:
             f.createDimension(dim, None)
         f.createDimension("x", 2)
         f.createDimension("stn", 2)
@@ -238,19 +254,34 @@ def main() -> int:
         stn = f.createVariable("stn", str, ("stn", "q"))
         stn[:, 0:5] = np.array([["s"] * 5, ["t"] * 5], dtype=object)
 
+        field(f, "on_s", "s", 2)
+        field(f, "on_p", "p", 2)
+        field(f, "on_m", "m", 2)
+
     with h5py.File(PATH, "r+") as h:
         attached(h, "op", h5t.py_create(np.dtype("V4")), 3, "o")
         attached(h, "ref", h5t.STD_REF_OBJ.copy(), 9, "r")
         attached(h, "arr", h5t.py_create(np.dtype("(2,)f4")), 9, "r")
         attached(h, "bits", h5t.STD_B8LE.copy(), 9, "r")
+        for name, dtype in [
+            ("vc", h5py.vlen_dtype(LATLON)),
+            ("nest", np.dtype([("p", LATLON), ("c", "i4")])),
+            ("ce", np.dtype([("e", LEVEL), ("c", "i4")])),
+            ("cvl", np.dtype([("v", h5py.vlen_dtype("i2")), ("c", "i4")])),
+            ("ve", h5py.vlen_dtype(LEVEL)),
+        ]:
+            attached(h, name, h5t.py_create(dtype, logical=True), 6, "s")
+        attached(h, "vp", h5t.py_create(h5py.vlen_dtype(PAIR), logical=True), 8, "p")
+        ragged = np.dtype([("v", h5py.vlen_dtype("i4")), ("c", "i4")])
+        attached(h, "cr", h5t.py_create(ragged, logical=True), 3, "m")
     untimed(PATH)
     report(PATH)
 
-    unread_lists(UNREAD, UNREAD_CASES)
+    unread_lists(UNREAD, [*UNREAD_CASES, WIDE])
     report(UNREAD)
     # netCDF-C crashes on the whole file, so each case is also read alone.
     with tempfile.TemporaryDirectory() as tmp:
-        for case in UNREAD_CASES:
+        for case in [*UNREAD_CASES, WIDE]:
             alone = Path(tmp) / f"{case}.nc"
             unread_lists(alone, [case])
             report(alone)
@@ -266,6 +297,8 @@ UNREAD_CASES = {
     "too_many": ["t", "t", "t"],
     "on_fixed": ["x"],
 }
+# The dataset h5py adds on a fixed axis of another length.
+WIDE = "wide"
 
 
 def unread_lists(path: Path, cases: list[str] | dict) -> None:
@@ -276,11 +309,15 @@ def unread_lists(path: Path, cases: list[str] | dict) -> None:
         pair = f.createCompoundType(PAIR, "pair")
         field(f, "field", "t", 2)
         for name in cases:
+            if name == WIDE:
+                continue
             v = f.createVariable(name, pair, ("t",))
             v[0:9] = pairs(9)
     lists = h5py.vlen_dtype(h5py.ref_dtype)
     with h5py.File(path, "r+") as h:
         for name in cases:
+            if name == WIDE:
+                continue
             targets = UNREAD_CASES[name]
             del h[name].attrs["DIMENSION_LIST"]
             if targets is None:
@@ -290,6 +327,14 @@ def unread_lists(path: Path, cases: list[str] | dict) -> None:
             for i, target in enumerate(targets):
                 refs[i] = np.array([h[target].ref], dtype=h5py.ref_dtype)
             h[name].attrs.create("DIMENSION_LIST", refs, dtype=lists)
+        if WIDE in cases:
+            space = h5s.create_simple((8, 3), (h5s.UNLIMITED, 3))
+            dcpl = h5p.create(h5p.DATASET_CREATE)
+            dcpl.set_chunk((4, 3))
+            dcpl.set_obj_track_times(False)
+            h5d.create(h.id, WIDE.encode(), h5t.py_create(PAIR), space, dcpl=dcpl)
+            h[WIDE].dims[0].attach_scale(h["t"])
+            h[WIDE].dims[1].attach_scale(h["x"])
     untimed(path)
 
 

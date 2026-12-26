@@ -16,6 +16,7 @@ use super::values;
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::LeftOutCause;
 use fieldglass_core::bytes::ByteSource;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 const MSG_DATASPACE: u16 = 0x0001;
@@ -137,12 +138,14 @@ pub(crate) fn dataspace_of<S: ByteSource + ?Sized>(
 /// that datatype as a variable ([`datatype::netcdf_c_reads`]), or `None`
 /// when it does not: such a dataset is on no dimension of netCDF-C's
 /// (#2491). Both messages are read from one walk of the header, through
-/// `shared` (#2290), and nothing of the dataset's data is read.
+/// `shared` (#2290), and nothing of the dataset's data is read. `committed`
+/// holds the file's committed datatypes ([`committed_type`]).
 pub(crate) fn declined_dataspace<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
     shared: &mut SharedReads,
+    committed: &HashSet<Vec<u8>>,
 ) -> Result<Option<Dataspace>, FieldglassError> {
     let header = probe.header(source, object_header_address)?;
     let mut body = |msg_type: u16, label: &str| {
@@ -152,10 +155,32 @@ pub(crate) fn declined_dataspace<S: ByteSource + ?Sized>(
             )))
         })
     };
-    if !datatype::netcdf_c_reads(&body(MSG_DATATYPE, "datatype")?) {
+    if !datatype::netcdf_c_reads(&body(MSG_DATATYPE, "datatype")?, committed) {
         return Ok(None);
     }
     dataspace::decode(&body(MSG_DATASPACE, "dataspace")?, probe.length_size).map(Some)
+}
+
+/// The datatype message of the committed datatype at `object_header_address`,
+/// cut to its own length, for the set [`declined_dataspace`] takes, or `None`
+/// when netCDF-C reads no type of it ([`datatype::committed_type`]) or its
+/// header does not read. A source that fails a read is an error.
+pub(crate) fn committed_type<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    shared: &mut SharedReads,
+) -> Result<Option<Vec<u8>>, FieldglassError> {
+    let kept = |e: FieldglassError| if source::failed(&e) { Err(e) } else { Ok(None) };
+    let header = match probe.header(source, object_header_address) {
+        Ok(header) => header,
+        Err(e) => return kept(e),
+    };
+    match shared::find(source, probe, &header, MSG_DATATYPE, shared) {
+        Some(Ok(body)) => Ok(datatype::committed_type(&body)),
+        Some(Err(e)) => kept(e),
+        None => Ok(None),
+    }
 }
 
 /// The dataset's storage, read from its header alone (#2059): its dataspace,

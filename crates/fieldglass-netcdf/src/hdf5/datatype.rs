@@ -47,6 +47,7 @@ use fieldglass_core::FieldglassError;
 use fieldglass_core::array::LeftOutCause;
 use fieldglass_core::bits::half_to_f64;
 use fieldglass_core::error::counted;
+use std::collections::HashSet;
 
 /// Byte order of a numeric datatype.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -801,41 +802,227 @@ fn unsupported_class(class: u8) -> FieldglassError {
 }
 
 /// Whether netCDF-C reads a dataset of the datatype `body` as a variable
-/// (#2491): `true` for the fixed-point, floating-point, string, opaque,
-/// compound, enumeration and variable-length classes, and `false` for the
-/// rest, such as a reference, an array or a bit field, which netCDF-C skips
-/// as if the dataset were not in the file. A variable-length type is `true`
-/// when its base is of a class that is; a reference base is not. A
-/// compound's members are not looked at: netCDF-C also skips a compound
-/// with a reference member, and this is `true` for one. A datatype whose
-/// class is not read, such as one in a newer version, is `false`.
+/// (#2491), `committed` holding the datatype message of each committed
+/// (named) datatype in the file.
 ///
-/// Checked against netCDF-C 4.9.3 (`tests/fixtures/NOTICE.md`), which lists
-/// a dataset of each class that is `true`, a 24-bit integer and a non-IEEE
-/// float among them, and skips a reference, an array, a bit field and a
-/// vlen of references. It refuses a whole file with a dataset of the time
-/// class.
-pub(crate) fn netcdf_c_reads(body: &[u8]) -> bool {
-    let read = |class: u8| {
-        matches!(
-            class,
-            CLASS_FIXED_POINT
-                | CLASS_FLOATING_POINT
-                | CLASS_STRING
-                | 5
-                | 6
-                | 8
-                | CLASS_VARIABLE_LENGTH
-        )
-    };
-    match class_of(body) {
-        Ok(CLASS_VARIABLE_LENGTH) => decode_vlen(body).is_ok_and(|vlen| match vlen.base {
-            VlenBase::Reference(_) => false,
-            VlenBase::Other(base) => read(base),
-        }),
-        Ok(class) => read(class),
-        Err(_) => false,
+/// netCDF-C 4.9.3 (`libhdf5/hdf5open.c`, `get_type_info2` and `read_type`)
+/// reads a dataset of the fixed-point, floating-point, string, opaque,
+/// compound, enumeration or variable-length class, and skips one of any
+/// other class, such as a reference, an array, a bit field or a complex
+/// number, as if it were not in the file. The parts of a compound, enum,
+/// vlen or array are resolved through `get_netcdf_type`, which takes an
+/// atomic type (a number or a string, fixed or variable-length) or a type
+/// netCDF-C has already read, a committed datatype in practice. So a
+/// compound member, a vlen base or an array member's base that is itself a
+/// compound, enum, vlen sequence or opaque is read only when it equals a
+/// committed datatype of the file, compared here in the form
+/// [`committed_type`] gives, and one of any other class (a reference, a bit
+/// field, a time) is never read. An array is read only as a compound member.
+///
+/// A datatype that does not parse, or nests past 32 levels, is `false`, as
+/// is one in a newer version.
+///
+/// Checked against netCDF-C 4.9.3 (`tests/fixtures/NOTICE.md`). It lists a
+/// dataset of each class above, a 24-bit integer and a non-IEEE float among
+/// them, a vlen of a compound netCDF-C committed, and a compound with a
+/// member of a vlen it committed. It skips a
+/// reference, an array, a bit field, a vlen of references, and, made by
+/// h5py with no committed type, a vlen of a compound, a compound with a
+/// compound, an enum or a vlen member, and a vlen of an enum. It refuses a
+/// whole file with a dataset of the time class. One registration rule is
+/// not followed: netCDF-C reads a file's committed datatypes in order, so
+/// one whose member is a committed datatype it has not read yet is skipped;
+/// here every committed datatype counts.
+pub(crate) fn netcdf_c_reads(body: &[u8], committed: &HashSet<Vec<u8>>) -> bool {
+    read_by_netcdf_c(body, Some(committed), 0, Place::Dataset, &mut Vec::new()).is_some()
+}
+
+/// The datatype message at the start of `body` in a form two equal types
+/// share, for the `committed` set [`netcdf_c_reads`] compares against, or
+/// `None` for one of a class netCDF-C never reads, or that does not parse.
+///
+/// Two equal types can be written differently: libhdf5 writes a committed
+/// compound in version 3 and the same compound inside a vlen in version 1,
+/// with its names padded and a shape for each member. So the form drops
+/// what `H5Tequal` does not compare, as `H5T_cmp` in libhdf5 does: the
+/// version, the padding, a member's array shape when it has none, and the
+/// order of a compound's members and of an enum's values, which are sorted
+/// by name. The class, size, bit field and properties stay.
+pub(crate) fn committed_type(body: &[u8]) -> Option<Vec<u8>> {
+    let mut form = Vec::new();
+    read_by_netcdf_c(body, None, 0, Place::Dataset, &mut form)?;
+    Some(form)
+}
+
+/// Where a datatype sits, for [`read_by_netcdf_c`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// A dataset's own type, or a committed one.
+    Dataset,
+    /// A compound's member, which may also be an array.
+    Member,
+    /// Any other part: a vlen, enum or array base.
+    Base,
+}
+
+/// The length of the datatype message at the start of `body`, when netCDF-C
+/// reads it ([`netcdf_c_reads`]) at `place`, `depth` how deep it is nested.
+/// Its form ([`committed_type`]) is added to `form`. With no `committed`
+/// set, a user-defined part is not looked up.
+fn read_by_netcdf_c(
+    body: &[u8],
+    committed: Option<&HashSet<Vec<u8>>>,
+    depth: u8,
+    place: Place,
+    form: &mut Vec<u8>,
+) -> Option<usize> {
+    const NESTING: u8 = 32;
+    if depth > NESTING {
+        return None;
     }
+    let class = class_of(body).ok()?;
+    let version = body[0] >> 4;
+    let bits = read_uint_le(body, 1, 3).ok()?;
+    let size = read_uint_le(body, 4, 4).ok()?;
+    // Past the 8-byte head, from `at`, each part's properties.
+    let at = 8usize;
+    // A name the format ends with a NUL, padded to 8 bytes before
+    // version 3: the name, and its length with both.
+    let name = |from: usize| -> Option<(&[u8], usize)> {
+        let text = body.get(from..)?;
+        let end = text.iter().position(|&b| b == 0)?;
+        let len = if version < 3 {
+            (end + 1).next_multiple_of(8)
+        } else {
+            end + 1
+        };
+        Some((&text[..end], len))
+    };
+    let user = matches!(class, 5 | 6 | 8) || (class == CLASS_VARIABLE_LENGTH && bits & 0x0f == 0);
+    let mut this = vec![class];
+    // An opaque's bit field is its tag's padded length, which the tag gives.
+    let kept_bits = if class == 5 { 0 } else { bits };
+    this.extend_from_slice(&kept_bits.to_le_bytes()[..3]);
+    this.extend_from_slice(&size.to_le_bytes()[..4]);
+    let properties = |n: usize, this: &mut Vec<u8>| -> Option<usize> {
+        this.extend_from_slice(body.get(at..at + n)?);
+        Some(at + n)
+    };
+    let len = match class {
+        CLASS_FIXED_POINT => properties(4, &mut this)?,
+        CLASS_FLOATING_POINT => properties(12, &mut this)?,
+        CLASS_STRING => at,
+        5 => {
+            let end = at + (bits & 0xff) as usize;
+            let tag = body.get(at..end)?;
+            let text = tag.iter().position(|&b| b == 0).unwrap_or(tag.len());
+            this.extend_from_slice(&tag[..text]);
+            this.push(0);
+            end
+        }
+        6 => {
+            // The bytes a member's offset takes in version 3: as many as
+            // the compound's size needs.
+            let offset_len = if version < 3 {
+                4
+            } else {
+                (1..4).find(|&n| size < 1 << (8 * n)).unwrap_or(4)
+            };
+            let mut members = Vec::new();
+            let mut next = at;
+            for _ in 0..(bits & 0xffff) {
+                let (member, len) = name(next)?;
+                next += len;
+                let offset = read_uint_le(body, next, offset_len).ok()?;
+                next += offset_len;
+                let mut part = member.to_vec();
+                part.push(0);
+                part.extend_from_slice(&offset.to_le_bytes()[..4]);
+                // Version 1 gives each member an array shape of its own, a
+                // rank and four sizes; a rank of 0 is a member of its type.
+                let mut shape = None;
+                if version == 1 {
+                    let rank = *body.get(next)? as usize;
+                    if rank > 4 {
+                        return None;
+                    }
+                    let sizes = body.get(next + 12..next + 12 + 4 * rank)?;
+                    shape = (rank > 0).then(|| (rank, sizes.to_vec()));
+                    next += 28;
+                }
+                let mut member_form = Vec::new();
+                let member_body = body.get(next..)?;
+                next += read_by_netcdf_c(
+                    member_body,
+                    committed,
+                    depth + 1,
+                    Place::Member,
+                    &mut member_form,
+                )?;
+                if let Some((rank, sizes)) = shape {
+                    // As an array member of that shape is written.
+                    let elements = sizes
+                        .chunks(4)
+                        .try_fold(1u64, |n, d| n.checked_mul(read_uint_le(d, 0, 4).ok()?))?;
+                    let total = elements.checked_mul(read_uint_le(member_body, 4, 4).ok()?)?;
+                    part.extend_from_slice(&[10, 0, 0, 0]);
+                    part.extend_from_slice(&u32::try_from(total).ok()?.to_le_bytes());
+                    part.push(rank as u8);
+                    part.extend_from_slice(&sizes);
+                }
+                part.extend_from_slice(&member_form);
+                members.push((member.to_vec(), part));
+            }
+            members.sort();
+            for (_, part) in members {
+                this.extend_from_slice(&part);
+            }
+            next
+        }
+        8 => {
+            let base = body.get(at..)?;
+            let base_len = read_by_netcdf_c(base, committed, depth + 1, Place::Base, &mut this)?;
+            let value = read_uint_le(base, 4, 4).ok()? as usize;
+            let count = (bits & 0xffff) as usize;
+            let mut names = Vec::new();
+            let mut next = at + base_len;
+            for _ in 0..count {
+                let (member, len) = name(next)?;
+                names.push(member);
+                next += len;
+            }
+            let values = body.get(next..next.checked_add(count.checked_mul(value)?)?)?;
+            let mut members: Vec<(&[u8], &[u8])> =
+                names.into_iter().zip(values.chunks(value.max(1))).collect();
+            members.sort();
+            for (member, value) in members {
+                this.extend_from_slice(member);
+                this.push(0);
+                this.extend_from_slice(value);
+            }
+            next + values.len()
+        }
+        CLASS_VARIABLE_LENGTH => {
+            let base = body.get(at..)?;
+            at + read_by_netcdf_c(base, committed, depth + 1, Place::Base, &mut this)?
+        }
+        10 if place == Place::Member => {
+            let rank = *body.get(at)? as usize;
+            let sizes_at = if version < 3 { at + 4 } else { at + 1 };
+            this.push(rank as u8);
+            this.extend_from_slice(body.get(sizes_at..sizes_at + 4 * rank)?);
+            let next = sizes_at + if version < 3 { 8 * rank } else { 4 * rank };
+            let base = body.get(next..)?;
+            next + read_by_netcdf_c(base, committed, depth + 1, Place::Base, &mut this)?
+        }
+        _ => return None,
+    };
+    // A part of a user-defined type is read only as a type netCDF-C knows.
+    if user && place != Place::Dataset && committed.is_some_and(|known| !known.contains(&this)) {
+        return None;
+    }
+    form.extend_from_slice(&this);
+    Some(len)
 }
 
 /// Why [`decode`] declines this datatype message body, as a code, or `None`
@@ -1983,54 +2170,142 @@ mod tests {
         assert_eq!(dt.base, VlenBase::Other(CLASS_FIXED_POINT));
     }
 
+    /// A version 3 datatype message, which names compound members and
+    /// enum values without padding.
+    fn typed(class: u8, bit_field: u32, size: u32, tail: &[u8]) -> Vec<u8> {
+        let mut v = structural(class, bit_field, size, tail);
+        v[0] = (3 << 4) | class;
+        v
+    }
+
+    fn int() -> Vec<u8> {
+        structural(CLASS_FIXED_POINT, 0, 4, &[0, 0, 32, 0])
+    }
+
+    /// A compound of one member, `m` at offset 0, of type `member`.
+    fn compound(member: &[u8]) -> Vec<u8> {
+        let mut tail = b"m\0\0".to_vec();
+        tail.extend_from_slice(member);
+        typed(6, 1, 8, &tail)
+    }
+
+    fn vlen(base: &[u8]) -> Vec<u8> {
+        structural(CLASS_VARIABLE_LENGTH, 0, 16, base)
+    }
+
     /// netCDF-C reads a dataset of each class but time, bit field,
-    /// reference and array, and a variable-length one unless its base is a
-    /// reference (#2491). The fixture `netcdf4_unlimited_left_out_variable.nc`
-    /// checks the classes against netCDF-C itself.
+    /// reference, array and complex, and a part of one that is a number, a
+    /// string or a user-defined type committed in the file (#2491). The
+    /// fixtures `netcdf4_unlimited_left_out_variable.nc` and
+    /// `netcdf4_unlimited_left_out_unread_list.nc` check the cases against
+    /// netCDF-C itself.
     #[test]
-    fn netcdf_c_reads_the_classes_it_has_types_for() {
-        for (class, read) in [
-            (CLASS_FIXED_POINT, true),
-            (CLASS_FLOATING_POINT, true),
-            (2, false),
-            (CLASS_STRING, true),
-            (4, false),
-            (5, true),
-            (6, true),
-            (CLASS_REFERENCE, false),
-            (8, true),
-            (10, false),
-            (11, false),
+    fn netcdf_c_reads_the_types_it_resolves() {
+        let none = HashSet::new();
+        let reads = |body: &[u8]| netcdf_c_reads(body, &none);
+        let float = structural(CLASS_FLOATING_POINT, 0, 4, &[0; 12]);
+        let string = structural(CLASS_STRING, 0, 1, &[]);
+        let opaque = structural(5, 8, 4, b"tag\0\0\0\0\0");
+        let mut enum_tail = structural(CLASS_FIXED_POINT, 0, 1, &[0, 0, 8, 0]);
+        enum_tail.extend_from_slice(b"a\0\x00");
+        let enumeration = typed(8, 1, 1, &enum_tail);
+        let reference = structural(CLASS_REFERENCE, 0, 8, &[]);
+        let bit_field = structural(4, 0, 1, &[0; 4]);
+        let mut array_tail = vec![1, 2, 0, 0, 0];
+        array_tail.extend_from_slice(&int());
+        let array = typed(10, 0, 8, &array_tail);
+        for (name, body, read) in [
+            ("int", int(), true),
+            ("float", float.clone(), true),
+            ("time", structural(2, 0, 4, &[0; 2]), false),
+            ("string", string.clone(), true),
+            ("bit field", bit_field.clone(), false),
+            ("opaque", opaque.clone(), true),
+            ("enum", enumeration.clone(), true),
+            ("reference", reference.clone(), false),
+            ("array", array.clone(), false),
+            ("complex", structural(11, 0, 8, &[]), false),
+            ("flat compound", compound(&int()), true),
+            ("compound of an array", compound(&array), true),
+            ("compound of a vlen string", compound(&vlen_str()), true),
+            ("compound of a reference", compound(&reference), false),
+            ("compound of a bit field", compound(&bit_field), false),
+            ("compound of a compound", compound(&compound(&int())), false),
+            ("compound of an enum", compound(&enumeration), false),
+            ("compound of an opaque", compound(&opaque), false),
+            ("compound of a vlen", compound(&vlen(&int())), false),
+            ("vlen of an int", vlen(&int()), true),
+            ("vlen of a string", vlen(&string), true),
+            ("vlen of a reference", vlen(&reference), false),
+            ("vlen of a bit field", vlen(&bit_field), false),
+            ("vlen of an array", vlen(&array), false),
+            ("vlen of a compound", vlen(&compound(&int())), false),
+            ("vlen of an enum", vlen(&enumeration), false),
+            ("vlen of a vlen", vlen(&vlen(&int())), false),
+            ("vlen cut short", vlen(&[]), false),
+            (
+                "newer version",
+                vec![(6 << 4) | 6, 0, 0, 0, 4, 0, 0, 0],
+                false,
+            ),
         ] {
-            assert_eq!(
-                netcdf_c_reads(&structural(class, 0, 4, &[])),
-                read,
-                "class {class}"
-            );
+            assert_eq!(reads(&body), read, "{name}");
         }
-        let vlen = |base: &[u8]| structural(CLASS_VARIABLE_LENGTH, 0, 16, base);
-        assert!(netcdf_c_reads(&vlen(&structural(
-            CLASS_FIXED_POINT,
-            0,
-            4,
-            &[]
-        ))));
-        assert!(netcdf_c_reads(&vlen(&structural(CLASS_STRING, 0, 1, &[]))));
-        assert!(!netcdf_c_reads(&vlen(&structural(
-            CLASS_REFERENCE,
-            0,
-            8,
-            &[]
-        ))));
-        assert!(!netcdf_c_reads(&vlen(&structural(4, 0, 1, &[]))));
-        // A vlen whose base is cut short, and a datatype in a newer version.
-        assert!(!netcdf_c_reads(&structural(
+
+        // A part that is a committed type is read; the set holds each one in
+        // a form that bytes after it, its version and its padding do not
+        // change, nor the order of its members.
+        let pair = compound(&int());
+        let mut stored = pair.clone();
+        stored.extend_from_slice(&[0xaa; 4]);
+        let mut padded = b"m\0\0\0\0\0\0\0\0\0\0\0".to_vec();
+        padded.extend_from_slice(&[0; 28]);
+        padded.extend_from_slice(&int());
+        let version_1 = structural(6, 1, 8, &padded);
+        assert_eq!(committed_type(&version_1), committed_type(&pair));
+        let two = |first: &[u8], second: &[u8]| {
+            let mut tail = first.to_vec();
+            tail.extend_from_slice(&int());
+            tail.extend_from_slice(second);
+            tail.extend_from_slice(&int());
+            typed(6, 2, 8, &tail)
+        };
+        assert_eq!(
+            committed_type(&two(b"a\0\0", b"b\0\x04")),
+            committed_type(&two(b"b\0\x04", b"a\0\0"))
+        );
+        assert_ne!(
+            committed_type(&two(b"a\0\0", b"b\0\x04")),
+            committed_type(&two(b"a\0\x04", b"b\0\0"))
+        );
+        let committed: HashSet<Vec<u8>> = [
+            committed_type(&stored).unwrap(),
+            committed_type(&enumeration).unwrap(),
+        ]
+        .into();
+        assert!(netcdf_c_reads(&vlen(&pair), &committed));
+        assert!(netcdf_c_reads(&compound(&enumeration), &committed));
+        assert!(netcdf_c_reads(&compound(&pair), &committed));
+        // Another compound is not that one.
+        assert!(!netcdf_c_reads(&vlen(&compound(&float)), &committed));
+        // A committed type netCDF-C reads no type of is never one.
+        assert_eq!(committed_type(&reference), None);
+        assert_eq!(committed_type(&compound(&reference)), None);
+
+        // Measuring a committed type, which looks no part up, nests only
+        // so deep.
+        let nested = |levels: usize| (0..levels).fold(int(), |inner, _| compound(&inner));
+        assert!(committed_type(&nested(32)).is_some());
+        assert_eq!(committed_type(&nested(33)), None);
+    }
+
+    fn vlen_str() -> Vec<u8> {
+        structural(
             CLASS_VARIABLE_LENGTH,
-            0,
+            1,
             16,
-            &[]
-        )));
-        assert!(!netcdf_c_reads(&[(6 << 4) | 6, 0, 0, 0, 4, 0, 0, 0]));
+            &structural(CLASS_FIXED_POINT, 0, 1, &[0, 0, 8, 0]),
+        )
     }
 
     #[test]
