@@ -482,6 +482,111 @@ fn a_second_surface_coded_missing_leaves_the_first_compared() {
     assert_eq!(mismatch(&s, 2, 1), (None, None), "one type, one unknown");
 }
 
+/// A first surface whose type takes a value and whose scale factor (§4
+/// octet 24) or scaled value (octets 25-28) is all ones, beside a second
+/// surface that states a value, is a layer whose top is unknown and whose
+/// bottom is not (#2534), as a GRIB1 layer with its top coded missing is
+/// (#2514). FM 92 codes the one value missing, not the layer, and eccodes
+/// 2.34.1 keeps the second surface: `typeOfLevel=isobaricLayer`,
+/// `bottomLevel=850` for each of the three first surfaces here (its `level`
+/// reads 500 for the missing scale and 0 for a missing value, taking a
+/// missing octet as 0). So the first surface's type and the second surface
+/// are compared, and the label names the missing end as GRIB1's does.
+#[cfg(feature = "grib2")]
+#[test]
+fn a_first_surface_coded_missing_compares_a_stated_second() {
+    let p850 = (100, 0, 85_000);
+    let p700 = (100, 0, 70_000);
+    let none = (255, 0xFF, u32::MAX);
+    for (name, first) in [
+        ("a missing scale", (100, 0xFF, 50_000)),
+        ("a missing value", (100, 0, u32::MAX)),
+        ("both missing", (100, 0xFF, u32::MAX)),
+    ] {
+        let s = Session::open(
+            [
+                gfs_at(first, p850),
+                gfs_at(first, p700),
+                gfs_at((100, 0, 50_000), p850),
+                gfs_at((100, 0, 50_000), (100, 0, 100_000)),
+                gfs_at((100, 0, 85_000), none),
+                gfs_at((100, 0, 50_000), (100, 0xFF, u32::MAX)),
+                gfs_at((100, 0, 50_000), (103, 0xFF, u32::MAX)),
+                gfs_at((103, 0, u32::MAX), p850),
+                gfs_at(first, (103, 0, 10)),
+                gfs_at((103, 0, 10), p850),
+            ]
+            .concat(),
+        )
+        .expect("opens");
+        let both = |u, v, want: Option<[String; 2]>| {
+            assert_eq!(
+                mismatch(&s, u, v),
+                (want.clone(), None),
+                "{name}: #{u} #{v}"
+            );
+            let back = want.map(|[a, b]| [b, a]);
+            assert_eq!(mismatch(&s, v, u), (back, None), "{name}: #{v} #{u}");
+        };
+        let top_missing = "850 hPa bottom, top missing";
+        // Two bottoms: a mismatch that fails on master, where either missing
+        // top gave `None`.
+        both(0, 1, pair(top_missing, "700 hPa bottom, top missing"));
+        // The known bottom against a valid layer to it: one level, whatever
+        // the top. Against another bottom, the two labels.
+        both(0, 2, None);
+        both(0, 3, pair(top_missing, "500 hPa to 1000 hPa"));
+        // A single level at the bottom's value is not a layer.
+        both(0, 4, pair(top_missing, P850));
+        // Against a layer whose bottom is unknown, nothing is left to compare
+        // but the types, which agree here and differ below.
+        both(0, 5, None);
+        both(0, 6, pair(top_missing, "500 hPa"));
+        // The first surface's type is compared, and named when it is not the
+        // second's.
+        both(
+            0,
+            7,
+            pair(
+                top_missing,
+                "850 hPa bottom, specified height above ground top missing",
+            ),
+        );
+        both(
+            0,
+            8,
+            pair(
+                top_missing,
+                "10 m above ground bottom, isobaric surface top missing",
+            ),
+        );
+        // A valid layer to the same bottom from another type of surface.
+        both(0, 9, pair(top_missing, "10 m above ground to 850 hPa"));
+        // A message with its top unknown against itself.
+        both(0, 0, None);
+    }
+
+    // With no second value stated there is still nothing to compare: a
+    // single level with its value coded missing, or both ends unknown.
+    let s = Session::open(
+        [
+            gfs_at((100, 0xFF, 50_000), none),
+            gfs_at((100, 0, u32::MAX), (100, 0, u32::MAX)),
+            gfs_at((100, 0, 85_000), none),
+            gfs_at((100, 0, 50_000), p850),
+            gfs_at((255, 0xFF, u32::MAX), p850),
+        ]
+        .concat(),
+    )
+    .expect("opens");
+    // A first surface coded missing (type 255) is no layer top either: that
+    // is the level itself, whatever the second surface states.
+    for (u, v) in [(0, 2), (0, 3), (1, 2), (1, 3), (4, 0), (4, 2), (4, 3)] {
+        assert_eq!(mismatch(&s, u, v), (None, None), "#{u} #{v}");
+        assert_eq!(mismatch(&s, v, u), (None, None), "#{v} #{u}");
+    }
+}
+
 /// A surface that names a place (Code Table 4.5's 1, the ground) is the same
 /// level whatever value octets it carries: both read "Ground or water
 /// surface", so there is nothing to say.
