@@ -437,19 +437,35 @@ fn a_second_surface_coded_missing_leaves_the_first_compared() {
             gfs_at((100, 0, 50_000), both_missing),
             gfs_at((100, 0, 50_000), (103, 0, 10)),
             gfs_at((100, 0, 50_000), (103, 0xFF, u32::MAX)),
+            gfs_at((100, 0, 50_000), (1, 0, 0)),
         ]
         .concat(),
     )
     .expect("opens");
+    // The two tops read alike, so the unknown bottom is named: leaving it
+    // out would say u is a single level.
+    let unknown_isobaric = "500 hPa to isobaric surface, value missing";
     assert_eq!(
         mismatch(&s, 0, 1),
-        (pair(P500, "500 hPa to 10 m above ground"), None),
+        (pair(unknown_isobaric, "500 hPa to 10 m above ground"), None),
         "an unknown bottom and a known one of another type"
     );
     assert_eq!(
         mismatch(&s, 1, 0),
-        (pair("500 hPa to 10 m above ground", P500), None),
+        (pair("500 hPa to 10 m above ground", unknown_isobaric), None),
         "the other way round"
+    );
+    // A layer down to the ground, a surface that names a place.
+    let to_ground = format!("500 hPa to {GROUND}");
+    assert_eq!(
+        mismatch(&s, 0, 3),
+        (pair(unknown_isobaric, &to_ground), None),
+        "an unknown bottom and the ground"
+    );
+    assert_eq!(
+        mismatch(&s, 3, 0),
+        (pair(&to_ground, unknown_isobaric), None),
+        "the ground the other way round"
     );
     // Both bottoms unknown: the labels would read alike, so each names its
     // bottom's type.

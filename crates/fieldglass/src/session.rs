@@ -7410,16 +7410,22 @@ enum Second {
     Stated(Option<Surface>),
     /// The type of a second surface that takes a value and whose scale
     /// factor or scaled value is coded missing (all ones). The layer's
-    /// bottom is unknown, so its value is not compared: it is one level with
-    /// no second surface, with an unknown second surface of its type, and
-    /// with a second surface of its type at any value, and not with a second
-    /// surface of another type. The first surface is still compared (#2500).
-    /// eccodes 2.34.1 names such a layer apart from a single level
-    /// (`typeOfLevel=isobaricLayer` beside `isobaricInhPa` for type 100), so
-    /// the note stays quiet only when the first surfaces and the known types
-    /// agree. Its `level` key reads the first surface alone, and the label
-    /// leaves the unknown bottom out, unless that is all two labels differ
-    /// by ([`message_level_mismatch`]).
+    /// bottom is unknown, so its value is not compared, and the first
+    /// surface still is (#2500).
+    ///
+    /// It matches a single level (no second surface, or one coded missing),
+    /// because a type with its value coded missing may mean the producer
+    /// wrote no bottom at all. It matches an unknown second surface of its
+    /// type, and a known one of its type at any value. It does not match a
+    /// second surface of another type: when both types are known they are
+    /// compared, as eccodes 2.34.1 names such a layer by its types
+    /// (`typeOfLevel=isobaricLayer` for type 100 beside `isobaricInhPa` for
+    /// a single level). So the note stays quiet only when the first surfaces
+    /// and the known types agree.
+    ///
+    /// eccodes' `level` key reads the first surface alone, and the label
+    /// leaves the unknown bottom out, unless the two first surfaces read
+    /// alike, when [`message_level_mismatch`] names it.
     Unknown(u8),
 }
 
@@ -8124,42 +8130,55 @@ fn grib2_range_unit(kind: u8) -> Option<(i32, &'static str)> {
 /// differs. Where the two types share a name too, as NCEP's isobaric level
 /// in pascals (126) shares 100's, each also gives its level type's code:
 /// `500 hPa, isobaric level (type 100)` beside `500 hPa, isobaric level
-/// (type 126)`. Two GRIB2 layers whose second surfaces have their values
-/// coded missing ([`Second::Unknown`]) and are of two types read alike
-/// without them, so each says its second surface's type: `500 hPa to
-/// isobaric surface, value missing` beside `500 hPa to specified height
-/// above ground, value missing`.
+/// (type 126)`. Two GRIB2 levels whose first surfaces read alike differ in
+/// their second, so a second surface whose value is coded missing
+/// ([`Second::Unknown`]) is named by its type rather than left out: `500 hPa
+/// to isobaric surface, value missing` beside `500 hPa to 10 m above
+/// ground`.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn message_level_mismatch(u: &MessageInfo, v: &MessageInfo) -> Option<[String; 2]> {
     let (cu, cv) = (LevelCodes::of(u)?, LevelCodes::of(v)?);
     if cu.same_level(&cv) {
         return None;
     }
+    // Two levels whose first surfaces read alike differ in their second, so
+    // an unknown one is named rather than left out, which would read as a
+    // single level (#2500): `500 hPa to isobaric surface, value missing`
+    // beside `500 hPa to 10 m above ground`. No two names in Code Table 4.5
+    // are alike, so two unknown bottoms of two types read apart too.
+    #[cfg(feature = "grib2")]
+    {
+        let grib2 = |codes: &LevelCodes| match codes {
+            LevelCodes::Grib2(first, second) => Some((*first, *second)),
+            #[cfg(feature = "grib1")]
+            LevelCodes::Grib1(..) => None,
+        };
+        if let (Some((first_u, second_u)), Some((first_v, second_v))) = (grib2(&cu), grib2(&cv))
+            && (matches!(second_u, Second::Unknown(_)) || matches!(second_v, Second::Unknown(_)))
+            && surface_label(first_u) == surface_label(first_v)
+        {
+            let word = |codes: &LevelCodes, info: &MessageInfo| match grib2(codes) {
+                Some((first, Second::Unknown(kind))) => {
+                    let name = surface_label((kind, None));
+                    // `Isobaric surface (hPa)` is `isobaric surface`.
+                    let name = match name.rsplit_once(" (") {
+                        Some((name, unit)) if unit.ends_with(')') => name.to_string(),
+                        _ => name,
+                    };
+                    format!(
+                        "{} to {}, value missing",
+                        surface_label(first),
+                        lowercase_first(&name)
+                    )
+                }
+                _ => level_label(info, codes),
+            };
+            return Some([word(&cu, u), word(&cv, v)]);
+        }
+    }
     let labels = [level_label(u, &cu), level_label(v, &cv)];
     if labels[0] != labels[1] {
         return Some(labels);
-    }
-    // Two layers whose bottoms are unknown and of two types read alike
-    // without them: say each bottom's type (#2500). No two names in Code
-    // Table 4.5 are alike, so the two read apart.
-    #[cfg(feature = "grib2")]
-    if let (LevelCodes::Grib2(_, Second::Unknown(a)), LevelCodes::Grib2(_, Second::Unknown(b))) =
-        (&cu, &cv)
-        && a != b
-    {
-        let bottom = |kind: u8| {
-            let name = surface_label((kind, None));
-            // `Isobaric surface (hPa)` is `isobaric surface`.
-            let name = match name.rsplit_once(" (") {
-                Some((name, unit)) if unit.ends_with(')') => name.to_string(),
-                _ => name,
-            };
-            lowercase_first(&name)
-        };
-        return Some([
-            format!("{} to {}, value missing", labels[0], bottom(*a)),
-            format!("{} to {}, value missing", labels[1], bottom(*b)),
-        ]);
     }
     let named = |label: &str, info: &MessageInfo| match info.display_level_type.as_deref() {
         Some(kind) => format!("{label}, {}", lowercase_first(unitless_level_type(kind))),

@@ -5218,8 +5218,8 @@ export interface VectorMismatch {
    * GRIB2 first surface, or a GRIB1 level, that takes one. A GRIB2 second surface whose value is coded
    * missing leaves the layer's bottom unknown, not the level: the
    * first surfaces and the second's type are still compared, its value
-   * is not, and the label leaves it out unless two such layers differ
-   * only in that type (#2500). For NetCDF and Zarr, a
+   * is not, and the label leaves it out unless the two first surfaces
+   * read alike, when it names its type (#2500). For NetCDF and Zarr, a
    * vertical coordinate each variable is held at whatever the slice:
    * a CF scalar coordinate (§5.7) or a vertical axis of length 1,
    * with its units.
