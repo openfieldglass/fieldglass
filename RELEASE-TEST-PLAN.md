@@ -3947,6 +3947,24 @@ against `ncdump`. What no test judges is how the editor shows it.
   cases. The two readers' agreement is pinned by
   `both_readers_place_a_finding_at_its_array`.
 
+- **#2518, an HDF5 B-tree node, fractal heap block or chunk-index block
+  that fails its checksum is damage.** No sample has a damaged block; the
+  three fixtures `tools/build_hdf5_damaged_block_checksum_fixtures.py`
+  writes each change one field of one block per object and leave its
+  checksum stale. What the editor shows is the left-out reason `Session`
+  returns, or the read's error. `crates/fieldglass/tests/hdf5_block_checksums.rs`
+  opens each: objects whose attribute B-tree has a damaged leaf or internal
+  node, or whose heap has a damaged direct or indirect block, are left out
+  as damaged and the control beside them is listed with its attributes
+  (`a_btree_v2_node_that_fails_its_checksum_leaves_its_object_out`,
+  `a_fractal_heap_block_that_fails_its_checksum_leaves_its_object_out`),
+  and a read of a dataset whose Fixed or Extensible Array header, data,
+  index or secondary block is damaged is refused as `decode`
+  (`a_chunk_index_block_that_fails_its_checksum_refuses_the_read`). The
+  listing's filter probe leaves a damaged block to the read
+  (`an_index_block_that_fails_its_checksum_is_left_to_the_read`,
+  `crates/fieldglass-netcdf/tests/hdf5_unsupported_filter.rs`).
+
 ## Recording the outcome
 
 Note pass/fail per section in the release PR or issue, and keep the record in
