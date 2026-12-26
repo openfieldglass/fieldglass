@@ -37,6 +37,11 @@ fn array(name: &str, dims: &[&str], attributes: Vec<Attribute>) -> ArrayDescript
 /// not.
 const BLAT: u64 = (1 << 20) - 1;
 
+/// The length of `elat`, the latitudes of the field `edge`: two short of
+/// 2^20, so with `elon`'s two values the axes hold exactly as many as a
+/// `Placer` keeps, and both are kept.
+const ELAT: u64 = (1 << 20) - 2;
+
 /// The fields, each with the axes it sits on.
 const FIELDS: [(&str, [&str; 2]); 5] = [
     ("placed", ["lat", "lon"]),
@@ -64,8 +69,11 @@ impl Source {
             array("big", &["blat", "blon"], Vec::new()),
             array("blat", &["blat"], vec![Attribute::text("axis", "Y")]),
             array("blon", &["blon"], vec![east()]),
+            array("edge", &["elat", "elon"], Vec::new()),
+            array("elat", &["elat"], vec![Attribute::text("axis", "Y")]),
+            array("elon", &["elon"], vec![east()]),
         ]);
-        let mut dimensions: Vec<Dimension> = ["lat", "lon", "y", "x", "z", "b", "blon"]
+        let mut dimensions: Vec<Dimension> = ["lat", "lon", "y", "x", "z", "b", "blon", "elon"]
             .iter()
             .map(|d| Dimension {
                 name: (*d).into(),
@@ -75,6 +83,10 @@ impl Source {
         dimensions.push(Dimension {
             name: "blat".into(),
             length: BLAT,
+        });
+        dimensions.push(Dimension {
+            name: "elat".into(),
+            length: ELAT,
         });
         Self {
             group: Group {
@@ -116,7 +128,8 @@ impl ArraySource for Source {
             "y" | "z" => vec![Some(200.0), Some(201.0)],
             "b" => vec![Some(10.0), None],
             "blat" => (0..BLAT).map(|i| Some(200.0 + i as f64)).collect(),
-            "blon" => vec![Some(100.0), Some(101.0)],
+            "elat" => (0..ELAT).map(|i| Some(200.0 + i as f64)).collect(),
+            "blon" | "elon" => vec![Some(100.0), Some(101.0)],
             _ => vec![Some(0.0); 4],
         })
     }
@@ -188,26 +201,29 @@ fn a_placer_reads_each_axis_once_and_a_failed_read_each_time() {
     assert_eq!((source.reads("lat"), source.reads("lon")), (0, 0));
 }
 
-/// A `Placer` keeps at most 2^20 axis values, and reads an axis that would
-/// take it past them each time, answering as before.
-#[test]
-fn a_placer_keeps_no_more_axis_values_than_its_bound() {
+/// How often a fresh `Placer` reads the latitudes and the longitudes of
+/// `field`, on axes `lat` and `lon`, placing it three times, each time
+/// answering as a placement alone does.
+fn reads_placing_thrice(field: &str, lat: &str, lon: &str) -> (usize, usize) {
     let source = Source::new();
     let placer = Placer::new(&source);
-    let alone = printed(slice_placement_with_absent(&source, "big", 0, 1, |_| false));
-    let (lat_before, lon_before) = (source.reads("blat"), source.reads("blon"));
+    let alone = printed(slice_placement_with_absent(&source, field, 0, 1, |_| false));
+    let before = (source.reads(lat), source.reads(lon));
     for _ in 0..3 {
-        let shared = printed(placer.slice_placement_with_absent("big", 0, 1, |_| false));
-        assert_eq!(shared, alone);
+        let shared = printed(placer.slice_placement_with_absent(field, 0, 1, |_| false));
+        assert_eq!(shared, alone, "{field}");
     }
-    assert_eq!(
-        source.reads("blat") - lat_before,
-        1,
-        "the latitudes are kept"
-    );
-    assert_eq!(
-        source.reads("blon") - lon_before,
-        3,
-        "the longitudes are not"
-    );
+    (source.reads(lat) - before.0, source.reads(lon) - before.1)
+}
+
+/// A `Placer` keeps axes holding up to 2^20 values together, today's
+/// bound, exactly 2^20 among them, and reads an axis that would take it
+/// one past them each time, answering as before.
+#[test]
+fn a_placer_keeps_no_more_axis_values_than_its_bound() {
+    // 2^20 - 2 and 2: exactly the bound, and both kept.
+    assert_eq!(reads_placing_thrice("edge", "elat", "elon"), (1, 1));
+    // 2^20 - 1 and 2: the longitudes would take it one past, so they are
+    // read each time.
+    assert_eq!(reads_placing_thrice("big", "blat", "blon"), (1, 3));
 }

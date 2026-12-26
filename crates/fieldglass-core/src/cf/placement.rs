@@ -375,9 +375,10 @@ pub fn slice_placement_with_absent(
 /// read and was kept is not read again, so a source whose reads can change,
 /// such as one a host fetches more of, is answered as that axis first read;
 /// a read that fails is not kept, and is tried again. It keeps the axes it
-/// read for as long as it lives, up to 2^20 values (8 MiB) in all, and
-/// reads any axis past that afresh each time: the 1-D coordinates' values,
-/// and no 2-D array's.
+/// read for as long as it lives, the 1-D coordinates' values and no 2-D
+/// array's, up to a bound on their values all together, and reads any axis
+/// past the bound afresh each time. The bound is a tuning value, currently
+/// 2^20 values, that may change in any release.
 #[non_exhaustive]
 pub struct Placer<'s> {
     source: &'s dyn ArraySource,
