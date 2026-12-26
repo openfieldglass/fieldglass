@@ -35,6 +35,11 @@ const BLOCK_BYTES: u64 = 1 << 20;
 const IMAGE_SAMPLES: u64 = 1 << 22;
 /// The most blocks of one IFD decoded one at a time.
 const BLOCKS: usize = 256;
+/// The most IFDs of one input decoded, and images read in physical units.
+/// An input can chain thousands of IFDs of 65,535 samples each (#2519), and
+/// decoding every one took a minute under ASan; the structure and the
+/// arrays of every IFD are still read. No other seed has more than 6 IFDs.
+const DECODED: usize = 8;
 
 fn block_bytes(ifd: &Ifd) -> Option<u64> {
     let (rows, columns) = match ifd.blocks().layout() {
@@ -115,7 +120,7 @@ fn arrays(tiff: Tiff, data: &[u8], unreadable: Option<usize>) {
             entry.reason
         );
     }
-    for name in &names {
+    for (n, name) in names.iter().enumerate() {
         let Some(ifd) = arrays.ifd(name) else {
             panic!("{name} has no IFD");
         };
@@ -145,7 +150,8 @@ fn arrays(tiff: Tiff, data: &[u8], unreadable: Option<usize>) {
             .width()
             .checked_mul(ifd.height())
             .and_then(|n| n.checked_mul(bands));
-        let small = ifd.decode_refusal().is_none()
+        let small = n < DECODED
+            && ifd.decode_refusal().is_none()
             && block_bytes(ifd).is_some_and(|b| b <= BLOCK_BYTES)
             && samples.is_some_and(|n| n <= IMAGE_SAMPLES);
         if small {
@@ -161,7 +167,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let size = data.len() as u64;
-    for ifd in tiff.ifds() {
+    for (n, ifd) in tiff.ifds().iter().enumerate() {
         let _ = (ifd.sample_type(), ifd.has_color_map(), ifd.jpeg_tables());
         let blocks = ifd.blocks();
         assert_eq!(blocks.iter().len(), blocks.len());
@@ -178,7 +184,9 @@ fuzz_target!(|data: &[u8]| {
             assert!(blocks.at(plane, blocks.down(), 0).is_none());
             assert!(blocks.at(plane, 0, 0).is_some());
         }
-        decode(ifd, data);
+        if n < DECODED {
+            decode(ifd, data);
+        }
     }
     for image in tiff.images() {
         let _ = &tiff.ifds()[image.ifd()];

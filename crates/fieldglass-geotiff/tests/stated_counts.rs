@@ -172,3 +172,60 @@ fn the_fuzz_timeouts_list_their_arrays() {
         }
     }
 }
+
+/// Reading every band of an image with many alpha samples and an internal
+/// mask finds each band's sample by a search of the alpha samples, not by
+/// walking them, since the bands are no longer listed one by one (#2519).
+#[test]
+fn every_band_of_an_image_with_alpha_and_a_mask_is_masked_in_proportion() {
+    // Every sample extra, every other one alpha, so each band has alpha
+    // samples below it, half of them at the last band. Each sample is 255
+    // (opaque), and a one-bit mask of one sample holds every cell valid.
+    let file_of = |samples: u64| {
+        let mut entries = vec![
+            e(256, LONG, &[1]),
+            e(257, LONG, &[1]),
+            e(258, SHORT, &[8]),
+            e(273, LONG, &[0]),
+            e(277, SHORT, &[samples]),
+            e(279, LONG, &[samples]),
+        ];
+        let alpha: Vec<u64> = (0..samples)
+            .map(|i| if i % 2 == 0 { 2 } else { 0 })
+            .collect();
+        entries.push(e(338, SHORT, &alpha));
+        let mask = vec![
+            e(254, LONG, &[4]),
+            e(256, LONG, &[1]),
+            e(257, LONG, &[1]),
+            e(258, SHORT, &[1]),
+            e(262, SHORT, &[4]),
+            e(273, LONG, &[0]),
+            e(277, SHORT, &[1]),
+            e(279, LONG, &[1]),
+        ];
+        let mut built = build(CLASSIC_LE, &[entries, mask]);
+        let at = built.bytes.len() as u64;
+        built
+            .bytes
+            .extend(std::iter::repeat_n(255, samples as usize));
+        built.set_value_field(0, 3, at);
+        built.set_value_field(1, 5, at);
+        built.bytes
+    };
+    let read = |bytes: &[u8]| {
+        let arrays = GeoTiffArrays::open(bytes.to_vec()).expect("opens");
+        let bands = arrays.group().dimensions[0].length;
+        arrays
+            .read_region_physical(BAND_DATA, &[0..bands, 0..1, 0..1])
+            .expect("reads")
+            .iter()
+            .filter(|v| v.is_some())
+            .count()
+    };
+    let (small, big) = (file_of(4096), file_of(32_768));
+    assert_eq!(read(&small), 2048);
+    assert_eq!(read(&big), 16_384);
+    let (small, big) = alternating(9, 36, || read(&small), || read(&big));
+    assert_scales_linearly("bands of an image with alpha and a mask", 8, small, big);
+}

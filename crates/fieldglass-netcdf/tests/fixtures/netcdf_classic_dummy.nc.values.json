@@ -18,11 +18,9 @@
       "shape": [],
       "dimensions": [],
       "count": 1,
-      "present_count": 1,
-      "missing_count": 0,
-      "min": 9.969209968386869e+36,
-      "max": 9.969209968386869e+36,
-      "mean": 9.969209968386869e+36,
+      "default_fill": 9.969209968386869e+36,
+      "present_count": 0,
+      "missing_count": 1,
       "samples": {
         "0": 9.969209968386869e+36
       }
@@ -32,11 +30,9 @@
       "shape": [],
       "dimensions": [],
       "count": 1,
-      "present_count": 1,
-      "missing_count": 0,
-      "min": 9.969209968386869e+36,
-      "max": 9.969209968386869e+36,
-      "mean": 9.969209968386869e+36,
+      "default_fill": 9.969209968386869e+36,
+      "present_count": 0,
+      "missing_count": 1,
       "samples": {
         "0": 9.969209968386869e+36
       }
@@ -50,6 +46,7 @@
         "time"
       ],
       "count": 0,
+      "default_fill": 9.969209968386869e+36,
       "present_count": 0,
       "missing_count": 0
     },
@@ -78,11 +75,9 @@
       "shape": [],
       "dimensions": [],
       "count": 1,
-      "present_count": 1,
-      "missing_count": 0,
-      "min": -2147483647.0,
-      "max": -2147483647.0,
-      "mean": -2147483647.0,
+      "default_fill": -2147483647.0,
+      "present_count": 0,
+      "missing_count": 1,
       "samples": {
         "0": -2147483647.0
       }
@@ -92,11 +87,9 @@
       "shape": [],
       "dimensions": [],
       "count": 1,
-      "present_count": 1,
-      "missing_count": 0,
-      "min": -2147483647.0,
-      "max": -2147483647.0,
-      "mean": -2147483647.0,
+      "default_fill": -2147483647.0,
+      "present_count": 0,
+      "missing_count": 1,
       "samples": {
         "0": -2147483647.0
       }
@@ -119,11 +112,9 @@
       "shape": [],
       "dimensions": [],
       "count": 1,
-      "present_count": 1,
-      "missing_count": 0,
-      "min": 9.969209968386869e+36,
-      "max": 9.969209968386869e+36,
-      "mean": 9.969209968386869e+36,
+      "default_fill": 9.969209968386869e+36,
+      "present_count": 0,
+      "missing_count": 1,
       "samples": {
         "0": 9.969209968386869e+36
       }

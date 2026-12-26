@@ -75,6 +75,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/goes_geostationary_metres.nc"),
     ),
     (
+        "h5py_default_fill.h5",
+        include_bytes!("fixtures/h5py_default_fill.h5"),
+    ),
+    (
         "h5py_many_empty_strings.h5",
         include_bytes!("fixtures/h5py_many_empty_strings.h5"),
     ),
@@ -426,6 +430,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_damaged_text.nc"),
     ),
     (
+        "netcdf4_default_fill.nc",
+        include_bytes!("fixtures/netcdf4_default_fill.nc"),
+    ),
+    (
         "netcdf4_dimscale.nc",
         include_bytes!("fixtures/netcdf4_dimscale.nc"),
     ),
@@ -488,6 +496,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "netcdf4_unsupported_type.nc",
         include_bytes!("fixtures/netcdf4_unsupported_type.nc"),
+    ),
+    (
+        "netcdf_default_fill_cdf5.nc",
+        include_bytes!("fixtures/netcdf_default_fill_cdf5.nc"),
     ),
     (
         "netcdf_classic_dummy.nc",

@@ -89,7 +89,8 @@ pub use geometry::{CurvilinearCoords, DatasetView, RenderableVariable, VarView, 
 /// type a view hands back.
 pub mod array {
     pub use fieldglass_core::array::{
-        ArrayDescription, ArraySource, Attribute, AttributeValue, Dimension, ElementType, Group,
+        ArrayDescription, ArraySource, Attribute, AttributeValue, CfUnpacking, Dimension,
+        ElementType, Group,
     };
 }
 pub use array_source::{NetcdfArrays, presented_name};
