@@ -2549,6 +2549,13 @@ judges is that the editor offers every record.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2526, an HDF5 object that is no group, dataset or named datatype.** No
+  sample in this plan has such a header, as no writer makes one.
+  `crates/fieldglass-netcdf/tests/hdf5_object_kind.rs` patches four
+  committed fixtures in memory: a root with none of the messages and a root
+  dataset with no Datatype message fail the open, a child with none is left
+  out as damaged, and a dataset or named datatype as the root lists nothing.
+
 - **#2500, a vector pair's levels compared when a second surface's value is
   coded missing.** No sample in this plan has a second surface with a type and
   a missing value. `a_second_surface_coded_missing_leaves_the_first_compared`
