@@ -1411,6 +1411,36 @@ export const COORDINATE_GAP = "\u2013";
  *  from the engine's dates and not from its value, since an axis with gaps
  *  carries no `units` or `calendar` to count it by. */
 export function gappedCoordinate(gaps: CoordinatesWithGaps, index: number): string | null {
+  const form = gappedForm(gaps);
+  const cell = index >= 0 ? form.cells.slice(index, index + 1).shift() : undefined;
+  if (!cell) return null;
+  if (!cell.present) return COORDINATE_GAP;
+  if (gaps.dates) {
+    const date = cell.date;
+    if (!date) return COORDINATE_GAP;
+    const day = date.slice(0, date.indexOf("T"));
+    const time = date.slice(date.indexOf("T") + 1);
+    if (form.millis) return day + " " + (time.length > 8 ? time : time + ".000");
+    if (form.seconds) return day + " " + time;
+    return time.slice(0, 5) === "00:00" ? day : day + " " + time.slice(0, 5);
+  }
+  return formatAxisValue(cell.value, null, form.decimals, null);
+}
+
+/** What {@link gappedCoordinate} reads of a whole axis, found once per axis:
+ *  a stepper asks on every frame of an animation. */
+interface GappedForm {
+  cells: { present: boolean; value: number; date: string | null }[];
+  millis: boolean;
+  seconds: boolean;
+  decimals: number;
+}
+
+const gappedForms = new WeakMap<CoordinatesWithGaps, GappedForm>();
+
+function gappedForm(gaps: CoordinatesWithGaps): GappedForm {
+  const kept = gappedForms.get(gaps);
+  if (kept) return kept;
   // Each index's value, whether it is present, and its date: the engine
   // sends the three lists one entry per index, so `i` indexes each of them.
   const cells = gaps.mask.map((mask, i) => ({
@@ -1420,26 +1450,19 @@ export function gappedCoordinate(gaps: CoordinatesWithGaps, index: number): stri
     // eslint-disable-next-line security/detect-object-injection
     date: gaps.dates ? gaps.dates[i] : null,
   }));
-  const cell = cells.slice(index, index + 1).shift();
-  if (!(index >= 0) || !cell) return null;
   const present = cells.filter((c) => c.present && Number.isFinite(c.value));
-  if (!cell.present) return COORDINATE_GAP;
-  if (gaps.dates) {
-    const date = cell.date;
-    if (!date) return COORDINATE_GAP;
-    // The engine writes `YYYY-MM-DDTHH:MM:SS`, `.mmm` after it off a whole
-    // second, and `-` before a year below 0.
-    const clock = (d: string) => d.slice(d.indexOf("T") + 1);
-    const written = present.map((c) => c.date || "").filter((d) => d !== "");
-    const millis = written.some((d) => clock(d).length > 8);
-    const seconds = millis || written.some((d) => clock(d).slice(6, 8) !== "00");
-    const day = date.slice(0, date.indexOf("T"));
-    const time = clock(date);
-    if (millis) return day + " " + (time.length > 8 ? time : time + ".000");
-    if (seconds) return day + " " + time;
-    return time.slice(0, 5) === "00:00" ? day : day + " " + time.slice(0, 5);
-  }
-  return formatAxisValue(cell.value, null, axisDecimals(present.map((c) => c.value), null, null), null);
+  // The engine writes `YYYY-MM-DDTHH:MM:SS`, `.mmm` after it off a whole
+  // second, and `-` before a year below 0.
+  const clocks = present.map((c) => c.date || "").filter((d) => d !== "").map((d) => d.slice(d.indexOf("T") + 1));
+  const millis = clocks.some((c) => c.length > 8);
+  const form = {
+    cells,
+    millis,
+    seconds: millis || clocks.some((c) => c.slice(6, 8) !== "00"),
+    decimals: gaps.dates ? 0 : axisDecimals(present.map((c) => c.value), null, null),
+  };
+  gappedForms.set(gaps, form);
+  return form;
 }
 
 /** One coordinate value as the slice controls and the subtitle state it

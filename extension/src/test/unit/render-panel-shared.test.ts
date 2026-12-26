@@ -283,6 +283,9 @@ suite("An axis with gaps in its coordinates (#2535)", () => {
     // Past the axis, or before it, there is no label.
     assert.strictEqual(gappedCoordinate(gaps, 5), null);
     assert.strictEqual(gappedCoordinate(gaps, -1), null);
+    assert.strictEqual(gappedCoordinate(gaps, -2), null);
+    // A date the engine left empty is a gap too, mask or not.
+    assert.strictEqual(gappedCoordinate({ ...gaps, mask: [1, 1, 1, 0, 0] }, 2), COORDINATE_GAP);
   });
 
   test("seconds on every step once one is off a whole minute, as formatAxisValue writes them", () => {

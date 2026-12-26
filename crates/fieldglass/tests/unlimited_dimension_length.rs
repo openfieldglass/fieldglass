@@ -319,3 +319,46 @@ fn a_pure_dimensions_scale_is_not_counted_and_a_string_coordinate_is() {
     // `missing_value`; its `_FillValue` attribute is -5. Both mask.
     assert_eq!(whole(&source, "m"), [Some(7.0), None, None]);
 }
+
+/// The #2433 file through a source that reads one value short of `time`'s
+/// length, as no reader should: a list of the wrong length could not be
+/// one entry per index, so the axis has no coordinates with gaps either.
+struct ShortTime(NetcdfArrays);
+
+impl ArraySource for ShortTime {
+    fn group(&self) -> &fieldglass_core::array::Group {
+        self.0.group()
+    }
+
+    fn read_region(
+        &self,
+        array: &str,
+        region: &[Range<u64>],
+    ) -> Result<Vec<Option<f64>>, fieldglass_core::FieldglassError> {
+        let mut values = self.0.read_region(array, region)?;
+        if array == "time" {
+            values.pop();
+        }
+        Ok(values)
+    }
+
+    fn unpacking(
+        &self,
+        array: &str,
+        region: &[Range<u64>],
+    ) -> Option<fieldglass_core::array::CfUnpacking> {
+        self.0.unpacking(array, region)
+    }
+}
+
+#[test]
+fn a_time_read_short_of_its_length_has_no_gaps_to_show() {
+    let full = fieldglass::axis_values(&arrays(), "b", 0).expect("the axis");
+    assert!(full.coordinates_with_gaps.is_some(), "the control");
+    let short = fieldglass::axis_values(&ShortTime(arrays()), "b", 0).expect("the axis");
+    assert_eq!(short.length, 5);
+    assert_eq!(
+        (short.coordinates, short.coordinates_with_gaps),
+        (None, None)
+    );
+}
