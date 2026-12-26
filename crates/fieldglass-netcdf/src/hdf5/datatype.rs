@@ -850,7 +850,10 @@ pub(crate) fn netcdf_c_reads(body: &[u8], committed: &HashSet<Vec<u8>>) -> bool 
 ///
 /// - a fixed-point type: its sign, and the native size its precision maps
 ///   to (1, 2, 4 or 8 bytes); a floating-point type: the native size its
-///   size maps to (4, 8 or more). Byte order and padding go;
+///   size maps to (2, 4, 8 or more). Byte order and padding go. The sizes
+///   are those of the oracle's machine, x86_64 with 64-bit `long` and a
+///   16-byte `long double`, and its libhdf5 1.14.6, built with `_Float16`,
+///   so that a float of 2 bytes or fewer is native half precision;
 /// - a string: its padding, character set and size; an opaque: its size and
 ///   tag;
 /// - a compound: each member's name and form, in index order. Its member
@@ -882,12 +885,14 @@ enum Place {
 }
 
 /// The native size of a fixed-point type of `precision` bits, as
-/// `H5Tget_native_type` picks it: the smallest of `char`, `short`, `int`
-/// and `long long` that holds it.
-fn native_integer_size(precision: u64) -> Option<u8> {
-    [1u8, 2, 4, 8]
+/// `H5Tget_native_type` picks it (`H5T__get_native_integer`): the smallest
+/// of `char`, `short`, `int` and `long long` that holds it, and `long long`
+/// for one wider than all of them.
+fn native_integer_size(precision: u64) -> u8 {
+    [1u8, 2, 4]
         .into_iter()
         .find(|&n| precision <= 8 * u64::from(n))
+        .unwrap_or(8)
 }
 
 /// The length of the datatype message at the start of `body`, when netCDF-C
@@ -933,13 +938,14 @@ fn read_by_netcdf_c(
         CLASS_FIXED_POINT => {
             let precision = read_uint_le(body, at + 2, 2).ok()?;
             this.push(u8::from(bits & 0x08 != 0));
-            this.push(native_integer_size(precision)?);
+            this.push(native_integer_size(precision));
             at + 4
         }
         CLASS_FLOATING_POINT => {
             body.get(at..at + 12)?;
             this.push(match size {
-                0..=4 => 4,
+                0..=2 => 2,
+                3..=4 => 4,
                 5..=8 => 8,
                 _ => 16,
             });
@@ -1003,7 +1009,11 @@ fn read_by_netcdf_c(
             let value = read_uint_le(base, 4, 4).ok()? as usize;
             let big_endian = base[1] & 0x01 != 0;
             let signed = base[1] & 0x08 != 0;
-            if !(1..=8).contains(&value) {
+            // The value's bits: `precision` of them, from `offset`.
+            let offset = read_uint_le(base, 8, 2).ok()? as u32;
+            let precision = read_uint_le(base, 10, 2).ok()? as u32;
+            if !(1..=8).contains(&value) || precision == 0 || offset + precision > 8 * value as u32
+            {
                 return None;
             }
             let count = (bits & 0xffff) as usize;
@@ -1015,13 +1025,16 @@ fn read_by_netcdf_c(
                 next += len;
             }
             let values = body.get(next..next.checked_add(count.checked_mul(value)?)?)?;
-            // Each value as the number it is, in the native order.
+            // Each value as the number it is, in the native order: its
+            // bits, sign-extended from the top one when it is signed.
             let number = |raw: &[u8]| {
                 let mut n = raw.iter().rev().fold(0u64, |n, &b| (n << 8) | u64::from(b));
                 if big_endian {
                     n = raw.iter().fold(0u64, |n, &b| (n << 8) | u64::from(b));
                 }
-                let shift = 64 - 8 * raw.len() as u32;
+                n >>= offset;
+                let shift = 64 - precision;
+                n = (n << shift) >> shift;
                 if signed && shift > 0 {
                     n = (((n << shift) as i64) >> shift) as u64;
                 }
@@ -2384,6 +2397,48 @@ mod tests {
         assert_ne!(
             form(&compound(&opaque)),
             form(&compound(&structural(5, 8, 4, b"gat\0\0\0\0\0")))
+        );
+        // A float's native size: half precision for 2 bytes or fewer, and
+        // `long double` for more than 8.
+        let float_of = |size: u32| structural(CLASS_FLOATING_POINT, 0, size, &[0; 12]);
+        assert_ne!(form(&compound(&float_of(2))), form(&compound(&float)));
+        assert_eq!(form(&compound(&float_of(1))), form(&compound(&float_of(2))));
+        assert_eq!(form(&compound(&float_of(3))), form(&compound(&float)));
+        assert_ne!(form(&compound(&float_of(8))), form(&compound(&float)));
+        assert_eq!(
+            form(&compound(&float_of(10))),
+            form(&compound(&float_of(16)))
+        );
+        // An integer wider than `long long` is one.
+        let int128 = structural(CLASS_FIXED_POINT, 0, 16, &[0, 0, 128, 0]);
+        assert_eq!(form(&compound(&int128)), form(&compound(&int64)));
+        // An enum value is its precision's bits from its offset, signed from
+        // the top one: -1 in 24 bits is -1 in 32.
+        let int_of = |bits: u32, size: u32, offset: u8, precision: u8| {
+            structural(CLASS_FIXED_POINT, bits, size, &[offset, 0, precision, 0])
+        };
+        let minus_one = |base: &[u8], raw: &[u8]| form(&flags(base, &[(b"m", raw)]));
+        assert_eq!(
+            minus_one(&int_of(0x08, 3, 0, 24), &[0xff; 3]),
+            minus_one(&int_of(0x08, 4, 0, 32), &[0xff; 4])
+        );
+        assert_ne!(
+            minus_one(&int_of(0, 3, 0, 24), &[0xff; 3]),
+            minus_one(&int_of(0, 4, 0, 32), &[0xff; 4])
+        );
+        assert_eq!(
+            minus_one(&int_of(0, 2, 8, 8), &[0xaa, 0x01]),
+            minus_one(&int_of(0, 1, 0, 8), &[0x01])
+        );
+        // Padding bits above an unsigned value's precision are not its.
+        assert_eq!(
+            minus_one(&int_of(0, 2, 0, 8), &[0x01, 0xaa]),
+            minus_one(&int_of(0, 1, 0, 8), &[0x01])
+        );
+        // A base whose bits do not fit its size does not read.
+        assert_eq!(
+            committed_type(&flags(&int_of(0, 1, 4, 8), &[(b"m", &[1])])),
+            None
         );
         let committed: HashSet<Vec<u8>> = [
             committed_type(&stored).unwrap(),

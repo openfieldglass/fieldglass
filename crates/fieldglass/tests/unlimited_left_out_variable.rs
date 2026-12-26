@@ -14,8 +14,10 @@
 //! packed compound that netCDF4-python committed aligned, on `be` `pair` in
 //! big-endian order, and on `ro` `pair` with its members stored `b`, `a`.
 //! netCDF-C compares types by their native forms, so the first two are the
-//! committed types and the third is not. netCDF-C reads `t` as 7, `u` 5, `w`
-//! 6, `o` 3, `n` 4, `q` 5, `p` 8, `m` 3, `k` 6, `be` 6 and `ro` 2. On `r` it skips a
+//! committed types and the third is not. On `h` a vlen of 6 is of `pair`
+//! with a 2-byte float, which is half precision natively, so it is not
+//! `pair`. netCDF-C reads `t` as 7, `u` 5, `w` 6, `o` 3, `n` 4, `q` 5, `p` 8,
+//! `m` 3, `k` 6, `be` 6, `ro` 2 and `h` 2. On `r` it skips a
 //! reference, an array and a bit field of 9 each, as datasets of no type it
 //! has, so `r` is its field's 2. On `s` it skips five datasets of 6 whose
 //! types have a part of a user-defined type the file commits nothing equal
@@ -110,6 +112,7 @@ fn a_variable_left_out_for_its_type_lengthens_its_unlimited_dimension() {
     // netCDF-C 4.9.3's lengths, every one.
     let want: Vec<(String, u64)> = [
         ("be", 6),
+        ("h", 2),
         ("k", 6),
         ("m", 3),
         ("n", 4),
@@ -134,7 +137,7 @@ fn a_variable_left_out_for_its_type_lengthens_its_unlimited_dimension() {
         left_out(&session),
         [
             "arr", "bits", "ce", "cr", "cv", "cvl", "e", "g/cn", "names", "nest", "op", "ref",
-            "stn", "vbe", "vc", "ve", "vk", "vl", "vp", "vro"
+            "stn", "vbe", "vc", "ve", "vh", "vk", "vl", "vp", "vro"
         ]
     );
 }
@@ -156,6 +159,7 @@ fn a_field_reads_past_its_records_to_the_left_out_variables_length() {
         ("on_k", 6),
         ("on_be", 6),
         ("on_ro", 2),
+        ("on_h", 2),
     ] {
         assert_eq!(shape_of(&source, name), [records, 2], "{name}");
     }

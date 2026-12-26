@@ -41,7 +41,11 @@ read, such as a reference, an array or a bit field, so that one does not count.
     is a vlen of `pair` in big-endian order. netCDF-C reads both, so `k` and
     `be` are 6. On `ro`, `vro` is a vlen of `pair` with its members stored
     in the order `b`, `a`, which the native compound lays out again in that
-    order, so it is not `pair`: netCDF-C skips it and `ro` is 2.
+    order, so it is not `pair`: netCDF-C skips it and `ro` is 2;
+  * `h`: `on_h(h, x)` of 2 and an h5py vlen `vh` of 6 of `{a: f2, b: i4}`.
+    A 2-byte float is native half precision in a libhdf5 built with
+    `_Float16`, as the oracle's is, not `pair`'s `float`, so netCDF-C skips
+    it and `h` is 2.
 
 `netcdf4_unlimited_left_out_unread_list.nc` holds `t`, unlimited with no
 coordinate, with `field(t, x)` of 2 records, and four compounds of 9 records
@@ -88,6 +92,7 @@ LEVEL = h5py.enum_dtype({"lo": 0, "hi": 1}, basetype="i1")
 # A compound netCDF4-python commits aligned, and `pair` stored otherwise.
 PACKED = np.dtype([("a", "i1"), ("b", "<f4")])
 PAIR_BE = np.dtype([("a", ">f4"), ("b", ">i4")])
+PAIR_HALF = np.dtype([("a", "<f2"), ("b", "<i4")])
 PAIR_BA = np.dtype(
     {"names": ["b", "a"], "formats": ["<i4", "<f4"], "offsets": [4, 0], "itemsize": 8}
 )
@@ -233,7 +238,7 @@ def report(path: Path) -> None:
 
 def main() -> int:
     with netCDF4.Dataset(PATH, "w", format="NETCDF4") as f:
-        for dim in ["t", "u", "w", "o", "r", "n", "q", "s", "p", "m", "k", "be", "ro"]:
+        for dim in ["t", "u", "w", "o", "r", "n", "q", "s", "p", "m", "k", "be", "ro", "h"]:
             f.createDimension(dim, None)
         f.createDimension("x", 2)
         f.createDimension("stn", 2)
@@ -273,7 +278,7 @@ def main() -> int:
         field(f, "on_p", "p", 2)
         field(f, "on_m", "m", 2)
         f.createCompoundType(PACKED, "packed")
-        for dim in ["k", "be", "ro"]:
+        for dim in ["k", "be", "ro", "h"]:
             field(f, f"on_{dim}", dim, 2)
 
     with h5py.File(PATH, "r+") as h:
@@ -292,7 +297,7 @@ def main() -> int:
         attached(h, "vp", h5t.py_create(h5py.vlen_dtype(PAIR), logical=True), 8, "p")
         ragged = np.dtype([("v", h5py.vlen_dtype("i4")), ("c", "i4")])
         attached(h, "cr", h5t.py_create(ragged, logical=True), 3, "m")
-        for name, dtype, dim in [("vk", PACKED, "k"), ("vbe", PAIR_BE, "be"), ("vro", PAIR_BA, "ro")]:
+        for name, dtype, dim in [("vk", PACKED, "k"), ("vbe", PAIR_BE, "be"), ("vro", PAIR_BA, "ro"), ("vh", PAIR_HALF, "h")]:
             attached(h, name, h5t.py_create(h5py.vlen_dtype(dtype), logical=True), 6, dim)
     untimed(PATH)
     report(PATH)

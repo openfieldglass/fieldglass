@@ -2906,6 +2906,7 @@ leaves out for their type. The dimensions and what is on them:
 | `k` | `on_k` 2 | vlen `vk` 6 of the packed `{a: i1, b: f4}`, which netCDF4-python committed aligned as `packed` (made by h5py) | 6 |
 | `be` | `on_be` 2 | vlen `vbe` 6 of `pair` in big-endian order (made by h5py) | 6 |
 | `ro` | `on_ro` 2 | vlen `vro` 6 of `pair` with its members stored `b`, `a` (made by h5py) | 2 |
+| `h` | `on_h` 2 | vlen `vh` 6 of `{a: f2, b: i4}` (made by h5py) | 2 |
 
 The last column is what netCDF4-python reads of each dimension's length
 (`nc4_find_dim_len`, which counts every variable netCDF-C reads). netCDF-C
@@ -2931,8 +2932,14 @@ compound's member names, their order and their types' native forms, and
 drops byte order, member offsets and the compound's size. So `vk`, whose
 base is packed where the committed `packed` is aligned, and `vbe`, whose
 base is big-endian, count, and `vro`, whose members are in another order,
-does not. Fieldglass compares the same native forms
-(`datatype::committed_type`). The stored forms differ beyond that, too:
+does not, nor does `vh`: libhdf5 1.14.6, built with `_Float16` as the
+oracle's is, makes a 2-byte float native half precision, not `float`.
+Fieldglass compares the same native forms (`datatype::committed_type`), at
+the sizes of the oracle's machine (x86_64, 64-bit `long`, 16-byte `long
+double`). Two native rules are kept beyond what the probes show: an
+integer wider than 64 bits is `long long`, as `H5T__get_native_integer`
+falls back to it, and an enum's values are read from their base's bit
+offset and precision. The stored forms differ beyond that, too:
 libhdf5 wrote `pair` in datatype message version 3, and h5py's copy of it
 inside `vp` in version 1. Every number in the last column is netCDF-C
 4.9.3's, through netCDF4-python, on this file; the `k`, `be` and `ro` cases

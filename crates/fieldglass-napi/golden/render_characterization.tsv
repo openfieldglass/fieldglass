@@ -2792,7 +2792,7 @@ netcdf/netcdf4_unlimited_left_out_unread_list.nc#field	combine/a_minus_b/render/
 netcdf/netcdf4_unlimited_left_out_unread_list.nc#field	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
 netcdf/netcdf4_unlimited_left_out_unread_list.nc#field	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/netcdf4_unlimited_left_out_unread_list.nc#field	render/source/nearest	ok w=2 h=2 opaque=4	2610d0cbd1b0303f
-netcdf/netcdf4_unlimited_left_out_variable.nc	file	parsed=true fields=13	2beda90631cb8e12
+netcdf/netcdf4_unlimited_left_out_variable.nc	file	parsed=true fields=14	2beda40631cb8593
 netcdf/netcdf4_unlimited_left_out_variable.nc#field	combine/a_minus_b/render/source/nearest	ok w=2 h=7 opaque=8	8c269a9ac6ce9080
 netcdf/netcdf4_unlimited_left_out_variable.nc#field	meta	family=source ni=2 nj=7 reprojectable=false supports=source_view	18017659214c7915
 netcdf/netcdf4_unlimited_left_out_variable.nc#field	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
@@ -2801,6 +2801,10 @@ netcdf/netcdf4_unlimited_left_out_variable.nc#on_be	combine/a_minus_b/render/sou
 netcdf/netcdf4_unlimited_left_out_variable.nc#on_be	meta	family=source ni=2 nj=6 reprojectable=false supports=source_view	9391ce7c998875fb
 netcdf/netcdf4_unlimited_left_out_variable.nc#on_be	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/netcdf4_unlimited_left_out_variable.nc#on_be	render/source/nearest	ok w=2 h=6 opaque=4	38148f7608cb65b9
+netcdf/netcdf4_unlimited_left_out_variable.nc#on_h	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	97228097e2bd5808
+netcdf/netcdf4_unlimited_left_out_variable.nc#on_h	meta	family=source ni=2 nj=2 reprojectable=false supports=source_view	fe648485d3019b73
+netcdf/netcdf4_unlimited_left_out_variable.nc#on_h	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
+netcdf/netcdf4_unlimited_left_out_variable.nc#on_h	render/source/nearest	ok w=2 h=2 opaque=4	2610d0cbd1b0303f
 netcdf/netcdf4_unlimited_left_out_variable.nc#on_k	combine/a_minus_b/render/source/nearest	ok w=2 h=6 opaque=4	ee65495e27223b6e
 netcdf/netcdf4_unlimited_left_out_variable.nc#on_k	meta	family=source ni=2 nj=6 reprojectable=false supports=source_view	9391ce7c998875fb
 netcdf/netcdf4_unlimited_left_out_variable.nc#on_k	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
