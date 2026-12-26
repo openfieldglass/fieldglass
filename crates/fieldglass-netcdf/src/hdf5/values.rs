@@ -2487,6 +2487,41 @@ mod tests {
         }
     }
 
+    /// The listing's filter probe refuses a filtered Fixed Array that counts
+    /// more entries than a chunk index may hold, as the read does, without
+    /// reading its data block (#2518): the block's checksum would otherwise
+    /// be looked for past every entry the count states.
+    #[test]
+    fn the_probe_refuses_a_fixed_array_past_the_index_cap_unread() {
+        use fieldglass_core::testing::Recording;
+        let mut fa = b"FAHD".to_vec();
+        // Version, client (filtered), entry size (address, 4-byte size,
+        // mask), page bits.
+        fa.extend_from_slice(&[0, 1, 16, 63]);
+        fa.extend_from_slice(&(1u64 << 40).to_le_bytes()); // entries
+        fa.extend_from_slice(&64u64.to_le_bytes()); // data block address
+        let sum = object_header::checksum_lookup3(&fa);
+        fa.extend_from_slice(&sum.to_le_bytes());
+        fa.resize(64, 0);
+        fa.extend_from_slice(b"FADB");
+        fa.extend_from_slice(&[0, 1]);
+        fa.resize(4096, 0);
+        let source = Recording::new(fa.as_slice());
+        let chunked = ChunkedLayout {
+            chunk_dims: vec![1],
+            element_size: 4,
+            index: ChunkIndex::FixedArray(Some(0)),
+        };
+        let err = first_block_mask(&source, &chunked, &Hdf5Probe::new(0, 8, 8))
+            .expect_err("more entries than an index holds");
+        assert!(err.to_string().contains("a chunk index may hold"), "{err}");
+        assert!(
+            source.reads().iter().all(|r| r.start < 64),
+            "{:?}",
+            source.reads()
+        );
+    }
+
     /// A filtered chunk too large to address is refused as too large, not as
     /// a corrupt file, on 64-bit and 32-bit targets alike (#970). An
     /// unfiltered one keeps its parse error.

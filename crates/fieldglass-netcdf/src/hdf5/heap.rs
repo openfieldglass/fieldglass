@@ -3161,6 +3161,46 @@ mod tests {
         assert_eq!(got, [0; 4]);
     }
 
+    /// A checksummed direct block is read whole, so one past the 64 MiB this
+    /// reader holds of one block is its limit, refused before the read, over
+    /// a source that declares room for it (#2518). A block of exactly 64 MiB
+    /// is read.
+    #[test]
+    fn a_checksummed_block_past_the_cap_is_refused_before_the_read() {
+        let heap = |block: u64| {
+            let mut buf = vec![0u8; 0x400];
+            put(&mut buf, 0, SIG_FRACTAL_HEAP);
+            put(&mut buf, 5, &9u16.to_le_bytes()); // heap_id_len: flags + 4 + 4
+            put(&mut buf, 9, &[0x02]); // direct blocks are checksummed
+            put(&mut buf, 110, &2u16.to_le_bytes()); // table_width
+            put(&mut buf, 112, &block.to_le_bytes()); // starting_block_size
+            put(&mut buf, 120, &block.to_le_bytes()); // max_direct_block_size
+            put(&mut buf, 128, &32u16.to_le_bytes()); // offset_bytes = 4
+            put(&mut buf, 132, &BLOCK0_ADDR.to_le_bytes()); // root: one direct block
+            buf
+        };
+        let buf = heap(1 << 27);
+        let source = declared(&buf);
+        let err = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+            .err()
+            .expect("past the cap");
+        assert!(
+            too_large(&err, "bytes in one checksummed HDF5 heap block"),
+            "{err:?}"
+        );
+        assert!(longest(&source) <= 1 << 16, "read {}", longest(&source));
+        let buf = heap(1 << 26);
+        let source = Recording::new(Declared::new(buf.as_slice(), 1 << 40).with_ceiling(1 << 26));
+        let err = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+            .err()
+            .expect("the block of zeros is no direct block");
+        assert!(
+            matches!(&err, FieldglassError::Parse(m) if m.starts_with("expected signature")),
+            "{err:?}"
+        );
+        assert_eq!(longest(&source), 1 << 26, "the block is read whole");
+    }
+
     /// A huge object whose ID states its length directly is held to the cap
     /// before it is read (#997); the index-record form is checked through the
     /// reader in `declared_tests`.
