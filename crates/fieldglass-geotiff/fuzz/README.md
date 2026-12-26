@@ -36,4 +36,8 @@ tiles, a COG, a file with a mask and overviews, planar and chunky multi-band
 files, a sparse file, and the JPEG and palette imagery. One more seed,
 `empty_bits_per_sample.tif`, is the input that found a panic in #1976. Three
 are mask cases from `../tests/fixtures/masks/`: alpha on three bands, a
-3-bit mask, and a mask stored with `FillOrder` 2.
+3-bit mask, and a mask stored with `FillOrder` 2. The four `timeout-*`
+files are inputs this target found in CI that took over 10 s each (#2507),
+kept as libFuzzer wrote them: images stating 47,361 to 65,535 samples with a
+`GDAL_NODATA` text. `../tests/fuzz_seeds/` holds copies, which
+`../tests/stated_counts.rs` reads, so the published crate carries them.

@@ -15,7 +15,7 @@
 
 /// Each copy, and the original it must match, both from this crate's
 /// directory.
-const COPIES: [(&str, &str); 6] = [
+const COPIES: [(&str, &str); 10] = [
     (
         "../fieldglass-grib1/tests/other_edition/regular_latlon_surface.grib2",
         "../fieldglass-grib2/tests/fixtures/regular_latlon_surface.grib2",
@@ -39,6 +39,22 @@ const COPIES: [(&str, &str); 6] = [
     (
         "../fieldglass-netcdf/tests/fuzz_seeds/oom_large_fill_dataset.h5",
         "../fieldglass-netcdf/fuzz/corpus/parse/oom_large_fill_dataset.h5",
+    ),
+    (
+        "../fieldglass-geotiff/tests/fuzz_seeds/timeout-114916a9628e182a111474f99d7cc914041de1ff",
+        "../fieldglass-geotiff/fuzz/corpus/parse/timeout-114916a9628e182a111474f99d7cc914041de1ff",
+    ),
+    (
+        "../fieldglass-geotiff/tests/fuzz_seeds/timeout-447592a92439f24204f4dac9efa1a49161e3413d",
+        "../fieldglass-geotiff/fuzz/corpus/parse/timeout-447592a92439f24204f4dac9efa1a49161e3413d",
+    ),
+    (
+        "../fieldglass-geotiff/tests/fuzz_seeds/timeout-9aad329daff4569665d135f994ff2f010410d3ce",
+        "../fieldglass-geotiff/fuzz/corpus/parse/timeout-9aad329daff4569665d135f994ff2f010410d3ce",
+    ),
+    (
+        "../fieldglass-geotiff/tests/fuzz_seeds/timeout-fe91cad7ea706b3d4be41b7e8b752ae161d3c6cd",
+        "../fieldglass-geotiff/fuzz/corpus/parse/timeout-fe91cad7ea706b3d4be41b7e8b752ae161d3c6cd",
     ),
 ];
 
