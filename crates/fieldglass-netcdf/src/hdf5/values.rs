@@ -34,6 +34,7 @@ use super::source::{
 };
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
 use crate::classic::{MaskSource, Masked, NcType};
+use fieldglass_core::bytes::checked_usize;
 use fieldglass_core::error::counted;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -315,79 +316,53 @@ fn first_block_mask<S: ByteSource + ?Sized>(
                 "a chunk index B-tree is deeper than 64 levels".into(),
             ))
         }
+        // The header and block are read as the read reads them, their
+        // checksums checked before any field is taken (#2518).
         ChunkIndex::FixedArray(Some(header)) => {
-            let mut h = FileCursor::at(source, header)?;
-            h.tag(SIG_FIXED_ARRAY_HEADER)?;
-            // HDF5 file format specification 4.0, VII.C: only version 0, as
-            // the read holds it to.
-            h.version("Fixed Array header", 0, 0)?;
-            let client = h.byte()?;
-            if client != 1 {
-                // Unfiltered elements carry no mask: every filter ran. Any
-                // other client is the read's to refuse.
-                return if client == 0 {
-                    Ok(Some(0))
-                } else {
-                    Err(FieldglassError::Parse(format!(
-                        "Fixed Array client id {client} is not one the format defines (0 or 1)"
-                    )))
-                };
+            let header = FixedArrayHeader::read(source, header, o, l)?;
+            if header.client_id == 0 {
+                // Unfiltered elements carry no mask: every filter ran.
+                return Ok(Some(0));
             }
-            let entry_size = h.byte()? as usize;
-            let page_bits = h.byte()?;
-            let entries = h.uint(l)?;
-            let dblock = h.uint(o)?;
-            if entries > 1u64.checked_shl(u32::from(page_bits)).unwrap_or(u64::MAX) {
+            if header.paged() {
                 return Ok(None);
             }
-            let width = filtered_element_width(entry_size, o, true, "Fixed Array")?;
-            let mut d = FileCursor::at(source, dblock)?;
-            d.tag(SIG_FIXED_ARRAY_DBLOCK)?;
-            d.version("Fixed Array data block", 0, 0)?;
-            // The block's client id must be its header's, as the read
-            // holds it (#2291).
-            if d.byte()? != client {
-                return Err(FieldglassError::Parse(
-                    "Fixed Array data block client id disagrees with its header".into(),
-                ));
+            // More entries than an index may hold: the read refuses the
+            // array, and its block is not read here.
+            if header.num_entries > MAX_BTREE_NODES as u64 {
+                return Err(FieldglassError::Parse(format!(
+                    "Fixed Array holds {} entries, more than the {MAX_BTREE_NODES} a chunk \
+                     index may hold",
+                    header.num_entries
+                )));
             }
-            d.skip(o)?; // header back-pointer
-            and_of(entries, &mut || {
+            let width = filtered_element_width(header.entry_size, o, true, "Fixed Array")?;
+            let mut d = header.data_block(source, o)?;
+            and_of(header.num_entries, &mut || {
                 read_chunk_element(&mut d, o, true, width, 0)
             })
         }
         ChunkIndex::ExtensibleArray(Some(header)) => {
-            let mut h = FileCursor::at(source, header)?;
-            h.tag(SIG_EXT_ARRAY_HEADER)?;
-            // HDF5 file format specification 4.0, VII.D: only version 0, as
-            // the read holds it to.
-            h.version("Extensible Array header", 0, 0)?;
-            let client = h.byte()?;
-            if client != 1 {
-                return if client == 0 {
-                    Ok(Some(0))
-                } else {
-                    Err(FieldglassError::Parse(format!(
-                        "Extensible Array client id {client} is not one the format defines (0 or 1)"
-                    )))
-                };
+            let header = ExtensibleArrayHeader::read(source, header, o, l)?;
+            if header.client_id == 0 {
+                return Ok(Some(0));
             }
-            let element_size = h.byte()? as usize;
-            h.skip(1)?; // max-nelmts bits
-            let in_index_block = h.byte()?;
-            h.skip(3 + 6 * l)?; // three block parameters, six statistics
-            let index_block = h.uint(o)?;
-            let width = filtered_element_width(element_size, o, true, "Extensible Array")?;
-            let mut ib = FileCursor::at(source, index_block)?;
-            ib.tag(SIG_EXT_ARRAY_INDEX)?;
-            ib.version("Extensible Array index block", 0, 0)?;
-            ib.skip(1 + o)?; // client id, header back-pointer
-            and_of(u64::from(in_index_block), &mut || {
+            let width = filtered_element_width(header.element_size, o, true, "Extensible Array")?;
+            let geometry = header.geometry()?;
+            let mut ib = header.index_block(source, &geometry, o)?;
+            and_of(header.idx_blk_elmts as u64, &mut || {
                 read_chunk_element(&mut ib, o, true, width, 0)
             })
         }
         _ => Ok(None),
     }
+}
+
+/// Whether `datatype` is text, which a read of the dataset refuses before
+/// it reads the data layout: a fixed-length string, or a NetCDF `char`.
+pub(crate) fn holds_text(datatype: &Datatype) -> bool {
+    matches!(datatype.class, DatatypeClass::FixedLengthString)
+        || matches!(datatype.nc_type, NcType::Char)
 }
 
 /// What a read and a plan of one dataset both take from its object header:
@@ -404,7 +379,8 @@ struct Prepared {
 }
 
 /// Decode the messages a read of the dataset at `object_header_address`
-/// needs, refusing a string dataset, which holds text rather than numbers.
+/// needs, refusing a string dataset, which holds text rather than numbers,
+/// and values stored in external files (#2444).
 fn prepare<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
@@ -428,9 +404,7 @@ fn prepare<S: ByteSource + ?Sized>(
         &body(MSG_DATATYPE)?
             .ok_or_else(|| FieldglassError::Parse("dataset has no datatype".into()))?,
     )?;
-    if matches!(datatype.class, DatatypeClass::FixedLengthString)
-        || matches!(datatype.nc_type, NcType::Char)
-    {
+    if holds_text(&datatype) {
         return Err(FieldglassError::UnsupportedSection(
             "HDF5 string dataset holds text, not numbers; value decode does not apply".into(),
         ));
@@ -443,6 +417,12 @@ fn prepare<S: ByteSource + ?Sized>(
     // A layout that cannot hold the dataset is refused here, with the words
     // the listing left it out with (#2403).
     check_layout(&data_layout, &dataspace.dims, datatype.size as usize)?;
+    // Values in external files are refused, not read as the fill value of
+    // storage nothing was written to, which their contiguous layout with no
+    // address would otherwise be taken for (#2444).
+    if let Some(refused) = super::dataset::storage_refusal(&header) {
+        return Err(refused);
+    }
     let pipeline = match body(MSG_FILTER_PIPELINE)? {
         Some(b) => FilterPipeline::decode(&b)?,
         None => FilterPipeline::default(),
@@ -518,10 +498,11 @@ fn read_region<'r>(
 ///
 /// Refused as the read refuses: a string dataset, a region of the wrong rank
 /// or past the shape, a whole dataset past the whole-variable budget or a
-/// region past the field cap, and a layout or chunk index the read would
-/// refuse, or attributes the read cannot list for their fill values. Walking
-/// the chunk index and listing the attributes read through `source`, as the
-/// read does: only the data is planned. A filter pipeline this build cannot undo
+/// region past the field cap, a layout or chunk index the read would
+/// refuse, values stored in external files (#2444), or attributes the read
+/// cannot list for their fill values. Walking the chunk index and listing
+/// the attributes read through `source`, as the read does: only the data is
+/// planned. A filter pipeline this build cannot undo
 /// is not refused here; the read fetches these bytes and then refuses.
 pub(crate) fn dataset_plan<S: ByteSource + ?Sized>(
     source: &S,
@@ -1615,6 +1596,92 @@ fn chunk_grid(
 const SIG_FIXED_ARRAY_HEADER: &[u8; 4] = b"FAHD";
 const SIG_FIXED_ARRAY_DBLOCK: &[u8; 4] = b"FADB";
 
+/// A Fixed Array header's fields (HDF5 file format specification 4.0, VII.C
+/// "The Fixed Array Index"), read once the header's checksum is checked.
+/// Shared by the read and the listing's filter probe, so neither takes a
+/// field the checksum does not vouch for (#2518).
+struct FixedArrayHeader {
+    /// 0 for unfiltered chunks, 1 for filtered ones.
+    client_id: u8,
+    /// Bytes in one entry.
+    entry_size: usize,
+    /// Entries per data-block page, as a power of two.
+    page_bits: u8,
+    /// Entries in the array, one per chunk.
+    num_entries: u64,
+    /// The data block's address.
+    dblock_addr: u64,
+}
+
+impl FixedArrayHeader {
+    /// Signature, version, client id, entry size, page bits, the entry count
+    /// (`l`), the data block's address (`o`), then the checksum.
+    fn read<S: ByteSource + ?Sized>(
+        source: &S,
+        addr: u64,
+        o: usize,
+        l: usize,
+    ) -> Result<Self, FieldglassError> {
+        let mut h = FileCursor::at(source, addr)?;
+        let checksum = checked_block(&mut h, 8 + l + o, "Fixed Array header");
+        h.tag(SIG_FIXED_ARRAY_HEADER)?;
+        // Only version 0 is defined, so a higher one may be a newer edition.
+        h.version("Fixed Array header", 0, 0)?;
+        checksum?;
+        let client_id = h.byte()?;
+        if client_id > 1 {
+            // Only 0 (unfiltered chunks) and 1 (filtered chunks) are defined for a
+            // dataset-chunk Fixed Array (HDF5 file format specification 4.0, VII.C); anything
+            // else is damage (#2340).
+            return Err(FieldglassError::Parse(format!(
+                "Fixed Array client id {client_id} is not one the format defines (0 or 1)"
+            )));
+        }
+        Ok(Self {
+            client_id,
+            entry_size: h.byte()? as usize,
+            page_bits: h.byte()?,
+            num_entries: h.uint(l)?,
+            dblock_addr: h.uint(o)?,
+        })
+    }
+
+    /// Whether the data block is paged: more entries than one page holds.
+    fn paged(&self) -> bool {
+        self.num_entries
+            > 1u64
+                .checked_shl(u32::from(self.page_bits))
+                .unwrap_or(u64::MAX)
+    }
+
+    /// A cursor at the first element of the unpaged data block, once the
+    /// block's checksum is checked: signature, version, client id, header
+    /// address, the elements, then the checksum. The block's client id must
+    /// be its header's (#2291).
+    fn data_block<'s, S: ByteSource + ?Sized>(
+        &self,
+        source: &'s S,
+        o: usize,
+    ) -> Result<FileCursor<'s, S>, FieldglassError> {
+        let elements = usize::try_from(self.num_entries)
+            .ok()
+            .and_then(|n| n.checked_mul(self.entry_size))
+            .ok_or_else(|| FieldglassError::Parse("Fixed Array data block is too large".into()))?;
+        let mut d = FileCursor::at(source, self.dblock_addr)?;
+        let checksum = checked_block(&mut d, 6 + o + elements, "Fixed Array data block");
+        d.tag(SIG_FIXED_ARRAY_DBLOCK)?;
+        d.version("Fixed Array data block", 0, 0)?;
+        checksum?;
+        if d.byte()? != self.client_id {
+            return Err(FieldglassError::Parse(
+                "Fixed Array data block client id disagrees with its header".into(),
+            ));
+        }
+        d.skip(o)?; // header back-pointer address
+        Ok(d)
+    }
+}
+
 /// Collect chunk records from a version-4 Fixed Array index, used for
 /// fixed-shape chunked datasets under the HDF5 "latest format". The array holds
 /// one element per chunk in row-major chunk order; an element is a chunk address
@@ -1632,34 +1699,8 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
     let o = osize as usize;
     let l = lsize as usize;
 
-    // Fixed Array Header: signature, version, client id, entry size, page bits,
-    // max num entries (length_size), data block address (offset_size), checksum.
-    let mut h = FileCursor::at(source, header_addr)?;
-    h.tag(SIG_FIXED_ARRAY_HEADER)?;
-    let version = h.byte()?;
-    // HDF5 file format specification 4.0, VII.C "The Fixed Array Index":
-    // only version 0 is defined, so a higher one may be a newer edition.
-    if version != 0 {
-        return Err(super::version_out_of_range(
-            "Fixed Array header",
-            version,
-            0,
-            0,
-        ));
-    }
-    let client_id = h.byte()?;
-    if client_id > 1 {
-        // Only 0 (unfiltered chunks) and 1 (filtered chunks) are defined for a
-        // dataset-chunk Fixed Array (HDF5 file format specification 4.0, VII.C); anything
-        // else is damage (#2340).
-        return Err(FieldglassError::Parse(format!(
-            "Fixed Array client id {client_id} is not one the format defines (0 or 1)"
-        )));
-    }
-    let entry_size = h.byte()? as usize;
-    let page_bits = h.byte()?;
-    let num_entries = h.usize(l)?; // max num entries == chunk count
-    let dblock_addr = h.uint(o)?;
+    let header = FixedArrayHeader::read(source, header_addr, o, l)?;
+    let num_entries = checked_usize(header.num_entries, "HDF5 length or offset")?;
 
     // Row-major chunk grid: ceil(shape / chunk) per dimension. Its cell count
     // must match the array's entry count, so the count is bounded before it
@@ -1674,41 +1715,19 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
 
     // The data block is paged when the entry count exceeds one page; that layout
     // (a page bitmap plus per-page checksums) is a follow-up.
-    let per_page = 1u64.checked_shl(page_bits as u32).unwrap_or(u64::MAX);
-    if num_entries as u64 > per_page {
+    if header.paged() {
         return Err(FieldglassError::UnsupportedSection(
             "HDF5 Fixed Array data block is paged, which is not decoded yet".into(),
         ));
     }
 
-    // Data Block: signature, version, client id, header back-pointer, then the
-    // elements (non-paged), then a checksum.
-    let mut d = FileCursor::at(source, dblock_addr)?;
-    d.tag(SIG_FIXED_ARRAY_DBLOCK)?;
-    let dversion = d.byte()?;
-    // HDF5 file format specification 4.0, VII.C "The Fixed Array Index":
-    // only version 0 is defined, so a higher one may be a newer edition.
-    if dversion != 0 {
-        return Err(super::version_out_of_range(
-            "Fixed Array data block",
-            dversion,
-            0,
-            0,
-        ));
-    }
-    let dclient = d.byte()?;
-    if dclient != client_id {
-        return Err(FieldglassError::Parse(
-            "Fixed Array data block client id disagrees with its header".into(),
-        ));
-    }
-    d.skip(o)?; // header back-pointer address
-
     // Element layout (shared with the Extensible Array): unfiltered (client 0) =
     // address only; filtered (client 1) = address + on-disk chunk size + 4-byte
-    // filter mask.
-    let filtered = client_id == 1;
-    let size_width = filtered_element_width(entry_size, o, filtered, "Fixed Array")?;
+    // filter mask. Checked before the data block is read, so the entry size
+    // that sizes it is one an element measures.
+    let filtered = header.client_id == 1;
+    let size_width = filtered_element_width(header.entry_size, o, filtered, "Fixed Array")?;
+    let mut d = header.data_block(source, o)?;
 
     let mut out = Vec::with_capacity(num_entries);
     for i in 0..num_entries {
@@ -1724,6 +1743,150 @@ const SIG_EXT_ARRAY_HEADER: &[u8; 4] = b"EAHD";
 const SIG_EXT_ARRAY_INDEX: &[u8; 4] = b"EAIB";
 const SIG_EXT_ARRAY_DATA: &[u8; 4] = b"EADB";
 const SIG_EXT_ARRAY_SECONDARY: &[u8; 4] = b"EASB";
+
+/// An Extensible Array header's fields (HDF5 file format specification 4.0,
+/// VII.D "The Extensible Array Index"), read once the header's checksum is
+/// checked, as [`FixedArrayHeader`]'s are.
+struct ExtensibleArrayHeader {
+    /// 0 for unfiltered chunks, 1 for filtered ones.
+    client_id: u8,
+    /// Bytes in one element.
+    element_size: usize,
+    /// Bits in the largest element count.
+    max_nelmts_bits: usize,
+    /// Elements in the index block.
+    idx_blk_elmts: usize,
+    /// Elements in the smallest data block.
+    data_blk_min_elmts: usize,
+    /// Data-block pointers in the smallest super block.
+    sup_blk_min_data_ptrs: usize,
+    /// Elements per data-block page, as a power of two.
+    max_dblk_page_nelmts_bits: u32,
+    /// The index block's address.
+    index_block_addr: u64,
+}
+
+/// What an Extensible Array's header parameters make of its blocks, per the
+/// libhdf5 layout (`H5EA__hdr_init`, `H5EA__iblock_alloc`).
+struct ExtensibleArrayGeometry {
+    /// Bytes of a block's offset field.
+    arr_off_size: usize,
+    /// Elements in one data-block page.
+    dblk_page_nelmts: usize,
+    /// Super blocks whose data blocks the index block names directly.
+    nsblks_direct: usize,
+    /// Data-block addresses in the index block.
+    ndblk_addrs: usize,
+    /// Secondary-block addresses in the index block.
+    nsblk_addrs: usize,
+}
+
+impl ExtensibleArrayHeader {
+    /// A 6-byte fixed run of parameters after the signature, version and
+    /// client id, then six length-size statistics, then the index block's
+    /// address, then the checksum.
+    fn read<S: ByteSource + ?Sized>(
+        source: &S,
+        addr: u64,
+        o: usize,
+        l: usize,
+    ) -> Result<Self, FieldglassError> {
+        let mut h = FileCursor::at(source, addr)?;
+        let checksum = checked_block(&mut h, 12 + 6 * l + o, "Extensible Array header");
+        h.tag(SIG_EXT_ARRAY_HEADER)?;
+        // Only version 0 is defined, so a higher one may be a newer edition.
+        h.version("Extensible Array header", 0, 0)?;
+        checksum?;
+        let client_id = h.byte()?;
+        if client_id > 1 {
+            // Only 0 (unfiltered chunks) and 1 (filtered chunks) are defined for a
+            // dataset-chunk Extensible Array (HDF5 file format specification 4.0, VII.D);
+            // anything else is damage (#2340).
+            return Err(FieldglassError::Parse(format!(
+                "Extensible Array client id {client_id} is not one the format defines (0 or 1)"
+            )));
+        }
+        let element_size = h.byte()? as usize;
+        let max_nelmts_bits = h.byte()? as usize;
+        let idx_blk_elmts = h.byte()? as usize;
+        let data_blk_min_elmts = h.byte()? as usize;
+        let sup_blk_min_data_ptrs = h.byte()? as usize;
+        let max_dblk_page_nelmts_bits = u32::from(h.byte()?);
+        h.skip(6 * l)?; // six length_size statistics (block/element counts and sizes)
+        Ok(Self {
+            client_id,
+            element_size,
+            max_nelmts_bits,
+            idx_blk_elmts,
+            data_blk_min_elmts,
+            sup_blk_min_data_ptrs,
+            max_dblk_page_nelmts_bits,
+            index_block_addr: h.uint(o)?,
+        })
+    }
+
+    /// The block geometry the parameters give, refusing parameters the
+    /// format does not allow.
+    fn geometry(&self) -> Result<ExtensibleArrayGeometry, FieldglassError> {
+        if !self.data_blk_min_elmts.is_power_of_two()
+            || !self.sup_blk_min_data_ptrs.is_power_of_two()
+        {
+            return Err(FieldglassError::Parse(
+                "extensible array block parameters must be powers of two".into(),
+            ));
+        }
+        if !(1..=64).contains(&self.max_nelmts_bits) {
+            return Err(FieldglassError::Parse(format!(
+                "extensible array max-nelmts bits {} out of range",
+                self.max_nelmts_bits
+            )));
+        }
+        let nsblks_direct = 2 * self.sup_blk_min_data_ptrs.trailing_zeros() as usize;
+        let hdr_nsblks = 1 + self
+            .max_nelmts_bits
+            .checked_sub(self.data_blk_min_elmts.trailing_zeros() as usize)
+            .ok_or_else(|| {
+                FieldglassError::Parse("extensible array header is inconsistent".into())
+            })?;
+        Ok(ExtensibleArrayGeometry {
+            arr_off_size: self.max_nelmts_bits.div_ceil(8),
+            dblk_page_nelmts: 1usize
+                .checked_shl(self.max_dblk_page_nelmts_bits)
+                .unwrap_or(usize::MAX),
+            nsblks_direct,
+            ndblk_addrs: 2 * (self.sup_blk_min_data_ptrs - 1),
+            nsblk_addrs: hdr_nsblks.saturating_sub(nsblks_direct),
+        })
+    }
+
+    /// A cursor at the first element of the index block, once the block's
+    /// checksum is checked: prefix, header address, the `idx_blk_elmts`
+    /// elements, the data-block addresses, the secondary-block addresses,
+    /// then the checksum. The parameters bound its length: at most 255
+    /// elements of at most 20 bytes, and a few hundred addresses.
+    fn index_block<'s, S: ByteSource + ?Sized>(
+        &self,
+        source: &'s S,
+        geometry: &ExtensibleArrayGeometry,
+        o: usize,
+    ) -> Result<FileCursor<'s, S>, FieldglassError> {
+        let mut ib = FileCursor::at(source, self.index_block_addr)?;
+        let checksum = checked_block(
+            &mut ib,
+            6 + o
+                + self.idx_blk_elmts * self.element_size
+                + (geometry.ndblk_addrs + geometry.nsblk_addrs) * o,
+            "Extensible Array index block",
+        );
+        ib.tag(SIG_EXT_ARRAY_INDEX)?;
+        // HDF5 file format specification 3.0, VII.D "The Extensible Array
+        // Index": the index, secondary and data blocks each define only version 0.
+        ib.version("Extensible Array index block", 0, 0)?;
+        checksum?;
+        ib.skip(1 + o)?; // client id, header back-pointer
+        Ok(ib)
+    }
+}
 
 /// Collect chunk records from a version-4 Extensible Array index, used for a
 /// chunked dataset with one unlimited dimension. The array stores one chunk
@@ -1748,67 +1911,24 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
     let o = osize as usize;
     let l = lsize as usize;
 
-    // Extensible Array Header: a 6-byte fixed run of parameters, then six
-    // length_size statistics, then the index block address, then a checksum.
-    let mut h = FileCursor::at(source, header_addr)?;
-    h.tag(SIG_EXT_ARRAY_HEADER)?;
-    let version = h.byte()?;
-    // HDF5 file format specification 4.0, VII.D "The Extensible Array
-    // Index": only version 0 is defined, so a higher one may be a newer
-    // edition.
-    if version != 0 {
-        return Err(super::version_out_of_range(
-            "Extensible Array header",
-            version,
-            0,
-            0,
-        ));
-    }
-    let client_id = h.byte()?;
-    if client_id > 1 {
-        // Only 0 (unfiltered chunks) and 1 (filtered chunks) are defined for a
-        // dataset-chunk Extensible Array (HDF5 file format specification 4.0, VII.D);
-        // anything else is damage (#2340).
-        return Err(FieldglassError::Parse(format!(
-            "Extensible Array client id {client_id} is not one the format defines (0 or 1)"
-        )));
-    }
-    let filtered = client_id == 1;
-    let element_size = h.byte()? as usize;
-    let max_nelmts_bits = h.byte()? as usize;
-    let idx_blk_elmts = h.byte()? as usize;
-    let data_blk_min_elmts = h.byte()? as usize;
-    let sup_blk_min_data_ptrs = h.byte()? as usize;
-    let max_dblk_page_nelmts_bits = h.byte()? as u32;
-    h.skip(6 * l)?; // six length_size statistics (block/element counts and sizes)
-    let index_block_addr = h.uint(o)?;
+    let header = ExtensibleArrayHeader::read(source, header_addr, o, l)?;
+    let filtered = header.client_id == 1;
+    let element_size = header.element_size;
+    let idx_blk_elmts = header.idx_blk_elmts;
+    let data_blk_min_elmts = header.data_blk_min_elmts;
 
     // Element layout mirrors the Fixed Array: unfiltered (client 0) is an address
     // only (element_size == offset_size); filtered (client 1) is address + on-disk
     // chunk size + 4-byte filter mask.
     let size_width = filtered_element_width(element_size, o, filtered, "Extensible Array")?;
-    if !data_blk_min_elmts.is_power_of_two() || !sup_blk_min_data_ptrs.is_power_of_two() {
-        return Err(FieldglassError::Parse(
-            "extensible array block parameters must be powers of two".into(),
-        ));
-    }
-    if !(1..=64).contains(&(max_nelmts_bits)) {
-        return Err(FieldglassError::Parse(format!(
-            "extensible array max-nelmts bits {max_nelmts_bits} out of range"
-        )));
-    }
-    // The block offset field width and the per-super-block counts, per the
-    // libhdf5 layout (H5EA__hdr_init / H5EA__iblock_alloc).
-    let arr_off_size = max_nelmts_bits.div_ceil(8);
-    let dblk_page_nelmts = 1usize
-        .checked_shl(max_dblk_page_nelmts_bits)
-        .unwrap_or(usize::MAX);
-    let nsblks_direct = 2 * sup_blk_min_data_ptrs.trailing_zeros() as usize;
-    let ndblk_addrs = 2 * (sup_blk_min_data_ptrs - 1);
-    let hdr_nsblks = 1 + max_nelmts_bits
-        .checked_sub(data_blk_min_elmts.trailing_zeros() as usize)
-        .ok_or_else(|| FieldglassError::Parse("extensible array header is inconsistent".into()))?;
-    let nsblk_addrs = hdr_nsblks.saturating_sub(nsblks_direct);
+    let geometry = header.geometry()?;
+    let ExtensibleArrayGeometry {
+        arr_off_size,
+        dblk_page_nelmts,
+        nsblks_direct,
+        ndblk_addrs,
+        nsblk_addrs,
+    } = geometry;
 
     // The chunk grid, as for the fixed array; the unlimited dimension is already
     // resolved to its current extent in `shape`.
@@ -1816,13 +1936,7 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
 
     // Index Block: prefix, the first `idx_blk_elmts` elements, then the direct
     // data-block addresses, then the secondary-block addresses.
-    let mut ib = FileCursor::at(source, index_block_addr)?;
-    ib.tag(SIG_EXT_ARRAY_INDEX)?;
-    // HDF5 file format specification 3.0, VII.D "The Extensible Array
-    // Index": the index, secondary and data blocks each define only version 0.
-    ib.version("Extensible Array index block", 0, 0)?;
-    ib.skip(1)?; // client id
-    ib.skip(o)?; // header back-pointer
+    let mut ib = header.index_block(source, &geometry, o)?;
     let mut direct_elems = Vec::with_capacity(idx_blk_elmts);
     for _ in 0..idx_blk_elmts {
         direct_elems.push(read_chunk_element(
@@ -1922,9 +2036,20 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
             }
             // Data Block: prefix, header back-pointer, block offset, then the
             // elements (chunk addresses).
+            // The checksum follows all of the block's elements, so the block
+            // is read whole even when the dataset ends inside it.
             let mut db = FileCursor::at(source, dblk_addr)?;
+            let elements = dblk_nelmts_s.checked_mul(element_size).ok_or_else(|| {
+                FieldglassError::Parse("extensible array data block is too large".into())
+            })?;
+            let checksum = checked_block(
+                &mut db,
+                (6 + o + arr_off_size).saturating_add(elements),
+                "Extensible Array data block",
+            );
             db.tag(SIG_EXT_ARRAY_DATA)?;
             db.version("Extensible Array data block", 0, 0)?;
+            checksum?;
             db.skip(1 + o + arr_off_size)?; // client + header addr + block offset
             for _ in 0..dblk_nelmts_s {
                 if chunk >= grid_count {
@@ -2167,14 +2292,38 @@ fn read_ea_secondary_dblk_addrs<S: ByteSource + ?Sized>(
     arr_off_size: usize,
 ) -> Result<Vec<u64>, FieldglassError> {
     let mut c = FileCursor::at(source, addr)?;
+    let checksum = checked_block(
+        &mut c,
+        6 + o + arr_off_size + ndblks * o,
+        "Extensible Array secondary block",
+    );
     c.tag(SIG_EXT_ARRAY_SECONDARY)?;
     c.version("Extensible Array secondary block", 0, 0)?;
+    checksum?;
     c.skip(1 + o + arr_off_size)?; // client + header addr + block offset
     let mut out = Vec::with_capacity(ndblks);
     for _ in 0..ndblks {
         out.push(c.uint(o)?);
     }
     Ok(out)
+}
+
+/// Check the lookup3 checksum a Fixed or Extensible Array block keeps at
+/// `checksum_at`, after everything it covers (HDF5 file format specification
+/// 3.0, VII.C and VII.D; libhdf5 `H5FA__cache_*_verify_chksum`,
+/// `H5EA__cache_*_verify_chksum`).
+///
+/// Peeks the block from `cur`'s position, which fills the window its fields
+/// are then read from, so it costs no read of its own. The caller holds the
+/// result until the signature and version are checked, whose errors say
+/// more.
+fn checked_block<S: ByteSource + ?Sized>(
+    cur: &mut FileCursor<'_, S>,
+    checksum_at: usize,
+    what: &str,
+) -> Result<(), FieldglassError> {
+    let image = cur.peek_up_to(checksum_at.saturating_add(4))?;
+    object_header::verify_lookup3(image, checksum_at, what)
 }
 
 /// Element-space origin of the chunk at row-major linear index `i` within a
@@ -2410,6 +2559,8 @@ mod tests {
             fa.extend_from_slice(&[0, 0, 8, 0]); // version, client, entry size, page bits
             fa.extend_from_slice(&1u64.to_le_bytes()); // entries
             fa.extend_from_slice(&64u64.to_le_bytes()); // data block address
+            let sum = object_header::checksum_lookup3(&fa);
+            fa.extend_from_slice(&sum.to_le_bytes());
             fa.resize(64, 0);
             fa.extend_from_slice(b"FADB");
             fa.push(v);
@@ -2417,6 +2568,41 @@ mod tests {
             let r = collect_fixed_array_chunks(&fa, 0, &[1], &[1], 4, 8, 8);
             assert_eq!(kind(r), "unsupported", "FADB {v}");
         }
+    }
+
+    /// The listing's filter probe refuses a filtered Fixed Array that counts
+    /// more entries than a chunk index may hold, as the read does, without
+    /// reading its data block (#2518): the block's checksum would otherwise
+    /// be looked for past every entry the count states.
+    #[test]
+    fn the_probe_refuses_a_fixed_array_past_the_index_cap_unread() {
+        use fieldglass_core::testing::Recording;
+        let mut fa = b"FAHD".to_vec();
+        // Version, client (filtered), entry size (address, 4-byte size,
+        // mask), page bits.
+        fa.extend_from_slice(&[0, 1, 16, 63]);
+        fa.extend_from_slice(&(1u64 << 40).to_le_bytes()); // entries
+        fa.extend_from_slice(&64u64.to_le_bytes()); // data block address
+        let sum = object_header::checksum_lookup3(&fa);
+        fa.extend_from_slice(&sum.to_le_bytes());
+        fa.resize(64, 0);
+        fa.extend_from_slice(b"FADB");
+        fa.extend_from_slice(&[0, 1]);
+        fa.resize(4096, 0);
+        let source = Recording::new(fa.as_slice());
+        let chunked = ChunkedLayout {
+            chunk_dims: vec![1],
+            element_size: 4,
+            index: ChunkIndex::FixedArray(Some(0)),
+        };
+        let err = first_block_mask(&source, &chunked, &Hdf5Probe::new(0, 8, 8))
+            .expect_err("more entries than an index holds");
+        assert!(err.to_string().contains("a chunk index may hold"), "{err}");
+        assert!(
+            source.reads().iter().all(|r| r.start < 64),
+            "{:?}",
+            source.reads()
+        );
     }
 
     /// A filtered chunk too large to address is refused as too large, not as

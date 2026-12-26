@@ -56,6 +56,7 @@ import {
 export { refreshedP1Value } from "./webview/editor/shared";
 import { couldNotOpen, errorText, nothingToDraw, notAStore, reportProblem } from "./problems";
 import { STORE_SCHEMES } from "./store-schemes";
+import { messageLevel, type VectorLevel } from "./vector-level";
 import { explorerFilesPhrase, formatByName, supportedFormatsHtml } from "./formats";
 import { OPEN_SAMPLE_COMMAND, openSample } from "./onboarding";
 import {
@@ -91,7 +92,7 @@ import {
   type RenderOptions,
 } from "./native";
 import type { LeftOutArray, MessageGroup, UnstructuredGridInfo, ViewSpec } from "./api.generated";
-import { causeReason, FALLBACK_REASON, fallbackReason, nothingDrawable } from "./reasons";
+import { causeReason, FALLBACK_REASON, fallbackReason, nothingDrawable, typeInFull } from "./reasons";
 import { AsyncOffThread, CanceledError, isCanceled, isSuperseded, type OffThread } from "./off-thread";
 import { paletteDefaultOf, paletteNoteFor, withPaletteDefault } from "./palette-default";
 import {
@@ -5595,20 +5596,6 @@ export interface VectorPairSearch {
   capped: boolean;
 }
 
-/** A level as {@link defaultVectorPair} ranks it (#2251), read from a GRIB
- *  message's fingerprint. `kind` is `ground` for the ground or water surface
- *  and mean sea level, `height` for a height above ground in meters, and
- *  `other` for every other level and every layer. `type` names the level's
- *  type so two levels of one type compare by `value`: `pressure` (pascals in
- *  both editions), `height` (meters), or the edition and its code. `value` is
- *  `null` when the message codes it missing, states a layer, or is a GRIB1
- *  level type whose octets 11 and 12 are not one value. */
-export interface VectorLevel {
-  kind: "ground" | "height" | "other";
-  type: string;
-  value: number | null;
-}
-
 /** What {@link defaultVectorPair} ranks a field by (#2251). `wind` is whether
  *  it is a wind ({@link isWind}). `validAt` is when it is
  *  valid, in milliseconds since 1970: its instant, or the end of the window
@@ -5653,9 +5640,6 @@ function isSpeedUnit(units: string): boolean {
 const GRIB2_TIME_UNIT_SECONDS: Record<number, number> = { 0: 60, 1: 3600, 2: 86400, 10: 10800, 11: 21600, 12: 43200, 13: 1 };
 const GRIB1_TIME_UNIT_SECONDS: Record<number, number> = { 0: 60, 1: 3600, 2: 86400, 10: 10800, 11: 21600, 12: 43200, 254: 1 };
 
-/** GRIB1 level types (Code Table 3) whose octets 11 and 12 are one value. */
-const GRIB1_ONE_VALUE_LEVELS = new Set([100, 103, 105, 107, 109, 111, 113, 115, 117, 119, 125, 160]);
-
 /** When message `m` is valid, in milliseconds since 1970 (#2251): the end of
  *  the window a statistic covers, else its reference time plus its lead.
  *  `null` when it does not say. */
@@ -5680,35 +5664,6 @@ function messageValidAt(m: Pick<MessageListing, "referenceTime" | "forecastHours
   if (fp.timeRange >= 2 && fp.timeRange <= 5) return lead(fp.p2, unit) ?? hours;
   if (fp.timeRange === 0 || fp.timeRange === 1) return lead(fp.p1, unit) ?? hours;
   return hours;
-}
-
-/** Message `m`'s level as {@link VectorLevel} reads it. */
-function messageLevel(m: Pick<MessageListing, "fingerprint">): VectorLevel | null {
-  const fp = m.fingerprint;
-  if (fp.edition === "grib2") {
-    const first = fp.firstSurface;
-    if (!first || first.surfaceType === 255) return null;
-    const t = first.surfaceType;
-    const layer = fp.secondSurface != null && fp.secondSurface.surfaceType !== 255;
-    const value =
-      first.scaledValue != null && first.scaleFactor != null ? first.scaledValue / 10 ** first.scaleFactor : null;
-    if (layer) return { kind: "other", type: `grib2:${t}-${fp.secondSurface!.surfaceType}`, value: null };
-    // Code Table 4.5: 1 the ground or water surface, 101 mean sea level,
-    // 103 a height above ground in meters, 100 an isobaric surface in Pa.
-    if (t === 1 || t === 101) return { kind: "ground", type: `grib2:${t}`, value: null };
-    if (t === 103) return { kind: "height", type: "height", value };
-    if (t === 100) return { kind: "other", type: "pressure", value };
-    return { kind: "other", type: `grib2:${t}`, value };
-  }
-  const t = fp.levelType;
-  if (t === 255) return null;
-  const value = GRIB1_ONE_VALUE_LEVELS.has(t) ? fp.levelOctets[0] * 256 + fp.levelOctets[1] : null;
-  // Code Table 3: 1 the ground or water surface, 102 mean sea level, 105 a
-  // height above ground in meters, 100 an isobaric surface in hPa.
-  if (t === 1 || t === 102) return { kind: "ground", type: `grib1:${t}`, value: null };
-  if (t === 105) return { kind: "height", type: "height", value };
-  if (t === 100) return { kind: "other", type: "pressure", value: value === null ? null : value * 100 };
-  return { kind: "other", type: `grib1:${t}`, value };
 }
 
 /** {@link VectorCandidate} for a GRIB message. */
@@ -6477,6 +6432,8 @@ function renderContentsBody(inv: Inventory, store = false): string {
     if (section.rows.length === 0) continue;
     const rows = section.rows.map((r) => {
       const why = r.reason == null ? "" : reasonHtml(r);
+      // This page has no Details, so what they would hold is under the reason.
+      const type = r.fullType ? `<div class="contents-reason">Type: ${escapeHtml(r.fullType)}</div>` : "";
       const full = r.fullReason && r.fullReason !== r.reason
         ? `<div class="contents-reason">${escapeHtml(r.fullReason)}</div>`
         : "";
@@ -6484,7 +6441,7 @@ function renderContentsBody(inv: Inventory, store = false): string {
       <tr class="contents-row">
         <td>${escapeHtml(r.name)}</td>
         <td>${escapeHtml(r.meta)}</td>
-        <td>${why}${full}</td>
+        <td>${why}${type}${full}</td>
       </tr>`;
     }).join("");
     parts.push(`
@@ -7548,6 +7505,7 @@ export function sliceInventory(
           ? FALLBACK_REASON
           : coordinate && why.cause.code === "coordinate" ? "" : because(why.cause, dimList, !!why.reason),
       fullReason: why?.reason ?? null,
+      fullType: why ? typeInFull(why.cause) : null,
       issue: why?.trackingIssue ?? null,
       details,
       note: noteLine(meta?.attributesNotRead ?? null),

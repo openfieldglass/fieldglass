@@ -875,7 +875,10 @@ impl KerchunkRefs {
     /// than 128 segments, which a walk leaves out of its tree (a reader
     /// limit, #2473). With no consolidated metadata a walk lists nothing
     /// below such a group, so nothing below it is listed here either, and
-    /// its finding says so (#2479). Each names its key as its `object`, and one about an
+    /// its finding says so (#2479). Each names its key as its `object`, but
+    /// one about an entry of a v3 root's `consolidated_metadata`, or its
+    /// path, names the root's `zarr.json` and the path as written there in
+    /// its message, as a walk does (#2511). One about an
     /// array's document is located at that array, as a walk places it, and
     /// one about the root's or a group's at no variable (#2476). That
     /// includes the `zarr.key.path` repair of a path in a v3 root's
@@ -974,8 +977,17 @@ impl KerchunkRefs {
                     Some(read_document(document))
                 };
                 let walk = walked.consolidated.is_none();
+                // A v3 node below the root read from the root's
+                // `consolidated_metadata` is the entry there, as to a walk
+                // (#2511).
+                let entry = match &walked.consolidated {
+                    Some((documents, _)) if edition == 3 && !prefix.is_empty() => {
+                        Some(documents.entry(name))
+                    }
+                    _ => None,
+                };
                 let (node, unbuilt) =
-                    node_findings_past(prefix, edition, passed, document, &found.full, walk);
+                    node_findings_past(prefix, edition, passed, document, &found.full, walk, entry);
                 found.extend(node);
                 found.unbuilt(unbuilt);
                 if prefix.is_empty()

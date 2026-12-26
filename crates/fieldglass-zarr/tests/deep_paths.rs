@@ -102,11 +102,23 @@ fn deep_findings(store: &dyn ArraySource) -> (Vec<String>, u64) {
         .filter(|f| f.rule().id() == DEPTH_LIMIT)
         .collect();
     let unlisted = findings.last().map_or(0, |f| f.unlisted());
-    let objects = findings
-        .iter()
-        .map(|f| f.object().unwrap_or_default().to_string())
-        .collect();
+    let objects = findings.iter().map(about).collect();
     (objects, unlisted)
+}
+
+/// What a finding is about: its object, and for an entry of a v3 root's
+/// `consolidated_metadata`, whose object is the root's `zarr.json`, the
+/// entry's path as its message names it too, `zarr.json: d/d/...` (#2511).
+fn about(finding: &fieldglass_core::Finding) -> String {
+    let object = finding.object().unwrap_or_default();
+    let entry = finding
+        .message()
+        .split_once("the consolidated_metadata entry \"")
+        .and_then(|(_, rest)| rest.split_once("\" of \"zarr.json\""));
+    match entry {
+        Some((path, _)) => format!("{object}: {path}"),
+        None => object.to_string(),
+    }
 }
 
 /// The names of the arrays the store leaves out for their depth.
@@ -161,7 +173,7 @@ fn a_ten_thousand_deep_consolidated_key_opens() {
             assert!(found.is_empty(), "{edition}: {found:?}");
         } else {
             let key = match edition {
-                "v3" => format!("{deep}/zarr.json"),
+                "v3" => format!("zarr.json: {deep}"),
                 "v2" => format!("{deep}/.zgroup"),
                 _ => format!("{deep}/.zattrs"),
             };
@@ -259,13 +271,18 @@ fn the_limit_is_128_segments() {
         assert_eq!(left_out_deep(&store), std::slice::from_ref(&past), "{what}");
         let reason = &store.left_out()[0].reason;
         assert!(reason.contains("129 segments"), "{what}: {reason}");
-        let mut expected = vec![format!("{group_past}{file}")];
+        // A v3 consolidated group is an entry of the root's `zarr.json`.
+        let key = |path: &str| match what {
+            "v3 consolidated" => format!("zarr.json: {path}"),
+            _ => format!("{path}{file}"),
+        };
+        let mut expected = vec![key(&group_past)];
         if zattrs {
             expected.push(format!("{group_past}/.zattrs"));
             expected.push(format!("{attrs_past}/.zattrs"));
         }
         if !walked {
-            expected.push(format!("{deeper}{file}"));
+            expected.push(key(&deeper));
         }
         let (mut found, _) = deep_findings(&store);
         found.sort();

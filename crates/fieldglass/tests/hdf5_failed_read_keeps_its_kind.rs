@@ -218,3 +218,140 @@ fn a_failed_read_of_a_nested_groups_dense_links_fails_the_open() {
 fn a_failed_read_of_a_datasets_dense_attributes_fails_the_open() {
     no_failed_read_leaves_an_object_out("hdf5_hard_linked_dense_attributes.h5", &["v", "w"]);
 }
+
+/// Variables left out for their type, whose dimension lists and dataspaces
+/// are read for the lengths of the unlimited dimensions they are on (#2491).
+/// A failed read of one fails the open; it never lists a dimension shorter.
+#[test]
+fn a_failed_read_of_a_left_out_variables_dimensions_is_the_sources() {
+    every_failed_read_is_the_sources("netcdf4_unlimited_left_out_variable.nc");
+}
+
+/// Every read whose I/O failure fails the open fails it whichever way the
+/// source fails, as that failure (#2493). The attribute and dimension-list
+/// classifiers once counted only an I/O error and a short read as the
+/// source failing, so keys never given, or a cancel, at the same read left
+/// the attribute out, or the scale undescribed, as if the file lacked it.
+/// A short read is left out of the comparison: half of a window the reader
+/// over-reads can still hold every byte it needed.
+fn every_failure_fails_where_io_does(name: &str) {
+    let path = format!("../fieldglass-netcdf/tests/fixtures/{name}");
+    let bytes = Arc::new(std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}")));
+    let (count, clean) = open_and_decode(&bytes, None, Failure::Io);
+    clean.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let mut compared = 0;
+    for fail in 0..count {
+        if open_and_decode(&bytes, Some(fail), Failure::Io).1.is_ok() {
+            continue;
+        }
+        for how in [Failure::NotFetched, Failure::Canceled] {
+            match open_and_decode(&bytes, Some(fail), how).1 {
+                Ok(_) => panic!("{name}: read {fail} fails the open as Io, not as {how:?}"),
+                Err(err) => assert!(
+                    how.is(&err),
+                    "{name}: {how:?} read {fail}: {}: {}",
+                    err.code(),
+                    err.message()
+                ),
+            }
+        }
+        compared += 1;
+    }
+    assert!(compared > 0, "{name}: no read failed the open");
+}
+
+/// Dense attributes, some stored as huge objects.
+#[test]
+fn a_failed_read_of_a_dense_attribute_fails_the_open_whichever_way() {
+    every_failure_fails_where_io_does("netcdf4_huge_attributes.nc");
+}
+
+/// Attributes on shared messages, read through the shared message heap
+/// (#2290), and attributes whose datatype is a committed one.
+#[test]
+fn a_failed_read_of_a_shared_attribute_message_fails_the_open_whichever_way() {
+    for name in [
+        "hdf5_shared_huge_attribute.h5",
+        "hdf5_committed_datatype.h5",
+    ] {
+        every_failure_fails_where_io_does(name);
+    }
+}
+
+/// The file, failing every read that starts at byte `at` as `how`.
+struct FailsAt {
+    bytes: Arc<Vec<u8>>,
+    at: u64,
+    how: Failure,
+    hit: Arc<AtomicUsize>,
+}
+
+impl ByteSource for FailsAt {
+    fn size(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read(&self, range: ByteRange) -> Result<Cow<'_, [u8]>, FieldglassError> {
+        let got = self.bytes.as_slice().read(range)?;
+        if range.start != self.at {
+            return Ok(got);
+        }
+        self.hit.fetch_add(1, Ordering::Relaxed);
+        match self.how {
+            Failure::Io => Err(std::io::Error::other("the transport failed").into()),
+            Failure::Short => Ok(got[..got.len() / 2].to_vec().into()),
+            Failure::NotFetched => Err(FieldglassError::not_fetched(vec!["object".into()])),
+            Failure::Canceled => Err(FieldglassError::Canceled),
+        }
+    }
+}
+
+/// The repro #2493 names: the 64-byte windows of the dense attribute heap
+/// at bytes 17263 and 17279 of `netcdf4_huge_attributes.nc`. Failed as an
+/// I/O error either one failed the open; failed as `NotFetched` or
+/// `Canceled` it gave the same listing as a clean open, the attribute left
+/// out as if the file lacked it.
+#[test]
+fn a_dense_attribute_window_not_fetched_or_canceled_fails_the_open() {
+    let path = "../fieldglass-netcdf/tests/fixtures/netcdf4_huge_attributes.nc";
+    let bytes = Arc::new(std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}")));
+    // Not a short read: half of a 64-byte window can hold every byte the
+    // reader needed, and the classifiers already passed a `ShortRead` on.
+    for at in [17263, 17279] {
+        for how in [Failure::Io, Failure::NotFetched, Failure::Canceled] {
+            let hit = Arc::new(AtomicUsize::new(0));
+            let source = FailsAt {
+                bytes: Arc::clone(&bytes),
+                at,
+                how,
+                hit: Arc::clone(&hit),
+            };
+            let opened = Session::open_source(source)
+                .map(|session| format!("{:?}\n{:?}", session.variables(), session.left_out()));
+            assert!(hit.load(Ordering::Relaxed) > 0, "byte {at}: never read");
+            match opened {
+                Err(err) => assert!(
+                    how.is(&err),
+                    "byte {at}, {how:?}: {}: {}",
+                    err.code(),
+                    err.message()
+                ),
+                Ok(listed) => panic!("byte {at}, {how:?}: opened and listed {listed}"),
+            }
+        }
+    }
+}
+
+/// Dense attributes, managed objects of their heap, on two datasets.
+#[test]
+fn a_failed_read_of_a_managed_attribute_fails_the_open_whichever_way() {
+    every_failure_fails_where_io_does("hdf5_hard_linked_dense_attributes.h5");
+}
+
+/// A string coordinate variable, declined for its type, whose scale
+/// attributes are dense with a huge `comment`: what the dimension list reads
+/// of a declined scale.
+#[test]
+fn a_failed_read_of_a_declined_scales_attributes_fails_the_open_whichever_way() {
+    every_failure_fails_where_io_does("netcdf4_string_coordinate.nc");
+}

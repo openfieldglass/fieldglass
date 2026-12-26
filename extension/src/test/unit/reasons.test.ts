@@ -15,6 +15,7 @@ import {
   pickerNote,
   pickerTooltip,
   toastClause,
+  typeInFull,
 } from "../../reasons";
 import { heldPairText } from "../../webview/render-panel/shared";
 
@@ -28,11 +29,15 @@ const CAUSES: LeftOutCause[] = [
   { code: "unsupported_codec", codec: "compression 34887" },
   { code: "unsupported_codec", codec: "LERC" },
   { code: "rectilinear_chunks" },
+  { code: "virtual_dataset" },
+  { code: "external_storage" },
   { code: "unsupported" },
   { code: "unsupported_dtype", dtype: "compound" },
   { code: "unsupported_dtype", dtype: "<f2" },
   { code: "unsupported_dtype", dtype: "|V8" },
   { code: "unsupported_dtype", dtype: "12-bit unsigned integer" },
+  { code: "unsupported_dtype", dtype: "mixed samples: 8-bit unsigned integer, 16-bit signed integer" },
+  { code: "unsupported_dtype", dtype: "64-bit complex floating point (two 32-bit parts)" },
   { code: "text" },
   { code: "coordinate" },
   { code: "grid_coordinate", axis: "latitude", of: "tas" },
@@ -42,6 +47,7 @@ const CAUSES: LeftOutCause[] = [
   { code: "dimension_clash", dimension: "x", length: 360, other: "tas", otherLength: 720 },
   { code: "unreadable_metadata" },
   { code: "unreadable_document", document: "zarr.json" },
+  { code: "unreadable_document", document: "consolidated_metadata" },
   { code: "from_the_future" } as unknown as LeftOutCause,
 ];
 
@@ -67,7 +73,7 @@ suite("Reasons say what is true now (#2389)", () => {
     for (const cause of CAUSES) {
       const s = causeReason(cause, { dims: [{ name: "time", length: 365 }] });
       assert.match(s, /^[A-Z0-9"].*\.$/, s);
-      // The table's longest (compound values) is 82; a dimension clash
+      // The table's longest (a virtual dataset) is 85; a dimension clash
       // quotes three names from the file, so it is left out of the cap.
       if (cause.code !== "dimension_clash") assert.ok(s.length <= 90, `${s.length}: ${s}`);
     }
@@ -81,6 +87,9 @@ suite("Reasons say what is true now (#2389)", () => {
       [{ code: "unsupported_codec", codec: "delta" }, 'Stored with the "delta" filter, which Fieldglass doesn\'t read.'],
       [{ code: "rectilinear_chunks" }, "Uses uneven (rectilinear) chunks, which Fieldglass doesn't read."],
       [{ code: "unsupported" }, "Stored in a way Fieldglass doesn't read."],
+      // What libhdf5 does that Fieldglass doesn't (#2444).
+      [{ code: "virtual_dataset" }, "A virtual dataset, which HDF5 builds from other datasets and Fieldglass doesn't read."],
+      [{ code: "external_storage" }, "Stored in a separate file, which Fieldglass doesn't read."],
       [{ code: "unsupported_dtype", dtype: "compound" }, "Holds compound values (records with several parts), which Fieldglass doesn't read."],
       [{ code: "unsupported_dtype", dtype: "<f2" }, "Holds 16-bit floats, which Fieldglass doesn't read in Zarr stores.", { format: "zarr" }],
       // A GeoTIFF's type is its samples' size and format in words (#2470).
@@ -91,12 +100,12 @@ suite("Reasons say what is true now (#2389)", () => {
       ],
       [
         { code: "unsupported_dtype", dtype: "mixed samples: 8-bit unsigned integer, 16-bit signed integer" },
-        'Holds values of type "mixed samples: 8-bit unsigned integer, 16-bit signed integer", which Fieldglass doesn\'t read.',
+        "Holds mixed sample types, which Fieldglass doesn't read.",
         { format: "geotiff" },
       ],
       [
         { code: "unsupported_dtype", dtype: "32-bit complex signed integer (two 16-bit parts)" },
-        'Holds values of type "32-bit complex signed integer (two 16-bit parts)", which Fieldglass doesn\'t read.',
+        "Holds complex values, which Fieldglass doesn't read.",
         { format: "geotiff" },
       ],
       [{ code: "text" }, "Holds text, not numbers."],
@@ -112,6 +121,10 @@ suite("Reasons say what is true now (#2389)", () => {
       [{ code: "unreadable_document", document: "zarr.json" }, "Fieldglass couldn't read its metadata (zarr.json)."],
       [{ code: "unreadable_document", document: ".zarray" }, "Fieldglass couldn't read its metadata (.zarray)."],
       [{ code: "unreadable_document", document: ".zmetadata" }, "Fieldglass couldn't read its metadata (.zmetadata)."],
+      [
+        { code: "unreadable_document", document: "consolidated_metadata" },
+        "Fieldglass couldn't read its entry in the store's consolidated metadata (zarr.json).",
+      ],
       // A photometric interpretation TIFF doesn't define may not be color.
       [
         { code: "imagery", kind: "photometric interpretation 32844" },
@@ -127,17 +140,69 @@ suite("Reasons say what is true now (#2389)", () => {
     assert.strictEqual(pickerNote({ code: "imagery", kind: "photometric interpretation 32844" }), "image, not drawn");
     assert.strictEqual(pickerNote({ code: "unreadable_document", document: ".zarray" }), ".zarray not read");
     assert.strictEqual(pickerNote({ code: "unreadable_document", document: ".zmetadata" }), ".zmetadata entry not read");
+    assert.strictEqual(
+      pickerNote({ code: "unreadable_document", document: "consolidated_metadata" }),
+      "consolidated entry not read",
+    );
+    assert.strictEqual(pickerNote({ code: "unreadable_document", document: "zarr.json" }), "zarr.json not read");
     assert.deepStrictEqual(toastClause({ code: "imagery", kind: "photometric interpretation 9" }), [
       "is an image, not a data field",
       "are images, not data fields",
     ]);
     assert.strictEqual(pickerNote({ code: "unsupported_codec", codec: "bz2" }), "bz2, not read");
+    assert.strictEqual(pickerNote({ code: "virtual_dataset" }), "virtual dataset, not read");
+    assert.strictEqual(pickerNote({ code: "external_storage" }), "separate file, not read");
+    assert.deepStrictEqual(toastClause({ code: "external_storage" }), [
+      "is stored in a separate file, which Fieldglass doesn't read",
+      "are stored in separate files, which Fieldglass doesn't read",
+    ]);
+    assert.deepStrictEqual(toastClause({ code: "virtual_dataset" }), [
+      "is a virtual dataset, which Fieldglass doesn't read",
+      "are virtual datasets, which Fieldglass doesn't read",
+    ]);
     assert.strictEqual(pickerNote({ code: "unsupported_dtype", dtype: "12-bit unsigned integer" }), 'type "12-bit unsigned integer", not read');
     assert.strictEqual(nothingDrawable(), "Nothing in this file can be drawn as a map. The list says why for each one.");
     assert.strictEqual(nothingDrawable(true), "Nothing in this store can be drawn as a map. The list says why for each one.");
     assert.strictEqual(heldPairText([false, true], ["UGRD", "VGRD"]), 'Arrows hidden: this file has no "VGRD" at this step.');
     assert.strictEqual(heldPairText([true, false], ["UGRD", "VGRD"]), 'Arrows hidden: this file has no "UGRD" at this step.');
     assert.strictEqual(heldPairText([true, true], ["UGRD", "VGRD"]), 'Arrows hidden: this file has no "UGRD" or "VGRD" at this step.');
+  });
+
+  test("a GeoTIFF's mixed and complex types are named by their kind, and given in full apart (#2537)", () => {
+    const mixed = "Holds mixed sample types, which Fieldglass doesn't read.";
+    const complex = "Holds complex values, which Fieldglass doesn't read.";
+    // Every shape `Ifd::sample_words` gives the two.
+    const shapes: [string, string][] = [
+      ["mixed samples: 8-bit unsigned integer, 16-bit signed integer", mixed],
+      ["mixed samples: 32-bit complex floating point (two 16-bit parts), 8-bit unsigned integer", mixed],
+      ["mixed samples: sample format 7, 8-bit unsigned integer, and 3 other types", mixed],
+      ["32-bit complex signed integer (two 16-bit parts)", complex],
+      ["128-bit complex floating point (two 64-bit parts)", complex],
+      // An odd or empty size has no two parts to name.
+      ["33-bit complex signed integer", complex],
+      ["0-bit complex floating point", complex],
+    ];
+    for (const [dtype, want] of shapes) {
+      const cause: LeftOutCause = { code: "unsupported_dtype", dtype };
+      assert.strictEqual(causeReason(cause, { format: "geotiff" }), want, dtype);
+      assert.strictEqual(typeInFull(cause), dtype);
+    }
+    const [m, , , c] = shapes.map(([dtype]): LeftOutCause => ({ code: "unsupported_dtype", dtype }));
+    assert.strictEqual(pickerNote(m), "mixed sample types, not read");
+    assert.strictEqual(pickerNote(c), "complex values, not read");
+    assert.deepStrictEqual(toastClause(m), [
+      "holds mixed sample types, which Fieldglass doesn't read",
+      "hold mixed sample types, which Fieldglass doesn't read",
+    ]);
+    assert.deepStrictEqual(toastClause(c), [
+      "holds complex values, which Fieldglass doesn't read",
+      "hold complex values, which Fieldglass doesn't read",
+    ]);
+    // Other types, and other readers' spellings of complex ones, keep their row.
+    for (const dtype of ["12-bit unsigned integer", "8-bit data of undefined format", "<c8", "complex64", "compound"]) {
+      assert.strictEqual(typeInFull({ code: "unsupported_dtype", dtype }), null, dtype);
+    }
+    assert.strictEqual(typeInFull({ code: "text" }), null);
   });
 
   test("the picker's tooltip names a tracking issue by its address, since it can hold no link", () => {
