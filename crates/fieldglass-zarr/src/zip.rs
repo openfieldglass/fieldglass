@@ -421,6 +421,16 @@ impl<S: ByteSource> ObjectSource for ZipObjects<S> {
             .collect())
     }
 
+    /// One lookup per child, not a pass over every entry below `prefix`, so
+    /// a walk down a deep archive is not quadratic in its depth (#2479).
+    fn list_children(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
+        Ok(fieldglass_core::bytes::sorted_children(
+            &self.entries,
+            prefix,
+            |_| true,
+        ))
+    }
+
     /// Hands the source the byte ranges of the entries asked for, so a source
     /// that fetches does it in one batch.
     fn prefetch(&self, keys: &[&str]) -> Result<(), FieldglassError> {
@@ -963,6 +973,42 @@ mod tests {
         assert_eq!(zip.object_size("a/1").unwrap(), Some(5000));
         assert_eq!(zip.len(), 2);
         assert_eq!(zip.root_folder(), None);
+    }
+
+    /// An archive lists a directory's children as the provided method does,
+    /// filtering `list`, and in the same order (#2479).
+    #[test]
+    fn an_archive_lists_children_as_the_provided_method_does() {
+        /// The provided `list_children`, over the archive's `list`.
+        struct Provided<'a>(&'a ZipObjects<Vec<u8>>);
+
+        impl ObjectSource for Provided<'_> {
+            fn get(&self, key: &str) -> Result<Option<Cow<'_, [u8]>>, FieldglassError> {
+                self.0.get(key)
+            }
+
+            fn list(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
+                self.0.list(prefix)
+            }
+        }
+
+        let names = [
+            ".zgroup", "a-b", "a-b/c", "a/", "a//b", "a/b", "a/b/c", "a0", "b/0/0", "b/1/0",
+        ];
+        let items: Vec<Item> = names.iter().map(|name| stored(name, b"x")).collect();
+        let zip = build(&items).open().expect("opens");
+        let provided = Provided(&zip);
+        for prefix in ["", "a", "a/", "a//", "a/b/", "b/", "b/0/", "nowhere/"] {
+            assert_eq!(
+                zip.list_children(prefix).unwrap(),
+                provided.list_children(prefix).unwrap(),
+                "{prefix:?}"
+            );
+        }
+        assert_eq!(
+            zip.list_children("").unwrap(),
+            [".zgroup", "a-b", "a-b/", "a/", "a0", "b/"]
+        );
     }
 
     /// A stored entry borrows from a buffer rather than copying it.
