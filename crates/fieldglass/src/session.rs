@@ -1394,6 +1394,8 @@ fn left_out_wire(l: fieldglass_core::LeftOut, format: Option<&SourceFormat>) -> 
             of,
         },
         Core::RectilinearChunks => LeftOutCause::RectilinearChunks,
+        Core::VirtualDataset => LeftOutCause::VirtualDataset,
+        Core::ExternalStorage => LeftOutCause::ExternalStorage,
         // Required because core's enum is `#[non_exhaustive]` (#2055). With
         // the workspace's `=` pins this arm should never run: the guard is
         // `left_out_wire_tests`, which fails for any core code with no arm

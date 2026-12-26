@@ -2495,6 +2495,27 @@ Zarr Store…)
       read is headed "Not drawn". Failure looks like "Variables not
       decoded".
 
+**`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_virtual_dataset.h5`**
+(#2444)
+
+- [ ] **A virtual dataset is not offered.** `mosaic` is listed with the
+      "Not drawn" badge and "A virtual dataset, which HDF5 builds from
+      other datasets and Fieldglass doesn't read.", with no Draw button, and
+      the Variable picker lists `mosaic (virtual dataset, not read)`.
+      `field`, `east` and `west` draw. Failure looks like a Draw button on
+      `mosaic`, or "render failed" after choosing it.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_external_storage.h5`**
+(#2444)
+
+- [ ] **Values in other files are not drawn as zeros.** `outside` is
+      listed as "Stored in a separate file, which Fieldglass doesn't
+      read." with no Draw button, the Variable picker lists `outside
+      (separate file, not read)`, and its Details say "HDF5 dataset values
+      stored in external files are not read". `field` draws, 50 to 55.75.
+      Failure looks like
+      `outside` drawn as one flat color, which is its fill value, zero.
+
 A row whose cause has a tracking issue links to it, today a LERC GeoTIFF
 (#1983) and a Zarr store with rectilinear chunks (#2074). No sample in this
 plan has either, so the link is checked by `inventory.test.ts` and

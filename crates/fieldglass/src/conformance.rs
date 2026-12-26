@@ -2033,6 +2033,19 @@ pub fn cases() -> Vec<Case> {
             &format!("{TIF}rgb_jpeg_ycbcr.tif"),
             Op::Variables,
         ),
+        // An HDF5 virtual dataset is listed with `unreadable` as
+        // `virtual_dataset`, and one whose values are in external files as
+        // `external_storage` (#2444).
+        (
+            "hdf5_virtual_dataset/variables",
+            &format!("{NC}hdf5_virtual_dataset.h5"),
+            Op::Variables,
+        ),
+        (
+            "hdf5_external_storage/variables",
+            &format!("{NC}hdf5_external_storage.h5"),
+            Op::Variables,
+        ),
         // A swath's 2-D latitude and longitude are `grid_coordinate`s, each
         // naming its axis and the variable it places.
         (
