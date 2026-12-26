@@ -6,7 +6,7 @@
 
 import type { PickerColormap } from "../../color-tables";
 import { nothingDrawable, NOTHING_TO_DRAW_ENTRY } from "../../reasons";
-import type { AxisValues, CoordinatesWithGaps, FieldSummary, GridSupport, ProbeProvenance, ProbeResult, ProbeSource, SummaryPoint, ValueOrigin } from "../../native";
+import type { AxisValues, CoordinatesWithGaps, FieldSummary, GridSupport, ProbeProvenance, ProbeResult, ProbeSource, SummaryPoint, ValueOrigin, Vertical } from "../../native";
 import type { CompareFieldOption, SlicePanelData } from "../../render-panel";
 import type { ViewSource } from "./view-record";
 
@@ -1401,13 +1401,17 @@ export function displayUnits(units: string | null | undefined): string {
 export const COORDINATE_GAP = "\u2013";
 
 /** The axis a label is read from: its coordinates, `units` and `calendar`,
- *  and why its times are not dates. */
+ *  why its times are not dates, and whether it is vertical. */
 export interface LabeledAxis {
   coordinates: ReadonlyArray<number> | null;
   units: string | null;
   calendar: string | null;
   notDated?: string | null;
+  vertical?: Vertical | null;
 }
+
+/** An axis with gaps as {@link gappedAxis} gives it. */
+export type GappedAxis = LabeledAxis & { coordinates: number[]; vertical: Vertical | null };
 
 /** An axis's coordinate at `index` as {@link formatCoordinate} writes it,
  *  or `null`, to the decimals `decimalsOf` gives the whole axis (the slice
@@ -1429,15 +1433,16 @@ export function axisCoordinateLabel(
   return formatCoordinate(values[index], axis.units, decimals, axis.calendar, dated) || null;
 }
 
-const gappedAxes = new WeakMap<CoordinatesWithGaps, LabeledAxis & { coordinates: number[] }>();
+const gappedAxes = new WeakMap<CoordinatesWithGaps, GappedAxis>();
 
 /** An axis with gaps (`AxisValues.coordinatesWithGaps`, #2535) as the
  *  axis {@link axisCoordinateLabel} reads: `NaN` at each gap, so a gap
  *  counts toward neither the decimals nor the ends, and the labeling
  *  attributes it carries. A `calendarNotDated` stands in for `notDated`, as
- *  the host's `axisNotDated` does it on a whole axis (#1645). The same
- *  object for the same axis, so a memo keyed on its coordinates holds. */
-export function gappedAxis(gaps: CoordinatesWithGaps): LabeledAxis & { coordinates: number[] } {
+ *  the host's `axisNotDated` does it on a whole axis (#1645), and its
+ *  `vertical` comes with it (#2559). The same object for the same axis, so
+ *  a memo keyed on its coordinates holds. */
+export function gappedAxis(gaps: CoordinatesWithGaps): GappedAxis {
   const kept = gappedAxes.get(gaps);
   if (kept) return kept;
   const axis = {
@@ -1447,6 +1452,7 @@ export function gappedAxis(gaps: CoordinatesWithGaps): LabeledAxis & { coordinat
     units: gaps.units,
     calendar: gaps.calendar,
     notDated: gaps.calendarNotDated || gaps.notDated,
+    vertical: gaps.vertical ?? null,
   };
   gappedAxes.set(gaps, axis);
   return axis;
@@ -1466,6 +1472,17 @@ export function gappedCoordinate(
   // eslint-disable-next-line security/detect-object-injection
   if (!Number.isFinite(axis.coordinates[index])) return COORDINATE_GAP;
   return axisCoordinateLabel(axis, index, decimalsOf);
+}
+
+/** The axis a cross-section's rails, their caption and the section's
+ *  orientation read (#2559): an axis with every coordinate as it is, one
+ *  with gaps as {@link gappedAxis} gives it, `NaN` at each gap, and one
+ *  with neither as it is. `null` or `undefined` as given. */
+export function shownAxis(
+  axis: AxisValues | null | undefined,
+): (AxisValues | GappedAxis) | null | undefined {
+  const gaps = axis && !axis.coordinates && axis.coordinatesWithGaps;
+  return gaps ? gappedAxis(gaps) : axis;
 }
 
 /** One coordinate value as the slice controls and the subtitle state it
@@ -1578,13 +1595,24 @@ export function composeBreadcrumb(
  *  sort the axis every frame. A CF time takes the flag that writes its
  *  seconds when the axis steps by under a minute (#1462). A time with no
  *  date at an end reads as numbers, as its ticks do ({@link datedAxis},
- *  #1593). */
+ *  #1593).
+ *
+ *  An axis with gaps (`coordinatesWithGaps`) names a written index as the
+ *  slice stepper does ({@link gappedCoordinate}), and a gap by its place,
+ *  as an axis with no coordinates, so no name holds the stepper's dash
+ *  (#2559). */
 export function heldSliceParts(
   dims: ReadonlyArray<{ name: string; length: number }>,
   slice: { yDim: number; xDim: number; sliceIndices: ReadonlyArray<number> },
   axisOf: (
     dim: number,
-  ) => (Pick<AxisValues, "coordinates" | "units" | "calendar"> & { notDated?: string | null }) | null | undefined,
+  ) =>
+    | (Pick<AxisValues, "coordinates" | "units" | "calendar"> & {
+        notDated?: string | null;
+        coordinatesWithGaps?: CoordinatesWithGaps | null;
+      })
+    | null
+    | undefined,
   decimalsOf: (values: ReadonlyArray<number>, units: string | null, calendar: string | null) => number = axisDecimals,
 ): SliceNotePart[] | null {
   const out: SliceNotePart[] = [];
@@ -1595,6 +1623,12 @@ export function heldSliceParts(
     if (axis === undefined) known = false;
     const [held] = slice.sliceIndices.slice(i, i + 1);
     const index = held || 0;
+    const gaps = axis && !axis.coordinates && axis.coordinatesWithGaps;
+    if (gaps) {
+      const text = gappedCoordinate(gaps, index, decimalsOf);
+      out.push({ name: name, index: index, length: length, coordinate: text !== COORDINATE_GAP ? text : null });
+      return;
+    }
     const [value] = axis && axis.coordinates ? axis.coordinates.slice(index, index + 1) : [];
     // A time that is not dated takes the number search (#1687).
     const dated = datedAxis(axis);
@@ -1945,7 +1979,10 @@ export function coordinateTicks(
  *  rail labels evenly spaced points with their own values instead, as it does
  *  for a time's dates, a pressure's levels, and the index of an axis whose
  *  coordinates are missing or do not match the rail. A time with no date at
- *  either end labels its points as numbers ({@link datedAxis}, #1593). */
+ *  either end labels its points as numbers ({@link datedAxis}, #1593).
+ *
+ *  An axis with gaps, `NaN` at each ({@link shownAxis}), labels evenly spaced
+ *  points among those it has and leaves the gaps unticked (#2559). */
 export function railTicks(
   axis:
     | {
@@ -1972,7 +2009,12 @@ export function railTicks(
     const ends = [ticks[0].index, length - 1 - ticks[ticks.length - 1].index];
     if (Math.max(...between, ...ends) <= 2 * Math.min(...between)) return ticks;
   }
-  const indices = axisTickIndices(length, count);
+  const written = values && values.length === length && !values.every((v) => Number.isFinite(v))
+    ? values.flatMap((v, i) => (Number.isFinite(v) ? [i] : []))
+    : null;
+  const indices = written
+    ? axisTickIndices(written.length, count).flatMap((k) => written.slice(k, k + 1))
+    : axisTickIndices(length, count);
   // The points labeled, each to the decimals that keep it apart from the
   // others (#1459).
   const labeled = values ? indices.flatMap((i) => values.slice(i, i + 1)) : [];
@@ -2032,11 +2074,13 @@ export function layoutAxisLabels(
  *  and a depth of 0 m at the top; `up` for a height, so they should grow up
  *  it. The rows are turned over when storage order says otherwise. An axis
  *  that is not vertical, a Z axis nothing orients (`positive` null), or one
- *  with no coordinates to read the order from, stays in storage order. */
+ *  with no coordinates to read the order from, stays in storage order. An
+ *  axis with gaps, `NaN` at each ({@link shownAxis}), reads the order from
+ *  the first and last values it has (#2559). */
 export function verticalAxisFlips(
   axis: { coordinates: number[] | null; vertical: { positive: string | null } | null } | null | undefined,
 ): boolean {
-  const values = axis && axis.coordinates;
+  const values = axis && axis.coordinates && axis.coordinates.filter((v) => Number.isFinite(v));
   if (!axis || !axis.vertical || !values || values.length < 2) return false;
   if (axis.vertical.positive !== "up" && axis.vertical.positive !== "down") return false;
   const growsDownThePage = values[values.length - 1] > values[0];

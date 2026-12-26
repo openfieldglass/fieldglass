@@ -65,6 +65,7 @@ import {
   type AttributeMeta,
   type AxisValues,
   type CombineOp,
+  type CoordinatesWithGaps,
   type ColorRange,
   type CombineOpInfo,
   type DatasetMeta,
@@ -6140,20 +6141,32 @@ function inHectopascals<T>(
   return { ...axis, ...relabel(coordinates.map((c) => c / 100)) };
 }
 
+/** {@link inHectopascals} for an axis with gaps (`coordinatesWithGaps`,
+ *  #2559): an air pressure its own `vertical` marks as stated in pascals is
+ *  shown in hectopascals, as the same axis with every coordinate is, and the
+ *  mask is kept. */
+function gapsInHectopascals(gaps: CoordinatesWithGaps | null | undefined): CoordinatesWithGaps | null {
+  if (!gaps) return null;
+  return inHectopascals(gaps, gaps.vertical, gaps.values, (values) => ({ values, units: "hPa" }));
+}
+
 /** {@link axisNotDated}, and {@link inHectopascals}: an axis as the panel
- *  reads it. */
+ *  reads it, with its coordinates or, on an axis with gaps, the ones it has
+ *  (#2559). */
 export function axisShown(axis: AxisValues): AxisValues {
   const noted = axisNotDated(axis);
-  return inHectopascals(noted, noted?.vertical, noted?.coordinates ?? null, (coordinates) => ({ coordinates, units: "hPa" }));
+  const shown = inHectopascals(noted, noted?.vertical, noted?.coordinates ?? null, (coordinates) => ({ coordinates, units: "hPa" }));
+  return shown?.coordinatesWithGaps ? { ...shown, coordinatesWithGaps: gapsInHectopascals(shown.coordinatesWithGaps) } : shown;
 }
 
 /** {@link axisShown} for a line's axis. */
 export function lineShown(line: LineResult): LineResult {
   const noted = lineNotDated(line);
-  return inHectopascals(noted, noted?.coordinateVertical, noted?.coordinates ?? null, (coordinates) => ({
+  const shown = inHectopascals(noted, noted?.coordinateVertical, noted?.coordinates ?? null, (coordinates) => ({
     coordinates,
     coordinateUnits: "hPa",
   }));
+  return shown?.coordinatesWithGaps ? { ...shown, coordinatesWithGaps: gapsInHectopascals(shown.coordinatesWithGaps) } : shown;
 }
 
 /** The default export name of a slice, PNG or CSV (#1039, #1112): the

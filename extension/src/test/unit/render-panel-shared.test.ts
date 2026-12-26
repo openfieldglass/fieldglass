@@ -13,6 +13,11 @@ import {
   COORDINATE_GAP,
   gappedAxis,
   gappedCoordinate,
+  shownAxis,
+  heldSliceParts,
+  composeSliceNote,
+  railTicks,
+  verticalAxisFlips,
   exportBackdrop,
   EXPORT_BACKGROUNDS,
   isExportBackground,
@@ -349,5 +354,88 @@ suite("An axis with gaps in its coordinates (#2535)", () => {
     });
     assert.strictEqual(gappedAxis(numeric).notDated, "not shown as a date: its calendar is not text");
     assert.strictEqual(gappedCoordinate(numeric, 0), "0 days since 2000-01-01");
+  });
+
+  // #2559: the breadcrumb, the subtitle, the export names and the rails.
+  const HOURS = "hours since 2000-01-01 00:00:00";
+  /** `AxisValues` with no coordinates and these gaps, as the engine hands
+   *  over an axis with gaps. */
+  const axisWith = (gaps: Gaps): NonNullable<Parameters<typeof shownAxis>[0]> => ({
+    dimension: "time",
+    length: gaps.values.length,
+    coordinates: null,
+    units: null,
+    calendar: null,
+    vertical: null,
+    notDated: null,
+    calendarNotDated: null,
+    dates: null,
+    coordinatesWithGaps: gaps,
+  });
+  const dims = ["time", "y", "x"].map((name) => ({ name, length: 5 }));
+  const held = (gaps: Gaps, index: number) =>
+    heldSliceParts(dims, { yDim: 1, xDim: 2, sliceIndices: [index, 0, 0] }, (d) => (d === 0 ? axisWith(gaps) : null));
+
+  test("a held axis with gaps names a written record as the stepper does, and a gap by its place", () => {
+    const gaps = gapped([0, 6, null, null, null], HOURS);
+    const parts = [0, 1, 2, 3, 4].map((i) => held(gaps, i)?.[0]);
+    assert.deepStrictEqual(
+      parts.map((p) => p?.coordinate),
+      ["2000-01-01", "2000-01-01 06:00", null, null, null],
+    );
+    // A written record reads as the stepper's label for it.
+    assert.deepStrictEqual(parts.slice(0, 2).map((p) => p?.coordinate), [0, 1].map((i) => gappedCoordinate(gaps, i)));
+    assert.deepStrictEqual(
+      parts.map((p) => (p ? composeSliceNote([p], null) : "")),
+      ["time 2000-01-01", "time 2000-01-01 06:00", "time (3 of 5)", "time (4 of 5)", "time (5 of 5)"],
+    );
+    // No part holds the stepper's dash, so neither does an export name
+    // (export-names.test.ts reads the names themselves).
+    assert.ok(parts.every((p) => !p?.coordinate?.includes(COORDINATE_GAP)));
+    // An axis with every coordinate still reads from them, and the gaps
+    // beside them are not read.
+    const whole = heldSliceParts(dims, { yDim: 1, xDim: 2, sliceIndices: [1, 0, 0] }, (d) =>
+      d === 0 ? { coordinates: [0, 12, 24, 36, 48], units: HOURS, calendar: null, coordinatesWithGaps: gaps } : null,
+    );
+    assert.strictEqual(whole?.[0].coordinate, "2000-01-01 12:00");
+  });
+
+  test("a rail along an axis with gaps labels the points it has and leaves the gaps unticked", () => {
+    const gaps = gapped([0, 6, null, null, null], HOURS);
+    assert.deepStrictEqual(railTicks(shownAxis(axisWith(gaps)), 5, 5), [
+      { index: 0, text: "2000-01-01" },
+      { index: 1, text: "2000-01-01 06:00" },
+    ]);
+    // Evenly among the written points, never at a gap.
+    const many = gapped([0, 1, 2, null, 4, 5, 6, null, 8, 9], "m");
+    const ticks = railTicks(shownAxis(axisWith(many)), 10, 4);
+    assert.deepStrictEqual(ticks.map((t) => t.index), [0, 2, 6, 9]);
+    assert.deepStrictEqual(ticks.map((t) => t.text), ["0", "2", "6", "9"]);
+    // One written point is one tick.
+    assert.deepStrictEqual(railTicks(shownAxis(axisWith(gapped([null, 7, null], "m"))), 3, 5), [{ index: 1, text: "7" }]);
+    // An axis with every value is ticked at round values, as before.
+    const whole = { coordinates: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], units: "m", calendar: null };
+    assert.deepStrictEqual(railTicks(whole, 10, 4).map((t) => t.index), [0, 2.5, 5, 7.5]);
+  });
+
+  test("shownAxis reads an axis with gaps, and leaves any other as it is", () => {
+    const gaps = gapped([5, null], "m");
+    const axis = axisWith(gaps);
+    assert.strictEqual(shownAxis(axis), gappedAxis(gaps));
+    const whole = { ...axis, coordinates: [5, 6], units: "m", coordinatesWithGaps: null };
+    assert.strictEqual(shownAxis(whole), whole);
+    assert.strictEqual(shownAxis(null), null);
+    assert.strictEqual(shownAxis(undefined), undefined);
+  });
+
+  test("a vertical axis with gaps is turned the way its present values run", () => {
+    const vertical = { positive: "down" as const, logPressure: true, pascals: false };
+    // 10 hPa first and 1000 hPa last: already the right way down the page.
+    const gaps = gapped([null, 10, 500, 1000], "hPa", { vertical });
+    assert.strictEqual(gappedAxis(gaps).vertical, vertical);
+    assert.strictEqual(verticalAxisFlips(shownAxis(axisWith(gaps))), false);
+    assert.strictEqual(verticalAxisFlips(shownAxis(axisWith(gapped([1000, 500, null, 10], "hPa", { vertical })))), true);
+    // One present value has no order to read.
+    assert.strictEqual(verticalAxisFlips(shownAxis(axisWith(gapped([1000, null], "hPa", { vertical })))), false);
   });
 });
