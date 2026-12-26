@@ -393,6 +393,8 @@ impl Session {
     /// [`place_message`](Self::place_message) and
     /// [`place_slice`](Self::place_slice); [`Error::Unsupported`] for a
     /// message whose geometry places no point, and for each refusal above.
+    /// The errors of [`vector_frame`](Self::vector_frame), a failure of the
+    /// source reading a GRIB1 message among them (#2512).
     pub fn resolve_vector_pair(&self, pair: &VectorPair) -> Result<ResolvedVectorPair, Error> {
         self.check_addressing(pair, "resolve_vector_pair")?;
         self.resolve_placed(pair).map(|(resolved, _, _)| resolved)

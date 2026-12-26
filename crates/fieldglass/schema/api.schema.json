@@ -3345,7 +3345,7 @@
           "x-fieldglass-added-in": "0.6.1"
         },
         "packing": {
-          "description": "Which packing the data section uses, named — what decodes it, and\nthe first thing to look at when a decode is wrong. `None` when the\nGRIB1 data section's header could not be read (#775).",
+          "description": "Which packing the data section uses, named — what decodes it, and\nthe first thing to look at when a decode is wrong. `None` when the\nGRIB1 data section's header does not parse (#775). A failure of\nthe source reading it is the call's error (#2512).",
           "type": [
             "string",
             "null"

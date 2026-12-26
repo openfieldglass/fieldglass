@@ -2548,6 +2548,13 @@ judges is that the editor offers every record.
   and `crates/fieldglass-grib2/tests/byte_source.rs` every read of
   validating each validator fixture.
 
+- **#2512, a failed read while listing or grouping GRIB messages reported
+  as the failure.** No sample in this plan fails a read on cue.
+  `crates/fieldglass/tests/grib_failed_read_keeps_its_kind.rs` fails every
+  read of listing and grouping six committed files in turn, and
+  `crates/fieldglass-grib1/tests/byte_source.rs` every read of the three
+  metadata questions over each GRIB1 fixture.
+
 - **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
   No committed sample is 12-bit, complex or mixed, and the change is wording a
   test reads. `crates/fieldglass-geotiff/tests/arrays.rs`

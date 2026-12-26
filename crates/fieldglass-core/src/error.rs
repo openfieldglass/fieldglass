@@ -557,6 +557,30 @@ impl FieldglassError {
         }
     }
 
+    /// Whether this is the source failing rather than the file (#2512): an
+    /// [`Io`](Self::Io) error, a [`ShortRead`](Self::ShortRead), a
+    /// [`NotFetched`](Self::NotFetched) or a [`Canceled`](Self::Canceled),
+    /// past any [`Located`](Self::Located) wrapper.
+    ///
+    /// None of them says anything about the bytes the read was for, so a
+    /// reader that answers a question about the file from a read passes these
+    /// on as errors, rather than reading one as a message it does not
+    /// support or a section that does not parse.
+    #[must_use]
+    pub fn is_source_failure(&self) -> bool {
+        // Every variant by name, so a new one has to be placed on one side.
+        match self {
+            Self::Io(_) | Self::ShortRead { .. } | Self::NotFetched { .. } | Self::Canceled => true,
+            Self::Parse(_)
+            | Self::InvalidMagic { .. }
+            | Self::UnsupportedSection(_)
+            | Self::WrongLayout(_)
+            | Self::OutOfRange { .. }
+            | Self::Array(_) => false,
+            Self::Located { error, .. } => error.is_source_failure(),
+        }
+    }
+
     /// What a finding made from this error says (ADR-0022 decision 5,
     /// #2408): the reader's own words, without the place a
     /// [`Located`](Self::Located) adds, which the finding carries as its
@@ -589,6 +613,28 @@ impl FieldglassError {
             }
             other => (FieldglassErrorLocation::default(), other),
         }
+    }
+}
+
+/// `result`'s value, or `None` for an error that is not a failure of the
+/// source, which is passed on (#2512).
+///
+/// For a reader's answer that has a "cannot tell" of its own, such as a
+/// packing label for a header that does not parse: an error about the bytes
+/// is that answer, and a failure of the source
+/// ([`FieldglassError::is_source_failure`]) is the caller's error, not an
+/// answer about the file.
+///
+/// # Errors
+///
+/// `result`'s error, when it is a failure of the source.
+pub fn unless_source_failed<T>(
+    result: Result<T, FieldglassError>,
+) -> Result<Option<T>, FieldglassError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if e.is_source_failure() => Err(e),
+        Err(_) => Ok(None),
     }
 }
 
@@ -1203,6 +1249,58 @@ mod tests {
     }
 
     use super::*;
+
+    /// The four failures of a source are passed on, located or not; every
+    /// error about the bytes is the answer's "cannot tell" (#2512).
+    #[test]
+    fn only_a_failure_of_the_source_is_passed_on() {
+        let place = FieldglassErrorLocation::message(0);
+        let failed = || {
+            [
+                FieldglassError::Io(std::io::Error::other("down")),
+                FieldglassError::ShortRead {
+                    at: 0,
+                    got: 1,
+                    wanted: 2,
+                },
+                FieldglassError::not_fetched(vec!["k".into()]),
+                FieldglassError::Canceled,
+            ]
+        };
+        let located = failed().map(|e| e.at(place.clone()));
+        for e in failed().into_iter().chain(located) {
+            let text = e.to_string();
+            assert!(e.is_source_failure(), "{text}");
+            let passed = unless_source_failed::<()>(Err(e)).expect_err("passed on");
+            assert_eq!(passed.to_string(), text);
+        }
+        // Every other variant of the enum, bare and located.
+        let about_the_bytes = || {
+            [
+                FieldglassError::Parse("bad".into()),
+                FieldglassError::invalid_magic("GRIB", b"GRIX"),
+                FieldglassError::UnsupportedSection("no".into()),
+                FieldglassError::WrongLayout("not this layout".into()),
+                FieldglassError::out_of_range(3, 2),
+                FieldglassError::Array(crate::array::ArrayError::RankMismatch {
+                    shape: 2,
+                    chunks: 3,
+                }),
+            ]
+        };
+        let about_the_bytes = about_the_bytes()
+            .into_iter()
+            .chain(about_the_bytes().map(|e| e.at(place.clone())));
+        for e in about_the_bytes {
+            assert!(!e.is_source_failure(), "{e}");
+            assert!(
+                unless_source_failed::<()>(Err(e))
+                    .expect("an answer")
+                    .is_none()
+            );
+        }
+        assert_eq!(unless_source_failed(Ok(7)).expect("a value"), Some(7));
+    }
 
     static OUTER: Rule = Rule::new("test.outer", "The outer rule", &[]);
     static INNER: Rule = Rule::new("test.inner", "The inner rule", &[]);
