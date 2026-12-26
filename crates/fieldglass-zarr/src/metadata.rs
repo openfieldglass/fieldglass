@@ -193,7 +193,7 @@ pub(crate) fn stated_edition(
     document: &mut Value,
     edition: u8,
     array: Option<&str>,
-    key: impl FnOnce() -> String,
+    key: impl FnOnce() -> crate::rules::DocKey,
 ) -> Option<fieldglass_core::Finding> {
     fill_edition(document, edition).then(|| crate::rules::no_zarr_format(&key(), edition, array))
 }
@@ -292,7 +292,9 @@ impl ArrayMetadata {
         // names it; one at the root has no name in the store.
         let name = crate::store::node_name(&key[..key.len() - file.len()]);
         let array = crate::rules::array_named(&name, true);
-        let repaired = stated_edition(&mut doc, edition, array, || key.to_string());
+        let repaired = stated_edition(&mut doc, edition, array, || {
+            crate::rules::DocKey::Stored(key.to_string())
+        });
         Ok((
             Self::from_document(&doc, edition, file)?,
             repaired.into_iter().collect(),

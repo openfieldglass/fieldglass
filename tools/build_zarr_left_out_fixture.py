@@ -11,6 +11,19 @@ reads.
   * ``broken`` — a ``zarr.json`` that is not JSON. Left out as
     ``unreadable_document`` naming ``zarr.json``.
 
+It also builds ``left_out_consolidated_v3.zarr.zip``, behind #2511: a v3
+store whose only document is the root ``zarr.json``, as a store built from
+references may be, every node described in its ``consolidated_metadata``.
+
+  * ``tas`` — as above, its chunk at ``tas/c/0/0``. It reads.
+  * ``broken`` — an array whose ``chunk_shape`` is a string. Left out as
+    ``unreadable_document`` naming ``consolidated_metadata``, as no
+    ``broken/zarr.json`` holds it.
+  * ``g`` — a group whose ``attributes`` is a number, and ``/h``, a group
+    that states no ``zarr_format``, under the spec's own spelling of its
+    path. Each is a finding naming the root's ``zarr.json``, and the entry
+    as written.
+
 The ``rectilinear`` grid is the zarr-extensions one, with its chunk sizes
 given inline. No writer the repository pins writes it, so the documents are
 written by hand and the archive with Python's ``zipfile``, entries stored
@@ -73,6 +86,28 @@ def main() -> None:
             ("tas/c/0/0", struct.pack("<6f", 0, 1, 2, 3, 4, 5)),
             ("ragged/zarr.json", doc(array([4, 3], rectilinear))),
             ("broken/zarr.json", b'{"zarr_format": 3, "node_type": '),
+        ],
+    )
+    broken = array([2, 3], {"name": "regular", "configuration": {"chunk_shape": "two"}})
+    consolidated = {
+        "zarr_format": 3,
+        "node_type": "group",
+        "consolidated_metadata": {
+            "kind": "inline",
+            "must_understand": False,
+            "metadata": {
+                "tas": array([2, 3], regular),
+                "broken": broken,
+                "g": {"zarr_format": 3, "node_type": "group", "attributes": 5},
+                "/h": {"node_type": "group"},
+            },
+        },
+    }
+    write(
+        OUT / "left_out_consolidated_v3.zarr.zip",
+        [
+            ("zarr.json", doc(consolidated)),
+            ("tas/c/0/0", struct.pack("<6f", 0, 1, 2, 3, 4, 5)),
         ],
     )
 
