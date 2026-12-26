@@ -24,7 +24,6 @@ use crate::pds::{
     PDS_SECTION_NUMBER, ProductDefinitionSection, parse_product_definition_with_header,
 };
 use crate::reduced_resolution::{RasterOptions, ReducedRaster};
-use crate::rules::is_transport;
 use crate::rules::{self, FindingStore};
 use crate::section::{SECTION_HEADER_LEN, SectionHeader, parse_section_header};
 use crate::spectral::{
@@ -791,7 +790,7 @@ impl<S: ByteSource> Grib2Reader<S> {
         let refused = |e: FieldglassError| -> Result<(), FieldglassError> {
             if rules::is_finding(&e) {
                 reader.store().keep(rules::refused(&e, &reader.source)?);
-            } else if is_transport(&e) {
+            } else if e.is_source_failure() {
                 return Err(e);
             }
             Ok(())
@@ -2697,7 +2696,7 @@ fn scan_messages<S: ByteSource + ?Sized>(
             // and its `7777` are checked, so its end is known; were it not,
             // the search from its second byte names what it passes as not
             // read.
-            Err(e) if validate && !is_transport(&e) => {
+            Err(e) if validate && !e.is_source_failure() => {
                 from = delimited_end(source, offset)?.unwrap_or(offset + 1);
             }
             Err(e) => return Err(e),
@@ -2783,7 +2782,7 @@ fn delimited_end<S: ByteSource + ?Sized>(
 ) -> Result<Option<u64>, FieldglassError> {
     let head = match read_head(source, offset, INDICATOR_SECTION_LEN) {
         Ok(head) => head,
-        Err(e) if is_transport(&e) => return Err(e),
+        Err(e) if e.is_source_failure() => return Err(e),
         Err(_) => return Ok(None),
     };
     let Ok(is) = parse_indicator(&head) else {
@@ -2800,7 +2799,7 @@ fn delimited_end<S: ByteSource + ?Sized>(
     };
     let tail = match read_at(source, end - END_SECTION_LEN as u64, END_SECTION_LEN) {
         Ok(tail) => tail,
-        Err(e) if is_transport(&e) => return Err(e),
+        Err(e) if e.is_source_failure() => return Err(e),
         Err(_) => return Ok(None),
     };
     Ok((*tail == *b"7777").then_some(end))

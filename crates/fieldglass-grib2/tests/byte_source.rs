@@ -7,7 +7,7 @@
 //! a source that serves short fails the parse rather than panicking or
 //! answering with a field that looks complete.
 
-use fieldglass_core::testing::{CutOff, OneRange, Recording, Starved};
+use fieldglass_core::testing::{CutOff, FailsOne, Failure, OneRange, Recording, Starved};
 use fieldglass_core::{ByteRange, FieldglassError};
 use fieldglass_grib2::{Grib2Message, Grib2Reader};
 
@@ -306,72 +306,6 @@ fn a_short_indicator_read_at_an_offset_is_a_short_read() {
         matches!(err.kind(), FieldglassError::ShortRead { .. }),
         "{err}"
     );
-}
-
-/// What [`FailsOne`] makes of the read it fails.
-#[derive(Clone, Copy, Debug)]
-enum Failure {
-    Io,
-    Short,
-    NotFetched,
-    Canceled,
-}
-
-impl Failure {
-    const ALL: [Self; 4] = [Self::Io, Self::Short, Self::NotFetched, Self::Canceled];
-
-    /// Whether `err` is this failure, as the reader passes it on.
-    fn is(self, err: &FieldglassError) -> bool {
-        match (self, err.kind()) {
-            (Self::Io, FieldglassError::Io(e)) => e.to_string() == "the transport failed",
-            (Self::Short, FieldglassError::ShortRead { .. })
-            | (Self::NotFetched, FieldglassError::NotFetched { .. })
-            | (Self::Canceled, FieldglassError::Canceled) => true,
-            _ => false,
-        }
-    }
-}
-
-/// A buffer whose read number `fail` (counted from 0) fails as `how`: a
-/// short read comes back with half the bytes, as a cut-off transfer does.
-struct FailsOne {
-    bytes: Vec<u8>,
-    fail: usize,
-    how: Failure,
-    reads: std::sync::atomic::AtomicUsize,
-}
-
-impl FailsOne {
-    fn new(bytes: Vec<u8>, fail: usize, how: Failure) -> Self {
-        Self {
-            bytes,
-            fail,
-            how,
-            reads: std::sync::atomic::AtomicUsize::new(0),
-        }
-    }
-}
-
-impl fieldglass_core::ByteSource for FailsOne {
-    fn size(&self) -> u64 {
-        self.bytes.len() as u64
-    }
-
-    fn read(&self, range: ByteRange) -> Result<std::borrow::Cow<'_, [u8]>, FieldglassError> {
-        let n = self
-            .reads
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let got = self.bytes.read(range)?;
-        if n != self.fail {
-            return Ok(got);
-        }
-        match self.how {
-            Failure::Io => Err(std::io::Error::other("the transport failed").into()),
-            Failure::Short => Ok(got[..got.len() / 2].to_vec().into()),
-            Failure::NotFetched => Err(FieldglassError::not_fetched(vec!["object".into()])),
-            Failure::Canceled => Err(FieldglassError::Canceled),
-        }
-    }
 }
 
 /// Every read of validating `file`, failed in turn with each failure, is

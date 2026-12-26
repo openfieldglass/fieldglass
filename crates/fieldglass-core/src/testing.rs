@@ -11,6 +11,9 @@
 //!   a truncated transfer would: from an address on, past an offset, or, for
 //!   `Starved`, on every read once a test arms it, so an operation gets
 //!   through its header and fails in its data.
+//! - [`FailsOne`] fails one read, counted, in one of the four ways a source
+//!   fails ([`Failure`]), so a test can fail each read of an operation in
+//!   turn.
 //! - [`OneRange`] holds only one fetched range, as a host does after fetching
 //!   the range an index gave for one message.
 //! - [`Declared`] states a size far larger than what it holds, as a remote
@@ -410,6 +413,111 @@ impl<S: ByteSource> ByteSource for Starved<S> {
             return Ok(Cow::Owned(got[..got.len() / 2].to_vec()));
         }
         Ok(got)
+    }
+}
+
+/// One of the four ways a source fails a read, as [`FailsOne`] fails one.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// An I/O error, worded [`Failure::IO_TEXT`].
+    Io,
+    /// The read comes back with half the bytes, as a cut-off transfer does.
+    Short,
+    /// A key the source was never given.
+    NotFetched,
+    /// The caller canceled the work.
+    Canceled,
+}
+
+impl Failure {
+    /// Every failure, to loop over.
+    pub const ALL: [Self; 4] = [Self::Io, Self::Short, Self::NotFetched, Self::Canceled];
+
+    /// The words of the I/O error a [`Failure::Io`] read fails with.
+    pub const IO_TEXT: &'static str = "the transport failed";
+
+    /// Whether `err` is this failure as a reader passes it on: the same kind,
+    /// past any [`Located`](FieldglassError::Located) wrapper, and for
+    /// [`Failure::Io`] the same words. A short read is any
+    /// [`ShortRead`](FieldglassError::ShortRead), wherever it was.
+    #[must_use]
+    pub fn is(self, err: &FieldglassError) -> bool {
+        match (self, err.kind()) {
+            (Self::Io, FieldglassError::Io(e)) => e.to_string() == Self::IO_TEXT,
+            (Self::Short, FieldglassError::ShortRead { .. })
+            | (Self::NotFetched, FieldglassError::NotFetched { .. })
+            | (Self::Canceled, FieldglassError::Canceled) => true,
+            _ => false,
+        }
+    }
+}
+
+/// Serves every read in full but one: read number `fail`, counted from 0,
+/// fails as a [`Failure`].
+///
+/// Where [`Starved`] fails every read from a point on, this fails exactly one,
+/// so a test can walk an operation's reads and fail each in turn, and check
+/// that a reader hands each failure on as itself rather than reading it as an
+/// answer about the file. [`prefetch`](ByteSource::prefetch) is not a read and
+/// is not counted.
+#[derive(Debug)]
+pub struct FailsOne<S> {
+    inner: S,
+    fail: AtomicUsize,
+    how: Failure,
+    reads: AtomicUsize,
+}
+
+impl<S> FailsOne<S> {
+    /// Read number `fail`, counted from 0, fails as `how`.
+    pub fn new(inner: S, fail: usize, how: Failure) -> Self {
+        Self {
+            inner,
+            fail: AtomicUsize::new(fail),
+            how,
+            reads: AtomicUsize::new(0),
+        }
+    }
+
+    /// How many reads were asked of it so far.
+    pub fn reads(&self) -> usize {
+        self.reads.load(Ordering::Relaxed)
+    }
+
+    /// From here on, the read `after` reads from now fails instead, so a
+    /// test can open a reader cleanly and fail a read of what it asks next.
+    pub fn arm(&self, after: usize) {
+        self.fail
+            .store(self.reads().saturating_add(after), Ordering::Relaxed);
+    }
+}
+
+impl<S: ByteSource> ByteSource for FailsOne<S> {
+    fn size(&self) -> u64 {
+        self.inner.size()
+    }
+
+    fn identity(&self) -> Option<SourceIdentity> {
+        self.inner.identity()
+    }
+
+    fn prefetch(&self, ranges: &[ByteRange]) -> Result<(), FieldglassError> {
+        self.inner.prefetch(ranges)
+    }
+
+    fn read(&self, range: ByteRange) -> Result<Cow<'_, [u8]>, FieldglassError> {
+        let n = self.reads.fetch_add(1, Ordering::Relaxed);
+        let got = self.inner.read(range)?;
+        if n != self.fail.load(Ordering::Relaxed) {
+            return Ok(got);
+        }
+        match self.how {
+            Failure::Io => Err(std::io::Error::other(Failure::IO_TEXT).into()),
+            Failure::Short => Ok(Cow::Owned(got[..got.len() / 2].to_vec())),
+            Failure::NotFetched => Err(FieldglassError::not_fetched(vec!["object".into()])),
+            Failure::Canceled => Err(FieldglassError::Canceled),
+        }
     }
 }
 
