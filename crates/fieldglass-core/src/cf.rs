@@ -51,7 +51,7 @@ pub use geometry::{
     vertical_axis,
 };
 pub use placement::{
-    CfMapping, SOURCE_ONLY, SlicePlacement, classify_grid_mapping, coordinate_plane,
+    CfMapping, Placer, SOURCE_ONLY, SlicePlacement, classify_grid_mapping, coordinate_plane,
     curvilinear_lookup, curvilinear_lookup_with_absent, slice_axes_refusal, slice_placement,
     slice_placement_with_absent,
 };

@@ -76,8 +76,9 @@
 //! # Reading coordinates
 //!
 //! Each coordinate is read whole through [`ArraySource::read_region`], and
-//! scaled by its own `scale_factor` and `add_offset`. Nothing here caches: a
-//! host placing many slices of one file keeps its own cache.
+//! scaled by its own `scale_factor` and `add_offset`. The functions cache
+//! nothing: a host placing many slices of one file keeps its own cache, or
+//! places them through a [`Placer`], which keeps the 1-D axes it reads.
 //!
 //! A value at a fill value the coordinate states, its own `_FillValue` or
 //! `missing_value`, is masked wherever it sits, whichever container read it
@@ -360,6 +361,86 @@ pub fn slice_placement_with_absent(
     place(source, array, y_dim, x_dim, &absent)
 }
 
+/// Places the slices of many arrays of one source, as
+/// [`slice_placement_with_absent`] and [`coordinate_plane`] do one at a
+/// time, reading the source's tree once rather than once per call (#2504).
+///
+/// Each of those functions walks every array of the tree before it looks at
+/// the one asked about, so a listing that asks them of every array costs the
+/// square of the arrays' number. A `Placer` walks the tree when it is made,
+/// and keeps each 1-D coordinate axis it reads for the next slice that
+/// needs it, so the many slices on one shared axis read it once.
+///
+/// Its answers are those of the functions it stands for, for the source
+/// as it was when the `Placer` was made. It holds the axes it read for as
+/// long as it lives, which is the 1-D coordinates' values and no 2-D
+/// array's.
+#[non_exhaustive]
+pub struct Placer<'s> {
+    source: &'s dyn ArraySource,
+    catalog: Catalog<'s>,
+    axes: AxisMemo,
+}
+
+/// The 1-D coordinate axes a [`Placer`] has read, by the array each is, as
+/// [`coordinate_values`] reads them.
+type AxisMemo = std::cell::RefCell<std::collections::HashMap<*const ArrayDescription, Vec<f64>>>;
+
+impl<'s> Placer<'s> {
+    /// A `Placer` over `source`, which walks its tree.
+    #[must_use]
+    pub fn new(source: &'s dyn ArraySource) -> Self {
+        Self {
+            source,
+            catalog: Catalog::new(source.group()),
+            axes: AxisMemo::default(),
+        }
+    }
+
+    /// [`slice_placement_with_absent`]'s answer for the slice of `array` on
+    /// `(y_dim, x_dim)`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`slice_placement_with_absent`].
+    pub fn slice_placement_with_absent(
+        &self,
+        array: &str,
+        y_dim: usize,
+        x_dim: usize,
+        absent: impl Fn(&str) -> bool,
+    ) -> Result<SlicePlacement, FieldglassError> {
+        place_in(
+            self.source,
+            &self.catalog,
+            Some(&self.axes),
+            array,
+            y_dim,
+            x_dim,
+            &absent,
+        )
+    }
+
+    /// [`coordinate_plane`]'s answer for `array`. Read afresh on each call.
+    ///
+    /// # Errors
+    ///
+    /// As for [`coordinate_plane`].
+    pub fn coordinate_plane(&self, array: &str) -> Result<Vec<f64>, FieldglassError> {
+        plane_of(self.source, &self.catalog, array)
+    }
+}
+
+/// Written rather than derived: the source and the tree are what a reader
+/// of this already has, and the axes' values are not something to print.
+impl std::fmt::Debug for Placer<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Placer")
+            .field("axes_read", &self.axes.borrow().len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// [`slice_placement`] and [`slice_placement_with_absent`].
 fn place(
     source: &dyn ArraySource,
@@ -369,6 +450,20 @@ fn place(
     absent: &dyn Fn(&str) -> bool,
 ) -> Result<SlicePlacement, FieldglassError> {
     let catalog = Catalog::new(source.group());
+    place_in(source, &catalog, None, array, y_dim, x_dim, absent)
+}
+
+/// [`place`] over a catalog of `source` built already, reading each 1-D
+/// axis through `axes` when it is given ([`Placer`]).
+fn place_in(
+    source: &dyn ArraySource,
+    catalog: &Catalog<'_>,
+    axes: Option<&AxisMemo>,
+    array: &str,
+    y_dim: usize,
+    x_dim: usize,
+    absent: &dyn Fn(&str) -> bool,
+) -> Result<SlicePlacement, FieldglassError> {
     let entry = catalog.find(array).ok_or_else(|| no_such_array(array))?;
     // One axis twice is `WrongLayout` and an axis past the rank `OutOfRange`,
     // as before #1804; only the first carries the shared wording, since the
@@ -397,7 +492,7 @@ fn place(
     // here rather than falling through: `Session`'s memo keyed on the pair
     // answers for every field that names it, so the answer must not depend
     // on the field.
-    match lookup(source, &catalog, entry, y_dim, x_dim, absent)? {
+    match lookup(source, catalog, entry, y_dim, x_dim, absent)? {
         Pair::Placed(lookup) => return Ok(unordered(lookup)),
         Pair::NoDegrees => return Ok(unordered(source_only())),
         Pair::None => {}
@@ -406,7 +501,7 @@ fn place(
     // (2) WRF `MAP_PROJ`.
     if let Some(geometry) = wrf_geometry(
         source,
-        &catalog,
+        catalog,
         &entry.group,
         &y_axis.name,
         &x_axis.name,
@@ -417,7 +512,7 @@ fn place(
     }
 
     // (3) CF `grid_mapping`.
-    if let Some(gm_attrs) = grid_mapping_attrs(&catalog, entry) {
+    if let Some(gm_attrs) = grid_mapping_attrs(catalog, entry) {
         match classify_grid_mapping(gm_attrs) {
             CfMapping::Geostationary => {
                 // The scan angles in their own order: `x` across the columns
@@ -435,8 +530,8 @@ fn place(
                 {
                     return Ok(unordered(source_only()));
                 }
-                let x = axis_for_dim(source, &catalog, &x_axis.name, absent)?;
-                let y = axis_for_dim(source, &catalog, &y_axis.name, absent)?;
+                let x = axis_for_dim(source, catalog, axes, &x_axis.name, absent)?;
+                let y = axis_for_dim(source, catalog, axes, &y_axis.name, absent)?;
                 return Ok(unordered(match (x, y) {
                     (Some(x), Some(y)) => resolve_cf_geostationary(
                         gm_attrs,
@@ -458,7 +553,8 @@ fn place(
             CfMapping::Unsupported => {
                 return Ok(unordered(projected_geometry(
                     source,
-                    &catalog,
+                    catalog,
+                    axes,
                     gm_attrs,
                     (&y_axis.name, &x_axis.name),
                     (ni, nj),
@@ -488,8 +584,8 @@ fn place(
         return Ok(unordered(source_only()));
     }
     let lat_entry = lat;
-    let mut lat = coordinate_values(source, lat)?;
-    let lon = coordinate_values(source, lon)?;
+    let mut lat = axis_values(source, axes, lat)?;
+    let lon = axis_values(source, axes, lon)?;
     // A pole stored a hair past 90 is the pole (#1305); one further out is
     // judged below.
     snap_to_poles(&mut lat);
@@ -804,7 +900,15 @@ pub fn coordinate_plane(
     source: &dyn ArraySource,
     array: &str,
 ) -> Result<Vec<f64>, FieldglassError> {
-    let catalog = Catalog::new(source.group());
+    plane_of(source, &Catalog::new(source.group()), array)
+}
+
+/// [`coordinate_plane`] over a catalog of `source` built already.
+fn plane_of(
+    source: &dyn ArraySource,
+    catalog: &Catalog<'_>,
+    array: &str,
+) -> Result<Vec<f64>, FieldglassError> {
     let entry = catalog.find(array).ok_or_else(|| no_such_array(array))?;
     // The rank first: reading the axis kind allocates, and the listing reads
     // every 1-D coordinate through here (#743).
@@ -932,6 +1036,28 @@ fn coordinate_values(
     Ok(values)
 }
 
+/// [`coordinate_values`] of `entry`, read once for every call that passes
+/// the same `axes` ([`Placer`]), and afresh on each call without one.
+///
+/// A read that fails is not kept, so it fails again, the same way, on the
+/// next call.
+fn axis_values(
+    source: &dyn ArraySource,
+    axes: Option<&AxisMemo>,
+    entry: &Entry<'_>,
+) -> Result<Vec<f64>, FieldglassError> {
+    let Some(axes) = axes else {
+        return coordinate_values(source, entry);
+    };
+    let key = std::ptr::from_ref(entry.array);
+    if let Some(values) = axes.borrow().get(&key) {
+        return Ok(values.clone());
+    }
+    let values = coordinate_values(source, entry)?;
+    axes.borrow_mut().insert(key, values.clone());
+    Ok(values)
+}
+
 /// Why a latitude past the poles is refused, as each refusal ends.
 const LATITUDES: &str = "a latitude lies within -90 to 90";
 
@@ -1000,13 +1126,14 @@ impl Axis<'_> {
 fn axis_for_dim<'g>(
     source: &dyn ArraySource,
     catalog: &Catalog<'g>,
+    axes: Option<&AxisMemo>,
     dim_name: &str,
     absent: &dyn Fn(&str) -> bool,
 ) -> Result<Option<Axis<'g>>, FieldglassError> {
     match catalog.coordinate_of(dim_name) {
         Some(entry) if absent(&entry.name) => Ok(None),
         Some(entry) => Ok(Some(Axis {
-            values: coordinate_values(source, entry)?,
+            values: axis_values(source, axes, entry)?,
             attributes: &entry.array.attributes,
         })),
         None => Ok(None),
@@ -1096,6 +1223,7 @@ fn even_axis(values: &[f64]) -> Option<(f64, f64)> {
 fn projected_geometry(
     source: &dyn ArraySource,
     catalog: &Catalog<'_>,
+    axes: Option<&AxisMemo>,
     gm_attrs: &[Attribute],
     (y_name, x_name): (&str, &str),
     (ni, nj): (u32, u32),
@@ -1118,8 +1246,8 @@ fn projected_geometry(
         return Ok(source_only());
     }
     let (Some(x), Some(y)) = (
-        axis_for_dim(source, catalog, x_name, absent)?,
-        axis_for_dim(source, catalog, y_name, absent)?,
+        axis_for_dim(source, catalog, axes, x_name, absent)?,
+        axis_for_dim(source, catalog, axes, y_name, absent)?,
     ) else {
         return Ok(source_only());
     };
