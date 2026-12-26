@@ -325,8 +325,8 @@ The build is reproducible (the same sha256 on a rerun).
 
 ## `hand/`: built byte by byte
 
-Five files are not GDAL's: `tools/build_geotiff_fixtures.py` writes them
-byte by byte, for cases GDAL never writes but reads all the same, and its
+Seven files are not GDAL's: `tools/build_geotiff_fixtures.py` writes them
+byte by byte. Five are for cases GDAL never writes but reads all the same, and its
 pinned rasterio wheel (GDAL 3.12.2) gives each `<name>.values.ref.json`,
 every sample of every IFD, opened as `GTIFF_DIR:n:`. They are in their own
 directory so the structure oracles above, which expect one GDAL-written
@@ -370,6 +370,17 @@ image per file, don't take them.
   fail with "Requested directory n not found", though the third IFD is
   sound and the second's next-IFD offset leads to it. The crate reads the
   same one image, and lists the second IFD as left out.
+
+The other two hold images Fieldglass lists and does not read, so they have no
+values file. The extension's tests open them (#2537). Both were read with the
+`gdal_translate` of the GDAL 3.12.2 image on 2026-12-26.
+
+- `mixed_sample_types.tif`: a one-row Byte image, then one whose two bands are
+  8-bit unsigned and 16-bit signed. GDAL reads the first and refuses the
+  second (libtiff: `Cannot handle different values per sample for
+  "BitsPerSample"`).
+- `complex_samples.tif`: one row of four CInt16 samples (`BitsPerSample` 32,
+  `SampleFormat` 5). GDAL reads it as `CInt16`.
 
 ## `../fuzz_seeds/`: inputs the fuzz target found (#2507)
 

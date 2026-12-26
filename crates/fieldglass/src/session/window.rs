@@ -468,6 +468,11 @@ impl Session {
     /// which places nothing (#1172). That last is `Unsupported` instead when
     /// the value is the fill of a chunk of that coordinate the store never
     /// wrote, naming the chunk, since the missing chunk is then the cause.
+    /// A failure of the source reading a coordinate or a shard's index is
+    /// that failure (#2522): [`Error::ShortRead`],
+    /// [`Error::NotFetched`], [`Error::Canceled`], or [`Error::Decode`] for an
+    /// I/O error. A shard index not given yet is none: the plan names it in
+    /// [`WindowPlan::shard_indexes`].
     pub fn plan_window(&self, request: &WindowRequest) -> Result<WindowPlan, Error> {
         let window = self.window(request, "plan_window")?;
         let chunks = window.planned_chunks()?;
@@ -904,7 +909,7 @@ impl Arrays {
     ///
     /// # Errors
     ///
-    /// [`Error::Canceled`] when the read is canceled (#2337).
+    /// A failure of the source reading it, as [`Self::first_value`] says.
     fn fill_places_nothing(&self, chunk: &ChunkRef) -> Result<bool, Error> {
         Ok(self
             .first_value(chunk)?
@@ -917,8 +922,9 @@ impl Arrays {
     ///
     /// # Errors
     ///
-    /// [`Error::Canceled`] when the read is canceled (#2337), which is no
-    /// value that cannot be told.
+    /// A failure of the source reading it, which is no value that cannot be
+    /// told (#2337, #2522): [`Error::Canceled`], [`Error::ShortRead`],
+    /// [`Error::NotFetched`], or [`Error::Decode`] for an I/O error.
     fn first_value(&self, chunk: &ChunkRef) -> Result<Option<Option<f64>>, Error> {
         let Some(grid) = self
             .source
@@ -1007,9 +1013,12 @@ impl Arrays {
     ///
     /// # Errors
     ///
-    /// [`Error::Canceled`] when a read of a coordinate is canceled (#2337),
-    /// so a canceled plan fails as canceled rather than refuse without the
-    /// values. A coordinate that does not read otherwise names none.
+    /// A failure of the source reading a coordinate (#2337, #2522), so a
+    /// canceled plan fails as canceled, and one whose source came back short
+    /// or failed fails as that, rather than refuse without the values:
+    /// [`Error::Canceled`], [`Error::ShortRead`], [`Error::NotFetched`], or
+    /// [`Error::Decode`] for an I/O error. A coordinate that does not decode
+    /// otherwise names none.
     fn past_any_degree(&self, var: &RenderableArray, [y, x]: [usize; 2]) -> Result<String, Error> {
         let source = self.source.as_ref();
         Ok(axes_past_any_degree::<Error>(
@@ -1288,8 +1297,11 @@ impl<O: ObjectSource> Keyed for fieldglass_zarr::ZarrStore<O> {
         // window touching more inner chunks than one plan holds) leaves these
         // fields `null` rather than failing the plan; the decode of what the
         // host then fetches reports any fault in the shard itself.
-        // A cancel is no read that cannot be planned: it is passed up, so a
-        // canceled plan fails as canceled rather than leave these `null`.
+        // A failure of the source is no read that cannot be planned: it is
+        // passed up, so a canceled plan fails as canceled, and one whose
+        // source failed reading an index fails as that, rather than leave
+        // these `null` (#2337, #2522). An index not given yet is no failure:
+        // `inner_chunk_ranges` answers `None` for it.
         let Some(Some(indexes)) = passed_over(self.shard_indexes(array, region))? else {
             return Ok(None);
         };

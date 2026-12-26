@@ -2616,12 +2616,31 @@ against `ncdump`. What no test judges is how the editor shows it.
   `crates/fieldglass-grib1/tests/byte_source.rs` every read of the three
   metadata questions over each GRIB1 fixture.
 
+- **#2522, a failed read of a coordinate reported as the failure.** No
+  sample in this plan fails a read on cue.
+  `crates/fieldglass/tests/coordinate_failed_read_keeps_its_kind.rs` fails
+  every read of placing two ICON files' §3.101 grids from their own CLAT and
+  CLON, of reading every axis of a classic and a NetCDF-4 file, and of a
+  Zarr store's axes and window refusal, and of attaching a grid to a
+  session whose own file holds its coordinates, and opens a Zarr store whose
+  coordinate chunk was never fetched.
+
+- **#2493, an HDF5 attribute read failing as not fetched or canceled.** No
+  sample in this plan fails a read on cue.
+  `crates/fieldglass/tests/hdf5_failed_read_keeps_its_kind.rs` fails each
+  read that an I/O error fails the open at as `not_fetched` and `canceled`
+  too, over five committed files, and the two heap windows the issue names.
+
 - **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
-  No committed sample is 12-bit, complex or mixed, and the change is wording a
-  test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
+  No committed sample is 12-bit, and the change is wording a test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
   (`a_sample_type_this_crate_does_not_read_is_named_in_words`) holds each
   type's words, and `extension/src/test/unit/reasons.test.ts` the sentences
   the extension shows for them.
+
+- **#2537, the short rows for mixed and complex GeoTIFF samples.** No manual
+  check: `extension/src/test/suite/geotiff.test.ts` opens
+  `hand/mixed_sample_types.tif` and `hand/complex_samples.tif` and reads each
+  row and the type given apart from it.
 
 - **#2507, a GeoTIFF image of thousands of samples per pixel listed
   quickly.** No committed sample has more than a few bands, and the change
@@ -3036,6 +3055,14 @@ against `ncdump`. What no test judges is how the editor shows it.
   `hdf5_userblock_latest.h5` after its userblock) are the ones its checksum
   covered, and a version 2 object header and a filtered fractal heap header
   that change between their two reads are left out as damaged.
+
+- **#2540, a version 0 or 1 superblock's B-tree K values are read once.**
+  A request count and a source that changes between requests are not
+  visible in the extension. `the_k_values_cost_no_request_of_their_own`
+  (`crates/fieldglass-netcdf/src/hdf5.rs`) holds an open of
+  `hdf5_btree_k_sb1.h5` to no read of the K values beyond the probe's, and
+  `crates/fieldglass/tests/hdf5_source_rewritten_mid_read.rs` zeroes a group
+  K in every read after the probe's and requires the clean file's answer.
 
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension
@@ -3830,6 +3857,14 @@ against `ncdump`. What no test judges is how the editor shows it.
   `both_readers_stop_a_walk_at_the_first_group_past_the_depth_limit`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) holds
   `KerchunkRefs::findings` to the walk's.
+- **#2517, `KerchunkRefs::findings` on a deep reference set.** Only a
+  crafted reference set tens of thousands of folders deep shows it, and
+  no writer makes one. `crates/fieldglass-zarr/tests/below_leaves_cost.rs`
+  times the lookup at two depths,
+  `crates/fieldglass-zarr/tests/below_leaves.rs` compares what it finds
+  with the old search of every ancestor on generated directories, and
+  `crates/fieldglass-fetchplan/tests/readers_agree.rs` holds both readers'
+  findings equal.
 - **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
   shows no findings, so there is nothing to see in it. The findings' JSON
   holds the change: `a_finding_about_an_arrays_document_is_at_the_array`
