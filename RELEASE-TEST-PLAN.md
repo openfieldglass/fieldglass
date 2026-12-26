@@ -2535,6 +2535,13 @@ judges is that the editor offers every record.
   dataset with no Datatype message fail the open, a child with none is left
   out as damaged, and a dataset or named datatype as the root lists nothing.
 
+- **#2539, `verify_message` on a GRIB2 layer whose bottom value is coded
+  missing.** An API check with nothing on screen, and no sample has such a
+  layer. `an_unknown_second_value_leaves_the_first_surface_compared` and
+  `a_stated_or_absent_second_surface_is_compared_as_before`
+  (`crates/fieldglass/tests/verify_message_real_pairs.rs`) rewrite GFS
+  record 107's §4 in memory and check wgrib2 and ECMWF lines against it.
+
 - **#2500, a vector pair's levels compared when a second surface's value is
   coded missing.** No sample in this plan has a second surface with a type and
   a missing value. `a_second_surface_coded_missing_leaves_the_first_compared`
