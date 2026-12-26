@@ -368,11 +368,13 @@ impl ParameterResolver for TableResolver {
 ///   refused for it, where a GRIB2 layer's unknown bottom matches one.
 ///   A level whose value is missing whole has none, so
 ///   `65535 mb` for type 100 at 0xFFFF is refused. A build without the
-///   `grib1` feature has no Code Table 3 to say which values are coded
-///   missing, so there a GRIB1 level that states a value with either octet
-///   0xFF has no level to compare, as a level type this check does not
-///   model, and a line stating a level is refused for it, even where 255 is
-///   a value (255 to 0 hPa above the ground, type 116).
+///   `grib1` feature has no Code Table 3 to say which layer bounds of 255
+///   are values. There a single value is missing at 0xFFFF alone, as above,
+///   but a GRIB1 layer with either bound 0xFF has no level to compare, as a
+///   level type this check does not model, so a line stating a level is
+///   refused for it. That refuses types 106, 110, 112 and 116 at 255, where
+///   255 is a value, and a 101 or 108 layer with one bound coded missing,
+///   which this build does not compare by its other bound.
 ///   A wgrib2 line's level is not compared with a template 4.44 message,
 ///   because wgrib2 reads the surface of 4.44's four-octet form from the
 ///   wrong octets.
@@ -2648,21 +2650,30 @@ fn grib1_unknown_ends(
 }
 
 /// A build without the `grib1` feature has no Code Table 3 to say which
-/// values are coded missing, so a level that states a value with either
-/// octet 0xFF has no level to compare (`None`), as a level type
-/// [`grib1_level`] does not read: a line that states a level is refused for
-/// it, even where 255 is a value (types 106 and 116). Any other level has
-/// both ends known.
+/// layer bounds of 255 are values, so it gives no level to compare (`None`),
+/// as for a level type [`grib1_level`] does not read, where it cannot tell:
+/// a layer with either bound 0xFF. A single value is coded missing only at
+/// 0xFFFF, as `level_coded_missing` says of every single-value type
+/// `grib1_level` reads, so that alone has no level. A type whose value the
+/// octets do not state (a surface, or the 0 °C isotherm, type 4, which is 0
+/// whatever they hold) has nothing missing. Every other level has both ends
+/// known.
 #[cfg(not(feature = "grib1"))]
 fn grib1_unknown_ends(
     _: &MessageInfo,
-    _: u8,
+    level_type: u8,
     _: Option<u8>,
     octets: [u8; 2],
     level: &mut LevelSpec,
 ) -> Option<(bool, bool)> {
-    let states_a_value = level.value.is_some() || level.value2.is_some();
-    (!(states_a_value && octets.contains(&0xFF))).then_some((false, false))
+    let unreadable = match level_type {
+        // `grib1_level` states the isotherm's 0 without reading the octets.
+        4 => false,
+        _ if level.value2.is_some() => octets.contains(&0xFF),
+        _ if level.value.is_some() => octets == [0xFF, 0xFF],
+        _ => false,
+    };
+    (!unreadable).then_some((false, false))
 }
 
 /// A GRIB1 level (Table 3, PDS octets 10–12) in a sidecar's units.
@@ -3399,12 +3410,14 @@ mod tests {
 
     /// A GRIB1 level coded missing, in this build and in one without the
     /// `grib1` feature (#2543). With Code Table 3 the missing value is
-    /// unknown or no value. Without it a value with an octet of 0xFF has no
-    /// level to compare, so a line stating one is refused, as for a level
-    /// type the check does not read: never compared as the number the octets
-    /// spell, and refused even where 255 is a value (116 at 255 to 0 hPa
-    /// above the ground). A level with no 0xFF octet, and a surface that
-    /// takes no value, read as before in both.
+    /// unknown or no value. Without it a single value is missing at 0xFFFF
+    /// alone, as with it, and a layer with a bound of 0xFF has no level to
+    /// compare, so a line stating one is refused, as for a level type the
+    /// check does not read: never compared as the number the octets spell,
+    /// and refused even where 255 is a value (116 at 255 to 0 hPa above the
+    /// ground). A single value with one 0xFF octet (511 hPa), a level with
+    /// no 0xFF octet, a surface that takes no value and the 0 °C isotherm
+    /// read as before in both.
     #[test]
     fn a_grib1_level_coded_missing_in_either_build() {
         let holds = |text: &str, kind, octets| {
@@ -3415,6 +3428,9 @@ mod tests {
         assert!(holds("500 mb", 100, [0x01, 0xF4]));
         assert!(holds("500-850 mb", 101, [50, 85]));
         assert!(holds("surface", 1, [0xFF, 0xFF]));
+        assert!(holds("511 mb", 100, [0x01, 0xFF]));
+        assert!(holds("255 m above ground", 105, [0x00, 0xFF]));
+        assert!(holds("0C isotherm", 4, [0xFF, 0xFF]));
         let with_table = cfg!(feature = "grib1");
         assert_eq!(holds("500-850 mb", 101, [50, 0xFF]), with_table);
         assert_eq!(holds("255-0 mb above ground", 116, [0xFF, 0]), with_table);
