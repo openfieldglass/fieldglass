@@ -2548,6 +2548,14 @@ judges is that the editor offers every record.
   type's words, and `extension/src/test/unit/reasons.test.ts` the sentences
   the extension shows for them.
 
+- **#2507, a GeoTIFF image of thousands of samples per pixel listed
+  quickly.** No committed sample has more than a few bands, and the change
+  is speed on crafted files. `crates/fieldglass-geotiff/tests/stated_counts.rs`
+  times listing the bands, leaving out alpha samples and reading every
+  strip of a planar image as each grows eightfold, and reads the four fuzz
+  inputs that timed out, committed in `tests/fuzz_seeds/` and the fuzz
+  corpus.
+
 - **#2480, a Zarr folder with a link that loops back.** Links can't be
   committed portably, so the tests in
   `crates/fieldglass-napi/src/directory_store.rs` make their own, on Unix only:
