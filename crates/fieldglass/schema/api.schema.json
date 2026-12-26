@@ -504,6 +504,20 @@
     "CoordinatesWithGaps": {
       "description": "An axis's coordinates where some are missing (#2535): see\n[`AxisValues::coordinates_with_gaps`].\n\nThe three lists are each one entry per index, in index order, as long\nas [`AxisValues::length`].",
       "properties": {
+        "calendar": {
+          "description": "The coordinate array's `calendar`, read as\n[`AxisValues::calendar`] reads it for an axis with every\ncoordinate.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "calendarNotDated": {
+          "description": "Why the times along this axis are not shown as dates when its\n`calendar` is a number or a list of numbers, as\n[`AxisValues::calendar_not_dated`] says it for an axis with every\ncoordinate, or `None`. A host does not date an axis this is set\non, and shows this in place of [`Self::not_dated`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "dates": {
           "description": "Each value as a date, in [`AxisValues::dates`]'s format and on its\nrules, and an empty string at a gap; or `None` for an axis whose\nvalues are not dates.\n\n`None` too when any value that is present has no date: the\nvalues read as dates from end to end, skipping only the gaps, or\nas numbers from end to end.",
           "items": {
@@ -524,6 +538,20 @@
           },
           "type": "array"
         },
+        "notDated": {
+          "description": "Why the times along this axis are not shown as dates, as\n[`AxisValues::not_dated`] says it for an axis with every\ncoordinate, or `None`. A host does not date an axis this is set\non.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "units": {
+          "description": "The coordinate array's `units`, read as [`AxisValues::units`] reads\nthem for an axis with every coordinate. The top-level field stays\n`None` on an axis with gaps, so a host labels this one from here.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "values": {
           "description": "The coordinate value at each index, and `0` at a gap: read\n[`Self::mask`] to tell the two apart.",
           "items": {
@@ -536,6 +564,10 @@
       "required": [
         "values",
         "mask",
+        "units",
+        "calendar",
+        "notDated",
+        "calendarNotDated",
         "dates"
       ],
       "type": "object"

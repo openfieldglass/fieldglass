@@ -9,7 +9,9 @@ import * as assert from "assert";
 
 import {
   BUTTON_ACTIONS,
+  axisCoordinateLabel,
   COORDINATE_GAP,
+  gappedAxis,
   gappedCoordinate,
   exportBackdrop,
   EXPORT_BACKGROUNDS,
@@ -270,46 +272,81 @@ suite("Export backgrounds and command actions (#1062)", () => {
 });
 
 suite("An axis with gaps in its coordinates (#2535)", () => {
-  const labels = (gaps: Parameters<typeof gappedCoordinate>[0]) => gaps.mask.map((_, i) => gappedCoordinate(gaps, i));
+  type Gaps = Parameters<typeof gappedCoordinate>[0];
+  /** An axis with gaps: `null` in `values` is a gap. */
+  const gapped = (values: (number | null)[], units: string | null, more: Partial<Gaps> = {}): Gaps => ({
+    values: values.map((v) => (v === null ? 0 : v)),
+    mask: values.map((v) => (v === null ? 0 : 1)),
+    units,
+    calendar: null,
+    notDated: null,
+    calendarNotDated: null,
+    dates: null,
+    ...more,
+  });
+  const labels = (gaps: Gaps) => gaps.mask.map((_, i) => gappedCoordinate(gaps, i));
+  /** The labels at the present indices, beside those of the same axis with
+   *  only its present values, which is how a complete axis is labeled. */
+  const againstComplete = (values: (number | null)[], units: string | null, calendar: string | null = null) => {
+    const gaps = gapped(values, units, { calendar });
+    const present = values.filter((v): v is number => v !== null);
+    const complete = { coordinates: present, units, calendar };
+    const shown = labels(gaps).filter((_, i) => values.slice(i, i + 1)[0] !== null);
+    return { shown, complete: present.map((_, j) => axisCoordinateLabel(complete, j)) };
+  };
 
   test("a time written for 2 of its 5 records reads its dates, then a dash at each gap", () => {
-    const gaps = {
-      values: [0, 6, 0, 0, 0],
-      mask: [1, 1, 0, 0, 0],
+    const gaps = gapped([0, 6, null, null, null], "hours since 2000-01-01 00:00:00", {
       dates: ["2000-01-01T00:00:00", "2000-01-01T06:00:00", "", "", ""],
-    };
+    });
     assert.deepStrictEqual(labels(gaps), ["2000-01-01", "2000-01-01 06:00", COORDINATE_GAP, COORDINATE_GAP, COORDINATE_GAP]);
     assert.strictEqual(COORDINATE_GAP, "\u2013");
     // Past the axis, or before it, there is no label.
-    assert.strictEqual(gappedCoordinate(gaps, 5), null);
-    assert.strictEqual(gappedCoordinate(gaps, -1), null);
-    assert.strictEqual(gappedCoordinate(gaps, -2), null);
-    // A date the engine left empty is a gap too, mask or not.
-    assert.strictEqual(gappedCoordinate({ ...gaps, mask: [1, 1, 1, 0, 0] }, 2), COORDINATE_GAP);
+    for (const index of [5, -1, -2]) assert.strictEqual(gappedCoordinate(gaps, index), null, String(index));
   });
 
-  test("seconds on every step once one is off a whole minute, as formatAxisValue writes them", () => {
-    const gaps = {
-      values: [0, 0, 30],
-      mask: [1, 0, 1],
-      dates: ["2000-01-01T00:00:00", "", "2000-01-01T00:00:30"],
-    };
-    assert.deepStrictEqual(labels(gaps), ["2000-01-01 00:00:00", COORDINATE_GAP, "2000-01-01 00:00:30"]);
-    const millis = {
-      values: [0, 0.5, 0],
-      mask: [1, 1, 0],
-      dates: ["-0001-12-31T00:00:00", "-0001-12-31T00:00:00.500", ""],
-    };
-    assert.deepStrictEqual(labels(millis), ["-0001-12-31 00:00:00.000", "-0001-12-31 00:00:00.500", COORDINATE_GAP]);
-    // A gap's empty date does not count as a time off the minute.
-    const whole = { values: [0, 60, 0], mask: [1, 1, 0], dates: ["2000-01-01T00:00:00", "2000-01-01T01:00:00", ""] };
-    assert.deepStrictEqual(labels(whole), ["2000-01-01", "2000-01-01 01:00", COORDINATE_GAP]);
+  test("the present values read as the same axis with every value does", () => {
+    const cases: [string, (number | null)[], string][] = [
+      // A float32 day fraction: 0.041015625 days is 00:59:03.75, which a
+      // whole axis writes 00:59:04.
+      ["float32 days", [0, null, 0.041015625, 1], "days since 2000-01-01"],
+      // Sub-millisecond noise just short of 06:00.
+      ["sub-ms noise", [0, 5.99999983333, null, 12], "hours since 2000-01-01"],
+      // Half-second steps.
+      ["half seconds", [0, 0.5, null, 1.5, null], "seconds since 2000-01-01"],
+      ["a whole minute off", [0, null, 90], "seconds since 2000-01-01"],
+      ["hourly", [0, 1, null, 3], "hours since 2000-01-01"],
+      ["numbers", [0.1, null, 0.25, 0.3], "m"],
+    ];
+    for (const [what, values, units] of cases) {
+      const { shown, complete } = againstComplete(values, units);
+      assert.deepStrictEqual(shown, complete, what);
+      assert.ok(shown.every((t) => t && t !== COORDINATE_GAP), `${what}: ${shown.join(", ")}`);
+    }
+    assert.strictEqual(againstComplete([0, null, 0.041015625], "days since 2000-01-01").shown[1], "2000-01-01 00:59:04");
+    // A calendar is read as on a whole axis.
+    const { shown, complete } = againstComplete([0, null, 360], "days since 2000-01-01", "360_day");
+    assert.deepStrictEqual(shown, complete);
+    assert.strictEqual(shown[1], "2001-01-01");
   });
 
-  test("an axis with no dates reads its numbers, and a gap's 0 is not one of them", () => {
-    const gaps = { values: [5, 0, 5.25, 0], mask: [1, 0, 1, 0], dates: null };
-    assert.deepStrictEqual(labels(gaps), ["5", COORDINATE_GAP, "5.25", COORDINATE_GAP]);
-    // A value of 0 that is present reads as 0.
-    assert.deepStrictEqual(labels({ values: [0, 0], mask: [1, 0], dates: null }), ["0", COORDINATE_GAP]);
+  test("a depth axis with a gap reads its values with their units", () => {
+    assert.deepStrictEqual(labels(gapped([5, null], "m")), ["5 m", COORDINATE_GAP]);
+    // A value of 0 that is present reads as 0, and a gap's 0 is no value.
+    assert.deepStrictEqual(labels(gapped([0, null, 2], "m")), ["0 m", COORDINATE_GAP, "2 m"]);
+  });
+
+  test("a time not dated reads as numbers, and carries its reason", () => {
+    const note = "not shown as a date: its calendar is one the file defines with month_lengths";
+    const gaps = gapped([0, null, 30], "days since 2000-01-01", { notDated: note });
+    assert.deepStrictEqual(labels(gaps), ["0 days since 2000-01-01", COORDINATE_GAP, "30 days since 2000-01-01"]);
+    assert.strictEqual(gappedAxis(gaps).notDated, note);
+    // A calendar that is a number gives its own note, which stands in.
+    const numeric = gapped([0, null], "days since 2000-01-01", {
+      calendar: "360",
+      calendarNotDated: "not shown as a date: its calendar is not text",
+    });
+    assert.strictEqual(gappedAxis(numeric).notDated, "not shown as a date: its calendar is not text");
+    assert.strictEqual(gappedCoordinate(numeric, 0), "0 days since 2000-01-01");
   });
 });

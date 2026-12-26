@@ -280,6 +280,14 @@ fn the_time_axis_has_every_record() {
     assert_eq!(gaps.values, [0.0, 6.0, 0.0, 0.0, 0.0]);
     assert_eq!(gaps.mask, [1, 1, 0, 0, 0]);
     assert_eq!(
+        gaps.units.as_deref(),
+        Some("hours since 2000-01-01 00:00:00")
+    );
+    assert_eq!(
+        (gaps.calendar, gaps.not_dated, gaps.calendar_not_dated),
+        (None, None, None)
+    );
+    assert_eq!(
         gaps.dates.as_deref(),
         Some(
             ["2000-01-01T00:00:00", "2000-01-01T06:00:00", "", "", ""]

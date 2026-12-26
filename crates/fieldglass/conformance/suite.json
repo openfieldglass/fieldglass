@@ -36875,6 +36875,8 @@
         "calendarNotDated": null,
         "coordinates": null,
         "coordinatesWithGaps": {
+          "calendar": null,
+          "calendarNotDated": null,
           "dates": [
             "2000-01-01T00:00:00",
             "2000-01-01T06:00:00",
@@ -36889,6 +36891,8 @@
             0,
             0
           ],
+          "notDated": null,
+          "units": "hours since 2000-01-01 00:00:00",
           "values": [
             0.0,
             6.0,

@@ -13,11 +13,12 @@
 
 import * as assert from "assert";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 
 import { loadNative } from "../../native";
 import { COORDINATE_GAP } from "../../render-panel";
-import { extensionPath, isType, type Msg, openEditor, openReal, provider } from "./real-panel";
+import { classicNetcdf, extensionPath, isType, type Msg, openEditor, openReal, provider } from "./real-panel";
 
 const FIXTURE = path.join(
   extensionPath(),
@@ -46,6 +47,10 @@ suite("A time axis with gaps labels its written steps with their dates (#2535)",
     assert.deepStrictEqual(axis.coordinatesWithGaps, {
       values: [0, 6, 0, 0, 0],
       mask: [1, 1, 0, 0, 0],
+      units: "hours since 2000-01-01 00:00:00",
+      calendar: null,
+      notDated: null,
+      calendarNotDated: null,
       dates: ["2000-01-01T00:00:00", "2000-01-01T06:00:00", "", "", ""],
     });
 
@@ -70,6 +75,57 @@ suite("A time axis with gaps labels its written steps with their dates (#2535)",
     } finally {
       panel.dispose();
       editor.close();
+    }
+  });
+
+  test("a time with a gap that is not dated reads as numbers and says why", async () => {
+    // A classic file: `time` of [0, fill, 60] days on `calendar = 360`, a
+    // number, which names no calendar for certain (#1645).
+    const bytes = classicNetcdf(
+      [["time", 3], ["lat", 2], ["lon", 2]],
+      [
+        { name: "time", dims: ["time"], attrs: { units: "days since 2000-01-01", calendar: 360, _FillValue: -999 }, values: [0, -999, 60] },
+        { name: "lat", dims: ["lat"], attrs: { units: "degrees_north" }, values: [0, 10] },
+        { name: "lon", dims: ["lon"], attrs: { units: "degrees_east" }, values: [0, 10] },
+        { name: "v", dims: ["time", "lat", "lon"], attrs: {}, values: Array.from({ length: 12 }, (_, k) => k) },
+      ],
+    );
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2535-"));
+    const file = path.join(dir, "gapped.nc");
+    fs.writeFileSync(file, bytes);
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const handle = native.open(bytes);
+    const v = handle.variables().find((x) => x.name === "v");
+    assert.ok(v, "the file has v");
+    const axis = handle.axisValues(v.index, 0);
+    assert.strictEqual(axis.coordinates, null);
+    assert.strictEqual(axis.coordinatesWithGaps?.calendarNotDated, "not shown as a date: its calendar is not text");
+
+    const p = await provider();
+    const editor = await openEditor(p, file);
+    const panel = await openReal(p, () => editor.send({ type: "renderVariable", variableIndex: v.index }));
+    try {
+      await panel.waitSent(isType("gridReady"), 0, "v drawn");
+      await panel.waitSent((m: Msg) => m && m.type === "axisResult" && m.dim === 0, 0, "the time axis's values");
+      const texts: string[] = [];
+      for (let index = 0; index < 3; index++) {
+        const from = panel.sent.length;
+        if (index > 0) {
+          await panel.drive([{ selector: '#slice-dims .slice-number[data-dim="0"]', value: index + 1 }]);
+          await panel.waitSent(isType("gridReady"), from, `the render at record ${index}`);
+        }
+        const state = await panel.drive([]);
+        const time = state.steppers?.main.find((s) => s.dim === 0);
+        assert.ok(time, "time has a stepper");
+        assert.ok(time.text.includes("(not shown as a date: its calendar is not text)"), time.text);
+        texts.push(time.coordinate ?? "");
+      }
+      assert.deepStrictEqual(texts, ["0 days since 2000-01-01", COORDINATE_GAP, "60 days since 2000-01-01"]);
+    } finally {
+      panel.dispose();
+      editor.close();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

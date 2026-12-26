@@ -2621,9 +2621,10 @@ fn complete(values: &[Option<f64>]) -> Option<Vec<f64>> {
 }
 
 /// The values of an axis with gaps in it, as
-/// [`AxisValues::coordinates_with_gaps`] gives them (#2535): `None` unless
-/// one value per index was read and at least one is present. The caller asks
-/// only when [`complete`] found one missing.
+/// [`AxisValues::coordinates_with_gaps`] gives them (#2535), with the
+/// attributes [`axis_values`] reads for an axis with every coordinate:
+/// `None` unless one value per index was read and at least one is present.
+/// The caller asks only when [`complete`] found one missing.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn with_gaps(
     source: &dyn ArraySource,
@@ -2639,6 +2640,10 @@ fn with_gaps(
     Some(CoordinatesWithGaps {
         values: values.into_iter().map(|v| v.unwrap_or(0.0)).collect(),
         mask,
+        units: array_units(source, dimension),
+        calendar: array_calendar(source, dimension),
+        not_dated: array_not_dated(source, dimension),
+        calendar_not_dated: array_calendar_not_dated(source, dimension),
         dates,
     })
 }

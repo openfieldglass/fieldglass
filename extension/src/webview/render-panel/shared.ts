@@ -1400,69 +1400,72 @@ export function displayUnits(units: string | null | undefined): string {
  *  (#2535). */
 export const COORDINATE_GAP = "\u2013";
 
-/** One coordinate of an axis with gaps (`AxisValues.coordinatesWithGaps`,
- *  #2535) as the slice stepper states it, or `null` for an index past the
- *  axis. A gap is {@link COORDINATE_GAP}. A time the engine dates is its
- *  date in the form {@link formatAxisValue} writes one: `2000-01-01` at
- *  midnight, `2000-01-01 06:00` otherwise, and with seconds on every step
- *  when any step is off a whole minute (#1462), and milliseconds when any is
- *  off a whole second. Any other axis is its number, to the decimals that
- *  keep its present values apart ({@link axisDecimals}). A time is read
- *  from the engine's dates and not from its value, since an axis with gaps
- *  carries no `units` or `calendar` to count it by. */
-export function gappedCoordinate(gaps: CoordinatesWithGaps, index: number): string | null {
-  const form = gappedForm(gaps);
-  const cell = index >= 0 ? form.cells.slice(index, index + 1).shift() : undefined;
-  if (!cell) return null;
-  if (!cell.present) return COORDINATE_GAP;
-  if (gaps.dates) {
-    const date = cell.date;
-    if (!date) return COORDINATE_GAP;
-    const day = date.slice(0, date.indexOf("T"));
-    const time = date.slice(date.indexOf("T") + 1);
-    if (form.millis) return day + " " + (time.length > 8 ? time : time + ".000");
-    if (form.seconds) return day + " " + time;
-    return time.slice(0, 5) === "00:00" ? day : day + " " + time.slice(0, 5);
-  }
-  return formatAxisValue(cell.value, null, form.decimals, null);
+/** The axis a label is read from: its coordinates, `units` and `calendar`,
+ *  and why its times are not dates. */
+export interface LabeledAxis {
+  coordinates: ReadonlyArray<number> | null;
+  units: string | null;
+  calendar: string | null;
+  notDated?: string | null;
 }
 
-/** What {@link gappedCoordinate} reads of a whole axis, found once per axis:
- *  a stepper asks on every frame of an animation. */
-interface GappedForm {
-  cells: { present: boolean; value: number; date: string | null }[];
-  millis: boolean;
-  seconds: boolean;
-  decimals: number;
+/** An axis's coordinate at `index` as {@link formatCoordinate} writes it,
+ *  or `null`, to the decimals `decimalsOf` gives the whole axis (the slice
+ *  stepper's own path, #1041). A CF time takes the flag that writes its
+ *  seconds when its steps are under a minute (#1462), and reads as numbers
+ *  when its axis has no date at an end (#1593). A value that is not finite
+ *  counts toward neither the decimals nor the ends, and has no label. */
+export function axisCoordinateLabel(
+  axis: LabeledAxis,
+  index: number,
+  decimalsOf: (values: ReadonlyArray<number>, units: string | null, calendar: string | null) => number = axisDecimals,
+): string | null {
+  const values = axis.coordinates;
+  if (!values || !(index >= 0 && index < values.length)) return null;
+  const dated = datedAxis(axis);
+  const decimals = decimalsOf(values, dated ? axis.units : null, axis.calendar);
+  // `index` is checked against `values` above.
+  // eslint-disable-next-line security/detect-object-injection
+  return formatCoordinate(values[index], axis.units, decimals, axis.calendar, dated) || null;
 }
 
-const gappedForms = new WeakMap<CoordinatesWithGaps, GappedForm>();
+const gappedAxes = new WeakMap<CoordinatesWithGaps, LabeledAxis & { coordinates: number[] }>();
 
-function gappedForm(gaps: CoordinatesWithGaps): GappedForm {
-  const kept = gappedForms.get(gaps);
+/** An axis with gaps (`AxisValues.coordinatesWithGaps`, #2535) as the
+ *  axis {@link axisCoordinateLabel} reads: `NaN` at each gap, so a gap
+ *  counts toward neither the decimals nor the ends, and the labeling
+ *  attributes it carries. A `calendarNotDated` stands in for `notDated`, as
+ *  the host's `axisNotDated` does it on a whole axis (#1645). The same
+ *  object for the same axis, so a memo keyed on its coordinates holds. */
+export function gappedAxis(gaps: CoordinatesWithGaps): LabeledAxis & { coordinates: number[] } {
+  const kept = gappedAxes.get(gaps);
   if (kept) return kept;
-  // Each index's value, whether it is present, and its date: the engine
-  // sends the three lists one entry per index, so `i` indexes each of them.
-  const cells = gaps.mask.map((mask, i) => ({
-    present: mask === 1,
+  const axis = {
+    // `i` indexes `mask`, which is one entry per index, as `values` is.
     // eslint-disable-next-line security/detect-object-injection
-    value: gaps.values[i],
-    // eslint-disable-next-line security/detect-object-injection
-    date: gaps.dates ? gaps.dates[i] : null,
-  }));
-  const present = cells.filter((c) => c.present && Number.isFinite(c.value));
-  // The engine writes `YYYY-MM-DDTHH:MM:SS`, `.mmm` after it off a whole
-  // second, and `-` before a year below 0.
-  const clocks = present.map((c) => c.date || "").filter((d) => d !== "").map((d) => d.slice(d.indexOf("T") + 1));
-  const millis = clocks.some((c) => c.length > 8);
-  const form = {
-    cells,
-    millis,
-    seconds: millis || clocks.some((c) => c.slice(6, 8) !== "00"),
-    decimals: gaps.dates ? 0 : axisDecimals(present.map((c) => c.value), null, null),
+    coordinates: gaps.values.map((v, i) => (gaps.mask[i] === 1 ? v : NaN)),
+    units: gaps.units,
+    calendar: gaps.calendar,
+    notDated: gaps.calendarNotDated || gaps.notDated,
   };
-  gappedForms.set(gaps, form);
-  return form;
+  gappedAxes.set(gaps, axis);
+  return axis;
+}
+
+/** One coordinate of an axis with gaps as the slice stepper states it: the
+ *  label the same axis would have with every coordinate
+ *  ({@link axisCoordinateLabel} over {@link gappedAxis}), {@link
+ *  COORDINATE_GAP} at a gap, and `null` past the axis. */
+export function gappedCoordinate(
+  gaps: CoordinatesWithGaps,
+  index: number,
+  decimalsOf: (values: ReadonlyArray<number>, units: string | null, calendar: string | null) => number = axisDecimals,
+): string | null {
+  const axis = gappedAxis(gaps);
+  if (!(index >= 0 && index < axis.coordinates.length)) return null;
+  // eslint-disable-next-line security/detect-object-injection
+  if (!Number.isFinite(axis.coordinates[index])) return COORDINATE_GAP;
+  return axisCoordinateLabel(axis, index, decimalsOf);
 }
 
 /** One coordinate value as the slice controls and the subtitle state it

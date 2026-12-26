@@ -1357,7 +1357,7 @@ fn every_wire_type_round_trips_through_json() {
     );
     round_trip::<AxisValues>(
         "AxisValues",
-        r#"{"dimension":"time","length":3,"coordinates":null,"units":null,"calendar":null,"vertical":null,"notDated":null,"calendarNotDated":null,"dates":null,"coordinatesWithGaps":{"values":[0.0,6.0,0.0],"mask":[1,1,0],"dates":["2000-01-01T00:00:00","2000-01-01T06:00:00",""]}}"#,
+        r#"{"dimension":"time","length":3,"coordinates":null,"units":null,"calendar":null,"vertical":null,"notDated":null,"calendarNotDated":null,"dates":null,"coordinatesWithGaps":{"values":[0.0,6.0,0.0],"mask":[1,1,0],"units":"hours since 2000-01-01","calendar":"noleap","notDated":null,"calendarNotDated":null,"dates":["2000-01-01T00:00:00","2000-01-01T06:00:00",""]}}"#,
     );
     round_trip::<Vertical>(
         "Vertical",

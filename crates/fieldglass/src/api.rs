@@ -716,6 +716,25 @@ api_type! {
         /// `1` where the index has a value, `0` at a gap, as in
         /// [`Field::mask`].
         pub mask: Vec<u8>,
+        /// The coordinate array's `units`, read as [`AxisValues::units`] reads
+        /// them for an axis with every coordinate. The top-level field stays
+        /// `None` on an axis with gaps, so a host labels this one from here.
+        pub units: Option<String>,
+        /// The coordinate array's `calendar`, read as
+        /// [`AxisValues::calendar`] reads it for an axis with every
+        /// coordinate.
+        pub calendar: Option<String>,
+        /// Why the times along this axis are not shown as dates, as
+        /// [`AxisValues::not_dated`] says it for an axis with every
+        /// coordinate, or `None`. A host does not date an axis this is set
+        /// on.
+        pub not_dated: Option<String>,
+        /// Why the times along this axis are not shown as dates when its
+        /// `calendar` is a number or a list of numbers, as
+        /// [`AxisValues::calendar_not_dated`] says it for an axis with every
+        /// coordinate, or `None`. A host does not date an axis this is set
+        /// on, and shows this in place of [`Self::not_dated`].
+        pub calendar_not_dated: Option<String>,
         /// Each value as a date, in [`AxisValues::dates`]'s format and on its
         /// rules, and an empty string at a gap; or `None` for an axis whose
         /// values are not dates.

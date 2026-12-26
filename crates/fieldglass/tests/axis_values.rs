@@ -1369,6 +1369,18 @@ fn an_axis_with_gaps_keeps_the_values_it_has() {
     let gaps = gapped.coordinates_with_gaps.expect("some values");
     assert_eq!(gaps.values, [0.0, 0.0, 12.0, 0.0]);
     assert_eq!(gaps.mask, [1, 0, 1, 0]);
+    // The attributes a host labels it by, as an axis with every coordinate
+    // has them at the top level.
+    assert_eq!(gaps.units.as_deref(), Some("hours since 2000-01-01"));
+    assert_eq!(
+        (gaps.calendar, gaps.not_dated, gaps.calendar_not_dated),
+        (None, None, None)
+    );
+    assert_eq!(
+        (gapped.units, gapped.calendar),
+        (None, None),
+        "the top-level fields keep their meaning"
+    );
     assert_eq!(
         gaps.dates.expect("dated"),
         ["2000-01-01T00:00:00", "", "2000-01-01T12:00:00", ""]
@@ -1385,6 +1397,7 @@ fn an_axis_with_gaps_keeps_the_values_it_has() {
     let depth = axis(&[5.0, -1.0], r#","units":"m""#);
     let gaps = depth.coordinates_with_gaps.expect("some values");
     assert_eq!((gaps.values, gaps.mask), (vec![5.0, 0.0], vec![1, 0]));
+    assert_eq!(gaps.units.as_deref(), Some("m"));
     assert_eq!(gaps.dates, None);
 
     // A time on a calendar of its own, which is not dated (#1033), keeps its
@@ -1395,6 +1408,27 @@ fn an_axis_with_gaps_keeps_the_values_it_has() {
     );
     let gaps = own.coordinates_with_gaps.expect("some values");
     assert_eq!(gaps.mask, [1, 0]);
+    assert_eq!(gaps.dates, None);
+    // It says why, as the same axis with every coordinate does.
+    let whole_own = axis(
+        &[0.0, 30.0],
+        r#","units":"days since 2000-01-01","month_lengths":[30,30,30,30,30,30,30,30,30,30,30,35]"#,
+    );
+    assert!(whole_own.not_dated.is_some(), "the control");
+    assert_eq!(gaps.not_dated, whole_own.not_dated);
+    assert_eq!(gaps.calendar_not_dated, None);
+
+    // A calendar that is a number gives its own note (#1645), as at the top
+    // level of the same axis with every coordinate.
+    const NUMERIC: &str = r#","units":"days since 2000-01-01","calendar":360"#;
+    let whole_numeric = axis(&[0.0, 30.0], NUMERIC);
+    let gaps = axis(&[0.0, -1.0], NUMERIC)
+        .coordinates_with_gaps
+        .expect("some values");
+    assert!(whole_numeric.calendar_not_dated.is_some(), "the control");
+    assert_eq!(gaps.calendar, whole_numeric.calendar);
+    assert_eq!(gaps.calendar_not_dated, whole_numeric.calendar_not_dated);
+    assert_eq!(gaps.not_dated, whole_numeric.not_dated);
     assert_eq!(gaps.dates, None);
 
     // One written value with no date, past year 9999, leaves the axis
