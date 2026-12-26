@@ -79,6 +79,22 @@ function isFloat16(dtype: string): boolean {
   return /^[<>|=]?f2$/.test(dtype) || dtype === "float16";
 }
 
+/** What a GeoTIFF's samples are, where its type is too long for a row
+ *  (#2537): bands of different types, or complex numbers. Read off the shape
+ *  of the words the GeoTIFF reader gives for the type, which no other reader
+ *  writes; the Electron tests hold both shapes over real files. */
+function sampleKind(dtype: string): "mixed sample types" | "complex values" | null {
+  if (dtype.startsWith("mixed samples: ")) return "mixed sample types";
+  if (/^\d+-bit complex (signed integer|floating point)( \(|$)/.test(dtype)) return "complex values";
+  return null;
+}
+
+/** The type a row's Details give in full, because {@link causeReason} only
+ *  says what kind it is (#2537), else `null`. */
+export function typeInFull(cause: LeftOutCause): string | null {
+  return cause.code === "unsupported_dtype" && sampleKind(cause.dtype) ? cause.dtype : null;
+}
+
 /** Whether an `imagery` code's kind is one TIFF defines as color, rather
  *  than a photometric interpretation it names only by number. */
 function colorKnown(kind: string): boolean {
@@ -118,6 +134,8 @@ export function causeReason(cause: LeftOutCause, ctx: ReasonContext = {}): strin
       if (isFloat16(cause.dtype) && ctx.format === "zarr") {
         return "Holds 16-bit floats, which Fieldglass doesn't read in Zarr stores.";
       }
+      const samples = sampleKind(cause.dtype);
+      if (samples) return `Holds ${samples}, which Fieldglass doesn't read.`;
       return `Holds values of type ${q(cause.dtype)}, which Fieldglass doesn't read.`;
     }
     case "text":
@@ -169,7 +187,7 @@ export function pickerNote(cause: LeftOutCause): string {
     case "unsupported_dtype":
       if (cause.dtype === "compound") return "compound values, not read";
       if (isFloat16(cause.dtype)) return "16-bit floats, not read";
-      return `type ${q(cause.dtype)}, not read`;
+      return `${sampleKind(cause.dtype) ?? `type ${q(cause.dtype)}`}, not read`;
     case "unreadable_metadata":
       return "metadata not read";
     case "unreadable_document":
@@ -204,11 +222,16 @@ export function toastClause(cause: LeftOutCause, safe: (name: string) => string 
   switch (cause.code) {
     case "text":
       return ["holds text, not numbers", "hold text, not numbers"];
-    case "unsupported_dtype":
-      return isFloat16(cause.dtype)
-        ? ["holds 16-bit floats, which Fieldglass doesn't read in Zarr stores",
-          "hold 16-bit floats, which Fieldglass doesn't read in Zarr stores"]
+    case "unsupported_dtype": {
+      if (isFloat16(cause.dtype)) {
+        return ["holds 16-bit floats, which Fieldglass doesn't read in Zarr stores",
+          "hold 16-bit floats, which Fieldglass doesn't read in Zarr stores"];
+      }
+      const samples = sampleKind(cause.dtype);
+      return samples
+        ? [`holds ${samples}, which Fieldglass doesn't read`, `hold ${samples}, which Fieldglass doesn't read`]
         : ["holds values Fieldglass doesn't read", "hold values Fieldglass doesn't read"];
+    }
     case "dimension_clash":
       return [
         `gives its "${safe(cause.dimension)}" dimension a different length from "${safe(cause.other)}"`,

@@ -2612,11 +2612,15 @@ against `ncdump`. What no test judges is how the editor shows it.
   metadata questions over each GRIB1 fixture.
 
 - **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
-  No committed sample is 12-bit, complex or mixed, and the change is wording a
-  test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
+  No committed sample is 12-bit, and the change is wording a test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
   (`a_sample_type_this_crate_does_not_read_is_named_in_words`) holds each
   type's words, and `extension/src/test/unit/reasons.test.ts` the sentences
   the extension shows for them.
+
+- **#2537, the short rows for mixed and complex GeoTIFF samples.** No manual
+  check: `extension/src/test/suite/geotiff.test.ts` opens
+  `hand/mixed_sample_types.tif` and `hand/complex_samples.tif` and reads each
+  row and the type given apart from it.
 
 - **#2507, a GeoTIFF image of thousands of samples per pixel listed
   quickly.** No committed sample has more than a few bands, and the change
