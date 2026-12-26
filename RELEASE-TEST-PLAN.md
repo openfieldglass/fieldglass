@@ -2549,6 +2549,14 @@ against `ncdump`. What no test judges is how the editor shows it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2556, a GRIB grid past 67,108,864 points is a reader limit, and damage
+  is found first.** No sample in this plan has a grid that large, and one
+  would take a gigabyte to decode. `crates/fieldglass/tests/grid_point_limit.rs`
+  rewrites committed GRIB1 and GRIB2 messages in memory: past the cap a
+  session refuses them as `unsupported` in the hedged words, the validator
+  reports `fieldglass.grib2.point-limit`, a short bit map, short data or a
+  disagreeing count is `decode`, and exactly 67,108,864 points pass.
+
 - **#2514, a vector pair's levels compared when a GRIB1 layer has one bound
   coded missing.** No sample in this plan has such a layer.
   `a_grib1_layer_with_one_bound_coded_missing_compares_the_other`
