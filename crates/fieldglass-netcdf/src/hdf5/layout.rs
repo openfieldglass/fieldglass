@@ -186,21 +186,40 @@ pub(crate) fn decode(body: &[u8], probe: &Hdf5Probe) -> Result<DataLayout, Field
             Ok(DataLayout::Contiguous { address, size })
         }
         // CLASS_CHUNKED is dispatched above (its encoding is version-specific).
-        // Class 3 is a virtual dataset (HDF5 1.10, layout message version 4):
-        // valid, and not read here (#1061).
-        CLASS_VIRTUAL => Err(FieldglassError::UnsupportedSection(
-            "HDF5 virtual dataset layout (class 3) is not read".into(),
-        )),
+        // Class 3 is a virtual dataset: valid from message version 4, and not
+        // read here (#1061). Specification 4.0, IV.A.3.i: the classes of a
+        // version 3 message are 0 to 2, and "Virtual: This is only supported
+        // for version 4 of the Data Layout message" (version 5 "is identical
+        // to version 4" for it). So class 3 at version 3 is damage (#2563),
+        // as libhdf5's `H5O__layout_decode` has it.
+        CLASS_VIRTUAL if version < 4 => Err(FieldglassError::Parse(format!(
+            "HDF5 virtual dataset layout (class 3) in a version {version} data \
+             layout message, which the format defines from version 4"
+        ))),
+        CLASS_VIRTUAL => {
+            // The properties are the address of a global heap collection
+            // (offset_size) and an index into it (4 bytes). A message too
+            // short to hold them is damage, not a dataset to name as virtual.
+            if body.len() < 2 + osize + 4 {
+                return Err(FieldglassError::Parse(
+                    "truncated virtual dataset layout message".into(),
+                ));
+            }
+            Err(FieldglassError::UnsupportedSection(
+                "HDF5 virtual dataset layout (class 3) is not read".into(),
+            ))
+        }
         other => Err(FieldglassError::Parse(format!(
             "HDF5 data layout class {other} is none the format defines (0 to 3)"
         ))),
     }
 }
 
-/// Whether `body`, a data layout message, is one [`decode`] refuses as a
-/// virtual dataset's (#2444): a version it reads, 3 to 5, of class 3.
+/// Whether `body`, a data layout message [`decode`] refused as unsupported,
+/// was refused as a virtual dataset's (#2444): class 3 at message version 4
+/// or 5.
 pub(crate) fn is_virtual(body: &[u8]) -> bool {
-    matches!(body, [3..=5, CLASS_VIRTUAL, ..])
+    matches!(body, [4..=5, CLASS_VIRTUAL, ..])
 }
 
 /// Decode the version-3 chunked layout: dimensionality, B-tree address, then the
@@ -668,7 +687,7 @@ mod tests {
     /// a layout class (#1061).
     #[test]
     fn a_virtual_layout_is_unsupported_and_an_undefined_class_is_corrupt() {
-        let err = decode(&[4u8, CLASS_VIRTUAL, 0, 0], &probe()).unwrap_err();
+        let err = decode(&virtual_body(4), &probe()).unwrap_err();
         assert!(
             matches!(err, FieldglassError::UnsupportedSection(_)),
             "{err:?}"
@@ -677,29 +696,57 @@ mod tests {
         assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
     }
 
+    /// A virtual layout message as libhdf5 writes one with 8-byte offsets:
+    /// version, class, a global heap address and a 4-byte index.
+    fn virtual_body(version: u8) -> [u8; 14] {
+        let mut body = [0u8; 14];
+        body[0] = version;
+        body[1] = CLASS_VIRTUAL;
+        body
+    }
+
     /// `is_virtual` names the layouts `decode` refuses as a virtual
     /// dataset's, and no other (#2444).
     #[test]
     fn is_virtual_names_exactly_the_virtual_refusal() {
-        let virtual_message = |version: u8| decode(&[version, CLASS_VIRTUAL, 0, 0], &probe());
-        for version in 3..=5 {
-            assert!(is_virtual(&[version, CLASS_VIRTUAL, 0, 0]));
-            let err = virtual_message(version).unwrap_err().to_string();
-            assert!(err.contains("virtual dataset"), "{err}");
+        for version in 4..=5 {
+            assert!(is_virtual(&virtual_body(version)));
+            let err = decode(&virtual_body(version), &probe()).unwrap_err();
+            assert!(
+                matches!(err, FieldglassError::UnsupportedSection(_)),
+                "{err:?}"
+            );
+            assert!(err.to_string().contains("virtual dataset"), "{err}");
         }
-        // Versions it does not read, another class, and too short to say.
+        // A version the format gives no virtual class, or one not read,
+        // another class, and too short to say.
         for body in [
-            &[2u8, CLASS_VIRTUAL, 0, 0][..],
-            &[6, CLASS_VIRTUAL, 0, 0],
+            &virtual_body(2)[..],
+            &virtual_body(3),
+            &virtual_body(6),
             &[4, CLASS_CONTIGUOUS, 0, 0],
             &[4, 4, 0, 0],
             &[4],
             &[],
         ] {
             assert!(!is_virtual(body), "{body:?}");
-            if let Err(e) = decode(body, &probe()) {
+            if let Err(e @ FieldglassError::UnsupportedSection(_)) = decode(body, &probe()) {
                 assert!(!e.to_string().contains("virtual"), "{body:?}: {e}");
             }
+        }
+    }
+
+    /// Class 3 at message version 3 is damage (#2563), and so is a virtual
+    /// layout cut short of its heap address and index.
+    #[test]
+    fn a_virtual_layout_at_version_3_or_cut_short_is_corrupt() {
+        let short = &virtual_body(4)[..13];
+        for body in [&virtual_body(3)[..], short, &[4, CLASS_VIRTUAL]] {
+            let err = decode(body, &probe()).unwrap_err();
+            assert!(
+                matches!(err, FieldglassError::Parse(_)),
+                "{body:?}: {err:?}"
+            );
         }
     }
 

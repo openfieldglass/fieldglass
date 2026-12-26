@@ -70,7 +70,10 @@ type can't hold, on unwritten blocks and as written). Each has a
 `<name>.values.ref.json` from the same rasterio wheel, one entry per IFD
 (read as `GTIFF_DIR:n:`). `--hand` writes only those. One of them,
 `fill_order`, holds samples stored with `FillOrder` 2, each byte's bits
-reversed before (as libtiff reads it) any decompression.
+reversed before (as libtiff reads it) any decompression. `--hand` also
+writes two files there with no values file, since they hold images
+Fieldglass lists and does not read: `mixed_sample_types` and
+`complex_samples` (#2537).
 
 And `tests/fixtures/masks/` (#1980): small mask cases, each with a
 `<name>.mask.ref.json` holding per band its color interpretation,
@@ -1210,8 +1213,45 @@ def ifd_values(path: Path) -> dict:
     }
 
 
+def one_row(bits: list[int], fmts: list[int], blob: int) -> list[tuple[int, int, list]]:
+    """Four pixels in one uncompressed strip, stored as blob `blob`, pixel by
+    pixel, one sample for each entry of `bits`."""
+    entries = [
+        (256, 4, [4]), (257, 4, [1]), (258, 3, bits), (259, 3, [1]), (262, 3, [1]),
+        (273, 4, [("blob", blob)]), (277, 3, [len(bits)]), (278, 4, [1]),
+        (279, 4, [4 * sum(bits) // 8]), (284, 3, [1]), (339, 3, fmts),
+    ]
+    if len(bits) > 1:
+        entries.append((338, 3, [0] * (len(bits) - 1)))
+    return entries
+
+
+def mixed_sample_types() -> bytes:
+    """A Byte image, then one whose two bands are 8-bit unsigned and 16-bit
+    signed."""
+    ifds = [one_row([8], [1], 0), one_row([8, 16], [1, 2], 1)]
+    return hand_tiff(ifds, [bytes(range(1, 5)), bytes(range(1, 13))])
+
+
+def complex_samples() -> bytes:
+    """One CInt16 image."""
+    return hand_tiff([one_row([32], [5], 0)], [bytes(range(1, 17))])
+
+
+# Images Fieldglass lists and does not read, so they have no values oracle
+# (#2537).
+UNREAD_FILES = {
+    "mixed_sample_types": mixed_sample_types,
+    "complex_samples": complex_samples,
+}
+
+
 def build_hand() -> None:
     HAND.mkdir(exist_ok=True)
+    for name, make in UNREAD_FILES.items():
+        path = HAND / f"{name}.tif"
+        path.write_bytes(make())
+        print(f"hand/{name}.tif  {path.stat().st_size} bytes")
     for name, make in HAND_FILES.items():
         path = HAND / f"{name}.tif"
         path.write_bytes(make())

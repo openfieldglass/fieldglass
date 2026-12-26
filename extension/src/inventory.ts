@@ -76,6 +76,9 @@ export interface InventoryRow {
    *  of the row's Details, where a keyboard reaches it (#2057), for a bug
    *  report. Absent for none. */
   fullReason?: string | null;
+  /** The variable's type where its reason names only the kind of it
+   *  (#2537), for the Details. */
+  fullType?: string | null;
   /** The issue that tracks reading or drawing what stops the row, which its
    *  reason links (#2389). Absent for none. */
   issue?: number | null;
@@ -377,6 +380,7 @@ function rowHtml(row: InventoryRow, current: InventoryTarget | null, section: In
   // keyboard nor a screen reader reaches (#2057).
   const rows: InventoryRow["details"] = [
     ...(cut ? [["Summary", row.meta] as const] : []),
+    ...(row.fullType ? [["Type", row.fullType] as const] : []),
     ...(row.fullReason ? [["Reason", row.fullReason] as const] : []),
     ...row.details,
   ];
