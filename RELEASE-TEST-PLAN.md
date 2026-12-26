@@ -3776,6 +3776,19 @@ judges is that the editor offers every record.
   `both_readers_ignore_what_v3_consolidated_metadata_lists_below_an_array`
   and `both_readers_place_a_finding_at_its_array`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`).
+- **#2511, a finding or reason about a v3 consolidated entry names the root's
+  `zarr.json`.** No writer makes a damaged entry. The picker's
+  `consolidated entry not read` and the row's sentence are pinned in
+  `extension/src/test/unit/reasons.test.ts`. The store is pinned by
+  `a_finding_about_a_v3_consolidated_entry_names_the_root_document` and
+  `an_unreadable_document_is_the_one_its_bytes_came_from`
+  (`crates/fieldglass-zarr/src/store.rs`) and, over the hand-built
+  `left_out_consolidated_v3.zarr.zip`, by
+  `a_store_of_only_consolidated_metadata_names_the_root_document`
+  (`crates/fieldglass-zarr/tests/zipped_stores.rs`) and the conformance
+  suite's `zarr/left_out_consolidated_v3/left_out` and `.../findings`
+  cases. The two readers' agreement is pinned by
+  `both_readers_place_a_finding_at_its_array`.
 
 ## Recording the outcome
 
