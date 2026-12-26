@@ -34,6 +34,8 @@ const DENSE_SCALE: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_dense_attribute_scale.h5");
 const FILTERED_LINKS: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_filtered_link_heap.h5");
+const VIRTUAL: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_virtual_dataset.h5");
 
 /// The reason's opening for an object whose header does not read.
 const OBJECT: &str = "the object's header is damaged, so whether it is a dataset or a group is \
@@ -1307,4 +1309,27 @@ fn lookup3(data: &[u8]) -> u32 {
     c ^= b;
     c = c.wrapping_sub(b.rotate_left(24));
     c
+}
+
+/// `mosaic`'s layout message, at 1625 in the header chunk at 1519, is
+/// `version 4, class 3`. HDF5 file format specification 4.0, IV.A.3.i: the
+/// layout classes of a version 3 message are 0 to 2, and "Virtual: This is
+/// only supported for version 4 of the Data Layout message". So the same
+/// message at version 3 is damage, not a virtual dataset (#2563). libhdf5
+/// refuses it too (`H5O__layout_decode`, "invalid layout version with virtual
+/// layout").
+#[test]
+fn a_virtual_layout_class_at_message_version_3_is_damage() {
+    let file = patched(VIRTUAL, &[(1625, &[4, 3], &[3, 3])], &[(1519, 1799)]);
+    let session = Session::open(file).expect("the rest of the file opens");
+    let (name, cause, reason) = left_out_one(&session);
+    assert_eq!(name, "mosaic");
+    assert_eq!(cause, LeftOutCause::UnreadableMetadata);
+    assert_eq!(
+        reason,
+        "parse error: HDF5 virtual dataset layout (class 3) in a version 3 data \
+         layout message, which the format defines from version 4"
+    );
+    assert!(session.undecodable().is_empty());
+    assert_eq!(listed(&session), ["east", "field", "west", "x", "y"]);
 }
