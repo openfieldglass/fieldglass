@@ -269,3 +269,52 @@ fn a_store_names_what_it_leaves_out_by_code() {
     let want: Vec<Option<f64>> = (0..6).map(|v| Some(f64::from(v))).collect();
     assert_eq!(values, want);
 }
+
+/// `left_out_consolidated_v3` (`tools/build_zarr_left_out_fixture.py`,
+/// #2511) holds no document but the root `zarr.json`, as a store built from
+/// references may. The array it leaves out names the root's
+/// `consolidated_metadata`, and each finding the root's `zarr.json` and the
+/// entry as written, since no `broken/zarr.json` or `g/zarr.json` is there
+/// to open.
+#[test]
+fn a_store_of_only_consolidated_metadata_names_the_root_document() {
+    use fieldglass_core::array::LeftOutCause;
+    let store = zipped("left_out_consolidated_v3");
+    let left: Vec<(String, LeftOutCause)> = store
+        .left_out()
+        .into_iter()
+        .map(|l| (l.name, l.cause))
+        .collect();
+    assert_eq!(
+        left,
+        [(
+            "broken".to_string(),
+            LeftOutCause::unreadable_document("consolidated_metadata")
+        )]
+    );
+    let findings = store.findings();
+    let found: Vec<(&str, &str)> = findings
+        .iter()
+        .map(|f| (f.object().unwrap_or_default(), f.message()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "zarr.json",
+                "the attributes in the consolidated_metadata entry \"g\" of \"zarr.json\" are a \
+                 number, not an object, so none of them were read"
+            ),
+            (
+                "zarr.json",
+                "the consolidated_metadata entry \"/h\" of \"zarr.json\" states no \
+                 zarr_format; read as 3, the only edition that writes a zarr.json"
+            ),
+        ]
+    );
+    let values = store
+        .read_region("tas", &whole(&[2, 3]))
+        .expect("tas reads");
+    let want: Vec<Option<f64>> = (0..6).map(|v| Some(f64::from(v))).collect();
+    assert_eq!(values, want);
+}

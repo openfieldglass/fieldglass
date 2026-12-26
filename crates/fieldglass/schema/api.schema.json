@@ -2194,14 +2194,14 @@
           "type": "object"
         },
         {
-          "description": "The array's metadata document, named, does not parse (#2389): a\nZarr array's `zarr.json` or `.zarray`, or the consolidated metadata\nit was read from (#2469). `unreadable_metadata` is the same for a\ncontainer that names no document.",
+          "description": "The array's metadata document, named, does not parse (#2389): a\nZarr array's `zarr.json` or `.zarray`, or the consolidated metadata\nit was read from (#2469, #2511). `unreadable_metadata` is the same\nfor a container that names no document.",
           "properties": {
             "code": {
               "const": "unreadable_document",
               "type": "string"
             },
             "document": {
-              "description": "The file name, as the container spells it, of the document the\narray's metadata was read from: `\"zarr.json\"`, `\".zarray\"`, or\n`\".zmetadata\"` for a v2 array read from the store's\nconsolidated metadata. A v3 array read from its root's\n`consolidated_metadata` names the root's `\"zarr.json\"`, which\nholds it.",
+              "description": "The document the array's metadata was read from, as the\ncontainer spells it: the file name `\"zarr.json\"` or\n`\".zarray\"`, or `\".zmetadata\"` for a v2 array read from the\nstore's consolidated metadata, or `\"consolidated_metadata\"` for\na v3 array read from the `consolidated_metadata` of its root's\n`zarr.json`, the member that holds it. More may come; a host\nshows one it does not know as it is.",
               "type": "string"
             }
           },

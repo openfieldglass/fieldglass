@@ -54326,6 +54326,137 @@
       ]
     },
     {
+      "id": "zarr/left_out_consolidated_v3/left_out",
+      "fixture": "fieldglass-zarr/tests/fixtures/zips/left_out_consolidated_v3.zarr.zip",
+      "op": "leftOut",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "cause": {
+            "code": "unreadable_document",
+            "document": "consolidated_metadata"
+          },
+          "name": "broken",
+          "reason": "parse error: Zarr v3 `chunk_shape` is missing or is not a list",
+          "trackingIssue": null
+        }
+      ]
+    },
+    {
+      "id": "zarr/left_out_consolidated_v3/findings",
+      "fixture": "fieldglass-zarr/tests/fixtures/zips/left_out_consolidated_v3.zarr.zip",
+      "op": "findings",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": [
+        {
+          "action": "ignored",
+          "byteLength": null,
+          "expected": "an object",
+          "found": "5",
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the attributes in the consolidated_metadata entry \"g\" of \"zarr.json\" are a number, not an object, so none of them were read",
+          "object": "zarr.json",
+          "rule": "zarr.attributes.object",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": null
+        },
+        {
+          "action": "repaired",
+          "byteLength": null,
+          "expected": "3",
+          "found": null,
+          "location": {
+            "byteOffset": null,
+            "fieldInMessage": null,
+            "messageIndex": null,
+            "section": null,
+            "template": null,
+            "variable": null
+          },
+          "message": "the consolidated_metadata entry \"/h\" of \"zarr.json\" states no zarr_format; read as 3, the only edition that writes a zarr.json",
+          "object": "zarr.json",
+          "rule": "zarr.metadata.zarr-format",
+          "severity": "repaired",
+          "unlisted": 0,
+          "used": "3"
+        }
+      ]
+    },
+    {
       "id": "geotiff_imagery/variables",
       "fixture": "fieldglass-geotiff/tests/fixtures/rgb_jpeg_ycbcr.tif",
       "op": "variables",

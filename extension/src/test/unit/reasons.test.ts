@@ -42,6 +42,7 @@ const CAUSES: LeftOutCause[] = [
   { code: "dimension_clash", dimension: "x", length: 360, other: "tas", otherLength: 720 },
   { code: "unreadable_metadata" },
   { code: "unreadable_document", document: "zarr.json" },
+  { code: "unreadable_document", document: "consolidated_metadata" },
   { code: "from_the_future" } as unknown as LeftOutCause,
 ];
 
@@ -112,6 +113,10 @@ suite("Reasons say what is true now (#2389)", () => {
       [{ code: "unreadable_document", document: "zarr.json" }, "Fieldglass couldn't read its metadata (zarr.json)."],
       [{ code: "unreadable_document", document: ".zarray" }, "Fieldglass couldn't read its metadata (.zarray)."],
       [{ code: "unreadable_document", document: ".zmetadata" }, "Fieldglass couldn't read its metadata (.zmetadata)."],
+      [
+        { code: "unreadable_document", document: "consolidated_metadata" },
+        "Fieldglass couldn't read its entry in the store's consolidated metadata (zarr.json).",
+      ],
       // A photometric interpretation TIFF doesn't define may not be color.
       [
         { code: "imagery", kind: "photometric interpretation 32844" },
@@ -127,6 +132,11 @@ suite("Reasons say what is true now (#2389)", () => {
     assert.strictEqual(pickerNote({ code: "imagery", kind: "photometric interpretation 32844" }), "image, not drawn");
     assert.strictEqual(pickerNote({ code: "unreadable_document", document: ".zarray" }), ".zarray not read");
     assert.strictEqual(pickerNote({ code: "unreadable_document", document: ".zmetadata" }), ".zmetadata entry not read");
+    assert.strictEqual(
+      pickerNote({ code: "unreadable_document", document: "consolidated_metadata" }),
+      "consolidated entry not read",
+    );
+    assert.strictEqual(pickerNote({ code: "unreadable_document", document: "zarr.json" }), "zarr.json not read");
     assert.deepStrictEqual(toastClause({ code: "imagery", kind: "photometric interpretation 9" }), [
       "is an image, not a data field",
       "are images, not data fields",
