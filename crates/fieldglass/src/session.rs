@@ -7924,16 +7924,17 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
             }
         }
         // As a GRIB1 layer with its top coded missing reads (#2514), and
-        // with the first surface's type after a comma when the second is of
-        // another type: `850 hPa bottom, top missing` and `850 hPa bottom,
-        // top missing, specified height above ground`.
+        // with the top named by its type when the bottom is of another
+        // type, as an unknown bottom is named (#2500): `850 hPa bottom, top
+        // missing` and `10 m above ground bottom, isobaric surface top
+        // missing`.
         #[cfg(feature = "grib2")]
         LevelCodes::Grib2TopMissing(kind, second) => {
-            let layer = format!("{} bottom, top missing", surface_label(*second));
+            let bottom = surface_label(*second);
             if *kind == second.0 {
-                layer
+                format!("{bottom} bottom, top missing")
             } else {
-                format!("{layer}, {}", surface_type_words(*kind))
+                format!("{bottom} bottom, {} top missing", surface_type_words(*kind))
             }
         }
     }

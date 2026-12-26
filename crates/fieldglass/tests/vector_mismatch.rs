@@ -549,7 +549,7 @@ fn a_first_surface_coded_missing_compares_a_stated_second() {
             7,
             pair(
                 top_missing,
-                "850 hPa bottom, top missing, specified height above ground",
+                "850 hPa bottom, specified height above ground top missing",
             ),
         );
         both(
@@ -557,7 +557,7 @@ fn a_first_surface_coded_missing_compares_a_stated_second() {
             8,
             pair(
                 top_missing,
-                "10 m above ground bottom, top missing, isobaric surface",
+                "10 m above ground bottom, isobaric surface top missing",
             ),
         );
         // A valid layer to the same bottom from another type of surface.
@@ -574,11 +574,14 @@ fn a_first_surface_coded_missing_compares_a_stated_second() {
             gfs_at((100, 0, u32::MAX), (100, 0, u32::MAX)),
             gfs_at((100, 0, 85_000), none),
             gfs_at((100, 0, 50_000), p850),
+            gfs_at((255, 0xFF, u32::MAX), p850),
         ]
         .concat(),
     )
     .expect("opens");
-    for (u, v) in [(0, 2), (0, 3), (1, 2), (1, 3)] {
+    // A first surface coded missing (type 255) is no layer top either: that
+    // is the level itself, whatever the second surface states.
+    for (u, v) in [(0, 2), (0, 3), (1, 2), (1, 3), (4, 0), (4, 2), (4, 3)] {
         assert_eq!(mismatch(&s, u, v), (None, None), "#{u} #{v}");
         assert_eq!(mismatch(&s, v, u), (None, None), "#{v} #{u}");
     }

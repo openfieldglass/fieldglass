@@ -1587,6 +1587,26 @@ fn an_unknown_first_value_leaves_the_second_surface_compared() {
         }
     }
 
+    // With both values stated the top is compared too: the layer from 500
+    // hPa is not the one from 700 hPa, and a 30-0 hPa layer above the ground
+    // is not the 90-0 one.
+    let stated = rh_on((100, 0, 50_000), second);
+    verify_message(&rh_idx_line("500-850 mb"), &stated).expect("500-850 mb holds");
+    assert_eq!(
+        refused_field(verify_message(&rh_idx_line("700-850 mb"), &stated)).0,
+        "level"
+    );
+    let above_ground = rh_on((108, 0, 3_000), (108, 0, 0));
+    verify_message(&rh_idx_line("30-0 mb above ground"), &above_ground).expect("30-0 holds");
+    assert_eq!(
+        refused_field(verify_message(
+            &rh_idx_line("90-0 mb above ground"),
+            &above_ground
+        ))
+        .0,
+        "level"
+    );
+
     // A height above the ground: eccodes reads `heightAboveGroundLayer`,
     // `bottomLevel=10`.
     let info = rh_on((103, 0, MISSING_VALUE), (103, 0, 10));

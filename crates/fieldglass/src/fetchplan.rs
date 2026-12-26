@@ -368,8 +368,11 @@ impl ParameterResolver for TableResolver {
 ///   refused for it, where a GRIB2 layer's unknown bottom matches one.
 ///   A level whose value is missing whole has none, so
 ///   `65535 mb` for type 100 at 0xFFFF is refused. A build without the
-///   `grib1` feature has no Code Table 3 to say so, and reads a GRIB1
-///   level's octets as written.
+///   `grib1` feature has no Code Table 3 to say which values are coded
+///   missing, so there a GRIB1 level that states a value with either octet
+///   0xFF has no level to compare, as a level type this check does not
+///   model, and a line stating a level is refused for it, even where 255 is
+///   a value (255 to 0 hPa above the ground, type 116).
 ///   A wgrib2 line's level is not compared with a template 4.44 message,
 ///   because wgrib2 reads the surface of 4.44's four-octet form from the
 ///   wrong octets.
@@ -2588,16 +2591,8 @@ fn message_level(info: &MessageInfo) -> Option<MessageLevel> {
             let [a, b] = *level_octets;
             let mut level = grib1_level(*level_type, a, b)?;
             let layer_type = level.value2.is_some();
-            let (mut top_unknown, mut bottom_unknown) = (false, false);
-            if grib1_coded_missing(info, *level_type, *local_centre, *level_octets) {
-                // `level_coded_missing` holds two octets that are not both
-                // all ones only for a layer with that one bound missing.
-                match *level_octets {
-                    [0xFF, b] if b != 0xFF => (level.value, top_unknown) = (None, true),
-                    [a, 0xFF] if a != 0xFF => (level.value2, bottom_unknown) = (None, true),
-                    _ => (level.value, level.value2) = (None, None),
-                }
-            }
+            let (top_unknown, bottom_unknown) =
+                grib1_unknown_ends(info, *level_type, *local_centre, *level_octets, &mut level)?;
             Some(MessageLevel {
                 level,
                 top_unknown,
@@ -2609,31 +2604,65 @@ fn message_level(info: &MessageInfo) -> Option<MessageLevel> {
     }
 }
 
-/// Whether a GRIB1 level's value is coded missing, as
-/// [`fieldglass_grib1::level_coded_missing`] says at the message's center.
+/// Which ends of a GRIB1 level are unknown, `(top, bottom)`, as
+/// [`fieldglass_grib1::level_coded_missing`] says at the message's center,
+/// with `level`'s values coded missing taken out (#2543). A layer with one
+/// bound coded missing has that end unknown. Any other level coded missing
+/// (0xFFFF for one value, both bounds of a layer) has no value.
+///
 /// `Session::message` always sets the center's code; GRIB1's is one octet.
 /// No level type [`grib1_level`] reads has a local meaning at any center, so
-/// a center left out reads as WMO's.
+/// a center left out reads as WMO's. Always `Some` in this build.
 #[cfg(feature = "grib1")]
-fn grib1_coded_missing(
+fn grib1_unknown_ends(
     info: &MessageInfo,
     level_type: u8,
     local_centre: Option<u8>,
     octets: [u8; 2],
-) -> bool {
+    level: &mut LevelSpec,
+) -> Option<(bool, bool)> {
     let centre = info
         .originating_centre_code
         .and_then(|code| u8::try_from(code).ok())
         .or(local_centre)
         .unwrap_or(0);
-    fieldglass_grib1::level_coded_missing(level_type, centre, octets)
+    if !fieldglass_grib1::level_coded_missing(level_type, centre, octets) {
+        return Some((false, false));
+    }
+    // `level_coded_missing` holds two octets that are not both all ones only
+    // for a layer with that one bound missing.
+    Some(match octets {
+        [0xFF, b] if b != 0xFF => {
+            level.value = None;
+            (true, false)
+        }
+        [a, 0xFF] if a != 0xFF => {
+            level.value2 = None;
+            (false, true)
+        }
+        _ => {
+            (level.value, level.value2) = (None, None);
+            (false, false)
+        }
+    })
 }
 
 /// A build without the `grib1` feature has no Code Table 3 to say which
-/// values are missing, and reads a GRIB1 level's octets as written.
+/// values are coded missing, so a level that states a value with either
+/// octet 0xFF has no level to compare (`None`), as a level type
+/// [`grib1_level`] does not read: a line that states a level is refused for
+/// it, even where 255 is a value (types 106 and 116). Any other level has
+/// both ends known.
 #[cfg(not(feature = "grib1"))]
-fn grib1_coded_missing(_: &MessageInfo, _: u8, _: Option<u8>, _: [u8; 2]) -> bool {
-    false
+fn grib1_unknown_ends(
+    _: &MessageInfo,
+    _: u8,
+    _: Option<u8>,
+    octets: [u8; 2],
+    level: &mut LevelSpec,
+) -> Option<(bool, bool)> {
+    let states_a_value = level.value.is_some() || level.value2.is_some();
+    (!(states_a_value && octets.contains(&0xFF))).then_some((false, false))
 }
 
 /// A GRIB1 level (Table 3, PDS octets 10–12) in a sidecar's units.
@@ -3342,6 +3371,53 @@ mod tests {
             Some(LevelSpec::between(Surface::PressureAboveGround, 30.0, 0.0))
         );
         assert_eq!(grib1_level(117, 0, 2), None);
+    }
+
+    /// A GRIB1 message at `level_type` with PDS octets 11-12 `octets`, as
+    /// a host passes it back to `verify_message`.
+    fn grib1_on(level_type: u8, octets: [u8; 2]) -> MessageInfo {
+        let mut info = info("TMP", TWO_METRES);
+        info.originating_centre_code = Some(7);
+        info.fingerprint = crate::api::MessageFingerprint::Grib1 {
+            table_version: 2,
+            parameter: 11,
+            local_centre: None,
+            level_type,
+            level_octets: octets,
+            reference_time: "2026-09-04T00:00:00Z".into(),
+            time_unit: 1,
+            p1: 0,
+            p2: 0,
+            time_range: 0,
+            extension_octets: None,
+            grid_type: Some(0),
+            grid_number: None,
+            dimensions: None,
+        };
+        info
+    }
+
+    /// A GRIB1 level coded missing, in this build and in one without the
+    /// `grib1` feature (#2543). With Code Table 3 the missing value is
+    /// unknown or no value. Without it a value with an octet of 0xFF has no
+    /// level to compare, so a line stating one is refused, as for a level
+    /// type the check does not read: never compared as the number the octets
+    /// spell, and refused even where 255 is a value (116 at 255 to 0 hPa
+    /// above the ground). A level with no 0xFF octet, and a surface that
+    /// takes no value, read as before in both.
+    #[test]
+    fn a_grib1_level_coded_missing_in_either_build() {
+        let holds = |text: &str, kind, octets| {
+            verify_message(&level(text), &grib1_on(kind, octets)).is_ok()
+        };
+        assert!(!holds("65535 mb", 100, [0xFF, 0xFF]));
+        assert!(!holds("2550-2550 mb", 101, [0xFF, 0xFF]));
+        assert!(holds("500 mb", 100, [0x01, 0xF4]));
+        assert!(holds("500-850 mb", 101, [50, 85]));
+        assert!(holds("surface", 1, [0xFF, 0xFF]));
+        let with_table = cfg!(feature = "grib1");
+        assert_eq!(holds("500-850 mb", 101, [50, 0xFF]), with_table);
+        assert_eq!(holds("255-0 mb above ground", 116, [0xFF, 0]), with_table);
     }
 
     /// Temperature at 2 m on product template `template`, with its unread
