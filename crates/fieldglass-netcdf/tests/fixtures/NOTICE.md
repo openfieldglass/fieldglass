@@ -2582,6 +2582,37 @@ opened in its own process under a 4 GB memory cap
   This is a known divergence (ADR-0016 decision 6). A size of 48, an
   unallocated address with size 0, and `x` made 5 x 1 are read as before.
 
+No file is committed for #2526 either. `tests/hdf5_object_kind.rs` patches
+committed fixtures in the test, checking the old bytes first, with each
+superblock or header checksum recomputed with `lookup3`. The oracle is h5py
+3.16.0 (libhdf5 2.0.0), under the same 4 GB cap.
+
+- `hdf5_sohm.h5` with its root address (36) set to the superblock
+  extension's header (48), its extension address (20) set to undefined, and
+  the superblock re-checksummed (44). The extension's header holds only the
+  shared message table. h5py opens the file, then refuses to open, list or
+  visit the root ("unable to determine object type", "not a group").
+  Fieldglass refuses the file, naming address 48. Before, it opened as an
+  empty file.
+- `hdf5_no_userblock_latest.h5` with `v`'s Dataspace (187), Datatype (227),
+  Fill Value (251) and Data Layout (257) messages made NIL messages, the
+  flags of the two shared ones (230, 254) cleared, and the chunk
+  re-checksummed (443). h5py lists `v`, refuses to open it ("unable to
+  determine object type") and opens `c`, `x` and `y`; its `visit` fails
+  on `v`. Fieldglass leaves `v` out as damaged and lists the rest. Before,
+  `v` was taken for an empty group and not mentioned.
+- `hdf5_userblock_latest.h5` with its root address (548) set to `v`'s
+  header, and `hdf5_committed_datatype_latest.h5` with its root (36) set to
+  the named datatype `mytype`, each superblock re-checksummed. h5py opens
+  the root as a dataset or a datatype, and `visit` gives nothing (`keys`
+  refuses: "not a group"). Fieldglass opens each with nothing listed. The
+  root of `hdf5_committed_datatype_latest.h5` set to the dataset
+  `committed` reads the same in h5py. With the root at `v` and `v`'s
+  Datatype message (512 + 227) made a NIL message, its flags (512 + 230)
+  cleared and the chunk re-checksummed (512 + 443), h5py refuses the root
+  ("unable to determine object type"): libhdf5 asks a dataset for its
+  Datatype message. Fieldglass refuses the file, naming address 179.
+
 The framing sweep: every byte of the object-header framing (prefix,
 message headers, continuation messages and chunks) of the root group, `c`,
 `v`, `x` and `y` in `hdf5_no_userblock_earliest.h5` and
