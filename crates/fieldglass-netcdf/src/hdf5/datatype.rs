@@ -837,17 +837,33 @@ pub(crate) fn netcdf_c_reads(body: &[u8], committed: &HashSet<Vec<u8>>) -> bool 
     read_by_netcdf_c(body, Some(committed), 0, Place::Dataset, &mut Vec::new()).is_some()
 }
 
-/// The datatype message at the start of `body` in a form two equal types
-/// share, for the `committed` set [`netcdf_c_reads`] compares against, or
-/// `None` for one of a class netCDF-C never reads, or that does not parse.
+/// The native form of the datatype message at the start of `body`, for the
+/// `committed` set [`netcdf_c_reads`] compares against, or `None` for one of
+/// a class netCDF-C never reads, or that does not parse.
 ///
-/// Two equal types can be written differently: libhdf5 writes a committed
-/// compound in version 3 and the same compound inside a vlen in version 1,
-/// with its names padded and a shape for each member. So the form drops
-/// what `H5Tequal` does not compare, as `H5T_cmp` in libhdf5 does: the
-/// version, the padding, a member's array shape when it has none, and the
-/// order of a compound's members and of an enum's values, which are sorted
-/// by name. The class, size, bit field and properties stay.
+/// netCDF-C 4.9.3 (`nc4_rec_find_hdf_type`, `libhdf5/hdf5internal.c`) finds
+/// a type among those it has read with `H5Tequal` on the native type of
+/// each (`H5Tget_native_type`), and `read_type` takes a compound's members
+/// and a vlen's base from the native type too. So two types that convert to
+/// the same native type are one, and this form is what that conversion
+/// keeps:
+///
+/// - a fixed-point type: its sign, and the native size its precision maps
+///   to (1, 2, 4 or 8 bytes); a floating-point type: the native size its
+///   size maps to (4, 8 or more). Byte order and padding go;
+/// - a string: its padding, character set and size; an opaque: its size and
+///   tag;
+/// - a compound: each member's name and form, in index order. Its member
+///   offsets and its size go, as the native compound lays the members out
+///   again in that order. A version 1 member with an array shape is the
+///   array of that shape;
+/// - an enum: its base's form, and each member's name and value, the value
+///   as a number, sorted by name as `H5T_cmp` sorts them;
+/// - a vlen: whether it is a sequence or a string, and its base's form; an
+///   array: its sizes and its base's form.
+///
+/// The message version goes with all of it: libhdf5 writes a committed
+/// compound in version 3 and the same compound inside a vlen in version 1.
 pub(crate) fn committed_type(body: &[u8]) -> Option<Vec<u8>> {
     let mut form = Vec::new();
     read_by_netcdf_c(body, None, 0, Place::Dataset, &mut form)?;
@@ -865,10 +881,19 @@ enum Place {
     Base,
 }
 
+/// The native size of a fixed-point type of `precision` bits, as
+/// `H5Tget_native_type` picks it: the smallest of `char`, `short`, `int`
+/// and `long long` that holds it.
+fn native_integer_size(precision: u64) -> Option<u8> {
+    [1u8, 2, 4, 8]
+        .into_iter()
+        .find(|&n| precision <= 8 * u64::from(n))
+}
+
 /// The length of the datatype message at the start of `body`, when netCDF-C
 /// reads it ([`netcdf_c_reads`]) at `place`, `depth` how deep it is nested.
-/// Its form ([`committed_type`]) is added to `form`. With no `committed`
-/// set, a user-defined part is not looked up.
+/// Its native form ([`committed_type`]) is added to `form`. With no
+/// `committed` set, a user-defined part is not looked up.
 fn read_by_netcdf_c(
     body: &[u8],
     committed: Option<&HashSet<Vec<u8>>>,
@@ -898,26 +923,40 @@ fn read_by_netcdf_c(
         };
         Some((&text[..end], len))
     };
+    let named = |this: &mut Vec<u8>, text: &[u8]| {
+        this.extend_from_slice(text);
+        this.push(0);
+    };
     let user = matches!(class, 5 | 6 | 8) || (class == CLASS_VARIABLE_LENGTH && bits & 0x0f == 0);
     let mut this = vec![class];
-    // An opaque's bit field is its tag's padded length, which the tag gives.
-    let kept_bits = if class == 5 { 0 } else { bits };
-    this.extend_from_slice(&kept_bits.to_le_bytes()[..3]);
-    this.extend_from_slice(&size.to_le_bytes()[..4]);
-    let properties = |n: usize, this: &mut Vec<u8>| -> Option<usize> {
-        this.extend_from_slice(body.get(at..at + n)?);
-        Some(at + n)
-    };
     let len = match class {
-        CLASS_FIXED_POINT => properties(4, &mut this)?,
-        CLASS_FLOATING_POINT => properties(12, &mut this)?,
-        CLASS_STRING => at,
+        CLASS_FIXED_POINT => {
+            let precision = read_uint_le(body, at + 2, 2).ok()?;
+            this.push(u8::from(bits & 0x08 != 0));
+            this.push(native_integer_size(precision)?);
+            at + 4
+        }
+        CLASS_FLOATING_POINT => {
+            body.get(at..at + 12)?;
+            this.push(match size {
+                0..=4 => 4,
+                5..=8 => 8,
+                _ => 16,
+            });
+            at + 12
+        }
+        CLASS_STRING => {
+            this.push((bits & 0xff) as u8);
+            this.extend_from_slice(&size.to_le_bytes()[..4]);
+            at
+        }
         5 => {
+            // The tag, padded to its length in the bit field.
             let end = at + (bits & 0xff) as usize;
             let tag = body.get(at..end)?;
             let text = tag.iter().position(|&b| b == 0).unwrap_or(tag.len());
-            this.extend_from_slice(&tag[..text]);
-            this.push(0);
+            this.extend_from_slice(&size.to_le_bytes()[..4]);
+            named(&mut this, &tag[..text]);
             end
         }
         6 => {
@@ -928,61 +967,45 @@ fn read_by_netcdf_c(
             } else {
                 (1..4).find(|&n| size < 1 << (8 * n)).unwrap_or(4)
             };
-            let mut members = Vec::new();
+            let count = bits & 0xffff;
+            this.extend_from_slice(&count.to_le_bytes()[..2]);
             let mut next = at;
-            for _ in 0..(bits & 0xffff) {
+            for _ in 0..count {
                 let (member, len) = name(next)?;
-                next += len;
-                let offset = read_uint_le(body, next, offset_len).ok()?;
-                next += offset_len;
-                let mut part = member.to_vec();
-                part.push(0);
-                part.extend_from_slice(&offset.to_le_bytes()[..4]);
+                named(&mut this, member);
+                next += len + offset_len;
                 // Version 1 gives each member an array shape of its own, a
                 // rank and four sizes; a rank of 0 is a member of its type.
-                let mut shape = None;
                 if version == 1 {
-                    let rank = *body.get(next)? as usize;
+                    let rank = *body.get(next)?;
                     if rank > 4 {
                         return None;
                     }
-                    let sizes = body.get(next + 12..next + 12 + 4 * rank)?;
-                    shape = (rank > 0).then(|| (rank, sizes.to_vec()));
+                    if rank > 0 {
+                        let sizes = next + 12;
+                        this.push(10);
+                        this.push(rank);
+                        this.extend_from_slice(body.get(sizes..sizes + 4 * usize::from(rank))?);
+                    }
                     next += 28;
                 }
-                let mut member_form = Vec::new();
-                let member_body = body.get(next..)?;
-                next += read_by_netcdf_c(
-                    member_body,
-                    committed,
-                    depth + 1,
-                    Place::Member,
-                    &mut member_form,
-                )?;
-                if let Some((rank, sizes)) = shape {
-                    // As an array member of that shape is written.
-                    let elements = sizes
-                        .chunks(4)
-                        .try_fold(1u64, |n, d| n.checked_mul(read_uint_le(d, 0, 4).ok()?))?;
-                    let total = elements.checked_mul(read_uint_le(member_body, 4, 4).ok()?)?;
-                    part.extend_from_slice(&[10, 0, 0, 0]);
-                    part.extend_from_slice(&u32::try_from(total).ok()?.to_le_bytes());
-                    part.push(rank as u8);
-                    part.extend_from_slice(&sizes);
-                }
-                part.extend_from_slice(&member_form);
-                members.push((member.to_vec(), part));
-            }
-            members.sort();
-            for (_, part) in members {
-                this.extend_from_slice(&part);
+                let member = body.get(next..)?;
+                next += read_by_netcdf_c(member, committed, depth + 1, Place::Member, &mut this)?;
             }
             next
         }
         8 => {
             let base = body.get(at..)?;
             let base_len = read_by_netcdf_c(base, committed, depth + 1, Place::Base, &mut this)?;
+            if class_of(base).ok()? != CLASS_FIXED_POINT {
+                return None;
+            }
             let value = read_uint_le(base, 4, 4).ok()? as usize;
+            let big_endian = base[1] & 0x01 != 0;
+            let signed = base[1] & 0x08 != 0;
+            if !(1..=8).contains(&value) {
+                return None;
+            }
             let count = (bits & 0xffff) as usize;
             let mut names = Vec::new();
             let mut next = at + base_len;
@@ -992,26 +1015,44 @@ fn read_by_netcdf_c(
                 next += len;
             }
             let values = body.get(next..next.checked_add(count.checked_mul(value)?)?)?;
-            let mut members: Vec<(&[u8], &[u8])> =
-                names.into_iter().zip(values.chunks(value.max(1))).collect();
+            // Each value as the number it is, in the native order.
+            let number = |raw: &[u8]| {
+                let mut n = raw.iter().rev().fold(0u64, |n, &b| (n << 8) | u64::from(b));
+                if big_endian {
+                    n = raw.iter().fold(0u64, |n, &b| (n << 8) | u64::from(b));
+                }
+                let shift = 64 - 8 * raw.len() as u32;
+                if signed && shift > 0 {
+                    n = (((n << shift) as i64) >> shift) as u64;
+                }
+                n
+            };
+            let mut members: Vec<(&[u8], u64)> = names
+                .into_iter()
+                .zip(values.chunks(value).map(number))
+                .collect();
             members.sort();
+            this.extend_from_slice(&(count as u16).to_le_bytes());
             for (member, value) in members {
-                this.extend_from_slice(member);
-                this.push(0);
-                this.extend_from_slice(value);
+                named(&mut this, member);
+                this.extend_from_slice(&value.to_le_bytes());
             }
             next + values.len()
         }
         CLASS_VARIABLE_LENGTH => {
+            // Whether a sequence or a string, and a string's padding and
+            // character set.
+            this.push((bits & 0xff) as u8);
             let base = body.get(at..)?;
             at + read_by_netcdf_c(base, committed, depth + 1, Place::Base, &mut this)?
         }
         10 if place == Place::Member => {
-            let rank = *body.get(at)? as usize;
+            let rank = *body.get(at)?;
             let sizes_at = if version < 3 { at + 4 } else { at + 1 };
-            this.push(rank as u8);
-            this.extend_from_slice(body.get(sizes_at..sizes_at + 4 * rank)?);
-            let next = sizes_at + if version < 3 { 8 * rank } else { 4 * rank };
+            let dims = 4 * usize::from(rank);
+            this.push(rank);
+            this.extend_from_slice(body.get(sizes_at..sizes_at + dims)?);
+            let next = sizes_at + if version < 3 { 2 * dims } else { dims };
             let base = body.get(next..)?;
             next + read_by_netcdf_c(base, committed, depth + 1, Place::Base, &mut this)?
         }
@@ -2253,30 +2294,96 @@ mod tests {
         }
 
         // A part that is a committed type is read; the set holds each one in
-        // a form that bytes after it, its version and its padding do not
-        // change, nor the order of its members.
+        // its native form, as netCDF-C compares them (`H5Tequal` on the
+        // native types). Bytes after it, its version and its padding do not
+        // change that.
         let pair = compound(&int());
         let mut stored = pair.clone();
         stored.extend_from_slice(&[0xaa; 4]);
-        let mut padded = b"m\0\0\0\0\0\0\0\0\0\0\0".to_vec();
-        padded.extend_from_slice(&[0; 28]);
-        padded.extend_from_slice(&int());
-        let version_1 = structural(6, 1, 8, &padded);
-        assert_eq!(committed_type(&version_1), committed_type(&pair));
-        let two = |first: &[u8], second: &[u8]| {
+        let form = |body: &[u8]| committed_type(body).expect("read");
+        // A version 1 member of no shape is a member of its type; one with
+        // a shape is an array of that shape.
+        let version_1 = |rank: u8| {
+            let mut tail = b"m\0\0\0\0\0\0\0\0\0\0\0".to_vec();
+            let mut shape = [0u8; 28];
+            shape[0] = rank;
+            shape[12] = 2;
+            tail.extend_from_slice(&shape);
+            tail.extend_from_slice(&int());
+            structural(6, 1, 8, &tail)
+        };
+        let mut array_tail = vec![1, 2, 0, 0, 0];
+        array_tail.extend_from_slice(&int());
+        let array = typed(10, 0, 8, &array_tail);
+        assert_eq!(form(&version_1(0)), form(&pair));
+        assert_eq!(form(&version_1(1)), form(&compound(&array)));
+        assert_ne!(form(&version_1(1)), form(&pair));
+        // Byte order goes, and a precision keeps its native size.
+        let big = structural(CLASS_FIXED_POINT, 0x01, 4, &[0, 0, 32, 0]);
+        let int24 = structural(CLASS_FIXED_POINT, 0, 3, &[0, 0, 24, 0]);
+        let int64 = structural(CLASS_FIXED_POINT, 0, 8, &[0, 0, 64, 0]);
+        let unsigned = structural(CLASS_FIXED_POINT, 0, 4, &[0, 0, 32, 0]);
+        let signed = structural(CLASS_FIXED_POINT, 0x08, 4, &[0, 0, 32, 0]);
+        assert_eq!(form(&compound(&big)), form(&pair));
+        assert_eq!(form(&compound(&int24)), form(&pair));
+        assert_ne!(form(&compound(&int64)), form(&pair));
+        assert_ne!(form(&compound(&signed)), form(&compound(&unsigned)));
+        let float_be = structural(CLASS_FLOATING_POINT, 0x01, 4, &[0; 12]);
+        assert_eq!(form(&compound(&float_be)), form(&compound(&float)));
+        // Member offsets and the compound's size go; the members' order
+        // stays, as the native compound lays them out again in it.
+        let two = |size: u32, first: &[u8], second: &[u8]| {
             let mut tail = first.to_vec();
             tail.extend_from_slice(&int());
             tail.extend_from_slice(second);
             tail.extend_from_slice(&int());
-            typed(6, 2, 8, &tail)
+            typed(6, 2, size, &tail)
         };
+        let ab = form(&two(8, b"a\0\0", b"b\0\x04"));
+        assert_eq!(ab, form(&two(8, b"a\0\x04", b"b\0\0")));
+        assert_eq!(ab, form(&two(12, b"a\0\0", b"b\0\x08")));
+        assert_ne!(ab, form(&two(8, b"b\0\x04", b"a\0\0")));
+        // An enum's members are sorted by name, and its values compared as
+        // numbers.
+        let flags = |base: &[u8], members: &[(&[u8], &[u8])]| {
+            let mut tail = base.to_vec();
+            for (name, _) in members {
+                tail.extend_from_slice(name);
+                tail.push(0);
+            }
+            for (_, value) in members {
+                tail.extend_from_slice(value);
+            }
+            typed(8, members.len() as u32, base[4] as u32, &tail)
+        };
+        let short = structural(CLASS_FIXED_POINT, 0, 2, &[0, 0, 16, 0]);
+        let short_be = structural(CLASS_FIXED_POINT, 0x01, 2, &[0, 0, 16, 0]);
+        let on_off = form(&flags(&short, &[(b"off", &[0, 0]), (b"on", &[1, 0])]));
         assert_eq!(
-            committed_type(&two(b"a\0\0", b"b\0\x04")),
-            committed_type(&two(b"b\0\x04", b"a\0\0"))
+            on_off,
+            form(&flags(&short, &[(b"on", &[1, 0]), (b"off", &[0, 0])]))
+        );
+        assert_eq!(
+            on_off,
+            form(&flags(&short_be, &[(b"off", &[0, 0]), (b"on", &[0, 1])]))
         );
         assert_ne!(
-            committed_type(&two(b"a\0\0", b"b\0\x04")),
-            committed_type(&two(b"a\0\x04", b"b\0\0"))
+            on_off,
+            form(&flags(&short, &[(b"off", &[1, 0]), (b"on", &[0, 0])]))
+        );
+        // An opaque's tag is cut at its NUL, whatever its padding.
+        assert_eq!(
+            form(&compound(&opaque)),
+            form(&compound(&structural(
+                5,
+                16,
+                4,
+                b"tag\0\0\0\0\0\0\0\0\0\0\0\0\0"
+            )))
+        );
+        assert_ne!(
+            form(&compound(&opaque)),
+            form(&compound(&structural(5, 8, 4, b"gat\0\0\0\0\0")))
         );
         let committed: HashSet<Vec<u8>> = [
             committed_type(&stored).unwrap(),

@@ -32,7 +32,16 @@ read, such as a reference, an array or a bit field, so that one does not count.
   * `p` and `m`: `on_p(p, x)` and `on_m(m, x)` of 2, and a dataset on each
     made by h5py whose part equals a type netCDF-C committed: a vlen of
     `pair`, `vp(p)` of 8, and a compound with a `ragged` member, `cr(m)` of
-    3. netCDF-C reads both, so `p` is 8 and `m` is 3.
+    3. netCDF-C reads both, so `p` is 8 and `m` is 3;
+  * `k`, `be` and `ro`: `on_k`, `on_be` and `on_ro` (each `(dim, x)` of 2),
+    and an h5py vlen of 6 on each, whose base differs from a committed type
+    as stored but not, for two of them, as netCDF-C compares types (by their
+    native forms). On `k`, `vk` is a vlen of the packed `{a: i1, b: f4}`,
+    which netCDF4-python commits as `packed` laid out aligned; on `be`, `vbe`
+    is a vlen of `pair` in big-endian order. netCDF-C reads both, so `k` and
+    `be` are 6. On `ro`, `vro` is a vlen of `pair` with its members stored
+    in the order `b`, `a`, which the native compound lays out again in that
+    order, so it is not `pair`: netCDF-C skips it and `ro` is 2.
 
 `netcdf4_unlimited_left_out_unread_list.nc` holds `t`, unlimited with no
 coordinate, with `field(t, x)` of 2 records, and four compounds of 9 records
@@ -76,6 +85,12 @@ PAIR = np.dtype([("a", "f4"), ("b", "i4")])
 # Parts of types the file commits nothing equal to.
 LATLON = np.dtype([("lat", "f8"), ("lon", "f8")])
 LEVEL = h5py.enum_dtype({"lo": 0, "hi": 1}, basetype="i1")
+# A compound netCDF4-python commits aligned, and `pair` stored otherwise.
+PACKED = np.dtype([("a", "i1"), ("b", "<f4")])
+PAIR_BE = np.dtype([("a", ">f4"), ("b", ">i4")])
+PAIR_BA = np.dtype(
+    {"names": ["b", "a"], "formats": ["<i4", "<f4"], "offsets": [4, 0], "itemsize": 8}
+)
 
 
 def field(f: netCDF4.Dataset, name: str, dim: str, records: int) -> None:
@@ -218,7 +233,7 @@ def report(path: Path) -> None:
 
 def main() -> int:
     with netCDF4.Dataset(PATH, "w", format="NETCDF4") as f:
-        for dim in ["t", "u", "w", "o", "r", "n", "q", "s", "p", "m"]:
+        for dim in ["t", "u", "w", "o", "r", "n", "q", "s", "p", "m", "k", "be", "ro"]:
             f.createDimension(dim, None)
         f.createDimension("x", 2)
         f.createDimension("stn", 2)
@@ -257,6 +272,9 @@ def main() -> int:
         field(f, "on_s", "s", 2)
         field(f, "on_p", "p", 2)
         field(f, "on_m", "m", 2)
+        f.createCompoundType(PACKED, "packed")
+        for dim in ["k", "be", "ro"]:
+            field(f, f"on_{dim}", dim, 2)
 
     with h5py.File(PATH, "r+") as h:
         attached(h, "op", h5t.py_create(np.dtype("V4")), 3, "o")
@@ -274,6 +292,8 @@ def main() -> int:
         attached(h, "vp", h5t.py_create(h5py.vlen_dtype(PAIR), logical=True), 8, "p")
         ragged = np.dtype([("v", h5py.vlen_dtype("i4")), ("c", "i4")])
         attached(h, "cr", h5t.py_create(ragged, logical=True), 3, "m")
+        for name, dtype, dim in [("vk", PACKED, "k"), ("vbe", PAIR_BE, "be"), ("vro", PAIR_BA, "ro")]:
+            attached(h, name, h5t.py_create(h5py.vlen_dtype(dtype), logical=True), 6, dim)
     untimed(PATH)
     report(PATH)
 

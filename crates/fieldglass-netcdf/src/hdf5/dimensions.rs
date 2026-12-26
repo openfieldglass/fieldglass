@@ -1407,9 +1407,12 @@ fn left_out_axes_named<S: ByteSource + ?Sized>(
                 list,
             } => {
                 let at = |e: FieldglassError| e.at(FieldglassErrorLocation::variable(name));
+                // Read for this dataset, so a failed read of them names it:
+                // an error has no location for a committed datatype.
                 let committed = match &mut committed {
                     Some(committed) => committed,
-                    None => committed.insert(committed_types(source, probe, children, shared)?),
+                    None => committed
+                        .insert(committed_types(source, probe, children, shared).map_err(at)?),
                 };
                 let read = dataset::declined_dataspace(source, *address, probe, shared, committed);
                 let dataspace = match read {
@@ -1444,7 +1447,8 @@ fn left_out_axes_named<S: ByteSource + ?Sized>(
 /// reads a type of ([`dataset::committed_type`]), for
 /// [`datatype::netcdf_c_reads`]: a part of a user-defined type counts only
 /// when it is one of them. A source that fails a read fails the listing,
-/// named by the datatype; a header that does not read is left out.
+/// and the caller names the dataset they were read for; a header that does
+/// not read is left out.
 fn committed_types<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
@@ -1456,9 +1460,12 @@ fn committed_types<S: ByteSource + ?Sized>(
         if child.kind != group::ChildKind::CommittedDatatype {
             continue;
         }
-        let read = dataset::committed_type(source, child.object_header_address, probe, shared);
-        let at = |e: FieldglassError| e.at(FieldglassErrorLocation::variable(&child.name));
-        committed.extend(read.map_err(at)?);
+        committed.extend(dataset::committed_type(
+            source,
+            child.object_header_address,
+            probe,
+            shared,
+        )?);
     }
     Ok(committed)
 }

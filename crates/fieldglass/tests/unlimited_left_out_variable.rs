@@ -9,8 +9,13 @@
 //! `w` a vlen of 6; on `o` an opaque of 3; on `n` a compound in the nested
 //! group `g` of 4; on `q` the string coordinate `stn(stn, q)` of 5; on `p` a
 //! vlen of the committed compound `pair`, of 8; and on `m` a compound with a
-//! member of the committed vlen `ragged`, of 3. netCDF-C reads `t` as 7, `u`
-//! 5, `w` 6, `o` 3, `n` 4, `q` 5, `p` 8 and `m` 3. On `r` it skips a
+//! member of the committed vlen `ragged`, of 3. On `k`, `be` and `ro` a vlen
+//! of 6 has a base that differs from a committed type as stored: on `k` a
+//! packed compound that netCDF4-python committed aligned, on `be` `pair` in
+//! big-endian order, and on `ro` `pair` with its members stored `b`, `a`.
+//! netCDF-C compares types by their native forms, so the first two are the
+//! committed types and the third is not. netCDF-C reads `t` as 7, `u` 5, `w`
+//! 6, `o` 3, `n` 4, `q` 5, `p` 8, `m` 3, `k` 6, `be` 6 and `ro` 2. On `r` it skips a
 //! reference, an array and a bit field of 9 each, as datasets of no type it
 //! has, so `r` is its field's 2. On `s` it skips five datasets of 6 whose
 //! types have a part of a user-defined type the file commits nothing equal
@@ -104,12 +109,15 @@ fn a_variable_left_out_for_its_type_lengthens_its_unlimited_dimension() {
     let session = Session::open(FILE.to_vec()).expect("the file opens");
     // netCDF-C 4.9.3's lengths, every one.
     let want: Vec<(String, u64)> = [
+        ("be", 6),
+        ("k", 6),
         ("m", 3),
         ("n", 4),
         ("o", 3),
         ("p", 8),
         ("q", 5),
         ("r", 2),
+        ("ro", 2),
         ("s", 2),
         ("stn", 2),
         ("t", 7),
@@ -126,7 +134,7 @@ fn a_variable_left_out_for_its_type_lengthens_its_unlimited_dimension() {
         left_out(&session),
         [
             "arr", "bits", "ce", "cr", "cv", "cvl", "e", "g/cn", "names", "nest", "op", "ref",
-            "stn", "vc", "ve", "vl", "vp"
+            "stn", "vbe", "vc", "ve", "vk", "vl", "vp", "vro"
         ]
     );
 }
@@ -145,6 +153,9 @@ fn a_field_reads_past_its_records_to_the_left_out_variables_length() {
         ("on_s", 2),
         ("on_p", 8),
         ("on_m", 3),
+        ("on_k", 6),
+        ("on_be", 6),
+        ("on_ro", 2),
     ] {
         assert_eq!(shape_of(&source, name), [records, 2], "{name}");
     }

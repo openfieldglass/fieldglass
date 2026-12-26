@@ -2872,6 +2872,9 @@ leaves out for their type. The dimensions and what is on them:
 | `s` | `on_s` 2 | vlen of a compound `vc`, compound with a compound member `nest`, compound with an enum member `ce`, compound with a vlen member `cvl` and vlen of an enum `ve`, 6 each (made by h5py, no part committed) | 2 |
 | `p` | `on_p` 2 | vlen of the committed compound `pair`, `vp` 8 (made by h5py) | 8 |
 | `m` | `on_m` 2 | compound with a member of the committed vlen `ragged`, `cr` 3 (made by h5py) | 3 |
+| `k` | `on_k` 2 | vlen `vk` 6 of the packed `{a: i1, b: f4}`, which netCDF4-python committed aligned as `packed` (made by h5py) | 6 |
+| `be` | `on_be` 2 | vlen `vbe` 6 of `pair` in big-endian order (made by h5py) | 6 |
+| `ro` | `on_ro` 2 | vlen `vro` 6 of `pair` with its members stored `b`, `a` (made by h5py) | 2 |
 
 The last column is what netCDF4-python reads of each dimension's length
 (`nc4_find_dim_len`, which counts every variable netCDF-C reads). netCDF-C
@@ -2884,16 +2887,28 @@ enum, vlen) and skipped (reference, array, bit field, a vlen of references,
 a compound with a reference member). A dataset of the time class makes
 netCDF-C refuse the whole file ("HDF error").
 
-The parts of a type are the subject of the `s`, `p` and `m` rows. netCDF-C
+The parts of a type are the subject of the rows from `s` on. netCDF-C
 (`libhdf5/hdf5open.c`, `read_type`) resolves a compound member, a vlen base
 or an array base through `get_netcdf_type`, which takes a number or a
 string, or a type it has already read: in practice a committed datatype,
-matched with `H5Tequal`. A part of a user-defined type that equals no
-committed datatype fails, and netCDF-C skips the dataset, so the five on `s`
-do not count, while `vp` and `cr`, whose parts equal `pair` and `ragged`,
-do. Fieldglass does the same, comparing the types as `H5Tequal` does, not
-byte for byte: libhdf5 wrote `pair` in datatype message version 3, and
-h5py's copy of it inside `vp` in version 1. netCDF4-python cannot itself
+found by `nc4_rec_find_hdf_type` (`libhdf5/hdf5internal.c`) with `H5Tequal`
+on the native types of both (`H5Tget_native_type`). A part of a
+user-defined type that equals no committed datatype fails, and netCDF-C
+skips the dataset, so the five on `s` do not count, while `vp` and `cr`,
+whose parts equal `pair` and `ragged`, do. The native type keeps a
+compound's member names, their order and their types' native forms, and
+drops byte order, member offsets and the compound's size. So `vk`, whose
+base is packed where the committed `packed` is aligned, and `vbe`, whose
+base is big-endian, count, and `vro`, whose members are in another order,
+does not. Fieldglass compares the same native forms
+(`datatype::committed_type`). The stored forms differ beyond that, too:
+libhdf5 wrote `pair` in datatype message version 3, and h5py's copy of it
+inside `vp` in version 1. Every number in the last column is netCDF-C
+4.9.3's, through netCDF4-python, on this file; the `k`, `be` and `ro` cases
+follow probes a reviewer made with h5py (a packed and an aligned compound
+each way, each byte order against the other, an 8-byte against a 4-byte
+member, a 12-byte compound, and the reordered members), which netCDF-C
+read the same way. netCDF4-python cannot itself
 write a vlen of a compound ("unsupported datatype specified for VLEN"), so
 `vp` stands in for one written through netCDF-C's C API. One rule is not
 followed: netCDF-C reads a file's committed datatypes in order, so one
