@@ -1091,7 +1091,7 @@ mod tests {
         matches!(
             got,
             Err(FieldglassError::Array(
-                fieldglass_core::array::ArrayError::ListingMayBeTooLarge { what: w, limit: l }
+                fieldglass_core::array::ArrayError::ListingMayBeTooLarge { what: w, limit: l, .. }
             )) if *w == what && *l == limit as u64
         )
     }

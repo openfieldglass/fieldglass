@@ -95,7 +95,7 @@ fn a_slice_of_a_2_9_gb_variable_is_refused() {
     assert!(
         message.contains("asks for 146800704 values at once")
             && message.contains("more than the 67108864 one field may hold")
-            && message.contains("The file itself is fine"),
+            && message.contains("The file may be fine, or it may be damaged."),
         "{message}"
     );
 }
@@ -182,13 +182,35 @@ fn a_line_through_a_hostile_fixed_array_is_refused_not_allocated() {
         )
         .expect_err("the index is refused");
     assert!(refused_hostile_count(&refused.message()), "{refused}");
+    // Damage the reader can show, so `decode` (#2508).
+    assert_eq!(refused.code(), "decode", "{refused:?}");
 }
 
-/// The refusal a 2^34-entry Fixed Array meets: the chunk-grid cap, or on a
-/// 32-bit target, earlier, the entry count itself, which does not fit its
-/// address space. Either is an error rather than an allocation.
+/// A slice of the same damaged file asks for 2^34 values, the extent its
+/// patched dataspace states, and meets the one-field cap before the index.
+/// The file is damaged, so the refusal must not call it fine (#2508).
+#[cfg(feature = "netcdf")]
+#[test]
+fn a_slice_of_a_damaged_extent_does_not_call_the_file_fine() {
+    let refused = refusal(HUGE_FIXED_ARRAY);
+    assert_eq!(refused.code(), "unsupported", "{refused:?}");
+    let message = refused.message();
+    assert!(
+        message.starts_with(
+            "this read asks for 17179869184 values at once, more than the 67108864 one \
+             field may hold. The file may be fine, or it may be damaged."
+        ),
+        "{message}"
+    );
+}
+
+/// The refusal a 2^34-entry Fixed Array meets in a 2,188-byte file: its
+/// 128 GiB of entries run past the end of the file, which is damage, checked
+/// before the chunk grid meets the cap (#2508). On a 32-bit target the entry
+/// count itself comes first, as it does not fit the address space. Either is
+/// an error rather than an allocation.
 fn refused_hostile_count(message: &str) -> bool {
-    message.contains("chunk grid has 17179869184 chunks")
+    message.contains("Fixed Array data block runs past end of file")
         || (cfg!(target_pointer_width = "32")
             && message.contains("17179869184 does not fit this target's address space"))
 }
@@ -236,7 +258,8 @@ fn a_variable_in_chunks_too_large_to_decode_is_unsupported() {
             assert_eq!(refused.code(), "unsupported", "{name}: {refused:?}");
             let message = refused.message();
             assert!(
-                message.contains(says) && message.contains("The file itself is fine"),
+                message.contains(says)
+                    && message.contains("The file may be fine, or it may be damaged."),
                 "{name}: {message}"
             );
         }
@@ -275,7 +298,7 @@ fn a_zstd_window_too_large_to_keep_is_unsupported() {
         assert!(
             message.contains("zstd chunks ask to keep 64.0 MiB of history")
                 && message.contains("more than the 8.0 MiB")
-                && message.contains("The file itself is fine"),
+                && message.contains("The file may be fine, or it may be damaged."),
             "{message}"
         );
     }

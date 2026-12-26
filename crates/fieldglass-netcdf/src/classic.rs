@@ -605,8 +605,13 @@ const NC_DIMENSION: u32 = 0x0A;
 const NC_VARIABLE: u32 = 0x0B;
 const NC_ATTRIBUTE: u32 = 0x0C;
 
-/// Hard cap on a variable's dimensionality. Real NetCDF variables top out
-/// at a few dozen dims; anything beyond this is treated as corrupt.
+/// Hard cap on a variable's dimensionality, past which the header is treated
+/// as corrupt.
+///
+/// The format sets no maximum, but netCDF-C refuses a variable of more than
+/// `NC_MAX_VAR_DIMS` (1,024) dimensions when it reads a header
+/// (`v1h_get_NC_var`, `NC_EMAXDIMS`), so no header the reference library
+/// reads reaches this cap (#2508).
 pub(crate) const MAX_VAR_DIMS: u64 = 4096;
 
 #[cfg(test)]
@@ -628,9 +633,13 @@ pub(crate) const MAX_VAR_DIMS: u64 = 4096;
 pub(crate) const MAX_VAR_ELEMENTS: usize = fieldglass_core::MAX_VARIABLE_ELEMENTS;
 
 /// Hard cap on the byte length of a single `name` field (variable, dimension,
-/// or attribute). NetCDF identifiers are short; a header claiming a multi-megabyte
-/// name is corrupt. Bounding to a constant — rather than the whole file size —
+/// or attribute). Bounding to a constant, rather than the whole file size,
 /// keeps a small but malicious header from forcing a large allocation per name.
+///
+/// The format sets no maximum and libnetcdf reads a name this long, so a
+/// name past the cap is a limit of this reader, which says the file may be
+/// fine or damaged ([`ArrayError::ListingMayBeTooLarge`], #2508). A name
+/// longer than the file is damage.
 pub(crate) const MAX_NAME_LEN: u64 = 1 << 20; // 1 MiB
 
 /// The most bytes a classic header may span: its dimensions, attributes and
@@ -1953,10 +1962,13 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
             .checked_add(n as u64)
             .is_none_or(|end| end > MAX_HEADER_BYTES)
         {
-            return Err(FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
-                what: "bytes of classic NetCDF header",
-                limit: MAX_HEADER_BYTES,
-            }));
+            return Err(FieldglassError::Array(
+                ArrayError::listing_may_be_too_large(
+                    "bytes of classic NetCDF header",
+                    MAX_HEADER_BYTES,
+                    None,
+                ),
+            ));
         }
         self.cursor.take(n)
     }
@@ -2011,13 +2023,23 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
     /// Read a `name` field: NON_NEG length, then UTF-8 bytes, then padding.
     fn read_name(&mut self) -> Result<String, FieldglassError> {
         let n = self.read_nonneg()?;
-        // Hard cap to keep a corrupt header from triggering huge allocations.
-        // Bound by a constant *and* the file size: a name can't be longer than
-        // the bytes that hold it, and legitimate names are far below 1 MiB.
-        if n > MAX_NAME_LEN || n > self.size {
+        // Bound by the file size and a constant. A name can't be longer than
+        // the bytes that hold it, so one past the file is damage; one past
+        // the constant may be a valid long name, so it is a limit (#2508).
+        if n > self.size {
             return Err(FieldglassError::Parse(format!(
-                "name length {n} exceeds the {MAX_NAME_LEN}-byte cap or the file size"
+                "name length {n} runs past the end of the file, {}",
+                counted(self.size, "byte")
             )));
+        }
+        if n > MAX_NAME_LEN {
+            return Err(FieldglassError::Array(
+                ArrayError::listing_may_be_too_large(
+                    "bytes in one classic NetCDF name",
+                    MAX_NAME_LEN,
+                    Some(n),
+                ),
+            ));
         }
         let raw = self.read_bytes_padded(checked_usize(n, "NetCDF name length")?)?;
         Ok(String::from_utf8_lossy(raw).into_owned())

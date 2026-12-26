@@ -167,6 +167,13 @@ fn a_hostile_deflate_chunk_is_refused_unread() {
             f8_chunk_too_large().to_string(),
             "{region:?}"
         );
+        // The chunk can't hold what its dimensions state, so the refusal
+        // must not call the file fine: it says it may be either (#2508).
+        assert!(
+            err.to_string()
+                .ends_with("one chunk may decode to. The file may be fine, or it may be damaged."),
+            "{err}"
+        );
         untouched(&source, stored_chunk(name));
     }
 }

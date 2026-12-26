@@ -339,3 +339,121 @@ fn a_deep_tree_of_shared_nodes_reads_each_node_once() {
         assert_eq!(count, 1, "the node at {node} is read once");
     }
 }
+
+/// A chunk node at `level` naming `children` in order, each keyed at origin
+/// 0, padded to [`NODE_BYTES`].
+fn node_of(level: u8, children: &[usize]) -> Vec<u8> {
+    let entries = u16::try_from(children.len()).expect("at most 64 children");
+    let mut node = chunk_node(level, entries, 0);
+    for (i, &child) in children.iter().enumerate() {
+        set_u64(&mut node, NODE_HEADER + i * ENTRY + 24, child as u64);
+    }
+    node
+}
+
+/// Append nodes above `below`, each naming up to 64 of the level under it,
+/// until one node is left, and point the layout message at it. `level` is
+/// the level of the nodes in `below`.
+fn build_above(bytes: &mut Vec<u8>, mut below: Vec<usize>, mut level: u8) {
+    while below.len() > 1 {
+        level += 1;
+        below = below
+            .chunks(64)
+            .map(|children| {
+                let at = bytes.len();
+                bytes.extend_from_slice(&node_of(level, children));
+                at
+            })
+            .collect();
+    }
+    repoint_root(bytes, below[0]);
+}
+
+/// The cap on node names, as the refusal names it (#2508).
+const PAST_VISITS: &str = "this file has more than 1048576 nodes named in one HDF5 chunk \
+                           B-tree, which is more than this reader holds at once. The file \
+                           may be fine, or it may be damaged.";
+
+/// The cap on chunks collected, as the refusal names it (#2508).
+const PAST_CHUNKS: &str = "this file has more than 1048576 chunks in one HDF5 chunk B-tree, \
+                           which is more than this reader holds at once. The file may be \
+                           fine, or it may be damaged.";
+
+/// [`DUPLICATED`] with 16,128 level-1 nodes over its leaf, each naming it
+/// 64 times but the last, which names it `last` times, under 252, 4 and 1
+/// nodes above. The walk names each node once per entry naming it, and the
+/// root once: 1 + 4 + 252 + 16,128 + 16,127 x 64 + `last` names, so 63 is
+/// exactly the 1,048,576 the walk makes and 64 is one more.
+fn named(last: u16) -> Vec<u8> {
+    let mut bytes = duplicated();
+    let level_one: Vec<usize> = (0..16_128)
+        .map(|i| {
+            let at = bytes.len();
+            let entries = if i == 16_127 { last } else { 64 };
+            bytes.extend_from_slice(&chunk_node(1, entries, LEAF));
+            at
+        })
+        .collect();
+    build_above(&mut bytes, level_one, 1);
+    bytes
+}
+
+#[test]
+fn a_tree_past_the_visit_cap_is_a_limit_not_damage() {
+    // No cycle, and every level as its parent expects, so nothing in the
+    // tree is damage the walk can see. The leaf is read once, but each name
+    // of it counts, and 1,048,577 names are one past the 1,048,576 the walk
+    // makes. That used to be the parse error "chunk B-tree too large or
+    // cyclic". A cycle can't by itself drive the walk to the cap: each node
+    // is read once, and a revisit at the wrong level is refused as damage
+    // (the tests above). So what is left is a limit of this reader, and the
+    // file may be fine or damaged (#2508).
+    let bytes = named(64);
+    let source = Recording::new(bytes.as_slice());
+    let err = decode_v(&bytes, &source).expect_err("past the visit cap");
+    assert!(err.starts_with(PAST_VISITS), "{err}");
+    // Exactly at the cap, the walk ends and the leaf's records decode.
+    let bytes = named(63);
+    let source = Recording::new(bytes.as_slice());
+    assert_eq!(decode_v(&bytes, &source), Ok(vec![Some(7.0)]));
+}
+
+/// [`DUPLICATED`] with 16,384 distinct leaves of 64 records each, 1,048,576
+/// chunks, and `extra` more in one more leaf.
+fn leaves(extra: u16) -> Vec<u8> {
+    let mut bytes = duplicated();
+    let mut at: Vec<usize> = (0..16_384)
+        .map(|_| {
+            let at = bytes.len();
+            bytes.extend_from_slice(&chunk_node(0, 64, 0));
+            at
+        })
+        .collect();
+    if extra > 0 {
+        at.push(bytes.len());
+        bytes.extend_from_slice(&chunk_node(0, extra, 0));
+    }
+    build_above(&mut bytes, at, 0);
+    bytes
+}
+
+#[test]
+fn a_tree_past_the_chunk_cap_is_a_limit_not_damage() {
+    // 1,048,577 chunks, one past the 1,048,576 the walk collects. h5py 3.16.0
+    // (libhdf5 2.0.0) writes and reads back a dataset of 1,048,577 one-element
+    // chunks under a version-1 B-tree, so a valid file passes this cap: it is
+    // a limit of this reader, and a damaged count reads the same, so the file
+    // may be fine or damaged (#2508). It was the parse error "chunk B-tree has
+    // too many chunks".
+    let bytes = leaves(1);
+    let source = Recording::new(bytes.as_slice());
+    let err = decode_v(&bytes, &source).expect_err("past the chunk cap");
+    assert!(err.starts_with(PAST_CHUNKS), "{err}");
+    // Exactly at the cap, the walk collects them all and the read goes on
+    // past it, whatever it then makes of these records.
+    let bytes = leaves(0);
+    let source = Recording::new(bytes.as_slice());
+    if let Err(err) = decode_v(&bytes, &source) {
+        assert!(!err.starts_with(PAST_CHUNKS), "{err}");
+    }
+}

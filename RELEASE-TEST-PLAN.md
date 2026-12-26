@@ -1429,6 +1429,10 @@ global tripolar grid, its rows stored south to north).
       `deflate_f8_bomb`. The refusal says the chunks decode to more than one
       chunk may, and names `variable "deflate_f8_bomb"`. Failure looks like a
       refusal that names no variable.
+- [ ] **The refusal doesn't call the file fine (#2508).** The same refusal
+      ends "The file may be fine, or it may be damaged." The chunk's size is
+      one the file states, and this one is damaged: its 17 bytes can't hold
+      what it states. Failure looks like "The file itself is fine."
 
 ## 25. A list of strings is shown one string at a time (#1733)
 

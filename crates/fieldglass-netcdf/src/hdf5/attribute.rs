@@ -2402,7 +2402,7 @@ mod tests {
         assert!(
             matches!(
                 &err,
-                FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit })
+                FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit, .. })
                     if *what == "attributes in one HDF5 object" && *limit == 1 << 20
             ),
             "{err:?}"
@@ -3028,10 +3028,11 @@ mod tests {
         let kept = got.attributes.iter().find(|a| a.name == last).unwrap();
         assert_eq!(kept.value, "\u{1}", "its first element");
         assert!(!kept.is_string_array(), "text, not CDL");
-        let cap = FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
-            what: TEXT_BYTES,
-            limit: super::super::source::MAX_METADATA_BYTES,
-        });
+        let cap = FieldglassError::Array(ArrayError::listing_may_be_too_large(
+            TEXT_BYTES,
+            super::super::source::MAX_METADATA_BYTES,
+            None,
+        ));
         assert_eq!(
             got.unread.as_ref().expect("the cut is named").reason(),
             format!("attribute \"{last}\" read as the first element only: {cap}")
@@ -3236,10 +3237,9 @@ mod tests {
                 names: (0..10).map(|i| format!("n{i}")).collect(),
                 unnamed: 0,
                 partial: false,
-                refusal: Refusal::Cap(FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
-                    what: TEXT_BYTES,
-                    limit: 1,
-                })),
+                refusal: Refusal::Cap(FieldglassError::Array(
+                    ArrayError::listing_may_be_too_large(TEXT_BYTES, 1, None),
+                )),
             }],
         };
         let reason = unread.reason();
@@ -3557,10 +3557,9 @@ mod tests {
     #[test]
     fn unnamed_attributes_are_counted() {
         let cap = || {
-            Refusal::Cap(FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
-                what: TEXT_BYTES,
-                limit: 1,
-            }))
+            Refusal::Cap(FieldglassError::Array(
+                ArrayError::listing_may_be_too_large(TEXT_BYTES, 1, None),
+            ))
         };
         let refusal = cap().to_string();
         let mut unread = Unread { cuts: Vec::new() };
@@ -3580,10 +3579,9 @@ mod tests {
     #[test]
     fn a_note_ends_in_one_period_whatever_the_order() {
         let cap = || {
-            Refusal::Cap(FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
-                what: TEXT_BYTES,
-                limit: 1,
-            }))
+            Refusal::Cap(FieldglassError::Array(
+                ArrayError::listing_may_be_too_large(TEXT_BYTES, 1, None),
+            ))
         };
         let damaged = || Refusal::Damaged(FieldglassError::Parse("bad".into()));
         for (first, second) in [(cap(), damaged()), (damaged(), cap())] {
@@ -3629,10 +3627,11 @@ mod tests {
         let names: Vec<&str> = got.attributes.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["first"]);
         let too_large = |what| {
-            FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
+            FieldglassError::Array(ArrayError::listing_may_be_too_large(
                 what,
-                limit: super::super::source::MAX_METADATA_BYTES,
-            })
+                super::super::source::MAX_METADATA_BYTES,
+                None,
+            ))
             .to_string()
         };
         let object = too_large("bytes in one HDF5 global-heap object");

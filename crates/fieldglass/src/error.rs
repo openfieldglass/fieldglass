@@ -79,19 +79,21 @@ pub enum Error {
     },
     /// The operation is defined but this message's family does not support it —
     /// a grid with no geometry asked to warp, a spectral field asked to probe —
-    /// or the file is valid and the read is too large to make at once: a whole
-    /// NetCDF variable past the reader's memory budget, a slice, a region or
-    /// a Zarr chunk of more values than one field may hold, or a compressed
-    /// NetCDF-4 chunk that holds more values than one field may, or is stored
-    /// as or decodes to more than one chunk may; or an HDF5 file that lists
-    /// more than one listing holds: more objects, more links in one group, or
-    /// more bytes of path-qualified names; or a classic NetCDF header longer
-    /// than one header may be; or an HDF5 file whose objects share a dense
-    /// attribute or link store or a local heap, which libhdf5 reads and this
-    /// reader refuses; or a zstd chunk whose frame states a larger window than
-    /// a chunk of its size may keep; or a slice across, or a line holding, an
-    /// axis of length 0, or a field with no cells, which has nothing to draw
-    /// (#1425).
+    /// or the read is too large to make at once, at a size the file states
+    /// (#2508): a whole NetCDF variable past the reader's memory budget, a
+    /// slice, a region or a Zarr chunk of more values than one field may
+    /// hold, or a compressed NetCDF-4 chunk that holds more values than one
+    /// field may, or is stored as or decodes to more than one chunk may; or a
+    /// zstd chunk whose frame states a larger window than a chunk of its size
+    /// may keep. It is also an HDF5 file that
+    /// lists more than one listing holds: more objects, more links in one
+    /// group, or more bytes of path-qualified names; or a classic NetCDF
+    /// header, an HDF5 structure, a TIFF block list or a ZIP entry past a size
+    /// this reader holds, which a damaged file can state too; or an HDF5 file
+    /// whose objects share a dense attribute or link store or a local heap,
+    /// which libhdf5 reads and this reader refuses; or a slice across, or a
+    /// line holding, an axis of length 0, or a field with no cells, which has
+    /// nothing to draw (#1425).
     ///
     /// It is also a section the file stores validly in a way this build does
     /// not read: a packing template, a compression filter, a datatype or a
@@ -1028,17 +1030,19 @@ impl From<FieldglassError> for Error {
         // call for opposite responses. Keys a store's source was never given
         // keep theirs too, as data (#1171). A variable past the whole-variable
         // budget, a read past the one-field cap, or a chunk decoding to or
-        // stored as more than one chunk may decode to, is a valid file asked
-        // for too much at once, not a corrupt one, so it is `Unsupported`
-        // rather than `Decode` (#847, #942, #970, #997). So is a file listing
+        // stored as more than one chunk may decode to, is a read too large to
+        // make at once, which a valid file can ask for, so it is `Unsupported`
+        // rather than `Decode` (#847, #942, #970, #997). The size is one the
+        // file states, so its message says the file may be damaged as well
+        // (#2508). A zstd frame stating a window larger than its chunk's
+        // decoder keeps is `Unsupported` too (#989), and so is a file listing
         // more objects or longer names than one listing holds (#921), or past
         // a limit on a size the file states, which may or may not be damage
         // (#2472), or sharing a dense store or a local heap that libhdf5 reads
-        // (#987), and a zstd frame stating a
-        // window larger than its chunk's decoder keeps (#989). A section the
-        // reader does not read is `Unsupported` too: the file is valid and
-        // this build does not decode it, which `Decode` (a damaged file) would
-        // misreport (#1061). Everything else is still the long tail.
+        // (#987). A section the reader does not read is `Unsupported` too:
+        // the file is valid and this build does not decode it, which `Decode`
+        // (a damaged file) would misreport (#1061). Everything else is still
+        // the long tail.
         match kind {
             FieldglassError::ShortRead { at, got, wanted } => Self::ShortRead {
                 at,

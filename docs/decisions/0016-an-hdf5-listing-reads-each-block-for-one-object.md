@@ -173,6 +173,23 @@ Measured with libhdf5 2.0.0 (h5py 3.16.0), the builder being
    attribute text and read budgets above, the shared-message budgets, and
    every cap in decisions 5 and 7.
 
+   The read path follows the same line (#2508). Its caps are all met at a
+   size the file states: a variable's or a region's values, a chunk's
+   decoded or stored size, a zstd frame's window, and the chunk B-tree's
+   nodes named and chunks or an array index's chunk grid. So
+   `VariableTooLarge`, `FieldTooLarge`, `ChunkTooLarge`,
+   `StoredChunkTooLarge` and `WindowTooLarge` say the file may be fine or
+   damaged, and the chunk index caps, which were parse errors, are
+   `ListingMayBeTooLarge`. Each index first runs the checks that can show
+   damage: a Fixed Array's entry count must match its grid, its entries
+   lie in the file and its data block begin as one, an implicit index's
+   chunks lie in the file, and an extensible array's grid fit the elements
+   its header allows and its index block be sound. Only then is
+   the grid held to the cap, and the refusal names the count the file
+   states. A cycle in a chunk B-tree cannot by itself drive the walk to the
+   visit cap: each node is read once, and a revisit at the wrong level is
+   refused as damage.
+
 5. **One metadata structure is read in at most 16 MiB** (#997). Claims stop a
    block being read twice; they do not bound one read. An object header's
    chunks, a fractal-heap object and a global-heap object are each read whole
