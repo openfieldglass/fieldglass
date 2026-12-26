@@ -7445,8 +7445,9 @@ fn grib1_fingerprint_with(
 /// A message's level as its codes state it, for [`message_level_mismatch`]
 /// to compare, or `None` when the message states no level to compare: a
 /// GRIB2 product template the reader does not parse, a first surface coded
-/// missing (255), or a surface that takes a value whose value is coded
-/// missing.
+/// missing (255), or a first surface that takes a value whose value is coded
+/// missing. A GRIB2 second surface whose value is coded missing leaves the
+/// first to compare (#2500): see [`Second`].
 ///
 /// A value is compared only where it is the level. A surface that names a
 /// place ("Ground or water surface", or GRIB1's level types that take no
@@ -7454,14 +7455,63 @@ fn grib1_fingerprint_with(
 /// `scaled_value × 10^-scale_factor`, reduced to the fewest digits, so 3 with
 /// scale factor 1 and 30 with scale factor 2 are one height.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
-#[derive(PartialEq)]
 enum LevelCodes {
     /// The level type, and PDS octets 11-12 when the type takes a value.
     #[cfg(feature = "grib1")]
     Grib1(u8, Option<[u8; 2]>),
     /// The first surface, and a layer's second.
     #[cfg(feature = "grib2")]
-    Grib2(Surface, Option<Surface>),
+    Grib2(Surface, Second),
+}
+
+/// A GRIB2 message's second fixed surface as [`LevelCodes`] compares it.
+#[cfg(feature = "grib2")]
+#[derive(Clone, Copy)]
+enum Second {
+    /// A layer's second surface, or `None` for a single level: a second
+    /// surface coded missing (255), or a template that states none.
+    Stated(Option<Surface>),
+    /// The type of a second surface that takes a value and whose scale
+    /// factor or scaled value is coded missing (all ones). The layer's
+    /// bottom is unknown, so its value is not compared, and the first
+    /// surface still is (#2500).
+    ///
+    /// It matches a single level (no second surface, or one coded missing),
+    /// because a type with its value coded missing may mean the producer
+    /// wrote no bottom at all. It matches an unknown second surface of its
+    /// type, and a known one of its type at any value. It does not match a
+    /// second surface of another type: when both types are known they are
+    /// compared, as eccodes 2.34.1 names such a layer by its types
+    /// (`typeOfLevel=isobaricLayer` for type 100 beside `isobaricInhPa` for
+    /// a single level). So the note stays quiet only when the first surfaces
+    /// and the known types agree.
+    ///
+    /// eccodes' `level` key reads the first surface alone, and the label
+    /// leaves the unknown bottom out, unless the two first surfaces read
+    /// alike, when [`message_level_mismatch`] names it.
+    Unknown(u8),
+}
+
+#[cfg(feature = "grib2")]
+impl Second {
+    /// The surface a label words: none when it is unknown.
+    fn surface(self) -> Option<Surface> {
+        match self {
+            Self::Stated(surface) => surface,
+            Self::Unknown(_) => None,
+        }
+    }
+
+    /// Whether two second surfaces may be one, as [`Second::Unknown`] says.
+    fn matches(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Stated(a), Self::Stated(b)) => a == b,
+            (Self::Unknown(a), Self::Unknown(b)) => a == b,
+            (Self::Unknown(_), Self::Stated(None)) | (Self::Stated(None), Self::Unknown(_)) => true,
+            (Self::Unknown(a), Self::Stated(Some((b, _))))
+            | (Self::Stated(Some((b, _))), Self::Unknown(a)) => a == b,
+        }
+    }
 }
 
 /// A GRIB2 surface's type, and its value as `(digits, scale)` reduced, or
@@ -7471,6 +7521,25 @@ type Surface = (u8, Option<(i64, i32)>);
 
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 impl LevelCodes {
+    /// Whether the two codes state one level: every code equal, except a
+    /// GRIB2 second surface that either states as [`Second::Unknown`], whose
+    /// value is not compared.
+    fn same_level(&self, other: &Self) -> bool {
+        match (self, other) {
+            #[cfg(feature = "grib1")]
+            (Self::Grib1(kind, octets), Self::Grib1(other_kind, other_octets)) => {
+                kind == other_kind && octets == other_octets
+            }
+            #[cfg(feature = "grib2")]
+            (Self::Grib2(first, second), Self::Grib2(other_first, other_second)) => {
+                first == other_first && second.matches(*other_second)
+            }
+            // A file holds one edition, so its messages' codes are one kind.
+            #[cfg(all(feature = "grib1", feature = "grib2"))]
+            _ => false,
+        }
+    }
+
     /// The level type's code: a GRIB2 layer's first surface's.
     fn first_kind(&self) -> u8 {
         match self {
@@ -7544,8 +7613,9 @@ impl LevelCodes {
             } => {
                 let first = surface_codes(first_surface.as_ref()?)??;
                 let second = match second_surface {
-                    Some(second) => surface_codes(second)?,
-                    None => None,
+                    Some(second) => surface_codes(second)
+                        .map_or(Second::Unknown(second.surface_type), Second::Stated),
+                    None => Second::Stated(None),
                 };
                 Some(Self::Grib2(first, second))
             }
@@ -7557,7 +7627,8 @@ impl LevelCodes {
 
 /// One GRIB2 surface's codes as [`LevelCodes`] compares them: `Some(None)`
 /// for a surface coded missing (255), and `None` for a surface that takes a
-/// value whose value is coded missing, which leaves nothing to compare.
+/// value whose value is coded missing, which leaves nothing to compare on
+/// that surface.
 #[cfg(feature = "grib2")]
 fn surface_codes(s: &crate::api::SurfaceCodes) -> Option<Option<Surface>> {
     if s.surface_type == 255 {
@@ -7725,7 +7796,8 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
             // A layer between two surfaces of one type that reads as one
             // range, as wgrib2 writes it: `90–0 hPa above ground`,
             // `0–0.1 m below ground`.
-            if let ((kind, Some((top, ts))), Some((other, Some((bottom, bs))))) = (*first, *second)
+            if let ((kind, Some((top, ts))), Some((other, Some((bottom, bs))))) =
+                (*first, second.surface())
                 && kind == other
                 && let Some((shift, unit)) = grib2_range_unit(kind)
             {
@@ -7739,8 +7811,8 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
                 );
             }
             let first = surface_label(*first);
-            match second {
-                Some(second) => format!("{first} to {}", surface_label(*second)),
+            match second.surface() {
+                Some(second) => format!("{first} to {}", surface_label(second)),
                 None => first,
             }
         }
@@ -8121,12 +8193,51 @@ fn grib2_range_unit(kind: u8) -> Option<(i32, &'static str)> {
 /// differs. Where the two types share a name too, as NCEP's isobaric level
 /// in pascals (126) shares 100's, each also gives its level type's code:
 /// `500 hPa, isobaric level (type 100)` beside `500 hPa, isobaric level
-/// (type 126)`.
+/// (type 126)`. Two GRIB2 levels whose first surfaces read alike differ in
+/// their second, so a second surface whose value is coded missing
+/// ([`Second::Unknown`]) is named by its type rather than left out: `500 hPa
+/// to isobaric surface, value missing` beside `500 hPa to 10 m above
+/// ground`.
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn message_level_mismatch(u: &MessageInfo, v: &MessageInfo) -> Option<[String; 2]> {
     let (cu, cv) = (LevelCodes::of(u)?, LevelCodes::of(v)?);
-    if cu == cv {
+    if cu.same_level(&cv) {
         return None;
+    }
+    // Two levels whose first surfaces read alike differ in their second, so
+    // an unknown one is named rather than left out, which would read as a
+    // single level (#2500): `500 hPa to isobaric surface, value missing`
+    // beside `500 hPa to 10 m above ground`. No two names in Code Table 4.5
+    // are alike, so two unknown bottoms of two types read apart too.
+    #[cfg(feature = "grib2")]
+    {
+        let grib2 = |codes: &LevelCodes| match codes {
+            LevelCodes::Grib2(first, second) => Some((*first, *second)),
+            #[cfg(feature = "grib1")]
+            LevelCodes::Grib1(..) => None,
+        };
+        if let (Some((first_u, second_u)), Some((first_v, second_v))) = (grib2(&cu), grib2(&cv))
+            && (matches!(second_u, Second::Unknown(_)) || matches!(second_v, Second::Unknown(_)))
+            && surface_label(first_u) == surface_label(first_v)
+        {
+            let word = |codes: &LevelCodes, info: &MessageInfo| match grib2(codes) {
+                Some((first, Second::Unknown(kind))) => {
+                    let name = surface_label((kind, None));
+                    // `Isobaric surface (hPa)` is `isobaric surface`.
+                    let name = match name.rsplit_once(" (") {
+                        Some((name, unit)) if unit.ends_with(')') => name.to_string(),
+                        _ => name,
+                    };
+                    format!(
+                        "{} to {}, value missing",
+                        surface_label(first),
+                        lowercase_first(&name)
+                    )
+                }
+                _ => level_label(info, codes),
+            };
+            return Some([word(&cu, u), word(&cv, v)]);
+        }
     }
     let labels = [level_label(u, &cu), level_label(v, &cv)];
     if labels[0] != labels[1] {
