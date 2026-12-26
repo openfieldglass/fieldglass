@@ -2549,6 +2549,13 @@ against `ncdump`. What no test judges is how the editor shows it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2514, a vector pair's levels compared when a GRIB1 layer has one bound
+  coded missing.** No sample in this plan has such a layer.
+  `a_grib1_layer_with_one_bound_coded_missing_compares_the_other`
+  (`crates/fieldglass/tests/vector_mismatch.rs`) rewrites a committed GRIB1
+  message's level in memory for types 101, 108, 120 and 141, and checks the
+  note and the message panel's level.
+
 - **#2526, an HDF5 object that is no group, dataset or named datatype.** No
   sample in this plan has such a header, as no writer makes one.
   `crates/fieldglass-netcdf/tests/hdf5_object_kind.rs` patches four

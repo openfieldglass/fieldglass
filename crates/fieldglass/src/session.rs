@@ -7445,9 +7445,11 @@ fn grib1_fingerprint_with(
 /// A message's level as its codes state it, for [`message_level_mismatch`]
 /// to compare, or `None` when the message states no level to compare: a
 /// GRIB2 product template the reader does not parse, a first surface coded
-/// missing (255), or a first surface that takes a value whose value is coded
-/// missing. A GRIB2 second surface whose value is coded missing leaves the
-/// first to compare (#2500): see [`Second`].
+/// missing (255), a first surface that takes a value whose value is coded
+/// missing, or a GRIB1 level coded missing whole. A GRIB2 second surface
+/// whose value is coded missing leaves the first to compare (#2500): see
+/// [`Second`]. A GRIB1 layer with one bound coded missing leaves its type
+/// and the other bound to compare (#2514).
 ///
 /// A value is compared only where it is the level. A surface that names a
 /// place ("Ground or water surface", or GRIB1's level types that take no
@@ -7457,8 +7459,12 @@ fn grib1_fingerprint_with(
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 enum LevelCodes {
     /// The level type, and PDS octets 11-12 when the type takes a value.
+    /// An octet is `None` where it is a layer bound coded missing, which
+    /// [`fieldglass_grib1::level_coded_missing`] says of one bound of types
+    /// 101, 108 and 120 and the top of 141 (ADR 0024). The layer's other
+    /// bound is still stated, and compared (#2514).
     #[cfg(feature = "grib1")]
-    Grib1(u8, Option<[u8; 2]>),
+    Grib1(u8, Option<[Option<u8>; 2]>),
     /// The first surface, and a layer's second.
     #[cfg(feature = "grib2")]
     Grib2(Surface, Second),
@@ -7523,12 +7529,20 @@ type Surface = (u8, Option<(i64, i32)>);
 impl LevelCodes {
     /// Whether the two codes state one level: every code equal, except a
     /// GRIB2 second surface that either states as [`Second::Unknown`], whose
-    /// value is not compared.
+    /// value is not compared, and a GRIB1 layer bound that either codes as
+    /// missing, which is not compared either (#2514).
     fn same_level(&self, other: &Self) -> bool {
         match (self, other) {
             #[cfg(feature = "grib1")]
             (Self::Grib1(kind, octets), Self::Grib1(other_kind, other_octets)) => {
-                kind == other_kind && octets == other_octets
+                kind == other_kind
+                    && match (octets, other_octets) {
+                        (Some(a), Some(b)) => a
+                            .iter()
+                            .zip(b)
+                            .all(|(a, b)| a.is_none() || b.is_none() || a == b),
+                        (a, b) => a == b,
+                    }
             }
             #[cfg(feature = "grib2")]
             (Self::Grib2(first, second), Self::Grib2(other_first, other_second)) => {
@@ -7557,6 +7571,39 @@ impl LevelCodes {
             .originating_centre_code
             .and_then(|code| u8::try_from(code).ok());
         Self::of_codes(&info.fingerprint, info.level.is_some(), centre)
+            .or_else(|| Self::half_layer(&info.fingerprint, centre))
+    }
+
+    /// A GRIB1 layer with one bound coded missing, which
+    /// [`of_codes`](Self::of_codes) reads as missing whole, with that bound
+    /// `None` and the other kept, so a vector pair still compares the type
+    /// and the other bound (#2514). `None` for any other message.
+    /// `level_coded_missing` holds a level of two octets that are not both
+    /// all ones missing only when it is such a layer, and never level type
+    /// 255, which takes no value.
+    fn half_layer(fingerprint: &MessageFingerprint, centre: Option<u8>) -> Option<Self> {
+        #[cfg(feature = "grib1")]
+        if let MessageFingerprint::Grib1 {
+            level_type,
+            level_octets,
+            local_centre,
+            ..
+        } = fingerprint
+            && *level_octets != [0xFF, 0xFF]
+            && fieldglass_grib1::level_coded_missing(
+                *level_type,
+                centre.or(*local_centre).unwrap_or(0),
+                *level_octets,
+            )
+        {
+            return Some(Self::Grib1(
+                *level_type,
+                Some(level_octets.map(|o| (o != 0xFF).then_some(o))),
+            ));
+        }
+        #[cfg(not(feature = "grib1"))]
+        let _ = (fingerprint, centre);
+        None
     }
 
     /// [`of`](Self::of) from the message's identity, whether it states a
@@ -7579,7 +7626,10 @@ impl LevelCodes {
             MessageFingerprint::Grib1 {
                 level_type: 255, ..
             } => None,
-            // A value coded missing: nothing to compare, as GRIB2's.
+            // A value coded missing: nothing to compare, as GRIB2's. A layer
+            // with one bound coded missing is missing whole here, as the
+            // message panel and a group read it; `of` compares its other
+            // bound (#2514).
             #[cfg(feature = "grib1")]
             MessageFingerprint::Grib1 {
                 level_type,
@@ -7601,7 +7651,7 @@ impl LevelCodes {
                 ..
             } => Some(Self::Grib1(
                 *level_type,
-                states_level.then_some(*level_octets),
+                states_level.then_some(level_octets.map(Some)),
             )),
             #[cfg(not(feature = "grib1"))]
             MessageFingerprint::Grib1 { .. } => None,
@@ -7689,7 +7739,9 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 /// depth reads in `cm` where GRIB2 states it in `m`, with two exceptions:
 /// a pressure reads in hectopascals, whatever unit the message states it
 /// in, and a GRIB1 height or depth Code Table 3 states in `hm` (104 and
-/// 106) or `dam` (NCEP's 236) reads in metres (#2497).
+/// 106) or `dam` (NCEP's 236) reads in metres (#2497). A GRIB1 layer with
+/// one bound coded missing names that bound missing, `500 hPa top, bottom
+/// missing` (#2514).
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
     level_label_of(
@@ -7710,7 +7762,12 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
     match codes {
         #[cfg(feature = "grib1")]
         LevelCodes::Grib1(kind, octets) => {
-            let value = octets.map(u16::from_be_bytes);
+            if let Some([top, bottom]) = *octets
+                && (top.is_none() || bottom.is_none())
+            {
+                return grib1_half_layer_label(*kind, top, bottom, level_type);
+            }
+            let value = octets.and_then(|[a, b]| Some(u16::from_be_bytes([a?, b?])));
             // A layer whose two surfaces each read in `words`, as a GRIB2
             // isobaric or height layer does: `500 hPa to 1000 hPa`. `level`
             // writes a layer `<top> – <bottom>`.
@@ -7816,6 +7873,50 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
                 None => first,
             }
         }
+    }
+}
+
+/// The label of a GRIB1 layer of type `kind` with one bound coded missing
+/// (#2514), `top` or `bottom` `None`: the stated bound as a whole layer's
+/// label words it, then the other named missing, so the label reads in
+/// the note's "U is at ..." sentence: `500 hPa top, bottom missing` and
+/// `850 hPa bottom, top missing` (101, and 141, whose top alone can be
+/// missing), `0.95 σ top, bottom missing` (108), and for an eta layer
+/// (120), which states no unit, its level type after it, `0.95 top, bottom
+/// missing, layer between two eta levels`. Those are the layers
+/// [`fieldglass_grib1::level_coded_missing`] can find one bound of missing,
+/// each WMO's Code Table 3 row at every center (ADR 0024). Any other type
+/// reads its octet as it stands, with its level type after it.
+#[cfg(feature = "grib1")]
+fn grib1_half_layer_label(
+    kind: u8,
+    top: Option<u8>,
+    bottom: Option<u8>,
+    level_type: Option<&str>,
+) -> String {
+    let named = || match level_type {
+        Some(name) => lowercase_first(unitless_level_type(name)),
+        None => format!("level type {kind}"),
+    };
+    let bound = |octet: u8, is_top: bool| match (kind, is_top) {
+        // kPa, in hPa.
+        (101, _) | (141, true) => format!("{} hPa", u16::from(octet) * 10),
+        // 1100 hPa minus the octet.
+        (141, false) => format!("{} hPa", 1100 - u16::from(octet)),
+        (108, _) => format!("{} σ", exact_decimal(u16::from(octet), 2)),
+        (120, _) => exact_decimal(u16::from(octet), 2),
+        _ => octet.to_string(),
+    };
+    let layer = match (top, bottom) {
+        (Some(top), None) => format!("{} top, bottom missing", bound(top, true)),
+        (None, Some(bottom)) => format!("{} bottom, top missing", bound(bottom, false)),
+        // Not a layer with one bound missing, which the caller does not
+        // pass: its level type.
+        _ => return named(),
+    };
+    match kind {
+        101 | 108 | 141 => layer,
+        _ => format!("{layer}, {}", named()),
     }
 }
 
