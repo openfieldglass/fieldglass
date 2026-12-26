@@ -115,19 +115,18 @@ impl<S: ByteSource> NetcdfReader<S> {
             Ok(header) => NetcdfBacking::Classic(header),
             Err(head) => {
                 // At byte 0, which that window already holds, or after a
-                // userblock (#936).
-                let at = if head.starts_with(&fieldglass_core::HDF5_SIGNATURE) {
-                    Some(0)
+                // userblock (#936). When the window holds the signature, it
+                // holds the superblock's first bytes too, and often all the
+                // probe needs of them (#2552). Only then: a signature the
+                // search finds at 0 was read again, so the window may be
+                // another version of the file, one without it.
+                let (at, held): (_, &[u8]) = if head.starts_with(&fieldglass_core::HDF5_SIGNATURE) {
+                    (Some(0), &head)
                 } else {
-                    hdf5::find_signature(&source)?
+                    (hdf5::find_signature(&source)?, &[])
                 };
                 match at {
-                    // At 0, the window holds the superblock's first bytes,
-                    // and often all the probe needs of it (#2552).
-                    Some(at) => {
-                        let held: &[u8] = if at == 0 { &head } else { &[] };
-                        NetcdfBacking::Hdf5(hdf5::probe_at(&source, at, held)?)
-                    }
+                    Some(at) => NetcdfBacking::Hdf5(hdf5::probe_at(&source, at, held)?),
                     // The error shows the first bytes, as many as it keeps.
                     None => {
                         return Err(FieldglassError::invalid_magic("CDF or \\x89HDF", &head));

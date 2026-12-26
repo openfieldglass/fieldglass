@@ -1674,6 +1674,46 @@ mod tests {
             assert!(err.to_string().contains("checksum does not match"), "{err}");
         }
 
+        /// The first window is the probe's only when it held the signature
+        /// itself. Here the file's first read has byte 0 zeroed and every
+        /// later read is clean, as if the file was rewritten between them:
+        /// the window holds no signature, the search at 0 finds one, and the
+        /// probe must read its superblock from the file the search saw, not
+        /// parse the window it never checked. The file opens as the clean
+        /// one does.
+        #[test]
+        fn a_signature_found_by_the_search_is_not_probed_in_the_window() {
+            use fieldglass_core::FieldglassError;
+            use fieldglass_core::bytes::ByteSource;
+            use std::borrow::Cow;
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
+            struct FirstReadZeroed(AtomicUsize);
+            impl ByteSource for FirstReadZeroed {
+                fn size(&self) -> u64 {
+                    SB2.len() as u64
+                }
+                fn read(&self, range: ByteRange) -> Result<Cow<'_, [u8]>, FieldglassError> {
+                    let got = SB2.read(range)?;
+                    if self.0.fetch_add(1, Ordering::Relaxed) > 0 || range.start > 0 {
+                        return Ok(got);
+                    }
+                    let mut out = got.into_owned();
+                    if let Some(first) = out.first_mut() {
+                        *first = 0;
+                    }
+                    Ok(Cow::Owned(out))
+                }
+            }
+
+            let reader = NetcdfReader::from_source(FirstReadZeroed(AtomicUsize::new(0)))
+                .expect("opens as the file the search saw");
+            let NetcdfBacking::Hdf5(probe) = reader.backing() else {
+                panic!("expected HDF5");
+            };
+            assert_eq!(*probe, crate::hdf5::probe(SB2).unwrap());
+        }
+
         /// What the probe needs of a superblock, by its version and sizes.
         #[test]
         fn the_superblock_length_follows_the_version_and_sizes() {

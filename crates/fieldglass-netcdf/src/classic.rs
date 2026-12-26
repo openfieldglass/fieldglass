@@ -1870,9 +1870,10 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
         Self::start(source)?.map_err(|head| FieldglassError::invalid_magic("CDF", &head))
     }
 
-    /// Begin a header walk, or hand back the file's first bytes (up to eight)
-    /// when they are not a classic magic, so a caller that goes on to look for
-    /// another format does not read them again (#999).
+    /// Begin a header walk, or hand back the file's first bytes, the cursor's
+    /// whole first window ([`FIRST_WINDOW_BYTES`], or the whole file when it
+    /// is shorter), when they are not a classic magic, so a caller that goes
+    /// on to look for another format does not read them again (#999, #2552).
     ///
     /// The magic is the first thing the cursor takes, so it comes out of the
     /// cursor's first window: opening a classic file needs no request of its
