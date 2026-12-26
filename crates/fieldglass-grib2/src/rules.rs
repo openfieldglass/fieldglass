@@ -455,7 +455,7 @@ fn span<S: fieldglass_core::bytes::ByteSource + ?Sized>(
         Span::Section => {
             let head = match fieldglass_core::bytes::read_at(source, at, 4) {
                 Ok(head) => head,
-                Err(e) if is_transport(&e) => return Err(e),
+                Err(e) if e.is_source_failure() => return Err(e),
                 Err(_) => return Ok(None),
             };
             let Some(declared) = head.get(..4).and_then(|h| <[u8; 4]>::try_from(h).ok()) else {
@@ -465,19 +465,6 @@ fn span<S: fieldglass_core::bytes::ByteSource + ?Sized>(
             Ok(Some((at, declared.min(source.size().saturating_sub(at)))))
         }
     }
-}
-
-/// Whether `e` is the source failing rather than the file: an I/O error, a
-/// short read, keys it was never given, or a cancel. A validating scan
-/// stops on these, since what follows cannot be read either.
-pub(crate) fn is_transport(e: &FieldglassError) -> bool {
-    matches!(
-        e.kind(),
-        FieldglassError::Io(_)
-            | FieldglassError::ShortRead { .. }
-            | FieldglassError::NotFetched { .. }
-            | FieldglassError::Canceled
-    )
 }
 
 /// Findings a reader kept, at most [`FINDINGS_PER_RULE`] of a rule's

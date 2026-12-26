@@ -42,7 +42,7 @@ fn main() -> Result<(), FieldglassError> {
             // have their own methods; `Unsupported` has none, and covers a grid
             // this build does not model as well as a malformed one — so this
             // names the kind rather than asserting what the message is not.
-            let kind = reader.message_kind(index);
+            let kind = reader.try_message_kind(index)?;
             if kind != Grib1MessageKind::Grid {
                 println!("  [{index}] {kind:?}: not the scalar-decode path; skipping");
                 continue;

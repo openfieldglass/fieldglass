@@ -1,4 +1,4 @@
-//! `Grib1Reader::message_kind` routes each committed fixture to the decode
+//! `Grib1Reader::try_message_kind` routes each committed fixture to the decode
 //! entry point that actually accepts it.
 //!
 //! The pair that matters is `matrix_simple_cmc_wind.grib1` and
@@ -16,14 +16,20 @@ fn reader(bytes: &[u8]) -> Grib1Reader {
 #[test]
 fn a_scalar_grid_message_routes_to_the_grid_decoder() {
     let r = reader(include_bytes!("fixtures/cmc_wind_300_2010052400_p012.grib"));
-    assert_eq!(r.message_kind(0), Grib1MessageKind::Grid);
+    assert_eq!(
+        r.try_message_kind(0).expect("a buffer read"),
+        Grib1MessageKind::Grid
+    );
     assert!(r.decode_message_values(0).is_ok());
 }
 
 #[test]
 fn a_spherical_harmonic_message_routes_to_the_spectral_decoder() {
     let r = reader(include_bytes!("fixtures/spectral_simple_t63.grib1"));
-    assert_eq!(r.message_kind(0), Grib1MessageKind::Spectral);
+    assert_eq!(
+        r.try_message_kind(0).expect("a buffer read"),
+        Grib1MessageKind::Spectral
+    );
     assert!(r.decode_spectral_message(0).is_ok());
     // And the grid path is the one that refuses it.
     assert!(r.decode_message_values(0).is_err());
@@ -32,7 +38,10 @@ fn a_spherical_harmonic_message_routes_to_the_spectral_decoder() {
 #[test]
 fn a_matrix_of_values_message_routes_to_the_matrix_decoder() {
     let r = reader(include_bytes!("fixtures/hand_matrix_of_values.grib1"));
-    assert_eq!(r.message_kind(0), Grib1MessageKind::Matrix);
+    assert_eq!(
+        r.try_message_kind(0).expect("a buffer read"),
+        Grib1MessageKind::Matrix
+    );
     assert!(r.decode_matrix_message(0).is_ok());
     assert!(r.decode_message_values(0).is_err());
 }
@@ -43,8 +52,14 @@ fn a_matrix_of_values_message_routes_to_the_matrix_decoder() {
 #[test]
 fn matrix_packing_without_the_matrix_flag_is_still_a_grid() {
     let r = reader(include_bytes!("fixtures/matrix_simple_cmc_wind.grib1"));
-    assert_eq!(r.packing_label(0), Some("grid_simple_matrix"));
-    assert_eq!(r.message_kind(0), Grib1MessageKind::Grid);
+    assert_eq!(
+        r.try_packing_label(0).expect("a buffer read"),
+        Some("grid_simple_matrix")
+    );
+    assert_eq!(
+        r.try_message_kind(0).expect("a buffer read"),
+        Grib1MessageKind::Grid
+    );
     assert!(r.decode_message_values(0).is_ok());
     assert!(r.decode_matrix_message(0).is_err());
 }
@@ -52,8 +67,14 @@ fn matrix_packing_without_the_matrix_flag_is_still_a_grid() {
 #[test]
 fn an_out_of_range_index_has_no_entry_point() {
     let r = reader(include_bytes!("fixtures/cmc_wind_300_2010052400_p012.grib"));
-    assert_eq!(r.message_kind(1), Grib1MessageKind::Unsupported);
-    assert_eq!(r.message_kind(usize::MAX), Grib1MessageKind::Unsupported);
+    assert_eq!(
+        r.try_message_kind(1).expect("a buffer read"),
+        Grib1MessageKind::Unsupported
+    );
+    assert_eq!(
+        r.try_message_kind(usize::MAX).expect("a buffer read"),
+        Grib1MessageKind::Unsupported
+    );
 }
 
 /// A grid type this parser does not model has no decode entry point either:
@@ -71,7 +92,10 @@ fn an_unmodeled_grid_type_has_no_entry_point() {
     assert_eq!(bytes[gds_offset + 5], 5, "fixture is polar stereographic");
     bytes[gds_offset + 5] = 13; // unassigned in ON388 Table 6
     let r = reader(&bytes);
-    assert_eq!(r.message_kind(0), Grib1MessageKind::Unsupported);
+    assert_eq!(
+        r.try_message_kind(0).expect("a buffer read"),
+        Grib1MessageKind::Unsupported
+    );
     assert!(r.decode_message_values(0).is_err());
 }
 
@@ -100,5 +124,8 @@ fn a_message_with_no_resolvable_grid_has_no_entry_point() {
 
     let r = reader(&msg);
     assert!(r.messages()[0].gds().is_none());
-    assert_eq!(r.message_kind(0), Grib1MessageKind::Unsupported);
+    assert_eq!(
+        r.try_message_kind(0).expect("a buffer read"),
+        Grib1MessageKind::Unsupported
+    );
 }

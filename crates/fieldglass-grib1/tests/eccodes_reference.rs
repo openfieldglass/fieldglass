@@ -286,7 +286,10 @@ fn assert_message_matches(
             // --- Binary Data Section -------------------------------------
             // The label our decoders route on, against the one eccodes' own
             // concept dispatch produces from the same flag bits.
-            "packingType" => match reader.packing_label(msg.message_index()) {
+            "packingType" => match reader
+                .try_packing_label(msg.message_index())
+                .expect("a buffer read")
+            {
                 Some(label) => check_str(key, expected, label),
                 None => true,
             },
