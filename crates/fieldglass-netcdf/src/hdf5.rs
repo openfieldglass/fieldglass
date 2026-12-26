@@ -1464,9 +1464,27 @@ mod tests {
             // Each record's object used to be read in full: 15,000 records
             // naming one 1 MB attribute made a 1.9 MB file use 34 GB. A listing
             // now reads each object once and refuses a second name for it.
-            let source = fieldglass_core::testing::Recording::new(SHARED_HUGE);
-            let p = probe_of(SHARED_HUGE);
-            let v = list_root_children(SHARED_HUGE, &p)
+            // The fixture's builder left the leaf's checksum stale, which is
+            // refused first (#2518), so it is re-checksummed here, as a
+            // writer naming one object twice would leave it: ten 17-byte
+            // records after the six-byte prefix.
+            let mut file = SHARED_HUGE.to_vec();
+            let leaf = file
+                .windows(4)
+                .position(|w| w == b"BTLF")
+                .expect("the name index's leaf");
+            let end = leaf + 6 + 10 * 17;
+            let sum = super::object_header::checksum_lookup3(&file[leaf..end]);
+            assert_ne!(
+                file[end..end + 4],
+                sum.to_le_bytes(),
+                "the builder left it stale"
+            );
+            file[end..end + 4].copy_from_slice(&sum.to_le_bytes());
+            let file = file.as_slice();
+            let source = fieldglass_core::testing::Recording::new(file);
+            let p = probe_of(file);
+            let v = list_root_children(file, &p)
                 .unwrap()
                 .into_iter()
                 .find(|c| c.name == "v")

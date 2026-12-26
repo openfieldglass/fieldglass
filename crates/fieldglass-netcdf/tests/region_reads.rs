@@ -131,6 +131,18 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_conflicting_chunk_records_swapped.h5"),
     ),
     (
+        "hdf5_damaged_btree_v2_nodes.h5",
+        include_bytes!("fixtures/hdf5_damaged_btree_v2_nodes.h5"),
+    ),
+    (
+        "hdf5_damaged_chunk_arrays.h5",
+        include_bytes!("fixtures/hdf5_damaged_chunk_arrays.h5"),
+    ),
+    (
+        "hdf5_damaged_heap_blocks.h5",
+        include_bytes!("fixtures/hdf5_damaged_heap_blocks.h5"),
+    ),
+    (
         "hdf5_deep_group_chain.h5",
         include_bytes!("fixtures/hdf5_deep_group_chain.h5"),
     ),
