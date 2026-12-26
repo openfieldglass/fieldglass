@@ -3892,6 +3892,14 @@ against `ncdump`. What no test judges is how the editor shows it.
   `fieldglass-netcdf` and `fieldglass-zarr`, and the `array_index_tests` in
   `crates/fieldglass-core/src/array.rs`, check that the index finds what the
   old search did.
+- **#2504, listing variables on axes that cannot be degrees.** As for #2495:
+  the change is to how long a listing takes, not what it says.
+  `listing_scales_linearly.rs` gains files whose fields sit on a latitude of
+  200, and files whose fields each have their own axes, and fails on them
+  before this change. `crates/fieldglass-core/tests/placer.rs` checks that a
+  `Placer` answers what each placement alone does and reads each axis once,
+  and `a_kept_slot_is_the_slot_a_count_finds` in
+  `crates/fieldglass-netcdf/src/hdf5/group.rs` checks the kept dataset slots.
 - **#2479, a walked Zarr store that nests groups deep.** No writer makes
   one, and a chain of thousands of folders is no check to make by hand.
   `a_walk_stops_at_the_first_group_past_the_limit`

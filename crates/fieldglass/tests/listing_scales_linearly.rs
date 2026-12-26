@@ -8,6 +8,13 @@
 //! the test, of `n` 2-D fields that share 1-D degree axes, or that share a
 //! 2-D coordinate pair.
 //!
+//! Two more shapes since #2504. Fields on 1-D axes whose latitudes are no
+//! degrees are each placed, to learn whether something ahead of the axes
+//! places them, and each placement walked the tree and read the axes again;
+//! a classic read walked every variable's header. And fields that each have
+//! their own 1-D axes read each axis through a function that walked the
+//! tree, by a read that searched every variable for its name.
+//!
 //! Two checks, neither of which reads a clock against a fixed budget:
 //!
 //! - the allocations of a listing of `2n` fields are about twice those of
@@ -71,6 +78,11 @@ enum Fields {
     OnAxes,
     /// On a 2-D `plat` and `plon` pair their `coordinates` attribute names.
     OnPair,
+    /// On 1-D `lat` and `lon` axes, `lat` holding 200 and 201, which no
+    /// latitude can (#2504).
+    PastThePoles,
+    /// Each on its own 1-D `y<i>` and `x<i>` axes in degrees (#2504).
+    OwnAxes,
 }
 
 /// A variable of a test file: its name, dimension ids, text attributes and
@@ -97,13 +109,13 @@ fn classic(n: usize, fields: Fields) -> Vec<u8> {
     }
     let floats =
         |values: &[f32]| -> Vec<u8> { values.iter().flat_map(|v| v.to_be_bytes()).collect() };
-    let coordinates: Vec<Var> = match fields {
-        Fields::OnAxes => vec![
+    let axes = |lat: f32| -> Vec<Var> {
+        vec![
             (
                 "lat".into(),
                 vec![0],
                 vec![("units", "degrees_north")],
-                floats(&[10.0, 11.0]),
+                floats(&[lat, lat + 1.0]),
             ),
             (
                 "lon".into(),
@@ -111,7 +123,11 @@ fn classic(n: usize, fields: Fields) -> Vec<u8> {
                 vec![("units", "degrees_east")],
                 floats(&[20.0, 21.0]),
             ),
-        ],
+        ]
+    };
+    let coordinates: Vec<Var> = match fields {
+        Fields::OnAxes => axes(10.0),
+        Fields::PastThePoles => axes(200.0),
         Fields::OnPair => vec![
             (
                 "plat".into(),
@@ -126,27 +142,54 @@ fn classic(n: usize, fields: Fields) -> Vec<u8> {
                 floats(&[20.0, 21.0, 20.0, 21.0]),
             ),
         ],
+        Fields::OwnAxes => (0..n)
+            .flat_map(|i| {
+                [
+                    (
+                        format!("y{i}"),
+                        vec![2 * i],
+                        vec![("units", "degrees_north")],
+                        floats(&[10.0, 11.0]),
+                    ),
+                    (
+                        format!("x{i}"),
+                        vec![2 * i + 1],
+                        vec![("units", "degrees_east")],
+                        floats(&[20.0, 21.0]),
+                    ),
+                ]
+            })
+            .collect(),
     };
     let attributes: Vec<(&str, &str)> = match fields {
-        Fields::OnAxes => vec![("units", "K")],
         Fields::OnPair => vec![("coordinates", "plat plon")],
+        _ => vec![("units", "K")],
     };
     // The coordinates last, where a search of the variables in turn for
     // them goes past every field.
     let mut vars: Vec<_> = (0..n)
-        .map(|i| (format!("v{i}"), vec![0, 1], attributes.clone(), vec![0; 16]))
+        .map(|i| {
+            let dims = match fields {
+                Fields::OwnAxes => vec![2 * i, 2 * i + 1],
+                _ => vec![0, 1],
+            };
+            (format!("v{i}"), dims, attributes.clone(), vec![0; 16])
+        })
         .collect();
     vars.extend(coordinates);
-    let dims: [&str; 2] = match fields {
-        Fields::OnAxes => ["lat", "lon"],
-        Fields::OnPair => ["j", "i"],
+    let dims: Vec<String> = match fields {
+        Fields::OnPair => vec!["j".into(), "i".into()],
+        Fields::OwnAxes => (0..n)
+            .flat_map(|i| [format!("y{i}"), format!("x{i}")])
+            .collect(),
+        _ => vec!["lat".into(), "lon".into()],
     };
 
     let mut b = b"CDF\x01".to_vec();
     u32_be(&mut b, 0); // numrecs
     u32_be(&mut b, 0x0A); // NC_DIMENSION
-    u32_be(&mut b, 2);
-    for d in dims {
+    u32_be(&mut b, dims.len());
+    for d in &dims {
         name(&mut b, d);
         u32_be(&mut b, 2);
     }
@@ -181,10 +224,27 @@ fn classic(n: usize, fields: Fields) -> Vec<u8> {
     b
 }
 
+/// Every shape of file the checks build.
+const ALL: [Fields; 4] = [
+    Fields::OnAxes,
+    Fields::OnPair,
+    Fields::PastThePoles,
+    Fields::OwnAxes,
+];
+
 fn open(n: usize, fields: Fields) -> Session {
     let session = Session::open(classic(n, fields)).expect("the file opens");
     // The fields, and not the coordinates: so every one of them was listed.
-    assert_eq!(session.variables().len(), n, "{fields:?}");
+    let listed = session.variables();
+    assert_eq!(listed.len(), n, "{fields:?}");
+    // The fields past the poles are the ones placed to learn why not, and
+    // say so; the others place without a note.
+    let noted = listed.iter().filter(|v| v.not_placed.is_some()).count();
+    let expected = match fields {
+        Fields::PastThePoles => n,
+        _ => 0,
+    };
+    assert_eq!(noted, expected, "{fields:?}");
     session
 }
 
@@ -214,7 +274,7 @@ fn fastest(session: &Session) -> Duration {
 
 #[test]
 fn twice_the_fields_make_about_twice_the_allocations() {
-    for fields in [Fields::OnAxes, Fields::OnPair] {
+    for fields in ALL {
         let (small, large) = (open(400, fields), open(800, fields));
         let (a, b) = (allocations(&small), allocations(&large));
         // Linear is a little under 2.0 with the fixed part; rebuilding
@@ -230,7 +290,7 @@ fn twice_the_fields_make_about_twice_the_allocations() {
 
 #[test]
 fn four_times_the_fields_take_about_four_times_as_long() {
-    for fields in [Fields::OnAxes, Fields::OnPair] {
+    for fields in ALL {
         let (small, large) = (open(2_000, fields), open(8_000, fields));
         let (a, b) = (fastest(&small), fastest(&large));
         // Linear is about 4; a search of every array per lookup is about 16.

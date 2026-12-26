@@ -3008,6 +3008,11 @@ struct PlacementNotes<'s> {
     /// when a variable first asks (#2495): asked one variable at a time,
     /// each would read the whole tree.
     pairs: std::cell::OnceCell<HashMap<String, CurvilinearPair>>,
+    /// The placements of this listing, made when a variable first asks
+    /// (#2504): each [`slice_placement_with_absent`] or
+    /// [`fieldglass_core::cf::coordinate_plane`] call on its own reads the
+    /// whole tree.
+    placer: std::cell::OnceCell<fieldglass_core::cf::Placer<'s>>,
 }
 
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
@@ -3021,7 +3026,14 @@ impl<'s> PlacementNotes<'s> {
             undecodable_leaves: undecodable.iter().map(|l| leaf(&l.name)).collect(),
             undecodable: undecodable.iter().map(|l| l.name.as_str()).collect(),
             pairs: std::cell::OnceCell::new(),
+            placer: std::cell::OnceCell::new(),
         }
+    }
+
+    /// The listing's [`fieldglass_core::cf::Placer`], made on first use.
+    fn placer(&self) -> &fieldglass_core::cf::Placer<'s> {
+        self.placer
+            .get_or_init(|| fieldglass_core::cf::Placer::new(self.source))
     }
 
     /// The 2-D coordinate pair `array` names, as [`curvilinear_pair`]
@@ -3076,7 +3088,8 @@ impl<'s> PlacementNotes<'s> {
                         .borrow_mut()
                         .entry(name.to_string())
                         .or_insert_with(|| {
-                            fieldglass_core::cf::coordinate_plane(self.source, name)
+                            self.placer()
+                                .coordinate_plane(name)
                                 .ok()
                                 .and_then(|v| values_out_of_range(kind, &v))
                         }),
@@ -3101,7 +3114,8 @@ impl<'s> PlacementNotes<'s> {
                     hit
                 };
                 // Any failure to place is unplaced; never a cancel, as above.
-                slice_placement_with_absent(self.source, &var.name, y, x, absent)
+                self.placer()
+                    .slice_placement_with_absent(&var.name, y, x, absent)
                     .map_or(true, |p| {
                         matches!(p.geometry, GridGeometry::Unsupported { .. })
                     })

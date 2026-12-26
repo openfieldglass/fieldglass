@@ -502,6 +502,7 @@ mod tests {
                 begin: 0,
                 begin_at: 0,
             }],
+            layout: Default::default(),
         };
         let view = DatasetView::from_classic(&header);
         let v = view.var(0).expect("the variable");
