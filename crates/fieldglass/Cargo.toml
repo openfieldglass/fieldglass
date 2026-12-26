@@ -294,6 +294,10 @@ name = "damaged_object_left_out"
 required-features = ["netcdf"]
 
 [[test]]
+name = "hdf5_block_checksums"
+required-features = ["netcdf"]
+
+[[test]]
 name = "hdf5_superblock_damage"
 required-features = ["netcdf"]
 
@@ -342,6 +346,10 @@ name = "display_prefix"
 required-features = ["grib2", "render"]
 
 [[test]]
+name = "external_storage"
+required-features = ["netcdf"]
+
+[[test]]
 name = "fetch_plan_slices_a_message"
 required-features = ["fetchplan"]
 
@@ -388,6 +396,10 @@ required-features = ["netcdf"]
 [[test]]
 name = "large_variable_plane"
 required-features = ["netcdf"]
+
+[[test]]
+name = "layer_bound_missing_across_editions"
+required-features = ["grib1", "grib2", "fetchplan"]
 
 [[test]]
 name = "lead_time_agrees_across_editions"
@@ -499,6 +511,10 @@ required-features = ["grib1"]
 
 [[test]]
 name = "undecodable_filter"
+required-features = ["netcdf"]
+
+[[test]]
+name = "unread_layout_version"
 required-features = ["netcdf"]
 
 [[test]]

@@ -1436,7 +1436,9 @@ impl UnreadAttributeNames {
 /// ([`ArraySource::undecodable`]) gets
 /// [`UnsupportedCodec`](Self::UnsupportedCodec),
 /// [`UnsupportedDtype`](Self::UnsupportedDtype),
-/// [`Imagery`](Self::Imagery), [`Unsupported`](Self::Unsupported) or
+/// [`Imagery`](Self::Imagery), [`VirtualDataset`](Self::VirtualDataset),
+/// [`ExternalStorage`](Self::ExternalStorage),
+/// [`Unsupported`](Self::Unsupported) or
 /// [`UnreadableMetadata`](Self::UnreadableMetadata). One vocabulary, so a
 /// host words each case once.
 ///
@@ -1501,16 +1503,19 @@ pub enum LeftOutCause {
     UnreadableMetadata,
     /// The array's metadata document, named, does not parse (#2389): a Zarr
     /// array's `zarr.json` or `.zarray`, or the consolidated metadata it was
-    /// read from (#2469). [`UnreadableMetadata`](Self::UnreadableMetadata)
-    /// is the same for a container that names no document. Made with
+    /// read from (#2469, #2511).
+    /// [`UnreadableMetadata`](Self::UnreadableMetadata) is the same for a
+    /// container that names no document. Made with
     /// [`unreadable_document`](Self::unreadable_document).
     #[non_exhaustive]
     UnreadableDocument {
-        /// The file name, as the container spells it, of the document the
-        /// array's metadata was read from: `"zarr.json"`, `".zarray"`, or
+        /// The document the array's metadata was read from, as the container
+        /// spells it: the file name `"zarr.json"` or `".zarray"`, or
         /// `".zmetadata"` for a v2 array read from the store's consolidated
-        /// metadata. A v3 array read from its root's `consolidated_metadata`
-        /// names the root's `"zarr.json"`, which holds it.
+        /// metadata, or `"consolidated_metadata"` for a v3 array read from
+        /// the `consolidated_metadata` of its root's `zarr.json`, the member
+        /// that holds it. More may come; a host shows one it does not know
+        /// as it is.
         document: String,
     },
     /// Readable, but with fewer than the two dimensions a map has. Made with
@@ -1566,6 +1571,17 @@ pub enum LeftOutCause {
     /// Stored in a Zarr v3 `rectilinear` chunk grid, whose chunks differ in
     /// size along a dimension, which this build does not read (#2074).
     RectilinearChunks,
+    /// An HDF5 virtual dataset (data layout class 3), whose values the HDF5
+    /// library maps from other datasets, in the same file or in others, and
+    /// which this build does not read (#2444). Given for an array
+    /// [`ArraySource::undecodable`] names, which is still listed.
+    VirtualDataset,
+    /// An HDF5 dataset whose values are stored in separate files, which its
+    /// External Data Files message names: the HDF5 library reads them from
+    /// those files when they are present, and this build does not (#2444).
+    /// Given for an array [`ArraySource::undecodable`] names, which is still
+    /// listed.
+    ExternalStorage,
 }
 
 impl LeftOutCause {
@@ -1660,6 +1676,8 @@ impl LeftOutCause {
             },
             Self::grid_coordinate(crate::cf::geometry::AxisKind::Latitude, "tas"),
             Self::RectilinearChunks,
+            Self::VirtualDataset,
+            Self::ExternalStorage,
         ];
         for cause in &all {
             match cause {
@@ -1674,7 +1692,9 @@ impl LeftOutCause {
                 | Self::UnsupportedCodec { .. }
                 | Self::Imagery { .. }
                 | Self::GridCoordinate { .. }
-                | Self::RectilinearChunks => {}
+                | Self::RectilinearChunks
+                | Self::VirtualDataset
+                | Self::ExternalStorage => {}
             }
         }
         all

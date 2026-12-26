@@ -2026,11 +2026,39 @@ pub fn cases() -> Vec<Case> {
             &format!("{ZIPS}left_out_v3.zarr.zip"),
             Op::LeftOut,
         ),
+        // A zipped v3 store whose only document is the root `zarr.json`, as
+        // one built from references may be (#2511): `broken`, listed in its
+        // `consolidated_metadata`, is `unreadable_document` naming
+        // `consolidated_metadata`, and each finding names the root's
+        // `zarr.json` as its object and the entry in its message.
+        (
+            "zarr/left_out_consolidated_v3/left_out",
+            &format!("{ZIPS}left_out_consolidated_v3.zarr.zip"),
+            Op::LeftOut,
+        ),
+        (
+            "zarr/left_out_consolidated_v3/findings",
+            &format!("{ZIPS}left_out_consolidated_v3.zarr.zip"),
+            Op::Findings,
+        ),
         // A YCbCr JPEG TIFF is listed with `unreadable` as `imagery`, naming
         // its kind.
         (
             "geotiff_imagery/variables",
             &format!("{TIF}rgb_jpeg_ycbcr.tif"),
+            Op::Variables,
+        ),
+        // An HDF5 virtual dataset is listed with `unreadable` as
+        // `virtual_dataset`, and one whose values are in external files as
+        // `external_storage` (#2444).
+        (
+            "hdf5_virtual_dataset/variables",
+            &format!("{NC}hdf5_virtual_dataset.h5"),
+            Op::Variables,
+        ),
+        (
+            "hdf5_external_storage/variables",
+            &format!("{NC}hdf5_external_storage.h5"),
             Op::Variables,
         ),
         // A swath's 2-D latitude and longitude are `grid_coordinate`s, each

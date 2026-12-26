@@ -71,6 +71,19 @@ eccodes matches. For NCEP's 116 at 255 to 0 that is no level.
   `crates/fieldglass-grib1/tests/fixtures/NOTICE.md`.
 - A layer whose bounds are not both missing but one of which is out of range
   (101 at 255 to 100 kPa, say) is read as missing whole. The other bound is not
-  shown, because a layer missing one end is not a layer.
+  shown, because a layer missing one end is not a layer. The message panel
+  and message groups still read it so, but `vector_mismatch` compares its
+  level type and the bound that is stated, and its label names the missing
+  end, such as `500 hPa top, bottom missing` (#2514). `verify_message`
+  likewise compares the stated bound and leaves the missing one unknown, and
+  reads a level coded missing whole as having no value (#2543). A GRIB2 layer
+  whose first value is coded missing beside a stated second is compared the
+  same way (#2534).
+- Such a GRIB1 layer is never a single level, in `vector_mismatch` or in
+  `verify_message`: 101 at 50 kPa to 0xFF does not match an isobaric level
+  at 500 hPa. A GRIB2 layer whose bottom value is missing does match one
+  (#2500, #2539). The editions differ on purpose. A GRIB2 second surface of
+  the first's type with its value missing may mean the producer wrote no
+  bottom. GRIB1 types 101, 108 and 120 declare a layer by the type itself.
 - A single value of 0xFFFF is always missing. Code Table 3 gives no
   single-value type for which 65535 is a value it takes in practice.

@@ -482,6 +482,111 @@ fn a_second_surface_coded_missing_leaves_the_first_compared() {
     assert_eq!(mismatch(&s, 2, 1), (None, None), "one type, one unknown");
 }
 
+/// A first surface whose type takes a value and whose scale factor (§4
+/// octet 24) or scaled value (octets 25-28) is all ones, beside a second
+/// surface that states a value, is a layer whose top is unknown and whose
+/// bottom is not (#2534), as a GRIB1 layer with its top coded missing is
+/// (#2514). FM 92 codes the one value missing, not the layer, and eccodes
+/// 2.34.1 keeps the second surface: `typeOfLevel=isobaricLayer`,
+/// `bottomLevel=850` for each of the three first surfaces here (its `level`
+/// reads 500 for the missing scale and 0 for a missing value, taking a
+/// missing octet as 0). So the first surface's type and the second surface
+/// are compared, and the label names the missing end as GRIB1's does.
+#[cfg(feature = "grib2")]
+#[test]
+fn a_first_surface_coded_missing_compares_a_stated_second() {
+    let p850 = (100, 0, 85_000);
+    let p700 = (100, 0, 70_000);
+    let none = (255, 0xFF, u32::MAX);
+    for (name, first) in [
+        ("a missing scale", (100, 0xFF, 50_000)),
+        ("a missing value", (100, 0, u32::MAX)),
+        ("both missing", (100, 0xFF, u32::MAX)),
+    ] {
+        let s = Session::open(
+            [
+                gfs_at(first, p850),
+                gfs_at(first, p700),
+                gfs_at((100, 0, 50_000), p850),
+                gfs_at((100, 0, 50_000), (100, 0, 100_000)),
+                gfs_at((100, 0, 85_000), none),
+                gfs_at((100, 0, 50_000), (100, 0xFF, u32::MAX)),
+                gfs_at((100, 0, 50_000), (103, 0xFF, u32::MAX)),
+                gfs_at((103, 0, u32::MAX), p850),
+                gfs_at(first, (103, 0, 10)),
+                gfs_at((103, 0, 10), p850),
+            ]
+            .concat(),
+        )
+        .expect("opens");
+        let both = |u, v, want: Option<[String; 2]>| {
+            assert_eq!(
+                mismatch(&s, u, v),
+                (want.clone(), None),
+                "{name}: #{u} #{v}"
+            );
+            let back = want.map(|[a, b]| [b, a]);
+            assert_eq!(mismatch(&s, v, u), (back, None), "{name}: #{v} #{u}");
+        };
+        let top_missing = "850 hPa bottom, top missing";
+        // Two bottoms: a mismatch that fails on master, where either missing
+        // top gave `None`.
+        both(0, 1, pair(top_missing, "700 hPa bottom, top missing"));
+        // The known bottom against a valid layer to it: one level, whatever
+        // the top. Against another bottom, the two labels.
+        both(0, 2, None);
+        both(0, 3, pair(top_missing, "500 hPa to 1000 hPa"));
+        // A single level at the bottom's value is not a layer.
+        both(0, 4, pair(top_missing, P850));
+        // Against a layer whose bottom is unknown, nothing is left to compare
+        // but the types, which agree here and differ below.
+        both(0, 5, None);
+        both(0, 6, pair(top_missing, "500 hPa"));
+        // The first surface's type is compared, and named when it is not the
+        // second's.
+        both(
+            0,
+            7,
+            pair(
+                top_missing,
+                "850 hPa bottom, specified height above ground top missing",
+            ),
+        );
+        both(
+            0,
+            8,
+            pair(
+                top_missing,
+                "10 m above ground bottom, isobaric surface top missing",
+            ),
+        );
+        // A valid layer to the same bottom from another type of surface.
+        both(0, 9, pair(top_missing, "10 m above ground to 850 hPa"));
+        // A message with its top unknown against itself.
+        both(0, 0, None);
+    }
+
+    // With no second value stated there is still nothing to compare: a
+    // single level with its value coded missing, or both ends unknown.
+    let s = Session::open(
+        [
+            gfs_at((100, 0xFF, 50_000), none),
+            gfs_at((100, 0, u32::MAX), (100, 0, u32::MAX)),
+            gfs_at((100, 0, 85_000), none),
+            gfs_at((100, 0, 50_000), p850),
+            gfs_at((255, 0xFF, u32::MAX), p850),
+        ]
+        .concat(),
+    )
+    .expect("opens");
+    // A first surface coded missing (type 255) is no layer top either: that
+    // is the level itself, whatever the second surface states.
+    for (u, v) in [(0, 2), (0, 3), (1, 2), (1, 3), (4, 0), (4, 2), (4, 3)] {
+        assert_eq!(mismatch(&s, u, v), (None, None), "#{u} #{v}");
+        assert_eq!(mismatch(&s, v, u), (None, None), "#{v} #{u}");
+    }
+}
+
 /// A surface that names a place (Code Table 4.5's 1, the ground) is the same
 /// level whatever value octets it carries: both read "Ground or water
 /// surface", so there is nothing to say.
@@ -727,9 +832,10 @@ fn a_grib1_level_in_pascals_is_named_in_hectopascals() {
 
 /// A GRIB1 level whose value is coded missing states no level to compare
 /// (#2364), as a GRIB2 value coded missing does: 0xFFFF for a type that takes
-/// one value, and 0xFF in a bound of a type 101 layer, where 255 kPa is no
-/// value the bound can take. Before, type 100 at 0xFFFF
-/// read `65535 hPa` beside a real level.
+/// one value. Before, type 100 at 0xFFFF read `65535 hPa` beside a real
+/// level. A type 101 layer with 0xFF in one bound, where 255 kPa is no value
+/// the bound can take, still compares its other bound (#2514), which agrees
+/// here.
 #[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_level_coded_missing_is_not_compared() {
@@ -772,6 +878,131 @@ fn a_grib1_level_coded_missing_is_not_compared() {
     // One short of all ones is a level, and is compared.
     let s = Session::open([grib1_at(100, 850), grib1_at(100, 0xFFFE)].concat()).expect("opens");
     assert_eq!(mismatch(&s, 0, 1), (pair(P850, "65534 hPa"), None));
+}
+
+/// A GRIB1 layer with one bound coded missing still compares its level type
+/// and its other bound (#2514), as a GRIB2 layer whose second surface's value
+/// is coded missing does (#2500). The bounds that can only be missing at 0xFF
+/// are both of 101, 108 and 120 and the top of 141 (ADR 0024). eccodes 2.34.1
+/// reads each such message's `typeOfLevel` as its layer type, the stated
+/// bound as its value and the other as `MISSING`. The label names the
+/// missing bound, `500 hPa top, bottom missing`, and the message panel still
+/// reads the level as missing whole.
+#[cfg(feature = "grib1")]
+#[test]
+fn a_grib1_layer_with_one_bound_coded_missing_compares_the_other() {
+    let layer = |kind: u8, top: u8, bottom: u8| grib1_at(kind, u16::from_be_bytes([top, bottom]));
+    let messages = [
+        layer(101, 50, 0xFF),   // 0
+        layer(101, 85, 0xFF),   // 1
+        grib1_at(100, 500),     // 2
+        layer(101, 50, 85),     // 3
+        layer(101, 70, 85),     // 4
+        layer(101, 0xFF, 85),   // 5
+        layer(101, 0xFF, 100),  // 6
+        layer(141, 0xFF, 100),  // 7
+        layer(141, 0xFF, 150),  // 8
+        layer(108, 95, 0xFF),   // 9
+        layer(108, 90, 0xFF),   // 10
+        layer(108, 0xFF, 100),  // 11
+        layer(120, 95, 0xFF),   // 12
+        layer(120, 90, 0xFF),   // 13
+        layer(101, 0xFF, 0xFF), // 14
+        layer(141, 50, 0xFF),   // 15: 255 is a bottom of 845 hPa, a value
+        layer(141, 50, 100),    // 16
+    ];
+    let s = Session::open(messages.concat()).expect("opens");
+    let cases: [(u32, u32, &str, &str); 12] = [
+        // The repro: two tops, each bottom missing.
+        (
+            0,
+            1,
+            "500 hPa top, bottom missing",
+            "850 hPa top, bottom missing",
+        ),
+        // The level type is compared: a layer is not an isobaric level.
+        (0, 2, "500 hPa top, bottom missing", "500 hPa"),
+        (0, 4, "500 hPa top, bottom missing", "700 hPa to 850 hPa"),
+        (
+            5,
+            6,
+            "850 hPa bottom, top missing",
+            "1000 hPa bottom, top missing",
+        ),
+        (6, 4, "1000 hPa bottom, top missing", "700 hPa to 850 hPa"),
+        // 141's top in kPa, its bottom 1100 hPa minus the octet.
+        (
+            7,
+            8,
+            "1000 hPa bottom, top missing",
+            "950 hPa bottom, top missing",
+        ),
+        // Two types that read alike name their types, as any GRIB1 level.
+        (
+            7,
+            6,
+            "1000 hPa bottom, top missing, layer between two isobaric surfaces (mixed precision)",
+            "1000 hPa bottom, top missing, layer between two isobaric levels",
+        ),
+        (
+            9,
+            10,
+            "0.95 σ top, bottom missing",
+            "0.9 σ top, bottom missing",
+        ),
+        (
+            11,
+            12,
+            "1 σ bottom, top missing",
+            "0.95 top, bottom missing, layer between two eta levels",
+        ),
+        (
+            12,
+            13,
+            "0.95 top, bottom missing, layer between two eta levels",
+            "0.9 top, bottom missing, layer between two eta levels",
+        ),
+        (
+            12,
+            9,
+            "0.95 top, bottom missing, layer between two eta levels",
+            "0.95 σ top, bottom missing",
+        ),
+        // 141 with a bottom octet of 255 is a whole layer.
+        (15, 16, "500 hPa to 845 hPa", "500 hPa to 1000 hPa"),
+    ];
+    for (u, v, lu, lv) in cases {
+        assert_eq!(mismatch(&s, u, v), (pair(lu, lv), None), "{u} {v}");
+        assert_eq!(mismatch(&s, v, u), (pair(lv, lu), None), "{v} {u}");
+    }
+    // The stated bound and the type agree: nothing to say. Two layers each
+    // missing a different bound have nothing left to compare but the type.
+    // A layer missing both bounds is missing whole, as before.
+    for (u, v) in [(0, 3), (5, 3), (5, 4), (0, 5), (9, 11), (14, 0), (14, 2)] {
+        assert_eq!(mismatch(&s, u, v), (None, None), "{u} {v}");
+        assert_eq!(mismatch(&s, v, u), (None, None), "{v} {u}");
+    }
+    // The message panel reads a layer missing a bound as its level type, as
+    // it did (ADR 0024).
+    let level = |i| s.message(i).expect("lists").display_level;
+    assert_eq!(
+        level(0).as_deref(),
+        Some("(hPa) Layer between two isobaric levels")
+    );
+    assert_eq!(
+        level(7).as_deref(),
+        Some("(hPa) Layer between two isobaric surfaces (mixed precision)")
+    );
+    // Every label a half-stated layer gets stays within the extension's
+    // 90-character cap, against every other message here.
+    let count = u32::try_from(messages.len()).expect("fits");
+    for u in 0..count {
+        for v in 0..count {
+            for label in mismatch(&s, u, v).0.into_iter().flatten() {
+                assert!(label.chars().count() <= 90, "{u} {v}: {label}");
+            }
+        }
+    }
 }
 
 /// Two levels of different types whose labels read the same name their

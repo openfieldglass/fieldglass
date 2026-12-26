@@ -1394,6 +1394,8 @@ fn left_out_wire(l: fieldglass_core::LeftOut, format: Option<&SourceFormat>) -> 
             of,
         },
         Core::RectilinearChunks => LeftOutCause::RectilinearChunks,
+        Core::VirtualDataset => LeftOutCause::VirtualDataset,
+        Core::ExternalStorage => LeftOutCause::ExternalStorage,
         // Required because core's enum is `#[non_exhaustive]` (#2055). With
         // the workspace's `=` pins this arm should never run: the guard is
         // `left_out_wire_tests`, which fails for any core code with no arm
@@ -1881,8 +1883,10 @@ const GRIB_UV_RELATIVE_TO_GRID: &str = "GRIB_uvRelativeToGrid";
 ///
 /// [`Error::NoSuchMessage`] when either index is past the end of that list;
 /// [`Error::Canceled`] under a set cancel flag while it reads a coordinate
-/// either is held at (#2337). A coordinate that does not read otherwise is
-/// one the variable is not held at, as before.
+/// either is held at (#2337), and any other failure of the source reading
+/// one (#2522): [`Error::ShortRead`], [`Error::NotFetched`], or
+/// [`Error::Decode`] for an I/O error. A coordinate that does not decode
+/// otherwise is one the variable is not held at, as before.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn vector_mismatch_of(
     source: &dyn ArraySource,
@@ -1954,12 +1958,13 @@ struct HeldCoordinates {
 
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 impl HeldCoordinates {
-    /// `var`'s held coordinates. A coordinate whose value does not read is
+    /// `var`'s held coordinates. A coordinate whose value does not decode is
     /// not held.
     ///
     /// # Errors
     ///
-    /// [`Error::Canceled`] when a read of one is canceled (#2337).
+    /// A failure of the source reading one, as [`single_value`] says
+    /// (#2337, #2522).
     fn of(source: &dyn ArraySource, var: &RenderableArray) -> Result<Self, Error> {
         let axes = var
             .dims
@@ -2020,12 +2025,13 @@ impl HeldCoordinates {
 
 /// The one value of a 0-D array, or of a 1-D array of length 1 spanning the
 /// axis it is named after, in physical units; `None` for any other array, or
-/// a value that is missing, not finite or does not read.
+/// a value that is missing, not finite or does not decode.
 ///
 /// # Errors
 ///
-/// [`Error::Canceled`] when the read is canceled (#2337), which is no value
-/// that does not read.
+/// A failure of the source reading it (#2337, #2522): [`Error::Canceled`],
+/// [`Error::ShortRead`], [`Error::NotFetched`], or [`Error::Decode`] for an
+/// I/O error. None is a value that does not decode.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn single_value(source: &dyn ArraySource, name: &str) -> Result<Option<f64>, Error> {
     let Some(array) = source.array(name) else {
@@ -2557,11 +2563,14 @@ pub fn line_through_combined(
 ///
 /// [`Error::InvalidOption`] for an array this source does not list as
 /// renderable, named as [`line_through`] names it, or for a `dim` outside its
-/// axes. A coordinate array that fails to read is not an error — the axis comes
-/// back without coordinates, which is the same answer as having none, because
-/// an axis a host cannot label is still an axis it can draw. A canceled read
-/// is no failure to read: [`Error::Canceled`] under a set cancel flag
-/// (#2337).
+/// axes. A coordinate array that does not decode is not an error — the axis
+/// comes back without coordinates, which is the same answer as having none,
+/// because an axis a host cannot label is still an axis it can draw. A
+/// failure of the source reading it says nothing about the array, and is the
+/// call's error (#2337, #2522): [`Error::Canceled`] under a set cancel flag,
+/// [`Error::ShortRead`], [`Error::NotFetched`] for keys a store's source was
+/// never given, or [`Error::Decode`] for an I/O error, so a host can fetch or
+/// read again.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn axis_values(source: &dyn ArraySource, array: &str, dim: u32) -> Result<AxisValues, Error> {
     let vars = renderable_arrays(source.group());
@@ -2631,8 +2640,10 @@ fn no_such_array(array: &str, renderable: usize) -> Error {
 ///
 /// # Errors
 ///
-/// [`Error::Canceled`] when the read is canceled (#2337). Any other failure
-/// to read the array is `Ok(None)`, an axis without coordinates.
+/// A failure of the source reading the array (#2337, #2522):
+/// [`Error::Canceled`], [`Error::ShortRead`], [`Error::NotFetched`], or
+/// [`Error::Decode`] for an I/O error. An array that does not decode
+/// otherwise is `Ok(None)`, an axis without coordinates.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn axis_coordinates(
     source: &dyn ArraySource,
@@ -3513,10 +3524,13 @@ fn read_physical(
 
 /// A read whose refusal the caller passes over: `Some` for what it read,
 /// `None` for a refusal, which the caller answers without, as a coordinate
-/// that does not decode is answered as none. A cancel is no refusal of what
-/// was read, and is passed up as [`Error::Canceled`], so a canceled call
-/// fails as canceled rather than answer with something missing (#2324,
-/// #2337).
+/// that does not decode is answered as none.
+///
+/// A failure of the source is no refusal of what was read, and is passed up
+/// ([`source_failed`]): a cancel, so a canceled call fails as canceled rather
+/// than answer with something missing (#2324, #2337), and a short read, keys
+/// the source was never given, or an I/O error, so the host can fetch or read
+/// again rather than be told the file holds nothing there (#2522).
 #[cfg(any(
     feature = "grib2",
     feature = "netcdf",
@@ -3526,8 +3540,29 @@ fn read_physical(
 fn passed_over<T, E: Into<Error>>(read: Result<T, E>) -> Result<Option<T>, Error> {
     match read.map_err(Into::into) {
         Ok(found) => Ok(Some(found)),
-        Err(Error::Canceled) => Err(Error::Canceled),
+        Err(e) if source_failed(&e) => Err(e),
         Err(_) => Ok(None),
+    }
+}
+
+/// Whether `e` is the source failing rather than the file
+/// ([`FieldglassError::is_source_failure`](fieldglass_core::FieldglassError::is_source_failure)),
+/// in this crate's error: [`Error::ShortRead`], [`Error::NotFetched`],
+/// [`Error::Canceled`], or an [`Error::Decode`] whose cause is an I/O error,
+/// which has no code of its own.
+#[cfg(any(
+    feature = "grib2",
+    feature = "netcdf",
+    feature = "zarr",
+    feature = "geotiff"
+))]
+fn source_failed(e: &Error) -> bool {
+    match e {
+        Error::ShortRead { .. } | Error::NotFetched { .. } | Error::Canceled => true,
+        Error::Decode { cause, .. } => cause
+            .get()
+            .is_some_and(fieldglass_core::FieldglassError::is_source_failure),
+        _ => false,
     }
 }
 
@@ -4103,7 +4138,10 @@ impl Session {
     /// [`Error::WrongAddressing`] for a container not addressed by messages;
     /// [`Error::NoSuchMessage`] for an index outside
     /// [`count`](Self::count). [`Error::Canceled`] under a set cancel flag
-    /// while it places a §3.101 grid from coordinates (#2324). For GRIB1, a
+    /// while it places a §3.101 grid from coordinates (#2324), and any other
+    /// failure of the source reading those coordinates in the file (#2522):
+    /// [`Error::ShortRead`], [`Error::NotFetched`], or [`Error::Decode`] for
+    /// an I/O error. For GRIB1, a
     /// failure of the source reading the message's data section header or
     /// PDS extension, which the scan did not keep, is that failure (#2512):
     /// [`Error::ShortRead`], [`Error::NotFetched`], [`Error::Canceled`], or
@@ -4126,7 +4164,7 @@ impl Session {
     ///
     /// Those of [`message`](Self::message): [`Error::Canceled`] among them,
     /// under a set cancel flag while it places a §3.101 grid from coordinates
-    /// (#2324).
+    /// (#2324), and any other failure of the source reading them (#2522).
     pub fn message_listing(&self, index: u32) -> Result<MessageListing, Error> {
         self.message_called(index, "message_listing")
             .map(MessageListing::from)
@@ -5712,7 +5750,10 @@ impl Session {
     /// its grid number is 255, which says the grid is in that description,
     /// and [`Error::Unsupported`] when it names a predefined grid this build
     /// does not know (#1061). [`Error::Canceled`] under a set cancel flag
-    /// while it places a §3.101 grid from coordinates (#2324).
+    /// while it places a §3.101 grid from coordinates (#2324), and any other
+    /// failure of the source reading those coordinates (#2522):
+    /// [`Error::ShortRead`], [`Error::NotFetched`], or [`Error::Decode`] for
+    /// an I/O error.
     pub fn place_message(&self, index: u32) -> Result<Georef, Error> {
         self.place_message_unlocated(index)
             .map_err(|e| e.at(ErrorLocation::message(index)))
@@ -7445,9 +7486,14 @@ fn grib1_fingerprint_with(
 /// A message's level as its codes state it, for [`message_level_mismatch`]
 /// to compare, or `None` when the message states no level to compare: a
 /// GRIB2 product template the reader does not parse, a first surface coded
-/// missing (255), or a first surface that takes a value whose value is coded
-/// missing. A GRIB2 second surface whose value is coded missing leaves the
-/// first to compare (#2500): see [`Second`].
+/// missing (255), a first surface that takes a value whose value is coded
+/// missing and no stated second value, or a GRIB1 level coded missing whole.
+/// A GRIB2 second surface whose value is coded missing leaves the first to
+/// compare (#2500): see [`Second`]. A GRIB2 first surface whose value is
+/// coded missing beside a stated second leaves its type and the second to
+/// compare (#2534): see [`LevelCodes::Grib2TopMissing`]. A GRIB1 layer with
+/// one bound coded missing leaves its type and the other bound to compare
+/// (#2514).
 ///
 /// A value is compared only where it is the level. A surface that names a
 /// place ("Ground or water surface", or GRIB1's level types that take no
@@ -7457,11 +7503,31 @@ fn grib1_fingerprint_with(
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 enum LevelCodes {
     /// The level type, and PDS octets 11-12 when the type takes a value.
+    /// An octet is `None` where it is a layer bound coded missing, which
+    /// [`fieldglass_grib1::level_coded_missing`] says of one bound of types
+    /// 101, 108 and 120 and the top of 141 (ADR 0024). The layer's other
+    /// bound is still stated, and compared (#2514).
     #[cfg(feature = "grib1")]
-    Grib1(u8, Option<[u8; 2]>),
+    Grib1(u8, Option<[Option<u8>; 2]>),
     /// The first surface, and a layer's second.
     #[cfg(feature = "grib2")]
     Grib2(Surface, Second),
+    /// A layer whose first surface's type takes a value and whose scale
+    /// factor or scaled value is coded missing (all ones), with that type,
+    /// and its second surface, which states a value or names a place. The
+    /// layer's top is unknown and its bottom is not (#2534), as for a GRIB1
+    /// layer with its top coded missing (#2514). The type and the second
+    /// surface are compared. It matches a layer of that first type at any
+    /// value with a second surface that [`Second::matches`] this one, so two
+    /// layers of one type that each miss a different end are not said to
+    /// differ. It does not match a single level: a stated second surface
+    /// makes it a layer.
+    ///
+    /// [`of_codes`](LevelCodes::of_codes) gives `None` for it, as the message
+    /// panel and a group read the level from the first surface. Only
+    /// [`of`](LevelCodes::of), the vector-pair reading, gives it.
+    #[cfg(feature = "grib2")]
+    Grib2TopMissing(u8, Surface),
 }
 
 /// A GRIB2 message's second fixed surface as [`LevelCodes`] compares it.
@@ -7489,6 +7555,15 @@ enum Second {
     /// eccodes' `level` key reads the first surface alone, and the label
     /// leaves the unknown bottom out, unless the two first surfaces read
     /// alike, when [`message_level_mismatch`] names it.
+    ///
+    /// A GRIB1 layer with its bottom coded missing does not match a single
+    /// level, and the two editions differ on purpose. Here the second
+    /// surface has the first's type, so its missing value can mean the
+    /// producer wrote no bottom, which leaves a single level. GRIB1 types
+    /// 101, 108 and 120 declare a layer by the type itself, so such a layer
+    /// is not a single level of type 100, 107 or 119, and
+    /// [`LevelCodes::same_level`] keeps the type. `verify_message` follows
+    /// each edition's rule (#2543).
     Unknown(u8),
 }
 
@@ -7523,16 +7598,33 @@ type Surface = (u8, Option<(i64, i32)>);
 impl LevelCodes {
     /// Whether the two codes state one level: every code equal, except a
     /// GRIB2 second surface that either states as [`Second::Unknown`], whose
-    /// value is not compared.
+    /// value is not compared, and a GRIB1 layer bound that either codes as
+    /// missing, which is not compared either (#2514).
     fn same_level(&self, other: &Self) -> bool {
         match (self, other) {
             #[cfg(feature = "grib1")]
             (Self::Grib1(kind, octets), Self::Grib1(other_kind, other_octets)) => {
-                kind == other_kind && octets == other_octets
+                kind == other_kind
+                    && match (octets, other_octets) {
+                        (Some(a), Some(b)) => a
+                            .iter()
+                            .zip(b)
+                            .all(|(a, b)| a.is_none() || b.is_none() || a == b),
+                        (a, b) => a == b,
+                    }
             }
             #[cfg(feature = "grib2")]
             (Self::Grib2(first, second), Self::Grib2(other_first, other_second)) => {
                 first == other_first && second.matches(*other_second)
+            }
+            #[cfg(feature = "grib2")]
+            (Self::Grib2TopMissing(kind, second), Self::Grib2TopMissing(other_kind, other)) => {
+                kind == other_kind && second == other
+            }
+            #[cfg(feature = "grib2")]
+            (Self::Grib2TopMissing(kind, bottom), Self::Grib2((other_kind, _), second))
+            | (Self::Grib2((other_kind, _), second), Self::Grib2TopMissing(kind, bottom)) => {
+                kind == other_kind && second.matches(Second::Stated(Some(*bottom)))
             }
             // A file holds one edition, so its messages' codes are one kind.
             #[cfg(all(feature = "grib1", feature = "grib2"))]
@@ -7546,7 +7638,7 @@ impl LevelCodes {
             #[cfg(feature = "grib1")]
             Self::Grib1(kind, _) => *kind,
             #[cfg(feature = "grib2")]
-            Self::Grib2((kind, _), _) => *kind,
+            Self::Grib2((kind, _), _) | Self::Grib2TopMissing(kind, _) => *kind,
         }
     }
 
@@ -7557,6 +7649,52 @@ impl LevelCodes {
             .originating_centre_code
             .and_then(|code| u8::try_from(code).ok());
         Self::of_codes(&info.fingerprint, info.level.is_some(), centre)
+            .or_else(|| Self::half_layer(&info.fingerprint, centre))
+    }
+
+    /// A GRIB1 layer with one bound coded missing, which
+    /// [`of_codes`](Self::of_codes) reads as missing whole, with that bound
+    /// `None` and the other kept, so a vector pair still compares the type
+    /// and the other bound (#2514). Likewise a GRIB2 first surface whose
+    /// value is coded missing beside a second surface that is stated, as
+    /// [`Self::Grib2TopMissing`] (#2534). `None` for any other message.
+    /// `level_coded_missing` holds a level of two octets that are not both
+    /// all ones missing only when it is such a layer, and never level type
+    /// 255, which takes no value.
+    fn half_layer(fingerprint: &MessageFingerprint, centre: Option<u8>) -> Option<Self> {
+        #[cfg(feature = "grib1")]
+        if let MessageFingerprint::Grib1 {
+            level_type,
+            level_octets,
+            local_centre,
+            ..
+        } = fingerprint
+            && *level_octets != [0xFF, 0xFF]
+            && fieldglass_grib1::level_coded_missing(
+                *level_type,
+                centre.or(*local_centre).unwrap_or(0),
+                *level_octets,
+            )
+        {
+            return Some(Self::Grib1(
+                *level_type,
+                Some(level_octets.map(|o| (o != 0xFF).then_some(o))),
+            ));
+        }
+        #[cfg(feature = "grib2")]
+        if let MessageFingerprint::Grib2 {
+            first_surface: Some(first),
+            second_surface: Some(second),
+            ..
+        } = fingerprint
+            && surface_codes(first).is_none()
+            && let Some(Some(bottom)) = surface_codes(second)
+        {
+            return Some(Self::Grib2TopMissing(first.surface_type, bottom));
+        }
+        #[cfg(not(feature = "grib1"))]
+        let _ = centre;
+        None
     }
 
     /// [`of`](Self::of) from the message's identity, whether it states a
@@ -7579,7 +7717,10 @@ impl LevelCodes {
             MessageFingerprint::Grib1 {
                 level_type: 255, ..
             } => None,
-            // A value coded missing: nothing to compare, as GRIB2's.
+            // A value coded missing: nothing to compare, as GRIB2's. A layer
+            // with one bound coded missing is missing whole here, as the
+            // message panel and a group read it; `of` compares its other
+            // bound (#2514).
             #[cfg(feature = "grib1")]
             MessageFingerprint::Grib1 {
                 level_type,
@@ -7601,7 +7742,7 @@ impl LevelCodes {
                 ..
             } => Some(Self::Grib1(
                 *level_type,
-                states_level.then_some(*level_octets),
+                states_level.then_some(level_octets.map(Some)),
             )),
             #[cfg(not(feature = "grib1"))]
             MessageFingerprint::Grib1 { .. } => None,
@@ -7689,7 +7830,9 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 /// depth reads in `cm` where GRIB2 states it in `m`, with two exceptions:
 /// a pressure reads in hectopascals, whatever unit the message states it
 /// in, and a GRIB1 height or depth Code Table 3 states in `hm` (104 and
-/// 106) or `dam` (NCEP's 236) reads in metres (#2497).
+/// 106) or `dam` (NCEP's 236) reads in metres (#2497). A GRIB1 layer with
+/// one bound coded missing names that bound missing, `500 hPa top, bottom
+/// missing` (#2514).
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
     level_label_of(
@@ -7710,7 +7853,12 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
     match codes {
         #[cfg(feature = "grib1")]
         LevelCodes::Grib1(kind, octets) => {
-            let value = octets.map(u16::from_be_bytes);
+            if let Some([top, bottom]) = *octets
+                && (top.is_none() || bottom.is_none())
+            {
+                return grib1_half_layer_label(*kind, top, bottom, level_type);
+            }
+            let value = octets.and_then(|[a, b]| Some(u16::from_be_bytes([a?, b?])));
             // A layer whose two surfaces each read in `words`, as a GRIB2
             // isobaric or height layer does: `500 hPa to 1000 hPa`. `level`
             // writes a layer `<top> – <bottom>`.
@@ -7816,6 +7964,77 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
                 None => first,
             }
         }
+        // As a GRIB1 layer with its top coded missing reads (#2514), and
+        // with the top named by its type when the bottom is of another
+        // type, as an unknown bottom is named (#2500): `850 hPa bottom, top
+        // missing` and `10 m above ground bottom, isobaric surface top
+        // missing`.
+        #[cfg(feature = "grib2")]
+        LevelCodes::Grib2TopMissing(kind, second) => {
+            let bottom = surface_label(*second);
+            if *kind == second.0 {
+                format!("{bottom} bottom, top missing")
+            } else {
+                format!("{bottom} bottom, {} top missing", surface_type_words(*kind))
+            }
+        }
+    }
+}
+
+/// A GRIB2 surface type's Code Table 4.5 name without its unit, its first
+/// letter lowercased, to follow a label: `Isobaric surface (Pa)` is
+/// `isobaric surface`.
+#[cfg(feature = "grib2")]
+fn surface_type_words(kind: u8) -> String {
+    let name = surface_label((kind, None));
+    let name = match name.rsplit_once(" (") {
+        Some((name, unit)) if unit.ends_with(')') => name.to_string(),
+        _ => name,
+    };
+    lowercase_first(&name)
+}
+
+/// The label of a GRIB1 layer of type `kind` with one bound coded missing
+/// (#2514), `top` or `bottom` `None`: the stated bound as a whole layer's
+/// label words it, then the other named missing, so the label reads in
+/// the note's "U is at ..." sentence: `500 hPa top, bottom missing` and
+/// `850 hPa bottom, top missing` (101, and 141, whose top alone can be
+/// missing), `0.95 σ top, bottom missing` (108), and for an eta layer
+/// (120), which states no unit, its level type after it, `0.95 top, bottom
+/// missing, layer between two eta levels`. Those are the layers
+/// [`fieldglass_grib1::level_coded_missing`] can find one bound of missing,
+/// each WMO's Code Table 3 row at every center (ADR 0024). Any other type
+/// reads its octet as it stands, with its level type after it.
+#[cfg(feature = "grib1")]
+fn grib1_half_layer_label(
+    kind: u8,
+    top: Option<u8>,
+    bottom: Option<u8>,
+    level_type: Option<&str>,
+) -> String {
+    let named = || match level_type {
+        Some(name) => lowercase_first(unitless_level_type(name)),
+        None => format!("level type {kind}"),
+    };
+    let bound = |octet: u8, is_top: bool| match (kind, is_top) {
+        // kPa, in hPa.
+        (101, _) | (141, true) => format!("{} hPa", u16::from(octet) * 10),
+        // 1100 hPa minus the octet.
+        (141, false) => format!("{} hPa", 1100 - u16::from(octet)),
+        (108, _) => format!("{} σ", exact_decimal(u16::from(octet), 2)),
+        (120, _) => exact_decimal(u16::from(octet), 2),
+        _ => octet.to_string(),
+    };
+    let layer = match (top, bottom) {
+        (Some(top), None) => format!("{} top, bottom missing", bound(top, true)),
+        (None, Some(bottom)) => format!("{} bottom, top missing", bound(bottom, false)),
+        // Not a layer with one bound missing, which the caller does not
+        // pass: its level type.
+        _ => return named(),
+    };
+    match kind {
+        101 | 108 | 141 => layer,
+        _ => format!("{layer}, {}", named()),
     }
 }
 
@@ -8213,6 +8432,7 @@ fn message_level_mismatch(u: &MessageInfo, v: &MessageInfo) -> Option<[String; 2
     {
         let grib2 = |codes: &LevelCodes| match codes {
             LevelCodes::Grib2(first, second) => Some((*first, *second)),
+            LevelCodes::Grib2TopMissing(..) => None,
             #[cfg(feature = "grib1")]
             LevelCodes::Grib1(..) => None,
         };
@@ -8221,19 +8441,12 @@ fn message_level_mismatch(u: &MessageInfo, v: &MessageInfo) -> Option<[String; 2
             && surface_label(first_u) == surface_label(first_v)
         {
             let word = |codes: &LevelCodes, info: &MessageInfo| match grib2(codes) {
-                Some((first, Second::Unknown(kind))) => {
-                    let name = surface_label((kind, None));
-                    // `Isobaric surface (hPa)` is `isobaric surface`.
-                    let name = match name.rsplit_once(" (") {
-                        Some((name, unit)) if unit.ends_with(')') => name.to_string(),
-                        _ => name,
-                    };
-                    format!(
-                        "{} to {}, value missing",
-                        surface_label(first),
-                        lowercase_first(&name)
-                    )
-                }
+                // `Isobaric surface (hPa)` is `isobaric surface`.
+                Some((first, Second::Unknown(kind))) => format!(
+                    "{} to {}, value missing",
+                    surface_label(first),
+                    surface_type_words(kind)
+                ),
                 _ => level_label(info, codes),
             };
             return Some([word(&cu, u), word(&cv, v)]);

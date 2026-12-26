@@ -2259,10 +2259,11 @@ export interface LeftOutArray {
  * The first five, `unreadable_document` and `rectilinear_chunks` are
  * why a container left an array out; `text`, `unsupported_dtype`,
  * `too_few_dimensions`, `coordinate` and `grid_coordinate` are why a
- * readable array is no map; `unsupported_codec`, `imagery`, and
- * `unsupported_dtype`, `unsupported`, `unreadable_metadata` or
- * `unreadable_document`, are why a listed array cannot be read in this
- * build. A host should keep a
+ * readable array is no map; `unsupported_codec`, `imagery`,
+ * `virtual_dataset`, `external_storage`, and `unsupported_dtype`,
+ * `unsupported`,
+ * `unreadable_metadata` or `unreadable_document`, are why a listed array
+ * cannot be read in this build. A host should keep a
  * fallback wording, since a later release may add a code.
  */
 export type LeftOutCause =
@@ -2326,18 +2327,19 @@ export type LeftOutCause =
   /**
    * The array's metadata document, named, does not parse (#2389): a
    * Zarr array's `zarr.json` or `.zarray`, or the consolidated metadata
-   * it was read from (#2469). `unreadable_metadata` is the same for a
-   * container that names no document.
+   * it was read from (#2469, #2511). `unreadable_metadata` is the same
+   * for a container that names no document.
    */
   | {
     code: "unreadable_document";
     /**
-     * The file name, as the container spells it, of the document the
-     * array's metadata was read from: `"zarr.json"`, `".zarray"`, or
-     * `".zmetadata"` for a v2 array read from the store's
-     * consolidated metadata. A v3 array read from its root's
-     * `consolidated_metadata` names the root's `"zarr.json"`, which
-     * holds it.
+     * The document the array's metadata was read from, as the
+     * container spells it: the file name `"zarr.json"` or
+     * `".zarray"`, or `".zmetadata"` for a v2 array read from the
+     * store's consolidated metadata, or `"consolidated_metadata"` for
+     * a v3 array read from the `consolidated_metadata` of its root's
+     * `zarr.json`, the member that holds it. More may come; a host
+     * shows one it does not know as it is.
      */
     document: string;
   }
@@ -2412,6 +2414,24 @@ export type LeftOutCause =
    */
   | {
     code: "rectilinear_chunks";
+  }
+  /**
+   * An HDF5 virtual dataset, whose values the HDF5 library maps from
+   * other datasets, in the same file or in others, and which this
+   * build does not read (#2444). Given in
+   * `VariableInfo::unreadable` and `Session::undecodable`.
+   */
+  | {
+    code: "virtual_dataset";
+  }
+  /**
+   * An HDF5 dataset whose values are stored in separate files: the
+   * HDF5 library reads them from those files when they are present,
+   * and this build does not (#2444). Given in
+   * `VariableInfo::unreadable` and `Session::undecodable`.
+   */
+  | {
+    code: "external_storage";
   };
 
 /**
@@ -6023,8 +6043,8 @@ export interface Unreadable {
   /**
    * Why, as a code a host words for itself. This is what to branch
    * on, where `reason` is for showing. One of `unsupported_codec`,
-   * `imagery`, `unsupported_dtype`, `unsupported` or
-   * `unreadable_metadata` today; a host keeps a fallback wording for a code it does not
+   * `imagery`, `virtual_dataset`, `external_storage`,
+   * `unsupported_dtype`, `unsupported` or `unreadable_metadata` today; a host keeps a fallback wording for a code it does not
    * know.
    */
   cause: LeftOutCause;
@@ -6432,11 +6452,24 @@ export interface VectorMismatch {
    * `None` when either
    * message states no level to compare: a GRIB2 first surface or a
    * GRIB1 level type coded missing, or a value coded missing on a
-   * GRIB2 first surface, or a GRIB1 level, that takes one. A GRIB2 second surface whose value is coded
+   * GRIB2 first surface, or a GRIB1 level, that takes one, where a
+   * GRIB2 first surface's value counts as coded missing only when its
+   * second surface is absent, coded missing (255) or has its value
+   * coded missing too, and a GRIB1 layer's value
+   * is coded missing when both its bounds are. A GRIB2 first surface
+   * whose value is coded missing beside a second surface that states
+   * one, or names a place, leaves the layer's top unknown: the first
+   * surface's type and the second surface are still compared, and the
+   * label names the missing end, `850 hPa bottom, top missing`
+   * (#2534). A
+   * GRIB2 second surface whose value is coded
    * missing leaves the layer's bottom unknown, not the level: the
    * first surfaces and the second's type are still compared, its value
    * is not, and the label leaves it out unless the two first surfaces
-   * read alike, when it names its type (#2500). For NetCDF and Zarr, a
+   * read alike, when it names its type (#2500). A GRIB1 layer with one
+   * bound coded missing still compares its level type and its other
+   * bound, and its label names the missing bound: `500 hPa top, bottom
+   * missing` (#2514). For NetCDF and Zarr, a
    * vertical coordinate each variable is held at whatever the slice:
    * a CF scalar coordinate (§5.7) or a vertical axis of length 1,
    * with its units.

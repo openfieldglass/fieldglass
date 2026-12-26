@@ -193,11 +193,26 @@ const SIGNATURES: [&[u8; 4]; 8] = [
 ];
 
 /// Write `bytes` at `at`, and re-checksum the version-2 object-header chunk
-/// holding them, if one does: a chunk ends in a lookup3 checksum of
-/// everything before it. Other structures here are not checksummed.
+/// or the fractal heap direct block holding them, if one does: a chunk ends
+/// in a lookup3 checksum of everything before it, and a direct block keeps
+/// one of the whole block, read with its own four bytes as zero, after its
+/// header address and block offset (#2518). Nothing else here is patched.
 fn patch(file: &mut [u8], at: usize, bytes: &[u8]) {
     let signature_at = |pos: usize| SIGNATURES.iter().any(|s| file[pos..].starts_with(*s));
     let start = (0..at).rev().find(|&pos| signature_at(pos));
+    if let Some(block) = start.filter(|&pos| file[pos..].starts_with(b"FHDB")) {
+        let (sum_at, size) = direct_block_checksum(file, block);
+        file[at..at + bytes.len()].copy_from_slice(bytes);
+        assert!(
+            at + bytes.len() <= block + size,
+            "the patch is in the block"
+        );
+        let image = &mut file[block..block + size];
+        image[sum_at..sum_at + 4].fill(0);
+        let sum = lookup3(image);
+        image[sum_at..sum_at + 4].copy_from_slice(&sum.to_le_bytes());
+        return;
+    }
     let next = (at..file.len() - 4)
         .find(|&pos| signature_at(pos))
         .unwrap_or(file.len() - 4);
@@ -216,6 +231,27 @@ fn patch(file: &mut [u8], at: usize, bytes: &[u8]) {
         let sum = lookup3(&file[chunk..end]);
         file[end..end + 4].copy_from_slice(&sum.to_le_bytes());
     }
+}
+
+/// Where the direct block at `block` keeps its checksum, and its size: the
+/// block offset is one to eight bytes and the size a power of two, so the
+/// pair whose checksum matches is the block's.
+fn direct_block_checksum(file: &[u8], block: usize) -> (usize, usize) {
+    for sum_at in 14..=21 {
+        let stored =
+            u32::from_le_bytes(file[block + sum_at..block + sum_at + 4].try_into().unwrap());
+        for size in (6..=16).map(|bits| 1usize << bits) {
+            let Some(image) = file.get(block..block + size) else {
+                break;
+            };
+            let mut image = image.to_vec();
+            image[sum_at..sum_at + 4].fill(0);
+            if lookup3(&image) == stored {
+                return (sum_at, size);
+            }
+        }
+    }
+    panic!("no checksum found for the direct block at {block}");
 }
 
 /// `file` with its variable `dense` renamed `tense`, so it is listed after

@@ -2499,6 +2499,27 @@ Zarr Store…)
       read is headed "Not drawn". Failure looks like "Variables not
       decoded".
 
+**`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_virtual_dataset.h5`**
+(#2444)
+
+- [ ] **A virtual dataset is not offered.** `mosaic` is listed with the
+      "Not drawn" badge and "A virtual dataset, which HDF5 builds from
+      other datasets and Fieldglass doesn't read.", with no Draw button, and
+      the Variable picker lists `mosaic (virtual dataset, not read)`.
+      `field`, `east` and `west` draw. Failure looks like a Draw button on
+      `mosaic`, or "render failed" after choosing it.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_external_storage.h5`**
+(#2444)
+
+- [ ] **Values in other files are not drawn as zeros.** `outside` is
+      listed as "Stored in a separate file, which Fieldglass doesn't
+      read." with no Draw button, the Variable picker lists `outside
+      (separate file, not read)`, and its Details say "HDF5 dataset values
+      stored in external files are not read". `field` draws, 50 to 55.75.
+      Failure looks like
+      `outside` drawn as one flat color, which is its fill value, zero.
+
 A row whose cause has a tracking issue links to it, today a LERC GeoTIFF
 (#1983) and a Zarr store with rectilinear chunks (#2074). No sample in this
 plan has either, so the link is checked by `inventory.test.ts` and
@@ -2553,6 +2574,26 @@ against `ncdump`. What no test judges is how the editor shows it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2564, a level coded missing when ranking the Vectors row's starting
+  pair.** No sample in this plan has such a level.
+  `extension/src/test/unit/vector-level.test.ts` reads the level of GRIB1 and
+  GRIB2 fingerprints with the value coded missing.
+
+- **#2563, a damaged HDF5 layout message once listed as a virtual dataset.**
+  No sample in this plan is damaged this way, as no writer makes one.
+  `a_virtual_layout_class_at_message_version_3_is_damage`
+  (`crates/fieldglass/tests/damaged_object_left_out.rs`) patches a committed
+  fixture in memory, and
+  `a_virtual_layout_at_version_3_or_cut_short_is_corrupt`
+  (`crates/fieldglass-netcdf/src/hdf5/layout.rs`) holds the short message.
+
+- **#2514, a vector pair's levels compared when a GRIB1 layer has one bound
+  coded missing.** No sample in this plan has such a layer.
+  `a_grib1_layer_with_one_bound_coded_missing_compares_the_other`
+  (`crates/fieldglass/tests/vector_mismatch.rs`) rewrites a committed GRIB1
+  message's level in memory for types 101, 108, 120 and 141, and checks the
+  note and the message panel's level.
+
 - **#2526, an HDF5 object that is no group, dataset or named datatype.** No
   sample in this plan has such a header, as no writer makes one.
   `crates/fieldglass-netcdf/tests/hdf5_object_kind.rs` patches four
@@ -2566,6 +2607,23 @@ against `ncdump`. What no test judges is how the editor shows it.
   `a_stated_or_absent_second_surface_is_compared_as_before`
   (`crates/fieldglass/tests/verify_message_real_pairs.rs`) rewrite GFS
   record 107's §4 in memory and check wgrib2 and ECMWF lines against it.
+
+- **#2534, a vector pair's levels compared when a GRIB2 first surface has its
+  value coded missing beside a stated second.** No sample in this plan has
+  such a layer, and none of the 208 GRIB2 files in the repository and the
+  local sample set does. `a_first_surface_coded_missing_compares_a_stated_second`
+  (`crates/fieldglass/tests/vector_mismatch.rs`) rewrites a committed GFS
+  message's §4 in memory and checks the note.
+
+- **#2543, `verify_message` on a GRIB1 level coded missing.** An API check
+  with nothing on screen, and no sample has such a level.
+  `a_grib1_level_coded_missing_reads_as_the_reader_does` and
+  `an_unknown_first_value_leaves_the_second_surface_compared`
+  (`crates/fieldglass/tests/verify_message_real_pairs.rs`) rewrite a
+  committed GRIB1 message's level and GFS record 107's §4 in memory and
+  check sidecar lines against them. `layer_bound_missing_across_editions.rs`
+  pairs each edition's layer with its bottom unknown against the single level
+  at its top in both `verify_message` and `vector_mismatch`.
 
 - **#2500, a vector pair's levels compared when a second surface's value is
   coded missing.** No sample in this plan has a second surface with a type and
@@ -2587,12 +2645,31 @@ against `ncdump`. What no test judges is how the editor shows it.
   `crates/fieldglass-grib1/tests/byte_source.rs` every read of the three
   metadata questions over each GRIB1 fixture.
 
+- **#2522, a failed read of a coordinate reported as the failure.** No
+  sample in this plan fails a read on cue.
+  `crates/fieldglass/tests/coordinate_failed_read_keeps_its_kind.rs` fails
+  every read of placing two ICON files' §3.101 grids from their own CLAT and
+  CLON, of reading every axis of a classic and a NetCDF-4 file, and of a
+  Zarr store's axes and window refusal, and of attaching a grid to a
+  session whose own file holds its coordinates, and opens a Zarr store whose
+  coordinate chunk was never fetched.
+
+- **#2493, an HDF5 attribute read failing as not fetched or canceled.** No
+  sample in this plan fails a read on cue.
+  `crates/fieldglass/tests/hdf5_failed_read_keeps_its_kind.rs` fails each
+  read that an I/O error fails the open at as `not_fetched` and `canceled`
+  too, over five committed files, and the two heap windows the issue names.
+
 - **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
-  No committed sample is 12-bit, complex or mixed, and the change is wording a
-  test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
+  No committed sample is 12-bit, and the change is wording a test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
   (`a_sample_type_this_crate_does_not_read_is_named_in_words`) holds each
   type's words, and `extension/src/test/unit/reasons.test.ts` the sentences
   the extension shows for them.
+
+- **#2537, the short rows for mixed and complex GeoTIFF samples.** No manual
+  check: `extension/src/test/suite/geotiff.test.ts` opens
+  `hand/mixed_sample_types.tif` and `hand/complex_samples.tif` and reads each
+  row and the type given apart from it.
 
 - **#2507, a GeoTIFF image of thousands of samples per pixel listed
   quickly.** No committed sample has more than a few bands, and the change
@@ -2920,6 +2997,14 @@ against `ncdump`. What no test judges is how the editor shows it.
   `crates/fieldglass-netcdf/tests/float_findings.rs` makes each object of
   `hdf5_float_offset_slots.h5` unreadable in turn, and group `g` of
   `hdf5_float_offset_attributes.h5`, and checks every finding that remains.
+- **#2491, a NetCDF-4 variable Fieldglass doesn't read counts toward its
+  unlimited dimension's length.** No manual check: what the editor lists is
+  what `Session` returns, and section 46 checks that the editor offers every
+  record.
+  `crates/fieldglass/tests/unlimited_left_out_variable.rs` opens
+  `netcdf4_unlimited_left_out_variable.nc` and
+  `netcdf4_unlimited_left_out_unread_list.nc` through `Session::open` and
+  the array seam, and checks every length against netCDF-C's.
 
 - **#2412, a NetCDF-4 variable whose dataspace disagrees with its dimensions
   is listed on its own extents, never dropped.** No sample has one; each case
@@ -3007,6 +3092,27 @@ against `ncdump`. What no test judges is how the editor shows it.
   `hdf5_userblock_latest.h5` after its userblock) are the ones its checksum
   covered, and a version 2 object header and a filtered fractal heap header
   that change between their two reads are left out as damaged.
+
+- **#2540, a version 0 or 1 superblock's B-tree K values are read once.**
+  A request count and a source that changes between requests are not
+  visible in the extension. `the_k_values_cost_no_request_of_their_own`
+  (`crates/fieldglass-netcdf/src/hdf5.rs`) holds an open of
+  `hdf5_btree_k_sb1.h5` to no read of the K values beyond the probe's, and
+  `crates/fieldglass/tests/hdf5_source_rewritten_mid_read.rs` zeroes a group
+  K in every read after the probe's and requires the clean file's answer.
+
+- **#2552, a version 0 or 1 superblock's root entry is read with the
+  superblock.** A request count and a source that changes between requests
+  are not visible in the extension. `the_root_entry_costs_no_request_of_its_own`
+  (`crates/fieldglass-netcdf/src/hdf5.rs`) holds an open of
+  `hdf5_no_userblock_earliest.h5` (version 0) and `hdf5_btree_k_sb1.h5`
+  (version 1) to no read of the root address beyond the probe's and to one
+  signature check each for the root and the K values,
+  `an_open_reads_the_superblock_from_the_first_window` holds a version 2 or
+  3 open to the first 64-byte read alone, and
+  `crates/fieldglass/tests/hdf5_source_rewritten_mid_read.rs` makes the root
+  address undefined in every read after the probe's and requires the clean
+  file's answer.
 
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension
@@ -3801,6 +3907,14 @@ against `ncdump`. What no test judges is how the editor shows it.
   `both_readers_stop_a_walk_at_the_first_group_past_the_depth_limit`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) holds
   `KerchunkRefs::findings` to the walk's.
+- **#2517, `KerchunkRefs::findings` on a deep reference set.** Only a
+  crafted reference set tens of thousands of folders deep shows it, and
+  no writer makes one. `crates/fieldglass-zarr/tests/below_leaves_cost.rs`
+  times the lookup at two depths,
+  `crates/fieldglass-zarr/tests/below_leaves.rs` compares what it finds
+  with the old search of every ancestor on generated directories, and
+  `crates/fieldglass-fetchplan/tests/readers_agree.rs` holds both readers'
+  findings equal.
 - **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
   shows no findings, so there is nothing to see in it. The findings' JSON
   holds the change: `a_finding_about_an_arrays_document_is_at_the_array`
@@ -3823,6 +3937,37 @@ against `ncdump`. What no test judges is how the editor shows it.
   `both_readers_ignore_what_v3_consolidated_metadata_lists_below_an_array`
   and `both_readers_place_a_finding_at_its_array`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`).
+- **#2511, a finding or reason about a v3 consolidated entry names the root's
+  `zarr.json`.** No writer makes a damaged entry. The picker's
+  `consolidated entry not read` and the row's sentence are pinned in
+  `extension/src/test/unit/reasons.test.ts`. The store is pinned by
+  `a_finding_about_a_v3_consolidated_entry_names_the_root_document` and
+  `an_unreadable_document_is_the_one_its_bytes_came_from`
+  (`crates/fieldglass-zarr/src/store.rs`) and, over the hand-built
+  `left_out_consolidated_v3.zarr.zip`, by
+  `a_store_of_only_consolidated_metadata_names_the_root_document`
+  (`crates/fieldglass-zarr/tests/zipped_stores.rs`) and the conformance
+  suite's `zarr/left_out_consolidated_v3/left_out` and `.../findings`
+  cases. The two readers' agreement is pinned by
+  `both_readers_place_a_finding_at_its_array`.
+
+- **#2518, an HDF5 B-tree node, fractal heap block or chunk-index block
+  that fails its checksum is damage.** No sample has a damaged block; the
+  three fixtures `tools/build_hdf5_damaged_block_checksum_fixtures.py`
+  writes each change one field of one block per object and leave its
+  checksum stale. What the editor shows is the left-out reason `Session`
+  returns, or the read's error. `crates/fieldglass/tests/hdf5_block_checksums.rs`
+  opens each: objects whose attribute B-tree has a damaged leaf or internal
+  node, or whose heap has a damaged direct or indirect block, are left out
+  as damaged and the control beside them is listed with its attributes
+  (`a_btree_v2_node_that_fails_its_checksum_leaves_its_object_out`,
+  `a_fractal_heap_block_that_fails_its_checksum_leaves_its_object_out`),
+  and a read of a dataset whose Fixed or Extensible Array header, data,
+  index or secondary block is damaged is refused as `decode`
+  (`a_chunk_index_block_that_fails_its_checksum_refuses_the_read`). The
+  listing's filter probe leaves a damaged block to the read
+  (`an_index_block_that_fails_its_checksum_is_left_to_the_read`,
+  `crates/fieldglass-netcdf/tests/hdf5_unsupported_filter.rs`).
 
 ## Recording the outcome
 

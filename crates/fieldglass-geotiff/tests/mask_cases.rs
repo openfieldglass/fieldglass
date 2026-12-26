@@ -1,7 +1,7 @@
 //! Small mask cases through the array source (#1980): mask samples of any
 //! depth to 8 bits, `FillOrder` 2, a mask this crate can't decode, several
-//! alpha samples, and the two places the reader departs from GDAL's mask
-//! band on purpose.
+//! alpha samples, a mask with a sample each behind alpha samples, and the two
+//! places the reader departs from GDAL's mask band on purpose.
 //!
 //! The oracle for each file in `tests/fixtures/masks/` is GDAL 3.12.2
 //! (`<name>.mask.ref.json`): per band, its color interpretation, the mask
@@ -297,6 +297,112 @@ fn a_reversed_band_range_reads_nothing_with_alpha_or_without() {
                 arrays.read_region_physical(BAND_DATA, &region).unwrap(),
                 [],
                 "{region:?}"
+            );
+        }
+    }
+}
+
+/// A 5 x 1 image of five Byte samples whose `ExtraSamples` are 2, 0, 2, 0,
+/// so samples 1 and 3 are alpha and the bands are samples 0, 2 and 4. Data
+/// sample `s` of pixel `x` holds `10 * x + s`, and each alpha sample is 255.
+/// Its internal mask has a sample for each of the five, stored as
+/// `planar_configuration` says, and mask sample `s` is 0 at pixel `s` alone.
+fn alpha_between_bands_with_a_mask_for_each_sample(planar_configuration: u64) -> Vec<u8> {
+    let image = vec![
+        e(256, LONG, &[5]),
+        e(257, LONG, &[1]),
+        e(258, SHORT, &[8; 5]),
+        e(262, SHORT, &[1]),
+        e(273, LONG, &[0]),
+        e(277, SHORT, &[5]),
+        e(278, LONG, &[1]),
+        e(279, LONG, &[25]),
+        e(338, SHORT, &[2, 0, 2, 0]),
+    ];
+    // One strip of 25 bytes, or one of 5 bytes for each sample's plane.
+    let (strips, strip_len) = if planar_configuration == 2 {
+        (5, 5)
+    } else {
+        (1, 25)
+    };
+    let mask = vec![
+        e(254, LONG, &[4]),
+        e(256, LONG, &[5]),
+        e(257, LONG, &[1]),
+        e(258, SHORT, &[8; 5]),
+        e(262, SHORT, &[4]),
+        e(273, LONG, &vec![0; strips]),
+        e(277, SHORT, &[5]),
+        e(278, LONG, &[1]),
+        e(279, LONG, &vec![strip_len; strips]),
+        e(284, SHORT, &[planar_configuration]),
+    ];
+    let mut built = build(CLASSIC_LE, &[image, mask]);
+
+    let image_at = built.bytes.len() as u64;
+    for x in 0..5u8 {
+        built
+            .bytes
+            .extend_from_slice(&[10 * x, 255, 10 * x + 2, 255, 10 * x + 4]);
+    }
+    built.set_value_field(0, 4, image_at);
+
+    let cell = |pixel: u8, sample: u8| if pixel == sample { 0u8 } else { 255 };
+    let mask_at = built.bytes.len() as u64;
+    if planar_configuration == 2 {
+        for sample in 0..5 {
+            built.bytes.extend((0..5).map(|pixel| cell(pixel, sample)));
+        }
+        // The five strip offsets are out of line: write them, then point
+        // the entry at them.
+        let offsets_at = built.bytes.len() as u64;
+        for strip in 0..5 {
+            let at = built.bytes.len();
+            built.bytes.extend_from_slice(&[0; 4]);
+            built.put(at, mask_at + 5 * strip, 4);
+        }
+        built.set_value_field(1, 5, offsets_at);
+    } else {
+        for pixel in 0..5 {
+            built.bytes.extend((0..5).map(|sample| cell(pixel, sample)));
+        }
+        built.set_value_field(1, 5, mask_at);
+    }
+    built.bytes
+}
+
+/// Band `n` of the array is not sample `n` when alpha samples sit between the
+/// bands, and a mask with a sample each is indexed by the sample (#2529): each
+/// band is hidden at the one pixel its own sample's mask hides. Read whole, a
+/// band at a time and from band 1 on, since a read may start at any band.
+///
+/// The hidden pixels are worked out by hand. GDAL 3.12.2 (rasterio 1.5.2,
+/// `read_masks`), which numbers the alpha samples as bands, gives its bands
+/// 1, 3 and 5 the same three masks for both layouts.
+#[test]
+fn a_mask_for_each_sample_follows_the_bands_sample_past_alpha() {
+    const BANDS: [[Option<f64>; 5]; 3] = [
+        // Sample 0, hidden at pixel 0.
+        [None, Some(10.0), Some(20.0), Some(30.0), Some(40.0)],
+        // Sample 2, hidden at pixel 2.
+        [Some(2.0), Some(12.0), None, Some(32.0), Some(42.0)],
+        // Sample 4, hidden at pixel 4.
+        [Some(4.0), Some(14.0), Some(24.0), Some(34.0), None],
+    ];
+    for planar_configuration in [1, 2] {
+        let bytes = alpha_between_bands_with_a_mask_for_each_sample(planar_configuration);
+        let arrays = GeoTiffArrays::open(bytes).expect("opens");
+        assert_eq!(arrays.tiff().images()[0].mask(), Some(1));
+        assert_eq!(arrays.group().dimensions[0].length, 3);
+        for bands in [0..3, 0..1, 1..2, 2..3, 1..3] {
+            let expected: Vec<Option<f64>> =
+                BANDS[bands.start as usize..bands.end as usize].concat();
+            assert_eq!(
+                arrays
+                    .read_region_physical(BAND_DATA, &[bands.clone(), 0..1, 0..5])
+                    .unwrap(),
+                expected,
+                "bands {bands:?}, mask PlanarConfiguration {planar_configuration}"
             );
         }
     }

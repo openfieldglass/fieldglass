@@ -181,6 +181,64 @@ pub static RULES: &[&Rule] = &[
     &crate::zip::NAME_SEPARATOR,
 ];
 
+/// The document a finding is about, as the finding's `object` and as its
+/// message names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DocKey {
+    /// A document stored under this key, which is both.
+    Stored(String),
+    /// The document a v3 root's `consolidated_metadata` holds under this
+    /// key, as written there (#2511). Its bytes are in the root's
+    /// `zarr.json`, which is the `object`, as no key of the store holds the
+    /// document on its own: a store built from references may hold only the
+    /// root's. The message names the entry.
+    Entry(String),
+}
+
+/// The key of a v3 root's document, which holds its `consolidated_metadata`.
+pub(crate) const V3_ROOT: &str = "zarr.json";
+
+impl DocKey {
+    /// The store key a finding names as its `object`.
+    pub(crate) fn object(&self) -> &str {
+        match self {
+            Self::Stored(key) => key,
+            Self::Entry(_) => V3_ROOT,
+        }
+    }
+
+    /// How a message names the document: its key, quoted, or the entry of
+    /// the root's `zarr.json`.
+    pub(crate) fn shown(&self) -> String {
+        match self {
+            Self::Stored(key) => quoted(key),
+            Self::Entry(key) => format!(
+                "the consolidated_metadata entry {} of {}",
+                quoted(key),
+                quoted(V3_ROOT)
+            ),
+        }
+    }
+
+    /// The file name of the document's kind: the key's last segment, or
+    /// `zarr.json` for an entry, which holds what a node's `zarr.json` does.
+    pub(crate) fn file(&self) -> &str {
+        match self {
+            Self::Stored(key) => key.rsplit('/').next().unwrap_or(key),
+            Self::Entry(_) => V3_ROOT,
+        }
+    }
+
+    /// How a note on the node names the document it read: `its zarr.json`,
+    /// or its entry, as the node has no document of its own (#2511).
+    pub(crate) fn its(&self) -> String {
+        match self {
+            Self::Stored(_) => format!("its {}", self.file()),
+            Self::Entry(_) => "its entry in the root's consolidated_metadata".to_string(),
+        }
+    }
+}
+
 /// A repair or loss the walk met, at the store key `key`, with what the
 /// document had and what the reader read in its place. About no one array:
 /// a group's document, the root's, or a key the walk does not read as an
@@ -357,16 +415,16 @@ impl Found {
     }
 }
 
-/// The finding for a v3 `zarr.json` under `key` whose `node_type` is left out,
-/// or is one v3 does not have, read as a group.
-pub(crate) fn read_as_group(key: &str, node_type: Option<&Value>) -> Finding {
+/// The finding for a v3 `zarr.json` document, `key`, whose `node_type` is
+/// left out, or is one v3 does not have, read as a group.
+pub(crate) fn read_as_group(key: &DocKey, node_type: Option<&Value>) -> Finding {
     let mut finding = finding(
         &NODE_TYPE,
         ReaderAction::Repaired,
-        key,
+        key.object(),
         format!(
             "{} states {}; read as a group",
-            quoted(key),
+            key.shown(),
             node_type.map_or_else(|| "no node_type".to_string(), |t| format!("node_type {t}"))
         ),
     )
@@ -392,20 +450,23 @@ pub(crate) fn bare(value: &Value) -> String {
     }
 }
 
-/// The finding for a document under `key` that states no `zarr_format`, read
-/// as `edition`, which its file name fixes; at `array` when it is that
+/// The finding for a document, `key`, that states no `zarr_format`, read as
+/// `edition`, which its file name fixes; at `array` when it is that
 /// array's document ([`finding_in`]).
-pub(crate) fn no_zarr_format(key: &str, edition: u8, array: Option<&str>) -> Finding {
-    let file = key.rsplit('/').next().unwrap_or(key);
+pub(crate) fn no_zarr_format(key: &DocKey, edition: u8, array: Option<&str>) -> Finding {
     finding_in(
         &ZARR_FORMAT,
         ReaderAction::Repaired,
-        key,
+        key.object(),
         array,
         format!(
-            "{key} states no zarr_format; read as {edition}, the only edition that writes a \
-             {file}",
-            key = quoted(key)
+            "{key} states no zarr_format; read as {edition}, {why}",
+            key = key.shown(),
+            // An entry's edition is the root's, which holds it.
+            why = match key {
+                DocKey::Stored(_) => format!("the only edition that writes a {}", key.file()),
+                DocKey::Entry(_) => format!("the edition of the {V3_ROOT} that holds it"),
+            },
         ),
     )
     .with_expected(edition.to_string())
@@ -434,7 +495,8 @@ mod tests {
     /// document states.
     #[test]
     fn a_node_types_found_is_its_value_bare() {
-        let found = |t: Option<Value>| read_as_group("a/zarr.json", t.as_ref());
+        let found =
+            |t: Option<Value>| read_as_group(&DocKey::Stored("a/zarr.json".into()), t.as_ref());
         let cases = [
             (Some(serde_json::json!("table")), Some("table")),
             (Some(serde_json::json!("a\nb")), Some("a\\nb")),
@@ -494,7 +556,7 @@ mod tests {
     /// two fewer than the cap, asked through `wants` or `push` (#2442).
     #[test]
     fn truncated_findings_are_as_they_were_at_the_mark() {
-        let at = |i: usize| no_zarr_format(&format!("{i}/zarr.json"), 3, None);
+        let at = |i: usize| no_zarr_format(&DocKey::Stored(format!("{i}/zarr.json")), 3, None);
         let other = finding(&KEY_PATH, ReaderAction::Ignored, "/", "x");
         let mut found = Found::default();
         found.push(at(0));
@@ -546,7 +608,7 @@ mod tests {
     /// forgets what was met after it, of another rule too (#2449).
     #[test]
     fn a_mark_past_the_cap_keeps_the_count() {
-        let at = |i: usize| no_zarr_format(&format!("{i}/zarr.json"), 3, None);
+        let at = |i: usize| no_zarr_format(&DocKey::Stored(format!("{i}/zarr.json")), 3, None);
         let mut found = Found::default();
         for i in 0..=FINDINGS_PER_RULE {
             found.push(at(i));
@@ -583,7 +645,7 @@ mod tests {
     #[should_panic(expected = "mark.kept")]
     fn a_mark_of_more_kept_findings_is_caught() {
         let mut other = Found::default();
-        other.push(no_zarr_format("zarr.json", 3, None));
+        other.push(no_zarr_format(&DocKey::Stored("zarr.json".into()), 3, None));
         Found::past(&[&ZARR_FORMAT]).truncate(other.mark());
     }
 
@@ -594,7 +656,7 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     #[test]
     fn a_mark_from_another_set_is_caught() {
-        let zarr = || no_zarr_format("zarr.json", 3, None);
+        let zarr = || no_zarr_format(&DocKey::Stored("zarr.json".into()), 3, None);
         let key = || finding(&KEY_PATH, ReaderAction::Ignored, "/", "x");
         let set = |findings: Vec<Finding>| {
             let mut found = Found::default();
@@ -630,7 +692,11 @@ mod tests {
     fn findings_past_the_cap_are_counted_not_kept() {
         let mut found = Found::default();
         for i in 0..FINDINGS_PER_RULE + 3 {
-            found.push(no_zarr_format(&format!("{i}/zarr.json"), 3, None));
+            found.push(no_zarr_format(
+                &DocKey::Stored(format!("{i}/zarr.json")),
+                3,
+                None,
+            ));
         }
         found.push(finding(&KEY_PATH, ReaderAction::Ignored, "/", "x"));
         let out = found.findings();

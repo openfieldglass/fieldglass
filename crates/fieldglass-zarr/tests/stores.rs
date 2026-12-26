@@ -1478,7 +1478,8 @@ fn a_root_name_is_reduced_to_its_last_segment() {
     assert_eq!(listed_names(&store), ["air"]);
     let findings = store.findings();
     assert_eq!(findings.len(), 1, "{findings:?}");
-    assert_eq!(findings[0].object(), Some("air"));
+    assert_eq!(findings[0].object(), Some("zarr.json"));
+    assert_eq!(findings[0].found(), Some("air"));
     assert_eq!(findings[0].action(), ReaderAction::Ignored);
 }
 
