@@ -3749,9 +3749,10 @@ judges is that the editor offers every record.
   `KerchunkRefs::findings` to the walk's.
 - **#2517, `KerchunkRefs::findings` on a deep reference set.** Only a
   crafted reference set tens of thousands of folders deep shows it, and
-  no writer makes one. `crates/fieldglass-zarr/tests/below_leaves.rs`
-  times the lookup at two depths and compares what it finds with the old
-  search of every ancestor on generated directories, and
+  no writer makes one. `crates/fieldglass-zarr/tests/below_leaves_cost.rs`
+  times the lookup at two depths,
+  `crates/fieldglass-zarr/tests/below_leaves.rs` compares what it finds
+  with the old search of every ancestor on generated directories, and
   `crates/fieldglass-fetchplan/tests/readers_agree.rs` holds both readers'
   findings equal.
 - **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
