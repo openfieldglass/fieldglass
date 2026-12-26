@@ -2609,6 +2609,12 @@ findings. What no test judges is how the editor shows the values.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2430, a BUFR tables message of no subsets whose descriptors don't
+  expand.** No sample in this plan is damaged this way, as no writer makes
+  one. `the_dx_no_subsets_fuzz_seed_is_refused`
+  (`crates/fieldglass-bufr/tests/local.rs`) reads the input the `scan` fuzz
+  target found.
+
 - **#2564, a level coded missing when ranking the Vectors row's starting
   pair.** No sample in this plan has such a level.
   `extension/src/test/unit/vector-level.test.ts` reads the level of GRIB1 and

@@ -88,7 +88,8 @@ impl Message {
     /// DX tables messages defines entries for every later message, whatever
     /// its center, until the next run replaces it, as BUFRLIB applies its
     /// DX tables. A DX tables message of no subsets, or any other message,
-    /// ends a run. Entries a file's tables define come before those of the
+    /// ends a run. One of no subsets defines nothing, so refusing it
+    /// leaves the run's tables whole. Entries a file's tables define come before those of the
     /// bundled local and master tables. A DX tables message itself reads
     /// with the master tables alone. One that can't be read is refused, and
     /// so is every message that reads with its run, naming it: the run's

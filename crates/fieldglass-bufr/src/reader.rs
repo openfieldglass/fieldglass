@@ -838,6 +838,10 @@ struct Scan {
     /// What the scan's expansion of each distinct list found, when it
     /// expanded it: the refusal, if there is one.
     checked: Vec<Option<Option<Refusal>>>,
+    /// What checking each distinct list of a DX tables message of no
+    /// subsets found, by master table version. Apart from `checked`, whose
+    /// refusals name a local table these messages don't read with.
+    empty_tables: HashMap<u8, HashMap<Vec<Descriptor>, Option<Refusal>>>,
     /// Whether each distinct list reads with the bundled tables alone.
     bundled: Vec<bool>,
     /// The run of DX tables messages being read, while the messages are
@@ -854,6 +858,7 @@ impl Default for Scan {
         Self {
             lists: Lists::default(),
             checked: Vec::new(),
+            empty_tables: HashMap::new(),
             bundled: Vec::new(),
             run: None,
             tables: None,
@@ -897,6 +902,19 @@ impl Scan {
         let descriptors = message.description.as_ref()?.descriptors()?;
         let lookup = lookup(identification, message.file_tables.as_deref())?;
         Some(self.list(&lookup, descriptors))
+    }
+
+    /// The refusal, if there is one, of a DX tables message of no subsets:
+    /// it holds no entries to read, but its list is checked like any other,
+    /// with the master tables of `version` alone.
+    fn check_empty_tables(&mut self, version: u8, descriptors: &[Descriptor]) -> Option<Refusal> {
+        let lists = self.empty_tables.entry(version).or_default();
+        if let Some(refusal) = lists.get(descriptors) {
+            return refusal.clone();
+        }
+        let refusal = expand::check(descriptors, Lookup::master(version), &mut self.budget);
+        lists.insert(descriptors.to_vec(), refusal.clone());
+        refusal
     }
 
     /// What a message whose sections were read shows: whether anything in
@@ -981,6 +999,8 @@ impl Scan {
                     );
                     message.refusal = Some(refusal);
                 }
+            } else {
+                message.refusal = self.check_empty_tables(version, descriptors);
             }
             return Ok(());
         }

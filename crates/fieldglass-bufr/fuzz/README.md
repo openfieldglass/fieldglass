@@ -42,6 +42,9 @@ the compressed ones: the ensemble track, the SYNOP of 13 stations and the
 compressed cases; and the local-table ones: the DWD SYNOP, the ECMWF local
 messages and the NCEP DX file.
 
+`corpus/scan/` also holds `dx_no_subsets.bufr` (#2430), which `scan` found:
+a DX tables message of no subsets whose descriptor list doesn't expand.
+
 Both corpora also hold `empty_sequence.bufr` (#2243), built by
 `empty_sequence_seed` in `../tests/local.rs`: a DX tables message defining a
 Table D sequence with no members, then messages that replicate it, one
