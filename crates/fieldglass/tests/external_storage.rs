@@ -5,8 +5,9 @@
 //! `NOTICE.md`, built by `tools/build_hdf5_external_storage_fixture.py`)
 //! holds `outside`, whose values libhdf5 reads from an external file that is
 //! not committed, `unwritten`, external with a fill value of 7 and never
-//! written, the coordinate `z`, external too, and the text `names`, external
-//! too, beside `field` and `layered`, which read. Embedded so the
+//! written, the coordinate `z`, external too, the text `names`, external
+//! too, and the text `packed_names`, LZF-compressed, beside `field` and
+//! `layered`, which read. Embedded so the
 //! `wasm32-wasip1` run reads it.
 //!
 //! The layout of such a dataset is contiguous with no address, which a read
@@ -30,8 +31,9 @@ fn a_dataset_in_external_files_is_listed_unreadable_and_its_read_is_refused() {
     let names: Vec<&str> = variables.iter().map(|v| v.name.as_str()).collect();
     assert_eq!(names, ["field", "layered", "outside", "unwritten"]);
     assert!(session.left_out().is_empty(), "{:?}", session.left_out());
-    // The coordinate `z` is named too; the text `names` is not, since a read
-    // refuses it as text first, and it is listed as text.
+    // The coordinate `z` is named too. The text `names` and `packed_names`
+    // are not, neither for external storage nor for LZF, since a read
+    // refuses each as text first, and each is listed as text.
     let undecodable = session.undecodable();
     let named: Vec<&str> = undecodable.iter().map(|u| u.name.as_str()).collect();
     assert_eq!(named, ["outside", "unwritten", "z"], "{undecodable:?}");
@@ -39,12 +41,14 @@ fn a_dataset_in_external_files_is_listed_unreadable_and_its_read_is_refused() {
         assert_eq!(u.cause, LeftOutCause::ExternalStorage, "{}", u.name);
         assert_eq!(u.reason, REFUSAL, "{}", u.name);
     }
-    let text = session.undrawable();
-    let text = text
-        .iter()
-        .find(|u| u.name == "names")
-        .expect("names is undrawable");
-    assert_eq!(text.cause, LeftOutCause::Text);
+    let undrawable = session.undrawable();
+    for name in ["names", "packed_names"] {
+        let text = undrawable
+            .iter()
+            .find(|u| u.name == name)
+            .expect("undrawable");
+        assert_eq!(text.cause, LeftOutCause::Text, "{name}");
+    }
     let read = |name: &str| {
         let v = variables.iter().find(|v| v.name == name).expect("listed");
         session.decode_slice(
@@ -123,13 +127,15 @@ fn the_reader_refuses_its_decode_plan_and_storage() {
         refused(reader.fetch_plan(index).map(drop), REFUSAL);
         refused(reader.variable_storage(index).map(drop), REFUSAL);
     }
-    let names = meta
-        .variables
-        .iter()
-        .find(|v| v.name == "names")
-        .expect("names is listed");
-    refused(
-        reader.decode_variable_raw(names.decode_index).map(drop),
-        "unsupported: HDF5 string dataset holds text",
-    );
+    for name in ["names", "packed_names"] {
+        let text = meta
+            .variables
+            .iter()
+            .find(|v| v.name == name)
+            .expect("listed");
+        refused(
+            reader.decode_variable_raw(text.decode_index).map(drop),
+            "unsupported: HDF5 string dataset holds text",
+        );
+    }
 }

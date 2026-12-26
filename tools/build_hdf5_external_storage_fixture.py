@@ -25,6 +25,11 @@ file holds these beside datasets that read:
   * ``names`` — fixed-length strings ``S4`` [4, 6] on ``y`` and ``x``,
     stored in ``hdf5_external_storage_names.bin``. It is text, which a read
     refuses first.
+  * ``packed_names`` — ``S16`` [4, 6] on ``y`` and ``x``, ``name 000`` to
+    ``name 023`` padded with spaces, in one chunk compressed with LZF, a
+    filter this reader does not decode. The text compresses, so the chunk's
+    filter mask says LZF ran. It is text, which a read refuses before it
+    meets the filter, so it is named as text, not by its filter.
 
 Only the ``.h5`` is kept. The external files are written beside it so h5py
 can read the values back, and are then deleted: the reader refuses each
@@ -66,6 +71,13 @@ def values(base: float, shape: tuple[int, ...] = SHAPE) -> np.ndarray:
 def names() -> np.ndarray:
     """``n000`` to ``n023``, as ``S4``."""
     return np.array([f"n{k:03}".encode() for k in range(24)], dtype="S4").reshape(SHAPE)
+
+
+def padded_names() -> np.ndarray:
+    """``name 000`` to ``name 023``, space-padded to 16 bytes, as ``S16``."""
+    return np.array(
+        [f"name {k:03}".ljust(16).encode() for k in range(24)], dtype="S16"
+    ).reshape(SHAPE)
 
 
 def main() -> None:
@@ -114,7 +126,14 @@ def main() -> None:
                     track_times=False,
                 )
                 text[...] = names()
-                for v in (field, outside, unwritten, text):
+                packed = f.create_dataset(
+                    "packed_names",
+                    data=padded_names(),
+                    chunks=SHAPE,
+                    compression="lzf",
+                    track_times=False,
+                )
+                for v in (field, outside, unwritten, text, packed):
                     v.dims[0].attach_scale(y)
                     v.dims[1].attach_scale(x)
                 layered.dims[0].attach_scale(z)
@@ -127,6 +146,10 @@ def main() -> None:
                 assert np.array_equal(f["outside"][()], values(0.0))
                 assert np.array_equal(f["z"][()], np.array([10, 20], dtype="f4"))
                 assert np.array_equal(f["names"][()], names())
+                assert f["packed_names"].compression == "lzf"
+                assert np.array_equal(f["packed_names"][()], padded_names())
+                # LZF ran on the one chunk: its filter mask skips nothing.
+                assert f["packed_names"].id.get_chunk_info(0).filter_mask == 0
                 assert f["unwritten"].fillvalue == 7.0
                 assert f["unwritten"].external == [(EXTERNAL_UNWRITTEN, 0, 96)]
                 assert np.array_equal(f["field"][()], values(50.0))

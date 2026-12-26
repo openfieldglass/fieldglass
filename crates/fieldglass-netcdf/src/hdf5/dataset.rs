@@ -41,9 +41,9 @@ pub(crate) struct DatasetShape {
     /// ([`storage_refusal`]) are another, with
     /// [`LeftOutCause::ExternalStorage`]. A filter pipeline the read cannot
     /// undo is not, since a read meets it only in a chunk
-    /// ([`values::filter_refusal`]). Nor is anything of a text dataset's
-    /// storage: a read refuses its text first ([`values::holds_text`]), and
-    /// the listing names it as text.
+    /// ([`values::filter_refusal`]). Set for a text dataset too, although a
+    /// read refuses its text first ([`values::holds_text`]): the listing
+    /// names such a dataset as text, and gives none of its refusals.
     pub read_refusal: Option<(String, LeftOutCause)>,
 }
 
@@ -138,9 +138,9 @@ pub(crate) fn shape_in<S: ByteSource + ?Sized>(
         .iter()
         .find(|m| m.msg_type == MSG_DATA_LAYOUT)
         .ok_or_else(|| FieldglassError::Parse("dataset has no data layout".into()))?;
-    // The refusals in the order a read meets them (`values::prepare`): text,
-    // which is named as text rather than here, then the layout, then
-    // external storage.
+    // The refusals in the order a read meets them (`values::prepare`) after
+    // text, which the listing names as text: the layout, then external
+    // storage.
     let read_refusal = match layout::decode(&layout.body, probe) {
         Ok(layout) => {
             values::check_layout(&layout, &dataspace.dims, datatype.size as usize)?;
@@ -156,7 +156,6 @@ pub(crate) fn shape_in<S: ByteSource + ?Sized>(
             Some((e.to_string(), cause))
         }
     };
-    let read_refusal = read_refusal.filter(|_| !values::holds_text(&datatype));
     Ok(DatasetShape {
         dataspace,
         datatype,

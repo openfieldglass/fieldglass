@@ -2429,7 +2429,7 @@ Target for #2444. HDF5 can keep a contiguous dataset's values in other files,
 named by its External Data Files message (format specification 4.0,
 IV.A.2.h). Its data layout is then contiguous with no address. libhdf5 reads
 the values from the named files; this reader does not, and refuses the
-dataset. Every dataset but `names` is `float32`.
+dataset. Every dataset but `names` and `packed_names` is `float32`.
 
 | Dataset | Shape | Storage | Listed |
 | --- | --- | --- | --- |
@@ -2441,10 +2441,12 @@ dataset. Every dataset but `names` is `float32`.
 | `outside` | [4, 6] on `y`, `x` | external: 96 bytes at offset 0 of `hdf5_external_storage.bin`, `0.25 * k` | as a variable, marked unreadable as `external_storage` |
 | `unwritten` | [4, 6] on `y`, `x` | external: `hdf5_external_storage_unwritten.bin`, never written, fill value 7 | as a variable, marked unreadable as `external_storage` |
 | `names` | [4, 6] on `y`, `x`, `S4` (`n000` to `n023`) | external: `hdf5_external_storage_names.bin` | as text; a read refuses it as text first |
+| `packed_names` | [4, 6] on `y`, `x`, `S16` (`name 000` to `name 023`, space-padded) | one chunk, LZF-compressed (filter 32000, which this reader does not decode); its filter mask says LZF ran | as text, not named undecodable for LZF; a read refuses it as text first |
 
 Only the `.h5` is committed. The builder writes the external files beside
-it, reads `outside`, `z` and `names` back through h5py to check their
-values, and deletes them: the reader refuses each external dataset before it
+it, reads `outside`, `z`, `names` and `packed_names` back through h5py to
+check their values, checks that LZF ran on `packed_names`' chunk, and
+deletes the external files: the reader refuses each external dataset before it
 would open another file, and the golden corpus walk takes data files only.
 Before #2444, a read of `outside` took its layout for storage nothing was
 written to and returned 24 zeros, its fill value.

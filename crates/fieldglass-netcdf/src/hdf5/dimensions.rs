@@ -1034,16 +1034,22 @@ fn describe<S: ByteSource + ?Sized>(
         Err(e @ FieldglassError::Parse(_)) => return Ok(Err(e)),
         Err(e) => return Err(e),
     };
-    // A read refuses the layout or external storage before it meets a
-    // filter, so that refusal is the one to give (#2444).
-    let refused = shape.read_refusal.or_else(|| {
-        values::filter_refusal(source, &header, probe, &shape.dataspace.dims, file.shared()).map(
-            |(e, id)| {
-                let codec = super::filter::filter_name(id);
-                (e.to_string(), LeftOutCause::unsupported_codec(codec))
-            },
-        )
-    });
+    // A read refuses text before anything of its storage, and the listing
+    // names a text dataset as text, so it gives no storage or filter
+    // refusal for one. Otherwise a read refuses the layout or external
+    // storage before it meets a filter, so that refusal is the one to give
+    // (#2444).
+    let refused = if values::holds_text(&shape.datatype) {
+        None
+    } else {
+        shape.read_refusal.or_else(|| {
+            values::filter_refusal(source, &header, probe, &shape.dataspace.dims, file.shared())
+                .map(|(e, id)| {
+                    let codec = super::filter::filter_name(id);
+                    (e.to_string(), LeftOutCause::unsupported_codec(codec))
+                })
+        })
+    };
     drop(header);
     // Damage to the attribute storage (the Attribute Info message, the
     // dense attributes' fractal heap or name index) is the dataset's too
