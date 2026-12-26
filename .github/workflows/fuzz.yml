@@ -518,7 +518,7 @@ jobs:
           tool: cargo-fuzz
 
       # Time-boxed run seeded by the committed corpus (the crate's BUFR
-      # fixtures and two built seeds). Not the normal `cargo test` gate — this
+      # fixtures, two built seeds and one an earlier run found). Not the normal `cargo test` gate — this
       # is a bounded smoke fuzz that asserts the scan and the descriptor
       # expansion neither panic nor hang, and that every message and section
       # they report lies inside the file.
