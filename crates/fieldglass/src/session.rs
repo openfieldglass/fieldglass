@@ -71,9 +71,9 @@ use crate::api::MessageFingerprint;
 // The axis a cross-section labels itself from: only an array container has one
 // (#171), so the import is gated the way its readers are.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
-use crate::api::AxisValues;
-#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 use crate::api::Unreadable;
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+use crate::api::{AxisValues, CoordinatesWithGaps};
 #[cfg(feature = "analysis")]
 use crate::combine::CombineOp;
 use crate::error::{Error, ErrorLocation};
@@ -2425,7 +2425,9 @@ pub fn line_through(
     let physical = read_physical(source, &var.name, &region)?;
     let (values, mask, stats) = pack_values(&physical, options);
     let dimension = var.dims[along].name.clone();
-    let coordinates = axis_coordinates(source, &dimension, var.dims[along].length)?;
+    let coordinates = axis_coordinates(source, &dimension, var.dims[along].length)?
+        .as_deref()
+        .and_then(complete);
     Ok(Line {
         values,
         mask,
@@ -2586,7 +2588,11 @@ pub fn axis_values(source: &dyn ArraySource, array: &str, dim: u32) -> Result<Ax
             fieldglass_core::quoted(&var.name),
             counted(var.dims.len(), "dimension")
         )))?;
-    let coordinates = axis_coordinates(source, &axis.name, axis.length)?;
+    let read = axis_coordinates(source, &axis.name, axis.length)?;
+    let coordinates = read.as_deref().and_then(complete);
+    let coordinates_with_gaps = read
+        .filter(|_| coordinates.is_none())
+        .and_then(|values| with_gaps(source, &axis.name, axis.length, values));
     Ok(AxisValues {
         units: coordinates
             .as_ref()
@@ -2609,6 +2615,45 @@ pub fn axis_values(source: &dyn ArraySource, array: &str, dim: u32) -> Result<Ax
         dimension: axis.name.clone(),
         length: axis.length,
         coordinates,
+        coordinates_with_gaps,
+    })
+}
+
+/// Every value of an axis, or `None` when any is missing: the all-or-nothing
+/// reading behind [`AxisValues::coordinates`] and [`Line::coordinates`]. A
+/// coordinate with a hole has no position to plot its point at, and a host
+/// is better served falling back to indices than handed a gap to invent
+/// across.
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+fn complete(values: &[Option<f64>]) -> Option<Vec<f64>> {
+    values.iter().copied().collect()
+}
+
+/// The values of an axis with gaps in it, as
+/// [`AxisValues::coordinates_with_gaps`] gives them (#2535), with the
+/// attributes [`axis_values`] reads for an axis with every coordinate:
+/// `None` unless one value per index was read and at least one is present.
+/// The caller asks only when [`complete`] found one missing.
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+fn with_gaps(
+    source: &dyn ArraySource,
+    dimension: &str,
+    length: u64,
+    values: Vec<Option<f64>>,
+) -> Option<CoordinatesWithGaps> {
+    if u64::try_from(values.len()).ok() != Some(length) || !values.iter().any(Option::is_some) {
+        return None;
+    }
+    let dates = array_dates_with_gaps(source, dimension, &values);
+    let mask = values.iter().map(|v| u8::from(v.is_some())).collect();
+    Some(CoordinatesWithGaps {
+        values: values.into_iter().map(|v| v.unwrap_or(0.0)).collect(),
+        mask,
+        units: array_units(source, dimension),
+        calendar: array_calendar(source, dimension),
+        not_dated: array_not_dated(source, dimension),
+        calendar_not_dated: array_calendar_not_dated(source, dimension),
+        dates,
     })
 }
 
@@ -2625,12 +2670,11 @@ fn no_such_array(array: &str, renderable: usize) -> Error {
 }
 
 /// The coordinate values of an axis, from the 1-D array CF names after it
-/// (#172).
+/// (#172), `None` at an index with no value.
 ///
-/// `None` unless that array exists, spans exactly this axis, and has a value at
-/// every position — a coordinate with a hole has no position to plot its point
-/// at, and a host is better served falling back to indices than handed a gap
-/// to invent across.
+/// `None` unless that array exists, spans exactly this axis, and reads.
+/// [`complete`] keeps it only with a value at every position, and
+/// [`with_gaps`] with some (#2535).
 ///
 /// A value that is present but not finite (`NaN`, `±inf`) is a hole too (#574).
 /// It has no position to plot at either, and it would not reach the two hosts
@@ -2649,7 +2693,7 @@ fn axis_coordinates(
     source: &dyn ArraySource,
     dimension: &str,
     length: u64,
-) -> Result<Option<Vec<f64>>, Error> {
+) -> Result<Option<Vec<Option<f64>>>, Error> {
     let Some(array) = source.array(dimension) else {
         return Ok(None);
     };
@@ -2666,11 +2710,13 @@ fn axis_coordinates(
     let Some(unpacking) = source.unpacking(dimension, std::slice::from_ref(&whole)) else {
         return Ok(None);
     };
-    Ok(unpacking
-        .apply_owned(raw)
-        .into_iter()
-        .map(|v| v.filter(|x| x.is_finite()))
-        .collect())
+    Ok(Some(
+        unpacking
+            .apply_owned(raw)
+            .into_iter()
+            .map(|v| v.filter(|x| x.is_finite()))
+            .collect(),
+    ))
 }
 
 /// An array's `units`, as the container spells them, or `None` when it states
@@ -2763,18 +2809,44 @@ fn array_not_dated(source: &dyn ArraySource, array: &str) -> Option<String> {
 /// [`fieldglass_core::cf::time`].
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn array_dates(source: &dyn ArraySource, array: &str, values: &[f64]) -> Option<Vec<String>> {
+    let time = array_time(source, array)?;
+    // All or nothing: one value with no date leaves the axis numbers.
+    values
+        .iter()
+        .map(|&v| time.date_time(v).map(|d| d.to_string()))
+        .collect()
+}
+
+/// [`array_dates`] for values with gaps (#2535): an empty string at a gap,
+/// and `None` when any value that is present has no date. The reading behind
+/// [`CoordinatesWithGaps::dates`].
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+fn array_dates_with_gaps(
+    source: &dyn ArraySource,
+    array: &str,
+    values: &[Option<f64>],
+) -> Option<Vec<String>> {
+    let time = array_time(source, array)?;
+    values
+        .iter()
+        .map(|v| match v {
+            Some(v) => time.date_time(*v).map(|d| d.to_string()),
+            None => Some(String::new()),
+        })
+        .collect()
+}
+
+/// The CF time a time array's values count, on its calendar, or `None` when
+/// they are not dated: the rules [`array_dates`] states.
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+fn array_time(source: &dyn ArraySource, array: &str) -> Option<fieldglass_core::cf::time::CfTime> {
     use fieldglass_core::cf::time::{Calendar, CfTime};
     if array_not_dated(source, array).is_some() || array_calendar_not_dated(source, array).is_some()
     {
         return None;
     }
     let calendar = Calendar::from_attribute(array_calendar(source, array).as_deref())?;
-    let time = CfTime::parse(&array_units(source, array)?, calendar)?;
-    // All or nothing: one value with no date leaves the axis numbers.
-    values
-        .iter()
-        .map(|&v| time.date_time(v).map(|d| d.to_string()))
-        .collect()
+    CfTime::parse(&array_units(source, array)?, calendar)
 }
 
 /// Why a time array's values are not dates when its `calendar` is a number or

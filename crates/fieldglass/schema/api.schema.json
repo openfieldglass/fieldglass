@@ -187,6 +187,17 @@
             "null"
           ]
         },
+        "coordinatesWithGaps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CoordinatesWithGaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The coordinates of an axis that has some of them, and gaps where\nthe rest are missing, or `None` (#2535).\n\n[`Self::coordinates`] and [`Self::dates`] are all or nothing, so an\naxis with one missing value has neither. That happens when records\nwere written past a time coordinate's own length: a NetCDF-4\nunlimited `time` written for 2 records on a dimension of 5 reads\n`[0, 6, _, _, _]`, as netCDF4-python reads it. This keeps the\nwritten values and marks the gaps.\n\nSet only when the axis has a coordinate array that reads, and at\nleast one of its values is present and at least one is missing\n(masked or not finite). So at most one of [`Self::coordinates`]\nand this is set. An axis this is set on gets `None` in\n[`Self::units`], [`Self::calendar`], [`Self::vertical`],\n[`Self::not_dated`] and [`Self::calendar_not_dated`], as before."
+        },
         "dates": {
           "description": "Each coordinate as a date and time on the axis's own calendar, in\nindex order, or `None` for an axis whose values are not dates\n(#1033).\n\nSet for a time axis whose `units` are `<unit> since <reference>`\nand whose `calendar` is one CF defines and Fieldglass counts:\n`standard` (or `gregorian`, or none stated), `proleptic_gregorian`,\n`julian`, `noleap` (`365_day`), `all_leap` (`366_day`) and\n`360_day`, in any letter case. So `360 days since 2000-01-01` on\n`360_day` is `2001-01-01T00:00:00`, not the Gregorian 2000-12-26.\n`None` for any other calendar, such as `none`, `utc`, `tai` or one\na file defines with `month_lengths`, for a reference that is not a\ndate of its calendar, and for an axis with [`Self::not_dated`] or\n[`Self::calendar_not_dated`] set.\n\n**The format is stable, and a host may parse it.** Each date is\nISO 8601's `YYYY-MM-DDTHH:MM:SS`, the year in four digits, rounded\nto the millisecond: `.mmm` follows the seconds, three digits,\nonly when the time falls off a whole second; a year below 0 is\nwritten with a `-` before its four digits (`-0001-12-31T00:00:00`,\nyears counted astronomically, so year 0 is the year before year\n1). No zone is written: a zone offset in the reference is applied,\nso every date is at zero offset.\n\nThe list is all or nothing: `None` too when any value has no date,\none past the years -9999 to 9999, or before year 1 on `standard`\nor `julian`, where CF makes negative years invalid and year 0\nmarks a deprecated climatology, so it is not dated. An axis reads\nas dates from end to end or as numbers from end to end. The rules\nare those of the core crate's `cf::time` module, checked against\ncftime.\n\n`months since` and `years since` are not dated: UDUNITS makes a\nmonth a twelfth of a year of 365.242198781 days, not a calendar\nmonth, so `1 months since 2000-01-01` is 2000-01-31T10:29:03.831 and\nwould read as a date nobody meant.\n\nA host that writes the axis as dates can take them from here, so\nevery host counts a calendar the same way.",
           "items": {
@@ -242,7 +253,8 @@
         "vertical",
         "notDated",
         "calendarNotDated",
-        "dates"
+        "dates",
+        "coordinatesWithGaps"
       ],
       "type": "object"
     },
@@ -488,6 +500,77 @@
           "type": "string"
         }
       ]
+    },
+    "CoordinatesWithGaps": {
+      "description": "An axis's coordinates where some are missing (#2535): see\n[`AxisValues::coordinates_with_gaps`].\n\nThe three lists are each one entry per index, in index order, as long\nas [`AxisValues::length`].",
+      "properties": {
+        "calendar": {
+          "description": "The coordinate array's `calendar`, read as\n[`AxisValues::calendar`] reads it for an axis with every\ncoordinate.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "calendarNotDated": {
+          "description": "Why the times along this axis are not shown as dates when its\n`calendar` is a number or a list of numbers, as\n[`AxisValues::calendar_not_dated`] says it for an axis with every\ncoordinate, or `None`. A host does not date an axis this is set\non, and shows this in place of [`Self::not_dated`].",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dates": {
+          "description": "Each value as a date, in [`AxisValues::dates`]'s format and on its\nrules, and an empty string at a gap; or `None` for an axis whose\nvalues are not dates.\n\n`None` too when any value that is present has no date: the\nvalues read as dates from end to end, skipping only the gaps, or\nas numbers from end to end.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "mask": {
+          "description": "`1` where the index has a value, `0` at a gap, as in\n[`Field::mask`].",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "notDated": {
+          "description": "Why the times along this axis are not shown as dates, as\n[`AxisValues::not_dated`] says it for an axis with every\ncoordinate, or `None`. A host does not date an axis this is set\non.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "units": {
+          "description": "The coordinate array's `units`, read as [`AxisValues::units`] reads\nthem for an axis with every coordinate. The top-level field stays\n`None` on an axis with gaps, so a host labels this one from here.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "values": {
+          "description": "The coordinate value at each index, and `0` at a gap: read\n[`Self::mask`] to tell the two apart.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "values",
+        "mask",
+        "units",
+        "calendar",
+        "notDated",
+        "calendarNotDated",
+        "dates"
+      ],
+      "type": "object"
     },
     "DecodeOptions": {
       "additionalProperties": false,
@@ -7755,6 +7838,7 @@
       "ComponentFrame",
       "ContourOptions",
       "CoordinateAxis",
+      "CoordinatesWithGaps",
       "DecodeOptions",
       "DimensionInfo",
       "DisplayDecodeOptions",

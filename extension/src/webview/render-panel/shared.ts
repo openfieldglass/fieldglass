@@ -6,7 +6,7 @@
 
 import type { PickerColormap } from "../../color-tables";
 import { nothingDrawable, NOTHING_TO_DRAW_ENTRY } from "../../reasons";
-import type { AxisValues, FieldSummary, GridSupport, ProbeProvenance, ProbeResult, ProbeSource, SummaryPoint, ValueOrigin } from "../../native";
+import type { AxisValues, CoordinatesWithGaps, FieldSummary, GridSupport, ProbeProvenance, ProbeResult, ProbeSource, SummaryPoint, ValueOrigin } from "../../native";
 import type { CompareFieldOption, SlicePanelData } from "../../render-panel";
 import type { ViewSource } from "./view-record";
 
@@ -1394,6 +1394,78 @@ export function noteLine(note: string | null | undefined): string {
 export function displayUnits(units: string | null | undefined): string {
   const text = (units || "").trim();
   return text === "1" ? "" : text;
+}
+
+/** The mark a slice stepper shows at an index whose coordinate is missing
+ *  (#2535). */
+export const COORDINATE_GAP = "\u2013";
+
+/** The axis a label is read from: its coordinates, `units` and `calendar`,
+ *  and why its times are not dates. */
+export interface LabeledAxis {
+  coordinates: ReadonlyArray<number> | null;
+  units: string | null;
+  calendar: string | null;
+  notDated?: string | null;
+}
+
+/** An axis's coordinate at `index` as {@link formatCoordinate} writes it,
+ *  or `null`, to the decimals `decimalsOf` gives the whole axis (the slice
+ *  stepper's own path, #1041). A CF time takes the flag that writes its
+ *  seconds when its steps are under a minute (#1462), and reads as numbers
+ *  when its axis has no date at an end (#1593). A value that is not finite
+ *  counts toward neither the decimals nor the ends, and has no label. */
+export function axisCoordinateLabel(
+  axis: LabeledAxis,
+  index: number,
+  decimalsOf: (values: ReadonlyArray<number>, units: string | null, calendar: string | null) => number = axisDecimals,
+): string | null {
+  const values = axis.coordinates;
+  if (!values || !(index >= 0 && index < values.length)) return null;
+  const dated = datedAxis(axis);
+  const decimals = decimalsOf(values, dated ? axis.units : null, axis.calendar);
+  // `index` is checked against `values` above.
+  // eslint-disable-next-line security/detect-object-injection
+  return formatCoordinate(values[index], axis.units, decimals, axis.calendar, dated) || null;
+}
+
+const gappedAxes = new WeakMap<CoordinatesWithGaps, LabeledAxis & { coordinates: number[] }>();
+
+/** An axis with gaps (`AxisValues.coordinatesWithGaps`, #2535) as the
+ *  axis {@link axisCoordinateLabel} reads: `NaN` at each gap, so a gap
+ *  counts toward neither the decimals nor the ends, and the labeling
+ *  attributes it carries. A `calendarNotDated` stands in for `notDated`, as
+ *  the host's `axisNotDated` does it on a whole axis (#1645). The same
+ *  object for the same axis, so a memo keyed on its coordinates holds. */
+export function gappedAxis(gaps: CoordinatesWithGaps): LabeledAxis & { coordinates: number[] } {
+  const kept = gappedAxes.get(gaps);
+  if (kept) return kept;
+  const axis = {
+    // `i` indexes `mask`, which is one entry per index, as `values` is.
+    // eslint-disable-next-line security/detect-object-injection
+    coordinates: gaps.values.map((v, i) => (gaps.mask[i] === 1 ? v : NaN)),
+    units: gaps.units,
+    calendar: gaps.calendar,
+    notDated: gaps.calendarNotDated || gaps.notDated,
+  };
+  gappedAxes.set(gaps, axis);
+  return axis;
+}
+
+/** One coordinate of an axis with gaps as the slice stepper states it: the
+ *  label the same axis would have with every coordinate
+ *  ({@link axisCoordinateLabel} over {@link gappedAxis}), {@link
+ *  COORDINATE_GAP} at a gap, and `null` past the axis. */
+export function gappedCoordinate(
+  gaps: CoordinatesWithGaps,
+  index: number,
+  decimalsOf: (values: ReadonlyArray<number>, units: string | null, calendar: string | null) => number = axisDecimals,
+): string | null {
+  const axis = gappedAxis(gaps);
+  if (!(index >= 0 && index < axis.coordinates.length)) return null;
+  // eslint-disable-next-line security/detect-object-injection
+  if (!Number.isFinite(axis.coordinates[index])) return COORDINATE_GAP;
+  return axisCoordinateLabel(axis, index, decimalsOf);
 }
 
 /** One coordinate value as the slice controls and the subtitle state it

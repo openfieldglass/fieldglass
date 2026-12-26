@@ -62,7 +62,9 @@ import {
   exportColumnHeight,
   exportMapScale,
   formatAxisValue,
-  formatCoordinate,
+  gappedAxis,
+  gappedCoordinate,
+  axisCoordinateLabel,
   formatLatLon,
   formatRangeEnd,
   heldSliceParts,
@@ -929,16 +931,23 @@ function cachedAxisDecimals(values: readonly number[], units: string|null, calen
   return memo.get(values)!;
 }
 
-// An axis's coordinate at index as formatCoordinate writes it, or null,
-// to the decimals that keep its steps apart. A CF time takes the flag
-// that writes its seconds when its steps are under a minute (#1462),
-// and reads as numbers when its axis has no date at an end (#1593).
+// An axis's coordinate at index as formatCoordinate writes it, or null
+// (axisCoordinateLabel). An axis missing some of its coordinates keeps
+// the rest, labeled as the axis would be with all of them, and a gap
+// reads as a dash (#2535).
 function coordinateText(axis: AxisValues | null | undefined, index: number) {
-  const values = axis && axis.coordinates;
-  if (!values || !(index < values.length)) return null;
-  const dated = datedAxis(axis);
-  const decimals = cachedAxisDecimals(values, dated ? axis.units : null, axis.calendar);
-  return formatCoordinate(values[index], axis.units, decimals, axis.calendar, dated) || null;
+  if (!axis) return null;
+  const gaps = !axis.coordinates && axis.coordinatesWithGaps;
+  if (gaps) return gappedCoordinate(gaps, index, cachedAxisDecimals);
+  return axisCoordinateLabel(axis, index, cachedAxisDecimals);
+}
+
+// Why an axis's times are not dates, from the axis or, on an axis with
+// gaps, from what it carries (#1604, #2535).
+function axisNote(axis: AxisValues | null | undefined) {
+  if (!axis) return null;
+  const gaps = !axis.coordinates && axis.coordinatesWithGaps;
+  return gaps ? gappedAxis(gaps).notDated || null : axis.notDated;
 }
 
 // Ask for the values of every axis a stepper holds, so each can be
@@ -992,7 +1001,8 @@ function fillSliceCoordinates() {
     // why (#1604): beside the number, so it is not taken for a fault.
     document.querySelectorAll<HTMLElement>(container + ' .slice-note').forEach((el) => {
       const axis = axisCache[axisKey(Number(el.dataset.noteDim))];
-      setWrappable(el, axis && axis.notDated ? '(' + axis.notDated + ')' : '');
+      const note = axisNote(axis);
+      setWrappable(el, note ? '(' + note + ')' : '');
     });
   };
   if (!sliceState) return;
