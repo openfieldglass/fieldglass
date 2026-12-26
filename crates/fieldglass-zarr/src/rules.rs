@@ -228,6 +228,15 @@ impl DocKey {
             Self::Entry(_) => V3_ROOT,
         }
     }
+
+    /// How a note on the node names the document it read: `its zarr.json`,
+    /// or its entry, as the node has no document of its own (#2511).
+    pub(crate) fn its(&self) -> String {
+        match self {
+            Self::Stored(_) => format!("its {}", self.file()),
+            Self::Entry(_) => "its entry in the root's consolidated_metadata".to_string(),
+        }
+    }
 }
 
 /// A repair or loss the walk met, at the store key `key`, with what the
@@ -451,10 +460,13 @@ pub(crate) fn no_zarr_format(key: &DocKey, edition: u8, array: Option<&str>) -> 
         key.object(),
         array,
         format!(
-            "{key} states no zarr_format; read as {edition}, the only edition that writes a \
-             {file}",
+            "{key} states no zarr_format; read as {edition}, {why}",
             key = key.shown(),
-            file = key.file(),
+            // An entry's edition is the root's, which holds it.
+            why = match key {
+                DocKey::Stored(_) => format!("the only edition that writes a {}", key.file()),
+                DocKey::Entry(_) => format!("the edition of the {V3_ROOT} that holds it"),
+            },
         ),
     )
     .with_expected(edition.to_string())

@@ -308,7 +308,7 @@ fn a_store_of_only_consolidated_metadata_names_the_root_document() {
             (
                 "zarr.json",
                 "the consolidated_metadata entry \"/h\" of \"zarr.json\" states no \
-                 zarr_format; read as 3, the only edition that writes a zarr.json"
+                 zarr_format; read as 3, the edition of the zarr.json that holds it"
             ),
         ]
     );

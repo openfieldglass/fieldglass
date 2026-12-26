@@ -54447,7 +54447,7 @@
             "template": null,
             "variable": null
           },
-          "message": "the consolidated_metadata entry \"/h\" of \"zarr.json\" states no zarr_format; read as 3, the only edition that writes a zarr.json",
+          "message": "the consolidated_metadata entry \"/h\" of \"zarr.json\" states no zarr_format; read as 3, the edition of the zarr.json that holds it",
           "object": "zarr.json",
           "rule": "zarr.metadata.zarr-format",
           "severity": "repaired",

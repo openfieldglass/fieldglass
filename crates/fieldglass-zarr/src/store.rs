@@ -1012,10 +1012,13 @@ fn v3_node(document: Value, name: &str, key: impl Fn() -> DocKey, found: &mut Fo
             }
         }
     }
-    let (attributes, unread) = object(
-        document.get("attributes"),
-        "the `attributes` of its zarr.json",
-    );
+    // The note is worded only for attributes it cannot read.
+    let held = document.get("attributes");
+    let what = match held {
+        Some(value) if !value.is_object() => format!("the `attributes` of {}", key().its()),
+        _ => String::new(),
+    };
+    let (attributes, unread) = object(held, &what);
     if unread.is_some() {
         let array = crate::rules::array_named(name, is_array);
         attributes_unread(found, &key(), array, document.get("attributes"));
@@ -1084,11 +1087,11 @@ fn refused_group(why: &FieldglassError, key: &DocKey, found: &mut Found) -> Node
             key.shown()
         ),
     ));
-    let file = key.file();
     Node::Group {
         attributes: Map::new(),
         unread: Some(format!(
-            "its {file} is not read ({why}), so none of its attributes were read"
+            "{} is not read ({why}), so none of its attributes were read",
+            key.its()
         )),
         array_like: None,
     }
@@ -3442,9 +3445,9 @@ mod tests {
             said(&consolidated),
             [
                 "the consolidated_metadata entry \"g\" of \"zarr.json\" states no zarr_format; \
-                 read as 3, the only edition that writes a zarr.json",
+                 read as 3, the edition of the zarr.json that holds it",
                 "the consolidated_metadata entry \"/h\" of \"zarr.json\" states no zarr_format; \
-                 read as 3, the only edition that writes a zarr.json",
+                 read as 3, the edition of the zarr.json that holds it",
             ]
         );
 
@@ -4024,8 +4027,8 @@ mod tests {
                     "zarr.metadata.zarr-format",
                     Some("a"),
                     format!(
-                        "{} states no zarr_format; read as 3, the only edition that writes a \
-                         zarr.json",
+                        "{} states no zarr_format; read as 3, the edition of the \
+                         zarr.json that holds it",
                         entry("a")
                     )
                 ),
@@ -4081,7 +4084,72 @@ mod tests {
                 ("zarr.attributes.object", "ignored", "g/zarr.json".into()),
             ]
         );
-        assert!(said(&walked)[0].starts_with("\"a/zarr.json\" states"));
+        assert_eq!(
+            said(&walked)[0],
+            "\"a/zarr.json\" states no zarr_format; read as 3, the only edition that writes a \
+             zarr.json"
+        );
+    }
+
+    /// An array in a v3 root's `consolidated_metadata` whose `attributes` is
+    /// not an object says its entry is what held them, since it has no
+    /// `zarr.json` of its own (#2511).
+    #[test]
+    fn an_entrys_unread_attributes_name_the_entry() {
+        let array = r#"{"zarr_format": 3, "node_type": "array", "shape": [2],
+            "data_type": "int16", "attributes": 5,
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [2]}},
+            "chunk_key_encoding": {"name": "default"}, "fill_value": 0,
+            "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}]}"#;
+        let root = format!(
+            r#"{{"zarr_format": 3, "node_type": "group", "consolidated_metadata":
+                {{"kind": "inline", "must_understand": false, "metadata": {{"a": {array}}}}}}}"#
+        );
+        let store = open_with(&[("zarr.json", &root)]);
+        assert_eq!(
+            store.attributes_not_read("a").as_deref(),
+            Some(
+                "the `attributes` of its entry in the root's consolidated_metadata holds a \
+                 number, not an object, so none of the attributes in it were read"
+            )
+        );
+        let walked = open_with(&[
+            ("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#),
+            ("a/zarr.json", array),
+        ]);
+        assert_eq!(
+            walked.attributes_not_read("a").as_deref(),
+            Some(
+                "the `attributes` of its zarr.json holds a number, not an object, so none of \
+                 the attributes in it were read"
+            )
+        );
+    }
+
+    /// A group the reader refuses notes which document was not read: its
+    /// own, or its entry in the root's `consolidated_metadata` (#2511).
+    #[test]
+    fn a_refused_groups_note_names_its_entry() {
+        let note = |key: DocKey| {
+            let why = FieldglassError::Parse("bad".into());
+            match refused_group(&why, &key, &mut Found::default()) {
+                Node::Group { unread, .. } => unread.unwrap(),
+                _ => panic!("a refused group is a group"),
+            }
+        };
+        assert_eq!(
+            note(DocKey::Entry("g".into())),
+            "its entry in the root's consolidated_metadata is not read (bad), so none of its \
+             attributes were read"
+        );
+        assert_eq!(
+            note(DocKey::Stored("g/zarr.json".into())),
+            "its zarr.json is not read (bad), so none of its attributes were read"
+        );
+        assert_eq!(
+            note(DocKey::Stored("g/.zgroup".into())),
+            "its .zgroup is not read (bad), so none of its attributes were read"
+        );
     }
 
     /// Of two v3 consolidated paths that both need a repair, the first by
