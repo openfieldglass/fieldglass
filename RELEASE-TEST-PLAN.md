@@ -2570,6 +2570,14 @@ against `ncdump`. What no test judges is how the editor shows it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2563, a damaged HDF5 layout message once listed as a virtual dataset.**
+  No sample in this plan is damaged this way, as no writer makes one.
+  `a_virtual_layout_class_at_message_version_3_is_damage`
+  (`crates/fieldglass/tests/damaged_object_left_out.rs`) patches a committed
+  fixture in memory, and
+  `a_virtual_layout_at_version_3_or_cut_short_is_corrupt`
+  (`crates/fieldglass-netcdf/src/hdf5/layout.rs`) holds the short message.
+
 - **#2514, a vector pair's levels compared when a GRIB1 layer has one bound
   coded missing.** No sample in this plan has such a layer.
   `a_grib1_layer_with_one_bound_coded_missing_compares_the_other`
