@@ -27,6 +27,7 @@ use super::heap::{FractalHeap, HeapReads, HeldBytes};
 use super::object_header::{self, HeaderMessage, ObjectHeader, read_uint_le};
 use super::source::{ClaimedRanges, read_at};
 use fieldglass_core::FieldglassError;
+use fieldglass_core::array::ArrayError;
 use fieldglass_core::bytes::ByteSource;
 use std::borrow::Cow;
 
@@ -240,6 +241,44 @@ pub(crate) fn resolve<S: ByteSource + ?Sized>(
     )))
 }
 
+/// A heap of the shared message table as one traversal found it.
+enum SharedHeap {
+    Parsed(FractalHeap),
+    Refused(Refusal),
+}
+
+/// A refusal that came from a heap's own bytes, kept to give again: damage,
+/// a version this build does not read, or one of this reader's limits.
+/// A failed read of the source (I/O, a short read, keys not fetched, a
+/// cancel) is not kept, so the next message tries the heap again.
+/// [`FieldglassError`] is not `Clone`, so the refusal keeps what makes it.
+enum Refusal {
+    Parse(String),
+    Unsupported(String),
+    Array(ArrayError),
+}
+
+impl Refusal {
+    /// The refusal `err` is, if it is one to keep.
+    fn of(err: &FieldglassError) -> Option<Self> {
+        match err {
+            FieldglassError::Parse(m) => Some(Self::Parse(m.clone())),
+            FieldglassError::UnsupportedSection(m) => Some(Self::Unsupported(m.clone())),
+            FieldglassError::Array(e) => Some(Self::Array(e.clone())),
+            _ => None,
+        }
+    }
+
+    /// The refusal, again.
+    fn error(&self) -> FieldglassError {
+        match self {
+            Self::Parse(m) => FieldglassError::Parse(m.clone()),
+            Self::Unsupported(m) => FieldglassError::UnsupportedSection(m.clone()),
+            Self::Array(e) => FieldglassError::Array(e.clone()),
+        }
+    }
+}
+
 /// One index of the SOHM master table, as far as a read needs it.
 struct SohmIndex {
     /// The message types the index tracks, as libhdf5 writes them: bit `t`
@@ -273,10 +312,12 @@ pub(crate) struct SharedReads {
     /// heap.
     table: Option<Vec<SohmIndex>>,
     /// The table's heaps, by address, each parsed on its first use in this
-    /// traversal.
-    heaps: Vec<(u64, FractalHeap)>,
-    /// The bytes those heaps hold between them.
-    held: HeldBytes,
+    /// traversal, or the refusal its bytes gave, which every later message
+    /// in it is given again rather than parse the heap once an object.
+    heaps: Vec<(u64, SharedHeap)>,
+    /// The bytes the parsed heaps hold between them, against the heap
+    /// limit ([`HeldBytes::shared`]).
+    held: u64,
     /// How many heaps this traversal parsed.
     #[cfg(test)]
     heap_parses: usize,
@@ -390,19 +431,32 @@ pub(crate) fn sohm_message<S: ByteSource + ?Sized>(
             }
             // Claimed in a set of its own: the heap is the file's, not one
             // listing's, and every object that shares a message reads it.
-            let heap = FractalHeap::parse_charged(
+            let mut held = HeldBytes::shared(reads.held);
+            let parsed = FractalHeap::parse_charged(
                 source,
                 address,
                 probe.offset_size,
                 probe.length_size,
                 &mut ClaimedRanges::default(),
-                &mut reads.held,
-            )?;
-            reads.heaps.push((address, heap));
+                &mut held,
+            );
+            reads.held = held.bytes();
+            match parsed {
+                Ok(heap) => reads.heaps.push((address, SharedHeap::Parsed(heap))),
+                Err(err) => {
+                    if let Some(refusal) = Refusal::of(&err) {
+                        reads.heaps.push((address, SharedHeap::Refused(refusal)));
+                    }
+                    return Err(err);
+                }
+            }
             reads.heaps.len() - 1
         }
     };
-    let heap = &reads.heaps[at].1;
+    let heap = match &reads.heaps[at].1 {
+        SharedHeap::Parsed(heap) => heap,
+        SharedHeap::Refused(refusal) => return Err(refusal.error()),
+    };
     // Each read claims only its own object: many objects name one message,
     // which is what the heap is for.
     let mut file = ClaimedRanges::default();
@@ -813,7 +867,9 @@ mod tests {
     /// named by the dataspace and the datatype index and parsed once; heap
     /// Y, of 128 MiB, would carry the total past 256 MiB and is refused;
     /// heap Z, of 112 MiB, reaches it exactly and is read, since a heap
-    /// refused holds nothing.
+    /// refused holds nothing. The refusal names the heaps together, since
+    /// Y alone holds less than the limit, and a second message in Y is
+    /// given it again without a second parse.
     #[test]
     fn the_shared_heaps_of_a_traversal_hold_one_limit_between_them() {
         use crate::hdf5::heap::held_heaps::{self, BLOCK, Deflated};
@@ -842,14 +898,70 @@ mod tests {
         let mut read = |msg_type| sohm_message(file.as_slice(), &probe, msg_type, &id, &mut reads);
         assert_eq!(read(MSG_DATASPACE).unwrap(), [0; 4]);
         assert_eq!(read(MSG_DATATYPE).unwrap(), [0; 4]);
-        let err = read(MSG_ATTRIBUTE).unwrap_err();
-        assert_eq!(
-            limit_of(&err).map(|(_, limit)| limit),
-            Some(1 << 28),
-            "{err:?}"
-        );
+        for _ in 0..2 {
+            let err = read(MSG_ATTRIBUTE).unwrap_err();
+            assert_eq!(
+                limit_of(&err),
+                Some((crate::hdf5::heap::SHARED_HEAPS_HELD_BYTES, 1 << 28)),
+                "{err:?}"
+            );
+        }
         assert_eq!(read(0x0005).unwrap(), [0; 4]);
-        assert_eq!(reads.heap_parses, 3, "X once, Y refused, Z");
-        assert_eq!(reads.heaps.len(), 2);
+        assert_eq!(reads.heap_parses, 3, "X once, Y refused once, Z");
+        assert_eq!(reads.heaps.len(), 3);
+    }
+
+    /// A source whose every read fails, as keys never given do.
+    struct NeverFetched;
+
+    impl ByteSource for NeverFetched {
+        fn size(&self) -> u64 {
+            1 << 20
+        }
+
+        fn read(
+            &self,
+            _: fieldglass_core::bytes::ByteRange,
+        ) -> Result<Cow<'_, [u8]>, FieldglassError> {
+            Err(FieldglassError::not_fetched(vec!["heap".into()]))
+        }
+    }
+
+    /// Two objects sharing through a heap its own bytes refuse parse it
+    /// once: the second is given the same refusal, rather than read the
+    /// heap again, up to the heap limit, once an object (#2584). A read
+    /// the source fails is not a refusal of the heap, and the next message
+    /// tries again.
+    #[test]
+    fn a_shared_heap_refused_is_parsed_once() {
+        let reads_of = || SharedReads {
+            table: Some(vec![SohmIndex {
+                types: type_flag(MSG_ATTRIBUTE).unwrap(),
+                heap_address: 0,
+            }]),
+            ..SharedReads::default()
+        };
+        let probe = Hdf5Probe::new(0, 8, 8);
+        let id = [0u8; SOHM_HEAP_ID_BYTES];
+        let file = vec![0u8; 0x400];
+        let mut reads = reads_of();
+        let mut errors = Vec::new();
+        for _ in 0..2 {
+            match sohm_message(file.as_slice(), &probe, MSG_ATTRIBUTE, &id, &mut reads) {
+                Err(FieldglassError::Parse(m)) => errors.push(m),
+                other => panic!("{:?}", other.map(|_| ())),
+            }
+        }
+        assert_eq!(reads.heap_parses, 1);
+        assert_eq!(errors[0], errors[1]);
+        assert!(errors[0].starts_with("expected signature"), "{}", errors[0]);
+
+        let mut reads = reads_of();
+        for _ in 0..2 {
+            let err =
+                sohm_message(&NeverFetched, &probe, MSG_ATTRIBUTE, &id, &mut reads).unwrap_err();
+            assert!(matches!(err, FieldglassError::NotFetched { .. }), "{err:?}");
+        }
+        assert_eq!(reads.heap_parses, 2);
     }
 }

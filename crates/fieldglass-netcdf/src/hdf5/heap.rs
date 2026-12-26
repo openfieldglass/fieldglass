@@ -126,12 +126,19 @@ const MAX_FILTERED_DIRECT_BLOCK_SIZE: u64 = 1 << 26;
 /// direct blocks of libhdf5's default 64 KiB is valid, so a heap past it is
 /// a [`past_limit`] refusal (#2489).
 ///
-/// The shared-message (SOHM) heaps of one traversal are charged to one
-/// total between them, as [`FractalHeap::parse_charged`] counts it.
+/// The shared-message (SOHM) heaps one traversal reads are charged to one
+/// total between them ([`HeldBytes::shared`]), and a refusal of that total
+/// names them, [`SHARED_HEAPS_HELD_BYTES`].
 const MAX_HEAP_HELD_BYTES: u64 = 1 << 28;
 
-/// What [`MAX_HEAP_HELD_BYTES`] counts, as [`past_limit`] names it.
+/// What [`MAX_HEAP_HELD_BYTES`] counts for one heap, as [`past_limit`]
+/// names it.
 const HEAP_HELD_BYTES: &str = "bytes of decoded or checksummed blocks in one HDF5 fractal heap";
+
+/// What [`MAX_HEAP_HELD_BYTES`] counts for the shared-message heaps one
+/// traversal reads together, any of which may hold less alone.
+pub(crate) const SHARED_HEAPS_HELD_BYTES: &str =
+    "bytes of decoded or checksummed blocks in the HDF5 shared-message heaps one listing reads";
 
 /// The bytes one heap, or the heaps a traversal keeps together, hold,
 /// counted toward [`MAX_HEAP_HELD_BYTES`].
@@ -141,17 +148,44 @@ const HEAP_HELD_BYTES: &str = "bytes of decoded or checksummed blocks in one HDF
 /// without being read or decoded. The charge goes with the read, not with
 /// the parse: a heap that reads its blocks when an object is first taken
 /// from one (#2546) charges each then, to the same total.
-#[derive(Debug, Default)]
-pub(crate) struct HeldBytes(u64);
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HeldBytes {
+    bytes: u64,
+    /// What a refusal names as counted.
+    what: &'static str,
+}
+
+impl Default for HeldBytes {
+    /// Nothing held yet, by one heap.
+    fn default() -> Self {
+        Self {
+            bytes: 0,
+            what: HEAP_HELD_BYTES,
+        }
+    }
+}
 
 impl HeldBytes {
+    /// `bytes` already held by the shared-message heaps of one traversal.
+    pub(crate) fn shared(bytes: u64) -> Self {
+        Self {
+            bytes,
+            what: SHARED_HEAPS_HELD_BYTES,
+        }
+    }
+
+    /// The bytes held so far.
+    pub(crate) fn bytes(self) -> u64 {
+        self.bytes
+    }
+
     /// Charge a block of `len` bytes, or refuse it past the limit.
     fn charge(&mut self, len: u64) -> Result<(), FieldglassError> {
-        let total = self.0.saturating_add(len);
+        let total = self.bytes.saturating_add(len);
         if total > MAX_HEAP_HELD_BYTES {
-            return Err(past_limit(HEAP_HELD_BYTES, MAX_HEAP_HELD_BYTES));
+            return Err(past_limit(self.what, MAX_HEAP_HELD_BYTES));
         }
-        self.0 = total;
+        self.bytes = total;
         Ok(())
     }
 }
@@ -681,7 +715,7 @@ impl FractalHeap {
         file: &mut ClaimedRanges,
         held: &mut HeldBytes,
     ) -> Result<Self, FieldglassError> {
-        let mut charged = HeldBytes(held.0);
+        let mut charged = *held;
         let heap = Self::parse_held(source, addr, osize, lsize, file, &mut charged)?;
         *held = charged;
         Ok(heap)
