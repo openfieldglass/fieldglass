@@ -523,8 +523,9 @@ fn opening_a_file_makes_no_request_for_its_own_magic() {
         count("record_single", classic("record_single_short_cdf2.nc")),
         2
     );
-    // The first window holds the signature at 0, and the superblock is one more.
-    assert_eq!(count("oisst", hdf5("oisst_avhrr_v2.nc")), 2);
+    // The first window holds the signature at 0 and, for this version-2
+    // superblock at 8-byte offsets, the whole superblock (#2552).
+    assert_eq!(count("oisst", hdf5("oisst_avhrr_v2.nc")), 1);
     // After a userblock: the first window misses, the search finds 512 once.
     assert_eq!(count("userblock", hdf5("hdf5_userblock_earliest.h5")), 4);
 }

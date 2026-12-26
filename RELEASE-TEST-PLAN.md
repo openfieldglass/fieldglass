@@ -3046,7 +3046,9 @@ against `ncdump`. What no test judges is how the editor shows it.
   (`crates/fieldglass-netcdf/src/hdf5.rs`) holds an open of
   `hdf5_no_userblock_earliest.h5` (version 0) and `hdf5_btree_k_sb1.h5`
   (version 1) to no read of the root address beyond the probe's and to one
-  signature check each for the root and the K values, and
+  signature check each for the root and the K values,
+  `an_open_reads_the_superblock_from_the_first_window` holds a version 2 or
+  3 open to the first 64-byte read alone, and
   `crates/fieldglass/tests/hdf5_source_rewritten_mid_read.rs` makes the root
   address undefined in every read after the probe's and requires the clean
   file's answer.

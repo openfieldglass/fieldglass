@@ -93,7 +93,8 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// What it reads (#950): the four-byte magic and then the classic header,
     /// in windows that grow as the header turns out to be long, or the few
     /// fixed offsets an HDF5 signature may sit at and the superblock's first
-    /// 76 bytes. No variable's data is read.
+    /// 76 bytes, taken from the header's first window when that holds what
+    /// the probe needs. No variable's data is read.
     ///
     /// # Give the source an identity
     ///
@@ -121,7 +122,12 @@ impl<S: ByteSource> NetcdfReader<S> {
                     hdf5::find_signature(&source)?
                 };
                 match at {
-                    Some(at) => NetcdfBacking::Hdf5(hdf5::probe_at(&source, at)?),
+                    // At 0, the window holds the superblock's first bytes,
+                    // and often all the probe needs of it (#2552).
+                    Some(at) => {
+                        let held: &[u8] = if at == 0 { &head } else { &[] };
+                        NetcdfBacking::Hdf5(hdf5::probe_at(&source, at, held)?)
+                    }
                     // The error shows the first bytes, as many as it keeps.
                     None => {
                         return Err(FieldglassError::invalid_magic("CDF or \\x89HDF", &head));

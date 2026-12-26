@@ -526,7 +526,7 @@ fn superblock_at_base<S: ByteSource + ?Sized>(source: &S) -> Result<(), Fieldgla
 /// checked as [`probe_at`] checks them.
 pub(crate) fn probe<S: ByteSource + ?Sized>(source: &S) -> Result<Hdf5Probe, FieldglassError> {
     let off = find_signature(source)?.ok_or_else(|| not_hdf5(source))?;
-    probe_at(source, off)
+    probe_at(source, off, &[])
 }
 
 /// How many bytes [`probe_at`] reads from the signature on: a version-1
@@ -541,6 +541,29 @@ pub(crate) fn probe<S: ByteSource + ?Sized>(source: &S) -> Result<Hdf5Probe, Fie
 /// superblock costs less than a second request for a version-0 or -1 root
 /// entry (#2552). A file shorter than this is read to its end.
 const SUPERBLOCK_HEAD: usize = 28 + 4 * 8 + 8 + 8;
+
+/// How many bytes from the signature [`probe_at`] needs of the superblock
+/// whose first bytes are `head`: through the checksum for a version 2 or 3,
+/// through the root group's address for a version 0 or 1, at the sizes
+/// `head` states. [`SUPERBLOCK_HEAD`] when `head` is too short to say, or
+/// states a size this reader does not take, so the probe reads its usual
+/// block and refuses what it finds there as it always has.
+fn superblock_len(head: &[u8]) -> usize {
+    let size = |at: usize| {
+        head.get(at)
+            .copied()
+            .filter(|&s| is_read_size(s))
+            .map(usize::from)
+    };
+    let need = match head.get(8) {
+        Some(0 | 1) => size(13)
+            .zip(size(14))
+            .map(|(o, l)| v01_root_at(head[8], o, l) + o),
+        Some(2 | 3) => size(9).map(|o| 12 + 4 * o + 4),
+        _ => None,
+    };
+    need.unwrap_or(SUPERBLOCK_HEAD).min(SUPERBLOCK_HEAD)
+}
 
 /// Where a version-0 or -1 superblock states its root group's object header
 /// address, from the signature, for offsets of `o` bytes and lengths of `l`
@@ -561,6 +584,11 @@ fn v01_root_at(version: u8, o: usize, l: usize) -> usize {
 /// [`probe`] for a caller that has already found the signature, at `off`
 /// ([`find_signature`]'s answer), so it is not searched for twice (#999).
 ///
+/// `held` is what the caller has already read of the file from `off` on,
+/// possibly nothing. When it holds as much of the superblock as the probe
+/// reads ([`superblock_len`]), or the whole rest of the file, the probe reads
+/// its superblock from it and makes no request (#2552).
+///
 /// A superblock that is damaged fails here, so the file fails at its
 /// superblock rather than every object below it looking damaged (#2462): a
 /// version-2 or -3 superblock whose checksum does not match, a size of
@@ -569,6 +597,7 @@ fn v01_root_at(version: u8, o: usize, l: usize) -> usize {
 pub(crate) fn probe_at<S: ByteSource + ?Sized>(
     source: &S,
     off: u64,
+    held: &[u8],
 ) -> Result<Hdf5Probe, FieldglassError> {
     // Superblock fields after the 8-byte signature, common to all versions:
     //   off + 8  : superblock version (1 byte)
@@ -590,7 +619,12 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
     // (#2331) costs no request of its own, and for a version-0 or -1
     // superblock through its root group's address (#2552).
     let need = off + 16;
-    let block = read_head(source, off, SUPERBLOCK_HEAD)?;
+    let whole_rest = held.len() as u64 == source.size().saturating_sub(off);
+    let block = if whole_rest || held.len() >= superblock_len(held) {
+        std::borrow::Cow::Borrowed(held)
+    } else {
+        read_head(source, off, SUPERBLOCK_HEAD)?
+    };
     if block.len() < 16 {
         return Err(FieldglassError::Parse(format!(
             "HDF5 superblock truncated: need at least {need} bytes, have {}",
@@ -1593,6 +1627,78 @@ mod tests {
                 );
                 assert_eq!(source.reads(), [ByteRange::new(0, 8)], "{name}");
             }
+        }
+
+        /// Opening a file whose superblock is at 0 reads the classic header's
+        /// first window, and the probe takes its superblock from it when the
+        /// window holds what the probe needs (#2552): a whole version-2 or -3
+        /// superblock at 8-byte offsets is 48 bytes, so its open is one
+        /// request. A version-0 or -1 root entry at 8-byte sizes ends past
+        /// the window, so the probe reads its 76 bytes. Before, the probe read
+        /// `(0, 48)` again after the window for every version.
+        #[test]
+        fn an_open_reads_the_superblock_from_the_first_window() {
+            let latest: &[u8] = include_bytes!("../tests/fixtures/hdf5_no_userblock_latest.h5");
+            let window = ByteRange::new(0, 64);
+            let probe_read = ByteRange::new(0, super::SUPERBLOCK_HEAD as u64);
+            for (name, bytes, want) in [
+                ("sb2", SB2, vec![window]),
+                ("latest", latest, vec![window]),
+                ("sb0", SB0, vec![window, probe_read]),
+                ("sb1", SB1, vec![window, probe_read]),
+            ] {
+                let source = Recording::new(bytes);
+                let reader = NetcdfReader::from_source(&source).expect("opens");
+                assert_eq!(source.reads(), want, "{name}");
+                // The probe is the one a read of its own makes.
+                let NetcdfBacking::Hdf5(probe) = reader.backing() else {
+                    unreachable!()
+                };
+                assert_eq!(*probe, crate::hdf5::probe(bytes).unwrap(), "{name}");
+            }
+
+            // A version-2 superblock cut short of its checksum, in a file
+            // shorter than the window, is refused as the probe refuses it.
+            let short = Recording::new(&SB2[..47]);
+            let err = NetcdfReader::from_source(&short).expect_err("truncated");
+            assert_eq!(short.reads(), [ByteRange::new(0, 47)]);
+            assert!(
+                err.to_string()
+                    .contains("needs 48 bytes and only 47 remain"),
+                "{err}"
+            );
+            // And one whose checksum fails in the window is refused too.
+            let mut bad = SB2.to_vec();
+            bad[30] ^= 1;
+            let err = NetcdfReader::from_source(&bad[..]).expect_err("checksum");
+            assert!(err.to_string().contains("checksum does not match"), "{err}");
+        }
+
+        /// What the probe needs of a superblock, by its version and sizes.
+        #[test]
+        fn the_superblock_length_follows_the_version_and_sizes() {
+            let head = |version: u8, at: &[(usize, u8)]| {
+                let mut h = vec![0u8; 16];
+                h[8] = version;
+                for &(i, v) in at {
+                    h[i] = v;
+                }
+                h
+            };
+            let len = super::superblock_len;
+            assert_eq!(len(&head(0, &[(13, 8), (14, 8)])), 72);
+            assert_eq!(len(&head(1, &[(13, 8), (14, 8)])), 76);
+            assert_eq!(len(&head(0, &[(13, 4), (14, 2)])), 24 + 16 + 2 + 4);
+            assert_eq!(len(&head(1, &[(13, 2), (14, 8)])), 28 + 8 + 8 + 2);
+            assert_eq!(len(&head(2, &[(9, 8)])), 48);
+            assert_eq!(len(&head(3, &[(9, 4)])), 32);
+            // Sizes this reader does not take, an unknown version, or a head
+            // too short to say: the usual block.
+            assert_eq!(len(&head(2, &[(9, 16)])), super::SUPERBLOCK_HEAD);
+            assert_eq!(len(&head(0, &[(13, 8), (14, 3)])), super::SUPERBLOCK_HEAD);
+            assert_eq!(len(&head(4, &[])), super::SUPERBLOCK_HEAD);
+            assert_eq!(len(&SB1[..8]), super::SUPERBLOCK_HEAD);
+            assert_eq!(len(&SB1[..13]), super::SUPERBLOCK_HEAD);
         }
 
         /// A file that ends inside its root entry still probes, and its root
