@@ -228,14 +228,33 @@ pub(crate) type Unreadables = std::collections::BTreeMap<u64, Unreadable>;
 /// A whole-file listing: every dataset, committed datatype and object whose
 /// header could not be read, as [`list_all_children`] orders them, and why
 /// each of the last could not be read. It derefs to the list.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Children {
     objects: Vec<GroupChild>,
     /// By object-header address, so a file of many links to damaged
     /// objects is looked up in log time. Empty, and unallocated, for a file
     /// whose headers all read.
     unreadable: Unreadables,
+    /// The position in `objects` of each of [`Self::dataset_slots`], built
+    /// on the first [`Self::dataset_slot`] of a listing of
+    /// [`SLOTS_INDEXED_FROM`] objects or more (#2504).
+    slots: std::sync::OnceLock<Vec<u32>>,
 }
+
+/// Two listings are equal when they list the same objects, whether or not
+/// either has kept where its slots are.
+impl PartialEq for Children {
+    fn eq(&self, other: &Self) -> bool {
+        self.objects == other.objects && self.unreadable == other.unreadable
+    }
+}
+
+impl Eq for Children {}
+
+/// The fewest objects a listing holds before [`Children::dataset_slot`]
+/// keeps where each slot is rather than counting them each time: below it,
+/// counting is as quick, and nothing is allocated.
+const SLOTS_INDEXED_FROM: usize = 64;
 
 impl Children {
     /// Why the header at `address`, an [`ChildKind::Unreadable`] object, could
@@ -251,6 +270,27 @@ impl Children {
     /// (#2403, #2488).
     pub(crate) fn dataset_slots(&self) -> impl Iterator<Item = &GroupChild> + Clone {
         self.objects.iter().filter(|c| c.kind.takes_dataset_slot())
+    }
+
+    /// The `n`-th of [`Self::dataset_slots`], or `None` past the last.
+    ///
+    /// Counted afresh, every read of a variable cost every object of the
+    /// file, and a listing reads a coordinate for each variable it places
+    /// (#2504). So a large listing keeps where each slot is, taken from
+    /// [`Self::dataset_slots`] itself so the two count the same objects.
+    pub(crate) fn dataset_slot(&self, n: usize) -> Option<&GroupChild> {
+        if self.objects.len() < SLOTS_INDEXED_FROM {
+            return self.dataset_slots().nth(n);
+        }
+        let slots = self.slots.get_or_init(|| {
+            let at = |c: &GroupChild| {
+                let at = std::ptr::from_ref(c).addr() - self.objects.as_ptr().addr();
+                u32::try_from(at / std::mem::size_of::<GroupChild>()).unwrap_or(u32::MAX)
+            };
+            self.dataset_slots().map(at).collect()
+        });
+        let at = usize::try_from(*slots.get(n)?).ok()?;
+        self.objects.get(at)
     }
 }
 
@@ -590,6 +630,7 @@ fn walk_all_children<S: ByteSource + ?Sized>(
     Ok(Children {
         objects: out,
         unreadable,
+        slots: std::sync::OnceLock::new(),
     })
 }
 
@@ -1108,6 +1149,46 @@ fn decode_name(raw: &[u8]) -> Result<String, FieldglassError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `n`-th dataset slot is the one counting [`Children::dataset_slots`]
+    /// finds, below the size at which the slots are kept and above it, with
+    /// groups and named datatypes, which take no slot, between them (#2504).
+    #[test]
+    fn a_kept_slot_is_the_slot_a_count_finds() {
+        let kinds = [
+            ChildKind::Dataset,
+            ChildKind::Group,
+            ChildKind::Unreadable,
+            ChildKind::CommittedDatatype,
+            ChildKind::Dataset,
+        ];
+        for len in [SLOTS_INDEXED_FROM - 1, SLOTS_INDEXED_FROM, 300] {
+            let children = Children {
+                objects: (0..len)
+                    .map(|i| GroupChild {
+                        name: format!("c{i}"),
+                        object_header_address: i as u64,
+                        kind: kinds[i % kinds.len()],
+                    })
+                    .collect(),
+                ..Children::default()
+            };
+            let slots = children.dataset_slots().count();
+            assert!(slots < len, "{len}");
+            for n in 0..=slots {
+                assert_eq!(
+                    children.dataset_slot(n),
+                    children.dataset_slots().nth(n),
+                    "slot {n} of {len}"
+                );
+            }
+            assert_eq!(
+                children.slots.get().is_some(),
+                len >= SLOTS_INDEXED_FROM,
+                "{len}"
+            );
+        }
+    }
 
     /// A group's path counts toward the cap on name bytes when groups are
     /// listed (#2059). The 600 nested groups of 200-character names in
