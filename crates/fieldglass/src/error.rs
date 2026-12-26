@@ -1030,9 +1030,11 @@ impl From<FieldglassError> for Error {
         // budget, a read past the one-field cap, or a chunk decoding to or
         // stored as more than one chunk may decode to, is a valid file asked
         // for too much at once, not a corrupt one, so it is `Unsupported`
-        // rather than `Decode` (#847, #942, #970, #997). So is a file listing more objects or longer
-        // names than one listing holds (#921), or sharing a dense store or a
-        // local heap that libhdf5 reads (#987), and a zstd frame stating a
+        // rather than `Decode` (#847, #942, #970, #997). So is a file listing
+        // more objects or longer names than one listing holds (#921), or past
+        // a limit on a size the file states, which may or may not be damage
+        // (#2472), or sharing a dense store or a local heap that libhdf5 reads
+        // (#987), and a zstd frame stating a
         // window larger than its chunk's decoder keeps (#989). A section the
         // reader does not read is `Unsupported` too: the file is valid and
         // this build does not decode it, which `Decode` (a damaged file) would
@@ -1052,6 +1054,7 @@ impl From<FieldglassError> for Error {
                 | fieldglass_core::array::ArrayError::ChunkTooLarge { .. }
                 | fieldglass_core::array::ArrayError::StoredChunkTooLarge { .. }
                 | fieldglass_core::array::ArrayError::ListingTooLarge { .. }
+                | fieldglass_core::array::ArrayError::ListingMayBeTooLarge { .. }
                 | fieldglass_core::array::ArrayError::SharedStorage { .. }
                 | fieldglass_core::array::ArrayError::WindowTooLarge { .. },
             )

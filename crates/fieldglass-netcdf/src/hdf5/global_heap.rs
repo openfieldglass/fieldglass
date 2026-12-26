@@ -1192,7 +1192,7 @@ mod tests {
         assert!(matches!(
             collections.read_object(&buf, 0, 2, 8),
             Err(FieldglassError::Array(
-                fieldglass_core::array::ArrayError::ListingTooLarge { .. }
+                fieldglass_core::array::ArrayError::ListingMayBeTooLarge { .. }
             ))
         ));
         for got in [

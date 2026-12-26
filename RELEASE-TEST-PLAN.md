@@ -2898,6 +2898,36 @@ judges is that the editor offers every record.
   a damaged superblock extension fails on its header's checksum. The same
   test opens each fixture whole first.
 
+- **#2489 and #2472, an HDF5 object past a reader limit is unsupported, not
+  damaged, and a stated size may be either.** No sample reaches one of
+  these limits; each case is built by rewriting a committed fixture. What
+  the editor shows is the left-out reason `Session` returns.
+  `crates/fieldglass/tests/damaged_object_left_out.rs` opens each through
+  `Session::open`: a header over 5,000 chunks
+  (`a_header_of_more_chunks_than_this_reader_follows_is_not_called_damage`)
+  and one of 65,537 messages, version 2
+  (`a_header_of_more_messages_than_this_reader_holds_is_not_called_damage`)
+  or version 1
+  (`a_version_1_header_of_more_messages_than_its_count_states_is_not_called_damage`),
+  leave their object out as unsupported, a dimension scale past a limit
+  leaves its variable's dimension not read
+  (`a_scale_whose_attribute_storage_is_past_a_limit_is_a_dimension_not_read`),
+  a B-tree or fractal heap header past a limit with a stale checksum is
+  damage (`a_dense_store_header_past_a_limit_that_fails_its_checksum_is_damage`),
+  a group whose links sit in a deflate-filtered heap lists all 40 and is
+  left out as damaged when a filter byte changes under the checksum
+  (`a_filtered_link_heap_lists_every_link_and_its_checksum_covers_the_filter`), a dataset's dense attributes and
+  a nested group's links whose B-tree node is past 1 MiB leave the dataset
+  or the group out as unsupported, and failed headers past 64 MiB are
+  refused as damage when a damaged header is read before the bound is
+  met, and as may be fine when five headers past the limit meet it first
+  (`past_the_bound_damage_read_before_it_decides_the_refusal`). The other
+  limits are unit tests in `crates/fieldglass-netcdf/src/hdf5/heap.rs`,
+  `group.rs`, `attribute.rs` and `object_header.rs`, each with `a_limit` in
+  its name.
+  The hedged wording of the string attribute budgets is pinned in
+  `crates/fieldglass/tests/string_attribute_budget.rs`.
+
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension
   shows no difference a person could check by eye. The samples open, so none
@@ -3671,6 +3701,15 @@ judges is that the editor offers every record.
   and `both_readers_ignore_a_group_past_the_depth_limit`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) do the
   same for a reference document.
+- **#2495, listing a file of many variables.** No sample has thousands of
+  variables, and the change is to how long a listing takes, not what it
+  says. `crates/fieldglass/tests/listing_scales_linearly.rs` lists classic
+  files of 400 to 8,000 fields and fails when twice the fields allocate
+  more than 2.5 times as often or four times the fields take more than nine
+  times as long. The `an_indexed_lookup_agrees_with_the_descent` tests in
+  `fieldglass-netcdf` and `fieldglass-zarr`, and the `array_index_tests` in
+  `crates/fieldglass-core/src/array.rs`, check that the index finds what the
+  old search did.
 - **#2479, a walked Zarr store that nests groups deep.** No writer makes
   one, and a chain of thousands of folders is no check to make by hand.
   `a_walk_stops_at_the_first_group_past_the_limit`
