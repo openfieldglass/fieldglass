@@ -2394,23 +2394,42 @@ impl CfUnpacking {
 
     /// Apply the rule to one packed value. `None` when the cell means nothing.
     pub fn value(&self, packed: f64) -> Option<f64> {
+        if self.unsigned.is_unsigned() {
+            self.unsigned_value(packed)
+        } else {
+            self.signed_value(packed)
+        }
+    }
+
+    /// [`value`](Self::value) for a rule with no unsigned view: the stored
+    /// value is the value. Kept apart so a plane's loop picks one of the two
+    /// once, not per value.
+    #[inline(always)]
+    fn signed_value(&self, packed: f64) -> Option<f64> {
         if self.is_fill(packed) {
             return None;
-        }
-        if self.unsigned.is_unsigned() {
-            // In unsigned order on the stored values, which is exact.
-            let view = self.unsigned;
-            if self.low.is_some_and(|low| view.below(packed, low))
-                || self.high.is_some_and(|high| view.below(high, packed))
-            {
-                return None;
-            }
-            return Some(view.apply(packed) * self.scale + self.offset);
         }
         if self.low.is_some_and(|low| packed < low) || self.high.is_some_and(|high| packed > high) {
             return None;
         }
         Some(packed * self.scale + self.offset)
+    }
+
+    /// [`value`](Self::value) for an `_Unsigned` rule: the sentinels compared
+    /// with the stored value, the bounds in unsigned order on it, which is
+    /// exact, and only then the view.
+    #[inline(always)]
+    fn unsigned_value(&self, packed: f64) -> Option<f64> {
+        if self.is_fill(packed) {
+            return None;
+        }
+        let view = self.unsigned;
+        if self.low.is_some_and(|low| view.below(packed, low))
+            || self.high.is_some_and(|high| view.below(high, packed))
+        {
+            return None;
+        }
+        Some(view.apply(packed) * self.scale + self.offset)
     }
 
     /// Apply the rule to a plane. Cells already absent stay absent.
@@ -2423,9 +2442,13 @@ impl CfUnpacking {
     /// region read hands its result straight here, so a plane in physical units
     /// costs one allocation rather than two.
     pub fn apply_owned(&self, mut packed: Vec<Option<f64>>) -> Vec<Option<f64>> {
-        if !self.is_identity() {
+        if self.unsigned.is_unsigned() {
             for cell in &mut packed {
-                *cell = cell.and_then(|v| self.value(v));
+                *cell = cell.and_then(|v| self.unsigned_value(v));
+            }
+        } else if !self.is_identity() {
+            for cell in &mut packed {
+                *cell = cell.and_then(|v| self.signed_value(v));
             }
         }
         packed
