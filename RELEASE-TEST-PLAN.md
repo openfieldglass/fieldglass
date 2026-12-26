@@ -2547,6 +2547,13 @@ judges is that the editor offers every record.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2500, a vector pair's levels compared when a second surface's value is
+  coded missing.** No sample in this plan has a second surface with a type and
+  a missing value. `a_second_surface_coded_missing_leaves_the_first_compared`
+  (`crates/fieldglass/tests/vector_mismatch.rs`) rewrites the GFS message's
+  §4 in memory for a missing scale factor, a missing value, both, and type
+  255, and checks the note and the message panel's level.
+
 - **#2482, a failed read of an HDF5 file reported as the failure.** No sample
   in this plan fails a read on cue. `crates/fieldglass/tests/hdf5_failed_read_keeps_its_kind.rs`
   fails every read of opening and decoding five committed files in turn,
