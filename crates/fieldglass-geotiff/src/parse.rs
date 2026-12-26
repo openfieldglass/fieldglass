@@ -1402,7 +1402,7 @@ fn build_ifd<S: ByteSource + ?Sized>(
     };
 
     // `BitsPerSample` and `SampleFormat` hold one value per sample, or one
-    // for all. Any other count is read as libtiff reads it, and the repair
+    // for all. Any other count is repaired, and the repair
     // is said: values past the last sample are ignored, and a short list
     // whose values agree gives the rest its value. A short list whose values
     // differ names no value for the rest; decoding refuses it.
@@ -1413,12 +1413,11 @@ fn build_ifd<S: ByteSource + ?Sized>(
     ] {
         let given = values.len();
         let read = if given > samples {
-            "the values past the last sample are ignored, as libtiff ignores them".to_owned()
+            "the values past the last sample are ignored".to_owned()
         } else if given > 1 && given < samples && values.iter().all(|&v| v == values[0]) {
-            format!(
-                "the other samples are read as {}, as libtiff reads them",
-                values[0]
-            )
+            // Fieldglass's own repair: TIFF 6.0 asks for one value per
+            // sample, and libtiff refuses the IFD.
+            format!("the rest read as {} (libtiff refuses this)", values[0])
         } else {
             continue;
         };

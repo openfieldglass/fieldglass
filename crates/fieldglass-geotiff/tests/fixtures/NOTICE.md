@@ -371,6 +371,25 @@ image per file, don't take them.
   sound and the second's next-IFD offset leads to it. The crate reads the
   same one image, and lists the second IFD as left out.
 
+## `../fuzz_seeds/`: inputs the fuzz target found (#2507)
+
+Byte-for-byte copies of four seeds from this crate's fuzz corpus
+(`fuzz/corpus/parse/`), under the same names. No tool wrote them: the
+`parse` fuzz target found them in CI on 2026-12-25 (Fuzz runs 51833005499,
+51838224141, 51847196847 and 51852436887), each taking over the job's 10 s
+limit, and they are libFuzzer's `timeout-<sha1>` artifacts as it wrote
+them. Each is one IFD stating 47,361 to 65,535 samples, with one
+`BitsPerSample` and one `SampleFormat` value for all, and a `GDAL_NODATA`
+text. They have no oracle: `tests/stated_counts.rs` reads each as the fuzz
+target does, which took 1.6 to 3.0 s in release before the fix and under
+20 ms after.
+
+The fuzz directory is a separate package, so `cargo package` leaves it out;
+the copies in `tests/fuzz_seeds/` are what the published crate carries, and
+`crates/fieldglass/tests/packaged_fixture_copies.rs` checks they still match
+the corpus. They sit outside this directory because they are hostile inputs,
+not fixtures.
+
 ## `masks/`: mask cases (#1980)
 
 Five small files, each with a `<name>.mask.ref.json` from the pinned

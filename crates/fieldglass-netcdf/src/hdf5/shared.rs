@@ -422,10 +422,7 @@ pub(crate) fn read_table_up_front<S: ByteSource + ?Sized>(
     // Known from the probe's read of the superblock, so a file with no
     // extension, such as one netCDF-C writes with its defaults, pays no
     // request here.
-    if !probe.may_have_extension() {
-        return Ok(());
-    }
-    let Some(extension) = super::superblock_extension(source, probe)? else {
+    let Some(extension) = probe.superblock_extension() else {
         return Ok(());
     };
     // Walked outside the probe's memo, so a file with no table holds nothing
@@ -464,7 +461,7 @@ fn read_sohm_table<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
 ) -> Result<Option<Vec<SohmIndex>>, FieldglassError> {
     super::superblock_at_base(source)?;
-    let Some(extension) = super::superblock_extension(source, probe)? else {
+    let Some(extension) = probe.superblock_extension() else {
         return Ok(None);
     };
     let header = probe.header(source, extension)?;

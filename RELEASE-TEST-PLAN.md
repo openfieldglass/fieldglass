@@ -2549,6 +2549,13 @@ against `ncdump`. What no test judges is how the editor shows it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2500, a vector pair's levels compared when a second surface's value is
+  coded missing.** No sample in this plan has a second surface with a type and
+  a missing value. `a_second_surface_coded_missing_leaves_the_first_compared`
+  (`crates/fieldglass/tests/vector_mismatch.rs`) rewrites the GFS message's
+  §4 in memory for a missing scale factor, a missing value, both, and type
+  255, and checks the note and the message panel's level.
+
 - **#2482, a failed read of an HDF5 file reported as the failure.** No sample
   in this plan fails a read on cue. `crates/fieldglass/tests/hdf5_failed_read_keeps_its_kind.rs`
   fails every read of opening and decoding five committed files in turn,
@@ -2561,6 +2568,14 @@ against `ncdump`. What no test judges is how the editor shows it.
   (`a_sample_type_this_crate_does_not_read_is_named_in_words`) holds each
   type's words, and `extension/src/test/unit/reasons.test.ts` the sentences
   the extension shows for them.
+
+- **#2507, a GeoTIFF image of thousands of samples per pixel listed
+  quickly.** No committed sample has more than a few bands, and the change
+  is speed on crafted files. `crates/fieldglass-geotiff/tests/stated_counts.rs`
+  times listing the bands, leaving out alpha samples and reading every
+  strip of a planar image as each grows eightfold, and reads the four fuzz
+  inputs that timed out, committed in `tests/fuzz_seeds/` and the fuzz
+  corpus.
 
 - **#2480, a Zarr folder with a link that loops back.** Links can't be
   committed portably, so the tests in
@@ -2948,6 +2963,17 @@ against `ncdump`. What no test judges is how the editor shows it.
   its name.
   The hedged wording of the string attribute budgets is pinned in
   `crates/fieldglass/tests/string_attribute_budget.rs`.
+
+- **#2494, an HDF5 file whose bytes change while it is read is not read as
+  a mix of the two versions.** It needs a source that changes between
+  requests, which no sample or host in this plan is.
+  `crates/fieldglass/tests/hdf5_source_rewritten_mid_read.rs` opens
+  committed fixtures through `Session::open_source` with a source that
+  rewrites one structure after its first read: a version 2 or 3
+  superblock's root and extension addresses (`hdf5_sohm.h5`, and
+  `hdf5_userblock_latest.h5` after its userblock) are the ones its checksum
+  covered, and a version 2 object header and a filtered fractal heap header
+  that change between their two reads are left out as damaged.
 
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension
@@ -3731,6 +3757,17 @@ against `ncdump`. What no test judges is how the editor shows it.
   `fieldglass-netcdf` and `fieldglass-zarr`, and the `array_index_tests` in
   `crates/fieldglass-core/src/array.rs`, check that the index finds what the
   old search did.
+- **#2479, a walked Zarr store that nests groups deep.** No writer makes
+  one, and a chain of thousands of folders is no check to make by hand.
+  `a_walk_stops_at_the_first_group_past_the_limit`
+  (`crates/fieldglass-zarr/tests/deep_paths.rs`) opens 5,000-deep stores of
+  both editions and counts the 129 folders listed,
+  `crates/fieldglass-zarr/tests/walk_cost.rs` and
+  `crates/fieldglass-fetchplan/tests/kerchunk_walk_cost.rs` count what the
+  walk and the tree allocate, and
+  `both_readers_stop_a_walk_at_the_first_group_past_the_depth_limit`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) holds
+  `KerchunkRefs::findings` to the walk's.
 - **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
   shows no findings, so there is nothing to see in it. The findings' JSON
   holds the change: `a_finding_about_an_arrays_document_is_at_the_array`

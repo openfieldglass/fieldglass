@@ -65,7 +65,10 @@
 //! path, without empty segments, has more than 128 is not in the tree: an
 //! array that deep is left out and named in [`ArraySource::left_out`], as
 //! [`LeftOutCause::Unsupported`], and a group is ignored, with a
-//! `fieldglass.zarr.depth-limit` finding for each of its documents.
+//! `fieldglass.zarr.depth-limit` finding for each of its documents. A walk
+//! of a store with no consolidated metadata lists nothing below such a
+//! group, whose finding says so, as every node there would be deeper
+//! still (#2479).
 //!
 //! A node whose attributes are not a JSON object is listed without them, and
 //! [`ArraySource::attributes_not_read`] and
@@ -164,8 +167,9 @@ const V2_DOCS: [&str; 3] = [".zgroup", ".zarray", ".zattrs"];
 
 /// How many directories an unconsolidated walk will list before giving up.
 ///
-/// The walk descends into a directory only when it is not an array, so a
-/// well-formed store costs one listing per *group* — a handful. A store whose
+/// The walk descends into a directory only when it is not an array, nor a
+/// group past the depth limit ([`walk_stops_at`]), so a well-formed store
+/// costs one listing per *group* — a handful. A store whose
 /// arrays are missing their `.zarray`, or that nests groups without end, would
 /// otherwise cost one listing per directory it holds, and a listing is a
 /// request. The number is a store's groups, not its arrays or its chunks, and
@@ -362,7 +366,8 @@ impl<O: ObjectSource> ZarrStore<O> {
     /// naming the file, with the reason, and nothing under it is read (#2415).
     /// So is an array whose path has more than 128 segments, as
     /// [`LeftOutCause::Unsupported`], and a group that deep is not read,
-    /// which [`ArraySource::findings`] says (#2473). One whose
+    /// which [`ArraySource::findings`] says (#2473). A walk lists nothing
+    /// below such a group (#2479). One whose
     /// `.zgroup` or `.zattrs` is not JSON is listed without its attributes,
     /// and [`ArraySource::findings`] says so. A walked directory whose name
     /// has an empty segment is read under the name without it, and is not
@@ -534,7 +539,7 @@ pub fn node_findings(
     passed: Passed<'_>,
     document: impl Fn(&str) -> Option<Result<Value, String>>,
 ) -> Vec<fieldglass_core::Finding> {
-    node_findings_past(prefix, zarr_format, passed, document, &[]).0
+    node_findings_past(prefix, zarr_format, passed, document, &[], false).0
 }
 
 /// Not advertised API: shared with fieldglass-fetchplan.
@@ -544,7 +549,10 @@ pub fn node_findings(
 /// across many nodes and already holds that many of each rule in `full`:
 /// the findings of those are counted rather than listed, most of them
 /// without being built, and how many of each such rule is returned beside
-/// the findings (#2419). The rest are as [`node_findings`] lists them.
+/// the findings (#2419). The rest are as [`node_findings`] lists them, but
+/// for a group past the depth limit in a store that is `walked`, not read
+/// from consolidated metadata: a walk lists nothing below it, and its
+/// finding says so (#2479).
 #[doc(hidden)]
 pub fn node_findings_past(
     prefix: &str,
@@ -552,6 +560,7 @@ pub fn node_findings_past(
     passed: Passed<'_>,
     document: impl Fn(&str) -> Option<Result<Value, String>>,
     full: &[&'static fieldglass_core::Rule],
+    walked: bool,
 ) -> (
     Vec<fieldglass_core::Finding>,
     Vec<(&'static fieldglass_core::Rule, u64)>,
@@ -583,7 +592,7 @@ pub fn node_findings_past(
         // What the walk says of a directory it does not read is all.
     } else if group && too_deep(&name) {
         for file in present() {
-            deep_group(&key(file), &name, &mut found);
+            deep_group(&key(file), &name, walked, &mut found);
         }
     } else {
         // Read as an array's, as the walk reads it: a v2 directory with a
@@ -1072,7 +1081,7 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
         for (path, document) in entries {
             let key = || key_in(&path, "zarr.json");
             if !is_v3_array(&document) && too_deep(&path) {
-                deep_group(&key(), &path, &mut found);
+                deep_group(&key(), &path, false, &mut found);
                 continue;
             }
             let document = stated_v3(document, &path, key, &mut found);
@@ -1100,7 +1109,7 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
             return false;
         };
         if v3_leaf(&document).is_none() && too_deep(path) {
-            deep_group(key, path, &mut found);
+            deep_group(key, path, true, &mut found);
             return true;
         }
         let node = match document {
@@ -1134,7 +1143,8 @@ fn v3_nodes<O: ObjectSource>(objects: &O, root: Value) -> Result<Walked, Fieldgl
 /// directory's prefix, its `zarr.json` key and the document, in the order
 /// met, until it says to stop. A directory that is an array, or whose
 /// `zarr.json` is not JSON, is not descended into, nor is the root when
-/// `root_array`. `Ok(false)` when `met` stopped it.
+/// `root_array`, nor a group past the depth limit ([`walk_stops_at`]).
+/// `Ok(false)` when `met` stopped it.
 fn v3_descend<O: ObjectSource>(
     objects: &O,
     root_array: bool,
@@ -1153,7 +1163,7 @@ fn v3_descend<O: ObjectSource>(
             let Some(document) = node_document(objects, key)? else {
                 continue;
             };
-            if v3_leaf(&document).is_some() {
+            if walk_stops_at(dir, v3_leaf(&document)) {
                 arrays.insert(dir.clone());
             }
             if !met(dir, key, document) {
@@ -1197,7 +1207,7 @@ fn v3_read_met(
         }
         let path = node_name(&dir).into_owned();
         if v3_leaf(&document).is_none() && too_deep(&path) {
-            deep_group(&key, &path, found);
+            deep_group(&key, &path, true, found);
             continue;
         }
         if !is_plain_prefix(&dir) {
@@ -1400,24 +1410,46 @@ fn too_deep(name: &str) -> bool {
     depth(name) > MAX_NODE_DEPTH
 }
 
+/// Not advertised API: shared with fieldglass-fetchplan.
+///
+/// Whether an unconsolidated walk lists nothing below the directory under
+/// `prefix` that holds a node's documents, given whether it is a leaf as
+/// [`below_leaves`] takes it: a leaf, or a group whose name has more than
+/// 128 segments (#2479). The group is not read ([`too_deep`]), and every
+/// node below it would be deeper still, so the walk stops there rather
+/// than descending through levels it would only ignore. A directory that
+/// holds no node's documents is descended into as before.
+#[doc(hidden)]
+pub fn walk_stops_at(prefix: &str, leaf: Option<bool>) -> bool {
+    leaf.is_some() || too_deep(&node_name(prefix))
+}
+
 /// Whether a v3 node's `document` is an array's.
 fn is_v3_array(document: &Value) -> bool {
     document.get("node_type").and_then(Value::as_str) == Some("array")
 }
 
 /// The finding for the document `key` of the group `name`, ignored because
-/// it is too deep ([`too_deep`]).
-fn deep_group(key: &str, name: &str, found: &mut Found) {
+/// it is too deep ([`too_deep`]). A walk lists nothing below such a group
+/// (#2479), so when the store was `walked` the finding says nothing below
+/// it is read. Consolidated metadata lists the nodes below it, and each has
+/// its own finding or is left out.
+fn deep_group(key: &str, name: &str, walked: bool, found: &mut Found) {
     if !found.wants(&DEPTH_LIMIT) {
         return;
     }
+    let below = if walked {
+        ", so nothing below it is read"
+    } else {
+        ""
+    };
     found.push(crate::rules::finding(
         &DEPTH_LIMIT,
         ReaderAction::Ignored,
         key,
         format!(
             "ignored {key}: the group's path has {n} segments, more than the \
-             {MAX_NODE_DEPTH} this reader reads",
+             {MAX_NODE_DEPTH} this reader reads{below}",
             key = quoted(key),
             n = depth(name),
         ),
@@ -1509,7 +1541,8 @@ fn rename<'f>(
 /// One level of an unconsolidated walk at a time.
 ///
 /// The shape both editions share: start at the root, and descend into a
-/// directory only when what was found there is *not* an array. That is what
+/// directory only when what was found there is *not* an array, nor a group
+/// past the depth limit ([`walk_stops_at`]). That is what
 /// keeps a chunk key out of every listing — an array's directory is never
 /// listed at all, so neither its chunks nor its chunk rows are ever named — and
 /// it is why the walk gets each level's documents in one batch rather than one
@@ -1793,7 +1826,7 @@ fn v2_gather(
         }
         if zarray.is_none() && too_deep(&path) {
             for file in files() {
-                deep_group(&format!("{prefix}{file}"), &path, &mut found);
+                deep_group(&format!("{prefix}{file}"), &path, walked, &mut found);
             }
             continue;
         }
@@ -2159,6 +2192,7 @@ fn read_v2_level<O: ObjectSource>(
     let mut owed = Vec::new();
     for (dir, chunk) in dirs.iter().zip(keys.chunks(V2_DOCS.len())) {
         let mut node = false;
+        let mut held = false;
         let mut no_zattrs = None;
         for key in chunk {
             // The root's documents are the store's, so one that is not
@@ -2178,7 +2212,13 @@ fn read_v2_level<O: ObjectSource>(
                 arrays.insert(dir.clone());
             }
             node |= key.ends_with(".zarray") || key.ends_with(".zgroup");
+            held = true;
             documents.push((key.clone(), value));
+        }
+        // A group past the depth limit: `v2_gather` reads a directory that
+        // holds any document and no `.zarray` as one.
+        if held && walk_stops_at(dir, None) {
+            arrays.insert(dir.clone());
         }
         // A node's `.zattrs` holds its dimension names and CF attributes
         // (`scale_factor`, `_FillValue`), so a source that was never given it
@@ -2232,20 +2272,91 @@ struct GroupParts {
     arrays: Vec<ArrayDescription>,
 }
 
+/// A group's path in the tree being built: the first `len` bytes of a
+/// node's path, which every group added above that node shares (#2479). A
+/// path of n segments is then one copy and not n, each nearly as long as
+/// the path, which for a crafted key of 128 long segments was some 64 times
+/// the key. The root shares nothing, so it allocates nothing.
+#[derive(Clone)]
+struct GroupPath {
+    shared: Option<std::rc::Rc<str>>,
+    len: usize,
+}
+
+impl GroupPath {
+    const ROOT: Self = Self {
+        shared: None,
+        len: 0,
+    };
+
+    fn as_str(&self) -> &str {
+        self.shared.as_deref().map_or("", |path| &path[..self.len])
+    }
+
+    /// The group it sits in, sharing the same path. The root's is the root.
+    fn parent(&self) -> Self {
+        Self {
+            shared: self.shared.clone(),
+            len: parent(self.as_str()).len(),
+        }
+    }
+}
+
+impl std::borrow::Borrow<str> for GroupPath {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq for GroupPath {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for GroupPath {}
+
+/// Ordered as the path is, which `Borrow<str>` requires and `assemble`
+/// relies on.
+impl Ord for GroupPath {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl PartialOrd for GroupPath {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// Make sure `path` and every group above it exist, so an array under a group
 /// the store states no document for still has a place in the tree.
 ///
 /// A group is only ever added with every group above it, so this stops at
 /// the first that is there: a node costs the groups it adds, not one lookup
-/// and one key for each level above it.
-fn ensure_groups(groups: &mut BTreeMap<String, GroupParts>, path: &str) {
-    let mut at = path;
-    while !groups.contains_key(at) {
-        groups.insert(at.to_string(), GroupParts::default());
-        if at.is_empty() {
+/// and one key for each level above it. The groups it adds share one copy
+/// of `path` ([`GroupPath`]), made only when one is added.
+fn ensure_groups(groups: &mut BTreeMap<GroupPath, GroupParts>, path: &str) {
+    if groups.contains_key(path) {
+        return;
+    }
+    let mut at = if path.is_empty() {
+        GroupPath::ROOT
+    } else {
+        GroupPath {
+            shared: Some(path.into()),
+            len: path.len(),
+        }
+    };
+    while !groups.contains_key(at.as_str()) {
+        let above = at.parent();
+        let root = at.len == 0;
+        groups.insert(at, GroupParts::default());
+        if root {
             return;
         }
-        at = parent(at);
+        at = above;
     }
 }
 
@@ -2270,7 +2381,7 @@ fn build(
         found,
         ..Notes::default()
     };
-    let mut groups: BTreeMap<String, GroupParts> = BTreeMap::new();
+    let mut groups: BTreeMap<GroupPath, GroupParts> = BTreeMap::new();
     let mut arrays = BTreeMap::new();
     let mut problems = Vec::new();
     // One allocator per group, so an unnamed axis is shared only with arrays
@@ -2307,7 +2418,7 @@ fn build(
                 notes.global = Some(why.clone());
             }
             ensure_groups(&mut groups, path);
-            if let Some(parts) = groups.get_mut(path) {
+            if let Some(parts) = groups.get_mut(path.as_str()) {
                 parts.attributes = attributes_of(attributes);
             }
         }
@@ -2406,7 +2517,7 @@ fn build(
 
         // A dimension is shared by name across the group, so a second array
         // giving it another length is the one left out, not the group.
-        let parts = groups.get_mut(&home).expect("ensured above");
+        let parts = groups.get_mut(home.as_str()).expect("ensured above");
         let shape = meta.grid().shape();
         let clash = description
             .dimensions
@@ -2476,26 +2587,24 @@ fn build(
 /// sorts before every path below it, so the map read backwards meets each
 /// group after all of its children, which are built and waiting for it by
 /// its path. They wait in reverse name order, as met, and are turned round.
-fn assemble(groups: BTreeMap<String, GroupParts>) -> Group {
-    let mut waiting: BTreeMap<String, Vec<Group>> = BTreeMap::new();
+fn assemble(groups: BTreeMap<GroupPath, GroupParts>) -> Group {
+    // Keyed by the parent's shared path, so waiting copies no path.
+    let mut waiting: BTreeMap<GroupPath, Vec<Group>> = BTreeMap::new();
     for (path, parts) in groups.into_iter().rev() {
-        let mut children = waiting.remove(&path).unwrap_or_default();
+        let mut children = waiting.remove(path.as_str()).unwrap_or_default();
         children.reverse();
         let group = Group {
-            name: leaf(&path).to_string(),
+            name: leaf(path.as_str()).to_string(),
             attributes: parts.attributes,
             dimensions: parts.dimensions,
             arrays: parts.arrays,
             groups: children,
         };
         // The root's path, empty, sorts first, so it is met last.
-        if path.is_empty() {
+        if path.len == 0 {
             return group;
         }
-        waiting
-            .entry(parent(&path).to_string())
-            .or_default()
-            .push(group);
+        waiting.entry(path.parent()).or_default().push(group);
     }
     Group::default()
 }
