@@ -23,7 +23,9 @@ use std::ops::Range;
 
 use fieldglass_core::array::ArrayError;
 use fieldglass_core::bits::{f64_to_half, half_to_f32, half_to_f64};
-use fieldglass_core::bytes::{FileCursor, checked_usize, read_exact, read_head};
+use fieldglass_core::bytes::{
+    FIRST_WINDOW_BYTES, FileCursor, checked_usize, read_exact, read_head,
+};
 use fieldglass_core::{ByteRange, ByteSource, FieldglassError, FieldglassErrorLocation};
 
 // The length and offset arithmetic of the data section, proved with Verus
@@ -678,9 +680,11 @@ pub(crate) fn parse_header_from<S: ByteSource + ?Sized>(
 }
 
 /// [`parse_header_from`] for a caller that does not yet know the file is
-/// classic. `Err` carries the file's first bytes (up to eight) when they are
-/// not a classic magic, found without a request beyond the header's own first
-/// window (#999).
+/// classic. `Err` carries the file's first bytes, the header's whole first
+/// window ([`FIRST_WINDOW_BYTES`], or the whole file when it is shorter),
+/// when they are not a classic magic, found without a request beyond that
+/// window (#999). An HDF5 probe reads its superblock from them when they
+/// hold it (#2552).
 pub(crate) fn try_parse_header_from<S: ByteSource + ?Sized>(
     source: &S,
 ) -> Result<Result<ClassicHeader, Vec<u8>>, FieldglassError> {
@@ -1866,9 +1870,10 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
         Self::start(source)?.map_err(|head| FieldglassError::invalid_magic("CDF", &head))
     }
 
-    /// Begin a header walk, or hand back the file's first bytes (up to eight)
-    /// when they are not a classic magic, so a caller that goes on to look for
-    /// another format does not read them again (#999).
+    /// Begin a header walk, or hand back the file's first bytes, the cursor's
+    /// whole first window ([`FIRST_WINDOW_BYTES`], or the whole file when it
+    /// is shorter), when they are not a classic magic, so a caller that goes
+    /// on to look for another format does not read them again (#999, #2552).
     ///
     /// The magic is the first thing the cursor takes, so it comes out of the
     /// cursor's first window: opening a classic file needs no request of its
@@ -1880,7 +1885,10 @@ impl<'a, S: ByteSource + ?Sized> Parser<'a, S> {
             return Ok(Err(read_head(source, 0, 8)?.to_vec()));
         }
         let mut cursor = FileCursor::at(source, 0)?;
-        let head = cursor.peek_up_to(8)?;
+        // The whole first window, which the first read fills whatever is
+        // asked of it, so a caller that finds no classic magic is handed all
+        // of it at no cost.
+        let head = cursor.peek_up_to(FIRST_WINDOW_BYTES)?;
         if !head.starts_with(b"CDF") {
             return Ok(Err(head.to_vec()));
         }

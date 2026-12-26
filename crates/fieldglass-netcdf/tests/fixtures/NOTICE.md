@@ -352,11 +352,13 @@ huge-object B-tree (type 1, unfiltered).
   `libver='latest'`: a dataset `v` with nine small attributes and a
   5,000-byte one, a huge object. The builder then repoints one small
   attribute's name-index record at the huge object's heap ID, leaving the
-  B-tree checksum stale (libhdf5 refuses the node on it; Fieldglass does not
-  verify B-tree checksums). Two records then name one object, the shape that
-  made a 1.9 MB file use 34 GB in review; Fieldglass reads the object once and
-  refuses the second name. Since #2403 that leaves `v` out as damaged
-  attribute storage, and the file opens.
+  B-tree checksum stale, so libhdf5 refuses the node on it, and since #2518
+  Fieldglass does too: `region_reads` and the napi golden reach that
+  checksum refusal, which leaves `v` out as damaged (#2403) while the file
+  opens. Only the unit test in `hdf5.rs` covers the shape itself. It
+  re-checksums the leaf first, so two records name one object, the shape
+  that made a 1.9 MB file use 34 GB in review; Fieldglass reads the object
+  once and refuses the second name.
 
 - `hdf5_huge_only_heaps.h5` (209,787 bytes) is written by h5py with
   `libver='latest'` and holds fractal heaps of only huge objects, which
@@ -2767,6 +2769,57 @@ opens it with h5py 3.16.0 (libhdf5 2.0.0) under a 4 GB memory cap.
   `v` and `w` out as damaged, checking each header's checksum before its
   limits.
 
+## Blocks that fail their checksum (`hdf5_damaged_btree_v2_nodes.h5`, `hdf5_damaged_heap_blocks.h5`, `hdf5_damaged_chunk_arrays.h5`)
+
+Written by `tools/build_hdf5_damaged_block_checksum_fixtures.py` with h5py
+3.16.0 (libhdf5 2.0.0), `libver="latest"`, run under a 4 GB memory cap (#2518).
+Each file is written whole by h5py, then one field of one block per damaged
+object is changed and that block's checksum left as it was. The builder
+reopens each file with h5py: it refuses every damaged object with "incorrect
+metadata checksum after all read attempts" and reads every control whole.
+`crates/fieldglass/tests/hdf5_block_checksums.rs` reads them.
+
+- `hdf5_damaged_btree_v2_nodes.h5` (12,564 bytes): datasets `leaf` (20
+  attributes `a00` to `a19` = 1000 + i), `internal` (80, `b00` to `b79` =
+  2000 + i) and `control` (21, `c00` to `c20` = 3000 + i), each of four
+  int32 values, whose attributes are dense, so each has its own
+  attribute-name B-tree. `leaf`'s is one leaf node (`BTLF` at 843); one byte
+  of its first record's name hash (862) is changed. `internal`'s root is an
+  internal node (`BTIN` at 4608); one byte of its first record's hash (4627)
+  is changed. Fieldglass leaves `leaf` and `internal` out as damaged and
+  lists `control`'s 21 attributes. Before #2518 it read all three whole.
+- `hdf5_damaged_heap_blocks.h5` (11,530 bytes): datasets `direct` (10
+  attributes `a00` to `a09` = 1000 + i), `indirect` (60, `b00` to `b59` =
+  2000 + i) and `control` (11, `c00` to `c10` = 3000 + i), each with a
+  fractal heap whose flags say its direct blocks are checksummed. `direct`'s
+  heap is one root direct block (`FHDB` at 10506); `a05`'s value at 10722 is
+  changed from 1005 to 7777. `indirect`'s root is an indirect block (`FHIB`
+  at 10452); its second entry (10478) is changed from 8404 to the first's
+  block, 9428. Fieldglass leaves `direct` and `indirect` out as damaged and
+  lists `control`'s 11 attributes. Before #2518 it listed `a05 = 7777`.
+- `hdf5_damaged_chunk_arrays.h5` (16,576 bytes): int32 datasets of one
+  value per chunk. `fa_header`, `fa_data` and `fa_control` are (2, 4) in
+  chunks of (1, 4), indexed by a Fixed Array, values 100 to 107, 0 to 7 and
+  600 to 607. `ea_header`, `ea_index` and `ea_data` are (10,) in chunks of
+  1 with an unlimited dimension, indexed by an Extensible Array, values
+  200 + i, 300 + i and 400 + i; `ea_secondary` and `ea_control` are (400,)
+  the same way, values 500 + i and 700 + i. The changes:
+  - `fa_header`'s `FAHD` (447): page bits (454) from 10 to 11.
+  - `fa_data`'s `FADB` (805): chunk 1's address (827) from 2096 to chunk 0's,
+    2080. Before #2518 a read gave `[0, 1, 2, 3, 0, 1, 2, 3]`.
+  - `ea_header`'s `EAHD` (1469): the "max index set" statistic (1513) from 10
+    to 11.
+  - `ea_index`'s `EAIB` (4436): element 1 (4458) from 2188 to element 0's,
+    2184.
+  - `ea_data`'s first `EADB` (5574), which holds chunks 4 to 19 of which 6
+    are written: element 1 (5600) from 2244 to element 0's, 2240.
+  - `ea_secondary`'s `EASB` (8471): its first two data-block addresses
+    (8489 and 8497, 8525 and 9059) swapped.
+  The file lists every dataset. Fieldglass refuses a read of each damaged
+  one as `decode`, naming the block whose checksum failed, and reads
+  `fa_control` and `ea_control` whole. Before #2518 it read every one, the
+  changed fields included.
+
 ## Damaged superblocks (patched NetCDF-4 and HDF5 fixtures)
 
 No file is committed for #2462. `crates/fieldglass/tests/hdf5_superblock_damage.rs`
@@ -2785,7 +2838,7 @@ and it refuses to open every case.
   which reads the first three and reports the other two as unsupported. A
   version-2 or -3 superblock at 16 or 32 is refused as unsupported before its
   checksum is checked: the checksum follows four addresses of that size, past
-  the 48 bytes the probe reads, and no address of that width is read anyway,
+  the 76 bytes the probe reads, and no address of that width is read anyway,
   so the file is refused either way.
 - Checksum. `netcdf4_grouped.nc` with the size of lengths (10) set to 1,
   which is the case #2462 was found with, and with the low bit of its
@@ -2927,6 +2980,118 @@ Fieldglass follows both rules
 fill as it masks any value, by `_FillValue` and `missing_value`. Before
 #2433 it listed `time` as 2 and `rec` as 0, so records past them could not
 be read. The synthetic data is the project's own.
+
+## Variables left out for their type on an unlimited dimension (`netcdf4_unlimited_left_out_variable.nc`, `netcdf4_unlimited_left_out_unread_list.nc`, `netcdf4_unlimited_left_out_nofill.nc`)
+
+Built for #2491 by `tools/build_netcdf4_unlimited_left_out_fixture.py` (run
+from the repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3, libhdf5
+1.14.6) and h5py 3.16.0. netCDF-C stamps the times on each committed
+datatype it writes, so the script sets them to 0 and writes the header's
+checksum again, and the files are then reproducible byte for byte.
+
+In `netcdf4_unlimited_left_out_variable.nc` every unlimited dimension has a
+`float` field over `x` (2), with `_FillValue` -999, and variables Fieldglass
+leaves out for their type. The dimensions and what is on them:
+
+| dimension | field's records | left out, with records | netCDF-C |
+| --- | --- | --- | --- |
+| `t` | `field` 4 | compound `cv` 7, string `names` 6 | 7 |
+| `u` | `on_u` 2 | enum `e` 5 | 5 |
+| `w` | `on_w` 2 | vlen of `int` `vl` 6 | 6 |
+| `o` | `on_o` 2 | opaque `op` 3 (made by h5py) | 3 |
+| `r` | `on_r` 2 | reference `ref`, array `arr` and bit field `bits`, 9 each (made by h5py) | 2 |
+| `n` | `on_n` 2 | compound `g/cn` 4, in a nested group | 4 |
+| `q` | `on_q` 2 | string coordinate `stn(stn, q)` 5, `stn` fixed at 2 | 5 |
+| `s` | `on_s` 2 | vlen of a compound `vc`, compound with a compound member `nest`, compound with an enum member `ce`, compound with a vlen member `cvl` and vlen of an enum `ve`, 6 each (made by h5py, no part committed) | 2 |
+| `p` | `on_p` 2 | vlen of the committed compound `pair`, `vp` 8 (made by h5py) | 8 |
+| `m` | `on_m` 2 | compound with a member of the committed vlen `ragged`, `cr` 3 (made by h5py) | 3 |
+| `k` | `on_k` 2 | vlen `vk` 6 of the packed `{a: i1, b: f4}`, which netCDF4-python committed aligned as `packed` (made by h5py) | 6 |
+| `be` | `on_be` 2 | vlen `vbe` 6 of `pair` in big-endian order (made by h5py) | 6 |
+| `ro` | `on_ro` 2 | vlen `vro` 6 of `pair` with its members stored `b`, `a` (made by h5py) | 2 |
+| `h` | `on_h` 2 | vlen `vh` 6 of `{a: f2, b: i4}` (made by h5py) | 2 |
+
+The last column is what netCDF4-python reads of each dimension's length
+(`nc4_find_dim_len`, which counts every variable netCDF-C reads). netCDF-C
+skips a dataset whose type it has no netCDF type for, so the three on `r`
+do not count. netCDF4-python skips `op` with "unsupported datatype", but
+netCDF-C has read it: `o` is still 3. Separate probes with h5py-made datasets
+of each kind found the same classes read (fixed-point of any size, such as
+24 bits, floating-point with a non-IEEE layout, strings, opaque, compound,
+enum, vlen) and skipped (reference, array, bit field, a vlen of references,
+a compound with a reference member). A dataset of the time class makes
+netCDF-C refuse the whole file ("HDF error").
+
+The parts of a type are the subject of the rows from `s` on. netCDF-C
+(`libhdf5/hdf5open.c`, `read_type`) resolves a compound member, a vlen base
+or an array base through `get_netcdf_type`, which takes a number or a
+string, or a type it has already read: in practice a committed datatype,
+found by `nc4_rec_find_hdf_type` (`libhdf5/hdf5internal.c`) with `H5Tequal`
+on the native types of both (`H5Tget_native_type`). A part of a
+user-defined type that equals no committed datatype fails, and netCDF-C
+skips the dataset, so the five on `s` do not count, while `vp` and `cr`,
+whose parts equal `pair` and `ragged`, do. The native type keeps a
+compound's member names, their order and their types' native forms, and
+drops byte order, member offsets and the compound's size. So `vk`, whose
+base is packed where the committed `packed` is aligned, and `vbe`, whose
+base is big-endian, count, and `vro`, whose members are in another order,
+does not, nor does `vh`: libhdf5 1.14.6, built with `_Float16` as the
+oracle's is, makes a 2-byte float native half precision, not `float`.
+Fieldglass compares the same native forms (`datatype::committed_type`), at
+the sizes of the oracle's machine (x86_64, 64-bit `long`, 16-byte `long
+double`). Two native rules are kept beyond what the probes show: an
+integer wider than 64 bits is `long long`, as `H5T__get_native_integer`
+falls back to it, and an enum's values are read from their base's bit
+offset and precision. The stored forms differ beyond that, too:
+libhdf5 wrote `pair` in datatype message version 3, and h5py's copy of it
+inside `vp` in version 1. Every number in the last column is netCDF-C
+4.9.3's, through netCDF4-python, on this file; the `k`, `be` and `ro` cases
+follow probes a reviewer made with h5py (a packed and an aligned compound
+each way, each byte order against the other, an 8-byte against a 4-byte
+member, a 12-byte compound, and the reordered members), which netCDF-C
+read the same way. netCDF4-python cannot itself
+write a vlen of a compound ("unsupported datatype specified for VLEN"), so
+`vp` stands in for one written through netCDF-C's C API. One rule is not
+followed: netCDF-C reads a file's committed datatypes in order, so one
+whose part is a committed datatype it has not read yet is not known, and a
+dataset of it is skipped. Fieldglass counts every committed datatype whose
+parts it reads, in any order. netCDF-C writes a type's parts before the
+type, so a file it wrote does not meet this.
+
+`netcdf4_unlimited_left_out_unread_list.nc` holds `t`, unlimited with no
+coordinate, with `field(t, x)` of 2 records, and four compounds of 9 records
+whose `DIMENSION_LIST` h5py rewrites: `not_a_list` (an `int` attribute in
+its place), `itself` (a list naming the dataset itself, which is no
+dimension scale), `too_many` (three axes, each naming `t`, on a dataset of
+one) and `on_fixed` (one axis naming `x`, of 2, on a dataset of 9). Beside
+them h5py adds `wide(t, x)`, a compound of 8 by 3 attached to `t` and `x`
+with no `_Netcdf4Coordinates`, its second axis 3 long where `x` is 2.
+Fieldglass counts none of the five, so `t` is 2, as a listed variable with
+such a list is kept on anonymous axes (#1695, #2412). netCDF-C 4.9.3
+crashes on the file. Read alone, each in a file of its own that the script
+builds and then deletes, `not_a_list` crashes it with a segmentation fault
+and `too_many` with "double free or corruption". `itself` and `on_fixed` it
+reads as 9 records of `t`, from the `_Netcdf4Coordinates` attribute it
+wrote beside the list, and `wide`, which has none, as 8 records of `t`
+from its list, giving it the shape (8, 2). netCDF-C checks no axis against
+the length of the dimension it names. That is a known divergence:
+Fieldglass names a variable's dimensions by its list of dimension scales,
+which is how the NetCDF-4 format records them, and counts a variable only
+on axes as long as their dimensions, for a listed variable as for one left
+out.
+
+`netcdf4_unlimited_left_out_nofill.nc` holds `t`, unlimited, with a
+coordinate `t(t)` of 4 records, `nofill(t, x)` of 4 records over `x` (2)
+written with `fill_value=False` (netCDF-C's `NC_NOFILL`), and a compound
+`cv(t)` of 7, which only the left-out count makes `t` 7 long. netCDF-C
+reads `t` as 7, and netCDF4-python masks records 4 to 6 of both `t` and
+`nofill`: past a variable's extent there is no data, whatever its fill
+mode, so the default fill (9.97e36) is not shown (#2496). Fieldglass masks
+them too, so `t` has a hole and its axis is shown by index.
+
+Fieldglass follows these rules in
+`crates/fieldglass/tests/unlimited_left_out_variable.rs`. Before #2491 it
+listed every dimension of the first file as its field's length. The
+synthetic data is the project's own.
 
 ## netCDF's default fill (`netcdf_default_fill_cdf5.nc`, `netcdf4_default_fill.nc`, `h5py_default_fill.h5`)
 
