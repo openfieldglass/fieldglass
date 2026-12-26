@@ -652,9 +652,10 @@ fn check_group_k(block: &[u8], off: u64) -> Result<(), FieldglassError> {
 }
 
 /// The B-tree K values of the version-0 or -1 superblock in `block`, read from
-/// its signature: after the signature (8), four version bytes, the two sizes
-/// and a reserved byte, Group Leaf Node K and Group Internal Node K, then the
-/// consistency flags (4) and, in version 1, Indexed Storage Internal Node K
+/// its signature: after the signature (8), four version bytes and a reserved
+/// byte (8 to 12), the two sizes and a reserved byte (13 to 15), Group Leaf
+/// Node K at 16 and Group Internal Node K at 18, then the consistency flags
+/// (20 to 23) and, in version 1, Indexed Storage Internal Node K at 24
 /// (II.A). Version 0 states no chunk K, so it takes the default.
 ///
 /// `None` when `block` is too short to hold them, which only a file that
