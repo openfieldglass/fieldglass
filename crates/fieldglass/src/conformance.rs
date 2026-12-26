@@ -1433,6 +1433,35 @@ pub fn cases() -> Vec<Case> {
             args,
         });
     }
+    // ---- A message's level coordinate (#2565) --------------------------------
+    //
+    // The kinds the subjects above do not reach: `other` (a sigma level in
+    // each edition, and a GRIB1 code no table names), a GRIB1 isobaric
+    // surface in pascals (type 210), and `null` (a GRIB1 layer and a GRIB2
+    // whole-atmosphere surface). `message` records `levelCoordinate` with
+    // the rest of the message.
+    for (id, file, index) in [
+        ("level_coordinate/grib1_layer", "message_filter.grib1", 3),
+        ("level_coordinate/grib1_sigma", "message_filter.grib1", 5),
+        ("level_coordinate/grib1_pascals", "message_filter.grib1", 8),
+        ("level_coordinate/grib1_unnamed", "message_filter.grib1", 9),
+        ("level_coordinate/grib2_sigma", "message_filter.grib2", 7),
+        (
+            "level_coordinate/grib2_atmosphere",
+            "message_filter.grib2",
+            11,
+        ),
+    ] {
+        out.push(Case {
+            id: id.to_string(),
+            fixture: format!("fieldglass/tests/fixtures/{file}"),
+            op: Op::Message,
+            args: Args {
+                index,
+                ..Args::default()
+            },
+        });
+    }
     // And below the limit, where `probe_message` is `probe` of the decoded
     // field with no second value, and `full_detail` is `null`: the field
     // already holds every wavenumber the file does.

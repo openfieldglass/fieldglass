@@ -73,6 +73,17 @@ suite("The Vectors row ranks pressure levels by nearness (#2565)", () => {
     assert.deepStrictEqual(pairFor(messages), [2, 3]);
   });
 
+  test("a mean sea level map takes the 10 m pair, as a map at the ground does", () => {
+    const messages: Message[] = [
+      { index: 0, parameter: "u-component of wind", levelCoordinate: at(100000) },
+      { index: 1, parameter: "v-component of wind", levelCoordinate: at(100000) },
+      { index: 2, parameter: "u-component of wind", levelCoordinate: { kind: "height_above_ground", meters: 10 } },
+      { index: 3, parameter: "v-component of wind", levelCoordinate: { kind: "height_above_ground", meters: 10 } },
+      { index: 4, parameter: "Pressure reduced to MSL", levelCoordinate: { kind: "mean_sea_level" } },
+    ];
+    assert.deepStrictEqual(pairFor(messages), [2, 3]);
+  });
+
   test("a level of another type is not compared with the map's", () => {
     // Sigma 0.995 is not 0.995 Pa from a map at 1 Pa.
     const sigma: LevelCoordinate = { kind: "other", levelType: 107, value: 0.995 };

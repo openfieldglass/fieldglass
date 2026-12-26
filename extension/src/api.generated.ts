@@ -2443,11 +2443,18 @@ export type LeftOutCause =
  */
 export type LevelCoordinate =
   /**
-   * The ground or water surface, or mean sea level: GRIB1 level type 1
-   * or 102, or GRIB2 surface type 1 or 101. Neither has a value.
+   * The ground or water surface: GRIB1 level type 1 or GRIB2 surface
+   * type 1. It has no value.
    */
   | {
     kind: "ground";
+  }
+  /**
+   * Mean sea level: GRIB1 level type 102 or GRIB2 surface type 101. It
+   * has no value.
+   */
+  | {
+    kind: "mean_sea_level";
   }
   /**
    * An isobaric level, in pascals: GRIB1 type 100 (stated in
@@ -2473,9 +2480,10 @@ export type LevelCoordinate =
     meters: number;
   }
   /**
-   * Any other level that states one value. Compare it only with a
-   * level of the same edition, type and originating center, since a
-   * center's local codes mean other levels at another center.
+   * Any other level that states one value. Its value is for ordering
+   * levels of one type and carries no unit of its own. Compare it only
+   * with a level of the same edition, type and originating center,
+   * since a center's local codes mean other levels at another center.
    */
   | {
     kind: "other";
@@ -3757,10 +3765,10 @@ export interface MessageInfo {
   gridTurned?: string | null;
   /**
    * The level as one number on a vertical coordinate, or as the
-   * ground, for ordering levels and finding the nearest one (#2565): see
-   * `LevelCoordinate`. It reads the level type from Code Table 3 as
-   * it applies at the message's center, or from Code Table 4.5, so
-   * GRIB1 type 210 is a pressure in pascals at ECMWF and a cloud
+   * ground or mean sea level, for ordering levels and finding the
+   * nearest one (#2565): see `LevelCoordinate`. It reads the level
+   * type from Code Table 3 as it applies at the message's center, or
+   * from Code Table 4.5, so GRIB1 type 210 is a pressure in pascals at ECMWF and a cloud
    * level with no value at NCEP. `None` for a level with no number
    * to place: a layer, a level type or value coded missing, a level
    * type that takes no value other than the ground and mean sea

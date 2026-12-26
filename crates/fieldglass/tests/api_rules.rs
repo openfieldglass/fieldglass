@@ -1091,6 +1091,7 @@ fn every_wire_type_round_trips_through_json() {
         r#"{"surfaceType":100,"scaleFactor":0,"scaledValue":50000}"#,
     );
     round_trip::<LevelCoordinate>("LevelCoordinate", r#"{"kind":"ground"}"#);
+    round_trip::<LevelCoordinate>("LevelCoordinate", r#"{"kind":"mean_sea_level"}"#);
     round_trip::<LevelCoordinate>(
         "LevelCoordinate",
         r#"{"kind":"pressure","pascals":85000.0}"#,

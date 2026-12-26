@@ -114,9 +114,9 @@ fn a_grib1_level_is_placed_by_code_table_3_at_its_center() {
             one(250),
             r#"{"kind":"height_above_ground","meters":2.5}"#,
         ),
-        // The ground and mean sea level, whatever their octets hold.
+        // The ground and mean sea level, apart, whatever their octets hold.
         (ECMWF, 1, one(7), r#"{"kind":"ground"}"#),
-        (NCEP, 102, one(0), r#"{"kind":"ground"}"#),
+        (NCEP, 102, one(0), r#"{"kind":"mean_sea_level"}"#),
         // Every other type of one value, in its table's unit.
         (
             ECMWF,
@@ -272,7 +272,7 @@ fn a_grib2_level_is_placed_by_its_first_surface() {
             r#"{"kind":"height_above_ground","meters":2.5}"#,
         ),
         ((1, 0, 0), NONE, r#"{"kind":"ground"}"#),
-        ((101, 0xFF, MISSING), NONE, r#"{"kind":"ground"}"#),
+        ((101, 0xFF, MISSING), NONE, r#"{"kind":"mean_sea_level"}"#),
         (
             (107, 0, 320),
             NONE,

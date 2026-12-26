@@ -11,7 +11,8 @@ use crate::api::LevelCoordinate;
 /// The level of a GRIB1 message as [`LevelCoordinate`] places it, from Code
 /// Table 3 as it applies at the message's center.
 ///
-/// The ground (1) and mean sea level (102) are [`LevelCoordinate::Ground`].
+/// The ground or water surface (1) is [`LevelCoordinate::Ground`] and mean
+/// sea level (102) [`LevelCoordinate::MeanSeaLevel`].
 /// A type that states one value is placed by
 /// [`fieldglass_grib1::level_numbers`], in the unit
 /// [`fieldglass_grib1::level_unit`] names: an isobaric level when the type is
@@ -22,8 +23,10 @@ use crate::api::LevelCoordinate;
 #[cfg(feature = "grib1")]
 pub(super) fn grib1(pds: &fieldglass_grib1::ProductDefinition) -> Option<LevelCoordinate> {
     let (code, centre) = (pds.level_type, pds.originating_centre);
-    if matches!(code, 1 | 102) {
-        return Some(LevelCoordinate::Ground);
+    match code {
+        1 => return Some(LevelCoordinate::Ground),
+        102 => return Some(LevelCoordinate::MeanSeaLevel),
+        _ => {}
     }
     // A layer has a bottom: no one number places it.
     let (value, None) = fieldglass_grib1::level_numbers(pds)? else {
@@ -52,9 +55,11 @@ pub(super) fn grib1(pds: &fieldglass_grib1::ProductDefinition) -> Option<LevelCo
 /// A second surface makes a layer, which is `None`, unless it is coded
 /// missing (255) or is of the first surface's type with its value coded
 /// missing, which leaves a single level (#2500). A surface that names a place ([`fieldglass_grib2::is_named_surface`])
-/// has no value: the ground (1) and mean sea level (101) are
-/// [`LevelCoordinate::Ground`], and any other is `None`. Otherwise the value
-/// is `scaled_value × 10^-scale_factor`, correctly rounded: an isobaric
+/// has no value: the ground or water surface (1) is
+/// [`LevelCoordinate::Ground`], mean sea level (101)
+/// [`LevelCoordinate::MeanSeaLevel`], and any other is `None`. Otherwise the
+/// value is [`FixedSurface::value`](fieldglass_grib2::FixedSurface::value),
+/// correctly rounded: an isobaric
 /// surface (100) in pascals, a height above the ground (103) in meters, any
 /// other in the unit Code Table 4.5 states. `None` when the first surface or
 /// its value is coded missing.
@@ -71,20 +76,16 @@ pub(super) fn grib2(common: &fieldglass_grib2::HorizontalProductCommon) -> Optio
         return None;
     }
     if fieldglass_grib2::is_named_surface(first.surface_type) {
-        return matches!(first.surface_type, 1 | 101).then_some(LevelCoordinate::Ground);
+        return match first.surface_type {
+            1 => Some(LevelCoordinate::Ground),
+            101 => Some(LevelCoordinate::MeanSeaLevel),
+            _ => None,
+        };
     }
-    let value = decimal(first.scaled_value?, i32::from(first.scale_factor?))?;
+    let value = first.value()?;
     Some(match first.surface_type {
         100 => LevelCoordinate::Pressure { pascals: value },
         103 => LevelCoordinate::HeightAboveGround { meters: value },
         level_type => LevelCoordinate::Other { level_type, value },
     })
-}
-
-/// `value × 10^-scale`, correctly rounded: written as decimal text and read,
-/// so 9950 with scale 4 is the number `0.995`, as a group's level numbers
-/// are read.
-#[cfg(feature = "grib2")]
-fn decimal(value: i64, scale: i32) -> Option<f64> {
-    format!("{value}e{}", -scale).parse().ok()
 }
