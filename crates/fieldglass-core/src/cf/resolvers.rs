@@ -659,16 +659,16 @@ pub fn apply_scale_offset(raw: &[f64], attrs: &[Attribute]) -> Vec<f64> {
 /// through `scale_factor` / `add_offset`.
 ///
 /// Decode has already masked the first `_FillValue` and the first
-/// `missing_value`, and a NetCDF reader also the type's default fill when
-/// there is no `_FillValue` and no `_Unsigned` (#2496, #2550), so on its
-/// output the sentinel step adds only the further values of a multi-valued
-/// one, which decode leaves standing as ordinary numbers. Points already masked stay masked. A two-element
-/// `valid_range` wins over `valid_min` / `valid_max` and may be stated either
-/// way round; one that is not two numbers is ignored in favor of them rather
-/// than failing the render. A plane with nothing to scale, bound or mask
-/// comes back untouched. A `NaN` packed value survives the range test (both
-/// comparisons are false for `NaN`) and stays `NaN`, matching libnetcdf, which
-/// masks only `_FillValue` / `missing_value`.
+/// `missing_value`, and a NetCDF reader also the type's default fill when there
+/// is no `_FillValue` and no `_Unsigned` (#2496, #2550), so on its output the
+/// sentinel step adds only the further values of a multi-valued one, which
+/// decode leaves standing as ordinary numbers. Points already masked stay
+/// masked. A two-element `valid_range` wins over `valid_min` / `valid_max` and
+/// may be stated either way round; one that is not two numbers is ignored in
+/// favor of them rather than failing the render. A plane with nothing to scale,
+/// bound or mask comes back untouched. A `NaN` packed value survives the range
+/// test (both comparisons are false for `NaN`) and stays `NaN`, matching
+/// libnetcdf, which masks only `_FillValue` / `missing_value`.
 ///
 /// The attributes alone do not give the stored width, so this reads no
 /// `_Unsigned` and takes the values as signed. A caller that knows the

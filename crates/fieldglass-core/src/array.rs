@@ -1832,8 +1832,9 @@ pub trait ArraySource {
     /// range), which a read of it refuses anyway.
     ///
     /// The default is [`CfUnpacking::from_typed_attributes`] over the
-    /// array's own element type and attributes, whatever `region` is, and is `None` only for an array the
-    /// container does not hold. A container that overrides this to answer
+    /// array's own element type and attributes, whatever `region` is, and
+    /// is `None` only for an array the container does not hold. A
+    /// container that overrides this to answer
     /// `None` for a region of an array it holds overrides
     /// `read_region_physical` too.
     fn unpacking(&self, array: &str, region: &[Range<u64>]) -> Option<CfUnpacking> {

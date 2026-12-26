@@ -159,8 +159,9 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// thing done to them: the CF `scale_factor` / `add_offset` / `valid_range`
     /// mask-and-scale is a separate stage, so a packed field (scaled `int16`, as
     /// GOES / MERRA-2 / ERA5 store it) comes back as integer codes, not physical
-    /// units, and an `_Unsigned` variable as its signed codes. Use [`Self::decode_variable_physical`] to get both stages in one
-    /// call, or [`Self::decode_plane`] to also pick a 2-D plane out of an N-D
+    /// units, and an `_Unsigned` variable as its signed codes. Use
+    /// [`Self::decode_variable_physical`] to get both stages in one call, or
+    /// [`Self::decode_plane`] to also pick a 2-D plane out of an N-D
     /// variable.
     ///
     /// For HDF5 / NetCDF-4 backings a "variable" is any dataset in the file
