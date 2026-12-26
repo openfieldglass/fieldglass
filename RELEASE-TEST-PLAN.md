@@ -3710,6 +3710,14 @@ judges is that the editor offers every record.
   `fieldglass-netcdf` and `fieldglass-zarr`, and the `array_index_tests` in
   `crates/fieldglass-core/src/array.rs`, check that the index finds what the
   old search did.
+- **#2504, listing variables on axes that cannot be degrees.** As for #2495:
+  the change is to how long a listing takes, not what it says.
+  `listing_scales_linearly.rs` gains files whose fields sit on a latitude of
+  200, and files whose fields each have their own axes, and fails on them
+  before this change. `crates/fieldglass-core/tests/placer.rs` checks that a
+  `Placer` answers what each placement alone does and reads each axis once,
+  and `a_kept_slot_is_the_slot_a_count_finds` in
+  `crates/fieldglass-netcdf/src/hdf5/group.rs` checks the kept dataset slots.
 - **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
   shows no findings, so there is nothing to see in it. The findings' JSON
   holds the change: `a_finding_about_an_arrays_document_is_at_the_array`
