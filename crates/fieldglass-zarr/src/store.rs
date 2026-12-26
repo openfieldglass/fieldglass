@@ -1946,21 +1946,45 @@ where
     if dirs.clone().all(|(prefix, _)| is_plain_prefix(prefix)) {
         return BTreeMap::new();
     }
+    // By name, the last given for each.
     let leaves: BTreeMap<std::borrow::Cow<'a, str>, bool> = dirs
         .clone()
         .filter_map(|(prefix, leaf)| Some((node_name(prefix), leaf?)))
         .collect();
+    // The leaves below no other, each keyed by its name and a `/`, as `t/`.
+    // A name has no empty segment, so every name below `t` begins with `t/`,
+    // and the names that do sort together. The leaf a name is below, if
+    // any, is then the last of these that sorts before the name: one lookup
+    // per directory, where one for each ancestor costs the square of a deep
+    // name's length (#2517). The root's key is `/`, which begins no name, so
+    // the root is never named: it is no proper ancestor here, and a root
+    // array is never descended into.
+    let mut keyed: Vec<(String, &str, bool)> = leaves
+        .iter()
+        .map(|(name, unread)| (format!("{name}/"), name.as_ref(), *unread))
+        .collect();
+    keyed.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    // In that order what is below a leaf follows it, so a leaf is below
+    // another when it is below the last one kept.
+    let mut shallowest: Vec<(String, &str, bool)> = Vec::new();
+    for leaf in keyed {
+        if !shallowest
+            .last()
+            .is_some_and(|(kept, ..)| leaf.0.starts_with(kept.as_str()))
+        {
+            shallowest.push(leaf);
+        }
+    }
     let mut below = BTreeMap::new();
     for (prefix, _) in dirs {
         let name = node_name(prefix);
-        // Each proper ancestor of `name`, shallowest first; the root has
-        // none, and a root array is never descended into.
-        let above = name.match_indices('/').map(|(at, _)| &name[..at]);
-        for ancestor in above {
-            if let Some(unread) = leaves.get(ancestor) {
-                below.insert(prefix.to_string(), (ancestor.to_string(), *unread));
-                break;
-            }
+        let before = shallowest.partition_point(|(kept, ..)| kept.as_str() < name.as_ref());
+        let leaf = before
+            .checked_sub(1)
+            .map(|at| &shallowest[at])
+            .filter(|(kept, ..)| name.starts_with(kept.as_str()));
+        if let Some((_, leaf, unread)) = leaf {
+            below.insert(prefix.to_string(), ((*leaf).to_string(), *unread));
         }
     }
     below

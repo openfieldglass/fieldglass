@@ -870,8 +870,8 @@ enum NotRead {
     /// named as left out when its name is known, with the error as the
     /// reason (#2290).
     Shared(FieldglassError),
-    /// A failed or short read of the source, which is not the file's fault:
-    /// the listing fails.
+    /// A failure of the source ([`FieldglassError::is_source_failure`]),
+    /// which is not the file's fault: the listing fails.
     Io(FieldglassError),
 }
 
@@ -881,9 +881,8 @@ impl NotRead {
     /// shared message's.
     fn in_shared(err: FieldglassError) -> Self {
         match err {
-            FieldglassError::Io(_)
-            | FieldglassError::ShortRead { .. }
-            | FieldglassError::Array(
+            err if err.is_source_failure() => err.into(),
+            FieldglassError::Array(
                 ArrayError::ListingTooLarge { .. } | ArrayError::ListingMayBeTooLarge { .. },
             ) => err.into(),
             other => Self::Shared(other),
@@ -946,10 +945,11 @@ impl NotRead {
 impl From<FieldglassError> for NotRead {
     fn from(err: FieldglassError) -> Self {
         match err {
-            // A source that failed or served short is not the file's fault,
-            // and a host retries a short read (#707): the listing fails
-            // rather than leave the attribute out as if the file lacked it.
-            FieldglassError::Io(_) | FieldglassError::ShortRead { .. } => Self::Io(err),
+            // A source that failed, served short, was never given the bytes
+            // or was canceled is not the file's fault, and a host retries it
+            // (#707, #2493): the listing fails rather than leave the
+            // attribute out as if the file lacked it.
+            err if err.is_source_failure() => Self::Io(err),
             FieldglassError::Array(
                 ArrayError::ListingTooLarge { .. } | ArrayError::ListingMayBeTooLarge { .. },
             ) => Self::Refused(err),
@@ -3414,6 +3414,52 @@ mod tests {
             ),
             "{read_cut:?}"
         );
+    }
+
+    /// A source that fails a string's text read, however it fails, fails
+    /// the listing with that failure, rather than leaving the attribute out
+    /// as if the file lacked it (#2493): keys it was never given and a
+    /// cancel were once skipped.
+    #[test]
+    fn a_string_whose_text_read_fails_fails_the_listing() {
+        use fieldglass_core::testing::{FailsOne, Failure};
+        let text = vec![b'n'; 200];
+        let mut file = collection(&[(1, &text)]);
+        file.truncate(file.len() - 16);
+        let total = file.len() as u64;
+        file[8..16].copy_from_slice(&total.to_le_bytes());
+        let bodies = [attr_v3(
+            "calendar",
+            &dt_vlen_string(),
+            &ds_scalar(),
+            &id(200, 0, 1),
+        )];
+        let probe = Hdf5Probe::new(0, 8, 8);
+        for how in Failure::ALL {
+            let mut failed = 0;
+            for k in 0.. {
+                let source = FailsOne::new(file.as_slice(), k, how);
+                let got = parse_bodies(&bodies, &mut HeapText::new(&source, &probe));
+                if source.reads() <= k {
+                    assert!(got.is_ok(), "{how:?} read {k}: {got:?}");
+                    break;
+                }
+                match got {
+                    Err(e) => {
+                        assert!(how.is(&e), "{how:?} read {k}: {e:?}");
+                        failed += 1;
+                    }
+                    // Half of a window read past what it needs can still
+                    // hold the whole string.
+                    Ok(listed) if how == Failure::Short && listed.attributes.len() == 1 => {}
+                    Ok(listed) => panic!("{how:?} read {k} failed and it listed {listed:?}"),
+                }
+            }
+            assert!(
+                failed > 0 || how == Failure::Short,
+                "{how:?}: no read failed"
+            );
+        }
     }
 
     /// A source that serves a string's text short fails the listing as a

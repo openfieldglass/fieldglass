@@ -342,6 +342,10 @@ name = "display_prefix"
 required-features = ["grib2", "render"]
 
 [[test]]
+name = "external_storage"
+required-features = ["netcdf"]
+
+[[test]]
 name = "fetch_plan_slices_a_message"
 required-features = ["fetchplan"]
 
@@ -499,6 +503,10 @@ required-features = ["grib1"]
 
 [[test]]
 name = "undecodable_filter"
+required-features = ["netcdf"]
+
+[[test]]
+name = "unread_layout_version"
 required-features = ["netcdf"]
 
 [[test]]

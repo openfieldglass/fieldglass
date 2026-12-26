@@ -150,7 +150,9 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// when it has no `_FillValue` or one that is no value of its type (0.5
     /// on an integer), its type's netCDF default fill (`NC_FILL_FLOAT` and
     /// the rest), as `ncdump` and netCDF4-python mask it. A one-byte type has
-    /// no default fill masked. A 64-bit integer variable is compared as
+    /// no default fill masked. The default fill is matched by value, so a
+    /// value that was written and equals it is masked as well, as
+    /// netCDF4-python reads it. A 64-bit integer variable is compared as
     /// integers, and every entry of its `missing_value` is masked (#2496).
     ///
     /// **These are the raw on-disk codes.** Masking the sentinels is the only
@@ -274,9 +276,9 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// objects it still describes (#1604): see
     /// [`AttributesNotRead`](hdf5::dimensions::AttributesNotRead). The same
     /// walk, so it costs no more. It also names the listed variables a read
-    /// cannot decode for their filter pipeline:
-    /// [`AttributesNotRead::undecodable`](hdf5::dimensions::AttributesNotRead::undecodable)
-    /// (#1855).
+    /// cannot decode for their filter pipeline (#1855), data layout or
+    /// external storage (#2444):
+    /// [`AttributesNotRead::undecodable`](hdf5::dimensions::AttributesNotRead::undecodable).
     ///
     /// # Errors
     ///
@@ -389,9 +391,9 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// # Errors
     ///
     /// An index past the variable count, a layout this reader does not
-    /// decode, and a dataspace that does not parse, such as one whose
-    /// current extent passes its maximum (#2399); a read of the variable
-    /// refuses each too.
+    /// decode, values stored in external files (#2444), and a dataspace that
+    /// does not parse, such as one whose current extent passes its maximum
+    /// (#2399); a read of the variable refuses each too.
     pub fn variable_storage(&self, var_index: usize) -> Result<VariableStorage, FieldglassError> {
         match &self.backing {
             NetcdfBacking::Classic(header) => classic::variable_storage(header, var_index),
@@ -431,7 +433,8 @@ impl<S: ByteSource> NetcdfReader<S> {
     ///
     /// Where the read refuses before it fetches: an index past the variable
     /// count, a text variable, a whole variable past the read budget, a
-    /// layout or chunk index the read refuses, and attributes the read can't
+    /// layout or chunk index the read refuses, values stored in external
+    /// files (#2444), and attributes the read can't
     /// list for the variable's fill values. A filter this build does not
     /// decode is not refused: the read fetches these bytes, then refuses
     /// ([`AttributesNotRead::undecodable`](hdf5::dimensions::AttributesNotRead::undecodable)
@@ -525,7 +528,8 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// whole. The same walk as [`Self::view`], so it costs no more. Its
     /// [`undecodable`](hdf5::dimensions::AttributesNotRead::undecodable)
     /// names the variables in the view a read cannot decode for their filter
-    /// pipeline (#1855), empty for a classic file.
+    /// pipeline (#1855), data layout or external storage (#2444), empty for a
+    /// classic file.
     ///
     /// # Errors
     ///
@@ -626,13 +630,7 @@ impl<S> Watched<S> {
     /// named, which fails the same way on every read.
     fn note<T>(&self, read: Result<T, FieldglassError>) -> Result<T, FieldglassError> {
         if let Err(e) = &read
-            && matches!(
-                e.kind(),
-                FieldglassError::Io(_)
-                    | FieldglassError::ShortRead { .. }
-                    | FieldglassError::NotFetched { .. }
-                    | FieldglassError::Canceled
-            )
+            && e.is_source_failure()
         {
             self.failed.store(true, Ordering::Relaxed);
         }

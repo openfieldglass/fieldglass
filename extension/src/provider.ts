@@ -91,7 +91,7 @@ import {
   type RenderOptions,
 } from "./native";
 import type { LeftOutArray, MessageGroup, UnstructuredGridInfo, ViewSpec } from "./api.generated";
-import { causeReason, FALLBACK_REASON, fallbackReason, nothingDrawable } from "./reasons";
+import { causeReason, FALLBACK_REASON, fallbackReason, nothingDrawable, typeInFull } from "./reasons";
 import { AsyncOffThread, CanceledError, isCanceled, isSuperseded, type OffThread } from "./off-thread";
 import { paletteDefaultOf, paletteNoteFor, withPaletteDefault } from "./palette-default";
 import {
@@ -6477,6 +6477,8 @@ function renderContentsBody(inv: Inventory, store = false): string {
     if (section.rows.length === 0) continue;
     const rows = section.rows.map((r) => {
       const why = r.reason == null ? "" : reasonHtml(r);
+      // This page has no Details, so what they would hold is under the reason.
+      const type = r.fullType ? `<div class="contents-reason">Type: ${escapeHtml(r.fullType)}</div>` : "";
       const full = r.fullReason && r.fullReason !== r.reason
         ? `<div class="contents-reason">${escapeHtml(r.fullReason)}</div>`
         : "";
@@ -6484,7 +6486,7 @@ function renderContentsBody(inv: Inventory, store = false): string {
       <tr class="contents-row">
         <td>${escapeHtml(r.name)}</td>
         <td>${escapeHtml(r.meta)}</td>
-        <td>${why}${full}</td>
+        <td>${why}${type}${full}</td>
       </tr>`;
     }).join("");
     parts.push(`
@@ -7548,6 +7550,7 @@ export function sliceInventory(
           ? FALLBACK_REASON
           : coordinate && why.cause.code === "coordinate" ? "" : because(why.cause, dimList, !!why.reason),
       fullReason: why?.reason ?? null,
+      fullType: why ? typeInFull(why.cause) : null,
       issue: why?.trackingIssue ?? null,
       details,
       note: noteLine(meta?.attributesNotRead ?? null),
