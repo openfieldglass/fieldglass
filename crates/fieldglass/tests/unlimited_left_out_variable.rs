@@ -29,6 +29,8 @@
 //! defines, for a listed variable as for one left out. The evidence is in
 //! the fixtures' NOTICE.md.
 
+#![cfg(feature = "netcdf")]
+
 use std::ops::Range;
 
 use fieldglass::Session;
