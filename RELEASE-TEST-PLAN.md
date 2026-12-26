@@ -3743,6 +3743,17 @@ judges is that the editor offers every record.
   `fieldglass-netcdf` and `fieldglass-zarr`, and the `array_index_tests` in
   `crates/fieldglass-core/src/array.rs`, check that the index finds what the
   old search did.
+- **#2479, a walked Zarr store that nests groups deep.** No writer makes
+  one, and a chain of thousands of folders is no check to make by hand.
+  `a_walk_stops_at_the_first_group_past_the_limit`
+  (`crates/fieldglass-zarr/tests/deep_paths.rs`) opens 5,000-deep stores of
+  both editions and counts the 129 folders listed,
+  `crates/fieldglass-zarr/tests/walk_cost.rs` and
+  `crates/fieldglass-fetchplan/tests/kerchunk_walk_cost.rs` count what the
+  walk and the tree allocate, and
+  `both_readers_stop_a_walk_at_the_first_group_past_the_depth_limit`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) holds
+  `KerchunkRefs::findings` to the walk's.
 - **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
   shows no findings, so there is nothing to see in it. The findings' JSON
   holds the change: `a_finding_about_an_arrays_document_is_at_the_array`

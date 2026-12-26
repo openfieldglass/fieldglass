@@ -45,7 +45,7 @@ use crate::manifest::Manifest;
 use crate::plan::{Address, Expectation, PlanItem, PlanRange};
 use fieldglass_zarr::{
     ArrayMetadata, Passed, below_leaves, ignored_prefixes, listed_below_arrays, node_findings,
-    node_findings_past,
+    node_findings_past, walk_stops_at,
 };
 
 /// The metadata document names a Zarr v2 array is stored under.
@@ -146,6 +146,11 @@ struct Walked {
     /// renamed, it is below an array (`/t/u/` beside the array `t/`, #2415),
     /// or a `.zmetadata` lists it below an array, renamed or not (#2469).
     passed: BTreeMap<String, Pass>,
+    /// The prefixes of directories a walk never reaches, as each is stored
+    /// below a group whose path is past the depth limit, and a walk lists
+    /// nothing below that group (#2479). Empty under consolidated metadata,
+    /// where there is no walk.
+    cut: BTreeSet<String>,
     /// Whether the root's documents are the ones under `/`, which a walk
     /// reads as the root's when they hold a `.zarray` or `.zgroup` and the
     /// root's own hold neither, or there are none of the root's own: a
@@ -442,9 +447,11 @@ impl KerchunkRefs {
             let mut walked = Walked {
                 consolidated,
                 passed: BTreeMap::new(),
+                cut: BTreeSet::new(),
                 slash_root: false,
             };
             if let Some(edition) = edition {
+                walked.cut = self.cut_prefixes(&walked, edition);
                 walked.passed = self.passed_prefixes(&walked, edition);
                 walked.slash_root = !walked.passed.contains_key("/")
                     && !self.reaches_no("/", edition)
@@ -456,13 +463,45 @@ impl KerchunkRefs {
         })
     }
 
+    /// The directories a walk never reaches below a group past the depth
+    /// limit: see [`Walked::cut`].
+    fn cut_prefixes(&self, walked: &Walked, edition: u8) -> BTreeSet<String> {
+        let mut cut = BTreeSet::new();
+        if walked.consolidated.is_some() {
+            return cut;
+        }
+        // The directories a walk lists nothing below, as the walk decides
+        // it. None is below another, so the one a prefix is below, if any, is
+        // the last of them that sorts before it.
+        let mut stops: BTreeSet<&str> = BTreeSet::new();
+        // A walk meets a directory after every directory it is stored below.
+        for prefix in self.walk_prefixes(walked, Some(edition)) {
+            if self.reaches_no(prefix, edition) {
+                continue;
+            }
+            let below = stops
+                .range::<str, _>((
+                    std::ops::Bound::Unbounded,
+                    std::ops::Bound::Excluded(prefix),
+                ))
+                .next_back()
+                .is_some_and(|stop| prefix.starts_with(stop));
+            if below {
+                cut.insert(prefix.to_string());
+            } else if walk_stops_at(prefix, self.leaf(prefix, edition)) {
+                stops.insert(prefix);
+            }
+        }
+        cut
+    }
+
     /// The directories a walk does not read, by prefix: see
     /// [`Walked::passed`].
     fn passed_prefixes(&self, walked: &Walked, edition: u8) -> BTreeMap<String, Pass> {
         let prefixes: Vec<&str> = self
             .walk_prefixes(walked, Some(edition))
             .into_iter()
-            .filter(|prefix| !self.reaches_no(prefix, edition))
+            .filter(|prefix| !self.reaches_no(prefix, edition) && !walked.cut.contains(*prefix))
             .collect();
         let holds = |key: String| match &walked.consolidated {
             Some((documents, _)) => documents.contains_key(&key),
@@ -529,7 +568,9 @@ impl KerchunkRefs {
             .filter_map(|key| dir_of(key, edition))
             .collect();
         if edition == Some(3) && !self.consolidated(3) {
-            prefixes.sort_unstable_by_key(|prefix| (prefix.matches('/').count(), *prefix));
+            // Each prefix's level counted once, not at every comparison, so
+            // a store thousands of levels deep sorts in time with its size.
+            prefixes.sort_by_cached_key(|prefix| (prefix.matches('/').count(), *prefix));
         } else {
             prefixes.sort_unstable_by_key(|prefix| (dir_name(prefix), *prefix));
         }
@@ -587,6 +628,27 @@ impl KerchunkRefs {
     /// Every key the document declares, in sorted order.
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(String::as_str)
+    }
+
+    /// The keys that begin with `prefix`, in sorted order, from a range of
+    /// the document's keys rather than a pass over all of them.
+    pub(crate) fn keys_under(&self, prefix: &str) -> Vec<String> {
+        self.entries
+            .range::<str, _>((
+                std::ops::Bound::Included(prefix),
+                std::ops::Bound::Unbounded,
+            ))
+            .take_while(|(key, _)| key.starts_with(prefix))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// What [`ObjectSource::list_children`] returns over the document's
+    /// keys, one lookup per child (#2479).
+    ///
+    /// [`ObjectSource::list_children`]: fieldglass_core::bytes::ObjectSource::list_children
+    pub(crate) fn children_under(&self, prefix: &str) -> Vec<String> {
+        fieldglass_core::bytes::sorted_children(&self.entries, prefix, |_| true)
     }
 
     /// The bytes of a key written into the document, if it was written inline.
@@ -811,7 +873,9 @@ impl KerchunkRefs {
     /// `.zattrs` under a v2 root) that are not an object or not JSON (#2415).
     /// Also ignored, each of its documents, is a group whose path has more
     /// than 128 segments, which a walk leaves out of its tree (a reader
-    /// limit, #2473). Each names its key as its `object`, and one about an
+    /// limit, #2473). With no consolidated metadata a walk lists nothing
+    /// below such a group, so nothing below it is listed here either, and
+    /// its finding says so (#2479). Each names its key as its `object`, and one about an
     /// array's document is located at that array, as a walk places it, and
     /// one about the root's or a group's at no variable (#2476). That
     /// includes the `zarr.key.path` repair of a path in a v3 root's
@@ -845,6 +909,9 @@ impl KerchunkRefs {
     /// * Only documents written inline are read, not one given as a
     ///   reference to an object. A walk fetches a `.zmetadata` given so and
     ///   reads its documents; here the inline documents are read instead.
+    ///   So too a group past the depth limit whose documents are all given
+    ///   so: a walk reads them and lists nothing below the group (#2479),
+    ///   where this lists what is below it.
     /// * A name keeps a stored key's empty segments: `a//zarr.json` is the
     ///   array `"a/"` here and `"a"` to a walk, and `/t/.zarray` is `"/t"`
     ///   here and `"t"` to a walk. Both look for its chunks under the key
@@ -860,8 +927,9 @@ impl KerchunkRefs {
     ///   below the root that is not JSON is the node's to answer for, to both
     ///   (#2415).
     /// * An array whose path has more than 128 segments is read here, and
-    ///   left out of a walk's tree (#2473). This builds no tree, so it has
-    ///   no depth to keep to. Under a v2 root with no consolidated metadata,
+    ///   left out of a walk's tree (#2473), or not reached by a walk at all
+    ///   when it is below a group that deep (#2479). This builds no tree,
+    ///   so it has no depth to keep to. Under a v2 root with no consolidated metadata,
     ///   a directory past that depth whose `.zarray` is a reference to an
     ///   object, not inline, and whose `.zattrs` is inline, is a group here,
     ///   since its `.zarray` is not read, so its `.zattrs` is listed as
@@ -890,7 +958,7 @@ impl KerchunkRefs {
         for prefix in self.walk_prefixes(walked, edition) {
             let name = dir_name(prefix);
             if let Some(edition) = edition {
-                if self.reaches_no(prefix, edition) {
+                if self.reaches_no(prefix, edition) || walked.cut.contains(prefix) {
                     continue;
                 }
                 // A directory with a `.zarray` is that array's even when the
@@ -905,8 +973,9 @@ impl KerchunkRefs {
                     let document = self.node_document(walked, key).filter(|_| !hidden)?;
                     Some(read_document(document))
                 };
+                let walk = walked.consolidated.is_none();
                 let (node, unbuilt) =
-                    node_findings_past(prefix, edition, passed, document, &found.full);
+                    node_findings_past(prefix, edition, passed, document, &found.full, walk);
                 found.extend(node);
                 found.unbuilt(unbuilt);
                 if prefix.is_empty()

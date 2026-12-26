@@ -2091,8 +2091,10 @@ fn a_ten_thousand_deep_key_opens_and_both_readers_agree() {
     assert!(refused.is_err());
 }
 
-/// Walked, past the limit, both readers ignore each group with the same
-/// finding in the same place, and the array is left out of the tree.
+/// Walked, past the limit, both readers ignore the group with the same
+/// finding in the same place, and read nothing below it, as the walk
+/// lists nothing there (#2479). An array past the limit that is not below
+/// such a group is left out of the tree, with no finding.
 #[test]
 fn both_readers_ignore_a_group_past_the_depth_limit() {
     let past = chain("a", DEPTH_LIMIT + 1);
@@ -2111,22 +2113,116 @@ fn both_readers_ignore_a_group_past_the_depth_limit() {
             "zarr.json"
         };
         // A group at every level to the limit and one past it, the one past
-        // it with no zarr_format, and an array below that.
+        // it with no zarr_format, and a group, an array and a document that
+        // is not JSON below that. Beside it, an array past the limit.
         let mut documents: Vec<(String, String)> = vec![(root.0.into(), root.1.into())];
-        for depth in 1..=DEPTH_LIMIT + 1 {
+        for depth in 1..=DEPTH_LIMIT + 2 {
             let body = if depth > DEPTH_LIMIT { "{}" } else { group };
             documents.push((format!("{}/{file}", chain("a", depth)), body.into()));
         }
         documents.push((format!("{past}/b/{array_file}"), array.into()));
+        documents.push((format!("{past}/c/{array_file}"), "not json".into()));
+        let beside = format!("{}/t", chain("a", DEPTH_LIMIT));
+        documents.push((format!("{beside}/{array_file}"), array.into()));
         let found = agreed_findings(&documents);
         assert_eq!(too_deep(&found), [format!("{past}/{file}")], "{file}");
         assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].message().ends_with("so nothing below it is read"),
+            "{}",
+            found[0].message()
+        );
         let documents: Vec<(&str, &str)> = documents
             .iter()
             .map(|(key, body)| (key.as_str(), body.as_str()))
             .collect();
         let store = opened(&documents);
         assert!(store.group().arrays_qualified().is_empty());
-        assert_eq!(store.left_out()[0].name, format!("{past}/b"));
+        let left_out: Vec<String> = store.left_out().into_iter().map(|l| l.name).collect();
+        assert_eq!(left_out, [beside], "{file}");
+    }
+}
+
+/// A walked reference set 5,000 directories deep, with a group at every
+/// level and an array at the bottom, opens as a store in either edition,
+/// and both readers give the one finding at the first group past the
+/// limit, where the walk stops (#2479). Before, the walk listed 4,096
+/// directories and refused the store.
+#[test]
+fn both_readers_stop_a_walk_at_the_first_group_past_the_depth_limit() {
+    for (root, file, group, array, array_file) in [
+        (
+            V2_ROOT,
+            ".zgroup",
+            r#"{"zarr_format":2}"#,
+            V2_ARRAY,
+            ".zarray",
+        ),
+        (
+            V3_ROOT,
+            "zarr.json",
+            r#"{"zarr_format":3,"node_type":"group"}"#,
+            V3_ARRAY,
+            "zarr.json",
+        ),
+    ] {
+        let mut documents: Vec<(String, String)> = vec![(root.0.into(), root.1.into())];
+        let mut path = String::new();
+        for _ in 0..5_000 {
+            if !path.is_empty() {
+                path.push('/');
+            }
+            path.push('a');
+            documents.push((format!("{path}/{file}"), group.into()));
+        }
+        documents.push((format!("{path}/t/{array_file}"), array.into()));
+        let found = agreed_findings(&documents);
+        let stop = format!("{}/{file}", chain("a", DEPTH_LIMIT + 1));
+        assert_eq!(too_deep(&found), [stop], "{file}");
+        assert_eq!(found.len(), 1, "{file}: {found:?}");
+    }
+}
+
+/// What a walk never reaches below the group it stops at takes no part in
+/// which of two keys naming one node is read, in both readers (#2479). A
+/// group below the stop would have been read over the same node's renamed
+/// key, which is now read, past the limit, as a group of its own. A
+/// renamed group beside the stop that names the stop's node is ignored as
+/// before.
+#[test]
+fn both_readers_leave_what_is_below_the_stop_out_of_the_renaming() {
+    for (root, file, group) in [
+        (V2_ROOT, ".zgroup", r#"{"zarr_format":2}"#),
+        (
+            V3_ROOT,
+            "zarr.json",
+            r#"{"zarr_format":3,"node_type":"group"}"#,
+        ),
+    ] {
+        let mut documents: Vec<(String, String)> = vec![(root.0.into(), root.1.into())];
+        for depth in 1..=DEPTH_LIMIT + 1 {
+            documents.push((format!("{}/{file}", chain("a", depth)), group.into()));
+        }
+        let stop = chain("a", DEPTH_LIMIT + 1);
+        let below = format!("{stop}/x/{file}");
+        // Under `/`, whose directories hold no document, so it is reached.
+        let renamed = format!("/{stop}/x/{file}");
+        // Beside the stop, under a directory that holds no document.
+        let beside = format!("{}//a/{file}", chain("a", DEPTH_LIMIT));
+        for key in [&below, &renamed, &beside] {
+            documents.push((key.clone(), group.into()));
+        }
+        let found = agreed_findings(&documents);
+        let mut deep = too_deep(&found);
+        deep.sort();
+        let mut expected = vec![format!("{stop}/{file}"), renamed.clone()];
+        expected.sort();
+        assert_eq!(deep, expected, "{file}: {found:?}");
+        let ignored: Vec<&str> = found
+            .iter()
+            .filter(|f| f.rule().id() == "zarr.key.path")
+            .map(|f| f.object().unwrap_or_default())
+            .collect();
+        assert_eq!(ignored, [beside.as_str()], "{file}: {found:?}");
     }
 }

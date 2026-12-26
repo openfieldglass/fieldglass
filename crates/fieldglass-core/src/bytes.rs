@@ -385,10 +385,14 @@ pub trait ObjectSource {
     /// documents. That is nothing on a directory and millions of keys on a
     /// bucket.
     ///
-    /// The default filters `list`, so no implementation has to change and an
-    /// in-memory store pays a pass over its keys. A bucket-backed one
-    /// overrides it with a delimiter listing, which is the same answer for one
-    /// request instead of a paged walk of the whole store.
+    /// The default filters `list`, so no implementation has to change, and it
+    /// pays a pass over every key below the prefix. [`MemoryObjects`] and
+    /// [`PrefetchedObjects`] override it with one lookup per child, so a walk
+    /// down a deep store is not quadratic in its depth (#2479). A
+    /// bucket-backed one overrides it with a delimiter listing, which is the
+    /// same answer for one request instead of a paged walk of the whole
+    /// store. A wrapper forwards it, or the source it wraps is listed through
+    /// the default.
     ///
     /// ```
     /// use fieldglass_core::bytes::{MemoryObjects, ObjectSource};
@@ -710,6 +714,71 @@ impl<O: ObjectSource + ?Sized> ObjectSource for &O {
     }
 }
 
+/// Not advertised API: shared with the format crates' sources.
+///
+/// What [`ObjectSource::list_children`] returns for a store whose objects
+/// are the keys of `objects` for which `holds` is true, found with a range
+/// of the map for each child rather than a pass over every key below
+/// `prefix` (#2479). A child directory's run of keys is stepped over in one
+/// lookup, so listing a directory costs its children, not everything below
+/// it. The answer is the provided method's, in the same order.
+#[doc(hidden)]
+pub fn sorted_children<V>(
+    objects: &BTreeMap<String, V>,
+    prefix: &str,
+    holds: impl Fn(&V) -> bool,
+) -> Vec<String> {
+    use std::ops::Bound;
+    let mut children = Vec::new();
+    // The first key a child can be: `prefix` itself, then past each child.
+    let mut from: Bound<std::borrow::Cow<'_, str>> = Bound::Included(prefix.into());
+    loop {
+        let bounds = (from.as_ref().map(|from| &**from), Bound::Unbounded);
+        let Some((key, value)) = objects.range::<str, _>(bounds).next() else {
+            break;
+        };
+        if !key.starts_with(prefix) {
+            break;
+        }
+        let Some(at) = key[prefix.len()..].find('/') else {
+            if holds(value) {
+                children.push(key.clone());
+            }
+            from = Bound::Excluded(key.as_str().into());
+            continue;
+        };
+        // The directory `prefix` + segment + `/`. Every key below it sorts
+        // before the same text with its `/` raised to `0`, the next byte.
+        let dir = &key[..prefix.len() + at + 1];
+        let past = format!("{}0", &dir[..dir.len() - 1]);
+        let held = objects
+            .range::<str, _>((Bound::Included(dir), Bound::Excluded(past.as_str())))
+            .any(|(_, value)| holds(value));
+        if held {
+            children.push(dir.to_string());
+        }
+        from = Bound::Included(past.into());
+    }
+    children
+}
+
+/// The keys of `objects` that begin with `prefix` and for which `holds` is
+/// true, in key order, from a range of the map rather than a pass over every
+/// key it has.
+fn sorted_keys_under<V>(
+    objects: &BTreeMap<String, V>,
+    prefix: &str,
+    holds: impl Fn(&V) -> bool,
+) -> Vec<String> {
+    use std::ops::Bound;
+    objects
+        .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
+        .take_while(|(key, _)| key.starts_with(prefix))
+        .filter(|(_, value)| holds(value))
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
 impl ObjectSource for MemoryObjects {
     fn get(&self, key: &str) -> Result<Option<Cow<'_, [u8]>>, FieldglassError> {
         Ok(self.objects.get(key).map(|bytes| Cow::Borrowed(&bytes[..])))
@@ -717,13 +786,14 @@ impl ObjectSource for MemoryObjects {
 
     fn list(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
         // `BTreeMap` is already in key order, so the sorted contract costs a
-        // filter rather than a sort.
-        Ok(self
-            .objects
-            .keys()
-            .filter(|key| key.starts_with(prefix))
-            .cloned()
-            .collect())
+        // range rather than a sort.
+        Ok(sorted_keys_under(&self.objects, prefix, |_| true))
+    }
+
+    /// One lookup per child, not a pass over every key below `prefix`, so a
+    /// walk down a deep store is not quadratic in its depth (#2479).
+    fn list_children(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
+        Ok(sorted_children(&self.objects, prefix, |_| true))
     }
 }
 
@@ -947,12 +1017,17 @@ impl ObjectSource for PrefetchedObjects {
     fn list(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
         // The objects the store holds; an absent key is not one. `BTreeMap`
         // keeps them in key order, which the sorted contract asks for.
-        Ok(self
-            .objects
-            .iter()
-            .filter(|(key, fetched)| !matches!(fetched, Fetched::Absent) && key.starts_with(prefix))
-            .map(|(key, _)| key.clone())
-            .collect())
+        Ok(sorted_keys_under(&self.objects, prefix, |fetched| {
+            !matches!(fetched, Fetched::Absent)
+        }))
+    }
+
+    /// One lookup per child, as for [`MemoryObjects`], and a directory
+    /// whose every key is absent is not one (#2479).
+    fn list_children(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
+        Ok(sorted_children(&self.objects, prefix, |fetched| {
+            !matches!(fetched, Fetched::Absent)
+        }))
     }
 
     /// A key never given, and one given only by range, whose whole object
@@ -1526,6 +1601,108 @@ impl<S: ByteSource + ?Sized> ByteSource for &S {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Keys whose children are easy to get wrong: a sibling that sorts
+    /// between a directory and its keys (`a-b` before `a/`), a key that is
+    /// a directory's name or ends in `/`, a leading `/`, doubled and
+    /// trailing ones, a byte past `/` (`a0`), and text that is not ASCII.
+    const KEYS: [&str; 22] = [
+        "",
+        "/",
+        "//x",
+        "/t/.zarray",
+        ".zgroup",
+        "a",
+        "a-b",
+        "a-b/c",
+        "a/",
+        "a//",
+        "a//b",
+        "a/b",
+        "a/b/c/d",
+        "a/b/e",
+        "a/c",
+        "a0",
+        "a0/z",
+        "b/0/0",
+        "b/0/1",
+        "b/1/0",
+        "é/ü",
+        "é/ü/v",
+    ];
+
+    /// The provided `list_children`, over `list` alone.
+    struct Provided(MemoryObjects);
+
+    impl ObjectSource for Provided {
+        fn get(&self, key: &str) -> Result<Option<Cow<'_, [u8]>>, FieldglassError> {
+            self.0.get(key)
+        }
+
+        fn list(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
+            self.0.list(prefix)
+        }
+    }
+
+    /// Every prefix a listing might be asked for: each key's own prefixes
+    /// at a `/`, and a few that name nothing.
+    fn prefixes() -> Vec<String> {
+        let mut out: Vec<String> = KEYS
+            .iter()
+            .flat_map(|key| key.match_indices('/').map(|(at, _)| key[..=at].to_string()))
+            .chain(["", "a", "a-", "nowhere/", "é"].map(String::from))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The in-memory stores list a directory's children as the provided
+    /// method does, in the same order, by stepping over each child's keys
+    /// rather than filtering every key below (#2479). A directory whose
+    /// every key a `PrefetchedObjects` was told is absent is not one, as
+    /// `list` leaves those keys out.
+    #[test]
+    fn the_in_memory_stores_list_children_as_the_provided_method_does() {
+        let memory = MemoryObjects::from_iter(KEYS.map(|key| (key, vec![0u8])));
+        let provided = Provided(MemoryObjects::from_iter(KEYS.map(|key| (key, vec![0u8]))));
+        // Absent: every key under `b/0/`, one of `a/b`'s, and a lone key.
+        let absent = ["b/0/0", "b/0/1", "a/b/c/d", "a0"];
+        let mut prefetched = PrefetchedObjects::new();
+        let mut held = MemoryObjects::default();
+        for key in KEYS {
+            if absent.contains(&key) {
+                prefetched.insert_absent(key);
+            } else {
+                prefetched.insert(key, vec![0u8]);
+                held.insert(key, vec![0u8]);
+            }
+        }
+        let held = Provided(held);
+        for prefix in prefixes() {
+            let expected = provided.list_children(&prefix).unwrap();
+            assert_eq!(
+                memory.list_children(&prefix).unwrap(),
+                expected,
+                "{prefix:?}"
+            );
+            assert_eq!(
+                memory.list(&prefix).unwrap(),
+                provided.list(&prefix).unwrap()
+            );
+            let expected = held.list_children(&prefix).unwrap();
+            assert_eq!(
+                prefetched.list_children(&prefix).unwrap(),
+                expected,
+                "{prefix:?}"
+            );
+            assert_eq!(
+                prefetched.list(&prefix).unwrap(),
+                held.list(&prefix).unwrap()
+            );
+        }
+        assert_eq!(prefetched.list_children("b/").unwrap(), ["b/1/"]);
+    }
 
     /// A key is quoted as it was typed (#1659), not with `{:?}`'s `\u{301}`.
     #[test]
