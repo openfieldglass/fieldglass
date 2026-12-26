@@ -285,6 +285,20 @@ pub(crate) fn limit_of(e: &FieldglassError) -> Option<(&'static str, u64)> {
     }
 }
 
+/// Whether `e` is the source failing a read (#2482): an I/O error, a short
+/// read, a keyed source that was not fetched, or a canceled read. Not
+/// anything the file's bytes say, so a walk that goes on past an object it
+/// cannot read stops at one of these rather than leave the object out.
+pub(crate) fn failed(e: &FieldglassError) -> bool {
+    matches!(
+        e.kind(),
+        FieldglassError::Io(_)
+            | FieldglassError::ShortRead { .. }
+            | FieldglassError::NotFetched { .. }
+            | FieldglassError::Canceled
+    )
+}
+
 /// Refuse `len` bytes at `start` that run past the end of the file, as a
 /// parse error naming `what` (`"<what> runs past end of file"`).
 ///

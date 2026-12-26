@@ -2845,3 +2845,59 @@ Fieldglass follows both rules
 fill as it masks any value, by `_FillValue` and `missing_value`. Before
 #2433 it listed `time` as 2 and `rec` as 0, so records past them could not
 be read. The synthetic data is the project's own.
+
+## Variables left out for their type on an unlimited dimension (`netcdf4_unlimited_left_out_variable.nc`, `netcdf4_unlimited_left_out_unread_list.nc`)
+
+Built for #2491 by `tools/build_netcdf4_unlimited_left_out_fixture.py` (run
+from the repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3, libhdf5
+1.14.6) and h5py 3.16.0. netCDF-C stamps the times on each committed
+datatype it writes, so the script sets them to 0 and writes the header's
+checksum again, and the files are then reproducible byte for byte.
+
+In `netcdf4_unlimited_left_out_variable.nc` every unlimited dimension has a
+`float` field over `x` (2), with `_FillValue` -999, and variables Fieldglass
+leaves out for their type. The dimensions and what is on them:
+
+| dimension | field's records | left out, with records | netCDF-C |
+| --- | --- | --- | --- |
+| `t` | `field` 4 | compound `cv` 7, string `names` 6 | 7 |
+| `u` | `on_u` 2 | enum `e` 5 | 5 |
+| `w` | `on_w` 2 | vlen of `int` `vl` 6 | 6 |
+| `o` | `on_o` 2 | opaque `op` 3 (made by h5py) | 3 |
+| `r` | `on_r` 2 | reference `ref`, array `arr` and bit field `bits`, 9 each (made by h5py) | 2 |
+| `n` | `on_n` 2 | compound `g/cn` 4, in a nested group | 4 |
+| `q` | `on_q` 2 | string coordinate `stn(stn, q)` 5, `stn` fixed at 2 | 5 |
+
+The last column is what netCDF4-python reads of each dimension's length
+(`nc4_find_dim_len`, which counts every variable netCDF-C reads). netCDF-C
+skips a dataset whose type it has no netCDF type for, so the three on `r`
+do not count. netCDF4-python skips `op` with "unsupported datatype", but
+netCDF-C has read it: `o` is still 3. Separate probes with h5py-made datasets
+of each kind found the same classes read (fixed-point of any size, such as
+24 bits, floating-point with a non-IEEE layout, strings, opaque, compound,
+enum, vlen) and skipped (reference, array, bit field, a vlen of references),
+and found that netCDF-C also skips a compound with a reference member. That
+last one is a **known divergence**: Fieldglass does not read a compound's
+members, and counts it. netCDF-C cannot write such a type. A dataset of the
+time class makes netCDF-C refuse the whole file ("HDF error").
+
+`netcdf4_unlimited_left_out_unread_list.nc` holds `t`, unlimited with no
+coordinate, with `field(t, x)` of 2 records, and four compounds of 9 records
+whose `DIMENSION_LIST` h5py rewrites: `not_a_list` (an `int` attribute in
+its place), `itself` (a list naming the dataset itself, which is no
+dimension scale), `too_many` (three axes, each naming `t`, on a dataset of
+one) and `on_fixed` (one axis naming `x`, of 2, on a dataset of 9).
+Fieldglass counts none of them, so `t` is 2, as a listed variable with such
+a list is kept on anonymous axes (#1695, #2412). netCDF-C 4.9.3 crashes on
+the file. Read alone, each in a file of its own that the script builds and
+then deletes, `not_a_list` crashes it with a segmentation fault and
+`too_many` with "double free or corruption". `itself` and `on_fixed` it
+reads as 9 records of `t`, from the `_Netcdf4Coordinates` attribute it
+wrote beside the list. That is a known divergence: Fieldglass names a
+variable's dimensions by its list of dimension scales, which is how the
+NetCDF-4 format records them, for a listed variable as for one left out.
+
+Fieldglass follows these rules in
+`crates/fieldglass/tests/unlimited_left_out_variable.rs`. Before #2491 it
+listed every dimension of the first file as its field's length. The
+synthetic data is the project's own.

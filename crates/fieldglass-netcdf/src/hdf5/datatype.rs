@@ -800,6 +800,44 @@ fn unsupported_class(class: u8) -> FieldglassError {
     ))
 }
 
+/// Whether netCDF-C reads a dataset of the datatype `body` as a variable
+/// (#2491): `true` for the fixed-point, floating-point, string, opaque,
+/// compound, enumeration and variable-length classes, and `false` for the
+/// rest, such as a reference, an array or a bit field, which netCDF-C skips
+/// as if the dataset were not in the file. A variable-length type is `true`
+/// when its base is of a class that is; a reference base is not. A
+/// compound's members are not looked at: netCDF-C also skips a compound
+/// with a reference member, and this is `true` for one. A datatype whose
+/// class is not read, such as one in a newer version, is `false`.
+///
+/// Checked against netCDF-C 4.9.3 (`tests/fixtures/NOTICE.md`), which lists
+/// a dataset of each class that is `true`, a 24-bit integer and a non-IEEE
+/// float among them, and skips a reference, an array, a bit field and a
+/// vlen of references. It refuses a whole file with a dataset of the time
+/// class.
+pub(crate) fn netcdf_c_reads(body: &[u8]) -> bool {
+    let read = |class: u8| {
+        matches!(
+            class,
+            CLASS_FIXED_POINT
+                | CLASS_FLOATING_POINT
+                | CLASS_STRING
+                | 5
+                | 6
+                | 8
+                | CLASS_VARIABLE_LENGTH
+        )
+    };
+    match class_of(body) {
+        Ok(CLASS_VARIABLE_LENGTH) => decode_vlen(body).is_ok_and(|vlen| match vlen.base {
+            VlenBase::Reference(_) => false,
+            VlenBase::Other(base) => read(base),
+        }),
+        Ok(class) => read(class),
+        Err(_) => false,
+    }
+}
+
 /// Why [`decode`] declines this datatype message body, as a code, or `None`
 /// when it does not decline it as unimplemented (#1129).
 ///
@@ -1943,6 +1981,56 @@ mod tests {
         let dt = decode_vlen(&structural(CLASS_VARIABLE_LENGTH, 0x01, 16, &base)).unwrap();
         assert!(!dt.is_sequence);
         assert_eq!(dt.base, VlenBase::Other(CLASS_FIXED_POINT));
+    }
+
+    /// netCDF-C reads a dataset of each class but time, bit field,
+    /// reference and array, and a variable-length one unless its base is a
+    /// reference (#2491). The fixture `netcdf4_unlimited_left_out_variable.nc`
+    /// checks the classes against netCDF-C itself.
+    #[test]
+    fn netcdf_c_reads_the_classes_it_has_types_for() {
+        for (class, read) in [
+            (CLASS_FIXED_POINT, true),
+            (CLASS_FLOATING_POINT, true),
+            (2, false),
+            (CLASS_STRING, true),
+            (4, false),
+            (5, true),
+            (6, true),
+            (CLASS_REFERENCE, false),
+            (8, true),
+            (10, false),
+            (11, false),
+        ] {
+            assert_eq!(
+                netcdf_c_reads(&structural(class, 0, 4, &[])),
+                read,
+                "class {class}"
+            );
+        }
+        let vlen = |base: &[u8]| structural(CLASS_VARIABLE_LENGTH, 0, 16, base);
+        assert!(netcdf_c_reads(&vlen(&structural(
+            CLASS_FIXED_POINT,
+            0,
+            4,
+            &[]
+        ))));
+        assert!(netcdf_c_reads(&vlen(&structural(CLASS_STRING, 0, 1, &[]))));
+        assert!(!netcdf_c_reads(&vlen(&structural(
+            CLASS_REFERENCE,
+            0,
+            8,
+            &[]
+        ))));
+        assert!(!netcdf_c_reads(&vlen(&structural(4, 0, 1, &[]))));
+        // A vlen whose base is cut short, and a datatype in a newer version.
+        assert!(!netcdf_c_reads(&structural(
+            CLASS_VARIABLE_LENGTH,
+            0,
+            16,
+            &[]
+        )));
+        assert!(!netcdf_c_reads(&[(6 << 4) | 6, 0, 0, 0, 4, 0, 0, 0]));
     }
 
     #[test]

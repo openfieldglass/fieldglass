@@ -218,3 +218,11 @@ fn a_failed_read_of_a_nested_groups_dense_links_fails_the_open() {
 fn a_failed_read_of_a_datasets_dense_attributes_fails_the_open() {
     no_failed_read_leaves_an_object_out("hdf5_hard_linked_dense_attributes.h5", &["v", "w"]);
 }
+
+/// Variables left out for their type, whose dimension lists and dataspaces
+/// are read for the lengths of the unlimited dimensions they are on (#2491).
+/// A failed read of one fails the open; it never lists a dimension shorter.
+#[test]
+fn a_failed_read_of_a_left_out_variables_dimensions_is_the_sources() {
+    every_failed_read_is_the_sources("netcdf4_unlimited_left_out_variable.nc");
+}

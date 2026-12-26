@@ -54,6 +54,11 @@
 //!   and one that names a dimension of fixed length on an axis of another
 //!   length, with a note that names both lengths (#2412). A scale left out as a variable for its type, such as a
 //!   string coordinate variable, is still read as a dimension (#2273).
+//!   A variable left out for its type still counts toward the length of an
+//!   unlimited dimension it is on, as netCDF-C counts it (#2491), when its
+//!   `DIMENSION_LIST` names its axes for certain; one whose list does not is
+//!   not counted, as a listed variable with such a list lengthens no named
+//!   dimension.
 //!
 //! Damage to the superblock, its extension, the shared message table or the
 //! root group still fails the file with a clear error, as does a failed read
@@ -105,7 +110,8 @@ pub struct Hdf5Dimension {
     /// The dimension's name, path-qualified when it lives in a nested group.
     pub name: String,
     /// The dimension's length. For an unlimited dimension, the longest extent
-    /// of the variables on it, as netCDF-C gives it (#2433).
+    /// of the variables on it, as netCDF-C gives it (#2433), the variables
+    /// left out for their type included (#2491).
     pub length: u64,
     /// `true` for the unlimited (`H5S_UNLIMITED`) dimension — the record axis.
     pub is_unlimited: bool,
@@ -523,6 +529,10 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // first link it is reached by. Empty, and unallocated, for a file that
     // has none.
     let mut declined_scales: Vec<(usize, u64, DimScale)> = Vec::new();
+    // What names the dimensions of each dataset left out for its type,
+    // which netCDF-C counts toward an unlimited dimension's length (#2491).
+    // Empty, and unallocated, for a file that has none.
+    let mut left_out_axes: Vec<LeftOutAxes> = Vec::new();
     let children = group::all_children(source, probe)?;
     // The shared message table, which a damaged one fails the file for,
     // before any object reads through it (#2331).
@@ -682,6 +692,7 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                     let reason = e.to_string();
                     let cause =
                         dataset::unsupported_cause(source, child.object_header_address, probe, &e)
+                            .map_err(named)?
                             .unwrap_or(LeftOutCause::Unsupported);
                     seen.insert(child.object_header_address, Err(reason.clone()));
                     // Left out for a version above the newest, it may be a
@@ -694,9 +705,11 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                             .unread_for_version
                             .insert(child.object_header_address);
                     } else {
-                        match declined_scale(source, probe, child, (&mut file, &mut text))
-                            .map_err(named)?
-                        {
+                        let (declined, axes) =
+                            declined_scale(source, probe, child, (&mut file, &mut text))
+                                .map_err(named)?;
+                        left_out_axes.extend(axes);
+                        match declined {
                             Declined::Scale(scale) => declined_scales.push((
                                 decode_index,
                                 child.object_header_address,
@@ -825,9 +838,28 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
         dimension_names[index] = phony.axes_for(&d.extents, &d.unlimited_axes);
     }
 
-    // Only an unlimited dimension reads it, so a file with none builds none.
-    let longest = if scales_in_order(&datasets, &declined_scales).any(|(_, s)| s.is_unlimited) {
-        longest_on_each_dimension(&datasets, &dimension_names)
+    // Only an unlimited dimension reads it, so a file with none builds none,
+    // and reads no list of a dataset left out.
+    let unlimited = scales_in_order(&datasets, &declined_scales).any(|(_, s)| s.is_unlimited);
+    let left_out = if unlimited {
+        left_out_axes_named(source, probe, &left_out_axes, &scales, file.shared())?
+    } else {
+        Vec::new()
+    };
+    drop(left_out_axes);
+    let longest = if unlimited {
+        let described = datasets
+            .iter()
+            .zip(&dimension_names)
+            .filter_map(|(d, axes)| {
+                d.as_ref()
+                    .filter(|d| d.is_variable())
+                    .map(|d| (d.extents.as_slice(), axes.as_slice()))
+            });
+        let left_out = left_out
+            .iter()
+            .map(|(extents, axes)| (extents.as_slice(), axes.as_slice()));
+        longest_on_each_dimension(described.chain(left_out))
     } else {
         HashMap::new()
     };
@@ -1135,17 +1167,51 @@ enum Declined {
     NotAScale,
 }
 
-/// The attributes [`declined_scale`] reads: those [`scale_of`] asks for.
-const SCALE_ATTRIBUTES: [&str; 3] = ["CLASS", "NAME", "_Netcdf4Dimid"];
+/// The attributes [`declined_scale`] reads: those [`scale_of`] asks for, and
+/// those that name the dimensions of a dataset left out for its type
+/// (#2491).
+const DECLINED_ATTRIBUTES: [&str; 5] = [
+    "CLASS",
+    "NAME",
+    "_Netcdf4Dimid",
+    "_Netcdf4Coordinates",
+    "DIMENSION_LIST",
+];
+
+/// The dimensions a dataset left out for its type is on, as far as
+/// [`declined_scale`] reads them, for the length of an unlimited one
+/// (#2491). netCDF-C counts such a variable on its dimensions as it counts
+/// any other.
+enum LeftOutAxes {
+    /// A dimension scale of more than one axis, such as a string coordinate
+    /// variable `stn(stn, time)`. Its first axis is its own dimension, which
+    /// its scale already counts; `_Netcdf4Coordinates` names the rest, as
+    /// [`coordinate_axes`] reads them for a scale that is described.
+    Coordinate {
+        /// The scale's dataspace extents, one per axis.
+        extents: Vec<u64>,
+        /// Its `_Netcdf4Coordinates`.
+        coordinates: Hdf5Attribute,
+    },
+    /// A dataset that is no scale, at `address`, with its `DIMENSION_LIST`
+    /// raw. Its dataspace and datatype are read only when the file has an
+    /// unlimited dimension ([`left_out_axes_named`]).
+    Listed {
+        address: u64,
+        list: attribute::RawAttribute,
+    },
+}
 
 /// Whether the dataset `child`, which [`describe`] declined for something
 /// other than a newer version, is a dimension scale (#2273). A string
 /// coordinate variable is one: declined for its type, its dimension is
-/// still the one its variables name.
+/// still the one its variables name. Beside that, what names the dimensions
+/// it is on, when it has more than its own ([`LeftOutAxes`], #2491).
 ///
-/// Only the attributes [`scale_of`] asks for are read, their text through
-/// the listing's `text`; the rest are never shown, so neither their text
-/// nor any message they share is read or charged to the listing.
+/// Only the attributes in [`DECLINED_ATTRIBUTES`] are read, their text
+/// through the listing's `text`; the rest are never shown, so neither their
+/// text nor any message they share is read or charged to the listing. The
+/// `DIMENSION_LIST` is taken raw and not parsed, as [`describe`] takes it.
 /// Dense storage is claimed in `file`, and shared messages charged to it,
 /// as any other object's are. A failed read of the source fails the listing,
 /// as it does for a described dataset; anything else is kept to the dataset.
@@ -1154,19 +1220,30 @@ fn declined_scale<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
     child: &group::GroupChild,
     (file, text): (&mut ClaimedRanges, &mut HeapText<'_, S>),
-) -> Result<Declined, FieldglassError> {
+) -> Result<(Declined, Option<LeftOutAxes>), FieldglassError> {
     let address = child.object_header_address;
     let classed = |e: FieldglassError| match e {
-        FieldglassError::Io(_) | FieldglassError::ShortRead { .. } => Err(e),
-        e if super::is_newer_version(&e) => Ok(Declined::Newer),
-        FieldglassError::Parse(_) => Ok(Declined::NotAScale),
-        _ => Ok(Declined::NotRead),
+        e if source::failed(&e) => Err(e),
+        e if super::is_newer_version(&e) => Ok((Declined::Newer, None)),
+        FieldglassError::Parse(_) => Ok((Declined::NotAScale, None)),
+        _ => Ok((Declined::NotRead, None)),
     };
-    let mut bodies =
-        match attribute::message_bodies_named_in(source, address, probe, file, &SCALE_ATTRIBUTES) {
-            Ok(bodies) => bodies,
-            Err(e) => return classed(e),
-        };
+    let mut bodies = match attribute::message_bodies_named_in(
+        source,
+        address,
+        probe,
+        file,
+        &DECLINED_ATTRIBUTES,
+    ) {
+        Ok(bodies) => bodies,
+        Err(e) => return classed(e),
+    };
+    // Taken out before the parse, so what the listing makes of the rest is
+    // what it made before the list was read (#2491). A list whose own
+    // dataspace is past what this build reads names no dimension here.
+    let list = attribute::take_raw(&mut bodies, "DIMENSION_LIST", probe.length_size)
+        .ok()
+        .flatten();
     let attribute::Listed { attributes, unread } = match bodies.parse(text) {
         Ok(listed) => listed,
         Err(e) => return classed(e),
@@ -1176,15 +1253,33 @@ fn declined_scale<S: ByteSource + ?Sized>(
         .any(|a| a.name == "CLASS" && a.value == "DIMENSION_SCALE");
     if is_scale {
         return match dataset::dataspace_of(source, address, probe, file.shared()) {
-            Ok(dataspace) => Ok(scale_of(&child.name, &dataspace, &attributes)
-                .map_or(Declined::NotAScale, Declined::Scale)),
+            Ok(dataspace) => {
+                let Some(scale) = scale_of(&child.name, &dataspace, &attributes) else {
+                    return Ok((Declined::NotAScale, None));
+                };
+                let axes = attributes
+                    .into_iter()
+                    .find(|a| a.name == "_Netcdf4Coordinates")
+                    .filter(|_| dataspace.dims.len() > 1)
+                    .map(|coordinates| LeftOutAxes::Coordinate {
+                        extents: dataspace.dims,
+                        coordinates,
+                    });
+                Ok((Declined::Scale(scale), axes))
+            }
             // A scale on a dataspace this build declines, such as the null
             // dataspace, is a dimension it does not read; one whose
             // dataspace is damaged is damage.
             Err(e) => classed(e),
         };
     }
-    Ok(unread_class(&attributes, unread.as_ref()))
+    let declined = unread_class(&attributes, unread.as_ref());
+    // Only a dataset known to be no scale is counted through its list: one
+    // whose `CLASS` was not read may be a scale, which has none.
+    let axes = list
+        .filter(|_| matches!(declined, Declined::NotAScale))
+        .map(|list| LeftOutAxes::Listed { address, list });
+    Ok((declined, axes))
 }
 
 /// Whether a dataset that is not a dimension scale by the attributes read,
@@ -1225,26 +1320,100 @@ impl DatasetInfo {
 }
 
 /// The longest extent of any variable on each dimension it is named on, by
-/// dimension name: every axis of every variable whose axes were resolved,
-/// `names` holding them by slot. A pure dimension's placeholder is no
-/// variable and is not counted. Only an unlimited dimension reads this
-/// ([`build_dimensions`]); a variable on a fixed one has its length (#2412).
+/// dimension name, from each variable's extents and the names of its axes:
+/// every variable whose axes were resolved, and every one left out for its
+/// type whose axes were read ([`left_out_axes_named`], #2491). A pure
+/// dimension's placeholder is no variable, and the caller passes none. Only
+/// an unlimited dimension reads this ([`build_dimensions`]); a variable on a
+/// fixed one has its length (#2412).
 fn longest_on_each_dimension<'a>(
-    datasets: &[Option<DatasetInfo>],
-    names: &'a [Vec<String>],
+    variables: impl Iterator<Item = (&'a [u64], &'a [String])>,
 ) -> HashMap<&'a str, u64> {
     let mut longest: HashMap<&str, u64> = HashMap::new();
-    for (d, axes) in datasets.iter().zip(names) {
-        let Some(d) = d.as_ref().filter(|d| d.is_variable()) else {
-            continue;
-        };
-        for (name, &extent) in axes.iter().zip(&d.extents) {
+    for (extents, axes) in variables {
+        for (name, &extent) in axes.iter().zip(extents) {
             let held = longest.entry(name.as_str()).or_insert(0);
             *held = (*held).max(extent);
         }
     }
     longest
 }
+
+/// The extents and dimension names of each dataset left out for its type
+/// that netCDF-C reads as a variable (#2491), from what [`declined_scale`]
+/// kept of it, for [`longest_on_each_dimension`]. netCDF-C
+/// (`nc4_find_dim_len`) counts such a variable on an unlimited dimension as
+/// it counts any other, so a compound, enumeration, variable-length or
+/// opaque variable, or a string one that is no coordinate, lengthens it.
+///
+/// A dataset of a datatype netCDF-C does not read, such as a reference or
+/// an array, is on no dimension of netCDF-C's and is not counted
+/// ([`datatype::netcdf_c_reads`]). Nor is one whose axes cannot be named for
+/// certain: a `DIMENSION_LIST` that does not read, one that names a
+/// dimension not read or of another length, or a dataspace that does not
+/// parse. A listed variable whose list does not read is kept on anonymous
+/// axes, which lengthen no named dimension, and this is the same. The list
+/// is read as a listed variable's is ([`decode_dimension_list`]): one
+/// reference per axis, as many axes as the dataset has, from a global-heap
+/// collection scanned once, and nothing of the dataset's data. Those
+/// collections are scanned apart from the listed variables', so what a
+/// left-out list meets changes nothing a listed variable is given. A listing
+/// cap met here leaves the dataset uncounted rather than failing a file that
+/// opened before; a source that fails a read ([`source::failed`]) still
+/// fails it, wherever in the reading it comes.
+fn left_out_axes_named<S: ByteSource + ?Sized>(
+    source: &S,
+    probe: &Hdf5Probe,
+    left_out: &[LeftOutAxes],
+    scales: &Scales<'_>,
+    shared: &mut super::shared::SharedReads,
+) -> Result<Vec<NamedAxes>, FieldglassError> {
+    let mut named = Vec::new();
+    let mut collections = global_heap::Collections::per_collection();
+    for axes in left_out {
+        match axes {
+            LeftOutAxes::Coordinate {
+                extents,
+                coordinates,
+            } => {
+                // The first axis is the scale's own dimension, which its
+                // scale counts; the rest are named by dimid.
+                if let Some(rest) = named_by_dimid(coordinates, extents, scales) {
+                    named.push((extents[1..].to_vec(), rest));
+                }
+            }
+            LeftOutAxes::Listed { address, list } => {
+                let dataspace = match dataset::declined_dataspace(source, *address, probe, shared) {
+                    Ok(Some(dataspace)) => dataspace,
+                    Ok(None) => continue,
+                    Err(e) if source::failed(&e) => return Err(e),
+                    Err(_) => continue,
+                };
+                // Both the list's refusal and what fails the listing are
+                // looked at: a source that fails a read of the list fails
+                // the file, as it fails a listed variable's header read,
+                // wherever in the list's reading it comes.
+                let read = decode_dimension_list(
+                    source,
+                    probe,
+                    list,
+                    (&dataspace.dims, scales),
+                    &mut collections,
+                );
+                match read {
+                    Ok(Ok(names)) => named.push((dataspace.dims, names)),
+                    Ok(Err(e)) | Err(e) if source::failed(&e) => return Err(e),
+                    Ok(Err(_)) | Err(_) => {}
+                }
+            }
+        }
+    }
+    Ok(named)
+}
+
+/// The extents of a variable's axes, and the name of the dimension each is
+/// on.
+type NamedAxes = (Vec<u64>, Vec<String>);
 
 /// Build the dimension list, ordered by `_Netcdf4Dimid` (falling back to
 /// discovery order for scales an older writer left without one), then the
@@ -1257,7 +1426,8 @@ fn longest_on_each_dimension<'a>(
 /// its scale, may have different extents. A pure dimension's scale is no
 /// variable, and its own extent is not counted: netCDF-C leaves it at 0. A
 /// coordinate variable left out for its type, such as a string one, still
-/// counts its own extent, as netCDF-C reads it (#2433).
+/// counts its own extent, as netCDF-C reads it (#2433), and `longest` holds
+/// the other variables left out for their type (#2491).
 fn build_dimensions<'a>(
     in_order: impl Iterator<Item = (u64, &'a DimScale)>,
     longest: &HashMap<&str, u64>,
@@ -1360,6 +1530,30 @@ fn coordinate_axes(
     let Some(rest) = d.extents.get(1..).filter(|rest| !rest.is_empty()) else {
         return axes;
     };
+    let named = d
+        .attributes
+        .iter()
+        .find(|a| a.name == "_Netcdf4Coordinates")
+        .and_then(|coordinates| named_by_dimid(coordinates, &d.extents, scales));
+    match named {
+        Some(names) => axes.extend(names),
+        None => axes.extend(phony.axes_for(rest, &d.unlimited_axes[1..])),
+    }
+    axes
+}
+
+/// The names of a dimension scale's axes after its first, by the
+/// `_Netcdf4Dimid` of each dimension its `coordinates`
+/// (`_Netcdf4Coordinates`) gives, `extents` being the scale's own: `Some`
+/// when it gives one per axis and every one after the first names a
+/// dimension of the axis's length, or an unlimited one. `None` for a scale
+/// of one axis.
+fn named_by_dimid(
+    coordinates: &Hdf5Attribute,
+    extents: &[u64],
+    scales: &Scales<'_>,
+) -> Option<Vec<String>> {
+    let rest = extents.get(1..).filter(|rest| !rest.is_empty())?;
     // A dimid two scales carry names neither, so the answer does not hang
     // on the order a map is walked in.
     let by_dimid = scales.by_dimid.get_or_init(|| {
@@ -1374,30 +1568,21 @@ fn coordinate_axes(
         }
         by_dimid
     });
-    let named: Option<Vec<String>> = d
-        .attributes
-        .iter()
-        .find(|a| a.name == "_Netcdf4Coordinates")
-        .filter(|a| a.values.len() == d.extents.len())
-        .and_then(|a| {
-            a.values[1..]
-                .iter()
-                .zip(rest)
-                .map(|(&dimid, &extent)| {
-                    // A dimid is an `int`; one that is not a whole number in
-                    // range names nothing.
-                    let dimid = (dimid.fract() == 0.0 && dimid.abs() < 2f64.powi(53))
-                        .then_some(dimid as i64)?;
-                    let scale = (*by_dimid.get(&dimid)?)?;
-                    (scale.is_unlimited || scale.length == extent).then(|| scale.name.clone())
-                })
-                .collect()
-        });
-    match named {
-        Some(names) => axes.extend(names),
-        None => axes.extend(phony.axes_for(rest, &d.unlimited_axes[1..])),
+    if coordinates.values.len() != extents.len() {
+        return None;
     }
-    axes
+    coordinates.values[1..]
+        .iter()
+        .zip(rest)
+        .map(|(&dimid, &extent)| {
+            // A dimid is an `int`; one that is not a whole number in
+            // range names nothing.
+            let dimid =
+                (dimid.fract() == 0.0 && dimid.abs() < 2f64.powi(53)).then_some(dimid as i64)?;
+            let scale = (*by_dimid.get(&dimid)?)?;
+            (scale.is_unlimited || scale.length == extent).then(|| scale.name.clone())
+        })
+        .collect()
 }
 
 /// A variable's ordered dimension names, or what its `DIMENSION_LIST` met
@@ -1541,12 +1726,13 @@ fn decode_dimension_list<S: ByteSource + ?Sized>(
     collections: &mut global_heap::Collections,
 ) -> Result<Axes, FieldglassError> {
     match read_dimension_list(source, probe, raw, (extents, scales), collections) {
+        // Every way a source fails a read, a key not fetched and a canceled
+        // read included (#2491): none of them is the list's damage.
+        Err(e) if source::failed(&e) => Err(e),
         Err(
-            e @ (FieldglassError::Io(_)
-            | FieldglassError::ShortRead { .. }
-            | FieldglassError::Array(
+            e @ FieldglassError::Array(
                 ArrayError::ListingTooLarge { .. } | ArrayError::ListingMayBeTooLarge { .. },
-            )),
+            ),
         ) => Err(e),
         read => Ok(read),
     }

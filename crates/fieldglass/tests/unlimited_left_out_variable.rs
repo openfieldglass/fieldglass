@@ -1,0 +1,181 @@
+//! A variable left out for its type still lengthens the unlimited dimension
+//! it is on, as netCDF-C (`nc4_find_dim_len`) counts it (#2491).
+//!
+//! `netcdf4_unlimited_left_out_variable.nc` was written by netCDF4-python
+//! 1.7.4 (netCDF-C 4.9.3), with h5py 3.16.0 adding the datasets netCDF4-python
+//! cannot make. On each unlimited dimension a `float` field over `x` is shorter
+//! than a variable Fieldglass leaves out for its type: on `t`, `field` has 4
+//! records, a string `names` 6 and a compound `cv` 7; on `u` an enum of 5; on
+//! `w` a vlen of 6; on `o` an opaque of 3; on `n` a compound in the nested
+//! group `g` of 4; and on `q` the string coordinate `stn(stn, q)` of 5. netCDF-C
+//! reads `t` as 7, `u` 5, `w` 6, `o` 3, `n` 4 and `q` 5. On `r` it skips a
+//! reference, an array and a bit field of 9 each, as datasets of no type it
+//! has, so `r` is its field's 2. Before, Fieldglass gave every one of those
+//! dimensions its field's length, and the records past it could not be read.
+//!
+//! One known divergence: netCDF-C also skips a compound with a reference
+//! member, and Fieldglass, which does not read a compound's members, counts
+//! one. netCDF-C cannot write such a type.
+//!
+//! `netcdf4_unlimited_left_out_unread_list.nc` holds four compounds of 9
+//! records on `t`, beside `field` of 2, whose `DIMENSION_LIST` cannot be read:
+//! an `int` in its place, a list naming the dataset itself, three axes on a
+//! dataset of one, and one axis naming the fixed `x` of 2. None is counted, as
+//! a listed variable with such a list is kept on anonymous axes, so `t` is 2.
+//! netCDF-C 4.9.3 crashes on the first two kinds (a segmentation fault, and
+//! "double free or corruption"). It reads the other two as 9 records of `t`,
+//! from the `_Netcdf4Coordinates` it writes beside the list: Fieldglass names
+//! a variable's dimensions from the list, the dimension scales the format
+//! defines, for a listed variable as for one left out. The evidence is in
+//! the fixtures' NOTICE.md.
+
+use std::ops::Range;
+
+use fieldglass::Session;
+use fieldglass::netcdf::{NetcdfArrays, NetcdfReader};
+use fieldglass_core::array::ArraySource;
+
+const FILE: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_left_out_variable.nc");
+
+const UNREAD: &[u8] = include_bytes!(
+    "../../fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_left_out_unread_list.nc"
+);
+
+fn arrays_of(file: &[u8]) -> NetcdfArrays {
+    NetcdfArrays::open(NetcdfReader::from_bytes(file.to_vec()).expect("opens")).expect("lists")
+}
+
+fn shape_of(source: &NetcdfArrays, array: &str) -> Vec<u64> {
+    let group = source.group();
+    let a = group
+        .arrays
+        .iter()
+        .find(|a| a.name == array)
+        .unwrap_or_else(|| panic!("{array} listed"));
+    a.dimensions
+        .iter()
+        .map(|n| {
+            group
+                .dimensions
+                .iter()
+                .find(|d| &d.name == n)
+                .unwrap_or_else(|| panic!("{n} listed"))
+                .length
+        })
+        .collect()
+}
+
+/// The whole of `array` through the array seam, on the shape the group gives it.
+fn whole(source: &NetcdfArrays, array: &str) -> Vec<Option<f64>> {
+    let region: Vec<Range<u64>> = shape_of(source, array).iter().map(|&n| 0..n).collect();
+    source
+        .read_region(array, &region)
+        .unwrap_or_else(|e| panic!("{array} reads: {e}"))
+}
+
+fn dimensions(session: &Session) -> Vec<(String, u64)> {
+    let mut dimensions: Vec<(String, u64)> = session
+        .dimensions()
+        .into_iter()
+        .map(|d| (d.name, d.length))
+        .collect();
+    dimensions.sort();
+    dimensions
+}
+
+fn left_out(session: &Session) -> Vec<String> {
+    let mut names: Vec<String> = session.left_out().iter().map(|l| l.name.clone()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_variable_left_out_for_its_type_lengthens_its_unlimited_dimension() {
+    let session = Session::open(FILE.to_vec()).expect("the file opens");
+    // netCDF-C 4.9.3's lengths, every one.
+    let want: Vec<(String, u64)> = [
+        ("n", 4),
+        ("o", 3),
+        ("q", 5),
+        ("r", 2),
+        ("stn", 2),
+        ("t", 7),
+        ("u", 5),
+        ("w", 6),
+        ("x", 2),
+    ]
+    .into_iter()
+    .map(|(name, length)| (name.to_string(), length))
+    .collect();
+    assert_eq!(dimensions(&session), want);
+    // The variables that lengthen them are still left out, for their type.
+    assert_eq!(
+        left_out(&session),
+        [
+            "arr", "bits", "cv", "e", "g/cn", "names", "op", "ref", "stn", "vl"
+        ]
+    );
+}
+
+#[test]
+fn a_field_reads_past_its_records_to_the_left_out_variables_length() {
+    let source = arrays_of(FILE);
+    for (name, records) in [
+        ("field", 7),
+        ("on_u", 5),
+        ("on_w", 6),
+        ("on_o", 3),
+        ("on_r", 2),
+        ("on_n", 4),
+        ("on_q", 5),
+    ] {
+        assert_eq!(shape_of(&source, name), [records, 2], "{name}");
+    }
+    // `field` holds 4 records, and its records 5 to 7 are its `_FillValue`,
+    // -999, masked.
+    let mut want: Vec<Option<f64>> = (0..8).map(|v| Some(f64::from(v))).collect();
+    want.extend([None; 6]);
+    assert_eq!(whole(&source, "field"), want);
+    // So does a region wholly past them.
+    assert_eq!(
+        source.read_region("field", &[5..7, 0..2]).expect("reads"),
+        [None; 4]
+    );
+    // Past the listed length is refused, as before.
+    assert!(source.read_region("field", &[0..8, 0..2]).is_err());
+}
+
+#[test]
+fn the_axis_has_every_record() {
+    let session = Session::open(FILE.to_vec()).expect("the file opens");
+    let field = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "field")
+        .expect("field listed");
+    let axis = session.axis_values(field.index, 0).expect("the axis");
+    assert_eq!(axis.dimension, "t");
+    assert_eq!(axis.length, 7);
+    // `t` has no coordinate variable.
+    assert_eq!(axis.coordinates, None);
+}
+
+#[test]
+fn a_left_out_variable_whose_list_does_not_read_is_not_counted() {
+    let session = Session::open(UNREAD.to_vec()).expect("the file opens");
+    assert_eq!(
+        dimensions(&session),
+        [("t".to_string(), 2), ("x".to_string(), 2)]
+    );
+    assert_eq!(
+        left_out(&session),
+        ["itself", "not_a_list", "on_fixed", "too_many"]
+    );
+    let source = arrays_of(UNREAD);
+    assert_eq!(shape_of(&source, "field"), [2, 2]);
+    assert_eq!(
+        whole(&source, "field"),
+        (0..4).map(|v| Some(f64::from(v))).collect::<Vec<_>>()
+    );
+}

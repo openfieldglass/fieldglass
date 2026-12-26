@@ -2859,6 +2859,14 @@ judges is that the editor offers every record.
   `crates/fieldglass-netcdf/tests/float_findings.rs` makes each object of
   `hdf5_float_offset_slots.h5` unreadable in turn, and group `g` of
   `hdf5_float_offset_attributes.h5`, and checks every finding that remains.
+- **#2491, a NetCDF-4 variable Fieldglass doesn't read counts toward its
+  unlimited dimension's length.** No manual check: what the editor lists is
+  what `Session` returns, and section 46 checks that the editor offers every
+  record.
+  `crates/fieldglass/tests/unlimited_left_out_variable.rs` opens
+  `netcdf4_unlimited_left_out_variable.nc` and
+  `netcdf4_unlimited_left_out_unread_list.nc` through `Session::open` and
+  the array seam, and checks every length against netCDF-C's.
 
 - **#2412, a NetCDF-4 variable whose dataspace disagrees with its dimensions
   is listed on its own extents, never dropped.** No sample has one; each case
