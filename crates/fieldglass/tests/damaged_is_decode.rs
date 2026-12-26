@@ -306,13 +306,15 @@ fn an_hdf5_datatype_version_follows_the_specification() {
 fn hdf5_with_layout_version(version: u8) -> Vec<u8> {
     // A version 1 or 2 message keeps its class in its third byte, where the
     // version 3 message has its address; make it contiguous there too.
-    hdf5_with_layout(version, (version < 3).then_some(1))
+    hdf5_with_layout(version, (version < 3).then_some((1, 1)))
 }
 
 /// `hdf5_no_userblock_earliest.h5` with the version of every contiguous data
-/// layout message set to `version`, and, given `class`, its third byte, the
-/// class of a version 1 or 2 message, set to `class`.
-fn hdf5_with_layout(version: u8, class: Option<u8>) -> Vec<u8> {
+/// layout message set to `version`, and, given `(dimensionality, class)`,
+/// its second and third bytes, those of a version 1 or 2 message, set to
+/// them. Each message is 24 bytes, long enough for every class with
+/// dimensionality 1, and for contiguous with 0.
+fn hdf5_with_layout(version: u8, v1_v2: Option<(u8, u8)>) -> Vec<u8> {
     let mut bytes =
         std::fs::read("../fieldglass-netcdf/tests/fixtures/hdf5_no_userblock_earliest.h5").unwrap();
     // Message type 8, size 24, then a version-3 contiguous layout.
@@ -321,7 +323,8 @@ fn hdf5_with_layout(version: u8, class: Option<u8>) -> Vec<u8> {
     for at in 0..bytes.len() - head.len() {
         if bytes[at..at + head.len()] == head {
             bytes[at + 8] = version;
-            if let Some(class) = class {
+            if let Some((dimensionality, class)) = v1_v2 {
+                bytes[at + 9] = dimensionality;
                 bytes[at + 10] = class;
             }
             patched += 1;
@@ -346,22 +349,26 @@ fn an_hdf5_layout_version_follows_the_specification() {
 
 /// A version 1 or 2 data layout message whose class is not one of the 0 to
 /// 2 those versions define is damage, and its dataset is left out (#2578).
-/// Classes 0 to 2 are defined there and not read.
+/// So is a chunked one of dimensionality 0, with no room for the element
+/// size. Classes 0 to 2 are defined there and not read, and a compact or
+/// contiguous one of dimensionality 0 is a scalar.
 #[test]
 fn an_hdf5_layout_class_follows_its_message_version() {
     for version in [1u8, 2] {
-        for class in [3u8, 4, 255] {
+        for v1_v2 in [(1, 3u8), (1, 4), (1, 255), (0, 2)] {
             assert_eq!(
-                layout_outcome(hdf5_with_layout(version, Some(class))),
+                layout_outcome(hdf5_with_layout(version, Some(v1_v2))),
                 Some("decode"),
-                "version {version} class {class}"
+                "version {version} (dimensionality, class) {v1_v2:?}"
             );
         }
-        for class in [0u8, 1, 2] {
+        // Compact with dimensionality 0 is left to the unit test: here its
+        // data size would be bytes of the version 3 address, too large.
+        for v1_v2 in [(1, 0u8), (1, 1), (1, 2), (0, 1)] {
             assert_eq!(
-                layout_outcome(hdf5_with_layout(version, Some(class))),
+                layout_outcome(hdf5_with_layout(version, Some(v1_v2))),
                 Some("unsupported"),
-                "version {version} class {class}"
+                "version {version} (dimensionality, class) {v1_v2:?}"
             );
         }
     }
