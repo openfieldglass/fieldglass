@@ -371,9 +371,11 @@ pub fn slice_placement_with_absent(
 /// and keeps each 1-D coordinate axis it reads for the next slice that
 /// needs it, so the many slices on one shared axis read it once.
 ///
-/// Its answers are those of the functions it stands for, for the source
-/// as it was when the `Placer` was made. It holds the axes it read for as
-/// long as it lives, which is the 1-D coordinates' values and no 2-D
+/// Its answers are those of the functions it stands for. A 1-D axis that
+/// read is not read again, so a source whose reads can change, such as one
+/// a host fetches more of, is answered as that axis first read; a read
+/// that fails is not kept, and is tried again. It holds the axes it read
+/// for as long as it lives: the 1-D coordinates' values, and no 2-D
 /// array's.
 #[non_exhaustive]
 pub struct Placer<'s> {

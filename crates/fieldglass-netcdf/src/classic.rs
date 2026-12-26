@@ -3091,6 +3091,42 @@ mod tests {
         }
     }
 
+    /// The split between the fixed data and the records is kept for the file
+    /// size it was worked out at, and worked out again at another (#2504).
+    /// Here the record variable `r` begins inside the fixed variable `a`'s
+    /// data: in the whole 40-byte file `a` is in place and `r` is refused for
+    /// starting before `a` ends, while in a file cut to 34 bytes `a` runs
+    /// past the end and so places nothing, and `r` is refused for running
+    /// past the end instead.
+    #[test]
+    fn the_kept_split_is_the_one_for_the_size_read() {
+        let header = || {
+            let mut a = var("a", vec![1], NcType::Double, 8, 28);
+            a.begin_at = 20;
+            let mut r = var("r", vec![0], NcType::Double, 8, 32);
+            r.begin_at = 24;
+            record_header(1, 1, vec![a, r])
+        };
+        let printed = |r: Result<Vec<Option<f64>>, FieldglassError>| match r {
+            Ok(v) => format!("{v:?}"),
+            Err(e) => format!("{e}"),
+        };
+        let bytes = [0u8; 40];
+        let kept = header();
+        let whole = printed(decode_variable_raw(&kept, &bytes, 1));
+        assert!(whole.contains("before the end of the fixed"), "{whole}");
+        for size in [34, 40, 34] {
+            let data = &bytes[..size];
+            assert_eq!(
+                printed(decode_variable_raw(&kept, data, 1)),
+                printed(decode_variable_raw(&header(), data, 1)),
+                "a {size}-byte file"
+            );
+        }
+        let cut = printed(decode_variable_raw(&kept, &bytes[..34], 1));
+        assert!(!cut.contains("before the end of the fixed"), "{cut}");
+    }
+
     #[test]
     fn a_lone_record_variable_ignores_its_padded_vsize() {
         // One `short` per record. The spec has the writer store `vsize = 4`,
@@ -3280,6 +3316,46 @@ mod tests {
         const WRF: &[u8] = include_bytes!("../tests/fixtures/wrf_lambert.nc");
         /// A classic file with only fixed variables.
         const ERSST: &[u8] = include_bytes!("../tests/fixtures/ersst_v5_187001_cdf1.nc");
+
+        /// A header that has kept its layout reads every variable as a header
+        /// parsed afresh does (#2504): at every file size, after reads at
+        /// another size, and for the plan, which knows no size. Each read is
+        /// compared by what it returns, values or refusal.
+        #[test]
+        fn a_kept_layout_reads_as_a_fresh_header_does() {
+            for bytes in [WRF, ERSST] {
+                let kept = parse_header(bytes).expect("classic header");
+                let header_len = u64::from(
+                    kept.variables
+                        .iter()
+                        .map(|v| v.begin_at)
+                        .max()
+                        .expect("variables"),
+                );
+                let len = bytes.len() as u64;
+                let sizes = [len, len - 1, len / 2, header_len + 8, len, len / 3];
+                let printed = |r: Result<Vec<Option<f64>>, FieldglassError>| match r {
+                    Ok(v) => format!("{} values, first {:?}", v.len(), v.first()),
+                    Err(e) => format!("{e}"),
+                };
+                for size in sizes {
+                    let data = &bytes[..usize::try_from(size).expect("small")];
+                    let fresh = parse_header(bytes).expect("classic header");
+                    for index in 0..kept.variables.len() {
+                        assert_eq!(
+                            printed(decode_variable_raw(&kept, data, index)),
+                            printed(decode_variable_raw(&fresh, data, index)),
+                            "variable {index} of a {size}-byte file"
+                        );
+                        assert_eq!(
+                            format!("{:?}", variable_plan(&kept, index)),
+                            format!("{:?}", variable_plan(&fresh, index)),
+                            "the plan of variable {index}"
+                        );
+                    }
+                }
+            }
+        }
 
         /// Every variable of both fixtures, so a plan bug in one shape cannot hide
         /// behind the other.
