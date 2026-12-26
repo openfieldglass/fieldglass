@@ -1831,15 +1831,16 @@ pub trait ArraySource {
     /// region that is not one of the array (an axis missing or out of
     /// range), which a read of it refuses anyway.
     ///
-    /// The default is [`CfUnpacking::from_attributes`] over the array's own
-    /// attributes, whatever `region` is, and is `None` only for an array the
+    /// The default is [`CfUnpacking::from_typed_attributes`] over the
+    /// array's own element type and attributes, whatever `region` is, and is `None` only for an array the
     /// container does not hold. A container that overrides this to answer
     /// `None` for a region of an array it holds overrides
     /// `read_region_physical` too.
     fn unpacking(&self, array: &str, region: &[Range<u64>]) -> Option<CfUnpacking> {
         let _ = region;
-        self.array(array)
-            .map(|description| CfUnpacking::from_attributes(&description.attributes))
+        self.array(array).map(|description| {
+            CfUnpacking::from_typed_attributes(&description.element_type, &description.attributes)
+        })
     }
 
     /// One array's description, by its path-qualified name.
@@ -2142,6 +2143,23 @@ impl PhonyDimensions {
 /// A `_FillValue` replaces the default. The other formats have no assumed
 /// fill: a Zarr `fill_value` and a GeoTIFF's no-data are stated, and are
 /// masked only as they are stated.
+///
+/// # `_Unsigned`
+///
+/// The netCDF convention `_Unsigned = "true"` on a signed integer array says
+/// its stored bits are an unsigned integer of the same width (#2550): a
+/// `short` holding -32767 means 32769. A rule built with
+/// [`from_typed_attributes`](Self::from_typed_attributes) for such an array
+/// takes every packed value that way before the three steps, and so takes
+/// its `_FillValue`, `missing_value`, `valid_range`, `valid_min` and
+/// `valid_max`, which are stated in the stored type: a `valid_range` of 1
+/// and -3 on a `short` is 1 to 65533. A value already past the signed range,
+/// such as 65534 on a `short`, is taken as it is stated. The flag is read as
+/// netCDF4-python reads it, the text `true` or `True`; any other value, or
+/// the attribute on an unsigned or a float array, changes nothing. A
+/// container that masks an undeclared default fill masks none for such an
+/// array, as netCDF4-python does. [`from_attributes`](Self::from_attributes)
+/// knows no element type, so it does not read `_Unsigned`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CfUnpacking {
     scale: f64,
@@ -2149,10 +2167,67 @@ pub struct CfUnpacking {
     low: Option<f64>,
     high: Option<f64>,
     fill: Vec<f64>,
+    unsigned: UnsignedView,
+}
+
+/// How a packed value is read under `_Unsigned` (#2550): the width of the
+/// signed integer whose bits are unsigned, or nothing to change.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct UnsignedView {
+    /// `2^width` for an `_Unsigned` signed integer array, `0` otherwise.
+    modulus: f64,
+}
+
+impl UnsignedView {
+    /// The view an array of `element_type` with `attributes` is read
+    /// through: unsigned when it is a signed integer and states `_Unsigned`
+    /// as `true` or `True`, the two spellings netCDF4-python takes.
+    pub(crate) fn of(element_type: &ElementType, attributes: &[Attribute]) -> Self {
+        let width = match element_type {
+            ElementType::Int(width @ (8 | 16 | 32 | 64)) => *width,
+            _ => return Self::default(),
+        };
+        match attribute(attributes, "_Unsigned") {
+            Some(AttributeValue::Text(text)) if states_unsigned(text) => Self {
+                modulus: 2f64.powi(i32::from(width)),
+            },
+            _ => Self::default(),
+        }
+    }
+
+    /// Whether this changes anything.
+    fn is_unsigned(self) -> bool {
+        self.modulus != 0.0
+    }
+
+    /// `packed` as the unsigned integer its bits are: a whole negative value
+    /// of the signed range gains `2^width`, and everything else, a value
+    /// already past the signed range included, is kept as it is.
+    #[inline]
+    pub(crate) fn apply(self, packed: f64) -> f64 {
+        if self.modulus != 0.0
+            && packed < 0.0
+            && packed >= -self.modulus / 2.0
+            && packed.fract() == 0.0
+        {
+            packed + self.modulus
+        } else {
+            packed
+        }
+    }
+}
+
+/// Whether an `_Unsigned` attribute's text turns the unsigned view on: `true`
+/// or `True`, as netCDF4-python compares it (#2550). A trailing NUL, which
+/// a classic `char` attribute may be padded with, is not part of the text.
+pub fn states_unsigned(text: &str) -> bool {
+    matches!(text.trim_end_matches('\0'), "true" | "True")
 }
 
 impl CfUnpacking {
-    /// Read the rule out of an array's attributes.
+    /// Read the rule out of an array's attributes, with no `_Unsigned`
+    /// view: without the element type the stored width is not known.
+    /// [`from_typed_attributes`](Self::from_typed_attributes) reads it.
     pub fn from_attributes(attributes: &[Attribute]) -> Self {
         let scale = attribute(attributes, "scale_factor")
             .and_then(AttributeValue::number)
@@ -2189,7 +2264,35 @@ impl CfUnpacking {
             low,
             high,
             fill,
+            unsigned: UnsignedView::default(),
         }
+    }
+
+    /// Read the rule out of the attributes of an array of `element_type`:
+    /// [`from_attributes`](Self::from_attributes), and for a signed integer
+    /// array that states `_Unsigned = "true"`, the unsigned view of its
+    /// values and of its sentinels and bounds (see the type's section on
+    /// `_Unsigned`).
+    pub fn from_typed_attributes(element_type: &ElementType, attributes: &[Attribute]) -> Self {
+        let mut rule = Self::from_attributes(attributes);
+        let view = UnsignedView::of(element_type, attributes);
+        if view.is_unsigned() {
+            for fill in &mut rule.fill {
+                *fill = view.apply(*fill);
+            }
+            // Viewed one by one, then ordered again: a `valid_range` of 1 and
+            // -3 on a `short` is 1 to 65533.
+            let (low, high) = (
+                rule.low.map(|v| view.apply(v)),
+                rule.high.map(|v| view.apply(v)),
+            );
+            (rule.low, rule.high) = match (low, high) {
+                (Some(a), Some(b)) => (Some(a.min(b)), Some(a.max(b))),
+                other => other,
+            };
+            rule.unsigned = view;
+        }
+        rule
     }
 
     /// Whether this does nothing, so a caller can skip it.
@@ -2199,6 +2302,7 @@ impl CfUnpacking {
             && self.low.is_none()
             && self.high.is_none()
             && self.fill.is_empty()
+            && !self.unsigned.is_unsigned()
     }
 
     /// The valid range in physical units, low end first: `valid_range`, or
@@ -2221,12 +2325,14 @@ impl CfUnpacking {
         self.offset
     }
 
-    /// The declared fill sentinels, in packed units.
+    /// The declared fill sentinels, in packed units, taken as unsigned for
+    /// an `_Unsigned` array.
     pub fn fill_values(&self) -> &[f64] {
         &self.fill
     }
 
-    /// Whether one packed value is a declared sentinel.
+    /// Whether one packed value is a declared sentinel. For an `_Unsigned`
+    /// array the value is the stored one, and is compared as unsigned.
     ///
     /// Exact equality, because a sentinel is a stored bit pattern rather than a
     /// measurement: `-9999` means absent and `-9998.9` is data. A `NaN`
@@ -2234,6 +2340,11 @@ impl CfUnpacking {
     /// `fill_value` may state, matches every `NaN` (#1980): no `NaN` equals
     /// another, so under `==` alone such a fill would mask nothing.
     pub fn is_fill(&self, packed: f64) -> bool {
+        self.is_viewed_fill(self.unsigned.apply(packed))
+    }
+
+    /// [`is_fill`](Self::is_fill) for a value already viewed.
+    fn is_viewed_fill(&self, packed: f64) -> bool {
         self.fill
             .iter()
             .any(|&fill| fill == packed || (fill.is_nan() && packed.is_nan()))
@@ -2241,7 +2352,8 @@ impl CfUnpacking {
 
     /// Apply the rule to one packed value. `None` when the cell means nothing.
     pub fn value(&self, packed: f64) -> Option<f64> {
-        if self.is_fill(packed) {
+        let packed = self.unsigned.apply(packed);
+        if self.is_viewed_fill(packed) {
             return None;
         }
         if self.low.is_some_and(|low| packed < low) || self.high.is_some_and(|high| packed > high) {
@@ -2916,6 +3028,127 @@ mod tests {
             cf.apply(&[Some(f64::NAN), Some(2.0), None]),
             [None, Some(2.0), None]
         );
+    }
+
+    /// `_Unsigned = "true"` on a signed integer reads its stored bits as
+    /// unsigned, sentinels and bounds included, and only there (#2550). The
+    /// numbers are netCDF4-python 1.7.4's for the same attributes
+    /// (`tests/fixtures/NOTICE.md`, the `_Unsigned` fixtures).
+    #[test]
+    fn an_unsigned_flag_views_values_sentinels_and_bounds() {
+        let flag = || Attribute::text("_Unsigned", "true");
+        let short = ElementType::Int(16);
+        let plain = CfUnpacking::from_typed_attributes(&short, &[flag()]);
+        assert!(!plain.is_identity());
+        assert_eq!(
+            plain.apply(&[Some(-32767.0), Some(-1.0), Some(1.0), None]),
+            [Some(32769.0), Some(65535.0), Some(1.0), None]
+        );
+        // A sentinel stated in the stored type is viewed too.
+        let fill = CfUnpacking::from_typed_attributes(
+            &short,
+            &[flag(), Attribute::number("_FillValue", -1.0)],
+        );
+        assert_eq!(fill.fill_values(), [65535.0]);
+        assert!(fill.is_fill(-1.0));
+        assert_eq!(fill.value(-1.0), None);
+        // A `valid_range` of 1 and -3 is 1 to 65533, ordered after the view.
+        let range = CfUnpacking::from_typed_attributes(
+            &short,
+            &[flag(), Attribute::numbers("valid_range", vec![1.0, -3.0])],
+        );
+        assert_eq!(range.valid_range(), Some([1.0, 65533.0]));
+        assert_eq!(
+            range.apply(&[Some(-2.0), Some(-3.0), Some(1.0), Some(0.0)]),
+            [None, Some(65533.0), Some(1.0), None]
+        );
+        // Each bound alone.
+        let low = CfUnpacking::from_typed_attributes(
+            &short,
+            &[flag(), Attribute::number("valid_min", 2.0)],
+        );
+        assert_eq!(low.value(1.0), None);
+        assert_eq!(low.value(-3.0), Some(65533.0));
+        let high = CfUnpacking::from_typed_attributes(
+            &short,
+            &[flag(), Attribute::number("valid_max", -3.0)],
+        );
+        assert_eq!(high.value(-2.0), None);
+        assert_eq!(high.value(-3.0), Some(65533.0));
+        // Scaled after the view.
+        let packed = CfUnpacking::from_typed_attributes(
+            &short,
+            &[
+                flag(),
+                Attribute::number("scale_factor", 0.5),
+                Attribute::number("add_offset", 10.0),
+            ],
+        );
+        assert_eq!(packed.value(-1.0), Some(32777.5));
+        // Every width, to its own modulus.
+        for (width, stored, unsigned) in [
+            (8, -127.0, 129.0),
+            (32, -1.0, 4_294_967_295.0),
+            (64, -2.0, 18_446_744_073_709_551_614_u64 as f64),
+        ] {
+            let rule = CfUnpacking::from_typed_attributes(&ElementType::Int(width), &[flag()]);
+            assert_eq!(rule.value(stored), Some(unsigned), "width {width}");
+        }
+        // A value past the signed range is taken as stated, and one below
+        // it, or a fraction, is no stored value and is left alone.
+        let wide = CfUnpacking::from_typed_attributes(
+            &short,
+            &[
+                flag(),
+                Attribute::numbers("missing_value", vec![65534.0, -40000.0, -0.5]),
+            ],
+        );
+        assert_eq!(wide.fill_values(), [65534.0, -40000.0, -0.5]);
+        assert_eq!(wide.value(-2.0), None);
+    }
+
+    /// The flag is read as netCDF4-python reads it, and nowhere else: the
+    /// text `true` or `True` on a signed integer array (#2550).
+    #[test]
+    fn an_unsigned_flag_is_read_only_where_it_means_something() {
+        let short = ElementType::Int(16);
+        for text in ["true", "True", "true\0"] {
+            let rule =
+                CfUnpacking::from_typed_attributes(&short, &[Attribute::text("_Unsigned", text)]);
+            assert_eq!(rule.value(-1.0), Some(65535.0), "{text:?}");
+        }
+        let signed = |element_type: &ElementType, value: AttributeValue| {
+            let attributes = [Attribute {
+                name: "_Unsigned".into(),
+                value,
+            }];
+            CfUnpacking::from_typed_attributes(element_type, &attributes).value(-1.0)
+        };
+        for text in ["false", "TRUE", " true", "yes", ""] {
+            assert_eq!(
+                signed(&short, AttributeValue::Text(text.into())),
+                Some(-1.0),
+                "{text:?}"
+            );
+        }
+        assert_eq!(
+            signed(&short, AttributeValue::Numbers(vec![1.0])),
+            Some(-1.0)
+        );
+        for other in [
+            ElementType::Uint(16),
+            ElementType::Float(32),
+            ElementType::Int(12),
+        ] {
+            assert_eq!(
+                signed(&other, AttributeValue::Text("true".into())),
+                Some(-1.0)
+            );
+        }
+        // Without the element type, no view.
+        let untyped = CfUnpacking::from_attributes(&[Attribute::text("_Unsigned", "true")]);
+        assert!(untyped.is_identity());
+        assert_eq!(untyped.value(-1.0), Some(-1.0));
     }
 
     /// Every value of a multi-valued sentinel is honored, not just the first.

@@ -1629,7 +1629,11 @@ fn uncanceled_listing(
                     .map(|s| s.trim().to_string()),
                 long_name: array_text(source, &v.name, "long_name").map(|s| s.trim().to_string()),
                 valid_range: source.array(&v.name).and_then(|d| {
-                    fieldglass_core::CfUnpacking::from_attributes(&d.attributes).valid_range()
+                    fieldglass_core::CfUnpacking::from_typed_attributes(
+                        &d.element_type,
+                        &d.attributes,
+                    )
+                    .valid_range()
                 }),
                 cell_methods: array_text(source, &v.name, "cell_methods")
                     .map(|s| s.trim().to_string()),
