@@ -2528,6 +2528,13 @@ judges is that the editor offers every record.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2526, an HDF5 object that is no group, dataset or named datatype.** No
+  sample in this plan has such a header, as no writer makes one.
+  `crates/fieldglass-netcdf/tests/hdf5_object_kind.rs` patches four
+  committed fixtures in memory: a root with none of the messages and a root
+  dataset with no Datatype message fail the open, a child with none is left
+  out as damaged, and a dataset or named datatype as the root lists nothing.
+
 - **#2500, a vector pair's levels compared when a second surface's value is
   coded missing.** No sample in this plan has a second surface with a type and
   a missing value. `a_second_surface_coded_missing_leaves_the_first_compared`
@@ -2540,6 +2547,13 @@ judges is that the editor offers every record.
   fails every read of opening and decoding five committed files in turn,
   and `crates/fieldglass-grib2/tests/byte_source.rs` every read of
   validating each validator fixture.
+
+- **#2512, a failed read while listing or grouping GRIB messages reported
+  as the failure.** No sample in this plan fails a read on cue.
+  `crates/fieldglass/tests/grib_failed_read_keeps_its_kind.rs` fails every
+  read of listing and grouping six committed files in turn, and
+  `crates/fieldglass-grib1/tests/byte_source.rs` every read of the three
+  metadata questions over each GRIB1 fixture.
 
 - **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
   No committed sample is 12-bit, complex or mixed, and the change is wording a

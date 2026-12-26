@@ -7,7 +7,7 @@
 //! a source that serves short fails the parse rather than panicking or
 //! answering with a field that looks complete.
 
-use fieldglass_core::testing::{CutOff, OneRange, Recording, Starved};
+use fieldglass_core::testing::{CutOff, FailsOne, Failure, OneRange, Recording, Starved};
 use fieldglass_core::{ByteRange, FieldglassError};
 use fieldglass_grib1::{Grib1Message, Grib1MessageKind, Grib1Reader};
 
@@ -116,7 +116,7 @@ fn leading_garbage_costs_windows_not_bytes() {
 
 /// A metadata question reads a bounded prefix of the BDS, not the field.
 ///
-/// `packing_label` and `message_kind` parse an 11-byte header and used to
+/// `try_packing_label` and `try_message_kind` parse an 11-byte header and used to
 /// prefetch and read the *whole* data section to get at it. Over a buffer that
 /// is free; over a transport it downloads the field to answer a metadata
 /// question, once per message in a listing — which is the shape a host builds a
@@ -142,8 +142,12 @@ fn a_metadata_question_reads_the_header_prefix_and_not_the_field() {
             let bds_len = reader.messages()[i].bds_range().len;
 
             recording.clear();
-            let label = reader.packing_label(i);
-            assert_eq!(label, whole.packing_label(i), "{name}[{i}]: label changed");
+            let label = reader.try_packing_label(i).expect("a buffer read");
+            assert_eq!(
+                label,
+                whole.try_packing_label(i).expect("a buffer read"),
+                "{name}[{i}]: label changed"
+            );
             let read: u64 = recording.reads().iter().map(|r| r.len).sum();
             assert!(
                 read <= PREFIX.min(bds_len),
@@ -151,8 +155,12 @@ fn a_metadata_question_reads_the_header_prefix_and_not_the_field() {
             );
 
             recording.clear();
-            let kind = reader.message_kind(i);
-            assert_eq!(kind, whole.message_kind(i), "{name}[{i}]: kind changed");
+            let kind = reader.try_message_kind(i).expect("a buffer read");
+            assert_eq!(
+                kind,
+                whole.try_message_kind(i).expect("a buffer read"),
+                "{name}[{i}]: kind changed"
+            );
             let read: u64 = recording.reads().iter().map(|r| r.len).sum();
             if read > PREFIX.min(bds_len) {
                 // Only the extra-flags path may exceed it, and only to the
@@ -199,7 +207,7 @@ fn a_decode_prefetches_its_sections_once_then_reads_exactly_them() {
             // message is the exception and needs the section, because the
             // sub-header's length depends on its coefficient lists.
             recording.clear();
-            let kind = reader.message_kind(i);
+            let kind = reader.try_message_kind(i).expect("a buffer read");
             if matches!(kind, Grib1MessageKind::Grid | Grib1MessageKind::Matrix) {
                 let prefix = ByteRange::new(m.bds_range().start, m.bds_range().len.min(18));
                 // Two legal shapes, and the flag octet decides which. Without
@@ -296,7 +304,7 @@ fn one_message_decodes_from_a_source_holding_only_its_range() {
             whole.ensemble_member(i).expect("whole"),
             "message {i}"
         );
-        match whole.message_kind(i) {
+        match whole.try_message_kind(i).expect("a buffer read") {
             Grib1MessageKind::Spectral => assert_eq!(
                 one.decode_spectral_message(0).expect("alone"),
                 whole.decode_spectral_message(i).expect("whole"),
@@ -369,7 +377,10 @@ fn a_decode_whose_sections_come_back_short_fails_cleanly() {
     let bytes = fixture("tests/fixtures/ieee32_cmc_wind.grib1");
     let source = Starved::new(&bytes);
     let reader = Grib1Reader::from_source(&source).expect("scan");
-    assert_eq!(reader.message_kind(0), Grib1MessageKind::Grid);
+    assert_eq!(
+        reader.try_message_kind(0).expect("a buffer read"),
+        Grib1MessageKind::Grid
+    );
     source.arm();
     let err = reader.decode_message_values(0).expect_err("short BDS");
     assert!(
@@ -377,8 +388,98 @@ fn a_decode_whose_sections_come_back_short_fails_cleanly() {
         "a truncated transfer is its own error, not a malformed file: {err}"
     );
     assert!(reader.decode_message_raster(0).is_err());
-    assert_eq!(reader.packing_label(0), None);
-    assert_eq!(reader.message_kind(0), Grib1MessageKind::Unsupported);
+    // A metadata question answers the short read as itself too (#2512),
+    // where it used to answer `None` and `Unsupported`.
+    for err in [
+        reader
+            .try_packing_label(0)
+            .map(|_| ())
+            .expect_err("short BDS header"),
+        reader
+            .try_message_kind(0)
+            .map(|_| ())
+            .expect_err("short BDS header"),
+    ] {
+        assert!(
+            matches!(err.kind(), FieldglassError::ShortRead { .. }),
+            "{err}"
+        );
+    }
+    // The deprecated forms keep their answers.
+    #[allow(deprecated)]
+    {
+        assert_eq!(reader.packing_label(0), None);
+        assert_eq!(reader.message_kind(0), Grib1MessageKind::Unsupported);
+    }
+}
+
+/// Metadata question `q` about message `i`, its answer worded so the three
+/// compare alike.
+fn metadata_answer(
+    reader: &Grib1Reader<impl fieldglass_core::ByteSource>,
+    q: usize,
+    i: usize,
+) -> Result<String, FieldglassError> {
+    match q {
+        0 => reader.try_message_kind(i).map(|k| format!("{k:?}")),
+        1 => reader.try_packing_label(i).map(|l| format!("{l:?}")),
+        _ => reader
+            .try_spectral_counts_disagree(i)
+            .map(|c| format!("{c:?}")),
+    }
+}
+
+/// A read that fails in a metadata question is the source's error, of the
+/// source's own kind, and never an answer about the message (#2512):
+/// `try_message_kind` does not call it `Unsupported`, `try_packing_label`
+/// does not call it a header that does not parse, and
+/// `try_spectral_counts_disagree` does not call it counts that agree.
+///
+/// Every read each question makes is failed in turn, in each of the four ways
+/// a source fails, over every message of every fixture.
+#[test]
+fn a_failed_read_in_a_metadata_question_is_the_sources_error() {
+    let (mut failed, mut whole_sections) = (0usize, 0usize);
+    for (name, bytes) in corpus() {
+        let whole = Grib1Reader::from_bytes(bytes.clone()).expect("buffer scan");
+        for i in 0..whole.message_count() {
+            for q in 0..3 {
+                let want = metadata_answer(&whole, q, i).expect("a buffer read");
+                for how in Failure::ALL {
+                    for k in 0.. {
+                        let source = FailsOne::new(bytes.as_slice(), usize::MAX, how);
+                        let reader = Grib1Reader::from_source(&source).expect("scan");
+                        let before = source.reads();
+                        source.arm(k);
+                        let got = metadata_answer(&reader, q, i);
+                        let made = source.reads() - before;
+                        if made <= k {
+                            // Read `k` was never asked for: every read it made
+                            // came back whole.
+                            assert_eq!(got.ok().as_ref(), Some(&want), "{name}[{i}] q{q}");
+                            break;
+                        }
+                        let e = got.expect_err(&format!(
+                            "{name}[{i}] q{q}: {how:?} read {k} failed and it answered"
+                        ));
+                        assert!(
+                            how.is(&e),
+                            "{name}[{i}] q{q}: {how:?} read {k} failed as {e}"
+                        );
+                        failed += 1;
+                        whole_sections += usize::from(k == 1);
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failed > 100,
+        "only {failed} failed reads reached a question"
+    );
+    // The extra-flags path reads the section after the prefix; it has to have
+    // been failed too.
+    assert!(whole_sections > 0, "no question made a second read");
 }
 
 /// The indicator read at an offset handed in directly is checked for length

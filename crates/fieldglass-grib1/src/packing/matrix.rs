@@ -211,7 +211,7 @@ impl Grib1Packing for MatrixPacking {
 /// a plain simple-packed field that [`MatrixPacking::decode`] handles, and only
 /// `matrixOfValues = 1` needs [`decode_matrix_of_values`]. Routing on the label
 /// sends half of them to the wrong entry point, so
-/// [`crate::Grib1Reader::message_kind`] asks this instead.
+/// [`crate::Grib1Reader::try_message_kind`] asks this instead.
 ///
 /// `false` for anything that is not `grid_simple_matrix` packing at all, and
 /// for a sub-header too truncated or malformed to read — neither is a matrix

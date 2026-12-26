@@ -114,9 +114,10 @@ pub(crate) enum ChildKind {
     /// A named datatype. Not a variable, and not descended into.
     CommittedDatatype,
     /// An object whose header could not be read, so whether it is a dataset,
-    /// a group or a named datatype is not known (#2403). It is listed, left
-    /// out with the reason [`Children::unreadable`] gives, and not descended
-    /// into.
+    /// a group or a named datatype is not known (#2403), or whose header was
+    /// read and has none of the messages that make it one of the three
+    /// (#2526). It is listed, left out with the reason
+    /// [`Children::unreadable`] gives, and not descended into.
     Unreadable,
 }
 
@@ -137,7 +138,8 @@ pub(crate) struct Unreadable {
     /// The object-header address.
     address: u64,
     /// `true` for a group whose header was read and whose links could not
-    /// be, `false` for an object whose header could not be read.
+    /// be, `false` for an object whose header could not be read or is no
+    /// group, dataset or named datatype.
     group: bool,
     /// What kept it from being read.
     why: Why,
@@ -350,6 +352,11 @@ pub(crate) fn list_group_children<S: ByteSource + ?Sized>(
 /// `listing`, so a block another group or object already used is refused
 /// (#921). A child whose header cannot be read is [`ChildKind::Unreadable`],
 /// with why in `unreadable` (#2403).
+///
+/// The root may be any object, as in libhdf5: a dataset or a named datatype
+/// there has no children. A root header with no Symbol Table, Link Info or
+/// Datatype message is no object libhdf5 opens, and is refused, naming its
+/// address (#2526).
 fn group_children<S: ByteSource + ?Sized>(
     source: &S,
     group_addr: u64,
@@ -384,7 +391,19 @@ fn group_children<S: ByteSource + ?Sized>(
             &mut listing.file,
         )?
     } else {
-        Vec::new()
+        // Only the root reaches here: a nested group is walked only once
+        // `kind_of` has found one of the two messages. libhdf5 opens any
+        // object as the root, as `H5G_mkroot` does not ask its type, and
+        // visits a dataset or named datatype there as an object with no
+        // links. Both carry a Datatype message, which `H5O__dset_isa` and
+        // `H5O__dtype_isa` ask for; a header with none is no object
+        // `H5O__obj_class_real` knows, and libhdf5 refuses the root, so the
+        // file is refused (#2526).
+        if header.messages.iter().any(|m| m.msg_type == MSG_DATATYPE) {
+            Vec::new()
+        } else {
+            return Err(no_object_kind(group_addr));
+        }
     };
 
     links.sort_by(|a, b| a.0.cmp(&b.0));
@@ -625,7 +644,10 @@ fn walk_all_children<S: ByteSource + ?Sized>(
 /// checksum, message framing and continuations, and a chunk that lies in a
 /// block the listing has read already, which libhdf5 refuses in the second
 /// header to name it too. A header that states more bytes than this reader
-/// holds of one is left out too, as one it does not read. A failed read of the source, or a listing past its
+/// holds of one is left out too, as one it does not read. A header that
+/// reads and has none of the messages that make a group, a dataset or a
+/// named datatype is left out as damaged, as libhdf5 refuses to open it
+/// (#2526). A failed read of the source, or a listing past its
 /// caps, still fails the walk, and so do headers that fail once what they
 /// have read passes the listing's bound on it.
 fn classify<S: ByteSource + ?Sized>(
@@ -641,7 +663,12 @@ fn classify<S: ByteSource + ?Sized>(
     // they come. So the one object is left out as not read, and the rest of
     // the file is listed, rather than the file being refused as too large.
     let why = match listing.header(source, probe, addr) {
-        Ok(header) => return Ok(kind_of(&header)),
+        Ok(header) => match kind_of(&header) {
+            Some(kind) => return Ok(kind),
+            // Read, but none of the three: damage, as libhdf5 refuses to
+            // open it (#2526).
+            None => Why::of(no_object_kind(addr))?,
+        },
         Err(e) => Why::of(e)?,
     };
     // Headers that fail are left out, up to a bound on what they read.
@@ -657,8 +684,10 @@ fn classify<S: ByteSource + ?Sized>(
     Ok(ChildKind::Unreadable)
 }
 
-/// What a header that was read is, from its message types.
-fn kind_of(header: &object_header::ObjectHeader) -> ChildKind {
+/// What a header that was read is, from its message types, or `None` when it
+/// has none of the messages that make a group, a dataset or a named
+/// datatype.
+fn kind_of(header: &object_header::ObjectHeader) -> Option<ChildKind> {
     let has = |t: u16| header.messages.iter().any(|m| m.msg_type == t);
     // Groups carry link structures; datasets carry a dataspace and a data
     // layout; a committed datatype is a bare datatype with neither. A header
@@ -666,15 +695,29 @@ fn kind_of(header: &object_header::ObjectHeader) -> ChildKind {
     // is described, not a named datatype passed over unlisted (#2403):
     // libhdf5 opens it as a dataset and refuses the read.
     if has(MSG_SYMBOL_TABLE) || has(MSG_LINK_INFO) {
-        ChildKind::Group
+        Some(ChildKind::Group)
     } else if has(MSG_DATASPACE) || has(MSG_DATA_LAYOUT) {
-        ChildKind::Dataset
+        Some(ChildKind::Dataset)
     } else if has(MSG_DATATYPE) {
-        ChildKind::CommittedDatatype
+        Some(ChildKind::CommittedDatatype)
     } else {
-        // No distinguishing message — treat as a group (the container default).
-        ChildKind::Group
+        // libhdf5 decides a group by these two messages alone
+        // (`H5O__group_isa`), and refuses a header that is no group, dataset
+        // or named datatype as "unable to determine object type"
+        // (`H5O__obj_class_real`). HDF5 File Format Specification IV.A.2:
+        // a group's links are in a Link Info or a Symbol Table message.
+        None
     }
+}
+
+/// The refusal of the object header at `addr`, which has no Symbol Table,
+/// Link Info or Datatype message, so none of the messages libhdf5 asks of a
+/// group, a dataset or a named datatype.
+fn no_object_kind(addr: u64) -> FieldglassError {
+    FieldglassError::Parse(format!(
+        "the HDF5 object header at address {addr} has no Symbol Table, Link Info or \
+         Datatype message, so it is not a group, a dataset or a named datatype"
+    ))
 }
 
 // ---------------------------------------------------------------------------
