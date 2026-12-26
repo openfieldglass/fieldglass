@@ -36,17 +36,18 @@ use std::collections::{BTreeMap, BTreeSet};
 // A file's findings and the rules they cite (ADR-0022, #2003).
 use fieldglass::{
     Addressing, Affine, AxisUnits, AxisValues, ColorRange, ColormapChoice, CombineOpInfo,
-    ComponentFrame, ContourOptions, CoordinateAxis, CsvFormat, DecodeOptions, DimensionInfo,
-    DisplayDecodeOptions, DisplayField, Dtype, Error, ErrorLocation, Field, FullDetail, Georef,
-    GridSupport, Identification, Isoline, KeyCondition, LeftOutArray, LeftOutCause, Line,
-    LineRequest, ListedGrid, LonLatIsoline, MessageFilter, MessageFingerprint, MessageInfo,
-    MessageListing, MessageProbe, Orientation, OutOfRange, PaletteDefault, PaletteOptions,
-    PaletteReason, PaletteSubject, Pick, PixelProbe, Placement, Positive, Probe, ProbeMethod,
-    ProbeProvenance, ProbeSource, Projected, Projection, ProjectionPreset, RangeEnd, RangeRefusal,
-    RangeRefusalReason, RangeSource, Raster, ReadB, RenderOptions, Resampling, ResolvedOptions,
-    ScaleMode, Selection, SliceRequest, SourceFormat, SpectralTruncation, StatisticalStep, Stats,
-    SurfaceCodes, TargetKind, Unreadable, UnstructuredGridInfo, ValueOrigin, Values, VariableInfo,
-    VectorMismatch, VectorOptions, VectorPairing, Vertical, WarpOptions, WarpTarget, Warped,
+    ComponentFrame, ContourOptions, CoordinateAxis, CoordinatesWithGaps, CsvFormat, DecodeOptions,
+    DimensionInfo, DisplayDecodeOptions, DisplayField, Dtype, Error, ErrorLocation, Field,
+    FullDetail, Georef, GridSupport, Identification, Isoline, KeyCondition, LeftOutArray,
+    LeftOutCause, Line, LineRequest, ListedGrid, LonLatIsoline, MessageFilter, MessageFingerprint,
+    MessageInfo, MessageListing, MessageProbe, Orientation, OutOfRange, PaletteDefault,
+    PaletteOptions, PaletteReason, PaletteSubject, Pick, PixelProbe, Placement, Positive, Probe,
+    ProbeMethod, ProbeProvenance, ProbeSource, Projected, Projection, ProjectionPreset, RangeEnd,
+    RangeRefusal, RangeRefusalReason, RangeSource, Raster, ReadB, RenderOptions, Resampling,
+    ResolvedOptions, ScaleMode, Selection, SliceRequest, SourceFormat, SpectralTruncation,
+    StatisticalStep, Stats, SurfaceCodes, TargetKind, Unreadable, UnstructuredGridInfo,
+    ValueOrigin, Values, VariableInfo, VectorMismatch, VectorOptions, VectorPairing, Vertical,
+    WarpOptions, WarpTarget, Warped,
 };
 use fieldglass::{Finding, Reference, Rule};
 // Arrows from two fields (#2201).
@@ -176,6 +177,8 @@ const CLASSIFICATION: &[(&str, Class, &str)] = &[
     // One axis of a variable with its coordinate values, for labeling a
     // cross-section's axes (#171).
     ("AxisValues", Class::Wire, ""),
+    // An axis's coordinates where some are missing (#2535).
+    ("CoordinatesWithGaps", Class::Wire, ""),
     // Which way a vertical axis runs, so a host draws it the right way up
     // (#1043).
     ("Vertical", Class::Wire, ""),
@@ -1350,7 +1353,11 @@ fn every_wire_type_round_trips_through_json() {
     );
     round_trip::<AxisValues>(
         "AxisValues",
-        r#"{"dimension":"time","length":3,"coordinates":[0.0,6.0,12.0],"units":"hours since 2020-01-01","calendar":"noleap","vertical":null,"notDated":null,"calendarNotDated":null,"dates":["2020-01-01T00:00:00","2020-01-01T06:00:00","2020-01-01T12:00:00"]}"#,
+        r#"{"dimension":"time","length":3,"coordinates":[0.0,6.0,12.0],"units":"hours since 2020-01-01","calendar":"noleap","vertical":null,"notDated":null,"calendarNotDated":null,"dates":["2020-01-01T00:00:00","2020-01-01T06:00:00","2020-01-01T12:00:00"],"coordinatesWithGaps":null}"#,
+    );
+    round_trip::<AxisValues>(
+        "AxisValues",
+        r#"{"dimension":"time","length":3,"coordinates":null,"units":null,"calendar":null,"vertical":null,"notDated":null,"calendarNotDated":null,"dates":null,"coordinatesWithGaps":{"values":[0.0,6.0,0.0],"mask":[1,1,0],"dates":["2000-01-01T00:00:00","2000-01-01T06:00:00",""]}}"#,
     );
     round_trip::<Vertical>(
         "Vertical",
@@ -1722,6 +1729,7 @@ const ROUND_TRIPPED: &[&str] = &[
     "DimensionInfo",
     "VariableInfo",
     "AxisValues",
+    "CoordinatesWithGaps",
     "Vertical",
     "Positive",
     "VectorPairing",
@@ -3054,6 +3062,7 @@ fn no_wire_schema_hides_an_optional_element_array() {
     check_schema::<DimensionInfo>("DimensionInfo");
     check_schema::<VariableInfo>("VariableInfo");
     check_schema::<AxisValues>("AxisValues");
+    check_schema::<CoordinatesWithGaps>("CoordinatesWithGaps");
     check_schema::<Vertical>("Vertical");
     check_schema::<Positive>("Positive");
     check_schema::<VectorPairing>("VectorPairing");
@@ -3197,6 +3206,7 @@ const SCHEMA_CHECKED: &[&str] = &[
     "DimensionInfo",
     "VariableInfo",
     "AxisValues",
+    "CoordinatesWithGaps",
     "Vertical",
     "Positive",
     "VectorPairing",
@@ -3572,7 +3582,7 @@ fn api_schema() -> (serde_json::Value, Vec<&'static str>, BTreeSet<String>) {
     }
     register!(returned ["always"]:
         SourceFormat, Dtype, AxisUnits, Affine, Placement, GridSupport, Georef, Values, Stats, Field, DisplayField, Line,
-        MessageInfo, MessageListing, ListedGrid, UnstructuredGridInfo, Identification, MessageFingerprint, SurfaceCodes, StatisticalStep, Addressing, DimensionInfo, VariableInfo, AxisValues, Vertical, Positive, VectorPairing, VectorMismatch, LeftOutArray, LeftOutCause, CoordinateAxis, Unreadable,
+        MessageInfo, MessageListing, ListedGrid, UnstructuredGridInfo, Identification, MessageFingerprint, SurfaceCodes, StatisticalStep, Addressing, DimensionInfo, VariableInfo, AxisValues, CoordinatesWithGaps, Vertical, Positive, VectorPairing, VectorMismatch, LeftOutArray, LeftOutCause, CoordinateAxis, Unreadable,
         MessageGroup, GroupDimension, GroupDimensionKind, GroupValue, GroupCell,
         GridAttachment, SkippedCoordinates,
         LonLatVectors, FrameBasis,

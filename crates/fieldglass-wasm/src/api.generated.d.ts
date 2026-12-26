@@ -310,6 +310,25 @@ export interface AxisValues {
    * every host counts a calendar the same way.
    */
   dates: string[] | null;
+  /**
+   * The coordinates of an axis that has some of them, and gaps where
+   * the rest are missing, or `None` (#2535).
+   *
+   * `coordinates` and `dates` are all or nothing, so an
+   * axis with one missing value has neither. That happens when records
+   * were written past a time coordinate's own length: a NetCDF-4
+   * unlimited `time` written for 2 records on a dimension of 5 reads
+   * `[0, 6, _, _, _]`, as netCDF4-python reads it. This keeps the
+   * written values and marks the gaps.
+   *
+   * Set only when the axis has a coordinate array that reads, and at
+   * least one of its values is present and at least one is missing
+   * (masked or not finite). So at most one of `coordinates`
+   * and this is set. An axis this is set on gets `None` in
+   * `units`, `calendar`, `vertical`,
+   * `not_dated` and `calendar_not_dated`, as before.
+   */
+  coordinatesWithGaps: CoordinatesWithGaps | null;
 }
 
 /**
@@ -465,6 +484,36 @@ export type CoordinateAxis =
    * The grid's longitudes.
    */
   | "longitude";
+
+/**
+ * An axis's coordinates where some are missing (#2535): see
+ * `AxisValues::coordinates_with_gaps`.
+ *
+ * The three lists are each one entry per index, in index order, as long
+ * as `AxisValues::length`.
+ */
+export interface CoordinatesWithGaps {
+  /**
+   * The coordinate value at each index, and `0` at a gap: read
+   * `mask` to tell the two apart.
+   */
+  values: number[];
+  /**
+   * `1` where the index has a value, `0` at a gap, as in
+   * `Field::mask`.
+   */
+  mask: number[];
+  /**
+   * Each value as a date, in `AxisValues::dates`'s format and on its
+   * rules, and an empty string at a gap; or `None` for an axis whose
+   * values are not dates.
+   *
+   * `None` too when any value that is present has no date: the
+   * values read as dates from end to end, skipping only the gaps, or
+   * as numbers from end to end.
+   */
+  dates: string[] | null;
+}
 
 /**
  * How a decode should be shaped.

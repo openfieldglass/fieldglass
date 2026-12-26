@@ -1311,3 +1311,96 @@ fn first_steps(session: &Session, variable: u32, drawn: &[u32]) -> Selection {
     let dims = &session.variables()[variable as usize].dims;
     Selection::from_indices(dims, drawn, &vec![0; dims.len()]).expect("one index per axis")
 }
+
+/// A Zarr v2 store with a `time(time)` of `values` and a `t(time, y, x)` over
+/// it, `time` carrying the JSON attributes given beside its dimension, and a
+/// `fill_value` of `-1`, which marks a value missing.
+fn zarr_axis(values: &[f64], attributes: &str) -> Session {
+    let f64s = |v: &[f64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let array = |shape: &str, fill: &str| {
+        format!(
+            r#"{{"zarr_format":2,"shape":{shape},"chunks":{shape},"dtype":"<f8","compressor":null,"fill_value":{fill},"order":"C","filters":null}}"#
+        )
+        .into_bytes()
+    };
+    let n = values.len();
+    Session::open_store(fieldglass::MemoryObjects::from_iter(vec![
+        (".zgroup".to_string(), br#"{"zarr_format":2}"#.to_vec()),
+        ("time/.zarray".to_string(), array(&format!("[{n}]"), "-1")),
+        (
+            "time/.zattrs".to_string(),
+            format!(r#"{{"_ARRAY_DIMENSIONS":["time"]{attributes}}}"#).into_bytes(),
+        ),
+        ("time/0".to_string(), f64s(values)),
+        (
+            "t/.zarray".to_string(),
+            array(&format!("[{n},1,1]"), "null"),
+        ),
+        (
+            "t/.zattrs".to_string(),
+            br#"{"_ARRAY_DIMENSIONS":["time","y","x"],"units":"K"}"#.to_vec(),
+        ),
+        ("t/0.0.0".to_string(), f64s(&vec![1.0; n])),
+    ]))
+    .expect("opens")
+}
+
+/// An axis missing some of its coordinates keeps the rest, with a gap at
+/// each missing one, and dates them when it is a time (#2535). The issue's
+/// own case, a NetCDF-4 `time` written for 2 of its 5 records, is
+/// `the_time_axis_has_every_record` in `unlimited_dimension_length.rs`.
+#[test]
+fn an_axis_with_gaps_keeps_the_values_it_has() {
+    const HOURS: &str = r#","units":"hours since 2000-01-01""#;
+    let axis = |values: &[f64], attributes: &str| {
+        let session = zarr_axis(values, attributes);
+        let t = variable(&session, "t");
+        session.axis_values(t, 0).expect("time")
+    };
+
+    // Every value present: the axis has its coordinates and no gaps.
+    let whole = axis(&[0.0, 6.0, 12.0], HOURS);
+    assert_eq!(whole.coordinates, Some(vec![0.0, 6.0, 12.0]));
+    assert_eq!(whole.coordinates_with_gaps, None);
+
+    // A gap in the middle, a non-finite value, and the fill value at the end.
+    let gapped = axis(&[0.0, f64::NAN, 12.0, -1.0], HOURS);
+    assert_eq!((gapped.coordinates, gapped.dates), (None, None));
+    let gaps = gapped.coordinates_with_gaps.expect("some values");
+    assert_eq!(gaps.values, [0.0, 0.0, 12.0, 0.0]);
+    assert_eq!(gaps.mask, [1, 0, 1, 0]);
+    assert_eq!(
+        gaps.dates.expect("dated"),
+        ["2000-01-01T00:00:00", "", "2000-01-01T12:00:00", ""]
+    );
+
+    // Every value missing: no coordinates at all, as before.
+    let empty = axis(&[-1.0, -1.0], HOURS);
+    assert_eq!(
+        (empty.coordinates, empty.coordinates_with_gaps),
+        (None, None)
+    );
+
+    // An axis that is no time has values and no dates.
+    let depth = axis(&[5.0, -1.0], r#","units":"m""#);
+    let gaps = depth.coordinates_with_gaps.expect("some values");
+    assert_eq!((gaps.values, gaps.mask), (vec![5.0, 0.0], vec![1, 0]));
+    assert_eq!(gaps.dates, None);
+
+    // A time on a calendar of its own, which is not dated (#1033), keeps its
+    // values and has no dates.
+    let own = axis(
+        &[0.0, -1.0],
+        r#","units":"days since 2000-01-01","month_lengths":[30,30,30,30,30,30,30,30,30,30,30,35]"#,
+    );
+    let gaps = own.coordinates_with_gaps.expect("some values");
+    assert_eq!(gaps.mask, [1, 0]);
+    assert_eq!(gaps.dates, None);
+
+    // One written value with no date, past year 9999, leaves the axis
+    // numbers, as `dates` does: dates from end to end or none.
+    let far = axis(&[0.0, 1e9, -1.0], HOURS);
+    let gaps = far.coordinates_with_gaps.expect("some values");
+    assert_eq!(gaps.values, [0.0, 1e9, 0.0]);
+    assert_eq!(gaps.dates, None);
+}

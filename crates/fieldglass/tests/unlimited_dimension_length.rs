@@ -266,11 +266,27 @@ fn the_time_axis_has_every_record() {
     // Past the coordinate's 2 records its values are the default double
     // fill, as netCDF-C reads them, and masked (#2496). An axis's
     // coordinates are all or nothing, so one with a gap has none: the axis
-    // is its own index, with no units and no dates. Dating the written
-    // records needs coordinates that can hold a gap.
+    // is its own index, with no units and no dates.
     assert_eq!(axis.coordinates, None);
     assert_eq!(axis.units, None);
     assert_eq!(axis.dates, None);
+    // The written records keep their values and dates beside the gaps
+    // (#2535). netCDF4-python 1.7.4 reads `time` as `[0.0 6.0 -- -- --]`,
+    // `hours since 2000-01-01 00:00:00`, and `num2date` gives 2000-01-01
+    // 00:00 and 06:00 and three masked dates.
+    let gaps = axis
+        .coordinates_with_gaps
+        .expect("an axis with some coordinates");
+    assert_eq!(gaps.values, [0.0, 6.0, 0.0, 0.0, 0.0]);
+    assert_eq!(gaps.mask, [1, 1, 0, 0, 0]);
+    assert_eq!(
+        gaps.dates.as_deref(),
+        Some(
+            ["2000-01-01T00:00:00", "2000-01-01T06:00:00", "", "", ""]
+                .map(String::from)
+                .as_slice()
+        )
+    );
 }
 
 #[test]
