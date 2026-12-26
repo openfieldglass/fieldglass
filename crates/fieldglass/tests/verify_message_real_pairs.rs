@@ -1383,3 +1383,166 @@ fn a_numbered_ecmwf_forecast_or_analysis_can_be_a_member() {
         ("type", "an".to_string())
     );
 }
+
+/// GFS record 107's message with §4's fixed surfaces rewritten in memory:
+/// the first surface to `first` and the second to `second`, each as (type,
+/// scale factor, scaled value), the octets of template 4.0 at 23-28 and
+/// 29-34. All ones in a scale factor or scaled value is coded missing.
+fn rh_on(first: (u8, u8, u32), second: (u8, u8, u32)) -> MessageInfo {
+    let mut bytes = read("gfs_0p25_rh_2mb.grib2");
+    // Sections 0 to 3 of this message, then §4.
+    let mut at = 16;
+    while bytes[at + 4] != 4 {
+        at += u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    }
+    for (octet, (kind, scale, value)) in [(at + 22, first), (at + 28, second)] {
+        bytes[octet] = kind;
+        bytes[octet + 1] = scale;
+        bytes[octet + 2..octet + 6].copy_from_slice(&value.to_be_bytes());
+    }
+    let session = Session::open(bytes).expect("the rewritten message opens");
+    session.message(0).expect("message 0")
+}
+
+/// A wgrib2 `.idx` line's expectation, parsed by the real grammar.
+fn rh_idx_line(level: &str) -> Expectation {
+    let line = format!("1:0:d=2026090400:RH:{level}:anl:\n");
+    Wgrib2Idx::parse("o", &line)
+        .expect("the line parses")
+        .items()[0]
+        .expectation
+        .clone()
+}
+
+/// An ECMWF `.index` record's expectation for `r` at `levtype` `levelist`.
+fn rh_index_record(levtype: &str, levelist: &str) -> Expectation {
+    let record = format!(
+        r#"{{"domain": "g", "date": "20260904", "time": "0000", "expver": "0001", "class": "od", "type": "fc", "stream": "oper", "step": "0", "levtype": "{levtype}", "levelist": "{levelist}", "param": "r", "_offset": 0, "_length": 210}}"#
+    );
+    EcmwfIndex::parse("o", &record)
+        .expect("the record parses")
+        .items()[0]
+        .expectation
+        .clone()
+}
+
+const MISSING_SCALE: u8 = 0xFF;
+const MISSING_VALUE: u32 = u32::MAX;
+
+/// A layer between two surfaces of one type whose second value is coded
+/// missing has an unknown bottom, not an unknown level (#2539). Per FM 92
+/// template 4.0, all ones in the second surface's scale factor (octet 30) or
+/// scaled value (octets 31-34) is missing, so the bottom is unknown and the
+/// first surface still says where the field is. eccodes 2.34.1 reads each of
+/// these three messages as `typeOfLevel=isobaricLayer`, `level=500`,
+/// `levtype=pl`, `levelist=500`, so an ECMWF `pl 500` record for one holds.
+/// wgrib2 3.8.0 inventories each as `RH:500-9.999e+18 mb:anl`, its undefined
+/// value 9.999e20 Pa printed as the bottom; the grammar keeps that text
+/// named, so it is not compared, and it holds as it did before.
+///
+/// A line naming the single level at the first surface holds, and so does a
+/// layer from it to any bottom, since an unknown bottom refutes neither. A
+/// line naming another first surface, or another surface, is refused.
+#[test]
+fn an_unknown_second_value_leaves_the_first_surface_compared() {
+    let first = (100, 0, 50_000);
+    for (case, second) in [
+        ("scale missing", (100, MISSING_SCALE, 85_000)),
+        ("value missing", (100, 0, MISSING_VALUE)),
+        ("both missing", (100, MISSING_SCALE, MISSING_VALUE)),
+    ] {
+        let info = rh_on(first, second);
+        for holds in [
+            rh_idx_line("500-9.999e+18 mb"),
+            rh_idx_line("500 mb"),
+            rh_idx_line("500-850 mb"),
+            rh_idx_line("500-1000 mb"),
+            rh_index_record("pl", "500"),
+        ] {
+            verify_message(&holds, &info)
+                .unwrap_or_else(|e| panic!("{case}: {:?} {e}", holds.level));
+        }
+        for refused in [
+            rh_idx_line("850 mb"),
+            rh_idx_line("850-500 mb"),
+            rh_idx_line("surface"),
+            rh_idx_line("500 mb above ground"),
+            rh_index_record("pl", "850"),
+        ] {
+            assert_eq!(
+                refused_field(verify_message(&refused, &info)).0,
+                "level",
+                "{case}: {:?}",
+                refused.level
+            );
+        }
+    }
+
+    // The same unknown bottom on another surface that takes a value: wgrib2
+    // 3.8.0 writes `RH:10-9.999e+20 m above ground:anl`.
+    let info = rh_on((103, 0, 10), (103, 0, MISSING_VALUE));
+    verify_message(&rh_idx_line("10 m above ground"), &info).expect("10 m holds");
+    verify_message(&rh_idx_line("10-2 m above ground"), &info).expect("10-2 m holds");
+    assert_eq!(
+        refused_field(verify_message(&rh_idx_line("2 m above ground"), &info)).0,
+        "level"
+    );
+}
+
+/// What the unknown bottom does not change. A second surface coded missing
+/// (type 255) is a single level and no layer; a layer with both values
+/// stated is that layer, and not the single level at its top, which is why
+/// an ECMWF `pl 500` record is refused for it although eccodes gives it
+/// `levelist=500` (#1093's rule that a stated single level must be a single
+/// level, not changed here). A second surface of another type whose value
+/// is missing is a layer between two surfaces, as wgrib2 writes it
+/// (`RH:500 mb - 9.999e+20 m above ground:anl`), which the grammar keeps
+/// named. A soil layer is numbered by its bottom, so an unknown bottom
+/// leaves the number unknown and every `sol` record is refused; eccodes
+/// 2.34.1 reads that message as `levelist=0`, taking the missing value as 0,
+/// where the spec has none.
+#[test]
+fn a_stated_or_absent_second_surface_is_compared_as_before() {
+    let single = rh_on((100, 0, 50_000), (255, MISSING_SCALE, MISSING_VALUE));
+    verify_message(&rh_idx_line("500 mb"), &single).expect("500 mb holds");
+    verify_message(&rh_index_record("pl", "500"), &single).expect("pl 500 holds");
+    assert_eq!(
+        refused_field(verify_message(&rh_idx_line("500-850 mb"), &single)).0,
+        "level"
+    );
+
+    let layer = rh_on((100, 0, 50_000), (100, 0, 85_000));
+    verify_message(&rh_idx_line("500-850 mb"), &layer).expect("500-850 mb holds");
+    for refused in [
+        rh_idx_line("500 mb"),
+        rh_idx_line("500-1000 mb"),
+        rh_index_record("pl", "500"),
+    ] {
+        assert_eq!(
+            refused_field(verify_message(&refused, &layer)).0,
+            "level",
+            "{:?}",
+            refused.level
+        );
+    }
+
+    let two_surfaces = rh_on((100, 0, 50_000), (103, 0, MISSING_VALUE));
+    verify_message(
+        &rh_idx_line("500 mb - 9.999e+20 m above ground"),
+        &two_surfaces,
+    )
+    .expect("wgrib2's own line is not compared");
+    assert_eq!(
+        refused_field(verify_message(&rh_idx_line("500 mb"), &two_surfaces)).0,
+        "level"
+    );
+
+    let soil = rh_on((151, 0, 1), (151, 0, MISSING_VALUE));
+    for levelist in ["0", "1"] {
+        assert_eq!(
+            refused_field(verify_message(&rh_index_record("sol", levelist), &soil)).0,
+            "level",
+            "sol {levelist}"
+        );
+    }
+}

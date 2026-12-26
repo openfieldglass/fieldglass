@@ -358,6 +358,13 @@ fn first_block_mask<S: ByteSource + ?Sized>(
     }
 }
 
+/// Whether `datatype` is text, which a read of the dataset refuses before
+/// it reads the data layout: a fixed-length string, or a NetCDF `char`.
+pub(crate) fn holds_text(datatype: &Datatype) -> bool {
+    matches!(datatype.class, DatatypeClass::FixedLengthString)
+        || matches!(datatype.nc_type, NcType::Char)
+}
+
 /// What a read and a plan of one dataset both take from its object header:
 /// the messages [`read_dataset`] decodes before it touches any data.
 struct Prepared {
@@ -372,7 +379,8 @@ struct Prepared {
 }
 
 /// Decode the messages a read of the dataset at `object_header_address`
-/// needs, refusing a string dataset, which holds text rather than numbers.
+/// needs, refusing a string dataset, which holds text rather than numbers,
+/// and values stored in external files (#2444).
 fn prepare<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
@@ -396,9 +404,7 @@ fn prepare<S: ByteSource + ?Sized>(
         &body(MSG_DATATYPE)?
             .ok_or_else(|| FieldglassError::Parse("dataset has no datatype".into()))?,
     )?;
-    if matches!(datatype.class, DatatypeClass::FixedLengthString)
-        || matches!(datatype.nc_type, NcType::Char)
-    {
+    if holds_text(&datatype) {
         return Err(FieldglassError::UnsupportedSection(
             "HDF5 string dataset holds text, not numbers; value decode does not apply".into(),
         ));
@@ -411,6 +417,12 @@ fn prepare<S: ByteSource + ?Sized>(
     // A layout that cannot hold the dataset is refused here, with the words
     // the listing left it out with (#2403).
     check_layout(&data_layout, &dataspace.dims, datatype.size as usize)?;
+    // Values in external files are refused, not read as the fill value of
+    // storage nothing was written to, which their contiguous layout with no
+    // address would otherwise be taken for (#2444).
+    if let Some(refused) = super::dataset::storage_refusal(&header) {
+        return Err(refused);
+    }
     let pipeline = match body(MSG_FILTER_PIPELINE)? {
         Some(b) => FilterPipeline::decode(&b)?,
         None => FilterPipeline::default(),
@@ -486,10 +498,11 @@ fn read_region<'r>(
 ///
 /// Refused as the read refuses: a string dataset, a region of the wrong rank
 /// or past the shape, a whole dataset past the whole-variable budget or a
-/// region past the field cap, and a layout or chunk index the read would
-/// refuse, or attributes the read cannot list for their fill values. Walking
-/// the chunk index and listing the attributes read through `source`, as the
-/// read does: only the data is planned. A filter pipeline this build cannot undo
+/// region past the field cap, a layout or chunk index the read would
+/// refuse, values stored in external files (#2444), or attributes the read
+/// cannot list for their fill values. Walking the chunk index and listing
+/// the attributes read through `source`, as the read does: only the data is
+/// planned. A filter pipeline this build cannot undo
 /// is not refused here; the read fetches these bytes and then refuses.
 pub(crate) fn dataset_plan<S: ByteSource + ?Sized>(
     source: &S,
