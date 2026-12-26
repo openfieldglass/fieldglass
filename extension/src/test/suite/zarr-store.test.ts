@@ -16,11 +16,13 @@
 
 import * as assert from "assert";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 
 import { loadNative } from "../../native";
-import { FieldglassEditorProvider, sliceOf } from "../../provider";
+import { nothingToDraw } from "../../problems";
+import { FieldglassEditorProvider, sliceInventory, sliceOf } from "../../provider";
 import type { FieldglassApi } from "../../extension";
 
 const EXT_ID = "fieldglass.fieldglass";
@@ -116,6 +118,44 @@ suite("Zarr store", () => {
     // Physical units, so the CF scale/offset ran: the fixture is packed int16
     // around 240-290 K.
     assert.ok(lo > 100 && hi < 400, `range looks unscaled: ${lo}..${hi}`);
+  });
+
+  // A v3 `data_type` this reader doesn't know reaches the list as the file
+  // wrote it, here in the words the GeoTIFF reader has for its own types
+  // (#2574).
+  test("a data type spelled like a GeoTIFF's is quoted whole, in the list and the toast (#2574)", () => {
+    const native = loadNative();
+    assert.ok(native, "native binding required");
+    const dtypes = ["64-bit complex floating point", "mixed samples: a"];
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fieldglass-2574-"));
+    try {
+      fs.writeFileSync(path.join(dir, "zarr.json"), JSON.stringify({ zarr_format: 3, node_type: "group" }));
+      dtypes.forEach((dtype, i) => {
+        fs.mkdirSync(path.join(dir, `a${i}`));
+        fs.writeFileSync(path.join(dir, `a${i}`, "zarr.json"), JSON.stringify({
+          zarr_format: 3,
+          node_type: "array",
+          shape: [2, 2],
+          data_type: dtype,
+          chunk_grid: { name: "regular", configuration: { chunk_shape: [2, 2] } },
+          chunk_key_encoding: { name: "default" },
+          fill_value: 0,
+          codecs: [{ name: "bytes", configuration: { endian: "little" } }],
+        }));
+      });
+      const handle = native.openStore(dir);
+      const rows = sliceInventory(handle, handle.variables(), undefined, "Zarr").sections.flatMap((s) => s.rows);
+      dtypes.forEach((dtype, i) => {
+        const row = rows.find((r) => r.name === `a${i}`);
+        assert.ok(row, `a${i} is listed: ${JSON.stringify(rows)}`);
+        assert.strictEqual(row.reason, `Holds values of type "${dtype}", which Fieldglass doesn't read.`);
+        assert.ok(!row.fullType, `no Type line apart from the reason, which quotes it: ${row.fullType}`);
+      });
+      const toast = nothingToDraw(dir, handle.leftOut(), handle.undrawable(), handle.undecodable()).summary;
+      assert.ok(toast.includes('"a0" and "a1" hold values Fieldglass doesn\'t read'), toast);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("opening a store opens a render panel", async () => {

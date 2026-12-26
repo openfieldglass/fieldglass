@@ -2706,6 +2706,12 @@ findings. What no test judges is how the editor shows the values.
   `hand/mixed_sample_types.tif` and `hand/complex_samples.tif` and reads each
   row and the type given apart from it.
 
+- **#2574, the mixed and complex wording kept to a GeoTIFF.** No sample in this
+  plan has a Zarr `data_type` spelled like a GeoTIFF's type.
+  `extension/src/test/suite/zarr-store.test.ts` writes such a store and reads
+  its list and toast, and `extension/src/test/unit/reasons.test.ts` the picker
+  note.
+
 - **#2507, a GeoTIFF image of thousands of samples per pixel listed
   quickly.** No committed sample has more than a few bands, and the change
   is speed on crafted files. `crates/fieldglass-geotiff/tests/stated_counts.rs`

@@ -3494,7 +3494,12 @@ export class FieldglassEditorProvider
     if (opts.lost !== undefined) setTitle(composeTabTitle("pick a variable", subject.source));
     // The handle the page's list and numbers were read from.
     let listedFrom = handle;
-    let slice: SlicePanelData = { variables, initial, ...(nothing ? {} : slicePairOf(handle, variables, initial)) };
+    let slice: SlicePanelData = {
+      variables,
+      initial,
+      format: handle.format(),
+      ...(nothing ? {} : slicePairOf(handle, variables, initial)),
+    };
     // Whether the page has a Vectors row (#1048): two variables or more to
     // pick a pair from. The "Not available" line names the arrows only then.
     const arrowsOffered = (): boolean => sliceVectorFields(slice).length >= 2;
@@ -3593,7 +3598,7 @@ export class FieldglassEditorProvider
         variables = next;
         initialVar = firstReadable;
         initial = defaultSliceSpec(firstReadable);
-        slice = { variables, initial, ...slicePairOf(current, variables, initial) };
+        slice = { variables, initial, format: current.format(), ...slicePairOf(current, variables, initial) };
         const grid = gridOf(current, initial);
         shown = { meta: sliceField(firstReadable, grid), grid };
         gate.rewrite(current);
@@ -3628,7 +3633,7 @@ export class FieldglassEditorProvider
       variables = next;
       initialVar = opened;
       initial = defaultSliceSpec(opened);
-      slice = { variables, initial, ...slicePairOf(current, variables, initial) };
+      slice = { variables, initial, format: current.format(), ...slicePairOf(current, variables, initial) };
       refusal = same
         ? null
         : name === ""
@@ -7442,7 +7447,8 @@ export function sliceInventory(
   try {
     format = handle.format();
   } catch {
-    // Left unsaid: the format changes only a 16-bit float's words.
+    // Left unsaid: a GeoTIFF's mixed or complex type is then quoted whole,
+    // and a Zarr store's 16-bit float quoted as any other type.
   }
   // A reason in plain words from the reader's code (#2389), with the
   // variable's own dimensions for a line of values; the reader's own words
@@ -7505,7 +7511,7 @@ export function sliceInventory(
           ? FALLBACK_REASON
           : coordinate && why.cause.code === "coordinate" ? "" : because(why.cause, dimList, !!why.reason),
       fullReason: why?.reason ?? null,
-      fullType: why ? typeInFull(why.cause) : null,
+      fullType: why ? typeInFull(why.cause, { format }) : null,
       issue: why?.trackingIssue ?? null,
       details,
       note: noteLine(meta?.attributesNotRead ?? null),
