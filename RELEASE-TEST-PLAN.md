@@ -2616,6 +2616,23 @@ test judges is how the labels look.
   (`crates/fieldglass/tests/verify_message_real_pairs.rs`) rewrite GFS
   record 107's §4 in memory and check wgrib2 and ECMWF lines against it.
 
+- **#2534, a vector pair's levels compared when a GRIB2 first surface has its
+  value coded missing beside a stated second.** No sample in this plan has
+  such a layer, and none of the 208 GRIB2 files in the repository and the
+  local sample set does. `a_first_surface_coded_missing_compares_a_stated_second`
+  (`crates/fieldglass/tests/vector_mismatch.rs`) rewrites a committed GFS
+  message's §4 in memory and checks the note.
+
+- **#2543, `verify_message` on a GRIB1 level coded missing.** An API check
+  with nothing on screen, and no sample has such a level.
+  `a_grib1_level_coded_missing_reads_as_the_reader_does` and
+  `an_unknown_first_value_leaves_the_second_surface_compared`
+  (`crates/fieldglass/tests/verify_message_real_pairs.rs`) rewrite a
+  committed GRIB1 message's level and GFS record 107's §4 in memory and
+  check sidecar lines against them. `layer_bound_missing_across_editions.rs`
+  pairs each edition's layer with its bottom unknown against the single level
+  at its top in both `verify_message` and `vector_mismatch`.
+
 - **#2500, a vector pair's levels compared when a second surface's value is
   coded missing.** No sample in this plan has a second surface with a type and
   a missing value. `a_second_surface_coded_missing_leaves_the_first_compared`
@@ -2988,6 +3005,14 @@ test judges is how the labels look.
   `crates/fieldglass-netcdf/tests/float_findings.rs` makes each object of
   `hdf5_float_offset_slots.h5` unreadable in turn, and group `g` of
   `hdf5_float_offset_attributes.h5`, and checks every finding that remains.
+- **#2491, a NetCDF-4 variable Fieldglass doesn't read counts toward its
+  unlimited dimension's length.** No manual check: what the editor lists is
+  what `Session` returns, and section 46 checks that the editor offers every
+  record.
+  `crates/fieldglass/tests/unlimited_left_out_variable.rs` opens
+  `netcdf4_unlimited_left_out_variable.nc` and
+  `netcdf4_unlimited_left_out_unread_list.nc` through `Session::open` and
+  the array seam, and checks every length against netCDF-C's.
 
 - **#2412, a NetCDF-4 variable whose dataspace disagrees with its dimensions
   is listed on its own extents, never dropped.** No sample has one; each case
@@ -3907,6 +3932,19 @@ test judges is how the labels look.
   `both_readers_ignore_what_v3_consolidated_metadata_lists_below_an_array`
   and `both_readers_place_a_finding_at_its_array`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`).
+- **#2511, a finding or reason about a v3 consolidated entry names the root's
+  `zarr.json`.** No writer makes a damaged entry. The picker's
+  `consolidated entry not read` and the row's sentence are pinned in
+  `extension/src/test/unit/reasons.test.ts`. The store is pinned by
+  `a_finding_about_a_v3_consolidated_entry_names_the_root_document` and
+  `an_unreadable_document_is_the_one_its_bytes_came_from`
+  (`crates/fieldglass-zarr/src/store.rs`) and, over the hand-built
+  `left_out_consolidated_v3.zarr.zip`, by
+  `a_store_of_only_consolidated_metadata_names_the_root_document`
+  (`crates/fieldglass-zarr/tests/zipped_stores.rs`) and the conformance
+  suite's `zarr/left_out_consolidated_v3/left_out` and `.../findings`
+  cases. The two readers' agreement is pinned by
+  `both_readers_place_a_finding_at_its_array`.
 
 ## Recording the outcome
 

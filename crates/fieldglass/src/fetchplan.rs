@@ -353,7 +353,28 @@ impl ParameterResolver for TableResolver {
 ///   layer from there to any bottom (`500-850 mb`) holds. wgrib2 writes that
 ///   bottom as its undefined value, `500-9.999e+18 mb`, which the grammar
 ///   keeps named. A soil layer is numbered by its bottom, so one with an
-///   unknown bottom matches no line that states a level number.
+///   unknown bottom matches no line that states a level number. A layer
+///   between two surfaces of one type whose first value is coded missing
+///   and whose second is stated has an unknown top (#2534): a layer to its
+///   bottom from any top (`700-850 mb`) holds, and a single level does not.
+///   A GRIB2 first surface whose value is coded missing with no second
+///   value stated has no level, so every line that
+///   states a number is refused, as it is for `pl 500` beside a first scale
+///   factor coded missing, where eccodes reads the scaled value as written.
+///   A GRIB1 level coded missing reads the same way (#2543): a layer with one
+///   bound coded missing (`fieldglass_grib1::level_coded_missing`, such as
+///   type 101 at 50 kPa to 0xFF) has that bound unknown and the other
+///   compared. Its level type declares a layer, so a single level is
+///   refused for it, where a GRIB2 layer's unknown bottom matches one.
+///   A level whose value is missing whole has none, so
+///   `65535 mb` for type 100 at 0xFFFF is refused. A build without the
+///   `grib1` feature has no Code Table 3 to say which layer bounds of 255
+///   are values. There a single value is missing at 0xFFFF alone, as above,
+///   but a GRIB1 layer with either bound 0xFF has no level to compare, as a
+///   level type this check does not model, so a line stating a level is
+///   refused for it. That refuses types 106, 110, 112 and 116 at 255, where
+///   255 is a value, and a 101 or 108 layer with one bound coded missing,
+///   which this build does not compare by its other bound.
 ///   A wgrib2 line's level is not compared with a template 4.44 message,
 ///   because wgrib2 reads the surface of 4.44's four-octet form from the
 ///   wrong octets.
@@ -491,7 +512,7 @@ pub fn verify_message(expect: &Expectation, info: &MessageInfo) -> Result<(), Mi
 
     if let Some(promised) = promised_level(expect, ecmwf)
         && (ecmwf || !wgrib2_misreads_4_44(&info.fingerprint))
-        && !level_holds(&promised, ecmwf, &info.fingerprint)
+        && !level_holds(&promised, ecmwf, info)
     {
         return Err(Mismatch::Field {
             field: "level",
@@ -2253,7 +2274,8 @@ fn promised_level(expect: &Expectation, ecmwf: bool) -> Option<LevelSpec> {
 }
 
 /// Whether the message is on the level `promised` names.
-fn level_holds(promised: &LevelSpec, ecmwf: bool, fingerprint: &MessageFingerprint) -> bool {
+fn level_holds(promised: &LevelSpec, ecmwf: bool, info: &MessageInfo) -> bool {
+    let fingerprint = &info.fingerprint;
     match &promised.surface {
         // Kept verbatim because the grammar did not understand it, so there is
         // no surface to compare. Comparing the text with the message's would
@@ -2266,7 +2288,7 @@ fn level_holds(promised: &LevelSpec, ecmwf: bool, fingerprint: &MessageFingerpri
         Surface::Surface if ecmwf => {
             !on_an_ecmwf_level_list(fingerprint) || eccodes_levtype_is_sfc(fingerprint)
         }
-        _ => message_level(fingerprint).is_some_and(|have| same_level(promised, &have)),
+        _ => message_level(info).is_some_and(|have| same_level(promised, &have)),
     }
 }
 
@@ -2305,11 +2327,17 @@ const PRINTED_PRECISION: f64 = 5e-6 + f32::EPSILON as f64;
 /// single level; here a stated single level must be a single level. A
 /// layer whose bottom is unknown ([`MessageLevel::bottom_unknown`]) is
 /// compared on its surface and first value alone: an unknown bottom refutes
-/// neither a single level nor a layer to any bottom.
+/// neither a single level nor a layer to any bottom. A layer whose top is
+/// unknown ([`MessageLevel::top_unknown`]) is compared on its surface and
+/// bottom alone, so a single level, which states no bottom, is refused. So
+/// is a single level against a GRIB1 layer type whose bottom is unknown
+/// ([`MessageLevel::layer_type`]).
 fn same_level(want: &LevelSpec, have: &MessageLevel) -> bool {
     let MessageLevel {
         level: have,
+        top_unknown,
         bottom_unknown,
+        layer_type,
     } = have;
     if want.surface != have.surface {
         return false;
@@ -2324,7 +2352,12 @@ fn same_level(want: &LevelSpec, have: &MessageLevel) -> bool {
         (Some(w), Some(h)) => w == h || (w - h).abs() <= PRINTED_PRECISION * w.abs().max(h.abs()),
         _ => false,
     };
-    close(want.value, have.value) && (*bottom_unknown || close(want.value2, have.value2))
+    let bottom_holds = if *bottom_unknown {
+        !*layer_type || want.value2.is_some()
+    } else {
+        close(want.value2, have.value2)
+    };
+    (*top_unknown || close(want.value, have.value)) && bottom_holds
 }
 
 /// Whether the message sits on a surface an ECMWF `.index` gives a `levtype`
@@ -2445,8 +2478,23 @@ struct MessageLevel {
     level: LevelSpec,
     /// Whether the level is a GRIB2 layer between two surfaces of one type
     /// whose second value is coded missing (#2539). `level.value2` is then
-    /// `None`, and is not the layer's bottom.
+    /// `None`, and is not the layer's bottom. For GRIB1, a layer whose bottom
+    /// `fieldglass_grib1::level_coded_missing` finds missing (#2543).
     bottom_unknown: bool,
+    /// Whether the level is a layer whose first value is coded missing and
+    /// whose second is stated: a GRIB2 layer between two surfaces of one type
+    /// (#2534), or a GRIB1 layer whose top is missing (#2543). `level.value`
+    /// is then `None`, and is not the layer's top.
+    top_unknown: bool,
+    /// Whether the level type itself declares a layer: GRIB1 Table 3's
+    /// layer types (101, 108 and the rest [`grib1_level`] reads as two
+    /// values). Such a layer with its bottom unknown is still no single
+    /// level, so a line naming one is refused, as `vector_mismatch` keeps the
+    /// GRIB1 level type (#2514). A GRIB2 layer's type is its surfaces', and
+    /// a second surface of the first's type with its value coded missing may
+    /// mean the producer wrote no bottom, so an unknown GRIB2 bottom matches
+    /// a single level (#2539), as `Second::Unknown` does in `vector_mismatch`.
+    layer_type: bool,
 }
 
 /// The message's level, in the units a sidecar writes. `None` when the
@@ -2459,9 +2507,17 @@ struct MessageLevel {
 /// the first surface still says where the field is. eccodes 2.34.1 reads
 /// the `level` and MARS `levelist` of such an isobaric layer from its first
 /// surface. A soil layer is numbered by its bottom, so there the number is
-/// unknown.
-fn message_level(fingerprint: &MessageFingerprint) -> Option<MessageLevel> {
-    match fingerprint {
+/// unknown. A first value coded missing beside a stated second leaves the
+/// layer's top unknown in the same way (#2534), as the GRIB1 layer with its
+/// top coded missing does (#2514, #2543).
+///
+/// A GRIB1 level `fieldglass_grib1::level_coded_missing` finds missing
+/// (#2543): a layer with one bound coded missing has that bound unknown, and
+/// any other level coded missing (0xFFFF for one value, both bounds of a
+/// layer) has no value, as a GRIB2 first surface whose value is coded missing
+/// has none.
+fn message_level(info: &MessageInfo) -> Option<MessageLevel> {
+    match &info.fingerprint {
         MessageFingerprint::Grib2 {
             first_surface: Some(first),
             second_surface,
@@ -2484,10 +2540,13 @@ fn message_level(fingerprint: &MessageFingerprint) -> Option<MessageLevel> {
                 level.value = read(second);
                 return Some(MessageLevel {
                     level,
+                    top_unknown: false,
                     bottom_unknown: false,
+                    layer_type: false,
                 });
             }
-            let mut bottom_unknown = false;
+            let top = read(first);
+            let (mut top_unknown, mut bottom_unknown) = (false, false);
             let value2 = match second_surface {
                 None => None,
                 Some(second) if second.surface_type == 255 => None,
@@ -2505,32 +2564,116 @@ fn message_level(fingerprint: &MessageFingerprint) -> Option<MessageLevel> {
                     None
                 }
                 // `read` gives `None` here only for a scale factor or scaled
-                // value coded missing.
+                // value coded missing. With both missing, the bottom is
+                // unknown and the top `None`, which no stated level matches.
                 Some(second) if second.surface_type == first.surface_type => {
                     let bottom = read(second);
                     bottom_unknown = bottom.is_none();
+                    top_unknown = top.is_none() && bottom.is_some();
                     bottom
                 }
                 Some(_) => return None,
             };
             let mut level = LevelSpec::named(surface);
-            level.value = read(first);
+            level.value = top;
             level.value2 = value2;
             Some(MessageLevel {
                 level,
+                top_unknown,
                 bottom_unknown,
+                layer_type: false,
             })
         }
         MessageFingerprint::Grib1 {
             level_type,
-            level_octets: [a, b],
+            level_octets,
+            local_centre,
             ..
-        } => grib1_level(*level_type, *a, *b).map(|level| MessageLevel {
-            level,
-            bottom_unknown: false,
-        }),
+        } => {
+            let [a, b] = *level_octets;
+            let mut level = grib1_level(*level_type, a, b)?;
+            let layer_type = level.value2.is_some();
+            let (top_unknown, bottom_unknown) =
+                grib1_unknown_ends(info, *level_type, *local_centre, *level_octets, &mut level)?;
+            Some(MessageLevel {
+                level,
+                top_unknown,
+                bottom_unknown,
+                layer_type,
+            })
+        }
         _ => None,
     }
+}
+
+/// Which ends of a GRIB1 level are unknown, `(top, bottom)`, as
+/// [`fieldglass_grib1::level_coded_missing`] says at the message's center,
+/// with `level`'s values coded missing taken out (#2543). A layer with one
+/// bound coded missing has that end unknown. Any other level coded missing
+/// (0xFFFF for one value, both bounds of a layer) has no value.
+///
+/// `Session::message` always sets the center's code; GRIB1's is one octet.
+/// No level type [`grib1_level`] reads has a local meaning at any center, so
+/// a center left out reads as WMO's. Always `Some` in this build.
+#[cfg(feature = "grib1")]
+fn grib1_unknown_ends(
+    info: &MessageInfo,
+    level_type: u8,
+    local_centre: Option<u8>,
+    octets: [u8; 2],
+    level: &mut LevelSpec,
+) -> Option<(bool, bool)> {
+    let centre = info
+        .originating_centre_code
+        .and_then(|code| u8::try_from(code).ok())
+        .or(local_centre)
+        .unwrap_or(0);
+    if !fieldglass_grib1::level_coded_missing(level_type, centre, octets) {
+        return Some((false, false));
+    }
+    // `level_coded_missing` holds two octets that are not both all ones only
+    // for a layer with that one bound missing.
+    Some(match octets {
+        [0xFF, b] if b != 0xFF => {
+            level.value = None;
+            (true, false)
+        }
+        [a, 0xFF] if a != 0xFF => {
+            level.value2 = None;
+            (false, true)
+        }
+        _ => {
+            (level.value, level.value2) = (None, None);
+            (false, false)
+        }
+    })
+}
+
+/// A build without the `grib1` feature has no Code Table 3 to say which
+/// layer bounds of 255 are values, so it gives no level to compare (`None`),
+/// as for a level type [`grib1_level`] does not read, where it cannot tell:
+/// a layer with either bound 0xFF. A single value is coded missing only at
+/// 0xFFFF, as `level_coded_missing` says of every single-value type
+/// `grib1_level` reads, so that alone has no level. A type whose value the
+/// octets do not state (a surface, or the 0 °C isotherm, type 4, which is 0
+/// whatever they hold) has nothing missing. Every other level has both ends
+/// known.
+#[cfg(not(feature = "grib1"))]
+fn grib1_unknown_ends(
+    _: &MessageInfo,
+    level_type: u8,
+    _: Option<u8>,
+    octets: [u8; 2],
+    level: &mut LevelSpec,
+) -> Option<(bool, bool)> {
+    let unreadable = match level_type {
+        // `grib1_level` states the isotherm's 0 without reading the octets.
+        4 => false,
+        _ if level.value2.is_some() => octets.contains(&0xFF),
+        _ if level.value.is_some() => octets == [0xFF, 0xFF],
+        _ => false,
+    };
+    (!unreadable).then_some((false, false))
 }
 
 /// A GRIB1 level (Table 3, PDS octets 10–12) in a sidecar's units.
@@ -3239,6 +3382,58 @@ mod tests {
             Some(LevelSpec::between(Surface::PressureAboveGround, 30.0, 0.0))
         );
         assert_eq!(grib1_level(117, 0, 2), None);
+    }
+
+    /// A GRIB1 message at `level_type` with PDS octets 11-12 `octets`, as
+    /// a host passes it back to `verify_message`.
+    fn grib1_on(level_type: u8, octets: [u8; 2]) -> MessageInfo {
+        let mut info = info("TMP", TWO_METRES);
+        info.originating_centre_code = Some(7);
+        info.fingerprint = crate::api::MessageFingerprint::Grib1 {
+            table_version: 2,
+            parameter: 11,
+            local_centre: None,
+            level_type,
+            level_octets: octets,
+            reference_time: "2026-09-04T00:00:00Z".into(),
+            time_unit: 1,
+            p1: 0,
+            p2: 0,
+            time_range: 0,
+            extension_octets: None,
+            grid_type: Some(0),
+            grid_number: None,
+            dimensions: None,
+        };
+        info
+    }
+
+    /// A GRIB1 level coded missing, in this build and in one without the
+    /// `grib1` feature (#2543). With Code Table 3 the missing value is
+    /// unknown or no value. Without it a single value is missing at 0xFFFF
+    /// alone, as with it, and a layer with a bound of 0xFF has no level to
+    /// compare, so a line stating one is refused, as for a level type the
+    /// check does not read: never compared as the number the octets spell,
+    /// and refused even where 255 is a value (116 at 255 to 0 hPa above the
+    /// ground). A single value with one 0xFF octet (511 hPa), a level with
+    /// no 0xFF octet, a surface that takes no value and the 0 °C isotherm
+    /// read as before in both.
+    #[test]
+    fn a_grib1_level_coded_missing_in_either_build() {
+        let holds = |text: &str, kind, octets| {
+            verify_message(&level(text), &grib1_on(kind, octets)).is_ok()
+        };
+        assert!(!holds("65535 mb", 100, [0xFF, 0xFF]));
+        assert!(!holds("2550-2550 mb", 101, [0xFF, 0xFF]));
+        assert!(holds("500 mb", 100, [0x01, 0xF4]));
+        assert!(holds("500-850 mb", 101, [50, 85]));
+        assert!(holds("surface", 1, [0xFF, 0xFF]));
+        assert!(holds("511 mb", 100, [0x01, 0xFF]));
+        assert!(holds("255 m above ground", 105, [0x00, 0xFF]));
+        assert!(holds("0C isotherm", 4, [0xFF, 0xFF]));
+        let with_table = cfg!(feature = "grib1");
+        assert_eq!(holds("500-850 mb", 101, [50, 0xFF]), with_table);
+        assert_eq!(holds("255-0 mb above ground", 116, [0xFF, 0]), with_table);
     }
 
     /// Temperature at 2 m on product template `template`, with its unread

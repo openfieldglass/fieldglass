@@ -2401,18 +2401,19 @@ export type LeftOutCause =
   /**
    * The array's metadata document, named, does not parse (#2389): a
    * Zarr array's `zarr.json` or `.zarray`, or the consolidated metadata
-   * it was read from (#2469). `unreadable_metadata` is the same for a
-   * container that names no document.
+   * it was read from (#2469, #2511). `unreadable_metadata` is the same
+   * for a container that names no document.
    */
   | {
     code: "unreadable_document";
     /**
-     * The file name, as the container spells it, of the document the
-     * array's metadata was read from: `"zarr.json"`, `".zarray"`, or
-     * `".zmetadata"` for a v2 array read from the store's
-     * consolidated metadata. A v3 array read from its root's
-     * `consolidated_metadata` names the root's `"zarr.json"`, which
-     * holds it.
+     * The document the array's metadata was read from, as the
+     * container spells it: the file name `"zarr.json"` or
+     * `".zarray"`, or `".zmetadata"` for a v2 array read from the
+     * store's consolidated metadata, or `"consolidated_metadata"` for
+     * a v3 array read from the `consolidated_metadata` of its root's
+     * `zarr.json`, the member that holds it. More may come; a host
+     * shows one it does not know as it is.
      */
     document: string;
   }
@@ -6526,7 +6527,15 @@ export interface VectorMismatch {
    * message states no level to compare: a GRIB2 first surface or a
    * GRIB1 level type coded missing, or a value coded missing on a
    * GRIB2 first surface, or a GRIB1 level, that takes one, where a
-   * GRIB1 layer's value is coded missing when both its bounds are. A
+   * GRIB2 first surface's value counts as coded missing only when its
+   * second surface is absent, coded missing (255) or has its value
+   * coded missing too, and a GRIB1 layer's value
+   * is coded missing when both its bounds are. A GRIB2 first surface
+   * whose value is coded missing beside a second surface that states
+   * one, or names a place, leaves the layer's top unknown: the first
+   * surface's type and the second surface are still compared, and the
+   * label names the missing end, `850 hPa bottom, top missing`
+   * (#2534). A
    * GRIB2 second surface whose value is coded
    * missing leaves the layer's bottom unknown, not the level: the
    * first surfaces and the second's type are still compared, its value
