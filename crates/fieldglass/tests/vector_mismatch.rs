@@ -429,6 +429,41 @@ fn a_second_surface_coded_missing_leaves_the_first_compared() {
         (pair(P500, "500 hPa to 1000 hPa"), None),
         "a level and a layer"
     );
+
+    // The unknown bottom's type is still compared: a layer down to an
+    // isobaric surface is not one down to a height, whatever either value.
+    let s = Session::open(
+        [
+            gfs_at((100, 0, 50_000), both_missing),
+            gfs_at((100, 0, 50_000), (103, 0, 10)),
+            gfs_at((100, 0, 50_000), (103, 0xFF, u32::MAX)),
+        ]
+        .concat(),
+    )
+    .expect("opens");
+    assert_eq!(
+        mismatch(&s, 0, 1),
+        (pair(P500, "500 hPa to 10 m above ground"), None),
+        "an unknown bottom and a known one of another type"
+    );
+    assert_eq!(
+        mismatch(&s, 1, 0),
+        (pair("500 hPa to 10 m above ground", P500), None),
+        "the other way round"
+    );
+    // Both bottoms unknown: the labels would read alike, so each names its
+    // bottom's type.
+    let two_unknown = pair(
+        "500 hPa to isobaric surface, value missing",
+        "500 hPa to specified height above ground, value missing",
+    );
+    assert_eq!(
+        mismatch(&s, 0, 2),
+        (two_unknown, None),
+        "two unknown bottoms"
+    );
+    // An unknown bottom of a height against a known height: one level.
+    assert_eq!(mismatch(&s, 2, 1), (None, None), "one type, one unknown");
 }
 
 /// A surface that names a place (Code Table 4.5's 1, the ground) is the same
