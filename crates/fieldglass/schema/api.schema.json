@@ -502,7 +502,7 @@
       ]
     },
     "CoordinatesWithGaps": {
-      "description": "An axis's coordinates where some are missing (#2535): see\n[`AxisValues::coordinates_with_gaps`].\n\nThe three lists are each one entry per index, in index order, as long\nas [`AxisValues::length`].",
+      "description": "An axis's coordinates where some are missing (#2535): see\n[`AxisValues::coordinates_with_gaps`] and\n[`Line::coordinates_with_gaps`].\n\nThe three lists are each one entry per index, in index order, as long\nas the axis: [`AxisValues::length`], or the line's points.",
       "properties": {
         "calendar": {
           "description": "The coordinate array's `calendar`, read as\n[`AxisValues::calendar`] reads it for an axis with every\ncoordinate.",
@@ -559,6 +559,17 @@
             "type": "number"
           },
           "type": "array"
+        },
+        "vertical": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Vertical"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the axis is vertical, and which way its values increase,\nread as [`AxisValues::vertical`] reads it for an axis with every\ncoordinate (#2559). A host shows a pressure in pascals in the\nunit it shows the same axis in with every coordinate."
         }
       },
       "required": [
@@ -566,6 +577,7 @@
         "mask",
         "units",
         "calendar",
+        "vertical",
         "notDated",
         "calendarNotDated",
         "dates"
@@ -2522,6 +2534,17 @@
             "null"
           ]
         },
+        "coordinatesWithGaps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CoordinatesWithGaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The axis's coordinates when it has some of them and gaps where\nthe rest are missing, read as\n[`AxisValues::coordinates_with_gaps`] reads them, or `None`\n(#2559).\n\nSet only when the axis has a coordinate array that reads, and at\nleast one of its values is present and at least one is missing.\nSo at most one of [`Self::coordinates`] and this is set. A line\nthis is set on gets `None` in the other `coordinate_` fields, as\nbefore. `None` for a zonal mean."
+        },
         "dimension": {
           "description": "The axis the line runs along, named as the array names it.",
           "type": "string"
@@ -2572,7 +2595,8 @@
         "coordinateVertical",
         "coordinateNotDated",
         "coordinateCalendarNotDated",
-        "coordinateDates"
+        "coordinateDates",
+        "coordinatesWithGaps"
       ],
       "type": "object"
     },

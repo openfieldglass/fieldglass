@@ -615,10 +615,11 @@ export type CoordinateAxis =
 
 /**
  * An axis's coordinates where some are missing (#2535): see
- * `AxisValues::coordinates_with_gaps`.
+ * `AxisValues::coordinates_with_gaps` and
+ * `Line::coordinates_with_gaps`.
  *
  * The three lists are each one entry per index, in index order, as long
- * as `AxisValues::length`.
+ * as the axis: `AxisValues::length`, or the line's points.
  */
 export interface CoordinatesWithGaps {
   /**
@@ -643,6 +644,13 @@ export interface CoordinatesWithGaps {
    * coordinate.
    */
   calendar: string | null;
+  /**
+   * Whether the axis is vertical, and which way its values increase,
+   * read as `AxisValues::vertical` reads it for an axis with every
+   * coordinate (#2559). A host shows a pressure in pascals in the
+   * unit it shows the same axis in with every coordinate.
+   */
+  vertical: Vertical | null;
   /**
    * Why the times along this axis are not shown as dates, as
    * `AxisValues::not_dated` says it for an axis with every
@@ -2619,6 +2627,19 @@ export interface Line {
    * they are dates (#1033).
    */
   coordinateDates: string[] | null;
+  /**
+   * The axis's coordinates when it has some of them and gaps where
+   * the rest are missing, read as
+   * `AxisValues::coordinates_with_gaps` reads them, or `None`
+   * (#2559).
+   *
+   * Set only when the axis has a coordinate array that reads, and at
+   * least one of its values is present and at least one is missing.
+   * So at most one of `coordinates` and this is set. A line
+   * this is set on gets `None` in the other `coordinate_` fields, as
+   * before. `None` for a zonal mean.
+   */
+  coordinatesWithGaps: CoordinatesWithGaps | null;
 }
 
 /**

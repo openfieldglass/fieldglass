@@ -4857,6 +4857,12 @@ pub struct LineResult {
     /// own `Vertical`.
     #[napi(ts_type = "Vertical")]
     pub coordinate_vertical: Option<serde_json::Value>,
+    /// The axis's coordinates when it has some of them and gaps where the
+    /// rest are missing, `null` otherwise (#2559). The API's
+    /// `Line.coordinates_with_gaps`, as `AxisValues.coordinatesWithGaps`
+    /// gives it: at most one of `coordinates` and this is set.
+    #[napi(ts_type = "CoordinatesWithGaps")]
+    pub coordinates_with_gaps: Option<serde_json::Value>,
 }
 
 impl From<fieldglass::Line> for LineResult {
@@ -4882,6 +4888,9 @@ impl From<fieldglass::Line> for LineResult {
             coordinate_dates: line.coordinate_dates,
             coordinate_vertical: line
                 .coordinate_vertical
+                .and_then(|v| serde_json::to_value(v).ok()),
+            coordinates_with_gaps: line
+                .coordinates_with_gaps
                 .and_then(|v| serde_json::to_value(v).ok()),
         }
     }

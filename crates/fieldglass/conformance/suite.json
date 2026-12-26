@@ -32391,6 +32391,7 @@
           86.0,
           88.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "lat",
         "dtype": "f32",
         "len": 89,
@@ -32774,6 +32775,7 @@
           86.0,
           88.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "lat",
         "dtype": "f32",
         "len": 89,
@@ -32939,6 +32941,7 @@
         "coordinates": [
           0.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "time",
         "dtype": "f32",
         "len": 1,
@@ -33018,6 +33021,7 @@
         "coordinates": [
           0.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "lev",
         "dtype": "f32",
         "len": 1,
@@ -33595,6 +33599,7 @@
           65.625,
           65.875
         ],
+        "coordinatesWithGaps": null,
         "dimension": "lat",
         "dtype": "f64",
         "len": 32,
@@ -33864,6 +33869,7 @@
           65.625,
           65.875
         ],
+        "coordinatesWithGaps": null,
         "dimension": "lat",
         "dtype": "f64",
         "len": 32,
@@ -33972,6 +33978,7 @@
         "coordinates": [
           17167.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "time",
         "dtype": "f64",
         "len": 1,
@@ -34051,6 +34058,7 @@
         "coordinates": [
           0.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "zlev",
         "dtype": "f64",
         "len": 1,
@@ -34801,6 +34809,7 @@
         "coordinateUnits": null,
         "coordinateVertical": null,
         "coordinates": null,
+        "coordinatesWithGaps": null,
         "dimension": "x",
         "dtype": "f32",
         "len": 64,
@@ -35509,6 +35518,7 @@
         "coordinateUnits": null,
         "coordinateVertical": null,
         "coordinates": null,
+        "coordinatesWithGaps": null,
         "dimension": "x",
         "dtype": "f32",
         "len": 64,
@@ -36899,7 +36909,8 @@
             0.0,
             0.0,
             0.0
-          ]
+          ],
+          "vertical": null
         },
         "dates": null,
         "dimension": "time",
@@ -36907,6 +36918,108 @@
         "notDated": null,
         "units": null,
         "vertical": null
+      }
+    },
+    {
+      "id": "unlimited_gaps/decode_line/time",
+      "fixture": "fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_longer_variable.nc",
+      "op": "decodeLine",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": "auto",
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": 1,
+        "yDim": null,
+        "xDim": null,
+        "selection": {
+          "x": {
+            "index": 0
+          },
+          "y": {
+            "index": 0
+          }
+        },
+        "alongDim": 0,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "coordinateCalendar": null,
+        "coordinateCalendarNotDated": null,
+        "coordinateDates": null,
+        "coordinateNotDated": null,
+        "coordinateUnits": null,
+        "coordinateVertical": null,
+        "coordinates": null,
+        "coordinatesWithGaps": {
+          "calendar": null,
+          "calendarNotDated": null,
+          "dates": [
+            "2000-01-01T00:00:00",
+            "2000-01-01T06:00:00",
+            "",
+            "",
+            ""
+          ],
+          "mask": [
+            1,
+            1,
+            0,
+            0,
+            0
+          ],
+          "notDated": null,
+          "units": "hours since 2000-01-01 00:00:00",
+          "values": [
+            0.0,
+            6.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "vertical": null
+        },
+        "dimension": "time",
+        "dtype": "f32",
+        "len": 5,
+        "maskLen": 5,
+        "maskOnes": 5,
+        "points": [
+          100.0,
+          106.0,
+          112.0,
+          118.0,
+          124.0
+        ],
+        "stats": {
+          "max": 124.0,
+          "min": 100.0,
+          "validCount": 5
+        },
+        "units": null,
+        "variable": "b"
       }
     },
     {
@@ -37029,6 +37142,7 @@
           85000.0,
           50000.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "plev",
         "dtype": "f32",
         "len": 3,
@@ -60144,6 +60258,7 @@
           0.0,
           6.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "step",
         "dtype": "f32",
         "len": 2,
@@ -60218,6 +60333,7 @@
           0.0,
           365.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "time",
         "dtype": "f32",
         "len": 2,
@@ -60438,6 +60554,7 @@
           0.0,
           360.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "time",
         "dtype": "f32",
         "len": 2,
@@ -60512,6 +60629,7 @@
           0.0,
           360.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "time2",
         "dtype": "f32",
         "len": 2,
@@ -60586,6 +60704,7 @@
           0.0,
           360.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "time3",
         "dtype": "f32",
         "len": 2,
@@ -61795,6 +61914,7 @@
         "coordinates": [
           0.0
         ],
+        "coordinatesWithGaps": null,
         "dimension": "time",
         "dtype": "f32",
         "len": 1,

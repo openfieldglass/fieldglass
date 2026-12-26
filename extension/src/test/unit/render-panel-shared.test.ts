@@ -279,6 +279,7 @@ suite("An axis with gaps in its coordinates (#2535)", () => {
     mask: values.map((v) => (v === null ? 0 : 1)),
     units,
     calendar: null,
+    vertical: null,
     notDated: null,
     calendarNotDated: null,
     dates: null,
