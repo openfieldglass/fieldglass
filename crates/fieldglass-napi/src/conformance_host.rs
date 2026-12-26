@@ -25,7 +25,7 @@
 //! | `undrawable` | `undrawable()` | every array no map is drawn from, with its reason and `cause` (#1073) |
 //! | `decode_slice` | `decodeSlice({ variable, yDim, xDim, selection }, { dtype })` | as `decode` |
 //! | `decode_line` | `decodeLine({ variable, alongDim, selection }, { dtype })` | the line's values, mask, labels, coordinates, their calendar, dates and vertical orientation, and stats; every key but `dtype` |
-//! | `axis_values` | `axisValues(variable, dim)` | the whole `AxisValues`, key for key: coordinates, `units`, `calendar`, `dates` and `vertical` (#1575, #1033) |
+//! | `axis_values` | `axisValues(variable, dim)` | the whole `AxisValues`, key for key: coordinates, `units`, `calendar`, `dates`, `vertical` and `coordinatesWithGaps` (#1575, #1033, #2535) |
 //! | `message_listing` | `messageListing(i)` | the whole `MessageListing`, key for key, with no projection (#811) |
 //! | `vector_mismatch` | `vectorMismatch(u, v)` | the whole `VectorMismatch`, key for key, with no projection (#1140) |
 //! | `find_messages` | `findMessages(filter)` | the indices it keeps, in order (#1071) |
@@ -1086,7 +1086,7 @@ fn this_host_agrees_with_the_conformance_suite() {
     // its exact count, so a case that stops reaching this host is noticed by
     // op as well as in the total below.
     for (op, want) in [
-        ("AxisValues", 21),
+        ("AxisValues", 22),
         ("MessageListing", 24),
         ("VectorMismatch", 41),
         ("FindMessages", 29),

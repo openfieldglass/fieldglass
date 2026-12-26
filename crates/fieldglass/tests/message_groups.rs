@@ -2174,6 +2174,73 @@ fn a_grib1_level_coded_missing_reads_as_missing_everywhere() {
     assert_eq!(info.display_level.as_deref(), Some("2540 – 2540"));
 }
 
+/// A GRIB1 layer of type 141 (mixed precision) with both octets 0xFF is
+/// missing whole, though its bottom octet alone would be 1100 − 255 =
+/// 845 hPa (#2569). Octets 11 and 12 are one field, and all ones across it
+/// codes the level missing, as for every layer type (ADR 0024). Type 121
+/// is the control: its bottom octet is the same quantity, so 0xFF there is
+/// also 845 hPa, and it reads missing whole too. eccodes 2.34.1 reads both
+/// as `MISSING MISSING MISSING` (`grib_set -s
+/// indicatorOfTypeOfLevel=141,topLevel=255,bottomLevel=255`, then `grib_get
+/// -p level,topLevel,bottomLevel`). So the message panel shows the level
+/// type with no 845, the message is a group of its own, and `vector_mismatch`
+/// compares nothing. For 141 that includes a layer whose top is missing and
+/// whose bottom is 1000 hPa, which a bottom read as 845 hPa would differ from.
+#[test]
+fn a_grib1_mixed_precision_layer_of_all_ones_is_missing_whole() {
+    const ECMWF: u64 = 98;
+    for (kind, shown) in [
+        (
+            141,
+            "(hPa) Layer between two isobaric surfaces (mixed precision)",
+        ),
+        (
+            121,
+            "(hPa) Layer between two isobaric surfaces (high precision)",
+        ),
+    ] {
+        let missing = grib1_level(GRIB1_BASE, ECMWF, kind, 0xFFFF);
+        // A whole layer, 500 (or 1050) to 1000 hPa.
+        let real = grib1_level(GRIB1_BASE, ECMWF, kind, (50 << 8) | 100);
+        // Top missing (0xFF is a 141 top of 2550 hPa), bottom 1000 hPa.
+        // Type 121 reads 0xFF as a top of 845 hPa, a whole layer.
+        let half = grib1_level(GRIB1_BASE, ECMWF, kind, (0xFF << 8) | 100);
+        let session = Session::open(file(&[real.clone(), missing.clone(), half.clone()]))
+            .expect("the file opens");
+
+        // The message panel: the level type, no number.
+        let info = session.message(1).expect("message 1");
+        assert_eq!(info.level, info.level_type, "{kind}");
+        assert_eq!(info.display_level.as_deref(), Some(shown), "{kind}");
+        assert_eq!(info.display_level, info.display_level_type, "{kind}");
+        assert!(
+            !info.display_level.unwrap_or_default().contains("845"),
+            "{kind}"
+        );
+
+        // The groups: its own group, coded missing, with no number.
+        let groups = grouped(file(&[real, missing]));
+        assert_partition(&groups, 2);
+        assert_eq!(members(&groups), [vec![0], vec![1]], "{kind}");
+        let group = &groups[1];
+        let reason = group.not_grouped.as_deref().expect("not grouped");
+        assert!(
+            reason.contains("level is coded missing"),
+            "{kind}: {reason}"
+        );
+        assert_eq!(labels(group, GroupDimensionKind::Level), [shown], "{kind}");
+        assert_eq!(numbers(group, GroupDimensionKind::Level), [None], "{kind}");
+
+        // `vector_mismatch`: nothing to compare, either way round.
+        for other in [0, 2] {
+            for (u, v) in [(1, other), (other, 1)] {
+                let note = session.vector_mismatch(u, v).expect("answers");
+                assert_eq!(note.level, None, "{kind} {u} {v}");
+            }
+        }
+    }
+}
+
 /// GRIB1 pressure layers run from the highest pressure, as GRIB2's do and
 /// as `GroupDimension.values` says of a pressure level (#2364): a layer
 /// between two isobaric levels (101, in kPa), between two isobaric surfaces
