@@ -15,7 +15,8 @@
 //! prefix, whose flags and chunk-0 size frame the chunk read after it; and a
 //! filtered fractal heap header, whose filter length sizes a second read of
 //! the header. A version-0 or -1 superblock has no checksum, but the probe
-//! checks its group B-tree K values are not zero, and the walkers use them.
+//! checks its group B-tree K values are not zero, and the walkers use them,
+//! and the root group's address the walk starts from is read with them.
 
 #![cfg(feature = "netcdf")]
 
@@ -332,6 +333,50 @@ fn a_group_leaf_k_is_the_one_the_probe_checked() {
 #[test]
 fn a_group_internal_k_is_the_one_the_probe_checked() {
     group_k_rewritten(18);
+}
+
+/// A version-0 or -1 superblock at 8-byte sizes with its root group's
+/// object header address made undefined after each read that holds the
+/// superblock from its signature through that address (#2552).
+///
+/// Stored in the file, an undefined root is "HDF5 superblock has no
+/// root-group address". Served only to a later read, it must not be seen:
+/// the root the walk starts from is the one in the probe's read, with the K
+/// values it checked. Before, no read held both: the probe read 48 bytes and
+/// the root was read on its own.
+fn root_rewritten(name: &str, version: u8) {
+    let bytes = fixture(name);
+    assert!(bytes.starts_with(SIGNATURE), "{name}: no userblock");
+    assert_eq!(bytes[8], version, "{name}: superblock version");
+    assert_eq!((bytes[13], bytes[14]), (8, 8), "{name}: 8-byte sizes");
+    // 24 fixed bytes (28 in version 1), four addresses and the root entry's
+    // link-name offset.
+    let at = if version == 1 { 28 } else { 24 } + 4 * 8 + 8;
+    let Err(err) = Session::open({
+        let mut damaged = bytes.to_vec();
+        damaged[at..at + 8].fill(0xFF);
+        damaged
+    }) else {
+        panic!("{name}: an undefined root is refused");
+    };
+    assert!(
+        err.message().contains("has no root-group address"),
+        "{name}: {}",
+        err.message()
+    );
+    held_to_the_first_read(name, &bytes, 0..at + 8, at, vec![0xFF; 8]);
+}
+
+/// A version-0 superblock, whose root address is at bytes 64 to 72.
+#[test]
+fn a_version_0_root_is_the_one_the_probe_read() {
+    root_rewritten("hdf5_no_userblock_earliest.h5", 0);
+}
+
+/// A version-1 superblock, whose root address is at bytes 68 to 76.
+#[test]
+fn a_version_1_root_is_the_one_the_probe_read() {
+    root_rewritten("hdf5_btree_k_sb1.h5", 1);
 }
 
 /// A version-2 superblock with an extension that holds the file's shared

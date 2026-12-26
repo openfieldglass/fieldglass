@@ -15,6 +15,7 @@ use super::values;
 use fieldglass_core::FieldglassError;
 use fieldglass_core::array::LeftOutCause;
 use fieldglass_core::bytes::ByteSource;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 const MSG_DATASPACE: u16 = 0x0001;
@@ -184,6 +185,62 @@ pub(crate) fn dataspace_of<S: ByteSource + ?Sized>(
     dataspace::decode(&body, probe.length_size)
 }
 
+/// The dataspace of the dataset at `object_header_address`, which
+/// [`describe`] declined for its datatype, when netCDF-C reads a dataset of
+/// that datatype as a variable ([`datatype::netcdf_c_reads`]), or `None`
+/// when it does not: such a dataset is on no dimension of netCDF-C's
+/// (#2491). Both messages are read from one walk of the header, through
+/// `shared` (#2290), and nothing of the dataset's data is read. `committed`
+/// holds the file's committed datatypes ([`committed_type`]).
+pub(crate) fn declined_dataspace<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    shared: &mut SharedReads,
+    committed: &HashSet<Vec<u8>>,
+) -> Result<Option<Dataspace>, FieldglassError> {
+    let header = probe.header(source, object_header_address)?;
+    let mut body = |msg_type: u16, label: &str| {
+        shared::find(source, probe, &header, msg_type, shared).unwrap_or_else(|| {
+            Err(FieldglassError::Parse(format!(
+                "dataset has no {label} message"
+            )))
+        })
+    };
+    if !datatype::netcdf_c_reads(&body(MSG_DATATYPE, "datatype")?, committed) {
+        return Ok(None);
+    }
+    dataspace::decode(&body(MSG_DATASPACE, "dataspace")?, probe.length_size).map(Some)
+}
+
+/// The datatype message of the committed datatype at `object_header_address`,
+/// cut to its own length, for the set [`declined_dataspace`] takes, or `None`
+/// when netCDF-C reads no type of it ([`datatype::committed_type`]) or its
+/// header does not read. A source that fails a read is an error.
+pub(crate) fn committed_type<S: ByteSource + ?Sized>(
+    source: &S,
+    object_header_address: u64,
+    probe: &Hdf5Probe,
+    shared: &mut SharedReads,
+) -> Result<Option<Vec<u8>>, FieldglassError> {
+    let kept = |e: FieldglassError| {
+        if e.is_source_failure() {
+            Err(e)
+        } else {
+            Ok(None)
+        }
+    };
+    let header = match probe.header(source, object_header_address) {
+        Ok(header) => header,
+        Err(e) => return kept(e),
+    };
+    match shared::find(source, probe, &header, MSG_DATATYPE, shared) {
+        Some(Ok(body)) => Ok(datatype::committed_type(&body)),
+        Some(Err(e)) => kept(e),
+        None => Ok(None),
+    }
+}
+
 /// The dataset's storage, read from its header alone (#2059): its dataspace,
 /// its data layout, and its filter pipeline, empty when it has none.
 ///
@@ -232,24 +289,38 @@ pub(crate) fn storage<S: ByteSource + ?Sized>(
 /// own refusal must be the one `describe` returned for its code to apply.
 /// Asked only of a dataset already declined, so the header is read again
 /// here rather than every describe carrying the datatype's bytes out.
+///
+/// The source failing that read is the `Err` (#2491), so a read that fails
+/// fails the listing, as it fails `describe`, rather than leaving the
+/// dataset out with no code ([`FieldglassError::is_source_failure`]). Anything else the read
+/// meets is `Ok(None)`.
 pub(crate) fn unsupported_cause<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
     refused: &FieldglassError,
-) -> Option<LeftOutCause> {
-    let header = probe.header(source, object_header_address).ok()?;
-    let body = shared::find(
+) -> Result<Option<LeftOutCause>, FieldglassError> {
+    let header = match probe.header(source, object_header_address) {
+        Ok(header) => header,
+        Err(e) if e.is_source_failure() => return Err(e),
+        Err(_) => return Ok(None),
+    };
+    let body = match shared::find(
         source,
         probe,
         &header,
         MSG_DATATYPE,
         &mut SharedReads::default(),
-    )?
-    .ok()?;
-    let declined = datatype::decode(&body).err()?;
+    ) {
+        Some(Ok(body)) => body,
+        Some(Err(e)) if e.is_source_failure() => return Err(e),
+        Some(Err(_)) | None => return Ok(None),
+    };
+    let Err(declined) = datatype::decode(&body) else {
+        return Ok(None);
+    };
     if declined.to_string() != refused.to_string() {
-        return None;
+        return Ok(None);
     }
-    datatype::unsupported_cause(&body)
+    Ok(datatype::unsupported_cause(&body))
 }

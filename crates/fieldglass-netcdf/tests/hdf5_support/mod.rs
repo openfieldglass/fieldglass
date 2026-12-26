@@ -110,3 +110,78 @@ pub(crate) fn decode_each<S: ByteSource>(
         }
     }
 }
+
+/// The Jenkins lookup3 hash HDF5 checksums metadata with
+/// (`H5_checksum_lookup3`, initial value 0).
+pub(crate) fn lookup3(data: &[u8]) -> u32 {
+    let mut a = 0xdead_beef_u32.wrapping_add(data.len() as u32);
+    let (mut b, mut c) = (a, a);
+    let word = |s: &[u8]| {
+        let mut w = [0u8; 4];
+        w[..s.len()].copy_from_slice(s);
+        u32::from_le_bytes(w)
+    };
+    let mut k = data;
+    while k.len() > 12 {
+        a = a.wrapping_add(word(&k[0..4]));
+        b = b.wrapping_add(word(&k[4..8]));
+        c = c.wrapping_add(word(&k[8..12]));
+        a = a.wrapping_sub(c) ^ c.rotate_left(4);
+        c = c.wrapping_add(b);
+        b = b.wrapping_sub(a) ^ a.rotate_left(6);
+        a = a.wrapping_add(c);
+        c = c.wrapping_sub(b) ^ b.rotate_left(8);
+        b = b.wrapping_add(a);
+        a = a.wrapping_sub(c) ^ c.rotate_left(16);
+        c = c.wrapping_add(b);
+        b = b.wrapping_sub(a) ^ a.rotate_left(19);
+        a = a.wrapping_add(c);
+        c = c.wrapping_sub(b) ^ b.rotate_left(4);
+        b = b.wrapping_add(a);
+        k = &k[12..];
+    }
+    if k.is_empty() {
+        return c;
+    }
+    a = a.wrapping_add(word(&k[..k.len().min(4)]));
+    b = b.wrapping_add(k.get(4..).map_or(0, |s| word(&s[..s.len().min(4)])));
+    c = c.wrapping_add(k.get(8..).map_or(0, word));
+    c ^= b;
+    c = c.wrapping_sub(b.rotate_left(14));
+    a ^= c;
+    a = a.wrapping_sub(c.rotate_left(11));
+    b ^= a;
+    b = b.wrapping_sub(a.rotate_left(25));
+    c ^= b;
+    c = c.wrapping_sub(b.rotate_left(16));
+    a ^= c;
+    a = a.wrapping_sub(c.rotate_left(4));
+    b ^= a;
+    b = b.wrapping_sub(a.rotate_left(14));
+    c ^= b;
+    c = c.wrapping_sub(b.rotate_left(24));
+    c
+}
+
+/// Where the checksum of the block at `start` sits: the first end, within
+/// `limit` bytes, whose stored lookup3 matches everything from `start` to it.
+pub(crate) fn checksum_end(file: &[u8], start: usize, limit: usize) -> Option<usize> {
+    (start + 4..(start + limit).min(file.len().saturating_sub(4))).find(|&end| {
+        lookup3(&file[start..end]) == u32::from_le_bytes(file[end..end + 4].try_into().unwrap())
+    })
+}
+
+/// Write `now` at `at`, inside the block at `start`, and re-checksum the
+/// block, as a writer would: for a test whose damage is a field the checksum
+/// vouches for, not the checksum (#2518).
+pub(crate) fn patch_resealed(file: &mut [u8], start: usize, at: usize, now: &[u8]) {
+    let end = checksum_end(file, start, 1 << 16)
+        .unwrap_or_else(|| panic!("no checksum found for the block at {start}"));
+    assert!(
+        at + now.len() <= end,
+        "the patch is in the block at {start}"
+    );
+    file[at..at + now.len()].copy_from_slice(now);
+    let sum = lookup3(&file[start..end]);
+    file[end..end + 4].copy_from_slice(&sum.to_le_bytes());
+}

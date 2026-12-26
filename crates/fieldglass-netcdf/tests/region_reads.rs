@@ -135,6 +135,18 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_conflicting_chunk_records_swapped.h5"),
     ),
     (
+        "hdf5_damaged_btree_v2_nodes.h5",
+        include_bytes!("fixtures/hdf5_damaged_btree_v2_nodes.h5"),
+    ),
+    (
+        "hdf5_damaged_chunk_arrays.h5",
+        include_bytes!("fixtures/hdf5_damaged_chunk_arrays.h5"),
+    ),
+    (
+        "hdf5_damaged_heap_blocks.h5",
+        include_bytes!("fixtures/hdf5_damaged_heap_blocks.h5"),
+    ),
+    (
         "hdf5_deep_group_chain.h5",
         include_bytes!("fixtures/hdf5_deep_group_chain.h5"),
     ),
@@ -472,6 +484,18 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "netcdf4_string_lists.nc",
         include_bytes!("fixtures/netcdf4_string_lists.nc"),
+    ),
+    (
+        "netcdf4_unlimited_left_out_nofill.nc",
+        include_bytes!("fixtures/netcdf4_unlimited_left_out_nofill.nc"),
+    ),
+    (
+        "netcdf4_unlimited_left_out_unread_list.nc",
+        include_bytes!("fixtures/netcdf4_unlimited_left_out_unread_list.nc"),
+    ),
+    (
+        "netcdf4_unlimited_left_out_variable.nc",
+        include_bytes!("fixtures/netcdf4_unlimited_left_out_variable.nc"),
     ),
     (
         "netcdf4_unlimited_longer_variable.nc",
