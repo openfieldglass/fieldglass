@@ -24,19 +24,21 @@ pub const MAX_NESTING: usize = 32;
 /// stays readable.
 pub const MAX_EXPANDED_DESCRIPTORS: u64 = 1 << 20;
 
-/// How many descriptors opening a file may visit in all, to expand its
-/// messages' descriptor lists and read its tables messages (data category
-/// 11). Each distinct list is expanded once for the tables it is read with.
-/// A file's own tables can define sequences that expand to far more than
-/// their size, so the work is bounded for the whole file; a message the
-/// scan reaches after the budget is spent is refused as unsupported. What
-/// the scan leaves is what expanding the lists it didn't expand may spend
+/// How many descriptors opening a file may visit to expand its messages'
+/// descriptor lists and read its tables messages (data category 11). Each
+/// distinct list is expanded once for the tables it is read with. A file's
+/// own tables can define sequences that expand to far more than their size,
+/// so the work is bounded for the whole file; a data message or a tables
+/// message with subsets that the scan reaches after this budget is spent is
+/// refused as unsupported. What the scan leaves of it is what expanding the
+/// lists read with a file's tables that the scan didn't expand may spend
 /// later, in all (see
 /// [`BufrReader::expanded_descriptors`](crate::BufrReader::expanded_descriptors)).
 ///
 /// The lists of DX tables messages of no subsets, which hold nothing to
-/// read, are checked within a second allowance of this size, so that the
-/// rest of the file can't leave one unchecked.
+/// read, are checked within a second allowance of this size, which they
+/// share, so data messages and tables messages with subsets can't use up
+/// what these checks need.
 ///
 /// The limit may rise in a later release, never fall: a file read today
 /// stays readable.

@@ -50,7 +50,7 @@ const TABLES_CATEGORY: u8 = 11;
 /// month, day and hour, as NCEP's BUFRLIB recognizes one) is read while
 /// opening, for the Table B and D entries the messages after it read with
 /// (see [`Message::file_tables`]). That work, and the expansions, are
-/// bounded for the whole file by [`MAX_SCAN_DESCRIPTORS`].
+/// bounded for the whole file (see [`MAX_SCAN_DESCRIPTORS`]).
 #[derive(Debug)]
 pub struct BufrReader<S = Vec<u8>> {
     source: S,
@@ -318,14 +318,17 @@ impl<S: ByteSource> BufrReader<S> {
     /// the tables don't define or can't expand, a replication the list
     /// doesn't complete, or a size past [`MAX_NESTING`](crate::MAX_NESTING) or
     /// [`MAX_EXPANDED_DESCRIPTORS`](crate::MAX_EXPANDED_DESCRIPTORS). A
-    /// message the scan refused for [`MAX_SCAN_DESCRIPTORS`] fails with that
-    /// refusal, without being expanded again. Otherwise a list the scan
-    /// expanded is expanded again within [`MAX_SCAN_DESCRIPTORS`] visits,
-    /// Table D sequences included, which is no less than the scan gave it.
-    /// A list the scan didn't expand, such as one of a message refused
-    /// before the scan reached its descriptors, spends what the scan left
-    /// of that budget, which every such list shares; past it, the call
-    /// fails with the message's refusal, or the scan's when it has none.
+    /// data message the scan refused for its budget fails with that refusal,
+    /// without being expanded again. Otherwise a list the scan expanded, or
+    /// one read with the bundled tables alone, is expanded within
+    /// [`MAX_SCAN_DESCRIPTORS`] visits of its own, Table D sequences
+    /// included, which is no less than the scan gave it. That holds for a
+    /// tables message of no subsets refused because the allowance for
+    /// checking those ran out. A list read with a file's tables that the scan
+    /// didn't expand, such as one of a message refused before the scan
+    /// reached its descriptors, spends what the scan left of its budget,
+    /// which every such list shares; past it, the call fails with the
+    /// message's refusal, or the scan's when it has none.
     ///
     /// A message whose list expands may still be refused: an element its
     /// tables don't define, an element its tables or operators make wider

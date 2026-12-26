@@ -518,10 +518,10 @@ jobs:
           tool: cargo-fuzz
 
       # Time-boxed run seeded by the committed corpus (the crate's BUFR
-      # fixtures, two built seeds and one an earlier run found). Not the normal `cargo test` gate — this
-      # is a bounded smoke fuzz that asserts the scan and the descriptor
-      # expansion neither panic nor hang, and that every message and section
-      # they report lies inside the file.
+      # fixtures, two built seeds and one an earlier run found). Not the
+      # normal `cargo test` gate — this is a bounded smoke fuzz that asserts
+      # the scan and the descriptor expansion neither panic nor hang, and that
+      # every message and section they report lies inside the file.
       #
       # `--target` is pinned to the gnu host: left to its default, cargo-fuzz
       # selects the musl target on the hosted runner, which can't link the
@@ -570,10 +570,10 @@ jobs:
           tool: cargo-fuzz
 
       # Time-boxed run seeded by the committed corpus (the decoder's BUFR
-      # fixtures, two built seeds and one an earlier run found). Not the normal `cargo test` gate — this
-      # is a bounded smoke fuzz that asserts reading a subset neither panics
-      # nor hangs, that a message refused in the listing never decodes, and
-      # that no subset exceeds the entry limit.
+      # fixtures, two built seeds and one an earlier run found). Not the
+      # normal `cargo test` gate — this is a bounded smoke fuzz that asserts
+      # reading a subset neither panics nor hangs, that a message refused in
+      # the listing never decodes, and that no subset exceeds the entry limit.
       #
       # `--target` is pinned to the gnu host: left to its default, cargo-fuzz
       # selects the musl target on the hosted runner, which can't link the
