@@ -352,11 +352,13 @@ huge-object B-tree (type 1, unfiltered).
   `libver='latest'`: a dataset `v` with nine small attributes and a
   5,000-byte one, a huge object. The builder then repoints one small
   attribute's name-index record at the huge object's heap ID, leaving the
-  B-tree checksum stale (libhdf5 refuses the node on it; Fieldglass does not
-  verify B-tree checksums). Two records then name one object, the shape that
-  made a 1.9 MB file use 34 GB in review; Fieldglass reads the object once and
-  refuses the second name. Since #2403 that leaves `v` out as damaged
-  attribute storage, and the file opens.
+  B-tree checksum stale, so libhdf5 refuses the node on it, and since #2518
+  Fieldglass does too: `region_reads` and the napi golden reach that
+  checksum refusal, which leaves `v` out as damaged (#2403) while the file
+  opens. Only the unit test in `hdf5.rs` covers the shape itself. It
+  re-checksums the leaf first, so two records name one object, the shape
+  that made a 1.9 MB file use 34 GB in review; Fieldglass reads the object
+  once and refuses the second name.
 
 - `hdf5_huge_only_heaps.h5` (209,787 bytes) is written by h5py with
   `libver='latest'` and holds fractal heaps of only huge objects, which
@@ -2767,6 +2769,57 @@ opens it with h5py 3.16.0 (libhdf5 2.0.0) under a 4 GB memory cap.
   `v` and `w` out as damaged, checking each header's checksum before its
   limits.
 
+## Blocks that fail their checksum (`hdf5_damaged_btree_v2_nodes.h5`, `hdf5_damaged_heap_blocks.h5`, `hdf5_damaged_chunk_arrays.h5`)
+
+Written by `tools/build_hdf5_damaged_block_checksum_fixtures.py` with h5py
+3.16.0 (libhdf5 2.0.0), `libver="latest"`, run under a 4 GB memory cap (#2518).
+Each file is written whole by h5py, then one field of one block per damaged
+object is changed and that block's checksum left as it was. The builder
+reopens each file with h5py: it refuses every damaged object with "incorrect
+metadata checksum after all read attempts" and reads every control whole.
+`crates/fieldglass/tests/hdf5_block_checksums.rs` reads them.
+
+- `hdf5_damaged_btree_v2_nodes.h5` (12,564 bytes): datasets `leaf` (20
+  attributes `a00` to `a19` = 1000 + i), `internal` (80, `b00` to `b79` =
+  2000 + i) and `control` (21, `c00` to `c20` = 3000 + i), each of four
+  int32 values, whose attributes are dense, so each has its own
+  attribute-name B-tree. `leaf`'s is one leaf node (`BTLF` at 843); one byte
+  of its first record's name hash (862) is changed. `internal`'s root is an
+  internal node (`BTIN` at 4608); one byte of its first record's hash (4627)
+  is changed. Fieldglass leaves `leaf` and `internal` out as damaged and
+  lists `control`'s 21 attributes. Before #2518 it read all three whole.
+- `hdf5_damaged_heap_blocks.h5` (11,530 bytes): datasets `direct` (10
+  attributes `a00` to `a09` = 1000 + i), `indirect` (60, `b00` to `b59` =
+  2000 + i) and `control` (11, `c00` to `c10` = 3000 + i), each with a
+  fractal heap whose flags say its direct blocks are checksummed. `direct`'s
+  heap is one root direct block (`FHDB` at 10506); `a05`'s value at 10722 is
+  changed from 1005 to 7777. `indirect`'s root is an indirect block (`FHIB`
+  at 10452); its second entry (10478) is changed from 8404 to the first's
+  block, 9428. Fieldglass leaves `direct` and `indirect` out as damaged and
+  lists `control`'s 11 attributes. Before #2518 it listed `a05 = 7777`.
+- `hdf5_damaged_chunk_arrays.h5` (16,576 bytes): int32 datasets of one
+  value per chunk. `fa_header`, `fa_data` and `fa_control` are (2, 4) in
+  chunks of (1, 4), indexed by a Fixed Array, values 100 to 107, 0 to 7 and
+  600 to 607. `ea_header`, `ea_index` and `ea_data` are (10,) in chunks of
+  1 with an unlimited dimension, indexed by an Extensible Array, values
+  200 + i, 300 + i and 400 + i; `ea_secondary` and `ea_control` are (400,)
+  the same way, values 500 + i and 700 + i. The changes:
+  - `fa_header`'s `FAHD` (447): page bits (454) from 10 to 11.
+  - `fa_data`'s `FADB` (805): chunk 1's address (827) from 2096 to chunk 0's,
+    2080. Before #2518 a read gave `[0, 1, 2, 3, 0, 1, 2, 3]`.
+  - `ea_header`'s `EAHD` (1469): the "max index set" statistic (1513) from 10
+    to 11.
+  - `ea_index`'s `EAIB` (4436): element 1 (4458) from 2188 to element 0's,
+    2184.
+  - `ea_data`'s first `EADB` (5574), which holds chunks 4 to 19 of which 6
+    are written: element 1 (5600) from 2244 to element 0's, 2240.
+  - `ea_secondary`'s `EASB` (8471): its first two data-block addresses
+    (8489 and 8497, 8525 and 9059) swapped.
+  The file lists every dataset. Fieldglass refuses a read of each damaged
+  one as `decode`, naming the block whose checksum failed, and reads
+  `fa_control` and `ea_control` whole. Before #2518 it read every one, the
+  changed fields included.
+
 ## Damaged superblocks (patched NetCDF-4 and HDF5 fixtures)
 
 No file is committed for #2462. `crates/fieldglass/tests/hdf5_superblock_damage.rs`
@@ -2785,7 +2838,7 @@ and it refuses to open every case.
   which reads the first three and reports the other two as unsupported. A
   version-2 or -3 superblock at 16 or 32 is refused as unsupported before its
   checksum is checked: the checksum follows four addresses of that size, past
-  the 48 bytes the probe reads, and no address of that width is read anyway,
+  the 76 bytes the probe reads, and no address of that width is read anyway,
   so the file is refused either way.
 - Checksum. `netcdf4_grouped.nc` with the size of lengths (10) set to 1,
   which is the case #2462 was found with, and with the low bit of its
