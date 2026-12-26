@@ -849,7 +849,11 @@ impl KerchunkRefs {
             let (read, other) = match serde_json::from_str::<Value>(text) {
                 Ok(value) => {
                     let other = states_other_edition(Some(&value), document);
-                    (ArrayMetadata::parse_stored_value(&key, value), other)
+                    // A v3 node below the root read from consolidated
+                    // metadata is its entry there, and is refused as one
+                    // (#2579).
+                    let entry = walked.consolidated.is_some() && !prefix.is_empty();
+                    (ArrayMetadata::parse_stored_value(&key, value, entry), other)
                 }
                 Err(_) => (ArrayMetadata::parse_stored(&key, text), false),
             };

@@ -99,7 +99,7 @@ use super::resolvers::{
 };
 use crate::FieldglassError;
 use crate::array::{
-    ArrayDescription, ArraySource, Attribute, AttributeValue, CfUnpacking, attribute,
+    ArrayDescription, ArraySource, Attribute, AttributeValue, CfUnpacking, UnsignedView, attribute,
 };
 use crate::projection::{GridFingerprint, GridGeometry, LatLonParams, Scan};
 use crate::spatial_index::SpatialIndex;
@@ -734,10 +734,10 @@ fn pair_degrees(
     kind: AxisKind,
 ) -> Result<PairDegrees, FieldglassError> {
     let rule = stated_rule(source, entry);
-    let (scale, offset) = cf_scale_offset(&entry.array.attributes);
+    let scaled = coordinate_scale(entry);
     let unpacked = |v: f64| match kind {
         AxisKind::Latitude => rule.value(v),
-        AxisKind::Longitude => Some(v * scale + offset),
+        AxisKind::Longitude => Some(scaled(v)),
     };
     let presented = |name: &str| match attribute(&entry.array.attributes, name) {
         Some(value) if source.presents_attribute(&entry.name, name) => value.numbers(),
@@ -874,14 +874,28 @@ fn stated_rule(source: &dyn ArraySource, entry: &Entry<'_>) -> CfUnpacking {
         .iter()
         .any(|a| source.presents_attribute(&entry.name, &a.name))
     {
-        return CfUnpacking::from_attributes(attributes);
+        return CfUnpacking::from_typed_attributes(&entry.array.element_type, attributes);
     }
     let stated: Vec<Attribute> = attributes
         .iter()
         .filter(|a| !source.presents_attribute(&entry.name, &a.name))
         .cloned()
         .collect();
-    CfUnpacking::from_attributes(&stated)
+    CfUnpacking::from_typed_attributes(&entry.array.element_type, &stated)
+}
+
+/// A coordinate's stored value to its position: taken as unsigned under
+/// `_Unsigned` (#2550), then scaled by its `scale_factor` and `add_offset`.
+/// Reads the attributes once and allocates nothing.
+fn coordinate_scale(entry: &Entry<'_>) -> impl Fn(f64) -> f64 {
+    let attributes = &entry.array.attributes;
+    let (scale, offset) = cf_scale_offset(attributes);
+    let view = UnsignedView::of(&entry.array.element_type, attributes);
+    let identity = scale == 1.0 && offset == 0.0;
+    move |v| {
+        let v = view.apply(v);
+        if identity { v } else { v * scale + offset }
+    }
 }
 
 /// Stored values scaled by the array's `scale_factor` and `add_offset`, with
@@ -890,16 +904,8 @@ fn stated_rule(source: &dyn ArraySource, entry: &Entry<'_>) -> CfUnpacking {
 /// In one pass and one allocation: a 2-D coordinate is read whole, and a
 /// second copy to scale it cost 8 bytes a cell (#1727).
 fn scaled(stored: &[Option<f64>], entry: &Entry<'_>) -> Vec<f64> {
-    let (scale, offset) = cf_scale_offset(&entry.array.attributes);
-    let identity = scale == 1.0 && offset == 0.0;
-    stored
-        .iter()
-        .map(|v| match v {
-            Some(v) if identity => *v,
-            Some(v) => v * scale + offset,
-            None => f64::NAN,
-        })
-        .collect()
+    let scaled = coordinate_scale(entry);
+    stored.iter().map(|v| v.map_or(f64::NAN, &scaled)).collect()
 }
 
 /// A 1-D coordinate axis, CF-scaled.
@@ -926,7 +932,8 @@ fn coordinate_values(
         .enumerate()
         .map(|(at, v)| v.ok_or_else(|| no_position(&entry.name, at, "a fill value")))
         .collect::<Result<_, _>>()?;
-    let values = super::resolvers::apply_scale_offset(&raw, &entry.array.attributes);
+    let scaled = coordinate_scale(entry);
+    let values: Vec<f64> = raw.iter().map(|&v| scaled(v)).collect();
     if let Some((at, v)) = values.iter().enumerate().find(|(_, v)| !v.is_finite()) {
         return Err(no_position(&entry.name, at, &v.to_string()));
     }
@@ -1179,8 +1186,7 @@ fn corner_value(
             name = quoted(name)
         ))
     })?;
-    let (scale, offset) = cf_scale_offset(&entry.array.attributes);
-    let value = raw * scale + offset;
+    let value = coordinate_scale(entry)(raw);
     // A NaN or an infinity is no origin either, and a resolver handed one
     // builds a grid with it (#1172).
     if !value.is_finite() {

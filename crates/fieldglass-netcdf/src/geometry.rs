@@ -138,7 +138,10 @@ impl VarView {
     /// already, compared as integers, and `unpack_cf_data` compares in
     /// `f64`, where a sentinel and its neighbors are one number (#2496). So a
     /// host that pairs the raw decode with `unpack_cf_data` itself masks
-    /// those neighbors as well; it wants this method instead.
+    /// those neighbors as well; it wants this method instead. The same goes
+    /// for a variable that states `_Unsigned = "true"`: this reads its
+    /// values as unsigned, and `unpack_cf_data`, which has no element type,
+    /// reads them as signed (#2550).
     ///
     /// The decode ([`crate::NetcdfReader::decode_variable_raw`]) returns raw
     /// on-disk codes with only the fill / missing sentinels masked; this is the
@@ -151,6 +154,46 @@ impl VarView {
     }
 }
 
+/// The attributes of an `_Unsigned` variable of `nc_type` with each
+/// `_FillValue` and `missing_value` entry the decode repairs
+/// ([`crate::classic::repaired_sentinel`], such as 65535 on a `short`, read
+/// as -1) in its repaired form, so the CF rule masks what the decode masks
+/// (#2550). `None` when there is none to repair, which allocates nothing.
+fn repaired_sentinels(nc_type: NcType, attributes: &[Attribute]) -> Option<Vec<Attribute>> {
+    let width = crate::classic::unsigned_width(nc_type)?;
+    if !matches!(
+        attribute(attributes, "_Unsigned"),
+        Some(AttributeValue::Text(text)) if fieldglass_core::array::states_unsigned(text)
+    ) {
+        return None;
+    }
+    let sentinel = |a: &Attribute| a.name == "_FillValue" || a.name == "missing_value";
+    let repairs = |a: &Attribute| {
+        a.value
+            .numbers()
+            .iter()
+            .any(|&v| crate::classic::repaired_sentinel(width, v).is_some())
+    };
+    if !attributes.iter().any(|a| sentinel(a) && repairs(a)) {
+        return None;
+    }
+    Some(
+        attributes
+            .iter()
+            .map(|a| match &a.value {
+                AttributeValue::Numbers(values) if sentinel(a) => Attribute::numbers(
+                    a.name.clone(),
+                    values
+                        .iter()
+                        .map(|&v| crate::classic::repaired_sentinel(width, v).unwrap_or(v))
+                        .collect(),
+                ),
+                _ => a.clone(),
+            })
+            .collect(),
+    )
+}
+
 /// The CF rule this crate applies to a variable's decoded values: core's
 /// [`CfUnpacking`] over its attributes, less the `_FillValue` and
 /// `missing_value` of a 64-bit integer variable.
@@ -160,10 +203,15 @@ impl VarView {
 /// `i64::MIN` and the value above it are one number, so applying them again
 /// would mask a sentinel's neighbors, which netCDF4-python reads as data.
 /// `valid_range`, `valid_min`, `valid_max`, `scale_factor` and `add_offset`
-/// apply as they do to any variable.
+/// apply as they do to any variable, and so does `_Unsigned`, which the rule
+/// reads from the element type and attributes (#2550).
 pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
-    if !NcType::from_element_type(&array.element_type).is_some_and(is_wide_integer) {
-        return CfUnpacking::from_attributes(&array.attributes);
+    let nc_type = NcType::from_element_type(&array.element_type);
+    if let Some(repaired) = nc_type.and_then(|t| repaired_sentinels(t, &array.attributes)) {
+        return CfUnpacking::from_typed_attributes(&array.element_type, &repaired);
+    }
+    if !nc_type.is_some_and(is_wide_integer) {
+        return CfUnpacking::from_typed_attributes(&array.element_type, &array.attributes);
     }
     let kept: Vec<Attribute> = array
         .attributes
@@ -171,7 +219,7 @@ pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
         .filter(|a| a.name != "_FillValue" && a.name != "missing_value")
         .cloned()
         .collect();
-    CfUnpacking::from_attributes(&kept)
+    CfUnpacking::from_typed_attributes(&array.element_type, &kept)
 }
 
 /// A neutral, backing-agnostic view of a dataset's dimensions and variables,
