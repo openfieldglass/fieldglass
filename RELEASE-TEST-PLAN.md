@@ -2495,6 +2495,27 @@ Zarr Store…)
       read is headed "Not drawn". Failure looks like "Variables not
       decoded".
 
+**`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_virtual_dataset.h5`**
+(#2444)
+
+- [ ] **A virtual dataset is not offered.** `mosaic` is listed with the
+      "Not drawn" badge and "A virtual dataset, which HDF5 builds from
+      other datasets and Fieldglass doesn't read.", with no Draw button, and
+      the Variable picker lists `mosaic (virtual dataset, not read)`.
+      `field`, `east` and `west` draw. Failure looks like a Draw button on
+      `mosaic`, or "render failed" after choosing it.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/hdf5_external_storage.h5`**
+(#2444)
+
+- [ ] **Values in other files are not drawn as zeros.** `outside` is
+      listed as "Stored in a separate file, which Fieldglass doesn't
+      read." with no Draw button, the Variable picker lists `outside
+      (separate file, not read)`, and its Details say "HDF5 dataset values
+      stored in external files are not read". `field` draws, 50 to 55.75.
+      Failure looks like
+      `outside` drawn as one flat color, which is its fill value, zero.
+
 A row whose cause has a tracking issue links to it, today a LERC GeoTIFF
 (#1983) and a Zarr store with rectilinear chunks (#2074). No sample in this
 plan has either, so the link is checked by `inventory.test.ts` and
@@ -2549,12 +2570,26 @@ against `ncdump`. What no test judges is how the editor shows it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2514, a vector pair's levels compared when a GRIB1 layer has one bound
+  coded missing.** No sample in this plan has such a layer.
+  `a_grib1_layer_with_one_bound_coded_missing_compares_the_other`
+  (`crates/fieldglass/tests/vector_mismatch.rs`) rewrites a committed GRIB1
+  message's level in memory for types 101, 108, 120 and 141, and checks the
+  note and the message panel's level.
+
 - **#2526, an HDF5 object that is no group, dataset or named datatype.** No
   sample in this plan has such a header, as no writer makes one.
   `crates/fieldglass-netcdf/tests/hdf5_object_kind.rs` patches four
   committed fixtures in memory: a root with none of the messages and a root
   dataset with no Datatype message fail the open, a child with none is left
   out as damaged, and a dataset or named datatype as the root lists nothing.
+
+- **#2539, `verify_message` on a GRIB2 layer whose bottom value is coded
+  missing.** An API check with nothing on screen, and no sample has such a
+  layer. `an_unknown_second_value_leaves_the_first_surface_compared` and
+  `a_stated_or_absent_second_surface_is_compared_as_before`
+  (`crates/fieldglass/tests/verify_message_real_pairs.rs`) rewrite GFS
+  record 107's §4 in memory and check wgrib2 and ECMWF lines against it.
 
 - **#2500, a vector pair's levels compared when a second surface's value is
   coded missing.** No sample in this plan has a second surface with a type and

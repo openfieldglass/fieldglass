@@ -28,6 +28,8 @@ const CAUSES: LeftOutCause[] = [
   { code: "unsupported_codec", codec: "compression 34887" },
   { code: "unsupported_codec", codec: "LERC" },
   { code: "rectilinear_chunks" },
+  { code: "virtual_dataset" },
+  { code: "external_storage" },
   { code: "unsupported" },
   { code: "unsupported_dtype", dtype: "compound" },
   { code: "unsupported_dtype", dtype: "<f2" },
@@ -68,7 +70,7 @@ suite("Reasons say what is true now (#2389)", () => {
     for (const cause of CAUSES) {
       const s = causeReason(cause, { dims: [{ name: "time", length: 365 }] });
       assert.match(s, /^[A-Z0-9"].*\.$/, s);
-      // The table's longest (compound values) is 82; a dimension clash
+      // The table's longest (a virtual dataset) is 85; a dimension clash
       // quotes three names from the file, so it is left out of the cap.
       if (cause.code !== "dimension_clash") assert.ok(s.length <= 90, `${s.length}: ${s}`);
     }
@@ -82,6 +84,9 @@ suite("Reasons say what is true now (#2389)", () => {
       [{ code: "unsupported_codec", codec: "delta" }, 'Stored with the "delta" filter, which Fieldglass doesn\'t read.'],
       [{ code: "rectilinear_chunks" }, "Uses uneven (rectilinear) chunks, which Fieldglass doesn't read."],
       [{ code: "unsupported" }, "Stored in a way Fieldglass doesn't read."],
+      // What libhdf5 does that Fieldglass doesn't (#2444).
+      [{ code: "virtual_dataset" }, "A virtual dataset, which HDF5 builds from other datasets and Fieldglass doesn't read."],
+      [{ code: "external_storage" }, "Stored in a separate file, which Fieldglass doesn't read."],
       [{ code: "unsupported_dtype", dtype: "compound" }, "Holds compound values (records with several parts), which Fieldglass doesn't read."],
       [{ code: "unsupported_dtype", dtype: "<f2" }, "Holds 16-bit floats, which Fieldglass doesn't read in Zarr stores.", { format: "zarr" }],
       // A GeoTIFF's type is its samples' size and format in words (#2470).
@@ -142,6 +147,16 @@ suite("Reasons say what is true now (#2389)", () => {
       "are images, not data fields",
     ]);
     assert.strictEqual(pickerNote({ code: "unsupported_codec", codec: "bz2" }), "bz2, not read");
+    assert.strictEqual(pickerNote({ code: "virtual_dataset" }), "virtual dataset, not read");
+    assert.strictEqual(pickerNote({ code: "external_storage" }), "separate file, not read");
+    assert.deepStrictEqual(toastClause({ code: "external_storage" }), [
+      "is stored in a separate file, which Fieldglass doesn't read",
+      "are stored in separate files, which Fieldglass doesn't read",
+    ]);
+    assert.deepStrictEqual(toastClause({ code: "virtual_dataset" }), [
+      "is a virtual dataset, which Fieldglass doesn't read",
+      "are virtual datasets, which Fieldglass doesn't read",
+    ]);
     assert.strictEqual(pickerNote({ code: "unsupported_dtype", dtype: "12-bit unsigned integer" }), 'type "12-bit unsigned integer", not read');
     assert.strictEqual(nothingDrawable(), "Nothing in this file can be drawn as a map. The list says why for each one.");
     assert.strictEqual(nothingDrawable(true), "Nothing in this store can be drawn as a map. The list says why for each one.");

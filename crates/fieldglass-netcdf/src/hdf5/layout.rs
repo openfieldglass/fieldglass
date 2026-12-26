@@ -197,6 +197,12 @@ pub(crate) fn decode(body: &[u8], probe: &Hdf5Probe) -> Result<DataLayout, Field
     }
 }
 
+/// Whether `body`, a data layout message, is one [`decode`] refuses as a
+/// virtual dataset's (#2444): a version it reads, 3 to 5, of class 3.
+pub(crate) fn is_virtual(body: &[u8]) -> bool {
+    matches!(body, [3..=5, CLASS_VIRTUAL, ..])
+}
+
 /// Decode the version-3 chunked layout: dimensionality, B-tree address, then the
 /// chunk dimension array (the last entry is the element size, not a real
 /// dimension).
@@ -669,6 +675,32 @@ mod tests {
         );
         let err = decode(&[4u8, 4, 0, 0], &probe()).unwrap_err();
         assert!(matches!(err, FieldglassError::Parse(_)), "{err:?}");
+    }
+
+    /// `is_virtual` names the layouts `decode` refuses as a virtual
+    /// dataset's, and no other (#2444).
+    #[test]
+    fn is_virtual_names_exactly_the_virtual_refusal() {
+        let virtual_message = |version: u8| decode(&[version, CLASS_VIRTUAL, 0, 0], &probe());
+        for version in 3..=5 {
+            assert!(is_virtual(&[version, CLASS_VIRTUAL, 0, 0]));
+            let err = virtual_message(version).unwrap_err().to_string();
+            assert!(err.contains("virtual dataset"), "{err}");
+        }
+        // Versions it does not read, another class, and too short to say.
+        for body in [
+            &[2u8, CLASS_VIRTUAL, 0, 0][..],
+            &[6, CLASS_VIRTUAL, 0, 0],
+            &[4, CLASS_CONTIGUOUS, 0, 0],
+            &[4, 4, 0, 0],
+            &[4],
+            &[],
+        ] {
+            assert!(!is_virtual(body), "{body:?}");
+            if let Err(e) = decode(body, &probe()) {
+                assert!(!e.to_string().contains("virtual"), "{body:?}: {e}");
+            }
+        }
     }
 
     #[test]

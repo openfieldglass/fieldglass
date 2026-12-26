@@ -727,9 +727,10 @@ fn a_grib1_level_in_pascals_is_named_in_hectopascals() {
 
 /// A GRIB1 level whose value is coded missing states no level to compare
 /// (#2364), as a GRIB2 value coded missing does: 0xFFFF for a type that takes
-/// one value, and 0xFF in a bound of a type 101 layer, where 255 kPa is no
-/// value the bound can take. Before, type 100 at 0xFFFF
-/// read `65535 hPa` beside a real level.
+/// one value. Before, type 100 at 0xFFFF read `65535 hPa` beside a real
+/// level. A type 101 layer with 0xFF in one bound, where 255 kPa is no value
+/// the bound can take, still compares its other bound (#2514), which agrees
+/// here.
 #[cfg(feature = "grib1")]
 #[test]
 fn a_grib1_level_coded_missing_is_not_compared() {
@@ -772,6 +773,131 @@ fn a_grib1_level_coded_missing_is_not_compared() {
     // One short of all ones is a level, and is compared.
     let s = Session::open([grib1_at(100, 850), grib1_at(100, 0xFFFE)].concat()).expect("opens");
     assert_eq!(mismatch(&s, 0, 1), (pair(P850, "65534 hPa"), None));
+}
+
+/// A GRIB1 layer with one bound coded missing still compares its level type
+/// and its other bound (#2514), as a GRIB2 layer whose second surface's value
+/// is coded missing does (#2500). The bounds that can only be missing at 0xFF
+/// are both of 101, 108 and 120 and the top of 141 (ADR 0024). eccodes 2.34.1
+/// reads each such message's `typeOfLevel` as its layer type, the stated
+/// bound as its value and the other as `MISSING`. The label names the
+/// missing bound, `500 hPa top, bottom missing`, and the message panel still
+/// reads the level as missing whole.
+#[cfg(feature = "grib1")]
+#[test]
+fn a_grib1_layer_with_one_bound_coded_missing_compares_the_other() {
+    let layer = |kind: u8, top: u8, bottom: u8| grib1_at(kind, u16::from_be_bytes([top, bottom]));
+    let messages = [
+        layer(101, 50, 0xFF),   // 0
+        layer(101, 85, 0xFF),   // 1
+        grib1_at(100, 500),     // 2
+        layer(101, 50, 85),     // 3
+        layer(101, 70, 85),     // 4
+        layer(101, 0xFF, 85),   // 5
+        layer(101, 0xFF, 100),  // 6
+        layer(141, 0xFF, 100),  // 7
+        layer(141, 0xFF, 150),  // 8
+        layer(108, 95, 0xFF),   // 9
+        layer(108, 90, 0xFF),   // 10
+        layer(108, 0xFF, 100),  // 11
+        layer(120, 95, 0xFF),   // 12
+        layer(120, 90, 0xFF),   // 13
+        layer(101, 0xFF, 0xFF), // 14
+        layer(141, 50, 0xFF),   // 15: 255 is a bottom of 845 hPa, a value
+        layer(141, 50, 100),    // 16
+    ];
+    let s = Session::open(messages.concat()).expect("opens");
+    let cases: [(u32, u32, &str, &str); 12] = [
+        // The repro: two tops, each bottom missing.
+        (
+            0,
+            1,
+            "500 hPa top, bottom missing",
+            "850 hPa top, bottom missing",
+        ),
+        // The level type is compared: a layer is not an isobaric level.
+        (0, 2, "500 hPa top, bottom missing", "500 hPa"),
+        (0, 4, "500 hPa top, bottom missing", "700 hPa to 850 hPa"),
+        (
+            5,
+            6,
+            "850 hPa bottom, top missing",
+            "1000 hPa bottom, top missing",
+        ),
+        (6, 4, "1000 hPa bottom, top missing", "700 hPa to 850 hPa"),
+        // 141's top in kPa, its bottom 1100 hPa minus the octet.
+        (
+            7,
+            8,
+            "1000 hPa bottom, top missing",
+            "950 hPa bottom, top missing",
+        ),
+        // Two types that read alike name their types, as any GRIB1 level.
+        (
+            7,
+            6,
+            "1000 hPa bottom, top missing, layer between two isobaric surfaces (mixed precision)",
+            "1000 hPa bottom, top missing, layer between two isobaric levels",
+        ),
+        (
+            9,
+            10,
+            "0.95 σ top, bottom missing",
+            "0.9 σ top, bottom missing",
+        ),
+        (
+            11,
+            12,
+            "1 σ bottom, top missing",
+            "0.95 top, bottom missing, layer between two eta levels",
+        ),
+        (
+            12,
+            13,
+            "0.95 top, bottom missing, layer between two eta levels",
+            "0.9 top, bottom missing, layer between two eta levels",
+        ),
+        (
+            12,
+            9,
+            "0.95 top, bottom missing, layer between two eta levels",
+            "0.95 σ top, bottom missing",
+        ),
+        // 141 with a bottom octet of 255 is a whole layer.
+        (15, 16, "500 hPa to 845 hPa", "500 hPa to 1000 hPa"),
+    ];
+    for (u, v, lu, lv) in cases {
+        assert_eq!(mismatch(&s, u, v), (pair(lu, lv), None), "{u} {v}");
+        assert_eq!(mismatch(&s, v, u), (pair(lv, lu), None), "{v} {u}");
+    }
+    // The stated bound and the type agree: nothing to say. Two layers each
+    // missing a different bound have nothing left to compare but the type.
+    // A layer missing both bounds is missing whole, as before.
+    for (u, v) in [(0, 3), (5, 3), (5, 4), (0, 5), (9, 11), (14, 0), (14, 2)] {
+        assert_eq!(mismatch(&s, u, v), (None, None), "{u} {v}");
+        assert_eq!(mismatch(&s, v, u), (None, None), "{v} {u}");
+    }
+    // The message panel reads a layer missing a bound as its level type, as
+    // it did (ADR 0024).
+    let level = |i| s.message(i).expect("lists").display_level;
+    assert_eq!(
+        level(0).as_deref(),
+        Some("(hPa) Layer between two isobaric levels")
+    );
+    assert_eq!(
+        level(7).as_deref(),
+        Some("(hPa) Layer between two isobaric surfaces (mixed precision)")
+    );
+    // Every label a half-stated layer gets stays within the extension's
+    // 90-character cap, against every other message here.
+    let count = u32::try_from(messages.len()).expect("fits");
+    for u in 0..count {
+        for v in 0..count {
+            for label in mismatch(&s, u, v).0.into_iter().flatten() {
+                assert!(label.chars().count() <= 90, "{u} {v}: {label}");
+            }
+        }
+    }
 }
 
 /// Two levels of different types whose labels read the same name their

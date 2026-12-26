@@ -37,7 +37,9 @@
 //! - A filter pipeline a read cannot undo, such as HDF5's scale-offset
 //!   filter: the variable is still listed, and
 //!   [`AttributesNotRead::undecodable`] names it with the refusal a read of
-//!   it gives (#1855).
+//!   it gives (#1855). So is one whose data layout a read does not take,
+//!   such as a virtual dataset's, or whose values are stored in external
+//!   files (#2444).
 //! - Attributes that could not be read: the dataset is still described,
 //!   without them, and [`AttributesNotRead`] names what it lacks and why
 //!   (#1556, #1604, #1681).
@@ -157,7 +159,8 @@ pub struct Hdf5Variable {
 /// share it.
 ///
 /// [`AttributesNotRead::undecodable`] uses this type too, for a variable
-/// that is listed but whose filter pipeline a read cannot undo (#1855).
+/// that is listed but whose filter pipeline (#1855), data layout or
+/// external storage (#2444) a read cannot undo.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedVariable {
@@ -178,9 +181,14 @@ pub struct UnsupportedVariable {
     /// dataspace or datatype message (#2331), or a damaged object header,
     /// attribute storage, data layout or group (#2403), and
     /// [`LeftOutCause::Unsupported`] for anything else.
-    /// In [`AttributesNotRead::undecodable`] it is always
+    /// In [`AttributesNotRead::undecodable`] it is
     /// [`LeftOutCause::UnsupportedCodec`], naming the filter the read
-    /// refuses (#1136); 0.6.2 gave `Unsupported` there.
+    /// refuses (#1136; 0.6.2 gave `Unsupported` there),
+    /// [`LeftOutCause::VirtualDataset`] for a virtual dataset,
+    /// [`LeftOutCause::ExternalStorage`] for values stored in external
+    /// files, and [`LeftOutCause::Unsupported`] for another data layout a
+    /// read does not take (#2444). A text dataset is never named there: a
+    /// read refuses it as text, which the listing names it as.
     pub cause: LeftOutCause,
     /// The index [`crate::NetcdfReader::decode_variable_raw`] and the other
     /// per-variable calls take for this dataset (#2059): its position in the
@@ -255,8 +263,9 @@ pub struct Hdf5Metadata {
 /// record of the text is damaged", without the parse error that says where
 /// in the bytes. A cap names its limit.
 ///
-/// The variables a read cannot decode for their filter pipeline, though they
-/// are listed, are named here too, in [`Self::undecodable`] (#1855).
+/// The variables a read cannot decode for their filter pipeline, data layout
+/// or external storage, though they are listed, are named here too, in
+/// [`Self::undecodable`] (#1855, #2444).
 ///
 /// Beside [`Hdf5Metadata`] and [`crate::DatasetView`] rather than a field of
 /// each, because both are exhaustive structs a caller can build, and a new
@@ -288,7 +297,8 @@ pub struct AttributesNotRead {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NotReadExtra {
     /// The listed variables a read cannot decode for their filter pipeline
-    /// (#1855), in name order. See [`AttributesNotRead::undecodable`].
+    /// (#1855), data layout or external storage (#2444), in name order. See
+    /// [`AttributesNotRead::undecodable`].
     pub(crate) undecodable: Vec<UnsupportedVariable>,
     /// The global attributes not read, by name, set exactly when
     /// [`AttributesNotRead::global`] is (#2059).
@@ -385,20 +395,26 @@ impl AttributesNotRead {
         self.names.iter().map(|(name, lost)| (name.as_str(), lost))
     }
 
-    /// The variables the listing holds whose filter pipeline a read cannot
-    /// undo (#1855), in name order, each by the name the view gives it and
-    /// with the error a read of it returns as `reason` and, as `cause`,
-    /// [`LeftOutCause::UnsupportedCodec`] naming the filter (#1136). A
+    /// The variables the listing holds that a read refuses, in name order,
+    /// each by the name the view gives it and with the error a read of it
+    /// returns as `reason`, and its code as `cause`. One whose filter
+    /// pipeline a read cannot undo (#1855) has
+    /// [`LeftOutCause::UnsupportedCodec`] naming the filter (#1136): a
     /// filter this build does not decode, such as HDF5's n-bit or
-    /// scale-offset, or an szip whose parameters it does not take. Each is still in
+    /// scale-offset, or an szip whose parameters it does not take. A virtual
+    /// dataset has [`LeftOutCause::VirtualDataset`], one whose values are
+    /// stored in external files [`LeftOutCause::ExternalStorage`], and one
+    /// whose data layout message is of a version this build does not read
+    /// [`LeftOutCause::Unsupported`] (#2444). A text dataset is not named,
+    /// since a read refuses it as text first. Each is still in
     /// [`Hdf5Metadata::variables`] and the view, so every index is as it
     /// was; a host should not offer to draw one, and should show it in its
     /// place, saying why it can't be read.
     ///
     /// Found from each dataset's header and, for a filter it may refuse, the
-    /// first block of its chunk index, without reading a chunk. A variable
-    /// nothing has been written to, or whose chunks in that block all
-    /// skipped the filter, reads, and is not named. Here rather than in
+    /// first block of its chunk index, without reading a chunk. A filtered
+    /// variable nothing has been written to, or whose chunks in that block
+    /// all skipped the filter, reads, and is not named for its filter. Here rather than in
     /// [`Hdf5Metadata`] for the reason this type is. Not counted by
     /// [`Self::is_empty`], which is about attributes.
     pub fn undecodable(&self) -> &[UnsupportedVariable] {
@@ -504,15 +520,17 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // `declined` is. The object is still described (#1681): only a declined
     // datatype leaves one out, as `UnsupportedVariable` promises.
     let mut kept_without: HashMap<u64, (String, UnreadAttributeNames)> = HashMap::new();
-    // Each variable whose filter pipeline a read cannot undo, and the read's
-    // refusal (#1855). It is still described and still listed as a
-    // variable, as in 0.6.1, so its slot, a coordinate variable's dimension
+    // Each variable whose filter pipeline (#1855), data layout or external
+    // storage (#2444) a read cannot undo, and the read's refusal. It is
+    // still described and still listed as a variable, as in 0.6.1, so its
+    // slot, a coordinate variable's dimension
     // and every `phony_dim_N` number are as they were. Pass 3 names it in
     // `AttributesNotRead::undecodable`, the side report a new fact can join
     // without breaking a caller that builds `Hdf5Metadata`. A map of its
     // own, empty for a file that has none, as `declined` is.
-    // With the refusal, the id of the filter it names (#1136).
-    let mut filter_refused: HashMap<u64, (String, u16)> = HashMap::new();
+    // With the refusal, its code: the filter it names (#1136), a virtual
+    // dataset, external storage, or `Unsupported` (#2444).
+    let mut read_refused: HashMap<u64, (String, LeftOutCause)> = HashMap::new();
     let mut datasets: Vec<Option<DatasetInfo>> = Vec::new();
     // The dimension scales, by address, and the datasets that may be scales
     // whose `CLASS` was not read for its version (#2260).
@@ -662,11 +680,11 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                             Declined::NotAScale | Declined::Scale(_) => {}
                         }
                     }
-                    // A pipeline a read cannot undo names the variable
-                    // undecodable, with the read's own refusal, and leaves
-                    // it listed (#1855).
-                    if let Some((e, id)) = refused {
-                        filter_refused.insert(info.address, (e.to_string(), id));
+                    // A layout, external storage or pipeline a read cannot
+                    // undo names the variable undecodable, with the read's
+                    // own refusal, and leaves it listed (#1855, #2444).
+                    if let Some(refused) = refused {
+                        read_refused.insert(info.address, refused);
                     }
                     // The note is for the file's reader, so it takes the
                     // brief reason (#1604).
@@ -855,11 +873,11 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
             continue;
         }
         // Named under each name it is listed by, one hard link or several.
-        if let Some((reason, id)) = filter_refused.get(&d.address) {
+        if let Some((reason, cause)) = read_refused.get(&d.address) {
             undecodable.push(UnsupportedVariable {
                 name: d.name.clone(),
                 reason: reason.clone(),
-                cause: LeftOutCause::unsupported_codec(super::filter::filter_name(*id)),
+                cause: cause.clone(),
                 decode_index,
             });
         }
@@ -973,12 +991,13 @@ fn unreadable_reason(unreadable: &group::Unreadable) -> String {
 }
 
 /// What [`describe`] finds in one header: the dataset's facts, the attributes
-/// a listing cap left out, and the filter refusal a read would meet with the
-/// id of the filter that refuses.
+/// a listing cap left out, and the refusal a read would meet, as the read
+/// words it and as a code: its data layout or external storage (#2444), or
+/// else its filter pipeline, with the filter that refuses (#1855, #1136).
 type Described = (
     DatasetInfo,
     Option<attribute::Unread>,
-    Option<(FieldglassError, u16)>,
+    Option<(String, LeftOutCause)>,
 );
 
 /// What [`describe`] makes of one dataset's header: the dataset, described,
@@ -1015,8 +1034,22 @@ fn describe<S: ByteSource + ?Sized>(
         Err(e @ FieldglassError::Parse(_)) => return Ok(Err(e)),
         Err(e) => return Err(e),
     };
-    let refused =
-        values::filter_refusal(source, &header, probe, &shape.dataspace.dims, file.shared());
+    // A read refuses text before anything of its storage, and the listing
+    // names a text dataset as text, so it gives no storage or filter
+    // refusal for one. Otherwise a read refuses the layout or external
+    // storage before it meets a filter, so that refusal is the one to give
+    // (#2444).
+    let refused = if values::holds_text(&shape.datatype) {
+        None
+    } else {
+        shape.read_refusal.or_else(|| {
+            values::filter_refusal(source, &header, probe, &shape.dataspace.dims, file.shared())
+                .map(|(e, id)| {
+                    let codec = super::filter::filter_name(id);
+                    (e.to_string(), LeftOutCause::unsupported_codec(codec))
+                })
+        })
+    };
     drop(header);
     // Damage to the attribute storage (the Attribute Info message, the
     // dense attributes' fractal heap or name index) is the dataset's too
