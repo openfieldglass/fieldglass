@@ -246,12 +246,14 @@ fn opening_an_hdf5_file_reads_its_superblock_only() {
         );
         let read = covered(&spans(&asked(&source)));
         // The cursor's first window, which holds a signature at byte 0; after
-        // a userblock, eight bytes at the offset it is at and 48 of
-        // superblock too (#999): 16 hold the fields every version has, and
-        // 48 a whole version-2 or -3 superblock at 8-byte offsets, so its
-        // checksum is verified (#2462) and its extension address says whether
-        // the file has an extension at no cost of its own (#2331).
-        let bound = FIRST_WINDOW_BYTES as u64 + 48;
+        // a userblock, eight bytes at the offset it is at and 76 of
+        // superblock too (#999): 16 hold the fields every version has, 48 a
+        // whole version-2 or -3 superblock at 8-byte offsets, so its checksum
+        // is verified (#2462) and its extension address says whether the
+        // file has an extension at no cost of its own (#2331), and 76 a
+        // version-1 superblock at 8-byte sizes through its root group's
+        // address (#2552).
+        let bound = FIRST_WINDOW_BYTES as u64 + 76;
         assert!(read <= bound, "{name}: opening read {read} bytes");
     }
 }
@@ -521,8 +523,9 @@ fn opening_a_file_makes_no_request_for_its_own_magic() {
         count("record_single", classic("record_single_short_cdf2.nc")),
         2
     );
-    // The first window holds the signature at 0, and the superblock is one more.
-    assert_eq!(count("oisst", hdf5("oisst_avhrr_v2.nc")), 2);
+    // The first window holds the signature at 0 and, for this version-2
+    // superblock at 8-byte offsets, the whole superblock (#2552).
+    assert_eq!(count("oisst", hdf5("oisst_avhrr_v2.nc")), 1);
     // After a userblock: the first window misses, the search finds 512 once.
     assert_eq!(count("userblock", hdf5("hdf5_userblock_earliest.h5")), 4);
 }
