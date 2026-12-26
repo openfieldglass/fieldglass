@@ -691,7 +691,7 @@ suite("Render pipeline", () => {
     assert.ok(large, "the seed offers its large dataset");
     assert.throws(
       () => handle.renderGrid(sliceOf({ variableIndex: large.index, yDim: 0, xDim: 1, sliceIndices: [0, 0] }, handle.variables()), defaultRenderOptions()),
-      /asks for 146800704 values at once.*more than the 67108864 one field may hold.*The file itself is fine/,
+      /asks for 146800704 values at once.*more than the 67108864 one field may hold.*The file may be fine, or it may be damaged/,
     );
   });
 });

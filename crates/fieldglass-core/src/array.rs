@@ -307,12 +307,15 @@ pub enum ArrayError {
     /// A whole-variable read that would hold more than
     /// [`MAX_VARIABLE_BYTES`] at once. See [`whole_variable_read_bytes`].
     ///
-    /// The file is not at fault: this is a valid variable too large to read
-    /// whole, and the message says so.
+    /// A valid variable can be this large, but its size follows from
+    /// dimension lengths the file states, and a damaged length reads the
+    /// same as a large valid one. So, as [`Self::ListingMayBeTooLarge`], the
+    /// message says the file may be fine or may be damaged (#2508).
     #[error(
         "this variable is too large to read whole: its {elements} values \
          ({} each stored, 16 decoded) would take {} at once, \
-         more than the {} one read may hold. The file itself is fine.",
+         more than the {} one read may hold. The file may be fine, or it may \
+         be damaged.",
         counted(*.element_bytes, "byte"),
         human_bytes(*bytes),
         human_bytes(*limit)
@@ -331,11 +334,13 @@ pub enum ArrayError {
     /// A region, or a block read to fill one, of more than
     /// [`MAX_FIELD_POINTS`] values. See [`field_element_count`].
     ///
-    /// Like [`Self::VariableTooLarge`], the file is not at fault: the read
-    /// asks for more values at once than one field may hold.
+    /// The read asks for more values at once than one field may hold. As
+    /// for [`Self::VariableTooLarge`], the count follows from lengths the
+    /// file states, which a damaged file can state too, so the message says
+    /// the file may be fine or may be damaged (#2508).
     #[error(
         "this read asks for {elements} values at once, more than the {limit} \
-         one field may hold. The file itself is fine."
+         one field may hold. The file may be fine, or it may be damaged."
     )]
     FieldTooLarge {
         /// How many values the read covers, saturated at `u64::MAX`.
@@ -348,13 +353,15 @@ pub enum ArrayError {
     /// for one chunk, refused before it is read.
     ///
     /// A chunk is decoded whole however little of it a read wants, so no read
-    /// of a variable stored this way can be served. The file is not at fault:
-    /// a chunk may legally be far larger than its variable, and one this large
-    /// is valid, only more than this reader decodes at once (#970).
+    /// of a variable stored this way can be served. A chunk may legally be
+    /// far larger than its variable, and one this large is valid, only more
+    /// than this reader decodes at once (#970). But the size follows from
+    /// chunk dimensions the file states, and a damaged one reads the same, so
+    /// the message says the file may be fine or may be damaged (#2508).
     #[error(
         "this variable is stored in chunks that decode to {} each, and a chunk \
          is decoded whole: more than the {} one chunk may decode to. The file \
-         itself is fine.",
+         may be fine, or it may be damaged.",
         human_bytes(*bytes),
         human_bytes(*limit)
     )]
@@ -371,11 +378,14 @@ pub enum ArrayError {
     /// A chunk is read whole at the size its index states. A filter grows a
     /// chunk only by a bounded amount, so one stored past what its filters
     /// could make of a chunk at `limit` could not have passed
-    /// [`Self::ChunkTooLarge`] decoded. As there, the file is not at fault:
-    /// only more than this reader reads at once (#997, #1016).
+    /// [`Self::ChunkTooLarge`] decoded (#997, #1016). The stored size is one
+    /// the file states, in a chunk index or a byte count, and a damaged one
+    /// reads the same as a large valid one, so as there the message says the
+    /// file may be fine or may be damaged (#2508).
     #[error(
         "this variable is stored in chunks of {} each, and a chunk is read \
-         whole: more than the {} one chunk may decode to. The file itself is fine.",
+         whole: more than the {} one chunk may decode to. The file may be fine, \
+         or it may be damaged.",
         human_bytes(*bytes),
         human_bytes(*limit)
     )]
@@ -404,7 +414,7 @@ pub enum ArrayError {
 
     /// A container past one of the reader's limits on a size or count that
     /// the file's own fields set, such as the length of one metadata
-    /// structure (#2472).
+    /// structure (#2472) or the chunks one chunk index holds (#2508).
     ///
     /// A valid file can be this large, but a damaged size field reads the
     /// same as a large valid one, so the reader cannot tell which. Unlike
@@ -446,12 +456,14 @@ pub enum ArrayError {
     /// A zstd decoder must keep the frame's whole window (RFC 8878 section
     /// 3.1.1.1.2) before it can hand back a byte, so the window, not the
     /// chunk, sets what it holds. The RFC lets a decoder refuse a window past
-    /// its own limit. The file is not at fault: a frame may legally state a
-    /// window far larger than its content.
+    /// its own limit. A frame may legally state a window far larger than its
+    /// content, but the window is a field of the frame header, and a damaged
+    /// one reads the same, so the message says the file may be fine or may
+    /// be damaged (#2508).
     #[error(
         "this variable's {codec} chunks ask to keep {} of history while they \
          decode, more than the {} this reader keeps for a chunk this size. The \
-         file itself is fine.",
+         file may be fine, or it may be damaged.",
         human_bytes(*window),
         human_bytes(*limit)
     )]
@@ -2420,9 +2432,29 @@ mod tests {
     }
 
     /// Every refusal that says the file is fine ends its sentence with a
-    /// period (#1677), the one a host shows as the note's last word.
+    /// period (#1677), the one a host shows as the note's last word. Those
+    /// left are the two whose cause the reader found rather than read from a
+    /// size the file states (#2508).
     #[test]
     fn the_refusals_that_say_the_file_is_fine_end_with_a_period() {
+        let messages = [
+            ArrayError::ListingTooLarge {
+                what: "objects",
+                limit: 4,
+            },
+            ArrayError::SharedStorage { what: "local heap" },
+        ];
+        for e in messages {
+            let message = e.to_string();
+            assert!(message.ends_with("The file itself is fine."), "{message}");
+        }
+    }
+
+    /// Every read-path cap is met at a size the file states, which a damaged
+    /// file can state as well as a valid one, so each says the file may be
+    /// fine or may be damaged, and none says it is fine (#2508).
+    #[test]
+    fn the_read_caps_on_a_stated_size_say_the_file_may_be_fine() {
         let messages = [
             ArrayError::VariableTooLarge {
                 elements: 1,
@@ -2442,11 +2474,10 @@ mod tests {
                 bytes: 2 << 30,
                 limit: 1 << 30,
             },
-            ArrayError::ListingTooLarge {
-                what: "objects",
+            ArrayError::ListingMayBeTooLarge {
+                what: "chunks in one HDF5 chunk index",
                 limit: 4,
             },
-            ArrayError::SharedStorage { what: "local heap" },
             ArrayError::WindowTooLarge {
                 codec: "zstd",
                 window: 2 << 30,
@@ -2455,44 +2486,51 @@ mod tests {
         ];
         for e in messages {
             let message = e.to_string();
-            assert!(message.ends_with("The file itself is fine."), "{message}");
+            assert!(
+                message.ends_with(" The file may be fine, or it may be damaged."),
+                "{message}"
+            );
+            assert!(!message.contains("itself is fine"), "{message}");
         }
     }
 
     /// A chunk too large to decode says so in sizes a reader can take in, and
-    /// says the file is fine (#970).
+    /// says the file may be fine or damaged (#970, #2508).
     #[test]
-    fn a_chunk_too_large_says_the_file_is_fine() {
+    fn a_chunk_too_large_says_the_file_may_be_fine() {
         let message = ArrayError::ChunkTooLarge {
             bytes: 320 << 20,
             limit: 256 << 20,
         }
         .to_string();
-        assert!(message.contains("decode to 320.0 MiB each"), "{message}");
-        assert!(message.contains("more than the 256.0 MiB"), "{message}");
-        assert!(message.contains("The file itself is fine"), "{message}");
+        assert_eq!(
+            message,
+            "this variable is stored in chunks that decode to 320.0 MiB each, and a \
+             chunk is decoded whole: more than the 256.0 MiB one chunk may decode to. \
+             The file may be fine, or it may be damaged."
+        );
     }
 
-    /// A zstd window too large to keep says how large, and that the file is
-    /// fine (#989).
+    /// A zstd window too large to keep says how large, and that the file may
+    /// be fine or damaged (#989, #2508).
     #[test]
-    fn a_window_too_large_says_the_file_is_fine() {
+    fn a_window_too_large_says_the_file_may_be_fine() {
         let message = ArrayError::WindowTooLarge {
             codec: "zstd",
             window: 64 << 20,
             limit: 8 << 20,
         }
         .to_string();
-        assert!(
-            message.contains("zstd chunks ask to keep 64.0 MiB"),
-            "{message}"
+        assert_eq!(
+            message,
+            "this variable's zstd chunks ask to keep 64.0 MiB of history while they \
+             decode, more than the 8.0 MiB this reader keeps for a chunk this size. \
+             The file may be fine, or it may be damaged."
         );
-        assert!(message.contains("more than the 8.0 MiB"), "{message}");
-        assert!(message.contains("The file itself is fine"), "{message}");
     }
 
     /// A chunk stored too large to read says it is stored that size, not
-    /// that it decodes to it (#997).
+    /// that it decodes to it (#997), and that the file may be fine (#2508).
     #[test]
     fn a_chunk_stored_too_large_says_stored_not_decoded() {
         let message = ArrayError::StoredChunkTooLarge {
@@ -2500,9 +2538,28 @@ mod tests {
             limit: 256 << 20,
         }
         .to_string();
-        assert!(message.contains("chunks of 2.0 GiB each"), "{message}");
-        assert!(!message.contains("decode to 2.0 GiB"), "{message}");
-        assert!(message.contains("The file itself is fine"), "{message}");
+        assert_eq!(
+            message,
+            "this variable is stored in chunks of 2.0 GiB each, and a chunk is read \
+             whole: more than the 256.0 MiB one chunk may decode to. The file may be \
+             fine, or it may be damaged."
+        );
+    }
+
+    /// A read past the one-field cap says how many values it asks for, and
+    /// that the file may be fine or damaged (#942, #2508).
+    #[test]
+    fn a_field_too_large_says_the_file_may_be_fine() {
+        let message = ArrayError::FieldTooLarge {
+            elements: 9,
+            limit: 4,
+        }
+        .to_string();
+        assert_eq!(
+            message,
+            "this read asks for 9 values at once, more than the 4 one field may hold. \
+             The file may be fine, or it may be damaged."
+        );
     }
 
     /// A listing too large to hold says what it counted and that the file is
@@ -2552,14 +2609,17 @@ mod tests {
             })
         );
 
-        // The message gives sizes a reader can take in, and says the file is
-        // fine.
+        // The message gives sizes a reader can take in, and says the file may
+        // be fine or damaged (#2508).
         let message = whole_variable_read_bytes(146_800_704, 4)
             .unwrap_err()
             .to_string();
         assert!(message.contains("would take 2.7 GiB"), "{message}");
         assert!(message.contains("more than the 2.0 GiB"), "{message}");
-        assert!(message.contains("The file itself is fine"), "{message}");
+        assert!(
+            message.ends_with("The file may be fine, or it may be damaged."),
+            "{message}"
+        );
         assert!(!message.contains("on disk"), "{message}");
         assert_eq!(human_bytes(3 << 19), "1.5 MiB");
 

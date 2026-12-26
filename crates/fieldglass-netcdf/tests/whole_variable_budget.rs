@@ -73,12 +73,13 @@ fn the_13_kb_fill_only_dataset_is_refused_before_it_is_allocated() {
         "{refused}"
     );
     // What a host shows: what the read would have taken, the budget, and
-    // that the file is not at fault.
+    // that the file may be fine or damaged, as a damaged dimension length
+    // reads the same as a large valid one (#2508).
     let message = refused.to_string();
     assert!(
         message.contains("would take 2.7 GiB")
             && message.contains("more than the 2.0 GiB")
-            && message.contains("The file itself is fine"),
+            && message.ends_with("The file may be fine, or it may be damaged."),
         "{message}"
     );
 

@@ -30,7 +30,8 @@ use super::layout::{ChunkIndex, ChunkedLayout, DataLayout};
 use super::object_header::{self, read_usize_le};
 use super::shared::{self, SharedReads};
 use super::source::{
-    Cursor, Fields, FileCursor, check_btree_v1_level, read_at, read_in_file, within_file,
+    Cursor, Fields, FileCursor, check_btree_v1_level, past_limit, read_at, read_in_file,
+    within_file,
 };
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
 use crate::classic::{MaskSource, Masked, NcType};
@@ -50,8 +51,13 @@ const MSG_FILTER_PIPELINE: u16 = 0x000B;
 
 /// B-tree v1 chunk-node signature.
 const SIG_BTREE_V1: &[u8; 4] = b"TREE";
-/// Upper bound on B-tree nodes visited while collecting chunks — guards a
-/// malformed or cyclic chunk index.
+/// Upper bound on the nodes a chunk B-tree walk visits and the chunks it
+/// collects, and on the chunk grid an array index is sized from.
+///
+/// A valid file can pass it, and so can a damaged count or a crafted tree, so
+/// passing it is a limit of this reader, not damage ([`past_limit`], #2508). A
+/// cycle is damage, and [`check_btree_v1_level`] refuses it first: a child
+/// sits one level below its parent, so no walk returns to a node above it.
 const MAX_BTREE_NODES: usize = 1 << 20;
 
 /// Decode the dataset whose object header is at `object_header_address` into
@@ -1455,9 +1461,12 @@ pub(crate) struct ChunkRecord {
 }
 
 /// Walk the version-1 B-tree at `addr` (node type 1) and collect every leaf
-/// chunk record. Iterative with an explicit work-list and bounded by
-/// [`MAX_BTREE_NODES`], so a malformed tree errors out. A node holding more
-/// than `max_entries` (2K, Indexed Storage Internal Node K) is refused (#920).
+/// chunk record. Iterative with an explicit work-list. Past
+/// [`MAX_BTREE_NODES`] node visits, or chunks collected, it stops with a
+/// [`past_limit`] refusal, which says the file may be fine or damaged
+/// (#2508); a node named by two parents is a visit for each. A node holding
+/// more than `max_entries` (2K, Indexed Storage Internal Node K) is refused
+/// (#920).
 ///
 /// A child must sit one level below its parent, as
 /// [`check_btree_v1_level`] holds it, which also ends every cycle (#2126).
@@ -1487,8 +1496,9 @@ fn collect_chunks<S: ByteSource + ?Sized>(
     while let Some((node_addr, expected)) = pending.pop() {
         visited += 1;
         if visited > MAX_BTREE_NODES {
-            return Err(FieldglassError::Parse(
-                "chunk B-tree too large or cyclic".into(),
+            return Err(past_limit(
+                "node visits in one HDF5 chunk B-tree",
+                MAX_BTREE_NODES as u64,
             ));
         }
         if let Some(&level) = read.get(&node_addr) {
@@ -1526,8 +1536,9 @@ fn collect_chunks<S: ByteSource + ?Sized>(
             let child = cur.uint(o)?;
             if level == 0 {
                 if out.len() >= MAX_BTREE_NODES {
-                    return Err(FieldglassError::Parse(
-                        "chunk B-tree has too many chunks".into(),
+                    return Err(past_limit(
+                        "chunks in one HDF5 chunk B-tree",
+                        MAX_BTREE_NODES as u64,
                     ));
                 }
                 out.push(ChunkRecord {
@@ -1558,7 +1569,8 @@ fn collect_implicit_chunks(
 ) -> Result<Vec<ChunkRecord>, FieldglassError> {
     // Row-major chunk grid: ceil(shape / chunk) per dimension. Every cell is an
     // allocated chunk.
-    let (grid, grid_count) = chunk_grid(shape, chunk_dims, "implicit")?;
+    let (grid, grid_count) =
+        chunk_grid(shape, chunk_dims, "chunks in one HDF5 implicit chunk index")?;
     let grid_count = grid_count as u64;
 
     let size = u32::try_from(chunk_bytes)
@@ -1582,7 +1594,9 @@ fn collect_implicit_chunks(
 }
 
 /// The row-major chunk grid of a dataset, `ceil(shape / chunk)` per dimension,
-/// and its cell count, refused past [`MAX_BTREE_NODES`] chunks.
+/// and its cell count, refused past [`MAX_BTREE_NODES`] chunks as a
+/// [`past_limit`] naming `what`. The shape and the chunk dimensions are both
+/// stated, so a valid file and a damaged one can each pass it (#2508).
 ///
 /// The three indexes computed from the grid rather than walked (implicit,
 /// fixed and extensible array) take their record count from it, so it is the
@@ -1594,7 +1608,7 @@ fn collect_implicit_chunks(
 fn chunk_grid(
     shape: &[u64],
     chunk_dims: &[u32],
-    index: &str,
+    what: &'static str,
 ) -> Result<(Vec<u64>, usize), FieldglassError> {
     let grid: Vec<u64> = shape
         .iter()
@@ -1603,10 +1617,7 @@ fn chunk_grid(
         .collect();
     let count = grid.iter().fold(1u64, |acc, &n| acc.saturating_mul(n));
     if count > MAX_BTREE_NODES as u64 {
-        return Err(FieldglassError::Parse(format!(
-            "{index} chunk grid has {count} chunks, more than the {MAX_BTREE_NODES} \
-             a chunk index may hold"
-        )));
+        return Err(past_limit(what, MAX_BTREE_NODES as u64));
     }
     Ok((grid, count as usize))
 }
@@ -1664,7 +1675,11 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
     // Row-major chunk grid: ceil(shape / chunk) per dimension. Its cell count
     // must match the array's entry count, so the count is bounded before it
     // sizes anything below (#939 review).
-    let (grid, grid_count) = chunk_grid(shape, chunk_dims, "Fixed Array")?;
+    let (grid, grid_count) = chunk_grid(
+        shape,
+        chunk_dims,
+        "chunks in one HDF5 Fixed Array chunk index",
+    )?;
     if grid_count != num_entries {
         return Err(FieldglassError::Parse(format!(
             "Fixed Array holds {num_entries} {} but the chunk grid has {grid_count}",
@@ -1812,7 +1827,11 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
 
     // The chunk grid, as for the fixed array; the unlimited dimension is already
     // resolved to its current extent in `shape`.
-    let (grid, grid_count) = chunk_grid(shape, chunk_dims, "extensible array")?;
+    let (grid, grid_count) = chunk_grid(
+        shape,
+        chunk_dims,
+        "chunks in one HDF5 extensible array chunk index",
+    )?;
 
     // Index Block: prefix, the first `idx_blk_elmts` elements, then the direct
     // data-block addresses, then the secondary-block addresses.

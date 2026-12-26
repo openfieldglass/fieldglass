@@ -95,7 +95,7 @@ fn a_slice_of_a_2_9_gb_variable_is_refused() {
     assert!(
         message.contains("asks for 146800704 values at once")
             && message.contains("more than the 67108864 one field may hold")
-            && message.contains("The file itself is fine"),
+            && message.contains("The file may be fine, or it may be damaged."),
         "{message}"
     );
 }
@@ -182,15 +182,44 @@ fn a_line_through_a_hostile_fixed_array_is_refused_not_allocated() {
         )
         .expect_err("the index is refused");
     assert!(refused_hostile_count(&refused.message()), "{refused}");
+    // A limit of this reader, not damage it found (#2508).
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(refused.code(), "unsupported", "{refused:?}");
+    }
+}
+
+/// A slice of the same damaged file asks for 2^34 values, the extent its
+/// patched dataspace states, and meets the one-field cap before the index.
+/// The file is damaged, so the refusal must not call it fine (#2508).
+#[cfg(feature = "netcdf")]
+#[test]
+fn a_slice_of_a_damaged_extent_does_not_call_the_file_fine() {
+    let refused = refusal(HUGE_FIXED_ARRAY);
+    assert_eq!(refused.code(), "unsupported", "{refused:?}");
+    let message = refused.message();
+    assert!(
+        message.starts_with(
+            "this read asks for 17179869184 values at once, more than the 67108864 one \
+             field may hold. The file may be fine, or it may be damaged."
+        ),
+        "{message}"
+    );
 }
 
 /// The refusal a 2^34-entry Fixed Array meets: the chunk-grid cap, or on a
 /// 32-bit target, earlier, the entry count itself, which does not fit its
 /// address space. Either is an error rather than an allocation.
+///
+/// The cap is a limit of this reader on a count the file states, which this
+/// damaged file states as readily as a valid file of 2^34 chunks would, so it
+/// says the file may be fine or damaged (#2508).
 fn refused_hostile_count(message: &str) -> bool {
-    message.contains("chunk grid has 17179869184 chunks")
-        || (cfg!(target_pointer_width = "32")
-            && message.contains("17179869184 does not fit this target's address space"))
+    message.starts_with(
+        "this file has more than 1048576 chunks in one HDF5 Fixed Array chunk index, \
+         which is more than this reader holds at once. The file may be fine, or it \
+         may be damaged.",
+    ) || (cfg!(target_pointer_width = "32")
+        && message.contains("17179869184 does not fit this target's address space"))
 }
 
 /// A 4 × 4 variable stored in compressed chunks too large to decode is
@@ -236,7 +265,8 @@ fn a_variable_in_chunks_too_large_to_decode_is_unsupported() {
             assert_eq!(refused.code(), "unsupported", "{name}: {refused:?}");
             let message = refused.message();
             assert!(
-                message.contains(says) && message.contains("The file itself is fine"),
+                message.contains(says)
+                    && message.contains("The file may be fine, or it may be damaged."),
                 "{name}: {message}"
             );
         }
@@ -275,7 +305,7 @@ fn a_zstd_window_too_large_to_keep_is_unsupported() {
         assert!(
             message.contains("zstd chunks ask to keep 64.0 MiB of history")
                 && message.contains("more than the 8.0 MiB")
-                && message.contains("The file itself is fine"),
+                && message.contains("The file may be fine, or it may be damaged."),
             "{message}"
         );
     }

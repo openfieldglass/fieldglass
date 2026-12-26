@@ -703,19 +703,21 @@ export type ApiError =
   /**
    * The operation is defined but this message's family does not support it —
    * a grid with no geometry asked to warp, a spectral field asked to probe —
-   * or the file is valid and the read is too large to make at once: a whole
-   * NetCDF variable past the reader's memory budget, a slice, a region or
-   * a Zarr chunk of more values than one field may hold, or a compressed
-   * NetCDF-4 chunk that holds more values than one field may, or is stored
-   * as or decodes to more than one chunk may; or an HDF5 file that lists
-   * more than one listing holds: more objects, more links in one group, or
-   * more bytes of path-qualified names; or a classic NetCDF header longer
-   * than one header may be; or an HDF5 file whose objects share a dense
-   * attribute or link store or a local heap, which libhdf5 reads and this
-   * reader refuses; or a zstd chunk whose frame states a larger window than
-   * a chunk of its size may keep; or a slice across, or a line holding, an
-   * axis of length 0, or a field with no cells, which has nothing to draw
-   * (#1425).
+   * or the read is too large to make at once, at a size the file states,
+   * which a damaged file can state too (#2508): a whole NetCDF variable
+   * past the reader's memory budget, a slice, a region or a Zarr chunk of
+   * more values than one field may hold, or a compressed NetCDF-4 chunk
+   * that holds more values than one field may, or is stored as or decodes
+   * to more than one chunk may; or a zstd chunk whose frame states a larger
+   * window than a chunk of its size may keep. It is also an HDF5 file that
+   * lists more than one listing holds: more objects, more links in one
+   * group, or more bytes of path-qualified names; or a classic NetCDF
+   * header, an HDF5 structure, a TIFF block list or a ZIP entry past a size
+   * this reader holds, which a damaged file can state too; or an HDF5 file
+   * whose objects share a dense attribute or link store or a local heap,
+   * which libhdf5 reads and this reader refuses; or a slice across, or a
+   * line holding, an axis of length 0, or a field with no cells, which has
+   * nothing to draw (#1425).
    *
    * It is also a section the file stores validly in a way this build does
    * not read: a packing template, a compression filter, a datatype or a

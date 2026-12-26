@@ -1095,13 +1095,31 @@ fn a_fixed_array_counting_more_chunks_than_an_index_may_hold_is_refused() {
             .expect_err("the index is refused, not allocated");
         assert!(refused_hostile_count(&err.to_string()), "{region:?}: {err}");
     }
+    // The whole variable meets the whole-variable budget first. Its extent
+    // is the damaged one, so neither refusal calls the file fine (#2508).
+    let whole = reader
+        .decode_variable_raw(index)
+        .expect_err("2^34 values are refused");
+    assert!(
+        whole
+            .to_string()
+            .contains("one read may hold. The file may be fine, or it may be damaged."),
+        "{whole}"
+    );
 }
 
 /// The refusal a 2^34-entry Fixed Array meets: the chunk-grid cap, or on a
 /// 32-bit target, earlier, the entry count itself, which does not fit its
 /// address space. Either is an error rather than an allocation.
+///
+/// The cap is a limit on a count the file states, and this damaged file states
+/// it as a valid one of 2^34 chunks would, so it says the file may be fine or
+/// damaged (#2508).
 fn refused_hostile_count(message: &str) -> bool {
-    message.contains("chunk grid has 17179869184 chunks")
-        || (cfg!(target_pointer_width = "32")
-            && message.contains("17179869184 does not fit this target's address space"))
+    message.starts_with(
+        "this file has more than 1048576 chunks in one HDF5 Fixed Array chunk index, \
+         which is more than this reader holds at once. The file may be fine, or it \
+         may be damaged.",
+    ) || (cfg!(target_pointer_width = "32")
+        && message.contains("17179869184 does not fit this target's address space"))
 }

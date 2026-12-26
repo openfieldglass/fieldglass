@@ -173,8 +173,9 @@ const MAX_DECOMPRESSED_CHUNK: usize = 256 << 20;
 /// Each frame is held to less when its chunk is smaller: the window may be
 /// the codec's output limit, or 8 MiB if that is more
 /// ([`output_limits::zstd_window_limit`], #989). Past that a frame is refused as
-/// [`ArrayError::WindowTooLarge`], which says the file is fine, unless it is
-/// single-segment and so decodes past the limit.
+/// [`ArrayError::WindowTooLarge`], which says the file may be fine or
+/// damaged (#2508), unless it is single-segment and so decodes past the
+/// limit.
 const MAX_ZSTD_WINDOW: u64 = 64 << 20;
 
 /// One stage of a filter pipeline.
@@ -1492,7 +1493,7 @@ mod tests {
 
     /// The window follows the chunk (#989): a 4-byte chunk accepts a frame
     /// stating 8 MiB, the RFC's recommended minimum, and refuses one stating
-    /// 9 MiB as a window too large, which says the file is fine. The chunk's
+    /// 9 MiB as a window too large, which says the file may be fine. The chunk's
     /// own length and a ceiling behind another filter bound it alike.
     #[test]
     fn a_small_chunk_takes_an_8_mib_window_and_no_more() {

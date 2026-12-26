@@ -2681,6 +2681,15 @@ mod declared_tests {
             "{:?}",
             refused[0]
         );
+        // The sizes are damaged ones, which read the same as a large valid
+        // chunk, so the refusal does not call the file fine (#2508).
+        assert!(
+            refused[0]
+                .to_string()
+                .ends_with("one chunk may decode to. The file may be fine, or it may be damaged."),
+            "{}",
+            refused[0]
+        );
         assert!(
             longest <= MAX_WINDOW_BYTES as u64,
             "read {longest} bytes at once"
