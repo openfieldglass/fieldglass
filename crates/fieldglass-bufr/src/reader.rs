@@ -839,9 +839,14 @@ struct Scan {
     /// expanded it: the refusal, if there is one.
     checked: Vec<Option<Option<Refusal>>>,
     /// What checking each distinct list of a DX tables message of no
-    /// subsets found, by master table version. Apart from `checked`, whose
-    /// refusals name a local table these messages don't read with.
-    empty_tables: HashMap<u8, HashMap<Vec<Descriptor>, Option<Refusal>>>,
+    /// subsets found, by the tables it is read with. Apart from `checked`,
+    /// so that what a data message's list found after `budget` ran out is
+    /// never taken for one of these.
+    empty_tables: EmptyTables,
+    /// What those checks may still visit, apart from `budget`, so that the
+    /// file's data messages can't leave a tables message of no subsets
+    /// unchecked.
+    empty_budget: u64,
     /// Whether each distinct list reads with the bundled tables alone.
     bundled: Vec<bool>,
     /// The run of DX tables messages being read, while the messages are
@@ -859,6 +864,7 @@ impl Default for Scan {
             lists: Lists::default(),
             checked: Vec::new(),
             empty_tables: HashMap::new(),
+            empty_budget: MAX_SCAN_DESCRIPTORS,
             bundled: Vec::new(),
             run: None,
             tables: None,
@@ -906,15 +912,35 @@ impl Scan {
 
     /// The refusal, if there is one, of a DX tables message of no subsets:
     /// it holds no entries to read, but its list is checked like any other,
-    /// with the master tables of `version` alone.
-    fn check_empty_tables(&mut self, version: u8, descriptors: &[Descriptor]) -> Option<Refusal> {
-        let lists = self.empty_tables.entry(version).or_default();
-        if let Some(refusal) = lists.get(descriptors) {
-            return refusal.clone();
-        }
-        let refusal = expand::check(descriptors, Lookup::master(version), &mut self.budget);
-        lists.insert(descriptors.to_vec(), refusal.clone());
-        refusal
+    /// with the tables [`BufrReader::expanded_descriptors`] reads it with.
+    fn check_empty_tables(
+        &mut self,
+        identification: &Identification,
+        descriptors: &[Descriptor],
+    ) -> Option<Refusal> {
+        let Some(mut lookup) = lookup(identification, None) else {
+            return Some(master_table_refusal(identification));
+        };
+        lookup.origin = Origin::Deferred;
+        let key = (
+            lookup.version,
+            lookup.local.map(|local| std::ptr::from_ref(local) as usize),
+        );
+        let lists = self.empty_tables.entry(key).or_default();
+        let refusal = match lists.get(descriptors) {
+            Some(refusal) => refusal.clone(),
+            None => {
+                let mut refusal = expand::check(descriptors, lookup, &mut self.empty_budget);
+                // These checks have their own limit, and a refusal that
+                // says so: the list still expands when it is asked for.
+                if refusal == Some(expand::scan_budget_spent()) {
+                    refusal = Some(empty_tables_budget_spent());
+                }
+                lists.insert(descriptors.to_vec(), refusal.clone());
+                refusal
+            }
+        };
+        refusal.map(|refusal| named(refusal, identification))
     }
 
     /// What a message whose sections were read shows: whether anything in
@@ -1000,7 +1026,7 @@ impl Scan {
                     message.refusal = Some(refusal);
                 }
             } else {
-                message.refusal = self.check_empty_tables(version, descriptors);
+                message.refusal = self.check_empty_tables(&identification, descriptors);
             }
             return Ok(());
         }
@@ -1156,6 +1182,14 @@ impl Tables<'_> {
         }
         Ok(out)
     }
+}
+
+/// The refusal when the checks of tables messages of no subsets have spent
+/// their limit.
+fn empty_tables_budget_spent() -> Refusal {
+    Refusal::unsupported(format!(
+        "checking the descriptor lists of this file's tables messages of no subsets takes more than {MAX_SCAN_DESCRIPTORS} descriptor visits, this reader's limit"
+    ))
 }
 
 /// The refusal of a tables message past [`MAX_TABLES_MESSAGE_DESCRIPTORS`].
@@ -1447,6 +1481,10 @@ fn identification(s: &[u8], edition: u8) -> Identification {
 /// messages that read with them, which outlive the scan, so no address is
 /// reused while this is kept.
 type Lists = HashMap<(u8, Option<usize>, Option<usize>), HashMap<Vec<Descriptor>, usize>>;
+
+/// What checking a list of a tables message of no subsets found, by the
+/// master table version and bundled local table it was checked with.
+type EmptyTables = HashMap<(u8, Option<usize>), HashMap<Vec<Descriptor>, Option<Refusal>>>;
 
 fn master_table_refusal(identification: &Identification) -> Refusal {
     Refusal::unsupported(format!(

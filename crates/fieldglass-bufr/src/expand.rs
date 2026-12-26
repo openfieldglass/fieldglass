@@ -34,6 +34,10 @@ pub const MAX_EXPANDED_DESCRIPTORS: u64 = 1 << 20;
 /// later, in all (see
 /// [`BufrReader::expanded_descriptors`](crate::BufrReader::expanded_descriptors)).
 ///
+/// The lists of DX tables messages of no subsets, which hold nothing to
+/// read, are checked within a second allowance of this size, so that the
+/// rest of the file can't leave one unchecked.
+///
 /// The limit may rise in a later release, never fall: a file read today
 /// stays readable.
 pub const MAX_SCAN_DESCRIPTORS: u64 = 1 << 24;
