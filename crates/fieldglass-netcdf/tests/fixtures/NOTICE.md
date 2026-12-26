@@ -2506,9 +2506,10 @@ opened in its own process under a 4 GB memory cap
   and reads `v`; Fieldglass leaves `y` out as unsupported, and `v`'s note
   says its `DIMENSION_LIST` is in a version Fieldglass doesn't read,
   rather than calling the list damaged.
-- A header past the 16 MiB Fieldglass holds of one. This is not damage,
-  so these cases are left out as unsupported, with a reason that says the
-  file is fine. Before #2403 each failed the whole file as too large to
+- A header past the 16 MiB Fieldglass holds of one. A valid file can be this
+  large and a damaged size field reads the same, so these cases are left out
+  as unsupported, with a reason that ends "The file may be fine, or it may be
+  damaged." (#2472). Before #2403 each failed the whole file as too large to
   list; a file under 16 MiB meets the end of the file first, which is why
   the smaller fixtures did not show it.
   - A valid one: `v`'s continuation chunk (136 bytes at 1672) copied to
@@ -2541,9 +2542,10 @@ opened in its own process under a 4 GB memory cap
     (18 chunks, 17,826,472 header bytes). Each reads about 15 MiB in
     Fieldglass before the cap stops it. With four, all four are left out
     as unsupported. With five (89 MB) the unread headers pass 64 MiB, and
-    the file is refused with `ListingTooLarge`, not as damaged. That models
-    a file h5py writes with `libver="earliest"` when 300 attributes of 60 KB
-    are added to each of five datasets over 30 sessions.
+    the file is refused with `ListingMayBeTooLarge`, not as damaged: "The file
+    may be fine, or it may be damaged." That models a file h5py writes with
+    `libver="earliest"` when 300 attributes of 60 KB are added to each of
+    five datasets over 30 sessions.
 - `netcdf4_grouped.nc`: `PRODUCT/SUPPORT_DATA`'s signature (10336), or its
   link message's version (10397, set to 0, chunk 10336 to 10523
   re-checksummed). h5py refuses to open the group, or opens it and refuses
