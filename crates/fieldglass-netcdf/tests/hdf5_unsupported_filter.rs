@@ -424,7 +424,20 @@ fn an_index_the_read_refuses_is_left_to_it() {
                 &was[..],
                 "{name}: the bytes at {at}"
             );
-            file[*at..*at + now.len()].copy_from_slice(now);
+            // An array block is re-checksummed, so its field, not its
+            // checksum, is what the read refuses (#2518). The B-tree node
+            // is version 1, which has none.
+            let block = (at.saturating_sub(64)..=*at).rev().find(|&b| {
+                [b"FAHD", b"FADB", b"EAHD", b"EAIB", b"TREE"]
+                    .iter()
+                    .any(|sig| file[b..].starts_with(*sig))
+            });
+            match block {
+                Some(b) if !file[b..].starts_with(b"TREE") => {
+                    hdf5_support::patch_resealed(&mut file, b, *at, now);
+                }
+                _ => file[*at..*at + now.len()].copy_from_slice(now),
+            }
         }
         let r = reader(&file);
         let named = undecodable_names(&r);
@@ -448,6 +461,46 @@ fn an_index_the_read_refuses_is_left_to_it() {
         assert!(
             err.to_string().contains(&wanted),
             "{name} {patches:?}: {err}"
+        );
+    }
+}
+
+/// A chunk-index block whose checksum no longer matches is the read's to
+/// refuse, so the listing does not name its variable for a filter (#2518).
+/// Each field changed here is one the listing's probe does not need, so
+/// before #2518 the probe read past it, named the variable for LZ4, and the
+/// read decoded it. `LZ4`'s blocks are as [`an_index_the_read_refuses_is_left_to_it`]
+/// gives them: the fixed array's page bits, its data block's first stored
+/// chunk size, the extensible array's first statistic and its index block's
+/// first stored chunk size.
+#[test]
+fn an_index_block_that_fails_its_checksum_is_left_to_the_read() {
+    for (name, at, bump, block) in [
+        ("lz4", 447 + 7, 1, "Fixed Array header"),
+        ("lz4", 475 + 14 + 8, 1, "Fixed Array data block"),
+        ("lz4_unlimited", 2476 + 12, 1, "Extensible Array header"),
+        (
+            "lz4_unlimited",
+            2548 + 14 + 8,
+            1,
+            "Extensible Array index block",
+        ),
+    ] {
+        let mut file = LZ4.to_vec();
+        file[at] = file[at].wrapping_add(bump);
+        let r = reader(&file);
+        let others: Vec<&str> = ["lz4", "lz4_btree", "lz4_unlimited"]
+            .into_iter()
+            .filter(|n| *n != name)
+            .collect();
+        assert_eq!(undecodable_names(&r), others, "{name} at {at}");
+        let err = r
+            .decode_variable_raw(decode_index(&r, &file, name))
+            .expect_err("the read refuses it");
+        assert!(
+            err.to_string()
+                .contains(&format!("{block} checksum mismatch")),
+            "{name} at {at}: {err}"
         );
     }
 }

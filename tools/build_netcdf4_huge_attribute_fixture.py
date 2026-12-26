@@ -20,10 +20,13 @@ heap's blocks, and found through the heap's own huge-object B-tree.
   * ``hdf5_shared_huge_attribute.h5`` — h5py (``libver="latest"``): a dataset
     ``v`` with nine small attributes and a 5,000-byte one, a huge object; then
     one small attribute's name-index record has its heap ID repointed at the
-    huge one (checksums untouched; the reader does not verify B-tree
-    checksums). Two records then name one huge object: a listing reads it once
-    and refuses the second name, where 15,000 such records made a 1.9 MB file
-    use 34 GB (#899 review). libhdf5 refuses the edited node on its checksum.
+    huge one, the B-tree leaf's checksum left stale. libhdf5 refuses the
+    edited node on that checksum, and since #2518 Fieldglass does too, so
+    ``region_reads`` and the napi golden reach the checksum refusal and leave
+    ``v`` out as damaged. Only the unit test in ``hdf5.rs``, which reseals the
+    leaf first, covers the shape itself: two records naming one huge object,
+    which a listing reads once before refusing the second name, where 15,000
+    such records made a 1.9 MB file use 34 GB (#899 review).
 
   * ``hdf5_huge_only_heaps.h5`` — h5py (``libver="latest"``): heaps holding
     only huge objects, which libhdf5 gives no root block (#907). Dataset

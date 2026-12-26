@@ -232,12 +232,60 @@ impl Hdf5Cache {
     /// because there is no answer that is safe: two anonymous sources may be
     /// the same bytes or may not, and guessing wrong is the wrong answer again.
     fn usable<S: ByteSource + ?Sized>(&self, source: &S) -> bool {
-        let Some(identity) = source.identity() else {
+        self.usable_as(source.identity())
+    }
+
+    /// [`Self::usable`] for a source whose identity was already asked for.
+    fn usable_as(&self, identity: Option<SourceIdentity>) -> bool {
+        let Some(identity) = identity else {
             return false;
         };
         // `get_or_init` is the bind: the first caller stores its identity, and
         // one that lost the race reads the winner's and compares against it.
         *self.bound.get_or_init(|| identity.clone()) == identity
+    }
+
+    /// The value in `slot`, read from the superblock once, with `check` run
+    /// first unless the memo serves it (#2552).
+    ///
+    /// `check` is the test that `source` is the file the probe addresses
+    /// ([`superblock_at_base`](super::superblock_at_base)). It runs before
+    /// anything binds the memo, so a raw userblock file passed by mistake
+    /// fails without binding the memo to the wrong source for the life of
+    /// the probe. A hit needs no check: the slot is filled only after a
+    /// check passed on a source of the identity the memo is bound to, and a
+    /// lookup that does not bind serves it only to a source of that identity.
+    fn checked_superblock_field<T: Copy, S, C, F>(
+        &self,
+        slot: &Mutex<Option<T>>,
+        source: &S,
+        check: C,
+        build: F,
+    ) -> Result<T, FieldglassError>
+    where
+        S: ByteSource + ?Sized,
+        C: FnOnce() -> Result<(), FieldglassError>,
+        F: FnOnce() -> Result<T, FieldglassError>,
+    {
+        let lock = || slot.lock().expect("hdf5 superblock field cache poisoned");
+        let identity = source.identity();
+        // Looked up without binding: only a source of the bound identity.
+        let bound = self.bound.get();
+        if bound.is_some_and(|bound| Some(bound) == identity.as_ref())
+            && let Some(hit) = *lock()
+        {
+            return Ok(hit);
+        }
+        check()?;
+        if !self.usable_as(identity) {
+            return build();
+        }
+        if let Some(hit) = *lock() {
+            return Ok(hit);
+        }
+        let built = build()?;
+        *lock() = Some(built);
+        Ok(built)
     }
 
     /// The object header at `offset`, parsing it only on the first request.
@@ -342,44 +390,36 @@ impl Hdf5Cache {
         Ok(built)
     }
 
-    /// The root-group object-header address, read from the superblock once.
-    pub(crate) fn root<S: ByteSource + ?Sized, F>(
+    /// The root-group object-header address, read from the superblock once,
+    /// with `check` run first unless the memo serves it.
+    pub(crate) fn root<S, C, F>(
         &self,
         source: &S,
+        check: C,
         build: F,
     ) -> Result<u64, FieldglassError>
     where
+        S: ByteSource + ?Sized,
+        C: FnOnce() -> Result<(), FieldglassError>,
         F: FnOnce() -> Result<u64, FieldglassError>,
     {
-        if !self.usable(source) {
-            return build();
-        }
-        if let Some(hit) = *self.root.lock().expect("hdf5 root cache poisoned") {
-            return Ok(hit);
-        }
-        let built = build()?;
-        *self.root.lock().expect("hdf5 root cache poisoned") = Some(built);
-        Ok(built)
+        self.checked_superblock_field(&self.root, source, check, build)
     }
 
-    /// The B-tree "K" values, read from the superblock once.
-    pub(crate) fn btree_k<S: ByteSource + ?Sized, F>(
+    /// The B-tree "K" values, read from the superblock once, with `check`
+    /// run first unless the memo serves them.
+    pub(crate) fn btree_k<S, C, F>(
         &self,
         source: &S,
+        check: C,
         build: F,
     ) -> Result<BtreeK, FieldglassError>
     where
+        S: ByteSource + ?Sized,
+        C: FnOnce() -> Result<(), FieldglassError>,
         F: FnOnce() -> Result<BtreeK, FieldglassError>,
     {
-        if !self.usable(source) {
-            return build();
-        }
-        if let Some(hit) = *self.btree_k.lock().expect("hdf5 B-tree K cache poisoned") {
-            return Ok(hit);
-        }
-        let built = build()?;
-        *self.btree_k.lock().expect("hdf5 B-tree K cache poisoned") = Some(built);
-        Ok(built)
+        self.checked_superblock_field(&self.btree_k, source, check, build)
     }
 
     /// The chunk records behind one dataset's chunk index, collected once.

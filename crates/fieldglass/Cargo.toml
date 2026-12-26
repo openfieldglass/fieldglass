@@ -294,6 +294,10 @@ name = "damaged_object_left_out"
 required-features = ["netcdf"]
 
 [[test]]
+name = "hdf5_block_checksums"
+required-features = ["netcdf"]
+
+[[test]]
 name = "hdf5_superblock_damage"
 required-features = ["netcdf"]
 
