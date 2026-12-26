@@ -304,6 +304,15 @@ fn an_hdf5_datatype_version_follows_the_specification() {
 /// `hdf5_no_userblock_earliest.h5` with the version of every contiguous data
 /// layout message set to `version`.
 fn hdf5_with_layout_version(version: u8) -> Vec<u8> {
+    // A version 1 or 2 message keeps its class in its third byte, where the
+    // version 3 message has its address; make it contiguous there too.
+    hdf5_with_layout(version, (version < 3).then_some(1))
+}
+
+/// `hdf5_no_userblock_earliest.h5` with the version of every contiguous data
+/// layout message set to `version`, and, given `class`, its third byte, the
+/// class of a version 1 or 2 message, set to `class`.
+fn hdf5_with_layout(version: u8, class: Option<u8>) -> Vec<u8> {
     let mut bytes =
         std::fs::read("../fieldglass-netcdf/tests/fixtures/hdf5_no_userblock_earliest.h5").unwrap();
     // Message type 8, size 24, then a version-3 contiguous layout.
@@ -312,6 +321,9 @@ fn hdf5_with_layout_version(version: u8) -> Vec<u8> {
     for at in 0..bytes.len() - head.len() {
         if bytes[at..at + head.len()] == head {
             bytes[at + 8] = version;
+            if let Some(class) = class {
+                bytes[at + 10] = class;
+            }
             patched += 1;
         }
     }
@@ -324,7 +336,41 @@ fn hdf5_with_layout_version(version: u8) -> Vec<u8> {
 /// IV.A.3.i, defines 1 to 5).
 #[test]
 fn an_hdf5_layout_version_follows_the_specification() {
-    let outcome = |version: u8| match Session::open(hdf5_with_layout_version(version)) {
+    let outcome = |version: u8| layout_outcome(hdf5_with_layout_version(version));
+    assert_eq!(outcome(3), None);
+    assert_eq!(outcome(0), Some("decode"));
+    for version in [1u8, 2, 6, 255] {
+        assert_eq!(outcome(version), Some("unsupported"), "version {version}");
+    }
+}
+
+/// A version 1 or 2 data layout message whose class is not one of the 0 to
+/// 2 those versions define is damage, and its dataset is left out (#2578).
+/// Classes 0 to 2 are defined there and not read.
+#[test]
+fn an_hdf5_layout_class_follows_its_message_version() {
+    for version in [1u8, 2] {
+        for class in [3u8, 4, 255] {
+            assert_eq!(
+                layout_outcome(hdf5_with_layout(version, Some(class))),
+                Some("decode"),
+                "version {version} class {class}"
+            );
+        }
+        for class in [0u8, 1, 2] {
+            assert_eq!(
+                layout_outcome(hdf5_with_layout(version, Some(class))),
+                Some("unsupported"),
+                "version {version} class {class}"
+            );
+        }
+    }
+}
+
+/// How `file` fails: the error code of opening it or of the first read that
+/// fails, `decode` when a dataset is left out as damaged, or `None`.
+fn layout_outcome(file: Vec<u8>) -> Option<&'static str> {
+    match Session::open(file) {
         Err(e) => Some(e.code()),
         // A layout that does not parse leaves its dataset out when the file
         // is listed, as libhdf5 refuses to open it (#2403).
@@ -347,11 +393,6 @@ fn an_hdf5_layout_version_follows_the_specification() {
                     .err()
             })
             .map(|e| e.code()),
-    };
-    assert_eq!(outcome(3), None);
-    assert_eq!(outcome(0), Some("decode"));
-    for version in [1u8, 2, 6, 255] {
-        assert_eq!(outcome(version), Some("unsupported"), "version {version}");
     }
 }
 

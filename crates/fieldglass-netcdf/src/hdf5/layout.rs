@@ -135,6 +135,20 @@ pub(crate) fn decode(body: &[u8], probe: &Hdf5Probe) -> Result<DataLayout, Field
         ));
     }
     if version < 3 {
+        // Specification 4.0, IV.A.3.i, "Data Layout Message (Versions 1 and
+        // 2)": the version, the dimensionality, then the layout class, whose
+        // values are 0 to 2. Any other class is damage, not a layout this
+        // build declines (#2578), as libhdf5's `H5O__layout_decode` has it
+        // ("bad layout type for layout message").
+        let class = *body
+            .get(2)
+            .ok_or_else(|| FieldglassError::Parse("truncated data layout message".into()))?;
+        if class > CLASS_CHUNKED {
+            return Err(FieldglassError::Parse(format!(
+                "HDF5 data layout class {class} in a version {version} data layout \
+                 message, whose classes are 0 to 2"
+            )));
+        }
         return Err(FieldglassError::UnsupportedSection(format!(
             "HDF5 data layout message version {version} is not read \
              (only versions 3, 4, and 5 are)"
@@ -747,6 +761,47 @@ mod tests {
                 matches!(err, FieldglassError::Parse(_)),
                 "{body:?}: {err:?}"
             );
+        }
+    }
+
+    /// A version 1 or 2 message: version, dimensionality, class, five
+    /// reserved bytes, then a contiguous address and one dimension.
+    fn v1_v2_body(version: u8, class: u8) -> [u8; 20] {
+        let mut body = [0u8; 20];
+        body[0] = version;
+        body[1] = 1;
+        body[2] = class;
+        body
+    }
+
+    /// At versions 1 and 2 the class is the third byte, and only 0 to 2 are
+    /// defined: class 3 and above is damage (#2578), and so is a message
+    /// too short to hold a class. The defined classes are still not read.
+    #[test]
+    fn a_version_1_or_2_layout_class_the_format_lacks_is_corrupt() {
+        for version in 1..=2 {
+            for class in [CLASS_VIRTUAL, 4, 112, 255] {
+                let err = decode(&v1_v2_body(version, class), &probe()).unwrap_err();
+                assert!(
+                    matches!(err, FieldglassError::Parse(_)),
+                    "version {version} class {class}: {err:?}"
+                );
+                assert!(!is_virtual(&v1_v2_body(version, class)));
+            }
+            for class in [CLASS_COMPACT, CLASS_CONTIGUOUS, CLASS_CHUNKED] {
+                let err = decode(&v1_v2_body(version, class), &probe()).unwrap_err();
+                assert!(
+                    matches!(err, FieldglassError::UnsupportedSection(_)),
+                    "version {version} class {class}: {err:?}"
+                );
+            }
+            for body in [&[version][..], &[version, 1]] {
+                let err = decode(body, &probe()).unwrap_err();
+                assert!(
+                    matches!(err, FieldglassError::Parse(_)),
+                    "{body:?}: {err:?}"
+                );
+            }
         }
     }
 

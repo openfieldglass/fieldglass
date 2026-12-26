@@ -2570,6 +2570,14 @@ against `ncdump`. What no test judges is how the editor shows it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2578, a version 1 or 2 HDF5 layout message with a class those versions
+  lack.** No sample in this plan is damaged this way, as no writer makes one.
+  `an_hdf5_layout_class_follows_its_message_version`
+  (`crates/fieldglass/tests/damaged_is_decode.rs`) patches a committed
+  fixture in memory, and
+  `a_version_1_or_2_layout_class_the_format_lacks_is_corrupt`
+  (`crates/fieldglass-netcdf/src/hdf5/layout.rs`) holds the short message.
+
 - **#2563, a damaged HDF5 layout message once listed as a virtual dataset.**
   No sample in this plan is damaged this way, as no writer makes one.
   `a_virtual_layout_class_at_message_version_3_is_damage`

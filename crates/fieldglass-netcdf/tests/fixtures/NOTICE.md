@@ -2462,14 +2462,26 @@ the fetch plan and the storage description.
 
 No file is committed for this #2444 case. `crates/fieldglass/tests/unread_layout_version.rs`
 sets the version byte of `v`'s and `x`'s data layout messages, at 920 and
-6360, from 3 to 2, checking the old bytes first. The file's object headers
-are version 1, which carry no checksum, so nothing else needs to change.
-Version 2 is defined by the format and not read by this reader, so both are
-listed and named undecodable as `unsupported`, and a read of `v` is refused.
-No reference library was run on the patched bytes: the body after the
-version byte is still laid out as version 3, which a version-2 reader would
-misread, so the case checks only that Fieldglass refuses what it does not
-read, not what the bytes mean.
+6360, from 3 to 2, checking the old bytes first. A version 2 message keeps
+its layout class in its third byte, so that byte, at 922 and 6362, is set to
+1, contiguous (#2578). The file's object headers are version 1, which carry
+no checksum, so nothing else needs to change. Version 2 is defined by the
+format and not read by this reader, so both are listed and named undecodable
+as `unsupported`, and a read of `v` is refused. No reference library was run
+on the patched bytes: past the class, the body is still laid out as version
+3, which a version-2 reader would misread, so the case checks only that
+Fieldglass refuses what it does not read, not what the bytes mean.
+
+`an_hdf5_layout_class_follows_its_message_version` in
+`crates/fieldglass/tests/damaged_is_decode.rs` (#2578) makes every
+contiguous layout message of the same file version 1 or 2 and sets its third
+byte, the layout class at those versions, to 0 to 4 or 255. Versions 1 and 2
+define classes 0 to 2 (specification 4.0, IV.A.3.i), so 3 and above is
+damage and the dataset is left out. The oracle is h5py 3.16.0 over libhdf5
+2.0.0, run under a 4 GB memory cap on the file with only `v`'s and `x`'s
+layout messages, at 920 and 6360, patched this way: for classes 3, 4 and 255
+at both versions, opening `v` or `x` fails with "bad layout type for layout
+message".
 
 ## A dataspace that disagrees with its dimensions (patched `hdf5_no_userblock_earliest.h5`)
 
