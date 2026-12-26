@@ -1396,7 +1396,8 @@ impl UnreadAttributeNames {
 /// ([`ArraySource::undecodable`]) gets
 /// [`UnsupportedCodec`](Self::UnsupportedCodec),
 /// [`UnsupportedDtype`](Self::UnsupportedDtype),
-/// [`Imagery`](Self::Imagery), [`Unsupported`](Self::Unsupported) or
+/// [`Imagery`](Self::Imagery), [`VirtualDataset`](Self::VirtualDataset),
+/// [`Unsupported`](Self::Unsupported) or
 /// [`UnreadableMetadata`](Self::UnreadableMetadata). One vocabulary, so a
 /// host words each case once.
 ///
@@ -1526,6 +1527,11 @@ pub enum LeftOutCause {
     /// Stored in a Zarr v3 `rectilinear` chunk grid, whose chunks differ in
     /// size along a dimension, which this build does not read (#2074).
     RectilinearChunks,
+    /// An HDF5 virtual dataset (data layout class 3), whose values the HDF5
+    /// library maps from other datasets, in the same file or in others, and
+    /// which this build does not read (#2444). Given for an array
+    /// [`ArraySource::undecodable`] names, which is still listed.
+    VirtualDataset,
 }
 
 impl LeftOutCause {
@@ -1620,6 +1626,7 @@ impl LeftOutCause {
             },
             Self::grid_coordinate(crate::cf::geometry::AxisKind::Latitude, "tas"),
             Self::RectilinearChunks,
+            Self::VirtualDataset,
         ];
         for cause in &all {
             match cause {
@@ -1634,7 +1641,8 @@ impl LeftOutCause {
                 | Self::UnsupportedCodec { .. }
                 | Self::Imagery { .. }
                 | Self::GridCoordinate { .. }
-                | Self::RectilinearChunks => {}
+                | Self::RectilinearChunks
+                | Self::VirtualDataset => {}
             }
         }
         all

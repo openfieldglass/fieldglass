@@ -395,7 +395,8 @@ struct Prepared {
 }
 
 /// Decode the messages a read of the dataset at `object_header_address`
-/// needs, refusing a string dataset, which holds text rather than numbers.
+/// needs, refusing a string dataset, which holds text rather than numbers,
+/// and values stored in external files (#2444).
 fn prepare<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
@@ -434,6 +435,12 @@ fn prepare<S: ByteSource + ?Sized>(
     // A layout that cannot hold the dataset is refused here, with the words
     // the listing left it out with (#2403).
     check_layout(&data_layout, &dataspace.dims, datatype.size as usize)?;
+    // Values in external files are refused, not read as the fill value of
+    // storage nothing was written to, which their contiguous layout with no
+    // address would otherwise be taken for (#2444).
+    if let Some(refused) = super::dataset::storage_refusal(&header) {
+        return Err(refused);
+    }
     let pipeline = match body(MSG_FILTER_PIPELINE)? {
         Some(b) => FilterPipeline::decode(&b)?,
         None => FilterPipeline::default(),
@@ -509,8 +516,8 @@ fn read_region<'r>(
 ///
 /// Refused as the read refuses: a string dataset, a region of the wrong rank
 /// or past the shape, a whole dataset past the whole-variable budget or a
-/// region past the field cap, and a layout or chunk index the read would
-/// refuse, or attributes the read cannot list for their fill values. Walking
+/// region past the field cap, a layout or chunk index the read would
+/// refuse, values stored in external files (#2444), or attributes the read cannot list for their fill values. Walking
 /// the chunk index and listing the attributes read through `source`, as the
 /// read does: only the data is planned. A filter pipeline this build cannot undo
 /// is not refused here; the read fetches these bytes and then refuses.

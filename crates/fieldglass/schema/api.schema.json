@@ -2097,7 +2097,7 @@
       "type": "object"
     },
     "LeftOutCause": {
-      "description": "Why an array is not one a map can be drawn from, as a code (#1129):\n`{\"code\": \"unsupported_dtype\", \"dtype\": \"<f2\"}` on the wire.\n\nThe first five, `unreadable_document` and `rectilinear_chunks` are\nwhy a container left an array out; `text`, `unsupported_dtype`,\n`too_few_dimensions`, `coordinate` and `grid_coordinate` are why a\nreadable array is no map; `unsupported_codec`, `imagery`, and\n`unsupported_dtype`, `unsupported`, `unreadable_metadata` or\n`unreadable_document`, are why a listed array cannot be read in this\nbuild. A host should keep a\nfallback wording, since a later release may add a code.",
+      "description": "Why an array is not one a map can be drawn from, as a code (#1129):\n`{\"code\": \"unsupported_dtype\", \"dtype\": \"<f2\"}` on the wire.\n\nThe first five, `unreadable_document` and `rectilinear_chunks` are\nwhy a container left an array out; `text`, `unsupported_dtype`,\n`too_few_dimensions`, `coordinate` and `grid_coordinate` are why a\nreadable array is no map; `unsupported_codec`, `imagery`,\n`virtual_dataset`, and `unsupported_dtype`, `unsupported`,\n`unreadable_metadata` or `unreadable_document`, are why a listed array\ncannot be read in this build. A host should keep a\nfallback wording, since a later release may add a code.",
       "oneOf": [
         {
           "description": "An element type this build does not decode: a compound or\nvariable-length HDF5 type, a 16-bit float, a complex number.",
@@ -2308,6 +2308,19 @@
           "properties": {
             "code": {
               "const": "rectilinear_chunks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An HDF5 virtual dataset, whose values the HDF5 library maps from\nother datasets, in the same file or in others, and which this\nbuild does not read (#2444). Given in\n[`VariableInfo::unreadable`] and [`crate::Session::undecodable`].",
+          "properties": {
+            "code": {
+              "const": "virtual_dataset",
               "type": "string"
             }
           },
@@ -6191,7 +6204,7 @@
       "properties": {
         "cause": {
           "$ref": "#/$defs/LeftOutCause",
-          "description": "Why, as a code a host words for itself. This is what to branch\non, where `reason` is for showing. One of `unsupported_codec`,\n`imagery`, `unsupported_dtype`, `unsupported` or\n`unreadable_metadata` today; a host keeps a fallback wording for a code it does not\nknow."
+          "description": "Why, as a code a host words for itself. This is what to branch\non, where `reason` is for showing. One of `unsupported_codec`,\n`imagery`, `virtual_dataset`, `unsupported_dtype`, `unsupported`\nor `unreadable_metadata` today; a host keeps a fallback wording for a code it does not\nknow."
         },
         "reason": {
           "description": "The error a read of the variable returns, for showing. The\nreader's prose; it may be reworded.",

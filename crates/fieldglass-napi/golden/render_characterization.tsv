@@ -1992,6 +1992,15 @@ netcdf/hdf5_duplicate_chunk_records.h5	file	parsed=true fields=0	fc2e409795c31cf
 netcdf/hdf5_ea_chunk_index.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_ea_filtered.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_empty_earliest.h5	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/hdf5_external_storage.h5	file	parsed=true fields=2	fc2e429795c3205d
+netcdf/hdf5_external_storage.h5#field	combine/a_minus_b/render/source/nearest	ok w=6 h=4 opaque=24	3b9d7bd25d117514
+netcdf/hdf5_external_storage.h5#field	meta	family=latlon ni=6 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	a67b33714dd756cb
+netcdf/hdf5_external_storage.h5#field	render/equirectangular/nearest	ok w=720 h=480 opaque=345600	973930d66603313e
+netcdf/hdf5_external_storage.h5#field	render/source/nearest	ok w=6 h=4 opaque=24	5fbc7760701c03ee
+netcdf/hdf5_external_storage.h5#outside	combine/a_minus_b/render/source/nearest	err: unsupported: HDF# dataset values stored in external files are not read (at variable "outside")	af8d9ee661f7bd47
+netcdf/hdf5_external_storage.h5#outside	meta	family=latlon ni=6 nj=4 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	a67b33714dd756cb
+netcdf/hdf5_external_storage.h5#outside	render/equirectangular/nearest	err: unsupported: HDF# dataset values stored in external files are not read (at variable "outside")	af8d9ee661f7bd47
+netcdf/hdf5_external_storage.h5#outside	render/source/nearest	err: unsupported: HDF# dataset values stored in external files are not read (at variable "outside")	af8d9ee661f7bd47
 netcdf/hdf5_filtered_link_heap.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_fixed_array_huge_count.h5	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/hdf5_fixed_array_huge_count.h5#v	combine/a_minus_b/render/source/nearest	err: this read asks for # values at once, more than the # one field may hold. The file itself is fine. (at variable "v")	6620675af7b4ad80

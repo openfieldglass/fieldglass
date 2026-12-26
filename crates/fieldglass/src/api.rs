@@ -185,10 +185,10 @@ api_type! {
     /// The first five, `unreadable_document` and `rectilinear_chunks` are
     /// why a container left an array out; `text`, `unsupported_dtype`,
     /// `too_few_dimensions`, `coordinate` and `grid_coordinate` are why a
-    /// readable array is no map; `unsupported_codec`, `imagery`, and
-    /// `unsupported_dtype`, `unsupported`, `unreadable_metadata` or
-    /// `unreadable_document`, are why a listed array cannot be read in this
-    /// build. A host should keep a
+    /// readable array is no map; `unsupported_codec`, `imagery`,
+    /// `virtual_dataset`, and `unsupported_dtype`, `unsupported`,
+    /// `unreadable_metadata` or `unreadable_document`, are why a listed array
+    /// cannot be read in this build. A host should keep a
     /// fallback wording, since a later release may add a code.
     #[derive(Eq)]
     #[serde(tag = "code", rename_all = "snake_case", rename_all_fields = "camelCase")]
@@ -284,6 +284,11 @@ api_type! {
         /// Stored in a Zarr `rectilinear` chunk grid, whose chunks differ in
         /// size along a dimension, which this build does not read.
         RectilinearChunks,
+        /// An HDF5 virtual dataset, whose values the HDF5 library maps from
+        /// other datasets, in the same file or in others, and which this
+        /// build does not read (#2444). Given in
+        /// [`VariableInfo::unreadable`] and [`crate::Session::undecodable`].
+        VirtualDataset,
     }
 
     /// Which half of a 2-D latitude and longitude pair a
@@ -312,8 +317,8 @@ api_type! {
         pub reason: String,
         /// Why, as a code a host words for itself. This is what to branch
         /// on, where `reason` is for showing. One of `unsupported_codec`,
-        /// `imagery`, `unsupported_dtype`, `unsupported` or
-        /// `unreadable_metadata` today; a host keeps a fallback wording for a code it does not
+        /// `imagery`, `virtual_dataset`, `unsupported_dtype`, `unsupported`
+        /// or `unreadable_metadata` today; a host keeps a fallback wording for a code it does not
         /// know.
         pub cause: LeftOutCause,
         /// As [`LeftOutArray::tracking_issue`]: the issue that tracks

@@ -1421,6 +1421,7 @@ fn every_wire_type_round_trips_through_json() {
         r#"{"code":"grid_coordinate","axis":"latitude","of":"tas"}"#,
     );
     round_trip::<LeftOutCause>("LeftOutCause", r#"{"code":"rectilinear_chunks"}"#);
+    round_trip::<LeftOutCause>("LeftOutCause", r#"{"code":"virtual_dataset"}"#);
     round_trip::<LeftOutCause>("LeftOutCause", r#"{"code":"unsupported"}"#);
     round_trip::<LeftOutCause>("LeftOutCause", r#"{"code":"unreadable_metadata"}"#);
     round_trip::<LeftOutCause>(
