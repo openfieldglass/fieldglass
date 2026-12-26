@@ -4004,6 +4004,21 @@ findings. What no test judges is how the editor shows the values.
   (`an_index_block_that_fails_its_checksum_is_left_to_the_read`,
   `crates/fieldglass-netcdf/tests/hdf5_unsupported_filter.rs`).
 
+- **#2584, the bytes one HDF5 fractal heap holds are capped at 256 MiB.**
+  No sample comes near it: the largest heap in the committed files holds
+  560 KiB, so nothing the editor shows changes. A heap past the cap is
+  built in memory, deflated or checksummed blocks of 16 MiB of zeros, by
+  `a_filtered_heap_past_the_bytes_it_may_hold_is_refused` and
+  `a_checksummed_heap_past_the_bytes_it_may_hold_is_refused`
+  (`crates/fieldglass-netcdf/src/hdf5/heap.rs`), which check that it is
+  refused as past the limit, that the block crossing it is never read,
+  and that 16 blocks, exactly the limit, are read. A crossing block that is
+  also damaged is damage (`a_damaged_block_that_crosses_the_held_limit_is_damage`),
+  and the shared-message heaps of one traversal share one limit, with a
+  heap two indexes name parsed once
+  (`the_shared_heaps_of_a_traversal_hold_one_limit_between_them`,
+  `crates/fieldglass-netcdf/src/hdf5/shared.rs`).
+
 ## Recording the outcome
 
 Note pass/fail per section in the release PR or issue, and keep the record in
