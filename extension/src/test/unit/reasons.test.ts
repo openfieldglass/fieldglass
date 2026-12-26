@@ -15,6 +15,7 @@ import {
   pickerNote,
   pickerTooltip,
   toastClause,
+  typeInFull,
 } from "../../reasons";
 import { heldPairText } from "../../webview/render-panel/shared";
 
@@ -33,6 +34,8 @@ const CAUSES: LeftOutCause[] = [
   { code: "unsupported_dtype", dtype: "<f2" },
   { code: "unsupported_dtype", dtype: "|V8" },
   { code: "unsupported_dtype", dtype: "12-bit unsigned integer" },
+  { code: "unsupported_dtype", dtype: "mixed samples: 8-bit unsigned integer, 16-bit signed integer" },
+  { code: "unsupported_dtype", dtype: "64-bit complex floating point (two 32-bit parts)" },
   { code: "text" },
   { code: "coordinate" },
   { code: "grid_coordinate", axis: "latitude", of: "tas" },
@@ -91,12 +94,12 @@ suite("Reasons say what is true now (#2389)", () => {
       ],
       [
         { code: "unsupported_dtype", dtype: "mixed samples: 8-bit unsigned integer, 16-bit signed integer" },
-        'Holds values of type "mixed samples: 8-bit unsigned integer, 16-bit signed integer", which Fieldglass doesn\'t read.',
+        "Holds mixed sample types, which Fieldglass doesn't read.",
         { format: "geotiff" },
       ],
       [
         { code: "unsupported_dtype", dtype: "32-bit complex signed integer (two 16-bit parts)" },
-        'Holds values of type "32-bit complex signed integer (two 16-bit parts)", which Fieldglass doesn\'t read.',
+        "Holds complex values, which Fieldglass doesn't read.",
         { format: "geotiff" },
       ],
       [{ code: "text" }, "Holds text, not numbers."],
@@ -138,6 +141,43 @@ suite("Reasons say what is true now (#2389)", () => {
     assert.strictEqual(heldPairText([false, true], ["UGRD", "VGRD"]), 'Arrows hidden: this file has no "VGRD" at this step.');
     assert.strictEqual(heldPairText([true, false], ["UGRD", "VGRD"]), 'Arrows hidden: this file has no "UGRD" at this step.');
     assert.strictEqual(heldPairText([true, true], ["UGRD", "VGRD"]), 'Arrows hidden: this file has no "UGRD" or "VGRD" at this step.');
+  });
+
+  test("a GeoTIFF's mixed and complex types are named by their kind, and given in full apart (#2537)", () => {
+    const mixed = "Holds mixed sample types, which Fieldglass doesn't read.";
+    const complex = "Holds complex values, which Fieldglass doesn't read.";
+    // Every shape `Ifd::sample_words` gives the two.
+    const shapes: [string, string][] = [
+      ["mixed samples: 8-bit unsigned integer, 16-bit signed integer", mixed],
+      ["mixed samples: 32-bit complex floating point (two 16-bit parts), 8-bit unsigned integer", mixed],
+      ["mixed samples: sample format 7, 8-bit unsigned integer, and 3 other types", mixed],
+      ["32-bit complex signed integer (two 16-bit parts)", complex],
+      ["128-bit complex floating point (two 64-bit parts)", complex],
+      // An odd or empty size has no two parts to name.
+      ["33-bit complex signed integer", complex],
+      ["0-bit complex floating point", complex],
+    ];
+    for (const [dtype, want] of shapes) {
+      const cause: LeftOutCause = { code: "unsupported_dtype", dtype };
+      assert.strictEqual(causeReason(cause, { format: "geotiff" }), want, dtype);
+      assert.strictEqual(typeInFull(cause), dtype);
+    }
+    const [m, , , c] = shapes.map(([dtype]): LeftOutCause => ({ code: "unsupported_dtype", dtype }));
+    assert.strictEqual(pickerNote(m), "mixed sample types, not read");
+    assert.strictEqual(pickerNote(c), "complex values, not read");
+    assert.deepStrictEqual(toastClause(m), [
+      "holds mixed sample types, which Fieldglass doesn't read",
+      "hold mixed sample types, which Fieldglass doesn't read",
+    ]);
+    assert.deepStrictEqual(toastClause(c), [
+      "holds complex values, which Fieldglass doesn't read",
+      "hold complex values, which Fieldglass doesn't read",
+    ]);
+    // Other types, and other readers' spellings of complex ones, keep their row.
+    for (const dtype of ["12-bit unsigned integer", "8-bit data of undefined format", "<c8", "complex64", "compound"]) {
+      assert.strictEqual(typeInFull({ code: "unsupported_dtype", dtype }), null, dtype);
+    }
+    assert.strictEqual(typeInFull({ code: "text" }), null);
   });
 
   test("the picker's tooltip names a tracking issue by its address, since it can hold no link", () => {
