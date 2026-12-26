@@ -9,6 +9,8 @@ import * as assert from "assert";
 
 import {
   BUTTON_ACTIONS,
+  COORDINATE_GAP,
+  gappedCoordinate,
   exportBackdrop,
   EXPORT_BACKGROUNDS,
   isExportBackground,
@@ -264,5 +266,47 @@ suite("Export backgrounds and command actions (#1062)", () => {
       assert.ok((PANEL_ACTIONS as readonly string[]).includes(action), action);
       assert.ok(spec && spec.button && spec.missing, action);
     }
+  });
+});
+
+suite("An axis with gaps in its coordinates (#2535)", () => {
+  const labels = (gaps: Parameters<typeof gappedCoordinate>[0]) => gaps.mask.map((_, i) => gappedCoordinate(gaps, i));
+
+  test("a time written for 2 of its 5 records reads its dates, then a dash at each gap", () => {
+    const gaps = {
+      values: [0, 6, 0, 0, 0],
+      mask: [1, 1, 0, 0, 0],
+      dates: ["2000-01-01T00:00:00", "2000-01-01T06:00:00", "", "", ""],
+    };
+    assert.deepStrictEqual(labels(gaps), ["2000-01-01", "2000-01-01 06:00", COORDINATE_GAP, COORDINATE_GAP, COORDINATE_GAP]);
+    assert.strictEqual(COORDINATE_GAP, "\u2013");
+    // Past the axis, or before it, there is no label.
+    assert.strictEqual(gappedCoordinate(gaps, 5), null);
+    assert.strictEqual(gappedCoordinate(gaps, -1), null);
+  });
+
+  test("seconds on every step once one is off a whole minute, as formatAxisValue writes them", () => {
+    const gaps = {
+      values: [0, 0, 30],
+      mask: [1, 0, 1],
+      dates: ["2000-01-01T00:00:00", "", "2000-01-01T00:00:30"],
+    };
+    assert.deepStrictEqual(labels(gaps), ["2000-01-01 00:00:00", COORDINATE_GAP, "2000-01-01 00:00:30"]);
+    const millis = {
+      values: [0, 0.5, 0],
+      mask: [1, 1, 0],
+      dates: ["-0001-12-31T00:00:00", "-0001-12-31T00:00:00.500", ""],
+    };
+    assert.deepStrictEqual(labels(millis), ["-0001-12-31 00:00:00.000", "-0001-12-31 00:00:00.500", COORDINATE_GAP]);
+    // A gap's empty date does not count as a time off the minute.
+    const whole = { values: [0, 60, 0], mask: [1, 1, 0], dates: ["2000-01-01T00:00:00", "2000-01-01T01:00:00", ""] };
+    assert.deepStrictEqual(labels(whole), ["2000-01-01", "2000-01-01 01:00", COORDINATE_GAP]);
+  });
+
+  test("an axis with no dates reads its numbers, and a gap's 0 is not one of them", () => {
+    const gaps = { values: [5, 0, 5.25, 0], mask: [1, 0, 1, 0], dates: null };
+    assert.deepStrictEqual(labels(gaps), ["5", COORDINATE_GAP, "5.25", COORDINATE_GAP]);
+    // A value of 0 that is present reads as 0.
+    assert.deepStrictEqual(labels({ values: [0, 0], mask: [1, 0], dates: null }), ["0", COORDINATE_GAP]);
   });
 });

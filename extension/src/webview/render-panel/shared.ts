@@ -6,7 +6,7 @@
 
 import type { PickerColormap } from "../../color-tables";
 import { nothingDrawable, NOTHING_TO_DRAW_ENTRY } from "../../reasons";
-import type { AxisValues, FieldSummary, GridSupport, ProbeProvenance, ProbeResult, ProbeSource, SummaryPoint, ValueOrigin } from "../../native";
+import type { AxisValues, CoordinatesWithGaps, FieldSummary, GridSupport, ProbeProvenance, ProbeResult, ProbeSource, SummaryPoint, ValueOrigin } from "../../native";
 import type { CompareFieldOption, SlicePanelData } from "../../render-panel";
 import type { ViewSource } from "./view-record";
 
@@ -1394,6 +1394,52 @@ export function noteLine(note: string | null | undefined): string {
 export function displayUnits(units: string | null | undefined): string {
   const text = (units || "").trim();
   return text === "1" ? "" : text;
+}
+
+/** The mark a slice stepper shows at an index whose coordinate is missing
+ *  (#2535). */
+export const COORDINATE_GAP = "\u2013";
+
+/** One coordinate of an axis with gaps (`AxisValues.coordinatesWithGaps`,
+ *  #2535) as the slice stepper states it, or `null` for an index past the
+ *  axis. A gap is {@link COORDINATE_GAP}. A time the engine dates is its
+ *  date in the form {@link formatAxisValue} writes one: `2000-01-01` at
+ *  midnight, `2000-01-01 06:00` otherwise, and with seconds on every step
+ *  when any step is off a whole minute (#1462), and milliseconds when any is
+ *  off a whole second. Any other axis is its number, to the decimals that
+ *  keep its present values apart ({@link axisDecimals}). A time is read
+ *  from the engine's dates and not from its value, since an axis with gaps
+ *  carries no `units` or `calendar` to count it by. */
+export function gappedCoordinate(gaps: CoordinatesWithGaps, index: number): string | null {
+  // Each index's value, whether it is present, and its date: the engine
+  // sends the three lists one entry per index, so `i` indexes each of them.
+  const cells = gaps.mask.map((mask, i) => ({
+    present: mask === 1,
+    // eslint-disable-next-line security/detect-object-injection
+    value: gaps.values[i],
+    // eslint-disable-next-line security/detect-object-injection
+    date: gaps.dates ? gaps.dates[i] : null,
+  }));
+  const cell = cells.slice(index, index + 1).shift();
+  if (!(index >= 0) || !cell) return null;
+  const present = cells.filter((c) => c.present && Number.isFinite(c.value));
+  if (!cell.present) return COORDINATE_GAP;
+  if (gaps.dates) {
+    const date = cell.date;
+    if (!date) return COORDINATE_GAP;
+    // The engine writes `YYYY-MM-DDTHH:MM:SS`, `.mmm` after it off a whole
+    // second, and `-` before a year below 0.
+    const clock = (d: string) => d.slice(d.indexOf("T") + 1);
+    const written = present.map((c) => c.date || "").filter((d) => d !== "");
+    const millis = written.some((d) => clock(d).length > 8);
+    const seconds = millis || written.some((d) => clock(d).slice(6, 8) !== "00");
+    const day = date.slice(0, date.indexOf("T"));
+    const time = clock(date);
+    if (millis) return day + " " + (time.length > 8 ? time : time + ".000");
+    if (seconds) return day + " " + time;
+    return time.slice(0, 5) === "00:00" ? day : day + " " + time.slice(0, 5);
+  }
+  return formatAxisValue(cell.value, null, axisDecimals(present.map((c) => c.value), null, null), null);
 }
 
 /** One coordinate value as the slice controls and the subtitle state it

@@ -33,6 +33,7 @@ export type {
   AxisValues,
   ColorRange,
   ComponentFrame,
+  CoordinatesWithGaps,
   Finding,
   Georef,
   GridSupport,

@@ -63,6 +63,7 @@ import {
   exportMapScale,
   formatAxisValue,
   formatCoordinate,
+  gappedCoordinate,
   formatLatLon,
   formatRangeEnd,
   heldSliceParts,
@@ -935,6 +936,10 @@ function cachedAxisDecimals(values: readonly number[], units: string|null, calen
 // and reads as numbers when its axis has no date at an end (#1593).
 function coordinateText(axis: AxisValues | null | undefined, index: number) {
   const values = axis && axis.coordinates;
+  // An axis missing some of its coordinates keeps the rest, and a gap
+  // reads as a dash (#2535).
+  const gaps = axis && axis.coordinatesWithGaps;
+  if (!values && gaps) return gappedCoordinate(gaps, index);
   if (!values || !(index < values.length)) return null;
   const dated = datedAxis(axis);
   const decimals = cachedAxisDecimals(values, dated ? axis.units : null, axis.calendar);
