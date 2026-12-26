@@ -2570,6 +2570,15 @@ against `ncdump`. What no test judges is how the editor shows it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2578, a version 1 or 2 HDF5 layout message with a class those versions
+  lack.** No sample in this plan is damaged this way, as no writer makes one.
+  `an_hdf5_layout_class_follows_its_message_version`
+  (`crates/fieldglass/tests/damaged_is_decode.rs`) patches a committed
+  fixture in memory, and
+  `a_version_1_or_2_layout_class_the_format_lacks_is_corrupt` and
+  `a_version_1_or_2_layout_cut_short_or_chunked_without_dimensions_is_corrupt`
+  (`crates/fieldglass-netcdf/src/hdf5/layout.rs`) hold the short messages.
+
 - **#2564, a level coded missing when ranking the Vectors row's starting
   pair.** No sample in this plan has such a level.
   `extension/src/test/unit/vector-level.test.ts` reads the level of GRIB1 and

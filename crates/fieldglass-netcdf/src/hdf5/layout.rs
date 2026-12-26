@@ -135,10 +135,7 @@ pub(crate) fn decode(body: &[u8], probe: &Hdf5Probe) -> Result<DataLayout, Field
         ));
     }
     if version < 3 {
-        return Err(FieldglassError::UnsupportedSection(format!(
-            "HDF5 data layout message version {version} is not read \
-             (only versions 3, 4, and 5 are)"
-        )));
+        return Err(refuse_v1_v2(body, version, probe));
     }
     let class = *body
         .get(1)
@@ -220,6 +217,70 @@ pub(crate) fn decode(body: &[u8], probe: &Hdf5Probe) -> Result<DataLayout, Field
 /// or 5.
 pub(crate) fn is_virtual(body: &[u8]) -> bool {
     matches!(body, [4..=5, CLASS_VIRTUAL, ..])
+}
+
+/// The refusal of `body`, a version 1 or 2 data layout message: `Parse` when
+/// it is damaged, and otherwise `UnsupportedSection`, as those versions are
+/// not read (#2578).
+///
+/// Specification 4.0, IV.A.3.i, "Data Layout Message (Versions 1 and 2)": an
+/// 8-byte head (version, dimensionality, layout class, five reserved bytes),
+/// then a data address for contiguous and chunked storage, one 4-byte entry
+/// per dimensionality, and for compact storage a 4-byte data size and the
+/// data. The classes are 0 to 2. Compact and contiguous storage store d
+/// entries, d being the dataspace rank, and chunked storage d + 1, so a
+/// chunked message needs a dimensionality of at least 1. A dimensionality of
+/// 0 for the other two is a scalar dataspace, and valid.
+///
+/// libhdf5's `H5O__layout_decode` refuses the same damage. It also refuses a
+/// compact or contiguous message of dimensionality 0 ("dimensionality is out
+/// of range") and a chunked one of dimensionality 1 ("bad dimensions for
+/// chunked storage"). The specification allows both, so they are refused
+/// here as not read, not as damage: a known divergence, recorded in the
+/// fixtures' NOTICE.md.
+fn refuse_v1_v2(body: &[u8], version: u8, probe: &Hdf5Probe) -> FieldglassError {
+    let truncated =
+        || FieldglassError::Parse(format!("truncated version {version} data layout message"));
+    let &[_, dimensionality, class, ..] = body else {
+        return truncated();
+    };
+    // The class and dimensionality are checked even in a message cut short
+    // after them.
+    if class > CLASS_CHUNKED {
+        return FieldglassError::Parse(format!(
+            "HDF5 data layout class {class} in a version {version} data layout \
+             message, whose classes are 0 to 2"
+        ));
+    }
+    if class == CLASS_CHUNKED && dimensionality == 0 {
+        return FieldglassError::Parse(format!(
+            "chunked layout dimensionality 0 in a version {version} data layout \
+             message, which stores the chunk's dimensions and the element size"
+        ));
+    }
+    let address = if class == CLASS_COMPACT {
+        0
+    } else {
+        u64::from(probe.offset_size)
+    };
+    // The 8-byte head, the address, and the dimensions.
+    let mut need = 8 + address + 4 * u64::from(dimensionality);
+    if class == CLASS_COMPACT {
+        let Ok(at) = usize::try_from(need) else {
+            return truncated();
+        };
+        let Ok(size) = read_uint_le(body, at, 4) else {
+            return truncated();
+        };
+        need += 4 + size;
+    }
+    if (body.len() as u64) < need {
+        return truncated();
+    }
+    FieldglassError::UnsupportedSection(format!(
+        "HDF5 data layout message version {version} is not read \
+         (only versions 3, 4, and 5 are)"
+    ))
 }
 
 /// Decode the version-3 chunked layout: dimensionality, B-tree address, then the
@@ -747,6 +808,100 @@ mod tests {
                 matches!(err, FieldglassError::Parse(_)),
                 "{body:?}: {err:?}"
             );
+        }
+    }
+
+    /// A version 1 or 2 message: version, dimensionality, class, five
+    /// reserved bytes, then a contiguous address and one dimension.
+    fn v1_v2_body(version: u8, class: u8) -> [u8; 20] {
+        let mut body = [0u8; 20];
+        body[0] = version;
+        body[1] = 1;
+        body[2] = class;
+        body
+    }
+
+    /// At versions 1 and 2 the class is the third byte, and only 0 to 2 are
+    /// defined: class 3 and above is damage (#2578), and so is a message
+    /// too short to hold a class. The defined classes are still not read.
+    #[test]
+    fn a_version_1_or_2_layout_class_the_format_lacks_is_corrupt() {
+        for version in 1..=2 {
+            for class in [CLASS_VIRTUAL, 4, 112, 255] {
+                let err = decode(&v1_v2_body(version, class), &probe()).unwrap_err();
+                assert!(
+                    matches!(err, FieldglassError::Parse(_)),
+                    "version {version} class {class}: {err:?}"
+                );
+                assert!(!is_virtual(&v1_v2_body(version, class)));
+            }
+            for class in [CLASS_COMPACT, CLASS_CONTIGUOUS, CLASS_CHUNKED] {
+                let err = decode(&v1_v2_body(version, class), &probe()).unwrap_err();
+                assert!(
+                    matches!(err, FieldglassError::UnsupportedSection(_)),
+                    "version {version} class {class}: {err:?}"
+                );
+            }
+            for body in [&[version][..], &[version, 1]] {
+                let err = decode(body, &probe()).unwrap_err();
+                assert!(
+                    matches!(err, FieldglassError::Parse(_)),
+                    "{body:?}: {err:?}"
+                );
+            }
+        }
+    }
+
+    /// A version 1 or 2 message is damage when it is too short for its
+    /// 8-byte head, for the address its class has, for its dimensions, or
+    /// for its compact data, and when it is chunked with dimensionality 0.
+    /// One of exactly the length it needs is not read. With 8-byte offsets
+    /// (#2578).
+    #[test]
+    fn a_version_1_or_2_layout_cut_short_or_chunked_without_dimensions_is_corrupt() {
+        let body = |version: u8, dimensionality: u8, class: u8, len: usize| {
+            let mut body = vec![0u8; len];
+            body[0] = version;
+            body[1] = dimensionality;
+            body[2] = class;
+            body
+        };
+        let is_parse = |b: &[u8]| matches!(decode(b, &probe()), Err(FieldglassError::Parse(_)));
+        let is_unread = |b: &[u8]| {
+            matches!(
+                decode(b, &probe()),
+                Err(FieldglassError::UnsupportedSection(_))
+            )
+        };
+        for version in 1..=2 {
+            for class in [CLASS_COMPACT, CLASS_CONTIGUOUS, CLASS_CHUNKED] {
+                for len in 3..8 {
+                    assert!(is_parse(&body(version, 1, class, len)), "{class} {len}");
+                }
+            }
+            // Head, address (none for compact), two 4-byte dimensions, and
+            // for compact a 4-byte data size of 0.
+            for (class, need) in [
+                (CLASS_COMPACT, 8 + 8 + 4),
+                (CLASS_CONTIGUOUS, 8 + 8 + 8),
+                (CLASS_CHUNKED, 8 + 8 + 8),
+            ] {
+                assert!(is_parse(&body(version, 2, class, need - 1)), "{class}");
+                assert!(is_unread(&body(version, 2, class, need)), "{class}");
+            }
+            // Compact data of 3 bytes after the size.
+            let mut compact = body(version, 1, CLASS_COMPACT, 8 + 4 + 4 + 3);
+            compact[12] = 3;
+            assert!(is_unread(&compact));
+            assert!(is_parse(&compact[..compact.len() - 1]));
+            compact[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+            assert!(is_parse(&compact));
+            // Dimensionality 0: a scalar for compact and contiguous, and no
+            // room for the element size for chunked.
+            assert!(is_unread(&body(version, 0, CLASS_COMPACT, 8 + 4)));
+            assert!(is_unread(&body(version, 0, CLASS_CONTIGUOUS, 8 + 8)));
+            assert!(is_parse(&body(version, 0, CLASS_CHUNKED, 8 + 8)));
+            assert!(is_unread(&body(version, 1, CLASS_CHUNKED, 8 + 8 + 4)));
         }
     }
 
