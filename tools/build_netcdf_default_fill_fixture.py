@@ -52,9 +52,13 @@ will: `fhalf` (int64, `_FillValue` 0.5, which no int64 is, holding the
 default fill in cell 2), `fneg` (uint64, `_FillValue` -1, holding the
 uint64 default fill in cell 1), `shalf` (int16, `_FillValue` 0.5, holding
 -32767 in cell 1) and `fi32` (int64, an int32 `_FillValue` of -7, which an
-int64 holds, in cell 0, and the int64 default fill in cell 1). netCDF4-python
-uses no `_FillValue` it "cannot be safely cast" to the variable's type, and
-masks the default fill instead.
+int64 holds, in cell 0, and the int64 default fill in cell 1). Three are
+float32 with a float64 `_FillValue`, each holding the default float fill in
+cell 0: `ftiny` (1e-46, which is 0 once narrowed, holding 0 in cell 1),
+`fpoint` (1.1, which narrows to another number, holding that float32 1.1 in
+cell 1) and `fexact` (1.5, a float32, in cell 1). netCDF4-python uses no
+`_FillValue` it "cannot be safely cast" to the variable's type, and masks
+the default fill instead.
 
 Run from the repo root (built with netCDF4-python 1.7.4, netCDF-C 4.9.3,
 libhdf5 1.14.6, h5py 3.16.0), under a memory cap as every HDF5 fixture
@@ -167,6 +171,13 @@ def main() -> int:
             ("fi32", "i8", [-7, default, 2, 5], np.int32(-7)),
         ]:
             d = h.create_dataset(name, data=np.array(values, dtype), track_times=False)
+            d.attrs["_FillValue"] = fill
+        for name, values, fill in [
+            ("ftiny", [FLOAT, 0, 1, 2], np.float64(1e-46)),
+            ("fpoint", [FLOAT, np.float32(1.1), 2, 3], np.float64(1.1)),
+            ("fexact", [FLOAT, 1.5, 2, 3], np.float64(1.5)),
+        ]:
+            d = h.create_dataset(name, data=np.array(values, "f4"), track_times=False)
             d.attrs["_FillValue"] = fill
 
     for path in (CLASSIC, NETCDF4, H5PY):

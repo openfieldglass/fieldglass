@@ -131,8 +131,14 @@ impl VarView {
     }
 
     /// Apply the CF mask-and-scale this variable's own attributes call for to
-    /// values already decoded for it — `fieldglass_core::cf::resolvers::unpack_cf_data` with this
-    /// variable's attributes, which are the only correct set for them.
+    /// values already decoded for it: `fieldglass_core::cf::resolvers::unpack_cf_data`
+    /// with this variable's attributes, which are the only correct set for
+    /// them, except for a 64-bit integer variable. Its `_FillValue` and
+    /// `missing_value` are left out, because the decode has masked them
+    /// already, compared as integers, and `unpack_cf_data` compares in
+    /// `f64`, where a sentinel and its neighbors are one number (#2496). So a
+    /// host that pairs the raw decode with `unpack_cf_data` itself masks
+    /// those neighbors as well; it wants this method instead.
     ///
     /// The decode ([`crate::NetcdfReader::decode_variable_raw`]) returns raw
     /// on-disk codes with only the fill / missing sentinels masked; this is the

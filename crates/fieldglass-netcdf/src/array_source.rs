@@ -260,7 +260,7 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// `missing_value` are left out: [`read_region`](Self::read_region) has
     /// masked them already, compared as integers, and the rule's `f64`
     /// compare would also mask their neighbors (#2496).
-    fn unpacking(&self, array: &str, region: &[Range<u64>]) -> Option<crate::CfUnpacking> {
+    fn unpacking(&self, array: &str, region: &[Range<u64>]) -> Option<crate::array::CfUnpacking> {
         let _ = region;
         self.array(array).map(crate::geometry::cf_rule)
     }

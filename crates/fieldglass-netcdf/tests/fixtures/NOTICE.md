@@ -2820,7 +2820,7 @@ The data is written as stored, with auto mask-and-scale off.
   2), `fneg` (uint64, `_FillValue` int64 -1, the uint64 default fill in
   cell 1), `shalf` (int16, `_FillValue` float64 0.5, -32767 in cell 1) and
   `fi32` (int64, `_FillValue` int32 -7 in cell 0, the int64 default fill in
-  cell 1).
+  cell 1), and the float32 `ftiny`, `fpoint` and `fexact` described below.
 
 `ncdump` (netCDF-C 4.9.2, Ubuntu's `netcdf-bin`) prints, `_` being a cell it
 reads as missing:
@@ -2861,6 +2861,15 @@ mask only the one 64-bit value that is the fill, so Fieldglass compares a
 is not a value of the variable's type (netCDF4-python warns that it "cannot
 be safely cast"), and mask the default fill instead (`fhalf`, `fneg`,
 `shalf`), and so does Fieldglass.
+
+The h5py file also holds three float32 datasets with a float64 `_FillValue`,
+each with the default float fill in cell 0: `ftiny` (1e-46, which is 0 once
+narrowed, with 0 in cell 1), `fpoint` (1.1, which narrows to another number,
+with the float32 1.1 in cell 1) and `fexact` (1.5, a float32, in cell 1).
+netCDF4-python 1.7.4 reads `ftiny` as `--, 0, 1, 2`, `fpoint` as
+`--, 1.100000023841858, 2, 3` and `fexact` as `9.969209968386869e+36, --, 2, 3`:
+the first two fills are not used and the default is masked; the third is
+used. Fieldglass reads all three the same way.
 
 **Known divergence: netCDF4-python masks a byte's default fill when
 filling is on.** It masks -127 in `b` and 255 in `ub`, and keeps -127 in

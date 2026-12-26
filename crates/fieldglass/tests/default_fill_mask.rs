@@ -192,6 +192,15 @@ fn an_h5py_dataset_masks_the_default_fill_and_not_its_own() {
         // An int32 -7 is an int64, and replaces the default, which is data,
         // as netCDF4-python reads it (`ncdump` masks the default instead).
         ("fi32", [None, Some(I64_MIN), Some(2.0), Some(5.0)]),
+        // A float64 `_FillValue` on a float32: 1e-46 narrows to 0 and 1.1 to
+        // another number, so neither is used and the default fill is masked;
+        // 1.5 is a float32, so it is used and the default is data.
+        ("ftiny", [None, Some(0.0), Some(1.0), Some(2.0)]),
+        (
+            "fpoint",
+            [None, Some(f64::from(1.1_f32)), Some(2.0), Some(3.0)],
+        ),
+        ("fexact", [Some(FLOAT_FILL), None, Some(2.0), Some(3.0)]),
     ];
     for (array, values) in want {
         assert_eq!(&raw(&source, array), values, "{array}");
