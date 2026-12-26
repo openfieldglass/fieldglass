@@ -23,7 +23,7 @@
 //! `H5SM__cache_table_deserialize` are the oracle.
 
 use super::Hdf5Probe;
-use super::heap::{FractalHeap, HeapReads};
+use super::heap::{FractalHeap, HeapReads, HeldBytes};
 use super::object_header::{self, HeaderMessage, ObjectHeader, read_uint_le};
 use super::source::{ClaimedRanges, read_at};
 use fieldglass_core::FieldglassError;
@@ -247,13 +247,16 @@ struct SohmIndex {
     types: u16,
     /// The address of the index's fractal heap.
     heap_address: u64,
-    /// The heap, parsed on its first use in this traversal.
-    heap: Option<FractalHeap>,
 }
 
 /// What one traversal has read through shared messages (#2290): the bytes
 /// its attributes have charged, and the SOHM master table and each of its
 /// heaps, parsed once for the traversal rather than once a message.
+///
+/// The heaps are kept by address, not by index, so indexes that name one
+/// heap share one parse of it, and they are charged to one total of the
+/// bytes they hold (#2584): the table may list up to five indexes, one a
+/// message type, and each heap alone may hold up to the heap limit.
 ///
 /// Held by the traversal, on its stack, beside its claimed file ranges
 /// ([`ClaimedRanges::shared`]), rather than in the probe's memo: a field
@@ -269,6 +272,11 @@ pub(crate) struct SharedReads {
     /// The SOHM master table's indexes, read on the first message in its
     /// heap.
     table: Option<Vec<SohmIndex>>,
+    /// The table's heaps, by address, each parsed on its first use in this
+    /// traversal.
+    heaps: Vec<(u64, FractalHeap)>,
+    /// The bytes those heaps hold between them.
+    held: HeldBytes,
     /// How many heaps this traversal parsed.
     #[cfg(test)]
     heap_parses: usize,
@@ -299,6 +307,8 @@ impl std::fmt::Debug for SharedReads {
         f.debug_struct("SharedReads")
             .field("bytes", &self.bytes)
             .field("table", &self.table.as_ref().map(Vec::len))
+            .field("heaps", &self.heaps.len())
+            .field("held", &self.held)
             .finish()
     }
 }
@@ -357,7 +367,7 @@ pub(crate) fn sohm_message<S: ByteSource + ?Sized>(
     };
     let flag = type_flag(msg_type).unwrap_or(0);
     let index = indexes
-        .iter_mut()
+        .iter()
         .find(|index| index.types & flag != 0)
         .ok_or_else(|| {
             FieldglassError::Parse(format!(
@@ -370,24 +380,29 @@ pub(crate) fn sohm_message<S: ByteSource + ?Sized>(
             "the shared message index for {name} messages has no heap"
         )));
     }
-    let heap = match &mut index.heap {
-        Some(heap) => heap,
-        slot @ None => {
+    let address = index.heap_address;
+    let at = match reads.heaps.iter().position(|(a, _)| *a == address) {
+        Some(at) => at,
+        None => {
             #[cfg(test)]
             {
                 reads.heap_parses += 1;
             }
             // Claimed in a set of its own: the heap is the file's, not one
             // listing's, and every object that shares a message reads it.
-            slot.insert(FractalHeap::parse(
+            let heap = FractalHeap::parse_charged(
                 source,
-                index.heap_address,
+                address,
                 probe.offset_size,
                 probe.length_size,
                 &mut ClaimedRanges::default(),
-            )?)
+                &mut reads.held,
+            )?;
+            reads.heaps.push((address, heap));
+            reads.heaps.len() - 1
         }
     };
+    let heap = &reads.heaps[at].1;
     // Each read claims only its own object: many objects name one message,
     // which is what the heap is for.
     let mut file = ClaimedRanges::default();
@@ -511,7 +526,6 @@ fn read_sohm_table<S: ByteSource + ?Sized>(
             Ok(SohmIndex {
                 types: read_uint_le(&bytes, at + 2, 2)? as u16,
                 heap_address: read_uint_le(&bytes, at + INDEX_FIXED_BYTES + o, o)?,
-                heap: None,
             })
         })
         .collect::<Result<_, _>>()
@@ -790,5 +804,52 @@ mod tests {
             let err = decode_record(&bad, 8, 8).unwrap_err();
             assert!(matches!(err, FieldglassError::Parse(_)), "{bad:?}: {err:?}");
         }
+    }
+
+    /// Indexes of the shared message table that name one heap share one
+    /// parse of it, and the heaps of one traversal hold at most the heap
+    /// limit between them (#2584): the table may list five indexes, and
+    /// each heap alone may hold up to the limit. Heap X, of 144 MiB, is
+    /// named by the dataspace and the datatype index and parsed once; heap
+    /// Y, of 128 MiB, would carry the total past 256 MiB and is refused;
+    /// heap Z, of 112 MiB, reaches it exactly and is read, since a heap
+    /// refused holds nothing.
+    #[test]
+    fn the_shared_heaps_of_a_traversal_hold_one_limit_between_them() {
+        use crate::hdf5::heap::held_heaps::{self, BLOCK, Deflated};
+        use crate::hdf5::source::limit_of;
+        let (x, y, z) = (0x0000u64, 0x1000u64, 0x2000u64);
+        let deflated = Deflated::new();
+        let mut file = vec![0u8; 0x3000];
+        held_heaps::filtered(&mut file, x, 9, &deflated);
+        held_heaps::filtered(&mut file, y, 8, &deflated);
+        held_heaps::filtered(&mut file, z, 7, &deflated);
+        let index = |msg_type: u16, heap_address: u64| SohmIndex {
+            types: type_flag(msg_type).unwrap(),
+            heap_address,
+        };
+        let mut reads = SharedReads {
+            table: Some(vec![
+                index(MSG_DATASPACE, x),
+                index(MSG_DATATYPE, x),
+                index(MSG_ATTRIBUTE, y),
+                index(0x0005, z),
+            ]),
+            ..SharedReads::default()
+        };
+        let probe = Hdf5Probe::new(0, 8, 8);
+        let id = held_heaps::object_id(BLOCK + 17, 4);
+        let mut read = |msg_type| sohm_message(file.as_slice(), &probe, msg_type, &id, &mut reads);
+        assert_eq!(read(MSG_DATASPACE).unwrap(), [0; 4]);
+        assert_eq!(read(MSG_DATATYPE).unwrap(), [0; 4]);
+        let err = read(MSG_ATTRIBUTE).unwrap_err();
+        assert_eq!(
+            limit_of(&err).map(|(_, limit)| limit),
+            Some(1 << 28),
+            "{err:?}"
+        );
+        assert_eq!(read(0x0005).unwrap(), [0; 4]);
+        assert_eq!(reads.heap_parses, 3, "X once, Y refused, Z");
+        assert_eq!(reads.heaps.len(), 2);
     }
 }

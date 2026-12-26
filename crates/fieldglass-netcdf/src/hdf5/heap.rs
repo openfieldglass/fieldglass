@@ -122,23 +122,27 @@ const MAX_FILTERED_DIRECT_BLOCK_SIZE: u64 = 1 << 26;
 /// The largest heap in the committed corpus holds 560 KiB
 /// (`hdf5_child_indirect.h5`), and a heap of a million links, as many as
 /// [`MAX_BTREE_V2_RECORDS`] lets one group index, takes some tens of MiB.
-/// A limit of this reader, not of the format: a heap of 4,096 direct
-/// blocks of libhdf5's default 64 KiB is valid, so passing it is a
-/// [`past_limit`] refusal (#2489).
+/// A limit of this reader, not of the format: a heap of more than 4,096
+/// direct blocks of libhdf5's default 64 KiB is valid, so a heap past it is
+/// a [`past_limit`] refusal (#2489).
+///
+/// The shared-message (SOHM) heaps of one traversal are charged to one
+/// total between them, as [`FractalHeap::parse_charged`] counts it.
 const MAX_HEAP_HELD_BYTES: u64 = 1 << 28;
 
 /// What [`MAX_HEAP_HELD_BYTES`] counts, as [`past_limit`] names it.
 const HEAP_HELD_BYTES: &str = "bytes of decoded or checksummed blocks in one HDF5 fractal heap";
 
-/// The bytes one heap holds, counted toward [`MAX_HEAP_HELD_BYTES`].
+/// The bytes one heap, or the heaps a traversal keeps together, hold,
+/// counted toward [`MAX_HEAP_HELD_BYTES`].
 ///
-/// Every direct block the heap keeps in memory is charged here before it is
+/// Every direct block a heap keeps in memory is charged here before it is
 /// read, and a block that would carry the total past the limit is refused
 /// without being read or decoded. The charge goes with the read, not with
 /// the parse: a heap that reads its blocks when an object is first taken
 /// from one (#2546) charges each then, to the same total.
 #[derive(Debug, Default)]
-struct HeldBytes(u64);
+pub(crate) struct HeldBytes(u64);
 
 impl HeldBytes {
     /// Charge a block of `len` bytes, or refuse it past the limit.
@@ -545,13 +549,15 @@ struct DirectBlock {
 }
 
 /// The bytes of a direct block: read in place from the file when the heap is
-/// unfiltered, or owned (already decompressed) when the heap is I/O-filtered.
+/// unfiltered and keeps no checksums, or owned otherwise.
 enum BlockContent {
     /// File address of the block's `FHDB` signature; objects are sliced straight
     /// out of the file (zero-copy until the object itself is taken).
     InFile(u64),
-    /// The decompressed block image (size == the block's logical size), for an
-    /// I/O-filtered heap whose on-disk bytes are not the object bytes.
+    /// The block image held in memory (size == the block's logical size):
+    /// decompressed, for an I/O-filtered heap whose on-disk bytes are not the
+    /// object bytes, or read whole and checked, for a checksummed one
+    /// (#2518).
     Decoded(Vec<u8>),
 }
 
@@ -660,6 +666,34 @@ impl FractalHeap {
         osize: u8,
         lsize: u8,
         file: &mut ClaimedRanges,
+    ) -> Result<Self, FieldglassError> {
+        Self::parse_charged(source, addr, osize, lsize, file, &mut HeldBytes::default())
+    }
+
+    /// [`Self::parse`], charging the blocks the heap holds to `held`, a
+    /// total it shares with other heaps kept beside it (#2584). A heap
+    /// that fails to parse holds nothing, and leaves `held` as it was.
+    pub(crate) fn parse_charged<S: ByteSource + ?Sized>(
+        source: &S,
+        addr: u64,
+        osize: u8,
+        lsize: u8,
+        file: &mut ClaimedRanges,
+        held: &mut HeldBytes,
+    ) -> Result<Self, FieldglassError> {
+        let mut charged = HeldBytes(held.0);
+        let heap = Self::parse_held(source, addr, osize, lsize, file, &mut charged)?;
+        *held = charged;
+        Ok(heap)
+    }
+
+    fn parse_held<S: ByteSource + ?Sized>(
+        source: &S,
+        addr: u64,
+        osize: u8,
+        lsize: u8,
+        file: &mut ClaimedRanges,
+        held: &mut HeldBytes,
     ) -> Result<Self, FieldglassError> {
         let o = osize as usize;
         let l = lsize as usize;
@@ -778,7 +812,6 @@ impl FractalHeap {
             checksummed,
         };
 
-        let mut held = HeldBytes::default();
         let blocks = if is_undefined_address(root_block_addr, osize) {
             // No root block: libhdf5 allocates it on the first *managed*
             // insert, so a heap whose objects are all huge (an attribute over
@@ -792,7 +825,7 @@ impl FractalHeap {
                 .map_or((0, 0), |hf| (hf.root_filtered_size, hf.root_filter_mask));
             let content = blocks_of.read(
                 source,
-                (&mut *file, &mut held),
+                (&mut *file, &mut *held),
                 (root_block_addr, 0, starting_block_size),
                 stored,
             )?;
@@ -822,7 +855,7 @@ impl FractalHeap {
                 cur_rows,
                 0,
                 &mut entries_read,
-                (&mut blocks, &mut *file, &mut held),
+                (&mut blocks, &mut *file, &mut *held),
             )?;
             if blocks.is_empty() {
                 return Err(FieldglassError::Parse(
@@ -3850,50 +3883,7 @@ mod tests {
 
     // --- The bytes one heap holds (#2584) -------------------------------
 
-    /// The size of each block in the held-bytes heaps: 16 blocks reach
-    /// [`MAX_HEAP_HELD_BYTES`].
-    const HELD_BLOCK: u64 = 1 << 24;
-    /// Where the held-bytes heaps keep their root indirect block, and where
-    /// their direct blocks start.
-    const HELD_ROOT: u64 = 0x200;
-    const HELD_BLOCKS_AT: u64 = 0x1000;
-    /// Columns in the held-bytes heaps' one row, more than they use.
-    const HELD_WIDTH: usize = 32;
-
-    /// A heap header for the held-bytes tests: a root indirect block of one
-    /// row of [`HELD_WIDTH`] 16 MiB direct blocks, a 32-bit address space
-    /// (4-byte block offsets), with `flags` and, when filtered, `pipeline`.
-    fn held_heap_header(flags: u8, pipeline: &[u8]) -> Vec<u8> {
-        let mut buf = vec![0u8; HELD_BLOCKS_AT as usize];
-        put(&mut buf, 0, SIG_FRACTAL_HEAP);
-        put(&mut buf, 5, &9u16.to_le_bytes()); // heap_id_len: flags + 4 + 4
-        put(&mut buf, 7, &(pipeline.len() as u16).to_le_bytes());
-        put(&mut buf, 9, &[flags]);
-        put(&mut buf, 110, &(HELD_WIDTH as u16).to_le_bytes());
-        put(&mut buf, 112, &HELD_BLOCK.to_le_bytes()); // starting_block_size
-        put(&mut buf, 120, &HELD_BLOCK.to_le_bytes()); // max_direct_block_size
-        put(&mut buf, 128, &32u16.to_le_bytes()); // offset_bytes = 4
-        put(&mut buf, 132, &HELD_ROOT.to_le_bytes());
-        put(&mut buf, 140, &1u16.to_le_bytes()); // cur_rows
-        if !pipeline.is_empty() {
-            put(&mut buf, 154, pipeline);
-        }
-        let r = HELD_ROOT as usize;
-        put(&mut buf, r, SIG_FRACTAL_INDIRECT);
-        put(&mut buf, r + 5, &HEAP_ADDR.to_le_bytes());
-        // The root's own block offset (4 bytes) at r + 13 stays 0.
-        buf
-    }
-
-    /// The first bytes of direct block `index` of a held-bytes heap:
-    /// signature, version, heap address and its 4-byte block offset.
-    fn held_block_prefix(index: u64) -> Vec<u8> {
-        let mut prefix = SIG_FRACTAL_DIRECT.to_vec();
-        prefix.push(0);
-        prefix.extend_from_slice(&HEAP_ADDR.to_le_bytes());
-        prefix.extend_from_slice(&((index * HELD_BLOCK) as u32).to_le_bytes());
-        prefix
-    }
+    use super::held_heaps::{self, BLOCKS_AT, Checksummed, Deflated};
 
     /// Whether any of `reads` touches the `len` bytes at `start`.
     fn read_any(reads: &[ByteRange], start: u64, len: u64) -> bool {
@@ -3902,52 +3892,11 @@ mod tests {
             .any(|r| r.start < start + len && start < r.start + r.len)
     }
 
-    /// A filtered heap of `count` 16 MiB zero blocks, each deflated to a few
-    /// KiB, and the address and stored length of each.
-    ///
-    /// Compressing 16 MiB is slow in a debug build, so the zeros past the
-    /// prefix are compressed once and every block is that stream behind a
-    /// stored deflate block of its own prefix, with the zlib header and the
-    /// Adler-32 of its whole image (RFC 1950, RFC 1951 3.2.4).
+    /// A filtered heap at 0 of `count` deflated 16 MiB zero blocks, and the
+    /// address and stored length of each.
     fn filtered_zero_blocks(count: u64) -> (Vec<u8>, Vec<(u64, u64)>) {
-        let prefix_len = held_block_prefix(0).len();
-        let tail =
-            miniz_oxide::deflate::compress_to_vec(&vec![0u8; HELD_BLOCK as usize - prefix_len], 9);
-        let stored_block = |index: u64| {
-            let prefix = held_block_prefix(index);
-            let mut out = vec![0x78, 0x01, 0x00];
-            out.extend_from_slice(&(prefix_len as u16).to_le_bytes());
-            out.extend_from_slice(&(!(prefix_len as u16)).to_le_bytes());
-            out.extend_from_slice(&prefix);
-            out.extend_from_slice(&tail);
-            // Adler-32: the prefix byte by byte, then zeros, which leave `a`
-            // as it is and add it to `b` once each.
-            let (mut a, mut b) = (1u64, 0u64);
-            for &byte in &prefix {
-                a = (a + u64::from(byte)) % 65521;
-                b = (b + a) % 65521;
-            }
-            b = (b + (HELD_BLOCK - prefix_len as u64) * a) % 65521;
-            out.extend_from_slice(&((b << 16 | a) as u32).to_be_bytes());
-            out
-        };
-        let mut buf = held_heap_header(0, &deflate_pipeline_body());
-        let mut stored = Vec::new();
-        let mut at = HELD_BLOCKS_AT;
-        for index in 0..HELD_WIDTH as u64 {
-            let entry = HELD_ROOT as usize + 17 + index as usize * 20;
-            if index < count {
-                let block = stored_block(index);
-                let len = block.len() as u64;
-                buf.extend_from_slice(&block);
-                put(&mut buf, entry, &at.to_le_bytes());
-                put(&mut buf, entry + 8, &len.to_le_bytes());
-                stored.push((at, len));
-                at += len;
-            } else {
-                put(&mut buf, entry, &u64::MAX.to_le_bytes());
-            }
-        }
+        let mut buf = Vec::new();
+        let stored = held_heaps::filtered(&mut buf, 0, count, &Deflated::new());
         (buf, stored)
     }
 
@@ -3976,60 +3925,285 @@ mod tests {
         let heap = FractalHeap::parse(&buf, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
             .expect("16 blocks are the limit");
         assert_eq!(heap.blocks.len(), 16);
-        let id = |offset: u64| {
-            let mut id = vec![0u8];
-            id.extend_from_slice(&(offset as u32).to_le_bytes());
-            id.extend_from_slice(&4u32.to_le_bytes());
-            id
-        };
+        let id = held_heaps::object_id(15 * held_heaps::BLOCK + 17, 4);
         let mut file = ClaimedRanges::default();
-        let got = heap.object(
-            &buf,
-            &id(15 * HELD_BLOCK + 17),
-            &mut HeapReads::new(&mut file),
-        );
+        let got = heap.object(&buf, &id, &mut HeapReads::new(&mut file));
         assert_eq!(got.unwrap(), [0; 4]);
     }
 
-    /// A source of a checksummed heap whose header and root indirect block
-    /// are `head` and whose `count` 16 MiB direct blocks of zeros are made,
-    /// and sealed, when read, so the test holds only what the reader does.
-    struct ChecksummedZeroBlocks {
-        head: Vec<u8>,
-        count: u64,
+    /// The same for an unfiltered checksummed heap, whose blocks are read
+    /// whole to check them (#2518) and kept: past the bytes this reader
+    /// holds of one heap it is refused, and the block that crosses the
+    /// limit is never read, nor any after it (#2584). Over a source read by
+    /// range the file's size bounds nothing. Sixteen blocks are read.
+    #[test]
+    fn a_checksummed_heap_past_the_bytes_it_may_hold_is_refused() {
+        let source = Recording::new(Checksummed::new(18));
+        let got = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default());
+        assert!(
+            is_limit(&got, HEAP_HELD_BYTES, MAX_HEAP_HELD_BYTES),
+            "{:?}",
+            got.err()
+        );
+        let reads = source.reads();
+        let block = held_heaps::BLOCK;
+        for index in 0..18 {
+            let at = BLOCKS_AT + index * block;
+            assert_eq!(
+                read_any(&reads, at + 64, block - 64),
+                index < 16,
+                "block {index}: {reads:?}"
+            );
+        }
+
+        let source = Checksummed::new(16);
+        let heap = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
+            .expect("16 blocks are the limit");
+        assert_eq!(heap.blocks.len(), 16);
     }
 
-    impl ChecksummedZeroBlocks {
-        fn new(count: u64) -> Self {
-            let mut head = held_heap_header(0x02, &[]);
-            for index in 0..HELD_WIDTH as u64 {
-                let entry = HELD_ROOT as usize + 17 + index as usize * 8;
-                let addr = if index < count {
-                    HELD_BLOCKS_AT + index * HELD_BLOCK
+    /// A block that crosses the held-bytes limit and is also damaged, past
+    /// the end of the file or over a block already read, is damage, not a
+    /// heap past the limit: a heap is checked against what it holds only
+    /// once the block lies in the file and is its own (#1017, #2584).
+    #[test]
+    fn a_damaged_block_that_crosses_the_held_limit_is_damage() {
+        fn damage<T>(got: Result<T, FieldglassError>, case: &str) {
+            let err = got
+                .err()
+                .unwrap_or_else(|| panic!("{case}: the heap parsed"));
+            assert!(limit_of(&err).is_none(), "{case}: {err:?}");
+            assert!(matches!(err, FieldglassError::Parse(_)), "{case}: {err:?}");
+        }
+        let parse = |file: &[u8]| {
+            FractalHeap::parse(file, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).map(|_| ())
+        };
+        let entry = held_heaps::entry_at(0, true, 16);
+        let (buf, stored) = filtered_zero_blocks(18);
+        let mut past_end = buf.clone();
+        let end = past_end.len() as u64 - 10;
+        past_end[entry..entry + 8].copy_from_slice(&end.to_le_bytes());
+        held_heaps::seal_root(&mut past_end, 0, true);
+        damage(parse(&past_end), "filtered, past the end");
+        let mut over = buf;
+        over[entry..entry + 8].copy_from_slice(&stored[0].0.to_le_bytes());
+        held_heaps::seal_root(&mut over, 0, true);
+        damage(parse(&over), "filtered, over block 0");
+
+        let short = Checksummed {
+            count: 16,
+            ..Checksummed::new(18)
+        };
+        damage(
+            FractalHeap::parse(&short, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).map(|_| ()),
+            "checksummed, past the end",
+        );
+        let mut over = Checksummed::new(18);
+        let entry = held_heaps::entry_at(0, false, 16);
+        over.head[entry..entry + 8].copy_from_slice(&BLOCKS_AT.to_le_bytes());
+        held_heaps::seal_root(&mut over.head, 0, false);
+        damage(
+            FractalHeap::parse(&over, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default()).map(|_| ()),
+            "checksummed, over block 0",
+        );
+    }
+}
+
+/// Heaps of 16 MiB blocks of zeros, one row of a root indirect block, for
+/// the tests of [`MAX_HEAP_HELD_BYTES`] here and in `shared` (#2584).
+/// Sizes of offsets and lengths are 8, and heap IDs are 8 bytes: flags, a
+/// 4-byte offset and a 3-byte length.
+#[cfg(test)]
+pub(crate) mod held_heaps {
+    use super::*;
+    use fieldglass_core::bytes::ByteRange;
+    use std::borrow::Cow;
+
+    /// Each block's size: 16 of them reach [`MAX_HEAP_HELD_BYTES`].
+    pub(crate) const BLOCK: u64 = 1 << 24;
+    /// Where, from its header, a heap keeps its root indirect block.
+    const ROOT: u64 = 0x200;
+    /// Where a [`Checksummed`] heap's blocks start.
+    pub(crate) const BLOCKS_AT: u64 = 0x1000;
+    /// Columns in the one row, more than any heap here uses.
+    const WIDTH: usize = 32;
+    /// A block's signature, version, heap address and 4-byte offset.
+    const PREFIX: usize = 17;
+
+    /// Store at `at + len` the lookup3 checksum of the `len` bytes at `at`.
+    fn seal(buf: &mut [u8], at: usize, len: usize) {
+        let sum = checksum_lookup3(&buf[at..at + len]);
+        buf[at + len..at + len + 4].copy_from_slice(&sum.to_le_bytes());
+    }
+
+    /// Write at `base` the header of a heap with `flags` and, when not
+    /// empty, the I/O filter `pipeline`, and its root indirect block with
+    /// no entries yet.
+    fn header(buf: &mut [u8], base: u64, flags: u8, pipeline: &[u8]) {
+        let b = base as usize;
+        let mut put =
+            |at: usize, data: &[u8]| buf[b + at..b + at + data.len()].copy_from_slice(data);
+        put(0, SIG_FRACTAL_HEAP);
+        put(5, &8u16.to_le_bytes()); // heap ID length
+        put(7, &(pipeline.len() as u16).to_le_bytes());
+        put(9, &[flags]);
+        put(110, &(WIDTH as u16).to_le_bytes());
+        put(112, &BLOCK.to_le_bytes()); // starting block size
+        put(120, &BLOCK.to_le_bytes()); // max direct block size
+        put(128, &32u16.to_le_bytes()); // 4-byte block offsets
+        put(132, &(base + ROOT).to_le_bytes());
+        put(140, &1u16.to_le_bytes()); // rows
+        put(154, pipeline);
+        let r = ROOT as usize;
+        put(r, SIG_FRACTAL_INDIRECT);
+        put(r + 5, &base.to_le_bytes()); // back to the header
+        let len = 142
+            + if pipeline.is_empty() {
+                0
+            } else {
+                12 + pipeline.len()
+            };
+        seal(buf, b, len);
+    }
+
+    /// Where entry `index` of the root block of the heap at `base` is.
+    pub(crate) fn entry_at(base: u64, filtered: bool, index: usize) -> usize {
+        (base + ROOT) as usize + PREFIX + index * if filtered { 20 } else { 8 }
+    }
+
+    /// Seal the root indirect block of the heap at `base` again.
+    pub(crate) fn seal_root(buf: &mut [u8], base: u64, filtered: bool) {
+        let at = (base + ROOT) as usize;
+        seal(buf, at, entry_at(base, filtered, WIDTH) - at);
+    }
+
+    /// The first bytes of block `index` of the heap at `base`.
+    fn prefix(base: u64, index: u64) -> [u8; PREFIX] {
+        let mut p = [0u8; PREFIX];
+        p[..4].copy_from_slice(SIG_FRACTAL_DIRECT);
+        p[5..13].copy_from_slice(&base.to_le_bytes());
+        p[13..].copy_from_slice(&((index * BLOCK) as u32).to_le_bytes());
+        p
+    }
+
+    /// The managed heap ID of `len` bytes at heap offset `offset`.
+    pub(crate) fn object_id(offset: u64, len: u32) -> [u8; 8] {
+        let mut id = [0u8; 8];
+        id[1..5].copy_from_slice(&(offset as u32).to_le_bytes());
+        id[5..].copy_from_slice(&len.to_le_bytes()[..3]);
+        id
+    }
+
+    /// Deflated blocks of zeros. Compressing 16 MiB is slow in a debug
+    /// build, so the zeros past the prefix are compressed once and every
+    /// block is that stream behind a stored deflate block of its own
+    /// prefix, with the zlib header and the Adler-32 of its whole image
+    /// (RFC 1950, RFC 1951 3.2.4).
+    pub(crate) struct Deflated {
+        tail: Vec<u8>,
+    }
+
+    impl Deflated {
+        pub(crate) fn new() -> Self {
+            let zeros = vec![0u8; BLOCK as usize - PREFIX];
+            Self {
+                tail: miniz_oxide::deflate::compress_to_vec(&zeros, 9),
+            }
+        }
+
+        fn block(&self, base: u64, index: u64) -> Vec<u8> {
+            let prefix = prefix(base, index);
+            let mut out = vec![0x78, 0x01, 0x00];
+            out.extend_from_slice(&(PREFIX as u16).to_le_bytes());
+            out.extend_from_slice(&(!(PREFIX as u16)).to_le_bytes());
+            out.extend_from_slice(&prefix);
+            out.extend_from_slice(&self.tail);
+            // Adler-32: the prefix byte by byte, then zeros, which leave `a`
+            // as it is and add it to `b` once each.
+            let (mut a, mut b) = (1u64, 0u64);
+            for &byte in &prefix {
+                a = (a + u64::from(byte)) % 65521;
+                b = (b + a) % 65521;
+            }
+            b = (b + (BLOCK - PREFIX as u64) * a) % 65521;
+            out.extend_from_slice(&(((b << 16) | a) as u32).to_be_bytes());
+            out
+        }
+    }
+
+    /// Write at `base` a deflate-filtered heap of `count` blocks, whose
+    /// stored blocks are appended to `buf`, and return the address and
+    /// stored length of each. `buf` grows to hold the header and root
+    /// block, which take the 4 KiB from `base`.
+    pub(crate) fn filtered(
+        buf: &mut Vec<u8>,
+        base: u64,
+        count: u64,
+        deflated: &Deflated,
+    ) -> Vec<(u64, u64)> {
+        let deflate = [2, 1, 1, 0, 0, 0, 1, 0, 6, 0, 0, 0];
+        if (buf.len() as u64) < base + BLOCKS_AT {
+            buf.resize((base + BLOCKS_AT) as usize, 0);
+        }
+        header(buf, base, 0, &deflate);
+        let mut stored = Vec::new();
+        for index in 0..WIDTH {
+            let entry = entry_at(base, true, index);
+            if (index as u64) < count {
+                let block = deflated.block(base, index as u64);
+                let (at, len) = (buf.len() as u64, block.len() as u64);
+                buf.extend_from_slice(&block);
+                buf[entry..entry + 8].copy_from_slice(&at.to_le_bytes());
+                buf[entry + 8..entry + 16].copy_from_slice(&len.to_le_bytes());
+                stored.push((at, len));
+            } else {
+                buf[entry..entry + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+            }
+        }
+        seal_root(buf, base, true);
+        stored
+    }
+
+    /// A source of a checksummed heap at 0 whose header and root block are
+    /// `head` and whose `count` blocks of zeros, from [`BLOCKS_AT`], are
+    /// made and sealed when read, so a test holds only what the reader does.
+    pub(crate) struct Checksummed {
+        pub(crate) head: Vec<u8>,
+        pub(crate) count: u64,
+    }
+
+    impl Checksummed {
+        /// A heap whose root names `count` blocks.
+        pub(crate) fn new(count: u64) -> Self {
+            let mut head = vec![0u8; BLOCKS_AT as usize];
+            header(&mut head, 0, 0x02, &[]);
+            for index in 0..WIDTH {
+                let entry = entry_at(0, false, index);
+                let addr = if (index as u64) < count {
+                    BLOCKS_AT + index as u64 * BLOCK
                 } else {
                     u64::MAX
                 };
-                put(&mut head, entry, &addr.to_le_bytes());
+                head[entry..entry + 8].copy_from_slice(&addr.to_le_bytes());
             }
+            seal_root(&mut head, 0, false);
             Self { head, count }
         }
 
-        /// Direct block `index`, sealed.
+        /// Block `index`, sealed: the checksum follows the prefix and
+        /// covers the block with its own bytes as zero.
         fn block(index: u64) -> Vec<u8> {
-            let mut image = vec![0u8; HELD_BLOCK as usize];
-            let prefix = held_block_prefix(index);
-            image[..prefix.len()].copy_from_slice(&prefix);
-            // The checksum follows the prefix, and covers the block with its
-            // own bytes as zero.
+            let mut image = vec![0u8; BLOCK as usize];
+            image[..PREFIX].copy_from_slice(&prefix(0, index));
             let sum = checksum_lookup3(&image);
-            image[prefix.len()..prefix.len() + 4].copy_from_slice(&sum.to_le_bytes());
+            image[PREFIX..PREFIX + 4].copy_from_slice(&sum.to_le_bytes());
             image
         }
     }
 
-    impl ByteSource for ChecksummedZeroBlocks {
+    impl ByteSource for Checksummed {
         fn size(&self) -> u64 {
-            HELD_BLOCKS_AT + self.count * HELD_BLOCK
+            BLOCKS_AT + self.count * BLOCK
         }
 
         fn read(&self, range: ByteRange) -> Result<Cow<'_, [u8]>, FieldglassError> {
@@ -4043,8 +4217,8 @@ mod tests {
                     .copy_from_slice(&self.head[range.start as usize..to as usize]);
             }
             for index in 0..self.count {
-                let start = HELD_BLOCKS_AT + index * HELD_BLOCK;
-                let (from, to) = (range.start.max(start), end.min(start + HELD_BLOCK));
+                let start = BLOCKS_AT + index * BLOCK;
+                let (from, to) = (range.start.max(start), end.min(start + BLOCK));
                 if from < to {
                     let image = Self::block(index);
                     out[(from - range.start) as usize..(to - range.start) as usize]
@@ -4053,35 +4227,5 @@ mod tests {
             }
             Ok(Cow::Owned(out))
         }
-    }
-
-    /// The same for an unfiltered checksummed heap, whose blocks are read
-    /// whole to check them (#2518) and kept: past the bytes this reader
-    /// holds of one heap it is refused, and the block that crosses the
-    /// limit is never read, nor any after it (#2584). Over a source read by
-    /// range the file's size bounds nothing. Sixteen blocks are read.
-    #[test]
-    fn a_checksummed_heap_past_the_bytes_it_may_hold_is_refused() {
-        let source = Recording::new(ChecksummedZeroBlocks::new(18));
-        let got = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default());
-        assert!(
-            is_limit(&got, HEAP_HELD_BYTES, MAX_HEAP_HELD_BYTES),
-            "{:?}",
-            got.err()
-        );
-        let reads = source.reads();
-        for index in 0..18 {
-            let at = HELD_BLOCKS_AT + index * HELD_BLOCK;
-            assert_eq!(
-                read_any(&reads, at + 64, HELD_BLOCK - 64),
-                index < 16,
-                "block {index}: {reads:?}"
-            );
-        }
-
-        let source = ChecksummedZeroBlocks::new(16);
-        let heap = FractalHeap::parse(&source, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())
-            .expect("16 blocks are the limit");
-        assert_eq!(heap.blocks.len(), 16);
     }
 }

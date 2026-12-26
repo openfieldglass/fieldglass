@@ -3973,7 +3973,12 @@ against `ncdump`. What no test judges is how the editor shows it.
   `a_checksummed_heap_past_the_bytes_it_may_hold_is_refused`
   (`crates/fieldglass-netcdf/src/hdf5/heap.rs`), which check that it is
   refused as past the limit, that the block crossing it is never read,
-  and that 16 blocks, exactly the limit, are read.
+  and that 16 blocks, exactly the limit, are read. A crossing block that is
+  also damaged is damage (`a_damaged_block_that_crosses_the_held_limit_is_damage`),
+  and the shared-message heaps of one traversal share one limit, with a
+  heap two indexes name parsed once
+  (`the_shared_heaps_of_a_traversal_hold_one_limit_between_them`,
+  `crates/fieldglass-netcdf/src/hdf5/shared.rs`).
 
 ## Recording the outcome
 

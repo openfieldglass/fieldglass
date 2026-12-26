@@ -446,7 +446,7 @@ is too large (#1016).
    | columns in a fractal heap's doubling table, a power of two | 1,024 | the format states it in two bytes, so up to 32,768 |
    | levels of indirect blocks in one fractal heap | 24 | a heap large enough nests deeper |
    | doubling-table entries in one fractal heap | 1,048,576 | a heap that large is valid |
-   | bytes of decoded or checksummed blocks in one fractal heap | 256 MiB | 4,096 of libhdf5's default 64 KiB blocks are valid (#2584) |
+   | bytes of decoded or checksummed blocks in one fractal heap | 256 MiB | more than 4,096 of libhdf5's default 64 KiB blocks are valid; a traversal's shared-message heaps share one such limit (#2584) |
    | B-tree nodes in one group's symbol table | 4,096 | a group with a small `K` needs more |
    | bytes in one link name | 64 KiB | the format puts no ceiling on a name |
    | attributes in one object | 1,048,576 | an object may hold more |
