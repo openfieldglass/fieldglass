@@ -299,3 +299,131 @@ fn a_healpix_grid_past_the_cap_is_a_limit_after_its_count_is_checked() {
         assert_eq!(err.rule(), Some(rule), "{}", err.message());
     }
 }
+
+/// 8192 × 8193 points, 8,192 past the cap and a whole number of bytes at
+/// one bit a point.
+const EDGE_NI: u16 = 8192;
+/// See [`EDGE_NI`].
+const EDGE_NJ: u16 = 8193;
+/// One bit for each of [`EDGE_NI`] × [`EDGE_NJ`] points, in bytes.
+const EDGE_BYTES: usize = 8192 * 8193 / 8;
+
+/// [`grib2`] on [`EDGE_NI`] × [`EDGE_NJ`] points, rebuilt with a §6 of an
+/// inline bit map of `bitmap` bytes, or of none, and a §7 of `data` bytes
+/// of packed data, each zero, at `bits` bits a value.
+fn grib2_sized(bits: u8, bitmap: Option<usize>, data: usize) -> Vec<u8> {
+    let points = u32::from(EDGE_NI) * u32::from(EDGE_NJ);
+    let base = grib2(u32::from(EDGE_NI), u32::from(EDGE_NJ), points, bits, 255);
+    let len = |n: usize| u32::try_from(n).expect("small").to_be_bytes();
+    let mut b = base[..176].to_vec();
+    match bitmap {
+        Some(n) => {
+            b.extend_from_slice(&len(6 + n));
+            b.extend_from_slice(&[6, 0]);
+            b.resize(b.len() + n, 0);
+        }
+        None => b.extend_from_slice(&[0, 0, 0, 6, 6, 255]),
+    }
+    b.extend_from_slice(&len(5 + data));
+    b.push(7);
+    b.resize(b.len() + data, 0);
+    b.extend_from_slice(b"7777");
+    let total = b.len() as u64;
+    b[8..16].copy_from_slice(&total.to_be_bytes());
+    b
+}
+
+/// The checks made before the cap count a section's length as its decode
+/// counts it: a section of exactly enough bytes for the grid's points is
+/// not damage, and the reader's limit refuses it, while one a byte short
+/// is damage.
+#[test]
+fn a_grib2_section_of_exactly_enough_bytes_past_the_cap_is_no_damage() {
+    let grid = format!("the grid {EDGE_NI}×{EDGE_NJ}");
+    let points = u64::from(EDGE_NI) * u64::from(EDGE_NJ);
+    for (exact, short, rule) in [
+        // 1-bit simple packing, no bit map.
+        (
+            grib2_sized(1, None, EDGE_BYTES),
+            grib2_sized(1, None, EDGE_BYTES - 1),
+            "grib2.data.values",
+        ),
+        // A constant field with an inline bit map.
+        (
+            grib2_sized(0, Some(EDGE_BYTES), 0),
+            grib2_sized(0, Some(EDGE_BYTES - 1), 0),
+            "grib2.bitmap.length",
+        ),
+    ] {
+        let err = refusal(exact);
+        assert_eq!(err.code(), "unsupported", "{rule}: {}", err.message());
+        assert!(
+            err.message().contains(&limit_words(&grid, points)),
+            "{}",
+            err.message()
+        );
+        let err = refusal(short);
+        assert_eq!(err.code(), "decode", "{rule}: {}", err.message());
+        assert_eq!(err.rule(), Some(rule), "{}", err.message());
+    }
+}
+
+/// [`grib1`] on [`EDGE_NI`] × [`EDGE_NJ`] points, rebuilt with a Bit Map
+/// Section of `bitmap` bytes, or none, and a BDS of `data` bytes of packed
+/// data, each zero, at `bits` bits a value, no unused bits.
+fn grib1_sized(bits: u8, bitmap: Option<usize>, data: usize) -> Vec<u8> {
+    let base = grib1(EDGE_NI, EDGE_NJ, bits, false);
+    let u24 = |n: usize| [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+    let pds = 8;
+    let gds = pds + u24_at(&base, pds);
+    let bds = gds + u24_at(&base, gds);
+    let mut b = base[..bds].to_vec();
+    if let Some(n) = bitmap {
+        b[pds + 7] |= 0x40;
+        b.extend_from_slice(&u24(6 + n));
+        b.extend_from_slice(&[0, 0, 0]);
+        b.resize(b.len() + n, 0);
+    }
+    let mut header = base[bds..bds + 11].to_vec();
+    header[..3].copy_from_slice(&u24(11 + data));
+    header[3] &= 0xF0;
+    b.extend_from_slice(&header);
+    b.resize(b.len() + data, 0);
+    b.extend_from_slice(b"7777");
+    let total = b.len();
+    b[4..7].copy_from_slice(&u24(total));
+    b
+}
+
+/// As for GRIB2: a GRIB1 section of exactly enough bytes is the reader's
+/// limit, and one a byte short is damage.
+#[test]
+fn a_grib1_section_of_exactly_enough_bytes_past_the_cap_is_no_damage() {
+    let grid = format!("the grid {EDGE_NI}×{EDGE_NJ}");
+    let points = u64::from(EDGE_NI) * u64::from(EDGE_NJ);
+    for (exact, short, words) in [
+        // 1-bit `grid_simple`, no bit-map.
+        (
+            grib1_sized(1, None, EDGE_BYTES),
+            grib1_sized(1, None, EDGE_BYTES - 1),
+            "BDS holds 67117048 values but 67117056 are required",
+        ),
+        // A constant field with a bit-map.
+        (
+            grib1_sized(0, Some(EDGE_BYTES), 0),
+            grib1_sized(0, Some(EDGE_BYTES - 1), 0),
+            "BMS holds 67117048 bits but the grid has 67117056 points",
+        ),
+    ] {
+        let err = refusal(exact);
+        assert_eq!(err.code(), "unsupported", "{words}: {}", err.message());
+        assert!(
+            err.message().contains(&limit_words(&grid, points)),
+            "{}",
+            err.message()
+        );
+        let err = refusal(short);
+        assert_eq!(err.code(), "decode", "{words}: {}", err.message());
+        assert!(err.message().contains(words), "{}", err.message());
+    }
+}
