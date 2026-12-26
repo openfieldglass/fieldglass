@@ -4942,7 +4942,10 @@ impl Session {
     ///
     /// [`Error::NoSuchMessage`] when either index is past the end of the
     /// messages or the variables, and [`Error::Unsupported`] when the two
-    /// state different frames.
+    /// state different frames. A failure of the source reading a GRIB1
+    /// message's data section header or PDS extension, as
+    /// [`Session::message`] reads them, is that failure (#2512): [`Error::ShortRead`], [`Error::NotFetched`],
+    /// [`Error::Canceled`], or [`Error::Decode`] for an I/O error.
     #[cfg(any(feature = "render", feature = "analysis"))]
     #[cfg_attr(
         not(any(
@@ -5075,7 +5078,10 @@ impl Session {
     /// addressed by features (BUFR), which has neither. [`Error::Canceled`]
     /// under a set cancel flag while it reads the coordinates a variable is
     /// held at (#2337), or while it places a message's §3.101 grid from
-    /// coordinates (#2324).
+    /// coordinates (#2324). A failure of the source reading a GRIB1 message's data section header or
+    /// PDS extension, as [`Session::message`] reads them, is that failure
+    /// (#2512): [`Error::ShortRead`], [`Error::NotFetched`],
+    /// [`Error::Canceled`], or [`Error::Decode`] for an I/O error.
     #[cfg_attr(
         not(any(
             feature = "grib1",

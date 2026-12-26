@@ -568,10 +568,17 @@ impl FieldglassError {
     /// support or a section that does not parse.
     #[must_use]
     pub fn is_source_failure(&self) -> bool {
-        matches!(
-            self.kind(),
-            Self::Io(_) | Self::ShortRead { .. } | Self::NotFetched { .. } | Self::Canceled
-        )
+        // Every variant by name, so a new one has to be placed on one side.
+        match self {
+            Self::Io(_) | Self::ShortRead { .. } | Self::NotFetched { .. } | Self::Canceled => true,
+            Self::Parse(_)
+            | Self::InvalidMagic { .. }
+            | Self::UnsupportedSection(_)
+            | Self::WrongLayout(_)
+            | Self::OutOfRange { .. }
+            | Self::Array(_) => false,
+            Self::Located { error, .. } => error.is_source_failure(),
+        }
     }
 
     /// What a finding made from this error says (ADR-0022 decision 5,
@@ -1267,13 +1274,23 @@ mod tests {
             let passed = unless_source_failed::<()>(Err(e)).expect_err("passed on");
             assert_eq!(passed.to_string(), text);
         }
-        let about_the_bytes = [
-            FieldglassError::Parse("bad".into()),
-            FieldglassError::UnsupportedSection("no".into()),
-            FieldglassError::out_of_range(3, 2),
-            FieldglassError::invalid_magic("GRIB", b"GRIX"),
-            FieldglassError::Parse("bad".into()).at(place.clone()),
-        ];
+        // Every other variant of the enum, bare and located.
+        let about_the_bytes = || {
+            [
+                FieldglassError::Parse("bad".into()),
+                FieldglassError::invalid_magic("GRIB", b"GRIX"),
+                FieldglassError::UnsupportedSection("no".into()),
+                FieldglassError::WrongLayout("not this layout".into()),
+                FieldglassError::out_of_range(3, 2),
+                FieldglassError::Array(crate::array::ArrayError::RankMismatch {
+                    shape: 2,
+                    chunks: 3,
+                }),
+            ]
+        };
+        let about_the_bytes = about_the_bytes()
+            .into_iter()
+            .chain(about_the_bytes().map(|e| e.at(place.clone())));
         for e in about_the_bytes {
             assert!(!e.is_source_failure(), "{e}");
             assert!(
