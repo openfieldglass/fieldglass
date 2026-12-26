@@ -510,6 +510,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_unread_axes.nc"),
     ),
     (
+        "netcdf4_unsigned.nc",
+        include_bytes!("fixtures/netcdf4_unsigned.nc"),
+    ),
+    (
         "netcdf4_unsupported_type.nc",
         include_bytes!("fixtures/netcdf4_unsupported_type.nc"),
     ),
@@ -520,6 +524,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
     (
         "netcdf_classic_dummy.nc",
         include_bytes!("fixtures/netcdf_classic_dummy.nc"),
+    ),
+    (
+        "netcdf_unsigned_classic.nc",
+        include_bytes!("fixtures/netcdf_unsigned_classic.nc"),
     ),
     (
         "netcdf_values_no_degrees.nc",

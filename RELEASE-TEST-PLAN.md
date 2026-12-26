@@ -2559,10 +2559,49 @@ against `ncdump`. What no test judges is how the editor shows it.
       read 212 to 217. At its fourth and fifth every cell is missing, and
       the color bar's range is not stretched to 9.97e36. Failure looks like
       a cell reading 9.96921e+36, or a range that ends there.
-- [ ] **known: the time axis reads as positions.** The `time` control
-      shows positions 1 to 5, not dates, because its last three records are
-      missing and an axis with a gap has no coordinates. Failure looks like
-      9.97e36 shown as a time.
+- [ ] **The missing times read as gaps.** The `time` control shows a dash
+      at its last three records, which are missing (see 48). Failure looks
+      like 9.97e36 shown as a time.
+
+---
+
+## 48. A time axis with gaps keeps the dates it has (#2535)
+
+`crates/fieldglass/tests/unlimited_dimension_length.rs` and
+`axis_values.rs` hold `AxisValues.coordinatesWithGaps` against
+netCDF4-python's reading, the conformance case
+`unlimited_gaps/axis_values/time` holds both hosts to it, and
+`gapped-time.test.ts` reads the stepper's labels in the real panel. What no
+test judges is how the labels look.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_longer_variable.nc`**
+
+- [ ] **Written records show their dates, missing ones a dash.** Draw `b`
+      and step `time` from 1 to 5: it reads `2000-01-01`, `2000-01-01
+      06:00`, then `–` three times, beside the position (3 of 5). Failure
+      looks like positions alone, or a date at the last three records.
+
+---
+
+## 48. A variable marked `_Unsigned` reads as unsigned (#2550)
+
+`crates/fieldglass/tests/unsigned_netcdf.rs` holds the unsigned values,
+sentinels, valid bounds, packing and placement on the classic and NetCDF-4
+backings, against netCDF4-python, and `crates/fieldglass-zarr/tests/unsigned_attribute.rs`
+a Zarr array. The same test checks the finding reported for `mvu`'s
+`missing_value`, stated as 65534 on a short; the editor does not show
+findings. What no test judges is how the editor shows the values.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf_unsigned_classic.nc`**
+
+- [ ] **Values read unsigned.** Draw `g`. The probe reads 65533, 1, 2,
+      32769 and 5 in the five cells that have data, and the top left cell
+      is missing, because it is 65534, outside `valid_range`. The color bar
+      runs from 1 to 65533. Failure looks like a negative value such as -3
+      or -32767, or the 32769 cell shown as missing.
+- [ ] **The grid sits where its unsigned coordinates say.** Draw `t`: it
+      is placed near 35 N, 40 E. Failure looks like it placed near 30.5 S,
+      25.5 W, where the signed coordinates would put it.
 
 ---
 

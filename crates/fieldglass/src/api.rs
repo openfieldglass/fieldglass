@@ -696,6 +696,65 @@ api_type! {
         /// A host that writes the axis as dates can take them from here, so
         /// every host counts a calendar the same way.
         pub dates: Option<Vec<String>>,
+        /// The coordinates of an axis that has some of them, and gaps where
+        /// the rest are missing, or `None` (#2535).
+        ///
+        /// [`Self::coordinates`] and [`Self::dates`] are all or nothing, so an
+        /// axis with one missing value has neither. That happens when records
+        /// were written past a time coordinate's own length: a NetCDF-4
+        /// unlimited `time` written for 2 records on a dimension of 5 reads
+        /// `[0, 6, _, _, _]`, as netCDF4-python reads it. This keeps the
+        /// written values and marks the gaps.
+        ///
+        /// Set only when the axis has a coordinate array that reads, and at
+        /// least one of its values is present and at least one is missing
+        /// (masked or not finite). So at most one of [`Self::coordinates`]
+        /// and this is set. An axis this is set on gets `None` in
+        /// [`Self::units`], [`Self::calendar`], [`Self::vertical`],
+        /// [`Self::not_dated`] and [`Self::calendar_not_dated`], as before.
+        pub coordinates_with_gaps: Option<CoordinatesWithGaps>,
+    }
+
+    /// An axis's coordinates where some are missing (#2535): see
+    /// [`AxisValues::coordinates_with_gaps`].
+    ///
+    /// The three lists are each one entry per index, in index order, as long
+    /// as [`AxisValues::length`].
+    #[serde(rename_all = "camelCase")]
+    pub struct CoordinatesWithGaps {
+        /// The coordinate value at each index, and `0` at a gap: read
+        /// [`Self::mask`] to tell the two apart.
+        pub values: Vec<f64>,
+        /// `1` where the index has a value, `0` at a gap, as in
+        /// [`Field::mask`].
+        pub mask: Vec<u8>,
+        /// The coordinate array's `units`, read as [`AxisValues::units`] reads
+        /// them for an axis with every coordinate. The top-level field stays
+        /// `None` on an axis with gaps, so a host labels this one from here.
+        pub units: Option<String>,
+        /// The coordinate array's `calendar`, read as
+        /// [`AxisValues::calendar`] reads it for an axis with every
+        /// coordinate.
+        pub calendar: Option<String>,
+        /// Why the times along this axis are not shown as dates, as
+        /// [`AxisValues::not_dated`] says it for an axis with every
+        /// coordinate, or `None`. A host does not date an axis this is set
+        /// on.
+        pub not_dated: Option<String>,
+        /// Why the times along this axis are not shown as dates when its
+        /// `calendar` is a number or a list of numbers, as
+        /// [`AxisValues::calendar_not_dated`] says it for an axis with every
+        /// coordinate, or `None`. A host does not date an axis this is set
+        /// on, and shows this in place of [`Self::not_dated`].
+        pub calendar_not_dated: Option<String>,
+        /// Each value as a date, in [`AxisValues::dates`]'s format and on its
+        /// rules, and an empty string at a gap; or `None` for an axis whose
+        /// values are not dates.
+        ///
+        /// `None` too when any value that is present has no date: the
+        /// values read as dates from end to end, skipping only the gaps, or
+        /// as numbers from end to end.
+        pub dates: Option<Vec<String>>,
     }
 
     /// A vertical axis, as CF §4.3 identifies one: by a `positive` attribute,

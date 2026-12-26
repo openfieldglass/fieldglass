@@ -504,7 +504,7 @@ defaults are CF's, so the other arrays read as before:
 | Method | What it answers | Default | GeoTIFF | Issue |
 | --- | --- | --- | --- | --- |
 | `stated_placement(array, y_dim, x_dim)` | A placement the container states itself, taken by `cf::placement` before any CF rule | none | the image's own GeoKeys and model tags, for its `y` and `x` axes; a CRS it can't place is drawn in its own raster | #1980 |
-| `unpacking(array, region)` | The scale, offset and fill for a region of the array, given the region, so a container whose rule changes along any axis or from chunk to chunk can say so | `CfUnpacking::from_attributes` | the rule the bands the region covers share, from `GDAL_METADATA` and `GDAL_NODATA`; none across bands that differ | #1980 |
+| `unpacking(array, region)` | The scale, offset and fill for a region of the array, given the region, so a container whose rule changes along any axis or from chunk to chunk can say so | `CfUnpacking::from_typed_attributes` | the rule the bands the region covers share, from `GDAL_METADATA` and `GDAL_NODATA`; none across bands that differ | #1980 |
 
 Each image is one array on `(band, y, x)`: `band_data` for the first,
 `image_<n>` for each later page. Overviews and masks are not arrays.
