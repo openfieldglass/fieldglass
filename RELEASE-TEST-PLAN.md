@@ -2615,6 +2615,15 @@ findings. What no test judges is how the editor shows the values.
   (`crates/fieldglass-bufr/tests/local.rs`) reads the input the `scan` fuzz
   target found.
 
+- **#2578, a version 1 or 2 HDF5 layout message with a class those versions
+  lack.** No sample in this plan is damaged this way, as no writer makes one.
+  `an_hdf5_layout_class_follows_its_message_version`
+  (`crates/fieldglass/tests/damaged_is_decode.rs`) patches a committed
+  fixture in memory, and
+  `a_version_1_or_2_layout_class_the_format_lacks_is_corrupt` and
+  `a_version_1_or_2_layout_cut_short_or_chunked_without_dimensions_is_corrupt`
+  (`crates/fieldglass-netcdf/src/hdf5/layout.rs`) hold the short messages.
+
 - **#2564, a level coded missing when ranking the Vectors row's starting
   pair.** No sample in this plan has such a level.
   `extension/src/test/unit/vector-level.test.ts` reads the level of GRIB1 and
@@ -2711,6 +2720,12 @@ findings. What no test judges is how the editor shows the values.
   check: `extension/src/test/suite/geotiff.test.ts` opens
   `hand/mixed_sample_types.tif` and `hand/complex_samples.tif` and reads each
   row and the type given apart from it.
+
+- **#2574, the mixed and complex wording kept to a GeoTIFF.** No sample in this
+  plan has a Zarr `data_type` spelled like a GeoTIFF's type.
+  `extension/src/test/suite/zarr-store.test.ts` writes such a store and reads
+  its list and toast, and `extension/src/test/unit/reasons.test.ts` the picker
+  note.
 
 - **#2507, a GeoTIFF image of thousands of samples per pixel listed
   quickly.** No committed sample has more than a few bands, and the change
@@ -3937,6 +3952,14 @@ findings. What no test judges is how the editor shows the values.
   `fieldglass-netcdf` and `fieldglass-zarr`, and the `array_index_tests` in
   `crates/fieldglass-core/src/array.rs`, check that the index finds what the
   old search did.
+- **#2504, listing variables on axes that cannot be degrees.** As for #2495:
+  the change is to how long a listing takes, not what it says.
+  `listing_scales_linearly.rs` gains files whose fields sit on a latitude of
+  200, and files whose fields each have their own axes, and fails on them
+  before this change. `crates/fieldglass-core/tests/placer.rs` checks that a
+  `Placer` answers what each placement alone does and reads each axis once,
+  and `a_kept_slot_is_the_slot_a_count_finds` in
+  `crates/fieldglass-netcdf/src/hdf5/group.rs` checks the kept dataset slots.
 - **#2479, a walked Zarr store that nests groups deep.** No writer makes
   one, and a chain of thousands of folders is no check to make by hand.
   `a_walk_stops_at_the_first_group_past_the_limit`

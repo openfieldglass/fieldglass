@@ -71,7 +71,8 @@ suite("Reasons say what is true now (#2389)", () => {
 
   test("each list-row reason is one sentence, short enough for a row", () => {
     for (const cause of CAUSES) {
-      const s = causeReason(cause, { dims: [{ name: "time", length: 365 }] });
+      // As a GeoTIFF's, whose long types are the ones a row can't quote.
+      const s = causeReason(cause, { format: "geotiff", dims: [{ name: "time", length: 365 }] });
       assert.match(s, /^[A-Z0-9"].*\.$/, s);
       // The table's longest (a virtual dataset) is 85; a dimension clash
       // quotes three names from the file, so it is left out of the cap.
@@ -185,24 +186,48 @@ suite("Reasons say what is true now (#2389)", () => {
     for (const [dtype, want] of shapes) {
       const cause: LeftOutCause = { code: "unsupported_dtype", dtype };
       assert.strictEqual(causeReason(cause, { format: "geotiff" }), want, dtype);
-      assert.strictEqual(typeInFull(cause), dtype);
+      assert.strictEqual(typeInFull(cause, { format: "geotiff" }), dtype);
     }
     const [m, , , c] = shapes.map(([dtype]): LeftOutCause => ({ code: "unsupported_dtype", dtype }));
-    assert.strictEqual(pickerNote(m), "mixed sample types, not read");
-    assert.strictEqual(pickerNote(c), "complex values, not read");
-    assert.deepStrictEqual(toastClause(m), [
+    const tiff = { format: "geotiff" };
+    assert.strictEqual(pickerNote(m, tiff), "mixed sample types, not read");
+    assert.strictEqual(pickerNote(c, tiff), "complex values, not read");
+    assert.deepStrictEqual(toastClause(m, undefined, tiff), [
       "holds mixed sample types, which Fieldglass doesn't read",
       "hold mixed sample types, which Fieldglass doesn't read",
     ]);
-    assert.deepStrictEqual(toastClause(c), [
+    assert.deepStrictEqual(toastClause(c, undefined, tiff), [
       "holds complex values, which Fieldglass doesn't read",
       "hold complex values, which Fieldglass doesn't read",
     ]);
     // Other types, and other readers' spellings of complex ones, keep their row.
     for (const dtype of ["12-bit unsigned integer", "8-bit data of undefined format", "<c8", "complex64", "compound"]) {
-      assert.strictEqual(typeInFull({ code: "unsupported_dtype", dtype }), null, dtype);
+      assert.strictEqual(typeInFull({ code: "unsupported_dtype", dtype }, tiff), null, dtype);
     }
-    assert.strictEqual(typeInFull({ code: "text" }), null);
+    assert.strictEqual(typeInFull({ code: "text" }, tiff), null);
+  });
+
+  // A Zarr v3 array's unknown `data_type` reaches the cause as it is written,
+  // so it can spell a type as the GeoTIFF reader does (#2574).
+  test("another reader's type in the GeoTIFF reader's words is quoted (#2574)", () => {
+    for (const dtype of ["64-bit complex floating point", "mixed samples: a"]) {
+      const cause: LeftOutCause = { code: "unsupported_dtype", dtype };
+      for (const format of ["zarr", "netcdf", undefined]) {
+        const ctx = { format };
+        const where = `${dtype} in ${format}`;
+        assert.strictEqual(causeReason(cause, ctx), `Holds values of type "${dtype}", which Fieldglass doesn't read.`, where);
+        assert.strictEqual(typeInFull(cause, ctx), null, where);
+        assert.strictEqual(pickerNote(cause, ctx), `type "${dtype}", not read`, where);
+        assert.deepStrictEqual(toastClause(cause, undefined, ctx), [
+          "holds values Fieldglass doesn't read",
+          "hold values Fieldglass doesn't read",
+        ], where);
+      }
+      // With no context at all, too.
+      assert.strictEqual(typeInFull(cause), null, dtype);
+      assert.strictEqual(pickerNote(cause), `type "${dtype}", not read`, dtype);
+      assert.strictEqual(toastClause(cause)[0], "holds values Fieldglass doesn't read", dtype);
+    }
   });
 
   test("the picker's tooltip names a tracking issue by its address, since it can hold no link", () => {

@@ -138,7 +138,7 @@ export function nothingToDraw(
   // Grouped by the words, in the order a reason first appears.
   const groups = new Map<string, { words: [string, string]; names: string[] }>();
   for (const a of [...unreadable, ...leftOut, ...undrawable]) {
-    const words = toastClause(a.cause, toastName);
+    const words = toastClause(a.cause, toastName, { format: "zarr" });
     const group = groups.get(words[0]) ?? { words, names: [] };
     // Quoted, as a dimension a reason names is (#2389).
     group.names.push(`"${toastName(a.name)}"`);
