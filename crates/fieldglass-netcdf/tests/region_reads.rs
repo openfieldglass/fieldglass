@@ -1094,6 +1094,7 @@ fn a_fixed_array_counting_more_chunks_than_an_index_may_hold_is_refused() {
             .decode_region_raw(index, &region)
             .expect_err("the index is refused, not allocated");
         assert!(refused_hostile_count(&err.to_string()), "{region:?}: {err}");
+        assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err:?}");
     }
     // The whole variable meets the whole-variable budget first. Its extent
     // is the damaged one, so neither refusal calls the file fine (#2508).
@@ -1103,23 +1104,65 @@ fn a_fixed_array_counting_more_chunks_than_an_index_may_hold_is_refused() {
     assert!(
         whole
             .to_string()
-            .contains("one read may hold. The file may be fine, or it may be damaged."),
+            .contains("A smaller region may read. The file may be fine, or it may be damaged."),
         "{whole}"
     );
 }
 
-/// The refusal a 2^34-entry Fixed Array meets: the chunk-grid cap, or on a
-/// 32-bit target, earlier, the entry count itself, which does not fit its
-/// address space. Either is an error rather than an allocation.
-///
-/// The cap is a limit on a count the file states, and this damaged file states
-/// it as a valid one of 2^34 chunks would, so it says the file may be fine or
-/// damaged (#2508).
+/// The refusal a 2^34-entry Fixed Array meets in a 2,188-byte file: its
+/// 128 GiB of entries run past the end of the file, which is damage, checked
+/// before the chunk grid meets the cap (#2508). On a 32-bit target the entry
+/// count itself comes first, as it does not fit the address space. Either is
+/// an error rather than an allocation.
 fn refused_hostile_count(message: &str) -> bool {
-    message.starts_with(
-        "this file has more than 1048576 chunks in one HDF5 Fixed Array chunk index, \
-         which is more than this reader holds at once. The file may be fine, or it \
-         may be damaged.",
-    ) || (cfg!(target_pointer_width = "32")
-        && message.contains("17179869184 does not fit this target's address space"))
+    message.contains("Fixed Array data block runs past end of file")
+        || (cfg!(target_pointer_width = "32")
+            && message.contains("17179869184 does not fit this target's address space"))
+}
+
+/// The same index over a source that declares a terabyte: its entries fit,
+/// and its count agrees with its grid, so nothing in it shows damage, and the
+/// grid past the cap is a limit of this reader that names the count the file
+/// states (#2508).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn a_well_formed_fixed_array_past_the_grid_cap_is_a_limit() {
+    use fieldglass_core::array::ArrayError;
+    use fieldglass_core::testing::Declared;
+    let bytes = FIXTURES
+        .iter()
+        .find(|(n, _)| *n == "hdf5_fixed_array_huge_count.h5")
+        .expect("listed")
+        .1;
+    let source = Declared::new(bytes, 1 << 40);
+    let reader = NetcdfReader::from_source(&source).expect("opens");
+    let index = (0..)
+        .find(|&i| {
+            reader
+                .variable_shape(i)
+                .is_ok_and(|s| s == [131_072, 131_072])
+        })
+        .expect("the patched dataset");
+    let err = reader
+        .decode_region_raw(index, &[0..1, 0..7])
+        .expect_err("past the grid cap");
+    assert!(
+        matches!(
+            err.kind(),
+            FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
+                limit: 1_048_576,
+                stated: Some(17_179_869_184),
+                ..
+            })
+        ),
+        "{err:?}"
+    );
+    assert!(
+        err.to_string().starts_with(
+            "this file has more than 1048576 chunks in one HDF5 Fixed Array chunk index \
+             (it states 17179869184), which is more than this reader holds at once. The \
+             file may be fine, or it may be damaged."
+        ),
+        "{err}"
+    );
 }

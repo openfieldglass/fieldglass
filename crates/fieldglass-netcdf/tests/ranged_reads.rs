@@ -500,6 +500,57 @@ fn a_header_past_its_cap_is_refused_before_it_is_read() {
     NetcdfReader::from_source(Declared { held: small, size }).expect("a small value opens");
 }
 
+/// A classic header naming its one attribute with `name_len` bytes.
+fn named_attribute(name_len: u32) -> Vec<u8> {
+    let mut h = Vec::new();
+    h.extend_from_slice(b"CDF\x01");
+    h.extend_from_slice(&0u32.to_be_bytes()); // numrecs
+    h.extend_from_slice(&[0; 8]); // dim_list ABSENT
+    h.extend_from_slice(&0x0Cu32.to_be_bytes()); // NC_ATTRIBUTE
+    h.extend_from_slice(&1u32.to_be_bytes()); // one global attribute
+    h.extend_from_slice(&name_len.to_be_bytes());
+    h.extend_from_slice(b"a\0\0\0");
+    h
+}
+
+/// A classic name past the 1 MiB this reader holds is a limit of this reader,
+/// since the format sets no maximum and libnetcdf reads it, so the refusal
+/// says the file may be fine or damaged and names the length. A name longer
+/// than the file is damage (#2508).
+#[test]
+fn a_name_past_its_cap_is_a_limit_and_one_past_the_file_is_damage() {
+    let past_cap = (1 << 20) + 1;
+    let source = Declared {
+        held: named_attribute(past_cap),
+        size: 1 << 31,
+    };
+    let err = NetcdfReader::from_source(source).expect_err("past the cap");
+    assert!(
+        matches!(
+            err.kind(),
+            FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
+                limit: 1_048_576,
+                stated: Some(1_048_577),
+                ..
+            })
+        ),
+        "{err:?}"
+    );
+    assert!(
+        err.to_string()
+            .contains("bytes in one classic NetCDF name (it states 1048577)"),
+        "{err}"
+    );
+
+    let held = named_attribute(4096);
+    let err = NetcdfReader::from_bytes(held).expect_err("longer than the file");
+    assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err:?}");
+    assert!(
+        err.to_string().contains("runs past the end of the file"),
+        "{err}"
+    );
+}
+
 /// Opening asks for the magic in the window the walk needs anyway, and finds
 /// an HDF5 signature once (#999). Before, a classic open made a request for the
 /// four magic bytes ahead of the header's windows, and an HDF5 open one for the

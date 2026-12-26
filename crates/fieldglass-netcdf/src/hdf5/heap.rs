@@ -1791,7 +1791,7 @@ mod tests {
     fn is_limit<T>(got: &Result<T, FieldglassError>, what: &str, limit: u64) -> bool {
         matches!(
             got,
-            Err(FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what: w, limit: l }))
+            Err(FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what: w, limit: l, .. }))
                 if *w == what && *l == limit
         )
     }

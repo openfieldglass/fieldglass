@@ -5,8 +5,9 @@ The NetCDF reader collects at most 1,048,576 chunks from one chunk index
 (`MAX_BTREE_NODES` in `crates/fieldglass-netcdf/src/hdf5/values.rs`). This
 writes a `uint8` dataset `v` of 1,048,577 one-element chunks twice, under a
 version-1 chunk B-tree (libver `earliest`) and under a Fixed Array index
-(libver `latest`), and reads each back with h5py. Both read back whole, so a
-valid file can pass the cap, and the reader calls it a limit, not damage.
+(libver `latest`), and reads each back with h5py, slice by slice, comparing
+every value. Both read back in full, so a valid file can pass the cap, and the
+reader calls it a limit, not damage.
 
 Nothing is committed: the files (40 MB and 9 MB) are written to a temporary
 directory, read, and removed. Writing the whole dataset in one assignment
@@ -46,13 +47,13 @@ def main() -> None:
                     f.flush()
             with h5py.File(path, "r", rdcc_nbytes=0) as f:
                 d = f["v"]
-                whole = all(
+                every = all(
                     bool((d[s : min(CHUNKS, s + STEP)] == expected(s, min(CHUNKS, s + STEP))).all())
                     for s in range(0, CHUNKS, STEP)
                 )
                 print(
                     f"{name}: {path.stat().st_size} bytes, "
-                    f"{d.id.get_num_chunks()} chunks, reads back whole: {whole}"
+                    f"{d.id.get_num_chunks()} chunks, every value reads back: {every}"
                 )
 
 

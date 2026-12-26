@@ -79,13 +79,13 @@ pub enum Error {
     },
     /// The operation is defined but this message's family does not support it —
     /// a grid with no geometry asked to warp, a spectral field asked to probe —
-    /// or the read is too large to make at once, at a size the file states,
-    /// which a damaged file can state too (#2508): a whole NetCDF variable
-    /// past the reader's memory budget, a slice, a region or a Zarr chunk of
-    /// more values than one field may hold, or a compressed NetCDF-4 chunk
-    /// that holds more values than one field may, or is stored as or decodes
-    /// to more than one chunk may; or a zstd chunk whose frame states a larger
-    /// window than a chunk of its size may keep. It is also an HDF5 file that
+    /// or the read is too large to make at once, at a size the file states
+    /// (#2508): a whole NetCDF variable past the reader's memory budget, a
+    /// slice, a region or a Zarr chunk of more values than one field may
+    /// hold, or a compressed NetCDF-4 chunk that holds more values than one
+    /// field may, or is stored as or decodes to more than one chunk may; or a
+    /// zstd chunk whose frame states a larger window than a chunk of its size
+    /// may keep. It is also an HDF5 file that
     /// lists more than one listing holds: more objects, more links in one
     /// group, or more bytes of path-qualified names; or a classic NetCDF
     /// header, an HDF5 structure, a TIFF block list or a ZIP entry past a size

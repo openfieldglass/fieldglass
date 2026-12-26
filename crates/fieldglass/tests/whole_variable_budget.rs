@@ -182,10 +182,8 @@ fn a_line_through_a_hostile_fixed_array_is_refused_not_allocated() {
         )
         .expect_err("the index is refused");
     assert!(refused_hostile_count(&refused.message()), "{refused}");
-    // A limit of this reader, not damage it found (#2508).
-    if cfg!(target_pointer_width = "64") {
-        assert_eq!(refused.code(), "unsupported", "{refused:?}");
-    }
+    // Damage the reader can show, so `decode` (#2508).
+    assert_eq!(refused.code(), "decode", "{refused:?}");
 }
 
 /// A slice of the same damaged file asks for 2^34 values, the extent its
@@ -206,20 +204,15 @@ fn a_slice_of_a_damaged_extent_does_not_call_the_file_fine() {
     );
 }
 
-/// The refusal a 2^34-entry Fixed Array meets: the chunk-grid cap, or on a
-/// 32-bit target, earlier, the entry count itself, which does not fit its
-/// address space. Either is an error rather than an allocation.
-///
-/// The cap is a limit of this reader on a count the file states, which this
-/// damaged file states as readily as a valid file of 2^34 chunks would, so it
-/// says the file may be fine or damaged (#2508).
+/// The refusal a 2^34-entry Fixed Array meets in a 2,188-byte file: its
+/// 128 GiB of entries run past the end of the file, which is damage, checked
+/// before the chunk grid meets the cap (#2508). On a 32-bit target the entry
+/// count itself comes first, as it does not fit the address space. Either is
+/// an error rather than an allocation.
 fn refused_hostile_count(message: &str) -> bool {
-    message.starts_with(
-        "this file has more than 1048576 chunks in one HDF5 Fixed Array chunk index, \
-         which is more than this reader holds at once. The file may be fine, or it \
-         may be damaged.",
-    ) || (cfg!(target_pointer_width = "32")
-        && message.contains("17179869184 does not fit this target's address space"))
+    message.contains("Fixed Array data block runs past end of file")
+        || (cfg!(target_pointer_width = "32")
+            && message.contains("17179869184 does not fit this target's address space"))
 }
 
 /// A 4 × 4 variable stored in compressed chunks too large to decode is

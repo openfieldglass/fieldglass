@@ -30,8 +30,8 @@ use super::layout::{ChunkIndex, ChunkedLayout, DataLayout};
 use super::object_header::{self, read_usize_le};
 use super::shared::{self, SharedReads};
 use super::source::{
-    Cursor, Fields, FileCursor, check_btree_v1_level, past_limit, read_at, read_in_file,
-    within_file,
+    Cursor, Fields, FileCursor, check_btree_v1_level, past_limit, past_limit_stating, read_at,
+    read_in_file, within_file,
 };
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
 use crate::classic::{MaskSource, Masked, NcType};
@@ -55,9 +55,12 @@ const SIG_BTREE_V1: &[u8; 4] = b"TREE";
 /// collects, and on the chunk grid an array index is sized from.
 ///
 /// A valid file can pass it, and so can a damaged count or a crafted tree, so
-/// passing it is a limit of this reader, not damage ([`past_limit`], #2508). A
-/// cycle is damage, and [`check_btree_v1_level`] refuses it first: a child
-/// sits one level below its parent, so no walk returns to a node above it.
+/// passing it is a limit of this reader, not damage ([`past_limit`], #2508).
+/// A cycle cannot by itself drive the walk to the cap: each node is read
+/// once, and a revisit at the wrong level is refused by
+/// [`check_btree_v1_level`] as damage. An array index is checked for the
+/// damage it can show (an entry count that disagrees with the grid, entries
+/// that run past the end of the file) before its grid is held to the cap.
 const MAX_BTREE_NODES: usize = 1 << 20;
 
 /// Decode the dataset whose object header is at `object_header_address` into
@@ -1120,6 +1123,7 @@ fn chunk_records<S: ByteSource + ?Sized>(
                 ));
             }
             std::sync::Arc::new(collect_implicit_chunks(
+                source,
                 *base,
                 shape,
                 &chunked.chunk_dims,
@@ -1462,9 +1466,9 @@ pub(crate) struct ChunkRecord {
 
 /// Walk the version-1 B-tree at `addr` (node type 1) and collect every leaf
 /// chunk record. Iterative with an explicit work-list. Past
-/// [`MAX_BTREE_NODES`] node visits, or chunks collected, it stops with a
+/// [`MAX_BTREE_NODES`] node names, or chunks collected, it stops with a
 /// [`past_limit`] refusal, which says the file may be fine or damaged
-/// (#2508); a node named by two parents is a visit for each. A node holding
+/// (#2508); a node named by two parents counts twice. A node holding
 /// more than `max_entries` (2K, Indexed Storage Internal Node K) is refused
 /// (#920).
 ///
@@ -1497,7 +1501,7 @@ fn collect_chunks<S: ByteSource + ?Sized>(
         visited += 1;
         if visited > MAX_BTREE_NODES {
             return Err(past_limit(
-                "node visits in one HDF5 chunk B-tree",
+                "nodes named in one HDF5 chunk B-tree",
                 MAX_BTREE_NODES as u64,
             ));
         }
@@ -1561,17 +1565,28 @@ fn collect_chunks<S: ByteSource + ?Sized>(
 /// contiguously from `base`, in row-major chunk order. Chunk `i` therefore lives
 /// at `base + i * chunk_bytes`, is exactly `chunk_bytes` long, and is always
 /// present (no undefined-address holes and no per-chunk filter mask).
-fn collect_implicit_chunks(
+fn collect_implicit_chunks<S: ByteSource + ?Sized>(
+    source: &S,
     base: u64,
     shape: &[u64],
     chunk_dims: &[u32],
     chunk_bytes: usize,
 ) -> Result<Vec<ChunkRecord>, FieldglassError> {
     // Row-major chunk grid: ceil(shape / chunk) per dimension. Every cell is an
-    // allocated chunk.
-    let (grid, grid_count) =
-        chunk_grid(shape, chunk_dims, "chunks in one HDF5 implicit chunk index")?;
-    let grid_count = grid_count as u64;
+    // allocated chunk, so every chunk lies in the file. A grid past the cap
+    // whose chunks run past the file's end is damage, checked before the cap
+    // (#1017, #2508). Inside the cap the chunks are checked one by one as they
+    // are read, so a region clear of a cut chunk still reads.
+    let (grid, stated) = chunk_grid(shape, chunk_dims);
+    if stated > MAX_BTREE_NODES as u64 {
+        within_file(
+            source,
+            base,
+            stated.saturating_mul(chunk_bytes as u64),
+            "implicit chunk index's chunks",
+        )?;
+    }
+    let grid_count = grid_within_limit(stated, "chunks in one HDF5 implicit chunk index")? as u64;
 
     let size = u32::try_from(chunk_bytes)
         .map_err(|_| FieldglassError::Parse("implicit chunk size exceeds u32".into()))?;
@@ -1594,9 +1609,20 @@ fn collect_implicit_chunks(
 }
 
 /// The row-major chunk grid of a dataset, `ceil(shape / chunk)` per dimension,
-/// and its cell count, refused past [`MAX_BTREE_NODES`] chunks as a
-/// [`past_limit`] naming `what`. The shape and the chunk dimensions are both
-/// stated, so a valid file and a damaged one can each pass it (#2508).
+/// and its cell count, saturated at `u64::MAX`. Nothing is sized from it
+/// until [`grid_within_limit`] holds it to the cap.
+fn chunk_grid(shape: &[u64], chunk_dims: &[u32]) -> (Vec<u64>, u64) {
+    let grid: Vec<u64> = shape
+        .iter()
+        .zip(chunk_dims)
+        .map(|(&s, &c)| s.div_ceil(u64::from(c)))
+        .collect();
+    let count = grid.iter().fold(1u64, |acc, &n| acc.saturating_mul(n));
+    (grid, count)
+}
+
+/// A chunk grid's `count`, refused past [`MAX_BTREE_NODES`] chunks as a
+/// [`past_limit_stating`] naming `what` and the count.
 ///
 /// The three indexes computed from the grid rather than walked (implicit,
 /// fixed and extensible array) take their record count from it, so it is the
@@ -1605,21 +1631,15 @@ fn collect_implicit_chunks(
 /// grid; a region read does not, so the grid is bounded here, at the cap the
 /// B-tree walk holds its record count to (#939 review). The cap is a `usize`,
 /// so the count is exact on a 32-bit target.
-fn chunk_grid(
-    shape: &[u64],
-    chunk_dims: &[u32],
-    what: &'static str,
-) -> Result<(Vec<u64>, usize), FieldglassError> {
-    let grid: Vec<u64> = shape
-        .iter()
-        .zip(chunk_dims)
-        .map(|(&s, &c)| s.div_ceil(u64::from(c)))
-        .collect();
-    let count = grid.iter().fold(1u64, |acc, &n| acc.saturating_mul(n));
+///
+/// The shape and the chunk dimensions are both stated, so a valid file and a
+/// damaged one can each pass it, and the refusal says the file may be either
+/// (#2508). Each index runs the checks that can show damage first.
+fn grid_within_limit(count: u64, what: &'static str) -> Result<usize, FieldglassError> {
     if count > MAX_BTREE_NODES as u64 {
-        return Err(past_limit(what, MAX_BTREE_NODES as u64));
+        return Err(past_limit_stating(what, MAX_BTREE_NODES as u64, count));
     }
-    Ok((grid, count as usize))
+    Ok(count as usize)
 }
 
 /// Fixed Array header / data-block signatures (v4 chunk index type 3).
@@ -1673,19 +1693,28 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
     let dblock_addr = h.uint(o)?;
 
     // Row-major chunk grid: ceil(shape / chunk) per dimension. Its cell count
-    // must match the array's entry count, so the count is bounded before it
-    // sizes anything below (#939 review).
-    let (grid, grid_count) = chunk_grid(
-        shape,
-        chunk_dims,
-        "chunks in one HDF5 Fixed Array chunk index",
-    )?;
-    if grid_count != num_entries {
+    // must match the array's entry count, and the entries must lie in the
+    // file, both damage when they don't; only then is the count held to the
+    // cap, before it sizes anything below (#939 review, #1017, #2508).
+    let (grid, stated) = chunk_grid(shape, chunk_dims);
+    if stated != num_entries as u64 {
         return Err(FieldglassError::Parse(format!(
-            "Fixed Array holds {num_entries} {} but the chunk grid has {grid_count}",
+            "Fixed Array holds {num_entries} {} but the chunk grid has {stated}",
             if num_entries == 1 { "entry" } else { "entries" }
         )));
     }
+    let filtered = client_id == 1;
+    let size_width = filtered_element_width(entry_size, o, filtered, "Fixed Array")?;
+    // The data block's prefix (signature, version, client id, header
+    // address), its entries and its checksum: the least it takes, paged or
+    // not, as a page adds a checksum to the entries it holds.
+    let least = (num_entries as u64)
+        .checked_mul(entry_size as u64)
+        .and_then(|n| n.checked_add(4 + 1 + 1 + o as u64 + 4))
+        .unwrap_or(u64::MAX);
+    within_file(source, dblock_addr, least, "Fixed Array data block")?;
+    let grid_count = grid_within_limit(stated, "chunks in one HDF5 Fixed Array chunk index")?;
+    debug_assert_eq!(grid_count, num_entries);
 
     // The data block is paged when the entry count exceeds one page; that layout
     // (a page bitmap plus per-page checksums) is a follow-up.
@@ -1721,9 +1750,7 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
 
     // Element layout (shared with the Extensible Array): unfiltered (client 0) =
     // address only; filtered (client 1) = address + on-disk chunk size + 4-byte
-    // filter mask.
-    let filtered = client_id == 1;
-    let size_width = filtered_element_width(entry_size, o, filtered, "Fixed Array")?;
+    // filter mask, as `size_width` above says.
 
     let mut out = Vec::with_capacity(num_entries);
     for i in 0..num_entries {
@@ -1826,12 +1853,19 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
     let nsblk_addrs = hdr_nsblks.saturating_sub(nsblks_direct);
 
     // The chunk grid, as for the fixed array; the unlimited dimension is already
-    // resolved to its current extent in `shape`.
-    let (grid, grid_count) = chunk_grid(
-        shape,
-        chunk_dims,
-        "chunks in one HDF5 extensible array chunk index",
-    )?;
+    // resolved to its current extent in `shape`. The array holds at most
+    // 2^max_nelmts_bits elements, so a grid past that is damage, checked
+    // before the grid meets the cap (#2508). Its data blocks may be
+    // unallocated, so nothing bounds the grid by the file's size.
+    let (grid, stated) = chunk_grid(shape, chunk_dims);
+    if let Some(most) = 1u64.checked_shl(max_nelmts_bits as u32)
+        && stated > most
+    {
+        return Err(FieldglassError::Parse(format!(
+            "extensible array holds at most {most} elements but the chunk grid has {stated}"
+        )));
+    }
+    let grid_count = grid_within_limit(stated, "chunks in one HDF5 extensible array chunk index")?;
 
     // Index Block: prefix, the first `idx_blk_elmts` elements, then the direct
     // data-block addresses, then the secondary-block addresses.
@@ -2382,6 +2416,7 @@ fn masked_values<S: ByteSource + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fieldglass_core::testing::Declared;
 
     /// The kind of error `result` is: `"decode"` for damage, `"unsupported"`
     /// for a valid structure this build does not read.
@@ -2683,6 +2718,114 @@ mod tests {
         assert_eq!(
             chunks_in_shape(&outside, &shape, &dims, 1).unwrap().len(),
             1
+        );
+    }
+
+    /// The `what` and the stated count of a chunk-grid limit, or `None` for
+    /// any other error.
+    fn grid_limit<T: std::fmt::Debug>(
+        result: Result<T, FieldglassError>,
+    ) -> Option<(&'static str, Option<u64>)> {
+        match result.unwrap_err() {
+            FieldglassError::Array(fieldglass_core::array::ArrayError::ListingMayBeTooLarge {
+                what,
+                limit,
+                stated,
+                ..
+            }) if limit == MAX_BTREE_NODES as u64 => Some((what, stated)),
+            _ => None,
+        }
+    }
+
+    /// The grid cap passes exactly `MAX_BTREE_NODES` chunks and refuses one
+    /// more, naming the count (#2508).
+    #[test]
+    fn the_chunk_grid_cap_is_inclusive() {
+        let most = MAX_BTREE_NODES as u64;
+        assert_eq!(grid_within_limit(most, "chunks").unwrap(), MAX_BTREE_NODES);
+        assert_eq!(
+            grid_limit(grid_within_limit(most + 1, "chunks")),
+            Some(("chunks", Some(most + 1)))
+        );
+    }
+
+    /// A Fixed Array header: unfiltered, 8-byte entries, non-paged, holding
+    /// `entries` with its data block at 64.
+    fn fixed_array(entries: u64) -> Vec<u8> {
+        let mut fa = b"FAHD".to_vec();
+        fa.extend_from_slice(&[0, 0, 8, 63]); // version, client, entry size, page bits
+        fa.extend_from_slice(&entries.to_le_bytes());
+        fa.extend_from_slice(&64u64.to_le_bytes()); // data block address
+        fa.resize(64, 0);
+        fa.extend_from_slice(b"FADB");
+        fa.resize(128, 0);
+        fa
+    }
+
+    /// A Fixed Array whose entry count disagrees with its grid is damage, and
+    /// so is one whose entries run past the end of the file, even when the
+    /// grid is past the cap. One that agrees and fits, over a source that
+    /// declares the room, is the limit (#2508).
+    #[test]
+    fn a_fixed_array_is_checked_for_damage_before_its_grid_meets_the_cap() {
+        let big = MAX_BTREE_NODES as u64 + 1;
+        let fa = fixed_array(5);
+        let r = collect_fixed_array_chunks(&fa[..], 0, &[big], &[1], 4, 8, 8);
+        assert_eq!(kind(r), "decode", "the count disagrees with the grid");
+        let fa = fixed_array(big);
+        let r = collect_fixed_array_chunks(&fa[..], 0, &[big], &[1], 4, 8, 8);
+        assert_eq!(kind(r), "decode", "the entries run past the file");
+        let declared = Declared::new(&fa[..], 1 << 40);
+        let r = collect_fixed_array_chunks(&declared, 0, &[big], &[1], 4, 8, 8);
+        assert_eq!(
+            grid_limit(r),
+            Some(("chunks in one HDF5 Fixed Array chunk index", Some(big)))
+        );
+    }
+
+    /// An implicit index allocates every chunk, so a grid whose chunks run
+    /// past the end of the file is damage; one that fits, over a source that
+    /// declares the room, is the limit (#2508).
+    #[test]
+    fn an_implicit_index_past_the_file_is_damage_before_the_cap() {
+        let big = MAX_BTREE_NODES as u64 + 1;
+        let small = [0u8; 64];
+        let r = collect_implicit_chunks(&small[..], 0, &[big], &[1], 1);
+        assert_eq!(kind(r), "decode");
+        let declared = Declared::new(&small[..], 1 << 40);
+        let r = collect_implicit_chunks(&declared, 0, &[big], &[1], 1);
+        assert_eq!(
+            grid_limit(r),
+            Some(("chunks in one HDF5 implicit chunk index", Some(big)))
+        );
+    }
+
+    /// An Extensible Array header of `max_nelmts_bits`, unfiltered.
+    fn extensible_array(max_nelmts_bits: u8) -> Vec<u8> {
+        let mut ea = b"EAHD".to_vec();
+        // version, client, element size, max-nelmts bits, index block
+        // elements, data block minimum, super block minimum, page bits
+        ea.extend_from_slice(&[0, 0, 8, max_nelmts_bits, 4, 16, 4, 10]);
+        ea.extend_from_slice(&[0; 6 * 8]); // statistics
+        ea.extend_from_slice(&128u64.to_le_bytes()); // index block address
+        ea.resize(256, 0);
+        ea
+    }
+
+    /// An Extensible Array holds at most 2^max_nelmts_bits elements, so a
+    /// grid past that is damage; one within it but past the cap is the limit
+    /// (#2508).
+    #[test]
+    fn an_extensible_array_past_what_it_can_hold_is_damage_before_the_cap() {
+        let big = MAX_BTREE_NODES as u64 + 1;
+        let ea = extensible_array(20);
+        let r = collect_extensible_array_chunks(&ea[..], 0, &[big], &[1], 4, 8, 8);
+        assert_eq!(kind(r), "decode", "2^20 elements at most");
+        let ea = extensible_array(32);
+        let r = collect_extensible_array_chunks(&ea[..], 0, &[big], &[1], 4, 8, 8);
+        assert_eq!(
+            grid_limit(r),
+            Some(("chunks in one HDF5 extensible array chunk index", Some(big)))
         );
     }
 }

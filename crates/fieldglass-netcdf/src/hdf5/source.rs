@@ -271,14 +271,24 @@ pub(crate) fn charge_metadata(
 /// reads the same as a large valid one, so it is not called fine either.
 /// `what` names what was counted.
 pub(crate) fn past_limit(what: &'static str, limit: u64) -> FieldglassError {
-    FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit })
+    FieldglassError::Array(ArrayError::listing_may_be_too_large(what, limit, None))
+}
+
+/// [`past_limit`] for a count one field of the file states whole, which the
+/// refusal names (#2508).
+pub(crate) fn past_limit_stating(what: &'static str, limit: u64, stated: u64) -> FieldglassError {
+    FieldglassError::Array(ArrayError::listing_may_be_too_large(
+        what,
+        limit,
+        Some(stated),
+    ))
 }
 
 /// The `what` and `limit` of a [`past_limit`] refusal, or `None` for any
 /// other error.
 pub(crate) fn limit_of(e: &FieldglassError) -> Option<(&'static str, u64)> {
     match e {
-        FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit }) => {
+        FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit, .. }) => {
             Some((what, *limit))
         }
         _ => None,

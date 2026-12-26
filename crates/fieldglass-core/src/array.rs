@@ -207,6 +207,24 @@ pub fn field_element_count(extents: &[u64]) -> Result<usize, ArrayError> {
 }
 
 /// A byte count for a message: GiB or MiB with one decimal.
+/// ` (it states N)`, or nothing, for [`ArrayError::ListingMayBeTooLarge`].
+fn stated_count(stated: Option<u64>) -> String {
+    stated.map_or_else(String::new, |n| format!(" (it states {n})"))
+}
+
+impl ArrayError {
+    /// An [`ArrayError::ListingMayBeTooLarge`] past `limit` of `what`, with
+    /// the count the file states when it states one whole (#2508).
+    #[must_use]
+    pub fn listing_may_be_too_large(what: &'static str, limit: u64, stated: Option<u64>) -> Self {
+        Self::ListingMayBeTooLarge {
+            what,
+            limit,
+            stated,
+        }
+    }
+}
+
 fn human_bytes(bytes: u64) -> String {
     const MIB: f64 = (1u64 << 20) as f64;
     const GIB: f64 = (1u64 << 30) as f64;
@@ -310,12 +328,14 @@ pub enum ArrayError {
     /// A valid variable can be this large, but its size follows from
     /// dimension lengths the file states, and a damaged length reads the
     /// same as a large valid one. So, as [`Self::ListingMayBeTooLarge`], the
-    /// message says the file may be fine or may be damaged (#2508).
+    /// message says the file may be fine or may be damaged (#2508). A region
+    /// read is not held to this budget, so it also says a smaller region may
+    /// read.
     #[error(
         "this variable is too large to read whole: its {elements} values \
          ({} each stored, 16 decoded) would take {} at once, \
-         more than the {} one read may hold. The file may be fine, or it may \
-         be damaged.",
+         more than the {} one read may hold. A smaller region may read. The \
+         file may be fine, or it may be damaged.",
         counted(*.element_bytes, "byte"),
         human_bytes(*bytes),
         human_bytes(*limit)
@@ -420,16 +440,24 @@ pub enum ArrayError {
     /// same as a large valid one, so the reader cannot tell which. Unlike
     /// [`Self::ListingTooLarge`], the message does not say the file is fine:
     /// it says the file may be fine or may be damaged.
+    ///
+    /// Build one with [`ArrayError::listing_may_be_too_large`].
     #[error(
-        "this file has more than {limit} {what}, which is more than this reader \
-         holds at once. The file may be fine, or it may be damaged."
+        "this file has more than {limit} {what}{}, which is more than this \
+         reader holds at once. The file may be fine, or it may be damaged.",
+        stated_count(*.stated)
     )]
+    #[non_exhaustive]
     ListingMayBeTooLarge {
         /// What was counted, as the message names it
         /// (`"bytes in one HDF5 object header"`).
         what: &'static str,
         /// The most the reader holds.
         limit: u64,
+        /// The count the file states, when one field states it whole, as a
+        /// chunk grid's does; `None` when the reader stopped counting at the
+        /// limit (#2508).
+        stated: Option<u64>,
     },
 
     /// A container in which two objects share one block that a valid file may
@@ -2474,10 +2502,8 @@ mod tests {
                 bytes: 2 << 30,
                 limit: 1 << 30,
             },
-            ArrayError::ListingMayBeTooLarge {
-                what: "chunks in one HDF5 chunk index",
-                limit: 4,
-            },
+            ArrayError::listing_may_be_too_large("chunks in one HDF5 chunk index", 4, None),
+            ArrayError::listing_may_be_too_large("chunks in one HDF5 chunk index", 4, Some(9)),
             ArrayError::WindowTooLarge {
                 codec: "zstd",
                 window: 2 << 30,
@@ -2582,15 +2608,30 @@ mod tests {
     /// a valid file, so its message says the file may be either (#2472).
     #[test]
     fn a_listing_past_a_stated_size_says_the_file_may_be_fine() {
-        let message = ArrayError::ListingMayBeTooLarge {
-            what: "bytes in one HDF5 object header",
-            limit: 16 << 20,
-        }
-        .to_string();
+        let message =
+            ArrayError::listing_may_be_too_large("bytes in one HDF5 object header", 16 << 20, None)
+                .to_string();
         assert_eq!(
             message,
             "this file has more than 16777216 bytes in one HDF5 object header, which is \
              more than this reader holds at once. The file may be fine, or it may be damaged."
+        );
+    }
+
+    /// A count the file states whole is named beside the limit (#2508).
+    #[test]
+    fn a_listing_past_a_stated_count_names_the_count() {
+        let message = ArrayError::listing_may_be_too_large(
+            "chunks in one HDF5 Fixed Array chunk index",
+            1 << 20,
+            Some(1 << 34),
+        )
+        .to_string();
+        assert_eq!(
+            message,
+            "this file has more than 1048576 chunks in one HDF5 Fixed Array chunk index \
+             (it states 17179869184), which is more than this reader holds at once. The \
+             file may be fine, or it may be damaged."
         );
     }
 
