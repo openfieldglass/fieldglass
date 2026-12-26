@@ -164,6 +164,11 @@ export function causeReason(cause: LeftOutCause, ctx: ReasonContext = {}): strin
     case "unreadable_metadata":
       return "Fieldglass couldn't read its metadata.";
     case "unreadable_document":
+      // A v3 array read from the root's consolidated metadata has no
+      // zarr.json of its own, only its entry in the root's (#2511).
+      if (cause.document === "consolidated_metadata") {
+        return "Fieldglass couldn't read its entry in the store's consolidated metadata (zarr.json).";
+      }
       return `Fieldglass couldn't read its metadata (${cause.document}).`;
     default:
       return fallbackReason(ctx.detail === true);
@@ -191,9 +196,12 @@ export function pickerNote(cause: LeftOutCause): string {
     case "unreadable_metadata":
       return "metadata not read";
     case "unreadable_document":
-      // A `.zmetadata` holds every array's metadata, and only this one's
-      // entry in it was not read (#2469).
-      return cause.document === ".zmetadata" ? ".zmetadata entry not read" : `${cause.document} not read`;
+      // A `.zmetadata`, or a v3 root's `consolidated_metadata`, holds every
+      // array's metadata, and only this one's entry in it was not read
+      // (#2469, #2511).
+      if (cause.document === ".zmetadata") return ".zmetadata entry not read";
+      if (cause.document === "consolidated_metadata") return "consolidated entry not read";
+      return `${cause.document} not read`;
     case "text":
       return "text, not drawn";
     default:
