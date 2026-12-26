@@ -659,7 +659,8 @@ pub fn apply_scale_offset(raw: &[f64], attrs: &[Attribute]) -> Vec<f64> {
 /// through `scale_factor` / `add_offset`.
 ///
 /// Decode has already masked the first `_FillValue` and the first
-/// `missing_value`, so on this crate's own output the sentinel step adds only
+/// `missing_value`, and a NetCDF reader also the type's default fill when
+/// there is no `_FillValue` (#2496), so on its output the sentinel step adds only
 /// the further values of a multi-valued one, which decode leaves standing as
 /// ordinary numbers. Points already masked stay masked. A two-element
 /// `valid_range` wins over `valid_min` / `valid_max` and may be stated either

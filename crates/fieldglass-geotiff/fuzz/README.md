@@ -8,15 +8,16 @@ arbitrary bytes and then walks everything the result exposes, and asserts
 nothing panics, loops, or reports a block outside the file, and that each
 problem's IFD is either one `ifds()` lists or the one unreadable IFD that ended
 the chain, which `left_out` names (#2439). It then decodes
-every block of every IFD whose blocks hold at most 1 MiB (the first 256 of
-them), and the whole image when it has at most 4 Mi samples, and asserts each
-decoded block holds exactly the cells it says it covers (#1977). Last it
+every block of each of the first 8 IFDs whose blocks hold at most 1 MiB
+(the first 256 of them), and the whole image when it has at most 4 Mi
+samples, and asserts each decoded block holds exactly the cells it says it
+covers (#1977). Last it
 presents what was read as arrays (#1980): `GeoTiffArrays::new`, each image's
 no-data value, band metadata and placement, the unpacking rule for a whole
 image and for one cell, a reversed and an empty band range, and the whole
-image in physical units when it is as small as above. The region spans the
-`band` axis, which leaves out alpha samples, so an alpha image reaches the
-alpha path.
+image in physical units when it is as small as above and among the first
+8. The region spans the `band` axis, which leaves out alpha samples, so
+an alpha image reaches the alpha path.
 
 This crate is intentionally **not** a member of the workspace, so the standard
 stable-toolchain gates (`cargo fmt/clippy/test --workspace`) never try to build
@@ -39,5 +40,8 @@ are mask cases from `../tests/fixtures/masks/`: alpha on three bands, a
 3-bit mask, and a mask stored with `FillOrder` 2. The four `timeout-*`
 files are inputs this target found in CI that took over 10 s each (#2507),
 kept as libFuzzer wrote them: images stating 47,361 to 65,535 samples with a
-`GDAL_NODATA` text. `../tests/fuzz_seeds/` holds copies, which
-`../tests/stated_counts.rs` reads, so the published crate carries them.
+`GDAL_NODATA` text. `many_images_of_65535_samples.tif` is 256 IFDs of
+1x1 images of 65,535 samples each, sharing one Deflate strip, which took
+1.5 GB to open (#2519). `../tests/fuzz_seeds/` holds copies, which
+`../tests/stated_counts.rs` and `../tests/band_memory.rs` read, so the
+published crate carries them.

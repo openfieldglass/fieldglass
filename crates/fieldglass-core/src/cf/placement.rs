@@ -956,7 +956,8 @@ fn plane(source: &dyn ArraySource, entry: &Entry<'_>) -> Result<Vec<f64>, Fieldg
 /// A coordinate's own `_FillValue` and `missing_value` say which stored
 /// values are no position, wherever they sit, every entry of a multi-valued
 /// `missing_value` included. A NetCDF reader masks the `_FillValue` and only
-/// the first `missing_value` entry, as libnetcdf does; a Zarr store masks
+/// the first `missing_value` entry, and with no `_FillValue` the type's
+/// default fill, as libnetcdf's tools do (#2496); a Zarr store masks
 /// none, so a latitude of -999 was placed as one. A fill value the container only presents, a Zarr v2
 /// `fill_value` ([`ArraySource::presents_attribute`]), masks nothing: it is
 /// written for every array, often as 0, a real longitude. `valid_range`,

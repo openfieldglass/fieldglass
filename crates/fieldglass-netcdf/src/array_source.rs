@@ -264,10 +264,22 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         findings
     }
 
+    /// The CF rule of the array's own attributes, as the default gives it,
+    /// except that a 64-bit integer variable's `_FillValue` and
+    /// `missing_value` are left out: [`read_region`](Self::read_region) has
+    /// masked them already, compared as integers, and the rule's `f64`
+    /// compare would also mask their neighbors (#2496).
+    fn unpacking(&self, array: &str, region: &[Range<u64>]) -> Option<crate::array::CfUnpacking> {
+        let _ = region;
+        self.array(array).map(crate::geometry::cf_rule)
+    }
+
     /// Reads the region alone: the bytes of its runs in a classic file, the
     /// chunks it overlaps in a NetCDF-4 one (#939), as
     /// [`NetcdfReader::decode_region_raw`] reads them. The values are the raw
-    /// decode's, fill and missing sentinels already masked.
+    /// decode's, fill and missing sentinels already masked, and, in a
+    /// variable with no `_FillValue`, netCDF's default fill for its type
+    /// as well, except for a one-byte type (#2496).
     ///
     /// The region is checked against the shape [`Self::group`] gives the
     /// array. A NetCDF-4 unlimited dimension is as long as the longest
