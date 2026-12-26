@@ -93,7 +93,7 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// What it reads (#950): the four-byte magic and then the classic header,
     /// in windows that grow as the header turns out to be long, or the few
     /// fixed offsets an HDF5 signature may sit at and the superblock's first
-    /// 48 bytes. No variable's data is read.
+    /// 76 bytes. No variable's data is read.
     ///
     /// # Give the source an identity
     ///

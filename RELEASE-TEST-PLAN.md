@@ -3040,6 +3040,17 @@ against `ncdump`. What no test judges is how the editor shows it.
   `crates/fieldglass/tests/hdf5_source_rewritten_mid_read.rs` zeroes a group
   K in every read after the probe's and requires the clean file's answer.
 
+- **#2552, a version 0 or 1 superblock's root entry is read with the
+  superblock.** A request count and a source that changes between requests
+  are not visible in the extension. `the_root_entry_costs_no_request_of_its_own`
+  (`crates/fieldglass-netcdf/src/hdf5.rs`) holds an open of
+  `hdf5_no_userblock_earliest.h5` (version 0) and `hdf5_btree_k_sb1.h5`
+  (version 1) to no read of the root address beyond the probe's and to one
+  signature check each for the root and the K values, and
+  `crates/fieldglass/tests/hdf5_source_rewritten_mid_read.rs` makes the root
+  address undefined in every read after the probe's and requires the clean
+  file's answer.
+
 - **#2271 and #2286, a GRIB2 error's `byteOffset` is where its finding
   starts.** A byte offset is a number in an error's location; the extension
   shows no difference a person could check by eye. The samples open, so none

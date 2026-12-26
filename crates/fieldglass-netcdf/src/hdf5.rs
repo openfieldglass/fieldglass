@@ -157,14 +157,18 @@ pub struct Hdf5Probe {
     /// relative to: the size of the userblock before it, 0 when there is none
     /// (#936).
     pub(crate) base_address: u64,
-    /// The root group's object header address, as a version-2 or -3
-    /// superblock states it, taken from the block whose checksum the probe
-    /// verified (#2494). Read again from the source, it could differ from the
-    /// bytes the checksum covered: a source rewritten between two requests
-    /// serves the second. Undefined (all ones) for a version-0 or -1
-    /// superblock, whose root entry is read from the source, and for a probe
-    /// built by hand.
-    root_address: u64,
+    /// The root group's object header address as the superblock states it,
+    /// taken from the block the probe read: for a version-2 or -3 superblock
+    /// the block whose checksum the probe verified (#2494), for a version-0
+    /// or -1 superblock the root symbol-table entry in the same block as the
+    /// K values the probe checked (#2552). Read again from the source, it
+    /// could come from another version of the file: a source rewritten
+    /// between two requests serves the second.
+    ///
+    /// `None` for a probe built by hand, and for a version-0 or -1 superblock
+    /// whose file ends before its root entry, which [`root_group_address`]
+    /// then reads from the source and refuses as truncated.
+    root_address: Option<u64>,
     /// The superblock extension's address, from the same verified block:
     /// undefined when the superblock locates none, and for a version-0 or -1
     /// superblock, which never does (#2331, #2494). See
@@ -221,7 +225,7 @@ impl Hdf5Probe {
             offset_size,
             length_size,
             base_address: 0,
-            root_address: u64::MAX,
+            root_address: None,
             extension_address: u64::MAX,
             superblock_k: None,
             cache: cache::Hdf5Cache::default(),
@@ -525,11 +529,34 @@ pub(crate) fn probe<S: ByteSource + ?Sized>(source: &S) -> Result<Hdf5Probe, Fie
     probe_at(source, off)
 }
 
-/// How many bytes [`probe_at`] reads from the signature on: a whole version-2
-/// or -3 superblock at 8-byte offsets, twelve fixed bytes, four addresses and
-/// the checksum. A version-0 or -1 superblock's version and size fields are
-/// within its first sixteen.
-const SUPERBLOCK_HEAD: usize = 12 + 4 * 8 + 4;
+/// How many bytes [`probe_at`] reads from the signature on: a version-1
+/// superblock at 8-byte offsets and lengths up to the end of its root
+/// group's object header address ([`v01_root_at`] plus 8), which is the most
+/// a version-0 or -1 superblock needs, and more than a whole version-2 or -3
+/// one at 8-byte offsets (twelve fixed bytes, four addresses and the
+/// checksum, 48 bytes).
+///
+/// A fixed size, because the version and sizes are not known until the block
+/// is read, and one request that reads 28 bytes past a version-2 or -3
+/// superblock costs less than a second request for a version-0 or -1 root
+/// entry (#2552). A file shorter than this is read to its end.
+const SUPERBLOCK_HEAD: usize = 28 + 4 * 8 + 8 + 8;
+
+/// Where a version-0 or -1 superblock states its root group's object header
+/// address, from the signature, for offsets of `o` bytes and lengths of `l`
+/// (II.A): 24 fixed bytes through the consistency flags, four bytes more in
+/// version 1 (Indexed Storage Internal Node K and a reserved field), then the
+/// base, free-space, end-of-file and driver-information addresses, and the
+/// root symbol-table entry, whose link-name offset comes before the address.
+///
+/// The link-name offset is Size of Lengths wide, as libhdf5 reads and writes
+/// it (`H5G_ent_decode`); the specification's table marks it Size of
+/// Offsets, which differs only when the two sizes do (#922). `o` and `l` are
+/// at most 8, so the sum is small.
+fn v01_root_at(version: u8, o: usize, l: usize) -> usize {
+    let fixed = if version == 1 { 28 } else { 24 };
+    fixed + 4 * o + l
+}
 
 /// [`probe`] for a caller that has already found the signature, at `off`
 /// ([`find_signature`]'s answer), so it is not searched for twice (#999).
@@ -560,7 +587,8 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
     // are all within 16 bytes of the signature, whatever the version. It asks
     // for a whole version-2 or -3 superblock at 8-byte offsets, so the
     // checksum is verified (#2462) and learning that a file has no extension
-    // (#2331) costs no request of its own.
+    // (#2331) costs no request of its own, and for a version-0 or -1
+    // superblock through its root group's address (#2552).
     let need = off + 16;
     let block = read_head(source, off, SUPERBLOCK_HEAD)?;
     if block.len() < 16 {
@@ -618,9 +646,18 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
         // extension, end-of-file and root addresses, Size of Offsets each.
         let o = usize::from(offset_size);
         probe.extension_address = object_header::read_uint_le(&block, 12 + o, o)?;
-        probe.root_address = object_header::read_uint_le(&block, 12 + 3 * o, o)?;
+        probe.root_address = Some(object_header::read_uint_le(&block, 12 + 3 * o, o)?);
     } else {
         probe.superblock_k = superblock_k(&block, version);
+        // The root entry's address, from the same block as the K values the
+        // walkers use, so it costs no request and both come from one version
+        // of the file (#2552). A block that ends first leaves it to
+        // `read_root_group_address`, which refuses the file as truncated.
+        let o = usize::from(offset_size);
+        let at = v01_root_at(version, o, usize::from(length_size));
+        if block.len() >= at + o {
+            probe.root_address = Some(object_header::read_uint_le(&block, at, o)?);
+        }
     }
     Ok(probe)
 }
@@ -776,21 +813,25 @@ fn btree_k_message(body: &[u8]) -> Result<BtreeK, FieldglassError> {
 /// This is the bootstrap address the [`object_header`] walker and the
 /// higher-layer group traversal (#38) start from. For superblock versions 0/1
 /// it lives in the root-group symbol-table entry; for versions 2/3 it's a
-/// dedicated superblock field, which the probe read from the block its
-/// checksum covered (#2494). Reading it is superblock-level work, not deep
-/// parsing, so it lives here alongside [`probe`].
+/// dedicated superblock field. Either way the probe read it in the block it
+/// checked, the one a version-2 or -3 checksum covered (#2494) or the one
+/// holding the version-0 or -1 K values (#2552), so a probe read from a
+/// superblock reads nothing here but the check that `source` is addressed.
+/// Reading it is superblock-level work, not deep parsing, so it lives here
+/// alongside [`probe`].
 pub(crate) fn root_group_address<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
 ) -> Result<u64, FieldglassError> {
     // Memoized: the whole-file walk bootstraps from here, and it is on the hot
-    // path of every metadata and decode call (#414). Checked before the memo
-    // binds, so a raw userblock file passed by mistake does not bind it to the
-    // wrong source for the life of the probe.
-    superblock_at_base(source)?;
-    probe
-        .cache()
-        .root(source, || read_root_group_address(source, probe))
+    // path of every metadata and decode call (#414). The check that `source`
+    // is addressed runs before the memo binds and is skipped on a hit, so it
+    // costs a request once per probe rather than once per call (#2552).
+    probe.cache().root(
+        source,
+        || superblock_at_base(source),
+        || read_root_group_address(source, probe),
+    )
 }
 
 fn read_root_group_address<S: ByteSource + ?Sized>(
@@ -802,27 +843,18 @@ fn read_root_group_address<S: ByteSource + ?Sized>(
     // integer width.
     check_sizes(probe.offset_size, probe.length_size)?;
     let o = usize::from(probe.offset_size);
-    // Offsets are from the superblock signature, at 0. Layouts:
-    //   v0: 24 fixed bytes (through file-consistency flags), then 4 addresses
-    //       (base/free-space/eof/driver) and the root symbol-table entry whose
-    //       first two fields are link-name offset + object-header address.
-    //       The link-name offset is Size of Lengths wide, as libhdf5 reads
-    //       and writes it (`H5G_ent_decode`); the specification's table marks
-    //       it Size of Offsets, which differs only when the two sizes do (#922).
-    //   v1: as v0 but with 4 extra bytes (indexed-storage K + reserved).
-    //   v2/3: 12 fixed bytes, then base/superblock-extension/eof addresses and
-    //         the root-group object-header address.
-    // `o` and `l` are at most 8, so the arithmetic cannot overflow.
-    let o64 = o as u64;
-    let l64 = u64::from(probe.length_size);
-    let addr_off = match probe.superblock_version {
-        0 => 24 + 4 * o64 + l64,
-        1 => 28 + 4 * o64 + l64,
-        // Read by the probe, from the block its checksum covered (#2494).
-        2 | 3 => return defined_root(probe.root_address, probe.offset_size),
-        v => return Err(version_out_of_range("superblock", v, 0, 3)),
+    let version = probe.superblock_version;
+    let addr_off = match (version, probe.root_address) {
+        // Read by the probe, from the block its checksum covered (#2494) or,
+        // in version 0 or 1, the block it checked the K values in (#2552).
+        (0..=3, Some(address)) => return defined_root(address, probe.offset_size),
+        // A hand-built probe, or a file that ends before its root entry.
+        (0 | 1, None) => v01_root_at(version, o, usize::from(probe.length_size)),
+        // A hand-built probe of a version-2 or -3 superblock states no root.
+        (2 | 3, None) => return defined_root(u64::MAX, probe.offset_size),
+        (v, _) => return Err(version_out_of_range("superblock", v, 0, 3)),
     };
-    let field = source::read_at(source, addr_off, o)?;
+    let field = source::read_at(source, addr_off as u64, o)?;
     defined_root(
         object_header::read_uint_le(&field, 0, o)?,
         probe.offset_size,
@@ -911,10 +943,11 @@ pub(crate) fn btree_k<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
 ) -> Result<BtreeK, FieldglassError> {
-    superblock_at_base(source)?;
-    probe
-        .cache()
-        .btree_k(source, || read_btree_k(source, probe))
+    probe.cache().btree_k(
+        source,
+        || superblock_at_base(source),
+        || read_btree_k(source, probe),
+    )
 }
 
 fn read_btree_k<S: ByteSource + ?Sized>(
@@ -1245,7 +1278,7 @@ mod tests {
     // show each walker's cap sits at exactly 2K.
     mod btree_k_fixtures {
         use crate::hdf5::group::{list_group_children, list_root_children};
-        use crate::hdf5::{BtreeK, btree_k};
+        use crate::hdf5::{BtreeK, btree_k, root_group_address};
         use crate::{NetcdfBacking, NetcdfReader};
         use fieldglass_core::bytes::ByteRange;
         use fieldglass_core::testing::Recording;
@@ -1482,6 +1515,178 @@ mod tests {
             assert_eq!(probe_of(SB1), stated);
             assert_ne!(other, stated);
             assert_ne!(format!("{other:?}"), format!("{stated:?}"));
+        }
+
+        /// A version-0 file at 8-byte sizes: its root entry's address is at
+        /// bytes 64 to 72, past the 48 bytes the probe used to read.
+        const SB0: &[u8] = include_bytes!("../tests/fixtures/hdf5_no_userblock_earliest.h5");
+
+        /// Where `bytes`, a version-0 or -1 superblock at 8-byte sizes, states
+        /// its root group's address: 24 + 4·8 + 8 in version 0, four bytes
+        /// later in version 1.
+        fn root_field(bytes: &[u8]) -> std::ops::Range<u64> {
+            assert_eq!((bytes[13], bytes[14]), (8, 8), "8-byte sizes");
+            let at = match bytes[8] {
+                0 => 64,
+                1 => 68,
+                v => panic!("version {v}"),
+            };
+            at..at + 8
+        }
+
+        /// A version-0 or -1 superblock's root entry comes from the probe's
+        /// read of the superblock, with its K values, so it costs no request
+        /// of its own (#2552). Before, it was read again, eight bytes at
+        /// `root_field`. And the check that the source is the file the probe
+        /// addresses runs once per probe for the root and once for the K
+        /// values, not once per call.
+        #[test]
+        fn the_root_entry_costs_no_request_of_its_own() {
+            for (name, bytes) in [("sb0", SB0), ("sb1", SB1)] {
+                let field = root_field(bytes);
+                let source = Recording::new(bytes);
+                let reader = NetcdfReader::from_source(&source).expect("opens");
+                let meta = reader.hdf5_metadata().expect("lists");
+                let v = meta.variables.iter().find(|v| v.name == "v").expect("v");
+                reader
+                    .decode_variable_raw(v.decode_index)
+                    .expect("v decodes");
+                let reads = source.reads();
+                let probe_read = ByteRange::new(0, super::SUPERBLOCK_HEAD as u64);
+                assert_eq!(
+                    reads.iter().filter(|r| **r == probe_read).count(),
+                    1,
+                    "{name}: the probe reads through the root entry: {reads:?}"
+                );
+                let root_reads = reads
+                    .iter()
+                    .filter(|r| r.start > 0 && r.start < field.end && r.start + r.len > field.start)
+                    .count();
+                assert_eq!(root_reads, 0, "{name}: {reads:?}");
+                let signature_checks = reads.iter().filter(|r| **r == ByteRange::new(0, 8));
+                assert_eq!(signature_checks.count(), 2, "{name}: {reads:?}");
+
+                // A cold probe reads nothing but the check that the
+                // superblock is at 0, and a warm one not even that.
+                let NetcdfBacking::Hdf5(probe) = reader.backing() else {
+                    unreachable!()
+                };
+                let cold = probe.clone();
+                source.clear();
+                let root = root_group_address(&source, &cold).unwrap();
+                let stated = u64::from_le_bytes(
+                    bytes[field.start as usize..field.end as usize]
+                        .try_into()
+                        .unwrap(),
+                );
+                assert_eq!(root, stated, "{name}");
+                assert_eq!(source.reads(), [ByteRange::new(0, 8)], "{name}");
+                source.clear();
+                assert_eq!(root_group_address(&source, &cold).unwrap(), root);
+                assert_eq!(
+                    btree_k(&source, &cold).unwrap(),
+                    btree_k(bytes, probe).unwrap()
+                );
+                assert_eq!(
+                    btree_k(&source, &cold).unwrap(),
+                    btree_k(bytes, probe).unwrap()
+                );
+                assert_eq!(source.reads(), [ByteRange::new(0, 8)], "{name}");
+            }
+        }
+
+        /// A file that ends inside its root entry still probes, and its root
+        /// is then read from the source and refused as truncated. One that
+        /// ends at the entry's last byte has its root from the probe.
+        #[test]
+        fn a_file_that_ends_before_its_root_entry_is_refused_as_truncated() {
+            for bytes in [SB0, SB1] {
+                let field = root_field(bytes);
+                let end = field.end as usize;
+                let whole = crate::hdf5::probe(&bytes[..end]).expect("probes");
+                let source = Recording::new(&bytes[..end]);
+                assert_eq!(
+                    root_group_address(&source, &whole).unwrap(),
+                    root_group_address(bytes, &whole).unwrap()
+                );
+                assert_eq!(source.reads(), [ByteRange::new(0, 8)]);
+
+                let short = &bytes[..end - 1];
+                let probe = crate::hdf5::probe(short).expect("probes");
+                let err = root_group_address(short, &probe).unwrap_err();
+                assert!(err.to_string().contains("exceeds source size"), "{err}");
+            }
+        }
+
+        /// A probe built by hand holds no root, so a version-0 or -1 root is
+        /// read from the source at its own offset.
+        #[test]
+        fn a_hand_built_probe_reads_the_root_entry_from_the_source() {
+            for (version, bytes) in [(0, SB0), (1, SB1)] {
+                let field = root_field(bytes);
+                let probe = crate::hdf5::Hdf5Probe::new(version, 8, 8);
+                let source = Recording::new(bytes);
+                let read = crate::hdf5::probe(bytes).unwrap();
+                assert_eq!(
+                    root_group_address(&source, &probe).unwrap(),
+                    root_group_address(bytes, &read).unwrap()
+                );
+                assert_eq!(
+                    source.reads(),
+                    [
+                        ByteRange::new(0, 8),
+                        ByteRange::new(field.start, field.end - field.start)
+                    ]
+                );
+            }
+        }
+
+        /// A raw userblock file passed by mistake is refused without binding
+        /// the memo to it, so the file as the probe addresses it is still
+        /// served from the memo, with no signature check after the first.
+        #[test]
+        fn a_raw_userblock_file_does_not_bind_the_memo() {
+            let file: &[u8] = include_bytes!("../tests/fixtures/hdf5_userblock_earliest.h5");
+            let probe = crate::hdf5::probe(file).unwrap();
+            assert_eq!(probe.base_address, 512);
+            let source = Recording::new(file);
+            for _ in 0..2 {
+                let err = root_group_address(&source, &probe).unwrap_err();
+                assert!(err.to_string().contains("after a userblock"), "{err}");
+            }
+            let addressed = probe.addressed(&source);
+            source.clear();
+            let root = root_group_address(&addressed, &probe).unwrap();
+            let checks = |reads: Vec<ByteRange>| {
+                reads
+                    .into_iter()
+                    .filter(|r| *r == ByteRange::new(512, 8))
+                    .count()
+            };
+            assert_eq!(checks(source.reads()), 1, "{:?}", source.reads());
+            source.clear();
+            assert_eq!(root_group_address(&addressed, &probe).unwrap(), root);
+            assert_eq!(checks(source.reads()), 0, "{:?}", source.reads());
+        }
+
+        /// The memo serves a root or K values without the check only to the
+        /// file it was filled from: another source, here one that is not
+        /// HDF5, is checked and refused.
+        #[test]
+        fn a_memo_hit_is_served_only_to_its_own_file() {
+            let probe = crate::hdf5::probe(SB1).unwrap();
+            root_group_address(SB1, &probe).unwrap();
+            btree_k(SB1, &probe).unwrap();
+            let other = vec![0u8; SB1.len()];
+            for err in [
+                root_group_address(&other[..], &probe).unwrap_err(),
+                btree_k(&other[..], &probe).unwrap_err(),
+            ] {
+                assert!(
+                    matches!(err, fieldglass_core::FieldglassError::InvalidMagic { .. }),
+                    "{err:?}"
+                );
+            }
         }
 
         /// A probe built by hand holds no K values, so they are read from the

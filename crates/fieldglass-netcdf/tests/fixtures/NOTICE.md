@@ -2785,7 +2785,7 @@ and it refuses to open every case.
   which reads the first three and reports the other two as unsupported. A
   version-2 or -3 superblock at 16 or 32 is refused as unsupported before its
   checksum is checked: the checksum follows four addresses of that size, past
-  the 48 bytes the probe reads, and no address of that width is read anyway,
+  the 76 bytes the probe reads, and no address of that width is read anyway,
   so the file is refused either way.
 - Checksum. `netcdf4_grouped.nc` with the size of lengths (10) set to 1,
   which is the case #2462 was found with, and with the low bit of its
