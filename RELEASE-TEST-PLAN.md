@@ -2570,6 +2570,11 @@ against `ncdump`. What no test judges is how the editor shows it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2564, a level coded missing when ranking the Vectors row's starting
+  pair.** No sample in this plan has such a level.
+  `extension/src/test/unit/vector-level.test.ts` reads the level of GRIB1 and
+  GRIB2 fingerprints with the value coded missing.
+
 - **#2563, a damaged HDF5 layout message once listed as a virtual dataset.**
   No sample in this plan is damaged this way, as no writer makes one.
   `a_virtual_layout_class_at_message_version_3_is_damage`
