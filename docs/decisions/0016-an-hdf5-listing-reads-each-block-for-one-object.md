@@ -176,7 +176,7 @@ Measured with libhdf5 2.0.0 (h5py 3.16.0), the builder being
    The read path follows the same line (#2508). Its caps are all met at a
    size the file states: a variable's or a region's values, a chunk's
    decoded or stored size, a zstd frame's window, and the chunk B-tree's
-   node visits and chunks or an array index's chunk grid. So
+   nodes named and chunks or an array index's chunk grid. So
    `VariableTooLarge`, `FieldTooLarge`, `ChunkTooLarge`,
    `StoredChunkTooLarge` and `WindowTooLarge` say the file may be fine or
    damaged, and the chunk index caps, which were parse errors, are

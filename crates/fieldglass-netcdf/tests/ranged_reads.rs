@@ -549,6 +549,17 @@ fn a_name_past_its_cap_is_a_limit_and_one_past_the_file_is_damage() {
         err.to_string().contains("runs past the end of the file"),
         "{err}"
     );
+
+    // Past both the cap and the file, the file's end is checked first, so
+    // a name no file of this size could hold is damage, not a limit.
+    let held = named_attribute(2 << 20);
+    assert!(held.len() < 100);
+    let err = NetcdfReader::from_bytes(held).expect_err("past both");
+    assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err:?}");
+    assert!(
+        err.to_string().contains("runs past the end of the file"),
+        "{err}"
+    );
 }
 
 /// Opening asks for the magic in the window the walk needs anyway, and finds
