@@ -197,6 +197,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -2502,6 +2506,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -4856,6 +4863,10 @@
         },
         "index": 0,
         "level": "100000",
+        "levelCoordinate": {
+          "kind": "pressure",
+          "pascals": 100000.0
+        },
         "levelType": "Isobaric surface (Pa)",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -7702,6 +7713,9 @@
         },
         "index": 0,
         "level": "Mean sea level",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Mean sea level",
         "offsetBytes": 0,
         "originatingCentre": "US National Weather Service, National Centres for Environmental Prediction (NCEP)",
@@ -10011,6 +10025,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -12301,6 +12318,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -14532,6 +14552,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -16513,6 +16536,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -18870,6 +18896,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -21220,6 +21249,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -23129,6 +23162,9 @@
         },
         "index": 0,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
@@ -25399,6 +25435,10 @@
         },
         "index": 0,
         "level": "300",
+        "levelCoordinate": {
+          "kind": "pressure",
+          "pascals": 30000.0
+        },
         "levelType": "(hPa) Isobaric level",
         "offsetBytes": 0,
         "originatingCentre": "Montreal (RSMC) - CMC",
@@ -27691,6 +27731,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -29829,6 +29873,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -37082,6 +37130,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -37242,6 +37294,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -37402,6 +37457,10 @@
         },
         "index": 0,
         "level": "100000",
+        "levelCoordinate": {
+          "kind": "pressure",
+          "pascals": 100000.0
+        },
         "levelType": "Isobaric surface (Pa)",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -37562,6 +37621,9 @@
         },
         "index": 0,
         "level": "Mean sea level",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Mean sea level",
         "offsetBytes": 0,
         "originatingCentre": "US National Weather Service, National Centres for Environmental Prediction (NCEP)",
@@ -37722,6 +37784,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -37882,6 +37947,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -38026,6 +38094,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -38167,6 +38238,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -38308,6 +38382,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -38452,6 +38529,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -38607,6 +38688,9 @@
         },
         "index": 0,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
@@ -38755,6 +38839,10 @@
         },
         "index": 0,
         "level": "300",
+        "levelCoordinate": {
+          "kind": "pressure",
+          "pascals": 30000.0
+        },
         "levelType": "(hPa) Isobaric level",
         "offsetBytes": 0,
         "originatingCentre": "Montreal (RSMC) - CMC",
@@ -38907,6 +38995,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -39065,6 +39157,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -39213,6 +39309,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -39376,6 +39475,10 @@
         },
         "index": 3,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 3571,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -39536,6 +39639,10 @@
         },
         "index": 4,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 4761,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -41328,6 +41435,9 @@
         },
         "index": 2,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 376,
         "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
@@ -41477,6 +41587,9 @@
         },
         "index": 4,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 745,
         "originatingCentre": "US National Weather Service - National Centres for Environmental Prediction (NCEP)",
@@ -45830,6 +45943,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -46369,6 +46485,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -46510,6 +46629,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -46652,6 +46774,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -46793,6 +46918,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -46935,6 +47063,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -47076,6 +47207,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -47274,6 +47408,9 @@
         },
         "index": 1,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 725,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -47415,6 +47552,9 @@
         },
         "index": 1,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 725,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -47613,6 +47753,9 @@
         },
         "index": 2,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 1450,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -47754,6 +47897,9 @@
         },
         "index": 2,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 1450,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -58887,6 +59033,9 @@
         },
         "index": 0,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
@@ -59036,6 +59185,9 @@
         },
         "index": 1,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 188,
         "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
@@ -59197,6 +59349,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -62645,6 +62800,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -62806,6 +62965,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -62965,6 +63128,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -63194,6 +63361,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",

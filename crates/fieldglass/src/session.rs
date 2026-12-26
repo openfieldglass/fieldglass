@@ -7363,6 +7363,7 @@ fn grib1_message(
         level_type: Some(fieldglass_grib1::level_type_str(msg.pds())),
         display_level,
         display_level_type: Some(display_level_type),
+        level_coordinate: level_coordinate::grib1(msg.pds()),
         reference_time: fieldglass_grib1::reference_time(msg.pds()),
         // With N, so a statistic over one product reads as that product
         // (#1623).
@@ -8795,6 +8796,7 @@ fn grib2_message(
         level_type,
         display_level,
         display_level_type,
+        level_coordinate: common.and_then(level_coordinate::grib2),
         reference_time: msg.ids().reference_time_iso8601(),
         // A statistic shows its window, not its start (#1566).
         forecast: fieldglass_grib2::product_forecast_display(msg.pds()),
@@ -9809,6 +9811,11 @@ pub use selection::{Pick, Selection};
 // is, so the rest of this file is unchanged by it.
 mod lookup;
 pub use lookup::{KeyCondition, MessageFilter, variable_named};
+
+// A GRIB message's level on a vertical coordinate (#2565), from the format
+// crates' level tables.
+#[cfg(any(feature = "grib1", feature = "grib2"))]
+mod level_coordinate;
 
 // A GRIB file's messages grouped into hypercubes (#2292). A child module, as
 // `lookup` is, so the rest of this file is unchanged by it.

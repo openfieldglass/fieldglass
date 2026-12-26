@@ -2344,6 +2344,89 @@
         }
       ]
     },
+    "LevelCoordinate": {
+      "description": "A GRIB message's level as one number on a vertical coordinate that\nlevel types of both editions share, so a host can order levels or find\nthe nearest without reading Code Table 3 or 4.5 itself (#2565). Read by\n[`MessageInfo::level_coordinate`].\n\nA host should keep a fallback for a `kind` it does not know, since a\nlater release may add one.",
+      "oneOf": [
+        {
+          "description": "The ground or water surface, or mean sea level: GRIB1 level type 1\nor 102, or GRIB2 surface type 1 or 101. Neither has a value.",
+          "properties": {
+            "kind": {
+              "const": "ground",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An isobaric level, in pascals: GRIB1 type 100 (stated in\nhectopascals), 126 at NCEP and 210 at every other center (both\nstated in pascals), or GRIB2 type 100.",
+          "properties": {
+            "kind": {
+              "const": "pressure",
+              "type": "string"
+            },
+            "pascals": {
+              "description": "The pressure in pascals, so 85000 for 850 hPa.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "pascals"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A height above the ground, in meters: GRIB1 type 105, or 125\n(stated in centimeters), or GRIB2 type 103.",
+          "properties": {
+            "kind": {
+              "const": "height_above_ground",
+              "type": "string"
+            },
+            "meters": {
+              "description": "The height in meters.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "meters"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Any other level that states one value. Compare it only with a\nlevel of the same edition, type and originating center, since a\ncenter's local codes mean other levels at another center.",
+          "properties": {
+            "kind": {
+              "const": "other",
+              "type": "string"
+            },
+            "levelType": {
+              "description": "The level type: GRIB1 PDS octet 10 (Code Table 3) or GRIB2 §4\noctet 23 (Code Table 4.5).",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value": {
+              "description": "The number [`MessageInfo::level`] writes, in the unit Code\nTable 3 or 4.5 states for the type, if it states one: `0.995`\nfor a GRIB1 sigma level written 9950, and the value as written\nfor a type no table names.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "levelType",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "LevelSpec": {
       "additionalProperties": false,
       "description": "A level, parsed as far as the grammar goes.\n\n`value` and `value2` are in the surface's own unit — hectopascals for\n[`Surface::Isobaric`], metres for the height and depth surfaces, kelvin for\n[`Surface::PotentialTemperature`] and [`Surface::Isothermal`]. A layer\nbetween two bounds fills both, in the order the manifest wrote them\n(`30-0 mb above ground` is `value = 30`, `value2 = 0`).\n\nAn unknown key is refused when one is read, for the reason [`Query`](crate::Query)\nrefuses one: a level inside a query with a misspelt `valeu` would otherwise\nread as \"no value stated\", which matches every level on the surface.",
@@ -3341,6 +3424,19 @@
             "null"
           ]
         },
+        "levelCoordinate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LevelCoordinate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The level as one number on a vertical coordinate, or as the\nground, for ordering levels and finding the nearest one (#2565): see\n[`LevelCoordinate`]. It reads the level type from Code Table 3 as\nit applies at the message's center, or from Code Table 4.5, so\nGRIB1 type 210 is a pressure in pascals at ECMWF and a cloud\nlevel with no value at NCEP. `None` for a level with no number\nto place: a layer, a level type or value coded missing, a level\ntype that takes no value other than the ground and mean sea\nlevel, and a GRIB2 product template that carries no surface. A\nGRIB2 second surface of the first's type with its value coded\nmissing makes no layer (#2500), so the level is placed at its\nfirst surface; one of another type still makes a layer.\n\nAdded in 0.7.0, as [`display_level`](Self::display_level).",
+          "x-fieldglass-added-in": "0.7.0"
+        },
         "levelType": {
           "description": "The level's surface type on its own, for grouping messages that\nshare a surface at different values. `None` for a GRIB2 product\ntemplate that carries no surface.",
           "type": [
@@ -3619,6 +3715,17 @@
             "null"
           ]
         },
+        "levelCoordinate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LevelCoordinate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As [`MessageInfo::level_coordinate`]. Added in 0.7.0."
+        },
         "levelType": {
           "description": "As [`MessageInfo::level_type`].",
           "type": [
@@ -3761,6 +3868,7 @@
         "levelType",
         "displayLevel",
         "displayLevelType",
+        "levelCoordinate",
         "referenceTime",
         "forecast",
         "packing",
@@ -7779,6 +7887,7 @@
       "KeyCondition",
       "LeftOutArray",
       "LeftOutCause",
+      "LevelCoordinate",
       "Line",
       "LineRequest",
       "ListedGrid",

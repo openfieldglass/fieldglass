@@ -38,15 +38,16 @@ use fieldglass::{
     Addressing, Affine, AxisUnits, AxisValues, ColorRange, ColormapChoice, CombineOpInfo,
     ComponentFrame, ContourOptions, CoordinateAxis, CsvFormat, DecodeOptions, DimensionInfo,
     DisplayDecodeOptions, DisplayField, Dtype, Error, ErrorLocation, Field, FullDetail, Georef,
-    GridSupport, Identification, Isoline, KeyCondition, LeftOutArray, LeftOutCause, Line,
-    LineRequest, ListedGrid, LonLatIsoline, MessageFilter, MessageFingerprint, MessageInfo,
-    MessageListing, MessageProbe, Orientation, OutOfRange, PaletteDefault, PaletteOptions,
-    PaletteReason, PaletteSubject, Pick, PixelProbe, Placement, Positive, Probe, ProbeMethod,
-    ProbeProvenance, ProbeSource, Projected, Projection, ProjectionPreset, RangeEnd, RangeRefusal,
-    RangeRefusalReason, RangeSource, Raster, ReadB, RenderOptions, Resampling, ResolvedOptions,
-    ScaleMode, Selection, SliceRequest, SourceFormat, SpectralTruncation, StatisticalStep, Stats,
-    SurfaceCodes, TargetKind, Unreadable, UnstructuredGridInfo, ValueOrigin, Values, VariableInfo,
-    VectorMismatch, VectorOptions, VectorPairing, Vertical, WarpOptions, WarpTarget, Warped,
+    GridSupport, Identification, Isoline, KeyCondition, LeftOutArray, LeftOutCause,
+    LevelCoordinate, Line, LineRequest, ListedGrid, LonLatIsoline, MessageFilter,
+    MessageFingerprint, MessageInfo, MessageListing, MessageProbe, Orientation, OutOfRange,
+    PaletteDefault, PaletteOptions, PaletteReason, PaletteSubject, Pick, PixelProbe, Placement,
+    Positive, Probe, ProbeMethod, ProbeProvenance, ProbeSource, Projected, Projection,
+    ProjectionPreset, RangeEnd, RangeRefusal, RangeRefusalReason, RangeSource, Raster, ReadB,
+    RenderOptions, Resampling, ResolvedOptions, ScaleMode, Selection, SliceRequest, SourceFormat,
+    SpectralTruncation, StatisticalStep, Stats, SurfaceCodes, TargetKind, Unreadable,
+    UnstructuredGridInfo, ValueOrigin, Values, VariableInfo, VectorMismatch, VectorOptions,
+    VectorPairing, Vertical, WarpOptions, WarpTarget, Warped,
 };
 use fieldglass::{Finding, Reference, Rule};
 // Arrows from two fields (#2201).
@@ -158,6 +159,8 @@ const CLASSIFICATION: &[(&str, Class, &str)] = &[
     // and the two §4 groups it carries as written.
     ("MessageFingerprint", Class::Wire, ""),
     ("SurfaceCodes", Class::Wire, ""),
+    // A message's level on a vertical coordinate (#2565).
+    ("LevelCoordinate", Class::Wire, ""),
     ("StatisticalStep", Class::Wire, ""),
     // The second addressing mode (#662): how a container is addressed, and the
     // variables and dimensions that addressing names.
@@ -1087,6 +1090,19 @@ fn every_wire_type_round_trips_through_json() {
         "SurfaceCodes",
         r#"{"surfaceType":100,"scaleFactor":0,"scaledValue":50000}"#,
     );
+    round_trip::<LevelCoordinate>("LevelCoordinate", r#"{"kind":"ground"}"#);
+    round_trip::<LevelCoordinate>(
+        "LevelCoordinate",
+        r#"{"kind":"pressure","pascals":85000.0}"#,
+    );
+    round_trip::<LevelCoordinate>(
+        "LevelCoordinate",
+        r#"{"kind":"height_above_ground","meters":10.0}"#,
+    );
+    round_trip::<LevelCoordinate>(
+        "LevelCoordinate",
+        r#"{"kind":"other","levelType":113,"value":320.0}"#,
+    );
     round_trip::<StatisticalStep>(
         "StatisticalStep",
         r#"{"process":0,"lengthUnit":2,"length":30,"incrementType":1,"incrementUnit":1,"increment":6}"#,
@@ -1630,7 +1646,7 @@ const UNSTRUCTURED_GRID_JSON: &str = r#"{"uuid":"c6b12daa-91ad-6404-5b26-c1b6452
 
 /// A `MessageInfo` with every optional field present, so none of them is pinned
 /// only in its absent form.
-const MESSAGE_INFO_JSON: &str = r#"{"index":0,"offsetBytes":0,"fieldInMessage":2,"parameter":"Temperature","abbreviation":"2t","units":"K","level":"2 m above ground","levelType":"heightAboveGround","displayLevel":"2 m above ground","displayLevelType":"heightAboveGround","referenceTime":"2026-01-01T00:00:00Z","forecast":"+6h","packing":"grid_simple","grid":GEOREF,"placement":"placed","unstructuredGrid":UNSTRUCTURED,"reprojectable":true,"supports":{"contours":true,"vectors":true,"longCsv":true,"zonalMean":true,"bilinear":true,"sourceView":true},"sizeLabel":"T7999","truncation":{"declared":7999,"truncatedTo":359},"countsDisagree":"§5 declares 100 values where truncation T63 holds 4160. The coefficients were read by the truncation.","placementRefusal":null,"gridTurned":"this HEALPix grid states 0° as the longitude of its first rhomboid's center line","ensembleMember":7,"derivedForecast":"Standard deviation with respect to cluster mean","forecastHours":6,"originatingCentre":"Center 98","originatingCentreCode":98,"subCentre":null,"subCentreCode":0,"identification":{"edition":"grib2","discipline":"Meteorological products","productionStatus":"Operational products","dataType":"Analysis and forecast products"},"fingerprint":FINGERPRINT,"totalLengthBytes":1234,"uvRelativeToGrid":null}"#;
+const MESSAGE_INFO_JSON: &str = r#"{"index":0,"offsetBytes":0,"fieldInMessage":2,"parameter":"Temperature","abbreviation":"2t","units":"K","level":"2 m above ground","levelType":"heightAboveGround","displayLevel":"2 m above ground","displayLevelType":"heightAboveGround","levelCoordinate":{"kind":"height_above_ground","meters":2.0},"referenceTime":"2026-01-01T00:00:00Z","forecast":"+6h","packing":"grid_simple","grid":GEOREF,"placement":"placed","unstructuredGrid":UNSTRUCTURED,"reprojectable":true,"supports":{"contours":true,"vectors":true,"longCsv":true,"zonalMean":true,"bilinear":true,"sourceView":true},"sizeLabel":"T7999","truncation":{"declared":7999,"truncatedTo":359},"countsDisagree":"§5 declares 100 values where truncation T63 holds 4160. The coefficients were read by the truncation.","placementRefusal":null,"gridTurned":"this HEALPix grid states 0° as the longitude of its first rhomboid's center line","ensembleMember":7,"derivedForecast":"Standard deviation with respect to cluster mean","forecastHours":6,"originatingCentre":"Center 98","originatingCentreCode":98,"subCentre":null,"subCentreCode":0,"identification":{"edition":"grib2","discipline":"Meteorological products","productionStatus":"Operational products","dataType":"Analysis and forecast products"},"fingerprint":FINGERPRINT,"totalLengthBytes":1234,"uvRelativeToGrid":null}"#;
 
 /// A `RenderOptions` with every field stated. `width`/`height` carry real
 /// numbers rather than `null`, so the document pins them as JSON *integers*: a
@@ -1665,6 +1681,7 @@ const ROUND_TRIPPED: &[&str] = &[
     "Identification",
     "MessageFingerprint",
     "SurfaceCodes",
+    "LevelCoordinate",
     "StatisticalStep",
     "SpectralTruncation",
     "Values",
@@ -3050,6 +3067,7 @@ fn no_wire_schema_hides_an_optional_element_array() {
     check_schema::<Identification>("Identification");
     check_schema::<MessageFingerprint>("MessageFingerprint");
     check_schema::<SurfaceCodes>("SurfaceCodes");
+    check_schema::<LevelCoordinate>("LevelCoordinate");
     check_schema::<StatisticalStep>("StatisticalStep");
     check_schema::<SpectralTruncation>("SpectralTruncation");
     check_schema::<Addressing>("Addressing");
@@ -3193,6 +3211,7 @@ const SCHEMA_CHECKED: &[&str] = &[
     "Identification",
     "MessageFingerprint",
     "SurfaceCodes",
+    "LevelCoordinate",
     "StatisticalStep",
     "SpectralTruncation",
     "Addressing",
@@ -3574,7 +3593,7 @@ fn api_schema() -> (serde_json::Value, Vec<&'static str>, BTreeSet<String>) {
     }
     register!(returned ["always"]:
         SourceFormat, Dtype, AxisUnits, Affine, Placement, GridSupport, Georef, Values, Stats, Field, DisplayField, Line,
-        MessageInfo, MessageListing, ListedGrid, UnstructuredGridInfo, Identification, MessageFingerprint, SurfaceCodes, StatisticalStep, Addressing, DimensionInfo, VariableInfo, AxisValues, Vertical, Positive, VectorPairing, VectorMismatch, LeftOutArray, LeftOutCause, CoordinateAxis, Unreadable,
+        MessageInfo, MessageListing, ListedGrid, UnstructuredGridInfo, Identification, MessageFingerprint, SurfaceCodes, LevelCoordinate, StatisticalStep, Addressing, DimensionInfo, VariableInfo, AxisValues, Vertical, Positive, VectorPairing, VectorMismatch, LeftOutArray, LeftOutCause, CoordinateAxis, Unreadable,
         MessageGroup, GroupDimension, GroupDimensionKind, GroupValue, GroupCell,
         GridAttachment, SkippedCoordinates,
         LonLatVectors, FrameBasis,
@@ -3880,8 +3899,9 @@ fn every_returned_field_is_required_in_the_schema() {
 /// (#1684), `MessageInfo.unstructuredGrid` (#420),
 /// `MessageInfo.countsDisagree` (#2062), `GridSupport.sourceView` (#2083) and
 /// `MessageInfo.placementRefusal` and `MessageInfo.gridTurned` (#2103,
-/// #2119) and `MessageInfo.displayLevel` and `MessageInfo.displayLevelType`
-/// (#2328), added in 0.7.0. Every marked
+/// #2119), `MessageInfo.displayLevel` and `MessageInfo.displayLevelType`
+/// (#2328) and `MessageInfo.levelCoordinate` (#2565), added in 0.7.0. Every
+/// marked
 /// key, at any depth of any definition (a struct variant's field, an object
 /// nested inline), admits `null` (what this version sends for a `None`), names
 /// a release, and is out of `required`.
@@ -3907,6 +3927,7 @@ fn a_key_added_after_its_type_shipped_is_optional_and_nullable() {
             "MessageInfo.displayLevelType",
             "MessageInfo.fieldInMessage",
             "MessageInfo.gridTurned",
+            "MessageInfo.levelCoordinate",
             "MessageInfo.originatingCentreCode",
             "MessageInfo.placementRefusal",
             "MessageInfo.subCentreCode",
@@ -3933,6 +3954,10 @@ fn a_key_added_after_its_type_shipped_is_optional_and_nullable() {
             "",
         )
         .replace(
+            "\"levelCoordinate\":{\"kind\":\"height_above_ground\",\"meters\":2.0},",
+            "",
+        )
+        .replace(
             "\"derivedForecast\":\"Standard deviation with respect to cluster mean\",",
             "",
         )
@@ -3945,6 +3970,7 @@ fn a_key_added_after_its_type_shipped_is_optional_and_nullable() {
     assert!(!older.contains("unstructuredGrid"));
     assert!(!older.contains("fieldInMessage"));
     assert!(!older.contains("displayLevel"));
+    assert!(!older.contains("levelCoordinate"));
     assert!(!older.contains("\"derivedForecast\":\""));
     let info: MessageInfo = serde_json::from_str(&older).expect("a pre-0.6.1 MessageInfo reads");
     assert_eq!(info.originating_centre_code, None);
@@ -3954,6 +3980,7 @@ fn a_key_added_after_its_type_shipped_is_optional_and_nullable() {
     assert_eq!(info.field_in_message, None);
     assert_eq!(info.display_level, None);
     assert_eq!(info.display_level_type, None);
+    assert_eq!(info.level_coordinate, None);
     assert_eq!(info.supports.source_view, None);
     assert_eq!(
         info.grid.as_ref().map(|g| g.supports.source_view),

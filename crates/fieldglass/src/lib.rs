@@ -274,11 +274,12 @@ pub use api::Warped;
 pub use api::{
     Addressing, Affine, AxisUnits, AxisValues, ColorRange, CoordinateAxis, DimensionInfo,
     DisplayField, Dtype, Field, FullDetail, Georef, GridSupport, Identification, LeftOutArray,
-    LeftOutCause, Line, ListedGrid, MessageFingerprint, MessageInfo, MessageListing, MessageProbe,
-    OutOfRange, Placement, Positive, Probe, ProbeMethod, ProbeProvenance, ProbeSource, RangeEnd,
-    RangeRefusal, RangeRefusalReason, RangeSource, Scan, SourceFormat, SpectralTruncation,
-    StatisticalStep, Stats, SurfaceCodes, Unreadable, UnstructuredGridInfo, ValueOrigin, Values,
-    VariableInfo, VectorMismatch, VectorPairing, Vertical,
+    LeftOutCause, LevelCoordinate, Line, ListedGrid, MessageFingerprint, MessageInfo,
+    MessageListing, MessageProbe, OutOfRange, Placement, Positive, Probe, ProbeMethod,
+    ProbeProvenance, ProbeSource, RangeEnd, RangeRefusal, RangeRefusalReason, RangeSource, Scan,
+    SourceFormat, SpectralTruncation, StatisticalStep, Stats, SurfaceCodes, Unreadable,
+    UnstructuredGridInfo, ValueOrigin, Values, VariableInfo, VectorMismatch, VectorPairing,
+    Vertical,
 };
 #[cfg(feature = "analysis")]
 pub use api::{CombineOpInfo, Isoline, LonLatIsoline};
