@@ -3767,4 +3767,39 @@ mod tests {
             records(&file).expect("past the checksum");
         }
     }
+
+    /// A fractal heap indirect block whose checksum does not match its bytes
+    /// is refused before any field it covers is used (#2518): a changed
+    /// stored checksum alone, which leaves every field intact, and a changed
+    /// child address, which the checksum is the only check on.
+    #[test]
+    fn an_indirect_block_that_fails_its_checksum_is_refused() {
+        let buf = frhp_indirect();
+        let ib = INDIRECT_ADDR as usize;
+        // sig(4) ver(1) heap address(8) block offset(2), two 8-byte entries.
+        let end = 5 + 8 + 2 + 2 * 8;
+        let stored = u32::from_le_bytes(buf[ib + end..ib + end + 4].try_into().unwrap());
+        assert_eq!(stored, checksum_lookup3(&buf[ib..ib + end]));
+        let object = |file: &[u8]| {
+            let heap = FractalHeap::parse(file, HEAP_ADDR, 8, 8, &mut ClaimedRanges::default())?;
+            heap.object(
+                file,
+                &managed_id(64 + BLOCK_PREFIX as u64, 4),
+                &mut HeapReads::new(&mut ClaimedRanges::default()),
+            )
+        };
+        object(&buf).expect("the sealed heap reads");
+        // The stored checksum, and the high byte of the second block's address.
+        for at in [ib + end, ib + end - 1] {
+            let mut file = buf.clone();
+            file[at] ^= 1;
+            match object(&file) {
+                Err(FieldglassError::Parse(m)) => assert!(
+                    m.starts_with("fractal heap indirect block checksum mismatch"),
+                    "{at}: {m}"
+                ),
+                other => panic!("{at}: {other:?}"),
+            }
+        }
+    }
 }

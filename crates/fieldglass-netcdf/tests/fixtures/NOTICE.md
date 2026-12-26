@@ -353,11 +353,12 @@ huge-object B-tree (type 1, unfiltered).
   5,000-byte one, a huge object. The builder then repoints one small
   attribute's name-index record at the huge object's heap ID, leaving the
   B-tree checksum stale, so libhdf5 refuses the node on it, and since #2518
-  Fieldglass does too. The unit test of the shape re-checksums the leaf
-  first: two records then name one object, the shape that made a 1.9 MB file
-  use 34 GB in review; Fieldglass reads the object once and refuses the
-  second name. Since #2403 that leaves `v` out as damaged
-  attribute storage, and the file opens.
+  Fieldglass does too: `region_reads` and the napi golden reach that
+  checksum refusal, which leaves `v` out as damaged (#2403) while the file
+  opens. Only the unit test in `hdf5.rs` covers the shape itself. It
+  re-checksums the leaf first, so two records name one object, the shape
+  that made a 1.9 MB file use 34 GB in review; Fieldglass reads the object
+  once and refuses the second name.
 
 - `hdf5_huge_only_heaps.h5` (209,787 bytes) is written by h5py with
   `libver='latest'` and holds fractal heaps of only huge objects, which
