@@ -1096,6 +1096,16 @@ pub fn cases() -> Vec<Case> {
         });
     }
 
+    // A time axis missing some of its coordinates (#2535), the one axis here
+    // with `coordinatesWithGaps`: a NetCDF-4 `time` written for 2 of the 5
+    // records its unlimited dimension holds.
+    out.push(Case {
+        id: "unlimited_gaps/axis_values/time".to_string(),
+        fixture: format!("{NC}netcdf4_unlimited_longer_variable.nc"),
+        op: Op::AxisValues,
+        args: axis(0, 0),
+    });
+
     // A pressure coordinate stated in `Pa` (#2440), the one axis here that
     // `Vertical.pascals` is true of: read on its own, and along a line, the
     // only one of the two the browser module binds.

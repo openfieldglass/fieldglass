@@ -2464,14 +2464,41 @@ the fetch plan and the storage description.
 
 No file is committed for this #2444 case. `crates/fieldglass/tests/unread_layout_version.rs`
 sets the version byte of `v`'s and `x`'s data layout messages, at 920 and
-6360, from 3 to 2, checking the old bytes first. The file's object headers
-are version 1, which carry no checksum, so nothing else needs to change.
-Version 2 is defined by the format and not read by this reader, so both are
-listed and named undecodable as `unsupported`, and a read of `v` is refused.
-No reference library was run on the patched bytes: the body after the
-version byte is still laid out as version 3, which a version-2 reader would
-misread, so the case checks only that Fieldglass refuses what it does not
-read, not what the bytes mean.
+6360, from 3 to 2, checking the old bytes first. A version 2 message keeps
+its layout class in its third byte, so that byte, at 922 and 6362, is set to
+1, contiguous (#2578). The file's object headers are version 1, which carry
+no checksum, so nothing else needs to change. Version 2 is defined by the
+format and not read by this reader, so both are listed and named undecodable
+as `unsupported`, and a read of `v` is refused. No reference library was run
+on the patched bytes: past the class, the body is still laid out as version
+3, which a version-2 reader would misread, so the case checks only that
+Fieldglass refuses what it does not read, not what the bytes mean.
+
+`an_hdf5_layout_class_follows_its_message_version` in
+`crates/fieldglass/tests/damaged_is_decode.rs` (#2578) makes every
+contiguous layout message of the same file version 1 or 2 and sets its third
+byte, the layout class at those versions, to 0 to 4 or 255. Versions 1 and 2
+define classes 0 to 2 (specification 4.0, IV.A.3.i), so 3 and above is
+damage and the dataset is left out. The oracle is h5py 3.16.0 over libhdf5
+2.0.0, run under a 4 GB memory cap on the file with only `v`'s and `x`'s
+layout messages, at 920 and 6360, patched this way: for classes 3, 4 and 255
+at both versions, opening `v` or `x` fails with "bad layout type for layout
+message".
+
+The same test sets the second byte, the dimensionality, to 0. The
+specification has compact and contiguous storage store d dimension entries,
+d being the dataspace rank, and chunked storage d + 1, the last being the
+element size. So a chunked message of dimensionality 0 is damage and its
+dataset is left out, and a contiguous one is a scalar, defined and not read.
+**Known divergence from libhdf5:** h5py 3.16.0 over libhdf5 2.0.0, run the
+same way on `v` and `x` with dimensionality 0, refuses classes 0, 1 and 2
+alike with "dimensionality is out of range", and libhdf5 also refuses a
+chunked message of dimensionality 1 ("bad dimensions for chunked storage").
+Fieldglass follows the specification: only the chunked dimensionality 0 is
+damage, and the others are left as a layout version it does not read. The
+unit test `a_version_1_or_2_layout_cut_short_or_chunked_without_dimensions_is_corrupt`
+in `src/hdf5/layout.rs` holds these cases with compact storage too, and a
+message cut short of its head, address, dimensions or compact data.
 
 ## A dataspace that disagrees with its dimensions (patched `hdf5_no_userblock_earliest.h5`)
 
@@ -3209,3 +3236,102 @@ Fieldglass.
 Not covered, in Fieldglass or in either tool: the conventions' rule that a
 generic reader with no `valid_range` takes the fill as a bound (`s`'s
 -32768 is data in all three).
+
+## `_Unsigned` (`netcdf_unsigned_classic.nc`, `netcdf4_unsigned.nc`)
+
+Built for #2550 by `tools/build_netcdf_unsigned_fixture.py` (run from the
+repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3, libhdf5 1.14.6) and
+h5py 3.16.0, reproducible byte for byte. Every variable is on `x` (4 cells)
+and states `_Unsigned = "true"` unless the list says otherwise. The data is
+written as stored, with auto mask-and-scale off. `netcdf_unsigned_classic.nc`
+is NETCDF3_CLASSIC; `netcdf4_unsigned.nc` is NetCDF-4 and adds the int64
+variables `lu`, `lf`, `lvmax` and `lvr`, and two datasets h5py writes into it afterwards, `hv` (whose
+`_Unsigned` is a variable-length string, as h5py writes a `str`) and `hf`
+(an `int` `_FillValue` of 65535 on a `short`, which netCDF-C will not
+write). Both files also hold `t(lat, lon)`, a float grid whose `lat` and
+`lon` coordinates are `_Unsigned` shorts with `scale_factor` 0.001, stored
+as -30536, -30535 and -25536 to -25534, and `g(lat, lon)`, an `_Unsigned`
+short with `valid_range` 1 and -3, stored as -2, -3, 1, 2, -32767 and 5,
+and `c(y2, x2)`, a float on 2-D `_Unsigned` coordinates `lat2` and `lon2`
+(`scale_factor` 0.001), stored from -30536 and -25536 up.
+
+netCDF4-python 1.7.4 with auto mask-and-scale on reads, `--` being a masked
+cell, beside the stored values:
+
+```
+var     read as  netCDF4-python                          stored
+su      uint16   [32769, 1, 2, 3]                        [-32767, 1, 2, 3]
+sneg    uint16   [65535, 65534, 1, 2]                    [-1, -2, 1, 2]
+bu      uint8    [129, 255, 1, 2]                        [-127, -1, 1, 2]
+iu      uint32   [2147483649, 4294967295, 1, 2]          [-2147483647, -1, 1, 2]
+sf      uint16   [--, 32769, 1, 2]                       [-1, -32767, 1, 2]       _FillValue -1
+bf      uint8    [--, 129, 1, 2]                         [-1, -127, 1, 2]         _FillValue -1
+smv     uint16   [--, 32769, 1, 2]                       [-2, -32767, 1, 2]       missing_value -2
+svr     uint16   [--, 65533, 1, 2]                       [-2, -3, 1, 2]           valid_range 1, -3
+svmin   uint16   [65534, 65533, --, 2]                   [-2, -3, 1, 2]           valid_min 2
+svmax   uint16   [--, 65533, 1, 2]                       [-2, -3, 1, 2]           valid_max -3
+ssc     float32  [32777.5, 16394.5, 10.5, 11.0]          [-1, -32767, 1, 2]       scale 0.5, offset 10
+sfalse  int16    [--, 1, 2, 3]                           [-32767, 1, 2, 3]        _Unsigned "false"
+sTRUE   int16    [--, 1, 2, 3]                           [-32767, 1, 2, 3]        _Unsigned "TRUE"
+mvu     uint16   [65534, 1, 2, 3]                        [-2, 1, 2, 3]            missing_value int 65534
+NetCDF-4 only:
+lu      uint64   [9223372036854775810, 18446744073709551615, 18446744073709551614, 2]
+                                                         [-9223372036854775806, -1, -2, 2]
+lf      uint64   [--, 9223372036854775810, 18446744073709551615, 2]
+                                                         [-2, -9223372036854775806, -1, 2]  _FillValue -2
+lvmax   uint64   [--, --, 18446744073709551613, 2]       [-1, -2, -3, 2]          valid_max -3
+lvr     uint64   [--, 1, 18446744073709551613, --]       [0, 1, -3, -2]           valid_range 1, -3
+hv      uint16   [32769, 1, 2, 3]                        [-32767, 1, 2, 3]
+hf      uint16   [65535, 32769, 1, 2]                    [-1, -32767, 1, 2]       _FillValue int 65535
+Both files:
+lat     float32  [35.0, 35.00100326538086]
+lon     float32  [40.0, 40.00100326538086, 40.00200271606445]
+g       uint16   [[--, 65533, 1], [2, 32769, 5]]
+lat2    float32  [[35.0, 35.00100326538086], [35.00200271606445, 35.00300216674805]]
+lon2    float32  [[40.0, 40.00100326538086], [40.00200271606445, 40.00300216674805]]
+```
+
+So netCDF4-python takes the stored bits as unsigned, and its `_FillValue`,
+`missing_value` and valid bounds, cast to the stored type, the same way
+(`valid_range` 1 and -3 is 1 to 65533). It masks no default fill for an
+`_Unsigned` variable, neither the signed type's (`su`'s -32767) nor the
+unsigned type's (`sneg`'s 65535, `iu`'s 4294967295, `lu`'s
+18446744073709551614): its compare of the unsigned view with the signed
+default never matches. Unwritten cells of such a variable hold the signed
+default's bits, so an unwritten cell reads as 32769 there. It honors
+`_Unsigned` only as the text `true` or `True` (`sTRUE` is signed), and only
+when auto-scale is on: with scaling off it returns the signed codes, and
+then does mask the signed default fill and applies `valid_range` as signed.
+The NUG and CF define `_Unsigned` but say nothing of its default fill, so
+Fieldglass follows netCDF4-python's physical read: that read is unsigned, as
+above, for every cell. The raw read's codes match netCDF4-python with
+scaling off; its signed default-fill mask is not applied, so the raw and
+physical reads agree on which cells are missing
+(`crates/fieldglass/tests/unsigned_netcdf.rs`). The 64-bit bounds of `lvmax`
+and `lvr` are compared on the stored values, so 2^64 - 1 and 2^64 - 2 are
+told from 2^64 - 3, which they would not be as `f64`.
+
+- netCDF4-python's missing default fill is an accident, not a principle: in
+  `_toma` it compares the `uint16` view with the `int16` default, which
+  never matches. netCDF-Java masks the unsigned type's default, 65535.
+- netCDF4-python 1.7.4 raises `TypeError` ("Cannot convert fill_value -127
+  to dtype uint8") on an `_Unsigned` byte whose `valid_range` or
+  `valid_max` masks anything, so that case has no oracle here.
+
+**Known divergence: a sentinel stated past the signed range.** `mvu`'s
+`missing_value` is an `int` 65534 and `hf`'s `_FillValue` an `int` 65535,
+neither a value of the `short` they sit on. netCDF4-python ignores both
+("cannot be safely cast") and reads 65534 and 65535 as data. They are
+values of the unsigned type the variable states, so Fieldglass takes each
+as that value and masks cell 0 of both, raw and physical, and reports each
+as a `netcdf.attribute.unsigned-sentinel` finding, a repair. This holds up
+to 32 bits; a 64-bit sentinel past the signed range is not used, as
+netCDF4-python does not use it.
+
+- A `valid_range` with one end that is no value of the stored type, such as
+  5 and 65535 on an `_Unsigned` short: Fieldglass keeps the other end, where
+  netCDF4-python drops the whole range and falls back to `valid_min` and
+  `valid_max`.
+- A `missing_value` of -2 and 65535 (`mvpair`, a case of the PR review, not
+  in these fixtures): netCDF4-python drops the whole array, where Fieldglass
+  masks both values and reports the repair of 65535.

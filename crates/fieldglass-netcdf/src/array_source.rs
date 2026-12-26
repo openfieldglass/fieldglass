@@ -240,11 +240,18 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// through the sign, exponent and mantissa locations, and byte-order bit
     /// 6 set before datatype message version 3, ignored. At most
     /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a rule,
-    /// the last counting the rest. Empty for a classic file and for a file
-    /// whose types break neither rule; a variable left out of the view is
-    /// not read, and has none, nor do its attributes. Built when first
-    /// asked, from the messages the listing read, and kept for the next
-    /// call.
+    /// the last counting the rest. A classic file has none of these; a
+    /// variable left out of the view is not read, and has none, nor do its
+    /// attributes. Built when first asked, from the messages the listing
+    /// read, and kept for the next call.
+    ///
+    /// After them, in a classic or a NetCDF-4 file alike, one finding for
+    /// each `_FillValue` or `missing_value` entry of an `_Unsigned` signed
+    /// variable of up to 32 bits that is stated as an unsigned value past
+    /// the signed range, such as 65535 on a `short`, and is read as the
+    /// stored value it stands for, -1 (#2550). Located at the variable, with
+    /// `attribute "_FillValue"` or `attribute "missing_value"` as its object.
+    /// Empty for a file with neither kind.
     ///
     /// A call during which the source fails a read
     /// ([`Io`](FieldglassError::Io), [`ShortRead`](FieldglassError::ShortRead),
@@ -256,7 +263,20 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         if let Some(kept) = self.findings.get() {
             return kept.clone();
         }
-        let (findings, complete) = self.reader().float_findings(&self.view().vars);
+        let vars = &self.view().vars;
+        let (mut findings, complete) = self.reader().float_findings(vars);
+        // Read from the view, so they are complete whatever the source did.
+        let unsigned = crate::rules::UnsignedSentinel::each(vars);
+        findings.extend(fieldglass_core::listed(
+            &unsigned,
+            |_| {
+                (
+                    &crate::rules::UNSIGNED_SENTINEL,
+                    fieldglass_core::ReaderAction::Repaired,
+                )
+            },
+            crate::rules::UnsignedSentinel::finding,
+        ));
         if complete {
             // Another thread may have kept its own walk meanwhile.
             return self.findings.get_or_init(|| findings).clone();
@@ -268,7 +288,8 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// except that a 64-bit integer variable's `_FillValue` and
     /// `missing_value` are left out: [`read_region`](Self::read_region) has
     /// masked them already, compared as integers, and the rule's `f64`
-    /// compare would also mask their neighbors (#2496).
+    /// compare would also mask their neighbors (#2496). A variable that
+    /// states `_Unsigned = "true"` is read as unsigned by the rule (#2550).
     fn unpacking(&self, array: &str, region: &[Range<u64>]) -> Option<crate::array::CfUnpacking> {
         let _ = region;
         self.array(array).map(crate::geometry::cf_rule)
@@ -279,7 +300,10 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// [`NetcdfReader::decode_region_raw`] reads them. The values are the raw
     /// decode's, fill and missing sentinels already masked, and, in a
     /// variable with no `_FillValue`, netCDF's default fill for its type
-    /// as well, except for a one-byte type (#2496).
+    /// as well, except for a one-byte type and an `_Unsigned` variable
+    /// (#2496, #2550). An `_Unsigned` variable's values are its signed
+    /// codes here, and unsigned through
+    /// [`read_region_physical`](ArraySource::read_region_physical).
     ///
     /// The region is checked against the shape [`Self::group`] gives the
     /// array. A NetCDF-4 unlimited dimension is as long as the longest
@@ -290,11 +314,18 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         array: &str,
         region: &[Range<u64>],
     ) -> Result<Vec<Option<f64>>, FieldglassError> {
-        let var = self
-            .view()
-            .vars
-            .iter()
-            .find(|v| presented_name(v.name()) == array)
+        // The first variable of the name, as a search of the view's in turn
+        // finds it, through the index (#2504): `group` holds the view's
+        // variables in the view's order, renamed as presented, so the array
+        // the index finds sits where its variable does. A search in turn
+        // made each read cost every variable, and a listing reads a
+        // coordinate for each one it places.
+        let found = self
+            .index
+            .array(&self.group, array)
+            .and_then(|a| position_in(&self.group.arrays, a));
+        let var = found
+            .and_then(|at| self.view().vars.get(at))
             .ok_or_else(|| {
                 FieldglassError::Parse(format!(
                     "this file holds no variable {array}",
@@ -304,10 +335,8 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         // An axis whose dimension is not listed has length 0, as everywhere
         // a shape is read off the group.
         let listed = || -> Vec<u64> {
-            self.group
-                .arrays
-                .iter()
-                .find(|a| a.name == array)
+            found
+                .and_then(|at| self.group.arrays.get(at))
                 .map(|a| {
                     a.dimensions
                         .iter()
@@ -325,4 +354,20 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         self.reader()
             .decode_region_listed(var.decode_index, listed, region)
     }
+}
+
+/// The position in `arrays` of `found`, when it is one of them.
+fn position_in(
+    arrays: &[fieldglass_core::ArrayDescription],
+    found: &fieldglass_core::ArrayDescription,
+) -> Option<usize> {
+    let size = std::mem::size_of::<fieldglass_core::ArrayDescription>().max(1);
+    let at = std::ptr::from_ref(found)
+        .addr()
+        .checked_sub(arrays.as_ptr().addr())?
+        / size;
+    arrays
+        .get(at)
+        .filter(|a| std::ptr::eq(*a, found))
+        .map(|_| at)
 }

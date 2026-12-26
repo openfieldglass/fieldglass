@@ -996,8 +996,12 @@ fn v3_node(document: Value, name: &str, key: impl Fn() -> DocKey, found: &mut Fo
     let is_array = node_type.and_then(Value::as_str) == Some("array");
     let mut array_like = None;
     if !is_array {
-        if let Err(why) = check_edition(&document, 3, "zarr.json") {
-            return refused_group(&why, &key(), found);
+        if let Err(why) = check_edition(&document, 3, V3_ROOT) {
+            // Worded again for the document `key` names, which is built only
+            // for a refusal: an entry has no `zarr.json` of its own (#2579).
+            let key = key();
+            let why = check_edition(&document, 3, key.this()).err().unwrap_or(why);
+            return refused_group(&why, &key, found);
         }
         // A node that says nothing, or names a type v3 does not have, is not
         // a valid document. Reading it as an empty group lists the arrays
@@ -1008,7 +1012,7 @@ fn v3_node(document: Value, name: &str, key: impl Fn() -> DocKey, found: &mut Fo
             // Read as a group, an array's description would be lost without
             // a word in a list a host shows today, so it is left out too.
             if describes_an_array(&document) {
-                array_like = Some(untyped_array(node_type));
+                array_like = Some(untyped_array(node_type, &key().its()));
             }
         }
     }
@@ -2591,6 +2595,8 @@ fn build(
             }
         };
         let consolidated = in_consolidated(&path, edition);
+        // A v3 array so read is its entry, with no `zarr.json` of its own.
+        let entry = consolidated && edition == 3;
         let home = parent(&path).to_string();
         // Where its chunks sit, which is the store's root for the root array
         // whatever it is called (#1468).
@@ -2613,12 +2619,12 @@ fn build(
         ensure_groups(&mut groups, &home);
         let allocator = phony.entry(home.clone()).or_default();
         let (description, meta, presented_fill) =
-            match describe(&path, &document, &attributes, edition, allocator) {
+            match describe(&path, &document, &attributes, edition, entry, allocator) {
                 Ok(described) => described,
                 Err(why) => {
                     let file = array_document(edition, consolidated);
                     problems.push(LeftOut {
-                        cause: cause_of(&why, &document, edition, file),
+                        cause: cause_of(&why, &document, edition, entry, file),
                         reason: why.to_string(),
                         name: path,
                     });
@@ -2728,9 +2734,10 @@ fn describe(
     document: &Value,
     attributes: &Map<String, Value>,
     edition: u8,
+    entry: bool,
     phony: &mut PhonyDimensions,
 ) -> Result<(ArrayDescription, ArrayMetadata, bool), FieldglassError> {
-    let meta = ArrayMetadata::from_value(document, edition)?;
+    let meta = ArrayMetadata::from_value(document, edition, entry)?;
     let name = leaf(path).to_string();
     let rank = meta.grid().rank();
 
@@ -2795,10 +2802,11 @@ fn cause_of(
     error: &FieldglassError,
     document: &Value,
     edition: u8,
+    entry: bool,
     file: &'static str,
 ) -> LeftOutCause {
     let key = if edition == 3 { "data_type" } else { "dtype" };
-    if dtype_refused(error, document, edition, key) {
+    if dtype_refused(error, document, edition, entry, key) {
         return dtype_cause(document, edition, key, file);
     }
     if crate::metadata::refuses_rectilinear_chunks(error) {
@@ -2813,14 +2821,21 @@ fn cause_of(
 /// Whether the element type is the rule that refused `document`: the same
 /// document with a type this crate decodes in its place is refused
 /// differently, or not at all.
-fn dtype_refused(error: &FieldglassError, document: &Value, edition: u8, key: &str) -> bool {
+fn dtype_refused(
+    error: &FieldglassError,
+    document: &Value,
+    edition: u8,
+    entry: bool,
+    key: &str,
+) -> bool {
     let Value::Object(fields) = document else {
         return false;
     };
     let mut replaced = fields.clone();
     let decoded = if edition == 3 { "float32" } else { "<f4" };
     replaced.insert(key.to_string(), Value::String(decoded.to_string()));
-    match ArrayMetadata::from_value(&Value::Object(replaced), edition) {
+    // Read as `error`'s document was, so that the two are worded alike.
+    match ArrayMetadata::from_value(&Value::Object(replaced), edition, entry) {
         Ok(_) => true,
         Err(other) => other.to_string() != error.to_string(),
     }
@@ -4147,6 +4162,138 @@ mod tests {
                 "the `attributes` of its zarr.json holds a number, not an object, so none of \
                  the attributes in it were read"
             )
+        );
+    }
+
+    /// Every refusal of a v3 `consolidated_metadata` entry calls it the
+    /// entry: it has no `zarr.json` of its own to be "this zarr.json". The
+    /// same documents walked are still worded as their files (#2579).
+    #[test]
+    fn a_refusal_of_a_consolidated_entry_names_the_entry() {
+        let array = |format: u8, data_type: &str| {
+            format!(
+                r#"{{"zarr_format": {format}, "node_type": "array", "shape": [2],
+                    "data_type": "{data_type}", "chunk_grid": {{"name": "regular",
+                    "configuration": {{"chunk_shape": [2]}}}},
+                    "chunk_key_encoding": {{"name": "default"}}, "fill_value": 0,
+                    "codecs": [{{"name": "bytes"}}]}}"#
+            )
+        };
+        // An element type no edition reads, so the code is checked against the
+        // same entry read with one that is.
+        let y = array(2, "string");
+        let w = r#"{"zarr_format": 3, "shape": [2], "data_type": "int16"}"#.to_string();
+        let grid = array(3, "int16").replace("chunk_grid", "grid");
+        let kind = array(3, "int16").replace("data_type", "kind");
+        let codecs = array(3, "int16").replace("\"codecs\"", "\"chain\"");
+        let r = r#"{"zarr_format": 2, "node_type": "group"}"#.to_string();
+        let documents = [
+            ("codecs", codecs),
+            ("grid", grid),
+            ("kind", kind),
+            ("r", r),
+            ("w", w),
+            ("y", y),
+        ];
+        let entries: Vec<String> = documents
+            .iter()
+            .map(|(name, document)| format!("\"{name}\": {document}"))
+            .collect();
+        let root = format!(
+            r#"{{"zarr_format": 3, "node_type": "group", "consolidated_metadata":
+                {{"kind": "inline", "must_understand": false, "metadata": {{{}}}}}}}"#,
+            entries.join(",")
+        );
+        let consolidated = open_with(&[("zarr.json", &root)]);
+
+        let keys: Vec<String> = documents
+            .iter()
+            .map(|(name, _)| format!("{name}/zarr.json"))
+            .collect();
+        let mut files = vec![("zarr.json", r#"{"zarr_format": 3, "node_type": "group"}"#)];
+        files.extend(
+            keys.iter()
+                .zip(&documents)
+                .map(|(key, (_, document))| (key.as_str(), document.as_str())),
+        );
+        let walked = open_with(&files);
+
+        let reasons = |store: &ZarrStore<fieldglass_core::bytes::MemoryObjects>| {
+            let mut left = store.left_out();
+            left.sort_by(|a, b| a.name.cmp(&b.name));
+            left.into_iter()
+                .map(|l| (l.name, l.reason, l.cause))
+                .collect::<Vec<_>>()
+        };
+        let want = |document: &str, its: &str, this: &str, lacking: &str| {
+            [
+                (
+                    "codecs",
+                    format!("parse error: {lacking} states no `codecs`"),
+                ),
+                (
+                    "grid",
+                    format!("parse error: {lacking} states no `chunk_grid`"),
+                ),
+                (
+                    "kind",
+                    format!("parse error: {lacking} states no `data_type`"),
+                ),
+                (
+                    "w",
+                    format!(
+                        "{its} describes an array but states no node_type, so it is read as \
+                         a group"
+                    ),
+                ),
+                (
+                    "y",
+                    format!("parse error: {this} states zarr_format 2, not 3"),
+                ),
+            ]
+            .map(|(name, reason)| {
+                (
+                    name.to_string(),
+                    reason,
+                    LeftOutCause::unreadable_document(document),
+                )
+            })
+            .to_vec()
+        };
+        assert_eq!(
+            reasons(&consolidated),
+            want(
+                "consolidated_metadata",
+                "its entry in the root's consolidated_metadata",
+                "this entry",
+                "this entry"
+            )
+        );
+        assert_eq!(
+            reasons(&walked),
+            want(
+                "zarr.json",
+                "its zarr.json",
+                "this zarr.json",
+                "Zarr v3 zarr.json"
+            )
+        );
+
+        let refused = |store: &ZarrStore<fieldglass_core::bytes::MemoryObjects>| {
+            said(store)
+                .into_iter()
+                .find(|m| m.contains("zarr_format 2"))
+                .expect("a finding of the group")
+        };
+        assert_eq!(
+            refused(&consolidated),
+            "the consolidated_metadata entry \"r\" of \"zarr.json\" is not read (this entry \
+             states zarr_format 2, not 3), so the group is listed without its attributes"
+        );
+        assert_eq!(
+            refused(&walked),
+            "\"r/zarr.json\" is not read (this zarr.json states zarr_format 2, not 3), so the \
+             group is listed without its attributes"
         );
     }
 

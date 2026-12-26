@@ -176,6 +176,9 @@ impl NcType {
     /// and `ncdump` assumes no default fill for either byte type. `None` too
     /// for [`Self::Float16`], which has no default fill.
     ///
+    /// A variable that states `_Unsigned = "true"` has none either
+    /// (#2550); [`Masked::of_variable`] says why.
+    ///
     /// Whether filling was on does not matter. A NetCDF-4 variable made with
     /// `NC_NOFILL` reads with its default fill masked in `ncdump` (netCDF-C
     /// 4.9.2) and netCDF4-python 1.7.4 alike, and a classic file does not
@@ -349,8 +352,9 @@ impl ClassicVariable {
     /// declares one. Value decode reports points equal to this as `None`,
     /// matching how `libnetcdf` masks fills. Returns `None` when no
     /// `_FillValue` attribute is present. Value decode then masks the type's
-    /// netCDF default fill in its place, except for a one-byte type, and
-    /// does so too when the `_FillValue` is no value of the type (#2496).
+    /// netCDF default fill in its place, except for a one-byte type and a
+    /// variable that states `_Unsigned = "true"` (#2550), and does so too
+    /// when the `_FillValue` is no value of the type (#2496).
     pub fn fill_value(&self) -> Option<f64> {
         self.attributes
             .iter()
@@ -363,7 +367,8 @@ impl ClassicVariable {
     /// element, in that order. Value decode masks a point equal to either, as
     /// `libnetcdf`'s tools do, and with no `_FillValue`, or one that is no
     /// value of the variable's type, it masks the type's default fill in its
-    /// place (#2496), which this does not list. A multi-valued
+    /// place (#2496), which this does not list, unless the variable states
+    /// `_Unsigned = "true"` (#2550). A multi-valued
     /// `missing_value` masks only its first entry in the decode, except in a
     /// 64-bit integer variable, where every entry is masked; the CF unpack
     /// that follows masks the rest. Empty when the variable declares
@@ -468,6 +473,52 @@ fn assumed(nc_type: NcType) -> Option<(f64, Option<i128>)> {
     Some((value, whole))
 }
 
+/// The width in bits of a signed integer type, which `_Unsigned` can turn
+/// unsigned (#2550). `None` for every other type.
+pub(crate) fn unsigned_width(nc_type: NcType) -> Option<u32> {
+    match nc_type {
+        NcType::Byte => Some(8),
+        NcType::Short => Some(16),
+        NcType::Int => Some(32),
+        NcType::Int64 => Some(64),
+        _ => None,
+    }
+}
+
+/// [`as_stored`] for a sentinel widened to `f64`, as the CF rule and the
+/// finding read it: the stored value it is repaired to, or `None` when it
+/// needs no repair, or is not repaired.
+pub(crate) fn repaired_sentinel(width: u32, value: f64) -> Option<f64> {
+    let whole = (value.is_finite() && value.fract() == 0.0 && value.abs() < 1.7e38)
+        .then_some(value as i128);
+    let (stored, _) = as_stored(Some(width), (value, whole));
+    (stored != value).then_some(stored)
+}
+
+/// A sentinel of an `_Unsigned` variable of `width` bits as the signed
+/// value its bits are stored as: a value of the unsigned type past the
+/// signed range, such as 65535 on a `short`, is that range's two's
+/// complement (-1). Every other sentinel, and every sentinel of a variable
+/// read as signed (`width` `None`), is kept as it is.
+///
+/// This is a repair: the attribute is no value of the variable's type, and
+/// netCDF4-python does not use it. Each one is reported as a finding
+/// ([`crate::rules::UNSIGNED_SENTINEL`]). Only up to 32 bits, where every
+/// such value is an exact `f64`, as the CF rule and the finding read it; a
+/// 64-bit one is not used, as netCDF4-python does not use it.
+fn as_stored(width: Option<u32>, (value, whole): (f64, Option<i128>)) -> (f64, Option<i128>) {
+    let Some(width) = width.filter(|&w| w <= 32) else {
+        return (value, whole);
+    };
+    match whole {
+        Some(w) if w >= 1 << (width - 1) && w < 1 << width => {
+            let signed = w - (1 << width);
+            (signed as f64, Some(signed))
+        }
+        _ => (value, whole),
+    }
+}
+
 /// Whether `nc_type` is a 64-bit integer, whose values an `f64` does not
 /// hold exactly.
 pub(crate) fn is_wide_integer(nc_type: NcType) -> bool {
@@ -513,22 +564,37 @@ impl Masked {
     /// what netCDF4-python and `ncdump` mask. A `_FillValue` of another
     /// type that is a value of this one, such as an `int` fill on an
     /// `int64`, is used. The first `missing_value` is masked whatever it is.
+    ///
+    /// A signed integer variable that states `_Unsigned = "true"` holds
+    /// unsigned values in its bits (#2550). It has no default fill masked,
+    /// as netCDF4-python masks none for it: the signed default is a valid
+    /// unsigned value (-32767 is 32769). A sentinel stated as a value of the
+    /// unsigned type past the signed range, such as 65535 on a `short`, is
+    /// taken as that unsigned value and compared as the stored bits it is,
+    /// up to 32 bits ([`as_stored`]).
     pub(crate) fn of_variable<'a>(
         nc_type: NcType,
         attributes: impl Iterator<Item = MaskSource<'a>> + Clone,
     ) -> Self {
         let named = |name: &str| attributes.clone().find(|a| a.name == name);
         let (fill, missing) = (named("_FillValue"), named("missing_value"));
+        // A numeric `_Unsigned` displays as a number, never `true`.
+        let unsigned = unsigned_width(nc_type).filter(|_| {
+            named("_Unsigned").is_some_and(|a| fieldglass_core::array::states_unsigned(a.display))
+        });
+        let stored = |entry: (f64, Option<i128>)| as_stored(unsigned, entry);
         let declared = fill
             .and_then(|a| a.entries().next())
+            .map(stored)
             .filter(|&(value, whole)| fits(nc_type, value, whole));
-        let fill_value = declared.or_else(|| assumed(nc_type));
+        let fill_value = declared.or_else(|| assumed(nc_type).filter(|_| unsigned.is_none()));
         if !is_wide_integer(nc_type) {
             return Self {
                 values: [
                     fill_value.map_or(f64::NAN, |(value, _)| value),
                     missing
                         .and_then(|a| a.entries().next())
+                        .map(stored)
                         .map_or(f64::NAN, |(value, _)| value),
                 ],
                 bits: Vec::new(),
@@ -541,7 +607,8 @@ impl Masked {
         let rest = fill
             .into_iter()
             .flat_map(|a| a.entries().skip(1))
-            .chain(missing.into_iter().flat_map(MaskSource::entries));
+            .chain(missing.into_iter().flat_map(MaskSource::entries))
+            .map(stored);
         Self {
             values: [f64::NAN; 2],
             bits: fill_value
@@ -580,7 +647,7 @@ impl Masked {
 
 /// Top-level on-disk header for a NetCDF classic / 64-bit / CDF-5 file.
 #[non_exhaustive]
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ClassicHeader {
     /// Which of the three classic layouts the magic declared.
     pub version: ClassicVersion,
@@ -595,6 +662,45 @@ pub struct ClassicHeader {
     pub global_attributes: Vec<ClassicAttribute>,
     /// Every variable, in header order.
     pub variables: Vec<ClassicVariable>,
+    /// What every read asks of the header as a whole, worked out on the
+    /// first read that asks (#2504).
+    pub(crate) layout: HeaderLayout,
+}
+
+/// Written rather than derived, so the layout worked out for reads is not
+/// printed: it is the header's own fields, read again.
+impl std::fmt::Debug for ClassicHeader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClassicHeader")
+            .field("version", &self.version)
+            .field("numrecs", &self.numrecs)
+            .field("dimensions", &self.dimensions)
+            .field("global_attributes", &self.global_attributes)
+            .field("variables", &self.variables)
+            .finish()
+    }
+}
+
+/// What a read of one variable asks of the whole header: where it ends
+/// ([`header_end`]), where the fixed data and the records split
+/// ([`data_split`]) and `recsize` ([`record_size`]). Each walks every
+/// variable, so worked out for each read they made a listing that reads a
+/// coordinate per variable quadratic in the variables' number (#2504). So
+/// each is worked out once, on the first read that asks, and kept.
+///
+/// Only a header that is no longer changed fills it. The parse sets
+/// `numrecs` after it has counted a STREAMING file's records, so that count
+/// works the split and `recsize`, which depend on `numrecs`, out afresh
+/// ([`streaming_record_count`]); the header's end does not depend on it.
+#[derive(Clone, Default)]
+pub(crate) struct HeaderLayout {
+    /// [`header_end`], which reads no `numrecs`.
+    end: std::sync::OnceLock<Option<u64>>,
+    /// [`data_split`] for the file size it was first asked with.
+    split: std::sync::OnceLock<(Option<u64>, Option<DataSplit>)>,
+    /// [`record_size`], or `None` when it is an error, which is then worked
+    /// out again to be returned.
+    recsize: std::sync::OnceLock<Option<u64>>,
 }
 
 /// Where a classic header writes `numrecs`: right after the 4-byte magic.
@@ -711,6 +817,7 @@ fn walk_header<S: ByteSource + ?Sized>(
         dimensions,
         global_attributes,
         variables,
+        layout: HeaderLayout::default(),
     };
     if header.numrecs.is_none() {
         header.numrecs = Some(streaming_record_count(&header, source.size()));
@@ -741,7 +848,10 @@ fn walk_header<S: ByteSource + ?Sized>(
 /// record reads' checks against the source's size (#1000) hold by
 /// construction for a well-formed header.
 fn streaming_record_count(header: &ClassicHeader, file_size: u64) -> u64 {
-    match (records_start(header, Some(file_size)), record_size(header)) {
+    // Worked out afresh rather than kept: `numrecs` is set from this, and
+    // both depend on it.
+    let start = records_start_by(header, Some(file_size), split_data);
+    match (start, measure_record_size(header)) {
         (Some(start), Ok(recsize)) if recsize > 0 => file_size.saturating_sub(start) / recsize,
         _ => 0,
     }
@@ -753,17 +863,19 @@ fn streaming_record_count(header: &ClassicHeader, file_size: u64) -> u64 {
 /// rather than parsed, whose variables do not know where their `begin` is,
 /// and for one with no variables, which has no data to place.
 fn header_end(header: &ClassicHeader) -> Option<u64> {
-    let last = header
-        .variables
-        .iter()
-        .map(|v| v.begin_at)
-        .max()
-        .filter(|&at| at > 0)?;
-    let width = match header.version.offset_width() {
-        FieldWidth::Four => 4,
-        FieldWidth::Eight => 8,
-    };
-    Some(u64::from(last) + width)
+    *header.layout.end.get_or_init(|| {
+        let last = header
+            .variables
+            .iter()
+            .map(|v| v.begin_at)
+            .max()
+            .filter(|&at| at > 0)?;
+        let width = match header.version.offset_width() {
+            FieldWidth::Four => 4,
+            FieldWidth::Eight => 8,
+        };
+        Some(u64::from(last) + width)
+    })
 }
 
 /// Whether `var`'s `begin` lies inside the header that ends at `end` (#2447).
@@ -782,6 +894,7 @@ fn begins_in_header(end: u64, var: &ClassicVariable) -> bool {
 /// `begin` is below it or whose slab does not fit in the record that starts
 /// at `records_start`, or a fixed variable whose data runs past it, is out
 /// of place, and is refused when it is read.
+#[derive(Clone, Copy)]
 struct DataSplit {
     /// No record starts below this offset.
     at: u64,
@@ -916,8 +1029,21 @@ fn misfits(records: &[(u64, u128)], recsize: u64) -> Vec<usize> {
 /// `begin`, and each is counted with binary searches and [`misfits`], so a
 /// header of `n` variables costs `O(n log n)`.
 fn data_split(header: &ClassicHeader, file_size: Option<u64>) -> Option<DataSplit> {
+    let (size, split) = header
+        .layout
+        .split
+        .get_or_init(|| (file_size, split_data(header, file_size)));
+    if *size == file_size {
+        *split
+    } else {
+        split_data(header, file_size)
+    }
+}
+
+/// [`data_split`], worked out from the header.
+fn split_data(header: &ClassicHeader, file_size: Option<u64>) -> Option<DataSplit> {
     let header_end = header_end(header)?;
-    let recsize = record_size(header).ok().filter(|&r| r > 0);
+    let recsize = measure_record_size(header).ok().filter(|&r| r > 0);
     let mut records: Vec<(u64, u128)> = header
         .variables
         .iter()
@@ -977,6 +1103,15 @@ fn data_split(header: &ClassicHeader, file_size: Option<u64>) -> Option<DataSpli
 /// built rather than parsed knows no header end, and its records start at
 /// the lowest record `begin`.
 fn records_start(header: &ClassicHeader, file_size: Option<u64>) -> Option<u64> {
+    records_start_by(header, file_size, data_split)
+}
+
+/// [`records_start`], with the split from `split`.
+fn records_start_by(
+    header: &ClassicHeader,
+    file_size: Option<u64>,
+    split: fn(&ClassicHeader, Option<u64>) -> Option<DataSplit>,
+) -> Option<u64> {
     if header_end(header).is_none() {
         return header
             .variables
@@ -985,7 +1120,7 @@ fn records_start(header: &ClassicHeader, file_size: Option<u64>) -> Option<u64> 
             .map(|v| v.begin)
             .min();
     }
-    data_split(header, file_size).and_then(|split| split.records_start)
+    split(header, file_size).and_then(|split| split.records_start)
 }
 
 /// Refuse a read of `var` whose `begin` is out of place, placed at its
@@ -1697,7 +1832,22 @@ fn is_record_variable(header: &ClassicHeader, var: &ClassicVariable) -> bool {
 /// padded size in `vsize` but lay the records out unpadded, and tells readers
 /// to ignore `vsize` (#204). The rule itself is the `layout` kernel's
 /// `record_size`.
+///
+/// Worked out once and kept ([`HeaderLayout`]); an error is worked out again
+/// on each call, to be returned.
 fn record_size(header: &ClassicHeader) -> Result<u64, FieldglassError> {
+    match header
+        .layout
+        .recsize
+        .get_or_init(|| measure_record_size(header).ok())
+    {
+        Some(recsize) => Ok(*recsize),
+        None => measure_record_size(header),
+    }
+}
+
+/// [`record_size`], worked out from the header.
+fn measure_record_size(header: &ClassicHeader) -> Result<u64, FieldglassError> {
     let numrecs = header.numrecs.unwrap_or(0);
     let mut slabs = Vec::new();
     for v in header
@@ -2989,6 +3139,7 @@ mod tests {
             }],
             global_attributes: Vec::new(),
             variables: vec![v],
+            layout: HeaderLayout::default(),
         };
         let mut data = vec![0u8; 4];
         data.extend_from_slice(&7.5f32.to_be_bytes());
@@ -3019,6 +3170,7 @@ mod tests {
             }],
             global_attributes: Vec::new(),
             variables: vec![var("v", vec![0], nc_type, 0, 1024)],
+            layout: HeaderLayout::default(),
         };
         for is_record in [false, true] {
             let refused = variable_plan(&header(NcType::Double, is_record), 0)
@@ -3060,6 +3212,7 @@ mod tests {
             }],
             global_attributes: Vec::new(),
             variables: vec![var("z", vec![0], NcType::Double, 24, 8)],
+            layout: HeaderLayout::default(),
         };
         let mut data = vec![0u8; 8];
         for v in [1.5f64, -2.0, 4.25] {
@@ -3083,6 +3236,7 @@ mod tests {
             }],
             global_attributes: Vec::new(),
             variables: vec![v],
+            layout: HeaderLayout::default(),
         };
         let mut data = vec![0u8; 4];
         data.extend_from_slice(&12.5f32.to_be_bytes());
@@ -3117,6 +3271,7 @@ mod tests {
             dimensions,
             global_attributes: Vec::new(),
             variables: vec![var("a", vec![0], NcType::Double, 8, begin_a), b],
+            layout: HeaderLayout::default(),
         };
 
         let recsize = 24usize;
@@ -3164,6 +3319,7 @@ mod tests {
             }],
             global_attributes: Vec::new(),
             variables: vec![var("s", vec![0], NcType::Short, 2, 0)],
+            layout: HeaderLayout::default(),
         };
         let mut data = Vec::new();
         for s in [7i16, -8, 9] {
@@ -3185,6 +3341,7 @@ mod tests {
             }],
             global_attributes: Vec::new(),
             variables: vec![var("a", vec![0], NcType::Double, 8, 8)],
+            layout: HeaderLayout::default(),
         };
         let out = decode_variable_raw(&header, &[0u8; 8], 0).unwrap();
         assert!(out.is_empty());
@@ -3202,6 +3359,7 @@ mod tests {
             }],
             global_attributes: Vec::new(),
             variables: vec![var("label", vec![0], NcType::Char, 4, 8)],
+            layout: HeaderLayout::default(),
         };
         let err = decode_variable_raw(&header, &[0u8; 12], 0).unwrap_err();
         assert!(matches!(err, FieldglassError::UnsupportedSection(_)));
@@ -3215,6 +3373,7 @@ mod tests {
             dimensions: Vec::new(),
             global_attributes: Vec::new(),
             variables: Vec::new(),
+            layout: HeaderLayout::default(),
         };
         // The header declares no variables, so index 0 is already past the
         // end — and the error now says so rather than only that something was
@@ -3238,6 +3397,7 @@ mod tests {
             }],
             global_attributes: Vec::new(),
             variables: vec![var("z", vec![0], NcType::Double, 32, 8)],
+            layout: HeaderLayout::default(),
         };
         // Declares 4 doubles at offset 8 but the buffer is far too short.
         let err = decode_variable_raw(&header, &[0u8; 16], 0).unwrap_err();
@@ -3268,7 +3428,44 @@ mod tests {
             dimensions: record_dims(x),
             global_attributes: Vec::new(),
             variables,
+            layout: HeaderLayout::default(),
         }
+    }
+
+    /// The split between the fixed data and the records is kept for the file
+    /// size it was worked out at, and worked out again at another (#2504).
+    /// Here the record variable `r` begins inside the fixed variable `a`'s
+    /// data: in the whole 40-byte file `a` is in place and `r` is refused for
+    /// starting before `a` ends, while in a file cut to 34 bytes `a` runs
+    /// past the end and so places nothing, and `r` is refused for running
+    /// past the end instead.
+    #[test]
+    fn the_kept_split_is_the_one_for_the_size_read() {
+        let header = || {
+            let mut a = var("a", vec![1], NcType::Double, 8, 28);
+            a.begin_at = 20;
+            let mut r = var("r", vec![0], NcType::Double, 8, 32);
+            r.begin_at = 24;
+            record_header(1, 1, vec![a, r])
+        };
+        let printed = |r: Result<Vec<Option<f64>>, FieldglassError>| match r {
+            Ok(v) => format!("{v:?}"),
+            Err(e) => format!("{e}"),
+        };
+        let bytes = [0u8; 40];
+        let kept = header();
+        let whole = printed(decode_variable_raw(&kept, &bytes, 1));
+        assert!(whole.contains("before the end of the fixed"), "{whole}");
+        for size in [34, 40, 34] {
+            let data = &bytes[..size];
+            assert_eq!(
+                printed(decode_variable_raw(&kept, data, 1)),
+                printed(decode_variable_raw(&header(), data, 1)),
+                "a {size}-byte file"
+            );
+        }
+        let cut = printed(decode_variable_raw(&kept, &bytes[..34], 1));
+        assert!(!cut.contains("before the end of the fixed"), "{cut}");
     }
 
     #[test]
@@ -3320,6 +3517,7 @@ mod tests {
             dimensions: record_dims(1)[1..].to_vec(),
             global_attributes: Vec::new(),
             variables: vec![var("z", vec![0], NcType::Double, 8, u64::MAX - 3)],
+            layout: HeaderLayout::default(),
         };
         let err = variable_plan(&header, 0).unwrap_err();
         assert!(format!("{err}").contains("overflows u64"), "{err}");
@@ -3344,6 +3542,7 @@ mod tests {
                 var("a", vec![0], NcType::Double, 8, 0),
                 var("big", vec![0, 2], NcType::Double, 0, 8),
             ],
+            layout: HeaderLayout::default(),
         };
         let err = variable_plan(&header, 0).unwrap_err();
         assert!(format!("{err}").contains("overflows u64"), "{err}");
@@ -3368,6 +3567,7 @@ mod tests {
                 var("a", vec![0], NcType::Double, 8, 0),
                 var("big", vec![0, 2, 2], NcType::Double, 0, 8),
             ],
+            layout: HeaderLayout::default(),
         };
         let err = variable_plan(&header, 0).unwrap_err();
         assert!(
@@ -3457,6 +3657,46 @@ mod tests {
         const WRF: &[u8] = include_bytes!("../tests/fixtures/wrf_lambert.nc");
         /// A classic file with only fixed variables.
         const ERSST: &[u8] = include_bytes!("../tests/fixtures/ersst_v5_187001_cdf1.nc");
+
+        /// A header that has kept its layout reads every variable as a header
+        /// parsed afresh does (#2504): at every file size, after reads at
+        /// another size, and for the plan, which knows no size. Each read is
+        /// compared by what it returns, values or refusal.
+        #[test]
+        fn a_kept_layout_reads_as_a_fresh_header_does() {
+            for bytes in [WRF, ERSST] {
+                let kept = parse_header(bytes).expect("classic header");
+                let header_len = u64::from(
+                    kept.variables
+                        .iter()
+                        .map(|v| v.begin_at)
+                        .max()
+                        .expect("variables"),
+                );
+                let len = bytes.len() as u64;
+                let sizes = [len, len - 1, len / 2, header_len + 8, len, len / 3];
+                let printed = |r: Result<Vec<Option<f64>>, FieldglassError>| match r {
+                    Ok(v) => format!("{} values, first {:?}", v.len(), v.first()),
+                    Err(e) => format!("{e}"),
+                };
+                for size in sizes {
+                    let data = &bytes[..usize::try_from(size).expect("small")];
+                    let fresh = parse_header(bytes).expect("classic header");
+                    for index in 0..kept.variables.len() {
+                        assert_eq!(
+                            printed(decode_variable_raw(&kept, data, index)),
+                            printed(decode_variable_raw(&fresh, data, index)),
+                            "variable {index} of a {size}-byte file"
+                        );
+                        assert_eq!(
+                            format!("{:?}", variable_plan(&kept, index)),
+                            format!("{:?}", variable_plan(&fresh, index)),
+                            "the plan of variable {index}"
+                        );
+                    }
+                }
+            }
+        }
 
         /// Every variable of both fixtures, so a plan bug in one shape cannot hide
         /// behind the other.
@@ -3825,6 +4065,58 @@ mod tests {
         let masked = mask_of(NcType::UInt64, &[]);
         assert!(masked.contains_bits(u64::MAX - 1));
         assert!(!masked.contains_bits(u64::MAX));
+    }
+
+    /// An `_Unsigned` signed integer masks no default fill, and takes a
+    /// sentinel stated past the signed range as the stored bits of that
+    /// unsigned value, up to 32 bits (#2550).
+    #[test]
+    fn an_unsigned_mask_has_no_default_fill_and_wraps_unsigned_sentinels() {
+        let flag = ("_Unsigned", NcType::Char, &[][..], "true");
+        let short = mask_of(NcType::Short, &[flag]);
+        assert!(!short.contains(-32767.0));
+        assert!(!short.masks_default(NcType::Short));
+        let short = mask_of(
+            NcType::Short,
+            &[
+                flag,
+                ("_FillValue", NcType::Int, &[65535.0], "65535"),
+                ("missing_value", NcType::Int, &[65534.0], "65534"),
+            ],
+        );
+        assert!(short.contains(-1.0) && short.contains(-2.0));
+        assert!(!short.contains(65535.0) && !short.contains(-32767.0));
+        // Not text: no flag.
+        let numeric = mask_of(NcType::Short, &[("_Unsigned", NcType::Int, &[1.0], "1")]);
+        assert!(numeric.contains(-32767.0));
+        // An unsigned type has nothing to turn.
+        assert!(mask_of(NcType::UShort, &[flag]).contains(65535.0));
+        let wide = mask_of(
+            NcType::Int64,
+            &[
+                flag,
+                (
+                    "_FillValue",
+                    NcType::UInt64,
+                    &[1.8e19, 3.0],
+                    "18446744073709551615, 3",
+                ),
+                (
+                    "missing_value",
+                    NcType::UInt64,
+                    &[1.8e19],
+                    "18446744073709551614",
+                ),
+            ],
+        );
+        // 64 bits: a sentinel past the signed range is not repaired, and
+        // not used, as netCDF4-python does not use it. The rest of the
+        // `_FillValue` is.
+        assert!(!wide.contains_bits(u64::MAX));
+        assert!(wide.contains_bits(3));
+        assert!(!wide.contains_bits(u64::MAX - 1));
+        assert!(!wide.masks_default(NcType::Int64));
+        assert!(!mask_of(NcType::Int64, &[flag]).masks_default(NcType::Int64));
     }
 
     /// A `_FillValue` that is no value of the variable's type gives way to

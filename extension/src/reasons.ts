@@ -49,7 +49,7 @@ export interface ReasonContext {
   dims?: ReadonlyArray<{ name: string; length: number }>;
   /** The format token (`zarr`, `netcdf`, `geotiff`), where it changes the
    *  words: Fieldglass reads 16-bit floats in an HDF5 file but not in a Zarr
-   *  store. */
+   *  store, and only a GeoTIFF's samples are called mixed or complex. */
   format?: string;
   /** Whether the row's Details hold the reader's reason, which the fallback
    *  for a code this build doesn't know may then point at. */
@@ -81,9 +81,12 @@ function isFloat16(dtype: string): boolean {
 
 /** What a GeoTIFF's samples are, where its type is too long for a row
  *  (#2537): bands of different types, or complex numbers. Read off the shape
- *  of the words the GeoTIFF reader gives for the type, which no other reader
- *  writes; the Electron tests hold both shapes over real files. */
-function sampleKind(dtype: string): "mixed sample types" | "complex values" | null {
+ *  of the words the GeoTIFF reader gives for the type; the Electron tests hold
+ *  both shapes over real files. `null` unless `ctx.format` is `geotiff`:
+ *  another reader can pass on a type name a file made up, so the words alone
+ *  don't say whose they are (#2574). */
+function sampleKind(dtype: string, ctx: ReasonContext): "mixed sample types" | "complex values" | null {
+  if (ctx.format !== "geotiff") return null;
   if (dtype.startsWith("mixed samples: ")) return "mixed sample types";
   if (/^\d+-bit complex (signed integer|floating point)( \(|$)/.test(dtype)) return "complex values";
   return null;
@@ -91,8 +94,8 @@ function sampleKind(dtype: string): "mixed sample types" | "complex values" | nu
 
 /** The type a row's Details give in full, because {@link causeReason} only
  *  says what kind it is (#2537), else `null`. */
-export function typeInFull(cause: LeftOutCause): string | null {
-  return cause.code === "unsupported_dtype" && sampleKind(cause.dtype) ? cause.dtype : null;
+export function typeInFull(cause: LeftOutCause, ctx: ReasonContext = {}): string | null {
+  return cause.code === "unsupported_dtype" && sampleKind(cause.dtype, ctx) ? cause.dtype : null;
 }
 
 /** Whether an `imagery` code's kind is one TIFF defines as color, rather
@@ -134,7 +137,7 @@ export function causeReason(cause: LeftOutCause, ctx: ReasonContext = {}): strin
       if (isFloat16(cause.dtype) && ctx.format === "zarr") {
         return "Holds 16-bit floats, which Fieldglass doesn't read in Zarr stores.";
       }
-      const samples = sampleKind(cause.dtype);
+      const samples = sampleKind(cause.dtype, ctx);
       if (samples) return `Holds ${samples}, which Fieldglass doesn't read.`;
       return `Holds values of type ${q(cause.dtype)}, which Fieldglass doesn't read.`;
     }
@@ -177,7 +180,7 @@ export function causeReason(cause: LeftOutCause, ctx: ReasonContext = {}): strin
 
 /** What the variable picker says beside a variable it can't draw, inside
  *  the brackets after its name: `bz2, not read`, `color image, not drawn`. */
-export function pickerNote(cause: LeftOutCause): string {
+export function pickerNote(cause: LeftOutCause, ctx: ReasonContext = {}): string {
   switch (cause.code) {
     case "imagery":
       return colorKnown(cause.kind) ? "color image, not drawn" : "image, not drawn";
@@ -192,7 +195,7 @@ export function pickerNote(cause: LeftOutCause): string {
     case "unsupported_dtype":
       if (cause.dtype === "compound") return "compound values, not read";
       if (isFloat16(cause.dtype)) return "16-bit floats, not read";
-      return `${sampleKind(cause.dtype) ?? `type ${q(cause.dtype)}`}, not read`;
+      return `${sampleKind(cause.dtype, ctx) ?? `type ${q(cause.dtype)}`}, not read`;
     case "unreadable_metadata":
       return "metadata not read";
     case "unreadable_document":
@@ -226,7 +229,11 @@ export function pickerTooltip(
  *  `[one, many]` for one or several. Shorter than {@link causeReason}, since
  *  a toast names several; the reader's prose stays in Details. `safe` makes
  *  a name from the file safe to show in a toast. */
-export function toastClause(cause: LeftOutCause, safe: (name: string) => string = (n) => n): [string, string] {
+export function toastClause(
+  cause: LeftOutCause,
+  safe: (name: string) => string = (n) => n,
+  ctx: ReasonContext = {},
+): [string, string] {
   switch (cause.code) {
     case "text":
       return ["holds text, not numbers", "hold text, not numbers"];
@@ -235,7 +242,7 @@ export function toastClause(cause: LeftOutCause, safe: (name: string) => string 
         return ["holds 16-bit floats, which Fieldglass doesn't read in Zarr stores",
           "hold 16-bit floats, which Fieldglass doesn't read in Zarr stores"];
       }
-      const samples = sampleKind(cause.dtype);
+      const samples = sampleKind(cause.dtype, ctx);
       return samples
         ? [`holds ${samples}, which Fieldglass doesn't read`, `hold ${samples}, which Fieldglass doesn't read`]
         : ["holds values Fieldglass doesn't read", "hold values Fieldglass doesn't read"];

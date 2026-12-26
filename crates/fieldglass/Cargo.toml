@@ -314,6 +314,10 @@ name = "default_fill_mask"
 required-features = ["netcdf"]
 
 [[test]]
+name = "unsigned_netcdf"
+required-features = ["netcdf"]
+
+[[test]]
 name = "declared_grid_family"
 required-features = ["grib1", "grib2"]
 

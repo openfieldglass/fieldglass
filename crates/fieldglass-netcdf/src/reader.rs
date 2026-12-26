@@ -155,17 +155,20 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// when it has no `_FillValue` or one that is no value of its type (0.5
     /// on an integer), its type's netCDF default fill (`NC_FILL_FLOAT` and
     /// the rest), as `ncdump` and netCDF4-python mask it. A one-byte type has
-    /// no default fill masked. The default fill is matched by value, so a
-    /// value that was written and equals it is masked as well, as
-    /// netCDF4-python reads it. A 64-bit integer variable is compared as
+    /// no default fill masked, and neither has a variable that states
+    /// `_Unsigned = "true"` (#2550), whose codes stay as their signed type
+    /// stores them here. The default fill is matched by value, so a value
+    /// that was written and equals it is masked as well, as netCDF4-python
+    /// reads it. A 64-bit integer variable is compared as
     /// integers, and every entry of its `missing_value` is masked (#2496).
     ///
     /// **These are the raw on-disk codes.** Masking the sentinels is the only
     /// thing done to them: the CF `scale_factor` / `add_offset` / `valid_range`
     /// mask-and-scale is a separate stage, so a packed field (scaled `int16`, as
     /// GOES / MERRA-2 / ERA5 store it) comes back as integer codes, not physical
-    /// units. Use [`Self::decode_variable_physical`] to get both stages in one
-    /// call, or [`Self::decode_plane`] to also pick a 2-D plane out of an N-D
+    /// units, and an `_Unsigned` variable as its signed codes. Use
+    /// [`Self::decode_variable_physical`] to get both stages in one call, or
+    /// [`Self::decode_plane`] to also pick a 2-D plane out of an N-D
     /// variable.
     ///
     /// For HDF5 / NetCDF-4 backings a "variable" is any dataset in the file
@@ -776,16 +779,18 @@ fn hdf5_dataset_address<S: ByteSource + ?Sized>(
     var_index: usize,
 ) -> Result<u64, FieldglassError> {
     let children = hdf5::group::all_children(file, probe)?;
-    let datasets = children.dataset_slots();
     // The bound is the dataset count rather than the child count, because that
-    // is the list `var_index` addresses; walking the filter twice is cheaper
+    // is the list `var_index` addresses; walking the filter again is cheaper
     // than the traversal that produced it.
-    match datasets.clone().nth(var_index) {
+    match children.dataset_slot(var_index) {
         Some(c) => match children.unreadable(c.object_header_address) {
             Some(unreadable) => Err(unreadable.error()),
             None => Ok(c.object_header_address),
         },
-        None => Err(FieldglassError::out_of_range(var_index, datasets.count())),
+        None => Err(FieldglassError::out_of_range(
+            var_index,
+            children.dataset_slots().count(),
+        )),
     }
 }
 

@@ -2559,10 +2559,49 @@ against `ncdump`. What no test judges is how the editor shows it.
       read 212 to 217. At its fourth and fifth every cell is missing, and
       the color bar's range is not stretched to 9.97e36. Failure looks like
       a cell reading 9.96921e+36, or a range that ends there.
-- [ ] **known: the time axis reads as positions.** The `time` control
-      shows positions 1 to 5, not dates, because its last three records are
-      missing and an axis with a gap has no coordinates. Failure looks like
-      9.97e36 shown as a time.
+- [ ] **The missing times read as gaps.** The `time` control shows a dash
+      at its last three records, which are missing (see 48). Failure looks
+      like 9.97e36 shown as a time.
+
+---
+
+## 48. A time axis with gaps keeps the dates it has (#2535)
+
+`crates/fieldglass/tests/unlimited_dimension_length.rs` and
+`axis_values.rs` hold `AxisValues.coordinatesWithGaps` against
+netCDF4-python's reading, the conformance case
+`unlimited_gaps/axis_values/time` holds both hosts to it, and
+`gapped-time.test.ts` reads the stepper's labels in the real panel. What no
+test judges is how the labels look.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_longer_variable.nc`**
+
+- [ ] **Written records show their dates, missing ones a dash.** Draw `b`
+      and step `time` from 1 to 5: it reads `2000-01-01`, `2000-01-01
+      06:00`, then `–` three times, beside the position (3 of 5). Failure
+      looks like positions alone, or a date at the last three records.
+
+---
+
+## 48. A variable marked `_Unsigned` reads as unsigned (#2550)
+
+`crates/fieldglass/tests/unsigned_netcdf.rs` holds the unsigned values,
+sentinels, valid bounds, packing and placement on the classic and NetCDF-4
+backings, against netCDF4-python, and `crates/fieldglass-zarr/tests/unsigned_attribute.rs`
+a Zarr array. The same test checks the finding reported for `mvu`'s
+`missing_value`, stated as 65534 on a short; the editor does not show
+findings. What no test judges is how the editor shows the values.
+
+**`F: crates/fieldglass-netcdf/tests/fixtures/netcdf_unsigned_classic.nc`**
+
+- [ ] **Values read unsigned.** Draw `g`. The probe reads 65533, 1, 2,
+      32769 and 5 in the five cells that have data, and the top left cell
+      is missing, because it is 65534, outside `valid_range`. The color bar
+      runs from 1 to 65533. Failure looks like a negative value such as -3
+      or -32767, or the 32769 cell shown as missing.
+- [ ] **The grid sits where its unsigned coordinates say.** Draw `t`: it
+      is placed near 35 N, 40 E. Failure looks like it placed near 30.5 S,
+      25.5 W, where the signed coordinates would put it.
 
 ---
 
@@ -2577,6 +2616,15 @@ against `ncdump`. What no test judges is how the editor shows it.
   session refuses them as `unsupported` in the hedged words, the validator
   reports `fieldglass.grib2.point-limit`, a short bit map, short data or a
   disagreeing count is `decode`, and exactly 67,108,864 points pass.
+
+- **#2578, a version 1 or 2 HDF5 layout message with a class those versions
+  lack.** No sample in this plan is damaged this way, as no writer makes one.
+  `an_hdf5_layout_class_follows_its_message_version`
+  (`crates/fieldglass/tests/damaged_is_decode.rs`) patches a committed
+  fixture in memory, and
+  `a_version_1_or_2_layout_class_the_format_lacks_is_corrupt` and
+  `a_version_1_or_2_layout_cut_short_or_chunked_without_dimensions_is_corrupt`
+  (`crates/fieldglass-netcdf/src/hdf5/layout.rs`) hold the short messages.
 
 - **#2564, a level coded missing when ranking the Vectors row's starting
   pair.** No sample in this plan has such a level.
@@ -2674,6 +2722,12 @@ against `ncdump`. What no test judges is how the editor shows it.
   check: `extension/src/test/suite/geotiff.test.ts` opens
   `hand/mixed_sample_types.tif` and `hand/complex_samples.tif` and reads each
   row and the type given apart from it.
+
+- **#2574, the mixed and complex wording kept to a GeoTIFF.** No sample in this
+  plan has a Zarr `data_type` spelled like a GeoTIFF's type.
+  `extension/src/test/suite/zarr-store.test.ts` writes such a store and reads
+  its list and toast, and `extension/src/test/unit/reasons.test.ts` the picker
+  note.
 
 - **#2507, a GeoTIFF image of thousands of samples per pixel listed
   quickly.** No committed sample has more than a few bands, and the change
@@ -3900,6 +3954,14 @@ against `ncdump`. What no test judges is how the editor shows it.
   `fieldglass-netcdf` and `fieldglass-zarr`, and the `array_index_tests` in
   `crates/fieldglass-core/src/array.rs`, check that the index finds what the
   old search did.
+- **#2504, listing variables on axes that cannot be degrees.** As for #2495:
+  the change is to how long a listing takes, not what it says.
+  `listing_scales_linearly.rs` gains files whose fields sit on a latitude of
+  200, and files whose fields each have their own axes, and fails on them
+  before this change. `crates/fieldglass-core/tests/placer.rs` checks that a
+  `Placer` answers what each placement alone does and reads each axis once,
+  and `a_kept_slot_is_the_slot_a_count_finds` in
+  `crates/fieldglass-netcdf/src/hdf5/group.rs` checks the kept dataset slots.
 - **#2479, a walked Zarr store that nests groups deep.** No writer makes
   one, and a chain of thousands of folders is no check to make by hand.
   `a_walk_stops_at_the_first_group_past_the_limit`
@@ -3954,6 +4016,13 @@ against `ncdump`. What no test judges is how the editor shows it.
   suite's `zarr/left_out_consolidated_v3/left_out` and `.../findings`
   cases. The two readers' agreement is pinned by
   `both_readers_place_a_finding_at_its_array`.
+
+- **#2579, a refusal of a Zarr v3 consolidated entry calls it the entry.** No
+  manual check: the change is the words of a reason, and no sample is such a
+  store. `a_refusal_of_a_consolidated_entry_names_the_entry`
+  (`crates/fieldglass-zarr/src/store.rs`) and
+  `both_readers_refuse_a_consolidated_entry_as_the_entry`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) pin them.
 
 - **#2518, an HDF5 B-tree node, fractal heap block or chunk-index block
   that fails its checksum is damage.** No sample has a damaged block; the
