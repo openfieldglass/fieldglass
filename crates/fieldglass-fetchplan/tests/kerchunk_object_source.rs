@@ -316,6 +316,57 @@ fn as_store(refs: KerchunkRefs) -> Reading {
     }
 }
 
+/// A v3 array read from the root's `consolidated_metadata` is refused as its
+/// entry, by both readers and in the same words: the store holds no `zarr.json`
+/// of its own for it (#2579).
+#[test]
+fn both_readers_refuse_a_consolidated_entry_as_the_entry() {
+    let other = V3_ARRAY.replace(r#""zarr_format":3"#, r#""zarr_format":2"#);
+    let untyped = V3_ARRAY.replace(r#""node_type":"array","#, "");
+    let unstated = V3_ARRAY.replace("data_type", "kind");
+    for (entry, words) in [
+        (&other, "this entry states zarr_format 2, not 3"),
+        (
+            &untyped,
+            "its entry in the root's consolidated_metadata describes an array but states no \
+             node_type, so it is read as a group",
+        ),
+        (&unstated, "this entry states no `data_type`"),
+    ] {
+        let root = format!(
+            r#"{{"zarr_format":3,"node_type":"group","consolidated_metadata":{{"kind":"inline","must_understand":false,"metadata":{{"t":{entry}}}}}}}"#
+        );
+        let refs = inline_refs(&[("zarr.json", &root)]);
+        let (refs, store) = (as_refs(&refs, &["t"]), as_store(refs));
+        assert_eq!(store.refused.len(), 1, "{store:?}");
+        assert!(store.refused[0].1.ends_with(words), "{store:?}");
+        assert!(refs.refused[0].1.ends_with(words), "{refs:?}");
+        assert_eq!(refs.findings, store.findings, "{words}");
+    }
+
+    // A root array is no entry: its own document holds the consolidated
+    // metadata.
+    let root = V3_ARRAY.replace(
+        r#""data_type""#,
+        r#""consolidated_metadata":{"kind":"inline","must_understand":false,"metadata":{}},"kind""#,
+    );
+    let refs = inline_refs(&[("zarr.json", &root)]);
+    let (refs, store) = (as_refs(&refs, &[""]), as_store(refs));
+    let words = "Zarr v3 zarr.json states no `data_type`";
+    assert!(refs.refused[0].1.ends_with(words), "{refs:?}");
+    assert!(store.refused[0].1.ends_with(words), "{store:?}");
+
+    // A group asked for as an array.
+    let root = r#"{"zarr_format":3,"node_type":"group","consolidated_metadata":{"kind":"inline","must_understand":false,"metadata":{"g":{"zarr_format":3,"node_type":"group"}}}}"#;
+    let refs = as_refs(&inline_refs(&[("zarr.json", root)]), &["g"]);
+    assert!(
+        refs.refused[0]
+            .1
+            .ends_with("this entry describes a group, not an array"),
+        "{refs:?}"
+    );
+}
+
 /// `KerchunkRefs` and a `ZarrStore` over the same reference document agree
 /// on which arrays there are and which edition each is (#2370). Both pick
 /// an array's document by the root's edition, `zarr.json` under a v3 root

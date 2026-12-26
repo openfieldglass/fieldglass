@@ -25,6 +25,7 @@ use fieldglass_core::quoted;
 use serde_json::Value;
 
 use crate::dtype::DType;
+use crate::rules::{ENTRY, ITS_ENTRY};
 
 /// How the elements of a chunk were laid out before any filter saw them.
 ///
@@ -143,8 +144,9 @@ fn unread_edition(stated: u64, shown: &Value) -> FieldglassError {
 /// The other edition this crate reads is a document at odds with itself,
 /// and damaged; any other is refused by [`unread_edition`]'s rule.
 ///
-/// `file` names the document in the refusal: `.zarray`, `.zgroup` or
-/// `zarr.json`.
+/// `file` names the document in the refusal: `.zarray`, `.zgroup`,
+/// `zarr.json`, or [`ENTRY`] for an entry of a v3 root's
+/// `consolidated_metadata`.
 pub(crate) fn check_edition(doc: &Value, edition: u8, file: &str) -> Result<(), FieldglassError> {
     let (stated, shown) = stated_version(doc, "zarr_format")?;
     if stated == u64::from(edition) {
@@ -162,10 +164,11 @@ pub(crate) fn check_edition(doc: &Value, edition: u8, file: &str) -> Result<(), 
 /// states no `node_type`, or `node_type` (not `"array"` or `"group"`), so a
 /// store walk reads the node as a group (#2338). The words of the walk's
 /// left-out entry, and of every refusal of such a document as an array
-/// (#2370).
-pub(crate) fn untyped_array(node_type: Option<&Value>) -> String {
+/// (#2370). `its` names the document: `its zarr.json`, or [`ITS_ENTRY`] for
+/// an entry of a v3 root's `consolidated_metadata` (#2579).
+pub(crate) fn untyped_array(node_type: Option<&Value>, its: &str) -> String {
     format!(
-        "its zarr.json describes an array but states {}, so it is read as a group",
+        "{its} describes an array but states {}, so it is read as a group",
         node_type.map_or_else(
             || "no node_type".to_string(),
             |t| format!("node_type {t}, not \"array\"")
@@ -267,17 +270,20 @@ impl ArrayMetadata {
         key: &str,
         json: &str,
     ) -> Result<(Self, Vec<fieldglass_core::Finding>), FieldglassError> {
-        Self::parse_stored_value(key, document(json)?)
+        Self::parse_stored_value(key, document(json)?, false)
     }
 
     /// Not advertised API: shared with fieldglass-fetchplan.
     ///
     /// [`parse_stored`](Self::parse_stored) of a document already parsed,
-    /// such as one out of consolidated metadata.
+    /// such as one out of consolidated metadata. `entry` says the document is
+    /// an entry of a v3 root's `consolidated_metadata`, which a refusal then
+    /// calls it, as `key` names no document of its own (#2579).
     #[doc(hidden)]
     pub fn parse_stored_value(
         key: &str,
         mut doc: Value,
+        entry: bool,
     ) -> Result<(Self, Vec<fieldglass_core::Finding>), FieldglassError> {
         // Only a group's document is stored under this name.
         if key.rsplit('/').next() == Some(".zgroup") {
@@ -295,6 +301,7 @@ impl ArrayMetadata {
         let repaired = stated_edition(&mut doc, edition, array, || {
             crate::rules::DocKey::Stored(key.to_string())
         });
+        let file = if entry && edition == 3 { ENTRY } else { file };
         Ok((
             Self::from_document(&doc, edition, file)?,
             repaired.into_iter().collect(),
@@ -319,8 +326,8 @@ impl ArrayMetadata {
     /// Read a document of the edition its own `zarr_format` states.
     fn from_stated(doc: &Value) -> Result<Self, FieldglassError> {
         match stated_version(doc, "zarr_format")? {
-            (2, _) => Self::from_value(doc, 2),
-            (3, _) => Self::from_value(doc, 3),
+            (2, _) => Self::from_value(doc, 2, false),
+            (3, _) => Self::from_value(doc, 3, false),
             (other, shown) => Err(unread_edition(other, shown)),
         }
     }
@@ -334,7 +341,7 @@ impl ArrayMetadata {
     pub fn from_v2(json: &str) -> Result<Self, FieldglassError> {
         let mut doc = document(json)?;
         fill_edition(&mut doc, 2);
-        Self::from_value(&doc, 2)
+        Self::from_value(&doc, 2, false)
     }
 
     /// Read a v3 `zarr.json` for an array.
@@ -351,23 +358,31 @@ impl ArrayMetadata {
     pub fn from_v3(json: &str) -> Result<Self, FieldglassError> {
         let mut doc = document(json)?;
         fill_edition(&mut doc, 3);
-        Self::from_value(&doc, 3)
+        Self::from_value(&doc, 3, false)
     }
 
     /// Read an already-parsed document of a known edition. What the store
     /// walker uses: a consolidated store hands it every document at once, as
     /// JSON values, and serializing each back to text to reparse it would be
     /// work for nothing.
-    pub(crate) fn from_value(doc: &Value, edition: u8) -> Result<Self, FieldglassError> {
-        Self::from_document(
-            doc,
-            edition,
-            if edition == 2 { ".zarray" } else { "zarr.json" },
-        )
+    ///
+    /// `entry` says the document is an entry of a v3 root's
+    /// `consolidated_metadata`, and a refusal calls it that (#2579).
+    pub(crate) fn from_value(
+        doc: &Value,
+        edition: u8,
+        entry: bool,
+    ) -> Result<Self, FieldglassError> {
+        let file = match edition {
+            2 => ".zarray",
+            _ if entry => ENTRY,
+            _ => "zarr.json",
+        };
+        Self::from_document(doc, edition, file)
     }
 
     /// [`from_value`](Self::from_value), naming the document `file` in a
-    /// refusal of its edition.
+    /// refusal.
     fn from_document(doc: &Value, edition: u8, file: &str) -> Result<Self, FieldglassError> {
         // Checked once, whichever entry point was used, so a document handed to
         // the wrong reader says so instead of failing on a field it does not
@@ -376,7 +391,7 @@ impl ArrayMetadata {
         check_edition(doc, edition, file)?;
         match edition {
             2 => Self::v2(doc),
-            _ => Self::v3(doc),
+            _ => Self::v3(doc, file == ENTRY),
         }
     }
 
@@ -430,7 +445,14 @@ impl ArrayMetadata {
         })
     }
 
-    fn v3(doc: &Value) -> Result<Self, FieldglassError> {
+    /// `entry` is as [`from_value`](Self::from_value) takes it.
+    fn v3(doc: &Value, entry: bool) -> Result<Self, FieldglassError> {
+        // What a refusal calls the document, and one for a key it lacks.
+        let (its, this, lacking) = if entry {
+            (ITS_ENTRY, "this entry", "this entry")
+        } else {
+            ("its zarr.json", "this zarr.json", "Zarr v3 zarr.json")
+        };
         // A group's `zarr.json` has the same file name and none of these
         // fields, so saying which node this is beats failing on a missing
         // `shape`.
@@ -443,23 +465,22 @@ impl ArrayMetadata {
         // the array out. Refused here in the walk's words, so no entry point
         // reads as an array what a walk does not (#2370).
         if !typed && describes_an_array(doc) {
-            return Err(
-                FieldglassError::Parse(untyped_array(node_type)).citing(&crate::rules::NODE_TYPE)
-            );
+            return Err(FieldglassError::Parse(untyped_array(node_type, its))
+                .citing(&crate::rules::NODE_TYPE));
         }
         if let Some(node) = node_type.and_then(Value::as_str)
             && node != "array"
         {
             return Err(FieldglassError::WrongLayout(format!(
-                "this zarr.json describes a {node}, not an array"
+                "{this} describes a {node}, not an array"
             )));
         }
 
         let shape = extents(doc.get("shape"), "Zarr v3 `shape`")?;
 
-        let grid = doc.get("chunk_grid").ok_or_else(|| {
-            FieldglassError::Parse("Zarr v3 zarr.json states no `chunk_grid`".to_string())
-        })?;
+        let grid = doc
+            .get("chunk_grid")
+            .ok_or_else(|| FieldglassError::Parse(format!("{lacking} states no `chunk_grid`")))?;
         match grid.get("name").and_then(Value::as_str) {
             Some("regular") => {}
             Some(other) => return Err(chunk_grid_refusal(other)),
@@ -507,15 +528,17 @@ impl ArrayMetadata {
             }
         };
 
-        let dtype = DType::parse_v3(doc.get("data_type").and_then(Value::as_str).ok_or_else(
-            || FieldglassError::Parse("Zarr v3 zarr.json states no `data_type`".to_string()),
-        )?)?;
+        let dtype = DType::parse_v3(
+            doc.get("data_type")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    FieldglassError::Parse(format!("{lacking} states no `data_type`"))
+                })?,
+        )?;
 
         let codecs = doc
             .get("codecs")
-            .ok_or_else(|| {
-                FieldglassError::Parse("Zarr v3 zarr.json states no `codecs`".to_string())
-            })?
+            .ok_or_else(|| FieldglassError::Parse(format!("{lacking} states no `codecs`")))?
             .clone();
 
         Ok(Self {
