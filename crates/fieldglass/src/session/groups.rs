@@ -267,7 +267,12 @@ impl Session {
     /// # Errors
     ///
     /// [`Error::WrongAddressing`] for a container of variables or of reports,
-    /// which hold no messages to group.
+    /// which hold no messages to group. A failure of the source reading what
+    /// the scan did not keep (a GRIB1 message's GDS and PDS extension, the
+    /// §3 of a GRIB2 grid whose template has resolution and component
+    /// flags) is that failure
+    /// (#2512): [`Error::ShortRead`], [`Error::NotFetched`],
+    /// [`Error::Canceled`], or [`Error::Decode`] for an I/O error.
     pub fn message_groups(&self) -> Result<Vec<MessageGroup>, Error> {
         match self.addressing() {
             Addressing::Variables => Err(wrong_addressing(
@@ -282,7 +287,7 @@ impl Session {
             )),
             Addressing::Messages => {
                 #[cfg(any(feature = "grib1", feature = "grib2"))]
-                return Ok(rule::groups(self));
+                return rule::groups(self);
                 // A build with no GRIB reader opens no message container.
                 #[cfg(not(any(feature = "grib1", feature = "grib2")))]
                 Ok(Vec::new())
@@ -303,6 +308,7 @@ mod rule {
     use super::super::{LevelCodes, Reader, level_label_of};
     use super::{GroupCell, GroupDimension, GroupDimensionKind, GroupValue, HashMap, MessageGroup};
     use crate::api::MessageFingerprint;
+    use crate::error::Error;
     use crate::session::Session;
     use crate::session::lookup;
 
@@ -459,7 +465,11 @@ mod rule {
         window: Option<Key>,
     }
 
-    pub(super) fn groups(session: &Session) -> Vec<MessageGroup> {
+    /// A failure of the source reading what a key is built from past the
+    /// scan (a GRIB1 message's GDS and PDS extension, a GRIB2 message's
+    /// §3) is the error (#2512), not a message left ungrouped or keyed
+    /// without it.
+    pub(super) fn groups(session: &Session) -> Result<Vec<MessageGroup>, Error> {
         let count = session.count();
         let mut building: Vec<Building> = Vec::new();
         let mut by_key: HashMap<Key, usize> = HashMap::new();
@@ -467,18 +477,19 @@ mod rule {
             let i = index as usize;
             let (placed, describe): (Placed, Describe) = match &session.reader {
                 #[cfg(feature = "grib1")]
-                Reader::Grib1(r) => grib1_placed(r, i),
+                Reader::Grib1(r) => grib1_placed(r, i)?,
                 #[cfg(feature = "grib2")]
                 Reader::Grib2(r) => {
                     let (placed, mut describe) = grib2_placed(&r.messages()[i]);
                     // Read from §3 only here, so an open pays nothing for it.
                     if describe.flags.is_some() {
-                        describe.geometry = r.geometry_fingerprint(i).ok();
+                        describe.geometry =
+                            fieldglass_core::unless_source_failed(r.geometry_fingerprint(i))?;
                     }
                     (placed, describe)
                 }
                 #[allow(unreachable_patterns)]
-                _ => return Vec::new(),
+                _ => return Ok(Vec::new()),
             };
             let alone = |reason: String, key: Option<Key>, describe: Describe| Building {
                 key,
@@ -574,7 +585,7 @@ mod rule {
                 seen.insert(group.id.clone());
             }
         }
-        groups
+        Ok(groups)
     }
 
     /// The resolution and component flags of a group, in words, among the
@@ -720,7 +731,9 @@ mod rule {
                 let level_number =
                     numbers.map(|(top, _)| shown.map_or(top, |unit| unit.number(top)));
                 Described {
-                    fingerprint: super::super::grib1_fingerprint(r, index),
+                    // A label reads only its time and level codes, so the
+                    // PDS extension is not read for it.
+                    fingerprint: super::super::grib1_fingerprint_with(r, index, None),
                     // As `MessageInfo::forecast` words it, with N (#1623).
                     forecast: Some(match r.number_included(index).ok() {
                         Some(n) => fieldglass_grib1::forecast_display_with_number_included(pds, n),
@@ -1546,10 +1559,13 @@ mod rule {
     fn grib1_placed(
         reader: &fieldglass_grib1::Grib1Reader<super::super::Bytes>,
         index: usize,
-    ) -> (Placed, Describe) {
+    ) -> Result<(Placed, Describe), Error> {
+        use fieldglass_core::unless_source_failed;
         let msg = &reader.messages()[index];
         let pds = msg.pds();
-        let fp = super::super::grib1_fingerprint(reader, index);
+        // For the forecast, which reads only time codes; the key reads the
+        // PDS extension itself, below.
+        let fp = super::super::grib1_fingerprint_with(reader, index, None);
         let member = reader.ensemble_member(index).ok().flatten();
         let has_level = fieldglass_grib1::level_value_str(pds).is_some();
         // Code 10 writes P1 and P2 as one number, a lead as code 0 does.
@@ -1629,8 +1645,8 @@ mod rule {
             Some(fieldglass_grib1::GridDescription::Unsupported { .. }) => {
                 Err("its grid is of a type this build does not read")
             }
-            Some(_) => match reader.gds_octets(index) {
-                Ok(Some(octets)) => Ok(GridFingerprint::of(&octets)),
+            Some(_) => match unless_source_failed(reader.gds_octets(index))? {
+                Some(Some(octets)) => Ok(GridFingerprint::of(&octets)),
                 _ => Err("its grid description could not be read"),
             },
             None if pds.grid_number == 255 => Err("it names no grid"),
@@ -1638,10 +1654,8 @@ mod rule {
             // number is the grid.
             None => Ok(GridFingerprint::of(&[0xFF, 0xFF, 0xFF, pds.grid_number])),
         };
-        let extension = reader
-            .pds_extension(index)
-            .ok()
-            .zip(reader.ensemble_member_octets(index).ok())
+        let extension = unless_source_failed(reader.pds_extension(index))?
+            .zip(unless_source_failed(reader.ensemble_member_octets(index))?)
             .map(|(octets, member_octets)| {
                 let mut octets = octets.into_owned();
                 // PDS octet n is extension octet n - 29.
@@ -1662,7 +1676,7 @@ mod rule {
             .as_ref()
             .and_then(|g| g.resolution_flags())
             .is_some()
-            && let Ok(Some(octets)) = reader.gds_octets(index)
+            && let Some(Some(octets)) = unless_source_failed(reader.gds_octets(index))?
         {
             let mut octets = octets.into_owned();
             if let Some(o) = octets.get_mut(16) {
@@ -1750,13 +1764,13 @@ mod rule {
             Ok((key, window)) => (Ok(key), window),
             Err(why) => (Err(why), None),
         };
-        (
+        Ok((
             Placed {
                 key,
                 window,
                 coords,
             },
             describe,
-        )
+        ))
     }
 }

@@ -1,4 +1,4 @@
-//! `Grib1Reader::packing_label` reports the eccodes-style `packingType` for a
+//! `Grib1Reader::try_packing_label` reports the eccodes-style `packingType` for a
 //! message's BDS without decoding it. Each fixture here is already pinned to an
 //! eccodes oracle by a sibling decode test (see `NOTICE.md` for provenance);
 //! this asserts the *label* the metadata layer surfaces matches the variant
@@ -63,7 +63,8 @@ fn packing_label_matches_eccodes_packing_type_for_each_variant() {
     for (bytes, expected) in CASES {
         let reader = Grib1Reader::from_bytes(bytes.to_vec()).expect("fixture parses");
         let label = reader
-            .packing_label(0)
+            .try_packing_label(0)
+            .expect("a buffer read")
             .expect("message 0 has a parseable BDS header");
         assert_eq!(
             label, *expected,
@@ -78,5 +79,8 @@ fn packing_label_is_none_for_an_out_of_range_index() {
         include_bytes!("fixtures/cmc_wind_300_2010052400_p012.grib").to_vec(),
     )
     .expect("fixture parses");
-    assert_eq!(reader.packing_label(99_999), None);
+    assert_eq!(
+        reader.try_packing_label(99_999).expect("a buffer read"),
+        None
+    );
 }

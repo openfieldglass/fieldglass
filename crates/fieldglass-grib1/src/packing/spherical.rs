@@ -69,7 +69,7 @@ pub struct SpectralCoefficients {
     pub coefficients: Vec<f64>,
     /// Set when the data section holds more than the truncation reads, and
     /// the coefficients were read by the truncation anyway (#2062): what
-    /// [`Grib1Reader::spectral_counts_disagree`](crate::Grib1Reader::spectral_counts_disagree)
+    /// [`Grib1Reader::try_spectral_counts_disagree`](crate::Grib1Reader::try_spectral_counts_disagree)
     /// says for the message. `None` when they agree. The reader's prose, for
     /// showing; it may be reworded.
     pub counts_disagree: Option<String>,
