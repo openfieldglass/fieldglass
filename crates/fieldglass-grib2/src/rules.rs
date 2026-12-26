@@ -382,12 +382,14 @@ fn first_octet(rule: &'static Rule, section: Option<u8>) -> u64 {
 
 /// Whether `e` says the file broke a rule, as opposed to a section this build
 /// does not decode, a short transfer or a canceled call (ADR-0022 decision
-/// 5).
+/// 5), or is past [`POINT_LIMIT`]: a limit of this reader, refused as
+/// unsupported, that a validation still reports as its rule's finding, so
+/// that the field it did not check is named (#2556).
 pub(crate) fn is_finding(e: &FieldglassError) -> bool {
     matches!(
         e.kind(),
         FieldglassError::Parse(_) | FieldglassError::InvalidMagic { .. }
-    )
+    ) || e.rule().is_some_and(|r| std::ptr::eq(r, &POINT_LIMIT))
 }
 
 /// The `fatal` finding of a refusal `e`, its bytes found from `source`.

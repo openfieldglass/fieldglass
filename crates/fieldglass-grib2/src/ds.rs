@@ -198,6 +198,47 @@ pub(crate) fn decode_values(
     }
 }
 
+/// The refusal of a §7 that holds `held` values, each a `noun`, where
+/// `required` are: one for each point the bit map sets, or for every point
+/// when none applies.
+pub(crate) fn values_short(held: u64, noun: &str, required: u64) -> FieldglassError {
+    FieldglassError::Parse(format!(
+        "DS holds {} but {required} {} required",
+        counted(held, noun),
+        if required == 1 { "is" } else { "are" }
+    ))
+    .citing(&crate::rules::DATA_VALUES)
+}
+
+/// How many values `payload_len` octets of §7's packed data hold, each a
+/// noun as [`values_short`] names it, for a template whose every value takes
+/// one width: simple packing (5.0, and 5.1 without matrix bit maps) of 1 to
+/// 32 bits a value, and IEEE packing (5.4) of 32 or 64 bits. Their decodes
+/// count the values held so, before anything else of §7 is read. `None` for
+/// every other template or width.
+pub(crate) fn fixed_width_values_held(
+    template: &DataRepresentationTemplate,
+    payload_len: u64,
+) -> Option<(u64, &'static str)> {
+    // A simple width of 0 is a constant field, and one past 32 is one this
+    // build does not read; neither counts values.
+    let simple = |bits: u8| (1..=32).contains(&bits).then_some((bits, "value"));
+    let (bits, noun) = match template {
+        DataRepresentationTemplate::Simple(t) => simple(t.bits_per_value)?,
+        DataRepresentationTemplate::MatrixSimple(t) if t.matrix_bitmaps_present == 0 => {
+            simple(t.bits_per_value)?
+        }
+        DataRepresentationTemplate::Ieee(IeeePackingTemplate { precision: 1 }) => {
+            (32, "IEEE value")
+        }
+        DataRepresentationTemplate::Ieee(IeeePackingTemplate { precision: 2 }) => {
+            (64, "IEEE value")
+        }
+        _ => return None,
+    };
+    Some((payload_len.saturating_mul(8) / u64::from(bits), noun))
+}
+
 /// Decode simple packing (template 5.0). Formula per WMO spec:
 /// `value = R + X · 2^E · 10^-D`.
 fn decode_simple_packing(
@@ -243,12 +284,11 @@ fn decode_simple_packing(
     let total_bits = ds_payload.len().saturating_mul(8);
     let stored_count = total_bits / t.bits_per_value as usize;
     if stored_count < present_count {
-        return Err(FieldglassError::Parse(format!(
-            "DS holds {} but {present_count} {} required",
-            counted(stored_count, "value"),
-            if present_count == 1 { "is" } else { "are" }
-        ))
-        .citing(&crate::rules::DATA_VALUES));
+        return Err(values_short(
+            stored_count as u64,
+            "value",
+            present_count as u64,
+        ));
     }
 
     let decoded = unpack_simple(ds_payload, t.bits_per_value, &scaling, present_count)?;
@@ -914,12 +954,11 @@ fn decode_ieee_packing(
 
     let stored_count = ds_payload.len() / width;
     if stored_count < present_count {
-        return Err(FieldglassError::Parse(format!(
-            "DS holds {} but {present_count} {} required",
-            counted(stored_count, "IEEE value"),
-            if present_count == 1 { "is" } else { "are" }
-        ))
-        .citing(&crate::rules::DATA_VALUES));
+        return Err(values_short(
+            stored_count as u64,
+            "IEEE value",
+            present_count as u64,
+        ));
     }
 
     let mut decoded = Vec::with_capacity(present_count);
@@ -2634,6 +2673,44 @@ mod tests {
             coefficients_first: vec![],
             coefficients_second: vec![],
         })
+    }
+
+    /// The values a §7 of one width a value holds are counted as its decode
+    /// counts them, for the checks a grid past the cap is held to (#2556),
+    /// and for no other template or width.
+    #[test]
+    fn values_of_one_width_are_counted_as_their_decodes_count_them() {
+        let held = |t: &DataRepresentationTemplate, len: u64| fixed_width_values_held(t, len);
+        // 10 octets of 8-bit values hold 10, of 12-bit values 6, and of
+        // 32-bit values 2.
+        assert_eq!(
+            held(&simple_template(0.0, 0, 0, 8), 10),
+            Some((10, "value"))
+        );
+        assert_eq!(
+            held(&simple_template(0.0, 0, 0, 12), 10),
+            Some((6, "value"))
+        );
+        assert_eq!(
+            held(&simple_template(0.0, 0, 0, 32), 10),
+            Some((2, "value"))
+        );
+        // A constant field, and a width this build does not read.
+        assert_eq!(held(&simple_template(0.0, 0, 0, 0), 10), None);
+        assert_eq!(held(&simple_template(0.0, 0, 0, 33), 10), None);
+        assert_eq!(held(&matrix_template(0, 8), 10), Some((10, "value")));
+        assert_eq!(held(&matrix_template(0, 0), 10), None);
+        assert_eq!(held(&matrix_template(1, 8), 10), None);
+        let ieee = |precision| DataRepresentationTemplate::Ieee(IeeePackingTemplate { precision });
+        assert_eq!(held(&ieee(1), 10), Some((2, "IEEE value")));
+        assert_eq!(held(&ieee(2), 17), Some((2, "IEEE value")));
+        assert_eq!(held(&ieee(3), 32), None);
+        assert_eq!(held(&DataRepresentationTemplate::Unsupported(99), 10), None);
+        // As the simple decode words its refusal.
+        assert_eq!(
+            values_short(2, "value", 3).to_string(),
+            "parse error: DS holds 2 values but 3 are required"
+        );
     }
 
     #[test]

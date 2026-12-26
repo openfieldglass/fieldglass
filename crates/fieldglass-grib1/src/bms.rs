@@ -70,11 +70,7 @@ pub(crate) fn parse_bitmap(bytes: &[u8], expected_count: usize) -> Result<Bitmap
     // which points are present. More is fine: sections are padded to an even
     // length, and not every encoder counts that padding in octet 4.
     if total_bits < expected_count {
-        return Err(FieldglassError::Parse(format!(
-            "BMS holds {} but the grid has {}",
-            counted(total_bits, "bit"),
-            counted(expected_count, "point")
-        )));
+        return Err(bitmap_short(total_bits as u64, expected_count as u64));
     }
     // `total_bits` is at most the body's bit length, so this is `Some`.
     let bits = unpack_bitmap(bitmap_bytes, expected_count).ok_or_else(|| {
@@ -90,6 +86,49 @@ pub(crate) fn parse_bitmap(bytes: &[u8], expected_count: usize) -> Result<Bitmap
         predefined_indicator,
         bits,
     })
+}
+
+/// The refusal of a bit-map holding `held` bits for a grid of `points`.
+pub(crate) fn bitmap_short(held: u64, points: u64) -> FieldglassError {
+    FieldglassError::Parse(format!(
+        "BMS holds {} but the grid has {}",
+        counted(held, "bit"),
+        counted(points, "point")
+    ))
+}
+
+/// How many bits a Bit Map Section holds, counted as [`parse_bitmap`]
+/// counts them, from its six header octets alone, for a grid too large to
+/// unpack: `header` is the section's first octets, the six or as many as it
+/// has. The same refusals as [`parse_bitmap`]'s of the section length and
+/// the unused trailing bits; `None` for a predefined bit-map, whose bits are
+/// not in the section.
+pub(crate) fn header_bits(header: &[u8]) -> Result<Option<usize>, FieldglassError> {
+    let Some(header) = header.get(..6) else {
+        return Err(FieldglassError::Parse(format!(
+            "BMS too short for header: {}",
+            counted(header.len(), "byte")
+        )));
+    };
+    let section_len = u32::from_be_bytes([0, header[0], header[1], header[2]]);
+    if section_len < 6 {
+        return Err(FieldglassError::Parse(format!(
+            "BMS section_len {section_len} below minimum of 6"
+        )));
+    }
+    if header[4..6] != [0, 0] {
+        return Ok(None);
+    }
+    let body = section_len as usize - 6;
+    let unused_trailing = header[3];
+    bitmap_bit_len(body, unused_trailing)
+        .map(Some)
+        .ok_or_else(|| {
+            FieldglassError::Parse(format!(
+                "BMS unused_trailing {unused_trailing} exceeds bitmap body of {}",
+                counted(body, "byte")
+            ))
+        })
 }
 
 /// How many bits a Bit Map Section holds after the unused trailing bits
