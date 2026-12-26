@@ -402,6 +402,26 @@ pub enum ArrayError {
         limit: u64,
     },
 
+    /// A container past one of the reader's limits on a size or count that
+    /// the file's own fields set, such as the length of one metadata
+    /// structure (#2472).
+    ///
+    /// A valid file can be this large, but a damaged size field reads the
+    /// same as a large valid one, so the reader cannot tell which. Unlike
+    /// [`Self::ListingTooLarge`], the message does not say the file is fine:
+    /// it says the file may be fine or may be damaged.
+    #[error(
+        "this file has more than {limit} {what}, which is more than this reader \
+         holds at once. The file may be fine, or it may be damaged."
+    )]
+    ListingMayBeTooLarge {
+        /// What was counted, as the message names it
+        /// (`"bytes in one HDF5 object header"`).
+        what: &'static str,
+        /// The most the reader holds.
+        limit: u64,
+    },
+
     /// A container in which two objects share one block that a valid file may
     /// share but a reader would have to read once per object: a dense
     /// attribute or link store, a local heap (#987).
@@ -1062,6 +1082,210 @@ fn qualify(prefix: &str, name: &str) -> String {
     }
 }
 
+/// [`Group::array_qualified`] for a tree of many arrays, in logarithmic time
+/// rather than linear (#2495).
+///
+/// A listing looks up every array it lists a dozen times or more, and a
+/// descent that searches each group's arrays in turn made a classic file of
+/// 200,000 variables take minutes to list. A container keeps one of these
+/// beside its tree and answers [`ArraySource::array`] through it.
+///
+/// It is built from the tree once a few lookups have descended it, and
+/// kept, so a container asked for a few arrays, to open or decode one,
+/// builds nothing. Nor does a small tree, where the descent is as quick.
+/// How many lookups and how many arrays that takes are tuning values, not
+/// part of the API. The answer
+/// is always `root.array_qualified(name)`'s, the first array the walk
+/// [`Group::arrays_qualified`] spells as `name`, provided every call is
+/// given the tree the first one was. A holder passes the tree it owns and
+/// never changes; given another, a lookup can miss an array the tree holds,
+/// though any array it returns is one spelled `name`.
+#[derive(Default)]
+#[non_exhaustive]
+pub struct ArrayIndex {
+    /// `None` once a tree too small to index has been seen. A box, so a
+    /// holder pays the same whether or not it is built.
+    built: std::sync::OnceLock<Option<Box<SortedArrays>>>,
+    /// How many lookups have descended the tree before it was built.
+    searches: std::sync::atomic::AtomicU32,
+}
+
+/// Whether it is built and over how many arrays, rather than every entry: a
+/// container's `Debug` prints its index beside its tree.
+impl std::fmt::Debug for ArrayIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let indexed = self
+            .built
+            .get()
+            .map(|b| b.as_ref().map_or(0, |s| s.order.len()));
+        f.debug_struct("ArrayIndex")
+            .field("indexed", &indexed)
+            .finish()
+    }
+}
+
+impl ArrayIndex {
+    /// The fewest arrays a tree must hold for an index to be built.
+    ///
+    /// A tuning value that may change in any release, not part of the API.
+    /// Public only so the format crates' tests can size a tree to reach it.
+    #[doc(hidden)]
+    pub const BUILT_FROM: usize = 64;
+
+    /// How many lookups descend the tree before the index is built.
+    ///
+    /// A tuning value that may change in any release, not part of the API.
+    /// Public only so the format crates' tests can ask enough lookups.
+    #[doc(hidden)]
+    pub const SEARCHES_BEFORE_BUILDING: u32 = 16;
+
+    /// An index not yet built.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The array `root` spells `name`, as [`Group::array_qualified`] finds
+    /// it. `root` is the tree this index is kept beside.
+    pub fn array<'g>(&self, root: &'g Group, name: &str) -> Option<&'g ArrayDescription> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let built = self.built.get().or_else(|| {
+            if self.searches.load(Relaxed) < Self::SEARCHES_BEFORE_BUILDING {
+                self.searches.fetch_add(1, Relaxed);
+                return None;
+            }
+            Some(self.built.get_or_init(|| {
+                (count_arrays(root) >= Self::BUILT_FROM).then(|| Box::new(SortedArrays::new(root)))
+            }))
+        });
+        match built {
+            Some(Some(sorted)) => sorted.find(root, name),
+            _ => root.array_qualified(name),
+        }
+    }
+}
+
+/// How many arrays `group` and every group under it hold.
+fn count_arrays(group: &Group) -> usize {
+    group
+        .groups
+        .iter()
+        .fold(group.arrays.len(), |n, g| n.saturating_add(count_arrays(g)))
+}
+
+/// What [`ArrayIndex`] builds: every array of a tree, in the order of its
+/// qualified name, and the groups it sits in.
+#[derive(Debug)]
+struct SortedArrays {
+    /// Each group of the tree, depth first as [`Group::arrays_qualified`]
+    /// walks it: the path of child positions from the root, and the prefix
+    /// the walk qualifies its arrays with.
+    groups: Vec<(Box<[u32]>, Box<str>)>,
+    /// Every array as (position in `groups`, position in that group's
+    /// arrays), sorted by qualified name. Arrays spelled alike keep the
+    /// walk's order, so the first of them is the one the walk lists first.
+    order: Vec<(u32, u32)>,
+}
+
+impl SortedArrays {
+    fn new(root: &Group) -> Self {
+        fn walk(
+            group: &Group,
+            path: &mut Vec<u32>,
+            prefix: &mut String,
+            groups: &mut Vec<(Box<[u32]>, Box<str>)>,
+        ) {
+            groups.push((path.as_slice().into(), prefix.as_str().into()));
+            for (i, child) in group.groups.iter().enumerate() {
+                // As `Group::walk`: an unnamed group adds no segment.
+                let mark = prefix.len();
+                if !child.name.is_empty() {
+                    if !prefix.is_empty() {
+                        prefix.push('/');
+                    }
+                    prefix.push_str(&child.name);
+                }
+                path.push(u32::try_from(i).unwrap_or(u32::MAX));
+                walk(child, path, prefix, groups);
+                path.pop();
+                prefix.truncate(mark);
+            }
+        }
+        let mut groups = Vec::new();
+        walk(root, &mut Vec::new(), &mut String::new(), &mut groups);
+        let mut order = Vec::with_capacity(count_arrays(root));
+        for (g, (path, _)) in groups.iter().enumerate() {
+            let arrays = resolve(root, path).map_or(0, |group| group.arrays.len());
+            let g = u32::try_from(g).unwrap_or(u32::MAX);
+            order.extend((0..arrays).map(|a| (g, u32::try_from(a).unwrap_or(u32::MAX))));
+        }
+        let mut sorted = Self { groups, order };
+        let mut order = std::mem::take(&mut sorted.order);
+        // Stable, and `order` starts in walk order, so ties keep it.
+        order.sort_by(|&a, &b| {
+            let (left, right) = (sorted.spelling(root, a), sorted.spelling(root, b));
+            match (left, right) {
+                (Some((p, n)), Some((q, m))) => qualified_bytes(p, n).cmp(qualified_bytes(q, m)),
+                _ => std::cmp::Ordering::Equal,
+            }
+        });
+        sorted.order = order;
+        sorted
+    }
+
+    /// The prefix and the array an entry names, in `root`.
+    fn spelling<'s, 'g>(
+        &'s self,
+        root: &'g Group,
+        (g, a): (u32, u32),
+    ) -> Option<(&'s str, &'g ArrayDescription)> {
+        let (path, prefix) = self.groups.get(usize::try_from(g).ok()?)?;
+        let array = resolve(root, path)?.arrays.get(usize::try_from(a).ok()?)?;
+        Some((prefix, array))
+    }
+
+    fn find<'g>(&self, root: &'g Group, name: &str) -> Option<&'g ArrayDescription> {
+        // An entry `root` has no array for means `root` is not the tree this
+        // was built from: the descent answers instead, rather than a guess.
+        let mut stale = false;
+        let first = self
+            .order
+            .partition_point(|&entry| match self.spelling(root, entry) {
+                Some((prefix, array)) => qualified_bytes(prefix, array).lt(name.bytes()),
+                None => {
+                    stale = true;
+                    false
+                }
+            });
+        if stale {
+            return root.array_qualified(name);
+        }
+        let (prefix, array) = self.spelling(root, *self.order.get(first)?)?;
+        qualified_bytes(prefix, array)
+            .eq(name.bytes())
+            .then_some(array)
+    }
+}
+
+/// The group `path` leads to from `root`, by child position.
+fn resolve<'g>(root: &'g Group, path: &[u32]) -> Option<&'g Group> {
+    path.iter()
+        .try_fold(root, |group, &i| group.groups.get(usize::try_from(i).ok()?))
+}
+
+/// The bytes of the name the walk qualifies `array` with under `prefix`,
+/// without building it: what [`qualify`] spells.
+fn qualified_bytes<'a>(
+    prefix: &'a str,
+    array: &'a ArrayDescription,
+) -> impl Iterator<Item = u8> + 'a {
+    let separator: &[u8] = if prefix.is_empty() { b"" } else { b"/" };
+    prefix
+        .bytes()
+        .chain(separator.iter().copied())
+        .chain(array.name.bytes())
+}
+
 /// An array a container holds but this build will not read, and why.
 ///
 /// Two containers had two spellings of this: `ZarrStore::problems()` returned
@@ -1621,8 +1845,11 @@ pub trait ArraySource {
     /// One array's description, by its path-qualified name.
     ///
     /// The default descends the tree through [`Group::array_qualified`] and
-    /// allocates nothing, so an implementation has no reason to override it.
-    /// It used to build [`Group::arrays_qualified`] — a `Vec` and a `String` per
+    /// allocates nothing, but searches each group's arrays in turn. A
+    /// container that may hold many arrays answers through an
+    /// [`ArrayIndex`] kept beside its tree instead, since a listing looks
+    /// every array up many times and the search made it quadratic (#2495).
+    /// The default used to build [`Group::arrays_qualified`] — a `Vec` and a `String` per
     /// array in the container — and [`read_region_physical`](Self::read_region_physical)
     /// called it on every read, which made a NetCDF file with fifty variables pay
     /// for all fifty names to fetch one array's CF rule (#709).
@@ -2043,6 +2270,143 @@ impl CfUnpacking {
 }
 
 #[cfg(test)]
+mod array_index_tests {
+    use super::*;
+
+    fn array(name: &str) -> ArrayDescription {
+        ArrayDescription {
+            name: name.to_owned(),
+            element_type: ElementType::Float(32),
+            dimensions: Vec::new(),
+            attributes: Vec::new(),
+            chunk_grid: None,
+        }
+    }
+
+    fn group(name: &str, arrays: &[&str], groups: Vec<Group>) -> Group {
+        Group {
+            name: name.to_owned(),
+            arrays: arrays.iter().map(|a| array(a)).collect(),
+            groups,
+            ..Group::default()
+        }
+    }
+
+    /// A tree with every spelling hazard the descent handles: unnamed
+    /// groups at the root and further down, a root array whose name has a
+    /// `/` and so spells what a nested one does, a name held twice, and
+    /// enough arrays (`fill`) to be indexed or not.
+    fn hazards(fill: usize) -> Group {
+        let filler: Vec<String> = (0..fill).map(|i| format!("v{i:05}")).collect();
+        let mut root_arrays: Vec<&str> = vec!["z", "g/x", "dup", "a"];
+        root_arrays.extend(filler.iter().map(String::as_str));
+        root_arrays.push("dup");
+        group(
+            "",
+            &root_arrays,
+            vec![
+                group(
+                    "g",
+                    &["x", "y", "v00001"],
+                    vec![group(
+                        "",
+                        &["inner", "x"],
+                        vec![group("h", &["deep"], vec![])],
+                    )],
+                ),
+                group("", &["anon", "a", "g/y"], vec![]),
+                group("g", &["late"], vec![]),
+                group("a/b", &["c"], vec![]),
+            ],
+        )
+    }
+
+    /// The index answers what the descent does, by address, for every name
+    /// the walk spells and for names it does not, built or not.
+    #[test]
+    fn the_index_finds_what_the_descent_finds() {
+        for fill in [0, ArrayIndex::BUILT_FROM, 1000] {
+            let root = hazards(fill);
+            let index = ArrayIndex::new();
+            let listed = root.arrays_qualified();
+            let mut names: Vec<String> = listed.iter().map(|(n, _)| n.clone()).collect();
+            names.extend(
+                [
+                    "", "/", "no", "g", "g/", "g/h", "g/zz", "zz", "a/b", "a/b/c/",
+                ]
+                .map(String::from),
+            );
+            for name in &names {
+                let want = root.array_qualified(name);
+                let got = index.array(&root, name);
+                assert_eq!(
+                    want.map(std::ptr::from_ref),
+                    got.map(std::ptr::from_ref),
+                    "fill {fill}: {name:?}"
+                );
+            }
+            assert!(names.len() > ArrayIndex::SEARCHES_BEFORE_BUILDING as usize);
+            let built = index.built.get().expect("asked enough").is_some();
+            assert_eq!(built, fill >= ArrayIndex::BUILT_FROM, "fill {fill}");
+        }
+    }
+
+    /// A container asked for a few arrays builds nothing.
+    #[test]
+    fn a_few_lookups_build_nothing() {
+        let root = hazards(1000);
+        let index = ArrayIndex::new();
+        for _ in 0..ArrayIndex::SEARCHES_BEFORE_BUILDING {
+            assert!(index.array(&root, "v00500").is_some());
+        }
+        assert!(index.built.get().is_none());
+        assert!(index.array(&root, "v00500").is_some());
+        assert!(index.built.get().is_some_and(Option::is_some));
+    }
+
+    /// A name held twice resolves to the first the walk lists, as the
+    /// descent does, wherever the two sit in the sorted order.
+    #[test]
+    fn a_name_held_twice_is_the_first_listed() {
+        let root = hazards(1000);
+        let index = ArrayIndex::new();
+        for _ in 0..=ArrayIndex::SEARCHES_BEFORE_BUILDING {
+            index.array(&root, "z");
+        }
+        for name in ["dup", "g/x", "a", "g/y"] {
+            let first = root
+                .arrays_qualified()
+                .into_iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, a)| std::ptr::from_ref(a));
+            assert_eq!(
+                index.array(&root, name).map(std::ptr::from_ref),
+                first,
+                "{name}"
+            );
+        }
+    }
+
+    /// Given a tree it was not built from, an index whose entries the tree
+    /// lacks answers by the descent rather than guessing.
+    #[test]
+    fn another_tree_is_answered_by_the_descent() {
+        let index = ArrayIndex::new();
+        let built = hazards(1000);
+        for _ in 0..=ArrayIndex::SEARCHES_BEFORE_BUILDING {
+            assert!(index.array(&built, "v00999").is_some());
+        }
+        assert!(index.built.get().is_some_and(Option::is_some), "built");
+        let other = group("", &["only"], vec![]);
+        assert_eq!(
+            index.array(&other, "only").map(std::ptr::from_ref),
+            other.array_qualified("only").map(std::ptr::from_ref)
+        );
+        assert!(index.array(&other, "v00999").is_none());
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2154,6 +2518,22 @@ mod tests {
             message,
             "this file has more than 1048576 objects, which is more than this \
              reader holds at once. The file itself is fine."
+        );
+    }
+
+    /// A limit on a size the file states may be met by damage as well as by
+    /// a valid file, so its message says the file may be either (#2472).
+    #[test]
+    fn a_listing_past_a_stated_size_says_the_file_may_be_fine() {
+        let message = ArrayError::ListingMayBeTooLarge {
+            what: "bytes in one HDF5 object header",
+            limit: 16 << 20,
+        }
+        .to_string();
+        assert_eq!(
+            message,
+            "this file has more than 16777216 bytes in one HDF5 object header, which is \
+             more than this reader holds at once. The file may be fine, or it may be damaged."
         );
     }
 

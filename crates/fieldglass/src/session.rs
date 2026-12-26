@@ -39,8 +39,8 @@ use fieldglass_core::{LonLatBox, Resampling, SourceGrid, TargetRaster, colormap:
 use fieldglass_core::{
     array::{ArraySource, AttributeValue, ElementType, attribute},
     cf::{
-        AxisKind, RenderableArray, axis_by_name_alone, curvilinear_pair, renderable_arrays,
-        slice_placement_with_absent, values_out_of_range,
+        AxisKind, CurvilinearPair, RenderableArray, axis_by_name_alone, curvilinear_pair,
+        curvilinear_pairs, renderable_arrays, slice_placement_with_absent, values_out_of_range,
     },
 };
 #[cfg(feature = "analysis")]
@@ -1581,6 +1581,12 @@ fn uncanceled_listing(
     // each array's codec chain (#1136).
     let undecodable = source.undecodable();
     let notes = PlacementNotes::new(source, &undecodable);
+    // The first of a name, as a search of the list in turn finds it, without
+    // one search per variable (#2495).
+    let mut undecodable_by_name: HashMap<&str, &fieldglass_core::LeftOut> = HashMap::new();
+    for u in &undecodable {
+        undecodable_by_name.entry(u.name.as_str()).or_insert(u);
+    }
     renderable_arrays(source.group())
         .into_iter()
         .enumerate()
@@ -1595,7 +1601,7 @@ fn uncanceled_listing(
             let coordinates_not_written = not_written(&v, default_y, default_x);
             // A read of it fails in this build, and says why (#1136). Listed
             // all the same, so no index moves with the build's codecs.
-            let unreadable = undecodable.iter().find(|u| u.name == v.name).map(|u| {
+            let unreadable = undecodable_by_name.get(v.name.as_str()).map(|&u| {
                 let wire = left_out_wire(u.clone(), format);
                 Unreadable {
                     reason: wire.reason,
@@ -2952,6 +2958,13 @@ fn array_vertical(source: &dyn ArraySource, array: &str) -> Option<crate::api::V
     Some(vertical)
 }
 
+/// The last part of a path-qualified name, which [`PlacementNotes::may_skip`]
+/// compares so a group's spelling does not hide an array.
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+fn leaf(name: &str) -> &str {
+    name.rsplit_once('/').map_or(name, |(_, leaf)| leaf)
+}
+
 /// The attributes that can say which horizontal axis a coordinate is, ahead
 /// of its name ([`fieldglass_core::cf::detect_axis`]).
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
@@ -2976,19 +2989,37 @@ struct PlacementNotes<'s> {
     /// The arrays a read cannot decode ([`ArraySource::undecodable`]), by
     /// name, which placement takes as absent (#1855), as [`Arrays`] does.
     /// Empty, and so allocating nothing, for most sources.
-    undecodable: Vec<String>,
+    undecodable: std::collections::HashSet<&'s str>,
+    /// The last part of each name in `undecodable`, which
+    /// [`Self::may_skip`] compares.
+    undecodable_leaves: std::collections::HashSet<&'s str>,
+    /// Every array's 2-D coordinate pair, by name, read from the tree once
+    /// when a variable first asks (#2495): asked one variable at a time,
+    /// each would read the whole tree.
+    pairs: std::cell::OnceCell<HashMap<String, CurvilinearPair>>,
 }
 
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 impl<'s> PlacementNotes<'s> {
     /// `undecodable` is what `source` names undecodable, asked once by the
     /// listing.
-    fn new(source: &'s dyn ArraySource, undecodable: &[fieldglass_core::LeftOut]) -> Self {
+    fn new(source: &'s dyn ArraySource, undecodable: &'s [fieldglass_core::LeftOut]) -> Self {
         Self {
             source,
             ranges: std::cell::RefCell::new(HashMap::new()),
-            undecodable: undecodable.iter().map(|l| l.name.clone()).collect(),
+            undecodable_leaves: undecodable.iter().map(|l| leaf(&l.name)).collect(),
+            undecodable: undecodable.iter().map(|l| l.name.as_str()).collect(),
+            pairs: std::cell::OnceCell::new(),
         }
+    }
+
+    /// The 2-D coordinate pair `array` names, as [`curvilinear_pair`]
+    /// answers.
+    fn pair(&self, array: &str) -> Option<CurvilinearPair> {
+        self.pairs
+            .get_or_init(|| curvilinear_pairs(self.source.group()))
+            .get(array)
+            .cloned()
     }
 
     /// Whether placing the slice of `var` on `(y, x)` may ask about an array
@@ -3003,28 +3034,21 @@ impl<'s> PlacementNotes<'s> {
         if self.undecodable.is_empty() {
             return false;
         }
-        let leaf = |name: &str| {
-            name.rsplit_once('/')
-                .map_or(name, |(_, leaf)| leaf)
-                .to_owned()
-        };
-        let mut own: Vec<String> = [y, x]
+        let mut own: Vec<&str> = [y, x]
             .iter()
             .filter_map(|&d| var.dims.get(d))
             .map(|d| leaf(&d.name))
-            .chain(["XLAT".to_owned(), "XLONG".to_owned()])
+            .chain(["XLAT", "XLONG"])
             .collect();
-        if let Some(named) = self
+        let named = self
             .source
             .array(&var.name)
             .and_then(|a| attribute(&a.attributes, "coordinates"))
-            .and_then(AttributeValue::text)
-        {
+            .and_then(AttributeValue::text);
+        if let Some(named) = named {
             own.extend(named.split_whitespace().map(leaf));
         }
-        self.undecodable
-            .iter()
-            .any(|name| own.iter().any(|o| *o == leaf(name)))
+        own.iter().any(|o| self.undecodable_leaves.contains(o))
     }
 
     /// [`VariableInfo::placed_by_name`] and [`VariableInfo::not_placed`] for
@@ -3033,19 +3057,20 @@ impl<'s> PlacementNotes<'s> {
         // A coordinate that does not read holds no values to name. The
         // listing runs outside any cancel flag, so this `.ok()` passes over a
         // refusal and never a cancel (#2337).
-        let Ok(past) = axes_past_any_degree(self.source, var, y, x, &|name, kind| {
-            Ok::<_, std::convert::Infallible>(
-                *self
-                    .ranges
-                    .borrow_mut()
-                    .entry(name.to_string())
-                    .or_insert_with(|| {
-                        fieldglass_core::cf::coordinate_plane(self.source, name)
-                            .ok()
-                            .and_then(|v| values_out_of_range(kind, &v))
-                    }),
-            )
-        });
+        let Ok(past) =
+            axes_past_any_degree(self.source, var, y, x, &|a| self.pair(a), &|name, kind| {
+                Ok::<_, std::convert::Infallible>(
+                    *self
+                        .ranges
+                        .borrow_mut()
+                        .entry(name.to_string())
+                        .or_insert_with(|| {
+                            fieldglass_core::cf::coordinate_plane(self.source, name)
+                                .ok()
+                                .and_then(|v| values_out_of_range(kind, &v))
+                        }),
+                )
+            });
         // The slice placed as a session places it, at most once: when one of
         // its own coordinates is named undecodable, so `skipped` gathers each
         // coordinate placement went without for that reason (#1855), and
@@ -3057,7 +3082,7 @@ impl<'s> PlacementNotes<'s> {
         let unplaced = || {
             *unplaced.get_or_init(|| {
                 let absent = |name: &str| {
-                    let hit = self.undecodable.iter().any(|u| u == name);
+                    let hit = self.undecodable.contains(name);
                     let mut seen = skipped.borrow_mut();
                     if hit && !seen.iter().any(|s| s == name) {
                         seen.push(name.to_owned());
@@ -3083,7 +3108,7 @@ impl<'s> PlacementNotes<'s> {
         } else {
             Vec::new()
         };
-        let (by_name, told) = placed_by_name(self.source, var, &refused);
+        let (by_name, told) = placed_by_name(self.source, var, &refused, &|a| self.pair(a));
         let not_placed: Vec<String> = refused
             .iter()
             .filter(|p| !told.contains(&p.name.as_str()))
@@ -3167,6 +3192,10 @@ impl PastAnyDegree {
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 type ValueRange = (f64, f64);
 
+/// The 2-D coordinate pair an array names, as [`curvilinear_pair`] answers.
+#[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
+pub(crate) type PairOf<'p> = dyn Fn(&str) -> Option<CurvilinearPair> + 'p;
+
 /// How [`axes_past_any_degree`] reads a coordinate's range: `None` for one
 /// it names nothing for, or the error that fails it.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
@@ -3195,6 +3224,9 @@ const LONGITUDE_TURNS: f64 = 720.0;
 /// here; a caller that says the values are why the slice is not placed
 /// places it to see.
 ///
+/// `pair` answers what [`curvilinear_pair`] does for an array of `source`,
+/// so a listing asking of every variable reads the tree once (#2495).
+///
 /// # Errors
 ///
 /// The first error `range` returns: a cancel, for a caller that reads the
@@ -3206,6 +3238,7 @@ pub(crate) fn axes_past_any_degree<E>(
     var: &RenderableArray,
     y: usize,
     x: usize,
+    pair: &PairOf<'_>,
     range: &RangeRead<'_, E>,
 ) -> Result<Vec<PastAnyDegree>, E> {
     let (Some(y_axis), Some(x_axis)) = (var.dims.get(y), var.dims.get(x)) else {
@@ -3244,9 +3277,7 @@ pub(crate) fn axes_past_any_degree<E>(
     }) {
         return Ok(Vec::new());
     }
-    if curvilinear_pair(source.group(), &var.name)
-        .is_some_and(|pair| pair.y_dim == y_axis.name && pair.x_dim == x_axis.name)
-    {
+    if pair(&var.name).is_some_and(|pair| pair.y_dim == y_axis.name && pair.x_dim == x_axis.name) {
         return Ok(Vec::new());
     }
     let mut past = Vec::new();
@@ -3283,6 +3314,7 @@ fn placed_by_name<'r>(
     source: &dyn ArraySource,
     var: &RenderableArray,
     refused: &[&'r PastAnyDegree],
+    pair: &PairOf<'_>,
 ) -> (Option<String>, Vec<&'r str>) {
     let mut notes: Vec<String> = Vec::new();
     let mut told = Vec::new();
@@ -3303,10 +3335,10 @@ fn placed_by_name<'r>(
         }
     }
     // The 2-D pair is resolved only when one of the arrays the variable's
-    // `coordinates` attribute names lost attributes: resolving builds a
-    // catalog of the group, which every listing would otherwise pay for.
+    // `coordinates` attribute names lost attributes: the first resolution
+    // reads the whole tree, which every listing would otherwise pay for.
     if coordinates_lost_attributes(source, &var.name)
-        && let Some(pair) = curvilinear_pair(source.group(), &var.name)
+        && let Some(pair) = pair(&var.name)
     {
         for name in [&pair.lat, &pair.lon] {
             if let Some((note, _)) = placed_by_name_note(source, name, None) {

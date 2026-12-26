@@ -426,8 +426,9 @@ impl ByteSource for Declared {
 
 /// A classic header claiming one attribute far past `MAX_HEADER_BYTES`, over a
 /// source that declares itself large enough to hold it, is refused before the
-/// attribute is read (#950): as a listing too large, which says the file is
-/// fine, and with no read anywhere near the size the header claimed.
+/// attribute is read (#950): as a listing too large, which says the file may
+/// be fine or damaged (#2472), and with no read anywhere near the size the
+/// header claimed.
 #[test]
 fn a_header_past_its_cap_is_refused_before_it_is_read() {
     let header = |value_len: u32| {
@@ -458,7 +459,7 @@ fn a_header_past_its_cap_is_refused_before_it_is_read() {
         Some(40),
         "the value follows the element count: {err}"
     );
-    let &FieldglassError::Array(ArrayError::ListingTooLarge {
+    let &FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
         limit: max_header_bytes,
         ..
     }) = err.kind()
@@ -466,7 +467,11 @@ fn a_header_past_its_cap_is_refused_before_it_is_read() {
         panic!("{err}");
     };
     assert_eq!(max_header_bytes, 16 << 20, "the classic header cap");
-    assert!(err.to_string().contains("The file itself is fine"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("The file may be fine, or it may be damaged."),
+        "{err}"
+    );
     let largest = asked(&source).iter().map(|r| r.len).max().unwrap_or(0);
     assert!(
         largest <= FIRST_WINDOW_BYTES as u64,
@@ -484,7 +489,7 @@ fn a_header_past_its_cap_is_refused_before_it_is_read() {
     assert!(
         matches!(
             err.kind(),
-            FieldglassError::Array(ArrayError::ListingTooLarge { .. })
+            FieldglassError::Array(ArrayError::ListingMayBeTooLarge { .. })
         ),
         "{err}"
     );
