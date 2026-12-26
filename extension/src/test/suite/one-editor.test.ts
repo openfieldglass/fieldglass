@@ -674,6 +674,37 @@ suite("One editor per file: the list beside the map (#1055)", function () {
     }
   });
 
+  // A virtual dataset was offered to draw, and drawing it ended in "render
+  // failed" (#2444). It is listed under its place with no Draw button, the
+  // plain reason for its code, and the read's refusal in its Details; the
+  // field beside it still draws.
+  test("a virtual dataset's row says Fieldglass doesn't read it, and the field beside it draws", async () => {
+    const p = await provider();
+    const bytes = fs.readFileSync(path.join(CRATES, "fieldglass-netcdf", "tests", "fixtures", "hdf5_virtual_dataset.h5"));
+    const opened = await openFile(p, "mosaic.h5", bytes);
+    try {
+      const first = await opened.panel.waitSent(drawnOrRefused, 0, "the first answer");
+      assert.strictEqual(first.type, "gridReady", `${first.error ?? ""}`);
+      const state = await opened.panel.drive([]);
+      const rows = state.inventory?.rows ?? [];
+      const mosaic = rows.find((r) => r.name === "mosaic");
+      assert.ok(mosaic, "mosaic is listed");
+      assert.strictEqual(mosaic.section, "variables", "in its place");
+      assert.strictEqual(mosaic.button, null, "no Draw button");
+      assert.strictEqual(
+        mosaic.reason,
+        "A virtual dataset, which HDF5 builds from other datasets and Fieldglass doesn't read.",
+      );
+      assert.strictEqual(mosaic.details[0]?.[0], "Reason");
+      assert.match(mosaic.details[0]?.[1] ?? "", /virtual dataset layout \(class 3\) is not read/);
+      for (const name of ["east", "field", "west"]) {
+        assert.ok(rows.find((r) => r.name === name)?.button, `${name} can be drawn`);
+      }
+    } finally {
+      await opened.close();
+    }
+  });
+
   test("a NetCDF file of one variable opens drawn", async () => {
     const p = await provider();
     const bytes = classicNetcdf(
