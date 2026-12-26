@@ -126,7 +126,8 @@ const MSG_BTREE_K: u16 = 0x0013;
 ///
 /// A probe is only valid against the file it was read from — it
 /// carries that file's offset sizes, a version-2 or -3 file's root and
-/// extension addresses, and the memo is keyed by that file's offsets.
+/// extension addresses, a version-0 or -1 file's B-tree K values, and the
+/// memo is keyed by that file's offsets.
 /// Pairing one with a different file is a misuse: the probe's own sizes and
 /// addresses are the first file's, so the walk of the second is usually an
 /// error. What is guarded is the memo: it binds to its source's
@@ -169,6 +170,13 @@ pub struct Hdf5Probe {
     /// superblock, which never does (#2331, #2494). See
     /// [`Hdf5Probe::superblock_extension`].
     extension_address: u64,
+    /// The B-tree K values a version-0 or -1 superblock states, taken from
+    /// the block the probe read, so the group K values the walkers use are
+    /// the ones [`check_group_k`] checked, and none costs a request of its own
+    /// (#2540). `None` for a version-2 or -3 superblock, which states them in
+    /// its extension, and for a probe built by hand, whose K values
+    /// [`read_btree_k`] reads from the source.
+    superblock_k: Option<BtreeK>,
     /// Per-file traversal memo. Not part of the probe's identity.
     cache: cache::Hdf5Cache,
 }
@@ -215,6 +223,7 @@ impl Hdf5Probe {
             base_address: 0,
             root_address: u64::MAX,
             extension_address: u64::MAX,
+            superblock_k: None,
             cache: cache::Hdf5Cache::default(),
         }
     }
@@ -285,6 +294,7 @@ impl Clone for Hdf5Probe {
             base_address: self.base_address,
             root_address: self.root_address,
             extension_address: self.extension_address,
+            superblock_k: self.superblock_k,
             ..Self::new(self.superblock_version, self.offset_size, self.length_size)
         }
     }
@@ -298,6 +308,7 @@ impl PartialEq for Hdf5Probe {
             && self.base_address == other.base_address
             && self.root_address == other.root_address
             && self.extension_address == other.extension_address
+            && self.superblock_k == other.superblock_k
     }
 }
 
@@ -312,6 +323,7 @@ impl std::fmt::Debug for Hdf5Probe {
             .field("base_address", &self.base_address)
             .field("root_address", &self.root_address)
             .field("extension_address", &self.extension_address)
+            .field("superblock_k", &self.superblock_k)
             .finish()
     }
 }
@@ -607,6 +619,8 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
         let o = usize::from(offset_size);
         probe.extension_address = object_header::read_uint_le(&block, 12 + o, o)?;
         probe.root_address = object_header::read_uint_le(&block, 12 + 3 * o, o)?;
+    } else {
+        probe.superblock_k = superblock_k(&block, version);
     }
     Ok(probe)
 }
@@ -635,6 +649,29 @@ fn check_group_k(block: &[u8], off: u64) -> Result<(), FieldglassError> {
         }
     }
     Ok(())
+}
+
+/// The B-tree K values of the version-0 or -1 superblock in `block`, read from
+/// its signature: after the signature (8), four version bytes and a reserved
+/// byte (8 to 12), the two sizes and a reserved byte (13 to 15), Group Leaf
+/// Node K at 16 and Group Internal Node K at 18, then the consistency flags
+/// (20 to 23) and, in version 1, Indexed Storage Internal Node K at 24
+/// (II.A). Version 0 states no chunk K, so it takes the default.
+///
+/// `None` when `block` is too short to hold them, which only a file that
+/// ends inside its superblock is: [`read_btree_k`] then reads the source and
+/// refuses it as truncated.
+fn superblock_k(block: &[u8], version: u8) -> Option<BtreeK> {
+    let fields = block.get(16..if version == 1 { 26 } else { 20 })?;
+    Some(BtreeK {
+        group_leaf: u16_at(fields, 0),
+        group_internal: u16_at(fields, 2),
+        chunk_internal: if version == 1 {
+            u16_at(fields, 8)
+        } else {
+            BtreeK::default().chunk_internal
+        },
+    })
 }
 
 /// Whether `size` is a size of offsets or lengths this reader reads: 2, 4 or
@@ -885,22 +922,19 @@ fn read_btree_k<S: ByteSource + ?Sized>(
     probe: &Hdf5Probe,
 ) -> Result<BtreeK, FieldglassError> {
     let k = match probe.superblock_version {
-        // After the signature (8), four version bytes, the two sizes and a
-        // reserved byte: Group Leaf Node K, Group Internal Node K, the
-        // consistency flags (4), and in version 1 Indexed Storage Internal
-        // Node K.
-        0 | 1 => {
-            let fields = source::read_at(source, 16, 10)?;
-            BtreeK {
-                group_leaf: u16_at(&fields, 0),
-                group_internal: u16_at(&fields, 2),
-                chunk_internal: if probe.superblock_version == 1 {
-                    u16_at(&fields, 8)
-                } else {
-                    BtreeK::default().chunk_internal
-                },
+        // Taken from the block the probe read and checked, so a source
+        // rewritten since serves the walkers no other K (#2540). A probe built
+        // by hand, or one whose block ended first, reads them from the source.
+        0 | 1 => match probe.superblock_k {
+            Some(k) => k,
+            None => {
+                let version = probe.superblock_version;
+                let block = source::read_at(source, 0, if version == 1 { 26 } else { 20 })?;
+                superblock_k(&block, version).ok_or_else(|| {
+                    FieldglassError::Parse("HDF5 superblock truncated before its B-tree K".into())
+                })?
             }
-        }
+        },
         2 | 3 => {
             let Some(extension) = probe.superblock_extension() else {
                 return Ok(BtreeK::default());
@@ -915,9 +949,10 @@ fn read_btree_k<S: ByteSource + ?Sized>(
     };
     // A zero K is not refused here. A zero group K in a version-0 or -1
     // superblock was refused by the probe ([`check_group_k`]), as libhdf5
-    // refuses it. A zero chunk K or a zero in the K message caps its nodes at
-    // no entries, so the walker that uses it refuses any node it finds, and a
-    // file that never needs it still opens, as libhdf5 opens it.
+    // refuses it, in the block these K values come from. A zero chunk K or a
+    // zero in the K message caps its nodes at no entries, so the walker that
+    // uses it refuses any node it finds, and a file that never needs it still
+    // opens, as libhdf5 opens it.
     Ok(k)
 }
 
@@ -1212,6 +1247,8 @@ mod tests {
         use crate::hdf5::group::{list_group_children, list_root_children};
         use crate::hdf5::{BtreeK, btree_k};
         use crate::{NetcdfBacking, NetcdfReader};
+        use fieldglass_core::bytes::ByteRange;
+        use fieldglass_core::testing::Recording;
         use serde_json::Value;
 
         const SB1: &[u8] = include_bytes!("../tests/fixtures/hdf5_btree_k_sb1.h5");
@@ -1386,6 +1423,89 @@ mod tests {
             let reader = NetcdfReader::from_bytes(bytes.clone()).unwrap();
             let meta = reader.hdf5_metadata().expect("lists with a zero chunk K");
             assert!(meta.variables.iter().any(|v| v.name == "v"));
+        }
+
+        /// A version-0 or -1 superblock's K values come from the probe's read
+        /// of the superblock, so the walkers cost no request for them (#2540).
+        /// Before, they were read again, at bytes 16 to 26.
+        #[test]
+        fn the_k_values_cost_no_request_of_their_own() {
+            let source = Recording::new(SB1);
+            let reader = NetcdfReader::from_source(&source).expect("opens");
+            let meta = reader.hdf5_metadata().expect("lists");
+            let v = meta.variables.iter().find(|v| v.name == "v").expect("v");
+            reader
+                .decode_variable_raw(v.decode_index)
+                .expect("v decodes");
+            // Reads that take any of the K values without the signature
+            // before them: a read of the K fields on their own.
+            let k_reads = |reads: Vec<ByteRange>| {
+                reads
+                    .into_iter()
+                    .filter(|r| r.start > 0 && r.start < 26 && r.start + r.len > 16)
+                    .count()
+            };
+            assert!(
+                source.reads().iter().any(|r| r.start == 0 && r.len >= 26),
+                "the probe reads the superblock's head: {:?}",
+                source.reads()
+            );
+            assert_eq!(k_reads(source.reads()), 0, "{:?}", source.reads());
+
+            // A cold probe, whose memo has not seen them, reads nothing but
+            // the check that the superblock is at 0.
+            let NetcdfBacking::Hdf5(probe) = reader.backing() else {
+                unreachable!()
+            };
+            let cold = probe.clone();
+            source.clear();
+            assert_eq!(triple(btree_k(&source, &cold).unwrap()), STATED);
+            assert!(
+                source.reads().iter().all(|r| r.start + r.len <= 8),
+                "{:?}",
+                source.reads()
+            );
+        }
+
+        /// The K values are the probe's own, so two files that differ only in
+        /// them have probes that differ, in equality and in `Debug`.
+        #[test]
+        fn the_k_values_are_part_of_the_probe() {
+            let probe_of = |bytes: &[u8]| match NetcdfReader::from_bytes(bytes.to_vec())
+                .expect("opens")
+                .backing()
+            {
+                NetcdfBacking::Hdf5(probe) => probe.clone(),
+                _ => unreachable!(),
+            };
+            let (stated, other) = (probe_of(SB1), probe_of(&with_k(CHUNK_K_AT, 63)));
+            assert_eq!(probe_of(SB1), stated);
+            assert_ne!(other, stated);
+            assert_ne!(format!("{other:?}"), format!("{stated:?}"));
+        }
+
+        /// A probe built by hand holds no K values, so they are read from the
+        /// source it is given, and a source that ends before them is refused.
+        #[test]
+        fn a_hand_built_probe_reads_the_k_values_from_the_source() {
+            let probe = crate::hdf5::Hdf5Probe::new(1, 8, 8);
+            assert_eq!(triple(btree_k(SB1, &probe).unwrap()), STATED);
+            let mut short = SB1[..24].to_vec();
+            assert!(
+                btree_k(&short[..], &probe).is_err(),
+                "ends before the chunk K"
+            );
+            short.truncate(20);
+            let v0 = crate::hdf5::Hdf5Probe::new(0, 8, 8);
+            assert_eq!(
+                triple(btree_k(&short[..], &v0).unwrap()),
+                (
+                    STATED.0,
+                    STATED.1,
+                    crate::hdf5::BtreeK::default().chunk_internal
+                ),
+                "version 0 states no chunk K"
+            );
         }
 
         #[test]

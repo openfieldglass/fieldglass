@@ -4,8 +4,8 @@
 
 The reader does not read HDF5's virtual dataset layout (layout class 3),
 whose values are mapped from other datasets. A dataset stored that way is
-left out with the ``virtual_dataset`` code. This file holds one beside the
-datasets it maps from:
+listed, and marked unreadable with the ``virtual_dataset`` code (#2444).
+This file holds one beside the datasets it maps from:
 
   * ``y`` and ``x`` — dimension scales, ``float32`` [4] and [6].
   * ``west`` and ``east`` — ``float32`` [4, 3] each, contiguous, with no
@@ -13,7 +13,7 @@ datasets it maps from:
   * ``field`` — ``float32`` [4, 6] on ``y`` and ``x``, contiguous. It reads.
   * ``mosaic`` — ``float32`` [4, 6] on ``y`` and ``x``, a virtual dataset
     whose west half maps ``west`` and east half ``east``, both in this file
-    (source file ``.``). Left out as ``virtual_dataset``.
+    (source file ``.``). Marked unreadable as ``virtual_dataset``.
 
 Every write is fixed, and ``track_times`` is off, so the build is
 reproducible byte for byte.

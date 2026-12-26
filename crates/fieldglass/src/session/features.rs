@@ -1084,13 +1084,7 @@ fn skip(
 ) -> Result<SkippedReports, Error> {
     // A failure of the source is the host's to see, not a message's
     // refusal.
-    if matches!(
-        e.kind(),
-        fieldglass_core::FieldglassError::Io(_)
-            | fieldglass_core::FieldglassError::ShortRead { .. }
-            | fieldglass_core::FieldglassError::NotFetched { .. }
-            | fieldglass_core::FieldglassError::Canceled
-    ) {
+    if e.is_source_failure() {
         return Err(e.into());
     }
     let listed = reader.messages().get(index);

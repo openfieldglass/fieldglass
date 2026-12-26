@@ -2180,7 +2180,7 @@
       "type": "object"
     },
     "LeftOutCause": {
-      "description": "Why an array is not one a map can be drawn from, as a code (#1129):\n`{\"code\": \"unsupported_dtype\", \"dtype\": \"<f2\"}` on the wire.\n\nThe first five, `unreadable_document` and `rectilinear_chunks` are\nwhy a container left an array out; `text`, `unsupported_dtype`,\n`too_few_dimensions`, `coordinate` and `grid_coordinate` are why a\nreadable array is no map; `unsupported_codec`, `imagery`, and\n`unsupported_dtype`, `unsupported`, `unreadable_metadata` or\n`unreadable_document`, are why a listed array cannot be read in this\nbuild. A host should keep a\nfallback wording, since a later release may add a code.",
+      "description": "Why an array is not one a map can be drawn from, as a code (#1129):\n`{\"code\": \"unsupported_dtype\", \"dtype\": \"<f2\"}` on the wire.\n\nThe first five, `unreadable_document` and `rectilinear_chunks` are\nwhy a container left an array out; `text`, `unsupported_dtype`,\n`too_few_dimensions`, `coordinate` and `grid_coordinate` are why a\nreadable array is no map; `unsupported_codec`, `imagery`,\n`virtual_dataset`, `external_storage`, and `unsupported_dtype`,\n`unsupported`,\n`unreadable_metadata` or `unreadable_document`, are why a listed array\ncannot be read in this build. A host should keep a\nfallback wording, since a later release may add a code.",
       "oneOf": [
         {
           "description": "An element type this build does not decode: a compound or\nvariable-length HDF5 type, a 16-bit float, a complex number.",
@@ -2391,6 +2391,32 @@
           "properties": {
             "code": {
               "const": "rectilinear_chunks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An HDF5 virtual dataset, whose values the HDF5 library maps from\nother datasets, in the same file or in others, and which this\nbuild does not read (#2444). Given in\n[`VariableInfo::unreadable`] and [`crate::Session::undecodable`].",
+          "properties": {
+            "code": {
+              "const": "virtual_dataset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An HDF5 dataset whose values are stored in separate files: the\nHDF5 library reads them from those files when they are present,\nand this build does not (#2444). Given in\n[`VariableInfo::unreadable`] and [`crate::Session::undecodable`].",
+          "properties": {
+            "code": {
+              "const": "external_storage",
               "type": "string"
             }
           },
@@ -6274,7 +6300,7 @@
       "properties": {
         "cause": {
           "$ref": "#/$defs/LeftOutCause",
-          "description": "Why, as a code a host words for itself. This is what to branch\non, where `reason` is for showing. One of `unsupported_codec`,\n`imagery`, `unsupported_dtype`, `unsupported` or\n`unreadable_metadata` today; a host keeps a fallback wording for a code it does not\nknow."
+          "description": "Why, as a code a host words for itself. This is what to branch\non, where `reason` is for showing. One of `unsupported_codec`,\n`imagery`, `virtual_dataset`, `external_storage`,\n`unsupported_dtype`, `unsupported` or `unreadable_metadata` today; a host keeps a fallback wording for a code it does not\nknow."
         },
         "reason": {
           "description": "The error a read of the variable returns, for showing. The\nreader's prose; it may be reworded.",
@@ -6666,7 +6692,7 @@
           ]
         },
         "level": {
-          "description": "u's level and v's, when the two are at different levels. For GRIB,\nthe level type and value (both surfaces of a GRIB2 layer),\ncompared as the message codes them: one height stated with two\nscale factors is one level, and a surface that names a place, such\nas the ground, is one level whatever value it states. A level\nwhose type states its unit reads as the value and that unit, such\nas `850 hPa`, `10 m above ground`, `0–0.1 m below ground`, `320 K\nisentropic` and `2 PVU` (#2427), or with the value in a sentence,\nsuch as `Lowest level where cloud cover exceeds 50%`. That is\nevery GRIB1 type that Code Table 3 gives a unit, and every GRIB2\ntype that Code Table 4.5 gives one but 172 (#2475). Any other\nlevel reads as [`MessageInfo::display_level`] and\n[`MessageInfo::display_level_type`] word it. A pressure reads in\nhectopascals. When two levels of different types read alike,\nsuch as a GRIB1 isobaric level at 500 hPa and an isobaric\nsurface at 50000 Pa, each names its level type after it:\n`500 hPa, isobaric level` and `500 hPa, isobaric surface`. When\nthe two types share a name too, as NCEP's isobaric level in\npascals (type 126) shares the one in hectopascals (100), each\nalso gives its type's code: `500 hPa, isobaric level (type 100)`.\n`None` when either\nmessage states no level to compare: a GRIB2 first surface or a\nGRIB1 level type coded missing, or a value coded missing on a\nGRIB2 first surface, or a GRIB1 level, that takes one. A GRIB2 second surface whose value is coded\nmissing leaves the layer's bottom unknown, not the level: the\nfirst surfaces and the second's type are still compared, its value\nis not, and the label leaves it out unless the two first surfaces\nread alike, when it names its type (#2500). For NetCDF and Zarr, a\nvertical coordinate each variable is held at whatever the slice:\na CF scalar coordinate (§5.7) or a vertical axis of length 1,\nwith its units.",
+          "description": "u's level and v's, when the two are at different levels. For GRIB,\nthe level type and value (both surfaces of a GRIB2 layer),\ncompared as the message codes them: one height stated with two\nscale factors is one level, and a surface that names a place, such\nas the ground, is one level whatever value it states. A level\nwhose type states its unit reads as the value and that unit, such\nas `850 hPa`, `10 m above ground`, `0–0.1 m below ground`, `320 K\nisentropic` and `2 PVU` (#2427), or with the value in a sentence,\nsuch as `Lowest level where cloud cover exceeds 50%`. That is\nevery GRIB1 type that Code Table 3 gives a unit, and every GRIB2\ntype that Code Table 4.5 gives one but 172 (#2475). Any other\nlevel reads as [`MessageInfo::display_level`] and\n[`MessageInfo::display_level_type`] word it. A pressure reads in\nhectopascals. When two levels of different types read alike,\nsuch as a GRIB1 isobaric level at 500 hPa and an isobaric\nsurface at 50000 Pa, each names its level type after it:\n`500 hPa, isobaric level` and `500 hPa, isobaric surface`. When\nthe two types share a name too, as NCEP's isobaric level in\npascals (type 126) shares the one in hectopascals (100), each\nalso gives its type's code: `500 hPa, isobaric level (type 100)`.\n`None` when either\nmessage states no level to compare: a GRIB2 first surface or a\nGRIB1 level type coded missing, or a value coded missing on a\nGRIB2 first surface, or a GRIB1 level, that takes one, where a\nGRIB1 layer's value is coded missing when both its bounds are. A\nGRIB2 second surface whose value is coded\nmissing leaves the layer's bottom unknown, not the level: the\nfirst surfaces and the second's type are still compared, its value\nis not, and the label leaves it out unless the two first surfaces\nread alike, when it names its type (#2500). A GRIB1 layer with one\nbound coded missing still compares its level type and its other\nbound, and its label names the missing bound: `500 hPa top, bottom\nmissing` (#2514). For NetCDF and Zarr, a\nvertical coordinate each variable is held at whatever the slice:\na CF scalar coordinate (§5.7) or a vertical axis of length 1,\nwith its units.",
           "items": {
             "type": "string"
           },

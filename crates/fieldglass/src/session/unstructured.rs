@@ -31,12 +31,12 @@
 //! that places one of them. An attach that completes a grid builds the index
 //! to check it, and keeps it as the placement (#2207).
 
-use fieldglass_core::error::counted;
+use fieldglass_core::error::{counted, unless_source_failed};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use fieldglass_core::bytes::ByteSource;
+use fieldglass_core::bytes::{ByteSource, read_exact};
 use fieldglass_core::{Format as CoreFormat, GridGeometry, Scan, SpatialIndex, UnstructuredGrid};
 use fieldglass_grib2::UnstructuredAxis;
 use fieldglass_grib2::{GridDefinitionSection, GridTemplate};
@@ -387,17 +387,32 @@ struct Encoding {
 }
 
 impl Encoding {
-    /// Message `j`'s, or `None` when its bytes can't be read.
-    fn of(reader: &fieldglass_grib2::Grib2Reader<Bytes>, j: usize) -> Option<Self> {
-        use fieldglass_core::ByteSource as _;
+    /// Message `j`'s, or `None` when its bytes can't be read for a reason
+    /// that is the file's.
+    ///
+    /// # Errors
+    ///
+    /// A failure of the source reading them (#2522), which is no copy that
+    /// can't be compared: the host's to retry.
+    fn of(reader: &fieldglass_grib2::Grib2Reader<Bytes>, j: usize) -> Result<Option<Self>, Error> {
         let msg = &reader.messages()[j];
         let bitmap = if owns_bitmap(msg) {
-            Some(reader.source().read(msg.bms_range()).ok()?.into_owned())
+            let Some(bitmap) = unless_source_failed(read_exact(reader.source(), msg.bms_range()))?
+            else {
+                return Ok(None);
+            };
+            Some(bitmap.into_owned())
         } else {
             None
         };
-        let data = reader.source().read(msg.ds_range()).ok()?.into_owned();
-        Some(Self { j, bitmap, data })
+        let Some(data) = unless_source_failed(read_exact(reader.source(), msg.ds_range()))? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            j,
+            bitmap,
+            data: data.into_owned(),
+        }))
     }
 
     /// Whether message `k`, a copy of the same half of the same grid,
@@ -405,26 +420,33 @@ impl Encoding {
     /// same §5, as parsed, the same bitmap, the one this copy reuses or
     /// bytes equal to its own, and the same §7. The grid key the two share,
     /// point count included, is what the decode reads of §3.101. Only the
-    /// copy's own bytes are read.
-    fn same_as(&self, reader: &fieldglass_grib2::Grib2Reader<Bytes>, k: usize) -> bool {
-        use fieldglass_core::ByteSource as _;
+    /// copy's own bytes are read, and one that can't be read for a reason
+    /// that is the file's is not the same.
+    ///
+    /// # Errors
+    ///
+    /// A failure of the source reading them (#2522).
+    fn same_as(
+        &self,
+        reader: &fieldglass_grib2::Grib2Reader<Bytes>,
+        k: usize,
+    ) -> Result<bool, Error> {
         let (a, b) = (&reader.messages()[self.j], &reader.messages()[k]);
         if a.drs() != b.drs() || a.ds_range().len != b.ds_range().len {
-            return false;
+            return Ok(false);
         }
         let bitmap = a.bms_range() == b.bms_range()
             || (owns_bitmap(b)
-                && self.bitmap.as_deref().is_some_and(|first| {
-                    reader
-                        .source()
-                        .read(b.bms_range())
-                        .is_ok_and(|own| *own == *first)
-                }));
-        bitmap
-            && reader
-                .source()
-                .read(b.ds_range())
-                .is_ok_and(|own| *own == *self.data)
+                && match self.bitmap.as_deref() {
+                    Some(first) => {
+                        unless_source_failed(read_exact(reader.source(), b.bms_range()))?
+                            .is_some_and(|own| *own == *first)
+                    }
+                    None => false,
+                });
+        Ok(bitmap
+            && unless_source_failed(read_exact(reader.source(), b.ds_range()))?
+                .is_some_and(|own| *own == *self.data))
     }
 }
 
@@ -759,10 +781,9 @@ fn present_points(
     msg: &fieldglass_grib2::Grib2Message,
     points: u32,
 ) -> Result<u64, Error> {
-    use fieldglass_core::ByteSource as _;
     // §6's header is five bytes, then the indicator; a bitmap follows it.
     const INDICATOR: usize = 5;
-    let bms = reader.source().read(msg.bms_range())?;
+    let bms = read_exact(reader.source(), msg.bms_range())?;
     if bms.get(INDICATOR) != Some(&0) {
         // 255 is no bitmap, so every point is present; 254 is resolved to
         // the bitmap it means when the file is read, so it reads 0 here.
@@ -793,26 +814,44 @@ fn present_points(
 /// decoding, in its words, so asking first spares two decodes of a crafted
 /// pair (a 1-bit pair over 16 Mi points cost 545 MB). `None` when the
 /// widths do not settle it, or when reading a bitmap one of them reuses
-/// would pass `budget`; the decode then decides.
+/// would pass `budget`, or when a bitmap does not read for a reason that is
+/// the file's; the decode then decides.
+///
+/// # Errors
+///
+/// A failure of the source reading a bitmap (#2522), which leaves nothing
+/// for the decode to decide.
 fn crowded_before_decoding(
     reader: &fieldglass_grib2::Grib2Reader<Bytes>,
     j_lat: usize,
     j_lon: usize,
     grid: &UnstructuredGrid,
     budget: &Budget<'_>,
-) -> Option<String> {
+) -> Result<Option<String>, Error> {
     let lat = &reader.messages()[j_lat];
     let lon = &reader.messages()[j_lon];
     let places = |bits: u8| 1u64.checked_shl(u32::from(bits)).unwrap_or(u64::MAX);
-    let (a, b) = (
-        places(packed_bits(&lat.drs().template)?),
-        places(packed_bits(&lon.drs().template)?),
-    );
-    budget.charge(lat, UnstructuredAxis::Latitude, grid).ok()?;
-    budget.charge(lon, UnstructuredAxis::Longitude, grid).ok()?;
-    let both = both_present(reader, lat, lon, grid.points()).ok()?;
-    (both > 1 && a.saturating_mul(b) < both)
-        .then(|| crowded_reason(&message_pair(grid), grid, both, a, b))
+    let (Some(a), Some(b)) = (
+        packed_bits(&lat.drs().template),
+        packed_bits(&lon.drs().template),
+    ) else {
+        return Ok(None);
+    };
+    let (a, b) = (places(a), places(b));
+    if budget
+        .charge(lat, UnstructuredAxis::Latitude, grid)
+        .is_err()
+        || budget
+            .charge(lon, UnstructuredAxis::Longitude, grid)
+            .is_err()
+    {
+        return Ok(None);
+    }
+    let Some(both) = passed_over(both_present(reader, lat, lon, grid.points()))? else {
+        return Ok(None);
+    };
+    Ok((both > 1 && a.saturating_mul(b) < both)
+        .then(|| crowded_reason(&message_pair(grid), grid, both, a, b)))
 }
 
 /// How many of `points` the bitmaps of both `a` and `b` mark present: a
@@ -823,11 +862,10 @@ fn both_present(
     b: &fieldglass_grib2::Grib2Message,
     points: u32,
 ) -> Result<u64, Error> {
-    use fieldglass_core::ByteSource as _;
     // §6's header is five bytes, then the indicator; a bitmap follows it.
     const INDICATOR: usize = 5;
-    let a = reader.source().read(a.bms_range())?;
-    let b = reader.source().read(b.bms_range())?;
+    let a = read_exact(reader.source(), a.bms_range())?;
+    let b = read_exact(reader.source(), b.bms_range())?;
     // The bitmap after the indicator, or `None` when every point is present.
     fn bitmap(bms: &[u8]) -> Option<&[u8]> {
         (bms.get(INDICATOR) == Some(&0)).then(|| &bms[INDICATOR + 1..])
@@ -1265,7 +1303,11 @@ impl Session {
     /// and when reading the coordinates would pass the limit above on
     /// points read that their messages' own bytes do not pay for.
     /// [`Error::Canceled`] under a set cancel flag, and then nothing is
-    /// kept (#2324).
+    /// kept (#2324). A failure of the source this session is open over,
+    /// reading the coordinates in its own file that these are compared
+    /// with, is that failure, and then nothing is kept either (#2522):
+    /// [`Error::ShortRead`], [`Error::NotFetched`], or [`Error::Decode`]
+    /// for an I/O error.
     pub fn attach_grid(&mut self, bytes: Vec<u8>) -> Result<GridAttachment, Error> {
         self.attach_grid_source(bytes)
     }
@@ -1523,7 +1565,7 @@ impl Session {
             if let Some((j_lon, _, _)) = firsts
                 .iter()
                 .find(|(_, a, g)| *a == UnstructuredAxis::Longitude && g == grid)
-                && let Some(reason) = crowded_before_decoding(theirs, *j_lat, *j_lon, grid, budget)
+                && let Some(reason) = crowded_before_decoding(theirs, *j_lat, *j_lon, grid, budget)?
             {
                 return Err(Error::decode(reason));
             }
@@ -1545,11 +1587,16 @@ impl Session {
             let Some(&(j_first, k)) = first_of.get(&half_of(&axis, &grid)) else {
                 continue;
             };
-            let encoded_alike = encodings
-                .entry(half_of(&axis, &grid))
-                .or_insert_with(|| Encoding::of(theirs, j_first))
-                .as_ref()
-                .is_some_and(|first| first.same_as(theirs, j));
+            let first = match encodings.entry(half_of(&axis, &grid)) {
+                std::collections::hash_map::Entry::Occupied(held) => held.into_mut(),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(Encoding::of(theirs, j_first)?)
+                }
+            };
+            let encoded_alike = match first {
+                Some(first) => first.same_as(theirs, j)?,
+                None => false,
+            };
             if encoded_alike {
                 continue;
             }
@@ -1766,7 +1813,8 @@ impl Session {
     /// has one, and otherwise over the first pair that places it of the
     /// halves at hand, the first copy of each in `mine`, the session's own
     /// file, then those attached, then `staged`. What it reads of `mine` is
-    /// charged to `budget`. An error only for a cancel (#2324).
+    /// charged to `budget`. An error only for a failure of the source, as
+    /// [`in_file_first`] says (#2324, #2522).
     fn agreement_cap_for(
         &self,
         mine: Option<&fieldglass_grib2::Grib2Reader<Bytes>>,
@@ -1813,10 +1861,11 @@ impl Session {
     /// is asked about, or by the attach that completes it, and kept
     /// (ADR-0019 D5). `None` for any other template.
     ///
-    /// A build canceled partway (#2324) is an error, `canceled`, and keeps
-    /// nothing: the grid is built again by the next call that asks about
-    /// it, and what the canceled build charged to the session's budget for
-    /// its own file is given back. Until then a build on another thread can
+    /// A build canceled partway (#2324) is an error, `canceled`, and so is
+    /// one whose source failed (#2522): `short_read`, `not_fetched`, or
+    /// `decode` for an I/O error. Either keeps nothing: the grid is built
+    /// again by the next call that asks about it, and what the failed build
+    /// charged to the session's budget for its own file is given back. Until then a build on another thread can
     /// find those points spent.
     pub(super) fn unstructured_placement(
         &self,
@@ -1869,8 +1918,10 @@ impl Session {
     /// a file whose grids reuse one bitmap places the first grids asked
     /// about and leaves the rest unresolved.
     ///
-    /// An error only for a cancel: a decode canceled partway is no half
-    /// that does not decode, and is passed up rather than over (#2324).
+    /// An error only for a failure of the source: a decode canceled partway
+    /// (#2324), or one whose read came back short, named keys the source was
+    /// never given, or failed (#2522), is no half that does not decode, and
+    /// is passed up rather than over.
     fn place_unstructured(
         &self,
         reader: &fieldglass_grib2::Grib2Reader<Bytes>,
@@ -1885,7 +1936,7 @@ impl Session {
                 in_file_messages(reader, grid, UnstructuredAxis::Latitude).next(),
                 in_file_messages(reader, grid, UnstructuredAxis::Longitude).next(),
             )
-            && crowded_before_decoding(reader, j_lat, j_lon, grid, budget).is_some()
+            && crowded_before_decoding(reader, j_lat, j_lon, grid, budget)?.is_some()
         {
             return Ok(None);
         }
@@ -1945,8 +1996,9 @@ fn placement_over(grid: &UnstructuredGrid, index: SpatialIndex) -> Georef {
 /// ([`Encoding`]) agrees without being decoded. What is read is charged to
 /// `budget`, and a half that would pass it is not used.
 ///
-/// A cancel in a decode, or in measuring `cap`, is an error rather than a
-/// half that is not used (#2324).
+/// A failure of the source in a decode, or in measuring `cap`, is an error
+/// rather than a half that is not used: a cancel (#2324), and a short read,
+/// keys the source was never given or an I/O error (#2522).
 fn in_file_half(
     reader: &fieldglass_grib2::Grib2Reader<Bytes>,
     grid: &UnstructuredGrid,
@@ -1964,10 +2016,11 @@ fn in_file_half(
     let mut measured = None;
     let mut encoding = None;
     for j in copies {
-        if encoding
-            .get_or_insert_with(|| Encoding::of(reader, j_first))
-            .as_ref()
-            .is_some_and(|e| e.same_as(reader, j))
+        if encoding.is_none() {
+            encoding = Some(Encoding::of(reader, j_first)?);
+        }
+        if let Some(Some(e)) = &encoding
+            && e.same_as(reader, j)?
         {
             continue;
         }
@@ -1993,7 +2046,8 @@ fn in_file_half(
 /// `grid` that decodes to positions, whatever the others say: what the
 /// grid's spacing is measured from before its copies are compared
 /// ([`agreement_cap`]). What is read is charged to `budget`. An error only
-/// for a cancel (#2324).
+/// for a failure of the source: a cancel (#2324), a short read, keys the
+/// source was never given, or an I/O error (#2522).
 fn in_file_first(
     reader: &fieldglass_grib2::Grib2Reader<Bytes>,
     grid: &UnstructuredGrid,

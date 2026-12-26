@@ -316,6 +316,39 @@ suite("GeoTIFF in the editor (#1980)", function () {
     }
   });
 
+  // Samples with no one type, or a complex one, have a type too long for a
+  // row (#2537): the row says which it is, and gives the type as the reader
+  // spells it apart. GDAL 3.12.2 reads the complex file as CInt16 and cannot
+  // open the mixed image (see the fixtures' NOTICE.md).
+  test("an image of mixed sample types is listed with a short reason, and its type in Details (#2537)", async () => {
+    // A Byte image, which is drawn, and then the mixed one.
+    const opened = await openTiff(path.join("hand", "mixed_sample_types.tif"), "mixed.tif");
+    try {
+      await opened.panel.waitSent(isType("gridReady"), 0, "the readable image's map");
+      const state = await opened.panel.drive([]);
+      const row = state.inventory!.rows.find((r) => r.name === "image_1");
+      assert.ok(row, `the image is listed: ${JSON.stringify(state.inventory!.rows)}`);
+      assert.strictEqual(row.reason, "Holds mixed sample types, which Fieldglass doesn't read.");
+      assert.deepStrictEqual(
+        row.details.filter(([k]) => k === "Type"),
+        [["Type", "mixed samples: 8-bit unsigned integer, 16-bit signed integer"]],
+        `the type in full, in its Details: ${JSON.stringify(row.details)}`,
+      );
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("a complex image is listed with a short reason, and its type under it (#2537)", async () => {
+    // The file's only image, so the editor keeps the contents page.
+    const html = await filePage(path.join("hand", "complex_samples.tif"), "complex.tif");
+    assert.ok(html.includes('<span class="reason-text">Holds complex values, which Fieldglass doesn&#39;t read.</span>'), html);
+    assert.ok(
+      html.includes('<div class="contents-reason">Type: 32-bit complex signed integer (two 16-bit parts)</div>'),
+      "the type in full",
+    );
+  });
+
   test("an image this build can't read shows the unreadable mark, naming the codec (#2050)", async () => {
     // masks/mask_g4.tif: an image whose internal mask is CCITT Group 4, which
     // this build does not decode, though GDAL reads it.

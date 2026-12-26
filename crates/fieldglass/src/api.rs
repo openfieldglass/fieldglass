@@ -185,10 +185,11 @@ api_type! {
     /// The first five, `unreadable_document` and `rectilinear_chunks` are
     /// why a container left an array out; `text`, `unsupported_dtype`,
     /// `too_few_dimensions`, `coordinate` and `grid_coordinate` are why a
-    /// readable array is no map; `unsupported_codec`, `imagery`, and
-    /// `unsupported_dtype`, `unsupported`, `unreadable_metadata` or
-    /// `unreadable_document`, are why a listed array cannot be read in this
-    /// build. A host should keep a
+    /// readable array is no map; `unsupported_codec`, `imagery`,
+    /// `virtual_dataset`, `external_storage`, and `unsupported_dtype`,
+    /// `unsupported`,
+    /// `unreadable_metadata` or `unreadable_document`, are why a listed array
+    /// cannot be read in this build. A host should keep a
     /// fallback wording, since a later release may add a code.
     #[derive(Eq)]
     #[serde(tag = "code", rename_all = "snake_case", rename_all_fields = "camelCase")]
@@ -284,6 +285,16 @@ api_type! {
         /// Stored in a Zarr `rectilinear` chunk grid, whose chunks differ in
         /// size along a dimension, which this build does not read.
         RectilinearChunks,
+        /// An HDF5 virtual dataset, whose values the HDF5 library maps from
+        /// other datasets, in the same file or in others, and which this
+        /// build does not read (#2444). Given in
+        /// [`VariableInfo::unreadable`] and [`crate::Session::undecodable`].
+        VirtualDataset,
+        /// An HDF5 dataset whose values are stored in separate files: the
+        /// HDF5 library reads them from those files when they are present,
+        /// and this build does not (#2444). Given in
+        /// [`VariableInfo::unreadable`] and [`crate::Session::undecodable`].
+        ExternalStorage,
     }
 
     /// Which half of a 2-D latitude and longitude pair a
@@ -312,8 +323,8 @@ api_type! {
         pub reason: String,
         /// Why, as a code a host words for itself. This is what to branch
         /// on, where `reason` is for showing. One of `unsupported_codec`,
-        /// `imagery`, `unsupported_dtype`, `unsupported` or
-        /// `unreadable_metadata` today; a host keeps a fallback wording for a code it does not
+        /// `imagery`, `virtual_dataset`, `external_storage`,
+        /// `unsupported_dtype`, `unsupported` or `unreadable_metadata` today; a host keeps a fallback wording for a code it does not
         /// know.
         pub cause: LeftOutCause,
         /// As [`LeftOutArray::tracking_issue`]: the issue that tracks
@@ -857,11 +868,16 @@ api_type! {
         /// `None` when either
         /// message states no level to compare: a GRIB2 first surface or a
         /// GRIB1 level type coded missing, or a value coded missing on a
-        /// GRIB2 first surface, or a GRIB1 level, that takes one. A GRIB2 second surface whose value is coded
+        /// GRIB2 first surface, or a GRIB1 level, that takes one, where a
+        /// GRIB1 layer's value is coded missing when both its bounds are. A
+        /// GRIB2 second surface whose value is coded
         /// missing leaves the layer's bottom unknown, not the level: the
         /// first surfaces and the second's type are still compared, its value
         /// is not, and the label leaves it out unless the two first surfaces
-        /// read alike, when it names its type (#2500). For NetCDF and Zarr, a
+        /// read alike, when it names its type (#2500). A GRIB1 layer with one
+        /// bound coded missing still compares its level type and its other
+        /// bound, and its label names the missing bound: `500 hPa top, bottom
+        /// missing` (#2514). For NetCDF and Zarr, a
         /// vertical coordinate each variable is held at whatever the slice:
         /// a CF scalar coordinate (§5.7) or a vertical axis of length 1,
         /// with its units.
