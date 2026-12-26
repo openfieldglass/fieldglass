@@ -483,3 +483,55 @@ fn a_failed_read_of_a_zarr_coordinate_is_the_sources_error() {
         "only {failed} failed gets reached a coordinate"
     );
 }
+
+/// Attaching a grid's CLAT and CLON to a session whose own file holds the
+/// same halves reads the file's copies to compare them with. A failed read
+/// of the session's own source there is that failure, not a half the file
+/// does not have.
+#[cfg(feature = "grib2")]
+#[test]
+fn a_failed_read_of_the_files_own_coordinates_fails_an_attach() {
+    let own = include_bytes!("fixtures/icon_synthetic_two_members.grib2").to_vec();
+    let attached = include_bytes!("fixtures/icon_synthetic_clat_clon.grib2").to_vec();
+    let clean = Session::open(own.clone())
+        .expect("opens")
+        .attach_grid(attached.clone())
+        .map(|a| format!("{a:?}"))
+        .expect("attaches");
+    let mut failed = 0;
+    for how in Failure::ALL {
+        for k in 0.. {
+            let source = Arc::new(FailsOne::new(own.clone(), usize::MAX, how));
+            let mut session = Session::open_source(Arc::clone(&source)).expect("opens");
+            let before = source.reads();
+            source.arm(k);
+            let got = session
+                .attach_grid(attached.clone())
+                .map(|a| format!("{a:?}"));
+            if source.reads() - before <= k {
+                assert_eq!(got.as_ref().ok(), Some(&clean), "{how:?} read {k}");
+                break;
+            }
+            match got {
+                Ok(seen) => panic!(
+                    "{how:?} read {k} failed and it attached{}",
+                    if seen == clean {
+                        " the same"
+                    } else {
+                        " something else"
+                    }
+                ),
+                Err(err) => {
+                    assert!(
+                        is(how, &err),
+                        "{how:?} read {k}: {}: {}",
+                        err.code(),
+                        err.message()
+                    );
+                    failed += 1;
+                }
+            }
+        }
+    }
+    assert!(failed >= 4, "only {failed} failed reads reached the attach");
+}

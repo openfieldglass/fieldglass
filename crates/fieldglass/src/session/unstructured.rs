@@ -1303,7 +1303,11 @@ impl Session {
     /// and when reading the coordinates would pass the limit above on
     /// points read that their messages' own bytes do not pay for.
     /// [`Error::Canceled`] under a set cancel flag, and then nothing is
-    /// kept (#2324).
+    /// kept (#2324). A failure of the source this session is open over,
+    /// reading the coordinates in its own file that these are compared
+    /// with, is that failure, and then nothing is kept either (#2522):
+    /// [`Error::ShortRead`], [`Error::NotFetched`], or [`Error::Decode`]
+    /// for an I/O error.
     pub fn attach_grid(&mut self, bytes: Vec<u8>) -> Result<GridAttachment, Error> {
         self.attach_grid_source(bytes)
     }

@@ -2560,7 +2560,8 @@ judges is that the editor offers every record.
   `crates/fieldglass/tests/coordinate_failed_read_keeps_its_kind.rs` fails
   every read of placing two ICON files' §3.101 grids from their own CLAT and
   CLON, of reading every axis of a classic and a NetCDF-4 file, and of a
-  Zarr store's axes and window refusal, and opens a Zarr store whose
+  Zarr store's axes and window refusal, and of attaching a grid to a
+  session whose own file holds its coordinates, and opens a Zarr store whose
   coordinate chunk was never fetched.
 
 - **#2493, an HDF5 attribute read failing as not fetched or canceled.** No
