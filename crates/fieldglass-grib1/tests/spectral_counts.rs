@@ -44,7 +44,12 @@ fn data_past_the_truncation_is_read_by_it_and_said() {
                     T63 (4160 values), which were not read. The coefficients were read by \
                     the truncation.";
         assert_eq!(got.counts_disagree.as_deref(), Some(note));
-        assert_eq!(r.spectral_counts_disagree(0).as_deref(), Some(note));
+        assert_eq!(
+            r.try_spectral_counts_disagree(0)
+                .expect("a buffer read")
+                .as_deref(),
+            Some(note)
+        );
     }
 }
 
@@ -60,7 +65,10 @@ fn a_data_section_too_short_for_the_truncation_is_refused() {
             .expect_err("a section too short for T63 is refused");
         assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err:?}");
         assert!(err.to_string().contains("T=63"), "{err}");
-        assert_eq!(r.spectral_counts_disagree(0), None);
+        assert_eq!(
+            r.try_spectral_counts_disagree(0).expect("a buffer read"),
+            None
+        );
     }
 }
 
@@ -74,7 +82,10 @@ fn the_committed_fixtures_agree_with_themselves() {
         &include_bytes!("fixtures/spectral_simple_t383.grib1")[..],
     ] {
         let r = reader(bytes);
-        assert_eq!(r.spectral_counts_disagree(0), None);
+        assert_eq!(
+            r.try_spectral_counts_disagree(0).expect("a buffer read"),
+            None
+        );
         assert_eq!(r.decode_spectral_message(0).unwrap().counts_disagree, None);
     }
 }
@@ -82,8 +93,14 @@ fn the_committed_fixtures_agree_with_themselves() {
 #[test]
 fn a_message_that_is_not_spectral_has_no_spectral_counts() {
     let r = reader(include_bytes!("fixtures/j_consecutive_latlon.grib1"));
-    assert_eq!(r.spectral_counts_disagree(0), None);
-    assert_eq!(r.spectral_counts_disagree(99), None);
+    assert_eq!(
+        r.try_spectral_counts_disagree(0).expect("a buffer read"),
+        None
+    );
+    assert_eq!(
+        r.try_spectral_counts_disagree(99).expect("a buffer read"),
+        None
+    );
 }
 
 /// Offset of the BDS in a single-message GRIB1 buffer.
@@ -128,7 +145,10 @@ fn a_sub_truncation_that_is_not_triangular_or_exceeds_j_is_refused() {
         let r = reader(&bytes);
         let err = r.decode_spectral_message(0).expect_err("refused");
         assert!(err.to_string().contains(says), "{err}");
-        assert_eq!(r.spectral_counts_disagree(0), None);
+        assert_eq!(
+            r.try_spectral_counts_disagree(0).expect("a buffer read"),
+            None
+        );
     }
 }
 
@@ -199,11 +219,23 @@ fn a_packed_run_ending_inside_an_octet_is_counted_to_that_octet() {
         assert_eq!(end % 2, 1, "{bits} bits end on an odd octet");
         let exact = reader(&repacked(original, bits, end + 1));
         assert!(exact.decode_spectral_message(0).is_ok(), "{bits} bits");
-        assert_eq!(exact.spectral_counts_disagree(0), None, "{bits} bits");
+        assert_eq!(
+            exact
+                .try_spectral_counts_disagree(0)
+                .expect("a buffer read"),
+            None,
+            "{bits} bits"
+        );
 
         let short = reader(&repacked(original, bits, end - 1));
         assert!(short.decode_spectral_message(0).is_err(), "{bits} bits");
-        assert_eq!(short.spectral_counts_disagree(0), None, "{bits} bits");
+        assert_eq!(
+            short
+                .try_spectral_counts_disagree(0)
+                .expect("a buffer read"),
+            None,
+            "{bits} bits"
+        );
     }
 }
 
@@ -217,7 +249,10 @@ fn a_width_the_decode_refuses_reports_no_counts() {
     ] {
         let r = reader(&repacked(original, 33, end + end % 2 + 8));
         assert!(r.decode_spectral_message(0).is_err());
-        assert_eq!(r.spectral_counts_disagree(0), None);
+        assert_eq!(
+            r.try_spectral_counts_disagree(0).expect("a buffer read"),
+            None
+        );
     }
 }
 
@@ -242,14 +277,23 @@ fn a_wide_width_that_packs_no_value_still_reports_counts() {
     };
     let narrow = at_truncation(20, 16);
     let note = narrow
-        .spectral_counts_disagree(0)
+        .try_spectral_counts_disagree(0)
+        .expect("a buffer read")
         .expect("T63's section is longer than T20 reads");
     let wide = at_truncation(20, 40);
     let decoded = wide.decode_spectral_message(0).expect("KS = J decodes");
     assert_eq!(decoded.counts_disagree.as_deref(), Some(note.as_str()));
-    assert_eq!(wide.spectral_counts_disagree(0), Some(note));
+    assert_eq!(
+        wide.try_spectral_counts_disagree(0).expect("a buffer read"),
+        Some(note)
+    );
     // One degree more packs values, and the width is refused again.
     let packed = at_truncation(21, 40);
     assert!(packed.decode_spectral_message(0).is_err());
-    assert_eq!(packed.spectral_counts_disagree(0), None);
+    assert_eq!(
+        packed
+            .try_spectral_counts_disagree(0)
+            .expect("a buffer read"),
+        None
+    );
 }

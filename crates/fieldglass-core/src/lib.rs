@@ -260,7 +260,7 @@ pub use detect::{
 };
 pub use error::{
     FINDINGS_PER_RULE, FieldglassError, FieldglassErrorLocation, Finding, ReaderAction, Reference,
-    Rule, Severity, bare_text, capped, listed, printable_bytes, quoted,
+    Rule, Severity, bare_text, capped, listed, printable_bytes, quoted, unless_source_failed,
 };
 pub use global_grid::{GlobalGrid, SynthesizedField};
 #[cfg(feature = "render")]

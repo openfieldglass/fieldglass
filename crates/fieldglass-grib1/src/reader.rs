@@ -12,7 +12,7 @@ use crate::tables::LevelValue;
 use fieldglass_core::bytes::{
     ByteRange, ByteSource, FileCursor, find_forward, read_at, read_exact, read_head,
 };
-use fieldglass_core::error::counted;
+use fieldglass_core::error::{counted, unless_source_failed};
 use fieldglass_core::sht::SpectralTruncation;
 use fieldglass_core::{
     FieldglassError, FieldglassErrorLocation, GlobalGrid, StoredRuns, SynthesizedField,
@@ -337,7 +337,7 @@ impl<S: ByteSource> Grib1Reader<S> {
     /// bits per value, and the extended header a complex or spectral packing
     /// carries. It reads the whole section, and refuses one shorter than the
     /// length its header states, as a decode would, but decodes no values;
-    /// [`packing_label`](Self::packing_label) reads only the header's bytes.
+    /// [`try_packing_label`](Self::try_packing_label) reads only the header's bytes.
     ///
     /// # Errors
     ///
@@ -375,9 +375,30 @@ impl<S: ByteSource> Grib1Reader<S> {
     /// parse eleven bytes of it, which over a buffer is free and over a transport
     /// downloads the field to answer a metadata question — once per message in a
     /// listing (#709).
+    ///
+    /// # Errors
+    ///
+    /// A failure of the source reading the header
+    /// ([`FieldglassError::is_source_failure`]): it says nothing about the
+    /// header, so it is not answered as one that does not parse (#2512).
+    pub fn try_packing_label(
+        &self,
+        message_index: usize,
+    ) -> Result<Option<&'static str>, FieldglassError> {
+        Ok(unless_source_failed(self.bds_header_prefix(message_index))?
+            .map(|(_, header)| header.packing_type_label()))
+    }
+
+    /// [`try_packing_label`](Self::try_packing_label), with `None` for a
+    /// failure of the source as well, so a failed read is not told apart from
+    /// a header that does not parse.
+    #[deprecated(
+        since = "0.7.0",
+        note = "answers `None` for a failed read too; use `try_packing_label`"
+    )]
+    #[must_use]
     pub fn packing_label(&self, message_index: usize) -> Option<&'static str> {
-        let header = self.bds_header_prefix(message_index).ok()?;
-        Some(header.1.packing_type_label())
+        self.try_packing_label(message_index).ok().flatten()
     }
 
     /// One message's PDS octets past the 28 that FM 92 defines (octet 29 to the
@@ -566,27 +587,41 @@ impl<S: ByteSource> Grib1Reader<S> {
 
     /// Which decode method applies to one message — see [`Grib1MessageKind`].
     ///
-    /// Header-only, like [`Self::packing_label`]: it reads the GDS this reader
-    /// already parsed plus the 11-byte BDS header (and, for a matrix-packed
-    /// message, its sub-header), and never decodes values.
+    /// Header-only, like [`Self::try_packing_label`]: it reads the GDS this
+    /// reader already parsed plus the 11-byte BDS header (and, for a
+    /// matrix-packed message, its sub-header), and never decodes values.
     ///
     /// [`Grib1MessageKind::Grid`] says which method to call, not that it will
     /// succeed — a grid whose point count exceeds
     /// [`MAX_GRID_POINTS`], or whose packing is unimplemented, still reports
     /// `Grid` and fails at decode with a reason.
-    pub fn message_kind(&self, message_index: usize) -> Grib1MessageKind {
+    ///
+    /// # Errors
+    ///
+    /// A failure of the source reading the data section
+    /// ([`FieldglassError::is_source_failure`]): it says nothing about the
+    /// message, so it is not answered as
+    /// [`Unsupported`](Grib1MessageKind::Unsupported) (#2512). An index out
+    /// of range and a data section whose header does not parse are
+    /// `Unsupported`, as the variant says.
+    pub fn try_message_kind(
+        &self,
+        message_index: usize,
+    ) -> Result<Grib1MessageKind, FieldglassError> {
         let Some(msg) = self.messages.get(message_index) else {
-            return Grib1MessageKind::Unsupported;
+            return Ok(Grib1MessageKind::Unsupported);
         };
         // GDS-driven, matching `decode_inputs` and `decode_spectral_message`:
         // the grid type is what those two branch on, so routing has to agree
         // with them or it sends a caller to a method that rejects the message.
-        match msg.gds.as_ref() {
+        Ok(match msg.gds.as_ref() {
             None | Some(GridDescription::Unsupported { .. }) => Grib1MessageKind::Unsupported,
             Some(GridDescription::SphericalHarmonic(_)) => Grib1MessageKind::Spectral,
             Some(_) => {
-                let Ok((_, header)) = self.bds_header_prefix(message_index) else {
-                    return Grib1MessageKind::Unsupported;
+                let Some((_, header)) =
+                    unless_source_failed(self.bds_header_prefix(message_index))?
+                else {
+                    return Ok(Grib1MessageKind::Unsupported);
                 };
                 // The matrix sub-header sits past the prefix and its length
                 // depends on the coefficient lists, so the only way to ask
@@ -597,10 +632,11 @@ impl<S: ByteSource> Grib1Reader<S> {
                 // an ordinary file. Only the rare extra-flags message pays for
                 // the whole section (#709).
                 if !header.has_extra_flags {
-                    return Grib1MessageKind::Grid;
+                    return Ok(Grib1MessageKind::Grid);
                 }
-                let Ok(bds) = self.prefetch_then_read(&[msg.bds_range]) else {
-                    return Grib1MessageKind::Unsupported;
+                let Some(bds) = unless_source_failed(self.prefetch_then_read(&[msg.bds_range]))?
+                else {
+                    return Ok(Grib1MessageKind::Unsupported);
                 };
                 match parse_bds_header(&bds) {
                     Ok(header) if is_matrix_of_values(&bds, &header) => Grib1MessageKind::Matrix,
@@ -608,7 +644,21 @@ impl<S: ByteSource> Grib1Reader<S> {
                     Err(_) => Grib1MessageKind::Unsupported,
                 }
             }
-        }
+        })
+    }
+
+    /// [`try_message_kind`](Self::try_message_kind), with
+    /// [`Unsupported`](Grib1MessageKind::Unsupported) for a failure of the
+    /// source as well, so a failed read is not told apart from a message no
+    /// entry point decodes.
+    #[deprecated(
+        since = "0.7.0",
+        note = "answers `Unsupported` for a failed read too; use `try_message_kind`"
+    )]
+    #[must_use]
+    pub fn message_kind(&self, message_index: usize) -> Grib1MessageKind {
+        self.try_message_kind(message_index)
+            .unwrap_or(Grib1MessageKind::Unsupported)
     }
 
     /// Shared decode preamble for [`Self::decode_message_values`] and
@@ -1072,20 +1122,45 @@ impl<S: ByteSource> Grib1Reader<S> {
     /// [`SpectralCoefficients::counts_disagree`]. A section too short for the
     /// truncation is not named here (`None`): the decode refuses it.
     ///
-    /// Metadata only, like [`packing_label`](Self::packing_label): it reads the
-    /// first 18 bytes of the data section and never the packed data. `None`
-    /// also for a message that is not spherical-harmonic, an index out of
-    /// range, a data section whose header cannot be read, and a truncation or
-    /// packing the decode refuses. The reader's prose; it may be reworded.
+    /// Metadata only, like [`try_packing_label`](Self::try_packing_label): it
+    /// reads the first 18 bytes of the data section and never the packed
+    /// data. `None` also for a message that is not spherical-harmonic, an
+    /// index out of range, a data section whose header does not parse, and a
+    /// truncation or packing the decode refuses. The reader's prose; it may
+    /// be reworded.
+    ///
+    /// # Errors
+    ///
+    /// A failure of the source reading the header
+    /// ([`FieldglassError::is_source_failure`]): it is not answered as two
+    /// counts that agree (#2512).
+    pub fn try_spectral_counts_disagree(
+        &self,
+        message_index: usize,
+    ) -> Result<Option<String>, FieldglassError> {
+        let Some(GridDescription::SphericalHarmonic(sh)) = self
+            .messages
+            .get(message_index)
+            .and_then(|msg| msg.gds.as_ref())
+        else {
+            return Ok(None);
+        };
+        Ok(unless_source_failed(self.bds_header_prefix(message_index))?
+            .and_then(|(_, header)| spectral_counts_disagree(&header, sh.j, sh.k, sh.m)))
+    }
+
+    /// [`try_spectral_counts_disagree`](Self::try_spectral_counts_disagree),
+    /// with `None` for a failure of the source as well, so a failed read is
+    /// not told apart from counts that agree.
+    #[deprecated(
+        since = "0.7.0",
+        note = "answers `None` for a failed read too; use `try_spectral_counts_disagree`"
+    )]
     #[must_use]
     pub fn spectral_counts_disagree(&self, message_index: usize) -> Option<String> {
-        let Some(GridDescription::SphericalHarmonic(sh)) =
-            self.messages.get(message_index)?.gds.as_ref()
-        else {
-            return None;
-        };
-        let (_, header) = self.bds_header_prefix(message_index).ok()?;
-        spectral_counts_disagree(&header, sh.j, sh.k, sh.m)
+        self.try_spectral_counts_disagree(message_index)
+            .ok()
+            .flatten()
     }
 
     /// The field's exact value at one point: the full spherical-harmonic sum
