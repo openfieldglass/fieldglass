@@ -2528,6 +2528,13 @@ judges is that the editor offers every record.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2514, a vector pair's levels compared when a GRIB1 layer has one bound
+  coded missing.** No sample in this plan has such a layer.
+  `a_grib1_layer_with_one_bound_coded_missing_compares_the_other`
+  (`crates/fieldglass/tests/vector_mismatch.rs`) rewrites a committed GRIB1
+  message's level in memory for types 101, 108, 120 and 141, and checks the
+  note and the message panel's level.
+
 - **#2500, a vector pair's levels compared when a second surface's value is
   coded missing.** No sample in this plan has a second surface with a type and
   a missing value. `a_second_surface_coded_missing_leaves_the_first_compared`
