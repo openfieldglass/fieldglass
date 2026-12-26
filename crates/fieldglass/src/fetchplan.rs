@@ -346,6 +346,14 @@ impl ParameterResolver for TableResolver {
 ///   with. A level the grammar kept as [`Surface::Named`] was not understood
 ///   and is not compared; a level it did understand and the message is not on
 ///   is refused, including a message on a surface this check does not model.
+///   A GRIB2 layer between two surfaces of one type whose second value is
+///   coded missing (its scale factor or scaled value all ones) has an unknown
+///   bottom (#2539): its first surface is compared, so a line naming the
+///   single level there (`500 mb`, or `pl 500` as eccodes reads it) or a
+///   layer from there to any bottom (`500-850 mb`) holds. wgrib2 writes that
+///   bottom as its undefined value, `500-9.999e+18 mb`, which the grammar
+///   keeps named. A soil layer is numbered by its bottom, so one with an
+///   unknown bottom matches no line that states a level number.
 ///   A wgrib2 line's level is not compared with a template 4.44 message,
 ///   because wgrib2 reads the surface of 4.44's four-octet form from the
 ///   wrong octets.
@@ -2294,8 +2302,15 @@ const PRINTED_PRECISION: f64 = 5e-6 + f32::EPSILON as f64;
 /// Whether `have`, the message's level, is the level `want` names.
 ///
 /// [`LevelSpec::matches`] is the query rule and would accept a layer for a
-/// single level; here a stated single level must be a single level.
-fn same_level(want: &LevelSpec, have: &LevelSpec) -> bool {
+/// single level; here a stated single level must be a single level. A
+/// layer whose bottom is unknown ([`MessageLevel::bottom_unknown`]) is
+/// compared on its surface and first value alone: an unknown bottom refutes
+/// neither a single level nor a layer to any bottom.
+fn same_level(want: &LevelSpec, have: &MessageLevel) -> bool {
+    let MessageLevel {
+        level: have,
+        bottom_unknown,
+    } = have;
     if want.surface != have.surface {
         return false;
     }
@@ -2309,7 +2324,7 @@ fn same_level(want: &LevelSpec, have: &LevelSpec) -> bool {
         (Some(w), Some(h)) => w == h || (w - h).abs() <= PRINTED_PRECISION * w.abs().max(h.abs()),
         _ => false,
     };
-    close(want.value, have.value) && close(want.value2, have.value2)
+    close(want.value, have.value) && (*bottom_unknown || close(want.value2, have.value2))
 }
 
 /// Whether the message sits on a surface an ECMWF `.index` gives a `levtype`
@@ -2424,9 +2439,28 @@ fn scaled(value: Option<i64>, scale: Option<i8>, shift: i32) -> Option<f64> {
     ))
 }
 
-/// The message's level, as a [`LevelSpec`] in the units a sidecar writes.
-/// `None` when the message has no surface, or one this check does not model.
-fn message_level(fingerprint: &MessageFingerprint) -> Option<LevelSpec> {
+/// A message's level as [`same_level`] compares it.
+struct MessageLevel {
+    /// The level, in the units a sidecar writes.
+    level: LevelSpec,
+    /// Whether the level is a GRIB2 layer between two surfaces of one type
+    /// whose second value is coded missing (#2539). `level.value2` is then
+    /// `None`, and is not the layer's bottom.
+    bottom_unknown: bool,
+}
+
+/// The message's level, in the units a sidecar writes. `None` when the
+/// message has no surface, or one this check does not model.
+///
+/// A GRIB2 second surface of the first's type, on a surface that takes a
+/// value, whose scale factor or scaled value is coded missing leaves the
+/// layer's bottom unknown and not the level (#2539), as #2500 made it for a
+/// vector pair: FM 92 template 4.0 codes a missing value as all ones, and
+/// the first surface still says where the field is. eccodes 2.34.1 reads
+/// the `level` and MARS `levelist` of such an isobaric layer from its first
+/// surface. A soil layer is numbered by its bottom, so there the number is
+/// unknown.
+fn message_level(fingerprint: &MessageFingerprint) -> Option<MessageLevel> {
     match fingerprint {
         MessageFingerprint::Grib2 {
             first_surface: Some(first),
@@ -2448,8 +2482,12 @@ fn message_level(fingerprint: &MessageFingerprint) -> Option<LevelSpec> {
             {
                 let mut level = LevelSpec::named(surface);
                 level.value = read(second);
-                return Some(level);
+                return Some(MessageLevel {
+                    level,
+                    bottom_unknown: false,
+                });
             }
+            let mut bottom_unknown = false;
             let value2 = match second_surface {
                 None => None,
                 Some(second) if second.surface_type == 255 => None,
@@ -2466,19 +2504,31 @@ fn message_level(fingerprint: &MessageFingerprint) -> Option<LevelSpec> {
                 {
                     None
                 }
-                Some(second) if second.surface_type == first.surface_type => Some(read(second)?),
+                // `read` gives `None` here only for a scale factor or scaled
+                // value coded missing.
+                Some(second) if second.surface_type == first.surface_type => {
+                    let bottom = read(second);
+                    bottom_unknown = bottom.is_none();
+                    bottom
+                }
                 Some(_) => return None,
             };
             let mut level = LevelSpec::named(surface);
             level.value = read(first);
             level.value2 = value2;
-            Some(level)
+            Some(MessageLevel {
+                level,
+                bottom_unknown,
+            })
         }
         MessageFingerprint::Grib1 {
             level_type,
             level_octets: [a, b],
             ..
-        } => grib1_level(*level_type, *a, *b),
+        } => grib1_level(*level_type, *a, *b).map(|level| MessageLevel {
+            level,
+            bottom_unknown: false,
+        }),
         _ => None,
     }
 }
