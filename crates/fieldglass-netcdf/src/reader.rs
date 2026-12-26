@@ -150,7 +150,9 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// when it has no `_FillValue` or one that is no value of its type (0.5
     /// on an integer), its type's netCDF default fill (`NC_FILL_FLOAT` and
     /// the rest), as `ncdump` and netCDF4-python mask it. A one-byte type has
-    /// no default fill masked. A 64-bit integer variable is compared as
+    /// no default fill masked. The default fill is matched by value, so a
+    /// value that was written and equals it is masked as well, as
+    /// netCDF4-python reads it. A 64-bit integer variable is compared as
     /// integers, and every entry of its `missing_value` is masked (#2496).
     ///
     /// **These are the raw on-disk codes.** Masking the sentinels is the only
