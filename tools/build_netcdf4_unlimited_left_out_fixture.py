@@ -67,7 +67,15 @@ memory cap as every HDF5 fixture builder is:
     systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 \\
         python3 -I tools/build_netcdf4_unlimited_left_out_fixture.py
 
-It prints what netCDF-C reads of each file.
+`netcdf4_unlimited_left_out_nofill.nc` holds `t`, unlimited, with a
+coordinate `t(t)` of 4 records, `nofill(t, x)`, a `float` over `x` (2) of 4
+records written
+with `fill_value=False` (netCDF-C's `NC_NOFILL`), and a compound `cv(t)` of
+7. `t` is 7, and the records of `t` and `nofill` past their 4 are no data,
+which netCDF4-python masks.
+
+It prints what netCDF-C reads of each file, and netCDF4-python's values of
+`t` and `nofill`.
 """
 from __future__ import annotations
 
@@ -84,6 +92,7 @@ from h5py import h5d, h5p, h5s, h5t
 DIR = Path("crates/fieldglass-netcdf/tests/fixtures")
 PATH = DIR / "netcdf4_unlimited_left_out_variable.nc"
 UNREAD = DIR / "netcdf4_unlimited_left_out_unread_list.nc"
+NOFILL = DIR / "netcdf4_unlimited_left_out_nofill.nc"
 FILL = np.float32(-999)
 PAIR = np.dtype([("a", "f4"), ("b", "i4")])
 # Parts of types the file commits nothing equal to.
@@ -310,7 +319,40 @@ def main() -> int:
             alone = Path(tmp) / f"{case}.nc"
             unread_lists(alone, [case])
             report(alone)
+
+    with netCDF4.Dataset(NOFILL, "w", format="NETCDF4") as f:
+        f.createDimension("t", None)
+        f.createDimension("x", 2)
+        pair = f.createCompoundType(PAIR, "pair")
+        t = f.createVariable("t", "f8", ("t",))
+        t[0:4] = np.arange(4, dtype="f8")
+        nofill = f.createVariable("nofill", "f4", ("t", "x"), fill_value=False)
+        nofill[0:4] = np.arange(8, dtype="f4").reshape(4, 2) + 10
+        cv = f.createVariable("cv", pair, ("t",))
+        cv[0:7] = pairs(7)
+    untimed(NOFILL)
+    report(NOFILL)
+    report_values(NOFILL)
     return 0
+
+
+VALUES = """
+import sys, netCDF4
+with netCDF4.Dataset(sys.argv[1]) as f:
+    for name in ["t", "nofill"]:
+        print(f"  netCDF4-python {name}", f[name][:].tolist())
+"""
+
+
+def report_values(path: Path) -> None:
+    read = subprocess.run(
+        [sys.executable, "-I", "-W", "ignore", "-c", VALUES, str(path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    print(read.stdout, end="")
 
 
 # Each compound of `netcdf4_unlimited_left_out_unread_list.nc` whose list is

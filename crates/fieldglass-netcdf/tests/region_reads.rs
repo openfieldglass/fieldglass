@@ -470,6 +470,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/netcdf4_string_lists.nc"),
     ),
     (
+        "netcdf4_unlimited_left_out_nofill.nc",
+        include_bytes!("fixtures/netcdf4_unlimited_left_out_nofill.nc"),
+    ),
+    (
         "netcdf4_unlimited_left_out_unread_list.nc",
         include_bytes!("fixtures/netcdf4_unlimited_left_out_unread_list.nc"),
     ),

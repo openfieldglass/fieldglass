@@ -2879,7 +2879,7 @@ fill as it masks any value, by `_FillValue` and `missing_value`. Before
 #2433 it listed `time` as 2 and `rec` as 0, so records past them could not
 be read. The synthetic data is the project's own.
 
-## Variables left out for their type on an unlimited dimension (`netcdf4_unlimited_left_out_variable.nc`, `netcdf4_unlimited_left_out_unread_list.nc`)
+## Variables left out for their type on an unlimited dimension (`netcdf4_unlimited_left_out_variable.nc`, `netcdf4_unlimited_left_out_unread_list.nc`, `netcdf4_unlimited_left_out_nofill.nc`)
 
 Built for #2491 by `tools/build_netcdf4_unlimited_left_out_fixture.py` (run
 from the repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3, libhdf5
@@ -2976,6 +2976,15 @@ Fieldglass names a variable's dimensions by its list of dimension scales,
 which is how the NetCDF-4 format records them, and counts a variable only
 on axes as long as their dimensions, for a listed variable as for one left
 out.
+
+`netcdf4_unlimited_left_out_nofill.nc` holds `t`, unlimited, with a
+coordinate `t(t)` of 4 records, `nofill(t, x)` of 4 records over `x` (2)
+written with `fill_value=False` (netCDF-C's `NC_NOFILL`), and a compound
+`cv(t)` of 7, which only the left-out count makes `t` 7 long. netCDF-C
+reads `t` as 7, and netCDF4-python masks records 4 to 6 of both `t` and
+`nofill`: past a variable's extent there is no data, whatever its fill
+mode, so the default fill (9.97e36) is not shown (#2496). Fieldglass masks
+them too, so `t` has a hole and its axis is shown by index.
 
 Fieldglass follows these rules in
 `crates/fieldglass/tests/unlimited_left_out_variable.rs`. Before #2491 it

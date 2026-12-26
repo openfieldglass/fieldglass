@@ -210,3 +210,45 @@ fn a_left_out_variable_whose_list_does_not_read_is_not_counted() {
         (0..4).map(|v| Some(f64::from(v))).collect::<Vec<_>>()
     );
 }
+
+const NOFILL: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_left_out_nofill.nc");
+
+/// `netcdf4_unlimited_left_out_nofill.nc`: a coordinate `t(t)` of 4 records,
+/// `nofill(t, x)` of 4 written with `fill_value=False`, and a compound
+/// `cv(t)` of 7 that lengthens `t` to 7. The records of `t` and `nofill` past
+/// their 4 are no data whatever the fill mode, and netCDF4-python masks them:
+/// neither the axis nor the variable shows the default fill 9.97e36 there.
+#[test]
+fn records_past_a_variables_extent_are_masked_whatever_its_fill_mode() {
+    let session = Session::open(NOFILL.to_vec()).expect("the file opens");
+    assert_eq!(
+        dimensions(&session),
+        [("t".to_string(), 7), ("x".to_string(), 2)]
+    );
+    let nofill = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "nofill")
+        .expect("nofill listed");
+    let axis = session.axis_values(nofill.index, 0).expect("the axis");
+    assert_eq!(axis.dimension, "t");
+    assert_eq!(axis.length, 7);
+    // `t` has a hole past its 4 records, so the axis is its index, as
+    // `AxisValues::coordinates` promises, and no fill value is shown.
+    assert_eq!(axis.coordinates, None);
+    let source = arrays_of(NOFILL);
+    assert_eq!(
+        source.read_region("nofill", &[0..7, 0..2]).expect("reads"),
+        (10..18)
+            .map(|v| Some(f64::from(v)))
+            .chain([None; 6])
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        source
+            .read_region("t", std::slice::from_ref(&(0..7)))
+            .expect("reads"),
+        [Some(0.0), Some(1.0), Some(2.0), Some(3.0), None, None, None]
+    );
+}
