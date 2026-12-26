@@ -8,6 +8,9 @@ the canonical Unidata ``netCDF4`` library (which wraps ``libnetcdf``)
 produces: type, shape, fill value, present/missing counts, value statistics,
 and a handful of anchored samples in C (row-major / on-disk) order.
 
+A variable with no ``_FillValue`` counts its type's default fill as missing,
+except for a byte or ubyte (#2496), as ``ncdump`` does.
+
 These are the *value-decode targets* for NetCDF classic value decode (#108):
 once that lands, the decoder reads each variable from its ``begin`` offset and
 must reproduce these numbers. Like the eccodes snapshots, the oracles are
@@ -15,7 +18,8 @@ committed so the Rust test suite needs no netCDF4 at runtime.
 
 Run from the repo root (needs ``netCDF4``; see fixtures/NOTICE.md):
 
-    python3 tools/regenerate-netcdf-oracles.py
+    systemd-run --user --scope -q -p MemoryMax=4G -p MemorySwapMax=0 \\
+        python3 -I tools/regenerate-netcdf-oracles.py
 """
 from __future__ import annotations
 
@@ -57,6 +61,13 @@ def variable_oracle(v: "netCDF4.Variable") -> dict:
     fill = getattr(v, "_FillValue", None)
     if fill is not None:
         out["fill_value"] = float(fill) if np.issubdtype(flat.dtype, np.number) else None
+    elif flat.dtype.kind in "iuf" and flat.dtype.itemsize > 1:
+        # No `_FillValue`: the type's default fill is missing, as `ncdump`
+        # reads it, except in a one-byte type, all of whose values are valid
+        # (#2496; netCDF4-python's auto-mask also masks a byte's, which the
+        # netCDF conventions and `ncdump` do not).
+        fill = np.array(netCDF4.default_fillvals[flat.dtype.str[1:]], flat.dtype)
+        out["default_fill"] = float(fill)
 
     if flat.dtype.kind == "S":  # NC_CHAR: store the text, not numeric stats
         out["text"] = b"".join(flat.tolist()).decode("latin-1").rstrip("\x00")
