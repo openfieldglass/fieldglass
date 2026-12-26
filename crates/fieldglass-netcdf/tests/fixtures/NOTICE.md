@@ -2981,3 +2981,120 @@ Fieldglass follows these rules in
 `crates/fieldglass/tests/unlimited_left_out_variable.rs`. Before #2491 it
 listed every dimension of the first file as its field's length. The
 synthetic data is the project's own.
+
+## netCDF's default fill (`netcdf_default_fill_cdf5.nc`, `netcdf4_default_fill.nc`, `h5py_default_fill.h5`)
+
+Built for #2496 by `tools/build_netcdf_default_fill_fixture.py` (run from the
+repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3, libhdf5 1.14.6) and
+h5py 3.16.0, reproducible byte for byte. Every variable is on `x` (4 cells)
+and holds its type's default fill (`NC_FILL_*`) where the list below says.
+The data is written as stored, with auto mask-and-scale off.
+
+- `f`, `d` (cells 0 and 1), `s`, `i`, `us`, `ui`, `i64`, `u64` (cell 0): no
+  `_FillValue`. `s` holds -32768 in cell 2, one past the short fill.
+- `b`, `ub`: byte -127 and ubyte 255 in cell 0, no `_FillValue`.
+- `sp`: a short with `scale_factor` 0.5 and `add_offset` 10, stored
+  `-32767, 2, 4, 6`.
+- `fa`: `_FillValue` -999 in cell 0, and the default float fill in cell 1.
+- `i64n`: int64 `-9223372036854775808, -9223372036854775807,
+  -9223372036854775806, 5`, the last of the three being `NC_FILL_INT64`;
+  `u64n`: uint64 `18446744073709551615, 18446744073709551614,
+  18446744073709551613, 5`, the second being `NC_FILL_UINT64`; `i64f`:
+  `i64n`'s values with `_FillValue` -9223372036854775807. Widened to `f64`,
+  each variable's first three are one number. `i64m`: `i64n`'s values
+  with a two-valued `missing_value`, -9223372036854775807 and 5, and no
+  `_FillValue`; `u64f`: `u64n`'s values with `_FillValue`
+  18446744073709551615.
+- `mv`: `missing_value` -5 in cell 0, the default float fill in cell 1, no
+  `_FillValue`.
+- Classic CDF-5 only: `rw(t)` written for 4 records and `rv(t)` for 2, on an
+  unlimited `t`, so `rv`'s records 3 and 4 are the fill netCDF-C writes.
+- NetCDF-4 only: `uw`, chunked by 2 with its second chunk never written;
+  and `nf` (float), `nfs` (short) and `nfb` (byte), made with
+  `fill_value=False` (`NC_NOFILL`, which netCDF-C writes as
+  `H5D_FILL_TIME_NEVER` with no fill value defined), holding the default
+  fill (-127 for `nfb`) in cell 0. On an unlimited `t`, `gw(t)` written
+  for 4 records and `g/a(t)`, in a group `g`, for 2.
+- `h5py_default_fill.h5`, plain HDF5: `hf` (float32) and `hb` (int8) with
+  the default fill in cell 0 and no HDF5 fill value, and `hfill` (float32),
+  whose HDF5 fill value is 7, holding the default float fill in cell 0 and
+  7 in cell 1. Then four with a `_FillValue` attribute of another type
+  than the dataset, which netCDF-C refuses to write and h5py writes:
+  `fhalf` (int64, `_FillValue` float64 0.5, the int64 default fill in cell
+  2), `fneg` (uint64, `_FillValue` int64 -1, the uint64 default fill in
+  cell 1), `shalf` (int16, `_FillValue` float64 0.5, -32767 in cell 1) and
+  `fi32` (int64, `_FillValue` int32 -7 in cell 0, the int64 default fill in
+  cell 1), and the float32 `ftiny`, `fpoint` and `fexact` described below.
+
+`ncdump` (netCDF-C 4.9.2, Ubuntu's `netcdf-bin`) prints, `_` being a cell it
+reads as missing:
+
+```
+classic and NetCDF-4 alike:
+ f = _, _, 2, 3 ;           d = _, _, 2, 3 ;
+ s = _, 2, -32768, 3 ;      i = _, 1, 2, 3 ;
+ b = -127, 1, 2, 3 ;        ub = 255, 1, 2, 3 ;
+ us = _, 1, 2, 3 ;          ui = _, 1, 2, 3 ;
+ i64 = _, 1, 2, 3 ;         u64 = _, 1, 2, 3 ;
+ sp = _, 2, 4, 6 ;          fa = _, 9.96921e+36, 1, 2 ;
+ mv = -5, _, 1, 2 ;
+ i64n = -9223372036854775808, -9223372036854775807, _, 5 ;
+ u64n = 18446744073709551615, _, 18446744073709551613, 5 ;
+ i64f = -9223372036854775808, _, -9223372036854775806, 5 ;
+ i64m = -9223372036854775808, -9223372036854775807, _, 5 ;
+ u64f = _, 18446744073709551614, 18446744073709551613, 5 ;
+classic:   rw = 1, 2, 3, 4 ;  rv = 5, 6, _, _ ;
+NetCDF-4:  uw = 1, 2, _, _ ;  nf = _, 1, 2, 3 ;  nfs = _, 1, 2, 3 ;
+           nfb = -127, 1, 2, 3 ;  gw = 1, 2, 3, 4 ;  g/a = 5, 6, _, _ ;
+h5py:      hb = -127, 1, 2, 3 ;  hf = _, 1, 2, 3 ;  hfill = _, 7, 2, 3 ;
+           fhalf = 0, 1, _, 5 ;  fneg = 18446744073709551615, _, 3, 5 ;
+           shalf = 0, _, 2, 3 ;  fi32 = -7, _, 2, 5 ;
+```
+
+(`ncdump` does not mask `missing_value`, so `mv`'s -5 is printed.)
+netCDF4-python 1.7.4 with auto-mask on agrees on every cell but the bytes:
+it masks `mv`'s -5 too, unpacks `sp` to `--, 11, 12, 13`, and reads `b` and
+`ub`, in both files, as `--, 1, 2, 3`. It masks every entry of `i64m`'s
+`missing_value`, `-9223372036854775808, --, --, --`, and reads `fi32` as
+`--, -9223372036854775806, 2, 5`: the int32 -7 is an int64, so it uses it as
+the fill, where `ncdump` uses only a `_FillValue` of the variable's own type
+and masks the default. Fieldglass follows netCDF4-python there. Both tools
+mask only the one 64-bit value that is the fill, so Fieldglass compares a
+64-bit integer variable's elements with its sentinels as integers, not as
+`f64`, in the raw read and the physical one. Both use no `_FillValue` that
+is not a value of the variable's type (netCDF4-python warns that it "cannot
+be safely cast"), and mask the default fill instead (`fhalf`, `fneg`,
+`shalf`), and so does Fieldglass.
+
+The h5py file also holds three float32 datasets with a float64 `_FillValue`,
+each with the default float fill in cell 0: `ftiny` (1e-46, which is 0 once
+narrowed, with 0 in cell 1), `fpoint` (1.1, which narrows to another number,
+with the float32 1.1 in cell 1) and `fexact` (1.5, a float32, in cell 1).
+netCDF4-python 1.7.4 reads `ftiny` as `--, 0, 1, 2`, `fpoint` as
+`--, 1.100000023841858, 2, 3` and `fexact` as `9.969209968386869e+36, --, 2, 3`:
+the first two fills are not used and the default is masked; the third is
+used. Fieldglass reads all three the same way.
+
+**Known divergence: netCDF4-python masks a byte's default fill when
+filling is on.** It masks -127 in `b` and 255 in `ub`, and keeps -127 in
+`nfb` and `hb`, whose fill is off: its rule is to skip the default only for
+a one-byte type with no fill. `ncdump` never assumes a default fill for a
+byte or ubyte, and the netCDF attribute conventions say "If the data type
+is byte and _FillValue is not explicitly defined, then the valid range
+should include all possible values"
+(https://docs.unidata.ucar.edu/netcdf-c/current/attribute_conventions.html).
+Fieldglass follows the conventions and `ncdump`, and keeps every byte value
+(`crates/fieldglass/tests/default_fill_mask.rs`).
+
+**Filling off.** netCDF-C records `NC_NOFILL` in a NetCDF-4 file as a
+dataset with no fill value defined, and reads any such dataset, an h5py one
+included, as `no_fill`. Neither `ncdump` nor netCDF4-python lets that stop
+the default fill being masked in a type wider than a byte (`nf`, `nfs`,
+`hf`), and a classic file does not record the fill mode at all. So
+Fieldglass masks the default fill whatever the fill mode. An HDF5 fill value
+with no `_FillValue` attribute (`hfill`'s 7) is data in both tools, and in
+Fieldglass.
+
+Not covered, in Fieldglass or in either tool: the conventions' rule that a
+generic reader with no `valid_range` takes the fill as a bound (`s`'s
+-32768 is data in all three).

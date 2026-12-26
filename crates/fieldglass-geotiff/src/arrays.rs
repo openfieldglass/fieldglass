@@ -119,36 +119,104 @@ impl<S> std::fmt::Debug for GeoTiffArrays<S> {
 }
 
 /// One image, as an array.
+///
+/// What it keeps is bounded by the bytes of its IFD, not by the samples the
+/// IFD states (#2519): `SamplesPerPixel` is one short, so an IFD of 90 bytes
+/// can state 65,535 samples, and a file can chain thousands of such IFDs.
+/// So the bands are not listed one by one, and the bands share one rule
+/// unless `GDAL_METADATA` gives a band a scale or offset of its own.
 struct ImageArray {
     name: String,
     /// Its IFD, by index in [`Tiff::ifds`].
     ifd: usize,
-    /// The samples on the `band` axis, in order: every sample but alpha.
-    bands: Vec<u16>,
-    /// The alpha sample that masks the image, if it has one.
-    alpha: Option<u16>,
+    /// The samples of a pixel, alpha included.
+    samples: u16,
+    /// The alpha samples, ascending ([`alpha_samples`]). The bands are the
+    /// other samples, in order.
+    alphas: Vec<u16>,
     /// Its internal mask's IFD, by index in [`Tiff::ifds`].
     mask: Option<usize>,
-    /// Each band's mask-and-scale.
-    rules: Vec<CfUnpacking>,
-    /// Each band's scale and offset, as bits. The no-data value is the
-    /// IFD's, so two bands whose pairs are equal have the same rule, though
-    /// a NaN fill keeps the rules themselves from comparing equal.
-    pairs: Vec<(u64, u64)>,
+    /// The mask-and-scale of every band not in `own`: the image's fill,
+    /// scale 1 and offset 0.
+    shared: CfUnpacking,
+    /// The bands whose scale or offset differs from `shared`'s, ascending:
+    /// each band, its scale and offset as bits, and its rule. The no-data
+    /// value is the IFD's, so two bands whose pairs are equal have the same
+    /// rule, though a NaN fill keeps the rules themselves from comparing
+    /// equal. At most the bands `GDAL_METADATA` names.
+    own: Vec<(u64, (u64, u64), CfUnpacking)>,
 }
 
+/// The scale and offset, as bits, of a band `GDAL_METADATA` says nothing of.
+const SHARED_PAIR: (u64, u64) = (1.0_f64.to_bits(), 0.0_f64.to_bits());
+
 impl ImageArray {
+    /// How many bands the `band` axis has.
+    fn band_count(&self) -> u64 {
+        u64::from(self.samples) - self.alphas.len() as u64
+    }
+
+    /// The alpha sample that masks the image, if it has one: the first.
+    fn alpha(&self) -> Option<u16> {
+        self.alphas.first().copied()
+    }
+
+    /// The sample band `band` is, or `None` past the last band: `band` plus
+    /// the alpha samples below it. Alpha sample `i` of the ascending
+    /// `alphas` has `alphas[i] - i` bands below it, which never falls as
+    /// `i` grows, so they are counted by a binary search, not a walk: an
+    /// image can have thousands, and a read asks this of every band.
+    fn sample(&self, band: u64) -> Option<u16> {
+        if band >= self.band_count() {
+            return None;
+        }
+        let (mut low, mut high) = (0, self.alphas.len());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let below = self
+                .alphas
+                .get(mid)
+                .map_or(u64::MAX, |&alpha| u64::from(alpha) - mid as u64);
+            if below <= band {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        u16::try_from(band + low as u64).ok()
+    }
+
+    /// The bands of `own` in `bands`, a range of band numbers.
+    fn own_in(&self, bands: &Range<u64>) -> &[(u64, (u64, u64), CfUnpacking)] {
+        let start = self.own.partition_point(|(b, ..)| *b < bands.start);
+        let end = self.own.partition_point(|(b, ..)| *b < bands.end);
+        self.own.get(start..end).unwrap_or_default()
+    }
+
+    /// Band `band`'s rule: its own, or the shared one. A band past the last
+    /// has the shared one, though a read refuses such a band before it asks.
+    fn band_rule(&self, band: u64) -> &CfUnpacking {
+        match self.own_in(&(band..band + 1)) {
+            [(_, _, rule)] => rule,
+            _ => &self.shared,
+        }
+    }
+
     /// The one rule for bands `bands`, or `None` when they differ, when the
-    /// range is empty, or when it runs past the last band.
+    /// range is empty, or when it runs past the last band. Costs the bands
+    /// of `own` in the range, not the range.
     fn rule(&self, bands: Range<u64>) -> Option<&CfUnpacking> {
-        let start = usize::try_from(bands.start).ok()?;
-        let end = usize::try_from(bands.end).ok()?;
-        let all = self.pairs.get(start..end)?;
-        let &first = all.first()?;
-        all.iter()
-            .all(|&pair| pair == first)
-            .then(|| self.rules.get(start))
-            .flatten()
+        if bands.start >= bands.end || bands.end > self.band_count() {
+            return None;
+        }
+        let own = self.own_in(&bands);
+        // `own` holds only pairs other than the shared one, so a range with
+        // a band outside it has one rule only when it has no band in it.
+        if (own.len() as u64) < bands.end - bands.start {
+            return own.is_empty().then_some(&self.shared);
+        }
+        let (_, first, rule) = own.first()?;
+        own.iter().all(|(_, pair, _)| pair == first).then_some(rule)
     }
 }
 
@@ -188,12 +256,9 @@ impl<S> GeoTiffArrays<S> {
                 format!("image_{n}")
             };
             let alphas = alpha_samples(ifd);
-            // `alphas` ascends, so each sample is looked up, not searched
-            // for, among what may be thousands (#2507).
-            let bands: Vec<u16> = (0..ifd.samples_per_pixel())
-                .filter(|sample| alphas.binary_search(sample).is_err())
-                .collect();
-            let shape = [bands.len() as u64, ifd.height(), ifd.width()];
+            let samples = ifd.samples_per_pixel();
+            let band_count = u64::from(samples) - alphas.len() as u64;
+            let shape = [band_count, ifd.height(), ifd.width()];
             let first = *first_shape.get_or_insert(shape);
             let dims: Vec<String> = ["band", "y", "x"]
                 .iter()
@@ -217,38 +282,43 @@ impl<S> GeoTiffArrays<S> {
                 }
             }
             // The fill is the image's, so it is read once, not once a band
-            // (#2507).
+            // (#2507), and a rule is built only for a band whose scale or
+            // offset is its own (#2519).
             let fill = fill_attributes(ifd);
-            let rules: Vec<CfUnpacking> = bands
+            let mut image_array = ImageArray {
+                name,
+                ifd: image.ifd(),
+                samples,
+                alphas,
+                mask: image.mask(),
+                shared: CfUnpacking::from_attributes(&band_attributes(
+                    &fill,
+                    &crate::gdal_metadata::EMPTY,
+                )),
+                own: Vec::new(),
+            };
+            let described = described_bands(ifd, &image_array);
+            image_array.own = described
                 .iter()
-                .map(|&band| CfUnpacking::from_attributes(&band_attributes(ifd, &fill, band)))
-                .collect();
-            let pairs = bands
-                .iter()
-                .map(|&band| {
-                    let meta = ifd.band_metadata(band);
-                    (
+                .filter_map(|&(band, meta)| {
+                    let pair = (
                         meta.scale().unwrap_or(1.0).to_bits(),
                         meta.offset().unwrap_or(0.0).to_bits(),
-                    )
+                    );
+                    (pair != SHARED_PAIR).then(|| {
+                        let rule = CfUnpacking::from_attributes(&band_attributes(&fill, meta));
+                        (band, pair, rule)
+                    })
                 })
                 .collect();
             group.arrays.push(ArrayDescription {
-                name: name.clone(),
+                name: image_array.name.clone(),
                 element_type: element_type(ifd),
                 dimensions: dims,
-                attributes: array_attributes(ifd, &bands),
+                attributes: array_attributes(ifd, &described, band_count),
                 chunk_grid: chunk_grid(ifd, shape),
             });
-            images.push(ImageArray {
-                name,
-                ifd: image.ifd(),
-                bands,
-                alpha: alphas.first().copied(),
-                mask: image.mask(),
-                rules,
-                pairs,
-            });
+            images.push(image_array);
         }
         Self {
             source,
@@ -315,7 +385,7 @@ impl<S> GeoTiffArrays<S> {
     where
         S: ByteSource,
     {
-        if let Some(alpha) = image.alpha {
+        if let Some(alpha) = image.alpha() {
             let ifd = self
                 .tiff
                 .ifds()
@@ -344,11 +414,7 @@ impl<S> GeoTiffArrays<S> {
         let per_sample = mask.samples_per_pixel() > 1;
         let mut shared: Option<Vec<bool>> = None;
         for (band, chunk) in (bands.start..bands.end).zip(values.chunks_mut(per_band)) {
-            let sample = image
-                .bands
-                .get(usize::try_from(band).unwrap_or(usize::MAX))
-                .copied()
-                .map_or(band, u64::from);
+            let sample = image.sample(band).map_or(band, u64::from);
             let own;
             let valid = if per_sample {
                 own = crate::mask::valid_cells(mask, &self.source, sample, rows, columns)?;
@@ -400,10 +466,24 @@ fn fill_attributes(ifd: &Ifd) -> Vec<Attribute> {
     attributes
 }
 
+/// The bands `GDAL_METADATA` says something of, ascending, each with what it
+/// says: the samples its map names that are on the `band` axis, numbered as
+/// bands. As many as the map holds, not as many as the image has bands.
+fn described_bands<'a>(ifd: &'a Ifd, image: &ImageArray) -> Vec<(u64, &'a BandMetadata)> {
+    ifd.band_metadata
+        .range(..image.samples)
+        .filter(|&(sample, _)| image.alphas.binary_search(sample).is_err())
+        .map(|(&sample, meta)| {
+            // The alpha samples below this one are off the axis.
+            let below = image.alphas.partition_point(|&alpha| alpha < sample);
+            (u64::from(sample) - below as u64, meta)
+        })
+        .collect()
+}
+
 /// The CF attributes one band's values are unpacked by: the image's `fill`
-/// ([`fill_attributes`]), then the band's scale and offset.
-fn band_attributes(ifd: &Ifd, fill: &[Attribute], band: u16) -> Vec<Attribute> {
-    let meta = ifd.band_metadata(band);
+/// ([`fill_attributes`]), then the band's scale and offset from `meta`.
+fn band_attributes(fill: &[Attribute], meta: &BandMetadata) -> Vec<Attribute> {
     let mut attributes = fill.to_vec();
     attributes.push(Attribute::number(
         "scale_factor",
@@ -437,11 +517,22 @@ fn alpha_samples(ifd: &Ifd) -> Vec<u16> {
     }
 }
 
-/// The array's own attributes: what every band shares.
-fn array_attributes(ifd: &Ifd, bands: &[u16]) -> Vec<Attribute> {
+/// The array's own attributes: what every band shares. `described` are the
+/// bands `GDAL_METADATA` says something of ([`described_bands`]), of the
+/// `band_count` the image has; each other band says nothing, so stands in
+/// as one empty entry (the outcome of each check below depends on which
+/// values the bands hold, not on how many hold each or in what order).
+fn array_attributes(
+    ifd: &Ifd,
+    described: &[(u64, &BandMetadata)],
+    band_count: u64,
+) -> Vec<Attribute> {
     let mut attributes = Vec::new();
     attributes.extend(fill_attributes(ifd));
-    let bands: Vec<&BandMetadata> = bands.iter().map(|&b| ifd.band_metadata(b)).collect();
+    let mut bands: Vec<&BandMetadata> = described.iter().map(|&(_, meta)| meta).collect();
+    if (described.len() as u64) < band_count {
+        bands.push(&crate::gdal_metadata::EMPTY);
+    }
     // A number every band has alike, compared by its bits, when some band
     // states it at all.
     let number = |of: fn(&BandMetadata) -> Option<f64>, absent: f64| {
@@ -605,7 +696,7 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
             .ifds()
             .get(image.ifd)
             .ok_or_else(|| Self::no_such_array(array))?;
-        if image.alpha.is_none() {
+        if image.alpha().is_none() {
             return Ok(to_values(ifd.read_region(&self.source, region)?));
         }
         // Alpha samples are off the `band` axis: read the samples the
@@ -614,7 +705,7 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
             // `Ifd::read_region` gives the error for a region of another rank.
             return Ok(to_values(ifd.read_region(&self.source, region)?));
         };
-        let count = image.bands.len() as u64;
+        let count = image.band_count();
         if bands.end > count {
             return Err(ArrayError::PointOutOfRange {
                 axis: 0,
@@ -625,12 +716,11 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
         }
         // A reversed range holds no band, as it does on an image without
         // alpha.
-        let wanted = usize::try_from(bands.start)
-            .ok()
-            .zip(usize::try_from(bands.end).ok())
-            .and_then(|(start, end)| image.bands.get(start..end))
-            .unwrap_or_default();
-        let (Some(&first), Some(&last)) = (wanted.first(), wanted.last()) else {
+        if bands.start >= bands.end {
+            return Ok(Vec::new());
+        }
+        let (Some(first), Some(last)) = (image.sample(bands.start), image.sample(bands.end - 1))
+        else {
             return Ok(Vec::new());
         };
         let span = u64::from(first)..u64::from(last) + 1;
@@ -638,13 +728,14 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
             ifd.read_region(&self.source, &[span.clone(), rows.clone(), columns.clone()])?,
         );
         let per_band = values.len() / (span.end - span.start) as usize;
-        // `wanted` is part of the ascending `image.bands`, so each sample is
-        // looked up in it, not searched for (#2507).
+        // The bands are the samples of the span that are not alpha, and
+        // `alphas` ascends, so each sample is looked up in it, not searched
+        // for (#2507).
         Ok(values
             .chunks(per_band.max(1))
             .zip(span)
             .filter(|&(_, sample)| {
-                u16::try_from(sample).is_ok_and(|s| wanted.binary_search(&s).is_ok())
+                u16::try_from(sample).is_ok_and(|s| image.alphas.binary_search(&s).is_err())
             })
             .flat_map(|(chunk, _)| chunk.iter().copied())
             .collect())
@@ -670,9 +761,7 @@ impl<S: ByteSource> ArraySource for GeoTiffArrays<S> {
             .unwrap_or(usize::MAX)
             .max(1);
         for (band, chunk) in (bands.start..bands.end).zip(values.chunks_mut(per_band)) {
-            let Some(rule) = usize::try_from(band).ok().and_then(|b| image.rules.get(b)) else {
-                continue;
-            };
+            let rule = image.band_rule(band);
             for cell in chunk {
                 *cell = cell.and_then(|v| rule.value(v));
             }
