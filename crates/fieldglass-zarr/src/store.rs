@@ -513,6 +513,50 @@ impl<O: ObjectSource> ZarrStore<O> {
 
     /// The array a read or a plan asks for, or why the store holds no readable
     /// one by that name.
+    /// The [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
+    /// findings of the arrays' stated attributes, which
+    /// [`ArraySource::findings`] lists last (#2570). Built from the listing,
+    /// so it reads nothing.
+    fn out_of_type_findings(&self) -> Vec<fieldglass_core::Finding> {
+        use fieldglass_core::array::{CfUnpacking, ElementType};
+        let mut each = Vec::new();
+        for (name, stored) in &self.arrays {
+            let Some(array) = ArraySource::array(self, name) else {
+                continue;
+            };
+            // No other type has an entry that is no value of it.
+            let type_name = match array.element_type {
+                ElementType::Int(8) => "int8",
+                ElementType::Int(16) => "int16",
+                ElementType::Int(32) => "int32",
+                ElementType::Int(64) => "int64",
+                ElementType::Uint(8) => "uint8",
+                ElementType::Uint(16) => "uint16",
+                ElementType::Uint(32) => "uint32",
+                ElementType::Uint(64) => "uint64",
+                ElementType::Float(32) => "float32",
+                _ => continue,
+            };
+            for entry in CfUnpacking::out_of_type(&array.element_type, &array.attributes) {
+                // The presented `fill_value` is no attribute the array states.
+                if stored.presented_fill && entry.attribute() == "_FillValue" {
+                    continue;
+                }
+                each.push((name.as_str(), type_name, entry));
+            }
+        }
+        fieldglass_core::listed(
+            &each,
+            |_| {
+                (
+                    &fieldglass_core::array::VALUE_OF_TYPE,
+                    ReaderAction::Ignored,
+                )
+            },
+            |(name, type_name, entry)| entry.finding(name, type_name, None),
+        )
+    }
+
     fn stored(&self, array: &str) -> Result<&StoredArray, FieldglassError> {
         self.arrays.get(array).ok_or_else(|| {
             let why = self
@@ -781,11 +825,26 @@ impl<O: ObjectSource> ArraySource for ZarrStore<O> {
     /// whose metadata breaks none of these. What this crate does not yet
     /// check, such as a required key of an array's document left out, is not
     /// listed.
+    ///
+    /// After those, one [`VALUE_OF_TYPE`](fieldglass_core::array::VALUE_OF_TYPE)
+    /// finding for each `_FillValue`, `missing_value`, `valid_min`,
+    /// `valid_max` or `valid_range` entry an array's attributes state that
+    /// is no value of its data type, as
+    /// [`CfUnpacking::out_of_type`](fieldglass_core::array::CfUnpacking::out_of_type)
+    /// lists them (#2570): a bound so is not used, and a sentinel matches no
+    /// stored value. Located at the array, by the name the store lists it
+    /// under, with `attribute "_FillValue"` and the rest as its object; one
+    /// about an array at the root is at no variable. The `_FillValue` a v2
+    /// array's `fill_value` is presented as is not one of these: it is not
+    /// an attribute the array states. At most
+    /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE), the last
+    /// counting the rest.
     fn findings(&self) -> Vec<fieldglass_core::Finding> {
         let mut out = self.objects.findings();
         if let Some(notes) = &self.notes {
             out.extend(notes.found.findings());
         }
+        out.extend(self.out_of_type_findings());
         out
     }
 

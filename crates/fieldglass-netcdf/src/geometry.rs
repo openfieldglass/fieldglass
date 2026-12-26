@@ -159,7 +159,10 @@ impl VarView {
 /// ([`crate::classic::repaired_sentinel`], such as 65535 on a `short`, read
 /// as -1) in its repaired form, so the CF rule masks what the decode masks
 /// (#2550). `None` when there is none to repair, which allocates nothing.
-fn repaired_sentinels(nc_type: NcType, attributes: &[Attribute]) -> Option<Vec<Attribute>> {
+pub(crate) fn repaired_sentinels(
+    nc_type: NcType,
+    attributes: &[Attribute],
+) -> Option<Vec<Attribute>> {
     let width = crate::classic::unsigned_width(nc_type)?;
     if !matches!(
         attribute(attributes, "_Unsigned"),

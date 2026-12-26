@@ -501,6 +501,9 @@ fn no_container(
 pub fn rules() -> Vec<Rule> {
     let mut out: Vec<Rule> = statics().map(Rule::from).collect();
     out.sort_by(|a, b| a.id.cmp(&b.id));
+    // A rule core declares, such as a CF attribute's, is on the list of
+    // every reader that cites it (#2570), and is listed once.
+    out.dedup_by(|a, b| a.id == b.id);
     out
 }
 
