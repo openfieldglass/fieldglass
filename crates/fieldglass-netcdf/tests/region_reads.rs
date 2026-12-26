@@ -167,6 +167,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_ea_filtered.h5"),
     ),
     (
+        "hdf5_external_storage.h5",
+        include_bytes!("fixtures/hdf5_external_storage.h5"),
+    ),
+    (
         "hdf5_fixed_array_huge_count.h5",
         include_bytes!("fixtures/hdf5_fixed_array_huge_count.h5"),
     ),

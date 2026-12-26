@@ -1,5 +1,6 @@
 //! An HDF5 structure whose checksum was verified is read from the bytes the
-//! checksum covered, not from a later request for the same bytes (#2494).
+//! checksum covered, not from a later request for the same bytes (#2494), and
+//! a field the reader checked is used as it was checked (#2540).
 //!
 //! A source whose bytes can change between requests, such as a remote object
 //! rewritten while it is read, would otherwise open a gap between the check
@@ -13,7 +14,8 @@
 //! extension addresses the traversal follows; a version-2 object header's
 //! prefix, whose flags and chunk-0 size frame the chunk read after it; and a
 //! filtered fractal heap header, whose filter length sizes a second read of
-//! the header.
+//! the header. A version-0 or -1 superblock has no checksum, but the probe
+//! checks its group B-tree K values are not zero, and the walkers use them.
 
 #![cfg(feature = "netcdf")]
 
@@ -243,37 +245,93 @@ fn superblock_rewritten(name: &str, rewrite: impl Fn(&[u8], usize, &[u8]) -> Vec
         rewritten, block,
         "{name}: the rewrite changes the superblock"
     );
+    held_to_the_first_read(name, &bytes, base..base + 48, base, rewritten);
+}
 
+/// Open `name`, whose `bytes` hold `rewritten` at `at` after each read that
+/// holds all of `trigger` in turn, and hold each open to the file as the
+/// last such read saw it.
+///
+/// A rewrite before that read is a file that changed before it was opened,
+/// and reads as the rewritten file does. A rewrite after it must not be seen
+/// at all, so it reads as the clean file.
+fn held_to_the_first_read(
+    name: &str,
+    bytes: &Arc<Vec<u8>>,
+    trigger: Range<usize>,
+    at: usize,
+    rewritten: Vec<u8>,
+) {
     let clean = seen(Session::open(bytes.to_vec()));
     assert!(!clean.starts_with("open failed"), "{name}: {clean}");
     let mut changed = bytes.to_vec();
-    changed[base..base + 48].copy_from_slice(&rewritten);
+    changed[at..at + rewritten.len()].copy_from_slice(&rewritten);
     let changed = seen(Session::open(changed));
     assert_ne!(
         changed, clean,
         "{name}: the rewrite reads as the clean file"
     );
 
-    let superblock = base..base + 48;
-    let counted = Rewritten::new(&bytes, superblock.clone(), usize::MAX, base, Vec::new());
+    let counted = Rewritten::new(bytes, trigger.clone(), usize::MAX, at, Vec::new());
     let counted = Arc::new(counted);
     let _ = seen(Session::open_source(Arc::clone(&counted)));
     let whole = counted.whole_reads();
-    assert!(whole > 0, "{name}: no read held the superblock");
+    assert!(whole > 0, "{name}: no read held {trigger:?}");
     for after in 0..whole {
-        let source = Rewritten::new(&bytes, superblock.clone(), after, base, rewritten.clone());
+        let source = Rewritten::new(bytes, trigger.clone(), after, at, rewritten.clone());
         assert_eq!(
             seen(Session::open_source(source)),
             changed,
-            "{name}: rewritten before read {after} of {whole} that hold the superblock"
+            "{name}: rewritten before read {after} of {whole} that hold {trigger:?}"
         );
     }
-    let source = Rewritten::new(&bytes, superblock, whole, base, rewritten);
+    let source = Rewritten::new(bytes, trigger.clone(), whole, at, rewritten);
     assert_eq!(
         seen(Session::open_source(source)),
         clean,
-        "{name}: the open followed addresses its checksum did not cover"
+        "{name}: the open used {trigger:?} as a later read served it"
     );
+}
+
+/// A version-1 superblock with the group B-tree K at `k_at` zeroed after
+/// each read that holds the superblock's K values (bytes 16 to 26).
+///
+/// Stored in the file, a zero group K is damage the probe refuses: "HDF5
+/// superblock at byte 0 is damaged". Served only to a later read, it must
+/// not reach the walkers, which would then refuse every node of the group
+/// B-tree or symbol table it bounds as holding more than 2K = 0 entries.
+fn group_k_rewritten(k_at: usize) {
+    let name = "hdf5_btree_k_sb1.h5";
+    let bytes = fixture(name);
+    assert!(bytes.starts_with(SIGNATURE), "{name}: no userblock");
+    assert_eq!(bytes[8], 1, "{name}: a version-1 superblock");
+    let mut fields = bytes[16..26].to_vec();
+    assert_ne!(fields[k_at - 16..k_at - 14], [0, 0], "{name}: K is not 0");
+    fields[k_at - 16..k_at - 14].fill(0);
+    let mut damaged = bytes.to_vec();
+    damaged[16..26].copy_from_slice(&fields);
+    let Err(err) = Session::open(damaged) else {
+        panic!("{name}: a zero group K is refused");
+    };
+    assert!(
+        err.message()
+            .contains("HDF5 superblock at byte 0 is damaged"),
+        "{name}: {}",
+        err.message()
+    );
+    held_to_the_first_read(name, &bytes, 16..26, 16, fields);
+}
+
+/// Group Leaf Node K, which bounds a symbol-table node.
+#[test]
+fn a_group_leaf_k_is_the_one_the_probe_checked() {
+    group_k_rewritten(16);
+}
+
+/// Group Internal Node K, which bounds a group B-tree node.
+#[test]
+fn a_group_internal_k_is_the_one_the_probe_checked() {
+    group_k_rewritten(18);
 }
 
 /// A version-2 superblock with an extension that holds the file's shared
