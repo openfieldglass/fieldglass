@@ -138,7 +138,10 @@ impl VarView {
     /// already, compared as integers, and `unpack_cf_data` compares in
     /// `f64`, where a sentinel and its neighbors are one number (#2496). So a
     /// host that pairs the raw decode with `unpack_cf_data` itself masks
-    /// those neighbors as well; it wants this method instead.
+    /// those neighbors as well; it wants this method instead. The same goes
+    /// for a variable that states `_Unsigned = "true"`: this reads its
+    /// values as unsigned, and `unpack_cf_data`, which has no element type,
+    /// reads them as signed (#2550).
     ///
     /// The decode ([`crate::NetcdfReader::decode_variable_raw`]) returns raw
     /// on-disk codes with only the fill / missing sentinels masked; this is the
@@ -160,10 +163,11 @@ impl VarView {
 /// `i64::MIN` and the value above it are one number, so applying them again
 /// would mask a sentinel's neighbors, which netCDF4-python reads as data.
 /// `valid_range`, `valid_min`, `valid_max`, `scale_factor` and `add_offset`
-/// apply as they do to any variable.
+/// apply as they do to any variable, and so does `_Unsigned`, which the rule
+/// reads from the element type and attributes (#2550).
 pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
     if !NcType::from_element_type(&array.element_type).is_some_and(is_wide_integer) {
-        return CfUnpacking::from_attributes(&array.attributes);
+        return CfUnpacking::from_typed_attributes(&array.element_type, &array.attributes);
     }
     let kept: Vec<Attribute> = array
         .attributes
@@ -171,7 +175,7 @@ pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
         .filter(|a| a.name != "_FillValue" && a.name != "missing_value")
         .cloned()
         .collect();
-    CfUnpacking::from_attributes(&kept)
+    CfUnpacking::from_typed_attributes(&array.element_type, &kept)
 }
 
 /// A neutral, backing-agnostic view of a dataset's dimensions and variables,

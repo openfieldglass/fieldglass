@@ -1,0 +1,289 @@
+//! `_Unsigned = "true"` on a signed integer variable reads its stored bits
+//! as unsigned (#2550), on the classic and the NetCDF-4 backings alike.
+//!
+//! The fixtures were written by `tools/build_netcdf_unsigned_fixture.py`
+//! with netCDF4-python 1.7.4 (netCDF-C 4.9.3) and h5py 3.16.0. Every
+//! expected physical value here is what netCDF4-python reads, recorded in
+//! the fixtures' NOTICE.md:
+//!
+//! - the values are unsigned (-32767 in a `short` is 32769);
+//! - no default fill is masked, neither the signed one nor the unsigned
+//!   type's (65535 in a `ushort`);
+//! - `_FillValue`, `missing_value`, `valid_range`, `valid_min` and
+//!   `valid_max` are stated in the stored type and read as unsigned too;
+//! - `scale_factor` and `add_offset` apply to the unsigned value;
+//! - only the text `true` or `True` turns the view on.
+//!
+//! The raw read stays the stored signed codes, with the stated sentinels
+//! masked and no default fill.
+//!
+//! Two known divergences, in the NetCDF-4 file: `mvu`'s `missing_value` is
+//! an `int` 65534 and `hf`'s `_FillValue` an `int` 65535, neither a value of
+//! the variable's `short`. netCDF4-python ignores both ("cannot be safely
+//! cast") and reads 65534 and 65535 as data. Fieldglass takes each as the
+//! unsigned value it states and masks it.
+
+use std::ops::Range;
+
+use fieldglass::netcdf::{NetcdfArrays, NetcdfReader};
+use fieldglass::{DecodeOptions, Selection, Session, Values};
+use fieldglass_core::GridGeometry;
+use fieldglass_core::array::ArraySource;
+use fieldglass_core::cf::{coordinate_plane, slice_placement};
+
+const CLASSIC: &[u8] =
+    include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf_unsigned_classic.nc");
+const NETCDF4: &[u8] = include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_unsigned.nc");
+
+/// 2^64, which `u64::MAX` and its neighbors widen to.
+const U64_TOP: f64 = 18_446_744_073_709_551_616.0;
+
+fn arrays(file: &[u8]) -> NetcdfArrays {
+    NetcdfArrays::open(NetcdfReader::from_bytes(file.to_vec()).expect("opens")).expect("lists")
+}
+
+/// Every cell of a variable on `x`.
+const WHOLE: Range<u64> = 0..4;
+
+fn raw(source: &NetcdfArrays, array: &str) -> Vec<Option<f64>> {
+    source
+        .read_region(array, std::slice::from_ref(&WHOLE))
+        .unwrap_or_else(|e| panic!("{array} reads: {e}"))
+}
+
+fn physical(source: &NetcdfArrays, array: &str) -> Vec<Option<f64>> {
+    source
+        .read_region_physical(array, std::slice::from_ref(&WHOLE))
+        .unwrap_or_else(|e| panic!("{array} reads: {e}"))
+}
+
+/// Each cell of a read, `None` where it is masked.
+type Cells = Vec<Option<f64>>;
+
+fn cells(values: [f64; 4]) -> Cells {
+    values.map(Some).to_vec()
+}
+
+/// What both backings hold in the variables they share: each one's raw
+/// read, then its physical read.
+fn check_common(name: &str, file: &[u8]) {
+    let source = arrays(file);
+    let want: &[(&str, Cells, Cells)] = &[
+        // The signed default fill is 32769, data.
+        (
+            "su",
+            cells([-32767.0, 1.0, 2.0, 3.0]),
+            cells([32769.0, 1.0, 2.0, 3.0]),
+        ),
+        // The unsigned short default fill, 65535, is data as well.
+        (
+            "sneg",
+            cells([-1.0, -2.0, 1.0, 2.0]),
+            cells([65535.0, 65534.0, 1.0, 2.0]),
+        ),
+        (
+            "bu",
+            cells([-127.0, -1.0, 1.0, 2.0]),
+            cells([129.0, 255.0, 1.0, 2.0]),
+        ),
+        (
+            "iu",
+            cells([-2_147_483_647.0, -1.0, 1.0, 2.0]),
+            cells([2_147_483_649.0, 4_294_967_295.0, 1.0, 2.0]),
+        ),
+        // A `_FillValue` of -1 masks 65535, and the signed default is data.
+        (
+            "sf",
+            vec![None, Some(-32767.0), Some(1.0), Some(2.0)],
+            vec![None, Some(32769.0), Some(1.0), Some(2.0)],
+        ),
+        (
+            "bf",
+            vec![None, Some(-127.0), Some(1.0), Some(2.0)],
+            vec![None, Some(129.0), Some(1.0), Some(2.0)],
+        ),
+        (
+            "smv",
+            vec![None, Some(-32767.0), Some(1.0), Some(2.0)],
+            vec![None, Some(32769.0), Some(1.0), Some(2.0)],
+        ),
+        // `valid_range` 1 and -3 is 1 to 65533: 65534 is out of it.
+        (
+            "svr",
+            cells([-2.0, -3.0, 1.0, 2.0]),
+            vec![None, Some(65533.0), Some(1.0), Some(2.0)],
+        ),
+        (
+            "svmin",
+            cells([-2.0, -3.0, 1.0, 2.0]),
+            vec![Some(65534.0), Some(65533.0), None, Some(2.0)],
+        ),
+        (
+            "svmax",
+            cells([-2.0, -3.0, 1.0, 2.0]),
+            vec![None, Some(65533.0), Some(1.0), Some(2.0)],
+        ),
+        // Unpacked from the unsigned value: 65535 / 2 + 10, 32769 / 2 + 10.
+        (
+            "ssc",
+            cells([-1.0, -32767.0, 1.0, 2.0]),
+            cells([32777.5, 16394.5, 10.5, 11.0]),
+        ),
+        // Not `true` or `True`: signed, and the default fill is masked.
+        (
+            "sfalse",
+            vec![None, Some(1.0), Some(2.0), Some(3.0)],
+            vec![None, Some(1.0), Some(2.0), Some(3.0)],
+        ),
+        (
+            "sTRUE",
+            vec![None, Some(1.0), Some(2.0), Some(3.0)],
+            vec![None, Some(1.0), Some(2.0), Some(3.0)],
+        ),
+    ];
+    for (array, stored, unsigned) in want {
+        assert_eq!(&raw(&source, array), stored, "{name}: {array} raw");
+        assert_eq!(
+            &physical(&source, array),
+            unsigned,
+            "{name}: {array} physical"
+        );
+    }
+
+    // The reader's own physical decode and a region read agree.
+    let reader = NetcdfReader::from_bytes(file.to_vec()).expect("opens");
+    let view = reader.view().expect("view");
+    let su = view.vars.iter().find(|v| v.name() == "su").expect("su");
+    assert_eq!(
+        reader
+            .decode_variable_physical(su.decode_index)
+            .expect("decodes"),
+        cells([32769.0, 1.0, 2.0, 3.0]),
+        "{name}: decode_variable_physical"
+    );
+    assert_eq!(
+        source
+            .read_region_physical("sneg", std::slice::from_ref(&(0..2)))
+            .expect("reads"),
+        [Some(65535.0), Some(65534.0)],
+        "{name}: region"
+    );
+    // A coordinate is placed from the unsigned value too.
+    let placed = coordinate_plane(&source, "ssc").expect("placed");
+    assert_eq!(placed, [32777.5, 16394.5, 10.5, 11.0], "{name}: coordinate");
+    // A grid is placed from unsigned axes: `lat` 35 and 35.001 degrees,
+    // `lon` 40 to 40.002, which read signed would be -30.536 and -25.536 on.
+    // Scaled in `f64` by the `float` 0.001, so a hair past netCDF4-python's
+    // `float` arithmetic.
+    let GridGeometry::LatLon(grid) = slice_placement(&source, "t", 0, 1)
+        .expect("placed")
+        .geometry
+    else {
+        panic!("{name}: t is a lat/lon grid");
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-5;
+    assert!(
+        close(grid.lat_first, 35.0)
+            && close(grid.lat_last, 35.001)
+            && close(grid.lon_first, 40.0)
+            && close(grid.lon_last, 40.002),
+        "{name}: {grid:?}"
+    );
+    // 2-D coordinates, read as a curvilinear grid reads them: `lat2` 35 to
+    // 35.003 degrees and `lon2` 40 to 40.003.
+    for (array, first) in [("lat2", 35.0), ("lon2", 40.0)] {
+        let degrees = coordinate_plane(&source, array).expect("placed");
+        let want = [first, first + 0.001, first + 0.002, first + 0.003];
+        assert!(
+            degrees
+                .iter()
+                .zip(want)
+                .all(|(&got, want)| close(got, want)),
+            "{name}: {array} {degrees:?}"
+        );
+    }
+}
+
+/// Through the `Session`: the listing's valid range and a drawn slice are
+/// unsigned. `g` holds -2, -3, 1, 2, -32767 and 5 with a `valid_range` of 1
+/// and -3, which netCDF4-python reads as `--, 65533, 1, 2, 32769, 5`.
+fn check_session(name: &str, file: &[u8]) {
+    let session = Session::open(file.to_vec()).expect("opens");
+    let g = session
+        .variables()
+        .into_iter()
+        .find(|v| v.name == "g")
+        .expect("g listed");
+    assert_eq!(g.valid_range, Some([1.0, 65533.0]), "{name}: valid range");
+    let field = session
+        .decode_slice(
+            g.index,
+            g.default_y_dim,
+            g.default_x_dim,
+            &Selection::new(),
+            &DecodeOptions::default(),
+        )
+        .expect("decodes");
+    assert_eq!(field.mask, [0, 1, 1, 1, 1, 1], "{name}: mask");
+    let values: Vec<f64> = match &field.values {
+        Values::F32(v) => v.iter().map(|&v| f64::from(v)).collect(),
+        Values::F64(v) => v.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        values[1..],
+        [65533.0, 1.0, 2.0, 32769.0, 5.0],
+        "{name}: values"
+    );
+}
+
+#[test]
+fn a_classic_unsigned_variable_reads_as_unsigned() {
+    check_common("classic", CLASSIC);
+    check_session("classic", CLASSIC);
+}
+
+#[test]
+fn a_netcdf4_unsigned_variable_reads_as_unsigned() {
+    check_common("netcdf4", NETCDF4);
+    check_session("netcdf4", NETCDF4);
+    let source = arrays(NETCDF4);
+    // 64-bit, widened from the unsigned bits: the signed default fill, -1
+    // and -2 (the uint64 default fill) are all data.
+    assert_eq!(
+        physical(&source, "lu"),
+        cells([9_223_372_036_854_775_810_u64 as f64, U64_TOP, U64_TOP, 2.0])
+    );
+    assert_eq!(
+        raw(&source, "lu"),
+        cells([-9_223_372_036_854_775_806_i64 as f64, -1.0, -2.0, 2.0])
+    );
+    // A `_FillValue` of -2 masks that value alone, compared as an integer.
+    assert_eq!(
+        physical(&source, "lf"),
+        vec![
+            None,
+            Some(9_223_372_036_854_775_810_u64 as f64),
+            Some(U64_TOP),
+            Some(2.0)
+        ]
+    );
+    // An `_Unsigned` stored as a variable-length string, as h5py writes it.
+    assert_eq!(raw(&source, "hv"), cells([-32767.0, 1.0, 2.0, 3.0]));
+    assert_eq!(physical(&source, "hv"), cells([32769.0, 1.0, 2.0, 3.0]));
+    // The two divergences: a sentinel stated past the signed range is taken
+    // as the unsigned value it states, which netCDF4-python ignores.
+    assert_eq!(raw(&source, "mvu"), [None, Some(1.0), Some(2.0), Some(3.0)]);
+    assert_eq!(
+        physical(&source, "mvu"),
+        [None, Some(1.0), Some(2.0), Some(3.0)]
+    );
+    assert_eq!(
+        raw(&source, "hf"),
+        [None, Some(-32767.0), Some(1.0), Some(2.0)]
+    );
+    assert_eq!(
+        physical(&source, "hf"),
+        [None, Some(32769.0), Some(1.0), Some(2.0)]
+    );
+}

@@ -266,9 +266,10 @@ pub(crate) fn list_attributes_with_unread<S: ByteSource + ?Sized>(
 }
 
 /// The numeric attributes on the object header at `object_header_address`, as
-/// [`list_attributes`] lists them less every string held in the global heap.
-/// For a value decode, which reads only numbers (`_FillValue`,
-/// `missing_value`), so it reads no global heap for text it would not use.
+/// [`list_attributes`] lists them less every string held in the global heap
+/// but `_Unsigned`. For a value decode, which reads only numbers
+/// (`_FillValue`, `missing_value`) and that flag (#2550), so it reads no
+/// global heap for text it would not use.
 pub(crate) fn list_numeric_attributes<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
@@ -1084,7 +1085,7 @@ pub(crate) struct HeapText<'a, S: ?Sized> {
     offset_size: u8,
     length_size: u8,
     /// `false` for a listing that wants only numbers: a string's text is then
-    /// not read, and the attribute is left out.
+    /// not read, and the attribute is left out, unless it is `_Unsigned`.
     reads_text: bool,
     collections: global_heap::Collections,
     /// Text bytes charged so far, against [`TEXT_BYTES`]; never more than
@@ -1120,7 +1121,8 @@ impl<'a, S: ByteSource + ?Sized> HeapText<'a, S> {
         }
     }
 
-    /// Read no text: every variable-length string attribute is left out.
+    /// Read no text: every variable-length string attribute is left out,
+    /// but `_Unsigned` (#2550).
     pub(crate) fn numbers_only(source: &'a S, probe: &Hdf5Probe) -> Self {
         Self {
             reads_text: false,
@@ -1153,11 +1155,6 @@ impl<'a, S: ByteSource + ?Sized> HeapText<'a, S> {
 
     /// The `count` strings whose global-heap IDs `data` holds, in order.
     fn strings(&mut self, data: &[u8], count: usize) -> Result<Vec<String>, FieldglassError> {
-        if !self.reads_text {
-            return Err(FieldglassError::UnsupportedSection(
-                "variable-length string text in a numeric listing".into(),
-            ));
-        }
         let o = usize::from(self.offset_size);
         // Every ID is inline in the attribute message, so the message bounds
         // the count, and with it everything allocated below.
@@ -1809,8 +1806,10 @@ fn parse_attribute_message<S: ByteSource + ?Sized>(
     let dataspace =
         dataspace::decode(split.dataspace_bytes, length_size).map_err(NotRead::in_dataspace)?;
     if vlen_text {
-        // A listing of numbers only shows no text, and says nothing of it.
-        if !heap.reads_text {
+        // A listing of numbers only shows no text, and says nothing of it,
+        // except `_Unsigned`, which says how a value decode reads the numbers
+        // (#2550). An h5py string attribute is variable-length.
+        if !heap.reads_text && split.name != "_Unsigned" {
             return Err(NotRead::Skipped);
         }
         let strings = heap

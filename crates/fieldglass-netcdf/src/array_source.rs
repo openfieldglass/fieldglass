@@ -268,7 +268,8 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// except that a 64-bit integer variable's `_FillValue` and
     /// `missing_value` are left out: [`read_region`](Self::read_region) has
     /// masked them already, compared as integers, and the rule's `f64`
-    /// compare would also mask their neighbors (#2496).
+    /// compare would also mask their neighbors (#2496). A variable that
+    /// states `_Unsigned = "true"` is read as unsigned by the rule (#2550).
     fn unpacking(&self, array: &str, region: &[Range<u64>]) -> Option<crate::array::CfUnpacking> {
         let _ = region;
         self.array(array).map(crate::geometry::cf_rule)
@@ -279,7 +280,10 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// [`NetcdfReader::decode_region_raw`] reads them. The values are the raw
     /// decode's, fill and missing sentinels already masked, and, in a
     /// variable with no `_FillValue`, netCDF's default fill for its type
-    /// as well, except for a one-byte type (#2496).
+    /// as well, except for a one-byte type and an `_Unsigned` variable
+    /// (#2496, #2550). An `_Unsigned` variable's values are its signed
+    /// codes here, and unsigned through
+    /// [`read_region_physical`](ArraySource::read_region_physical).
     ///
     /// The region is checked against the shape [`Self::group`] gives the
     /// array. A NetCDF-4 unlimited dimension is as long as the longest

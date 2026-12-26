@@ -174,6 +174,9 @@ impl NcType {
     /// and `ncdump` assumes no default fill for either byte type. `None` too
     /// for [`Self::Float16`], which has no default fill.
     ///
+    /// A variable that states `_Unsigned = "true"` has none either
+    /// (#2550); [`Masked::of_variable`] says why.
+    ///
     /// Whether filling was on does not matter. A NetCDF-4 variable made with
     /// `NC_NOFILL` reads with its default fill masked in `ncdump` (netCDF-C
     /// 4.9.2) and netCDF4-python 1.7.4 alike, and a classic file does not
@@ -347,8 +350,9 @@ impl ClassicVariable {
     /// declares one. Value decode reports points equal to this as `None`,
     /// matching how `libnetcdf` masks fills. Returns `None` when no
     /// `_FillValue` attribute is present. Value decode then masks the type's
-    /// netCDF default fill in its place, except for a one-byte type, and
-    /// does so too when the `_FillValue` is no value of the type (#2496).
+    /// netCDF default fill in its place, except for a one-byte type and a
+    /// variable that states `_Unsigned = "true"` (#2550), and does so too
+    /// when the `_FillValue` is no value of the type (#2496).
     pub fn fill_value(&self) -> Option<f64> {
         self.attributes
             .iter()
@@ -361,7 +365,8 @@ impl ClassicVariable {
     /// element, in that order. Value decode masks a point equal to either, as
     /// `libnetcdf`'s tools do, and with no `_FillValue`, or one that is no
     /// value of the variable's type, it masks the type's default fill in its
-    /// place (#2496), which this does not list. A multi-valued
+    /// place (#2496), which this does not list, unless the variable states
+    /// `_Unsigned = "true"` (#2550). A multi-valued
     /// `missing_value` masks only its first entry in the decode, except in a
     /// 64-bit integer variable, where every entry is masked; the CF unpack
     /// that follows masks the rest. Empty when the variable declares
@@ -466,6 +471,36 @@ fn assumed(nc_type: NcType) -> Option<(f64, Option<i128>)> {
     Some((value, whole))
 }
 
+/// The width in bits of a signed integer type, which `_Unsigned` can turn
+/// unsigned (#2550). `None` for every other type.
+fn unsigned_width(nc_type: NcType) -> Option<u32> {
+    match nc_type {
+        NcType::Byte => Some(8),
+        NcType::Short => Some(16),
+        NcType::Int => Some(32),
+        NcType::Int64 => Some(64),
+        _ => None,
+    }
+}
+
+/// A sentinel of an `_Unsigned` variable of `width` bits as the signed
+/// value its bits are stored as: a value of the unsigned type past the
+/// signed range, such as 65535 on a `short`, is that range's two's
+/// complement (-1). Every other sentinel, and every sentinel of a variable
+/// read as signed (`width` `None`), is kept as it is.
+fn as_stored(width: Option<u32>, (value, whole): (f64, Option<i128>)) -> (f64, Option<i128>) {
+    let Some(width) = width else {
+        return (value, whole);
+    };
+    match whole {
+        Some(w) if w >= 1 << (width - 1) && w < 1 << width => {
+            let signed = w - (1 << width);
+            (signed as f64, Some(signed))
+        }
+        _ => (value, whole),
+    }
+}
+
 /// Whether `nc_type` is a 64-bit integer, whose values an `f64` does not
 /// hold exactly.
 pub(crate) fn is_wide_integer(nc_type: NcType) -> bool {
@@ -511,22 +546,36 @@ impl Masked {
     /// what netCDF4-python and `ncdump` mask. A `_FillValue` of another
     /// type that is a value of this one, such as an `int` fill on an
     /// `int64`, is used. The first `missing_value` is masked whatever it is.
+    ///
+    /// A signed integer variable that states `_Unsigned = "true"` holds
+    /// unsigned values in its bits (#2550). It has no default fill masked,
+    /// as netCDF4-python masks none for it: the signed default is a valid
+    /// unsigned value (-32767 is 32769). A sentinel stated as a value of the
+    /// unsigned type past the signed range, such as 65535 on a `short`, is
+    /// taken as that unsigned value and compared as the stored bits it is.
     pub(crate) fn of_variable<'a>(
         nc_type: NcType,
         attributes: impl Iterator<Item = MaskSource<'a>> + Clone,
     ) -> Self {
         let named = |name: &str| attributes.clone().find(|a| a.name == name);
         let (fill, missing) = (named("_FillValue"), named("missing_value"));
+        // A numeric `_Unsigned` displays as a number, never `true`.
+        let unsigned = unsigned_width(nc_type).filter(|_| {
+            named("_Unsigned").is_some_and(|a| fieldglass_core::array::states_unsigned(a.display))
+        });
+        let stored = |entry: (f64, Option<i128>)| as_stored(unsigned, entry);
         let declared = fill
             .and_then(|a| a.entries().next())
+            .map(stored)
             .filter(|&(value, whole)| fits(nc_type, value, whole));
-        let fill_value = declared.or_else(|| assumed(nc_type));
+        let fill_value = declared.or_else(|| assumed(nc_type).filter(|_| unsigned.is_none()));
         if !is_wide_integer(nc_type) {
             return Self {
                 values: [
                     fill_value.map_or(f64::NAN, |(value, _)| value),
                     missing
                         .and_then(|a| a.entries().next())
+                        .map(stored)
                         .map_or(f64::NAN, |(value, _)| value),
                 ],
                 bits: Vec::new(),
@@ -539,7 +588,8 @@ impl Masked {
         let rest = fill
             .into_iter()
             .flat_map(|a| a.entries().skip(1))
-            .chain(missing.into_iter().flat_map(MaskSource::entries));
+            .chain(missing.into_iter().flat_map(MaskSource::entries))
+            .map(stored);
         Self {
             values: [f64::NAN; 2],
             bits: fill_value
@@ -3817,6 +3867,55 @@ mod tests {
         let masked = mask_of(NcType::UInt64, &[]);
         assert!(masked.contains_bits(u64::MAX - 1));
         assert!(!masked.contains_bits(u64::MAX));
+    }
+
+    /// An `_Unsigned` signed integer masks no default fill, and takes a
+    /// sentinel stated past the signed range as the stored bits of that
+    /// unsigned value, in every slot (#2550).
+    #[test]
+    fn an_unsigned_mask_has_no_default_fill_and_wraps_unsigned_sentinels() {
+        let flag = ("_Unsigned", NcType::Char, &[][..], "true");
+        let short = mask_of(NcType::Short, &[flag]);
+        assert!(!short.contains(-32767.0));
+        assert!(!short.masks_default(NcType::Short));
+        let short = mask_of(
+            NcType::Short,
+            &[
+                flag,
+                ("_FillValue", NcType::Int, &[65535.0], "65535"),
+                ("missing_value", NcType::Int, &[65534.0], "65534"),
+            ],
+        );
+        assert!(short.contains(-1.0) && short.contains(-2.0));
+        assert!(!short.contains(65535.0) && !short.contains(-32767.0));
+        // Not text: no flag.
+        let numeric = mask_of(NcType::Short, &[("_Unsigned", NcType::Int, &[1.0], "1")]);
+        assert!(numeric.contains(-32767.0));
+        // An unsigned type has nothing to turn.
+        assert!(mask_of(NcType::UShort, &[flag]).contains(65535.0));
+        let wide = mask_of(
+            NcType::Int64,
+            &[
+                flag,
+                (
+                    "_FillValue",
+                    NcType::UInt64,
+                    &[1.8e19, 3.0],
+                    "18446744073709551615, 3",
+                ),
+                (
+                    "missing_value",
+                    NcType::UInt64,
+                    &[1.8e19],
+                    "18446744073709551614",
+                ),
+            ],
+        );
+        assert!(wide.contains_bits(u64::MAX));
+        assert!(wide.contains_bits(3));
+        assert!(wide.contains_bits(u64::MAX - 1));
+        assert!(!wide.masks_default(NcType::Int64));
+        assert!(!mask_of(NcType::Int64, &[flag]).masks_default(NcType::Int64));
     }
 
     /// A `_FillValue` that is no value of the variable's type gives way to
