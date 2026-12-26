@@ -384,6 +384,13 @@ text. They have no oracle: `tests/stated_counts.rs` reads each as the fuzz
 target does, which took 1.6 to 3.0 s in release before the fix and under
 20 ms after.
 
+One more, `many_images_of_65535_samples.tif` (#2519), was written by
+`tests/band_memory.rs`, whose `many_images(256)` builds it and whose test
+checks the committed bytes still match. It is 256 IFDs, each a 1x1 image of
+65,535 8-bit samples compressed with Deflate, every one's strip the same
+84-byte zlib stream, 23 KB in all. Opening it took 1.7 s and 1.48 GB in
+release before the fix and under 1 ms after. It has no oracle.
+
 The fuzz directory is a separate package, so `cargo package` leaves it out;
 the copies in `tests/fuzz_seeds/` are what the published crate carries, and
 `crates/fieldglass/tests/packaged_fixture_copies.rs` checks they still match

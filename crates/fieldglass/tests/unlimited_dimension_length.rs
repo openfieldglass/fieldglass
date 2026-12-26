@@ -28,11 +28,6 @@ use fieldglass_core::array::ArraySource;
 const FILE: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_longer_variable.nc");
 
-/// netCDF's default `float` fill, as the reader widens it.
-const FLOAT_FILL: f64 = 9.969_21e36_f32 as f64;
-/// netCDF's default `double` fill.
-const DOUBLE_FILL: f64 = 9.969_209_968_386_869e36;
-
 /// `rec` with its pure dimension's scale resized to 7 past its variables'
 /// 1 and 4 records, and `stn` with a string coordinate of 3 records and two
 /// variables of 1: `v`, and `m`, whose `missing_value` is its Fill Value
@@ -122,23 +117,15 @@ fn a_variable_reads_past_its_own_records_as_its_fill_value() {
     want.extend([None; 12]);
     assert_eq!(a, want);
     // `c` has no `_FillValue`: past its 3 records it is netCDF's default
-    // float fill, which is not masked, as an unwritten chunk of it is not.
+    // float fill, which is masked, as `ncdump` and netCDF4-python mask it
+    // (#2496).
     let c = whole(&source, "c");
     let mut want: Vec<Option<f64>> = (200..218).map(|v| Some(f64::from(v))).collect();
-    want.extend([Some(FLOAT_FILL); 12]);
+    want.extend([None; 12]);
     assert_eq!(c, want);
     // `nf` was made with no fill value: netCDF-C reads it past its record as
-    // the default short fill, not as HDF5's zero.
-    assert_eq!(
-        whole(&source, "nf"),
-        [
-            Some(3.0),
-            Some(-32767.0),
-            Some(-32767.0),
-            Some(-32767.0),
-            Some(-32767.0)
-        ]
-    );
+    // the default short fill, not as HDF5's zero, and that is masked too.
+    assert_eq!(whole(&source, "nf"), [Some(3.0), None, None, None, None]);
     // The record axis last: `d(y, time)` holds 4 records of each row, and
     // the fifth of each is fill. netCDF-C reads this whole region as
     // `[300, 301, 302, 303, 304, 305, 306, 307, -1, -1]`, a known
@@ -149,21 +136,13 @@ fn a_variable_reads_past_its_own_records_as_its_fill_value() {
     );
     // `rec` has no coordinate; `r` at the root holds 1 record, and `g/s` in
     // the nested group 4.
-    let mut want = vec![Some(1.0)];
-    want.extend([Some(FLOAT_FILL); 3]);
-    assert_eq!(whole(&source, "r"), want);
+    assert_eq!(whole(&source, "r"), [Some(1.0), None, None, None]);
     assert_eq!(whole(&source, "g/s"), [1.0, 2.0, 3.0, 4.0].map(Some));
     // The coordinate holds 2 records; past them it is netCDF's default
-    // double fill, as netCDF-C reads it.
+    // double fill, as netCDF-C reads it, masked (#2496).
     assert_eq!(
         whole(&source, "time"),
-        [
-            Some(0.0),
-            Some(6.0),
-            Some(DOUBLE_FILL),
-            Some(DOUBLE_FILL),
-            Some(DOUBLE_FILL)
-        ]
+        [Some(0.0), Some(6.0), None, None, None]
     );
 }
 
@@ -232,6 +211,7 @@ fn a_slice_past_a_variables_records_draws_as_fill() {
     let session = Session::open(FILE.to_vec()).expect("the file opens");
     let a = variable(&session, "a");
     let b = variable(&session, "b");
+    let c = variable(&session, "c");
     let slice = |v: &fieldglass::VariableInfo, record: u32| {
         session
             .decode_slice(
@@ -256,6 +236,19 @@ fn a_slice_past_a_variables_records_draws_as_fill() {
         let field = slice(&a, record);
         assert_eq!(field.mask, [0; 6], "record {record}");
     }
+    // `c` has no `_FillValue`, so past its 3 records it is the default float
+    // fill, which draws as a gap and not as 9.97e36 (#2496).
+    let field = slice(&c, 2);
+    assert_eq!(field.mask, [1; 6]);
+    assert_eq!(
+        f32_values(&field.values),
+        [212.0, 213.0, 214.0, 215.0, 216.0, 217.0]
+    );
+    for record in [3, 4] {
+        let field = slice(&c, record);
+        assert_eq!(field.mask, [0; 6], "c record {record}");
+        assert_eq!(field.stats.max, None, "c record {record}");
+    }
     // Each is placed where `a`'s own records are.
     let placed = session
         .place_slice(a.index, a.default_y_dim, a.default_x_dim)
@@ -271,16 +264,12 @@ fn the_time_axis_has_every_record() {
     assert_eq!(axis.dimension, "time");
     assert_eq!(axis.length, 5);
     // Past the coordinate's 2 records its values are the default double
-    // fill, as netCDF-C reads them. That is no time, so the axis is not
-    // dated, though its units are read.
-    assert_eq!(
-        axis.coordinates,
-        Some(vec![0.0, 6.0, DOUBLE_FILL, DOUBLE_FILL, DOUBLE_FILL])
-    );
-    assert_eq!(
-        axis.units.as_deref(),
-        Some("hours since 2000-01-01 00:00:00")
-    );
+    // fill, as netCDF-C reads them, and masked (#2496). An axis's
+    // coordinates are all or nothing, so one with a gap has none: the axis
+    // is its own index, with no units and no dates. Dating the written
+    // records needs coordinates that can hold a gap.
+    assert_eq!(axis.coordinates, None);
+    assert_eq!(axis.units, None);
     assert_eq!(axis.dates, None);
 }
 
@@ -307,9 +296,7 @@ fn a_pure_dimensions_scale_is_not_counted_and_a_string_coordinate_is() {
         session.left_out()
     );
     let source = arrays_of(SCALES);
-    let mut want = vec![Some(1.0)];
-    want.extend([Some(FLOAT_FILL); 3]);
-    assert_eq!(whole(&source, "r"), want);
+    assert_eq!(whole(&source, "r"), [Some(1.0), None, None, None]);
     assert_eq!(whole(&source, "s"), [1.0, 2.0, 3.0, 4.0].map(Some));
     assert_eq!(whole(&source, "v"), [Some(5.0), None, None]);
     // Past its record `m` is its Fill Value message, -999, which is its

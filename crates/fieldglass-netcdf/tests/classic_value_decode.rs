@@ -5,7 +5,8 @@
 //! `tools/regenerate-netcdf-oracles.py` and `fixtures/NOTICE.md`). This test
 //! decodes every numeric variable with our pure-Rust reader and asserts it
 //! reproduces the oracle's per-variable accounting: element count,
-//! present/missing split against `_FillValue`, value statistics, and the
+//! present/missing split against `_FillValue` (or, with none, the type's
+//! default fill, #2496), value statistics, and the
 //! anchored raw samples in on-disk (C) order. Char variables hold text, not
 //! numbers, and are covered by the header-parsing tests instead.
 //!
@@ -131,8 +132,12 @@ fn classic_variables_match_value_oracles() {
 
             // Anchored raw samples (fills included). A masked position holds
             // the fill exactly, so `unwrap_or(fill)` reconstructs the on-disk
-            // value the oracle recorded.
-            let fill = header.variables[idx].fill_value().unwrap_or(f64::NAN);
+            // value the oracle recorded: the `_FillValue`, or, with none, the
+            // type's default fill, which the oracle names (#2496).
+            let fill = header.variables[idx]
+                .fill_value()
+                .or_else(|| spec.get("default_fill").and_then(Value::as_f64))
+                .unwrap_or(f64::NAN);
             if let Some(samples) = spec.get("samples").and_then(Value::as_object) {
                 for (i, want) in samples {
                     let i: usize = i.parse().expect("sample index");
