@@ -3986,6 +3986,13 @@ findings. What no test judges is how the editor shows the values.
   cases. The two readers' agreement is pinned by
   `both_readers_place_a_finding_at_its_array`.
 
+- **#2579, a refusal of a Zarr v3 consolidated entry calls it the entry.** No
+  manual check: the change is the words of a reason, and no sample is such a
+  store. `a_refusal_of_a_consolidated_entry_names_the_entry`
+  (`crates/fieldglass-zarr/src/store.rs`) and
+  `both_readers_refuse_a_consolidated_entry_as_the_entry`
+  (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) pin them.
+
 - **#2518, an HDF5 B-tree node, fractal heap block or chunk-index block
   that fails its checksum is damage.** No sample has a damaged block; the
   three fixtures `tools/build_hdf5_damaged_block_checksum_fixtures.py`
