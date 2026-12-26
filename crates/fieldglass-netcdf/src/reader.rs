@@ -769,16 +769,18 @@ fn hdf5_dataset_address<S: ByteSource + ?Sized>(
     var_index: usize,
 ) -> Result<u64, FieldglassError> {
     let children = hdf5::group::all_children(file, probe)?;
-    let datasets = children.dataset_slots();
     // The bound is the dataset count rather than the child count, because that
-    // is the list `var_index` addresses; walking the filter twice is cheaper
+    // is the list `var_index` addresses; walking the filter again is cheaper
     // than the traversal that produced it.
-    match datasets.clone().nth(var_index) {
+    match children.dataset_slot(var_index) {
         Some(c) => match children.unreadable(c.object_header_address) {
             Some(unreadable) => Err(unreadable.error()),
             None => Ok(c.object_header_address),
         },
-        None => Err(FieldglassError::out_of_range(var_index, datasets.count())),
+        None => Err(FieldglassError::out_of_range(
+            var_index,
+            children.dataset_slots().count(),
+        )),
     }
 }
 
