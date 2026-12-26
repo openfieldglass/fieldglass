@@ -336,9 +336,11 @@ fn first_block_mask<S: ByteSource + ?Sized>(
             if header.paged() {
                 return Ok(None);
             }
-            // Entries past the end of the file, or more than an index may
-            // hold: the read refuses the array, the first as damage and the
-            // second as a limit (#2508), and its block is not read here.
+            // In the read's order: an entry size no element measures, or
+            // entries past the end of the file, are damage; more entries
+            // than an index may hold is a limit (#2508). Its block is not
+            // read here.
+            let width = filtered_element_width(header.entry_size, o, true, "Fixed Array")?;
             header.entries_within_file(source, o)?;
             if header.num_entries > MAX_BTREE_NODES as u64 {
                 return Err(past_limit_stating(
@@ -347,7 +349,6 @@ fn first_block_mask<S: ByteSource + ?Sized>(
                     header.num_entries,
                 ));
             }
-            let width = filtered_element_width(header.entry_size, o, true, "Fixed Array")?;
             let mut d = header.data_block(source, o)?;
             and_of(header.num_entries, &mut || {
                 read_chunk_element(&mut d, o, true, width, 0)
@@ -1705,6 +1706,25 @@ impl FixedArrayHeader {
                 .unwrap_or(u64::MAX)
     }
 
+    /// Refuse, as damage, a data block whose prefix is not one: its
+    /// signature, version and client id, read without its checksum, which
+    /// covers every entry. Checked before the entry count meets the cap, as
+    /// a block that is not a data block shows damage at any count (#2508).
+    fn check_data_block_prefix<S: ByteSource + ?Sized>(
+        &self,
+        source: &S,
+    ) -> Result<(), FieldglassError> {
+        let mut d = FileCursor::at(source, self.dblock_addr)?;
+        d.tag(SIG_FIXED_ARRAY_DBLOCK)?;
+        d.version("Fixed Array data block", 0, 0)?;
+        if d.byte()? != self.client_id {
+            return Err(FieldglassError::Parse(
+                "Fixed Array data block client id disagrees with its header".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// A cursor at the first element of the unpaged data block, once the
     /// block's checksum is checked: signature, version, client id, header
     /// address, the elements, then the checksum. The block's client id must
@@ -1767,6 +1787,7 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
     let filtered = header.client_id == 1;
     let size_width = filtered_element_width(header.entry_size, o, filtered, "Fixed Array")?;
     header.entries_within_file(source, o)?;
+    header.check_data_block_prefix(source)?;
     let grid_count = grid_within_limit(stated, "chunks in one HDF5 Fixed Array chunk index")?;
     debug_assert_eq!(grid_count, num_entries);
 
@@ -1998,11 +2019,12 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
             "extensible array holds at most {most} elements but the chunk grid has {stated}"
         )));
     }
-    let grid_count = grid_within_limit(stated, "chunks in one HDF5 extensible array chunk index")?;
-
     // Index Block: prefix, the first `idx_blk_elmts` elements, then the direct
-    // data-block addresses, then the secondary-block addresses.
+    // data-block addresses, then the secondary-block addresses. Its size is
+    // the header's, not the grid's, so its signature, version and checksum
+    // are checked before the grid meets the cap (#2508).
     let mut ib = header.index_block(source, &geometry, o)?;
+    let grid_count = grid_within_limit(stated, "chunks in one HDF5 extensible array chunk index")?;
     let mut direct_elems = Vec::with_capacity(idx_blk_elmts);
     for _ in 0..idx_blk_elmts {
         direct_elems.push(read_chunk_element(
@@ -2672,7 +2694,10 @@ mod tests {
             "{err}"
         );
         assert!(
-            source.reads().iter().all(|r| r.start < 64),
+            source
+                .reads()
+                .iter()
+                .all(|r| r.end().is_some_and(|e| e <= 64)),
             "{:?}",
             source.reads()
         );
@@ -2684,7 +2709,10 @@ mod tests {
             Some(("chunks in one HDF5 Fixed Array chunk index", Some(1 << 40)))
         );
         assert!(
-            source.reads().iter().all(|r| r.start < 64),
+            source
+                .reads()
+                .iter()
+                .all(|r| r.end().is_some_and(|e| e <= 64)),
             "{:?}",
             source.reads()
         );
@@ -3033,20 +3061,73 @@ mod tests {
         ea
     }
 
+    /// [`extensible_array`] with its index block at 128: no elements or
+    /// addresses set, and its checksum right when `sound`.
+    fn extensible_array_indexed(max_nelmts_bits: u8, sound: bool) -> Vec<u8> {
+        let mut ea = extensible_array(max_nelmts_bits);
+        let header = ExtensibleArrayHeader::read(&ea[..], 0, 8, 8).unwrap();
+        let geometry = header.geometry().unwrap();
+        let at = 6
+            + 8
+            + header.idx_blk_elmts * header.element_size
+            + (geometry.ndblk_addrs + geometry.nsblk_addrs) * 8;
+        ea.truncate(128);
+        ea.extend_from_slice(b"EAIB");
+        ea.extend_from_slice(&[0, 0]); // version, client id
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        ea.resize(128 + at, 0);
+        let sum = object_header::checksum_lookup3(&ea[128..]) ^ u32::from(!sound);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea
+    }
+
     /// An Extensible Array holds at most 2^max_nelmts_bits elements, so a
-    /// grid past that is damage; one within it but past the cap is the limit
-    /// (#2508).
+    /// grid past that is damage, and so is a damaged index block, whose size
+    /// the header sets. One sound, within its elements and past the cap is
+    /// the limit (#2508).
     #[test]
     fn an_extensible_array_past_what_it_can_hold_is_damage_before_the_cap() {
         let big = MAX_BTREE_NODES as u64 + 1;
-        let ea = extensible_array(20);
+        let ea = extensible_array_indexed(20, true);
         let r = collect_extensible_array_chunks(&ea[..], 0, &[big], &[1], 4, 8, 8);
         assert_eq!(kind(r), "decode", "2^20 elements at most");
-        let ea = extensible_array(32);
+        let ea = extensible_array_indexed(32, false);
+        let r = collect_extensible_array_chunks(&ea[..], 0, &[big], &[1], 4, 8, 8);
+        assert_eq!(kind(r), "decode", "the index block's checksum is wrong");
+        let ea = extensible_array_indexed(32, true);
         let r = collect_extensible_array_chunks(&ea[..], 0, &[big], &[1], 4, 8, 8);
         assert_eq!(
             grid_limit(r),
             Some(("chunks in one HDF5 extensible array chunk index", Some(big)))
+        );
+    }
+
+    /// A Fixed Array data block whose signature is not one is damage at any
+    /// count, so it is refused before the count meets the cap, even over a
+    /// source that declares room for every entry (#2508).
+    #[test]
+    fn a_fixed_array_data_block_that_is_not_one_is_damage_before_the_cap() {
+        let big = MAX_BTREE_NODES as u64 + 1;
+        let mut fa = fixed_array(big);
+        fa[64..68].copy_from_slice(b"XXXX");
+        let declared = Declared::new(&fa[..], 1 << 40);
+        let r = collect_fixed_array_chunks(&declared, 0, &[big], &[1], 4, 8, 8);
+        assert_eq!(kind(r), "decode");
+    }
+
+    /// A Fixed Array data block takes at least its 6-byte prefix, its
+    /// header address, its entries and its 4-byte checksum: a file of
+    /// exactly that holds it, and one byte less is damage (#2508).
+    #[test]
+    fn a_fixed_array_data_block_must_fit_its_prefix_entries_and_checksum() {
+        let mut fa = fixed_array(2);
+        let least = 64 + 4 + 1 + 1 + 8 + 2 * 8 + 4;
+        fa.resize(least, 0);
+        let header = FixedArrayHeader::read(&fa[..], 0, 8, 8).unwrap();
+        assert!(header.entries_within_file(&fa[..], 8).is_ok());
+        assert_eq!(
+            kind::<()>(header.entries_within_file(&fa[..least - 1], 8)),
+            "decode"
         );
     }
 }

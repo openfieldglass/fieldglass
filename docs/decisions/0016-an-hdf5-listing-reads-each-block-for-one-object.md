@@ -181,9 +181,10 @@ Measured with libhdf5 2.0.0 (h5py 3.16.0), the builder being
    `StoredChunkTooLarge` and `WindowTooLarge` say the file may be fine or
    damaged, and the chunk index caps, which were parse errors, are
    `ListingMayBeTooLarge`. Each index first runs the checks that can show
-   damage: a Fixed Array's entry count must match its grid and its entries
-   lie in the file, an implicit index's chunks lie in the file, and an
-   extensible array's grid fit the elements its header allows. Only then is
+   damage: a Fixed Array's entry count must match its grid, its entries
+   lie in the file and its data block begin as one, an implicit index's
+   chunks lie in the file, and an extensible array's grid fit the elements
+   its header allows and its index block be sound. Only then is
    the grid held to the cap, and the refusal names the count the file
    states. A cycle in a chunk B-tree cannot by itself drive the walk to the
    visit cap: each node is read once, and a revisit at the wrong level is
