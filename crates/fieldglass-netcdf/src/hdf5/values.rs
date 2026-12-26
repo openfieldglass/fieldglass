@@ -35,7 +35,6 @@ use super::source::{
 };
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
 use crate::classic::{MaskSource, Masked, NcType};
-use fieldglass_core::bytes::checked_usize;
 use fieldglass_core::error::counted;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -1717,11 +1716,7 @@ impl FixedArrayHeader {
         let mut d = FileCursor::at(source, self.dblock_addr)?;
         d.tag(SIG_FIXED_ARRAY_DBLOCK)?;
         d.version("Fixed Array data block", 0, 0)?;
-        if d.byte()? != self.client_id {
-            return Err(FieldglassError::Parse(
-                "Fixed Array data block client id disagrees with its header".into(),
-            ));
-        }
+        check_client_id(&mut d, self.client_id, "Fixed Array data block")?;
         Ok(())
     }
 
@@ -1743,11 +1738,7 @@ impl FixedArrayHeader {
         d.tag(SIG_FIXED_ARRAY_DBLOCK)?;
         d.version("Fixed Array data block", 0, 0)?;
         checksum?;
-        if d.byte()? != self.client_id {
-            return Err(FieldglassError::Parse(
-                "Fixed Array data block client id disagrees with its header".into(),
-            ));
-        }
+        check_client_id(&mut d, self.client_id, "Fixed Array data block")?;
         d.skip(o)?; // header back-pointer address
         Ok(d)
     }
@@ -1771,25 +1762,36 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
     let l = lsize as usize;
 
     let header = FixedArrayHeader::read(source, header_addr, o, l)?;
-    let num_entries = checked_usize(header.num_entries, "HDF5 length or offset")?;
 
     // Row-major chunk grid: ceil(shape / chunk) per dimension. Its cell count
     // must match the array's entry count, and the entries must lie in the
     // file, both damage when they don't; only then is the count held to the
-    // cap, before it sizes anything below (#939 review, #1017, #2508).
+    // cap, before it sizes anything below (#939 review, #1017, #2508). The
+    // count stays a u64 until the cap, so a 32-bit target meets the same
+    // checks in the same order.
     let (grid, stated) = chunk_grid(shape, chunk_dims);
-    if stated != num_entries as u64 {
+    if stated != header.num_entries {
         return Err(FieldglassError::Parse(format!(
-            "Fixed Array holds {num_entries} {} but the chunk grid has {stated}",
-            if num_entries == 1 { "entry" } else { "entries" }
+            "Fixed Array holds {} {} but the chunk grid has {stated}",
+            header.num_entries,
+            if header.num_entries == 1 {
+                "entry"
+            } else {
+                "entries"
+            }
         )));
     }
     let filtered = header.client_id == 1;
     let size_width = filtered_element_width(header.entry_size, o, filtered, "Fixed Array")?;
     header.entries_within_file(source, o)?;
-    header.check_data_block_prefix(source)?;
-    let grid_count = grid_within_limit(stated, "chunks in one HDF5 Fixed Array chunk index")?;
-    debug_assert_eq!(grid_count, num_entries);
+    // Past the cap, the data block's prefix is checked before the count is
+    // refused, as a block that is not one is damage at any count. Under it,
+    // `data_block` checks the same fields under the checksum, in the one
+    // read it makes.
+    if stated > MAX_BTREE_NODES as u64 {
+        header.check_data_block_prefix(source)?;
+    }
+    let num_entries = grid_within_limit(stated, "chunks in one HDF5 Fixed Array chunk index")?;
 
     // The data block is paged when the entry count exceeds one page; that layout
     // (a page bitmap plus per-page checksums) is a follow-up.
@@ -1959,7 +1961,8 @@ impl ExtensibleArrayHeader {
         // Index": the index, secondary and data blocks each define only version 0.
         ib.version("Extensible Array index block", 0, 0)?;
         checksum?;
-        ib.skip(1 + o)?; // client id, header back-pointer
+        check_client_id(&mut ib, self.client_id, "Extensible Array index block")?;
+        ib.skip(o)?; // header back-pointer
         Ok(ib)
     }
 }
@@ -2111,7 +2114,14 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
                 s += 1;
                 continue;
             }
-            read_ea_secondary_dblk_addrs(source, sblk_addr, ndblks_s, o, arr_off_size)?
+            read_ea_secondary_dblk_addrs(
+                source,
+                sblk_addr,
+                ndblks_s,
+                o,
+                arr_off_size,
+                header.client_id,
+            )?
         };
 
         for &dblk_addr in &dblk_addrs {
@@ -2138,7 +2148,8 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
             db.tag(SIG_EXT_ARRAY_DATA)?;
             db.version("Extensible Array data block", 0, 0)?;
             checksum?;
-            db.skip(1 + o + arr_off_size)?; // client + header addr + block offset
+            check_client_id(&mut db, header.client_id, "Extensible Array data block")?;
+            db.skip(o + arr_off_size)?; // header addr + block offset
             for _ in 0..dblk_nelmts_s {
                 if chunk >= grid_count {
                     break;
@@ -2378,6 +2389,7 @@ fn read_ea_secondary_dblk_addrs<S: ByteSource + ?Sized>(
     ndblks: usize,
     o: usize,
     arr_off_size: usize,
+    client_id: u8,
 ) -> Result<Vec<u64>, FieldglassError> {
     let mut c = FileCursor::at(source, addr)?;
     let checksum = checked_block(
@@ -2388,12 +2400,30 @@ fn read_ea_secondary_dblk_addrs<S: ByteSource + ?Sized>(
     c.tag(SIG_EXT_ARRAY_SECONDARY)?;
     c.version("Extensible Array secondary block", 0, 0)?;
     checksum?;
-    c.skip(1 + o + arr_off_size)?; // client + header addr + block offset
+    check_client_id(&mut c, client_id, "Extensible Array secondary block")?;
+    c.skip(o + arr_off_size)?; // header addr + block offset
     let mut out = Vec::with_capacity(ndblks);
     for _ in 0..ndblks {
         out.push(c.uint(o)?);
     }
     Ok(out)
+}
+
+/// Read a Fixed or Extensible Array block's client id and refuse, as
+/// damage, one that is not its header's: a block of filtered elements under
+/// an unfiltered header, or the reverse, would be read at the wrong element
+/// width (#2291, #2508).
+fn check_client_id<S: ByteSource + ?Sized>(
+    cur: &mut FileCursor<'_, S>,
+    header: u8,
+    what: &str,
+) -> Result<(), FieldglassError> {
+    if cur.byte()? != header {
+        return Err(FieldglassError::Parse(format!(
+            "{what} client id disagrees with its header"
+        )));
+    }
+    Ok(())
 }
 
 /// Check the lookup3 checksum a Fixed or Extensible Array block keeps at
@@ -3064,6 +3094,11 @@ mod tests {
     /// [`extensible_array`] with its index block at 128: no elements or
     /// addresses set, and its checksum right when `sound`.
     fn extensible_array_indexed(max_nelmts_bits: u8, sound: bool) -> Vec<u8> {
+        extensible_array_indexed_as(max_nelmts_bits, sound, 0)
+    }
+
+    /// [`extensible_array_indexed`] whose index block states `client_id`.
+    fn extensible_array_indexed_as(max_nelmts_bits: u8, sound: bool, client_id: u8) -> Vec<u8> {
         let mut ea = extensible_array(max_nelmts_bits);
         let header = ExtensibleArrayHeader::read(&ea[..], 0, 8, 8).unwrap();
         let geometry = header.geometry().unwrap();
@@ -3073,7 +3108,7 @@ mod tests {
             + (geometry.ndblk_addrs + geometry.nsblk_addrs) * 8;
         ea.truncate(128);
         ea.extend_from_slice(b"EAIB");
-        ea.extend_from_slice(&[0, 0]); // version, client id
+        ea.extend_from_slice(&[0, client_id]); // version, client id
         ea.extend_from_slice(&0u64.to_le_bytes()); // header address
         ea.resize(128 + at, 0);
         let sum = object_header::checksum_lookup3(&ea[128..]) ^ u32::from(!sound);
@@ -3099,6 +3134,78 @@ mod tests {
         assert_eq!(
             grid_limit(r),
             Some(("chunks in one HDF5 extensible array chunk index", Some(big)))
+        );
+    }
+
+    /// An Extensible Array index block whose client id is not its header's
+    /// is damage, under the cap and past it, even with its checksum right
+    /// (#2508).
+    #[test]
+    fn an_extensible_array_index_block_of_another_client_is_damage() {
+        let ea = extensible_array_indexed_as(32, true, 1);
+        for n in [5, MAX_BTREE_NODES as u64 + 1] {
+            let err = collect_extensible_array_chunks(&ea[..], 0, &[n], &[1], 4, 8, 8)
+                .expect_err("client 1 under a client-0 header");
+            assert!(
+                err.to_string()
+                    .contains("Extensible Array index block client id disagrees"),
+                "{n}: {err}"
+            );
+        }
+    }
+
+    /// [`fixed_array`] of `entries` whose data block is sound: unwritten
+    /// entries and the block's checksum.
+    fn fixed_array_sealed(entries: u64) -> Vec<u8> {
+        let mut fa = fixed_array(entries);
+        fa.truncate(64);
+        fa.extend_from_slice(b"FADB");
+        fa.extend_from_slice(&[0, 0]); // version, client id
+        fa.extend_from_slice(&0u64.to_le_bytes()); // header address
+        for _ in 0..entries {
+            fa.extend_from_slice(&u64::MAX.to_le_bytes());
+        }
+        let sum = object_header::checksum_lookup3(&fa[64..]);
+        fa.extend_from_slice(&sum.to_le_bytes());
+        fa
+    }
+
+    /// A sound Fixed Array under the cap is read in two reads, its header
+    /// and its data block: the prefix check past the cap costs it none
+    /// (#2508).
+    #[test]
+    fn a_fixed_array_under_the_cap_reads_its_header_and_its_block_once() {
+        use fieldglass_core::testing::Recording;
+        let fa = fixed_array_sealed(2);
+        let source = Recording::new(fa.as_slice());
+        let records = collect_fixed_array_chunks(&source, 0, &[2], &[1], 4, 8, 8).unwrap();
+        assert!(records.is_empty(), "both entries are unwritten");
+        assert_eq!(
+            source.reads(),
+            [ByteRange::new(0, 64), ByteRange::new(64, 34)]
+        );
+    }
+
+    /// Past the cap, a data block of a version this reader doesn't know is
+    /// unsupported, and one of another client is damage, not the limit
+    /// (#2508).
+    #[test]
+    fn a_fixed_array_data_block_prefix_is_read_before_the_cap() {
+        let big = MAX_BTREE_NODES as u64 + 1;
+        let mut fa = fixed_array(big);
+        fa[68] = 1; // version
+        let declared = Declared::new(&fa[..], 1 << 40);
+        let r = collect_fixed_array_chunks(&declared, 0, &[big], &[1], 4, 8, 8);
+        assert_eq!(kind(r), "unsupported", "data block version 1");
+        let mut fa = fixed_array(big);
+        fa[69] = 1; // client id, under a client-0 header
+        let declared = Declared::new(&fa[..], 1 << 40);
+        let err =
+            collect_fixed_array_chunks(&declared, 0, &[big], &[1], 4, 8, 8).expect_err("client 1");
+        assert!(
+            err.to_string()
+                .contains("Fixed Array data block client id disagrees"),
+            "{err}"
         );
     }
 

@@ -14,7 +14,7 @@ mod hdf5_support;
 use fieldglass_core::ByteSource;
 use fieldglass_core::testing::Recording;
 use fieldglass_netcdf::NetcdfReader;
-use hdf5_support::dataset_names;
+use hdf5_support::{checksum_end, dataset_index, dataset_names, patch_resealed};
 
 /// One element in one gzip chunk of 16 Mi elements: legal for an extendable
 /// dataset, and placed without walking the rest of the chunk.
@@ -455,5 +455,62 @@ fn a_tree_past_the_chunk_cap_is_a_limit_not_damage() {
     let source = Recording::new(bytes.as_slice());
     if let Err(err) = decode_v(&bytes, &source) {
         assert!(!err.starts_with(PAST_CHUNKS), "{err}");
+    }
+}
+
+/// Chunk index blocks of every kind, with an undamaged `ea_control` of 400
+/// chunks under an Extensible Array of an index block, data blocks and
+/// secondary blocks.
+const ARRAYS: &[u8] = include_bytes!("fixtures/hdf5_damaged_chunk_arrays.h5");
+
+/// Every block of [`ARRAYS`] that starts with `signature` and whose checksum
+/// holds, with its client id (byte 5) set to 1 and the checksum resealed,
+/// as a writer would. `ea_control` is unfiltered, so its blocks are
+/// client 0.
+fn client_one(signature: &[u8; 4]) -> Vec<u8> {
+    let mut file = ARRAYS.to_vec();
+    let starts: Vec<usize> = (0..file.len() - 4)
+        .filter(|&at| &file[at..at + 4] == signature)
+        .collect();
+    let mut patched = 0;
+    for start in starts {
+        if checksum_end(&file, start, 1 << 16).is_some() {
+            assert_eq!(file[start + 5], 0, "an unfiltered block at {start}");
+            patch_resealed(&mut file, start, start + 5, &[1]);
+            patched += 1;
+        }
+    }
+    assert!(patched > 0, "{signature:?}");
+    file
+}
+
+/// An Extensible Array index, data or secondary block whose client id is
+/// not its header's is damage, as a Fixed Array's data block is: its
+/// elements would be read at the other client's width. Before #2508 the
+/// reader skipped the field and read `ea_control` whole (#2508).
+#[test]
+fn an_extensible_array_block_of_another_client_is_damage() {
+    let reader = NetcdfReader::from_bytes(ARRAYS.to_vec()).expect("opens");
+    let control = dataset_index(&reader, "ea_control");
+    assert!(
+        reader.decode_variable_raw(control).is_ok(),
+        "sound as committed"
+    );
+    for (signature, what) in [
+        (b"EAIB", "Extensible Array index block"),
+        (b"EADB", "Extensible Array data block"),
+        (b"EASB", "Extensible Array secondary block"),
+    ] {
+        let reader = NetcdfReader::from_bytes(client_one(signature)).expect("opens");
+        let err = reader
+            .decode_variable_raw(dataset_index(&reader, "ea_control"))
+            .expect_err("another client's block");
+        assert!(
+            err.to_string()
+                .contains(&format!("{what} client id disagrees with its header")),
+            "{what}: {err}"
+        );
+        let fa = dataset_index(&reader, "fa_control");
+        assert!(reader.decode_variable_raw(fa).is_ok(), "{what}");
     }
 }
