@@ -2570,6 +2570,14 @@ judges is that the editor offers every record.
   inputs that timed out, committed in `tests/fuzz_seeds/` and the fuzz
   corpus.
 
+- **#2519, a GeoTIFF of many images of many samples opened in proportion
+  to its size.** No committed sample has more than a few images or bands,
+  and the change is memory on crafted files.
+  `crates/fieldglass-geotiff/tests/band_memory.rs` bounds the heap an open
+  and listing take for 1, 8 and 64 images of 65,535 samples, and for the
+  256-image fuzz seed committed in `tests/fuzz_seeds/` and the fuzz corpus,
+  and checks the bands that keep a scale or offset of their own.
+
 - **#2480, a Zarr folder with a link that loops back.** Links can't be
   committed portably, so the tests in
   `crates/fieldglass-napi/src/directory_store.rs` make their own, on Unix only:
