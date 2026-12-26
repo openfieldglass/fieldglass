@@ -941,7 +941,10 @@ impl Session {
     /// `report_messages`. [`Error::InvalidOption`] for a condition
     /// that lists no values, or an empty one; a `level` that is not a number;
     /// a `step` that is not a step or a period; and a `typeOfLevel` eccodes
-    /// never gives. A value `missing` is never refused.
+    /// never gives. A value `missing` is never refused. A failure of the source reading a GRIB1 message's data section header or
+    /// PDS extension, as [`Session::message`] reads them, is that failure
+    /// (#2512): [`Error::ShortRead`], [`Error::NotFetched`],
+    /// [`Error::Canceled`], or [`Error::Decode`] for an I/O error.
     pub fn find_messages(&self, filter: &MessageFilter) -> Result<Vec<u32>, Error> {
         match self.addressing() {
             Addressing::Variables => {

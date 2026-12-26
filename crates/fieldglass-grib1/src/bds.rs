@@ -187,7 +187,7 @@ pub(crate) const BDS_HEADER_PREFIX: usize = SPECTRAL_COMPLEX_DATA_OFFSET;
 ///
 /// The header fields live in the first [`BDS_HEADER_PREFIX`] octets; the packed
 /// data after them is the decoder's business. Splitting the two is what lets
-/// `packing_label` and `message_kind` answer from a bounded read instead of
+/// `try_packing_label` and `try_message_kind` answer from a bounded read instead of
 /// prefetching the entire data section to parse eleven bytes of it (#709).
 ///
 /// # Errors
@@ -245,7 +245,7 @@ pub(crate) fn parse_bds_header_prefix(bytes: &[u8]) -> Result<BdsHeader, Fieldgl
     //
     // The cost is that a *truncated* complex section — one that declares the
     // packing in fewer than 14 octets — is now a parse error rather than a
-    // header whose flags were never read. `packing_label` and `message_kind`
+    // header whose flags were never read. `try_packing_label` and `try_message_kind`
     // then report `None` / `Unsupported` for it instead of naming a packing on
     // the strength of octets that are not there, so such a message drops out of
     // the message table. That is the honest answer for a section this cannot

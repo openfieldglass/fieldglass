@@ -117,7 +117,10 @@ fn spectral_simple_coefficients_match_eccodes() {
     // into the section header as a bare IBM float, so the data begins four
     // octets later than a reader might assume.
     let reader = Grib1Reader::from_bytes(SPECTRAL_SIMPLE_T63.to_vec()).expect("parse");
-    assert_eq!(reader.packing_label(0), Some("spectral_simple"));
+    assert_eq!(
+        reader.try_packing_label(0).expect("a buffer read"),
+        Some("spectral_simple")
+    );
 
     let field = reader.decode_spectral_message(0).expect("decode spectral");
     let want = simple_reference();
@@ -167,7 +170,10 @@ fn spectral_message_is_kept_off_the_scalar_grid_path() {
 #[test]
 fn packing_type_label_names_the_spectral_variant() {
     let reader = Grib1Reader::from_bytes(SPECTRAL_T63.to_vec()).expect("parse");
-    assert_eq!(reader.packing_label(0), Some("spectral_complex"));
+    assert_eq!(
+        reader.try_packing_label(0).expect("a buffer read"),
+        Some("spectral_complex")
+    );
 }
 
 /// A spectral message states its size as a truncation, and says so where a
