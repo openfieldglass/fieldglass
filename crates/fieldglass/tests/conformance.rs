@@ -733,8 +733,8 @@ fn every_line_and_axis_field_is_observed() {
     }
     // Both kinds, and the lines that carry a calendar and an orientation.
     assert!(
-        checked[0] >= 8 && checked[1] == 21,
-        "{checked:?} lines and axes were checked: at least 8 lines and the 21 axis cases"
+        checked[0] >= 8 && checked[1] == 22,
+        "{checked:?} lines and axes were checked: at least 8 lines and the 22 axis cases"
     );
 }
 
