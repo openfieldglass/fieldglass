@@ -278,7 +278,8 @@ fn superblock_rewritten(name: &str, rewrite: impl Fn(&[u8], usize, &[u8]) -> Vec
 
 /// A version-2 superblock with an extension that holds the file's shared
 /// message table. Rewritten, the root is the extension's own header, which
-/// has no links, and the extension is gone.
+/// is no group, dataset or named datatype, so the file fails to open
+/// (#2526), and the extension is gone.
 #[test]
 fn the_root_and_extension_are_the_ones_the_checksum_covered() {
     superblock_rewritten("hdf5_sohm.h5", |_, _, block| {
