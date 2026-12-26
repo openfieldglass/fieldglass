@@ -3,7 +3,7 @@
 //! produces: `Some(v)` for a present point, `None` where the element equals the
 //! variable's `_FillValue` or `missing_value` *attribute*, or, with no
 //! `_FillValue`, the type's netCDF default fill (mirroring how `libnetcdf`'s
-//! tools mask, #2496). The
+//! tools mask, #2496), except in an `_Unsigned` variable (#2550). The
 //! decode is decoupled from rendering — it yields the whole variable, or a
 //! region of it (#939), in row-major (C) order, and reads only what that
 //! region needs.
@@ -2482,9 +2482,9 @@ fn fill_value_default(body: &[u8]) -> Result<Option<Vec<u8>>, FieldglassError> {
 /// The values that mask a point: the `_FillValue` and the CF
 /// `missing_value` *attributes*, and, when there is no `_FillValue` or it
 /// is no value of the dataset's type, the default fill of that type
-/// (#2496). The rule is [`Masked::of_variable`], which the classic path
-/// shares. The dataset's Fill Value message plays no part,
-/// whether it defines a value or says the dataset is never filled
+/// (#2496), unless it states `_Unsigned = "true"` (#2550). The rule is
+/// [`Masked::of_variable`], which the classic path shares. The dataset's
+/// Fill Value message plays no part, whether it defines a value or says the dataset is never filled
 /// (`H5D_FILL_TIME_NEVER`, netCDF's `NC_NOFILL`): `ncdump` and netCDF4-python
 /// mask the default fill of a variable made with `NC_NOFILL`, and of an h5py
 /// dataset whose message holds another value.
