@@ -2550,7 +2550,9 @@ against `ncdump`. What no test judges is how the editor shows it.
 `crates/fieldglass/tests/unsigned_netcdf.rs` holds the unsigned values,
 sentinels, valid bounds, packing and placement on the classic and NetCDF-4
 backings, against netCDF4-python, and `crates/fieldglass-zarr/tests/unsigned_attribute.rs`
-a Zarr array. What no test judges is how the editor shows it.
+a Zarr array. The same test checks the finding reported for `mvu`'s
+`missing_value`, stated as 65534 on a short; the editor does not show
+findings. What no test judges is how the editor shows the values.
 
 **`F: crates/fieldglass-netcdf/tests/fixtures/netcdf_unsigned_classic.nc`**
 

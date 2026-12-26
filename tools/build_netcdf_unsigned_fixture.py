@@ -26,6 +26,10 @@ otherwise:
   * `sfalse`, `sTRUE`: a short holding -32767 with `_Unsigned` "false" and
     "TRUE", which netCDF4-python reads as signed, so the default fill is
     masked;
+  * `mvu`: a short with an int `missing_value` of 65534, which is no short.
+    netCDF4-python ignores it ("cannot be safely cast"); Fieldglass takes
+    it as the unsigned value it states, so cell 0, -2, is masked, and says
+    so in a finding;
   * `t(lat, lon)`: a float grid whose `lat` and `lon` coordinates are
     `_Unsigned` shorts with `scale_factor` 0.001, stored as -30536, -30535
     and -25536 to -25534, so 35 and 35.001 degrees north and 40 to 40.002
@@ -42,14 +46,15 @@ otherwise:
   * `lu`: an int64 holding the signed default fill, -1 and -2 (the uint64
     default fill), all data;
   * `lf`: an int64 with a `_FillValue` of -2, in cell 0;
-  * `mvu`: a short with an int `missing_value` of 65534, which is no short.
-    netCDF4-python ignores it ("cannot be safely cast"); Fieldglass takes
-    it as the unsigned value it states, so cell 0, -2, is masked;
+  * `lvmax`: an int64 holding -1, -2, -3 and 2 with a `valid_max` of -3
+    (2^64 - 3), so the first two are past it;
+  * `lvr`: an int64 holding 0, 1, -3 and -2 with a `valid_range` of 1 and
+    -3, so 0 and -2 (2^64 - 2) are out of it;
   * `hv`, written by h5py: a short holding -32767 whose `_Unsigned` is a
     variable-length string, as h5py writes a `str`;
   * `hf`, written by h5py: a short with an int `_FillValue` of 65535, which
     netCDF-C will not write. netCDF4-python ignores it; Fieldglass masks it
-    as the unsigned value it states, -1 as stored, in cell 0.
+    as the unsigned value it states, -1 as stored, in cell 0, and says so.
 
 Run from the repo root (built with netCDF4-python 1.7.4, netCDF-C 4.9.3,
 libhdf5 1.14.6, h5py 3.16.0), under a memory cap as every HDF5 fixture
@@ -101,6 +106,7 @@ def variables(f: netCDF4.Dataset, netcdf4: bool) -> None:
     )
     var("sfalse", "i2", [-32767, 1, 2, 3], unsigned="false")
     var("sTRUE", "i2", [-32767, 1, 2, 3], unsigned="TRUE")
+    var("mvu", "i2", [-2, 1, 2, 3], attrs={"missing_value": np.int32(65534)})
     # A grid placed by `_Unsigned` coordinates: unsigned, `lat` is 35 and
     # 35.001 degrees and `lon` 40 to 40.002; signed, they would be -30.536
     # and -25.536 on.
@@ -135,7 +141,8 @@ def variables(f: netCDF4.Dataset, netcdf4: bool) -> None:
     if netcdf4:
         var("lu", "i8", [-9223372036854775806, -1, -2, 2])
         var("lf", "i8", [-2, -9223372036854775806, -1, 2], fill_value=np.int64(-2))
-        var("mvu", "i2", [-2, 1, 2, 3], attrs={"missing_value": np.int32(65534)})
+        var("lvmax", "i8", [-1, -2, -3, 2], attrs={"valid_max": np.int64(-3)})
+        var("lvr", "i8", [0, 1, -3, -2], attrs={"valid_range": np.array([1, -3], "i8")})
 
 
 def main() -> int:

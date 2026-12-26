@@ -473,7 +473,7 @@ fn assumed(nc_type: NcType) -> Option<(f64, Option<i128>)> {
 
 /// The width in bits of a signed integer type, which `_Unsigned` can turn
 /// unsigned (#2550). `None` for every other type.
-fn unsigned_width(nc_type: NcType) -> Option<u32> {
+pub(crate) fn unsigned_width(nc_type: NcType) -> Option<u32> {
     match nc_type {
         NcType::Byte => Some(8),
         NcType::Short => Some(16),
@@ -483,13 +483,29 @@ fn unsigned_width(nc_type: NcType) -> Option<u32> {
     }
 }
 
+/// [`as_stored`] for a sentinel widened to `f64`, as the CF rule and the
+/// finding read it: the stored value it is repaired to, or `None` when it
+/// needs no repair, or is not repaired.
+pub(crate) fn repaired_sentinel(width: u32, value: f64) -> Option<f64> {
+    let whole = (value.is_finite() && value.fract() == 0.0 && value.abs() < 1.7e38)
+        .then_some(value as i128);
+    let (stored, _) = as_stored(Some(width), (value, whole));
+    (stored != value).then_some(stored)
+}
+
 /// A sentinel of an `_Unsigned` variable of `width` bits as the signed
 /// value its bits are stored as: a value of the unsigned type past the
 /// signed range, such as 65535 on a `short`, is that range's two's
 /// complement (-1). Every other sentinel, and every sentinel of a variable
 /// read as signed (`width` `None`), is kept as it is.
+///
+/// This is a repair: the attribute is no value of the variable's type, and
+/// netCDF4-python does not use it. Each one is reported as a finding
+/// ([`crate::rules::UNSIGNED_SENTINEL`]). Only up to 32 bits, where every
+/// such value is an exact `f64`, as the CF rule and the finding read it; a
+/// 64-bit one is not used, as netCDF4-python does not use it.
 fn as_stored(width: Option<u32>, (value, whole): (f64, Option<i128>)) -> (f64, Option<i128>) {
-    let Some(width) = width else {
+    let Some(width) = width.filter(|&w| w <= 32) else {
         return (value, whole);
     };
     match whole {
@@ -552,7 +568,8 @@ impl Masked {
     /// as netCDF4-python masks none for it: the signed default is a valid
     /// unsigned value (-32767 is 32769). A sentinel stated as a value of the
     /// unsigned type past the signed range, such as 65535 on a `short`, is
-    /// taken as that unsigned value and compared as the stored bits it is.
+    /// taken as that unsigned value and compared as the stored bits it is,
+    /// up to 32 bits ([`as_stored`]).
     pub(crate) fn of_variable<'a>(
         nc_type: NcType,
         attributes: impl Iterator<Item = MaskSource<'a>> + Clone,
@@ -3871,7 +3888,7 @@ mod tests {
 
     /// An `_Unsigned` signed integer masks no default fill, and takes a
     /// sentinel stated past the signed range as the stored bits of that
-    /// unsigned value, in every slot (#2550).
+    /// unsigned value, up to 32 bits (#2550).
     #[test]
     fn an_unsigned_mask_has_no_default_fill_and_wraps_unsigned_sentinels() {
         let flag = ("_Unsigned", NcType::Char, &[][..], "true");
@@ -3911,9 +3928,12 @@ mod tests {
                 ),
             ],
         );
-        assert!(wide.contains_bits(u64::MAX));
+        // 64 bits: a sentinel past the signed range is not repaired, and
+        // not used, as netCDF4-python does not use it. The rest of the
+        // `_FillValue` is.
+        assert!(!wide.contains_bits(u64::MAX));
         assert!(wide.contains_bits(3));
-        assert!(wide.contains_bits(u64::MAX - 1));
+        assert!(!wide.contains_bits(u64::MAX - 1));
         assert!(!wide.masks_default(NcType::Int64));
         assert!(!mask_of(NcType::Int64, &[flag]).masks_default(NcType::Int64));
     }

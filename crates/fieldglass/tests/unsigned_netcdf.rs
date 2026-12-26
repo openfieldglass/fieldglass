@@ -10,26 +10,29 @@
 //! - no default fill is masked, neither the signed one nor the unsigned
 //!   type's (65535 in a `ushort`);
 //! - `_FillValue`, `missing_value`, `valid_range`, `valid_min` and
-//!   `valid_max` are stated in the stored type and read as unsigned too;
+//!   `valid_max` are stated in the stored type and read as unsigned too,
+//!   compared exactly on the stored values, 64-bit ones included;
 //! - `scale_factor` and `add_offset` apply to the unsigned value;
 //! - only the text `true` or `True` turns the view on.
 //!
-//! The raw read stays the stored signed codes, with the stated sentinels
-//! masked and no default fill.
+//! The raw read gives the codes netCDF4-python gives with scaling off, with
+//! the stated sentinels masked. Its signed default-fill mask is not
+//! applied, so the raw and physical reads agree.
 //!
-//! Two known divergences, in the NetCDF-4 file: `mvu`'s `missing_value` is
-//! an `int` 65534 and `hf`'s `_FillValue` an `int` 65535, neither a value of
-//! the variable's `short`. netCDF4-python ignores both ("cannot be safely
-//! cast") and reads 65534 and 65535 as data. Fieldglass takes each as the
-//! unsigned value it states and masks it.
+//! Two known divergences: `mvu`'s `missing_value` is an `int` 65534 (both
+//! files) and `hf`'s `_FillValue` an `int` 65535 (the NetCDF-4 file),
+//! neither a value of the variable's `short`. netCDF4-python ignores both
+//! ("cannot be safely cast") and reads 65534 and 65535 as data. Fieldglass
+//! takes each as the unsigned value it states, masks it, and reports the
+//! repair as a `netcdf.attribute.unsigned-sentinel` finding.
 
 use std::ops::Range;
 
 use fieldglass::netcdf::{NetcdfArrays, NetcdfReader};
 use fieldglass::{DecodeOptions, Selection, Session, Values};
-use fieldglass_core::GridGeometry;
 use fieldglass_core::array::ArraySource;
 use fieldglass_core::cf::{coordinate_plane, slice_placement};
+use fieldglass_core::{GridGeometry, ReaderAction};
 
 const CLASSIC: &[u8] =
     include_bytes!("../../fieldglass-netcdf/tests/fixtures/netcdf_unsigned_classic.nc");
@@ -150,6 +153,31 @@ fn check_common(name: &str, file: &[u8]) {
         );
     }
 
+    // The repair of `mvu`'s `missing_value`, masked and reported.
+    assert_eq!(raw(&source, "mvu"), [None, Some(1.0), Some(2.0), Some(3.0)]);
+    assert_eq!(
+        physical(&source, "mvu"),
+        [None, Some(1.0), Some(2.0), Some(3.0)]
+    );
+    let repaired = repairs(&source);
+    let mvu = repaired
+        .iter()
+        .find(|(variable, ..)| variable == "mvu")
+        .unwrap_or_else(|| panic!("{name}: mvu's repair is reported: {repaired:?}"));
+    assert_eq!(
+        mvu,
+        &(
+            "mvu".to_string(),
+            "attribute \"missing_value\"".to_string(),
+            "65534".to_string(),
+            "-2".to_string(),
+            "missing_value 65534 is stated as an unsigned value on the _Unsigned short \"mvu\", \
+             which is no value of its stored type; read as the stored value -2"
+                .to_string(),
+        ),
+        "{name}"
+    );
+
     // The reader's own physical decode and a region read agree.
     let reader = NetcdfReader::from_bytes(file.to_vec()).expect("opens");
     let view = reader.view().expect("view");
@@ -202,6 +230,26 @@ fn check_common(name: &str, file: &[u8]) {
             "{name}: {array} {degrees:?}"
         );
     }
+}
+
+/// Every `netcdf.attribute.unsigned-sentinel` finding: its variable, object,
+/// found and used values and message. Each is a repair.
+fn repairs(source: &NetcdfArrays) -> Vec<(String, String, String, String, String)> {
+    source
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == "netcdf.attribute.unsigned-sentinel")
+        .map(|f| {
+            assert_eq!(f.action(), ReaderAction::Repaired);
+            (
+                f.location().variable.clone().unwrap_or_default(),
+                f.object().unwrap_or_default().to_string(),
+                f.found().unwrap_or_default().to_string(),
+                f.used().unwrap_or_default().to_string(),
+                f.message().to_string(),
+            )
+        })
+        .collect()
 }
 
 /// Through the `Session`: the listing's valid range and a drawn slice are
@@ -271,13 +319,19 @@ fn a_netcdf4_unsigned_variable_reads_as_unsigned() {
     // An `_Unsigned` stored as a variable-length string, as h5py writes it.
     assert_eq!(raw(&source, "hv"), cells([-32767.0, 1.0, 2.0, 3.0]));
     assert_eq!(physical(&source, "hv"), cells([32769.0, 1.0, 2.0, 3.0]));
-    // The two divergences: a sentinel stated past the signed range is taken
-    // as the unsigned value it states, which netCDF4-python ignores.
-    assert_eq!(raw(&source, "mvu"), [None, Some(1.0), Some(2.0), Some(3.0)]);
+    // 64-bit bounds, compared on the stored values: `valid_max` -3 is
+    // 2^64 - 3, so -1 and -2 are past it; `valid_range` 1 and -3 leaves out
+    // 0 and -2. netCDF4-python reads the same.
     assert_eq!(
-        physical(&source, "mvu"),
-        [None, Some(1.0), Some(2.0), Some(3.0)]
+        physical(&source, "lvmax"),
+        [None, None, Some(U64_TOP), Some(2.0)]
     );
+    assert_eq!(
+        physical(&source, "lvr"),
+        [None, Some(1.0), Some(U64_TOP), None]
+    );
+    // A `_FillValue` stated past the signed range, repaired and reported, as
+    // `mvu`'s `missing_value` is.
     assert_eq!(
         raw(&source, "hf"),
         [None, Some(-32767.0), Some(1.0), Some(2.0)]
@@ -286,4 +340,19 @@ fn a_netcdf4_unsigned_variable_reads_as_unsigned() {
         physical(&source, "hf"),
         [None, Some(32769.0), Some(1.0), Some(2.0)]
     );
+    let hf: Vec<_> = repairs(&source)
+        .into_iter()
+        .filter(|(variable, ..)| variable == "hf")
+        .map(|(_, object, found, used, _)| (object, found, used))
+        .collect();
+    assert_eq!(
+        hf,
+        [(
+            "attribute \"_FillValue\"".to_string(),
+            "65535".to_string(),
+            "-1".to_string()
+        )]
+    );
+    // Those two are all: no other variable's sentinel is repaired.
+    assert_eq!(repairs(&source).len(), 2);
 }

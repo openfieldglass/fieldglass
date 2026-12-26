@@ -1,17 +1,25 @@
-//! The rules of HDF5 this reader repairs, each declared once, and the
-//! findings it makes for them (ADR-0022, #2413).
+//! The rules this reader repairs, each declared once, and the findings it
+//! makes for them (ADR-0022, #2413).
 //!
 //! A NetCDF-4 / HDF5 file's findings are the floating-point datatypes of its
 //! listed variables, and of the attributes on them and on its groups, that
 //! break a rule of the datatype message while the value's place stays
 //! unambiguous, so the value is read: a bit offset
 //! and precision that run past the element, and byte-order bit 6 set before
-//! datatype message version 3 defines it. A classic file has none.
+//! datatype message version 3 defines it. Those rules cite the HDF5 file
+//! format specification, version 4.0.
 //!
-//! The rules cite the HDF5 file format specification, version 4.0.
+//! Either kind of file also has a finding for each `_FillValue` or
+//! `missing_value` entry of an `_Unsigned` variable that is stated as the
+//! unsigned value rather than in the variable's own type, and is read as
+//! the stored value it stands for (#2550). That rule cites the netCDF
+//! attribute conventions.
 
+use fieldglass_core::array::{AttributeValue, attribute, states_unsigned};
 use fieldglass_core::{FieldglassErrorLocation, Finding, ReaderAction, Reference, Rule, quoted};
 
+use crate::VarView;
+use crate::classic::{repaired_sentinel, unsigned_width};
 use crate::hdf5::datatype::{ByteOrder, Datatype, FloatRepairs};
 
 /// The edition of the HDF5 file format specification the rules cite.
@@ -52,8 +60,104 @@ pub(crate) static FLOAT_BYTE_ORDER: Rule = Rule::new(
     &[DATATYPE_FLOAT],
 );
 
+const ATTRIBUTE_CONVENTIONS: Reference = Reference::new(
+    "NetCDF Users Guide, Appendix A: Attribute Conventions, _FillValue, missing_value and \
+     _Unsigned",
+    "netCDF-C 4.9.3 documentation",
+    "https://docs.unidata.ucar.edu/netcdf-c/current/attribute_conventions.html",
+);
+
+/// A variable's `_FillValue` and `missing_value` are values of its own
+/// type: the conventions give the `_FillValue` "the same type as the
+/// variable", and a `missing_value` of packed data the packed type.
+///
+/// Repaired, for a signed integer variable of up to 32 bits that states
+/// `_Unsigned = "true"`, when an entry is past the signed range but a value
+/// of the unsigned type, such as 65535 on a `short` (#2550): it is read as
+/// the stored value whose bits are that unsigned value, -1, and masked.
+/// netCDF4-python 1.7.4 does not use such an entry ("cannot be safely
+/// cast").
+pub(crate) static UNSIGNED_SENTINEL: Rule = Rule::new(
+    "netcdf.attribute.unsigned-sentinel",
+    "An _Unsigned variable's _FillValue and missing_value are stated in its stored type",
+    &[ATTRIBUTE_CONVENTIONS],
+);
+
 /// Every rule this crate's findings can cite, each once.
-pub static RULES: &[&Rule] = &[&FLOAT_BITS, &FLOAT_BYTE_ORDER];
+pub static RULES: &[&Rule] = &[&FLOAT_BITS, &FLOAT_BYTE_ORDER, &UNSIGNED_SENTINEL];
+
+/// One [`UNSIGNED_SENTINEL`] repair: the variable, the attribute, the value
+/// as stated and the stored value it was read as.
+pub(crate) struct UnsignedSentinel {
+    variable: String,
+    attribute: &'static str,
+    type_name: &'static str,
+    stated: f64,
+    stored: f64,
+}
+
+impl UnsignedSentinel {
+    /// Every repair the variables of `vars` call for, in the view's order,
+    /// the `_FillValue`'s entries before the `missing_value`'s. Read from the
+    /// view alone, so it reads nothing from the file.
+    pub(crate) fn each(vars: &[VarView]) -> Vec<Self> {
+        let mut repairs = Vec::new();
+        for var in vars {
+            let Some(nc_type) = var.nc_type() else {
+                continue;
+            };
+            let Some(width) = unsigned_width(nc_type) else {
+                continue;
+            };
+            let attributes = &var.array.attributes;
+            if !matches!(
+                attribute(attributes, "_Unsigned"),
+                Some(AttributeValue::Text(text)) if states_unsigned(text)
+            ) {
+                continue;
+            }
+            for name in ["_FillValue", "missing_value"] {
+                let Some(value) = attribute(attributes, name) else {
+                    continue;
+                };
+                for &stated in value.numbers() {
+                    if let Some(stored) = repaired_sentinel(width, stated) {
+                        repairs.push(Self {
+                            variable: crate::presented_name(var.name()).to_string(),
+                            attribute: name,
+                            type_name: nc_type.name(),
+                            stated,
+                            stored,
+                        });
+                    }
+                }
+            }
+        }
+        repairs
+    }
+
+    /// The finding, located at the variable, with the attribute as its
+    /// object.
+    pub(crate) fn finding(&self) -> Finding {
+        let (stated, stored) = (self.stated, self.stored);
+        Finding::new(
+            &UNSIGNED_SENTINEL,
+            ReaderAction::Repaired,
+            FieldglassErrorLocation::variable(self.variable.clone()),
+            format!(
+                "{attribute} {stated} is stated as an unsigned value on the _Unsigned {ty} {var}, \
+                 which is no value of its stored type; read as the stored value {stored}",
+                attribute = self.attribute,
+                ty = self.type_name,
+                var = quoted(&self.variable),
+            ),
+        )
+        .with_found(format!("{stated}"))
+        .with_expected(format!("a value of {}", self.type_name))
+        .with_used(format!("{stored}"))
+        .with_object(format!("attribute {}", quoted(self.attribute)))
+    }
+}
 
 /// What a repaired datatype belongs to.
 pub(crate) enum Owner {
@@ -228,5 +332,90 @@ impl Repair {
             (Some(_), Some(a)) => format!("attribute {}", quoted(a)),
             (None, Some(a)) => format!("{} attribute {}", self.owner.path, quoted(a)),
         }
+    }
+}
+
+#[cfg(test)]
+mod unsigned_tests {
+    use fieldglass_core::array::{ArrayDescription, Attribute, ElementType};
+
+    use super::UnsignedSentinel;
+    use crate::VarView;
+
+    fn var(name: &str, element_type: ElementType, attributes: Vec<Attribute>) -> VarView {
+        VarView::new(
+            0,
+            ArrayDescription {
+                name: name.to_string(),
+                element_type,
+                dimensions: vec!["x".to_string()],
+                attributes,
+                chunk_grid: None,
+            },
+        )
+    }
+
+    /// A sentinel stated past the signed range is repaired, and reported,
+    /// only on a signed integer of up to 32 bits whose `_Unsigned` turns the
+    /// view on; the CF rule masks what the decode masks (#2550).
+    #[test]
+    fn only_an_unsigned_sentinel_past_the_signed_range_is_repaired() {
+        let flag = |text: &str| Attribute::text("_Unsigned", text);
+        let fill = |v: f64| Attribute::number("_FillValue", v);
+        let vars = [
+            var(
+                "on",
+                ElementType::Int(16),
+                vec![flag("true"), fill(65535.0)],
+            ),
+            var(
+                "off",
+                ElementType::Int(16),
+                vec![flag("false"), fill(65535.0)],
+            ),
+            var("none", ElementType::Int(16), vec![fill(65535.0)]),
+            var(
+                "in_range",
+                ElementType::Int(16),
+                vec![flag("true"), fill(-1.0)],
+            ),
+            var(
+                "byte",
+                ElementType::Int(8),
+                vec![
+                    flag("True"),
+                    Attribute::numbers("missing_value", vec![1.0, 200.0]),
+                ],
+            ),
+            var(
+                "long",
+                ElementType::Int(64),
+                vec![flag("true"), fill(18_446_744_073_709_551_615.0)],
+            ),
+            var(
+                "ushort",
+                ElementType::Uint(16),
+                vec![flag("true"), fill(65535.0)],
+            ),
+        ];
+        let found: Vec<_> = UnsignedSentinel::each(&vars)
+            .iter()
+            .map(|r| (r.variable.clone(), r.attribute, r.stated, r.stored))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("on".to_string(), "_FillValue", 65535.0, -1.0),
+                ("byte".to_string(), "missing_value", 200.0, -56.0),
+            ]
+        );
+        // The CF rule masks what the decode masks: the repaired value, and
+        // for a variable read as signed the attribute as it is stated.
+        let rule = |i: usize| crate::geometry::cf_rule(&vars[i].array);
+        assert_eq!(rule(0).fill_values(), [-1.0]);
+        assert_eq!(rule(0).value(-1.0), None);
+        assert_eq!(rule(1).fill_values(), [65535.0]);
+        assert_eq!(rule(4).fill_values(), [1.0, -56.0]);
+        assert_eq!(rule(5).fill_values(), Vec::<f64>::new());
     }
 }

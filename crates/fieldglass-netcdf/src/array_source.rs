@@ -240,11 +240,18 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// through the sign, exponent and mantissa locations, and byte-order bit
     /// 6 set before datatype message version 3, ignored. At most
     /// [`FINDINGS_PER_RULE`](fieldglass_core::FINDINGS_PER_RULE) of a rule,
-    /// the last counting the rest. Empty for a classic file and for a file
-    /// whose types break neither rule; a variable left out of the view is
-    /// not read, and has none, nor do its attributes. Built when first
-    /// asked, from the messages the listing read, and kept for the next
-    /// call.
+    /// the last counting the rest. A classic file has none of these; a
+    /// variable left out of the view is not read, and has none, nor do its
+    /// attributes. Built when first asked, from the messages the listing
+    /// read, and kept for the next call.
+    ///
+    /// After them, in a classic or a NetCDF-4 file alike, one finding for
+    /// each `_FillValue` or `missing_value` entry of an `_Unsigned` signed
+    /// variable of up to 32 bits that is stated as an unsigned value past
+    /// the signed range, such as 65535 on a `short`, and is read as the
+    /// stored value it stands for, -1 (#2550). Located at the variable, with
+    /// `attribute "_FillValue"` or `attribute "missing_value"` as its object.
+    /// Empty for a file with neither kind.
     ///
     /// A call during which the source fails a read
     /// ([`Io`](FieldglassError::Io), [`ShortRead`](FieldglassError::ShortRead),
@@ -256,7 +263,20 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
         if let Some(kept) = self.findings.get() {
             return kept.clone();
         }
-        let (findings, complete) = self.reader().float_findings(&self.view().vars);
+        let vars = &self.view().vars;
+        let (mut findings, complete) = self.reader().float_findings(vars);
+        // Read from the view, so they are complete whatever the source did.
+        let unsigned = crate::rules::UnsignedSentinel::each(vars);
+        findings.extend(fieldglass_core::listed(
+            &unsigned,
+            |_| {
+                (
+                    &crate::rules::UNSIGNED_SENTINEL,
+                    fieldglass_core::ReaderAction::Repaired,
+                )
+            },
+            crate::rules::UnsignedSentinel::finding,
+        ));
         if complete {
             // Another thread may have kept its own walk meanwhile.
             return self.findings.get_or_init(|| findings).clone();

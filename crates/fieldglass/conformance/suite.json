@@ -72806,6 +72806,17 @@
           "title": "Byte-order bit 6 of a floating-point datatype is defined from datatype message version 3"
         },
         {
+          "id": "netcdf.attribute.unsigned-sentinel",
+          "references": [
+            {
+              "edition": "netCDF-C 4.9.3 documentation",
+              "label": "NetCDF Users Guide, Appendix A: Attribute Conventions, _FillValue, missing_value and _Unsigned",
+              "url": "https://docs.unidata.ucar.edu/netcdf-c/current/attribute_conventions.html"
+            }
+          ],
+          "title": "An _Unsigned variable's _FillValue and missing_value are stated in its stored type"
+        },
+        {
           "id": "tiff.colormap",
           "references": [
             {

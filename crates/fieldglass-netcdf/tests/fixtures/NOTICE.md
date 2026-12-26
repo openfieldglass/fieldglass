@@ -3003,8 +3003,8 @@ repo root) with netCDF4-python 1.7.4 (netCDF-C 4.9.3, libhdf5 1.14.6) and
 h5py 3.16.0, reproducible byte for byte. Every variable is on `x` (4 cells)
 and states `_Unsigned = "true"` unless the list says otherwise. The data is
 written as stored, with auto mask-and-scale off. `netcdf_unsigned_classic.nc`
-is NETCDF3_CLASSIC; `netcdf4_unsigned.nc` is NetCDF-4 and adds `lu`, `lf`
-and `mvu`, and two datasets h5py writes into it afterwards, `hv` (whose
+is NETCDF3_CLASSIC; `netcdf4_unsigned.nc` is NetCDF-4 and adds the int64
+variables `lu`, `lf`, `lvmax` and `lvr`, and two datasets h5py writes into it afterwards, `hv` (whose
 `_Unsigned` is a variable-length string, as h5py writes a `str`) and `hf`
 (an `int` `_FillValue` of 65535 on a `short`, which netCDF-C will not
 write). Both files also hold `t(lat, lon)`, a float grid whose `lat` and
@@ -3032,12 +3032,14 @@ svmax   uint16   [--, 65533, 1, 2]                       [-2, -3, 1, 2]         
 ssc     float32  [32777.5, 16394.5, 10.5, 11.0]          [-1, -32767, 1, 2]       scale 0.5, offset 10
 sfalse  int16    [--, 1, 2, 3]                           [-32767, 1, 2, 3]        _Unsigned "false"
 sTRUE   int16    [--, 1, 2, 3]                           [-32767, 1, 2, 3]        _Unsigned "TRUE"
+mvu     uint16   [65534, 1, 2, 3]                        [-2, 1, 2, 3]            missing_value int 65534
 NetCDF-4 only:
 lu      uint64   [9223372036854775810, 18446744073709551615, 18446744073709551614, 2]
                                                          [-9223372036854775806, -1, -2, 2]
 lf      uint64   [--, 9223372036854775810, 18446744073709551615, 2]
                                                          [-2, -9223372036854775806, -1, 2]  _FillValue -2
-mvu     uint16   [65534, 1, 2, 3]                        [-2, 1, 2, 3]            missing_value int 65534
+lvmax   uint64   [--, --, 18446744073709551613, 2]       [-1, -2, -3, 2]          valid_max -3
+lvr     uint64   [--, 1, 18446744073709551613, --]       [0, 1, -3, -2]           valid_range 1, -3
 hv      uint16   [32769, 1, 2, 3]                        [-32767, 1, 2, 3]
 hf      uint16   [65535, 32769, 1, 2]                    [-1, -32767, 1, 2]       _FillValue int 65535
 Both files:
@@ -3057,15 +3059,30 @@ unsigned type's (`sneg`'s 65535, `iu`'s 4294967295, `lu`'s
 default never matches. Unwritten cells of such a variable hold the signed
 default's bits, so an unwritten cell reads as 32769 there. It honors
 `_Unsigned` only as the text `true` or `True` (`sTRUE` is signed), and only
-when auto-scale is on: with scaling off it returns the signed codes. The
-NUG and CF define `_Unsigned` but say nothing of its default fill, so
-Fieldglass follows netCDF4-python: the raw read is the stored signed codes
-with the stated sentinels masked and no default fill, and the physical read
-is unsigned, as above, for every cell (`crates/fieldglass/tests/unsigned_netcdf.rs`).
+when auto-scale is on: with scaling off it returns the signed codes, and
+then does mask the signed default fill and applies `valid_range` as signed.
+The NUG and CF define `_Unsigned` but say nothing of its default fill, so
+Fieldglass follows netCDF4-python's physical read: that read is unsigned, as
+above, for every cell. The raw read's codes match netCDF4-python with
+scaling off; its signed default-fill mask is not applied, so the raw and
+physical reads agree on which cells are missing
+(`crates/fieldglass/tests/unsigned_netcdf.rs`). The 64-bit bounds of `lvmax`
+and `lvr` are compared on the stored values, so 2^64 - 1 and 2^64 - 2 are
+told from 2^64 - 3, which they would not be as `f64`.
+
+- netCDF4-python's missing default fill is an accident, not a principle: in
+  `_toma` it compares the `uint16` view with the `int16` default, which
+  never matches. netCDF-Java masks the unsigned type's default, 65535.
+- netCDF4-python 1.7.4 raises `TypeError` ("Cannot convert fill_value -127
+  to dtype uint8") on an `_Unsigned` byte whose `valid_range` or
+  `valid_max` masks anything, so that case has no oracle here.
 
 **Known divergence: a sentinel stated past the signed range.** `mvu`'s
 `missing_value` is an `int` 65534 and `hf`'s `_FillValue` an `int` 65535,
 neither a value of the `short` they sit on. netCDF4-python ignores both
 ("cannot be safely cast") and reads 65534 and 65535 as data. They are
 values of the unsigned type the variable states, so Fieldglass takes each
-as that value and masks cell 0 of both, raw and physical.
+as that value and masks cell 0 of both, raw and physical, and reports each
+as a `netcdf.attribute.unsigned-sentinel` finding, a repair. This holds up
+to 32 bits; a 64-bit sentinel past the signed range is not used, as
+netCDF4-python does not use it.

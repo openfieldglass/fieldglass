@@ -154,6 +154,46 @@ impl VarView {
     }
 }
 
+/// The attributes of an `_Unsigned` variable of `nc_type` with each
+/// `_FillValue` and `missing_value` entry the decode repairs
+/// ([`crate::classic::repaired_sentinel`], such as 65535 on a `short`, read
+/// as -1) in its repaired form, so the CF rule masks what the decode masks
+/// (#2550). `None` when there is none to repair, which allocates nothing.
+fn repaired_sentinels(nc_type: NcType, attributes: &[Attribute]) -> Option<Vec<Attribute>> {
+    let width = crate::classic::unsigned_width(nc_type)?;
+    if !matches!(
+        attribute(attributes, "_Unsigned"),
+        Some(AttributeValue::Text(text)) if fieldglass_core::array::states_unsigned(text)
+    ) {
+        return None;
+    }
+    let sentinel = |a: &Attribute| a.name == "_FillValue" || a.name == "missing_value";
+    let repairs = |a: &Attribute| {
+        a.value
+            .numbers()
+            .iter()
+            .any(|&v| crate::classic::repaired_sentinel(width, v).is_some())
+    };
+    if !attributes.iter().any(|a| sentinel(a) && repairs(a)) {
+        return None;
+    }
+    Some(
+        attributes
+            .iter()
+            .map(|a| match &a.value {
+                AttributeValue::Numbers(values) if sentinel(a) => Attribute::numbers(
+                    a.name.clone(),
+                    values
+                        .iter()
+                        .map(|&v| crate::classic::repaired_sentinel(width, v).unwrap_or(v))
+                        .collect(),
+                ),
+                _ => a.clone(),
+            })
+            .collect(),
+    )
+}
+
 /// The CF rule this crate applies to a variable's decoded values: core's
 /// [`CfUnpacking`] over its attributes, less the `_FillValue` and
 /// `missing_value` of a 64-bit integer variable.
@@ -166,7 +206,11 @@ impl VarView {
 /// apply as they do to any variable, and so does `_Unsigned`, which the rule
 /// reads from the element type and attributes (#2550).
 pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
-    if !NcType::from_element_type(&array.element_type).is_some_and(is_wide_integer) {
+    let nc_type = NcType::from_element_type(&array.element_type);
+    if let Some(repaired) = nc_type.and_then(|t| repaired_sentinels(t, &array.attributes)) {
+        return CfUnpacking::from_typed_attributes(&array.element_type, &repaired);
+    }
+    if !nc_type.is_some_and(is_wide_integer) {
         return CfUnpacking::from_typed_attributes(&array.element_type, &array.attributes);
     }
     let kept: Vec<Attribute> = array
