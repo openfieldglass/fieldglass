@@ -5223,8 +5223,8 @@ export interface VectorMismatch {
    * is not, and the label leaves it out unless the two first surfaces
    * read alike, when it names its type (#2500). A GRIB1 layer with one
    * bound coded missing still compares its level type and its other
-   * bound, and its label names the missing bound: `500 hPa to missing
-   * bottom` (#2514). For NetCDF and Zarr, a
+   * bound, and its label names the missing bound: `500 hPa top, bottom
+   * missing` (#2514). For NetCDF and Zarr, a
    * vertical coordinate each variable is held at whatever the slice:
    * a CF scalar coordinate (§5.7) or a vertical axis of length 1,
    * with its units.

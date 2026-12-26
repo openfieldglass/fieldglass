@@ -7709,8 +7709,8 @@ fn reduced(mut value: i64, mut scale: i32) -> (i64, i32) {
 /// a pressure reads in hectopascals, whatever unit the message states it
 /// in, and a GRIB1 height or depth Code Table 3 states in `hm` (104 and
 /// 106) or `dam` (NCEP's 236) reads in metres (#2497). A GRIB1 layer with
-/// one bound coded missing names that bound missing, `500 hPa to missing
-/// bottom` (#2514).
+/// one bound coded missing names that bound missing, `500 hPa top, bottom
+/// missing` (#2514).
 #[cfg(any(feature = "grib1", feature = "grib2"))]
 fn level_label(info: &MessageInfo, codes: &LevelCodes) -> String {
     level_label_of(
@@ -7847,11 +7847,12 @@ fn level_label_of(codes: &LevelCodes, level: Option<&str>, level_type: Option<&s
 
 /// The label of a GRIB1 layer of type `kind` with one bound coded missing
 /// (#2514), `top` or `bottom` `None`: the stated bound as a whole layer's
-/// label words it, and the other named missing. `500 hPa to missing bottom`
-/// and `missing top to 850 hPa` (101, and 141, whose top alone can be
-/// missing), `0.95 σ to missing bottom` (108), and for an eta layer (120),
-/// which states no unit, its level type after it, `0.95 to missing bottom,
-/// layer between two eta levels`. Those are the layers
+/// label words it, then the other named missing, so the label reads in
+/// the note's "U is at ..." sentence: `500 hPa top, bottom missing` and
+/// `850 hPa bottom, top missing` (101, and 141, whose top alone can be
+/// missing), `0.95 σ top, bottom missing` (108), and for an eta layer
+/// (120), which states no unit, its level type after it, `0.95 top, bottom
+/// missing, layer between two eta levels`. Those are the layers
 /// [`fieldglass_grib1::level_coded_missing`] can find one bound of missing,
 /// each WMO's Code Table 3 row at every center (ADR 0024). Any other type
 /// reads its octet as it stands, with its level type after it.
@@ -7876,8 +7877,8 @@ fn grib1_half_layer_label(
         _ => octet.to_string(),
     };
     let layer = match (top, bottom) {
-        (Some(top), None) => format!("{} to missing bottom", bound(top, true)),
-        (None, Some(bottom)) => format!("missing top to {}", bound(bottom, false)),
+        (Some(top), None) => format!("{} top, bottom missing", bound(top, true)),
+        (None, Some(bottom)) => format!("{} bottom, top missing", bound(bottom, false)),
         // Not a layer with one bound missing, which the caller does not
         // pass: its level type.
         _ => return named(),

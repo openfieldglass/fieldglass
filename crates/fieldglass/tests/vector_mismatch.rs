@@ -781,7 +781,7 @@ fn a_grib1_level_coded_missing_is_not_compared() {
 /// are both of 101, 108 and 120 and the top of 141 (ADR 0024). eccodes 2.34.1
 /// reads each such message's `typeOfLevel` as its layer type, the stated
 /// bound as its value and the other as `MISSING`. The label names the
-/// missing bound, `500 hPa to missing bottom`, and the message panel still
+/// missing bound, `500 hPa top, bottom missing`, and the message panel still
 /// reads the level as missing whole.
 #[cfg(feature = "grib1")]
 #[test]
@@ -812,41 +812,56 @@ fn a_grib1_layer_with_one_bound_coded_missing_compares_the_other() {
         (
             0,
             1,
-            "500 hPa to missing bottom",
-            "850 hPa to missing bottom",
+            "500 hPa top, bottom missing",
+            "850 hPa top, bottom missing",
         ),
         // The level type is compared: a layer is not an isobaric level.
-        (0, 2, "500 hPa to missing bottom", "500 hPa"),
-        (0, 4, "500 hPa to missing bottom", "700 hPa to 850 hPa"),
-        (5, 6, "missing top to 850 hPa", "missing top to 1000 hPa"),
-        (6, 4, "missing top to 1000 hPa", "700 hPa to 850 hPa"),
+        (0, 2, "500 hPa top, bottom missing", "500 hPa"),
+        (0, 4, "500 hPa top, bottom missing", "700 hPa to 850 hPa"),
+        (
+            5,
+            6,
+            "850 hPa bottom, top missing",
+            "1000 hPa bottom, top missing",
+        ),
+        (6, 4, "1000 hPa bottom, top missing", "700 hPa to 850 hPa"),
         // 141's top in kPa, its bottom 1100 hPa minus the octet.
-        (7, 8, "missing top to 1000 hPa", "missing top to 950 hPa"),
+        (
+            7,
+            8,
+            "1000 hPa bottom, top missing",
+            "950 hPa bottom, top missing",
+        ),
         // Two types that read alike name their types, as any GRIB1 level.
         (
             7,
             6,
-            "missing top to 1000 hPa, layer between two isobaric surfaces (mixed precision)",
-            "missing top to 1000 hPa, layer between two isobaric levels",
+            "1000 hPa bottom, top missing, layer between two isobaric surfaces (mixed precision)",
+            "1000 hPa bottom, top missing, layer between two isobaric levels",
         ),
-        (9, 10, "0.95 σ to missing bottom", "0.9 σ to missing bottom"),
+        (
+            9,
+            10,
+            "0.95 σ top, bottom missing",
+            "0.9 σ top, bottom missing",
+        ),
         (
             11,
             12,
-            "missing top to 1 σ",
-            "0.95 to missing bottom, layer between two eta levels",
+            "1 σ bottom, top missing",
+            "0.95 top, bottom missing, layer between two eta levels",
         ),
         (
             12,
             13,
-            "0.95 to missing bottom, layer between two eta levels",
-            "0.9 to missing bottom, layer between two eta levels",
+            "0.95 top, bottom missing, layer between two eta levels",
+            "0.9 top, bottom missing, layer between two eta levels",
         ),
         (
             12,
             9,
-            "0.95 to missing bottom, layer between two eta levels",
-            "0.95 σ to missing bottom",
+            "0.95 top, bottom missing, layer between two eta levels",
+            "0.95 σ top, bottom missing",
         ),
         // 141 with a bottom octet of 255 is a whole layer.
         (15, 16, "500 hPa to 845 hPa", "500 hPa to 1000 hPa"),
