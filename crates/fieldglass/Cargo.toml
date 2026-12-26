@@ -502,6 +502,10 @@ name = "undecodable_filter"
 required-features = ["netcdf"]
 
 [[test]]
+name = "unread_layout_version"
+required-features = ["netcdf"]
+
+[[test]]
 name = "unreadable_variables"
 required-features = ["zarr"]
 

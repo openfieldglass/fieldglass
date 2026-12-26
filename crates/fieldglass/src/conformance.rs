@@ -2035,7 +2035,7 @@ pub fn cases() -> Vec<Case> {
         ),
         // An HDF5 virtual dataset is listed with `unreadable` as
         // `virtual_dataset`, and one whose values are in external files as
-        // `unsupported` (#2444).
+        // `external_storage` (#2444).
         (
             "hdf5_virtual_dataset/variables",
             &format!("{NC}hdf5_virtual_dataset.h5"),

@@ -184,9 +184,11 @@ pub struct UnsupportedVariable {
     /// In [`AttributesNotRead::undecodable`] it is
     /// [`LeftOutCause::UnsupportedCodec`], naming the filter the read
     /// refuses (#1136; 0.6.2 gave `Unsupported` there),
-    /// [`LeftOutCause::VirtualDataset`] for a virtual dataset, and
-    /// [`LeftOutCause::Unsupported`] for another data layout a read does not
-    /// take or for values stored in external files (#2444).
+    /// [`LeftOutCause::VirtualDataset`] for a virtual dataset,
+    /// [`LeftOutCause::ExternalStorage`] for values stored in external
+    /// files, and [`LeftOutCause::Unsupported`] for another data layout a
+    /// read does not take (#2444). A text dataset is never named there: a
+    /// read refuses it as text, which the listing names it as.
     pub cause: LeftOutCause,
     /// The index [`crate::NetcdfReader::decode_variable_raw`] and the other
     /// per-variable calls take for this dataset (#2059): its position in the
@@ -400,10 +402,11 @@ impl AttributesNotRead {
     /// [`LeftOutCause::UnsupportedCodec`] naming the filter (#1136): a
     /// filter this build does not decode, such as HDF5's n-bit or
     /// scale-offset, or an szip whose parameters it does not take. A virtual
-    /// dataset has [`LeftOutCause::VirtualDataset`], and one whose data
-    /// layout message is of a version this build does not read, or whose
-    /// values are stored in external files, [`LeftOutCause::Unsupported`]
-    /// (#2444). Each is still in
+    /// dataset has [`LeftOutCause::VirtualDataset`], one whose values are
+    /// stored in external files [`LeftOutCause::ExternalStorage`], and one
+    /// whose data layout message is of a version this build does not read
+    /// [`LeftOutCause::Unsupported`] (#2444). A text dataset is not named,
+    /// since a read refuses it as text first. Each is still in
     /// [`Hdf5Metadata::variables`] and the view, so every index is as it
     /// was; a host should not offer to draw one, and should show it in its
     /// place, saying why it can't be read.
@@ -518,14 +521,15 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     // datatype leaves one out, as `UnsupportedVariable` promises.
     let mut kept_without: HashMap<u64, (String, UnreadAttributeNames)> = HashMap::new();
     // Each variable whose filter pipeline (#1855), data layout or external
-    // storage (#2444) a read cannot undo, and the read's refusal. It is still described and still listed as a
-    // variable, as in 0.6.1, so its slot, a coordinate variable's dimension
+    // storage (#2444) a read cannot undo, and the read's refusal. It is
+    // still described and still listed as a variable, as in 0.6.1, so its
+    // slot, a coordinate variable's dimension
     // and every `phony_dim_N` number are as they were. Pass 3 names it in
     // `AttributesNotRead::undecodable`, the side report a new fact can join
     // without breaking a caller that builds `Hdf5Metadata`. A map of its
     // own, empty for a file that has none, as `declined` is.
     // With the refusal, its code: the filter it names (#1136), a virtual
-    // dataset, or `Unsupported` (#2444).
+    // dataset, external storage, or `Unsupported` (#2444).
     let mut read_refused: HashMap<u64, (String, LeftOutCause)> = HashMap::new();
     let mut datasets: Vec<Option<DatasetInfo>> = Vec::new();
     // The dimension scales, by address, and the datasets that may be scales

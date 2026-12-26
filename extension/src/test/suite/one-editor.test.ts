@@ -693,7 +693,7 @@ suite("One editor per file: the list beside the map (#1055)", function () {
       assert.strictEqual(mosaic.button, null, "no Draw button");
       assert.strictEqual(
         mosaic.reason,
-        "A virtual dataset, which libhdf5 builds from other datasets and Fieldglass doesn't read.",
+        "A virtual dataset, which HDF5 builds from other datasets and Fieldglass doesn't read.",
       );
       assert.strictEqual(mosaic.details[0]?.[0], "Reason");
       assert.match(mosaic.details[0]?.[1] ?? "", /virtual dataset layout \(class 3\) is not read/);

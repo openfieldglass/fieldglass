@@ -54653,6 +54653,41 @@
           "attributesNotRead": null,
           "cellMethods": null,
           "coordinatesNotWritten": null,
+          "defaultXDim": 2,
+          "defaultYDim": 1,
+          "detectedTimeDim": null,
+          "detectedXDim": 2,
+          "detectedYDim": 1,
+          "dims": [
+            {
+              "length": 2,
+              "name": "z"
+            },
+            {
+              "length": 4,
+              "name": "y"
+            },
+            {
+              "length": 6,
+              "name": "x"
+            }
+          ],
+          "dtype": "float",
+          "index": 1,
+          "longName": null,
+          "name": "layered",
+          "notPlaced": null,
+          "placedByName": null,
+          "standardName": null,
+          "units": null,
+          "unreadable": null,
+          "validRange": null,
+          "wholeNumbers": false
+        },
+        {
+          "attributesNotRead": null,
+          "cellMethods": null,
+          "coordinatesNotWritten": null,
           "defaultXDim": 1,
           "defaultYDim": 0,
           "detectedTimeDim": null,
@@ -54669,7 +54704,7 @@
             }
           ],
           "dtype": "float",
-          "index": 1,
+          "index": 2,
           "longName": null,
           "name": "outside",
           "notPlaced": null,
@@ -54678,7 +54713,44 @@
           "units": null,
           "unreadable": {
             "cause": {
-              "code": "unsupported"
+              "code": "external_storage"
+            },
+            "reason": "unsupported: HDF5 dataset values stored in external files are not read",
+            "trackingIssue": null
+          },
+          "validRange": null,
+          "wholeNumbers": false
+        },
+        {
+          "attributesNotRead": null,
+          "cellMethods": null,
+          "coordinatesNotWritten": null,
+          "defaultXDim": 1,
+          "defaultYDim": 0,
+          "detectedTimeDim": null,
+          "detectedXDim": 1,
+          "detectedYDim": 0,
+          "dims": [
+            {
+              "length": 4,
+              "name": "y"
+            },
+            {
+              "length": 6,
+              "name": "x"
+            }
+          ],
+          "dtype": "float",
+          "index": 3,
+          "longName": null,
+          "name": "unwritten",
+          "notPlaced": null,
+          "placedByName": null,
+          "standardName": null,
+          "units": null,
+          "unreadable": {
+            "cause": {
+              "code": "external_storage"
             },
             "reason": "unsupported: HDF5 dataset values stored in external files are not read",
             "trackingIssue": null

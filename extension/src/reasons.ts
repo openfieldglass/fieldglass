@@ -106,7 +106,9 @@ export function causeReason(cause: LeftOutCause, ctx: ReasonContext = {}): strin
     case "rectilinear_chunks":
       return "Uses uneven (rectilinear) chunks, which Fieldglass doesn't read.";
     case "virtual_dataset":
-      return "A virtual dataset, which libhdf5 builds from other datasets and Fieldglass doesn't read.";
+      return "A virtual dataset, which HDF5 builds from other datasets and Fieldglass doesn't read.";
+    case "external_storage":
+      return "Stored in a separate file, which Fieldglass doesn't read.";
     case "unsupported":
       return "Stored in a way Fieldglass doesn't read.";
     case "unsupported_dtype": {
@@ -162,6 +164,8 @@ export function pickerNote(cause: LeftOutCause): string {
       return "uneven chunks, not read";
     case "virtual_dataset":
       return "virtual dataset, not read";
+    case "external_storage":
+      return "separate file, not read";
     case "unsupported_dtype":
       if (cause.dtype === "compound") return "compound values, not read";
       if (isFloat16(cause.dtype)) return "16-bit floats, not read";
@@ -219,6 +223,11 @@ export function toastClause(cause: LeftOutCause, safe: (name: string) => string 
       return [
         "is a virtual dataset, which Fieldglass doesn't read",
         "are virtual datasets, which Fieldglass doesn't read",
+      ];
+    case "external_storage":
+      return [
+        "is stored in a separate file, which Fieldglass doesn't read",
+        "are stored in separate files, which Fieldglass doesn't read",
       ];
     case "unsupported":
       return ["is stored in a way Fieldglass doesn't read", "are stored in a way Fieldglass doesn't read"];

@@ -1397,6 +1397,7 @@ impl UnreadAttributeNames {
 /// [`UnsupportedCodec`](Self::UnsupportedCodec),
 /// [`UnsupportedDtype`](Self::UnsupportedDtype),
 /// [`Imagery`](Self::Imagery), [`VirtualDataset`](Self::VirtualDataset),
+/// [`ExternalStorage`](Self::ExternalStorage),
 /// [`Unsupported`](Self::Unsupported) or
 /// [`UnreadableMetadata`](Self::UnreadableMetadata). One vocabulary, so a
 /// host words each case once.
@@ -1532,6 +1533,12 @@ pub enum LeftOutCause {
     /// which this build does not read (#2444). Given for an array
     /// [`ArraySource::undecodable`] names, which is still listed.
     VirtualDataset,
+    /// An HDF5 dataset whose values are stored in separate files, which its
+    /// External Data Files message names: the HDF5 library reads them from
+    /// those files when they are present, and this build does not (#2444).
+    /// Given for an array [`ArraySource::undecodable`] names, which is still
+    /// listed.
+    ExternalStorage,
 }
 
 impl LeftOutCause {
@@ -1627,6 +1634,7 @@ impl LeftOutCause {
             Self::grid_coordinate(crate::cf::geometry::AxisKind::Latitude, "tas"),
             Self::RectilinearChunks,
             Self::VirtualDataset,
+            Self::ExternalStorage,
         ];
         for cause in &all {
             match cause {
@@ -1642,7 +1650,8 @@ impl LeftOutCause {
                 | Self::Imagery { .. }
                 | Self::GridCoordinate { .. }
                 | Self::RectilinearChunks
-                | Self::VirtualDataset => {}
+                | Self::VirtualDataset
+                | Self::ExternalStorage => {}
             }
         }
         all

@@ -2258,7 +2258,8 @@ export interface LeftOutArray {
  * why a container left an array out; `text`, `unsupported_dtype`,
  * `too_few_dimensions`, `coordinate` and `grid_coordinate` are why a
  * readable array is no map; `unsupported_codec`, `imagery`,
- * `virtual_dataset`, and `unsupported_dtype`, `unsupported`,
+ * `virtual_dataset`, `external_storage`, and `unsupported_dtype`,
+ * `unsupported`,
  * `unreadable_metadata` or `unreadable_document`, are why a listed array
  * cannot be read in this build. A host should keep a
  * fallback wording, since a later release may add a code.
@@ -2419,6 +2420,15 @@ export type LeftOutCause =
    */
   | {
     code: "virtual_dataset";
+  }
+  /**
+   * An HDF5 dataset whose values are stored in separate files: the
+   * HDF5 library reads them from those files when they are present,
+   * and this build does not (#2444). Given in
+   * `VariableInfo::unreadable` and `Session::undecodable`.
+   */
+  | {
+    code: "external_storage";
   };
 
 /**
@@ -6029,8 +6039,8 @@ export interface Unreadable {
   /**
    * Why, as a code a host words for itself. This is what to branch
    * on, where `reason` is for showing. One of `unsupported_codec`,
-   * `imagery`, `virtual_dataset`, `unsupported_dtype`, `unsupported`
-   * or `unreadable_metadata` today; a host keeps a fallback wording for a code it does not
+   * `imagery`, `virtual_dataset`, `external_storage`,
+   * `unsupported_dtype`, `unsupported` or `unreadable_metadata` today; a host keeps a fallback wording for a code it does not
    * know.
    */
   cause: LeftOutCause;

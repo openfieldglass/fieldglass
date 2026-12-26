@@ -38,9 +38,12 @@ pub(crate) struct DatasetShape {
     /// as a code. A data layout this build does not read ([`layout::decode`]
     /// refuses it as unsupported) is one, a virtual dataset's with
     /// [`LeftOutCause::VirtualDataset`]; values stored in external files
-    /// ([`storage_refusal`]) are another. A filter pipeline the read cannot
+    /// ([`storage_refusal`]) are another, with
+    /// [`LeftOutCause::ExternalStorage`]. A filter pipeline the read cannot
     /// undo is not, since a read meets it only in a chunk
-    /// ([`values::filter_refusal`]).
+    /// ([`values::filter_refusal`]). Nor is anything of a text dataset's
+    /// storage: a read refuses its text first ([`values::holds_text`]), and
+    /// the listing names it as text.
     pub read_refusal: Option<(String, LeftOutCause)>,
 }
 
@@ -135,12 +138,13 @@ pub(crate) fn shape_in<S: ByteSource + ?Sized>(
         .iter()
         .find(|m| m.msg_type == MSG_DATA_LAYOUT)
         .ok_or_else(|| FieldglassError::Parse("dataset has no data layout".into()))?;
-    // The refusals in the order a read meets them (`values::prepare`): the
-    // layout, then external storage.
+    // The refusals in the order a read meets them (`values::prepare`): text,
+    // which is named as text rather than here, then the layout, then
+    // external storage.
     let read_refusal = match layout::decode(&layout.body, probe) {
         Ok(layout) => {
             values::check_layout(&layout, &dataspace.dims, datatype.size as usize)?;
-            storage_refusal(header).map(|e| (e.to_string(), LeftOutCause::Unsupported))
+            storage_refusal(header).map(|e| (e.to_string(), LeftOutCause::ExternalStorage))
         }
         Err(e @ FieldglassError::Parse(_)) => return Err(e),
         Err(e) => {
@@ -152,6 +156,7 @@ pub(crate) fn shape_in<S: ByteSource + ?Sized>(
             Some((e.to_string(), cause))
         }
     };
+    let read_refusal = read_refusal.filter(|_| !values::holds_text(&datatype));
     Ok(DatasetShape {
         dataspace,
         datatype,

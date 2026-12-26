@@ -2499,7 +2499,7 @@ Zarr Store…)
 (#2444)
 
 - [ ] **A virtual dataset is not offered.** `mosaic` is listed with the
-      "Not drawn" badge and "A virtual dataset, which libhdf5 builds from
+      "Not drawn" badge and "A virtual dataset, which HDF5 builds from
       other datasets and Fieldglass doesn't read.", with no Draw button, and
       the Variable picker lists `mosaic (virtual dataset, not read)`.
       `field`, `east` and `west` draw. Failure looks like a Draw button on
@@ -2509,9 +2509,11 @@ Zarr Store…)
 (#2444)
 
 - [ ] **Values in other files are not drawn as zeros.** `outside` is
-      listed as "Stored in a way Fieldglass doesn't read." with no Draw
-      button, and its Details say "HDF5 dataset values stored in external
-      files are not read". `field` draws, 50 to 55.75. Failure looks like
+      listed as "Stored in a separate file, which Fieldglass doesn't
+      read." with no Draw button, the Variable picker lists `outside
+      (separate file, not read)`, and its Details say "HDF5 dataset values
+      stored in external files are not read". `field` draws, 50 to 55.75.
+      Failure looks like
       `outside` drawn as one flat color, which is its fill value, zero.
 
 A row whose cause has a tracking issue links to it, today a LERC GeoTIFF
