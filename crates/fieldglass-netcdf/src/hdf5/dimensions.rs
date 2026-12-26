@@ -55,10 +55,10 @@
 //!   length, with a note that names both lengths (#2412). A scale left out as a variable for its type, such as a
 //!   string coordinate variable, is still read as a dimension (#2273).
 //!   A variable left out for its type still counts toward the length of an
-//!   unlimited dimension it is on, as netCDF-C counts it (#2491), when its
-//!   `DIMENSION_LIST` names its axes for certain; one whose list does not is
-//!   not counted, as a listed variable with such a list lengthens no named
-//!   dimension.
+//!   unlimited dimension it is on, as netCDF-C counts it (#2491), when
+//!   netCDF-C reads a variable of its type and its `DIMENSION_LIST` names
+//!   its axes for certain; one whose list does not is not counted, as a
+//!   listed variable with such a list lengthens no named dimension.
 //!
 //! Damage to the superblock, its extension, the shared message table or the
 //! root group still fails the file with a clear error, as does a failed read
@@ -110,8 +110,9 @@ pub struct Hdf5Dimension {
     /// The dimension's name, path-qualified when it lives in a nested group.
     pub name: String,
     /// The dimension's length. For an unlimited dimension, the longest extent
-    /// of the variables on it, as netCDF-C gives it (#2433), the variables
-    /// left out for their type included (#2491).
+    /// of the variables on it, as netCDF-C gives it (#2433). A variable left
+    /// out for its type counts when netCDF-C reads its type and its
+    /// `DIMENSION_LIST` reads (#2491).
     pub length: u64,
     /// `true` for the unlimited (`H5S_UNLIMITED`) dimension — the record axis.
     pub is_unlimited: bool,
@@ -839,9 +840,10 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
     }
 
     // Only an unlimited dimension reads it, so a file with none builds none,
-    // and reads no list of a dataset left out.
+    // and reads no list of a dataset left out. A file with no such list
+    // allocates nothing for them either (docs/performance.md).
     let unlimited = scales_in_order(&datasets, &declined_scales).any(|(_, s)| s.is_unlimited);
-    let left_out = if unlimited {
+    let left_out = if unlimited && !left_out_axes.is_empty() {
         left_out_axes_named(source, probe, &left_out_axes, &scales, file.shared())?
     } else {
         Vec::new()
@@ -1273,13 +1275,12 @@ fn declined_scale<S: ByteSource + ?Sized>(
             Err(e) => classed(e),
         };
     }
-    let declined = unread_class(&attributes, unread.as_ref());
-    // Only a dataset known to be no scale is counted through its list: one
-    // whose `CLASS` was not read may be a scale, which has none.
-    let axes = list
-        .filter(|_| matches!(declined, Declined::NotAScale))
-        .map(|list| LeftOutAxes::Listed { address, list });
-    Ok((declined, axes))
+    // A dataset with a list is counted through it even when its `CLASS` was
+    // not read: libhdf5 attaches no scale to a dimension scale
+    // (`H5DSattach_scale` refuses one), so a dataset with a list is a
+    // variable, whatever that `CLASS` says.
+    let axes = list.map(|list| LeftOutAxes::Listed { address, list });
+    Ok((unread_class(&attributes, unread.as_ref()), axes))
 }
 
 /// Whether a dataset that is not a dimension scale by the attributes read,
