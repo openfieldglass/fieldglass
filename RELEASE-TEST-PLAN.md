@@ -2589,8 +2589,19 @@ test judges is how the labels look.
 
 - **#2564, a level coded missing when ranking the Vectors row's starting
   pair.** No sample in this plan has such a level.
-  `extension/src/test/unit/vector-level.test.ts` reads the level of GRIB1 and
-  GRIB2 fingerprints with the value coded missing.
+  `crates/fieldglass/tests/level_coordinate.rs` reads GRIB1 and GRIB2 levels
+  with the value coded missing as no `levelCoordinate`, which the row ranks
+  as no level (#2565).
+
+- **#2565, GRIB1 levels of types 126, 210 and the other one-value types in
+  the Vectors row's ranking.** No sample in this plan has winds on an
+  isobaric level in pascals. `crates/fieldglass/tests/level_coordinate.rs`
+  holds `levelCoordinate` for every kind, type 210 at ECMWF and at NCEP
+  included, and checks that every GRIB1 type Code Table 3 states in pascals
+  is isobaric. `extension/src/test/unit/vector-pair.test.ts` ranks pressure
+  pairs by nearness, and "a GRIB1 map on an isobaric level in pascals starts
+  on the nearest pressure level" (`vector-any-pair.test.ts`) does it through
+  the addon for type 210 from ECMWF and 126 from NCEP.
 
 - **#2563, a damaged HDF5 layout message once listed as a virtual dataset.**
   No sample in this plan is damaged this way, as no writer makes one.

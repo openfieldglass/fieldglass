@@ -1727,6 +1727,23 @@ api_type! {
         #[serde(default)]
         #[cfg_attr(feature = "schema", schemars(extend("x-fieldglass-added-in" = "0.7.0")))]
         pub display_level_type: Option<String>,
+        /// The level as one number on a vertical coordinate, or as the
+        /// ground or mean sea level, for ordering levels and finding the
+        /// nearest one (#2565): see [`LevelCoordinate`]. It reads the level
+        /// type from Code Table 3 as it applies at the message's center, or
+        /// from Code Table 4.5, so GRIB1 type 210 is a pressure in pascals at ECMWF and a cloud
+        /// level with no value at NCEP. `None` for a level with no number
+        /// to place: a layer, a level type or value coded missing, a level
+        /// type that takes no value other than the ground and mean sea
+        /// level, and a GRIB2 product template that carries no surface. A
+        /// GRIB2 second surface of the first's type with its value coded
+        /// missing makes no layer (#2500), so the level is placed at its
+        /// first surface; one of another type still makes a layer.
+        ///
+        /// Added in 0.7.0, as [`display_level`](Self::display_level).
+        #[serde(default)]
+        #[cfg_attr(feature = "schema", schemars(extend("x-fieldglass-added-in" = "0.7.0")))]
+        pub level_coordinate: Option<LevelCoordinate>,
         /// Reference (analysis) time as RFC 3339. Every GRIB message states
         /// one, in its §1 (GRIB2) or PDS (GRIB1).
         pub reference_time: String,
@@ -2149,6 +2166,8 @@ api_type! {
         pub display_level: Option<String>,
         /// As [`MessageInfo::display_level_type`]. Added in 0.7.0.
         pub display_level_type: Option<String>,
+        /// As [`MessageInfo::level_coordinate`]. Added in 0.7.0.
+        pub level_coordinate: Option<LevelCoordinate>,
         /// As [`MessageInfo::reference_time`].
         pub reference_time: String,
         /// As [`MessageInfo::forecast`].
@@ -2482,6 +2501,53 @@ api_type! {
         pub scale_factor: Option<i8>,
         /// The scaled value, `None` when coded missing.
         pub scaled_value: Option<i64>,
+    }
+
+    /// A GRIB message's level as one number on a vertical coordinate that
+    /// level types of both editions share, so a host can order levels or find
+    /// the nearest without reading Code Table 3 or 4.5 itself (#2565). Read by
+    /// [`MessageInfo::level_coordinate`].
+    ///
+    /// A host should keep a fallback for a `kind` it does not know, since a
+    /// later release may add one.
+    #[serde(tag = "kind", rename_all = "snake_case", rename_all_fields = "camelCase")]
+    pub enum LevelCoordinate {
+        /// The ground or water surface: GRIB1 level type 1 or GRIB2 surface
+        /// type 1. It has no value.
+        Ground,
+        /// Mean sea level: GRIB1 level type 102 or GRIB2 surface type 101. It
+        /// has no value.
+        MeanSeaLevel,
+        /// An isobaric level, in pascals: GRIB1 type 100 (stated in
+        /// hectopascals), 126 at NCEP and 210 at every other center (both
+        /// stated in pascals), or GRIB2 type 100.
+        #[non_exhaustive]
+        Pressure {
+            /// The pressure in pascals, so 85000 for 850 hPa.
+            pascals: f64,
+        },
+        /// A height above the ground, in meters: GRIB1 type 105, or 125
+        /// (stated in centimeters), or GRIB2 type 103.
+        #[non_exhaustive]
+        HeightAboveGround {
+            /// The height in meters.
+            meters: f64,
+        },
+        /// Any other level that states one value. Its value is for ordering
+        /// levels of one type and carries no unit of its own. Compare it only
+        /// with a level of the same edition, type and originating center,
+        /// since a center's local codes mean other levels at another center.
+        #[non_exhaustive]
+        Other {
+            /// The level type: GRIB1 PDS octet 10 (Code Table 3) or GRIB2 §4
+            /// octet 23 (Code Table 4.5).
+            level_type: u8,
+            /// The number [`MessageInfo::level`] writes, in the unit Code
+            /// Table 3 or 4.5 states for the type, if it states one: `0.995`
+            /// for a GRIB1 sigma level written 9950, and the value as written
+            /// for a type no table names.
+            value: f64,
+        },
     }
 
     /// One step of a GRIB2 statistical process (one time-range specification of
@@ -3426,6 +3492,7 @@ impl From<MessageInfo> for MessageListing {
             level_type,
             display_level,
             display_level_type,
+            level_coordinate,
             reference_time,
             forecast,
             packing,
@@ -3462,6 +3529,7 @@ impl From<MessageInfo> for MessageListing {
             level_type,
             display_level,
             display_level_type,
+            level_coordinate,
             reference_time,
             forecast,
             packing,

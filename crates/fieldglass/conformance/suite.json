@@ -197,6 +197,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -2502,6 +2506,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -4856,6 +4863,10 @@
         },
         "index": 0,
         "level": "100000",
+        "levelCoordinate": {
+          "kind": "pressure",
+          "pascals": 100000.0
+        },
         "levelType": "Isobaric surface (Pa)",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -7702,6 +7713,9 @@
         },
         "index": 0,
         "level": "Mean sea level",
+        "levelCoordinate": {
+          "kind": "mean_sea_level"
+        },
         "levelType": "Mean sea level",
         "offsetBytes": 0,
         "originatingCentre": "US National Weather Service, National Centres for Environmental Prediction (NCEP)",
@@ -10011,6 +10025,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -12301,6 +12318,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -14532,6 +14552,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -16513,6 +16536,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -18870,6 +18896,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -21220,6 +21249,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -23129,6 +23162,9 @@
         },
         "index": 0,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
@@ -25399,6 +25435,10 @@
         },
         "index": 0,
         "level": "300",
+        "levelCoordinate": {
+          "kind": "pressure",
+          "pascals": 30000.0
+        },
         "levelType": "(hPa) Isobaric level",
         "offsetBytes": 0,
         "originatingCentre": "Montreal (RSMC) - CMC",
@@ -27691,6 +27731,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -29829,6 +29873,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -37180,6 +37228,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -37340,6 +37392,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -37500,6 +37555,10 @@
         },
         "index": 0,
         "level": "100000",
+        "levelCoordinate": {
+          "kind": "pressure",
+          "pascals": 100000.0
+        },
         "levelType": "Isobaric surface (Pa)",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -37660,6 +37719,9 @@
         },
         "index": 0,
         "level": "Mean sea level",
+        "levelCoordinate": {
+          "kind": "mean_sea_level"
+        },
         "levelType": "Mean sea level",
         "offsetBytes": 0,
         "originatingCentre": "US National Weather Service, National Centres for Environmental Prediction (NCEP)",
@@ -37820,6 +37882,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -37980,6 +38045,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -38124,6 +38192,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -38265,6 +38336,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -38406,6 +38480,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -38550,6 +38627,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -38705,6 +38786,9 @@
         },
         "index": 0,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
@@ -38853,6 +38937,10 @@
         },
         "index": 0,
         "level": "300",
+        "levelCoordinate": {
+          "kind": "pressure",
+          "pascals": 30000.0
+        },
         "levelType": "(hPa) Isobaric level",
         "offsetBytes": 0,
         "originatingCentre": "Montreal (RSMC) - CMC",
@@ -39005,6 +39093,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -39163,6 +39255,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -39311,6 +39407,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -39474,6 +39573,10 @@
         },
         "index": 3,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 3571,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -39634,6 +39737,10 @@
         },
         "index": 4,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 4761,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -41426,6 +41533,9 @@
         },
         "index": 2,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 376,
         "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
@@ -41575,6 +41685,9 @@
         },
         "index": 4,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 745,
         "originatingCentre": "US National Weather Service - National Centres for Environmental Prediction (NCEP)",
@@ -45928,6 +46041,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -46250,6 +46366,945 @@
       }
     },
     {
+      "id": "level_coordinate/grib1_layer",
+      "fixture": "fieldglass/tests/fixtures/message_filter.grib1",
+      "op": "message",
+      "args": {
+        "index": 3,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "abbreviation": "2t",
+        "countsDisagree": null,
+        "derivedForecast": null,
+        "displayLevel": "0 – 10",
+        "displayLevelType": "(cm) Layer between two depths below land surface",
+        "ensembleMember": null,
+        "fieldInMessage": 1,
+        "fingerprint": {
+          "dimensions": [
+            8,
+            5
+          ],
+          "edition": "grib1",
+          "extensionOctets": "000000000000000000000000010102040130303031000000",
+          "gridNumber": null,
+          "gridType": 0,
+          "levelOctets": [
+            0,
+            10
+          ],
+          "levelType": 112,
+          "localCentre": 98,
+          "p1": 0,
+          "p2": 0,
+          "parameter": 167,
+          "referenceTime": "2007-03-23T12:00:00Z",
+          "tableVersion": 128,
+          "timeRange": 0,
+          "timeUnit": 1
+        },
+        "forecast": "+0h",
+        "forecastHours": 0,
+        "grid": {
+          "affine": {
+            "dx": 5.0,
+            "dy": -5.0,
+            "units": "degrees",
+            "x0": 0.0,
+            "y0": 60.0
+          },
+          "boundsLonlat": [
+            40.0,
+            60.0,
+            0.0,
+            35.0
+          ],
+          "corners": [
+            60.0,
+            0.0,
+            40.0,
+            35.0
+          ],
+          "kind": "latlon",
+          "label": "latlon",
+          "ni": 8,
+          "nj": 5,
+          "periodicX": false,
+          "placement": "placed",
+          "pointsPerRow": null,
+          "proj4": "+proj=longlat +R=6371229 +no_defs",
+          "reprojectable": true,
+          "scan": {
+            "iNegative": false,
+            "jConsecutive": false,
+            "jPositive": false
+          },
+          "supports": {
+            "bilinear": true,
+            "contours": true,
+            "longCsv": true,
+            "sourceView": true,
+            "vectors": true,
+            "zonalMean": true
+          }
+        },
+        "gridTurned": null,
+        "identification": {
+          "edition": "grib1",
+          "p1Octet": 0
+        },
+        "index": 3,
+        "level": "0 – 10",
+        "levelCoordinate": null,
+        "levelType": "(cm) Layer between two depths below land surface",
+        "offsetBytes": 564,
+        "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
+        "originatingCentreCode": 98,
+        "packing": "grid_simple",
+        "parameter": "2 metre temperature",
+        "placement": "placed",
+        "placementRefusal": null,
+        "referenceTime": "2007-03-23T12:00:00Z",
+        "reprojectable": true,
+        "sizeLabel": null,
+        "subCentre": null,
+        "subCentreCode": 0,
+        "supports": {
+          "bilinear": true,
+          "contours": true,
+          "longCsv": true,
+          "sourceView": true,
+          "vectors": true,
+          "zonalMean": true
+        },
+        "totalLengthBytes": 188,
+        "truncation": null,
+        "units": "K",
+        "unstructuredGrid": null,
+        "uvRelativeToGrid": false
+      }
+    },
+    {
+      "id": "level_coordinate/grib1_sigma",
+      "fixture": "fieldglass/tests/fixtures/message_filter.grib1",
+      "op": "message",
+      "args": {
+        "index": 5,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "abbreviation": "2t",
+        "countsDisagree": null,
+        "derivedForecast": null,
+        "displayLevel": "0.995",
+        "displayLevelType": "(σ) Sigma level",
+        "ensembleMember": null,
+        "fieldInMessage": 1,
+        "fingerprint": {
+          "dimensions": [
+            8,
+            5
+          ],
+          "edition": "grib1",
+          "extensionOctets": "000000000000000000000000010102040130303031000000",
+          "gridNumber": null,
+          "gridType": 0,
+          "levelOctets": [
+            38,
+            222
+          ],
+          "levelType": 107,
+          "localCentre": 98,
+          "p1": 0,
+          "p2": 0,
+          "parameter": 167,
+          "referenceTime": "2007-03-23T12:00:00Z",
+          "tableVersion": 128,
+          "timeRange": 0,
+          "timeUnit": 1
+        },
+        "forecast": "+0h",
+        "forecastHours": 0,
+        "grid": {
+          "affine": {
+            "dx": 5.0,
+            "dy": -5.0,
+            "units": "degrees",
+            "x0": 0.0,
+            "y0": 60.0
+          },
+          "boundsLonlat": [
+            40.0,
+            60.0,
+            0.0,
+            35.0
+          ],
+          "corners": [
+            60.0,
+            0.0,
+            40.0,
+            35.0
+          ],
+          "kind": "latlon",
+          "label": "latlon",
+          "ni": 8,
+          "nj": 5,
+          "periodicX": false,
+          "placement": "placed",
+          "pointsPerRow": null,
+          "proj4": "+proj=longlat +R=6371229 +no_defs",
+          "reprojectable": true,
+          "scan": {
+            "iNegative": false,
+            "jConsecutive": false,
+            "jPositive": false
+          },
+          "supports": {
+            "bilinear": true,
+            "contours": true,
+            "longCsv": true,
+            "sourceView": true,
+            "vectors": true,
+            "zonalMean": true
+          }
+        },
+        "gridTurned": null,
+        "identification": {
+          "edition": "grib1",
+          "p1Octet": 0
+        },
+        "index": 5,
+        "level": "0.9950",
+        "levelCoordinate": {
+          "kind": "other",
+          "levelType": 107,
+          "value": 0.995
+        },
+        "levelType": "(σ) Sigma level",
+        "offsetBytes": 940,
+        "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
+        "originatingCentreCode": 98,
+        "packing": "grid_simple",
+        "parameter": "2 metre temperature",
+        "placement": "placed",
+        "placementRefusal": null,
+        "referenceTime": "2007-03-23T12:00:00Z",
+        "reprojectable": true,
+        "sizeLabel": null,
+        "subCentre": null,
+        "subCentreCode": 0,
+        "supports": {
+          "bilinear": true,
+          "contours": true,
+          "longCsv": true,
+          "sourceView": true,
+          "vectors": true,
+          "zonalMean": true
+        },
+        "totalLengthBytes": 188,
+        "truncation": null,
+        "units": "K",
+        "unstructuredGrid": null,
+        "uvRelativeToGrid": false
+      }
+    },
+    {
+      "id": "level_coordinate/grib1_pascals",
+      "fixture": "fieldglass/tests/fixtures/message_filter.grib1",
+      "op": "message",
+      "args": {
+        "index": 8,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "abbreviation": "2t",
+        "countsDisagree": null,
+        "derivedForecast": null,
+        "displayLevel": "50",
+        "displayLevelType": "(hPa) Isobaric surface",
+        "ensembleMember": null,
+        "fieldInMessage": 1,
+        "fingerprint": {
+          "dimensions": [
+            8,
+            5
+          ],
+          "edition": "grib1",
+          "extensionOctets": "000000000000000000000000010102040130303031000000",
+          "gridNumber": null,
+          "gridType": 0,
+          "levelOctets": [
+            19,
+            136
+          ],
+          "levelType": 210,
+          "localCentre": 98,
+          "p1": 0,
+          "p2": 0,
+          "parameter": 167,
+          "referenceTime": "2007-03-23T12:00:00Z",
+          "tableVersion": 128,
+          "timeRange": 0,
+          "timeUnit": 1
+        },
+        "forecast": "+0h",
+        "forecastHours": 0,
+        "grid": {
+          "affine": {
+            "dx": 5.0,
+            "dy": -5.0,
+            "units": "degrees",
+            "x0": 0.0,
+            "y0": 60.0
+          },
+          "boundsLonlat": [
+            40.0,
+            60.0,
+            0.0,
+            35.0
+          ],
+          "corners": [
+            60.0,
+            0.0,
+            40.0,
+            35.0
+          ],
+          "kind": "latlon",
+          "label": "latlon",
+          "ni": 8,
+          "nj": 5,
+          "periodicX": false,
+          "placement": "placed",
+          "pointsPerRow": null,
+          "proj4": "+proj=longlat +R=6371229 +no_defs",
+          "reprojectable": true,
+          "scan": {
+            "iNegative": false,
+            "jConsecutive": false,
+            "jPositive": false
+          },
+          "supports": {
+            "bilinear": true,
+            "contours": true,
+            "longCsv": true,
+            "sourceView": true,
+            "vectors": true,
+            "zonalMean": true
+          }
+        },
+        "gridTurned": null,
+        "identification": {
+          "edition": "grib1",
+          "p1Octet": 0
+        },
+        "index": 8,
+        "level": "5000",
+        "levelCoordinate": {
+          "kind": "pressure",
+          "pascals": 5000.0
+        },
+        "levelType": "(Pa) Isobaric surface",
+        "offsetBytes": 1504,
+        "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
+        "originatingCentreCode": 98,
+        "packing": "grid_simple",
+        "parameter": "2 metre temperature",
+        "placement": "placed",
+        "placementRefusal": null,
+        "referenceTime": "2007-03-23T12:00:00Z",
+        "reprojectable": true,
+        "sizeLabel": null,
+        "subCentre": null,
+        "subCentreCode": 0,
+        "supports": {
+          "bilinear": true,
+          "contours": true,
+          "longCsv": true,
+          "sourceView": true,
+          "vectors": true,
+          "zonalMean": true
+        },
+        "totalLengthBytes": 188,
+        "truncation": null,
+        "units": "K",
+        "unstructuredGrid": null,
+        "uvRelativeToGrid": false
+      }
+    },
+    {
+      "id": "level_coordinate/grib1_unnamed",
+      "fixture": "fieldglass/tests/fixtures/message_filter.grib1",
+      "op": "message",
+      "args": {
+        "index": 9,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "abbreviation": null,
+        "countsDisagree": null,
+        "derivedForecast": null,
+        "displayLevel": "0",
+        "displayLevelType": "Level type 222",
+        "ensembleMember": null,
+        "fieldInMessage": 1,
+        "fingerprint": {
+          "dimensions": [
+            8,
+            5
+          ],
+          "edition": "grib1",
+          "extensionOctets": null,
+          "gridNumber": null,
+          "gridType": 0,
+          "levelOctets": [
+            0,
+            0
+          ],
+          "levelType": 222,
+          "localCentre": 78,
+          "p1": 0,
+          "p2": 0,
+          "parameter": 167,
+          "referenceTime": "2007-03-23T12:00:00Z",
+          "tableVersion": 128,
+          "timeRange": 0,
+          "timeUnit": 1
+        },
+        "forecast": "+0h",
+        "forecastHours": 0,
+        "grid": {
+          "affine": {
+            "dx": 5.0,
+            "dy": -5.0,
+            "units": "degrees",
+            "x0": 0.0,
+            "y0": 60.0
+          },
+          "boundsLonlat": [
+            40.0,
+            60.0,
+            0.0,
+            35.0
+          ],
+          "corners": [
+            60.0,
+            0.0,
+            40.0,
+            35.0
+          ],
+          "kind": "latlon",
+          "label": "latlon",
+          "ni": 8,
+          "nj": 5,
+          "periodicX": false,
+          "placement": "placed",
+          "pointsPerRow": null,
+          "proj4": "+proj=longlat +R=6371229 +no_defs",
+          "reprojectable": true,
+          "scan": {
+            "iNegative": false,
+            "jConsecutive": false,
+            "jPositive": false
+          },
+          "supports": {
+            "bilinear": true,
+            "contours": true,
+            "longCsv": true,
+            "sourceView": true,
+            "vectors": true,
+            "zonalMean": true
+          }
+        },
+        "gridTurned": null,
+        "identification": {
+          "edition": "grib1",
+          "p1Octet": 0
+        },
+        "index": 9,
+        "level": "0",
+        "levelCoordinate": {
+          "kind": "other",
+          "levelType": 222,
+          "value": 0.0
+        },
+        "levelType": "Level type 222",
+        "offsetBytes": 1692,
+        "originatingCentre": "Offenbach (RSMC) - DWD",
+        "originatingCentreCode": 78,
+        "packing": "grid_simple",
+        "parameter": "Parameter 78/128/167",
+        "placement": "placed",
+        "placementRefusal": null,
+        "referenceTime": "2007-03-23T12:00:00Z",
+        "reprojectable": true,
+        "sizeLabel": null,
+        "subCentre": null,
+        "subCentreCode": 0,
+        "supports": {
+          "bilinear": true,
+          "contours": true,
+          "longCsv": true,
+          "sourceView": true,
+          "vectors": true,
+          "zonalMean": true
+        },
+        "totalLengthBytes": 164,
+        "truncation": null,
+        "units": null,
+        "unstructuredGrid": null,
+        "uvRelativeToGrid": false
+      }
+    },
+    {
+      "id": "level_coordinate/grib2_sigma",
+      "fixture": "fieldglass/tests/fixtures/message_filter.grib2",
+      "op": "message",
+      "args": {
+        "index": 7,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "abbreviation": "TMP",
+        "countsDisagree": null,
+        "derivedForecast": null,
+        "displayLevel": "0.995",
+        "displayLevelType": "Sigma level",
+        "ensembleMember": null,
+        "fieldInMessage": 1,
+        "fingerprint": {
+          "dataPoints": 40,
+          "derivedForecast": null,
+          "dimensions": [
+            8,
+            5
+          ],
+          "discipline": 0,
+          "edition": "grib2",
+          "ensembleMember": null,
+          "ensembleType": null,
+          "firstSurface": {
+            "scaleFactor": 4,
+            "scaledValue": 9950,
+            "surfaceType": 104
+          },
+          "forecastTime": 0,
+          "forecastTimeUnit": 1,
+          "gridTemplate": 0,
+          "localCentre": null,
+          "parameterCategory": 0,
+          "parameterNumber": 0,
+          "productOctets": null,
+          "productTemplate": 0,
+          "rangeEnd": null,
+          "referenceTime": "2007-03-23T12:00:00Z",
+          "secondSurface": {
+            "scaleFactor": null,
+            "scaledValue": null,
+            "surfaceType": 255
+          },
+          "statistics": []
+        },
+        "forecast": "+0h",
+        "forecastHours": 0,
+        "grid": {
+          "affine": {
+            "dx": 5.0,
+            "dy": -5.0,
+            "units": "degrees",
+            "x0": 0.0,
+            "y0": 60.0
+          },
+          "boundsLonlat": [
+            40.0,
+            60.0,
+            0.0,
+            35.0
+          ],
+          "corners": [
+            60.0,
+            0.0,
+            40.0,
+            35.0
+          ],
+          "kind": "latlon",
+          "label": "latlon",
+          "ni": 8,
+          "nj": 5,
+          "periodicX": false,
+          "placement": "placed",
+          "pointsPerRow": null,
+          "proj4": "+proj=longlat +R=6371229 +no_defs",
+          "reprojectable": true,
+          "scan": {
+            "iNegative": false,
+            "jConsecutive": false,
+            "jPositive": false
+          },
+          "supports": {
+            "bilinear": true,
+            "contours": true,
+            "longCsv": true,
+            "sourceView": true,
+            "vectors": true,
+            "zonalMean": true
+          }
+        },
+        "gridTurned": null,
+        "identification": {
+          "dataType": "Analysis and forecast products",
+          "discipline": "Meteorological products",
+          "edition": "grib2",
+          "productionStatus": "Operational products"
+        },
+        "index": 7,
+        "level": "0.995",
+        "levelCoordinate": {
+          "kind": "other",
+          "levelType": 104,
+          "value": 0.995
+        },
+        "levelType": "Sigma level",
+        "offsetBytes": 1813,
+        "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
+        "originatingCentreCode": 98,
+        "packing": "simple",
+        "parameter": "Temperature",
+        "placement": "placed",
+        "placementRefusal": null,
+        "referenceTime": "2007-03-23T12:00:00Z",
+        "reprojectable": true,
+        "sizeLabel": null,
+        "subCentre": null,
+        "subCentreCode": 0,
+        "supports": {
+          "bilinear": true,
+          "contours": true,
+          "longCsv": true,
+          "sourceView": true,
+          "vectors": true,
+          "zonalMean": true
+        },
+        "totalLengthBytes": 259,
+        "truncation": null,
+        "units": "K",
+        "unstructuredGrid": null,
+        "uvRelativeToGrid": false
+      }
+    },
+    {
+      "id": "level_coordinate/grib2_atmosphere",
+      "fixture": "fieldglass/tests/fixtures/message_filter.grib2",
+      "op": "message",
+      "args": {
+        "index": 11,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": null,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": null,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "abbreviation": "TMP",
+        "countsDisagree": null,
+        "derivedForecast": null,
+        "displayLevel": "Entire atmosphere as a single layer",
+        "displayLevelType": "Entire atmosphere as a single layer",
+        "ensembleMember": null,
+        "fieldInMessage": 1,
+        "fingerprint": {
+          "dataPoints": 40,
+          "derivedForecast": null,
+          "dimensions": [
+            8,
+            5
+          ],
+          "discipline": 0,
+          "edition": "grib2",
+          "ensembleMember": null,
+          "ensembleType": null,
+          "firstSurface": {
+            "scaleFactor": null,
+            "scaledValue": null,
+            "surfaceType": 200
+          },
+          "forecastTime": 0,
+          "forecastTimeUnit": 1,
+          "gridTemplate": 0,
+          "localCentre": null,
+          "parameterCategory": 0,
+          "parameterNumber": 0,
+          "productOctets": null,
+          "productTemplate": 0,
+          "rangeEnd": null,
+          "referenceTime": "2007-03-23T12:00:00Z",
+          "secondSurface": {
+            "scaleFactor": null,
+            "scaledValue": null,
+            "surfaceType": 255
+          },
+          "statistics": []
+        },
+        "forecast": "+0h",
+        "forecastHours": 0,
+        "grid": {
+          "affine": {
+            "dx": 5.0,
+            "dy": -5.0,
+            "units": "degrees",
+            "x0": 0.0,
+            "y0": 60.0
+          },
+          "boundsLonlat": [
+            40.0,
+            60.0,
+            0.0,
+            35.0
+          ],
+          "corners": [
+            60.0,
+            0.0,
+            40.0,
+            35.0
+          ],
+          "kind": "latlon",
+          "label": "latlon",
+          "ni": 8,
+          "nj": 5,
+          "periodicX": false,
+          "placement": "placed",
+          "pointsPerRow": null,
+          "proj4": "+proj=longlat +R=6371229 +no_defs",
+          "reprojectable": true,
+          "scan": {
+            "iNegative": false,
+            "jConsecutive": false,
+            "jPositive": false
+          },
+          "supports": {
+            "bilinear": true,
+            "contours": true,
+            "longCsv": true,
+            "sourceView": true,
+            "vectors": true,
+            "zonalMean": true
+          }
+        },
+        "gridTurned": null,
+        "identification": {
+          "dataType": "Analysis and forecast products",
+          "discipline": "Meteorological products",
+          "edition": "grib2",
+          "productionStatus": "Operational products"
+        },
+        "index": 11,
+        "level": "Entire atmosphere as a single layer",
+        "levelCoordinate": null,
+        "levelType": "Entire atmosphere as a single layer",
+        "offsetBytes": 2849,
+        "originatingCentre": "US National Weather Service, National Centres for Environmental Prediction (NCEP)",
+        "originatingCentreCode": 7,
+        "packing": "simple",
+        "parameter": "Temperature",
+        "placement": "placed",
+        "placementRefusal": null,
+        "referenceTime": "2007-03-23T12:00:00Z",
+        "reprojectable": true,
+        "sizeLabel": null,
+        "subCentre": null,
+        "subCentreCode": 0,
+        "supports": {
+          "bilinear": true,
+          "contours": true,
+          "longCsv": true,
+          "sourceView": true,
+          "vectors": true,
+          "zonalMean": true
+        },
+        "totalLengthBytes": 259,
+        "truncation": null,
+        "units": "K",
+        "unstructuredGrid": null,
+        "uvRelativeToGrid": false
+      }
+    },
+    {
       "id": "spectral/probe_message",
       "fixture": "fieldglass-grib2/tests/fixtures/spectral_simple_t63.grib2",
       "op": "probeMessage",
@@ -46467,6 +47522,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -46608,6 +47666,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -46750,6 +47811,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -46891,6 +47955,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -47033,6 +48100,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -47174,6 +48244,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -47372,6 +48445,9 @@
         },
         "index": 1,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 725,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -47513,6 +48589,9 @@
         },
         "index": 1,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 725,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -47711,6 +48790,9 @@
         },
         "index": 2,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 1450,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -47852,6 +48934,9 @@
         },
         "index": 2,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 1450,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -58985,6 +60070,9 @@
         },
         "index": 0,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
@@ -59134,6 +60222,9 @@
         },
         "index": 1,
         "level": null,
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 188,
         "originatingCentre": "European Centre for Medium-Range Weather Forecasts (ECMWF) (RSMC)",
@@ -59295,6 +60386,9 @@
         },
         "index": 0,
         "level": "Ground or water surface",
+        "levelCoordinate": {
+          "kind": "ground"
+        },
         "levelType": "Ground or water surface",
         "offsetBytes": 0,
         "originatingCentre": "European Centre for Medium Range Weather Forecasts (ECMWF) (RSMC)",
@@ -62743,6 +63837,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -62904,6 +64002,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -63063,6 +64165,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
@@ -63292,6 +64398,10 @@
         },
         "index": 0,
         "level": "2",
+        "levelCoordinate": {
+          "kind": "height_above_ground",
+          "meters": 2.0
+        },
         "levelType": "Specified height above ground (m)",
         "offsetBytes": 0,
         "originatingCentre": "Offenbach (RSMC) - DWD",
