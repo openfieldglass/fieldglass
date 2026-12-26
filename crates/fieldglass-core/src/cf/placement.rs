@@ -372,11 +372,12 @@ pub fn slice_placement_with_absent(
 /// needs it, so the many slices on one shared axis read it once.
 ///
 /// Its answers are those of the functions it stands for. A 1-D axis that
-/// read is not read again, so a source whose reads can change, such as one
-/// a host fetches more of, is answered as that axis first read; a read
-/// that fails is not kept, and is tried again. It holds the axes it read
-/// for as long as it lives: the 1-D coordinates' values, and no 2-D
-/// array's.
+/// read and was kept is not read again, so a source whose reads can change,
+/// such as one a host fetches more of, is answered as that axis first read;
+/// a read that fails is not kept, and is tried again. It keeps the axes it
+/// read for as long as it lives, up to 2^20 values (8 MiB) in all, and
+/// reads any axis past that afresh each time: the 1-D coordinates' values,
+/// and no 2-D array's.
 #[non_exhaustive]
 pub struct Placer<'s> {
     source: &'s dyn ArraySource,
@@ -385,8 +386,19 @@ pub struct Placer<'s> {
 }
 
 /// The 1-D coordinate axes a [`Placer`] has read, by the array each is, as
-/// [`coordinate_values`] reads them.
-type AxisMemo = std::cell::RefCell<std::collections::HashMap<*const ArrayDescription, Vec<f64>>>;
+/// [`coordinate_values`] reads them, and how many values they hold.
+#[derive(Default)]
+struct AxisMemo {
+    kept: std::cell::RefCell<std::collections::HashMap<*const ArrayDescription, Vec<f64>>>,
+    values: std::cell::Cell<usize>,
+}
+
+/// The most 1-D axis values a [`Placer`] keeps, all its axes together:
+/// 8 MiB of them. A crafted file can give thousands of axes millions of
+/// values each, which a read holds one at a time; kept, they would all be
+/// held at once. The axes many slices share, such as one latitude and one
+/// longitude, are far below it.
+const AXIS_VALUES_KEPT: usize = 1 << 20;
 
 impl<'s> Placer<'s> {
     /// A `Placer` over `source`, which walks its tree.
@@ -438,7 +450,7 @@ impl<'s> Placer<'s> {
 impl std::fmt::Debug for Placer<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Placer")
-            .field("axes_read", &self.axes.borrow().len())
+            .field("axes_kept", &self.axes.kept.borrow().len())
             .finish_non_exhaustive()
     }
 }
@@ -1042,7 +1054,8 @@ fn coordinate_values(
 /// the same `axes` ([`Placer`]), and afresh on each call without one.
 ///
 /// A read that fails is not kept, so it fails again, the same way, on the
-/// next call.
+/// next call. Nor is one that would take the values kept past
+/// [`AXIS_VALUES_KEPT`].
 fn axis_values(
     source: &dyn ArraySource,
     axes: Option<&AxisMemo>,
@@ -1052,11 +1065,15 @@ fn axis_values(
         return coordinate_values(source, entry);
     };
     let key = std::ptr::from_ref(entry.array);
-    if let Some(values) = axes.borrow().get(&key) {
+    if let Some(values) = axes.kept.borrow().get(&key) {
         return Ok(values.clone());
     }
     let values = coordinate_values(source, entry)?;
-    axes.borrow_mut().insert(key, values.clone());
+    let kept = axes.values.get().saturating_add(values.len());
+    if kept <= AXIS_VALUES_KEPT {
+        axes.values.set(kept);
+        axes.kept.borrow_mut().insert(key, values.clone());
+    }
     Ok(values)
 }
 

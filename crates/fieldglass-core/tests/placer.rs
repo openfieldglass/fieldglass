@@ -32,6 +32,11 @@ fn array(name: &str, dims: &[&str], attributes: Vec<Attribute>) -> ArrayDescript
     }
 }
 
+/// The length of `blat`, the latitudes of the field `big`: one short of
+/// the 2^20 values a `Placer` keeps, so it is kept and `blon` beside it is
+/// not.
+const BLAT: u64 = (1 << 20) - 1;
+
 /// The fields, each with the axes it sits on.
 const FIELDS: [(&str, [&str; 2]); 5] = [
     ("placed", ["lat", "lon"]),
@@ -56,14 +61,21 @@ impl Source {
             array("x", &["x"], vec![east()]),
             array("z", &["z"], vec![north()]),
             array("b", &["b"], vec![north()]),
+            array("big", &["blat", "blon"], Vec::new()),
+            array("blat", &["blat"], vec![Attribute::text("axis", "Y")]),
+            array("blon", &["blon"], vec![east()]),
         ]);
-        let dimensions = ["lat", "lon", "y", "x", "z", "b"]
+        let mut dimensions: Vec<Dimension> = ["lat", "lon", "y", "x", "z", "b", "blon"]
             .iter()
             .map(|d| Dimension {
                 name: (*d).into(),
                 length: 2,
             })
             .collect();
+        dimensions.push(Dimension {
+            name: "blat".into(),
+            length: BLAT,
+        });
         Self {
             group: Group {
                 name: String::new(),
@@ -103,6 +115,8 @@ impl ArraySource for Source {
             "lon" | "x" => vec![Some(100.0), Some(101.0)],
             "y" | "z" => vec![Some(200.0), Some(201.0)],
             "b" => vec![Some(10.0), None],
+            "blat" => (0..BLAT).map(|i| Some(200.0 + i as f64)).collect(),
+            "blon" => vec![Some(100.0), Some(101.0)],
             _ => vec![Some(0.0); 4],
         })
     }
@@ -172,4 +186,28 @@ fn a_placer_reads_each_axis_once_and_a_failed_read_each_time() {
     let placer = Placer::new(&source);
     let _ = placer.slice_placement_with_absent("placed", 0, 1, |name| name == "lat");
     assert_eq!((source.reads("lat"), source.reads("lon")), (0, 0));
+}
+
+/// A `Placer` keeps at most 2^20 axis values, and reads an axis that would
+/// take it past them each time, answering as before.
+#[test]
+fn a_placer_keeps_no_more_axis_values_than_its_bound() {
+    let source = Source::new();
+    let placer = Placer::new(&source);
+    let alone = printed(slice_placement_with_absent(&source, "big", 0, 1, |_| false));
+    let (lat_before, lon_before) = (source.reads("blat"), source.reads("blon"));
+    for _ in 0..3 {
+        let shared = printed(placer.slice_placement_with_absent("big", 0, 1, |_| false));
+        assert_eq!(shared, alone);
+    }
+    assert_eq!(
+        source.reads("blat") - lat_before,
+        1,
+        "the latitudes are kept"
+    );
+    assert_eq!(
+        source.reads("blon") - lon_before,
+        3,
+        "the longitudes are not"
+    );
 }
