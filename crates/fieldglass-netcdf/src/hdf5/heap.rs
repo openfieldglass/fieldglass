@@ -612,15 +612,24 @@ impl FractalHeap {
         let unfiltered = 22 + 12 * l + 3 * o;
         let checksum = {
             let image = cur.peek_up_to(unfiltered + 4)?;
-            match image
-                .get(7..9)
-                .map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
-            {
+            let stated = image.get(7..9).map(|b| [b[0], b[1]]);
+            match stated.map(u16::from_le_bytes).map(usize::from) {
                 Some(0) | None => verify_lookup3(image, unfiltered, "fractal heap header"),
                 Some(filter_len) => {
                     let len = unfiltered + l + 4 + filter_len;
+                    // A longer peek reads the header again, and the fields
+                    // below come from that read. The length it was sized by
+                    // must be the one it holds, or the checksum would cover a
+                    // header of another length than the one parsed (#2494).
                     let image = cur.peek_up_to(len + 4)?;
-                    verify_lookup3(image, len, "fractal heap header")
+                    if image.get(7..9) == stated.as_ref().map(|b| &b[..]) {
+                        verify_lookup3(image, len, "fractal heap header")
+                    } else {
+                        Err(FieldglassError::Parse(format!(
+                            "the fractal heap header at {addr} changed between two reads \
+                             of it: its I/O filter length differs"
+                        )))
+                    }
                 }
             }
         };

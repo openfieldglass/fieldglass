@@ -373,6 +373,16 @@ fn parse_v2<S: ByteSource + ?Sized>(
     let checksum_at = image_len - 4;
     let image = read_at(source, start, image_len)?;
     verify_checksum(&image, checksum_at)?;
+    // The flags and the size of chunk 0 were read from the prefix, an earlier
+    // request than the image the checksum covers. A source whose bytes
+    // changed between the two would have them frame messages the checksum
+    // never vouched for, so they must be the image's own (#2494).
+    if image.get(..pos) != prefix.get(..pos) {
+        return Err(FieldglassError::Parse(format!(
+            "the object header at {start} changed between two reads of it: its prefix \
+             differs from the start of the chunk its checksum covers"
+        )));
+    }
     // Chunk 0 and every continuation, so one named twice, or overlapping
     // another, is refused rather than read again. A v2 `OCHK` checksum covers
     // only its own bytes, so a chunk that continues to itself still verifies.

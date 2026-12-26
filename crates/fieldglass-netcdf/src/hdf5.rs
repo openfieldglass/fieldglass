@@ -125,8 +125,9 @@ const MSG_BTREE_K: u16 = 0x0013;
 /// cold.
 ///
 /// A probe is only valid against the file it was read from — it
-/// carries that file's offset sizes, and the memo is keyed by that file's
-/// offsets. Pairing one with a different file is guarded: the memo binds to its
+/// carries that file's offset sizes, a version-2 or -3 file's root and
+/// extension addresses, and the memo is keyed by that file's offsets.
+/// Pairing one with a different file is guarded: the memo binds to its
 /// source's [identity](fieldglass_core::bytes::ByteSource::identity) on first
 /// use and steps aside for any other, so a mismatch is slow rather than wrong.
 /// That guard used to be the slice's *length*, which two files of equal size
@@ -153,13 +154,19 @@ pub struct Hdf5Probe {
     /// relative to: the size of the userblock before it, 0 when there is none
     /// (#936).
     pub(crate) base_address: u64,
-    /// Whether the superblock may locate an extension: false only when the
-    /// probe read a version-2 or -3 superblock's extension address and found
-    /// it undefined, so a listing learns that the file has no shared message
-    /// table at no cost of a request (#2331). A `bool`, which fits the
-    /// padding after the size bytes, so the probe a reader holds inline does
-    /// not grow. See [`Hdf5Probe::may_have_extension`].
-    extension_stated: bool,
+    /// The root group's object header address, as a version-2 or -3
+    /// superblock states it, taken from the block whose checksum the probe
+    /// verified (#2494). Read again from the source, it could differ from the
+    /// bytes the checksum covered: a source rewritten between two requests
+    /// serves the second. Undefined (all ones) for a version-0 or -1
+    /// superblock, whose root entry is read from the source, and for a probe
+    /// built by hand.
+    root_address: u64,
+    /// The superblock extension's address, from the same verified block:
+    /// undefined when the superblock locates none, and for a version-0 or -1
+    /// superblock, which never does (#2331, #2494). See
+    /// [`Hdf5Probe::superblock_extension`].
+    extension_address: u64,
     /// Per-file traversal memo. Not part of the probe's identity.
     cache: cache::Hdf5Cache,
 }
@@ -204,22 +211,23 @@ impl Hdf5Probe {
             offset_size,
             length_size,
             base_address: 0,
-            extension_stated: true,
+            root_address: u64::MAX,
+            extension_address: u64::MAX,
             cache: cache::Hdf5Cache::default(),
         }
     }
 
-    /// Whether the superblock may locate an extension, as the probe's own
-    /// read of it showed: false for a version-0 or -1 superblock, and for a
-    /// version-2 or -3 one whose extension address is undefined. True when
-    /// the probe could not tell, so [`superblock_extension`] reads the field.
+    /// The address of the superblock extension's object header, or `None`
+    /// when the file has none: a version-0 or -1 superblock never does, and a
+    /// version-2 or -3 one states an undefined address.
     ///
-    /// Only the listing's up-front read of the shared message table asks
-    /// (#2331). [`superblock_extension`] still reads the field for the
-    /// B-tree K values and the lazy table read, so their requests are the
-    /// ones docs/performance.md records.
-    pub(crate) fn may_have_extension(&self) -> bool {
-        self.extension_stated
+    /// Taken from the superblock block whose checksum the probe verified, so
+    /// it costs no request (#2331) and is the address that was checked
+    /// (#2494).
+    pub(crate) fn superblock_extension(&self) -> Option<u64> {
+        (matches!(self.superblock_version, 2 | 3)
+            && !object_header::is_undefined_address(self.extension_address, self.offset_size))
+        .then_some(self.extension_address)
     }
 
     /// `file` as the traversal reads it: from [`base_address`](Self::base_address)
@@ -273,7 +281,8 @@ impl Clone for Hdf5Probe {
     fn clone(&self) -> Self {
         Self {
             base_address: self.base_address,
-            extension_stated: self.extension_stated,
+            root_address: self.root_address,
+            extension_address: self.extension_address,
             ..Self::new(self.superblock_version, self.offset_size, self.length_size)
         }
     }
@@ -285,7 +294,8 @@ impl PartialEq for Hdf5Probe {
             && self.offset_size == other.offset_size
             && self.length_size == other.length_size
             && self.base_address == other.base_address
-            && self.extension_stated == other.extension_stated
+            && self.root_address == other.root_address
+            && self.extension_address == other.extension_address
     }
 }
 
@@ -298,7 +308,8 @@ impl std::fmt::Debug for Hdf5Probe {
             .field("offset_size", &self.offset_size)
             .field("length_size", &self.length_size)
             .field("base_address", &self.base_address)
-            .field("extension_stated", &self.extension_stated)
+            .field("root_address", &self.root_address)
+            .field("extension_address", &self.extension_address)
             .finish()
     }
 }
@@ -582,11 +593,20 @@ pub(crate) fn probe_at<S: ByteSource + ?Sized>(
     // The superblock's own Base Address field is not read: libhdf5 overrides
     // it with the signature's offset when they differ (`H5F__super_read`), and
     // the specification constrains the two to be equal.
-    Ok(Hdf5Probe {
+    let mut probe = Hdf5Probe {
         base_address: off,
-        extension_stated: extension_stated(&block, version, offset_size),
         ..Hdf5Probe::new(version, offset_size, length_size)
-    })
+    };
+    if matches!(version, 2 | 3) {
+        // The addresses the checksum covered, from the block it was computed
+        // over, so that the root and extension the traversal follows are the
+        // ones checked (#2494). Twelve fixed bytes, then the base,
+        // extension, end-of-file and root addresses, Size of Offsets each.
+        let o = usize::from(offset_size);
+        probe.extension_address = object_header::read_uint_le(&block, 12 + o, o)?;
+        probe.root_address = object_header::read_uint_le(&block, 12 + 3 * o, o)?;
+    }
+    Ok(probe)
 }
 
 /// Refuse a zero Group Leaf Node K or Group Internal Node K in the version-0
@@ -682,27 +702,6 @@ fn verify_superblock_checksum(
     Ok(())
 }
 
-/// Whether the superblock in `block`, read from its signature on, may locate an
-/// extension: false only when it is version 2 or 3 and `block` holds its
-/// extension address, which is undefined. A width the reader does not take, or
-/// a block too short to hold the field, answers true, so
-/// [`superblock_extension`] reads the field and reports what it finds.
-fn extension_stated(block: &[u8], version: u8, offset_size: u8) -> bool {
-    if !matches!(version, 2 | 3) {
-        return false;
-    }
-    let o = usize::from(offset_size);
-    if o == 0 || o > 8 {
-        return true;
-    }
-    let Some(field) = block.get(12 + o..12 + 2 * o) else {
-        return true;
-    };
-    object_header::read_uint_le(field, 0, o).map_or(true, |at| {
-        !object_header::is_undefined_address(at, offset_size)
-    })
-}
-
 /// The little-endian `u16` at `at` of `bytes`, which the caller has sized.
 fn u16_at(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
@@ -738,7 +737,8 @@ fn btree_k_message(body: &[u8]) -> Result<BtreeK, FieldglassError> {
 /// This is the bootstrap address the [`object_header`] walker and the
 /// higher-layer group traversal (#38) start from. For superblock versions 0/1
 /// it lives in the root-group symbol-table entry; for versions 2/3 it's a
-/// dedicated superblock field. Reading it is superblock-level work, not deep
+/// dedicated superblock field, which the probe read from the block its
+/// checksum covered (#2494). Reading it is superblock-level work, not deep
 /// parsing, so it lives here alongside [`probe`].
 pub(crate) fn root_group_address<S: ByteSource + ?Sized>(
     source: &S,
@@ -779,14 +779,23 @@ fn read_root_group_address<S: ByteSource + ?Sized>(
     let addr_off = match probe.superblock_version {
         0 => 24 + 4 * o64 + l64,
         1 => 28 + 4 * o64 + l64,
-        2 | 3 => 12 + 3 * o64,
+        // Read by the probe, from the block its checksum covered (#2494).
+        2 | 3 => return defined_root(probe.root_address, probe.offset_size),
         v => return Err(version_out_of_range("superblock", v, 0, 3)),
     };
     let field = source::read_at(source, addr_off, o)?;
-    let address = object_header::read_uint_le(&field, 0, o)?;
+    defined_root(
+        object_header::read_uint_le(&field, 0, o)?,
+        probe.offset_size,
+    )
+}
+
+/// `address`, the root group's as the superblock states it, unless it is
+/// undefined.
+fn defined_root(address: u64, offset_size: u8) -> Result<u64, FieldglassError> {
     // All-ones is HDF5's "undefined address" sentinel; a valid file always has
     // a root group.
-    if object_header::is_undefined_address(address, probe.offset_size) {
+    if object_header::is_undefined_address(address, offset_size) {
         return Err(FieldglassError::Parse(
             "HDF5 superblock has no root-group address".into(),
         ));
@@ -869,24 +878,6 @@ pub(crate) fn btree_k<S: ByteSource + ?Sized>(
         .btree_k(source, || read_btree_k(source, probe))
 }
 
-/// The address of the superblock extension's object header, or `None` when
-/// the file has none: a version-0 or -1 superblock never does, and a version-2
-/// or -3 one states an undefined address.
-pub(crate) fn superblock_extension<S: ByteSource + ?Sized>(
-    source: &S,
-    probe: &Hdf5Probe,
-) -> Result<Option<u64>, FieldglassError> {
-    if !matches!(probe.superblock_version, 2 | 3) {
-        return Ok(None);
-    }
-    // Twelve fixed bytes, the base address, then the superblock extension's
-    // address.
-    let o = probe.offset_size;
-    let field = source::read_at(source, 12 + u64::from(o), usize::from(o))?;
-    let extension = object_header::read_uint_le(&field, 0, usize::from(o))?;
-    Ok((!object_header::is_undefined_address(extension, o)).then_some(extension))
-}
-
 fn read_btree_k<S: ByteSource + ?Sized>(
     source: &S,
     probe: &Hdf5Probe,
@@ -909,7 +900,7 @@ fn read_btree_k<S: ByteSource + ?Sized>(
             }
         }
         2 | 3 => {
-            let Some(extension) = superblock_extension(source, probe)? else {
+            let Some(extension) = probe.superblock_extension() else {
                 return Ok(BtreeK::default());
             };
             let header = probe.header(source, extension)?;
@@ -1020,10 +1011,23 @@ mod tests {
     /// superblock locates an extension, so a listing need not ask (#2331).
     #[test]
     fn the_probe_knows_whether_the_superblock_locates_an_extension() {
-        assert!(!probe(&synth_v23(2, u64::MAX)).unwrap().may_have_extension());
-        assert!(probe(&synth_v23(2, 0x30)).unwrap().may_have_extension());
-        assert!(!probe(&synth_v23(3, u64::MAX)).unwrap().may_have_extension());
-        assert!(!probe(&synth(0, true)).unwrap().may_have_extension());
+        assert_eq!(
+            probe(&synth_v23(2, u64::MAX))
+                .unwrap()
+                .superblock_extension(),
+            None
+        );
+        assert_eq!(
+            probe(&synth_v23(2, 0x30)).unwrap().superblock_extension(),
+            Some(0x30)
+        );
+        assert_eq!(
+            probe(&synth_v23(3, u64::MAX))
+                .unwrap()
+                .superblock_extension(),
+            None
+        );
+        assert_eq!(probe(&synth(0, true)).unwrap().superblock_extension(), None);
         // At 4-byte offsets the field lies within the block too.
         let mut short = HDF5_SIGNATURE.to_vec();
         short.extend_from_slice(&[2, 4, 8, 0]);
@@ -1032,7 +1036,7 @@ mod tests {
         }
         let sum = object_header::checksum_lookup3(&short);
         short.extend_from_slice(&sum.to_le_bytes());
-        assert!(!probe(&short).unwrap().may_have_extension());
+        assert_eq!(probe(&short).unwrap().superblock_extension(), None);
     }
 
     #[test]

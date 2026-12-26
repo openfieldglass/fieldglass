@@ -767,15 +767,11 @@ mod tests {
 
             for (name, other) in FIXTURES.iter().skip(1) {
                 // Ground truth is what this probe would answer with a cold memo — the
-                // same superblock fields, no remembered offsets. That is exactly the
-                // behavior before the memo existed, and it is usually an error, since
-                // the probe carries the *first* file's offset sizes. Either way it must
-                // not be the first file's structure.
-                let cold = Hdf5Probe::new(
-                    probe.superblock_version,
-                    probe.offset_size,
-                    probe.length_size,
-                );
+                // same superblock fields, no remembered offsets. A clone is exactly
+                // that. It is the behavior before the memo existed, and it is usually an
+                // error, since the probe carries the *first* file's offset sizes and
+                // root address. Either way it must not be the first file's structure.
+                let cold = probe.clone();
                 let truth = crate::hdf5::group::list_all_children(other, &cold);
                 let via_warm_probe = crate::hdf5::group::list_all_children(other, probe);
                 assert_eq!(
