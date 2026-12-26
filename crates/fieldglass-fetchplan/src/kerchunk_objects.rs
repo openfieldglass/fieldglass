@@ -138,13 +138,14 @@ impl<S: ByteSource> ObjectSource for KerchunkObjects<S> {
 
     fn list(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
         // The document's keys are already sorted, so the seam's ordering
-        // contract costs a filter rather than a sort.
-        Ok(self
-            .refs
-            .keys()
-            .filter(|key| key.starts_with(prefix))
-            .map(str::to_string)
-            .collect())
+        // contract costs a range rather than a sort.
+        Ok(self.refs.keys_under(prefix))
+    }
+
+    /// One lookup per child, not a pass over every key below `prefix`, so a
+    /// walk down a deep reference set is not quadratic in its depth (#2479).
+    fn list_children(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
+        Ok(self.refs.children_under(prefix))
     }
 
     fn prefetch(&self, keys: &[&str]) -> Result<(), FieldglassError> {

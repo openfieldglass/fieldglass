@@ -167,6 +167,10 @@ impl ObjectSource for Referenced {
         self.0.list(prefix)
     }
 
+    fn list_children(&self, prefix: &str) -> Result<Vec<String>, FieldglassError> {
+        self.0.list_children(prefix)
+    }
+
     fn range_origin(&self, key: &str) -> Option<RangeOrigin> {
         (key == "t/0.0").then(|| RangeOrigin::new("f.grib2", 1000, Some(12)))
     }
