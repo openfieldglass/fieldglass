@@ -34,8 +34,8 @@ use ruzstd::decoding::errors::FrameDecoderError;
 /// Each frame is held to less when its chunk is smaller: the window may be
 /// the chunk's length, or 8 MiB if that is more ([`output_limits::zstd_window_limit`],
 /// #989). A frame past that is refused as `ArrayError::WindowTooLarge`, which
-/// says the file is fine, unless it is single-segment and so decodes past the
-/// chunk.
+/// says the file may be fine or damaged (#2508), unless it is single-segment
+/// and so decodes past the chunk.
 const MAX_WINDOW: u64 = 64 << 20;
 
 /// Decompress one zstd frame, refusing anything that decodes past `limit`.
@@ -147,7 +147,7 @@ mod tests {
 
     /// The window follows the chunk (#989): a 4-byte chunk accepts a frame
     /// stating 8 MiB, the RFC's recommended minimum, and refuses one stating
-    /// 9 MiB as a window too large, which says the file is fine.
+    /// 9 MiB as a window too large, which says the file may be fine.
     #[test]
     fn a_small_chunk_takes_an_8_mib_window_and_no_more() {
         // Exponent 13: 8 MiB, and with mantissa 1, 9 MiB.
