@@ -3135,3 +3135,11 @@ as that value and masks cell 0 of both, raw and physical, and reports each
 as a `netcdf.attribute.unsigned-sentinel` finding, a repair. This holds up
 to 32 bits; a 64-bit sentinel past the signed range is not used, as
 netCDF4-python does not use it.
+
+- A `valid_range` with one end that is no value of the stored type, such as
+  5 and 65535 on an `_Unsigned` short: Fieldglass keeps the other end, where
+  netCDF4-python drops the whole range and falls back to `valid_min` and
+  `valid_max`.
+- A `missing_value` of -2 and 65535 (`mvpair`, a case of the PR review, not
+  in these fixtures): netCDF4-python drops the whole array, where Fieldglass
+  masks both values and reports the repair of 65535.

@@ -73162,8 +73162,13 @@
           "references": [
             {
               "edition": "netCDF-C 4.9.3 documentation",
-              "label": "NetCDF Users Guide, Appendix A: Attribute Conventions, _FillValue, missing_value and _Unsigned",
-              "url": "https://docs.unidata.ucar.edu/netcdf-c/current/attribute_conventions.html"
+              "label": "NetCDF Users Guide, Appendix A: Attribute Conventions, _FillValue and missing_value",
+              "url": "https://docs.unidata.ucar.edu/netcdf-c/4.9.3/attribute_conventions.html"
+            },
+            {
+              "edition": "NetCDF Users Guide, current as of 2026-12-26",
+              "label": "NetCDF Users Guide, Writing NetCDF Files: Best Practices, Unsigned Data",
+              "url": "https://docs.unidata.ucar.edu/nug/current/best_practices.html#bp_Unsigned-Data"
             }
           ],
           "title": "An _Unsigned variable's _FillValue and missing_value are stated in its stored type"

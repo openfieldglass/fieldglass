@@ -61,10 +61,15 @@ pub(crate) static FLOAT_BYTE_ORDER: Rule = Rule::new(
 );
 
 const ATTRIBUTE_CONVENTIONS: Reference = Reference::new(
-    "NetCDF Users Guide, Appendix A: Attribute Conventions, _FillValue, missing_value and \
-     _Unsigned",
+    "NetCDF Users Guide, Appendix A: Attribute Conventions, _FillValue and missing_value",
     "netCDF-C 4.9.3 documentation",
-    "https://docs.unidata.ucar.edu/netcdf-c/current/attribute_conventions.html",
+    "https://docs.unidata.ucar.edu/netcdf-c/4.9.3/attribute_conventions.html",
+);
+
+const UNSIGNED_DATA: Reference = Reference::new(
+    "NetCDF Users Guide, Writing NetCDF Files: Best Practices, Unsigned Data",
+    "NetCDF Users Guide, current as of 2026-12-26",
+    "https://docs.unidata.ucar.edu/nug/current/best_practices.html#bp_Unsigned-Data",
 );
 
 /// A variable's `_FillValue` and `missing_value` are values of its own
@@ -80,7 +85,7 @@ const ATTRIBUTE_CONVENTIONS: Reference = Reference::new(
 pub(crate) static UNSIGNED_SENTINEL: Rule = Rule::new(
     "netcdf.attribute.unsigned-sentinel",
     "An _Unsigned variable's _FillValue and missing_value are stated in its stored type",
-    &[ATTRIBUTE_CONVENTIONS],
+    &[ATTRIBUTE_CONVENTIONS, UNSIGNED_DATA],
 );
 
 /// Every rule this crate's findings can cite, each once.
