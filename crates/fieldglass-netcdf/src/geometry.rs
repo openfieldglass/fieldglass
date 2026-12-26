@@ -15,10 +15,10 @@
 //! functions below keep their signatures and ask core; the moved helpers are
 //! re-exported so every path this crate has published still resolves.
 
-use crate::classic::{ClassicHeader, NcType};
+use crate::classic::{ClassicHeader, NcType, is_wide_integer};
 use crate::hdf5::dimensions::{Hdf5Metadata, UnsupportedVariable};
 use fieldglass_core::array::{
-    ArrayDescription, Attribute, AttributeValue, Dimension, Group, attribute,
+    ArrayDescription, Attribute, AttributeValue, CfUnpacking, Dimension, Group, attribute,
 };
 
 use fieldglass_core::cf::AxisKind;
@@ -131,8 +131,14 @@ impl VarView {
     }
 
     /// Apply the CF mask-and-scale this variable's own attributes call for to
-    /// values already decoded for it — `fieldglass_core::cf::resolvers::unpack_cf_data` with this
-    /// variable's attributes, which are the only correct set for them.
+    /// values already decoded for it: `fieldglass_core::cf::resolvers::unpack_cf_data`
+    /// with this variable's attributes, which are the only correct set for
+    /// them, except for a 64-bit integer variable. Its `_FillValue` and
+    /// `missing_value` are left out, because the decode has masked them
+    /// already, compared as integers, and `unpack_cf_data` compares in
+    /// `f64`, where a sentinel and its neighbors are one number (#2496). So a
+    /// host that pairs the raw decode with `unpack_cf_data` itself masks
+    /// those neighbors as well; it wants this method instead.
     ///
     /// The decode ([`crate::NetcdfReader::decode_variable_raw`]) returns raw
     /// on-disk codes with only the fill / missing sentinels masked; this is the
@@ -141,8 +147,31 @@ impl VarView {
     /// or [`crate::NetcdfReader::decode_plane`] instead; this method is for a
     /// host that caches the raw decode per variable and re-slices it.
     pub fn unpack(&self, raw: &[Option<f64>]) -> Vec<Option<f64>> {
-        fieldglass_core::cf::resolvers::unpack_cf_data(raw, &self.array.attributes)
+        cf_rule(&self.array).apply(raw)
     }
+}
+
+/// The CF rule this crate applies to a variable's decoded values: core's
+/// [`CfUnpacking`] over its attributes, less the `_FillValue` and
+/// `missing_value` of a 64-bit integer variable.
+///
+/// The decode has masked those already, every entry that is a value of the
+/// type, compared as integers (#2496). The rule compares in `f64`, where
+/// `i64::MIN` and the value above it are one number, so applying them again
+/// would mask a sentinel's neighbors, which netCDF4-python reads as data.
+/// `valid_range`, `valid_min`, `valid_max`, `scale_factor` and `add_offset`
+/// apply as they do to any variable.
+pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
+    if !NcType::from_element_type(&array.element_type).is_some_and(is_wide_integer) {
+        return CfUnpacking::from_attributes(&array.attributes);
+    }
+    let kept: Vec<Attribute> = array
+        .attributes
+        .iter()
+        .filter(|a| a.name != "_FillValue" && a.name != "missing_value")
+        .cloned()
+        .collect();
+    CfUnpacking::from_attributes(&kept)
 }
 
 /// A neutral, backing-agnostic view of a dataset's dimensions and variables,

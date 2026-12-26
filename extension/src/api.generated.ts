@@ -3313,7 +3313,8 @@ export interface MessageInfo {
   /**
    * Which packing the data section uses, named — what decodes it, and
    * the first thing to look at when a decode is wrong. `None` when the
-   * GRIB1 data section's header could not be read (#775).
+   * GRIB1 data section's header does not parse (#775). A failure of
+   * the source reading it is the call's error (#2512).
    */
   packing: string | null;
   /**

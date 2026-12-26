@@ -4105,7 +4105,11 @@ impl Session {
     /// [`Error::WrongAddressing`] for a container not addressed by messages;
     /// [`Error::NoSuchMessage`] for an index outside
     /// [`count`](Self::count). [`Error::Canceled`] under a set cancel flag
-    /// while it places a §3.101 grid from coordinates (#2324).
+    /// while it places a §3.101 grid from coordinates (#2324). For GRIB1, a
+    /// failure of the source reading the message's data section header or
+    /// PDS extension, which the scan did not keep, is that failure (#2512):
+    /// [`Error::ShortRead`], [`Error::NotFetched`], [`Error::Canceled`], or
+    /// [`Error::Decode`] for an I/O error.
     pub fn message(&self, index: u32) -> Result<MessageInfo, Error> {
         self.message_called(index, "message")
     }
@@ -4176,7 +4180,7 @@ impl Session {
             let i = self.check_index(index)?;
             Ok(match &self.reader {
                 #[cfg(feature = "grib1")]
-                Reader::Grib1(r) => grib1_message(r, i),
+                Reader::Grib1(r) => grib1_message(r, i)?,
                 #[cfg(feature = "grib2")]
                 Reader::Grib2(r) => grib2_message(r, i, self.unstructured_placement(r, i)?),
                 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
@@ -4940,7 +4944,10 @@ impl Session {
     ///
     /// [`Error::NoSuchMessage`] when either index is past the end of the
     /// messages or the variables, and [`Error::Unsupported`] when the two
-    /// state different frames.
+    /// state different frames. A failure of the source reading a GRIB1
+    /// message's data section header or PDS extension, as
+    /// [`Session::message`] reads them, is that failure (#2512): [`Error::ShortRead`], [`Error::NotFetched`],
+    /// [`Error::Canceled`], or [`Error::Decode`] for an I/O error.
     #[cfg(any(feature = "render", feature = "analysis"))]
     #[cfg_attr(
         not(any(
@@ -5073,7 +5080,10 @@ impl Session {
     /// addressed by features (BUFR), which has neither. [`Error::Canceled`]
     /// under a set cancel flag while it reads the coordinates a variable is
     /// held at (#2337), or while it places a message's §3.101 grid from
-    /// coordinates (#2324).
+    /// coordinates (#2324). A failure of the source reading a GRIB1 message's data section header or
+    /// PDS extension, as [`Session::message`] reads them, is that failure
+    /// (#2512): [`Error::ShortRead`], [`Error::NotFetched`],
+    /// [`Error::Canceled`], or [`Error::Decode`] for an I/O error.
     #[cfg_attr(
         not(any(
             feature = "grib1",
@@ -7259,8 +7269,17 @@ fn named(name: Option<&'static str>, what: &str, code: u8) -> String {
     name.map_or_else(|| format!("{what} {code}"), str::to_string)
 }
 
+/// [`MessageInfo`] of GRIB1 message `index`, which is below the reader's
+/// count.
+///
+/// A failure of the source reading the data section's header or the PDS
+/// extension is the error (#2512), not a packing, a count note or an
+/// extension the message lacks.
 #[cfg(feature = "grib1")]
-fn grib1_message(reader: &fieldglass_grib1::Grib1Reader<Bytes>, index: usize) -> MessageInfo {
+fn grib1_message(
+    reader: &fieldglass_grib1::Grib1Reader<Bytes>,
+    index: usize,
+) -> Result<MessageInfo, Error> {
     let msg = &reader.messages()[index];
     // N, which the scan recorded, so this reads nothing. `None` only if it
     // could not be had, when the text and the hours go without it, as 0.6.1
@@ -7291,7 +7310,7 @@ fn grib1_message(reader: &fieldglass_grib1::Grib1Reader<Bytes>, index: usize) ->
     let (placement, reprojectable, supports) =
         landing(reader.synthesis_grid(index), grid.as_ref(), without_grid);
     let (display_level, display_level_type) = grib1_display_level(msg.pds());
-    MessageInfo {
+    Ok(MessageInfo {
         // Round-trips the `u32` handle `Session::message` was given and
         // `check_index` widened, so it cannot be a narrowing in practice.
         index: index as u32,
@@ -7312,11 +7331,11 @@ fn grib1_message(reader: &fieldglass_grib1::Grib1Reader<Bytes>, index: usize) ->
             Some(n) => fieldglass_grib1::forecast_display_with_number_included(msg.pds(), n),
             None => fieldglass_grib1::forecast_display(msg.pds()),
         }),
-        // `None` when the data section's header could not be read (#775).
-        packing: reader.packing_label(index).map(str::to_string),
+        // `None` when the data section's header does not parse (#775).
+        packing: reader.try_packing_label(index)?.map(str::to_string),
         size_label: msg.gds().and_then(|g| g.size_label()),
         truncation: reader.synthesis_truncation(index).map(Into::into),
-        counts_disagree: reader.spectral_counts_disagree(index),
+        counts_disagree: reader.try_spectral_counts_disagree(index)?,
         // GRIB1 has no HEALPix grid, the one family either is set for.
         placement_refusal: None,
         grid_turned: None,
@@ -7357,26 +7376,38 @@ fn grib1_message(reader: &fieldglass_grib1::Grib1Reader<Bytes>, index: usize) ->
             // number.
             p1_octet: (msg.pds().time_range != 10).then_some(i32::from(msg.pds().p1)),
         },
-        fingerprint: grib1_fingerprint(reader, index),
+        fingerprint: grib1_fingerprint(reader, index)?,
         total_length_bytes: u64::from(msg.is().total_length),
-    }
+    })
 }
 
 /// The GRIB1 half of [`MessageFingerprint`] (#959): the PDS and GDS codes as
 /// written, and the center's PDS extension as octets (#994).
+///
+/// A failure of the source reading the extension is the error (#2512): left
+/// out, the extension would read as a 28-octet PDS, so two messages could
+/// match that the extension tells apart. Any other error reading it (the
+/// scan bounded the PDS to the message, so none is expected) leaves it out.
 #[cfg(feature = "grib1")]
 fn grib1_fingerprint(
     reader: &fieldglass_grib1::Grib1Reader<Bytes>,
     index: usize,
+) -> Result<MessageFingerprint, fieldglass_core::FieldglassError> {
+    let extension = fieldglass_core::unless_source_failed(reader.pds_extension(index))?;
+    Ok(grib1_fingerprint_with(reader, index, extension.as_deref()))
+}
+
+/// [`grib1_fingerprint`] with the PDS extension's octets given, `None` to
+/// leave them out.
+#[cfg(feature = "grib1")]
+fn grib1_fingerprint_with(
+    reader: &fieldglass_grib1::Grib1Reader<Bytes>,
+    index: usize,
+    extension: Option<&[u8]>,
 ) -> MessageFingerprint {
     use std::fmt::Write as _;
     let msg = &reader.messages()[index];
     let pds = &msg.pds();
-    // The reader holds the whole file in memory and the scan bounded the PDS
-    // to the message, so this read cannot fail. Should it, the extension is
-    // left out, as the packing label is, rather than failing the listing; that
-    // reads as a 28-octet PDS, so two such messages could match.
-    let extension = reader.pds_extension(index).ok();
     // FM 92 Code Table 2: table versions from 128, and parameters from 128 in
     // any version, are the originating center's own, so the same code means
     // another parameter at another center.

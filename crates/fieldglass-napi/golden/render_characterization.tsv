@@ -1890,6 +1890,7 @@ netcdf/goes_geostationary_metres.nc#Rad	combine/a_minus_b/render/source/nearest	
 netcdf/goes_geostationary_metres.nc#Rad	meta	family=space_view ni=6 nj=6 reprojectable=true supports=bilinear,source_view	f9f7bbecd2dad692
 netcdf/goes_geostationary_metres.nc#Rad	render/equirectangular/nearest	ok w=720 h=720 opaque=513608	06518388f0e3b3da
 netcdf/goes_geostationary_metres.nc#Rad	render/source/nearest	ok w=6 h=6 opaque=36	2a99fd9cdf4a183c
+netcdf/h5py_default_fill.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/h5py_many_empty_strings.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/h5py_string_attributes.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_btree_in_two_roles.h5	file	parsed=true fields=0	fc2e409795c31cf7
@@ -2700,6 +2701,7 @@ netcdf/netcdf4_damaged_text.nc#temperature	combine/a_minus_b/render/source/neare
 netcdf/netcdf4_damaged_text.nc#temperature	meta	family=latlon ni=3 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	2a461ac06dd70660
 netcdf/netcdf4_damaged_text.nc#temperature	render/equirectangular/nearest	ok w=720 h=480 opaque=345600	f0ddee851c55d787
 netcdf/netcdf4_damaged_text.nc#temperature	render/source/nearest	ok w=3 h=2 opaque=6	1261b534b143ebc8
+netcdf/netcdf4_default_fill.nc	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/netcdf4_dimscale.nc	file	parsed=true fields=2	fc2e429795c3205d
 netcdf/netcdf4_dimscale.nc#lat_bnds	combine/a_minus_b/render/source/nearest	ok w=2 h=3 opaque=6	4fbeb5a7bbc8530e
 netcdf/netcdf4_dimscale.nc#lat_bnds	meta	family=source ni=2 nj=3 reprojectable=false supports=source_view	f4c665321a74d6f5
@@ -2857,6 +2859,7 @@ netcdf/netcdf_classic_dummy.nc#w_1204	combine/a_minus_b/render/source/nearest	er
 netcdf/netcdf_classic_dummy.nc#w_1204	meta	family=source ni=8 nj=0 reprojectable=false supports=source_view	e0811f36f4d971e6
 netcdf/netcdf_classic_dummy.nc#w_1204	render/equirectangular/nearest	err: nothing to draw: "time" (dimension # of "w_#") has length #	47a2d4864b875b31
 netcdf/netcdf_classic_dummy.nc#w_1204	render/source/nearest	err: nothing to draw: "time" (dimension # of "w_#") has length #	47a2d4864b875b31
+netcdf/netcdf_default_fill_cdf5.nc	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/netcdf_numeric_calendar.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/netcdf_numeric_calendar.nc#t	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	5ca776aff4b01688
 netcdf/netcdf_numeric_calendar.nc#t	meta	family=latlon ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	488e980aad618839

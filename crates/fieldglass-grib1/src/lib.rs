@@ -35,7 +35,7 @@
 //! transpose for you.
 //!
 //! A message goes to one of three decode methods, and its packing label alone
-//! doesn't say which. [`Grib1Reader::message_kind`] does. The grid rules a file
+//! doesn't say which. [`Grib1Reader::try_message_kind`] does. The grid rules a file
 //! only implies (the scan direction behind unsigned `Dx` and `Dy`, the ±60°
 //! true-scale latitude GRIB1 never writes down, whether a message has a raster
 //! at all) live on [`GridDescription`] and its per-family structs, so each
@@ -78,7 +78,7 @@ mod tables_local;
 // the §4 keys against eccodes, and the packing tests check that a fixture
 // carries the flags they mean to exercise. Integration tests can't see
 // `pub(crate)`, so these are hidden from the docs instead, and are not part of
-// the crate's API (#2085). A caller wants `Grib1Reader::packing_label`.
+// the crate's API (#2085). A caller wants `Grib1Reader::try_packing_label`.
 #[doc(hidden)]
 pub use bds::{BdsHeader, ComplexExtendedHeader, SphericalExtendedHeader};
 pub use gds::{
@@ -208,7 +208,7 @@ struct ReadmeSnippet;
 ///
 /// ```
 /// fn label(reader: &fieldglass_grib1::Grib1Reader) -> Option<&'static str> {
-///     reader.packing_label(0)
+///     reader.try_packing_label(0).ok().flatten()
 /// }
 /// ```
 #[cfg(doctest)]
