@@ -630,13 +630,7 @@ impl<S> Watched<S> {
     /// named, which fails the same way on every read.
     fn note<T>(&self, read: Result<T, FieldglassError>) -> Result<T, FieldglassError> {
         if let Err(e) = &read
-            && matches!(
-                e.kind(),
-                FieldglassError::Io(_)
-                    | FieldglassError::ShortRead { .. }
-                    | FieldglassError::NotFetched { .. }
-                    | FieldglassError::Canceled
-            )
+            && e.is_source_failure()
         {
             self.failed.store(true, Ordering::Relaxed);
         }

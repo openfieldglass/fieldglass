@@ -2570,6 +2570,14 @@ against `ncdump`. What no test judges is how the editor shows it.
 
 `[Unreleased]` entries, or parts of them, with no check above, and why.
 
+- **#2563, a damaged HDF5 layout message once listed as a virtual dataset.**
+  No sample in this plan is damaged this way, as no writer makes one.
+  `a_virtual_layout_class_at_message_version_3_is_damage`
+  (`crates/fieldglass/tests/damaged_object_left_out.rs`) patches a committed
+  fixture in memory, and
+  `a_virtual_layout_at_version_3_or_cut_short_is_corrupt`
+  (`crates/fieldglass-netcdf/src/hdf5/layout.rs`) holds the short message.
+
 - **#2514, a vector pair's levels compared when a GRIB1 layer has one bound
   coded missing.** No sample in this plan has such a layer.
   `a_grib1_layer_with_one_bound_coded_missing_compares_the_other`
@@ -2611,12 +2619,31 @@ against `ncdump`. What no test judges is how the editor shows it.
   `crates/fieldglass-grib1/tests/byte_source.rs` every read of the three
   metadata questions over each GRIB1 fixture.
 
+- **#2522, a failed read of a coordinate reported as the failure.** No
+  sample in this plan fails a read on cue.
+  `crates/fieldglass/tests/coordinate_failed_read_keeps_its_kind.rs` fails
+  every read of placing two ICON files' §3.101 grids from their own CLAT and
+  CLON, of reading every axis of a classic and a NetCDF-4 file, and of a
+  Zarr store's axes and window refusal, and of attaching a grid to a
+  session whose own file holds its coordinates, and opens a Zarr store whose
+  coordinate chunk was never fetched.
+
+- **#2493, an HDF5 attribute read failing as not fetched or canceled.** No
+  sample in this plan fails a read on cue.
+  `crates/fieldglass/tests/hdf5_failed_read_keeps_its_kind.rs` fails each
+  read that an I/O error fails the open at as `not_fetched` and `canceled`
+  too, over five committed files, and the two heap windows the issue names.
+
 - **#2470, the words for a GeoTIFF sample type Fieldglass doesn't read.**
-  No committed sample is 12-bit, complex or mixed, and the change is wording a
-  test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
+  No committed sample is 12-bit, and the change is wording a test reads. `crates/fieldglass-geotiff/tests/arrays.rs`
   (`a_sample_type_this_crate_does_not_read_is_named_in_words`) holds each
   type's words, and `extension/src/test/unit/reasons.test.ts` the sentences
   the extension shows for them.
+
+- **#2537, the short rows for mixed and complex GeoTIFF samples.** No manual
+  check: `extension/src/test/suite/geotiff.test.ts` opens
+  `hand/mixed_sample_types.tif` and `hand/complex_samples.tif` and reads each
+  row and the type given apart from it.
 
 - **#2507, a GeoTIFF image of thousands of samples per pixel listed
   quickly.** No committed sample has more than a few bands, and the change
