@@ -3747,6 +3747,13 @@ judges is that the editor offers every record.
   `both_readers_stop_a_walk_at_the_first_group_past_the_depth_limit`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) holds
   `KerchunkRefs::findings` to the walk's.
+- **#2517, `KerchunkRefs::findings` on a deep reference set.** Only a
+  crafted reference set tens of thousands of folders deep shows it, and
+  no writer makes one. `crates/fieldglass-zarr/tests/below_leaves.rs`
+  times the lookup at two depths and compares what it finds with the old
+  search of every ancestor on generated directories, and
+  `crates/fieldglass-fetchplan/tests/readers_agree.rs` holds both readers'
+  findings equal.
 - **#2476, where a Zarr or HDF5 repair finding is placed.** The extension
   shows no findings, so there is nothing to see in it. The findings' JSON
   holds the change: `a_finding_about_an_arrays_document_is_at_the_array`
