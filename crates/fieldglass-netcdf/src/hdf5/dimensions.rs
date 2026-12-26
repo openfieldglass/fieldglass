@@ -1190,7 +1190,7 @@ fn declined_scale<S: ByteSource + ?Sized>(
 ) -> Result<Declined, FieldglassError> {
     let address = child.object_header_address;
     let classed = |e: FieldglassError| match e {
-        FieldglassError::Io(_) | FieldglassError::ShortRead { .. } => Err(e),
+        e if e.is_source_failure() => Err(e),
         e if super::is_newer_version(&e) => Ok(Declined::Newer),
         FieldglassError::Parse(_) => Ok(Declined::NotAScale),
         _ => Ok(Declined::NotRead),
@@ -1574,12 +1574,11 @@ fn decode_dimension_list<S: ByteSource + ?Sized>(
     collections: &mut global_heap::Collections,
 ) -> Result<Axes, FieldglassError> {
     match read_dimension_list(source, probe, raw, (extents, scales), collections) {
+        Err(e) if e.is_source_failure() => Err(e),
         Err(
-            e @ (FieldglassError::Io(_)
-            | FieldglassError::ShortRead { .. }
-            | FieldglassError::Array(
+            e @ FieldglassError::Array(
                 ArrayError::ListingTooLarge { .. } | ArrayError::ListingMayBeTooLarge { .. },
-            )),
+            ),
         ) => Err(e),
         read => Ok(read),
     }

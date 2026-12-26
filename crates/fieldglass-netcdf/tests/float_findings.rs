@@ -192,7 +192,7 @@ fn a_walk_any_read_failed_in_is_not_kept() {
 #[test]
 fn a_walk_is_never_kept_past_a_failed_or_short_read() {
     for (name, bytes) in [("float offset", FLOAT_OFFSET), ("dense", DENSE)] {
-        for error in [io, short] {
+        for error in [io, short, not_fetched, canceled] {
             let (_, reads) = walk(Flaky::new(bytes));
             for nth in 0..reads {
                 let source = Flaky {

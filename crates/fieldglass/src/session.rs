@@ -1883,8 +1883,10 @@ const GRIB_UV_RELATIVE_TO_GRID: &str = "GRIB_uvRelativeToGrid";
 ///
 /// [`Error::NoSuchMessage`] when either index is past the end of that list;
 /// [`Error::Canceled`] under a set cancel flag while it reads a coordinate
-/// either is held at (#2337). A coordinate that does not read otherwise is
-/// one the variable is not held at, as before.
+/// either is held at (#2337), and any other failure of the source reading
+/// one (#2522): [`Error::ShortRead`], [`Error::NotFetched`], or
+/// [`Error::Decode`] for an I/O error. A coordinate that does not decode
+/// otherwise is one the variable is not held at, as before.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn vector_mismatch_of(
     source: &dyn ArraySource,
@@ -1956,12 +1958,13 @@ struct HeldCoordinates {
 
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 impl HeldCoordinates {
-    /// `var`'s held coordinates. A coordinate whose value does not read is
+    /// `var`'s held coordinates. A coordinate whose value does not decode is
     /// not held.
     ///
     /// # Errors
     ///
-    /// [`Error::Canceled`] when a read of one is canceled (#2337).
+    /// A failure of the source reading one, as [`single_value`] says
+    /// (#2337, #2522).
     fn of(source: &dyn ArraySource, var: &RenderableArray) -> Result<Self, Error> {
         let axes = var
             .dims
@@ -2022,12 +2025,13 @@ impl HeldCoordinates {
 
 /// The one value of a 0-D array, or of a 1-D array of length 1 spanning the
 /// axis it is named after, in physical units; `None` for any other array, or
-/// a value that is missing, not finite or does not read.
+/// a value that is missing, not finite or does not decode.
 ///
 /// # Errors
 ///
-/// [`Error::Canceled`] when the read is canceled (#2337), which is no value
-/// that does not read.
+/// A failure of the source reading it (#2337, #2522): [`Error::Canceled`],
+/// [`Error::ShortRead`], [`Error::NotFetched`], or [`Error::Decode`] for an
+/// I/O error. None is a value that does not decode.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn single_value(source: &dyn ArraySource, name: &str) -> Result<Option<f64>, Error> {
     let Some(array) = source.array(name) else {
@@ -2559,11 +2563,14 @@ pub fn line_through_combined(
 ///
 /// [`Error::InvalidOption`] for an array this source does not list as
 /// renderable, named as [`line_through`] names it, or for a `dim` outside its
-/// axes. A coordinate array that fails to read is not an error — the axis comes
-/// back without coordinates, which is the same answer as having none, because
-/// an axis a host cannot label is still an axis it can draw. A canceled read
-/// is no failure to read: [`Error::Canceled`] under a set cancel flag
-/// (#2337).
+/// axes. A coordinate array that does not decode is not an error — the axis
+/// comes back without coordinates, which is the same answer as having none,
+/// because an axis a host cannot label is still an axis it can draw. A
+/// failure of the source reading it says nothing about the array, and is the
+/// call's error (#2337, #2522): [`Error::Canceled`] under a set cancel flag,
+/// [`Error::ShortRead`], [`Error::NotFetched`] for keys a store's source was
+/// never given, or [`Error::Decode`] for an I/O error, so a host can fetch or
+/// read again.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 pub fn axis_values(source: &dyn ArraySource, array: &str, dim: u32) -> Result<AxisValues, Error> {
     let vars = renderable_arrays(source.group());
@@ -2633,8 +2640,10 @@ fn no_such_array(array: &str, renderable: usize) -> Error {
 ///
 /// # Errors
 ///
-/// [`Error::Canceled`] when the read is canceled (#2337). Any other failure
-/// to read the array is `Ok(None)`, an axis without coordinates.
+/// A failure of the source reading the array (#2337, #2522):
+/// [`Error::Canceled`], [`Error::ShortRead`], [`Error::NotFetched`], or
+/// [`Error::Decode`] for an I/O error. An array that does not decode
+/// otherwise is `Ok(None)`, an axis without coordinates.
 #[cfg(any(feature = "netcdf", feature = "zarr", feature = "geotiff"))]
 fn axis_coordinates(
     source: &dyn ArraySource,
@@ -3515,10 +3524,13 @@ fn read_physical(
 
 /// A read whose refusal the caller passes over: `Some` for what it read,
 /// `None` for a refusal, which the caller answers without, as a coordinate
-/// that does not decode is answered as none. A cancel is no refusal of what
-/// was read, and is passed up as [`Error::Canceled`], so a canceled call
-/// fails as canceled rather than answer with something missing (#2324,
-/// #2337).
+/// that does not decode is answered as none.
+///
+/// A failure of the source is no refusal of what was read, and is passed up
+/// ([`source_failed`]): a cancel, so a canceled call fails as canceled rather
+/// than answer with something missing (#2324, #2337), and a short read, keys
+/// the source was never given, or an I/O error, so the host can fetch or read
+/// again rather than be told the file holds nothing there (#2522).
 #[cfg(any(
     feature = "grib2",
     feature = "netcdf",
@@ -3528,8 +3540,29 @@ fn read_physical(
 fn passed_over<T, E: Into<Error>>(read: Result<T, E>) -> Result<Option<T>, Error> {
     match read.map_err(Into::into) {
         Ok(found) => Ok(Some(found)),
-        Err(Error::Canceled) => Err(Error::Canceled),
+        Err(e) if source_failed(&e) => Err(e),
         Err(_) => Ok(None),
+    }
+}
+
+/// Whether `e` is the source failing rather than the file
+/// ([`FieldglassError::is_source_failure`](fieldglass_core::FieldglassError::is_source_failure)),
+/// in this crate's error: [`Error::ShortRead`], [`Error::NotFetched`],
+/// [`Error::Canceled`], or an [`Error::Decode`] whose cause is an I/O error,
+/// which has no code of its own.
+#[cfg(any(
+    feature = "grib2",
+    feature = "netcdf",
+    feature = "zarr",
+    feature = "geotiff"
+))]
+fn source_failed(e: &Error) -> bool {
+    match e {
+        Error::ShortRead { .. } | Error::NotFetched { .. } | Error::Canceled => true,
+        Error::Decode { cause, .. } => cause
+            .get()
+            .is_some_and(fieldglass_core::FieldglassError::is_source_failure),
+        _ => false,
     }
 }
 
@@ -4105,7 +4138,10 @@ impl Session {
     /// [`Error::WrongAddressing`] for a container not addressed by messages;
     /// [`Error::NoSuchMessage`] for an index outside
     /// [`count`](Self::count). [`Error::Canceled`] under a set cancel flag
-    /// while it places a §3.101 grid from coordinates (#2324). For GRIB1, a
+    /// while it places a §3.101 grid from coordinates (#2324), and any other
+    /// failure of the source reading those coordinates in the file (#2522):
+    /// [`Error::ShortRead`], [`Error::NotFetched`], or [`Error::Decode`] for
+    /// an I/O error. For GRIB1, a
     /// failure of the source reading the message's data section header or
     /// PDS extension, which the scan did not keep, is that failure (#2512):
     /// [`Error::ShortRead`], [`Error::NotFetched`], [`Error::Canceled`], or
@@ -4128,7 +4164,7 @@ impl Session {
     ///
     /// Those of [`message`](Self::message): [`Error::Canceled`] among them,
     /// under a set cancel flag while it places a §3.101 grid from coordinates
-    /// (#2324).
+    /// (#2324), and any other failure of the source reading them (#2522).
     pub fn message_listing(&self, index: u32) -> Result<MessageListing, Error> {
         self.message_called(index, "message_listing")
             .map(MessageListing::from)
@@ -5714,7 +5750,10 @@ impl Session {
     /// its grid number is 255, which says the grid is in that description,
     /// and [`Error::Unsupported`] when it names a predefined grid this build
     /// does not know (#1061). [`Error::Canceled`] under a set cancel flag
-    /// while it places a §3.101 grid from coordinates (#2324).
+    /// while it places a §3.101 grid from coordinates (#2324), and any other
+    /// failure of the source reading those coordinates (#2522):
+    /// [`Error::ShortRead`], [`Error::NotFetched`], or [`Error::Decode`] for
+    /// an I/O error.
     pub fn place_message(&self, index: u32) -> Result<Georef, Error> {
         self.place_message_unlocated(index)
             .map_err(|e| e.at(ErrorLocation::message(index)))
