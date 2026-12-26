@@ -3676,8 +3676,9 @@ judges is that the editor offers every record.
   `a_walk_stops_at_the_first_group_past_the_limit`
   (`crates/fieldglass-zarr/tests/deep_paths.rs`) opens 5,000-deep stores of
   both editions and counts the 129 folders listed,
-  `crates/fieldglass-zarr/tests/walk_cost.rs` counts what the walk and the
-  tree allocate, and
+  `crates/fieldglass-zarr/tests/walk_cost.rs` and
+  `crates/fieldglass-fetchplan/tests/kerchunk_walk_cost.rs` count what the
+  walk and the tree allocate, and
   `both_readers_stop_a_walk_at_the_first_group_past_the_depth_limit`
   (`crates/fieldglass-fetchplan/tests/kerchunk_object_source.rs`) holds
   `KerchunkRefs::findings` to the walk's.
