@@ -34971,6 +34971,7 @@
         "calendar": null,
         "calendarNotDated": null,
         "coordinates": null,
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "band",
         "length": 3,
@@ -35021,6 +35022,7 @@
         "calendar": null,
         "calendarNotDated": null,
         "coordinates": null,
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "y",
         "length": 48,
@@ -35071,6 +35073,7 @@
         "calendar": null,
         "calendarNotDated": null,
         "coordinates": null,
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "x",
         "length": 64,
@@ -35676,6 +35679,7 @@
         "calendar": null,
         "calendarNotDated": null,
         "coordinates": null,
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "band",
         "length": 1,
@@ -35726,6 +35730,7 @@
         "calendar": null,
         "calendarNotDated": null,
         "coordinates": null,
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "y",
         "length": 48,
@@ -35776,6 +35781,7 @@
         "calendar": null,
         "calendarNotDated": null,
         "coordinates": null,
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "x",
         "length": 64,
@@ -35828,6 +35834,7 @@
         "coordinates": [
           0.0
         ],
+        "coordinatesWithGaps": null,
         "dates": [
           "1870-01-01T00:00:00"
         ],
@@ -35882,6 +35889,7 @@
         "coordinates": [
           0.0
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "lev",
         "length": 1,
@@ -36026,6 +36034,7 @@
           86.0,
           88.0
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "lat",
         "length": 89,
@@ -36257,6 +36266,7 @@
           356.0,
           358.0
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "lon",
         "length": 180,
@@ -36309,6 +36319,7 @@
         "coordinates": [
           17167.0
         ],
+        "coordinatesWithGaps": null,
         "dates": [
           "2025-01-01T12:00:00"
         ],
@@ -36363,6 +36374,7 @@
         "coordinates": [
           0.0
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "zlev",
         "length": 1,
@@ -36450,6 +36462,7 @@
           65.625,
           65.875
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "lat",
         "length": 32,
@@ -36533,6 +36546,7 @@
           285.625,
           285.875
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "lon",
         "length": 32,
@@ -36586,6 +36600,7 @@
           0.0,
           6.0
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "step",
         "length": 2,
@@ -36639,6 +36654,7 @@
           -1000.0,
           1000.0
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "y",
         "length": 2,
@@ -36693,6 +36709,7 @@
           0.0,
           2000.0
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "x",
         "length": 3,
@@ -36746,6 +36763,7 @@
           0.0,
           360.0
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "time",
         "length": 2,
@@ -36799,6 +36817,7 @@
           0.0,
           360.0
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "time2",
         "length": 2,
@@ -36852,11 +36871,89 @@
           0.0,
           360.0
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "time3",
         "length": 2,
         "notDated": "not shown as a date: its calendar is not text",
         "units": "days since 2000-01-01",
+        "vertical": null
+      }
+    },
+    {
+      "id": "unlimited_gaps/axis_values/time",
+      "fixture": "fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_longer_variable.nc",
+      "op": "axisValues",
+      "args": {
+        "index": 0,
+        "attach": null,
+        "indexV": 0,
+        "truncate": null,
+        "shortRead": null,
+        "dtype": null,
+        "resampling": null,
+        "bounds": null,
+        "width": null,
+        "height": null,
+        "colormap": null,
+        "colormapTable": null,
+        "reversed": null,
+        "scale": null,
+        "rangeMin": null,
+        "rangeMax": null,
+        "orientation": null,
+        "lat": null,
+        "lon": null,
+        "levels": null,
+        "combineOp": null,
+        "variable": 0,
+        "yDim": null,
+        "xDim": null,
+        "selection": null,
+        "alongDim": 0,
+        "reduction": null,
+        "fullStats": null,
+        "decodeOptions": null,
+        "closed": null,
+        "filter": null,
+        "name": null
+      },
+      "expect": {
+        "calendar": null,
+        "calendarNotDated": null,
+        "coordinates": null,
+        "coordinatesWithGaps": {
+          "calendar": null,
+          "calendarNotDated": null,
+          "dates": [
+            "2000-01-01T00:00:00",
+            "2000-01-01T06:00:00",
+            "",
+            "",
+            ""
+          ],
+          "mask": [
+            1,
+            1,
+            0,
+            0,
+            0
+          ],
+          "notDated": null,
+          "units": "hours since 2000-01-01 00:00:00",
+          "values": [
+            0.0,
+            6.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "dates": null,
+        "dimension": "time",
+        "length": 5,
+        "notDated": null,
+        "units": null,
         "vertical": null
       }
     },
@@ -36906,6 +37003,7 @@
           85000.0,
           50000.0
         ],
+        "coordinatesWithGaps": null,
         "dates": null,
         "dimension": "plev",
         "length": 3,

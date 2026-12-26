@@ -272,9 +272,9 @@ pub use align::{ComponentFrame, FrameBasis, VectorFrame, component_frame};
 #[cfg(feature = "render")]
 pub use api::Warped;
 pub use api::{
-    Addressing, Affine, AxisUnits, AxisValues, ColorRange, CoordinateAxis, DimensionInfo,
-    DisplayField, Dtype, Field, FullDetail, Georef, GridSupport, Identification, LeftOutArray,
-    LeftOutCause, LevelCoordinate, Line, ListedGrid, MessageFingerprint, MessageInfo,
+    Addressing, Affine, AxisUnits, AxisValues, ColorRange, CoordinateAxis, CoordinatesWithGaps,
+    DimensionInfo, DisplayField, Dtype, Field, FullDetail, Georef, GridSupport, Identification,
+    LeftOutArray, LeftOutCause, LevelCoordinate, Line, ListedGrid, MessageFingerprint, MessageInfo,
     MessageListing, MessageProbe, OutOfRange, Placement, Positive, Probe, ProbeMethod,
     ProbeProvenance, ProbeSource, RangeEnd, RangeRefusal, RangeRefusalReason, RangeSource, Scan,
     SourceFormat, SpectralTruncation, StatisticalStep, Stats, SurfaceCodes, Unreadable,

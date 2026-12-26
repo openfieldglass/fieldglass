@@ -266,11 +266,35 @@ fn the_time_axis_has_every_record() {
     // Past the coordinate's 2 records its values are the default double
     // fill, as netCDF-C reads them, and masked (#2496). An axis's
     // coordinates are all or nothing, so one with a gap has none: the axis
-    // is its own index, with no units and no dates. Dating the written
-    // records needs coordinates that can hold a gap.
+    // is its own index, with no units and no dates.
     assert_eq!(axis.coordinates, None);
     assert_eq!(axis.units, None);
     assert_eq!(axis.dates, None);
+    // The written records keep their values and dates beside the gaps
+    // (#2535). netCDF4-python 1.7.4 reads `time` as `[0.0 6.0 -- -- --]`,
+    // `hours since 2000-01-01 00:00:00`, and `num2date` gives 2000-01-01
+    // 00:00 and 06:00 and three masked dates.
+    let gaps = axis
+        .coordinates_with_gaps
+        .expect("an axis with some coordinates");
+    assert_eq!(gaps.values, [0.0, 6.0, 0.0, 0.0, 0.0]);
+    assert_eq!(gaps.mask, [1, 1, 0, 0, 0]);
+    assert_eq!(
+        gaps.units.as_deref(),
+        Some("hours since 2000-01-01 00:00:00")
+    );
+    assert_eq!(
+        (gaps.calendar, gaps.not_dated, gaps.calendar_not_dated),
+        (None, None, None)
+    );
+    assert_eq!(
+        gaps.dates.as_deref(),
+        Some(
+            ["2000-01-01T00:00:00", "2000-01-01T06:00:00", "", "", ""]
+                .map(String::from)
+                .as_slice()
+        )
+    );
 }
 
 #[test]
@@ -302,4 +326,47 @@ fn a_pure_dimensions_scale_is_not_counted_and_a_string_coordinate_is() {
     // Past its record `m` is its Fill Value message, -999, which is its
     // `missing_value`; its `_FillValue` attribute is -5. Both mask.
     assert_eq!(whole(&source, "m"), [Some(7.0), None, None]);
+}
+
+/// The #2433 file through a source that reads one value short of `time`'s
+/// length, as no reader should: a list of the wrong length could not be
+/// one entry per index, so the axis has no coordinates with gaps either.
+struct ShortTime(NetcdfArrays);
+
+impl ArraySource for ShortTime {
+    fn group(&self) -> &fieldglass_core::array::Group {
+        self.0.group()
+    }
+
+    fn read_region(
+        &self,
+        array: &str,
+        region: &[Range<u64>],
+    ) -> Result<Vec<Option<f64>>, fieldglass_core::FieldglassError> {
+        let mut values = self.0.read_region(array, region)?;
+        if array == "time" {
+            values.pop();
+        }
+        Ok(values)
+    }
+
+    fn unpacking(
+        &self,
+        array: &str,
+        region: &[Range<u64>],
+    ) -> Option<fieldglass_core::array::CfUnpacking> {
+        self.0.unpacking(array, region)
+    }
+}
+
+#[test]
+fn a_time_read_short_of_its_length_has_no_gaps_to_show() {
+    let full = fieldglass::axis_values(&arrays(), "b", 0).expect("the axis");
+    assert!(full.coordinates_with_gaps.is_some(), "the control");
+    let short = fieldglass::axis_values(&ShortTime(arrays()), "b", 0).expect("the axis");
+    assert_eq!(short.length, 5);
+    assert_eq!(
+        (short.coordinates, short.coordinates_with_gaps),
+        (None, None)
+    );
 }
