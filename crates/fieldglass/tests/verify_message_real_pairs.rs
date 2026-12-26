@@ -1546,3 +1546,225 @@ fn a_stated_or_absent_second_surface_is_compared_as_before() {
         );
     }
 }
+
+/// A layer between two surfaces of one type whose first value is coded
+/// missing and whose second is stated has an unknown top, not an unknown
+/// level (#2534), as an unknown bottom is (#2539). eccodes 2.34.1 reads each
+/// of these three messages as `typeOfLevel=isobaricLayer`, `bottomLevel=850`,
+/// `levtype=pl`, with `level` and `levelist` 500 for the missing scale and 0
+/// for a missing value (it takes a missing octet as 0, where FM 92 has no
+/// value). A layer to 850 hPa from any top holds. A single level is refused,
+/// as it is for a layer with both values stated (#1093), and so is a layer
+/// to another bottom.
+#[test]
+fn an_unknown_first_value_leaves_the_second_surface_compared() {
+    let second = (100, 0, 85_000);
+    for (case, first) in [
+        ("scale missing", (100, MISSING_SCALE, 50_000)),
+        ("value missing", (100, 0, MISSING_VALUE)),
+        ("both missing", (100, MISSING_SCALE, MISSING_VALUE)),
+    ] {
+        let info = rh_on(first, second);
+        for holds in [rh_idx_line("500-850 mb"), rh_idx_line("700-850 mb")] {
+            verify_message(&holds, &info)
+                .unwrap_or_else(|e| panic!("{case}: {:?} {e}", holds.level));
+        }
+        for refused in [
+            rh_idx_line("850 mb"),
+            rh_idx_line("500 mb"),
+            rh_idx_line("500-1000 mb"),
+            rh_idx_line("850 mb above ground"),
+            rh_index_record("pl", "500"),
+            rh_index_record("pl", "0"),
+            rh_index_record("pl", "850"),
+        ] {
+            assert_eq!(
+                refused_field(verify_message(&refused, &info)).0,
+                "level",
+                "{case}: {:?}",
+                refused.level
+            );
+        }
+    }
+
+    // A height above the ground: eccodes reads `heightAboveGroundLayer`,
+    // `bottomLevel=10`.
+    let info = rh_on((103, 0, MISSING_VALUE), (103, 0, 10));
+    verify_message(&rh_idx_line("2-10 m above ground"), &info).expect("2-10 m holds");
+    for refused in ["10 m above ground", "2-30 m above ground"] {
+        assert_eq!(
+            refused_field(verify_message(&rh_idx_line(refused), &info)).0,
+            "level",
+            "{refused}"
+        );
+    }
+
+    // A single level whose value is coded missing has no level, so a line
+    // stating one is refused (#2534's review instance). eccodes reads the
+    // missing scale as 0 and gives this message `level=500`, `levelist=500`,
+    // which `find_messages` follows on purpose (it compares eccodes' keys);
+    // FM 92 codes the value missing, and a validator states no level the
+    // message does not. The value-missing message eccodes reads as
+    // `levelist=0`.
+    for first in [(100, MISSING_SCALE, 50_000), (100, 0, MISSING_VALUE)] {
+        let info = rh_on(first, (255, MISSING_SCALE, MISSING_VALUE));
+        for refused in [
+            rh_idx_line("500 mb"),
+            rh_index_record("pl", "500"),
+            rh_index_record("pl", "0"),
+        ] {
+            assert_eq!(
+                refused_field(verify_message(&refused, &info)).0,
+                "level",
+                "{first:?}: {:?}",
+                refused.level
+            );
+        }
+    }
+
+    // Both values of the layer coded missing: no level at all, so neither a
+    // single level nor a layer holds.
+    let info = rh_on(
+        (100, MISSING_SCALE, MISSING_VALUE),
+        (100, MISSING_SCALE, MISSING_VALUE),
+    );
+    for refused in ["500 mb", "500-850 mb"] {
+        assert_eq!(
+            refused_field(verify_message(&rh_idx_line(refused), &info)).0,
+            "level",
+            "both ends missing: {refused}"
+        );
+    }
+
+    // A soil layer is numbered by its bottom, so its unknown top changes
+    // nothing: eccodes gives it `levelist=1`.
+    let soil = rh_on((151, 0, MISSING_VALUE), (151, 0, 1));
+    verify_message(&rh_index_record("sol", "1"), &soil).expect("sol 1 holds");
+    assert_eq!(
+        refused_field(verify_message(&rh_index_record("sol", "0"), &soil)).0,
+        "level"
+    );
+}
+
+/// `uv_mismatch.grib1`'s first message (ECMWF `10u`) with its level type
+/// and PDS octets 11-12 rewritten in memory.
+fn grib1_on(level_type: u8, octets: [u8; 2]) -> MessageInfo {
+    let uv = read("uv_mismatch.grib1");
+    let length = usize::from(uv[4]) << 16 | usize::from(uv[5]) << 8 | usize::from(uv[6]);
+    let mut bytes = uv[..length].to_vec();
+    bytes[8 + 9] = level_type;
+    bytes[8 + 10..8 + 12].copy_from_slice(&octets);
+    let session = Session::open(bytes).expect("the rewritten message opens");
+    session.message(0).expect("message 0")
+}
+
+/// A wgrib inventory line at `level`, with no name, so only the level and
+/// the reference time are compared.
+fn grib1_line(level: &str) -> Expectation {
+    let mut expect = rh_idx_line(level);
+    expect.abbreviation = None;
+    expect.reference_time = Some("2007032312".into());
+    expect
+}
+
+/// A GRIB1 level coded missing reads as `fieldglass_grib1::level_coded_missing`
+/// says (#2543, ADR 0024), the same rule as a vector pair's (#2514) and as a
+/// GRIB2 unknown bound (#2539, #2534). A layer with one bound coded missing
+/// (either bound of 101 and 108, where 255 is no value they take) compares
+/// the stated bound and leaves the other unknown. Its level type declares a
+/// layer, so a single level is refused for it, as `vector_mismatch` refuses
+/// one, where a GRIB2 unknown bottom matches one (#2539). A value coded
+/// missing whole
+/// (0xFFFF for one value, both bounds of a layer) is no value, so a line
+/// stating one is refused. Before, 101 at 50 to 0xFF read 500 to 2550 hPa,
+/// and 100 at 0xFFFF read 65535 hPa.
+///
+/// eccodes 2.34.1 (`grib_get`) on these messages, as `typeOfLevel`
+/// `topLevel` `bottomLevel`: 101 [50, FF] `isobaricLayer 50 MISSING`, 101
+/// [FF, 85] `isobaricLayer MISSING 85`, 101 [FF, FF] `isobaricLayer MISSING
+/// MISSING`, 108 [95, FF] `sigmaLayer 95 MISSING`, 108 [FF, 100] `sigmaLayer
+/// MISSING 100`, 100 [FF, FF] `isobaricInhPa`, `level=MISSING`, 105 [FF, FF]
+/// `heightAboveGround`, `level=MISSING`. 116 [FF, 0] reads `MISSING 0` in
+/// eccodes, where Code Table 3 makes 255 a value (255 hPa above the ground,
+/// ADR 0024's known divergence), and 106 [FF, 0] likewise.
+#[test]
+fn a_grib1_level_coded_missing_reads_as_the_reader_does() {
+    let check = |level_type, octets: [u8; 2], holds: &[&str], refused: &[&str]| {
+        let info = grib1_on(level_type, octets);
+        for line in holds {
+            verify_message(&grib1_line(line), &info)
+                .unwrap_or_else(|e| panic!("{level_type} {octets:?}: {line} {e}"));
+        }
+        for line in refused {
+            assert_eq!(
+                refused_field(verify_message(&grib1_line(line), &info)).0,
+                "level",
+                "{level_type} {octets:?}: {line}"
+            );
+        }
+    };
+    // The bottom coded missing: the top is compared.
+    check(
+        101,
+        [50, 0xFF],
+        &["500-850 mb", "500-1000 mb", "500-2550 mb"],
+        &["500 mb", "700-850 mb", "850 mb", "surface"],
+    );
+    // The top coded missing: the bottom is compared, and a single level,
+    // which states none, is refused.
+    check(
+        101,
+        [0xFF, 85],
+        &["500-850 mb", "700-850 mb"],
+        &["850 mb", "500 mb", "500-1000 mb", "2550-1000 mb"],
+    );
+    check(
+        108,
+        [95, 0xFF],
+        &["0.95-1 sigma layer"],
+        &["0.95 sigma level", "0.9-1 sigma layer"],
+    );
+    check(
+        108,
+        [0xFF, 100],
+        &["0.9-1 sigma layer"],
+        &["0.9-0.95 sigma layer"],
+    );
+    // A value coded missing whole: no value.
+    check(100, [0xFF, 0xFF], &[], &["65535 mb", "500 mb"]);
+    check(
+        105,
+        [0xFF, 0xFF],
+        &[],
+        &["65535 m above ground", "10 m above ground"],
+    );
+    check(101, [0xFF, 0xFF], &[], &["2550-2550 mb", "500-850 mb"]);
+    check(112, [0xFF, 0xFF], &[], &["2.55-2.55 m below ground"]);
+    // 255 where Code Table 3 makes it a value: read as one.
+    check(
+        116,
+        [0xFF, 0],
+        &["255-0 mb above ground"],
+        &["30-0 mb above ground"],
+    );
+    check(
+        106,
+        [0xFF, 0],
+        &["25500-0 m above ground"],
+        &["100-0 m above ground"],
+    );
+    // A whole layer compares both bounds: a wrong bottom is refused (#2542's
+    // review), and so is the single level at its top.
+    check(
+        101,
+        [50, 85],
+        &["500-850 mb"],
+        &["500-1000 mb", "700-850 mb", "500 mb"],
+    );
+    check(
+        108,
+        [95, 100],
+        &["0.95-1 sigma layer"],
+        &["0.95-0.99 sigma layer"],
+    );
+}

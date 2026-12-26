@@ -6431,7 +6431,15 @@ export interface VectorMismatch {
    * message states no level to compare: a GRIB2 first surface or a
    * GRIB1 level type coded missing, or a value coded missing on a
    * GRIB2 first surface, or a GRIB1 level, that takes one, where a
-   * GRIB1 layer's value is coded missing when both its bounds are. A
+   * GRIB2 first surface's value counts as coded missing only when its
+   * second surface is absent, coded missing (255) or has its value
+   * coded missing too, and a GRIB1 layer's value
+   * is coded missing when both its bounds are. A GRIB2 first surface
+   * whose value is coded missing beside a second surface that states
+   * one, or names a place, leaves the layer's top unknown: the first
+   * surface's type and the second surface are still compared, and the
+   * label names the missing end, `850 hPa bottom, top missing`
+   * (#2534). A
    * GRIB2 second surface whose value is coded
    * missing leaves the layer's bottom unknown, not the level: the
    * first surfaces and the second's type are still compared, its value

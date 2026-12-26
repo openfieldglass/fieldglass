@@ -390,6 +390,10 @@ name = "large_variable_plane"
 required-features = ["netcdf"]
 
 [[test]]
+name = "layer_bound_missing_across_editions"
+required-features = ["grib1", "grib2", "fetchplan"]
+
+[[test]]
 name = "lead_time_agrees_across_editions"
 required-features = ["grib1", "grib2"]
 
