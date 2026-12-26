@@ -238,13 +238,26 @@ struct Reading {
 fn ids(findings: &[Finding]) -> Vec<(String, String)> {
     findings
         .iter()
-        .map(|f| {
-            (
-                f.rule().id().to_string(),
-                f.object().unwrap_or_default().to_string(),
-            )
-        })
+        .map(|f| (f.rule().id().to_string(), about(f)))
         .collect()
+}
+
+/// What a finding is about: its object, and for a path in a v3 root's
+/// `consolidated_metadata`, whose object is the root's `zarr.json`, the path
+/// as its message names it too, `zarr.json: //v` (#2511).
+fn about(finding: &Finding) -> String {
+    let object = finding.object().unwrap_or_default();
+    let path = [
+        "consolidated_metadata entry \"",
+        "consolidated_metadata key \"",
+    ]
+    .iter()
+    .find_map(|lead| finding.message().split_once(lead))
+    .and_then(|(_, rest)| rest.split_once('"'));
+    match path {
+        Some((path, _)) => format!("{object}: {path}"),
+        None => object.to_string(),
+    }
 }
 
 /// `refs` read as `KerchunkRefs` does: each array-document name `array`
@@ -504,7 +517,7 @@ fn both_readers_agree_on_each_arrays_document() {
     let (refs, store) = both(&[("zarr.json", &consolidated), ("t/zarr.json", V3_ARRAY)]);
     assert_eq!(refs, store);
     assert_eq!(refs.arrays, root_only(3));
-    assert_eq!(ids(&refs.findings), [below("t")]);
+    assert_eq!(ids(&refs.findings), [below("zarr.json: t")]);
     // So it is from a group that states no `zarr_format`, and from a root
     // array refused for its version, which is still an array.
     let metadata =
@@ -512,8 +525,12 @@ fn both_readers_agree_on_each_arrays_document() {
     let group = format!(r#"{{"node_type":"group",{metadata}}}"#);
     let array = format!(r#"{{"zarr_format":4,"node_type":"array",{metadata}}}"#);
     for (root, arrays, ignored) in [
-        (&group, listed(3), vec![below("t/u")]),
-        (&array, vec![], vec![below("t"), below("t/u")]),
+        (&group, listed(3), vec![below("zarr.json: t/u")]),
+        (
+            &array,
+            vec![],
+            vec![below("zarr.json: t"), below("zarr.json: t/u")],
+        ),
     ] {
         let (refs, store) = both(&[
             ("zarr.json", root),
@@ -720,13 +737,7 @@ fn listed(documents: &[(&str, &str)]) -> Vec<(String, ReaderAction, String)> {
         .collect();
     agreed_findings(&documents)
         .iter()
-        .map(|f| {
-            (
-                f.rule().id().to_string(),
-                f.action(),
-                f.object().unwrap_or_default().to_string(),
-            )
-        })
+        .map(|f| (f.rule().id().to_string(), f.action(), about(f)))
         .collect()
 }
 
@@ -742,12 +753,7 @@ fn both_readers_place_a_finding_at_its_array() {
             .collect();
         agreed_findings(&documents)
             .iter()
-            .map(|f| {
-                (
-                    f.object().unwrap_or_default().to_string(),
-                    f.location().variable.clone(),
-                )
-            })
+            .map(|f| (about(f), f.location().variable.clone()))
             .collect()
     };
     let at = |key: &str, array: Option<&str>| (key.to_string(), array.map(str::to_string));
@@ -790,16 +796,17 @@ fn both_readers_place_a_finding_at_its_array() {
     let root = format!(
         r#"{{"zarr_format":3,"node_type":"group","consolidated_metadata":{{"kind":"inline","must_understand":false,"metadata":{{"//v":{V3_ARRAY},"//g":{{"zarr_format":3,"node_type":"group"}},"//u":{{"zarr_format":3,"node_type":"Array"}},"//w":{{"node_type":["array"]}}}}}}}}"#
     );
+    // Each names the root's `zarr.json`, and the path as written (#2511).
     assert_eq!(
         placed(&[("zarr.json", &root)]),
         [
-            at("//g", None),
-            at("//u", None),
-            at("//v", Some("v")),
-            at("//w", None),
-            at("u/zarr.json", None),
-            at("w/zarr.json", None),
-            at("w/zarr.json", None),
+            at("zarr.json: //g", None),
+            at("zarr.json: //u", None),
+            at("zarr.json: //v", Some("v")),
+            at("zarr.json: //w", None),
+            at("zarr.json: //u", None),
+            at("zarr.json: //w", None),
+            at("zarr.json: //w", None),
         ]
     );
 }
@@ -1189,12 +1196,12 @@ fn both_readers_repair_a_second_leading_slash_in_a_v3_path() {
     let alone = root(&format!(r#""//v":{V3_ARRAY}"#));
     assert_eq!(
         listed(&[("zarr.json", &alone)]),
-        [key(ReaderAction::Repaired, "//v")]
+        [key(ReaderAction::Repaired, "zarr.json: //v")]
     );
     let beside = root(&format!(r#""//v":{V3_ARRAY},"/v":{V3_ARRAY}"#));
     assert_eq!(
         listed(&[("zarr.json", &beside)]),
-        [key(ReaderAction::Ignored, "//v")]
+        [key(ReaderAction::Ignored, "zarr.json: //v")]
     );
     let refs = inline_refs(&[("zarr.json", &beside)]);
     assert_eq!(refs.arrays(), ["v"]);
@@ -1268,7 +1275,7 @@ fn both_readers_read_the_consolidated_documents() {
         ("zarr.json", &root("")),
         ("g/zarr.json", &node(r#""zarr_format":3,"#)),
     ]);
-    assert_eq!(found, [format("g/zarr.json")]);
+    assert_eq!(found, [format("zarr.json: g")]);
     let found = listed(&[
         ("zarr.json", &root(r#""zarr_format":3,"#)),
         ("g/zarr.json", &node("")),
@@ -1291,8 +1298,8 @@ fn both_readers_read_the_consolidated_documents() {
         rules,
         [
             ("zarr.attributes.object", "zarr.json"),
-            ("zarr.key.path", "/a//g"),
-            ("zarr.metadata.zarr-format", "a/g/zarr.json"),
+            ("zarr.key.path", "zarr.json: /a//g"),
+            ("zarr.metadata.zarr-format", "zarr.json: /a//g"),
         ]
     );
     // And a doubled slash in a `.zmetadata` key.
@@ -2043,7 +2050,7 @@ fn too_deep(findings: &[Finding]) -> Vec<String> {
     findings
         .iter()
         .filter(|f| f.rule().id() == "fieldglass.zarr.depth-limit")
-        .map(|f| f.object().unwrap_or_default().to_string())
+        .map(about)
         .collect()
 }
 
@@ -2068,7 +2075,7 @@ fn a_ten_thousand_deep_key_opens_and_both_readers_agree() {
         ),
         (
             vec![("zarr.json", v3_root.as_str())],
-            format!("{group}/zarr.json"),
+            format!("zarr.json: {group}"),
         ),
     ];
     for (documents, ignored) in cases {

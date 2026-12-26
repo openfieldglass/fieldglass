@@ -149,7 +149,9 @@ fn no_committed_store_written_by_a_writer_gives_a_finding() {
         let Some(name) = name.strip_suffix(".zarr.zip") else {
             continue;
         };
-        if name.starts_with("repairs_") {
+        // The hand-built archives that break the specification on purpose:
+        // the repairs, and a consolidated store with damaged entries (#2511).
+        if name.starts_with("repairs_") || name == "left_out_consolidated_v3" {
             continue;
         }
         assert_eq!(found(&zipped(name)), [], "{name}");

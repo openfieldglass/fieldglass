@@ -29,6 +29,10 @@ pub(crate) struct Documents {
     /// Each document's store key and where its text is, sorted by key: in
     /// `written`, or else in the root document they were read from.
     spans: Vec<(String, Range<usize>)>,
+    /// For a v3 node whose path in `consolidated_metadata` is written
+    /// otherwise than its name, the path as written, by the name: `//v`
+    /// for `v` (#2511). Empty for nearly every store.
+    paths: BTreeMap<String, String>,
 }
 
 /// Where a document is, in the members of each object down from the root:
@@ -71,7 +75,7 @@ impl Documents {
         .ok()?;
         de.end().ok()?;
         let outline = serde_json::to_vec(&outline).ok()?;
-        let (numbers, found) = consolidated_documents(zarr_format, &outline)?;
+        let (numbers, found, paths) = consolidated_documents(zarr_format, &outline)?;
         let held = scan(root, path)
             .filter(|spans| spans.len() == numbered)
             .and_then(|spans| {
@@ -89,6 +93,7 @@ impl Documents {
                     zarr_format,
                     written: None,
                     spans,
+                    paths,
                 },
                 found,
             )),
@@ -96,15 +101,19 @@ impl Documents {
             // if it were, the documents are written out from the values.
             None => {
                 debug_assert!(false, "the scan of consolidated metadata disagrees");
-                let (documents, found) = consolidated_documents(zarr_format, root)?;
-                Some((Self::written(zarr_format, documents), found))
+                let (documents, found, paths) = consolidated_documents(zarr_format, root)?;
+                Some((Self::written(zarr_format, documents, paths), found))
             }
         }
     }
 
     /// `documents` written out as compact JSON, each reading back as the
     /// value it was written from.
-    fn written(zarr_format: u8, documents: BTreeMap<String, Value>) -> Self {
+    fn written(
+        zarr_format: u8,
+        documents: BTreeMap<String, Value>,
+        paths: BTreeMap<String, String>,
+    ) -> Self {
         let mut text = Vec::new();
         let mut spans = Vec::with_capacity(documents.len());
         for (key, value) in documents {
@@ -117,7 +126,15 @@ impl Documents {
             zarr_format,
             written: Some(String::from_utf8(text).expect("serde_json writes UTF-8")),
             spans,
+            paths,
         }
+    }
+
+    /// The path a v3 root's `consolidated_metadata` gives the node `name`
+    /// under, as written there: [`paths`](Self::paths)' entry, or else the
+    /// name itself.
+    pub(crate) fn entry<'a>(&'a self, name: &'a str) -> &'a str {
+        self.paths.get(name).map_or(name, String::as_str)
     }
 
     /// The key of the root document these were read from: `.zmetadata`, or
@@ -618,11 +635,11 @@ mod tests {
         let whole = consolidated_documents(zarr_format, root.as_bytes());
         let held = Documents::read(zarr_format, root.as_bytes());
         assert_eq!(
-            whole.as_ref().map(|(_, found)| found),
+            whole.as_ref().map(|(_, found, _)| found),
             held.as_ref().map(|(_, found)| found),
             "{root}"
         );
-        let (whole, _) = whole?;
+        let (whole, _, _) = whole?;
         let (held, _) = held.expect("both read it");
         assert_eq!(held.written, None, "{root}");
         let read: BTreeMap<String, Value> = held
@@ -712,11 +729,19 @@ mod tests {
         );
         assert_eq!(metadata["y"], serde_json::json!(3));
         assert_eq!(metadata["u"], serde_json::json!(5));
+        // Each names the root's `zarr.json`, and the path is its `found`
+        // (#2511).
         let at: Vec<_> = found
             .iter()
-            .map(|f| (f.object(), f.location().variable.as_deref()))
+            .map(|f| (f.object(), f.found(), f.location().variable.as_deref()))
             .collect();
-        assert_eq!(at, [(Some("v/w"), None), (Some("//x"), Some("x"))]);
+        assert_eq!(
+            at,
+            [
+                (Some("zarr.json"), Some("v/w"), None),
+                (Some("zarr.json"), Some("//x"), Some("x"))
+            ]
+        );
     }
 
     #[test]
@@ -758,7 +783,7 @@ mod tests {
             ("b/.zattrs".to_string(), serde_json::json!("y")),
         ]
         .into();
-        let held = Documents::written(2, documents.clone());
+        let held = Documents::written(2, documents.clone(), BTreeMap::new());
         for (key, value) in &documents {
             let text = held.get(b"", key).expect("held");
             assert_eq!(&serde_json::from_slice::<Value>(text).unwrap(), value);

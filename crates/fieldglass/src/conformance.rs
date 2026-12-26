@@ -2026,6 +2026,21 @@ pub fn cases() -> Vec<Case> {
             &format!("{ZIPS}left_out_v3.zarr.zip"),
             Op::LeftOut,
         ),
+        // A zipped v3 store whose only document is the root `zarr.json`, as
+        // one built from references may be (#2511): `broken`, listed in its
+        // `consolidated_metadata`, is `unreadable_document` naming
+        // `consolidated_metadata`, and each finding names the root's
+        // `zarr.json` as its object and the entry in its message.
+        (
+            "zarr/left_out_consolidated_v3/left_out",
+            &format!("{ZIPS}left_out_consolidated_v3.zarr.zip"),
+            Op::LeftOut,
+        ),
+        (
+            "zarr/left_out_consolidated_v3/findings",
+            &format!("{ZIPS}left_out_consolidated_v3.zarr.zip"),
+            Op::Findings,
+        ),
         // A YCbCr JPEG TIFF is listed with `unreadable` as `imagery`, naming
         // its kind.
         (

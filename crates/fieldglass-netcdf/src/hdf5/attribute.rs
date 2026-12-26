@@ -1256,6 +1256,24 @@ pub(crate) fn raw_in_bodies(
     Ok(None)
 }
 
+/// [`raw_in_bodies`], with the attribute's message taken out of `bodies`, so
+/// a [`Bodies::parse`] after it neither reads nor names it (#2491).
+pub(crate) fn take_raw(
+    bodies: &mut Bodies,
+    name: &str,
+    length_size: u8,
+) -> Result<Option<RawAttribute>, FieldglassError> {
+    let Some(at) = bodies
+        .messages
+        .iter()
+        .position(|body| split_attribute_message(body).is_ok_and(|split| split.name == name))
+    else {
+        return Ok(None);
+    };
+    let body = bodies.messages.remove(at);
+    raw_in_bodies(std::slice::from_ref(&body), name, length_size)
+}
+
 /// The attributes among an object's message bodies, once
 /// [`message_bodies_in`] has read them, whose floating-point datatype
 /// [`datatype::decode_repairing`] reads past a fault (#2413): each by name,
