@@ -3,8 +3,8 @@
 
     python3 tools/check_nested_lockfiles.py
 
-Eight crates in this tree declare a bare `[workspace]` and so form workspaces
-of their own: the six `fuzz/` crates, kept out so the stable gates never try to
+Ten crates in this tree declare a bare `[workspace]` and so form workspaces
+of their own: the eight `fuzz/` crates, kept out so the stable gates never try to
 compile a nightly-only libFuzzer target; `crates/fieldglass-verify`, kept out so
 a published crate never carries `vstd`; and `crates/fieldglass-perf`, kept out
 so dhat, Gungraun and the benchmark-only codec pins never enter the workspace
@@ -20,7 +20,7 @@ For a fuzz crate the drift is not theoretical. `cargo fuzz run` has no `--locked
 and rewritten mid-run: #398 had the GRIB2 fuzz lock pinning rust-j2k 0.2.0 for a
 whole release cycle while the workspace pinned `=0.3.0`.
 
-`.github/workflows/fuzz.yml` gates the six fuzz jobs on this check, so drift is
+`.github/workflows/fuzz.yml` gates the ten fuzz jobs on this check, so drift is
 loud rather than absorbed. But CI is late, and it is also narrow — that workflow
 only runs when a fuzzed crate changes, and `crates/fieldglass-verify`'s lock has
 no workflow watching it at all. A fuzz lock goes stale the moment its *format
