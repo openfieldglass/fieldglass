@@ -110,6 +110,9 @@ export interface SliceSpec {
 export interface SlicePanelData {
   variables: VariableInfo[];
   initial: SliceSpec;
+  /** The file or store's format token, which the picker's words for a
+   *  variable it can't draw depend on (`ReasonContext.format`). */
+  format?: string;
   /** Set while the variable the panel showed is gone from its changed file
    *  and none is picked yet (#839): the page is written with no variable's
    *  heading, as a GRIB panel is with no message's (#1230). */

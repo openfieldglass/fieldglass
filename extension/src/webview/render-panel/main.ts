@@ -1822,9 +1822,10 @@ function setupSlice() {
         if (v.unreadable == null) return '<option' + value + '>' + escapeAttr(v.name) + '</option>';
         // Its plain reason, its tracking issue and the reader's own words
         // are the tooltip, which can hold no link (#2389).
-        const tip = pickerTooltip(v.unreadable.cause, v.unreadable.reason, v.unreadable.trackingIssue, { dims: v.dims });
+        const why = { format: SLICE!.format, dims: v.dims };
+        const tip = pickerTooltip(v.unreadable.cause, v.unreadable.reason, v.unreadable.trackingIssue, why);
         return '<option' + value + ' disabled title="' + escapeAttr(tip) + '">' +
-          escapeAttr(v.name + ' (' + pickerNote(v.unreadable.cause) + ')') + '</option>';
+          escapeAttr(v.name + ' (' + pickerNote(v.unreadable.cause, why) + ')') + '</option>';
       })
       .join('');
     varSel.value = String(sliceState.variableIndex);
