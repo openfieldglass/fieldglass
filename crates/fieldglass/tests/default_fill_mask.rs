@@ -13,7 +13,10 @@
 //! - a `_FillValue` replaces the default, which is then data;
 //! - a `missing_value` does not, so both mask;
 //! - a 64-bit integer is compared as an integer, so the default fill's
-//!   neighbors, which widen to the same `f64`, stay data;
+//!   neighbors, which widen to the same `f64`, stay data, in the raw read
+//!   and the physical one;
+//! - a `_FillValue` that is no value of the variable's type is not used,
+//!   and the default fill is masked in its place;
 //! - the mask is in packed units, before `scale_factor` and `add_offset`;
 //! - a NetCDF-4 variable made with `NC_NOFILL` masks its default fill too,
 //!   and so does an h5py dataset, whatever value its HDF5 fill holds.
@@ -85,6 +88,11 @@ fn check_common(name: &str, file: &[u8]) {
         ("u64n", vec![Some(U64_TOP), None, Some(U64_TOP), Some(5.0)]),
         // A `_FillValue` of the minimum plus 1 masks that value alone.
         ("i64f", vec![Some(I64_MIN), None, Some(I64_MIN), Some(5.0)]),
+        // Every entry of a `missing_value`, the minimum plus 1 and 5, and
+        // the default fill.
+        ("i64m", vec![Some(I64_MIN), None, None, None]),
+        // A `_FillValue` of the maximum masks that value alone.
+        ("u64f", vec![None, Some(U64_TOP), Some(U64_TOP), Some(5.0)]),
         // A one-byte type has no default fill.
         ("b", vec![Some(-127.0), Some(1.0), Some(2.0), Some(3.0)]),
         ("ub", vec![Some(255.0), Some(1.0), Some(2.0), Some(3.0)]),
@@ -97,6 +105,17 @@ fn check_common(name: &str, file: &[u8]) {
     ];
     for (array, values) in want {
         assert_eq!(&raw(&source, array), values, "{name}: {array}");
+    }
+    // The physical read of a 64-bit integer variable masks what the raw one
+    // does and nothing more: its sentinels are not compared again in `f64`,
+    // where their neighbors are the same number.
+    for array in ["i64n", "u64n", "i64f", "i64m", "u64f"] {
+        let (_, values) = want.iter().find(|(n, _)| *n == array).expect("listed");
+        assert_eq!(
+            &physical(&source, array),
+            values,
+            "{name}: {array} physical"
+        );
     }
     // The packed short's -32767 is masked before it is unpacked, rather than
     // read as 10 - 16383.5.
@@ -135,6 +154,11 @@ fn a_netcdf4_variable_masks_its_default_fill() {
         raw(&source, "nfb"),
         [Some(-127.0), Some(1.0), Some(2.0), Some(3.0)]
     );
+    // `g/a`, in a group, was written for 2 of `t`'s 4 records; the other two
+    // are the default fill, masked, raw and physical alike.
+    let past = [Some(5.0), Some(6.0), None, None];
+    assert_eq!(raw(&source, "g/a"), past);
+    assert_eq!(physical(&source, "g/a"), past);
     // A region read masks as the whole one does.
     assert_eq!(
         source
@@ -158,4 +182,19 @@ fn an_h5py_dataset_masks_the_default_fill_and_not_its_own() {
         raw(&source, "hfill"),
         [None, Some(7.0), Some(2.0), Some(3.0)]
     );
+    // A `_FillValue` the dataset's type cannot hold is not used, and the
+    // default fill is masked in its place, as netCDF4-python and `ncdump`
+    // read it: 0.5 on an int64 and an int16, -1 on a uint64.
+    let want: &[(&str, [Option<f64>; 4])] = &[
+        ("fhalf", [Some(0.0), Some(1.0), None, Some(5.0)]),
+        ("fneg", [Some(U64_TOP), None, Some(3.0), Some(5.0)]),
+        ("shalf", [Some(0.0), None, Some(2.0), Some(3.0)]),
+        // An int32 -7 is an int64, and replaces the default, which is data,
+        // as netCDF4-python reads it (`ncdump` masks the default instead).
+        ("fi32", [None, Some(I64_MIN), Some(2.0), Some(5.0)]),
+    ];
+    for (array, values) in want {
+        assert_eq!(&raw(&source, array), values, "{array}");
+        assert_eq!(&physical(&source, array), values, "{array} physical");
+    }
 }

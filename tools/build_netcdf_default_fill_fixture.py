@@ -18,6 +18,11 @@ cell 0 holds its type's default fill unless the list says otherwise:
     the three are one value; only the default fill is missing;
   * `i64f`: `i64n`'s values with a `_FillValue` of the minimum plus 1, the
     only one then missing;
+  * `i64m`: `i64n`'s values with a two-valued `missing_value`, the minimum
+    plus 1 and 5, and no `_FillValue`, so those two and the default fill
+    are missing;
+  * `u64f`: `u64n`'s values with a `_FillValue` of the maximum, the only
+    one then missing;
   * `sp`: a short packed by `scale_factor` 0.5 and `add_offset` 10, whose
     -32767 is masked before it is unpacked;
   * `fa`: a float whose `_FillValue` is -999, in cell 0, and which holds the
@@ -34,12 +39,22 @@ the default fill netCDF-C writes there.
 adds `uw(x)`, chunked by 2 with only its first chunk written, so its second
 reads as the default fill from the dataset's Fill Value message, and three
 variables made with `fill_value=False` (`NC_NOFILL`, `H5D_FILL_TIME_NEVER`):
-`nf` (float), `nfs` (short) and `nfb` (byte).
+`nf` (float), `nfs` (short) and `nfb` (byte). On an unlimited `t`, the root
+`gw(t)` is written for 4 records and `g/a(t)`, in a group `g`, for 2, so
+`g/a`'s records 3 and 4 read as the default fill.
 
 `h5py_default_fill.h5` is a plain HDF5 file from h5py: `hf` (float32, cell 0
 the default fill), `hb` (int8, cell 0 -127) and `hfill` (float32 with an
 HDF5 fill value of 7 and no `_FillValue` attribute, holding the default
-fill in cell 0 and 7 in cell 1).
+fill in cell 0 and 7 in cell 1). It also holds `_FillValue` attributes of
+another type than their dataset, which netCDF-C will not write but h5py
+will: `fhalf` (int64, `_FillValue` 0.5, which no int64 is, holding the
+default fill in cell 2), `fneg` (uint64, `_FillValue` -1, holding the
+uint64 default fill in cell 1), `shalf` (int16, `_FillValue` 0.5, holding
+-32767 in cell 1) and `fi32` (int64, an int32 `_FillValue` of -7, which an
+int64 holds, in cell 0, and the int64 default fill in cell 1). netCDF4-python
+uses no `_FillValue` it "cannot be safely cast" to the variable's type, and
+masks the default fill instead.
 
 Run from the repo root (built with netCDF4-python 1.7.4, netCDF-C 4.9.3,
 libhdf5 1.14.6, h5py 3.16.0), under a memory cap as every HDF5 fixture
@@ -97,6 +112,18 @@ def variables(f: netCDF4.Dataset) -> None:
         fill_value=np.int64(-9223372036854775807),
     )
     var(
+        "i64m",
+        "i8",
+        [-9223372036854775808, -9223372036854775807, -9223372036854775806, 5],
+        attrs={"missing_value": np.array([-9223372036854775807, 5], "i8")},
+    )
+    var(
+        "u64f",
+        "u8",
+        [18446744073709551615, 18446744073709551614, 18446744073709551613, 5],
+        fill_value=np.uint64(18446744073709551615),
+    )
+    var(
         "sp",
         "i2",
         [-32767, 2, 4, 6],
@@ -119,6 +146,9 @@ def main() -> int:
         for name, dtype, first in [("nf", "f4", FLOAT), ("nfs", "i2", -32767), ("nfb", "i1", -127)]:
             v = f.createVariable(name, dtype, ("x",), fill_value=False)
             v[:] = np.array([first, 1, 2, 3], dtype=dtype)
+        f.createDimension("t", None)
+        f.createVariable("gw", "f4", ("t",))[0:4] = [1, 2, 3, 4]
+        f.createGroup("g").createVariable("a", "f4", ("t",))[0:2] = [5, 6]
 
     with h5py.File(H5PY, "w", track_order=False) as h:
         h.create_dataset("hf", data=np.array([FLOAT, 1, 2, 3], "f4"), track_times=False)
@@ -129,6 +159,15 @@ def main() -> int:
             fillvalue=np.float32(7),
             track_times=False,
         )
+        default = -9223372036854775806
+        for name, dtype, values, fill in [
+            ("fhalf", "i8", [0, 1, default, 5], np.float64(0.5)),
+            ("fneg", "u8", [18446744073709551615, 18446744073709551614, 3, 5], np.int64(-1)),
+            ("shalf", "i2", [0, -32767, 2, 3], np.float64(0.5)),
+            ("fi32", "i8", [-7, default, 2, 5], np.int32(-7)),
+        ]:
+            d = h.create_dataset(name, data=np.array(values, dtype), track_times=False)
+            d.attrs["_FillValue"] = fill
 
     for path in (CLASSIC, NETCDF4, H5PY):
         print(f"wrote {path} ({path.stat().st_size} B)")

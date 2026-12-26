@@ -2797,7 +2797,10 @@ The data is written as stored, with auto mask-and-scale off.
   `u64n`: uint64 `18446744073709551615, 18446744073709551614,
   18446744073709551613, 5`, the second being `NC_FILL_UINT64`; `i64f`:
   `i64n`'s values with `_FillValue` -9223372036854775807. Widened to `f64`,
-  each variable's first three are one number.
+  each variable's first three are one number. `i64m`: `i64n`'s values
+  with a two-valued `missing_value`, -9223372036854775807 and 5, and no
+  `_FillValue`; `u64f`: `u64n`'s values with `_FillValue`
+  18446744073709551615.
 - `mv`: `missing_value` -5 in cell 0, the default float fill in cell 1, no
   `_FillValue`.
 - Classic CDF-5 only: `rw(t)` written for 4 records and `rv(t)` for 2, on an
@@ -2806,11 +2809,18 @@ The data is written as stored, with auto mask-and-scale off.
   and `nf` (float), `nfs` (short) and `nfb` (byte), made with
   `fill_value=False` (`NC_NOFILL`, which netCDF-C writes as
   `H5D_FILL_TIME_NEVER` with no fill value defined), holding the default
-  fill (-127 for `nfb`) in cell 0.
+  fill (-127 for `nfb`) in cell 0. On an unlimited `t`, `gw(t)` written
+  for 4 records and `g/a(t)`, in a group `g`, for 2.
 - `h5py_default_fill.h5`, plain HDF5: `hf` (float32) and `hb` (int8) with
   the default fill in cell 0 and no HDF5 fill value, and `hfill` (float32),
   whose HDF5 fill value is 7, holding the default float fill in cell 0 and
-  7 in cell 1.
+  7 in cell 1. Then four with a `_FillValue` attribute of another type
+  than the dataset, which netCDF-C refuses to write and h5py writes:
+  `fhalf` (int64, `_FillValue` float64 0.5, the int64 default fill in cell
+  2), `fneg` (uint64, `_FillValue` int64 -1, the uint64 default fill in
+  cell 1), `shalf` (int16, `_FillValue` float64 0.5, -32767 in cell 1) and
+  `fi32` (int64, `_FillValue` int32 -7 in cell 0, the int64 default fill in
+  cell 1).
 
 `ncdump` (netCDF-C 4.9.2, Ubuntu's `netcdf-bin`) prints, `_` being a cell it
 reads as missing:
@@ -2827,18 +2837,30 @@ classic and NetCDF-4 alike:
  i64n = -9223372036854775808, -9223372036854775807, _, 5 ;
  u64n = 18446744073709551615, _, 18446744073709551613, 5 ;
  i64f = -9223372036854775808, _, -9223372036854775806, 5 ;
+ i64m = -9223372036854775808, -9223372036854775807, _, 5 ;
+ u64f = _, 18446744073709551614, 18446744073709551613, 5 ;
 classic:   rw = 1, 2, 3, 4 ;  rv = 5, 6, _, _ ;
 NetCDF-4:  uw = 1, 2, _, _ ;  nf = _, 1, 2, 3 ;  nfs = _, 1, 2, 3 ;
-           nfb = -127, 1, 2, 3 ;
+           nfb = -127, 1, 2, 3 ;  gw = 1, 2, 3, 4 ;  g/a = 5, 6, _, _ ;
 h5py:      hb = -127, 1, 2, 3 ;  hf = _, 1, 2, 3 ;  hfill = _, 7, 2, 3 ;
+           fhalf = 0, 1, _, 5 ;  fneg = 18446744073709551615, _, 3, 5 ;
+           shalf = 0, _, 2, 3 ;  fi32 = -7, _, 2, 5 ;
 ```
 
 (`ncdump` does not mask `missing_value`, so `mv`'s -5 is printed.)
 netCDF4-python 1.7.4 with auto-mask on agrees on every cell but the bytes:
 it masks `mv`'s -5 too, unpacks `sp` to `--, 11, 12, 13`, and reads `b` and
-`ub`, in both files, as `--, 1, 2, 3`. Both mask only the one 64-bit
-value that is the fill, so Fieldglass compares a 64-bit integer variable's
-elements with its sentinels as integers, not as `f64`.
+`ub`, in both files, as `--, 1, 2, 3`. It masks every entry of `i64m`'s
+`missing_value`, `-9223372036854775808, --, --, --`, and reads `fi32` as
+`--, -9223372036854775806, 2, 5`: the int32 -7 is an int64, so it uses it as
+the fill, where `ncdump` uses only a `_FillValue` of the variable's own type
+and masks the default. Fieldglass follows netCDF4-python there. Both tools
+mask only the one 64-bit value that is the fill, so Fieldglass compares a
+64-bit integer variable's elements with its sentinels as integers, not as
+`f64`, in the raw read and the physical one. Both use no `_FillValue` that
+is not a value of the variable's type (netCDF4-python warns that it "cannot
+be safely cast"), and mask the default fill instead (`fhalf`, `fneg`,
+`shalf`), and so does Fieldglass.
 
 **Known divergence: netCDF4-python masks a byte's default fill when
 filling is on.** It masks -127 in `b` and 255 in `ub`, and keeps -127 in

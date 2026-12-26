@@ -33,7 +33,7 @@ use super::source::{
     Cursor, Fields, FileCursor, check_btree_v1_level, read_at, read_in_file, within_file,
 };
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
-use crate::classic::{Masked, NcType, Sentinel};
+use crate::classic::{MaskSource, Masked, NcType};
 use fieldglass_core::error::counted;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -125,19 +125,23 @@ pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
     }
     let total = crate::region::element_count(&listed(), region)?;
     let elem = element_width(&prepared.datatype)?;
+    let fills = masked_values(source, object_header_address, probe, &prepared.datatype)?;
     let fill = match prepared.fill_default.as_deref() {
-        // Through the decode a read makes, which keeps the element readers
-        // to one caller each: at `opt-level = "z"`, the wasm build's, a
-        // second caller keeps them out of the per-element loop (#2433).
+        // Through the decode a read makes, masked as it masks, which keeps
+        // the element readers to one caller each: at `opt-level = "z"`, the
+        // wasm build's, a second caller keeps them out of the per-element
+        // loop (#2433).
         Some(bytes) if bytes.len() == elem => {
-            decode_raw(&prepared.datatype, bytes, elem, 1, Masked::NONE)
+            decode_raw(&prepared.datatype, bytes, elem, 1, &fills)
                 .ok()
                 .and_then(|values| values.first().copied().flatten())
         }
-        _ => prepared.datatype.nc_type.default_fill(),
+        _ => prepared
+            .datatype
+            .nc_type
+            .default_fill()
+            .filter(|_| !fills.masks_default(prepared.datatype.nc_type)),
     };
-    let fills = masked_values(source, object_header_address, probe, &prepared.datatype)?;
-    let fill = fill.filter(|&v| !fills.contains(v));
     // The part of the region the dataset holds starts where the region does,
     // or is empty.
     let inner: Vec<Range<u64>> = region
@@ -619,7 +623,7 @@ fn read_prepared<S: ByteSource + ?Sized>(
         probe,
     )?;
 
-    decode_raw(&datatype, &raw, elem, total, fills)
+    decode_raw(&datatype, &raw, elem, total, &fills)
 }
 
 /// Decode `total` elements of `elem` bytes of `datatype` from `raw`, masking
@@ -629,7 +633,7 @@ fn decode_raw(
     raw: &[u8],
     elem: usize,
     total: usize,
-    fills: Masked,
+    fills: &Masked,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     // Walk `raw` by the element width rather than indexing `off..off + elem`:
     // the stride and the bound are then the same value, so an assembly that
@@ -670,7 +674,7 @@ fn decode_elements_bits(
     raw: &[u8],
     elem: usize,
     total: usize,
-    fills: Masked,
+    fills: &Masked,
     read: impl Fn(&[u8]) -> Option<u64>,
     widen: impl Fn(u64) -> f64,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
@@ -705,7 +709,7 @@ fn decode_elements(
     raw: &[u8],
     elem: usize,
     total: usize,
-    fills: Masked,
+    fills: &Masked,
     read: impl Fn(&[u8]) -> Option<f64>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     let mut out = Vec::with_capacity(total);
@@ -2326,16 +2330,11 @@ fn fill_value_default(body: &[u8]) -> Result<Option<Vec<u8>>, FieldglassError> {
     Ok(Some(body[start..end].to_vec()))
 }
 
-/// The numeric values that mask a point: the `_FillValue` and the CF
-/// `missing_value` *attributes*, widened to `f64`, and, when there is no
-/// `_FillValue`, the default fill of the dataset's type (#2496). Mirrors the
-/// classic path ([`crate::classic::ClassicVariable::masked_values`]):
-/// `libnetcdf`'s tools mask a point equal to any of them, and a multi-valued
-/// `missing_value` contributes only its first element here; the CF unpack
-/// that follows ([`crate::unpack_cf_data`]) masks the rest.
-///
-/// The default fill is [`NcType::assumed_missing`](crate::classic::NcType::assumed_missing):
-/// none for a one-byte type. The dataset's Fill Value message plays no part,
+/// The values that mask a point: the `_FillValue` and the CF
+/// `missing_value` *attributes*, and, when there is no `_FillValue` or it
+/// is no value of the dataset's type, the default fill of that type
+/// (#2496). The rule is [`Masked::of_variable`], which the classic path
+/// shares. The dataset's Fill Value message plays no part,
 /// whether it defines a value or says the dataset is never filled
 /// (`H5D_FILL_TIME_NEVER`, netCDF's `NC_NOFILL`): `ncdump` and netCDF4-python
 /// mask the default fill of a variable made with `NC_NOFILL`, and of an h5py
@@ -2350,18 +2349,14 @@ fn masked_values<S: ByteSource + ?Sized>(
     // Use the typed first element, not the rendered display string: the display
     // text is rounded to a few decimals, so reparsing it would not bit-match the
     // decoded value and float sentinels would silently fail to mask.
-    let declared = |name: &str| {
-        let attribute = attrs.iter().find(|a| a.name == name)?;
-        Sentinel::of_attribute(
-            attribute.nc_type(),
-            attribute.first_value()?,
-            &attribute.value,
-        )
-    };
-    Ok(Masked::new(
-        declared("_FillValue").or_else(|| Sentinel::assumed(datatype.nc_type)),
-        declared("missing_value"),
+    Ok(Masked::of_variable(
         datatype.nc_type,
+        attrs.iter().map(|a| MaskSource {
+            name: &a.name,
+            nc_type: a.nc_type(),
+            values: &a.values,
+            display: &a.value,
+        }),
     ))
 }
 

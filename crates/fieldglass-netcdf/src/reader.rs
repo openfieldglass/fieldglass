@@ -8,7 +8,6 @@ use crate::groups::NetcdfGroup;
 use crate::hdf5::{self, Hdf5Probe};
 use crate::storage::{FetchPlan, VariableStorage};
 use fieldglass_core::FieldglassError;
-use fieldglass_core::array::CfUnpacking;
 use fieldglass_core::bytes::{ByteRange, ByteSource, SourceIdentity};
 #[cfg(doc)]
 use fieldglass_core::cf::extract_plane;
@@ -148,9 +147,11 @@ impl<S: ByteSource> NetcdfReader<S> {
     /// Decode one variable's values into row-major (C / on-disk order)
     /// `Vec<Option<f64>>` — `Some(v)` for present points, `None` where the
     /// element equals the variable's `_FillValue` or CF `missing_value`, or,
-    /// when it has no `_FillValue`, its type's netCDF default fill
-    /// (`NC_FILL_FLOAT` and the rest), as `ncdump` and netCDF4-python mask
-    /// it. A one-byte type has no default fill masked (#2496).
+    /// when it has no `_FillValue` or one that is no value of its type (0.5
+    /// on an integer), its type's netCDF default fill (`NC_FILL_FLOAT` and
+    /// the rest), as `ncdump` and netCDF4-python mask it. A one-byte type has
+    /// no default fill masked. A 64-bit integer variable is compared as
+    /// integers, and every entry of its `missing_value` is masked (#2496).
     ///
     /// **These are the raw on-disk codes.** Masking the sentinels is the only
     /// thing done to them: the CF `scale_factor` / `add_offset` / `valid_range`
@@ -606,7 +607,7 @@ impl<S: ByteSource> NetcdfReader<S> {
         let plane = fieldglass_core::cf::read_plane(&shape, y_dim, x_dim, fixed, |region| {
             self.decode_region_raw(var.decode_index, region)
         })?;
-        Ok(CfUnpacking::from_attributes(&var.array.attributes).apply_owned(plane))
+        Ok(crate::geometry::cf_rule(&var.array).apply_owned(plane))
     }
 }
 

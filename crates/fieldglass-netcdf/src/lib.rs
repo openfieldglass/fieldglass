@@ -47,6 +47,10 @@ pub use classic::{
 };
 // The geometry every host and the umbrella consume, so a consumer of this
 // crate's `slice_geometry` needs no `fieldglass-core` line of its own (#537).
+/// The CF rule `ArraySource::unpacking` returns, which this crate's
+/// [`NetcdfArrays`] states itself (#2496), so a consumer of this crate alone
+/// can read it.
+pub use fieldglass_core::CfUnpacking;
 /// The shared allocation cap this crate's own cap is built from (#707), so a
 /// consumer of this crate alone can name the bar every reader is held to
 /// without a `fieldglass-core` line of its own.
