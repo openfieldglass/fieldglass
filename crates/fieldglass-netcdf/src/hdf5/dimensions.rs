@@ -70,8 +70,8 @@ use super::dataspace::Dataspace;
 use super::datatype::{self, VlenBase};
 use super::global_heap;
 use super::group::{self, ChildKind};
-use super::object_header::read_uint_le;
-use super::source::ClaimedRanges;
+use super::object_header::{self, read_uint_le};
+use super::source::{self, ClaimedRanges};
 use super::values;
 use super::{Hdf5Probe, root_group_address};
 use crate::classic::NcType;
@@ -614,20 +614,32 @@ pub(crate) fn resolve_with_unread<S: ByteSource + ?Sized>(
                 // not read. The list itself is intact, so the note on its
                 // variable names this dataset as left out rather than
                 // calling the list damaged (#2412).
+                //
+                // Attribute storage past one of this reader's limits leaves
+                // it out as one this build does not read (#2489), whose
+                // reason says the file may be fine or damaged, and a list
+                // naming it names a dimension not read.
                 Ok(Err(e)) => {
-                    let reason = e.to_string();
-                    scales
-                        .left_out
-                        .insert(child.object_header_address, child.name.clone());
+                    let (reason, cause) = if matches!(e, FieldglassError::Parse(_)) {
+                        scales
+                            .left_out
+                            .insert(child.object_header_address, child.name.clone());
+                        (e.to_string(), LeftOutCause::UnreadableMetadata)
+                    } else {
+                        // Only attribute storage gives `describe` an error
+                        // that is not damage.
+                        scales.not_read.insert(child.object_header_address);
+                        let reason = format!(
+                            "the dataset's attribute storage is past a limit of this reader: {e}"
+                        );
+                        (reason, LeftOutCause::Unsupported)
+                    };
                     seen.insert(child.object_header_address, Err(reason.clone()));
-                    declined.insert(
-                        child.object_header_address,
-                        LeftOutCause::UnreadableMetadata,
-                    );
+                    declined.insert(child.object_header_address, cause.clone());
                     unsupported.push(UnsupportedVariable {
                         name: child.name.clone(),
                         reason,
-                        cause: LeftOutCause::UnreadableMetadata,
+                        cause,
                         decode_index,
                     });
                     None
@@ -924,7 +936,10 @@ fn unreadable_reason(unreadable: &group::Unreadable) -> String {
     if unreadable.is_group() {
         let why = match unreadable.why() {
             group::Why::Damaged(_) => "the group's links are damaged",
-            _ => "the group's links are in a form this build does not read",
+            group::Why::Newer(_) => "the group's links are in a form this build does not read",
+            // The limit's own error, after the colon, says the file may be
+            // fine or damaged (#2472).
+            group::Why::TooLarge { .. } => "the group's links are past a limit of this reader",
         };
         return format!("{why}, so nothing in it is listed: {e}");
     }
@@ -935,13 +950,25 @@ fn unreadable_reason(unreadable: &group::Unreadable) -> String {
         group::Why::Newer(_) => {
             format!("the object's header is in a form this build does not read, {unknown}: {e}")
         }
-        // The cap's own error says the same of the whole file; here it is
-        // said of the one object.
-        group::Why::TooLarge { limit } => format!(
-            "the object's header is larger than the {} MiB this reader holds of one header, \
-             {unknown}. The file itself is fine.",
-            limit >> 20
-        ),
+        // Past one of this reader's limits on one header (#2489). A valid
+        // file can pass it, and so can a damaged size or continuation, which
+        // reads the same, so the file is said to be either (#2472).
+        group::Why::TooLarge { what, limit } => {
+            let past = if *what == object_header::CHUNKS {
+                format!("has more than the {limit} chunks this reader follows in one header")
+            } else if *what == object_header::MESSAGES {
+                format!("has more than the {limit} messages this reader holds of one header")
+            } else {
+                format!(
+                    "is larger than the {} MiB this reader holds of one header",
+                    limit >> 20
+                )
+            };
+            format!(
+                "the object's header {past}, {unknown}. The file may be fine, or it may be \
+                 damaged."
+            )
+        }
     }
 }
 
@@ -995,16 +1022,16 @@ fn describe<S: ByteSource + ?Sized>(
     // dense attributes' fractal heap or name index) is the dataset's too
     // (#2403). It is left out rather than read without its attributes, which
     // could be the `scale_factor` or `_FillValue` its values need.
+    // Storage past one of this reader's limits on a size the file states
+    // leaves the dataset out too, as one this reader does not read (#2489).
     let mut bodies =
         match attribute::message_bodies_in(source, child.object_header_address, probe, file) {
             Ok(bodies) => bodies,
-            Err(FieldglassError::Parse(e)) => return Ok(Err(attribute_storage_damage(&e))),
-            Err(e) => return Err(e),
+            Err(e) => return attribute_storage_refusal(e).map(Err),
         };
     let attribute::Listed { attributes, unread } = match bodies.parse(text) {
         Ok(listed) => listed,
-        Err(FieldglassError::Parse(e)) => return Ok(Err(attribute_storage_damage(&e))),
-        Err(e) => return Err(e),
+        Err(e) => return attribute_storage_refusal(e).map(Err),
     };
 
     let scale = scale_of(&child.name, &shape.dataspace, &attributes);
@@ -1038,6 +1065,18 @@ fn describe<S: ByteSource + ?Sized>(
     // Only a variable has values to read; a pure dimension is never read.
     let refused = refused.filter(|_| info.is_variable());
     Ok(Ok((info, unread, refused)))
+}
+
+/// What reading a dataset's attribute storage failing with `e` leaves the
+/// dataset out with: damage (#2403) or a limit of this reader on a size the
+/// file states (#2489), as `Ok`. Any other error, such as a read that
+/// failed, fails the listing, as `Err`.
+fn attribute_storage_refusal(e: FieldglassError) -> Result<FieldglassError, FieldglassError> {
+    match e {
+        FieldglassError::Parse(e) => Ok(attribute_storage_damage(&e)),
+        e if source::limit_of(&e).is_some() => Ok(e),
+        e => Err(e),
+    }
 }
 
 /// The error a dataset whose attribute storage is damaged is left out with
@@ -1505,7 +1544,9 @@ fn decode_dimension_list<S: ByteSource + ?Sized>(
         Err(
             e @ (FieldglassError::Io(_)
             | FieldglassError::ShortRead { .. }
-            | FieldglassError::Array(ArrayError::ListingTooLarge { .. })),
+            | FieldglassError::Array(
+                ArrayError::ListingTooLarge { .. } | ArrayError::ListingMayBeTooLarge { .. },
+            )),
         ) => Err(e),
         read => Ok(read),
     }

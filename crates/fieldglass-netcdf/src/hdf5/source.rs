@@ -243,13 +243,14 @@ impl<S: ByteSource + ?Sized> Fields for FileCursor<'_, S> {
 /// figure as the classic header's ceiling (`classic::MAX_HEADER_BYTES`).
 ///
 /// A policy cap, not a format limit: a valid file could pass it, so passing it
-/// is [`ArrayError::ListingTooLarge`], which says the file is fine, rather
-/// than a parse error.
+/// is a [`past_limit`] refusal rather than a parse error. The length is one
+/// the file states, and a damaged length reads the same as a valid large
+/// one, so the refusal says the file may be fine, not that it is (#2472).
 pub(crate) const MAX_METADATA_BYTES: u64 = 16 << 20;
 
 /// Refuse `len` more bytes of one metadata structure past
 /// [`MAX_METADATA_BYTES`], counted into `total`, before they are read. `what`
-/// names the bytes counted, as [`ArrayError::ListingTooLarge`] prints it
+/// names the bytes counted, as [`past_limit`] prints it
 /// (`"bytes in one HDF5 object header"`).
 pub(crate) fn charge_metadata(
     total: &mut u64,
@@ -258,12 +259,30 @@ pub(crate) fn charge_metadata(
 ) -> Result<(), FieldglassError> {
     *total = total.saturating_add(len);
     if *total > MAX_METADATA_BYTES {
-        return Err(FieldglassError::Array(ArrayError::ListingTooLarge {
-            what,
-            limit: MAX_METADATA_BYTES,
-        }));
+        return Err(past_limit(what, MAX_METADATA_BYTES));
     }
     Ok(())
+}
+
+/// The refusal for a structure past one of this reader's limits on a size
+/// or count the file's own fields set (#2489, #2472):
+/// [`ArrayError::ListingMayBeTooLarge`], code `unsupported`. A valid file
+/// can pass such a limit, so it is not called damaged, and a damaged field
+/// reads the same as a large valid one, so it is not called fine either.
+/// `what` names what was counted.
+pub(crate) fn past_limit(what: &'static str, limit: u64) -> FieldglassError {
+    FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit })
+}
+
+/// The `what` and `limit` of a [`past_limit`] refusal, or `None` for any
+/// other error.
+pub(crate) fn limit_of(e: &FieldglassError) -> Option<(&'static str, u64)> {
+    match e {
+        FieldglassError::Array(ArrayError::ListingMayBeTooLarge { what, limit }) => {
+            Some((what, *limit))
+        }
+        _ => None,
+    }
 }
 
 /// Refuse `len` bytes at `start` that run past the end of the file, as a

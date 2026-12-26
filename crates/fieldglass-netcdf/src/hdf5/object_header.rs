@@ -22,7 +22,7 @@
 //! Reference: HDF5 file format specification version 3, "Disk Format: Level 2A
 //! — Data Object Headers" <https://docs.hdfgroup.org/hdf5/develop/_f_m_t3.html>.
 
-use super::source::{ClaimedRanges, charge_metadata, read_at, within_file};
+use super::source::{ClaimedRanges, charge_metadata, past_limit, read_at, within_file};
 use fieldglass_core::FieldglassError;
 use fieldglass_core::bytes::{ByteSource, checked_usize, read_head};
 use fieldglass_core::error::counted;
@@ -48,11 +48,40 @@ const OHDR_SIGNATURE: &[u8; 4] = b"OHDR";
 /// Version-2 object-header continuation-chunk signature.
 const OCHK_SIGNATURE: &[u8; 4] = b"OCHK";
 
-/// Guards against malformed/cyclic continuation chains. Real object headers
-/// have a handful of chunks and a few dozen messages; these caps are far above
-/// anything legitimate while keeping a hostile file from looping forever.
+/// The most chunks this reader follows in one object header, chunk 0
+/// included. Real headers have a handful, and the cap keeps a hostile chain
+/// from being followed for ever. A limit of this reader, not of the format:
+/// libhdf5 adds a chunk each time a message no longer fits, so a header
+/// whose attributes were added over many sessions can have thousands, and
+/// libhdf5 reads 5,000 (#2489). Passing it is a [`past_limit`] refusal,
+/// [`CHUNKS`], and the object is left out as one this reader does not hold.
+/// A version-1 chunk carries no signature or checksum, so damage can make a
+/// chain this long too, and the refusal does not call the file fine.
 const MAX_CHUNKS: usize = 4096;
+/// What [`MAX_CHUNKS`] counts, as [`past_limit`] names it.
+pub(crate) const CHUNKS: &str = "chunks in one HDF5 object header";
+
+/// The most messages this reader holds of one object header. A limit of
+/// this reader, not of the format, so passing it is a [`past_limit`]
+/// refusal, [`MESSAGES`], as for [`MAX_CHUNKS`] (#2489). A version-2 header
+/// states no message count. A version-1 header's count is two bytes (HDF5
+/// file format specification 4.0, IV.A.1.a), but libhdf5 writes more
+/// messages than that can state, letting the count wrap, and reads them all
+/// back, since it checks the count only when built with
+/// `H5_STRICT_FORMAT_CHECKS`: h5py with `libver="earliest"` writes a dataset
+/// of 66,000 attributes with a count of 472. This reader does not read the
+/// count either, so one limit holds for both versions.
 const MAX_MESSAGES: usize = 65_536;
+/// What [`MAX_MESSAGES`] counts, as [`past_limit`] names it.
+pub(crate) const MESSAGES: &str = "messages in one HDF5 object header";
+
+/// Whether `e` is a refusal for an object header past one of this reader's
+/// limits on one header: its bytes, chunks or messages. The listing leaves
+/// such an object out as one it does not hold (#2403, #2489).
+pub(crate) fn is_header_limit(e: &FieldglassError) -> bool {
+    super::source::limit_of(e)
+        .is_some_and(|(what, _)| [HEADER_BYTES, CHUNKS, MESSAGES].contains(&what))
+}
 
 /// What [`charge_metadata`] counts for one header: every chunk, prefix
 /// included, against `MAX_METADATA_BYTES` (#997). A header is read a chunk at
@@ -222,9 +251,7 @@ fn parse_v1<S: ByteSource + ?Sized>(
     while let Some((run_start, run_len)) = queue.pop_front() {
         chunks += 1;
         if chunks > MAX_CHUNKS {
-            return Err(FieldglassError::Parse(
-                "too many object-header continuation chunks".into(),
-            ));
+            return Err(past_limit(CHUNKS, MAX_CHUNKS as u64));
         }
         // The first run is chunk 0's messages, claimed with the prefix above.
         if chunks > 1 {
@@ -361,13 +388,13 @@ fn parse_v2<S: ByteSource + ?Sized>(
         &mut queue,
     )?;
 
-    let mut chunks = 0usize;
+    // Chunk 0 is counted, as in a version-1 header, so both versions follow
+    // the same [`MAX_CHUNKS`] chunks in all.
+    let mut chunks = 1usize;
     while let Some((chunk_start, chunk_len)) = queue.pop_front() {
         chunks += 1;
         if chunks > MAX_CHUNKS {
-            return Err(FieldglassError::Parse(
-                "too many object-header continuation chunks".into(),
-            ));
+            return Err(past_limit(CHUNKS, MAX_CHUNKS as u64));
         }
         within_file(
             source,
@@ -497,7 +524,7 @@ fn refuse_unshareable(msg_type: u16, flags: u8) -> Result<(), FieldglassError> {
     )))
 }
 
-/// Append a message, enforcing the total-message cap.
+/// Append a message to a header, enforcing [`MAX_MESSAGES`].
 fn push_message(
     messages: &mut Vec<HeaderMessage>,
     msg_type: u16,
@@ -505,9 +532,7 @@ fn push_message(
     body: &[u8],
 ) -> Result<(), FieldglassError> {
     if messages.len() >= MAX_MESSAGES {
-        return Err(FieldglassError::Parse(
-            "object header exceeds message limit".into(),
-        ));
+        return Err(past_limit(MESSAGES, MAX_MESSAGES as u64));
     }
     messages.push(HeaderMessage {
         msg_type,
@@ -524,12 +549,23 @@ fn push_message(
 /// covered the checksum too, so re-reading it would be a second round trip for
 /// bytes already in hand.
 fn verify_checksum(image: &[u8], checksum_at: usize) -> Result<(), FieldglassError> {
+    verify_lookup3(image, checksum_at, "object-header chunk")
+}
+
+/// Verify the 4-byte little-endian lookup3 checksum the structure `what`
+/// stores at `checksum_at` of `image`, against everything before it: a
+/// mismatch, or an image too short to hold the checksum, is damage.
+pub(crate) fn verify_lookup3(
+    image: &[u8],
+    checksum_at: usize,
+    what: &str,
+) -> Result<(), FieldglassError> {
     let region = slice(image, 0, checksum_at)?;
     let stored = read_uint_le(image, checksum_at, 4)? as u32;
     let computed = checksum_lookup3(region);
     if stored != computed {
         return Err(FieldglassError::Parse(format!(
-            "object-header chunk checksum mismatch (stored {stored:#010x}, computed {computed:#010x})"
+            "{what} checksum mismatch (stored {stored:#010x}, computed {computed:#010x})"
         )));
     }
     Ok(())
@@ -959,6 +995,113 @@ mod tests {
             "{err}"
         );
         assert_eq!(reads_at(&source, header_len), 1, "the chunk is read once");
+    }
+
+    /// Whether `got` is the [`past_limit`] refusal for `what` at `limit`.
+    fn is_limit<T>(got: &Result<T, FieldglassError>, what: &str, limit: usize) -> bool {
+        matches!(
+            got,
+            Err(FieldglassError::Array(
+                fieldglass_core::array::ArrayError::ListingMayBeTooLarge { what: w, limit: l }
+            )) if *w == what && *l == limit as u64
+        )
+    }
+
+    /// A version-1 header of chunk 0 and `n` continuation chunks of 24
+    /// bytes, each holding one continuation to the next, the last a NIL.
+    fn v1_chain(n: usize) -> Vec<u8> {
+        let first = v1_header(&[(MSG_CONTINUATION, cont(64, 24))]).len();
+        assert!(first <= 64);
+        let mut bytes = v1_header(&[(MSG_CONTINUATION, cont(64, 24))]);
+        bytes.resize(64, 0);
+        for i in 0..n {
+            if i + 1 == n {
+                push_v1(&mut bytes, 0x0000, &[0; 16]);
+            } else {
+                push_v1(
+                    &mut bytes,
+                    MSG_CONTINUATION,
+                    &cont(64 + 24 * (i as u64 + 1), 24),
+                );
+            }
+        }
+        bytes
+    }
+
+    /// A header of more chunks than the 4,096 this reader follows is past
+    /// its limit, not damaged: libhdf5 adds a chunk each time a message no
+    /// longer fits, and reads 5,000 (#2489). 4,096 chunks, chunk 0
+    /// included, are read, in both versions.
+    #[test]
+    fn chunks_past_this_readers_limit_are_a_limit() {
+        assert_eq!(walk(&v1_chain(4095), 0, 8, 8).unwrap().messages.len(), 4096);
+        assert!(is_limit(
+            &walk(&v1_chain(4096), 0, 8, 8),
+            CHUNKS,
+            MAX_CHUNKS
+        ));
+
+        // Version 2: chunk 0, then `n` OCHK chunks of one continuation each.
+        let v2_chain = |n: usize| {
+            let ochk_len = 28u64;
+            let start = v2_header(&[(MSG_CONTINUATION, vec![0u8; 16])]).len() as u64;
+            let mut bytes = v2_header(&[(MSG_CONTINUATION, cont(start, ochk_len))]);
+            for i in 0..n {
+                let next = start + ochk_len * (i as u64 + 1);
+                let message = if i + 1 == n {
+                    (0x0000, vec![0u8; 16])
+                } else {
+                    (MSG_CONTINUATION, cont(next, ochk_len))
+                };
+                bytes.extend_from_slice(&ochk_chunk(&[message]));
+            }
+            bytes
+        };
+        assert_eq!(walk(&v2_chain(4095), 0, 8, 8).unwrap().messages.len(), 4096);
+        assert!(is_limit(
+            &walk(&v2_chain(4096), 0, 8, 8),
+            CHUNKS,
+            MAX_CHUNKS
+        ));
+    }
+
+    /// A header of more messages than the 65,536 this reader holds is past
+    /// its limit, in either version (#2489). A version-1 header's two-byte
+    /// count cannot state that many, but libhdf5 writes such a header with
+    /// the count wrapped and reads it back, so it is no more damaged than a
+    /// version-2 one.
+    #[test]
+    fn messages_past_this_readers_limit_are_a_limit_in_either_version() {
+        // Version 2: chunk 0 continues to one OCHK chunk of `n` NILs.
+        let v2 = |n: usize| {
+            let start = v2_header(&[(MSG_CONTINUATION, vec![0u8; 16])]).len() as u64;
+            let len = (8 + 4 * n) as u64;
+            let mut bytes = v2_header(&[(MSG_CONTINUATION, cont(start, len))]);
+            bytes.extend_from_slice(&ochk_chunk(&vec![(0x0000, Vec::new()); n]));
+            bytes
+        };
+        assert_eq!(
+            walk(&v2(MAX_MESSAGES - 1), 0, 8, 8).unwrap().messages.len(),
+            MAX_MESSAGES
+        );
+        assert!(is_limit(
+            &walk(&v2(MAX_MESSAGES), 0, 8, 8),
+            MESSAGES,
+            MAX_MESSAGES
+        ));
+
+        // Version 1, whose two-byte count wraps past 65,535 as libhdf5
+        // writes it: the same limit.
+        let v1 = |n: usize| v1_header(&vec![(0x0000, Vec::new()); n]);
+        assert_eq!(
+            walk(&v1(MAX_MESSAGES), 0, 8, 8).unwrap().messages.len(),
+            MAX_MESSAGES
+        );
+        assert!(is_limit(
+            &walk(&v1(MAX_MESSAGES + 1), 0, 8, 8),
+            MESSAGES,
+            MAX_MESSAGES
+        ));
     }
 
     #[test]

@@ -353,7 +353,7 @@ fn reader(file: Vec<u8>) -> NetcdfReader<Vec<u8>> {
 
 /// The text budget's refusal, as a note names it.
 fn past_the_text_budget() -> String {
-    FieldglassError::Array(ArrayError::ListingTooLarge {
+    FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
         what: "bytes of HDF5 string attribute text in one listing",
         limit: BUDGET as u64,
     })
@@ -569,7 +569,10 @@ fn a_later_calendar_the_budget_cut_is_named_on_its_variable() {
             past_the_text_budget()
         )
     );
-    assert!(note.ends_with("The file itself is fine."), "{note}");
+    assert!(
+        note.ends_with("The file may be fine, or it may be damaged."),
+        "{note}"
+    );
     let temperature = session
         .variables()
         .iter()
@@ -1033,7 +1036,7 @@ fn a_variable_with_two_losses_names_each_with_its_reason() {
     assert!(kept.iter().any(|n| n == "temperature"), "{kept:?}");
     assert!(left_out.is_empty(), "{left_out:?}");
     let note = not_read(file, "temperature").expect("temperature names what it lacks");
-    let object = FieldglassError::Array(ArrayError::ListingTooLarge {
+    let object = FieldglassError::Array(ArrayError::ListingMayBeTooLarge {
         what: "bytes in one HDF5 global-heap object",
         limit: BUDGET as u64,
     })
@@ -1123,7 +1126,10 @@ fn a_damaged_dimension_list_joins_the_note_on_a_lost_attribute() {
 #[test]
 fn a_damaged_dimension_list_joins_the_note_on_attributes_the_budget_cut() {
     let cut = not_read(variables_past_the_budget(), "tense").expect("tense lost its notes");
-    assert!(cut.ends_with("The file itself is fine."), "{cut}");
+    assert!(
+        cut.ends_with("The file may be fine, or it may be damaged."),
+        "{cut}"
+    );
     let mut file = variables_past_the_budget();
     let at = only(&file, &heap_id(1, COLLECTION, 32));
     patch(&mut file, at, &2u32.to_le_bytes());
