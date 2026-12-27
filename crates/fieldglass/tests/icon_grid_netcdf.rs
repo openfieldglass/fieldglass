@@ -295,6 +295,27 @@ fn a_netcdf_file_that_is_no_grid_file_is_refused() {
     }
 }
 
+/// Bytes of a third container are refused by its name in words, not by the
+/// detection enum's variant name (#2485).
+#[test]
+fn coordinates_in_a_third_container_are_refused_by_its_name() {
+    for (bytes, says) in [
+        (
+            b"II*\0\x08\0\0\0\0\0\0\0\0\0\0\0",
+            "these bytes are a TIFF file",
+        ),
+        (
+            b"PK\x03\x04\0\0\0\0\0\0\0\0\0\0\0\0",
+            "these bytes are a ZIP archive",
+        ),
+    ] {
+        let mut session = field();
+        let err = session.attach_grid(bytes.to_vec()).expect_err(says);
+        assert!(err.message().contains(says), "{}", err.message());
+        assert_still_unresolved(&mut session);
+    }
+}
+
 /// `bytes` with the one occurrence of `from` after `after` replaced by `to`,
 /// of the same length: an edit of the classic header in place.
 fn patched(bytes: &[u8], after: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
@@ -396,7 +417,7 @@ fn a_damaged_grid_file_is_refused_with_its_reason() {
                 &16_777_216_i32.to_be_bytes(),
             ),
             "decode",
-            "is [16777216.0], not a grid number from 0 to 16777215",
+            "is 16777216, not a grid number from 0 to 16777215",
         ),
         (
             "clon on the vertices",
@@ -963,7 +984,7 @@ fn a_grid_number_with_a_fraction_is_refused() {
     assert_eq!(err.code(), "decode", "{}", err.message());
     assert!(
         err.message()
-            .contains("is [900.5], not a grid number from 0 to 16777215"),
+            .contains("is 900.5, not a grid number from 0 to 16777215"),
         "{}",
         err.message()
     );

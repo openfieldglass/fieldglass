@@ -980,8 +980,12 @@ fn inflate_bounded(data: &[u8], limit: Limit) -> Result<Vec<u8>, FieldglassError
             // Only the status: the partial output that `DecompressError`'s
             // `Debug` used to print could put megabytes into the message.
             failed => {
+                let why = miniz_oxide::inflate::DecompressError {
+                    status: failed,
+                    output: Vec::new(),
+                };
                 return Err(FieldglassError::Parse(format!(
-                    "deflate (zlib) inflate failed: {failed:?}"
+                    "deflate (zlib) inflate failed: {why}"
                 )));
             }
         }
@@ -1418,7 +1422,10 @@ mod tests {
         let FieldglassError::Parse(m) = err else {
             panic!("{err:?}")
         };
-        assert_eq!(m, "deflate (zlib) inflate failed: Adler32Mismatch");
+        assert_eq!(
+            m,
+            "deflate (zlib) inflate failed: Adler32 checksum mismatch"
+        );
     }
 
     /// A frame header declaring an enormous window is refused before anything

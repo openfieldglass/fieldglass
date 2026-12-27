@@ -115,10 +115,17 @@ pub fn full_field_extremes(
             Ok(None)
         }
         (lo, hi) => Err(Error::invalid_option(format!(
-            "the full-field stats are not a range (minimum {lo:?}, maximum {hi:?}); pass the \
-             stats of the same message decoded at reduction 0"
+            "the full-field stats are not a range (minimum {}, maximum {}); pass the \
+             stats of the same message decoded at reduction 0",
+            stated(lo),
+            stated(hi)
         ))),
     }
+}
+
+/// One side of a range as a refusal gives it.
+fn stated(side: Option<f64>) -> String {
+    side.map_or_else(|| "not stated".to_string(), |value| value.to_string())
 }
 
 /// The color range a render uses, by the one rule every host follows.

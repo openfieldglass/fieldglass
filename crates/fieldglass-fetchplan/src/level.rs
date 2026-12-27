@@ -140,6 +140,42 @@ impl schemars::JsonSchema for StatedOrNull {
 }
 
 impl LevelSpec {
+    /// The level in words for a message, such as `height above ground 2`.
+    /// Wording, not a format to parse back.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn words(&self) -> String {
+        let surface = match &self.surface {
+            Surface::Surface => "surface",
+            Surface::MeanSeaLevel => "mean sea level",
+            Surface::Isobaric => "isobaric level",
+            Surface::PressureAboveGround => "pressure above ground",
+            Surface::HeightAboveGround => "height above ground",
+            Surface::HeightAboveMeanSeaLevel => "height above mean sea level",
+            Surface::DepthBelowLand => "depth below land surface",
+            Surface::SoilLevel => "soil level",
+            Surface::HybridLevel => "hybrid level",
+            Surface::SigmaLevel => "sigma level",
+            Surface::PotentialTemperature => "isentropic level",
+            Surface::IsothermZero => "0 °C isotherm",
+            Surface::Isothermal => "isothermal level",
+            Surface::EntireAtmosphere => "entire atmosphere",
+            Surface::CloudTop => "cloud top",
+            Surface::CloudBase => "cloud base",
+            Surface::CloudCeiling => "cloud ceiling",
+            Surface::Tropopause => "tropopause",
+            Surface::MaxWind => "maximum wind level",
+            Surface::TopOfAtmosphere => "top of atmosphere",
+            Surface::PlanetaryBoundaryLayer => "planetary boundary layer",
+            Surface::Named(name) => name,
+        };
+        match (self.value, self.value2) {
+            (Some(first), Some(second)) => format!("{surface} {first} to {second}"),
+            (Some(only), None) | (None, Some(only)) => format!("{surface} {only}"),
+            (None, None) => surface.to_string(),
+        }
+    }
+
     /// A named surface with no value.
     pub fn named(surface: Surface) -> Self {
         Self {
@@ -328,6 +364,29 @@ mod tests {
 
     /// The single-valued families, from strings taken verbatim out of the
     /// committed NCEP sidecars.
+    /// A level a refusal quotes reads in words, not as the Rust struct.
+    #[test]
+    fn a_level_reads_in_words() {
+        let cases = [
+            (
+                LevelSpec::at(Surface::HeightAboveGround, 2.0),
+                "height above ground 2",
+            ),
+            (
+                LevelSpec::between(Surface::PressureAboveGround, 30.0, 0.0),
+                "pressure above ground 30 to 0",
+            ),
+            (LevelSpec::named(Surface::MeanSeaLevel), "mean sea level"),
+            (
+                LevelSpec::named(Surface::Named("low cloud layer".into())),
+                "low cloud layer",
+            ),
+        ];
+        for (level, words) in cases {
+            assert_eq!(level.words(), words);
+        }
+    }
+
     #[test]
     fn the_numeric_families_parse_to_a_surface_and_a_value() {
         assert_eq!(

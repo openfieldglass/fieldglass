@@ -217,7 +217,10 @@ pub enum FetchPlanError {
     ///
     /// Strict, so this catches a duplicate as well as an unsorted list; both
     /// would make `candidates` emit the same run twice.
-    #[error("cycle hours must be strictly ascending, got {hours:?}")]
+    #[error(
+        "cycle hours must be strictly ascending, got {}",
+        .hours.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+    )]
     UnsortedCycleHours {
         /// The list as given.
         hours: Vec<u8>,

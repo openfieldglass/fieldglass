@@ -809,6 +809,11 @@ fn a_box_that_holds_no_cell_is_an_empty_plan_and_no_window() {
         .decode_window(&off, &DecodeOptions::default())
         .expect_err("nothing to decode");
     assert_eq!(err.code(), "invalid_option", "{err}");
+    assert!(
+        err.message()
+            .starts_with("the box (latitude 75 to 89, longitude 0 to 90) holds no cell center"),
+        "{err}"
+    );
     // Between two columns (0 and 30).
     let between = request(t2m, [0.0, 70.0, 5.0, 25.0], 0);
     assert_eq!(session.plan_window(&between).expect("plans").ni, 0);

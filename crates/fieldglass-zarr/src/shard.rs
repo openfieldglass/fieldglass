@@ -474,16 +474,18 @@ impl ShardLayout {
                 | crate::codec::Codec::Zstd
                 | crate::codec::Codec::Lz4) => {
                     return Err(FieldglassError::Parse(format!(
-                        "a shard index states codec {other:?}, whose encoded size is not \
-                         fixed — the specification allows only fixed-size codecs there"
+                        "a shard index states codec {}, whose encoded size is not \
+                         fixed — the specification allows only fixed-size codecs there",
+                        other.name()
                     )));
                 }
                 // Any other is one the specification may allow and this
                 // reader does not read there.
                 other => {
                     return Err(FieldglassError::UnsupportedSection(format!(
-                        "a shard index states codec {other:?}, which is not read there \
-                         (only `bytes` and `crc32c` are)"
+                        "a shard index states codec {}, which is not read there \
+                         (only `bytes` and `crc32c` are)",
+                        other.name()
                     )));
                 }
             }
@@ -1059,6 +1061,9 @@ mod tests {
             .unwrap_err();
         // The specification forbids it, so the metadata is not valid (#1061).
         assert!(matches!(err, FieldglassError::Parse(_)), "got {err:?}");
+        let said = err.to_string();
+        assert!(said.contains("states codec `gzip`, whose"), "{said}");
+        assert!(!said.contains("Gzip"), "{said}");
     }
 
     #[test]

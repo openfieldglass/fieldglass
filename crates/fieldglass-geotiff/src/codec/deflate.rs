@@ -43,10 +43,32 @@ pub(super) fn inflate_zlib(data: &[u8], limit: usize) -> Result<Vec<u8>, Fieldgl
             }
             // The status only, never the partial output.
             failed => {
+                let why = miniz_oxide::inflate::DecompressError {
+                    status: failed,
+                    output: Vec::new(),
+                };
                 return Err(FieldglassError::Parse(format!(
-                    "TIFF: a Deflate block failed to inflate: {failed:?}"
+                    "TIFF: a Deflate block failed to inflate: {why}"
                 )));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A corrupt stream is refused in words, with no decoder variant name.
+    #[test]
+    fn a_corrupt_stream_is_refused_in_words() {
+        let mut stream = miniz_oxide::deflate::compress_to_vec_zlib(&[0u8; 64], 6);
+        let at = stream.len() - 2;
+        stream[at] ^= 0xFF; // inside the Adler-32 trailer
+        let err = inflate_zlib(&stream, 64).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "parse error: TIFF: a Deflate block failed to inflate: Adler32 checksum mismatch"
+        );
     }
 }

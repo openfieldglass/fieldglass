@@ -90,8 +90,12 @@ pub(crate) fn inflate(
             // Only the status: the partial output that `DecompressError`'s
             // `Debug` used to print could put megabytes into the message.
             failed => {
+                let why = miniz_oxide::inflate::DecompressError {
+                    status: failed,
+                    output: Vec::new(),
+                };
                 return Err(FieldglassError::Parse(format!(
-                    "{what} stream failed to inflate: {failed:?}"
+                    "{what} stream failed to inflate: {why}"
                 )));
             }
         }
@@ -357,6 +361,9 @@ mod tests {
         let FieldglassError::Parse(m) = err else {
             panic!("{err:?}")
         };
-        assert_eq!(m, "zlib stream failed to inflate: Adler32Mismatch");
+        assert_eq!(
+            m,
+            "zlib stream failed to inflate: Adler32 checksum mismatch"
+        );
     }
 }

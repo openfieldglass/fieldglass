@@ -332,6 +332,11 @@ fn the_full_field_stats_are_checked() {
             .expect_err(what);
         assert_eq!(err.code(), "invalid_option", "{what}: {err:?}");
         assert!(err.range_refusal().is_none(), "{what}: not a range refusal");
+        let said = err.message();
+        assert!(!said.contains("Some(") && !said.contains("None"), "{said}");
+        if what == "one end missing" {
+            assert!(said.contains("maximum not stated"), "{said}");
+        }
         // Both ends manual reads no data, so the same stats are not refused.
         let palette = session
             .palette_display(&coarse, Some(&stats), &manual)

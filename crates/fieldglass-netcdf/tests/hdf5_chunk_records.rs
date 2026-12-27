@@ -122,7 +122,7 @@ fn two_chunks_at_one_origin_are_refused() {
     // reader refuses rather than pick one: the divergence ADR-0013 records.
     let source = Recording::new(CONFLICTING);
     let err = decode_v(CONFLICTING, &source).expect_err("an ambiguous index");
-    assert!(err.contains("two different chunks at origin [0]"), "{err}");
+    assert!(err.contains("two different chunks at origin (0)"), "{err}");
 }
 
 #[test]
@@ -143,7 +143,7 @@ fn the_swapped_conflict_is_refused_too() {
     // answer does not depend on the order: both are refused.
     let source = Recording::new(CONFLICTING_SWAPPED);
     let err = decode_v(CONFLICTING_SWAPPED, &source).expect_err("an ambiguous index");
-    assert!(err.contains("two different chunks at origin [0]"), "{err}");
+    assert!(err.contains("two different chunks at origin (0)"), "{err}");
 }
 
 #[test]

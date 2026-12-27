@@ -187,7 +187,9 @@ fn read<S: ByteSource + ?Sized>(
         || columns.start > columns.end
     {
         return Err(malformed(format!(
-            "rows {rows:?} and columns {columns:?} are not inside its {height} x {width}"
+            "rows from {} up to {} and columns from {} up to {} are not inside its \
+             {height} x {width}",
+            rows.start, rows.end, columns.start, columns.end
         )));
     }
     let n_rows = rows.end - rows.start;

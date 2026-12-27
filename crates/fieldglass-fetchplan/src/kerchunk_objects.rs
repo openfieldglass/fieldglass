@@ -105,7 +105,7 @@ impl<S: ByteSource> KerchunkObjects<S> {
                 match item.range.http_range_header() {
                     Ok(Some(header)) => header,
                     Ok(None) => "the whole object".to_string(),
-                    Err(_) => format!("{:?}", item.range),
+                    Err(e) => e.to_string(),
                 },
                 quoted(&item.key),
                 key = quoted(key)

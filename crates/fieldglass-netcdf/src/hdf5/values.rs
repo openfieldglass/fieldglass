@@ -747,7 +747,12 @@ fn element_count_u64(shape: &[u64]) -> Result<u64, FieldglassError> {
     shape
         .iter()
         .try_fold(1u64, |acc, &d| acc.checked_mul(d))
-        .ok_or_else(|| FieldglassError::Parse(format!("dataset shape {shape:?} overflows")))
+        .ok_or_else(|| {
+            FieldglassError::Parse(format!(
+                "dataset shape {} overflows",
+                fieldglass_core::error::shape_words(shape)
+            ))
+        })
 }
 
 /// Produce the raw element bytes of `region` of the dataset (`elem` bytes for
@@ -2521,8 +2526,9 @@ fn chunks_in_region<'a>(
             (0..chunk_dims.len()).find(|&d| chunk.offset[d] % u64::from(chunk_dims[d]) != 0)
         {
             return Err(FieldglassError::Parse(format!(
-                "chunk record origin {:?} is not on the chunk grid (dimension {d}, chunk edge {})",
-                chunk.offset, chunk_dims[d]
+                "chunk record origin {} is not on the chunk grid (dimension {d}, chunk edge {})",
+                origin_words(&chunk.offset),
+                chunk_dims[d]
             )));
         }
         kept.push(chunk);
@@ -2539,12 +2545,18 @@ fn chunks_in_region<'a>(
         .find(|pair| pair[0].offset == pair[1].offset && !same_storage(pair[0], pair[1]))
     {
         return Err(FieldglassError::Parse(format!(
-            "chunk index names two different chunks at origin {:?}",
-            pair[0].offset
+            "chunk index names two different chunks at origin {}",
+            origin_words(&pair[0].offset)
         )));
     }
     kept.dedup_by(|a, b| a.offset == b.offset);
     Ok(kept)
+}
+
+/// A chunk origin's coordinates for a message, `(0, 4)`.
+fn origin_words(origin: &[u64]) -> String {
+    let coordinates: Vec<String> = origin.iter().map(ToString::to_string).collect();
+    format!("({})", coordinates.join(", "))
 }
 
 /// Decode the Fill Value message (`0x0005`) into the raw fill-element bytes, if
