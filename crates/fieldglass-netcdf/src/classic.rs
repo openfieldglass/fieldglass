@@ -175,8 +175,8 @@ impl NcType {
     /// say that a byte variable with no `_FillValue` has every value valid,
     /// and `ncdump` assumes no default fill for either byte type.
     /// netCDF4-python 1.7.4 masks a byte's default fill when filling is on,
-    /// against the conventions it quotes; that divergence is recorded in the
-    /// fixtures' NOTICE.md (#2562). `None` too for [`Self::Float16`], which
+    /// against the conventions it quotes, and 1.7.6 does not; the fixtures'
+    /// NOTICE.md records this (#2562). `None` too for [`Self::Float16`], which
     /// has no default fill.
     ///
     /// A variable that states `_Unsigned = "true"` has none either

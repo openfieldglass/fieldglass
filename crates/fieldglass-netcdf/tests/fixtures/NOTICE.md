@@ -3213,10 +3213,13 @@ netCDF4-python 1.7.4 reads `ftiny` as `--, 0, 1, 2`, `fpoint` as
 the first two fills are not used and the default is masked; the third is
 used. Fieldglass reads all three the same way.
 
-**Known divergence: netCDF4-python masks a byte's default fill when
-filling is on.** It masks -127 in `b` and 255 in `ub`, and keeps -127 in
-`nfb` and `hb`, whose fill is off: its rule is to skip the default only for
-a one-byte type with no fill. `ncdump` never assumes a default fill for a
+**Known divergence: netCDF4-python 1.7.4 masks a byte's default fill
+when filling is on (fixed in 1.7.6).** 1.7.4 masks -127 in `b` and 255 in
+`ub`, and keeps -127 in `nfb` and `hb`, whose fill is off: its rule skips
+the default only for a one-byte type with no fill. netCDF4-python 1.7.6
+(2026-12-18) masks no byte default in either case
+(Unidata/netcdf4-python#1545, fixed by PR #1546). The fixtures and these
+readings stay on 1.7.4. `ncdump` never assumes a default fill for a
 byte or ubyte, and the netCDF attribute conventions say "If the data type
 is byte and _FillValue is not explicitly defined, then the valid range
 should include all possible values"
@@ -3224,8 +3227,8 @@ should include all possible values"
 Fieldglass follows the conventions and `ncdump`, and keeps every byte value
 (`crates/fieldglass/tests/default_fill_mask.rs`).
 
-The evidence, checked for #2562 against netCDF-C v4.9.2 and netCDF4-python
-v1.7.4 as tagged on GitHub:
+The evidence, checked for #2562 against the GitHub tags netCDF-C v4.9.2
+and netCDF4-python v1.7.4rel and v1.7.6rel:
 
 - `NC_FILL_BYTE` is `((signed char)-127)` and `NC_FILL_UBYTE` 255
   (`include/netcdf.h` lines 67 and 73). That is the value the library
@@ -3238,22 +3241,24 @@ v1.7.4 as tagged on GitHub:
   valid range should include all possible values" (line 68). CF §2.5.1
   (`ch02.adoc` on the cf-conventions main branch) points to the NUG for
   the default fill and adds no byte rule.
-- `ncdump`'s `get_fill_info` (`ncdump/ncdump.c` lines 1513 to 1518 and 1535
-  to 1540) sets no fill for `NC_BYTE` or `NC_UBYTE` with no `_FillValue`:
+- `ncdump`'s `get_fill_info` (`ncdump/ncdump.c` lines 1513 to 1518 and 1534
+  to 1539) sets no fill for `NC_BYTE` or `NC_UBYTE` with no `_FillValue`:
   "don't do default fill-values for bytes, too risky". netCDF-C's known
   problems page (`docs/known_problems.md` line 539) says "There should be
   no default fill values when reading any byte type, signed or unsigned".
-- netCDF4-python's `_toma` (`src/netCDF4/_netCDF4.pyx` lines 5279 to 5292)
-  quotes both of those sentences, under the comment "if no_fill is not 1,
-  and not a byte variable, then use default fill value", but tests
-  `no_fill != 1 or self.dtype.str[1:] not in ['u1','i1']`. With fill on,
-  that is true for a byte, so the default is masked. Its code does not do
-  what its comment and the documents it quotes say.
+- netCDF4-python 1.7.4's `_toma` (`src/netCDF4/_netCDF4.pyx` lines 5279
+  to 5292) quotes both of those sentences and tests
+  `no_fill != 1 or self.dtype.str[1:] not in ['u1','i1']`. The `no_fill`
+  term masks a wider type's default even with fill off (netcdf4-python
+  #972); with fill on it masks a byte's too. Its Changelog for 1.7.6 says
+  this was broken in 1.5.3. In v1.7.6rel the test is
+  `self.dtype.str[1:] not in ['u1','i1']` (line 5371), so no byte default
+  is masked.
 
-So the spec is the conventions, `ncdump` agrees with it, and
-netCDF4-python does not. The same holds for a NETCDF3_CLASSIC file and for
-a byte whose `_Unsigned` is not `true` or `True`, which both tools read as
-signed: `bfalse` and `bTRUE` in `netcdf_unsigned_classic.nc` and
+So the spec is the conventions, `ncdump` agrees with it, and so does
+netCDF4-python from 1.7.6; 1.7.4 does not. The same holds for a
+NETCDF3_CLASSIC file and for a byte whose `_Unsigned` is not `true` or
+`True`, which both tools read as signed: `bfalse` and `bTRUE` in `netcdf_unsigned_classic.nc` and
 `netcdf4_unsigned.nc` (`crates/fieldglass/tests/unsigned_netcdf.rs`).
 
 **Filling off.** netCDF-C records `NC_NOFILL` in a NetCDF-4 file as a
