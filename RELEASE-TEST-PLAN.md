@@ -2593,8 +2593,9 @@ the labels look.
       Failure looks like a position at time 2, or a dash in a name.
 - [ ] **A line plot along time is labeled with dates (#2559).** Tick Line
       plot, click a cell of `b` and pick `time` for its axis: five points,
-      with `2000-01-01` and `2000-01-01 06:00` under the first two and no
-      label under the rest. Failure looks like the axis labeled 0 to 4.
+      with `2000-01-01` under the first, `2000-01-01 06:00` under the
+      second when the plot is wide enough for both, and no label under the
+      rest. Failure looks like the axis labeled 0 to 4.
 
 ---
 
