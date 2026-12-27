@@ -304,8 +304,11 @@ impl Finding {
     /// transport or the call fell short, not that the file broke a rule; and
     /// a `decode` error naming no rule has none to cite. That holds for an
     /// `unsupported` error that names a rule too, a reader limit the
-    /// validator also reports (#2573): its [`Error::rule`] matches it to
-    /// that finding, which only the validator makes.
+    /// validator also reports (#2573): its [`Error::rule`] can match it to
+    /// that finding, which only the validator makes. There may be no such
+    /// finding to match: a validation whose budget stopped before the field
+    /// has none, and a read no validator covers, such as a Kerchunk Zarr
+    /// chunk, has none either.
     ///
     /// For a GRIB2 file's refusal its location, byte offset included, is the
     /// one `validate_grib2` gives the same refusal's finding (#2286), and its

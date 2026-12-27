@@ -831,7 +831,8 @@ export type ApiError =
      * look up in `rules`, or `null` when it cites none,
      * as most do. The ones that cite a rule are reader limits a
      * validator reports under that rule when it reaches the field, such
-     * as a GRIB2 grid past its point cap, so a host can match the error
+     * as a GRIB2 grid past its point cap or a GRIB2 matrix of values
+     * past its cell cap, so a host can match the error
      * to that finding (#2573). A validation its budget stopped before
      * the field has no such finding.
      */

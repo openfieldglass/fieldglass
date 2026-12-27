@@ -81,8 +81,10 @@ pub enum FieldglassError {
     },
     /// The section parsed, but names a template or packing this build does not
     /// decode, or packs values wider than it reads (see
-    /// [`Self::packed_width`]), or states a grid of more points than it
-    /// decodes in one field (see [`Self::too_many_points`]).
+    /// [`Self::packed_width`]), or states a grid of more points, or a matrix
+    /// of values of more cells, than it decodes in one field (see
+    /// [`Self::too_many_points`] and
+    /// [`matrix_cell_count`](crate::matrix::matrix_cell_count)).
     ///
     /// Only for what the format defines: a value in a code table's range for
     /// local use counts, a reserved one is [`Self::Parse`] (#1061). Two

@@ -1301,6 +1301,14 @@ impl<S: ByteSource> Grib1Reader<S> {
     /// `values` is `ni·nj·nr·nc` long. Use [`Grib1Reader::decode_message_values`]
     /// for scalar fields — this errors if the message is not a true
     /// matrix-of-values field.
+    ///
+    /// A field of more than [`MAX_GRID_POINTS`] cells is refused as
+    /// [`FieldglassError::UnsupportedSection`], a limit of this reader
+    /// ([`matrix_cell_count`](fieldglass_core::matrix::matrix_cell_count)),
+    /// unless its sections show damage, which is [`FieldglassError::Parse`]
+    /// at any size and is checked first: a bit map that is not one bit a
+    /// point, an N that disagrees with it, or secondary bitmaps longer than
+    /// the section, among others (#2572).
     pub fn decode_matrix_message(
         &self,
         message_index: usize,
@@ -2999,6 +3007,7 @@ mod forecast_display_tests {
 #[cfg(test)]
 mod matrix_bitmap_tests {
     use super::*;
+    use crate::packing::matrix::MatrixValues;
 
     const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/hand_matrix_of_values.grib1");
 
@@ -3039,5 +3048,147 @@ mod matrix_bitmap_tests {
                 );
             }
         }
+    }
+
+    /// The committed matrix's BDS rewritten for `points` grid points, the
+    /// first `present` of them present, each with an `nr` × `nc` matrix of
+    /// `bits`-bit values, the secondary bitmaps every bit set and `short`
+    /// bytes short, then `extra` bytes of coded values, decoded with N
+    /// stated as `n`. With `present` [`NO_BITMAP`], no BMS applies and
+    /// every point is present.
+    fn matrix(
+        points: usize,
+        (present, n): (usize, u16),
+        (nr, nc): (u16, u16),
+        bits: u8,
+        short: usize,
+        extra: usize,
+    ) -> Result<MatrixValues, FieldglassError> {
+        let reader = Grib1Reader::from_bytes(FIXTURE.to_vec()).expect("parses");
+        let inputs = reader.decode_inputs(0).expect("inputs");
+        let mut header = inputs.header;
+        // The fixture's matrix sub-header ends at 24: it has no coefficients.
+        let mut bds = inputs.bds_bytes[..24].to_vec();
+        bds[10] = bits;
+        bds[11..13].copy_from_slice(&n.to_be_bytes());
+        bds[14..16].copy_from_slice(&nr.to_be_bytes());
+        bds[16..18].copy_from_slice(&nc.to_be_bytes());
+        let (bitmap, present) = if present == NO_BITMAP {
+            (None, points)
+        } else {
+            let mut bitmap = vec![false; points];
+            bitmap[..present].fill(true);
+            (Some(bitmap), present)
+        };
+        let sec_bytes = (present * usize::from(nr) * usize::from(nc)).div_ceil(8);
+        bds.resize(bds.len() + sec_bytes - short, 0xFF);
+        bds.resize(bds.len() + extra, 0);
+        header.section_len = bds.len() as u32;
+        header.bits_per_value = bits;
+        bds[..3].copy_from_slice(&header.section_len.to_be_bytes()[1..]);
+        decode_matrix_of_values(
+            &bds,
+            &header,
+            inputs.decimal_scale,
+            bitmap.as_deref(),
+            points,
+        )
+    }
+
+    /// For [`matrix`]: no BMS, every point present.
+    const NO_BITMAP: usize = usize::MAX;
+
+    /// Past the cell cap, the BMS-free path counts every point present
+    /// (#2572): 300 points of 512 x 512 need 9,830,400 bytes of secondary
+    /// bitmaps, and a byte fewer is damage. A count of bits that is no
+    /// whole number of bytes still needs its last byte: 265 points of
+    /// 157 x 1,613, one of them present, take 253,241 bits, 31,656 bytes,
+    /// and 31,655 is damage.
+    #[test]
+    fn a_matrix_past_the_cap_with_no_bit_map_is_checked_for_its_bitmaps() {
+        for (case, got, limit) in [
+            (
+                "no BMS, held",
+                matrix(300, (NO_BITMAP, 300), (512, 512), 8, 0, 0),
+                true,
+            ),
+            (
+                "no BMS, short",
+                matrix(300, (NO_BITMAP, 300), (512, 512), 8, 1, 0),
+                false,
+            ),
+            (
+                "odd bits, held",
+                matrix(265, (1, 1), (157, 1613), 8, 0, 0),
+                true,
+            ),
+            (
+                "odd bits, short",
+                matrix(265, (1, 1), (157, 1613), 8, 1, 0),
+                false,
+            ),
+        ] {
+            let err = got.unwrap_err();
+            if limit {
+                assert!(
+                    matches!(&err, FieldglassError::UnsupportedSection(_)),
+                    "{case}: {err:?}"
+                );
+            } else {
+                assert!(
+                    matches!(&err, FieldglassError::Parse(m) if m.ends_with("overrun the section")),
+                    "{case}: {err:?}"
+                );
+            }
+        }
+    }
+
+    /// Past the cell cap, a matrix whose section holds its secondary
+    /// bitmaps is the reader's limit, and one that doesn't, or whose N
+    /// disagrees with its bit map, is damage, found first (#2572). 300
+    /// points of 512 × 512 are past the cap; one present point's bitmaps
+    /// are 32,768 bytes.
+    #[test]
+    fn a_matrix_past_the_cell_cap_is_a_limit_unless_its_sections_are_short() {
+        let big = (512, 512);
+        let err = matrix(300, (1, 1), big, 8, 0, 0).unwrap_err();
+        assert!(
+            matches!(&err, FieldglassError::UnsupportedSection(m)
+                if m.contains("300 grid points of 262144 cells (NR·NC) each is 78643200 cells")),
+            "{err:?}"
+        );
+        let err = matrix(300, (1, 1), big, 8, 1, 0).unwrap_err();
+        assert!(
+            matches!(&err, FieldglassError::Parse(m)
+                if m == "grid_simple_matrix secondary bitmaps (32768 bytes) overrun the section"),
+            "{err:?}"
+        );
+        let err = matrix(300, (1, 2), big, 8, 0, 0).unwrap_err();
+        assert!(
+            matches!(&err, FieldglassError::Parse(m) if m.contains("N (octetAtWichPackedDataBegins = 2) disagrees with 1 present grid point")),
+            "{err:?}"
+        );
+    }
+
+    /// The cell cap is inclusive. 256 points of 512 × 512 are exactly
+    /// 67,108,864 cells and pass it: the coded values the set bits call for
+    /// are missing, which the decode past the cap finds. 265 points of
+    /// 157 × 1,613 are one cell more, refused as the limit before the
+    /// bitmaps are read. Neither allocates the cells.
+    #[test]
+    fn the_matrix_cell_cap_is_inclusive() {
+        let err = matrix(256, (1, 1), (512, 512), 8, 0, 0).unwrap_err();
+        // The first coded value is read from no bytes: the cap was passed.
+        assert!(
+            matches!(&err, FieldglassError::Parse(m)
+                if m == "bit reader exhausted at offset 0 reading 8 bits"),
+            "{err:?}"
+        );
+        let err = matrix(265, (1, 1), (157, 1613), 8, 0, 0).unwrap_err();
+        assert!(
+            matches!(&err, FieldglassError::UnsupportedSection(m)
+                if m.contains("is 67108865 cells")),
+            "{err:?}"
+        );
     }
 }

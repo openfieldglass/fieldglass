@@ -2651,6 +2651,18 @@ findings. What no test judges is how the editor shows the values.
   reports `fieldglass.grib2.point-limit`, a short bit map, short data or a
   disagreeing count is `decode`, and exactly 67,108,864 points pass.
 
+- **#2572, a GRIB matrix of values past 67,108,864 cells is a reader limit,
+  and damage is found first.** No sample in this plan is a matrix field that
+  large, and the extension draws no matrix field. The tests build each case
+  in memory from the committed matrix fixtures:
+  `a_matrix_past_the_cell_cap_is_a_limit_unless_its_sections_are_short`
+  and `the_matrix_cell_cap_is_inclusive` in both GRIB crates, and
+  `an_all_absent_bitmap_with_a_huge_matrix_is_refused_before_allocating`,
+  which also checks the validator's `fieldglass.grib2.matrix-cell-limit`
+  finding. `a_grib2_matrix_past_the_cell_cap_names_the_validators_finding`
+  (`crates/fieldglass/tests/grid_point_limit.rs`) holds the converted
+  error's `rule` and location to that finding.
+
 - **#2573, an `unsupported` error names the rule it cites.** The editor
   doesn't show an error's rule. `a_grib2_refusal_past_the_cap_names_the_validators_finding`
   (`crates/fieldglass/tests/grid_point_limit.rs`) holds a session's refusal

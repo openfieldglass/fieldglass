@@ -122,7 +122,8 @@ pub enum Error {
         /// look up in [`rules`](crate::rules), or `null` when it cites none,
         /// as most do. The ones that cite a rule are reader limits a
         /// validator reports under that rule when it reaches the field, such
-        /// as a GRIB2 grid past its point cap, so a host can match the error
+        /// as a GRIB2 grid past its point cap or a GRIB2 matrix of values
+        /// past its cell cap, so a host can match the error
         /// to that finding (#2573). A validation its budget stopped before
         /// the field has no such finding.
         #[serde(default)]
@@ -437,7 +438,8 @@ impl std::fmt::Display for ErrorLocation {
     }
 }
 
-/// The id of the rule a `decode` error cites ([`Error::rule`]), which
+/// The id of the rule a `decode` or `unsupported` error cites
+/// ([`Error::rule`]), which
 /// crosses to a host as a plain string. How it is held is private, so it can
 /// change.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -734,8 +736,9 @@ impl Error {
     /// [`Finding::refused`](crate::Finding::refused) builds from it cites.
     ///
     /// An `unsupported` error names one only for a reader limit that a
-    /// validator reports under that rule when it reaches the field, today
-    /// the GRIB2 point limit ([`Error::Unsupported`]'s `rule`), and
+    /// validator reports under that rule when it reaches the field, such as
+    /// a GRIB2 grid past its point cap or a GRIB2 matrix of values past its
+    /// cell cap ([`Error::Unsupported`]'s `rule`), and
     /// `Finding::refused` builds no finding from it. Every other code names
     /// none.
     #[must_use]
@@ -1074,7 +1077,8 @@ impl From<FieldglassError> for Error {
         // (a damaged file) would misreport (#1061). So is a GRIB grid past
         // the points one field may hold (#2556). Either code keeps the rule
         // the reader's check cites, which for `Unsupported` is a limit a
-        // validator also reports, such as GRIB2's point limit (#2573).
+        // validator also reports, such as GRIB2's point and matrix-cell
+        // limits (#2573, #2572).
         // Everything else is still the long tail.
         match kind {
             FieldglassError::ShortRead { at, got, wanted } => Self::ShortRead {
@@ -1532,7 +1536,12 @@ mod tests {
         ] {
             assert_eq!(bare.rule(), None, "{bare:?}");
             let json = serde_json::to_value(&bare).expect("serialize");
-            assert_eq!(json["rule"], serde_json::Value::Null, "{json}");
+            // Present on the wire as `null`, not left out.
+            assert_eq!(
+                json.as_object().expect("an object").get("rule"),
+                Some(&serde_json::Value::Null),
+                "{json}"
+            );
         }
         let old: Error =
             serde_json::from_value(serde_json::json!({"code": "unsupported", "detail": "x"}))

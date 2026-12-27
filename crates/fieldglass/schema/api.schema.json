@@ -935,7 +935,7 @@
             },
             "rule": {
               "default": null,
-              "description": "The [`id`](crate::Rule::id) of the rule this refusal cites, to\nlook up in [`rules`](crate::rules), or `null` when it cites none,\nas most do. The ones that cite a rule are reader limits a\nvalidator reports under that rule when it reaches the field, such\nas a GRIB2 grid past its point cap, so a host can match the error\nto that finding (#2573). A validation its budget stopped before\nthe field has no such finding.",
+              "description": "The [`id`](crate::Rule::id) of the rule this refusal cites, to\nlook up in [`rules`](crate::rules), or `null` when it cites none,\nas most do. The ones that cite a rule are reader limits a\nvalidator reports under that rule when it reaches the field, such\nas a GRIB2 grid past its point cap or a GRIB2 matrix of values\npast its cell cap, so a host can match the error\nto that finding (#2573). A validation its budget stopped before\nthe field has no such finding.",
               "type": [
                 "string",
                 "null"

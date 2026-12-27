@@ -149,8 +149,9 @@ fn decode_matrix_of_values_matches_hand_computed_oracle() {
 /// check passes, while NR = NC = 0xFFFF asks for `496 · 65535²` cells (about
 /// 2 TB of `Option<f64>`). Built from the committed fixture: zero the BMS body,
 /// set BDS octets 12-13 (N) to 0 and octets 15-18 (NR, NC) to 0xFFFF. Before
-/// the cap this aborted the process on the allocation; it must be a parse
-/// error that names the cap.
+/// the cap this aborted the process on the allocation. It is refused before
+/// anything is sized by its cells, as the reader's limit, since its sections
+/// hold all they state (#2572).
 #[test]
 fn an_all_absent_bitmap_with_a_huge_matrix_is_refused_before_allocating() {
     let reader =
@@ -169,7 +170,9 @@ fn an_all_absent_bitmap_with_a_huge_matrix_is_refused_before_allocating() {
         .decode_matrix_message(0)
         .expect_err("a field past the cell cap must be refused");
     assert!(
-        matches!(err.kind(), fieldglass_grib1::FieldglassError::Parse(m) if m.contains("cell cap")),
+        matches!(err.kind(), fieldglass_grib1::FieldglassError::UnsupportedSection(m)
+            if m.contains("496 grid points of 4294836225 cells (NR·NC) each")
+                && m.contains("The file may be fine, or it may be damaged.")),
         "got {err:?}"
     );
 }

@@ -68,8 +68,10 @@ fn matrix_reshape_matches_hand_computed_oracle() {
 /// #802, the GRIB2 twin of GRIB1's hostile matrix: an inline §6 bitmap that
 /// marks every point absent, an empty §7, `numberOfCodedValues = 0` and
 /// NR = NC = 0xFFFF. Every length check on the payload passes, so only the cell
-/// cap stands between this and a multi-terabyte allocation; it must be a parse
-/// error that names the cap, as it is for GRIB1.
+/// cap stands between this and a multi-terabyte allocation. The sections hold
+/// all they state, so it is the reader's limit, as it is for GRIB1 (#2572),
+/// and the validator reports it as that rule's finding at §5, in the same
+/// words.
 #[test]
 fn an_all_absent_bitmap_with_a_huge_matrix_is_refused_before_allocating() {
     // Walk the sections rather than hard-code their offsets.
@@ -95,14 +97,37 @@ fn an_all_absent_bitmap_with_a_huge_matrix_is_refused_before_allocating() {
     let total = hostile.len() as u64;
     hostile[8..16].copy_from_slice(&total.to_be_bytes());
 
-    let reader = Grib2Reader::from_bytes(hostile).expect("the edit keeps the framing");
+    let reader = Grib2Reader::from_bytes(hostile.clone()).expect("the edit keeps the framing");
     let err = reader
         .decode_matrix_message(0)
         .expect_err("a field past the cell cap must be refused");
-    assert!(
-        matches!(err.kind(), fieldglass_grib2::FieldglassError::Parse(m) if m.contains("cell cap")),
-        "got {err:?}"
+    let fieldglass_grib2::FieldglassError::UnsupportedSection(words) = err.kind() else {
+        panic!("a limit, not damage: {err:?}");
+    };
+    assert_eq!(
+        words,
+        "matrix-of-values: 496 grid points of 4294836225 cells (NR·NC) each is \
+         2130238767600 cells, more than the 67108864 this reader decodes in one field. \
+         The file may be fine, or it may be damaged."
     );
+    assert_eq!(
+        err.rule().map(fieldglass_grib2::Rule::id),
+        Some("fieldglass.grib2.matrix-cell-limit")
+    );
+    let at = err.location().expect("placed");
+    assert_eq!(
+        (at.section, at.byte_offset),
+        (Some(5), Some(s5.start as u64))
+    );
+
+    let found = Grib2Reader::validate(hostile).expect("in memory");
+    let [f] = found.as_slice() else {
+        panic!("{found:#?}");
+    };
+    assert_eq!(f.rule().id(), "fieldglass.grib2.matrix-cell-limit");
+    assert_eq!(f.severity(), fieldglass_core::Severity::Fatal);
+    assert_eq!(f.message(), words);
+    assert_eq!(f.location().section, Some(5));
 }
 
 /// A matrix field on a grid whose Ni is coded missing is refused at §3, as

@@ -112,6 +112,58 @@ fn a_grib2_refusal_past_the_cap_names_the_validators_finding() {
     assert_eq!(grib1.rule(), None);
 }
 
+/// A GRIB2 matrix of values past the cell cap is the same kind of limit
+/// (#2572). No session decodes a matrix, so the reader's error is converted
+/// as a session converts one: `unsupported`, naming the rule and the place
+/// of the finding `validate_grib2` gives for it. The message is
+/// `matrix_reshape_16x31.grib2` with §5 octets 26-29, where the reader reads
+/// NR and NC, set to 65535 and a §6 bit map setting none of its 496 points.
+#[test]
+fn a_grib2_matrix_past_the_cell_cap_names_the_validators_finding() {
+    let base: &[u8] =
+        include_bytes!("../../fieldglass-grib2/tests/fixtures/matrix_reshape_16x31.grib2");
+    let mut sections = std::collections::HashMap::new();
+    let mut at = 16;
+    while &base[at..at + 4] != b"7777" {
+        let len = u32::from_be_bytes(base[at..at + 4].try_into().expect("4")) as usize;
+        sections.insert(base[at + 4], at..at + len);
+        at += len;
+    }
+    let (s5, s6, s7) = (&sections[&5], &sections[&6], &sections[&7]);
+    let mut bytes = base[..s6.start].to_vec();
+    bytes[s5.start + 21..s5.start + 25].copy_from_slice(&0u32.to_be_bytes()); // coded values
+    bytes[s5.start + 25..s5.start + 29].fill(0xFF); // NR, NC
+    bytes.extend_from_slice(&(6u32 + 62).to_be_bytes());
+    bytes.extend_from_slice(&[6, 0]); // §6, a bit map follows
+    bytes.resize(bytes.len() + 62, 0); // 496 points, none present
+    bytes.extend_from_slice(&[0, 0, 0, 5, 7]); // an empty §7
+    bytes.extend_from_slice(&base[s7.end..]); // 7777
+    let total = bytes.len() as u64;
+    bytes[8..16].copy_from_slice(&total.to_be_bytes());
+
+    let reader = fieldglass_grib2::Grib2Reader::from_bytes(bytes.clone()).expect("opens");
+    let err = Error::from(reader.decode_matrix_message(0).expect_err("past the cap"));
+    assert_eq!(err.code(), "unsupported", "{}", err.message());
+    assert_eq!(err.rule(), Some("fieldglass.grib2.matrix-cell-limit"));
+    assert!(
+        err.message()
+            .contains("The file may be fine, or it may be damaged."),
+        "{}",
+        err.message()
+    );
+    let wire = serde_json::to_value(err.clone().in_javascript()).expect("serialize");
+    assert_eq!(wire["rule"], "fieldglass.grib2.matrix-cell-limit", "{wire}");
+    assert!(fieldglass::Finding::refused(&err).is_none());
+
+    let found = fieldglass::validate_grib2(bytes).expect("in memory");
+    let [f] = found.as_slice() else {
+        panic!("{found:#?}");
+    };
+    assert_eq!(Some(f.rule()), err.rule());
+    assert_eq!(err.location(), Some(f.location()), "{found:#?}");
+    assert_eq!(f.location().section, Some(5));
+}
+
 /// Past the cap, a GRIB2 grid whose own sections disagree with its count is
 /// damaged, and the validator says which rule it breaks: §3's count against
 /// its `Ni` × `Nj`, a bit map of fewer bits than points, and a §7 of fewer
