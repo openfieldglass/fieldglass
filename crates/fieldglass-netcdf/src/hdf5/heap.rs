@@ -3994,6 +3994,8 @@ mod tests {
         let reads = source.reads();
         assert_eq!(block_reads(&reads, BLOCK0_ADDR), 1, "{reads:?}");
         assert_eq!(block_reads(&reads, BLOCK1_ADDR), 1, "{reads:?}");
+        // The good block is held; the damaged one, refused, holds nothing.
+        assert_eq!(heap.held.bytes(), 64);
 
         // The same in a heap that keeps no checksums, whose blocks are
         // checked by their signature, back-pointer and offset.
