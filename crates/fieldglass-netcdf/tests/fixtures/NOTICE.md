@@ -3224,6 +3224,38 @@ should include all possible values"
 Fieldglass follows the conventions and `ncdump`, and keeps every byte value
 (`crates/fieldglass/tests/default_fill_mask.rs`).
 
+The evidence, checked for #2562 against netCDF-C v4.9.2 and netCDF4-python
+v1.7.4 as tagged on GitHub:
+
+- `NC_FILL_BYTE` is `((signed char)-127)` and `NC_FILL_UBYTE` 255
+  (`include/netcdf.h` lines 67 and 73). That is the value the library
+  writes into cells never written. `nc_get_var` returns the stored values
+  and masks nothing, so a reader decides what is missing.
+- The attribute conventions (`docs/attribute_conventions.md`, NUG Appendix
+  A) say on `_FillValue` that "use of the default fill value for data type
+  byte is not recommended" (line 28), and on `valid_range` that "If the
+  data type is byte and _FillValue is not explicitly defined, then the
+  valid range should include all possible values" (line 68). CF §2.5.1
+  (`ch02.adoc` on the cf-conventions main branch) points to the NUG for
+  the default fill and adds no byte rule.
+- `ncdump`'s `get_fill_info` (`ncdump/ncdump.c` lines 1513 to 1518 and 1535
+  to 1540) sets no fill for `NC_BYTE` or `NC_UBYTE` with no `_FillValue`:
+  "don't do default fill-values for bytes, too risky". netCDF-C's known
+  problems page (`docs/known_problems.md` line 539) says "There should be
+  no default fill values when reading any byte type, signed or unsigned".
+- netCDF4-python's `_toma` (`src/netCDF4/_netCDF4.pyx` lines 5279 to 5292)
+  quotes both of those sentences, under the comment "if no_fill is not 1,
+  and not a byte variable, then use default fill value", but tests
+  `no_fill != 1 or self.dtype.str[1:] not in ['u1','i1']`. With fill on,
+  that is true for a byte, so the default is masked. Its code does not do
+  what its comment and the documents it quotes say.
+
+So the spec is the conventions, `ncdump` agrees with it, and
+netCDF4-python does not. The same holds for a NETCDF3_CLASSIC file and for
+a byte whose `_Unsigned` is not `true` or `True`, which both tools read as
+signed: `bfalse` and `bTRUE` in `netcdf_unsigned_classic.nc` and
+`netcdf4_unsigned.nc` (`crates/fieldglass/tests/unsigned_netcdf.rs`).
+
 **Filling off.** netCDF-C records `NC_NOFILL` in a NetCDF-4 file as a
 dataset with no fill value defined, and reads any such dataset, an h5py one
 included, as `no_fill`. Neither `ncdump` nor netCDF4-python lets that stop
@@ -3273,6 +3305,8 @@ svmax   uint16   [--, 65533, 1, 2]                       [-2, -3, 1, 2]         
 ssc     float32  [32777.5, 16394.5, 10.5, 11.0]          [-1, -32767, 1, 2]       scale 0.5, offset 10
 sfalse  int16    [--, 1, 2, 3]                           [-32767, 1, 2, 3]        _Unsigned "false"
 sTRUE   int16    [--, 1, 2, 3]                           [-32767, 1, 2, 3]        _Unsigned "TRUE"
+bfalse  int8     [--, 1, 2, 3]                           [-127, 1, 2, 3]          _Unsigned "false"
+bTRUE   int8     [--, 1, 2, 3]                           [-127, 1, 2, 3]          _Unsigned "TRUE"
 mvu     uint16   [65534, 1, 2, 3]                        [-2, 1, 2, 3]            missing_value int 65534
 NetCDF-4 only:
 lu      uint64   [9223372036854775810, 18446744073709551615, 18446744073709551614, 2]
