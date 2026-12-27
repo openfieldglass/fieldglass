@@ -31,8 +31,8 @@ repos:
         # nothing said so.
         #
         # No build: `cargo fmt --check` parses, so this runs on stable and costs
-        # ~200 ms for all five. Clippy is deliberately *not* here — it would
-        # need a per-crate build of five separate workspaces, and
+        # ~300 ms for all eight. Clippy is deliberately *not* here — it would
+        # need a per-crate build of eight separate workspaces, and
         # `.github/workflows/fuzz.yml` already compiles every target on each
         # pull request that can reach one.
         types: [rust]
@@ -368,8 +368,8 @@ repos:
       - id: nested-lockfiles
         name: each nested crate's Cargo.lock matches its manifest
         language: system
-        # Seven crates declare a bare `[workspace]` and so carry their own
-        # `Cargo.lock`: the five `fuzz/` crates, `fieldglass-verify` and
+        # Ten crates declare a bare `[workspace]` and so carry their own
+        # `Cargo.lock`: the eight `fuzz/` crates, `fieldglass-verify` and
         # `fieldglass-perf`. No `--workspace` command resolves any of them, so
         # nothing in the normal loop — not clippy, not `cargo test`, not `cargo
         # deny --locked` — notices when one drifts. A fuzz lock goes stale from an edit to its
@@ -381,7 +381,7 @@ repos:
         # never looked at.
         #
         # Commit stage rather than pre-push because it is free: `cargo metadata
-        # --locked` resolves without building (~130 ms for all seven), and the
+        # --locked` resolves without building (~550 ms for all ten), and the
         # common drift — a dependency dropped, or re-pinned to a version already
         # cached — is refused in ~20 ms without touching the network. Adding a
         # dependency cargo has never seen costs one index update first.

@@ -1,0 +1,662 @@
+//! A `_FillValue`, `missing_value`, `valid_min`, `valid_max` or
+//! `valid_range` entry that is no value of its variable's stored type is not
+//! used, and each one is a finding (#2570), on a signed, unsigned or
+//! `_Unsigned` variable alike, in a classic file and a NetCDF-4 one.
+//!
+//! netCDF4-python 1.7.4 ignores every such entry with a warning that it
+//! "cannot be safely cast to variable data type". A bound so ignored bounds
+//! nothing: taken as stated, a `valid_min` of 40000 on a `short` masked
+//! every value. A sentinel so ignored matches no stored value, and when it
+//! is the `_FillValue` the decode reads, netCDF's default fill is masked in
+//! its place (#2496), which the finding says.
+//!
+//! The classic file is built here, as netCDF-C would not write it: netCDF-C
+//! refuses a `_FillValue` of another type than its variable, and other
+//! writers do not. The NetCDF-4 one is `h5py_default_fill.h5`, from
+//! `tools/build_netcdf_default_fill_fixture.py`, whose `_FillValue`
+//! attributes of another type h5py wrote (see `tests/fixtures/NOTICE.md`).
+//!
+//! netCDF4-python 1.7.4 (netCDF-C 4.9.3), reading the same classic bytes
+//! written to disk, warns "not used since it cannot be safely cast" for
+//! every entry the findings below name, and reads `s` as `[--, 1, 2, 3]`,
+//! `mv` and `vmin` as `[5, 6, 7, 8]`, `vmax` as `[5, 6, 7, -1]`, `f` as
+//! `[--, 1.1, 2, 3]`, `u2` as `[65535, 1, 2, 3]`, `s3` as `[--, 2, 3, 4]`,
+//! `vr`, whose `valid_range` it ignores whole, as `[0, 1, 2, 3]`, `fmin`
+//! as `[1, 1.1, 2, 3]`, `sfrac` as `[0, 1, 2, 3]` and `ok` as
+//! `[--, 1, 2, 3]`, as Fieldglass does. On bytes holding
+//! `[-50, -1, 5, 0]` it reads `bbeside`, `bmixed` and `bmin` as they are
+//! and `bbelow` as `[--, -1, 5, 0]`, as Fieldglass does; for `bbeside` it
+//! also warns that the `valid_max` of 200 is not used, which Fieldglass,
+//! reading the `valid_range` in its place, does not report. Known
+//! divergences:
+//!
+//! - `fmax`, a `double` `valid_max` of 1.1 on a float: netCDF4-python
+//!   ignores it and reads `[1, 1.1, 2, 3]`. Fieldglass reads it as the
+//!   nearest float, a value of the variable's type, which the NUG says a
+//!   bound's type "should match", and reads
+//!   `[1, 1.1, --, --]`.
+//! - `b`, `b200` and `bfill`, a `short` `valid_range` of unsigned bytes on
+//!   a byte: netCDF4-python ignores it and reads the signed values, `b` as
+//!   `[0, 1, -1, -128]`, `b200` as `[-50, -1, 5, 0]` and `bfill`, whose fill
+//!   is -1, as `[0, --, -128, 5]`. Fieldglass reads them as unsigned, as
+//!   the NUG allows for byte data: `[0, 1, 255, 128]`, `[--, --, 5, 0]` and
+//!   `[0, --, 128, 5]`.
+//! - `u`'s `_FillValue` of 65535 on an `_Unsigned` short, which
+//!   netCDF4-python ignores and Fieldglass repairs to -1 (#2550), so
+//!   netCDF4-python reads `[65535, 1, 2, 65533]` and Fieldglass
+//!   `[--, 1, 2, 65533]`. Its `valid_max` of 70000 is ignored by both.
+//! - `s2`, a `_FillValue` of 1 and 40000: netCDF4-python ignores the whole
+//!   attribute and reads `[1, 2, 3, 4]`. The decode reads the first entry,
+//!   1, which is a value, and masks it, as it did before (#2496), so
+//!   Fieldglass reads `[--, 2, 3, 4]`. A `_FillValue` is meant to be one
+//!   value.
+
+// A region over a one-dimensional array is a slice of one range.
+#![allow(clippy::single_range_in_vec_init)]
+
+use fieldglass::Session;
+use fieldglass::netcdf::{NetcdfArrays, NetcdfReader};
+use fieldglass_core::ReaderAction;
+use fieldglass_core::array::ArraySource;
+
+const NC_BYTE: u32 = 1;
+const NC_SHORT: u32 = 3;
+const NC_INT: u32 = 4;
+const NC_FLOAT: u32 = 5;
+const NC_DOUBLE: u32 = 6;
+const NC_CHAR: u32 = 2;
+
+/// An attribute's value, as a classic header holds it.
+enum Value {
+    Byte(Vec<i8>),
+    Float(Vec<f32>),
+    Short(Vec<i16>),
+    Int(Vec<i32>),
+    Double(Vec<f64>),
+    Text(&'static str),
+}
+
+impl Value {
+    fn nc_type(&self) -> u32 {
+        match self {
+            Self::Byte(_) => NC_BYTE,
+            Self::Float(_) => NC_FLOAT,
+            Self::Short(_) => NC_SHORT,
+            Self::Int(_) => NC_INT,
+            Self::Double(_) => NC_DOUBLE,
+            Self::Text(_) => NC_CHAR,
+        }
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            Self::Byte(v) => v.len(),
+            Self::Float(v) => v.len(),
+            Self::Short(v) => v.len(),
+            Self::Int(v) => v.len(),
+            Self::Double(v) => v.len(),
+            Self::Text(t) => t.len(),
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        match self {
+            Self::Byte(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
+            Self::Float(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
+            Self::Short(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
+            Self::Int(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
+            Self::Double(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
+            Self::Text(t) => t.as_bytes().to_vec(),
+        }
+    }
+}
+
+/// A variable: its name, type, data, attributes, and the indexes of its
+/// dimensions, the one `x` of 4 unless said.
+struct Var {
+    name: &'static str,
+    nc_type: u32,
+    data: Vec<u8>,
+    attributes: Vec<(&'static str, Value)>,
+    dims: Vec<u32>,
+}
+
+fn shorts(name: &'static str, data: [i16; 4], attributes: Vec<(&'static str, Value)>) -> Var {
+    Var {
+        name,
+        nc_type: NC_SHORT,
+        data: data.iter().flat_map(|x| x.to_be_bytes()).collect(),
+        attributes,
+        dims: vec![0],
+    }
+}
+
+fn floats(name: &'static str, data: [f32; 4], attributes: Vec<(&'static str, Value)>) -> Var {
+    Var {
+        name,
+        nc_type: NC_FLOAT,
+        data: data.iter().flat_map(|x| x.to_be_bytes()).collect(),
+        attributes,
+        dims: vec![0],
+    }
+}
+
+fn bytes(name: &'static str, data: [i8; 4], attributes: Vec<(&'static str, Value)>) -> Var {
+    Var {
+        name,
+        nc_type: NC_BYTE,
+        data: data.iter().flat_map(|x| x.to_be_bytes()).collect(),
+        attributes,
+        dims: vec![0],
+    }
+}
+
+fn padded(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(bytes);
+    out.resize(out.len().next_multiple_of(4), 0);
+}
+
+fn be(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_be_bytes());
+}
+
+fn name(out: &mut Vec<u8>, name: &str) {
+    be(out, u32::try_from(name.len()).unwrap());
+    padded(out, name.as_bytes());
+}
+
+/// A CDF-1 file of `vars` on the one dimension `x` of 4.
+fn classic(vars: &[Var]) -> Vec<u8> {
+    classic_on(&[("x", 4)], vars)
+}
+
+/// A CDF-1 file of `vars` on `dims`, with each variable's data after the
+/// header in order.
+fn classic_on(dims: &[(&str, u32)], vars: &[Var]) -> Vec<u8> {
+    let header = |begins: &[u32]| {
+        let mut out = b"CDF\x01".to_vec();
+        be(&mut out, 0); // numrecs
+        be(&mut out, 0x0A); // NC_DIMENSION
+        be(&mut out, u32::try_from(dims.len()).unwrap());
+        for (dim, length) in dims {
+            name(&mut out, dim);
+            be(&mut out, *length);
+        }
+        out.extend_from_slice(&[0; 8]); // no global attributes
+        be(&mut out, 0x0B); // NC_VARIABLE
+        be(&mut out, u32::try_from(vars.len()).unwrap());
+        for (var, &begin) in vars.iter().zip(begins) {
+            name(&mut out, var.name);
+            be(&mut out, u32::try_from(var.dims.len()).unwrap());
+            for &dim in &var.dims {
+                be(&mut out, dim);
+            }
+            be(&mut out, 0x0C); // NC_ATTRIBUTE
+            be(&mut out, u32::try_from(var.attributes.len()).unwrap());
+            for (attribute, value) in &var.attributes {
+                name(&mut out, attribute);
+                be(&mut out, value.nc_type());
+                be(&mut out, u32::try_from(value.count()).unwrap());
+                padded(&mut out, &value.bytes());
+            }
+            be(&mut out, var.nc_type);
+            let vsize = var.data.len().next_multiple_of(4);
+            be(&mut out, u32::try_from(vsize).unwrap());
+            be(&mut out, begin);
+        }
+        out
+    };
+    let length = header(&vec![0; vars.len()]).len();
+    let mut begins = Vec::new();
+    let mut at = length;
+    for var in vars {
+        begins.push(u32::try_from(at).unwrap());
+        at += var.data.len().next_multiple_of(4);
+    }
+    let mut out = header(&begins);
+    for var in vars {
+        padded(&mut out, &var.data);
+    }
+    out
+}
+
+/// netCDF's default `float` fill, as the reader widens it.
+const FLOAT_FILL: f32 = 9.969_21e36;
+
+fn classic_file() -> Vec<u8> {
+    let float = [FLOAT_FILL, 1.1, 2.0, 3.0];
+    classic(&[
+        // Signed: a `_FillValue` no `short` is, so -32767 is masked instead.
+        shorts(
+            "s",
+            [-32767, 1, 2, 3],
+            vec![("_FillValue", Value::Int(vec![40000]))],
+        ),
+        shorts(
+            "mv",
+            [5, 6, 7, 8],
+            vec![("missing_value", Value::Int(vec![70000]))],
+        ),
+        shorts(
+            "vmin",
+            [5, 6, 7, 8],
+            vec![("valid_min", Value::Int(vec![40000]))],
+        ),
+        shorts(
+            "vmax",
+            [5, 6, 7, -1],
+            vec![("valid_max", Value::Int(vec![32768]))],
+        ),
+        shorts(
+            "vr",
+            [0, 1, 2, 3],
+            vec![("valid_range", Value::Int(vec![1, 40000]))],
+        ),
+        // A double `_FillValue` on a float that is no float once narrowed.
+        floats("f", float, vec![("_FillValue", Value::Double(vec![1.1]))]),
+        // `_Unsigned`: 65535 is repaired to -1, a finding of its own, and a
+        // `valid_max` of 70000 is no value of the stored type either.
+        shorts(
+            "u",
+            [-1, 1, 2, -3],
+            vec![
+                ("_Unsigned", Value::Text("true")),
+                ("_FillValue", Value::Int(vec![65535])),
+                ("valid_max", Value::Int(vec![70000])),
+            ],
+        ),
+        // `_Unsigned` has no default fill to mask in the place of a
+        // `_FillValue` that is no value.
+        shorts(
+            "u2",
+            [-1, 1, 2, 3],
+            vec![
+                ("_Unsigned", Value::Text("true")),
+                ("_FillValue", Value::Int(vec![70000])),
+            ],
+        ),
+        // The decode reads the first `_FillValue` entry alone: only that
+        // one, when it is no value, has the default fill in its place.
+        shorts(
+            "s2",
+            [1, 2, 3, 4],
+            vec![("_FillValue", Value::Int(vec![1, 40000]))],
+        ),
+        shorts(
+            "s3",
+            [-32767, 2, 3, 4],
+            vec![("_FillValue", Value::Int(vec![40000, 40000, 50000]))],
+        ),
+        // A `float`'s bound past its range is not used; one inside it that
+        // is no `float` is read as the nearest, so the stored 1.1 is inside
+        // a `valid_max` of 1.1.
+        floats(
+            "fmin",
+            [1.0, 1.1, 2.0, 3.0],
+            vec![("valid_min", Value::Double(vec![1e40]))],
+        ),
+        floats(
+            "fmax",
+            [1.0, 1.1, 2.0, 3.0],
+            vec![("valid_max", Value::Double(vec![1.1]))],
+        ),
+        // A fraction is no value of an integer type.
+        shorts(
+            "sfrac",
+            [0, 1, 2, 3],
+            vec![("valid_min", Value::Double(vec![0.5]))],
+        ),
+        // The NUG's byte exception: a `short` range of 0 to 255 on a `byte`
+        // is the range of unsigned bytes, so -1 is 255 and inside it.
+        bytes(
+            "b",
+            [0, 1, -1, -128],
+            vec![("valid_range", Value::Short(vec![0, 255]))],
+        ),
+        bytes(
+            "b200",
+            [-50, -1, 5, 0],
+            vec![("valid_range", Value::Short(vec![0, 200]))],
+        ),
+        // The range read is decided first: only one of unsigned bytes is
+        // read as such, and any other bound past a byte flips nothing.
+        bytes(
+            "bbeside",
+            [-50, -1, 5, 0],
+            vec![
+                ("valid_range", Value::Byte(vec![-100, 100])),
+                ("valid_max", Value::Short(vec![200])),
+            ],
+        ),
+        bytes(
+            "bmixed",
+            [-50, -1, 5, 0],
+            vec![("valid_range", Value::Short(vec![-10, 200]))],
+        ),
+        bytes(
+            "bmin",
+            [-50, -1, 5, 0],
+            vec![("valid_min", Value::Short(vec![200]))],
+        ),
+        bytes(
+            "bbelow",
+            [-50, -1, 5, 0],
+            vec![
+                ("valid_min", Value::Byte(vec![-1])),
+                ("valid_max", Value::Short(vec![255])),
+            ],
+        ),
+        // Under the unsigned view the stated fill -1 is still the stored
+        // 0xFF, so it stays masked.
+        bytes(
+            "bfill",
+            [0, -1, -128, 5],
+            vec![
+                ("valid_range", Value::Short(vec![0, 255])),
+                ("_FillValue", Value::Byte(vec![-1])),
+            ],
+        ),
+        // Values of the type: nothing to say.
+        shorts(
+            "ok",
+            [-1, 1, 2, 3],
+            vec![
+                ("_FillValue", Value::Short(vec![-1])),
+                ("valid_range", Value::Short(vec![-32768, 32767])),
+            ],
+        ),
+    ])
+}
+
+fn arrays(file: &[u8]) -> NetcdfArrays {
+    NetcdfArrays::open(NetcdfReader::from_bytes(file.to_vec()).expect("opens")).expect("lists")
+}
+
+/// Every `cf.attribute.value-of-type` finding: its variable, object, found,
+/// expected and used values. Each is ignored but a `float` bound read as
+/// the nearest `float`, which is repaired.
+fn out_of_type(source: &dyn ArraySource) -> Vec<[String; 5]> {
+    source
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == "cf.attribute.value-of-type")
+        .map(|f| {
+            let narrowed = f.message().contains("read as the nearest");
+            let action = if narrowed {
+                ReaderAction::Repaired
+            } else {
+                ReaderAction::Ignored
+            };
+            assert_eq!(f.action(), action, "{f:?}");
+            [
+                f.location().variable.clone().unwrap_or_default(),
+                f.object().unwrap_or_default().to_string(),
+                f.found().unwrap_or_default().to_string(),
+                f.expected().unwrap_or_default().to_string(),
+                f.used().unwrap_or_default().to_string(),
+            ]
+        })
+        .collect()
+}
+
+fn row(var: &str, attribute: &str, found: &str, ty: &str, used: &str) -> [String; 5] {
+    [
+        var.to_string(),
+        format!("attribute \"{attribute}\""),
+        found.to_string(),
+        format!("a value of {ty}"),
+        used.to_string(),
+    ]
+}
+
+fn physical(source: &NetcdfArrays, array: &str) -> Vec<Option<f64>> {
+    source
+        .read_region_physical(array, &[0..4])
+        .unwrap_or_else(|e| panic!("{array} reads: {e}"))
+}
+
+fn raw(source: &NetcdfArrays, array: &str) -> Vec<Option<f64>> {
+    source
+        .read_region(array, &[0..4])
+        .unwrap_or_else(|e| panic!("{array} reads: {e}"))
+}
+
+#[test]
+fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
+    let file = classic_file();
+    let source = arrays(&file);
+    assert_eq!(
+        out_of_type(&source),
+        [
+            row("s", "_FillValue", "40000", "short", "-32767"),
+            row("mv", "missing_value", "70000", "short", ""),
+            row("vmin", "valid_min", "40000", "short", ""),
+            row("vmax", "valid_max", "32768", "short", ""),
+            row("vr", "valid_range", "40000", "short", ""),
+            row("f", "_FillValue", "1.1", "float", "9.96921e36"),
+            row("u", "valid_max", "70000", "short", ""),
+            row("u2", "_FillValue", "70000", "short", ""),
+            row("s2", "_FillValue", "40000", "short", ""),
+            row("s3", "_FillValue", "40000", "short", "-32767"),
+            row("s3", "_FillValue", "40000", "short", ""),
+            row("s3", "_FillValue", "50000", "short", ""),
+            row("fmin", "valid_min", "1e40", "float", ""),
+            row("fmax", "valid_max", "1.1", "float", "1.100000023841858"),
+            row("sfrac", "valid_min", "0.5", "short", ""),
+            row("bmixed", "valid_range", "200", "byte", ""),
+            row("bmin", "valid_min", "200", "byte", ""),
+            row("bbelow", "valid_max", "255", "byte", ""),
+        ]
+    );
+    // The values: a bound that is no value bounds nothing. `vmin` was
+    // masked whole before.
+    let some = |v: [f64; 4]| v.map(Some).to_vec();
+    assert_eq!(physical(&source, "vmin"), some([5.0, 6.0, 7.0, 8.0]));
+    assert_eq!(physical(&source, "vmax"), some([5.0, 6.0, 7.0, -1.0]));
+    // A `valid_range` with an end that is no value is not used at all.
+    assert_eq!(physical(&source, "vr"), some([0.0, 1.0, 2.0, 3.0]));
+    let stored = f64::from(1.1_f32);
+    assert_eq!(physical(&source, "fmin"), some([1.0, stored, 2.0, 3.0]));
+    assert_eq!(
+        physical(&source, "fmax"),
+        [Some(1.0), Some(stored), None, None]
+    );
+    assert_eq!(physical(&source, "sfrac"), some([0.0, 1.0, 2.0, 3.0]));
+    // NUG Appendix A: "for byte data, these can be of a signed integral
+    // type to specify the intended range".
+    assert_eq!(physical(&source, "b"), some([0.0, 1.0, 255.0, 128.0]));
+    assert_eq!(
+        physical(&source, "b200"),
+        [None, None, Some(5.0), Some(0.0)]
+    );
+    let signed = some([-50.0, -1.0, 5.0, 0.0]);
+    for name in ["bbeside", "bmixed", "bmin"] {
+        assert_eq!(physical(&source, name), signed, "{name}");
+    }
+    assert_eq!(
+        physical(&source, "bbelow"),
+        [None, Some(-1.0), Some(5.0), Some(0.0)]
+    );
+    assert_eq!(
+        physical(&source, "bfill"),
+        [Some(0.0), None, Some(128.0), Some(5.0)]
+    );
+    assert_eq!(physical(&source, "mv"), some([5.0, 6.0, 7.0, 8.0]));
+    // The sentinel the decode reads is replaced by the default fill.
+    assert_eq!(raw(&source, "s"), [None, Some(1.0), Some(2.0), Some(3.0)]);
+    assert_eq!(
+        raw(&source, "f"),
+        [None, Some(f64::from(1.1_f32)), Some(2.0), Some(3.0)]
+    );
+    // `_Unsigned`: -1 is the repaired fill, -3 is 65533, and the bound of
+    // 70000 is not used.
+    assert_eq!(
+        physical(&source, "u"),
+        [None, Some(1.0), Some(2.0), Some(65533.0)]
+    );
+    assert_eq!(
+        source
+            .findings()
+            .iter()
+            .filter(|f| f.rule().id() == "netcdf.attribute.unsigned-sentinel")
+            .count(),
+        1
+    );
+    assert_eq!(raw(&source, "ok"), [None, Some(1.0), Some(2.0), Some(3.0)]);
+    assert_eq!(
+        raw(&source, "u2"),
+        [Some(-1.0), Some(1.0), Some(2.0), Some(3.0)]
+    );
+    assert_eq!(raw(&source, "s2"), [None, Some(2.0), Some(3.0), Some(4.0)]);
+    assert_eq!(raw(&source, "s3"), [None, Some(2.0), Some(3.0), Some(4.0)]);
+
+    // The message, and the same findings through a `Session`, which a host
+    // reads them from.
+    let first = source
+        .findings()
+        .into_iter()
+        .find(|f| f.rule().id() == "cf.attribute.value-of-type")
+        .expect("a finding");
+    assert_eq!(
+        first.message(),
+        "_FillValue 40000 on the short \"s\" is no value of its type, so no stored value \
+         matches it; its default fill -32767 is masked in its place"
+    );
+    let session = Session::open(file).expect("opens");
+    let wire: Vec<_> = session
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule() == "cf.attribute.value-of-type")
+        .collect();
+    assert_eq!(wire.len(), 18);
+    assert_eq!(
+        wire[2].message(),
+        "valid_min 40000 on the short \"vmin\" is no value of its type, so it is not used"
+    );
+    assert_eq!(
+        wire[4].message(),
+        "valid_range 40000 on the short \"vr\" is no value of its type, so the range is not \
+         used"
+    );
+    assert!(
+        fieldglass::rules()
+            .iter()
+            .filter(|r| r.id() == "cf.attribute.value-of-type")
+            .count()
+            == 1
+    );
+}
+
+/// A netCDF byte with a valid range of unsigned bytes is listed with that
+/// range and placed by it as its data is read (#2570): the Session listing
+/// and coordinate placement read the netCDF reader's rule, not one with no
+/// NUG exception. Here the byte `b` lists 0 to 255, `bmixed`, whose range
+/// is not used, lists none, and a byte latitude of stored -1 to -4, 255 to 252
+/// unsigned, scaled by 0.5 from -90, is placed at 37.5 to 36. Read signed,
+/// it was -90.5, past the pole.
+#[test]
+fn a_netcdf_byte_with_an_unsigned_range_is_listed_and_placed_by_it() {
+    let grid = |name, nc_type, data: Vec<u8>, attributes| Var {
+        name,
+        nc_type,
+        data,
+        attributes,
+        dims: vec![0, 1],
+    };
+    let f4 = |v: [f32; 4]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+    let file = classic_on(
+        &[("y", 2), ("x", 2)],
+        &[
+            grid(
+                "lat2d",
+                NC_BYTE,
+                [-1i8, -2, -3, -4]
+                    .iter()
+                    .flat_map(|x| x.to_be_bytes())
+                    .collect(),
+                vec![
+                    ("units", Value::Text("degrees_north")),
+                    ("scale_factor", Value::Float(vec![0.5])),
+                    ("add_offset", Value::Float(vec![-90.0])),
+                    ("valid_range", Value::Short(vec![0, 255])),
+                ],
+            ),
+            grid(
+                "lon2d",
+                NC_FLOAT,
+                f4([20.0, 21.0, 20.0, 21.0]),
+                vec![("units", Value::Text("degrees_east"))],
+            ),
+            grid(
+                "t",
+                NC_FLOAT,
+                f4([1.0, 2.0, 3.0, 4.0]),
+                vec![("coordinates", Value::Text("lat2d lon2d"))],
+            ),
+            grid(
+                "b",
+                NC_BYTE,
+                vec![0, 1, 0xFF, 0x80],
+                vec![("valid_range", Value::Short(vec![0, 255]))],
+            ),
+            grid(
+                "bmixed",
+                NC_BYTE,
+                vec![0, 1, 0xFF, 0x80],
+                vec![("valid_range", Value::Short(vec![-10, 200]))],
+            ),
+        ],
+    );
+    let session = Session::open(file).expect("opens");
+    let listed = |name: &str| {
+        session
+            .variables()
+            .into_iter()
+            .find(|v| v.name == name)
+            .unwrap_or_else(|| panic!("{name} is listed"))
+            .valid_range
+    };
+    assert_eq!(listed("b"), Some([0.0, 255.0]));
+    assert_eq!(listed("bmixed"), None);
+    let t = session
+        .variables()
+        .iter()
+        .position(|v| v.name == "t")
+        .expect("t is listed");
+    let placed = session
+        .place_slice(u32::try_from(t).unwrap(), 0, 1)
+        .expect("places");
+    let forward = placed.geometry().forward_at();
+    let latitudes: Vec<f64> = (0..2)
+        .flat_map(|j| (0..2).map(move |i| (i, j)))
+        .map(|(i, j)| forward(i, j).expect("a position").0)
+        .collect();
+    assert_eq!(latitudes, [37.5, 37.0, 36.5, 36.0]);
+}
+
+const H5PY: &[u8] = include_bytes!("../../fieldglass-netcdf/tests/fixtures/h5py_default_fill.h5");
+
+#[test]
+fn a_netcdf4_entry_of_no_value_of_its_type_is_said() {
+    let source = arrays(H5PY);
+    // In the view's order. Each `_FillValue` here is the one the decode
+    // reads, so each names the default fill masked in its place; `fi32`'s
+    // int -7 and `fexact`'s 1.5 are values of their types.
+    let float_fill = "9.96921e36";
+    assert_eq!(
+        out_of_type(&source),
+        [
+            row(
+                "fhalf",
+                "_FillValue",
+                "0.5",
+                "int64",
+                "-9223372036854775806"
+            ),
+            row("fneg", "_FillValue", "-1", "uint64", "18446744073709551614"),
+            row("fpoint", "_FillValue", "1.1", "float", float_fill),
+            row("ftiny", "_FillValue", "1e-46", "float", float_fill),
+            row("shalf", "_FillValue", "0.5", "short", "-32767"),
+        ]
+    );
+}

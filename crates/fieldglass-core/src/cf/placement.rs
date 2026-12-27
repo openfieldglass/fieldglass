@@ -845,7 +845,7 @@ fn pair_degrees(
     kind: AxisKind,
 ) -> Result<PairDegrees, FieldglassError> {
     let rule = stated_rule(source, entry);
-    let scaled = coordinate_scale(entry);
+    let scaled = coordinate_scale(source, entry);
     let unpacked = |v: f64| match kind {
         AxisKind::Latitude => rule.value(v),
         AxisKind::Longitude => Some(scaled(v)),
@@ -947,7 +947,7 @@ fn whole(source: &dyn ArraySource, entry: &Entry<'_>) -> Result<Vec<Option<f64>>
 }
 
 fn plane(source: &dyn ArraySource, entry: &Entry<'_>) -> Result<Vec<f64>, FieldglassError> {
-    Ok(scaled(&masked(source, entry)?, entry))
+    Ok(scaled(&masked(source, entry)?, source, entry))
 }
 
 /// [`whole`], with every value at a fill value the coordinate states masked
@@ -986,30 +986,38 @@ fn masked(
 }
 
 /// The CF rule of the attributes a coordinate states, leaving out any the
-/// container only presents (see [`masked`]).
+/// container only presents (see [`masked`]), read as the container reads
+/// its data ([`CfUnpacking::for_container`]): a netCDF reader's byte whose
+/// valid range is one of unsigned bytes is unsigned (#2570).
 fn stated_rule(source: &dyn ArraySource, entry: &Entry<'_>) -> CfUnpacking {
     let attributes = &entry.array.attributes;
     if !attributes
         .iter()
         .any(|a| source.presents_attribute(&entry.name, &a.name))
     {
-        return CfUnpacking::from_typed_attributes(&entry.array.element_type, attributes);
+        return CfUnpacking::for_container(source, &entry.array.element_type, attributes);
     }
     let stated: Vec<Attribute> = attributes
         .iter()
         .filter(|a| !source.presents_attribute(&entry.name, &a.name))
         .cloned()
         .collect();
-    CfUnpacking::from_typed_attributes(&entry.array.element_type, &stated)
+    CfUnpacking::for_container(source, &entry.array.element_type, &stated)
 }
 
 /// A coordinate's stored value to its position: taken as unsigned under
-/// `_Unsigned` (#2550), then scaled by its `scale_factor` and `add_offset`.
-/// Reads the attributes once and allocates nothing.
-fn coordinate_scale(entry: &Entry<'_>) -> impl Fn(f64) -> f64 {
+/// `_Unsigned` (#2550), or as a byte whose valid range is one of unsigned
+/// bytes in a container that reads it so (#2570), then scaled by its
+/// `scale_factor` and `add_offset`. Reads the attributes once and allocates
+/// nothing.
+fn coordinate_scale(source: &dyn ArraySource, entry: &Entry<'_>) -> impl Fn(f64) -> f64 {
     let attributes = &entry.array.attributes;
     let (scale, offset) = cf_scale_offset(attributes);
-    let view = UnsignedView::of(&entry.array.element_type, attributes);
+    let view = UnsignedView::of_nug(
+        &entry.array.element_type,
+        attributes,
+        source.reads_byte_ranges_as_unsigned(),
+    );
     let identity = scale == 1.0 && offset == 0.0;
     move |v| {
         let v = view.apply(v);
@@ -1022,8 +1030,8 @@ fn coordinate_scale(entry: &Entry<'_>) -> impl Fn(f64) -> f64 {
 ///
 /// In one pass and one allocation: a 2-D coordinate is read whole, and a
 /// second copy to scale it cost 8 bytes a cell (#1727).
-fn scaled(stored: &[Option<f64>], entry: &Entry<'_>) -> Vec<f64> {
-    let scaled = coordinate_scale(entry);
+fn scaled(stored: &[Option<f64>], source: &dyn ArraySource, entry: &Entry<'_>) -> Vec<f64> {
+    let scaled = coordinate_scale(source, entry);
     stored.iter().map(|v| v.map_or(f64::NAN, &scaled)).collect()
 }
 
@@ -1051,7 +1059,7 @@ fn coordinate_values(
         .enumerate()
         .map(|(at, v)| v.ok_or_else(|| no_position(&entry.name, at, "a fill value")))
         .collect::<Result<_, _>>()?;
-    let scaled = coordinate_scale(entry);
+    let scaled = coordinate_scale(source, entry);
     let values: Vec<f64> = raw.iter().map(|&v| scaled(v)).collect();
     if let Some((at, v)) = values.iter().enumerate().find(|(_, v)| !v.is_finite()) {
         return Err(no_position(&entry.name, at, &v.to_string()));
@@ -1321,6 +1329,7 @@ fn dims_end_with(entry: &Entry<'_>, y: &str, x: &str) -> bool {
 /// to prevent rather than to survive.
 fn corner_value(
     values: &[Option<f64>],
+    source: &dyn ArraySource,
     entry: &Entry<'_>,
     name: &str,
     flat_index: usize,
@@ -1334,7 +1343,7 @@ fn corner_value(
             name = quoted(name)
         ))
     })?;
-    let value = coordinate_scale(entry)(raw);
+    let value = coordinate_scale(source, entry)(raw);
     // A NaN or an infinity is no origin either, and a resolver handed one
     // builds a grid with it (#1172).
     if !value.is_finite() {
@@ -1392,7 +1401,7 @@ fn wrf_geometry(
     // it; otherwise it resolves no domain, as a projection the resolvers
     // decline does, and the slice is placed by what follows (#1305).
     let corner_latitude = |flat: usize, place: &str| -> Result<Option<f64>, FieldglassError> {
-        let lat = corner_value(&lats, xlat, "XLAT", flat, place)?;
+        let lat = corner_value(&lats, source, xlat, "XLAT", flat, place)?;
         match pole_snapped(lat) {
             None if refuses_past_poles(source, xlat) => Err(FieldglassError::Parse(format!(
                 "coordinate \"XLAT\" holds the latitude {} at {place}, past the \
@@ -1409,7 +1418,7 @@ fn wrf_geometry(
         return Ok(None);
     }
     let lons = masked(source, xlong)?;
-    let lon_first = corner_value(&lons, xlong, "XLONG", 0, "its first point")?;
+    let lon_first = corner_value(&lons, source, xlong, "XLONG", 0, "its first point")?;
     let globals = catalog.globals;
     // The `(lat, lon)` of the far corner — `[nj - 1, ni - 1]` in C order.
     // Mercator and unrotated lat/lon are corner-pinned, so they alone need it.
@@ -1426,7 +1435,7 @@ fn wrf_geometry(
         })?;
         Ok((
             corner_latitude(flat, "its last point")?,
-            corner_value(&lons, xlong, "XLONG", flat, "its last point")?,
+            corner_value(&lons, source, xlong, "XLONG", flat, "its last point")?,
         ))
     };
     // The `(lat, lon)` of the last row's first point, `[nj - 1, 0]`, or `None`
@@ -1438,7 +1447,7 @@ fn wrf_geometry(
             return None;
         }
         let lat = corner_latitude(flat, "its last row").ok()??;
-        let lon = corner_value(&lons, xlong, "XLONG", flat, "its last row").ok()?;
+        let lon = corner_value(&lons, source, xlong, "XLONG", flat, "its last row").ok()?;
         Some((lat, lon))
     };
     Ok(match map_proj {
