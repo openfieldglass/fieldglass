@@ -41,6 +41,13 @@
 //!   is -1, as `[0, --, -128, 5]`. Fieldglass reads them as unsigned, as
 //!   the NUG allows for byte data: `[0, 1, 255, 128]`, `[--, --, 5, 0]` and
 //!   `[0, --, 128, 5]`.
+//! - `bfill255`, the same range with a `short` `_FillValue` of 255, which
+//!   netCDF4-python ignores with the range, reading `[-1, 0, -128, 5]`.
+//!   Fieldglass reads the byte as unsigned, as above, and its sentinel in
+//!   that view too: 255 is the stored -1, masked in the raw decode and the
+//!   physical read alike, `[--, 0, 128, 5]`, and reported as a
+//!   `netcdf.attribute.unsigned-sentinel` repair (#2596), as an
+//!   `_Unsigned` variable's is.
 //! - `u`'s `_FillValue` of 65535 on an `_Unsigned` short, which
 //!   netCDF4-python ignores and Fieldglass repairs to -1 (#2550), so
 //!   netCDF4-python reads `[65535, 1, 2, 65533]` and Fieldglass
@@ -356,6 +363,16 @@ fn classic_file() -> Vec<u8> {
                 ("_FillValue", Value::Byte(vec![-1])),
             ],
         ),
+        // And a `_FillValue` stated as the unsigned byte 255 is the stored
+        // -1, so it is masked and reported as a repair (#2596).
+        bytes(
+            "bfill255",
+            [-1, 0, -128, 5],
+            vec![
+                ("valid_range", Value::Short(vec![0, 255])),
+                ("_FillValue", Value::Short(vec![255])),
+            ],
+        ),
         // Values of the type: nothing to say.
         shorts(
             "ok",
@@ -495,13 +512,20 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
         [None, Some(1.0), Some(2.0), Some(65533.0)]
     );
     assert_eq!(
-        source
-            .findings()
-            .iter()
-            .filter(|f| f.rule().id() == "netcdf.attribute.unsigned-sentinel")
-            .count(),
-        1
+        physical(&source, "bfill255"),
+        [None, Some(0.0), Some(128.0), Some(5.0)]
     );
+    assert_eq!(
+        raw(&source, "bfill255"),
+        [None, Some(0.0), Some(-128.0), Some(5.0)]
+    );
+    let repaired: Vec<_> = source
+        .findings()
+        .into_iter()
+        .filter(|f| f.rule().id() == "netcdf.attribute.unsigned-sentinel")
+        .map(|f| f.location().variable.clone().unwrap_or_default())
+        .collect();
+    assert_eq!(repaired, ["u", "bfill255"]);
     assert_eq!(raw(&source, "ok"), [None, Some(1.0), Some(2.0), Some(3.0)]);
     assert_eq!(
         raw(&source, "u2"),

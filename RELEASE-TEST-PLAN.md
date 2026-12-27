@@ -2637,6 +2637,16 @@ findings. What no test judges is how the editor shows the values.
   and on `h5py_default_fill.h5`, against netCDF4-python, and
   `crates/fieldglass-zarr/tests/out_of_type_attributes.rs` a Zarr v2 store.
 
+- **#2596, a fill or missing value stated as an unsigned byte on a byte read
+  as unsigned by its valid range.** No sample in this plan has a byte with a
+  valid range of unsigned bytes, and the editor does not show findings.
+  `crates/fieldglass/tests/nug_byte_sentinel.rs` reads the raw and physical
+  values, the placement of byte and `_Unsigned` 2-D latitudes with one and
+  two such sentinels, and the findings on
+  `netcdf_nug_byte_classic.nc` and `netcdf4_nug_byte.nc`, against
+  netCDF4-python, and `crates/fieldglass/tests/out_of_type_attributes.rs`
+  a `short` `_FillValue` of 255 on a classic byte.
+
 - **#2430, a BUFR tables message of no subsets whose descriptors don't
   expand.** No sample in this plan is damaged this way, as no writer makes
   one. `the_dx_no_subsets_fuzz_seed_is_refused`

@@ -2803,6 +2803,19 @@ netcdf/netcdf4_multidim_coordinate_unnamed.nc#w	combine/a_minus_b/render/source/
 netcdf/netcdf4_multidim_coordinate_unnamed.nc#w	meta	family=source ni=5 nj=3 reprojectable=false supports=source_view	f22aaeee80636fa3
 netcdf/netcdf4_multidim_coordinate_unnamed.nc#w	render/equirectangular/nearest	err: reprojection not yet supported for grid type "source"	e381dbda1380bd95
 netcdf/netcdf4_multidim_coordinate_unnamed.nc#w	render/source/nearest	ok w=5 h=3 opaque=15	c4533badc393cf83
+netcdf/netcdf4_nug_byte.nc	file	parsed=true fields=3	fc2e419795c31eaa
+netcdf/netcdf4_nug_byte.nc#c	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
+netcdf/netcdf4_nug_byte.nc#c	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	10501d69bc3d4a8a
+netcdf/netcdf4_nug_byte.nc#c	render/equirectangular/nearest	ok w=720 h=360 opaque=4309	cbe3df4104b9d89b
+netcdf/netcdf4_nug_byte.nc#c	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
+netcdf/netcdf4_nug_byte.nc#c3	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
+netcdf/netcdf4_nug_byte.nc#c3	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	5100ae40273eb6e6
+netcdf/netcdf4_nug_byte.nc#c3	render/equirectangular/nearest	ok w=720 h=360 opaque=259200	77ca976e01c30f8f
+netcdf/netcdf4_nug_byte.nc#c3	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
+netcdf/netcdf4_nug_byte.nc#cu	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
+netcdf/netcdf4_nug_byte.nc#cu	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	33471bb95bd5b0e4
+netcdf/netcdf4_nug_byte.nc#cu	render/equirectangular/nearest	ok w=720 h=360 opaque=259200	5a0645f3772f80e9
+netcdf/netcdf4_nug_byte.nc#cu	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
 netcdf/netcdf4_string_attributes.nc	file	parsed=true fields=1	fc2e3f9795c31b44
 netcdf/netcdf4_string_attributes.nc#temperature	combine/a_minus_b/render/source/nearest	ok w=3 h=2 opaque=6	75878199f6c707a8
 netcdf/netcdf4_string_attributes.nc#temperature	meta	family=latlon ni=3 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	2a461ac06dd70660
@@ -2956,6 +2969,19 @@ netcdf/netcdf_classic_dummy.nc#w_1204	meta	family=source ni=8 nj=0 reprojectable
 netcdf/netcdf_classic_dummy.nc#w_1204	render/equirectangular/nearest	err: nothing to draw: "time" (dimension # of "w_#") has length #	47a2d4864b875b31
 netcdf/netcdf_classic_dummy.nc#w_1204	render/source/nearest	err: nothing to draw: "time" (dimension # of "w_#") has length #	47a2d4864b875b31
 netcdf/netcdf_default_fill_cdf5.nc	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/netcdf_nug_byte_classic.nc	file	parsed=true fields=3	fc2e419795c31eaa
+netcdf/netcdf_nug_byte_classic.nc#c	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
+netcdf/netcdf_nug_byte_classic.nc#c	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	10501d69bc3d4a8a
+netcdf/netcdf_nug_byte_classic.nc#c	render/equirectangular/nearest	ok w=720 h=360 opaque=4309	cbe3df4104b9d89b
+netcdf/netcdf_nug_byte_classic.nc#c	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
+netcdf/netcdf_nug_byte_classic.nc#c3	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
+netcdf/netcdf_nug_byte_classic.nc#c3	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	5100ae40273eb6e6
+netcdf/netcdf_nug_byte_classic.nc#c3	render/equirectangular/nearest	ok w=720 h=360 opaque=259200	77ca976e01c30f8f
+netcdf/netcdf_nug_byte_classic.nc#c3	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
+netcdf/netcdf_nug_byte_classic.nc#cu	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	b192f87f30ab4f1a
+netcdf/netcdf_nug_byte_classic.nc#cu	meta	family=curvilinear ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,source_view	33471bb95bd5b0e4
+netcdf/netcdf_nug_byte_classic.nc#cu	render/equirectangular/nearest	ok w=720 h=360 opaque=259200	5a0645f3772f80e9
+netcdf/netcdf_nug_byte_classic.nc#cu	render/source/nearest	ok w=2 h=2 opaque=4	3cb3e981dcf6b2fd
 netcdf/netcdf_numeric_calendar.nc	file	parsed=true fields=3	fc2e419795c31eaa
 netcdf/netcdf_numeric_calendar.nc#t	combine/a_minus_b/render/source/nearest	ok w=2 h=2 opaque=4	5ca776aff4b01688
 netcdf/netcdf_numeric_calendar.nc#t	meta	family=latlon ni=2 nj=2 reprojectable=true supports=contours,vectors,long_csv,zonal_mean,bilinear,source_view	488e980aad618839
