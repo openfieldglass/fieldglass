@@ -1329,6 +1329,7 @@ fn every_wire_type_round_trips_through_json() {
         &DISPLAY_FIELD_JSON.replace("GEOREF", GEOREF_JSON),
     );
     round_trip::<Line>("Line", LINE_JSON);
+    round_trip::<Line>("Line", LINE_WITH_GAPS_JSON);
     round_trip::<MessageInfo>(
         "MessageInfo",
         &MESSAGE_INFO_JSON
@@ -1361,7 +1362,7 @@ fn every_wire_type_round_trips_through_json() {
     round_trip::<DimensionInfo>("DimensionInfo", r#"{"name":"time","length":12}"#);
     round_trip::<VariableInfo>(
         "VariableInfo",
-        r#"{"index":0,"name":"/g/sst","dims":[{"name":"lat","length":2}],"dtype":"float","wholeNumbers":false,"units":"K","standardName":"sea_surface_temperature","longName":null,"validRange":[-2.0,40.0],"cellMethods":"time: mean","detectedYDim":0,"detectedXDim":1,"defaultYDim":0,"defaultXDim":1,"detectedTimeDim":null,"attributesNotRead":"attribute `long_name` not read: the file's record of the text is damaged","placedByName":null,"notPlaced":null,"coordinatesNotWritten":null,"unreadable":{"reason":"unsupported: Zarr numcodecs id \"bz2\" is not decoded","cause":{"code":"unsupported_codec","codec":"bz2"},"trackingIssue":null}}"#,
+        r#"{"index":0,"name":"/g/sst","dims":[{"name":"lat","length":2}],"dtype":"float","wholeNumbers":false,"units":"K","standardName":"sea_surface_temperature","longName":null,"validRange":[-2.0,40.0],"cellMethods":"time: mean","detectedYDim":0,"detectedXDim":1,"defaultYDim":0,"defaultXDim":1,"detectedTimeDim":null,"attributesNotRead":"attribute `long_name` not read: the file's record of the text is damaged","placedByName":null,"notPlaced":null,"coordinatesNotWritten":null,"notesNotRead":null,"unreadable":{"reason":"unsupported: Zarr numcodecs id \"bz2\" is not decoded","cause":{"code":"unsupported_codec","codec":"bz2"},"trackingIssue":null}}"#,
     );
     round_trip::<VectorOptions>(
         "VectorOptions",
@@ -1373,7 +1374,7 @@ fn every_wire_type_round_trips_through_json() {
     );
     round_trip::<AxisValues>(
         "AxisValues",
-        r#"{"dimension":"time","length":3,"coordinates":null,"units":null,"calendar":null,"vertical":null,"notDated":null,"calendarNotDated":null,"dates":null,"coordinatesWithGaps":{"values":[0.0,6.0,0.0],"mask":[1,1,0],"units":"hours since 2000-01-01","calendar":"noleap","notDated":null,"calendarNotDated":null,"dates":["2000-01-01T00:00:00","2000-01-01T06:00:00",""]}}"#,
+        r#"{"dimension":"time","length":3,"coordinates":null,"units":null,"calendar":null,"vertical":null,"notDated":null,"calendarNotDated":null,"dates":null,"coordinatesWithGaps":{"values":[0.0,6.0,0.0],"mask":[1,1,0],"units":"hours since 2000-01-01","calendar":"noleap","vertical":null,"notDated":null,"calendarNotDated":null,"dates":["2000-01-01T00:00:00","2000-01-01T06:00:00",""]}}"#,
     );
     round_trip::<Vertical>(
         "Vertical",
@@ -1636,7 +1637,9 @@ const GEOREF_JSON: &str = r#"{"geometry":{"kind":"unsupported","label":"whatever
 const LISTED_GRID_JSON: &str = r#"{"kind":"latlon","label":"latlon","ni":2,"nj":2,"boundsLonlat":[-1.0,1.0,-2.0,2.0],"corners":[1.0,-1.0,-2.0,2.0],"placement":"placed","reprojectable":true,"supports":{"contours":true,"vectors":true,"longCsv":true,"zonalMean":true,"bilinear":true,"sourceView":true},"proj4":"+proj=longlat","affine":{"x0":0.0,"y0":1.0,"dx":1.0,"dy":-1.0,"units":"degrees"},"periodicX":false,"scan":{"iNegative":false,"jPositive":true,"jConsecutive":false}}"#;
 
 /// A `Field`, with the smallest raster that still has a mask and statistics.
-const LINE_JSON: &str = r#"{"values":{"dtype":"f64","data":[6.0,18.0]},"mask":[1,1],"stats":{"min":6.0,"max":18.0,"validCount":2},"variable":"temperature","units":"K","dimension":"time","coordinates":[0.0,6.0],"coordinateUnits":"hours since 2020-01-01 00:00:00","coordinateCalendar":"360_day","coordinateVertical":null,"coordinateNotDated":null,"coordinateCalendarNotDated":null,"coordinateDates":["2020-01-01T00:00:00","2020-01-01T06:00:00"]}"#;
+const LINE_JSON: &str = r#"{"values":{"dtype":"f64","data":[6.0,18.0]},"mask":[1,1],"stats":{"min":6.0,"max":18.0,"validCount":2},"variable":"temperature","units":"K","dimension":"time","coordinates":[0.0,6.0],"coordinateUnits":"hours since 2020-01-01 00:00:00","coordinateCalendar":"360_day","coordinateVertical":null,"coordinateNotDated":null,"coordinateCalendarNotDated":null,"coordinateDates":["2020-01-01T00:00:00","2020-01-01T06:00:00"],"coordinatesWithGaps":null}"#;
+/// A `Line` along an axis with gaps (#2559): a pressure in pascals.
+const LINE_WITH_GAPS_JSON: &str = r#"{"values":{"dtype":"f64","data":[6.0,18.0]},"mask":[1,1],"stats":{"min":6.0,"max":18.0,"validCount":2},"variable":"temperature","units":"K","dimension":"plev","coordinates":null,"coordinateUnits":null,"coordinateCalendar":null,"coordinateVertical":null,"coordinateNotDated":null,"coordinateCalendarNotDated":null,"coordinateDates":null,"coordinatesWithGaps":{"values":[100000.0,0.0],"mask":[1,0],"units":"Pa","calendar":null,"vertical":{"positive":"down","logPressure":true,"pascals":true},"notDated":null,"calendarNotDated":null,"dates":null}}"#;
 const FIELD_JSON: &str = r#"{"values":{"dtype":"f32","data":[1.0,2.0,3.0,4.0]},"mask":[1,1,1,0],"ni":2,"nj":2,"georef":GEOREF,"truncation":{"declared":7999,"truncatedTo":359},"origin":{"kind":"synthesized","truncation":359,"declared":7999},"stats":{"min":1.0,"max":3.0,"validCount":3},"parameter":"Temperature","units":"K"}"#;
 /// A `DisplayField`: a `Field`'s layout with a reduction and no statistics.
 const DISPLAY_FIELD_JSON: &str = r#"{"values":{"dtype":"f32","data":[1.0,2.0,3.0,4.0]},"mask":[1,1,1,0],"ni":2,"nj":2,"georef":GEOREF,"reduction":1,"truncation":null,"parameter":"Temperature","units":"K"}"#;

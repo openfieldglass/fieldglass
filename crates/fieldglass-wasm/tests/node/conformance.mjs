@@ -179,6 +179,8 @@ function lineObservation(returned) {
     coordinateNotDated: line.coordinateNotDated,
     coordinateCalendarNotDated: line.coordinateCalendarNotDated,
     coordinateDates: line.coordinateDates,
+    // An axis with gaps (#2559), forwarded whole.
+    coordinatesWithGaps: line.coordinatesWithGaps,
     stats: line.stats,
     points: values.map((v, i) => (mask[i] === 1 ? real(v) : null)),
   };

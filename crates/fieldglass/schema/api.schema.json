@@ -502,7 +502,7 @@
       ]
     },
     "CoordinatesWithGaps": {
-      "description": "An axis's coordinates where some are missing (#2535): see\n[`AxisValues::coordinates_with_gaps`].\n\nThe three lists are each one entry per index, in index order, as long\nas [`AxisValues::length`].",
+      "description": "An axis's coordinates where some are missing (#2535): see\n[`AxisValues::coordinates_with_gaps`] and\n[`Line::coordinates_with_gaps`].\n\nThe three lists are each one entry per index, in index order, as long\nas the axis: [`AxisValues::length`], or the line's points.",
       "properties": {
         "calendar": {
           "description": "The coordinate array's `calendar`, read as\n[`AxisValues::calendar`] reads it for an axis with every\ncoordinate.",
@@ -559,6 +559,17 @@
             "type": "number"
           },
           "type": "array"
+        },
+        "vertical": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Vertical"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the axis is vertical, and which way its values increase,\nread as [`AxisValues::vertical`] reads it for an axis with every\ncoordinate (#2559). A host shows a pressure in pascals in the\nunit it shows the same axis in with every coordinate."
         }
       },
       "required": [
@@ -566,6 +577,7 @@
         "mask",
         "units",
         "calendar",
+        "vertical",
         "notDated",
         "calendarNotDated",
         "dates"
@@ -2627,6 +2639,17 @@
             "null"
           ]
         },
+        "coordinatesWithGaps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CoordinatesWithGaps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The axis's coordinates when it has some of them and gaps where\nthe rest are missing, read as\n[`AxisValues::coordinates_with_gaps`] reads them, or `None`\n(#2559).\n\nSet only when the axis has a coordinate array that reads, and at\nleast one of its values is present and at least one is missing.\nSo at most one of [`Self::coordinates`] and this is set. A line\nthis is set on gets `None` in the other `coordinate_` fields, as\nbefore. `None` for a zonal mean."
+        },
         "dimension": {
           "description": "The axis the line runs along, named as the array names it.",
           "type": "string"
@@ -2677,7 +2700,8 @@
         "coordinateVertical",
         "coordinateNotDated",
         "coordinateCalendarNotDated",
-        "coordinateDates"
+        "coordinateDates",
+        "coordinatesWithGaps"
       ],
       "type": "object"
     },
@@ -6720,6 +6744,13 @@
             "null"
           ]
         },
+        "notesNotRead": {
+          "description": "Which coordinates the notes above are read from could not be\nread, and why, or `None` when every one read (#2575).\n\n[`Self::placed_by_name`], [`Self::not_placed`] and\n[`Self::coordinates_not_written`] read the variable's\ncoordinates. When the source fails such a read, with an I/O\nerror, a short read or a key it was never given, the note that\nread was for may be missing, and this says so beside\nthe variable: `\"lat\" was not read, so a note about it may be\nmissing: 1 key is not fetched: \"lat/c/0\"`, one clause per\ncoordinate, joined by `; `. A read that fails while the slice is\nplaced, which names no one coordinate, is `the field's placement\nwas not worked out, so a note about it may be missing: …`.\n\nThe listing itself does not fail for these. A Zarr host lists a\nstore before it fetches the coordinate chunks, so its first\nlisting names the coordinates here, with the keys not fetched.\nOnce the host has fetched the chunks of every coordinate named and\nlists again, they read. `Session::coordinate_chunks`\n(`coordinateChunks`) names each axis's 1-D coordinate only: a 2-D\npair the variable's `coordinates` attribute names, or WRF's\n`XLAT` and `XLONG`, which placing the slice can read, are not\namong them. A coordinate whose bytes were read but do not decode\nis not named here. The reader's prose, for showing; it may be\nreworded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "placedByName": {
           "description": "Which of the coordinates this variable is placed by are read as\nlatitude or longitude from their names alone, because the reader\nlost the attributes that would say, or `None` (#1687).\n\nA coordinate named `lat`, `lon`, `y`, `x` and a few more is read as\nlatitude or longitude when its `units`, `standard_name` and `axis`\nsay nothing, as in 0.6.0. A projected `x` in meters whose `units`\nand `standard_name` were lost is then drawn as longitude degrees,\nand this says so beside the variable:\n`\"x\" is read as longitude from its name alone: its attributes\n\"standard_name\", \"units\" were not read`, one such clause per\ncoordinate, joined by `; `. The coordinates are each axis's 1-D\ncoordinate array and the 2-D pair the variable's `coordinates`\nattribute names. The reader's prose, for showing; it may be\nreworded.\n\nValues no latitude or longitude can hold, such as `x` running\nfrom -2000 to 2000, place nothing, and when they leave the slice\nthe variable opens on unplaced, a 1-D axis's clause says so\n(#1719): `…were not read, and its values run from -2000 to 2000,\nmore than twice around the globe, so the field is not placed on\nthe map by it`. A latitude has to lie in -90 to 90, and a 1-D\nlongitude axis may run at most twice around the globe and stay\ninside -720 to 720.",
           "type": [
@@ -6790,6 +6821,7 @@
         "placedByName",
         "notPlaced",
         "coordinatesNotWritten",
+        "notesNotRead",
         "unreadable"
       ],
       "type": "object"

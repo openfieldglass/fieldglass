@@ -500,6 +500,32 @@ api_type! {
         /// does not say which chunks were never written. The reader's prose,
         /// for showing; it may be reworded.
         pub coordinates_not_written: Option<String>,
+        /// Which coordinates the notes above are read from could not be
+        /// read, and why, or `None` when every one read (#2575).
+        ///
+        /// [`Self::placed_by_name`], [`Self::not_placed`] and
+        /// [`Self::coordinates_not_written`] read the variable's
+        /// coordinates. When the source fails such a read, with an I/O
+        /// error, a short read or a key it was never given, the note that
+        /// read was for may be missing, and this says so beside
+        /// the variable: `"lat" was not read, so a note about it may be
+        /// missing: 1 key is not fetched: "lat/c/0"`, one clause per
+        /// coordinate, joined by `; `. A read that fails while the slice is
+        /// placed, which names no one coordinate, is `the field's placement
+        /// was not worked out, so a note about it may be missing: …`.
+        ///
+        /// The listing itself does not fail for these. A Zarr host lists a
+        /// store before it fetches the coordinate chunks, so its first
+        /// listing names the coordinates here, with the keys not fetched.
+        /// Once the host has fetched the chunks of every coordinate named and
+        /// lists again, they read. `Session::coordinate_chunks`
+        /// (`coordinateChunks`) names each axis's 1-D coordinate only: a 2-D
+        /// pair the variable's `coordinates` attribute names, or WRF's
+        /// `XLAT` and `XLONG`, which placing the slice can read, are not
+        /// among them. A coordinate whose bytes were read but do not decode
+        /// is not named here. The reader's prose, for showing; it may be
+        /// reworded.
+        pub notes_not_read: Option<String>,
         /// Why a read of this variable fails in this build, or `None` when
         /// its storage is one this build decodes (#1136).
         ///
@@ -716,10 +742,11 @@ api_type! {
     }
 
     /// An axis's coordinates where some are missing (#2535): see
-    /// [`AxisValues::coordinates_with_gaps`].
+    /// [`AxisValues::coordinates_with_gaps`] and
+    /// [`Line::coordinates_with_gaps`].
     ///
     /// The three lists are each one entry per index, in index order, as long
-    /// as [`AxisValues::length`].
+    /// as the axis: [`AxisValues::length`], or the line's points.
     #[serde(rename_all = "camelCase")]
     pub struct CoordinatesWithGaps {
         /// The coordinate value at each index, and `0` at a gap: read
@@ -736,6 +763,11 @@ api_type! {
         /// [`AxisValues::calendar`] reads it for an axis with every
         /// coordinate.
         pub calendar: Option<String>,
+        /// Whether the axis is vertical, and which way its values increase,
+        /// read as [`AxisValues::vertical`] reads it for an axis with every
+        /// coordinate (#2559). A host shows a pressure in pascals in the
+        /// unit it shows the same axis in with every coordinate.
+        pub vertical: Option<Vertical>,
         /// Why the times along this axis are not shown as dates, as
         /// [`AxisValues::not_dated`] says it for an axis with every
         /// coordinate, or `None`. A host does not date an axis this is set
@@ -1474,6 +1506,17 @@ api_type! {
         /// [`AxisValues::dates`] reads them, when there are coordinates and
         /// they are dates (#1033).
         pub coordinate_dates: Option<Vec<String>>,
+        /// The axis's coordinates when it has some of them and gaps where
+        /// the rest are missing, read as
+        /// [`AxisValues::coordinates_with_gaps`] reads them, or `None`
+        /// (#2559).
+        ///
+        /// Set only when the axis has a coordinate array that reads, and at
+        /// least one of its values is present and at least one is missing.
+        /// So at most one of [`Self::coordinates`] and this is set. A line
+        /// this is set on gets `None` in the other `coordinate_` fields, as
+        /// before. `None` for a zonal mean.
+        pub coordinates_with_gaps: Option<CoordinatesWithGaps>,
     }
 
     /// One decoded field: the values, where they sit, and what they are.
