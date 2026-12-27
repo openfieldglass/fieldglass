@@ -2847,6 +2847,44 @@ metadata checksum after all read attempts" and reads every control whole.
   `fa_control` and `ea_control` whole. Before #2518 it read every one, the
   changed fields included.
 
+## A B-tree of large nodes (`hdf5_btree_v2_wide_count.h5`)
+
+Written by `tools/build_hdf5_btree_v2_wide_count_fixture.py` with h5py
+3.16.0 (libhdf5 2.0.0), `libver="latest"`, under a 4 GB memory cap, then
+patched (#2545). 81,267 bytes, reproducible byte for byte. A group `g` holds
+49 scalar int32 datasets `d00` to `d48`, each equal to its index, and 1,000
+soft links `s000` to `s999` to `/g/d00`, so its 1,049 links are dense: a
+fractal heap and a name-index B-tree (type 5, 11-byte records). libhdf5
+writes that tree in 512-byte nodes. The builder reads its records and writes
+them into a new depth-2 tree of 4096-byte nodes appended to the file: a root
+`BTIN` at 77,171 of one record over two level-1 nodes, each of one record
+over two leaves of 260, 261, 262 and 263 records. The old header (`BTHD` at
+1,998) is rewritten in place to point at it, and the superblock's
+end-of-file address is moved to the new end. The old nodes are left,
+unreferenced.
+
+A 4096-byte leaf holds 371 records, so libhdf5 stores every child record
+count in 2 bytes (`max_nrec_size`, from the leaf maximum: `H5B2__hdr_init`,
+`H5B2_INT_POINTER_SIZE`). Sized per level, the root's counts of its level-1
+children would be 1 byte, since a level-1 node holds at most 194. h5py lists
+all 1,049 links in name order, looks each up by name and reads every
+dataset. The builder also writes the per-level layout in memory, and h5py
+refuses it ("incorrect metadata checksum after all read attempts").
+Fieldglass lists the 49 datasets with their values
+(`tests/hdf5_btree_v2_record_widths.rs`). Before #2545 it listed none of
+them.
+
+**Spec reading.** The HDF5 File Format Specification's "Number of Records in
+Child Node" says the width is "determined by the maximum possible number of
+records able to be stored in the child node", and later "the least number
+of bytes required to encode the maximum number of records in a child node
+value for the child nodes below this level". The first reads per child
+level; the second covers every level below, whose largest is the leaf.
+libhdf5, the format's reference writer, takes the leaf maximum and
+refuses a tree written per level, so Fieldglass follows it. The two readings
+agree unless a leaf holds 256 or more records, which libhdf5's fixed node
+sizes (512, and 2048 for chunk indexes) never allow.
+
 ## Damaged superblocks (patched NetCDF-4 and HDF5 fixtures)
 
 No file is committed for #2462. `crates/fieldglass/tests/hdf5_superblock_damage.rs`

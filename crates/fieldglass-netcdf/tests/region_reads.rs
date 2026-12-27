@@ -99,6 +99,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_btree_k_sb2.h5"),
     ),
     (
+        "hdf5_btree_v2_wide_count.h5",
+        include_bytes!("fixtures/hdf5_btree_v2_wide_count.h5"),
+    ),
+    (
         "hdf5_btreev2_multilevel.h5",
         include_bytes!("fixtures/hdf5_btreev2_multilevel.h5"),
     ),

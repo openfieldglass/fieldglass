@@ -4113,6 +4113,17 @@ findings. What no test judges is how the editor shows the values.
   (`an_index_block_that_fails_its_checksum_is_left_to_the_read`,
   `crates/fieldglass-netcdf/tests/hdf5_unsupported_filter.rs`).
 
+- **#2545, a B-tree v2 record count is the leaf's width at every level.**
+  No manual check: no sample has a B-tree whose leaf holds 256 or more
+  records, which libhdf5's node sizes never write, so nothing the editor
+  shows changes. `hdf5_btree_v2_wide_count.h5`, an h5py file whose link
+  index `tools/build_hdf5_btree_v2_wide_count_fixture.py` rewrites in
+  4096-byte nodes, lists its 49 datasets with their values
+  (`a_depth_two_tree_of_wide_leaves_lists_every_link`,
+  `crates/fieldglass-netcdf/tests/hdf5_btree_v2_record_widths.rs`), and
+  `record_count_width_is_the_leaf_width_at_every_level`
+  (`crates/fieldglass-netcdf/src/hdf5/heap.rs`) pins each level's widths.
+
 - **#2584, the bytes one HDF5 fractal heap holds are capped at 256 MiB.**
   No sample comes near it: the largest heap in the committed files holds
   560 KiB, so nothing the editor shows changes. A heap past the cap is
