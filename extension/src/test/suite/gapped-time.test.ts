@@ -18,7 +18,7 @@ import * as path from "path";
 
 import { loadNative } from "../../native";
 import { axisShown } from "../../provider";
-import { COORDINATE_GAP, railTicks, shownAxis } from "../../render-panel";
+import { COORDINATE_GAP, gappedAxis, railTicks, shownAxis } from "../../render-panel";
 import { classicNetcdf, extensionPath, isType, type Msg, openEditor, openReal, provider } from "./real-panel";
 
 const FIXTURE = path.join(
@@ -166,7 +166,28 @@ suite("A time axis with gaps labels its written steps with their dates (#2535)",
       // Every record of b is drawn, at its index, and the axis is labeled
       // at the two times it has. Before, it was labeled 0 to 4.
       assert.deepStrictEqual(plot.plot.points.map((pt) => pt.index), [0, 1, 2, 3, 4]);
-      assert.deepStrictEqual(plot.plot.x.map((l) => l.text), ["2000-01-01", "2000-01-01 06:00"]);
+      // The labels it offers are the two written times, at their indices;
+      // the gaps have none. This does not depend on the layout.
+      const gaps = line.result.coordinatesWithGaps;
+      assert.ok(gaps, "the line has its gaps");
+      assert.deepStrictEqual(railTicks(gappedAxis(gaps), 5, 5), [
+        { index: 0, text: "2000-01-01" },
+        { index: 1, text: "2000-01-01 06:00" },
+      ]);
+      // What is drawn of them depends on the font: the two points are one
+      // fifth of the plot apart, and with DejaVu Sans (the CI runner's
+      // default) the second label overlaps the first and is dropped
+      // (layoutAxisLabels), as on any axis. The first is drawn whatever the
+      // font, every one drawn is one of the two, and none is under a gap.
+      const drawn = plot.plot.x;
+      assert.strictEqual(drawn[0]?.text, "2000-01-01", JSON.stringify(drawn));
+      assert.ok(drawn.every((l) => l.text === "2000-01-01" || l.text === "2000-01-01 06:00"), JSON.stringify(drawn));
+      const nearest = (x: number) =>
+        plot.plot.points.reduce((best, pt) => (Math.abs(pt.x - x) < Math.abs(best.x - x) ? pt : best)).index;
+      assert.ok(
+        drawn.every((l) => nearest((l.box.left + l.box.right) / 2) <= 1),
+        `each label sits by a written point: ${JSON.stringify(drawn)} over ${JSON.stringify(plot.plot.points)}`,
+      );
       assert.ok(plot.caption.startsWith("b across time (hours since 2000-01-01 00:00:00) · "), plot.caption);
     } finally {
       panel.dispose();
