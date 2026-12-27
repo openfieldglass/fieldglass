@@ -314,6 +314,13 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// masked them already, compared as integers, and the rule's `f64`
     /// compare would also mask their neighbors (#2496). A variable that
     /// states `_Unsigned = "true"` is read as unsigned by the rule (#2550).
+    /// `true`: a netCDF variable's rule is
+    /// [`CfUnpacking::from_nug_attributes`](crate::array::CfUnpacking::from_nug_attributes)
+    /// (#2570).
+    fn reads_byte_ranges_as_unsigned(&self) -> bool {
+        true
+    }
+
     fn unpacking(&self, array: &str, region: &[Range<u64>]) -> Option<crate::array::CfUnpacking> {
         let _ = region;
         self.array(array).map(crate::geometry::cf_rule)

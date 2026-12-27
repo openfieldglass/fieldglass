@@ -95,12 +95,12 @@ use super::geometry::{
     synthesize_geometry, values_out_of_range,
 };
 use super::resolvers::{
-    WrfMapProj, resolve_cf_geostationary, resolve_wrf_lambert, resolve_wrf_latlon,
+    WrfMapProj, cf_scale_offset, resolve_cf_geostationary, resolve_wrf_lambert, resolve_wrf_latlon,
     resolve_wrf_mercator, resolve_wrf_polar_stereo, wrf_map_proj,
 };
 use crate::FieldglassError;
 use crate::array::{
-    ArrayDescription, ArraySource, Attribute, AttributeValue, CfUnpacking, attribute,
+    ArrayDescription, ArraySource, Attribute, AttributeValue, CfUnpacking, UnsignedView, attribute,
 };
 use crate::projection::{GridFingerprint, GridGeometry, LatLonParams, Scan};
 use crate::spatial_index::SpatialIndex;
@@ -845,7 +845,7 @@ fn pair_degrees(
     kind: AxisKind,
 ) -> Result<PairDegrees, FieldglassError> {
     let rule = stated_rule(source, entry);
-    let scaled = |v: f64| rule.position(v);
+    let scaled = coordinate_scale(source, entry);
     let unpacked = |v: f64| match kind {
         AxisKind::Latitude => rule.value(v),
         AxisKind::Longitude => Some(scaled(v)),
@@ -986,38 +986,43 @@ fn masked(
 }
 
 /// The CF rule of the attributes a coordinate states, leaving out any the
-/// container only presents (see [`masked`]). With none presented, the
-/// container's own rule for the whole array
-/// ([`ArraySource::unpacking`]), so a coordinate is read as the container
-/// reads its data: a netCDF reader's byte whose valid range is one of
-/// unsigned bytes is unsigned (#2570).
+/// container only presents (see [`masked`]), read as the container reads
+/// its data ([`CfUnpacking::for_container`]): a netCDF reader's byte whose
+/// valid range is one of unsigned bytes is unsigned (#2570).
 fn stated_rule(source: &dyn ArraySource, entry: &Entry<'_>) -> CfUnpacking {
     let attributes = &entry.array.attributes;
     if !attributes
         .iter()
         .any(|a| source.presents_attribute(&entry.name, &a.name))
     {
-        let region: Vec<Range<u64>> = entry.dims.iter().map(|d| 0..d.length).collect();
-        return source.unpacking(&entry.name, &region).unwrap_or_else(|| {
-            CfUnpacking::from_typed_attributes(&entry.array.element_type, attributes)
-        });
+        return CfUnpacking::for_container(source, &entry.array.element_type, attributes);
     }
     let stated: Vec<Attribute> = attributes
         .iter()
         .filter(|a| !source.presents_attribute(&entry.name, &a.name))
         .cloned()
         .collect();
-    CfUnpacking::from_typed_attributes(&entry.array.element_type, &stated)
+    CfUnpacking::for_container(source, &entry.array.element_type, &stated)
 }
 
 /// A coordinate's stored value to its position: taken as unsigned under
-/// `_Unsigned` (#2550), or as a netCDF reader's rule reads a byte whose
-/// valid range is one of unsigned bytes (#2570), then scaled by its
-/// `scale_factor` and `add_offset`, as [`stated_rule`] gives them. Builds
-/// the rule once, not per value.
+/// `_Unsigned` (#2550), or as a byte whose valid range is one of unsigned
+/// bytes in a container that reads it so (#2570), then scaled by its
+/// `scale_factor` and `add_offset`. Reads the attributes once and allocates
+/// nothing.
 fn coordinate_scale(source: &dyn ArraySource, entry: &Entry<'_>) -> impl Fn(f64) -> f64 {
-    let rule = stated_rule(source, entry);
-    move |v| rule.position(v)
+    let attributes = &entry.array.attributes;
+    let (scale, offset) = cf_scale_offset(attributes);
+    let view = UnsignedView::of_nug(
+        &entry.array.element_type,
+        attributes,
+        source.reads_byte_ranges_as_unsigned(),
+    );
+    let identity = scale == 1.0 && offset == 0.0;
+    move |v| {
+        let v = view.apply(v);
+        if identity { v } else { v * scale + offset }
+    }
 }
 
 /// Stored values scaled by the array's `scale_factor` and `add_offset`, with

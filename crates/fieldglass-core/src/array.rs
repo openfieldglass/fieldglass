@@ -1849,6 +1849,21 @@ pub trait ArraySource {
         false
     }
 
+    /// Whether this container's CF rule reads a `byte` whose valid range is
+    /// one of unsigned bytes as unsigned, as
+    /// [`CfUnpacking::from_nug_attributes`] does (#2570), rather than as
+    /// [`CfUnpacking::from_typed_attributes`] does.
+    ///
+    /// `false` by default. A netCDF reader answers `true`: the NUG lets a
+    /// byte's bounds be "of a signed integral type to specify the intended
+    /// range", which a netCDF attribute's own type can be. Placement and the
+    /// listing read a coordinate's or a variable's bounds and unsigned view
+    /// themselves, and read them so too, as the container reads its data
+    /// ([`CfUnpacking::for_container`]).
+    fn reads_byte_ranges_as_unsigned(&self) -> bool {
+        false
+    }
+
     /// Where the 2-D slice of `array` on axes `(y_dim, x_dim)` sits, when
     /// the container states it itself rather than through CF attributes
     /// and coordinate arrays (#1980).
@@ -2300,7 +2315,11 @@ impl UnsignedView {
     /// `valid_min` and a `valid_max` both stated. Any other bound past a
     /// byte is no value of it, and changes nothing about how its values
     /// are read.
-    fn of_nug(element_type: &ElementType, attributes: &[Attribute], nug_bytes: bool) -> Self {
+    pub(crate) fn of_nug(
+        element_type: &ElementType,
+        attributes: &[Attribute],
+        nug_bytes: bool,
+    ) -> Self {
         let view = Self::of(element_type, attributes);
         if !nug_bytes
             || *element_type != ElementType::Int(8)
@@ -2308,12 +2327,13 @@ impl UnsignedView {
         {
             return view;
         }
-        match stated_range(attributes) {
-            Some((low, high)) if unsigned_byte_range(low, high) => Self {
+        if nug_unsigned_range(attributes) {
+            Self {
                 modulus: 256.0,
                 bounds_unsigned: true,
-            },
-            _ => view,
+            }
+        } else {
+            view
         }
     }
 
@@ -2372,19 +2392,27 @@ fn unsigned_byte_range(low: f64, high: f64) -> bool {
         && (128.0..=255.0).contains(&high)
 }
 
-/// The range a rule reads, as stated, low end first: the first two of a
-/// `valid_range` of two or more, ordered, or else the first `valid_min` and
-/// the first `valid_max` when both are stated.
-fn stated_range(attributes: &[Attribute]) -> Option<(f64, f64)> {
+/// Whether the range a `byte`'s rule reads is one of unsigned bytes (see
+/// [`unsigned_byte_range`]), decided as [`typed_bounds`] reads the bounds: a
+/// `valid_range` of two or more, its first two ordered, when it is one, or
+/// when both its ends are bytes, in which case it is a signed range;
+/// otherwise, with no such range or one that is not used, a `valid_min` and
+/// a `valid_max` both stated.
+fn nug_unsigned_range(attributes: &[Attribute]) -> bool {
     let numbers = |name: &str| attribute(attributes, name).map_or(&[][..], AttributeValue::numbers);
-    match (
-        numbers("valid_range"),
-        numbers("valid_min"),
-        numbers("valid_max"),
-    ) {
-        ([a, b, ..], _, _) => Some((a.min(*b), a.max(*b))),
-        (_, [low, ..], [high, ..]) => Some((*low, *high)),
-        _ => None,
+    let byte = |v: f64| v.fract() == 0.0 && (-128.0..=127.0).contains(&v);
+    if let [a, b, ..] = *numbers("valid_range") {
+        let (low, high) = (a.min(b), a.max(b));
+        if unsigned_byte_range(low, high) {
+            return true;
+        }
+        if byte(a) && byte(b) {
+            return false;
+        }
+    }
+    match (numbers("valid_min"), numbers("valid_max")) {
+        ([low, ..], [high, ..]) => unsigned_byte_range(*low, *high),
+        _ => false,
     }
 }
 
@@ -2768,6 +2796,23 @@ impl CfUnpacking {
         Self::typed(element_type, attributes, true)
     }
 
+    /// [`from_nug_attributes`](Self::from_nug_attributes) for a container
+    /// that [reads byte ranges as
+    /// unsigned](ArraySource::reads_byte_ranges_as_unsigned), and
+    /// [`from_typed_attributes`](Self::from_typed_attributes) otherwise.
+    #[must_use]
+    pub fn for_container(
+        source: &dyn ArraySource,
+        element_type: &ElementType,
+        attributes: &[Attribute],
+    ) -> Self {
+        Self::typed(
+            element_type,
+            attributes,
+            source.reads_byte_ranges_as_unsigned(),
+        )
+    }
+
     fn typed(element_type: &ElementType, attributes: &[Attribute], nug_bytes: bool) -> Self {
         let mut rule = Self::from_attributes(attributes);
         let view = UnsignedView::of_nug(element_type, attributes, nug_bytes);
@@ -2867,18 +2912,6 @@ impl CfUnpacking {
         let unpack = |packed: f64| self.unsigned.apply(packed) * self.scale + self.offset;
         let (a, b) = (unpack(self.low?), unpack(self.high?));
         Some([a.min(b), a.max(b)])
-    }
-
-    /// `packed` as a position: through the unsigned view, then scaled, with
-    /// no sentinel or bound masking it. For a coordinate, which placement
-    /// masks itself.
-    pub(crate) fn position(&self, packed: f64) -> f64 {
-        let v = self.unsigned.apply(packed);
-        if self.scale == 1.0 && self.offset == 0.0 {
-            v
-        } else {
-            v * self.scale + self.offset
-        }
     }
 
     /// `scale_factor`, defaulting to 1.
@@ -3982,6 +4015,16 @@ mod tests {
             [("valid_min", 300.0), ("valid_max", 255.0)]
         );
 
+        // A `valid_range` that is no range of bytes beside a pair of unsigned
+        // ones, which the NUG forbids stating together: the range is not
+        // used, named by its end past a byte, and the pair is read.
+        let both = [range(0.0, 300.0), min(0.0), max(255.0)];
+        assert_eq!(read(&both, &held), [Some(206.0), Some(255.0), Some(5.0)]);
+        assert_eq!(listed(&both), [("valid_range", 300.0)]);
+        // A range of bytes is read, signed, and the pair is not.
+        let signed = [range(-10.0, 100.0), min(0.0), max(255.0)];
+        assert_eq!(read(&signed, &held), [None, Some(-1.0), Some(5.0)]);
+        assert!(listed(&signed).is_empty());
         // The sentinels still match the stored bytes: a `_FillValue` of -1
         // is the stored 0xFF, and a `missing_value` of -128 the stored 0x80.
         assert_eq!(
