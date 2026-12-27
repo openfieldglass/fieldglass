@@ -278,6 +278,13 @@ facts: the rule, the place, the reader's words. #2004 makes that exact:
   (`invalid_option`, `no_such_message`, …) are not findings. They say the
   build, the transport or the call fell short, not that the file broke a
   rule.
+- One `unsupported` refusal is still a finding of the validator: a GRIB2
+  grid past the 67,108,864 points this reader decodes in one field
+  (#2556). It was `decode` until then, though the file may be valid. It
+  cites `fieldglass.grib2.point-limit`, a reader limit, and the validator
+  reports it as that rule's `refused` finding, in the error's words, so a
+  validation names the field it did not check. A session's `unsupported`
+  error carries no rule, so `Finding::refused` builds no finding from it.
 
 ### 6. Collect, don't stop
 

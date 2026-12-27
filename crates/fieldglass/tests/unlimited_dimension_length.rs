@@ -297,6 +297,39 @@ fn the_time_axis_has_every_record() {
     );
 }
 
+/// A line along the time axis carries the written times and their dates
+/// beside the gaps, as the axis does, so a host labels the line by its dates
+/// (#2559). `b` is written for all 5 records, so every point has a value.
+#[test]
+fn a_line_along_the_time_axis_keeps_its_written_times() {
+    let session = Session::open(FILE.to_vec()).expect("the file opens");
+    let b = variable(&session, "b");
+    let along = Selection::new().with_index("y", 0).with_index("x", 0);
+    let line = session
+        .decode_line(b.index, 0, &along, &DecodeOptions::default())
+        .expect("a line");
+    assert_eq!(line.dimension, "time");
+    assert_eq!(line.mask, [1, 1, 1, 1, 1], "b has a value at every record");
+    // All or nothing, as before: no coordinates and none of their fields.
+    assert_eq!(line.coordinates, None);
+    assert_eq!((line.coordinate_units, line.coordinate_dates), (None, None));
+    let axis = session.axis_values(b.index, 0).expect("the axis");
+    let gaps = line
+        .coordinates_with_gaps
+        .expect("a line along an axis with some coordinates");
+    assert_eq!(Some(&gaps), axis.coordinates_with_gaps.as_ref());
+    assert_eq!(gaps.mask, [1, 1, 0, 0, 0]);
+    assert_eq!(
+        gaps.dates.as_deref(),
+        Some(
+            ["2000-01-01T00:00:00", "2000-01-01T06:00:00", "", "", ""]
+                .map(String::from)
+                .as_slice()
+        )
+    );
+    assert_eq!(gaps.vertical, None, "time is not vertical");
+}
+
 #[test]
 fn a_pure_dimensions_scale_is_not_counted_and_a_string_coordinate_is() {
     let session = Session::open(SCALES.to_vec()).expect("the file opens");

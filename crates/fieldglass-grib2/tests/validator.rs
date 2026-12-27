@@ -1176,7 +1176,9 @@ const REFUSED_FIXTURES: &[&str] = &[
 ];
 
 /// Whether entry `i` decodes, or is refused only as a template this build
-/// does not read, by the public route for its kind of field.
+/// does not read, by the public route for its kind of field. A grid past
+/// the point limit is refused as unsupported and is still its rule's fatal
+/// finding (#2556), so it does not decode.
 fn decodes(reader: &Grib2Reader, i: usize) -> bool {
     let msg = reader.message(i).expect("entry");
     let result = if let Some(e) = msg.placement_refusal() {
@@ -1196,11 +1198,13 @@ fn decodes(reader: &Grib2Reader, i: usize) -> bool {
     };
     match result {
         Ok(()) => true,
-        Err(e) => !matches!(
-            e.kind(),
-            fieldglass_grib2::FieldglassError::Parse(_)
-                | fieldglass_grib2::FieldglassError::InvalidMagic { .. }
-        ),
+        Err(e) => {
+            !matches!(
+                e.kind(),
+                fieldglass_grib2::FieldglassError::Parse(_)
+                    | fieldglass_grib2::FieldglassError::InvalidMagic { .. }
+            ) && e.rule().map(Rule::id) != Some("fieldglass.grib2.point-limit")
+        }
     }
 }
 

@@ -2575,8 +2575,10 @@ against `ncdump`. What no test judges is how the editor shows it.
 `axis_values.rs` hold `AxisValues.coordinatesWithGaps` against
 netCDF4-python's reading, the conformance case
 `unlimited_gaps/axis_values/time` holds both hosts to it, and
-`gapped-time.test.ts` reads the stepper's labels in the real panel. What no
-test judges is how the labels look.
+`gapped-time.test.ts` reads the stepper's labels in the real panel, and
+since #2559 the breadcrumb, the line plot and a cross-section's rail.
+`export-names.test.ts` reads the export names. What no test judges is how
+the labels look.
 
 **`F: crates/fieldglass-netcdf/tests/fixtures/netcdf4_unlimited_longer_variable.nc`**
 
@@ -2584,6 +2586,16 @@ test judges is how the labels look.
       and step `time` from 1 to 5: it reads `2000-01-01`, `2000-01-01
       06:00`, then `–` three times, beside the position (3 of 5). Failure
       looks like positions alone, or a date at the last three records.
+- [ ] **The breadcrumb and export names follow (#2559).** At time 2 the
+      breadcrumb ends `time 2000-01-01 06:00`, and Export PNG and Export
+      CSV suggest a name ending `_time-2000-01-01-0600`. At time 3 the
+      breadcrumb ends `time (3 of 5)` and the names end `_time-index-2`.
+      Failure looks like a position at time 2, or a dash in a name.
+- [ ] **A line plot along time is labeled with dates (#2559).** Tick Line
+      plot, click a cell of `b` and pick `time` for its axis: five points,
+      with `2000-01-01` under the first, `2000-01-01 06:00` under the
+      second when the plot is wide enough for both, and no label under the
+      rest. Failure looks like the axis labeled 0 to 4.
 
 ---
 
@@ -2624,6 +2636,14 @@ findings. What no test judges is how the editor shows the values.
   holds the findings and the values on a classic file built in the test
   and on `h5py_default_fill.h5`, against netCDF4-python, and
   `crates/fieldglass-zarr/tests/out_of_type_attributes.rs` a Zarr v2 store.
+
+- **#2556, a GRIB grid past 67,108,864 points is a reader limit, and damage
+  is found first.** No sample in this plan has a grid that large, and one
+  would take a gigabyte to decode. `crates/fieldglass/tests/grid_point_limit.rs`
+  rewrites committed GRIB1 and GRIB2 messages in memory: past the cap a
+  session refuses them as `unsupported` in the hedged words, the validator
+  reports `fieldglass.grib2.point-limit`, a short bit map, short data or a
+  disagreeing count is `decode`, and exactly 67,108,864 points pass.
 
 - **#2578, a version 1 or 2 HDF5 layout message with a class those versions
   lack.** No sample in this plan is damaged this way, as no writer makes one.

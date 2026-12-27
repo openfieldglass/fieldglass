@@ -2432,9 +2432,12 @@ pub fn line_through(
     let physical = read_physical(source, &var.name, &region)?;
     let (values, mask, stats) = pack_values(&physical, options);
     let dimension = var.dims[along].name.clone();
-    let coordinates = axis_coordinates(source, &dimension, var.dims[along].length)?
-        .as_deref()
-        .and_then(complete);
+    let length = var.dims[along].length;
+    let read = axis_coordinates(source, &dimension, length)?;
+    let coordinates = read.as_deref().and_then(complete);
+    let coordinates_with_gaps = read
+        .filter(|_| coordinates.is_none())
+        .and_then(|values| with_gaps(source, &dimension, length, values));
     Ok(Line {
         values,
         mask,
@@ -2460,6 +2463,7 @@ pub fn line_through(
             .as_ref()
             .and_then(|c| array_dates(source, &dimension, c)),
         coordinates,
+        coordinates_with_gaps,
         dimension,
     })
 }
@@ -2637,7 +2641,8 @@ fn complete(values: &[Option<f64>]) -> Option<Vec<f64>> {
 }
 
 /// The values of an axis with gaps in it, as
-/// [`AxisValues::coordinates_with_gaps`] gives them (#2535), with the
+/// [`AxisValues::coordinates_with_gaps`] and [`Line::coordinates_with_gaps`]
+/// give them (#2535, #2559), with the
 /// attributes [`axis_values`] reads for an axis with every coordinate:
 /// `None` unless one value per index was read and at least one is present.
 /// The caller asks only when [`complete`] found one missing.
@@ -2658,6 +2663,7 @@ fn with_gaps(
         mask,
         units: array_units(source, dimension),
         calendar: array_calendar(source, dimension),
+        vertical: array_vertical(source, dimension),
         not_dated: array_not_dated(source, dimension),
         calendar_not_dated: array_calendar_not_dated(source, dimension),
         dates,

@@ -379,11 +379,38 @@ mod tests {
             panic!("the fixture is a regular lat/lon grid")
         };
         (t.ni, t.nj) = (20_000, 20_000);
-        // Agreeing with itself, so the cap is what refuses and not the check above.
+        // Disagreeing with itself past the cap, the section is damaged, which
+        // is found before the cap (#2556).
+        let err = r
+            .decode_message_raster_with(0, RasterOptions::new(1))
+            .expect_err("the count disagrees with 20000×20000");
+        assert!(matches!(err.kind(), FieldglassError::Parse(_)), "{err}");
+        assert_eq!(
+            err.rule().map(fieldglass_core::Rule::id),
+            Some("grib2.grid.point-count"),
+            "{err}"
+        );
+        // Agreeing with itself, so the cap is what refuses, as the reader's
+        // limit and not as damage.
         std::sync::Arc::make_mut(&mut r.messages[0].gds).num_data_points = 400_000_000;
         let err = r
             .decode_message_raster_with(0, RasterOptions::new(1))
             .expect_err("400 million points is past the cap");
-        assert!(err.to_string().contains("exceeds cap of"), "{}", err);
+        assert!(
+            matches!(err.kind(), FieldglassError::UnsupportedSection(_)),
+            "{err}"
+        );
+        assert_eq!(
+            err.rule().map(fieldglass_core::Rule::id),
+            Some("fieldglass.grib2.point-limit"),
+            "{err}"
+        );
+        assert!(
+            err.to_string().contains(
+                "the grid 20000×20000 has 400000000 points, more than the 67108864 this \
+                 reader decodes in one field. The file may be fine, or it may be damaged."
+            ),
+            "{err}"
+        );
     }
 }
