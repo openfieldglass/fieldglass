@@ -280,13 +280,20 @@ Each file is opened once; this is where its checks are.
 | `F: crates/fieldglass-grib1/tests/fixtures/ecmwf_lfpw_msg0.grib1` | 6 |
 | `F: crates/fieldglass-netcdf/tests/fixtures/cf_projected_mappings.nc` | 7 |
 | `F: crates/fieldglass-grib2/tests/fixtures/southern_lambert.grib2` | 7 |
+| `F: crates/fieldglass-netcdf/tests/fixtures/hdf5_szip2_h5repack.h5` | 9 |
 | `F: extension/src/test/fixtures/ersst_v5_187001_cdf1.nc`, `B: samples/0.6.0/calendars.nc` | 10 |
 | `F: crates/fieldglass/tests/fixtures/uv_members.grib1`, `crates/fieldglass-grib1/tests/fixtures/spectral_simple_t63.grib1` | 11 |
 | `F: crates/fieldglass-grib2/tests/fixtures/icon_d2_t_2m.grib2` | 12 |
-| `F: crates/fieldglass-netcdf/tests/fixtures/hdf5_scale_offset_listing.h5` | 14 |
-| `F: crates/fieldglass-zarr/tests/fixtures/zips/v3_nested.zarr.zip`, `stores/v3_nested`; any `.docx` | 16 |
-| `F: crates/fieldglass-netcdf/tests/fixtures/hdf5_float16.h5` | 17 |
-| `F: crates/fieldglass-geotiff/tests/fixtures/tiles_be_f16_deflate_pred3.tif`, `strips_le_f32.tif` | 17 |
+| `S: samples/gfs.grib2` | 13 |
+| `F: crates/fieldglass-grib2/tests/fixtures/bifourier_ellipse_ieee32.grib2` | 14 |
+| `F: crates/fieldglass-netcdf/tests/fixtures/hdf5_scale_offset_listing.h5` | 15 |
+| `B: samples/0.6.0/air_v2.zarr` | 16 |
+| `F: crates/fieldglass-zarr/tests/fixtures/zips/v3_nested.zarr.zip`, `stores/v3_nested`; any `.docx` | 18 |
+| `F: crates/fieldglass-netcdf/tests/fixtures/hdf5_float16.h5` | 19 |
+| `F: crates/fieldglass-geotiff/tests/fixtures/tiles_be_f16_deflate_pred3.tif` | 19 |
+| `F: crates/fieldglass-geotiff/tests/fixtures/strips_le_f32.tif` | 19, 22 |
+| `F: crates/fieldglass-grib2/tests/fixtures/healpix_n4_ring.grib2` | 20 |
+| `B: samples/0.6.0/air_v3.zarr` | 21 |
 | `B: samples/rtofs_ice.nc` | 16, 24 |
 | `F: crates/fieldglass-netcdf/tests/fixtures/hdf5_chunk_past_ceiling.h5` | 24 |
 | `F: crates/fieldglass-netcdf/tests/fixtures/h5py_string_attributes.h5`, `netcdf4_string_attributes.nc`, `h5py_many_empty_strings.h5` | 25 |
