@@ -7,6 +7,8 @@ What is tested is *when it fails*. Each kind of break is made alone in a copy
 of a small synthetic schema or `package.json`, beside additive changes that
 must pass, so a rule that stopped firing is a failing test here. The last
 class runs the script end to end over a scratch git repository with a tag.
+The wasm crate's exports are read from small Rust sources in the shape of
+the real crate's.
 """
 
 from __future__ import annotations
@@ -975,6 +977,683 @@ class ContributesAdditions(unittest.TestCase):
         self.assertEqual(chk.check_contributes(old, copy.deepcopy(old)), [])
 
 
+LIB = f"{chk.WASM_SRC}/lib.rs"
+
+# A small wasm crate in the shape of the real one: a class with methods, a
+# class renamed with `js_name`, free functions, an `extern` block, a test
+# module, a helper impl that is not exported, and a feature-gated module.
+BASE_LIB = r'''
+//! The crate.
+use wasm_bindgen::prelude::*;
+
+#[cfg(feature = "zarr")]
+mod zarr;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = Object, js_name = "keys")]
+    fn keys(value: &JsValue) -> Result<JsValue, JsValue>;
+}
+
+#[wasm_bindgen(typescript_custom_section)]
+const RENDERED: &str = r#"
+/** A painted raster. */
+export interface RenderedRaster {
+  rgba: Uint8Array;
+  width: number;
+  range: ColorRange;
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
+const OPTIONS: &str = r#"
+export interface AsyncOptions {
+  /** Aborts the call. */
+  signal?: AbortSignal | null;
+}
+"#;
+
+#[wasm_bindgen]
+#[derive(Debug)]
+pub struct Handle {
+    session: Option<u32>,
+}
+
+impl Handle {
+    pub fn helper(&self) -> u32 { 1 }
+}
+
+/// Opens bytes. A `{` in a comment and "}" in a string are not braces.
+#[wasm_bindgen]
+pub fn open(#[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue) -> Result<Handle, JsValue> {
+    let _ = "}";
+    todo!()
+}
+
+#[wasm_bindgen(js_name = combineOps, unchecked_return_type = "CombineOpInfo[]")]
+pub fn combine_ops() -> Result<JsValue, JsValue> { todo!() }
+
+#[wasm_bindgen]
+impl Handle {
+    pub fn count(&self) -> Result<u32, JsValue> { todo!() }
+
+    #[wasm_bindgen(unchecked_return_type = "MessageInfo")]
+    pub fn message(&self, index: u32) -> Result<JsValue, JsValue> { todo!() }
+
+    pub fn decode(
+        &self,
+        index: u32,
+        #[wasm_bindgen(unchecked_optional_param_type = "DecodeOptions | null")] options: JsValue,
+    ) -> Result<WasmField, JsValue> { todo!() }
+
+    #[wasm_bindgen(unchecked_return_type = "Isoline[]")]
+    pub fn contours(
+        &self,
+        field: &WasmField,
+        #[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: JsValue,
+        #[wasm_bindgen(unchecked_optional_param_type = "ContourOptions | null")] options: JsValue,
+    ) -> Result<JsValue, JsValue> { todo!() }
+
+    #[wasm_bindgen(js_name = render, unchecked_return_type = "RenderedRaster")]
+    pub fn render(
+        &self,
+        field: &WasmField,
+        #[wasm_bindgen(js_name = "flipY")] flip_y: bool,
+    ) -> Result<JsValue, JsValue> { todo!() }
+
+    #[wasm_bindgen(unchecked_return_type = "{ lut: Uint8Array; scale: \"linear\" | \"log10\"; range: ColorRange }")]
+    pub fn palette(&self, field: &WasmField) -> Result<JsValue, JsValue> { todo!() }
+
+    pub fn find(&self, name: &str, limit: Option<u32>) -> Result<Option<u32>, JsValue> { todo!() }
+
+    pub(crate) fn share(&self) -> Self { todo!() }
+
+    fn session(&self) -> u32 { 0 }
+}
+
+#[wasm_bindgen(js_name = FieldHandle)]
+pub struct WasmField {
+    values: Vec<f64>,
+}
+
+#[wasm_bindgen(js_class = FieldHandle)]
+impl WasmField {
+    #[wasm_bindgen(unchecked_return_type = "\"f32\" | \"f64\"")]
+    pub fn dtype(&self) -> Result<String, JsValue> { todo!() }
+
+    pub fn ni(&self) -> u32 { 0 }
+
+    #[wasm_bindgen(unchecked_return_type = "string | null")]
+    pub fn units(&self) -> Result<JsValue, JsValue> { todo!() }
+}
+
+#[cfg(test)]
+mod tests {
+    #[wasm_bindgen]
+    pub fn only_in_tests() {}
+}
+'''
+
+BASE_ZARR = r'''
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(typescript_custom_section)]
+const OBJECT_RANGES: &str = r#"
+export interface ObjectRanges {
+  size: number;
+  ranges: { offset: number; bytes: Uint8Array }[];
+}
+"#;
+
+#[wasm_bindgen(js_name = openStore)]
+pub fn open_store(
+    #[wasm_bindgen(unchecked_param_type = "Map<string, Uint8Array | ObjectRanges | null>")] objects: JsValue,
+    #[wasm_bindgen(js_name = "rootName")] root_name: Option<String>,
+) -> Result<Handle, JsValue> { todo!() }
+'''
+
+ZARR = f"{chk.WASM_SRC}/zarr.rs"
+
+
+def crate_sources(lib: str = BASE_LIB, zarr: str = BASE_ZARR) -> dict[str, str]:
+    return {LIB: lib, ZARR: zarr}
+
+
+def export_problems(old_lib: str = BASE_LIB, new_lib: str = BASE_LIB, old_zarr: str = BASE_ZARR,
+                    new_zarr: str = BASE_ZARR) -> list[str]:
+    return chk.check_exports(chk.Crate(crate_sources(old_lib, old_zarr)), chk.Crate(crate_sources(new_lib, new_zarr)))
+
+
+def edited(old: str, new: str, text: str = BASE_LIB) -> str:
+    """`text` with one span replaced, which must be there exactly once."""
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
+
+
+class ExportsAreRead(unittest.TestCase):
+    """What `Crate` reads off the source, as the `.d.ts` would declare it."""
+
+    def setUp(self):
+        self.crate = chk.Crate(crate_sources())
+
+    def signature(self, key: str) -> str:
+        e = self.crate.exports[key]
+        args = ", ".join(f"{p.name}{'?' if p.optional else ''}: {p.ts}" for p in e.params)
+        return f"({args}) -> {e.returns}"
+
+    def test_every_export_and_nothing_else(self):
+        self.assertEqual(
+            sorted(self.crate.exports),
+            [
+                "FieldHandle", "FieldHandle.dtype", "FieldHandle.ni", "FieldHandle.units", "Handle",
+                "Handle.contours", "Handle.count", "Handle.decode", "Handle.find", "Handle.message",
+                "Handle.palette", "Handle.render", "combineOps", "open", "openStore",
+            ],
+        )
+
+    def test_signatures(self):
+        cases = {
+            "open": "(bytes: Uint8Array) -> Handle",
+            "combineOps": "() -> CombineOpInfo[]",
+            "Handle.count": "() -> number",
+            "Handle.decode": "(index: number, options?: DecodeOptions | null) -> FieldHandle",
+            "Handle.contours": "(field: FieldHandle, levels: Float64Array, options?: ContourOptions | null) -> Isoline[]",
+            "Handle.render": "(field: FieldHandle, flipY: boolean) -> RenderedRaster",
+            "Handle.find": "(name: string, limit?: number | null) -> number | undefined",
+            "FieldHandle.dtype": '() -> "f32" | "f64"',
+            "openStore": "(objects: Map<string, Uint8Array | ObjectRanges | null>, rootName?: string | null) -> Handle",
+        }
+        for key, expected in cases.items():
+            with self.subTest(key=key):
+                self.assertEqual(self.signature(key), expected)
+
+    def test_a_feature_module_carries_its_cfg(self):
+        self.assertEqual(self.crate.exports["openStore"].cfg, {'feature="zarr"'})
+        self.assertEqual(self.crate.exports["open"].cfg, set())
+
+    def test_a_nested_module_carries_its_parents_cfg(self):
+        zarr = BASE_ZARR + "\nmod inner;\n"
+        inner = '#[wasm_bindgen(js_name = innerThing)]\npub fn inner_thing() -> () {}\n'
+        crate = chk.Crate({**crate_sources(zarr=zarr), f"{chk.WASM_SRC}/zarr/inner.rs": inner})
+        self.assertEqual(crate.exports["innerThing"].cfg, {'feature="zarr"'})
+        self.assertEqual(crate.exports["innerThing"].returns, "void")
+
+    def test_a_slice_argument_also_takes_a_plain_array(self):
+        # wasm-bindgen 0.2.130 `adapter2ts`: `| number[]` in argument position,
+        # `bigint[]` for 64-bit elements, none for `&mut` or a return.
+        lib = edited(
+            "pub fn count(&self) -> Result<u32, JsValue>",
+            "pub fn count(&self, a: &[f64], b: Vec<u8>, c: &mut [f32], d: &[u64], e: Option<Vec<f64>>) -> Vec<f64>",
+        )
+        self.assertEqual(
+            self.signature_of(lib, "Handle.count"),
+            "(a: Float64Array | number[], b: Uint8Array | number[], c: Float32Array, d: BigUint64Array | bigint[], "
+            "e?: Float64Array | number[] | null) -> Float64Array",
+        )
+
+    def signature_of(self, lib: str, key: str, bindgen: tuple[int, ...] = (0, 2, 130)) -> str:
+        self.crate = chk.Crate(crate_sources(lib), bindgen)
+        return self.signature(key)
+
+    def test_wasm_bindgen_0_2_129_writes_the_typed_array_alone(self):
+        lib = edited("pub fn count(&self) -> Result<u32, JsValue>", "pub fn count(&self, a: &[f64]) -> u32")
+        self.assertEqual(self.signature_of(lib, "Handle.count", (0, 2, 129)), "(a: Float64Array) -> number")
+        self.assertEqual(self.signature_of(lib, "Handle.count", (0, 2, 130)), "(a: Float64Array | number[]) -> number")
+
+    def test_the_wasm_bindgen_version_is_read_from_the_lockfile(self):
+        lock = '[[package]]\nname = "wasm-bindgen"\nversion = "0.2.129"\n\n[[package]]\nname = "x"\nversion = "1.0.0"\n'
+        self.assertEqual(chk.bindgen_version(lock, "Cargo.lock"), (0, 2, 129))
+        for bad in ("", lock + '\n[[package]]\nname = "wasm-bindgen"\nversion = "0.2.130"\n', "not = [toml"):
+            with self.subTest(bad=bad), self.assertRaises(chk.CheckError):
+                chk.bindgen_version(bad, "Cargo.lock")
+        real = (chk.REPO / chk.LOCKFILE).read_text(encoding="utf-8")
+        self.assertGreaterEqual(chk.bindgen_version(real, chk.LOCKFILE), (0, 2, 129))
+
+    def test_an_option_before_a_required_argument_is_not_optional(self):
+        lib = edited("limit: Option<u32>)", "limit: Option<u32>, depth: u32)")
+        crate = chk.Crate(crate_sources(lib))
+        limit = crate.exports["Handle.find"].params[1]
+        self.assertFalse(limit.optional)
+        self.assertEqual(limit.ts, "number | null | undefined")
+
+    def test_an_override_ends_the_optional_run(self):
+        # `typescript_signature`: an `unchecked_*_type` argument stops the `?`
+        # on every `Option` before it, even an optional one.
+        lib = edited(
+            "limit: Option<u32>)",
+            'limit: Option<u32>, #[wasm_bindgen(unchecked_optional_param_type = "X")] x: JsValue)',
+        )
+        params = chk.Crate(crate_sources(lib)).exports["Handle.find"].params
+        self.assertEqual([p.optional for p in params], [False, False, True])
+
+    def test_the_real_crate_is_read(self):
+        sources = {
+            str(p.relative_to(chk.REPO)): p.read_text(encoding="utf-8")
+            for p in sorted((chk.REPO / chk.WASM_SRC).rglob("*.rs"))
+        }
+        crate = chk.Crate(sources)
+        for key in ("open", "Handle.contours", "Handle.decode", "FieldHandle.values", "openStore", "glslSnippet"):
+            self.assertIn(key, crate.exports)
+        self.assertEqual([p.optional for p in crate.exports["openStore"].params], [False, True])
+        self.assertEqual(crate.exports["Handle.coordinateChunks"].cfg, {'feature="zarr"'})
+        self.assertNotIn("Handle.share", crate.exports)
+        self.assertEqual(sorted(chk.hand_written(sources)), sorted(chk.HAND_WRITTEN))
+        # Every written-out interface parses, so a new one this script cannot
+        # read fails now rather than once it is at a tag.
+        for name, body in chk.hand_written(sources).items():
+            chk.ts_parse(body, name)
+        # Every signature parses as TypeScript.
+        for export in crate.exports.values():
+            for text in [p.ts for p in export.params] + ([export.returns] if export.kind != "class" else []):
+                chk.ts_parse(text, export.where)
+
+
+class ExportBreaks(unittest.TestCase):
+    """#1914: each break of a function, class or method, made alone."""
+
+    def assertOnly(self, problems: list[str], expected: str) -> None:
+        self.assertEqual(problems, [expected])
+
+    def test_an_unchanged_crate_passes(self):
+        self.assertEqual(export_problems(), [])
+
+    def test_a_removed_method_fails(self):
+        lib = edited('#[wasm_bindgen(unchecked_return_type = "Isoline[]")]\n    pub fn contours', "fn contours")
+        problems = export_problems(new_lib=lib)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(
+            problems[0].startswith(f"method `Handle.contours` removed or renamed (the tag exports it from {LIB}:"),
+            problems,
+        )
+
+    def test_a_method_made_private_fails(self):
+        lib = edited("pub fn count(", "pub(crate) fn count(")
+        self.assertEqual(len(export_problems(new_lib=lib)), 1)
+        self.assertIn("method `Handle.count` removed", export_problems(new_lib=lib)[0])
+
+    def test_a_renamed_export_fails(self):
+        lib = edited("#[wasm_bindgen]\npub fn open(", "#[wasm_bindgen(js_name = openBytes)]\npub fn open(")
+        problems = export_problems(new_lib=lib)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("function `open` removed or renamed", problems[0])
+
+    def test_a_renamed_class_fails_with_its_methods(self):
+        lib = BASE_LIB.replace("FieldHandle", "Field")
+        problems = export_problems(new_lib=lib)
+        self.assertIn("class `FieldHandle` removed", problems[0])
+        self.assertTrue(any("method `FieldHandle.ni` removed" in p for p in problems), problems)
+
+    def test_a_new_required_argument_fails(self):
+        lib = edited(
+            "bytes: JsValue) -> Result<Handle",
+            "bytes: JsValue, strict: bool) -> Result<Handle",
+        )
+        self.assertOnly(export_problems(new_lib=lib), "function `open` argument 2 (`strict`): a new required argument")
+
+    def test_a_new_argument_before_an_optional_one_fails(self):
+        lib = edited("index: u32,\n        #[wasm_bindgen(unchecked_optional_param_type = \"DecodeOptions",
+                     "index: u32,\n        band: u32,\n        #[wasm_bindgen(unchecked_optional_param_type = \"DecodeOptions")
+        problems = export_problems(new_lib=lib)
+        self.assertIn("method `Handle.decode` argument 2 (`options`): optional argument made required", problems)
+
+    def test_an_optional_argument_made_required_fails(self):
+        lib = edited('unchecked_optional_param_type = "ContourOptions | null"', 'unchecked_param_type = "ContourOptions | null"')
+        self.assertOnly(
+            export_problems(new_lib=lib), "method `Handle.contours` argument 3 (`options`): optional argument made required"
+        )
+
+    def test_an_option_argument_followed_by_a_required_one_fails(self):
+        lib = edited("limit: Option<u32>)", "limit: Option<u32>, depth: u32)")
+        problems = export_problems(new_lib=lib)
+        self.assertIn("method `Handle.find` argument 2 (`limit`): optional argument made required", problems)
+        self.assertIn("method `Handle.find` argument 3 (`depth`): a new required argument", problems)
+
+    def test_a_removed_argument_fails(self):
+        lib = edited(
+            '        #[wasm_bindgen(unchecked_optional_param_type = "ContourOptions | null")] options: JsValue,\n', ""
+        )
+        self.assertOnly(export_problems(new_lib=lib), "method `Handle.contours` argument 3 (`options`) removed")
+
+    def test_a_narrowed_argument_type_fails(self):
+        lib = edited('"DecodeOptions | null"', '"DecodeOptions"')
+        self.assertOnly(
+            export_problems(new_lib=lib),
+            "method `Handle.decode` argument 2 (`options`): narrowed, no longer accepts `null` "
+            "(was `DecodeOptions | null`, now `DecodeOptions`)",
+        )
+
+    def test_an_argument_of_another_type_fails(self):
+        # The v0.6.2 to 0.7.0 change: `flipY: boolean` became an `Orientation`.
+        lib = edited('#[wasm_bindgen(js_name = "flipY")] flip_y: bool',
+                     '#[wasm_bindgen(unchecked_param_type = "Orientation | null | undefined")] orientation: JsValue')
+        self.assertOnly(
+            export_problems(new_lib=lib),
+            "method `Handle.render` argument 2 (`flipY`): narrowed, no longer accepts `boolean` "
+            "(was `boolean`, now `Orientation | null | undefined`)",
+        )
+
+    def test_a_rust_argument_type_narrowed_fails(self):
+        lib = edited("pub fn message(&self, index: u32)", "pub fn message(&self, index: &str)")
+        self.assertIn("narrowed, no longer accepts `number`", export_problems(new_lib=lib)[0])
+
+    def test_a_class_argument_of_another_class_fails(self):
+        lib = edited("pub fn palette(&self, field: &WasmField)", "pub fn palette(&self, field: &Handle)")
+        self.assertIn("no longer accepts `FieldHandle`", export_problems(new_lib=lib)[0])
+
+    def test_a_return_that_may_be_null_fails(self):
+        lib = edited('unchecked_return_type = "MessageInfo")', 'unchecked_return_type = "MessageInfo | null")')
+        self.assertOnly(
+            export_problems(new_lib=lib),
+            "method `Handle.message` return: may now be empty, gained `null` (was `MessageInfo`, now `MessageInfo | null`)",
+        )
+
+    def test_a_rust_return_made_an_option_fails(self):
+        lib = edited("pub fn count(&self) -> Result<u32, JsValue>", "pub fn count(&self) -> Result<Option<u32>, JsValue>")
+        self.assertOnly(
+            export_problems(new_lib=lib),
+            "method `Handle.count` return: may now be empty, gained `undefined` (was `number`, now `number | undefined`)",
+        )
+
+    def test_a_return_made_void_or_any_fails(self):
+        for ret in ("()", "JsValue"):
+            with self.subTest(ret=ret):
+                lib = edited("pub fn count(&self) -> Result<u32, JsValue>", f"pub fn count(&self) -> Result<{ret}, JsValue>")
+                problems = export_problems(new_lib=lib)
+                self.assertTrue(any("may now be empty" in p for p in problems), problems)
+
+    def test_a_return_of_another_type_beside_null_fails(self):
+        # `null` is not a kept member: `Probe | null` to `Foo | null` is another type.
+        old = edited('unchecked_return_type = "MessageInfo")', 'unchecked_return_type = "Probe | null")')
+        new = edited('unchecked_return_type = "MessageInfo")', 'unchecked_return_type = "Foo | null")')
+        self.assertEqual(
+            export_problems(old, new), ["method `Handle.message` return: changed type, was `Probe | null`, now `Foo | null`"]
+        )
+        lib = edited("-> Result<Option<u32>, JsValue>", "-> Result<Option<String>, JsValue>")
+        self.assertEqual(
+            export_problems(new_lib=lib),
+            ["method `Handle.find` return: changed type, was `number | undefined`, now `string | undefined`"],
+        )
+
+    def test_a_void_return_that_gives_a_value_passes(self):
+        # #2305 turned `attachGrid` from `void` to `GridAttachment`.
+        old = edited("pub fn count(&self) -> Result<u32, JsValue>", "pub fn count(&self) -> Result<(), JsValue>")
+        self.assertEqual(export_problems(old, BASE_LIB), [])
+        old = edited('unchecked_return_type = "MessageInfo")', 'unchecked_return_type = "Promise<void>")')
+        new = edited('unchecked_return_type = "MessageInfo")', 'unchecked_return_type = "Promise<MessageInfo>")')
+        self.assertEqual(export_problems(old, new), [])
+
+    def test_a_slice_argument_that_no_longer_takes_a_plain_array_fails(self):
+        old = edited('#[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: JsValue', "levels: &[f64]")
+        self.assertEqual(
+            export_problems(old, BASE_LIB),
+            ["method `Handle.contours` argument 2 (`levels`): narrowed, no longer accepts `number[]` "
+             "(was `Float64Array | number[]`, now `Float64Array`)"],
+        )
+
+    def test_a_return_of_another_type_fails(self):
+        lib = edited('unchecked_return_type = "Isoline[]"', 'unchecked_return_type = "LonLatIsoline[]"')
+        self.assertOnly(
+            export_problems(new_lib=lib),
+            "method `Handle.contours` return[]: changed type, was `Isoline`, now `LonLatIsoline`",
+        )
+
+    def test_a_field_of_a_returned_object_removed_or_made_optional_fails(self):
+        removed = edited('{ lut: Uint8Array; scale:', '{ scale:')
+        self.assertOnly(export_problems(new_lib=removed), "method `Handle.palette` return.lut: field removed")
+        optional = edited('{ lut: Uint8Array;', '{ lut?: Uint8Array;')
+        self.assertOnly(
+            export_problems(new_lib=optional), "method `Handle.palette` return.lut: no longer required on an output type"
+        )
+
+    def test_a_promise_that_may_resolve_to_null_fails(self):
+        old = edited('unchecked_return_type = "MessageInfo")', 'unchecked_return_type = "Promise<MessageInfo>")')
+        new = edited('unchecked_return_type = "MessageInfo")', 'unchecked_return_type = "Promise<MessageInfo | null>")')
+        self.assertOnly(
+            export_problems(old, new),
+            "method `Handle.message` return<0>: may now be empty, gained `null` (was `MessageInfo`, now `MessageInfo | null`)",
+        )
+
+    def test_an_export_moved_behind_a_feature_fails(self):
+        lib = edited("#[wasm_bindgen]\npub fn open(", '#[cfg(feature = "full")]\n#[wasm_bindgen]\npub fn open(')
+        self.assertOnly(export_problems(new_lib=lib), 'function `open` is now behind cfg(feature="full"), which it was not')
+
+    def test_a_function_that_became_a_class_fails(self):
+        old = BASE_LIB + "\n#[wasm_bindgen(js_name = Field)]\npub fn field() {}\n"
+        new = BASE_LIB + "\n#[wasm_bindgen(js_name = Field)]\npub struct Other {}\n"
+        self.assertEqual(export_problems(old, new), ["function `Field` is now a class"])
+
+    def test_a_generic_that_lost_an_argument_fails(self):
+        old = edited("index: u32)", '#[wasm_bindgen(unchecked_param_type = "Record<string, number>")] index: JsValue)')
+        new = edited("index: u32)", '#[wasm_bindgen(unchecked_param_type = "Record<string>")] index: JsValue)')
+        self.assertEqual(
+            export_problems(old, new),
+            ["method `Handle.message` argument 1 (`index`): `Record<string, number>` is now `Record<string>`"],
+        )
+
+    def test_a_method_made_static_fails(self):
+        lib = edited("pub fn count(&self)", "pub fn count()")
+        self.assertOnly(export_problems(new_lib=lib), "method `Handle.count` is now static")
+
+    def test_an_export_out_of_a_feature_module_passes(self):
+        # `openStore` moved from the `zarr` build to every build.
+        lib = BASE_LIB + BASE_ZARR.split("use wasm_bindgen::prelude::*;")[1]
+        self.assertEqual(export_problems(new_lib=lib.replace('#[cfg(feature = "zarr")]\nmod zarr;', ""), new_zarr=""), [])
+
+
+class ExportAdditions(unittest.TestCase):
+    def test_additions_and_widenings_pass(self):
+        lib = BASE_LIB
+        for old, new in (
+            # A new function and a new method.
+            ("#[wasm_bindgen]\nimpl Handle {", "#[wasm_bindgen]\npub fn rules() -> u32 { 0 }\n\n#[wasm_bindgen]\nimpl Handle {\n    pub fn close(&self) {}"),
+            # A new optional trailing argument, in both forms.
+            ('"ContourOptions | null")] options: JsValue,\n',
+             '"ContourOptions | null")] options: JsValue,\n        #[wasm_bindgen(unchecked_optional_param_type = "AsyncOptions | null")] more: JsValue,\n'),
+            ("bytes: JsValue) -> Result<Handle", "bytes: JsValue, label: Option<String>) -> Result<Handle"),
+            # Wider arguments, an argument made optional, a renamed argument.
+            ('"Float64Array")] levels', '"Float64Array | number[]")] levels'),
+            ("pub fn message(&self, index: u32)", "pub fn message(&self, index: JsValue)"),
+            ("limit: Option<u32>", "max: Option<u32>"),
+            # A return that can no longer be empty, and a new variant.
+            ('unchecked_return_type = "string | null"', 'unchecked_return_type = "string"'),
+            (r'"\"f32\" | \"f64\""', r'"\"f32\" | \"f64\" | \"f16\""'),
+            # A new field on a returned object, and a Rust rename under the same js_name.
+            ("range: ColorRange }", "range: ColorRange; t0: number }"),
+            ("pub fn combine_ops()", "pub fn list_ops()"),
+        ):
+            lib = edited(old, new, lib)
+        self.assertEqual(export_problems(new_lib=lib), [])
+
+    def test_a_string_literal_union_widened_to_string_passes(self):
+        lib = edited(r'"\"f32\" | \"f64\""', '"string"')
+        self.assertEqual(export_problems(new_lib=lib), [])
+
+    def test_an_argument_of_string_literals_widened_to_string_passes(self):
+        old = edited("index: u32)", '#[wasm_bindgen(unchecked_param_type = "\\"a\\" | \\"b\\"")] index: JsValue)')
+        new = edited("index: u32)", '#[wasm_bindgen(unchecked_param_type = "string")] index: JsValue)')
+        self.assertEqual(export_problems(old, new), [])
+        self.assertEqual(
+            export_problems(new, old),
+            ['method `Handle.message` argument 1 (`index`): narrowed, no longer accepts `string` (was `string`, now `"a" | "b"`)'],
+        )
+
+    def test_comments_and_docs_are_not_api(self):
+        lib = BASE_LIB.replace("/// Opens bytes.", "/// Opens the bytes; `fn gone()` here is prose.\n// pub fn x() {}")
+        self.assertEqual(export_problems(new_lib=lib), [])
+
+
+class ExportRules(unittest.TestCase):
+    """What the reader refuses rather than guess at."""
+
+    def assertRefused(self, lib: str, needle: str) -> None:
+        with self.assertRaises(chk.CheckError) as e:
+            chk.Crate(crate_sources(lib))
+        self.assertIn(needle, str(e.exception))
+
+    def test_a_key_with_no_rule_is_an_error(self):
+        for key in ("constructor", "getter", "skip", "skip_typescript"):
+            with self.subTest(key=key):
+                self.assertRefused(edited("    pub fn count(", f"    #[wasm_bindgen({key})]\n    pub fn count("), key)
+        self.assertRefused(edited("#[wasm_bindgen(js_name = FieldHandle)]", "#[wasm_bindgen(js_name = FieldHandle, inspectable)]"), "inspectable")
+
+    def test_a_rust_type_with_no_rule_is_an_error(self):
+        self.assertRefused(edited("index: u32)", "index: HashMap<u32, u32>)"), "HashMap")
+
+    def test_a_pub_field_on_an_exported_struct_is_an_error(self):
+        self.assertRefused(edited("    values: Vec<f64>,", "    pub values: Vec<f64>,"), "`pub` field")
+
+    def test_an_async_export_is_an_error(self):
+        self.assertRefused(edited("pub fn count(&self)", "pub async fn count(&self)"), "async fn")
+
+    def test_an_exported_enum_is_an_error(self):
+        self.assertRefused(BASE_LIB + "\n#[wasm_bindgen]\npub enum Mode { A, B }\n", "`enum`")
+
+    def test_a_private_free_function_is_an_error(self):
+        self.assertRefused(edited("#[wasm_bindgen]\npub fn open(", "#[wasm_bindgen]\nfn open("), "only a `pub` function")
+
+    def test_a_cfg_attr_bindgen_is_an_error(self):
+        self.assertRefused(edited("    pub fn count(", '    #[cfg_attr(feature = "x", wasm_bindgen(js_name = n))]\n    pub fn count('), "cfg_attr")
+
+    def test_a_module_with_no_file_is_an_error(self):
+        with self.assertRaises(chk.CheckError):
+            chk.Crate({LIB: BASE_LIB})
+
+    def test_unbalanced_source_is_an_error(self):
+        self.assertRefused(BASE_LIB + "\nfn broken() {", "unclosed")
+
+    def test_a_duplicate_export_is_an_error(self):
+        self.assertRefused(edited("pub fn combine_ops()", "pub fn combine_ops2()", BASE_LIB) + "\n#[wasm_bindgen(js_name = combineOps)]\npub fn more() {}\n", "exported twice")
+
+
+class TypeScriptTypes(unittest.TestCase):
+    def test_types_parse_and_print(self):
+        for text in (
+            "Map<string, Uint8Array | ObjectRanges | null> | Record<string, Uint8Array | ObjectRanges | null>",
+            "Promise<{ values: Float32Array; bounds: [number, number, number, number] }>",
+            '"f32" | "f64"',
+            "{ offset: number; bytes?: Uint8Array }[]",
+            "(string | null)[]",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(chk.show(chk.ts_parse(text, "t")), text)
+
+    def test_array_generic_is_an_array(self):
+        self.assertEqual(chk.show(chk.ts_parse("Array<number>", "t")), "number[]")
+
+    def test_unreadable_types_are_errors(self):
+        for text in ("(a: number) => void", "keyof X", "string[] | number[]", "{ readonly a: number }", "Map<string"):
+            with self.subTest(text=text), self.assertRaises(chk.CheckError):
+                chk.ts_parse(text, "t")
+
+
+def hand_written_problems(old_lib: str = BASE_LIB, new_lib: str = BASE_LIB, old_zarr: str = BASE_ZARR,
+                          new_zarr: str = BASE_ZARR) -> list[str]:
+    old = chk.hand_written(crate_sources(old_lib, old_zarr))
+    new = chk.hand_written(crate_sources(new_lib, new_zarr))
+    params, returns = chk.wasm_types(list(crate_sources(old_lib, old_zarr).values()) + list(crate_sources(new_lib, new_zarr).values()))
+    return chk.check_hand_written_fields(old, new, params | {"AsyncOptions"}, returns)
+
+
+class HandWrittenInterfaces(unittest.TestCase):
+    """The interfaces the crate writes out, field by field (#1914)."""
+
+    def test_they_are_read_with_a_direction(self):
+        self.assertEqual(sorted(chk.hand_written(crate_sources())), ["AsyncOptions", "ObjectRanges", "RenderedRaster"])
+        self.assertEqual(hand_written_problems(), [])
+
+    def test_a_removed_or_renamed_interface_fails(self):
+        lib = edited("export interface RenderedRaster {", "export interface Raster {")
+        self.assertEqual(hand_written_problems(new_lib=lib), ["hand-written `RenderedRaster` removed or renamed"])
+
+    def test_a_removed_field_fails(self):
+        lib = edited("  rgba: Uint8Array;\n", "")
+        self.assertEqual(hand_written_problems(new_lib=lib), ["RenderedRaster.rgba: field removed"])
+
+    def test_an_output_field_made_optional_or_nullable_fails(self):
+        self.assertEqual(
+            hand_written_problems(new_lib=edited("  width: number;", "  width?: number;")),
+            ["RenderedRaster.width: no longer required on an output type"],
+        )
+        self.assertEqual(
+            hand_written_problems(new_lib=edited("  width: number;", "  width: number | null;")),
+            ["RenderedRaster.width: may now be empty, gained `null` (was `number`, now `number | null`)"],
+        )
+
+    def test_an_input_field_made_required_or_narrowed_fails(self):
+        self.assertEqual(
+            hand_written_problems(new_lib=edited("signal?: AbortSignal | null;", "signal: AbortSignal | null;")),
+            ["AsyncOptions.signal: now required on an input type"],
+        )
+        self.assertEqual(
+            hand_written_problems(new_lib=edited("signal?: AbortSignal | null;", "signal?: AbortSignal;")),
+            ["AsyncOptions.signal: narrowed, no longer accepts `null` (was `AbortSignal | null`, now `AbortSignal`)"],
+        )
+
+    def test_a_new_required_field_on_an_input_interface_fails(self):
+        zarr = edited("  size: number;\n", "  size: number;\n  etag: string;\n", BASE_ZARR)
+        self.assertEqual(hand_written_problems(new_zarr=zarr), ["ObjectRanges.etag: a new required field on an input type"])
+
+    def test_a_nested_field_removed_fails(self):
+        zarr = edited("{ offset: number; bytes: Uint8Array }", "{ bytes: Uint8Array }", BASE_ZARR)
+        self.assertEqual(hand_written_problems(new_zarr=zarr), ["ObjectRanges.ranges[].offset: field removed"])
+
+    def test_additions_pass(self):
+        lib = edited("  range: ColorRange;\n", "  range: ColorRange;\n  height: number;\n")
+        lib = edited("signal?: AbortSignal | null;", "signal?: AbortSignal | null;\n  priority?: number;", lib)
+        lib += '\n#[wasm_bindgen(typescript_custom_section)]\nconst MORE: &str = "export interface Extra { a: number }";\n'
+        self.assertEqual(hand_written_problems(new_lib=lib), [])
+
+    def test_a_generated_section_is_not_hand_written(self):
+        lib = BASE_LIB + '\n#[wasm_bindgen(typescript_custom_section)]\nconst API: &str = include_str!("api.generated.d.ts");\n'
+        self.assertEqual(sorted(chk.hand_written(crate_sources(lib))), ["AsyncOptions", "ObjectRanges", "RenderedRaster"])
+
+    def test_a_section_of_another_form_is_an_error(self):
+        lib = BASE_LIB + '\n#[wasm_bindgen(typescript_custom_section)]\nconst API: &str = concat!("export interface X {}");\n'
+        with self.assertRaises(chk.CheckError):
+            chk.hand_written(crate_sources(lib))
+
+
+RENAMES_SOURCE = '''
+RENAMES: dict[str, str] = {
+    # A comment.
+    "Error": "ApiError",
+}
+'''
+
+
+class Renames(unittest.TestCase):
+    def test_renames_are_read(self):
+        self.assertEqual(chk.parse_renames(RENAMES_SOURCE, "gen"), {"Error": "ApiError"})
+        self.assertEqual(chk.parse_renames('RENAMES = {"A": "B"}\n', "gen"), {"A": "B"})
+        real = (chk.REPO / chk.GENERATOR).read_text(encoding="utf-8")
+        self.assertIn("Error", chk.parse_renames(real, chk.GENERATOR))
+
+    def test_a_renames_table_this_script_cannot_read_is_an_error(self):
+        for text in ("X = 1\n", "RENAMES = dict(a='b')\n", "RENAMES = {'a': 1}\n", "def (:\n"):
+            with self.subTest(text=text), self.assertRaises(chk.CheckError):
+                chk.parse_renames(text, "gen")
+
+    def test_a_removed_or_changed_rename_fails(self):
+        old = {"Error": "ApiError"}
+        self.assertEqual(
+            chk.check_renames(old, {}, ["Error"]),
+            ["RENAMES['Error'] removed: the TypeScript name `ApiError` becomes `Error`"],
+        )
+        self.assertEqual(
+            chk.check_renames(old, {"Error": "FieldglassError"}, ["Error"]),
+            ["RENAMES['Error']: the TypeScript name `ApiError` is now `FieldglassError`"],
+        )
+
+    def test_a_new_rename_of_a_type_the_tag_declared_fails(self):
+        self.assertEqual(
+            chk.check_renames({}, {"Stats": "FieldStats"}, ["Stats"]),
+            ["RENAMES['Stats'] added: the TypeScript name `Stats` the tag declared becomes `FieldStats`"],
+        )
+
+    def test_a_new_rename_of_a_new_type_passes(self):
+        self.assertEqual(chk.check_renames({"Error": "ApiError"}, {"Error": "ApiError", "Fresh": "Newer"}, ["Error"]), [])
+
+
 def git(root: Path, *args: str) -> None:
     env = {
         **os.environ,
@@ -990,6 +1669,28 @@ def git(root: Path, *args: str) -> None:
     for key in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):
         env.pop(key, None)
     subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, env=env)
+
+
+# The tag's exports in the end-to-end repository.
+E2E_EXPORTS = r'''
+#[wasm_bindgen]
+pub struct Handle {
+    session: u32,
+}
+
+#[wasm_bindgen]
+pub fn open(#[wasm_bindgen(unchecked_param_type = "Uint8Array")] bytes: JsValue) -> Result<Handle, JsValue> {
+    todo!()
+}
+
+#[wasm_bindgen]
+impl Handle {
+    #[wasm_bindgen(unchecked_return_type = "number[]")]
+    pub fn contours(&self, levels: &[f64]) -> Result<JsValue, JsValue> {
+        todo!()
+    }
+}
+'''
 
 
 class EndToEnd(unittest.TestCase):
@@ -1009,12 +1710,15 @@ class EndToEnd(unittest.TestCase):
 
     def write(self, schema: dict, package: dict, sent: list[str], release: str = "patch", version: str = "0.6.1",
               wasm: str = 'unchecked_param_type = "Opts"',
-              interfaces: str = "export interface RenderedRaster {} export interface ObjectRanges {} export interface AsyncOptions {}") -> None:
+              interfaces: str = "export interface RenderedRaster {} export interface ObjectRanges {} export interface AsyncOptions {}",
+              exports: str = E2E_EXPORTS, renames: str = RENAMES_SOURCE, bindgen: str = "0.2.130") -> None:
         for rel, text in (
             (chk.RELEASE_TYPE, f"# the next release\n{release}\n"),
             (chk.WORKSPACE_MANIFEST, f'[workspace.package]\nversion = "{version}"\n'),
             ("crates/fieldglass-core/Cargo.toml", "[package]\nversion.workspace = true\n"),
-            (f"{chk.WASM_SRC}/lib.rs", f"// {wasm}\nconst A: &str = \"{interfaces}\";\n"),
+            (f"{chk.WASM_SRC}/lib.rs", f"// {wasm}\nconst A: &str = \"{interfaces}\";\n{exports}"),
+            (chk.GENERATOR, renames),
+            (chk.LOCKFILE, f'[[package]]\nname = "wasm-bindgen"\nversion = "{bindgen}"\n'),
             (chk.SCHEMA, json.dumps(schema, indent=2)),
             (chk.PACKAGE, json.dumps(package, indent=2)),
             (chk.API_RULES, "const SENT: &[&str] = &[" + "".join(f'"{n}",' for n in sent) + "];\n"),
@@ -1109,6 +1813,73 @@ class EndToEnd(unittest.TestCase):
         problems, _ = chk.run(self.root, "v1.1.0")
         self.assertEqual(problems, [f"{chk.SCHEMA}: Window.stride: newly required on an input type"])
         self.assertEqual(chk.main(["--baseline", "v1.1.0", "--root", str(self.root)]), 1)
+
+    def test_a_removed_method_fails_the_run_naming_it(self):
+        start = E2E_EXPORTS.index("    #[wasm_bindgen(unchecked_return_type")
+        self.write(base_schema(), base_package(), SENT, exports=E2E_EXPORTS[:start] + "}\n")
+        problems, _ = chk.run(self.root, "v1.0.0")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith(f"{chk.WASM_SRC}: method `Handle.contours` removed or renamed"), problems)
+        self.assertEqual(self.main(), 1)
+
+    def test_a_renamed_export_fails_the_run(self):
+        self.write(base_schema(), base_package(), SENT,
+                   exports=E2E_EXPORTS.replace("#[wasm_bindgen]\npub fn open", "#[wasm_bindgen(js_name = load)]\npub fn open"))
+        problems, _ = chk.run(self.root, "v1.0.0")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("function `open` removed or renamed", problems[0])
+        self.assertEqual(self.main(), 1)
+
+    def test_a_new_required_argument_fails_in_a_patch_and_warns_in_a_minor(self):
+        exports = E2E_EXPORTS.replace("bytes: JsValue)", "bytes: JsValue, strict: bool)")
+        self.write(base_schema(), base_package(), SENT, exports=exports)
+        problems, _ = chk.run(self.root, "v1.0.0")
+        self.assertEqual(problems, [f"{chk.WASM_SRC}: function `open` argument 2 (`strict`): a new required argument"])
+        self.assertEqual(self.main(), 1)
+        self.write(base_schema(), base_package(), SENT, exports=exports, release="minor")
+        self.assertEqual(self.main(), 0)
+
+    def test_a_new_export_and_a_new_optional_argument_pass(self):
+        exports = E2E_EXPORTS.replace("bytes: JsValue)", "bytes: JsValue, label: Option<String>)")
+        exports += "\n#[wasm_bindgen]\npub fn rules() -> u32 {\n    0\n}\n"
+        self.write(base_schema(), base_package(), SENT, exports=exports)
+        self.assertEqual(chk.run(self.root, "v1.0.0")[0], [])
+        self.assertEqual(self.main(), 0)
+
+    def test_each_side_reads_its_own_wasm_bindgen(self):
+        # The tag built with 0.2.129, so `levels: &[f64]` was `Float64Array`
+        # there; the same source under 0.2.130 widens and passes, and an
+        # override of `Float64Array` under 0.2.130 is what the tag declared.
+        exports = E2E_EXPORTS.replace("levels: &[f64]", '#[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: JsValue')
+        self.write(base_schema(), base_package(), SENT, bindgen="0.2.129")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "129")
+        git(self.root, "tag", "v1.1.0")
+        self.write(base_schema(), base_package(), SENT, exports=exports)
+        self.assertEqual(chk.run(self.root, "v1.1.0")[0], [])
+        self.assertEqual(chk.run(self.root, "v1.0.0")[0], [
+            f"{chk.WASM_SRC}: method `Handle.contours` argument 1 (`levels`): narrowed, no longer accepts `number[]` "
+            "(was `Float64Array | number[]`, now `Float64Array`)"
+        ])
+
+    def test_a_removed_rename_fails_the_run(self):
+        self.write(base_schema(), base_package(), SENT, renames="RENAMES: dict[str, str] = {}\n")
+        problems, _ = chk.run(self.root, "v1.0.0")
+        self.assertEqual(problems, [f"{chk.GENERATOR}: RENAMES['Error'] removed: the TypeScript name `ApiError` becomes `Error`"])
+        self.assertEqual(self.main(), 1)
+
+    def test_a_hand_written_field_removed_fails_the_run(self):
+        section = (
+            '\n#[wasm_bindgen(typescript_custom_section)]\n'
+            'const R: &str = "export interface RenderedRaster { rgba: Uint8Array; width: number }";\n'
+        )
+        self.write(base_schema(), base_package(), SENT, exports=E2E_EXPORTS + section)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "raster")
+        git(self.root, "tag", "v1.1.0")
+        self.write(base_schema(), base_package(), SENT, exports=E2E_EXPORTS + section.replace(" width: number", ""))
+        problems, _ = chk.run(self.root, "v1.1.0")
+        self.assertEqual(problems, [f"{chk.WASM_SRC}: RenderedRaster.width: field removed"])
 
     def test_a_hand_written_entry_the_crate_dropped_fails_the_run(self):
         self.write(base_schema(), base_package(), SENT, interfaces="export interface RenderedRaster {}")

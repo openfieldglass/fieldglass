@@ -15,6 +15,11 @@ and from `git show <baseline>:<file>`:
   narrowed.
 * **The extension's `contributes`** in `extension/package.json`. A patch
   renames or removes no setting key or command id.
+* **The functions, classes and methods of `@fieldglass/wasm`** (#1914), read
+  from the `#[wasm_bindgen]` source in `crates/fieldglass-wasm/src`, with no
+  build at the tag; the TypeScript names `RENAMES` in
+  `tools/gen_api_declarations.py` gives schema types; and the fields of the
+  interfaces the crate writes out in a `typescript_custom_section`.
 
 The baseline is the tag the *Public API* job measures against, printed by
 `python3 -I tools/semver_ci.py baseline`, and CI passes it in. There is no
@@ -80,12 +85,38 @@ keybinding names counts as a public command id too. A `contributes` key this
 script has no rule for fails on either side, so a new kind of contribution
 gets a rule before it ships. Additions pass.
 
+On the package's exports, each keyed by its JavaScript name (`js_name`, else
+the Rust name; a method as `Class.method`), what fails is: an export removed
+or renamed; one moved behind a `cfg` it was not behind (a feature build that
+no longer has it), or changed between a method and a static one; an argument
+removed, a new required argument, or an optional one made required; an
+argument's type narrowed, which is a member of its TypeScript union the new
+type does not accept (`T | null` to `T`, `boolean` to `Orientation`); and a
+return type that may become empty (a new `null`, `undefined`, `void`, `any`
+or `unknown` member, the #1871 rule) or is another type (no member that is a
+value kept; an old `void` or `undefined` return may become a value).
+A new export passes, as does a new optional argument after the last one, a
+new member of a return union (a variant), and a new optional field on an
+object type an argument takes. An argument's type is its
+`unchecked_param_type` or `unchecked_optional_param_type`, else the type
+wasm-bindgen writes for its Rust type; an `Option` argument is optional only
+when every argument after it is, as wasm-bindgen marks it. A
+`#[wasm_bindgen]` key, Rust type or item this script has no rule for is an
+error. An object type inside a signature, and each written-out interface, is
+compared field by field: a field removed fails; on input (an interface a
+parameter type names) a new required field or an optional one made required
+fails; on output (one a return type names) a required field made optional
+fails. `RENAMES` fails on a key removed or given another value, and on a new
+key for a definition the tag already declared, since each renames a type
+the package exported.
+
 Tested by `tools/test_check_release_api.py`.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import subprocess
@@ -907,6 +938,947 @@ def check_contributes(old_pkg: dict, new_pkg: dict) -> list[str]:
     return problems
 
 
+# ---------------------------------------------------------- wasm exports
+#
+# What `@fieldglass/wasm` exports, read off the wasm crate's source with no
+# build (owner decision on #1914, 2026-11-21): every `#[wasm_bindgen]`
+# function, class and method, with its arguments and return type as the
+# package's `.d.ts` spells them. wasm-bindgen 0.2.130's rules, from
+# wasm-bindgen-macro-support's parser.rs and wasm-bindgen-cli-support's
+# js/binding.rs: a free function must be `pub`; a method is exported only
+# when it is `pub` (`pub(crate)` is not); a `pub` field of an exported struct
+# is exported too; an `Option<T>` argument is optional only when every
+# argument after it is.
+
+# The `#[wasm_bindgen(...)]` keys this script reads, by where they sit. Any
+# other key on an export (`constructor`, `getter`, `skip`, `inspectable`, ...)
+# is an error rather than unchecked, as an unknown schema keyword is.
+EXPORT_KEYS = {
+    "fn": {"js_name", "unchecked_return_type"},
+    "method": {"js_name", "unchecked_return_type"},
+    "impl": {"js_class", "wasm_bindgen_futures"},
+    "struct": {"js_name"},
+    "param": {"js_name", "unchecked_param_type", "unchecked_optional_param_type"},
+    # A `const` that holds TypeScript text for the `.d.ts`.
+    "item": {"typescript_custom_section"},
+}
+
+# How wasm-bindgen writes a Rust type that has no `unchecked_*_type` in the
+# `.d.ts` (`adapter2ts`, wasm-bindgen-cli-support's js/binding.rs, read at
+# 0.2.129 and 0.2.130). A slice or `Vec` of numbers is its typed array. From
+# 0.2.130 an argument also takes a plain array of the element type
+# (`Float64Array | number[]`, `bigint[]` for 64-bit elements,
+# `plain_array_element_ty`), except a `&mut` slice, which is written back to;
+# 0.2.129 wrote the typed array alone. Each side is read with the wasm-bindgen
+# its `Cargo.lock` pins, as the package's build uses it. A type not listed, and
+# not an exported struct, is an error.
+RUST_NUMBERS = {"u8", "u16", "u32", "i8", "i16", "i32", "f32", "f64", "usize", "isize"}
+RUST_BIGINTS = {"u64", "i64", "u128", "i128"}
+RUST_SLICES = {
+    "u8": "Uint8Array", "i8": "Int8Array", "u16": "Uint16Array", "i16": "Int16Array",
+    "u32": "Uint32Array", "i32": "Int32Array", "f32": "Float32Array", "f64": "Float64Array",
+    "u64": "BigUint64Array", "i64": "BigInt64Array",
+}
+RUST_BIGINT_ELEMENTS = {"u64", "i64"}
+# The first wasm-bindgen that writes `| number[]` on a numeric slice argument.
+PLAIN_ARRAY_ARGUMENTS = (0, 2, 130)
+LOCKFILE = "Cargo.lock"
+
+
+def bindgen_version(lockfile: str, where: str) -> tuple[int, ...]:
+    """The wasm-bindgen version a `Cargo.lock` pins; one, or it is an error."""
+    try:
+        packages = tomllib.loads(lockfile).get("package", [])
+    except tomllib.TOMLDecodeError as err:
+        raise CheckError(f"{where}: not TOML: {err}") from err
+    found = sorted({p.get("version") for p in packages if p.get("name") == "wasm-bindgen"})
+    if len(found) != 1:
+        raise CheckError(f"{where}: expected one wasm-bindgen version, found {found}")
+    try:
+        return tuple(int(part) for part in found[0].split("."))
+    except ValueError as err:
+        raise CheckError(f"{where}: wasm-bindgen version {found[0]!r} is not numeric") from err
+RUST_JS_TYPES = {
+    "JsValue": "any", "String": "string", "str": "string", "char": "string", "bool": "boolean",
+    "Promise": "Promise<any>", "Object": "object", "Array": "any[]", "Function": "Function",
+    "JsString": "string", **{name: name for name in RUST_SLICES.values()},
+}
+
+# TypeScript members that mean a value may be absent, and ones that accept anything.
+TS_EMPTY = {"null", "undefined", "void"}
+TS_ANY = {"any", "unknown"}
+
+RUST_TOKEN = re.compile(
+    r"""
+    (?P<space>\s+)
+  | (?P<line>//[^\n]*)
+  | (?P<block>/\*)
+  | (?P<raw>b?r(?P<hashes>\#*)")
+  | (?P<str>b?"(?:[^"\\]|\\.)*")
+  | (?P<char>b?'(?:[^'\\\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.))')
+  | (?P<lifetime>'[A-Za-z_][A-Za-z0-9_]*)
+  | (?P<ident>r\#[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*)
+  | (?P<num>[0-9][0-9A-Za-z_.]*)
+  | (?P<punct>::|->|=>|[^\sA-Za-z0-9_])
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+
+# A token: (kind, text, line). `str` tokens carry the literal's text.
+Token = tuple[str, str, int]
+
+
+def rust_tokens(text: str, where: str) -> list[Token]:
+    """The source's tokens, comments dropped and string literals decoded."""
+    out: list[Token] = []
+    pos, line = 0, 1
+    while pos < len(text):
+        m = RUST_TOKEN.match(text, pos)
+        if not m:
+            raise CheckError(f"{where}:{line}: cannot read the Rust source here")
+        kind = m.lastgroup if m.lastgroup != "hashes" else "raw"
+        if m.group("raw") is not None:
+            kind = "raw"
+        end = m.end()
+        if kind == "block":
+            depth, end = 1, m.end()
+            while depth:
+                nxt = re.compile(r"/\*|\*/").search(text, end)
+                if not nxt:
+                    raise CheckError(f"{where}:{line}: an unterminated block comment")
+                depth += 1 if nxt.group() == "/*" else -1
+                end = nxt.end()
+        elif kind == "raw":
+            close = '"' + m.group("hashes")
+            stop = text.find(close, end)
+            if stop < 0:
+                raise CheckError(f"{where}:{line}: an unterminated raw string")
+            out.append(("str", text[end:stop], line))
+            end = stop + len(close)
+        elif kind == "str":
+            body = m.group()[m.group().index('"') + 1 : -1]
+            out.append(("str", rust_string(body), line))
+        elif kind not in ("space", "line"):
+            out.append((kind, m.group(), line))
+        line += text.count("\n", pos, end)
+        pos = end
+    return out
+
+
+OPEN = {"(": ")", "[": "]", "{": "}"}
+
+
+def group_end(tokens: list[Token], i: int, where: str) -> int:
+    """The index just past the bracket group that opens at `tokens[i]`."""
+    stack = []
+    for j in range(i, len(tokens)):
+        kind, text, _ = tokens[j]
+        if kind != "punct":
+            continue
+        if text in OPEN:
+            stack.append(OPEN[text])
+        elif text in OPEN.values():
+            if not stack or stack.pop() != text:
+                raise CheckError(f"{where}:{tokens[j][2]}: unbalanced `{text}`")
+            if not stack:
+                return j + 1
+    raise CheckError(f"{where}:{tokens[i][2]}: unclosed `{tokens[i][1]}`")
+
+
+def split_top(tokens: list[Token], sep: str, angles: bool = False) -> list[list[Token]]:
+    """`tokens` split at each `sep` outside brackets (and `<...>` when `angles`)."""
+    parts: list[list[Token]] = [[]]
+    depth = 0
+    for tok in tokens:
+        kind, text, _ = tok
+        if kind == "punct":
+            if text in OPEN or (angles and text == "<"):
+                depth += 1
+            elif text in OPEN.values() or (angles and text == ">"):
+                depth -= 1
+            elif text == sep and depth == 0:
+                parts.append([])
+                continue
+        parts[-1].append(tok)
+    return [p for p in parts if p]
+
+
+def type_text(tokens: list[Token]) -> str:
+    """A Rust type written back as one string, without spaces (`&mut` aside)."""
+    out = ""
+    for kind, text, _ in tokens:
+        if kind in ("ident", "lifetime") and out and (out[-1].isalnum() or out[-1] == "_"):
+            out += " "
+        out += json.dumps(text) if kind == "str" else text
+    return out
+
+
+class Attr:
+    """One outer attribute: its path, and its `(...)` tokens if any."""
+
+    def __init__(self, path: str, args: list[Token] | None, line: int) -> None:
+        self.path = path
+        self.args = args
+        self.line = line
+
+
+def read_attrs(tokens: list[Token], i: int, where: str) -> tuple[list[Attr], int]:
+    attrs = []
+    while i < len(tokens) and tokens[i][1] == "#":
+        if i + 1 < len(tokens) and tokens[i + 1][1] == "!":
+            i = group_end(tokens, i + 2, where)
+            continue
+        end = group_end(tokens, i + 1, where)
+        inner = tokens[i + 2 : end - 1]
+        path_end = 0
+        while path_end < len(inner) and (inner[path_end][0] == "ident" or inner[path_end][1] == "::"):
+            path_end += 1
+        path = "".join(t[1] for t in inner[:path_end])
+        rest = inner[path_end:]
+        args = rest[1:-1] if rest and rest[0][1] == "(" else None
+        attrs.append(Attr(path, args, tokens[i][2]))
+        i = end
+    return attrs, i
+
+
+def bindgen(attrs: list[Attr], position: str, where: str) -> dict[str, str] | None:
+    """The `#[wasm_bindgen(...)]` keys on an item, or None if it has none.
+
+    A key with no rule for `position` is an error, and so is a
+    `cfg_attr` that would add one, which this script cannot evaluate.
+    """
+    found: dict[str, str] | None = None
+    for attr in attrs:
+        if attr.path == "cfg_attr" and any(t[1] == "wasm_bindgen" for t in attr.args or []):
+            raise CheckError(f"{where}:{attr.line}: a `cfg_attr` with `wasm_bindgen` has no rule here")
+        if attr.path not in ("wasm_bindgen", "wasm_bindgen::prelude::wasm_bindgen"):
+            continue
+        found = found if found is not None else {}
+        for entry in split_top(attr.args or [], ","):
+            key = entry[0][1]
+            value = entry[2:] if len(entry) > 1 and entry[1][1] == "=" else []
+            if key not in EXPORT_KEYS[position]:
+                raise CheckError(
+                    f"{where}:{attr.line}: `#[wasm_bindgen({key})]` on {position_label(position)} has no rule in "
+                    "tools/check_release_api.py; add one"
+                )
+            found[key] = value[0][1] if len(value) == 1 else type_text(value)
+    return found
+
+
+def position_label(position: str) -> str:
+    return {"fn": "a function", "method": "a method", "impl": "an impl block", "struct": "a struct",
+            "param": "an argument", "item": "this item"}[position]
+
+
+def cfgs(attrs: list[Attr]) -> list[str]:
+    return [type_text(a.args or []) for a in attrs if a.path == "cfg"]
+
+
+class Param:
+    """One argument as the `.d.ts` declares it: optional or not, and its type."""
+
+    def __init__(self, name: str, optional: bool, ts: str) -> None:
+        self.name = name
+        self.optional = optional
+        self.ts = ts
+
+
+class Export:
+    """A function, class or method of the package, keyed by its JavaScript name."""
+
+    def __init__(self, kind: str, where: str, cfg: Iterable[str], params: list[Param] | None = None,
+                 returns: str = "", static: bool = False) -> None:
+        self.kind = kind
+        self.where = where
+        self.cfg = frozenset(cfg)
+        self.params = params or []
+        self.returns = returns
+        self.static = static
+
+
+class Crate:
+    """The wasm crate's exports, read from its `lib.rs` and the modules it declares."""
+
+    def __init__(self, sources: dict[str, str], bindgen: tuple[int, ...] = PLAIN_ARRAY_ARGUMENTS) -> None:
+        self.sources = sources
+        self.plain_arrays = bindgen >= PLAIN_ARRAY_ARGUMENTS
+        self.exports: dict[str, Export] = {}
+        # Rust struct name to JavaScript class name, for the types of arguments.
+        self.classes: dict[str, str] = {}
+        self.pending: list[tuple[str, str, list[Token], list[str], dict, bool]] = []
+        lib = f"{WASM_SRC}/lib.rs"
+        if lib not in sources:
+            raise CheckError(f"{lib} not found")
+        self.read_file(lib, [], set())
+        # Methods and signatures last, once every exported struct is known.
+        for args in self.pending:
+            self.read_signature(*args)
+
+    def read_file(self, path: str, cfg: list[str], seen: set[str]) -> None:
+        if path in seen:
+            raise CheckError(f"{path}: declared as a module twice")
+        seen.add(path)
+        tokens = rust_tokens(self.sources[path], path)
+        self.read_items(tokens, 0, len(tokens), path, cfg, seen)
+
+    def read_items(self, tokens: list[Token], i: int, end: int, path: str, cfg: list[str], seen: set[str],
+                   impl: tuple[str, list[str]] | None = None) -> None:
+        while i < end:
+            attrs, i = read_attrs(tokens, i, path)
+            if i >= end:
+                break
+            start = i
+            public = False
+            if tokens[i][1] == "pub":
+                i += 1
+                if i < end and tokens[i][1] == "(":
+                    i = group_end(tokens, i, path)
+                else:
+                    public = True
+            keywords = []
+            while i < end and (
+                tokens[i][1] in ("async", "unsafe", "extern", "default")
+                or (tokens[i][1] == "const" and i + 1 < end and tokens[i + 1][1] in ("fn", "unsafe", "async", "extern"))
+            ):
+                keywords.append(tokens[i][1])
+                i += 1
+                if keywords[-1] == "extern" and i < end and tokens[i][0] == "str":
+                    i += 1
+            kind = tokens[i][1] if i < end else ""
+            item_end = self.item_end(tokens, i, end, kind, path)
+            item_cfg = cfg + cfgs(attrs)
+            where = f"{path}:{tokens[start][2]}"
+            if any(c == "test" for c in cfgs(attrs)):
+                i = item_end
+                continue
+            if impl is not None:
+                if kind == "fn":
+                    keys = bindgen(attrs, "method", path) or {}
+                    if public:
+                        self.pending.append((where, impl[0] + ".", tokens[i:item_end], impl[1] + cfgs(attrs),
+                                             keys, "async" in keywords))
+                elif bindgen(attrs, "method", path) is not None:
+                    raise CheckError(f"{where}: a `#[wasm_bindgen]` impl item that is not a method has no rule here")
+                i = item_end
+                continue
+            position = {"fn": "fn", "impl": "impl", "struct": "struct"}.get(kind, "item")
+            if "extern" in keywords and kind == "{":
+                # An `extern "C"` block imports from JavaScript; nothing in it is exported.
+                i = item_end
+                continue
+            keys = bindgen(attrs, position, path)
+            if kind == "mod":
+                self.read_module(tokens, i, item_end, path, item_cfg, seen, attrs)
+            elif keys is None:
+                pass
+            elif kind == "fn":
+                if not public:
+                    raise CheckError(f"{where}: wasm-bindgen exports only a `pub` function")
+                self.pending.append((where, "", tokens[i:item_end], item_cfg, keys, "async" in keywords))
+            elif kind == "struct":
+                self.read_struct(tokens, i, item_end, where, item_cfg, keys)
+            elif kind == "impl":
+                self.read_impl(tokens, i, item_end, path, item_cfg, seen, keys)
+            elif "typescript_custom_section" not in keys:
+                raise CheckError(f"{where}: `#[wasm_bindgen]` on `{kind}` has no rule in tools/check_release_api.py")
+            i = item_end
+
+    def item_end(self, tokens: list[Token], i: int, end: int, kind: str, path: str) -> int:
+        """Past the item at `i`: its `;`, or its body's closing brace."""
+        semicolon_only = kind in ("const", "static", "use", "type", "let")
+        j = i
+        while j < end:
+            text = tokens[j][1]
+            if tokens[j][0] == "punct" and text in ("(", "["):
+                j = group_end(tokens, j, path)
+                continue
+            if tokens[j][0] == "punct" and text == "{":
+                j = group_end(tokens, j, path)
+                if not semicolon_only:
+                    return j
+                continue
+            if tokens[j][0] == "punct" and text == ";":
+                return j + 1
+            j += 1
+        if j > i:
+            raise CheckError(f"{path}:{tokens[i][2]}: an item with no end")
+        return end
+
+    def read_module(self, tokens: list[Token], i: int, item_end: int, path: str, cfg: list[str], seen: set[str],
+                    attrs: list[Attr]) -> None:
+        if any(a.path == "path" for a in attrs):
+            raise CheckError(f"{path}:{tokens[i][2]}: a `#[path]` module has no rule here")
+        name = tokens[i + 1][1]
+        if tokens[item_end - 1][1] == "}":
+            body = i + 2
+            self.read_items(tokens, body + 1, item_end - 1, path, cfg, seen)
+            return
+        here = path.rsplit("/", 1)[0]
+        if not path.endswith(("/lib.rs", "/mod.rs")):
+            here = path[: -len(".rs")]
+        for candidate in (f"{here}/{name}.rs", f"{here}/{name}/mod.rs"):
+            if candidate in self.sources:
+                self.read_file(candidate, cfg, seen)
+                return
+        raise CheckError(f"{path}:{tokens[i][2]}: module `{name}` has no source file")
+
+    def read_struct(self, tokens: list[Token], i: int, item_end: int, where: str, cfg: list[str],
+                    keys: dict[str, str]) -> None:
+        rust = tokens[i + 1][1]
+        js = keys.get("js_name", rust)
+        self.classes[rust] = js
+        self.add(js, Export("class", where, cfg))
+        body = next((j for j in range(i, item_end) if tokens[j][1] in ("{", "(")), None)
+        if body is not None:
+            for field in split_top(tokens[body + 1 : group_end(tokens, body, where) - 1], ",", angles=True):
+                attrs, k = read_attrs(field, 0, where)
+                if k < len(field) and field[k][1] == "pub" and not (k + 1 < len(field) and field[k + 1][1] == "("):
+                    raise CheckError(
+                        f"{where}: exported struct `{rust}` has a `pub` field, which wasm-bindgen exports as a "
+                        "property; tools/check_release_api.py has no rule for one"
+                    )
+
+    def read_impl(self, tokens: list[Token], i: int, item_end: int, path: str, cfg: list[str], seen: set[str],
+                  keys: dict[str, str]) -> None:
+        brace = next(j for j in range(i, item_end) if tokens[j][1] == "{")
+        head = [t for t in tokens[i + 1 : brace] if t[0] == "ident"]
+        if any(t[1] in ("for", "where") for t in head) or not head:
+            raise CheckError(f"{path}:{tokens[i][2]}: a `#[wasm_bindgen]` trait impl has no rule here")
+        rust = head[-1][1]
+        self.read_items(tokens, brace + 1, item_end - 1, path, cfg, seen, impl=(keys.get("js_class", rust), cfg))
+
+    def add(self, key: str, export: Export) -> None:
+        if key in self.exports:
+            raise CheckError(f"{export.where}: `{key}` is exported twice (also {self.exports[key].where})")
+        self.exports[key] = export
+
+    def read_signature(self, where: str, prefix: str, tokens: list[Token], cfg: list[str], keys: dict[str, str],
+                       is_async: bool) -> None:
+        if is_async:
+            raise CheckError(f"{where}: an exported `async fn` has no rule in tools/check_release_api.py")
+        name = tokens[1][1]
+        k = 2
+        if tokens[k][1] == "<":
+            raise CheckError(f"{where}: a generic export has no rule here")
+        args_end = group_end(tokens, k, where)
+        ret_tokens: list[Token] = []
+        j = args_end
+        if j < len(tokens) and tokens[j][1] == "->":
+            j += 1
+            while j < len(tokens) and tokens[j][1] not in ("{", ";", "where"):
+                ret_tokens.append(tokens[j])
+                j += 1
+        static = True
+        params: list[tuple[str, dict, str]] = []
+        for raw in split_top(tokens[k + 1 : args_end - 1], ",", angles=True):
+            attrs, p = read_attrs(raw, 0, where)
+            pattern = raw[p:]
+            colon = next((x for x, t in enumerate(pattern) if t[1] == ":"), None)
+            names = [t[1] for t in (pattern if colon is None else pattern[:colon]) if t[0] == "ident"]
+            if "self" in names:
+                if bindgen(attrs, "param", where):
+                    raise CheckError(f"{where}: an attribute on `self` has no rule here")
+                static = False
+                continue
+            if colon is None:
+                raise CheckError(f"{where}: an argument with no type")
+            arg_keys = bindgen(attrs, "param", where) or {}
+            rust_type = type_text(pattern[colon + 1 :])
+            params.append((arg_keys.get("js_name", names[-1] if names else "?"), arg_keys, rust_type))
+        out: list[Param] = []
+        omittable = True
+        for arg_name, arg_keys, rust_type in reversed(params):
+            if "unchecked_param_type" in arg_keys and "unchecked_optional_param_type" in arg_keys:
+                raise CheckError(f"{where}: `{arg_name}` has both param type attributes")
+            if "unchecked_optional_param_type" in arg_keys or "unchecked_param_type" in arg_keys:
+                # An override ends the run of omittable `Option` arguments
+                # (`typescript_signature`), even an optional one.
+                omittable = False
+                optional = "unchecked_optional_param_type" in arg_keys
+                ts = arg_keys["unchecked_optional_param_type" if optional else "unchecked_param_type"]
+                out.append(Param(arg_name, optional, ts))
+                continue
+            inner = re.fullmatch(r"Option<(.*)>", rust_type)
+            if inner:
+                ts = f"{self.rust_ts(inner.group(1), where, argument=True)} | null"
+                out.append(Param(arg_name, omittable, ts if omittable else f"{ts} | undefined"))
+                continue
+            omittable = False
+            out.append(Param(arg_name, False, self.rust_ts(rust_type, where, argument=True)))
+        out.reverse()
+        if "unchecked_return_type" in keys:
+            returns = keys["unchecked_return_type"]
+        else:
+            returns = self.rust_return(type_text(ret_tokens), where)
+        js = keys.get("js_name", name)
+        export = Export("function" if not prefix else "method", where, cfg, out, returns, static and bool(prefix))
+        if not prefix and not static:
+            raise CheckError(f"{where}: a free function with `self`")
+        self.add(f"{prefix}{js}", export)
+
+    def rust_return(self, rust: str, where: str) -> str:
+        if not rust or rust == "()":
+            return "void"
+        result = re.fullmatch(r"(?:std::result::|core::result::)?Result<(.*),[^,<>]*>", rust)
+        if result:
+            rust = result.group(1)
+            if rust == "()":
+                return "void"
+        option = re.fullmatch(r"Option<(.*)>", rust)
+        if option:
+            return f"{self.rust_ts(option.group(1), where)} | undefined"
+        return self.rust_ts(rust, where)
+
+    def rust_ts(self, rust: str, where: str, argument: bool = False) -> str:
+        """The TypeScript wasm-bindgen writes for a Rust argument or return type."""
+        mutable = re.match(r"^&(?:'[A-Za-z_]+ ?)?mut\b", rust) is not None
+        rust = re.sub(r"^&(?:'[A-Za-z_]+ ?)?(?:mut\b ?)?", "", rust)
+        bare = re.sub(r"^(?:::)?(?:js_sys|wasm_bindgen|std::string|alloc::string)::", "", rust)
+        if bare in RUST_NUMBERS:
+            return "number"
+        if bare in RUST_BIGINTS:
+            return "bigint"
+        if bare in RUST_JS_TYPES:
+            return RUST_JS_TYPES[bare]
+        if bare in self.classes:
+            return self.classes[bare]
+        seq = re.fullmatch(r"\[(\w+)\]|(?:std::vec::)?Vec<(\w+)>|Box<\[(\w+)\]>", bare)
+        if seq:
+            elem = next(g for g in seq.groups() if g)
+            if elem in RUST_SLICES:
+                if argument and not mutable and self.plain_arrays:
+                    plain = "bigint" if elem in RUST_BIGINT_ELEMENTS else "number"
+                    return f"{RUST_SLICES[elem]} | {plain}[]"
+                return RUST_SLICES[elem]
+            if elem in ("String", "JsValue") or elem in self.classes:
+                return f"{self.rust_ts(elem, where)}[]"
+        raise CheckError(
+            f"{where}: the Rust type `{rust}` has no TypeScript rule in tools/check_release_api.py; "
+            "give it an `unchecked_*_type` or add a rule"
+        )
+
+
+def hand_written(sources: dict[str, str]) -> dict[str, str]:
+    """The interfaces and types the crate writes out in `typescript_custom_section` text.
+
+    By name, with their body. Sections that `include_str!` a generated file
+    are left out: those are the schema's, compared as the schema.
+    """
+    out: dict[str, str] = {}
+    for path, text in sorted(sources.items()):
+        tokens = rust_tokens(text, path)
+        i = 0
+        while i < len(tokens):
+            attrs, j = read_attrs(tokens, i, path)
+            if j == i:
+                i += 1
+                continue
+            section = any(
+                a.path == "wasm_bindgen" and any(t[1] == "typescript_custom_section" for t in a.args or [])
+                for a in attrs
+            )
+            if section:
+                eq = next((k for k in range(j, len(tokens)) if tokens[k][1] in ("=", ";")), len(tokens) - 1)
+                value = tokens[eq + 1] if tokens[eq][1] == "=" and eq + 1 < len(tokens) else ("", "", 0)
+                if value[0] == "str":
+                    for name, body in ts_declarations(value[1], path).items():
+                        if name in out:
+                            raise CheckError(f"{path}: `{name}` is written out twice")
+                        out[name] = body
+                elif value[1] != "include_str":
+                    raise CheckError(
+                        f"{path}:{tokens[i][2]}: a `typescript_custom_section` that is neither a string literal "
+                        "nor `include_str!` has no rule here"
+                    )
+            i = j
+    return out
+
+
+TS_DECLARATION = re.compile(r"\bexport\s+(interface|type)\s+([A-Za-z_$][\w$]*)\s*(\{|=)")
+
+
+def ts_declarations(text: str, where: str) -> dict[str, str]:
+    """`export interface X {...}` as `{...}`, and `export type X = T;` as `T`."""
+    text = re.sub(r"/\*.*?\*/|//[^\n]*", " ", text, flags=re.DOTALL)
+    out = {}
+    pos = 0
+    while m := TS_DECLARATION.search(text, pos):
+        if m.group(1) == "interface":
+            depth, k = 0, m.end() - 1
+            for k in range(m.end() - 1, len(text)):
+                depth += {"{": 1, "}": -1}.get(text[k], 0)
+                if depth == 0:
+                    break
+            if depth:
+                raise CheckError(f"{where}: interface {m.group(2)} is not closed")
+            out[m.group(2)] = text[m.end() - 1 : k + 1]
+            pos = k + 1
+        else:
+            stop = text.find(";", m.end())
+            if stop < 0:
+                raise CheckError(f"{where}: type {m.group(2)} has no `;`")
+            out[m.group(2)] = text[m.end() : stop]
+            pos = stop + 1
+    return out
+
+
+# ------------------------------------------------------- TypeScript types
+
+TS_TOKEN = re.compile(r'\s*("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|-?[0-9][0-9.]*|[A-Za-z_$][\w$]*|=>|[^\sA-Za-z_$0-9])')
+
+
+class TsType:
+    """A parsed TypeScript type: one member of a union.
+
+    `kind` is `name` (with `args`), `literal`, `array` (one arg), `tuple`
+    (its elements in `args`) or `object` (its `fields`).
+    """
+
+    def __init__(self, kind: str, text: str, args: list[list[TsType]] | None = None,
+                 fields: dict[str, tuple[bool, list[TsType]]] | None = None) -> None:
+        self.kind = kind
+        self.text = text
+        self.args = args or []
+        self.fields = fields or {}
+
+    def key(self) -> tuple:
+        if self.kind == "tuple":
+            return ("tuple", len(self.args))
+        if self.kind in ("array", "object"):
+            return (self.kind,)
+        return (self.kind, self.text)
+
+    def show(self) -> str:
+        if self.kind == "name":
+            return self.text + (f"<{', '.join(show(a) for a in self.args)}>" if self.args else "")
+        if self.kind == "array":
+            inner = show(self.args[0])
+            return f"({inner})[]" if len(self.args[0]) > 1 else f"{inner}[]"
+        if self.kind == "tuple":
+            return "[" + ", ".join(show(a) for a in self.args) + "]"
+        if self.kind == "object":
+            return "{ " + "; ".join(f"{k}{'?' if o else ''}: {show(t)}" for k, (o, t) in self.fields.items()) + " }"
+        return self.text
+
+
+def show(union: list[TsType]) -> str:
+    return " | ".join(m.show() for m in union)
+
+
+class TsParser:
+    def __init__(self, text: str, where: str) -> None:
+        self.where = where
+        self.tokens = []
+        pos = 0
+        text = text.strip()
+        while pos < len(text):
+            m = TS_TOKEN.match(text, pos)
+            if not m:
+                raise CheckError(
+                    f"{where}: cannot read the TypeScript type {text!r}; rewrite the type in a form "
+                    "tools/check_release_api.py reads, or add a rule there"
+                )
+            self.tokens.append(m.group(1))
+            pos = m.end()
+            while pos < len(text) and text[pos].isspace():
+                pos += 1
+        self.i = 0
+        self.text = text
+
+    def peek(self) -> str:
+        return self.tokens[self.i] if self.i < len(self.tokens) else ""
+
+    def take(self, expected: str | None = None) -> str:
+        tok = self.peek()
+        if not tok or (expected is not None and tok != expected):
+            raise CheckError(
+                f"{self.where}: cannot read the TypeScript type {self.text!r} (at {tok!r}); rewrite the type "
+                "in a form tools/check_release_api.py reads, or add a rule there"
+            )
+        self.i += 1
+        return tok
+
+    def whole(self) -> list[TsType]:
+        out = self.union()
+        if self.peek():
+            self.take("")
+        return out
+
+    def union(self) -> list[TsType]:
+        if self.peek() == "|":
+            self.take()
+        members = self.postfix()
+        while self.peek() == "|":
+            self.take()
+            members += self.postfix()
+        seen: dict[tuple, TsType] = {}
+        for m in members:
+            seen.setdefault(m.key(), m)
+        if len(seen) != len(members):
+            # Two arrays, objects or tuples of one length in a union: the
+            # comparison pairs members by kind, so it has no rule for these.
+            raise CheckError(f"{self.where}: a union with two members of one kind has no rule here: {self.text!r}")
+        return members
+
+    def postfix(self) -> list[TsType]:
+        out = self.primary()
+        while self.peek() == "[" and self.i + 1 < len(self.tokens) and self.tokens[self.i + 1] == "]":
+            self.take()
+            self.take()
+            out = [TsType("array", "[]", [out])]
+        return out
+
+    def primary(self) -> list[TsType]:
+        tok = self.peek()
+        if tok == "(":
+            self.take()
+            inner = self.union()
+            self.take(")")
+            return inner
+        if tok == "{":
+            return [TsType("object", "{}", fields=self.fields())]
+        if tok == "[":
+            self.take()
+            elems = []
+            while self.peek() != "]":
+                elems.append(self.union())
+                if self.peek() == ",":
+                    self.take()
+            self.take("]")
+            return [TsType("tuple", "[]", elems)]
+        if tok[:1] in ('"', "'") or tok[:1].isdigit() or tok[:1] == "-":
+            self.take()
+            return [TsType("literal", tok.replace("'", '"'))]
+        if re.fullmatch(r"[A-Za-z_$][\w$]*", tok or "") and tok not in ("readonly", "typeof", "keyof"):
+            self.take()
+            name = tok
+            while self.peek() == ".":
+                self.take()
+                name += "." + self.take()
+            args = []
+            if self.peek() == "<":
+                self.take()
+                args.append(self.union())
+                while self.peek() == ",":
+                    self.take()
+                    args.append(self.union())
+                self.take(">")
+            if name == "Array" and len(args) == 1:
+                return [TsType("array", "[]", args)]
+            return [TsType("name", name, args)]
+        self.take("")
+        return []
+
+    def fields(self) -> dict[str, tuple[bool, list[TsType]]]:
+        self.take("{")
+        out: dict[str, tuple[bool, list[TsType]]] = {}
+        while self.peek() != "}":
+            name = self.take()
+            if not re.fullmatch(r"[A-Za-z_$][\w$]*", name) or name == "readonly":
+                raise CheckError(
+                    f"{self.where}: a member this script has no rule for in {self.text!r} ({name!r}); rewrite "
+                    "the type or add a rule to tools/check_release_api.py"
+                )
+            optional = self.peek() == "?"
+            if optional:
+                self.take()
+            self.take(":")
+            if name in out:
+                raise CheckError(f"{self.where}: `{name}` declared twice in {self.text!r}")
+            out[name] = (optional, self.union())
+            if self.peek() in (";", ","):
+                self.take()
+        self.take("}")
+        return out
+
+
+def ts_parse(text: str, where: str) -> list[TsType]:
+    return TsParser(text, where).whole()
+
+
+def compare_ts(old: list[TsType], new: list[TsType], direction: Direction, where: str) -> list[str]:
+    """Every way a TypeScript type broke a caller, under the npm rules.
+
+    Input (what a caller passes): each member the old type accepted is still
+    accepted, so nothing is narrowed. Output (what a caller is given): no
+    `null`, `undefined`, `void`, `any` or `unknown` member the old type lacked,
+    so it may not become empty, and at least one old member that is a value
+    kept, so it is not another type (an old `void` or `undefined` has none to
+    keep). A new member of an output type is a new variant, which
+    passes. Members kept on both sides are compared inside, the same way.
+    """
+    problems: list[str] = []
+    old_keys = {m.key(): m for m in old}
+    new_keys = {m.key(): m for m in new}
+    new_any = any(m.kind == "name" and m.text in TS_ANY for m in new)
+    if direction.input and not new_any:
+        for key, om in old_keys.items():
+            if key in new_keys:
+                continue
+            if om.kind == "literal" and om.text.startswith('"') and ("name", "string") in new_keys:
+                continue
+            problems.append(f"{where}: narrowed, no longer accepts `{om.show()}` (was `{show(old)}`, now `{show(new)}`)")
+    if direction.output:
+        for key, nm in new_keys.items():
+            if key not in old_keys and nm.kind == "name" and nm.text in TS_EMPTY | TS_ANY:
+                problems.append(f"{where}: may now be empty, gained `{nm.text}` (was `{show(old)}`, now `{show(new)}`)")
+        # Only a member that is a value counts as kept: `Probe | null` to
+        # `Foo | null` is another type. An old type with no such member
+        # (`void`, `undefined`) has nothing to keep, so giving a value back
+        # where it gave none passes.
+        values = {k: om for k, om in old_keys.items() if not (om.kind == "name" and om.text in TS_EMPTY)}
+        kept = [k for k in values if k in new_keys] + [
+            k for k, om in values.items()
+            if om.kind == "literal" and om.text.startswith('"') and ("name", "string") in new_keys
+        ]
+        if values and not kept and not any(m.kind == "name" and m.text in TS_ANY for m in old):
+            problems.append(f"{where}: changed type, was `{show(old)}`, now `{show(new)}`")
+    for key, om in old_keys.items():
+        nm = new_keys.get(key)
+        if nm is None:
+            continue
+        if om.kind == "object":
+            problems += compare_fields(om.fields, nm.fields, direction, where)
+        elif len(om.args) != len(nm.args):
+            problems.append(f"{where}: `{om.show()}` is now `{nm.show()}`")
+        else:
+            for n, (oa, na) in enumerate(zip(om.args, nm.args)):
+                label = "[]" if om.kind == "array" else f"<{n}>" if om.kind == "name" else f"[{n}]"
+                problems += compare_ts(oa, na, direction, f"{where}{label}")
+    return problems
+
+
+def compare_fields(old: dict[str, tuple[bool, list[TsType]]], new: dict[str, tuple[bool, list[TsType]]],
+                   direction: Direction, where: str) -> list[str]:
+    """An object type's or interface's fields, under the schema's property rules."""
+    problems = []
+    for name, (optional, ts) in old.items():
+        if name not in new:
+            problems.append(f"{where}.{name}: field removed")
+            continue
+        now_optional, now = new[name]
+        if direction.input and optional and not now_optional:
+            problems.append(f"{where}.{name}: now required on an input type")
+        if direction.output and not optional and now_optional:
+            problems.append(f"{where}.{name}: no longer required on an output type")
+        problems += compare_ts(ts, now, direction, f"{where}.{name}")
+    if direction.input:
+        for name, (optional, _) in new.items():
+            if name not in old and not optional:
+                problems.append(f"{where}.{name}: a new required field on an input type")
+    return problems
+
+
+def check_exports(old: Crate, new: Crate) -> list[str]:
+    """Every export of the tag's crate that the working tree's removed or broke.
+
+    Removed or renamed (a JavaScript name the tag had and the working tree
+    does not), moved behind a `cfg` it was not behind, turned from a method
+    into a static one or back; an argument removed, a new required argument,
+    an optional argument made required, an argument's type narrowed; a return
+    type that may now be empty or is another type. A new export, and a new
+    optional argument after the last one, pass.
+    """
+    problems = []
+    takes = Direction(True, False)
+    gives = Direction(False, True)
+    for key, was in sorted(old.exports.items()):
+        now = new.exports.get(key)
+        label = f"{was.kind} `{key}`"
+        if now is None:
+            problems.append(f"{label} removed or renamed (the tag exports it from {was.where})")
+            continue
+        if now.kind != was.kind:
+            problems.append(f"{label} is now a {now.kind}")
+            continue
+        added = sorted(now.cfg - was.cfg)
+        if added:
+            problems.append(f"{label} is now behind cfg({', '.join(added)}), which it was not")
+        if now.static != was.static:
+            problems.append(f"{label} is now {'static' if now.static else 'an instance method'}")
+        if was.kind == "class":
+            continue
+        for n, arg in enumerate(was.params):
+            where = f"{label} argument {n + 1} (`{arg.name}`)"
+            if n >= len(now.params):
+                problems.append(f"{where} removed")
+                continue
+            after = now.params[n]
+            if arg.optional and not after.optional:
+                problems.append(f"{where}: optional argument made required")
+            problems += compare_ts(ts_parse(arg.ts, f"{was.where} {where}"), ts_parse(after.ts, f"{now.where} {where}"),
+                                   takes, where)
+        for n, arg in enumerate(now.params[len(was.params):], start=len(was.params)):
+            if not arg.optional:
+                problems.append(f"{label} argument {n + 1} (`{arg.name}`): a new required argument")
+        where = f"{label} return"
+        problems += compare_ts(ts_parse(was.returns, f"{was.where} {where}"), ts_parse(now.returns, f"{now.where} {where}"),
+                               gives, where)
+    return problems
+
+
+def check_hand_written_fields(old: dict[str, str], new: dict[str, str], params: set[str], returns: set[str]) -> list[str]:
+    """The crate's written-out interfaces, field by field, as the schema's types are.
+
+    One a parameter type names is input; one a return type names is output;
+    one both or neither name gets both rules.
+    """
+    problems = []
+    for name, body in sorted(old.items()):
+        if name not in new:
+            problems.append(f"hand-written `{name}` removed or renamed")
+            continue
+        is_input, is_output = name in params, name in returns
+        direction = Direction(is_input or not is_output, is_output or not is_input)
+        problems += compare_ts(ts_parse(body, f"baseline {name}"), ts_parse(new[name], name), direction, name)
+    return problems
+
+
+# ------------------------------------------------------------------ renames
+
+GENERATOR = "tools/gen_api_declarations.py"
+
+
+def parse_renames(text: str, where: str) -> dict[str, str]:
+    """`RENAMES` in the declaration generator: Rust names to TypeScript names."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as err:
+        raise CheckError(f"{where}: not Python: {err}") from err
+    for node in tree.body:
+        target = node.target if isinstance(node, ast.AnnAssign) else (
+            node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else None)
+        if isinstance(target, ast.Name) and target.id == "RENAMES" and node.value is not None:
+            try:
+                value = ast.literal_eval(node.value)
+            except ValueError as err:
+                raise CheckError(f"{where}: `RENAMES` is not a literal dict") from err
+            if not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
+                raise CheckError(f"{where}: `RENAMES` is not a dict of strings")
+            return value
+    raise CheckError(f"{where}: no `RENAMES = {{...}}` found")
+
+
+def check_renames(old: dict[str, str], new: dict[str, str], old_defs: Iterable[str]) -> list[str]:
+    """A TypeScript name the tag declared that a RENAMES change takes away.
+
+    A key removed or given another value renames that type; a new key for a
+    definition the tag already declared renames it too. A new key for a new
+    definition passes.
+    """
+    problems = []
+    for rust, ts in sorted(old.items()):
+        if rust not in new:
+            problems.append(f"RENAMES[{rust!r}] removed: the TypeScript name `{ts}` becomes `{rust}`")
+        elif new[rust] != ts:
+            problems.append(f"RENAMES[{rust!r}]: the TypeScript name `{ts}` is now `{new[rust]}`")
+    for rust in sorted(set(new) - set(old)):
+        if rust in set(old_defs):
+            problems.append(f"RENAMES[{rust!r}] added: the TypeScript name `{rust}` the tag declared becomes `{new[rust]}`")
+    return problems
+
+
 # ------------------------------------------------------------------- main
 
 
@@ -980,6 +1952,25 @@ def run(root: Path, baseline: str) -> tuple[list[str], str]:
     old_pkg = load_json(git_show(root, baseline, PACKAGE), f"{baseline}:{PACKAGE}")
     new_pkg = load_json(read(root, PACKAGE), PACKAGE)
     problems = [f"{SCHEMA}: {p}" for p in check_schema(old_schema, new_schema, old_roots, new_roots)]
+    old_bindgen = bindgen_version(git_show(root, baseline, LOCKFILE), f"{baseline}:{LOCKFILE}")
+    new_bindgen = bindgen_version(read(root, LOCKFILE), LOCKFILE)
+    problems += [
+        f"{WASM_SRC}: {p}"
+        for p in check_exports(Crate(old_sources, old_bindgen), Crate(new_sources, new_bindgen))
+    ]
+    both = old_roots | new_roots
+    problems += [
+        f"{WASM_SRC}: {p}"
+        for p in check_hand_written_fields(hand_written(old_sources), hand_written(new_sources), both.params, both.returns)
+    ]
+    problems += [
+        f"{GENERATOR}: {p}"
+        for p in check_renames(
+            parse_renames(git_show(root, baseline, GENERATOR), f"{baseline}:{GENERATOR}"),
+            parse_renames(read(root, GENERATOR), GENERATOR),
+            definitions(old_schema, "baseline schema"),
+        )
+    ]
     problems += [f"{PACKAGE}: {p}" for p in check_contributes(old_pkg, new_pkg)]
     return problems, direction_table(old_schema, new_schema, old_roots, new_roots)
 
