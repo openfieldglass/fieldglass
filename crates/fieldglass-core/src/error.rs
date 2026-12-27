@@ -81,7 +81,8 @@ pub enum FieldglassError {
     },
     /// The section parsed, but names a template or packing this build does not
     /// decode, or packs values wider than it reads (see
-    /// [`Self::packed_width`]).
+    /// [`Self::packed_width`]), or states a grid of more points than it
+    /// decodes in one field (see [`Self::too_many_points`]).
     ///
     /// Only for what the format defines: a value in a code table's range for
     /// local use counts, a reserved one is [`Self::Parse`] (#1061). Two
@@ -465,6 +466,31 @@ impl FieldglassError {
         } else {
             Self::Parse(format!("{what} of {bits} bits is wider than 64 bits"))
         }
+    }
+
+    /// The refusal for a grid of `points` points, more than the
+    /// [`MAX_FIELD_POINTS`](crate::MAX_FIELD_POINTS) one field may hold.
+    /// `grid` names the grid as the message states it, as in `"the grid
+    /// 10000×10000"`.
+    ///
+    /// Neither GRIB edition limits a grid to that many points, so a grid this
+    /// large can be valid, and it is
+    /// [`UnsupportedSection`](Self::UnsupportedSection): a limit of this
+    /// reader, as [`packed_width`](Self::packed_width)'s is. The count
+    /// follows from fields the file states, though, and a damaged field reads
+    /// the same as a large valid grid, so the text says the file may be fine
+    /// or may be damaged, as
+    /// [`ArrayError::ListingMayBeTooLarge`](crate::array::ArrayError::ListingMayBeTooLarge)'s
+    /// does (#2556). Before they reach it, the GRIB readers refuse as damage
+    /// a grid whose bit map, or whose data packed at one width a value, is
+    /// too short for its points.
+    #[must_use]
+    pub fn too_many_points(grid: &str, points: u64) -> Self {
+        Self::UnsupportedSection(format!(
+            "{grid} has {points} points, more than the {} this reader decodes in one \
+             field. The file may be fine, or it may be damaged.",
+            crate::MAX_FIELD_POINTS
+        ))
     }
 
     /// [`NotFetched`](Self::NotFetched) for `keys`.
@@ -1249,6 +1275,20 @@ mod tests {
     }
 
     use super::*;
+
+    /// A grid past the one-field cap is a limit of this reader, not damage,
+    /// and its text says the file may be either (#2556).
+    #[test]
+    fn a_grid_past_the_point_cap_may_be_fine() {
+        let e = FieldglassError::too_many_points("the grid 10000×10000", 100_000_000);
+        assert!(matches!(e, FieldglassError::UnsupportedSection(_)), "{e:?}");
+        assert_eq!(
+            e.to_string(),
+            "unsupported: the grid 10000×10000 has 100000000 points, more than the \
+             67108864 this reader decodes in one field. The file may be fine, or it may \
+             be damaged."
+        );
+    }
 
     /// The four failures of a source are passed on, located or not; every
     /// error about the bytes is the answer's "cannot tell" (#2512).

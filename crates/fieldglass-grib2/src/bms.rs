@@ -144,15 +144,19 @@ pub(crate) fn parse_bit_map_with_header(
 /// per grid point (Section 6, octet 7 onwards), so a shorter one cannot say
 /// which points are present.
 fn decode_inline_bitmap(bytes: &[u8], grid_points: usize) -> Result<Vec<bool>, FieldglassError> {
-    unpack_bitmap(bytes, grid_points).ok_or_else(|| {
-        FieldglassError::Parse(format!(
-            "BMS bitmap needs {counted_a} for {counted_b}, got {}",
-            bytes.len(),
-            counted_a = counted(grid_points.div_ceil(8), "byte"),
-            counted_b = counted(grid_points, "point")
-        ))
-        .citing(&crate::rules::BITMAP_LENGTH)
-    })
+    unpack_bitmap(bytes, grid_points)
+        .ok_or_else(|| bitmap_short(bytes.len() as u64, grid_points as u64))
+}
+
+/// The refusal of an inline bit map of `held` bytes for a grid of
+/// `grid_points` points, fewer than the one bit a point it needs.
+pub(crate) fn bitmap_short(held: u64, grid_points: u64) -> FieldglassError {
+    FieldglassError::Parse(format!(
+        "BMS bitmap needs {counted_a} for {counted_b}, got {held}",
+        counted_a = counted(grid_points.div_ceil(8), "byte"),
+        counted_b = counted(grid_points, "point")
+    ))
+    .citing(&crate::rules::BITMAP_LENGTH)
 }
 
 #[cfg(test)]

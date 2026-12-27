@@ -59,17 +59,23 @@ impl Grib1Packing for SimplePacking {
 
         let present = present_count(bitmap, expected_count)?;
         if stored_count < present {
-            return Err(FieldglassError::Parse(format!(
-                "BDS holds {} but {present} {} required",
-                counted(stored_count, "value"),
-                if present == 1 { "is" } else { "are" }
-            )));
+            return Err(values_short(stored_count as u64, present as u64));
         }
 
         let packed = &bds[BDS_DATA_OFFSET..header.section_len as usize];
         let decoded = unpack_simple(packed, n, &scaling, present)?;
         interleave_with_bitmap(decoded, bitmap, expected_count)
     }
+}
+
+/// The refusal of a `grid_simple` section holding `held` values where
+/// `required` are: one for each present point.
+pub(crate) fn values_short(held: u64, required: u64) -> FieldglassError {
+    FieldglassError::Parse(format!(
+        "BDS holds {} but {required} {} required",
+        counted(held, "value"),
+        if required == 1 { "is" } else { "are" }
+    ))
 }
 
 /// How many `bits_per_value`-wide values the section's data octets hold,
