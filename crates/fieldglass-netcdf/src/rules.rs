@@ -195,7 +195,7 @@ pub(crate) struct OutOfType {
 
 impl OutOfType {
     /// Every such entry of the variables of `vars`, in the view's order, as
-    /// [`CfUnpacking::out_of_type`] lists a variable's. Read from the view
+    /// [`CfUnpacking::out_of_type_nug`] lists a variable's. Read from the view
     /// alone, so it reads nothing from the file.
     pub(crate) fn each(vars: &[VarView]) -> Vec<Self> {
         let mut out = Vec::new();
@@ -206,7 +206,7 @@ impl OutOfType {
             let stated = &var.array.attributes;
             let repaired = crate::geometry::repaired_sentinels(nc_type, stated);
             let attributes = repaired.as_deref().unwrap_or(stated);
-            let entries = CfUnpacking::out_of_type(&var.array.element_type, attributes);
+            let entries = CfUnpacking::out_of_type_nug(&var.array.element_type, attributes);
             if entries.is_empty() {
                 continue;
             }

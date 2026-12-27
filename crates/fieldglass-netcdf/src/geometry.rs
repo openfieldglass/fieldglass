@@ -198,8 +198,9 @@ pub(crate) fn repaired_sentinels(
 }
 
 /// The CF rule this crate applies to a variable's decoded values: core's
-/// [`CfUnpacking`] over its attributes, less the `_FillValue` and
-/// `missing_value` of a 64-bit integer variable.
+/// [`CfUnpacking::from_nug_attributes`] over its attributes, which reads a
+/// `byte` whose valid range is one of unsigned bytes as unsigned (#2570),
+/// less the `_FillValue` and `missing_value` of a 64-bit integer variable.
 ///
 /// The decode has masked those already, every entry that is a value of the
 /// type, compared as integers (#2496). The rule compares in `f64`, where
@@ -211,10 +212,10 @@ pub(crate) fn repaired_sentinels(
 pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
     let nc_type = NcType::from_element_type(&array.element_type);
     if let Some(repaired) = nc_type.and_then(|t| repaired_sentinels(t, &array.attributes)) {
-        return CfUnpacking::from_typed_attributes(&array.element_type, &repaired);
+        return CfUnpacking::from_nug_attributes(&array.element_type, &repaired);
     }
     if !nc_type.is_some_and(is_wide_integer) {
-        return CfUnpacking::from_typed_attributes(&array.element_type, &array.attributes);
+        return CfUnpacking::from_nug_attributes(&array.element_type, &array.attributes);
     }
     let kept: Vec<Attribute> = array
         .attributes
@@ -222,7 +223,7 @@ pub(crate) fn cf_rule(array: &ArrayDescription) -> CfUnpacking {
         .filter(|a| a.name != "_FillValue" && a.name != "missing_value")
         .cloned()
         .collect();
-    CfUnpacking::from_typed_attributes(&array.element_type, &kept)
+    CfUnpacking::from_nug_attributes(&array.element_type, &kept)
 }
 
 /// A neutral, backing-agnostic view of a dataset's dimensions and variables,

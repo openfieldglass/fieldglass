@@ -256,7 +256,7 @@ impl<S: ByteSource, R: Borrow<NetcdfReader<S>>, V: Borrow<DatasetView>> ArraySou
     /// finding for each `_FillValue`, `missing_value`, `valid_min`,
     /// `valid_max` or `valid_range` entry that is no value of the variable's
     /// stored type once that repair is made, as
-    /// [`CfUnpacking::out_of_type`](fieldglass_core::array::CfUnpacking::out_of_type)
+    /// [`CfUnpacking::out_of_type_nug`](fieldglass_core::array::CfUnpacking::out_of_type_nug)
     /// lists them (#2570): a bound so is not used, and a sentinel matches no
     /// stored value. When it is the first `_FillValue` entry, the one the
     /// decode reads, of a type that has a default fill, and the variable is

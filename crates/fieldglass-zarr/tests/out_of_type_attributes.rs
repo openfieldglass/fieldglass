@@ -3,7 +3,7 @@
 //! data type is not used, and each one is a finding (#2570), as for a
 //! NetCDF variable: core's CF rule reads both.
 //!
-//! The store is built here, a Zarr v2 group of five arrays:
+//! The store is built here, a Zarr v2 group of six arrays:
 //!
 //! - `a`, an `<i2` of 5 to 8 with a `valid_min` of 40000, which no `int16`
 //!   is. Taken as stated it masked every value;
@@ -18,7 +18,12 @@
 //!   reader repairs that one (#2550); a Zarr store reads it as stated, and
 //!   says it matches no stored value;
 //! - `e`, an `<f4` of 1 to 4 with a `valid_min` of 1e40, past every
-//!   `float32`. Taken as stated it masked every value.
+//!   `float32`. Taken as stated it masked every value;
+//! - `f`, an `|i1` with a `valid_range` of 0 and 255. A netCDF reader takes
+//!   that as a range of unsigned bytes, as the NUG allows a byte's bounds
+//!   of a wider type. A Zarr number carries no type, and Zarr has `|u1`
+//!   and `_Unsigned` for unsigned bytes, so here 255 is a mis-stated bound:
+//!   it is no `int8`, the range is not used, and the bytes stay signed.
 
 // A region over a one-dimensional array is a slice of one range.
 #![allow(clippy::single_range_in_vec_init)]
@@ -61,6 +66,12 @@ fn store() -> MemoryObjects {
             zattrs(r#", "_Unsigned": "true", "_FillValue": 65535"#),
         ),
         ("d/0".to_owned(), shorts(&[-1, 1, 2, 3])),
+        ("f/.zarray".to_owned(), zarray("|i1", 4, "null")),
+        (
+            "f/.zattrs".to_owned(),
+            zattrs(r#", "valid_range": [0, 255]"#),
+        ),
+        ("f/0".to_owned(), vec![0, 1, 0xFF, 0x80]),
         ("e/.zarray".to_owned(), zarray("<f4", 4, "null")),
         ("e/.zattrs".to_owned(), zattrs(r#", "valid_min": 1e40"#)),
         (
@@ -94,6 +105,10 @@ fn a_zarr_entry_of_no_value_of_its_type_is_not_used_and_said() {
         [Some(65535.0), Some(1.0), Some(2.0), Some(3.0)]
     );
     assert_eq!(physical("e"), [Some(1.0), Some(2.0), Some(3.0), Some(4.0)]);
+    assert_eq!(
+        physical("f"),
+        [Some(0.0), Some(1.0), Some(-1.0), Some(-128.0)]
+    );
 
     let found: Vec<_> = store
         .findings()
@@ -139,6 +154,7 @@ fn a_zarr_entry_of_no_value_of_its_type_is_not_used_and_said() {
                 "no stored value matches it"
             ),
             row("e", "valid_min", "1e40", "float32", "it is not used"),
+            row("f", "valid_range", "255", "int8", "the range is not used"),
         ]
     );
     assert!(

@@ -23,15 +23,24 @@
 //! `[--, 1.1, 2, 3]`, `u2` as `[65535, 1, 2, 3]`, `s3` as `[--, 2, 3, 4]`,
 //! `vr`, whose `valid_range` it ignores whole, as `[0, 1, 2, 3]`, `fmin`
 //! as `[1, 1.1, 2, 3]`, `sfrac` as `[0, 1, 2, 3]` and `ok` as
-//! `[--, 1, 2, 3]`, as Fieldglass does. Four known divergences:
+//! `[--, 1, 2, 3]`, as Fieldglass does. On bytes holding
+//! `[-50, -1, 5, 0]` it reads `bbeside`, `bmixed` and `bmin` as they are
+//! and `bbelow` as `[--, -1, 5, 0]`, as Fieldglass does; for `bbeside` it
+//! also warns that the `valid_max` of 200 is not used, which Fieldglass,
+//! reading the `valid_range` in its place, does not report. Known
+//! divergences:
 //!
 //! - `fmax`, a `double` `valid_max` of 1.1 on a float: netCDF4-python
 //!   ignores it and reads `[1, 1.1, 2, 3]`. Fieldglass reads it as the
-//!   nearest float, as CF compares in the variable's type, and reads
+//!   nearest float, a value of the variable's type, which the NUG says a
+//!   bound's type "should match", and reads
 //!   `[1, 1.1, --, --]`.
-//! - `b`, a `short` `valid_range` of 0 and 255 on a byte: netCDF4-python
-//!   ignores it and reads the signed `[0, 1, -1, -128]`. Fieldglass reads
-//!   the unsigned `[0, 1, 255, 128]`, as the NUG allows for byte data.
+//! - `b`, `b200` and `bfill`, a `short` `valid_range` of unsigned bytes on
+//!   a byte: netCDF4-python ignores it and reads the signed values, `b` as
+//!   `[0, 1, -1, -128]`, `b200` as `[-50, -1, 5, 0]` and `bfill`, whose fill
+//!   is -1, as `[0, --, -128, 5]`. Fieldglass reads them as unsigned, as
+//!   the NUG allows for byte data: `[0, 1, 255, 128]`, `[--, --, 5, 0]` and
+//!   `[0, --, 128, 5]`.
 //! - `u`'s `_FillValue` of 65535 on an `_Unsigned` short, which
 //!   netCDF4-python ignores and Fieldglass repairs to -1 (#2550), so
 //!   netCDF4-python reads `[65535, 1, 2, 65533]` and Fieldglass
@@ -59,6 +68,7 @@ const NC_CHAR: u32 = 2;
 
 /// An attribute's value, as a classic header holds it.
 enum Value {
+    Byte(Vec<i8>),
     Short(Vec<i16>),
     Int(Vec<i32>),
     Double(Vec<f64>),
@@ -68,6 +78,7 @@ enum Value {
 impl Value {
     fn nc_type(&self) -> u32 {
         match self {
+            Self::Byte(_) => NC_BYTE,
             Self::Short(_) => NC_SHORT,
             Self::Int(_) => NC_INT,
             Self::Double(_) => NC_DOUBLE,
@@ -77,6 +88,7 @@ impl Value {
 
     fn count(&self) -> usize {
         match self {
+            Self::Byte(v) => v.len(),
             Self::Short(v) => v.len(),
             Self::Int(v) => v.len(),
             Self::Double(v) => v.len(),
@@ -86,6 +98,7 @@ impl Value {
 
     fn bytes(&self) -> Vec<u8> {
         match self {
+            Self::Byte(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
             Self::Short(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
             Self::Int(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
             Self::Double(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
@@ -116,6 +129,15 @@ fn floats(name: &'static str, data: [f32; 4], attributes: Vec<(&'static str, Val
     Var {
         name,
         nc_type: NC_FLOAT,
+        data: data.iter().flat_map(|x| x.to_be_bytes()).collect(),
+        attributes,
+    }
+}
+
+fn bytes(name: &'static str, data: [i8; 4], attributes: Vec<(&'static str, Value)>) -> Var {
+    Var {
+        name,
+        nc_type: NC_BYTE,
         data: data.iter().flat_map(|x| x.to_be_bytes()).collect(),
         attributes,
     }
@@ -274,15 +296,54 @@ fn classic_file() -> Vec<u8> {
         ),
         // The NUG's byte exception: a `short` range of 0 to 255 on a `byte`
         // is the range of unsigned bytes, so -1 is 255 and inside it.
-        Var {
-            name: "b",
-            nc_type: NC_BYTE,
-            data: [0i8, 1, -1, -128]
-                .iter()
-                .flat_map(|x| x.to_be_bytes())
-                .collect(),
-            attributes: vec![("valid_range", Value::Short(vec![0, 255]))],
-        },
+        bytes(
+            "b",
+            [0, 1, -1, -128],
+            vec![("valid_range", Value::Short(vec![0, 255]))],
+        ),
+        bytes(
+            "b200",
+            [-50, -1, 5, 0],
+            vec![("valid_range", Value::Short(vec![0, 200]))],
+        ),
+        // The range read is decided first: only one of unsigned bytes is
+        // read as such, and any other bound past a byte flips nothing.
+        bytes(
+            "bbeside",
+            [-50, -1, 5, 0],
+            vec![
+                ("valid_range", Value::Byte(vec![-100, 100])),
+                ("valid_max", Value::Short(vec![200])),
+            ],
+        ),
+        bytes(
+            "bmixed",
+            [-50, -1, 5, 0],
+            vec![("valid_range", Value::Short(vec![-10, 200]))],
+        ),
+        bytes(
+            "bmin",
+            [-50, -1, 5, 0],
+            vec![("valid_min", Value::Short(vec![200]))],
+        ),
+        bytes(
+            "bbelow",
+            [-50, -1, 5, 0],
+            vec![
+                ("valid_min", Value::Byte(vec![-1])),
+                ("valid_max", Value::Short(vec![255])),
+            ],
+        ),
+        // Under the unsigned view the stated fill -1 is still the stored
+        // 0xFF, so it stays masked.
+        bytes(
+            "bfill",
+            [0, -1, -128, 5],
+            vec![
+                ("valid_range", Value::Short(vec![0, 255])),
+                ("_FillValue", Value::Byte(vec![-1])),
+            ],
+        ),
         // Values of the type: nothing to say.
         shorts(
             "ok",
@@ -370,6 +431,9 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
             row("fmin", "valid_min", "1e40", "float", ""),
             row("fmax", "valid_max", "1.1", "float", "1.100000023841858"),
             row("sfrac", "valid_min", "0.5", "short", ""),
+            row("bmixed", "valid_range", "200", "byte", ""),
+            row("bmin", "valid_min", "200", "byte", ""),
+            row("bbelow", "valid_max", "255", "byte", ""),
         ]
     );
     // The values: a bound that is no value bounds nothing. `vmin` was
@@ -389,6 +453,22 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
     // NUG Appendix A: "for byte data, these can be of a signed integral
     // type to specify the intended range".
     assert_eq!(physical(&source, "b"), some([0.0, 1.0, 255.0, 128.0]));
+    assert_eq!(
+        physical(&source, "b200"),
+        [None, None, Some(5.0), Some(0.0)]
+    );
+    let signed = some([-50.0, -1.0, 5.0, 0.0]);
+    for name in ["bbeside", "bmixed", "bmin"] {
+        assert_eq!(physical(&source, name), signed, "{name}");
+    }
+    assert_eq!(
+        physical(&source, "bbelow"),
+        [None, Some(-1.0), Some(5.0), Some(0.0)]
+    );
+    assert_eq!(
+        physical(&source, "bfill"),
+        [Some(0.0), None, Some(128.0), Some(5.0)]
+    );
     assert_eq!(physical(&source, "mv"), some([5.0, 6.0, 7.0, 8.0]));
     // The sentinel the decode reads is replaced by the default fill.
     assert_eq!(raw(&source, "s"), [None, Some(1.0), Some(2.0), Some(3.0)]);
@@ -436,7 +516,7 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
         .into_iter()
         .filter(|f| f.rule() == "cf.attribute.value-of-type")
         .collect();
-    assert_eq!(wire.len(), 15);
+    assert_eq!(wire.len(), 18);
     assert_eq!(
         wire[2].message(),
         "valid_min 40000 on the short \"vmin\" is no value of its type, so it is not used"
