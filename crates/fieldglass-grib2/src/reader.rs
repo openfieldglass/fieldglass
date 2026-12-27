@@ -2374,9 +2374,11 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// as [`FieldglassError::UnsupportedSection`], a limit of this reader
     /// citing `fieldglass.grib2.bifourier-limit` at §3, unless its sections
     /// show damage, which is [`FieldglassError::Parse`] at any size and is
-    /// checked first: a truncation type its code table reserves, a rectangle
-    /// whose coefficients are not §5's count, or a §7 too short for §5's
-    /// count at the narrower of its packed and unpacked widths (#2607).
+    /// checked first: a truncation type its code table reserves, a §5 count
+    /// the truncation can't hold (other than a rectangle's own, or outside
+    /// the bounds of an ellipse or diamond of its `N` and `M`), or a §7 too
+    /// short for §5's count at the narrower of its packed and unpacked
+    /// widths (#2607).
     pub fn decode_bifourier_message(
         &self,
         message_index: usize,

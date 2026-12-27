@@ -599,10 +599,11 @@ fn bifourier_rectangle(bif_i: u32, bif_j: u32) -> u128 {
 
 /// Refuses as damage, for a truncation past [`bifourier_max_count`]'s
 /// envelope, what its sections show without its layout, which is not built
-/// for it: a rectangle whose coefficients are not the `number_of_values` §5
-/// states, and a §7 of `payload_octets` that can't hold that many at the
-/// narrower of the packed width and the unpacked one (#2607). Under the
-/// envelope, the decode checks the count and §7 against the layout itself.
+/// for it: a `number_of_values` §5 states that the truncation can't hold
+/// ([`bifourier_count_bounds`]), and a §7 of `payload_octets` that can't hold
+/// that many at the narrower of the packed width and the unpacked one
+/// (#2607). Under the envelope, the decode checks the count and §7 against
+/// the layout itself.
 fn bifourier_sections_hold(
     t: &BiFourierPackingTemplate,
     gds: &BiFourierTemplate,
@@ -611,15 +612,17 @@ fn bifourier_sections_hold(
     payload_octets: usize,
 ) -> Result<(), FieldglassError> {
     let stated = number_of_values as u128;
-    if gds.truncation_type == TRUNC_RECTANGLE {
-        let rectangle = bifourier_rectangle(gds.bif_i, gds.bif_j);
-        if rectangle != stated {
-            return Err(FieldglassError::Parse(format!(
-                "bifourier_complex: truncation reconstructs {} but §5 declares \
-                 {number_of_values}",
-                counted(rectangle, "coefficient")
-            )));
-        }
+    let (lower, upper) = bifourier_count_bounds(gds);
+    if !(lower..=upper).contains(&stated) {
+        let holds = if lower == upper {
+            counted(lower, "coefficient")
+        } else {
+            format!("{lower} to {upper} coefficients")
+        };
+        return Err(FieldglassError::Parse(format!(
+            "bifourier_complex: truncation reconstructs {holds} but §5 declares \
+             {number_of_values}"
+        )));
     }
     // Each coefficient is either unpacked, at `unpacked_float_bytes`, or
     // packed at the bits per value, so §7 holds at least this many bits.
@@ -636,6 +639,24 @@ fn bifourier_sections_hold(
         .citing(&crate::rules::DATA_VALUES));
     }
     Ok(())
+}
+
+/// The fewest and most coefficients a truncation of `gds`'s shape can hold,
+/// in O(1), for one whose count is not affordable to walk. Every shape fits
+/// in its rectangle, `4(N+1)(M+1)`, which a rectangle holds exactly. An
+/// ellipse, or a diamond with `M > 0`, holds row 0's `N+1` pairs and at least
+/// one pair in each of the `M` other rows ([`bifourier_limit`] is at least 0
+/// there), so at least `4(N+M+1)`. A diamond with `M = 0` holds none, its
+/// one row's limit being -1. A shape other than the three is not reached:
+/// [`check_truncation_type`] refuses it first.
+fn bifourier_count_bounds(gds: &BiFourierTemplate) -> (u128, u128) {
+    let rectangle = bifourier_rectangle(gds.bif_i, gds.bif_j);
+    let (n, m) = (u128::from(gds.bif_i), u128::from(gds.bif_j));
+    match gds.truncation_type {
+        TRUNC_RECTANGLE => (rectangle, rectangle),
+        TRUNC_DIAMOND if m == 0 => (0, 0),
+        _ => (4 * (n + m + 1), rectangle),
+    }
 }
 
 /// Refuse a bi-Fourier truncation shape that is not in `table`: Code Table
@@ -1619,21 +1640,30 @@ mod tests {
 
     /// Past the cap, a bi-Fourier field whose sections hold what they state
     /// is the reader's limit, and one whose sections can't is damage, found
-    /// first (#2607): a rectangle whose coefficients are not §5's count, a
-    /// §7 too short for §5's count at the narrower of the packed and the
-    /// unpacked width, or a truncation type its code table reserves.
+    /// first (#2607): a §5 count the truncation can't hold (a rectangle's
+    /// exactly, an ellipse's or diamond's outside its bounds), a §7 too short
+    /// for §5's count at the narrower of the packed and the unpacked width,
+    /// or a truncation type its code table reserves.
     #[test]
     fn a_bifourier_field_past_the_cap_is_a_limit_unless_its_sections_are_short() {
         let rect = 4 * 4097 * 4097; // N = M = 4096, 67,141,636
         let big = bf_gds(4096, 4096, TRUNC_RECTANGLE);
-        let constant = {
-            let mut t = bf_template(TRUNC_RECTANGLE, 1, 0, 2, 1);
-            t.bits_per_value = 0;
+        let with = |precision: u8, bits: u8| {
+            let mut t = bf_template(TRUNC_RECTANGLE, 1, 0, 2, precision);
+            t.bits_per_value = bits;
             t
         };
+        let constant = with(1, 0);
         // 12 bits a packed value, 32 an unpacked one: at least 12 each.
-        let packed = bf_template(TRUNC_RECTANGLE, 1, 0, 2, 1);
-        let ellipse = bf_gds(u32::MAX, u32::MAX, TRUNC_ELLIPSE);
+        let packed = with(1, 12);
+        // N = M = 5000: a rectangle of 100,040,004, past the cap. An
+        // ellipse or diamond holds at least 4(N+M+1) = 40,004 of them.
+        let (least, most) = (40_004, 4 * 5001 * 5001);
+        let ellipse = bf_gds(5000, 5000, TRUNC_ELLIPSE);
+        let diamond = bf_gds(5000, 5000, TRUNC_DIAMOND);
+        // M = 0: a diamond of one row whose limit is -1, so no coefficient,
+        // past the cap by its rectangle, 4(N+1) = 67,133,444.
+        let flat = bf_gds(16_783_360, 0, TRUNC_DIAMOND);
         for (case, got, want) in [
             (
                 "rectangle, constant",
@@ -1646,41 +1676,78 @@ mod tests {
                 (None, true),
             ),
             (
-                "ellipse, 100 coefficients held",
-                decode_bifourier(&[0; 150], &packed, &ellipse, 100),
+                "ellipse, the fewest held",
+                decode_bifourier(&vec![0; 60_006], &packed, &ellipse, least),
                 BIFOURIER_LIMIT,
             ),
             (
-                "ellipse, 100 coefficients an octet short",
-                decode_bifourier(&[0; 149], &packed, &ellipse, 100),
+                "ellipse, the fewest an octet short",
+                decode_bifourier(&vec![0; 60_005], &packed, &ellipse, least),
                 SHORT,
             ),
             (
-                "8-bit packing under 64-bit unpacked, held",
+                "ellipse, fewer than its rows",
+                decode_bifourier(&vec![0; 60_006], &packed, &ellipse, least - 4),
+                (None, true),
+            ),
+            (
+                "ellipse, the whole rectangle",
+                decode_bifourier(&[], &constant, &ellipse, most),
+                BIFOURIER_LIMIT,
+            ),
+            (
+                "ellipse, past the rectangle",
+                decode_bifourier(&[], &constant, &ellipse, most + 4),
+                (None, true),
+            ),
+            (
+                "the largest ellipse, 100 coefficients",
                 decode_bifourier(
-                    &[0; 100],
-                    &{
-                        let mut t = bf_template(TRUNC_RECTANGLE, 1, 0, 2, 2);
-                        t.bits_per_value = 8;
-                        t
-                    },
-                    &ellipse,
+                    &[0; 150],
+                    &packed,
+                    &bf_gds(u32::MAX, u32::MAX, TRUNC_ELLIPSE),
                     100,
                 ),
+                (None, true),
+            ),
+            (
+                "diamond, the fewest held",
+                decode_bifourier(&[], &constant, &diamond, least),
+                BIFOURIER_LIMIT,
+            ),
+            (
+                "diamond, fewer than its rows",
+                decode_bifourier(&[], &constant, &diamond, least - 4),
+                (None, true),
+            ),
+            (
+                "flat diamond, none",
+                decode_bifourier(&[], &packed, &flat, 0),
+                BIFOURIER_LIMIT,
+            ),
+            (
+                "flat diamond, some",
+                decode_bifourier(&[0; 8], &packed, &flat, 4),
+                (None, true),
+            ),
+            (
+                "8-bit packing under 64-bit unpacked, held",
+                decode_bifourier(&vec![0; 40_004], &with(2, 8), &ellipse, least),
                 BIFOURIER_LIMIT,
             ),
             (
                 "24-bit packing under 32-bit unpacked, an octet short",
-                decode_bifourier(
-                    &[0; 299],
-                    &{
-                        let mut t = bf_template(TRUNC_RECTANGLE, 1, 0, 2, 1);
-                        t.bits_per_value = 24;
-                        t
-                    },
-                    &ellipse,
-                    100,
-                ),
+                decode_bifourier(&vec![0; 120_011], &with(1, 24), &ellipse, least),
+                SHORT,
+            ),
+            (
+                "40-bit packing over 32-bit unpacked, held at 32",
+                decode_bifourier(&vec![0; 160_016], &with(1, 40), &ellipse, least),
+                BIFOURIER_LIMIT,
+            ),
+            (
+                "40-bit packing over 32-bit unpacked, an octet short",
+                decode_bifourier(&vec![0; 160_015], &with(1, 40), &ellipse, least),
                 SHORT,
             ),
             (
@@ -1697,10 +1764,11 @@ mod tests {
             let err = got.unwrap_err();
             assert_eq!(refusal(&err), want, "{case}: {err:?}");
         }
-        let err = decode_bifourier(&[0; 149], &packed, &ellipse, 100).unwrap_err();
+        let err = decode_bifourier(&vec![0; 60_005], &packed, &ellipse, least).unwrap_err();
         assert!(
             err.to_string().contains(
-                "§5 declares 100 coefficients of at least 12 bits each, but §7 holds only 1192"
+                "§5 declares 40004 coefficients of at least 12 bits each, but §7 holds only \
+                 480040"
             ),
             "{err}"
         );
@@ -1708,6 +1776,14 @@ mod tests {
         assert!(
             err.to_string()
                 .contains("truncation reconstructs 67141636 coefficients but §5 declares 67141632"),
+            "{err}"
+        );
+        let err = decode_bifourier(&[], &constant, &ellipse, most + 4).unwrap_err();
+        assert!(
+            err.to_string().contains(
+                "truncation reconstructs 40004 to 100040004 coefficients but §5 declares \
+                 100040008"
+            ),
             "{err}"
         );
     }
