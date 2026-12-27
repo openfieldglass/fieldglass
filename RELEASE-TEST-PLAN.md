@@ -4139,6 +4139,22 @@ findings. What no test judges is how the editor shows the values.
   (`the_shared_heaps_of_a_traversal_hold_one_limit_between_them`,
   `crates/fieldglass-netcdf/src/hdf5/shared.rs`).
 
+- **#2546, a fractal heap direct block is checked when an object is first
+  read from it.** No sample has a damaged heap block. The editor shows the
+  attribute-not-read reason the listing returns.
+  `hdf5_damaged_shared_heap_block.h5`, which
+  `tools/build_hdf5_damaged_block_checksum_fixtures.py` writes with one
+  value changed in one of the shared message heap's four blocks, lists all
+  twelve datasets, reports the four notes in that block as not read and
+  reads the other eight, as h5py does
+  (`a_damaged_shared_heap_block_refuses_only_the_messages_in_it`,
+  `crates/fieldglass/tests/hdf5_block_checksums.rs`). In
+  `crates/fieldglass-netcdf/src/hdf5/heap.rs`,
+  `a_damaged_block_refuses_only_the_objects_in_it` checks the same for a
+  checksummed and an unchecksummed heap, and that the refusal is kept;
+  `a_failed_read_of_a_block_is_tried_again` that a failed read is not; and
+  `a_heap_holds_only_the_blocks_read_from` that only those blocks are held.
+
 ## Recording the outcome
 
 Note pass/fail per section in the release PR or issue, and keep the record in

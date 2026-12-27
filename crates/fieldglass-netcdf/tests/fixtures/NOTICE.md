@@ -2796,7 +2796,7 @@ opens it with h5py 3.16.0 (libhdf5 2.0.0) under a 4 GB memory cap.
   `v` and `w` out as damaged, checking each header's checksum before its
   limits.
 
-## Blocks that fail their checksum (`hdf5_damaged_btree_v2_nodes.h5`, `hdf5_damaged_heap_blocks.h5`, `hdf5_damaged_chunk_arrays.h5`)
+## Blocks that fail their checksum (`hdf5_damaged_btree_v2_nodes.h5`, `hdf5_damaged_heap_blocks.h5`, `hdf5_damaged_chunk_arrays.h5`, `hdf5_damaged_shared_heap_block.h5`)
 
 Written by `tools/build_hdf5_damaged_block_checksum_fixtures.py` with h5py
 3.16.0 (libhdf5 2.0.0), `libver="latest"`, run under a 4 GB memory cap (#2518).
@@ -2846,6 +2846,24 @@ metadata checksum after all read attempts" and reads every control whole.
   one as `decode`, naming the block whose checksum failed, and reads
   `fa_control` and `ea_control` whole. Before #2518 it read every one, the
   changed fields included.
+- `hdf5_damaged_shared_heap_block.h5` (12,178 bytes, #2546): datasets `s00`
+  to `s11` of four int32 values, each with one attribute `note`, 40 int32
+  values 1000 * i + k. The file's creation property list has one shared
+  message index, for attribute messages at a minimum size of 1 byte, set
+  through ctypes into the libhdf5 h5py loaded, as for `hdf5_sohm.h5`, so
+  every `note` is in the shared message heap. That heap has four
+  checksummed direct blocks. `s05`'s value 5000, at 10556 in the block at
+  10076, is changed to 7777; that block also holds the notes of `s03`, `s04`
+  and `s06`. h5py refuses those four notes ("Unable to synchronously open
+  attribute (incorrect metadata checksum after all read attempts)") and
+  reads the other eight: libhdf5 checks a direct block when it first loads
+  it for an object (`H5HF__man_dblock_protect`). Fieldglass lists all twelve
+  datasets, reports the four notes as not read and reads the other eight.
+  Before #2546 it checked every block of the heap when it parsed it, and
+  reported all twelve notes as not read. Object timestamps are off, but
+  libhdf5 still writes them in the superblock extension's header, so a
+  rebuild differs in those four timestamps and that header's checksum; the
+  other three files rebuild byte for byte.
 
 ## A B-tree of large nodes (`hdf5_btree_v2_wide_count.h5`)
 
