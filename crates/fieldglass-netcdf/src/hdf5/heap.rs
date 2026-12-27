@@ -371,12 +371,24 @@ pub(crate) fn btree_v2_records_in<S: ByteSource + ?Sized>(
 }
 
 /// Per-level sizing for a version-2 B-tree, mirroring libhdf5's `node_info`
-/// table. A node pointer to a level-`u` child stores that child's record count
-/// in `count_bytes[u]` bytes, and — when the child is itself internal — its
-/// whole-subtree record count in `cum_bytes[u]` bytes.
+/// table. A node pointer stores its child's record count in `count_bytes`
+/// bytes at every level, and, when the child is itself internal (level
+/// `u >= 1`), its whole-subtree record count in `cum_bytes[u]` bytes.
+///
+/// The record-count width is one for the whole tree, sized for the leaf
+/// maximum, which is the largest of any level (#2545). libhdf5 writes and
+/// reads it that way: `H5B2__hdr_init` sets `max_nrec_size` from
+/// `node_info[0].max_nrec` ("uses leaf # of records because its the
+/// largest"), and `H5B2_INT_POINTER_SIZE` and the internal-node encode and
+/// decode use that one value at every depth. The specification's "Number of
+/// Records in Child Node" text can be read per child level, but it also says
+/// the width covers "the child nodes below this level", and a tree written
+/// per level is one libhdf5 cannot read. The two readings agree unless a
+/// leaf holds 256 or more records, which libhdf5's own fixed node sizes
+/// never reach.
 struct BTreeV2Levels {
-    /// Bytes used to encode the record count of a level-`u` child node.
-    count_bytes: Vec<usize>,
+    /// Bytes used to encode a child node's record count, at every level.
+    count_bytes: usize,
     /// Bytes used to encode the total record count beneath a level-`u` child
     /// (only read when that child is internal, i.e. `u >= 1`).
     cum_bytes: Vec<usize>,
@@ -400,14 +412,16 @@ impl BTreeV2Levels {
         // Level 0 — leaves hold as many fixed-size records as the node fits.
         let mut max_nrec = vec![usable / record_size];
         let mut cum_max = vec![max_nrec[0] as u64];
-        let mut count_bytes = vec![count_field_bytes(max_nrec[0] as u64)];
+        // One record-count width for every level, from the leaf maximum
+        // (libhdf5 `max_nrec_size`; see the type's doc).
+        let count_bytes = count_field_bytes(max_nrec[0] as u64);
         let mut cum_bytes = vec![0usize]; // unused for leaves
 
         for u in 1..=depth as usize {
             // A pointer to the level below: address + its record-count field, plus
             // its subtree-total field once that child is itself internal.
             let child = u - 1;
-            let ptr = osize + count_bytes[child] + if child >= 1 { cum_bytes[child] } else { 0 };
+            let ptr = osize + count_bytes + if child >= 1 { cum_bytes[child] } else { 0 };
             let denom = record_size + ptr;
             // n records need n*(record+ptr) + ptr bytes (n+1 pointers); solve for n.
             let n = usable
@@ -423,7 +437,6 @@ impl BTreeV2Levels {
             // crafted deep header.
             let cum = (n as u64).saturating_add((n as u64 + 1).saturating_mul(cum_max[child]));
             max_nrec.push(n);
-            count_bytes.push(count_field_bytes(n as u64));
             cum_bytes.push(count_field_bytes(cum));
             cum_max.push(cum);
         }
@@ -495,7 +508,7 @@ fn walk_btree_v2_node<S: ByteSource + ?Sized>(
     // Node pointers to the level below: address, record count, and — when that
     // child is internal — its subtree total (read past, not needed here).
     let child = level.saturating_sub(1);
-    let count_bytes = levels.count_bytes[child as usize];
+    let count_bytes = levels.count_bytes;
     let cum_bytes = if child >= 1 {
         levels.cum_bytes[child as usize]
     } else {
@@ -1784,7 +1797,7 @@ mod tests {
         let mut len = 6 + nrec * rs;
         if level > 0 {
             let child = level - 1;
-            let count = levels.count_bytes[child];
+            let count = levels.count_bytes;
             let cum = if child >= 1 {
                 levels.cum_bytes[child]
             } else {
@@ -2021,10 +2034,30 @@ mod tests {
         // count/total field fits in one byte. Mirrors the depth-2 walk below.
         let g = level_geometry(200, 2);
         assert_eq!(g.max_nrec, vec![2, 2, 2]);
-        assert_eq!(g.count_bytes, vec![1, 1, 1]);
+        assert_eq!(g.count_bytes, 1);
         // Leaf level carries no subtree-total field; internal levels need one.
         assert_eq!(g.cum_bytes[1], 1);
         assert_eq!(g.cum_bytes[2], 1);
+    }
+
+    #[test]
+    fn record_count_width_is_the_leaf_width_at_every_level() {
+        // Node size 4096 and link-name records of 11 bytes, worked through
+        // libhdf5's `H5B2__hdr_init` (#2545). A leaf holds (4096 - 10) / 11 =
+        // 371 records, so `max_nrec_size` is 2 bytes, and every level's pointer
+        // is `H5B2_INT_POINTER_SIZE` = address 8 + that 2 + the child's
+        // subtree-total width. Level 1: (4086 - 10) / (11 + 10) = 194 records,
+        // which alone would fit a 1-byte count; its subtree total is
+        // 195 * 371 + 194 = 72,539 (3 bytes). Level 2: (4086 - 13) / (11 + 13)
+        // = 169 records, subtree total 170 * 72,539 + 169 = 12,331,799 (3
+        // bytes). Sized per level, a level-2 pointer would carry a 1-byte
+        // count for its level-1 child (194 fits one byte), so it would be 12
+        // bytes, level 2 would hold 177, and the node's checksum would sit
+        // one byte earlier per pointer.
+        let g = BTreeV2Levels::compute(4096, 11, 8, 2).unwrap();
+        assert_eq!(g.count_bytes, 2);
+        assert_eq!(g.max_nrec, vec![371, 194, 169]);
+        assert_eq!(g.cum_bytes, vec![0, 3, 3]);
     }
 
     #[test]

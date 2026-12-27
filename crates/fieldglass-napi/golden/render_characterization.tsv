@@ -1896,6 +1896,7 @@ netcdf/h5py_string_attributes.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_btree_in_two_roles.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_btree_k_sb1.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_btree_k_sb2.h5	file	parsed=true fields=0	fc2e409795c31cf7
+netcdf/hdf5_btree_v2_wide_count.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_btreev2_multilevel.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_child_indirect.h5	file	parsed=true fields=0	fc2e409795c31cf7
 netcdf/hdf5_chunk_past_ceiling.h5	file	parsed=true fields=4	fc2e3c9795c3162b
