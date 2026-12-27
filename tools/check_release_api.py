@@ -42,11 +42,17 @@ tree and takes the union of each:
   optional there, as #1552 marks it with `x-fieldglass-added-in`.
 
 A type is input when a `SENT` root or a parameter type reaches it through
-`$ref`, and output when a root outside `SENT` (the schema's
-`x-fieldglass-feature-roots`) or a return type does. A type both reach gets
-both sets of rules, and so does one neither reaches. A name in an attribute
-that is not a definition, a TypeScript builtin or one of the host's own
-`HAND_WRITTEN` interfaces is an error. Taking the baseline's lists as well
+`$ref`, and output when a caller can get it back (#1910): when a return
+type, the type the host throws (what `throw` in the wasm crate's `lib.rs`
+takes, `Error`), or a root of the schema's `x-fieldglass-feature-roots` that
+is neither in `SENT` nor a parameter type reaches it. A root only a parameter
+names, such as `WindowRequest`, is input alone, as API-diff tools judge a
+request type; one that is also returned keeps both. A type both reach gets
+both sets of rules, and so does one neither reaches. A name in a
+`HAND_WRITTEN` interface counts as named where that interface is, so the
+`ColorRange` of a returned `RenderedRaster` is returned. A name in an
+attribute that is not a definition, a TypeScript builtin or one of the host's
+own `HAND_WRITTEN` interfaces is an error. Taking the baseline's lists as well
 means a PR cannot drop a type from one to loosen its check.
 
 What fails, on the schema:
@@ -62,7 +68,16 @@ What fails, on the schema:
   accepts any value. Each definition is compared on its own, so a `null`
   added inside a `$ref`'d definition is reported there, under the
   directions that reach it. A new enum value or variant on an output type
-  passes: callers handle a value they don't know;
+  passes: callers handle a value they don't know. The two spellings of one
+  nullable type, `type: [X, "null"]` and `anyOf: [{type: X}, {type: "null"}]`,
+  compare as equal: the `null` alternative keeps none of the array, number
+  and object keywords a `type` list shares with `X`, as JSON Schema applies
+  none of them to `null`;
+* an array on an output type that may now be empty (#1910, the same #1871
+  rule): `minItems` of 1 or more dropped, or lowered to 0. A lower `minItems`
+  that stays 1 or more (2 to 1) passes: the array still has an element, and
+  an output type may otherwise widen, as a raised `maxItems` or `maximum`
+  passes;
 * a narrowed type: a value the baseline schema accepted that the new one
   does not. That covers a removed enum value or `oneOf` variant, a dropped
   `null`, `number` to `integer`, a smaller integer format or bound, a tighter
@@ -105,8 +120,9 @@ when every argument after it is, as wasm-bindgen marks it. A
 error. An object type inside a signature, and each written-out interface, is
 compared field by field: a field removed fails; on input (an interface a
 parameter type names) a new required field or an optional one made required
-fails; on output (one a return type names) a required field made optional
-fails. `RENAMES` fails on a key removed or given another value, and on a new
+fails; on output (one a return type names, or a returned interface's field
+does) a required field made optional fails; one both or neither name gets
+both. `RENAMES` fails on a key removed or given another value, and on a new
 key for a definition the tag already declared, since each renames a type
 the package exported.
 
@@ -138,6 +154,17 @@ ADDED_IN = "x-fieldglass-added-in"
 # Keywords that say nothing about which values a schema accepts.
 IGNORED = {"description", "title", "default", "examples", ADDED_IN, "$schema"}
 
+# The array, number and object keywords this script reads. A `null`
+# alternative drops them (#1910): `type: ["integer", "null"]` with `format`
+# shares the keyword between both types, and JSON Schema applies none of these
+# to `null`, so it means what `anyOf: [{type: integer, format}, {type: null}]`
+# means. Any other keyword stays on a `null` alternative and is compared.
+NOT_FOR_NULL = {
+    "items", "minItems", "maxItems", TYPED_ARRAY,
+    "format", "minimum", "maximum",
+    "properties", "required", "additionalProperties",
+}
+
 SENT_LIST = re.compile(r"const SENT: &\[&str\] = &\[(?P<body>.*?)\];", re.DOTALL)
 
 WASM_SRC = "crates/fieldglass-wasm/src"
@@ -165,8 +192,8 @@ TS_BUILTINS = {
 # on the working tree), so an entry cannot outlive its interface.
 HAND_WRITTEN = {
     # `render`'s return: the schema's `Raster` with `rgba` as a Uint8Array
-    # (lib.rs, #1156). Its `range` is the schema's `ColorRange`, which other
-    # return types reach, so the output rules still cover it.
+    # (lib.rs, #1156). Its `range` is the schema's `ColorRange`, which is
+    # returned with it (`close_over_hand_written`), so the output rules cover it.
     "RenderedRaster": "lib.rs",
     # One stored object's fetched byte ranges, an argument of the Zarr
     # window call (zarr.rs). Plain numbers and bytes, no schema type inside.
@@ -341,6 +368,36 @@ def wasm_types(sources: Iterable[str]) -> tuple[set[str], set[str]]:
     return params, returns
 
 
+# The wasm crate's `throw`, which turns the API's error into the JavaScript
+# value every failed call throws: its argument's type is what a caller catches.
+THROW_FN = re.compile(r"\bfn\s+throw\s*\(\s*\w+\s*:\s*fieldglass::(\w+)\s*\)")
+
+
+def thrown_types(sources: Iterable[str]) -> set[str]:
+    """The schema type names the browser host throws, read off its `throw`."""
+    return {name for text in sources for name in THROW_FN.findall(text)}
+
+
+def close_over_hand_written(names: set[str], hand: dict[str, str], known: set[str]) -> set[str]:
+    """`names` with every name a `HAND_WRITTEN`-style interface among them uses.
+
+    An interface the crate writes out has no definition to `$ref` from, so
+    the types its fields name are reached here: `RenderedRaster` is
+    returned, and so is the `ColorRange` it holds. Only names in `known`
+    (definitions and written-out interfaces) are added; a browser type such
+    as `AbortSignal` is not a schema type to classify.
+    """
+    out = set(names)
+    stack = [n for n in out if n in hand]
+    while stack:
+        for used in ts_type_names(hand[stack.pop()]) & known:
+            if used not in out:
+                out.add(used)
+                if used in hand:
+                    stack.append(used)
+    return out
+
+
 class HostRoots:
     """Where a schema type crosses a host boundary, read off the source.
 
@@ -349,22 +406,29 @@ class HostRoots:
     host's `unchecked_param_type` and `unchecked_return_type` attributes use.
     A name in `params` is input whether or not it is in `sent`: `WindowRequest`
     is not, and `MessageInfo` and `PlanItem` are returned and passed back.
+    `thrown`: the type the host throws (`thrown_types`), which a caller is
+    given as returns are.
     """
 
-    def __init__(self, sent: Iterable[str], params: Iterable[str] = (), returns: Iterable[str] = ()) -> None:
+    def __init__(self, sent: Iterable[str], params: Iterable[str] = (), returns: Iterable[str] = (),
+                 thrown: Iterable[str] = ()) -> None:
         self.sent = set(sent)
         self.params = set(params)
         self.returns = set(returns)
+        self.thrown = set(thrown)
 
     def __or__(self, other: HostRoots) -> HostRoots:
-        return HostRoots(self.sent | other.sent, self.params | other.params, self.returns | other.returns)
+        return HostRoots(self.sent | other.sent, self.params | other.params, self.returns | other.returns,
+                         self.thrown | other.thrown)
 
 
 def directions(schema: dict, roots: HostRoots, where: str) -> tuple[set[str], set[str]]:
     """(input names, output names) in one schema. A name in neither is in both.
 
-    Input is what `SENT` or a browser parameter type reaches; output what a
-    feature root outside `SENT` or a browser return type reaches.
+    Input is what `SENT` or a browser parameter type reaches. Output is what a
+    caller can get back (#1910): what a browser return type or the thrown
+    type reaches, or a feature root that is neither in `SENT` nor a browser
+    parameter type. A feature root only a parameter names is input alone.
     """
     defs = definitions(schema, where)
     missing = sorted(roots.sent - set(defs))
@@ -373,12 +437,16 @@ def directions(schema: dict, roots: HostRoots, where: str) -> tuple[set[str], se
     unknown = sorted((roots.params | roots.returns) - set(defs) - set(HAND_WRITTEN) - WASM_CLASSES)
     if unknown:
         raise CheckError(
-            f"{where}: the wasm crate's unchecked_param_type/unchecked_return_type name {unknown}, "
+            f"{where}: the wasm crate's unchecked_param_type/unchecked_return_type, or an interface they name, "
+            f"use {unknown}, "
             "which are not schema definitions, TypeScript builtins, HAND_WRITTEN types or WASM_CLASSES"
         )
+    thrown = sorted(roots.thrown - set(defs))
+    if thrown:
+        raise CheckError(f"{where}: the wasm crate throws {thrown}, which are not definitions")
     features = {r for names in feature_roots(schema, where).values() for r in names}
     inputs = reach(defs, roots.sent | roots.params, where)
-    outputs = reach(defs, (features - roots.sent) | roots.returns, where)
+    outputs = reach(defs, (features - roots.sent - roots.params) | roots.returns | roots.thrown, where)
     unreached = set(defs) - inputs - outputs
     return inputs | unreached, outputs | unreached
 
@@ -438,6 +506,8 @@ def branches(schema: object, where: str) -> list[dict]:
         if rest:
             raise CheckError(f"{where}: a schema with no type this script reads: {sorted(rest)}")
         return [{"any": True}]
+    if kind == "null":
+        return [{k: v for k, v in rest.items() if k not in NOT_FOR_NULL}]
     return [rest]
 
 
@@ -603,6 +673,13 @@ def compare_array(ob: dict, nb: dict, direction: Direction, where: str) -> list[
         problems += compare(ob.get("items", True), nb.get("items", True), direction, f"{where}[]")
     if nb.get("minItems", 0) > ob.get("minItems", 0):
         problems.append(f"{where}: narrowed, minItems {ob.get('minItems', 0)} is now {nb['minItems']}")
+    if direction.output and ob.get("minItems", 0) >= 1 and nb.get("minItems", 0) < 1:
+        # #1871: a returned value may not become possibly empty. A lower
+        # `minItems` that stays 1 or more is a widening, which passes on an
+        # output type as a raised `maxItems` does.
+        problems.append(
+            f"{where}: may now be empty on an output type, minItems {ob['minItems']} is now {nb.get('minItems', 0)}"
+        )
     omax, nmax = ob.get("maxItems"), nb.get("maxItems")
     if nmax is not None and (omax is None or nmax < omax):
         problems.append(f"{where}: narrowed, maxItems {omax} is now {nmax}")
@@ -1935,6 +2012,21 @@ def check_hand_written(sources: dict[str, str]) -> None:
             )
 
 
+def host_roots(sent: list[str], sources: dict[str, str], schema: dict, where: str) -> HostRoots:
+    """One side's roots: `SENT`, the wasm attributes' parameter and return
+    types, each closed over the written-out interfaces they name, and the
+    thrown type."""
+    params, returns = wasm_types(sources.values())
+    hand = hand_written(sources)
+    known = set(definitions(schema, where)) | set(hand)
+    return HostRoots(
+        sent,
+        close_over_hand_written(params, hand, known),
+        close_over_hand_written(returns, hand, known),
+        thrown_types(sources.values()),
+    )
+
+
 def run(root: Path, baseline: str) -> tuple[list[str], str]:
     """(problems, summary of how the types were classified)."""
     old_schema = load_json(git_show(root, baseline, SCHEMA), f"{baseline}:{SCHEMA}")
@@ -1944,11 +2036,16 @@ def run(root: Path, baseline: str) -> tuple[list[str], str]:
         str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in sorted((root / WASM_SRC).rglob("*.rs"))
     }
     check_hand_written(new_sources)
-    old_roots = HostRoots(
-        parse_sent(git_show(root, baseline, API_RULES), f"{baseline}:{API_RULES}"),
-        *wasm_types(old_sources.values()),
+    if not thrown_types(new_sources.values()):
+        raise CheckError(
+            f"{WASM_SRC} has no `fn throw(e: fieldglass::<Type>)`, which says what the browser host throws; "
+            "update THROW_FN in tools/check_release_api.py"
+        )
+    old_roots = host_roots(
+        parse_sent(git_show(root, baseline, API_RULES), f"{baseline}:{API_RULES}"), old_sources, old_schema,
+        "baseline schema",
     )
-    new_roots = HostRoots(parse_sent(read(root, API_RULES), API_RULES), *wasm_types(new_sources.values()))
+    new_roots = host_roots(parse_sent(read(root, API_RULES), API_RULES), new_sources, new_schema, "schema")
     old_pkg = load_json(git_show(root, baseline, PACKAGE), f"{baseline}:{PACKAGE}")
     new_pkg = load_json(read(root, PACKAGE), PACKAGE)
     problems = [f"{SCHEMA}: {p}" for p in check_schema(old_schema, new_schema, old_roots, new_roots)]
