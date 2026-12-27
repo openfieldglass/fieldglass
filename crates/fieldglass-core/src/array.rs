@@ -2869,6 +2869,18 @@ impl CfUnpacking {
         Some([a.min(b), a.max(b)])
     }
 
+    /// `packed` as a position: through the unsigned view, then scaled, with
+    /// no sentinel or bound masking it. For a coordinate, which placement
+    /// masks itself.
+    pub(crate) fn position(&self, packed: f64) -> f64 {
+        let v = self.unsigned.apply(packed);
+        if self.scale == 1.0 && self.offset == 0.0 {
+            v
+        } else {
+            v * self.scale + self.offset
+        }
+    }
+
     /// `scale_factor`, defaulting to 1.
     pub fn scale(&self) -> f64 {
         self.scale

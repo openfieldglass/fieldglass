@@ -69,6 +69,7 @@ const NC_CHAR: u32 = 2;
 /// An attribute's value, as a classic header holds it.
 enum Value {
     Byte(Vec<i8>),
+    Float(Vec<f32>),
     Short(Vec<i16>),
     Int(Vec<i32>),
     Double(Vec<f64>),
@@ -79,6 +80,7 @@ impl Value {
     fn nc_type(&self) -> u32 {
         match self {
             Self::Byte(_) => NC_BYTE,
+            Self::Float(_) => NC_FLOAT,
             Self::Short(_) => NC_SHORT,
             Self::Int(_) => NC_INT,
             Self::Double(_) => NC_DOUBLE,
@@ -89,6 +91,7 @@ impl Value {
     fn count(&self) -> usize {
         match self {
             Self::Byte(v) => v.len(),
+            Self::Float(v) => v.len(),
             Self::Short(v) => v.len(),
             Self::Int(v) => v.len(),
             Self::Double(v) => v.len(),
@@ -99,6 +102,7 @@ impl Value {
     fn bytes(&self) -> Vec<u8> {
         match self {
             Self::Byte(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
+            Self::Float(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
             Self::Short(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
             Self::Int(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
             Self::Double(v) => v.iter().flat_map(|x| x.to_be_bytes()).collect(),
@@ -107,13 +111,14 @@ impl Value {
     }
 }
 
-/// A variable on the one dimension `x` of 4: its name, type, data and
-/// attributes.
+/// A variable: its name, type, data, attributes, and the indexes of its
+/// dimensions, the one `x` of 4 unless said.
 struct Var {
     name: &'static str,
     nc_type: u32,
     data: Vec<u8>,
     attributes: Vec<(&'static str, Value)>,
+    dims: Vec<u32>,
 }
 
 fn shorts(name: &'static str, data: [i16; 4], attributes: Vec<(&'static str, Value)>) -> Var {
@@ -122,6 +127,7 @@ fn shorts(name: &'static str, data: [i16; 4], attributes: Vec<(&'static str, Val
         nc_type: NC_SHORT,
         data: data.iter().flat_map(|x| x.to_be_bytes()).collect(),
         attributes,
+        dims: vec![0],
     }
 }
 
@@ -131,6 +137,7 @@ fn floats(name: &'static str, data: [f32; 4], attributes: Vec<(&'static str, Val
         nc_type: NC_FLOAT,
         data: data.iter().flat_map(|x| x.to_be_bytes()).collect(),
         attributes,
+        dims: vec![0],
     }
 }
 
@@ -140,6 +147,7 @@ fn bytes(name: &'static str, data: [i8; 4], attributes: Vec<(&'static str, Value
         nc_type: NC_BYTE,
         data: data.iter().flat_map(|x| x.to_be_bytes()).collect(),
         attributes,
+        dims: vec![0],
     }
 }
 
@@ -157,23 +165,32 @@ fn name(out: &mut Vec<u8>, name: &str) {
     padded(out, name.as_bytes());
 }
 
-/// A CDF-1 file of `vars`, with each variable's data after the header in
-/// order.
+/// A CDF-1 file of `vars` on the one dimension `x` of 4.
 fn classic(vars: &[Var]) -> Vec<u8> {
+    classic_on(&[("x", 4)], vars)
+}
+
+/// A CDF-1 file of `vars` on `dims`, with each variable's data after the
+/// header in order.
+fn classic_on(dims: &[(&str, u32)], vars: &[Var]) -> Vec<u8> {
     let header = |begins: &[u32]| {
         let mut out = b"CDF\x01".to_vec();
         be(&mut out, 0); // numrecs
         be(&mut out, 0x0A); // NC_DIMENSION
-        be(&mut out, 1);
-        name(&mut out, "x");
-        be(&mut out, 4);
+        be(&mut out, u32::try_from(dims.len()).unwrap());
+        for (dim, length) in dims {
+            name(&mut out, dim);
+            be(&mut out, *length);
+        }
         out.extend_from_slice(&[0; 8]); // no global attributes
         be(&mut out, 0x0B); // NC_VARIABLE
         be(&mut out, u32::try_from(vars.len()).unwrap());
         for (var, &begin) in vars.iter().zip(begins) {
             name(&mut out, var.name);
-            be(&mut out, 1);
-            be(&mut out, 0); // dimension x
+            be(&mut out, u32::try_from(var.dims.len()).unwrap());
+            for &dim in &var.dims {
+                be(&mut out, dim);
+            }
             be(&mut out, 0x0C); // NC_ATTRIBUTE
             be(&mut out, u32::try_from(var.attributes.len()).unwrap());
             for (attribute, value) in &var.attributes {
@@ -236,12 +253,7 @@ fn classic_file() -> Vec<u8> {
             vec![("valid_range", Value::Int(vec![1, 40000]))],
         ),
         // A double `_FillValue` on a float that is no float once narrowed.
-        Var {
-            name: "f",
-            nc_type: NC_FLOAT,
-            data: float.iter().flat_map(|x| x.to_be_bytes()).collect(),
-            attributes: vec![("_FillValue", Value::Double(vec![1.1]))],
-        },
+        floats("f", float, vec![("_FillValue", Value::Double(vec![1.1]))]),
         // `_Unsigned`: 65535 is repaired to -1, a finding of its own, and a
         // `valid_max` of 70000 is no value of the stored type either.
         shorts(
@@ -533,6 +545,93 @@ fn a_classic_entry_of_no_value_of_its_type_is_not_used_and_said() {
             .count()
             == 1
     );
+}
+
+/// A netCDF byte with a valid range of unsigned bytes is listed with that
+/// range and placed by it as its data is read (#2570): the Session listing
+/// and coordinate placement read the netCDF reader's rule, not one with no
+/// NUG exception. Here the byte `b` lists 0 to 255, `bmixed`, whose range
+/// is not used, lists none, and a byte latitude of stored -1 to -4, 255 to 252
+/// unsigned, scaled by 0.5 from -90, is placed at 37.5 to 36. Read signed,
+/// it was -90.5, past the pole.
+#[test]
+fn a_netcdf_byte_with_an_unsigned_range_is_listed_and_placed_by_it() {
+    let grid = |name, nc_type, data: Vec<u8>, attributes| Var {
+        name,
+        nc_type,
+        data,
+        attributes,
+        dims: vec![0, 1],
+    };
+    let f4 = |v: [f32; 4]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+    let file = classic_on(
+        &[("y", 2), ("x", 2)],
+        &[
+            grid(
+                "lat2d",
+                NC_BYTE,
+                [-1i8, -2, -3, -4]
+                    .iter()
+                    .flat_map(|x| x.to_be_bytes())
+                    .collect(),
+                vec![
+                    ("units", Value::Text("degrees_north")),
+                    ("scale_factor", Value::Float(vec![0.5])),
+                    ("add_offset", Value::Float(vec![-90.0])),
+                    ("valid_range", Value::Short(vec![0, 255])),
+                ],
+            ),
+            grid(
+                "lon2d",
+                NC_FLOAT,
+                f4([20.0, 21.0, 20.0, 21.0]),
+                vec![("units", Value::Text("degrees_east"))],
+            ),
+            grid(
+                "t",
+                NC_FLOAT,
+                f4([1.0, 2.0, 3.0, 4.0]),
+                vec![("coordinates", Value::Text("lat2d lon2d"))],
+            ),
+            grid(
+                "b",
+                NC_BYTE,
+                vec![0, 1, 0xFF, 0x80],
+                vec![("valid_range", Value::Short(vec![0, 255]))],
+            ),
+            grid(
+                "bmixed",
+                NC_BYTE,
+                vec![0, 1, 0xFF, 0x80],
+                vec![("valid_range", Value::Short(vec![-10, 200]))],
+            ),
+        ],
+    );
+    let session = Session::open(file).expect("opens");
+    let listed = |name: &str| {
+        session
+            .variables()
+            .into_iter()
+            .find(|v| v.name == name)
+            .unwrap_or_else(|| panic!("{name} is listed"))
+            .valid_range
+    };
+    assert_eq!(listed("b"), Some([0.0, 255.0]));
+    assert_eq!(listed("bmixed"), None);
+    let t = session
+        .variables()
+        .iter()
+        .position(|v| v.name == "t")
+        .expect("t is listed");
+    let placed = session
+        .place_slice(u32::try_from(t).unwrap(), 0, 1)
+        .expect("places");
+    let forward = placed.geometry().forward_at();
+    let latitudes: Vec<f64> = (0..2)
+        .flat_map(|j| (0..2).map(move |i| (i, j)))
+        .map(|(i, j)| forward(i, j).expect("a position").0)
+        .collect();
+    assert_eq!(latitudes, [37.5, 37.0, 36.5, 36.0]);
 }
 
 const H5PY: &[u8] = include_bytes!("../../fieldglass-netcdf/tests/fixtures/h5py_default_fill.h5");
