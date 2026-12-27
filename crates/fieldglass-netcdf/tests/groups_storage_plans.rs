@@ -677,7 +677,12 @@ fn a_plan_is_refused_where_the_read_is() {
     let cut = recorded(&cut);
     let partial = index_of(&cut, "implicit_partial");
     let e = cut.fetch_plan(partial).expect_err("the last chunk is cut");
-    assert_eq!(e.to_string(), "parse error: chunk runs past end of file");
+    assert_eq!(
+        e.to_string(),
+        "parse error: variable \"implicit_partial\": the 64 bytes of its chunk at offset 2496 \
+         (from its data layout's address) run past the end of the 2528-byte file \
+         (at variable \"implicit_partial\")"
+    );
     cut.source().clear();
     let read = cut
         .decode_variable_raw(partial)

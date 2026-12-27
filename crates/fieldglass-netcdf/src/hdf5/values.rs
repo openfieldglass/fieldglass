@@ -34,7 +34,9 @@ use super::source::{
     read_in_file, within_file,
 };
 use super::{Hdf5Probe, attribute, dataspace, filter::FilterPipeline, layout};
-use crate::classic::{MaskSource, Masked, NcType};
+use crate::classic::{
+    MaskSource, Masked, NcType, SHAPE_PAST_ANY_FILE, run_past_the_file, variable_fault,
+};
 use fieldglass_core::error::counted;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -48,6 +50,99 @@ const MSG_DATATYPE: u16 = 0x0003;
 const MSG_FILL_VALUE: u16 = 0x0005;
 const MSG_DATA_LAYOUT: u16 = 0x0008;
 const MSG_FILTER_PIPELINE: u16 = 0x000B;
+
+/// The data layout's address, as a fault names it.
+const LAYOUT_ADDRESS: &str = "its data layout's address";
+
+/// How a read refuses data that runs past the end of the file, in the words a
+/// classic variable's is refused with (#2458). The place is the variable
+/// alone: the reader knows no byte for an HDF5 field.
+#[derive(Clone, Copy)]
+struct PastEnd<'a> {
+    /// The dataset, by the name the listing gives it.
+    name: &'a str,
+    /// The superblock's base address, which the file's addresses count from.
+    base: u64,
+    /// The file's size from the base address on.
+    size: u64,
+}
+
+impl<'a> PastEnd<'a> {
+    fn new<S: ByteSource + ?Sized>(source: &S, probe: &Hdf5Probe, name: &'a str) -> Self {
+        Self {
+            name,
+            base: probe.base_address(),
+            size: source.size(),
+        }
+    }
+
+    /// `data` from `address`, which `field` states, is not all in the file.
+    /// Both numbers are the file's own, so in `u128`: past a base address
+    /// they can pass `u64`.
+    fn data(&self, data: &str, address: u64, field: &str) -> FieldglassError {
+        let base = u128::from(self.base);
+        let words = run_past_the_file(
+            data,
+            base + u128::from(address),
+            field,
+            base + u128::from(self.size),
+        );
+        variable_fault(self.name, &words, None)
+    }
+
+    /// The dataset's `len` bytes from its data layout's `address`, `None`
+    /// when they are more than a `u64` counts.
+    fn whole(&self, len: Option<u64>, address: u64) -> FieldglassError {
+        match len {
+            Some(len) => self.data(
+                &format!("its {} of data", counted(len, "byte")),
+                address,
+                LAYOUT_ADDRESS,
+            ),
+            None => variable_fault(self.name, SHAPE_PAST_ANY_FILE, None),
+        }
+    }
+
+    /// The `len` bytes of an implicit index's chunks together, from its data
+    /// layout's `address`, `None` when they are more than a `u64` counts.
+    fn all_chunks(&self, len: Option<u64>, address: u64) -> FieldglassError {
+        match len {
+            Some(len) => self.data(
+                &format!("the {} of its chunks", counted(len, "byte")),
+                address,
+                LAYOUT_ADDRESS,
+            ),
+            None => variable_fault(self.name, SHAPE_PAST_ANY_FILE, None),
+        }
+    }
+
+    /// The stored chunk of `len` bytes at `address`, which the layout or
+    /// index `index` places. The field named is the one the specification
+    /// keeps a chunk's address in, for each kind of index.
+    fn chunk(&self, index: &ChunkIndex, address: u64, len: u64) -> FieldglassError {
+        let field = match index {
+            // The one chunk is the dataset's data, at the layout's address.
+            ChunkIndex::SingleChunk(_) => return self.whole(Some(len), address),
+            ChunkIndex::Implicit(_) => "from its data layout's address",
+            ChunkIndex::BTreeV1(_) => "its v1 B-tree child pointer",
+            ChunkIndex::FixedArray(_) => "its Fixed Array element",
+            ChunkIndex::ExtensibleArray(_) => "its Extensible Array element",
+            ChunkIndex::V2Btree(_) => "its v2 B-tree record",
+        };
+        self.data(
+            &format!("the {} of its chunk", counted(len, "byte")),
+            address,
+            field,
+        )
+    }
+}
+
+/// The bytes a dataset of `shape` holds, `None` past `u64`.
+fn whole_bytes(shape: &[u64], elem: usize) -> Option<u64> {
+    shape
+        .iter()
+        .try_fold(elem as u64, |acc, &d| acc.checked_mul(d))
+}
 
 /// B-tree v1 chunk-node signature.
 const SIG_BTREE_V1: &[u8; 4] = b"TREE";
@@ -73,8 +168,9 @@ pub(crate) fn read_dataset_values<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
-    read_dataset(source, object_header_address, probe, None)
+    read_dataset(source, object_header_address, probe, name, None)
 }
 
 /// Decode `region` of the dataset at `object_header_address`: one half-open
@@ -97,9 +193,10 @@ pub(crate) fn read_dataset_region<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
     region: &[Range<u64>],
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
-    read_dataset(source, object_header_address, probe, Some(region))
+    read_dataset(source, object_header_address, probe, name, Some(region))
 }
 
 /// [`read_dataset_region`] over the shape the listing gives the variable,
@@ -124,13 +221,21 @@ pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
     listed: impl FnOnce() -> Vec<u64>,
     region: &[Range<u64>],
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     let prepared = prepare(source, object_header_address, probe)?;
     let own = prepared.dataspace.dims.as_slice();
     if own.len() != region.len() || region.iter().zip(own).all(|(r, &n)| r.end <= n) {
-        return read_prepared(source, object_header_address, probe, prepared, Some(region));
+        return read_prepared(
+            source,
+            object_header_address,
+            probe,
+            name,
+            prepared,
+            Some(region),
+        );
     }
     let total = crate::region::element_count(&listed(), region)?;
     let elem = element_width(&prepared.datatype)?;
@@ -160,7 +265,14 @@ pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
         .collect();
     let mut out = vec![fill; total];
     if inner.iter().all(|r| r.start < r.end) {
-        let values = read_prepared(source, object_header_address, probe, prepared, Some(&inner))?;
+        let values = read_prepared(
+            source,
+            object_header_address,
+            probe,
+            name,
+            prepared,
+            Some(&inner),
+        )?;
         let lens: Vec<u64> = region.iter().map(|r| r.end - r.start).collect();
         let at: Vec<Range<u64>> = inner.iter().map(|r| 0..r.end - r.start).collect();
         let mut values = values.into_iter();
@@ -198,10 +310,10 @@ pub(crate) fn read_dataset_region_listed<S: ByteSource + ?Sized>(
 /// (#1855): libhdf5 skips an optional filter it lacks on every chunk it
 /// writes, and skips one that fails, as a compressor can on a chunk it cannot
 /// shrink, on that chunk alone. The first block is the leftmost leaf of a
-/// version-1 B-tree, the data block of an unpaged fixed array and the index
-/// block of an extensible array. An index this does not read (a version-2
-/// B-tree, a paged fixed array, an extensible array with no chunk in its
-/// index block) is taken to have run every filter. An implicit index carrying a pipeline is
+/// version-1 B-tree, the data block of an unpaged fixed array or the first
+/// written page of a paged one, and the index block of an extensible array.
+/// An index this does not read (a version-2 B-tree, an extensible array with
+/// no chunk in its index block) is taken to have run every filter. An implicit index carrying a pipeline is
 /// malformed, which the read reports, and a header, layout, pipeline or index
 /// that does not parse, or whose index states a version the read refuses,
 /// is the read's to report too: the variable is not named (#2291). Only an
@@ -253,10 +365,11 @@ pub(crate) fn filter_refusal<S: ByteSource + ?Sized>(
 /// The filter mask of the allocated chunks in a multi-chunk index's first
 /// block, ANDed, for [`filter_refusal`] (#1855): a bit is set only when every
 /// one of those chunks skipped that filter. The block is the leftmost leaf of
-/// a version-1 B-tree, the data block of an unpaged fixed array, or the index
-/// block of an extensible array, so this reads no more than one path of the
-/// index. `Ok(None)` when there is no such block (a version-2 B-tree, a paged
-/// fixed array) or it holds no allocated chunk. `Err` when the index is not
+/// a version-1 B-tree, the data block of an unpaged fixed array or the first
+/// written page of a paged one (#2531), or the index block of an extensible
+/// array, so this reads no more than one path of the index. `Ok(None)` when
+/// there is no such block (a version-2 B-tree, a fixed array with no page
+/// written) or it holds no allocated chunk. `Err` when the index is not
 /// one a read takes: it does not parse, or a header or block states a version
 /// other than the one the specification defines (#2291). The read refuses
 /// such an index before it meets a filter, so its refusal, not a filter's, is
@@ -271,15 +384,20 @@ fn first_block_mask<S: ByteSource + ?Sized>(
     let defined = |addr: u64| !object_header::is_undefined_address(addr, probe.offset_size);
     // The AND of the masks of the allocated elements `next` yields, `None`
     // when none is allocated.
+    // `mask` with `elem`'s ANDed in when `elem` is allocated.
+    let with = |mask: Option<u32>, elem: &ChunkElement| -> Option<u32> {
+        if defined(elem.addr) {
+            Some(mask.map_or(elem.filter_mask, |m| m & elem.filter_mask))
+        } else {
+            mask
+        }
+    };
     let and_of = |count: u64,
                   next: &mut dyn FnMut() -> Result<ChunkElement, FieldglassError>|
      -> Result<Option<u32>, FieldglassError> {
         let mut mask: Option<u32> = None;
         for _ in 0..count.min(MAX_BTREE_NODES as u64) {
-            let elem = next()?;
-            if defined(elem.addr) {
-                mask = Some(mask.map_or(elem.filter_mask, |m| m & elem.filter_mask));
-            }
+            mask = with(mask, &next()?);
         }
         Ok(mask)
     };
@@ -332,9 +450,6 @@ fn first_block_mask<S: ByteSource + ?Sized>(
                 // Unfiltered elements carry no mask: every filter ran.
                 return Ok(Some(0));
             }
-            if header.paged() {
-                return Ok(None);
-            }
             // In the read's order: an entry size no element measures, or
             // entries past the end of the file, are damage; more entries
             // than an index may hold is a limit (#2508). Its block is not
@@ -348,10 +463,14 @@ fn first_block_mask<S: ByteSource + ?Sized>(
                     header.num_entries,
                 ));
             }
-            let mut d = header.data_block(source, o)?;
-            and_of(header.num_entries, &mut || {
-                read_chunk_element(&mut d, o, true, width, 0)
-            })
+            // The whole block, or of a paged one its first written page
+            // (#2531).
+            let mut mask: Option<u32> = None;
+            header.read_entries(source, o, 1, |_, d| {
+                mask = with(mask, &read_chunk_element(d, o, true, width, 0)?);
+                Ok(())
+            })?;
+            Ok(mask)
         }
         ChunkIndex::ExtensibleArray(Some(header)) => {
             let header = ExtensibleArrayHeader::read(source, header, o, l)?;
@@ -519,8 +638,10 @@ pub(crate) fn dataset_plan<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
     region: Option<&[Range<u64>]>,
 ) -> Result<Vec<ByteRange>, FieldglassError> {
+    let past_end = PastEnd::new(source, probe, name);
     let prepared = prepare(source, object_header_address, probe)?;
     // The read lists the dataset's attributes for its fill values before it
     // fetches, and refuses where they are damaged; so is the plan.
@@ -539,15 +660,22 @@ pub(crate) fn dataset_plan<S: ByteSource + ?Sized>(
         }
         DataLayout::Contiguous { address, .. } => match address {
             Some(addr) => {
-                check_contiguous_end(source, *addr, shape, region, elem)?;
+                check_contiguous_end(past_end, *addr, shape, region, elem)?;
                 contiguous_runs(*addr, shape, region, elem)
             }
             None => Ok(Vec::new()),
         },
         DataLayout::Chunked(chunked) => {
             check_chunked(chunked, shape, elem)?;
-            let Some(read) =
-                chunk_records(source, chunked, shape, elem, &prepared.pipeline, probe)?
+            let Some(read) = chunk_records(
+                source,
+                chunked,
+                shape,
+                elem,
+                &prepared.pipeline,
+                probe,
+                past_end,
+            )?
             else {
                 return Ok(Vec::new());
             };
@@ -555,7 +683,14 @@ pub(crate) fn dataset_plan<S: ByteSource + ?Sized>(
             let groups: Vec<&[&ChunkRecord]> = chunks
                 .chunk_by(|a, b| read.storage(a) == read.storage(b))
                 .collect();
-            check_groups(source, &read, &groups, &prepared.pipeline)?;
+            check_groups(
+                source,
+                &read,
+                &groups,
+                &prepared.pipeline,
+                &chunked.index,
+                past_end,
+            )?;
             Ok(groups.iter().map(|g| stored_range(g)).collect())
         }
     }
@@ -566,10 +701,11 @@ fn read_dataset<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
     region: Option<&[Range<u64>]>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
     let prepared = prepare(source, object_header_address, probe)?;
-    read_prepared(source, object_header_address, probe, prepared, region)
+    read_prepared(source, object_header_address, probe, name, prepared, region)
 }
 
 /// [`read_dataset`], from the messages [`prepare`] decoded.
@@ -577,6 +713,7 @@ fn read_prepared<S: ByteSource + ?Sized>(
     source: &S,
     object_header_address: u64,
     probe: &Hdf5Probe,
+    name: &str,
     prepared: Prepared,
     region: Option<&[Range<u64>]>,
 ) -> Result<Vec<Option<f64>>, FieldglassError> {
@@ -613,6 +750,7 @@ fn read_prepared<S: ByteSource + ?Sized>(
         &pipeline,
         fill_default.as_deref(),
         probe,
+        PastEnd::new(source, probe, name),
     )?;
 
     decode_raw(&datatype, &raw, elem, total, &fills)
@@ -772,6 +910,7 @@ fn assemble_raw<S: ByteSource + ?Sized>(
     pipeline: &FilterPipeline,
     fill_default: Option<&[u8]>,
     probe: &Hdf5Probe,
+    past_end: PastEnd<'_>,
 ) -> Result<Vec<u8>, FieldglassError> {
     let lens: Vec<u64> = region.iter().map(|r| r.end - r.start).collect();
     let span = byte_span(&lens, elem)?;
@@ -799,7 +938,7 @@ fn assemble_raw<S: ByteSource + ?Sized>(
             // otherwise allocate hundreds of megabytes before its first read
             // found the data missing.
             if let Some(addr) = address {
-                check_contiguous_end(source, *addr, shape, region, elem)?;
+                check_contiguous_end(past_end, *addr, shape, region, elem)?;
             }
             let mut raw = fill_buffer(span, elem, fill_default);
             if let Some(addr) = address {
@@ -814,11 +953,7 @@ fn assemble_raw<S: ByteSource + ?Sized>(
                     // Each run is part of the region, whose bytes fit `raw`.
                     let len = range.len as usize;
                     let data = read_in_file(source, range.start, len, || {
-                        FieldglassError::Parse(format!(
-                            "contiguous data [{}, +{len}) exceeds file size {}",
-                            range.start,
-                            source.size()
-                        ))
+                        past_end.whole(whole_bytes(shape, elem), *addr)
                     })?;
                     let Some(to) = raw.get_mut(at..at + len) else {
                         return Err(FieldglassError::Parse(
@@ -841,6 +976,7 @@ fn assemble_raw<S: ByteSource + ?Sized>(
             pipeline,
             fill_default,
             probe,
+            past_end,
         ),
     }
 }
@@ -930,8 +1066,8 @@ fn check_compact(data: &[u8], shape: &[u64], elem: usize) -> Result<usize, Field
 /// bounded only by the field cap, so a few-KB file declaring a large dataset
 /// would otherwise allocate hundreds of megabytes before its first read found
 /// the data missing.
-fn check_contiguous_end<S: ByteSource + ?Sized>(
-    source: &S,
+fn check_contiguous_end(
+    past_end: PastEnd<'_>,
     addr: u64,
     shape: &[u64],
     region: &[Range<u64>],
@@ -940,13 +1076,9 @@ fn check_contiguous_end<S: ByteSource + ?Sized>(
     // An empty region ends at element 0, so at `addr`, and reads nothing.
     let end = crate::region::end(shape, region)
         .and_then(|n| n.checked_mul(elem as u64))
-        .and_then(|n| addr.checked_add(n))
-        .ok_or_else(|| FieldglassError::Parse("contiguous data offset overflows u64".into()))?;
-    if end > source.size() {
-        return Err(FieldglassError::Parse(format!(
-            "contiguous data ends at {end}, past the file size {}",
-            source.size()
-        )));
+        .and_then(|n| addr.checked_add(n));
+    if end.is_none_or(|end| end > past_end.size) {
+        return Err(past_end.whole(whole_bytes(shape, elem), addr));
     }
     Ok(())
 }
@@ -1046,6 +1178,7 @@ fn chunk_records<S: ByteSource + ?Sized>(
     elem: usize,
     pipeline: &FilterPipeline,
     probe: &Hdf5Probe,
+    past_end: PastEnd<'_>,
 ) -> Result<Option<ChunkRead>, FieldglassError> {
     let osize = probe.offset_size;
     let rank = shape.len();
@@ -1081,7 +1214,8 @@ fn chunk_records<S: ByteSource + ?Sized>(
             // In the file first, so a size past the end of a buffer is
             // corrupt rather than too large (#1017).
             if let Some(stored) = single.filtered_size {
-                within_file(source, single.address, stored, "filtered chunk")?;
+                within_file(source, single.address, stored, "filtered chunk")
+                    .map_err(|_| past_end.whole(Some(stored), single.address))?;
                 super::filter::check_stored_chunk_size(
                     pipeline,
                     single.filter_mask,
@@ -1116,6 +1250,7 @@ fn chunk_records<S: ByteSource + ?Sized>(
                 shape,
                 &chunked.chunk_dims,
                 chunk_bytes,
+                past_end,
             )?)
         }
         ChunkIndex::FixedArray(Some(addr)) => {
@@ -1214,6 +1349,8 @@ fn check_groups<S: ByteSource + ?Sized>(
     read: &ChunkRead,
     groups: &[&[&ChunkRecord]],
     pipeline: &FilterPipeline,
+    index: &ChunkIndex,
+    past_end: PastEnd<'_>,
 ) -> Result<(), FieldglassError> {
     let pipeline_bits = read.pipeline_bits;
     let chunk_bytes = read.chunk_bytes;
@@ -1264,7 +1401,8 @@ fn check_groups<S: ByteSource + ?Sized>(
         let mask = g[0].filter_mask & pipeline_bits;
         if filtered && mask != pipeline_bits {
             let stored = u64::from(g[0].size);
-            within_file(source, g[0].address, stored, "filtered chunk")?;
+            within_file(source, g[0].address, stored, "filtered chunk")
+                .map_err(|_| past_end.chunk(index, g[0].address, stored))?;
             super::filter::check_stored_chunk_size(pipeline, mask, chunk_bytes, stored)?;
         } else if u64::from(g[0].size) != chunk_bytes as u64 {
             return Err(FieldglassError::Parse(format!(
@@ -1275,7 +1413,9 @@ fn check_groups<S: ByteSource + ?Sized>(
             // Read at its stored size too, so one past the end of the file is
             // refused before the batch is fetched, by the read and the plan
             // alike (#2059).
-            within_file(source, g[0].address, u64::from(g[0].size), "chunk")?;
+            let stored = u64::from(g[0].size);
+            within_file(source, g[0].address, stored, "chunk")
+                .map_err(|_| past_end.chunk(index, g[0].address, stored))?;
         }
     }
     Ok(())
@@ -1296,6 +1436,7 @@ fn assemble_chunked<S: ByteSource + ?Sized>(
     pipeline: &FilterPipeline,
     fill_default: Option<&[u8]>,
     probe: &Hdf5Probe,
+    past_end: PastEnd<'_>,
 ) -> Result<Vec<u8>, FieldglassError> {
     check_chunked(chunked, shape, elem)?;
     let lens: Vec<u64> = region.iter().map(|r| r.end - r.start).collect();
@@ -1303,7 +1444,7 @@ fn assemble_chunked<S: ByteSource + ?Sized>(
     let mut raw = fill_buffer(span, elem, fill_default);
 
     // An unallocated index leaves the buffer as all fill.
-    let Some(read) = chunk_records(source, chunked, shape, elem, pipeline, probe)? else {
+    let Some(read) = chunk_records(source, chunked, shape, elem, pipeline, probe, past_end)? else {
         return Ok(raw);
     };
     let ChunkRead {
@@ -1315,7 +1456,7 @@ fn assemble_chunked<S: ByteSource + ?Sized>(
     let groups: Vec<&[&ChunkRecord]> = chunks
         .chunk_by(|a, b| read.storage(a) == read.storage(b))
         .collect();
-    check_groups(source, &read, &groups, pipeline)?;
+    check_groups(source, &read, &groups, pipeline, &chunked.index, past_end)?;
     let chunk_shape = &read.chunk_shape;
     let filtered = !pipeline.filters.is_empty();
     // A filtered chunk the file's memo still holds decompressed is not read
@@ -1559,6 +1700,7 @@ fn collect_implicit_chunks<S: ByteSource + ?Sized>(
     shape: &[u64],
     chunk_dims: &[u32],
     chunk_bytes: usize,
+    past_end: PastEnd<'_>,
 ) -> Result<Vec<ChunkRecord>, FieldglassError> {
     // Row-major chunk grid: ceil(shape / chunk) per dimension. Every cell is an
     // allocated chunk, so every chunk lies in the file. A grid past the cap
@@ -1566,13 +1708,18 @@ fn collect_implicit_chunks<S: ByteSource + ?Sized>(
     // (#1017, #2508). Inside the cap the chunks are checked one by one as they
     // are read, so a region clear of a cut chunk still reads.
     let (grid, stated) = chunk_grid(shape, chunk_dims);
+    // Every chunk's bytes; `None` past `u64`, where `stated` saturates too.
+    let all = stated
+        .checked_mul(chunk_bytes as u64)
+        .filter(|_| stated < u64::MAX);
     if stated > MAX_BTREE_NODES as u64 {
         within_file(
             source,
             base,
-            stated.saturating_mul(chunk_bytes as u64),
+            all.unwrap_or(u64::MAX),
             "implicit chunk index's chunks",
-        )?;
+        )
+        .map_err(|_| past_end.all_chunks(all, base))?;
     }
     let grid_count = grid_within_limit(stated, "chunks in one HDF5 implicit chunk index")? as u64;
 
@@ -1585,7 +1732,7 @@ fn collect_implicit_chunks<S: ByteSource + ?Sized>(
         let address = i
             .checked_mul(chunk_bytes)
             .and_then(|off| base.checked_add(off))
-            .ok_or_else(|| FieldglassError::Parse("implicit chunk address overflows u64".into()))?;
+            .ok_or_else(|| past_end.all_chunks(all, base))?;
         out.push(ChunkRecord {
             address,
             size,
@@ -1702,12 +1849,16 @@ impl FixedArrayHeader {
         })
     }
 
-    /// Whether the data block is paged: more entries than one page holds.
+    /// Entries in one data-block page, `2^page_bits`, saturated.
+    fn page_entries(&self) -> u64 {
+        1u64.checked_shl(u32::from(self.page_bits))
+            .unwrap_or(u64::MAX)
+    }
+
+    /// Whether the data block is paged: more entries than one page holds
+    /// (libhdf5 `H5FA__dblock_alloc`).
     fn paged(&self) -> bool {
-        self.num_entries
-            > 1u64
-                .checked_shl(u32::from(self.page_bits))
-                .unwrap_or(u64::MAX)
+        self.num_entries > self.page_entries()
     }
 
     /// Refuse, as damage, a data block whose prefix is not one: its
@@ -1747,6 +1898,114 @@ impl FixedArrayHeader {
         d.skip(o)?; // header back-pointer address
         Ok(d)
     }
+
+    /// Hand each entry the data block stores to `entry`, in order, with its
+    /// index and a cursor at it, once the checksum that covers it is checked
+    /// (#2518, #2531). The caller has held the entry count to the cap.
+    ///
+    /// An unpaged block is the prefix, the header address, every entry and a
+    /// checksum ([`Self::data_block`]). A paged one (HDF5 file format
+    /// specification 4.0, VII.C, "Fixed Array Data Block" and "Fixed Array
+    /// Data Block Page") ends its prefix instead in a page-init bitmap, one
+    /// bit per page, page 0 in the high bit of the first byte (libhdf5
+    /// `H5VM_bit_get`), and a checksum of the prefix. The pages follow it in
+    /// order, each of `2^page_bits` entries and the last of what remains,
+    /// each followed by a checksum of its entries (libhdf5
+    /// `H5FA__dblock_alloc`, `H5FA_get`). A page whose bit is clear was never
+    /// written: it is skipped, its checksum unchecked and its entries unread,
+    /// so its chunks are unallocated and read as fill, as libhdf5 reads them.
+    ///
+    /// At most `pages` written pages are read, an unpaged block counting as
+    /// one: the filter probe reads the first.
+    fn read_entries<'s, S, F>(
+        &self,
+        source: &'s S,
+        o: usize,
+        pages: usize,
+        mut entry: F,
+    ) -> Result<(), FieldglassError>
+    where
+        S: ByteSource + ?Sized,
+        F: FnMut(u64, &mut FileCursor<'s, S>) -> Result<(), FieldglassError>,
+    {
+        if !self.paged() {
+            let mut d = self.data_block(source, o)?;
+            for i in 0..self.num_entries {
+                entry(i, &mut d)?;
+            }
+            return Ok(());
+        }
+        let too_large = || FieldglassError::Parse("Fixed Array data block is too large".into());
+        // Paged, so a page holds fewer entries than the array, which the cap
+        // bounds: every size below fits.
+        let per_page = self.page_entries();
+        let npages = self.num_entries.div_ceil(per_page);
+        let bitmap_len = usize::try_from(npages.div_ceil(8)).map_err(|_| too_large())?;
+        let prefix = 6 + o + bitmap_len;
+        let mut d = FileCursor::at(source, self.dblock_addr)?;
+        let checksum = checked_block(&mut d, prefix, "Fixed Array data block");
+        d.tag(SIG_FIXED_ARRAY_DBLOCK)?;
+        d.version("Fixed Array data block", 0, 0)?;
+        checksum?;
+        check_client_id(&mut d, self.client_id, "Fixed Array data block")?;
+        d.skip(o)?; // header back-pointer address
+        let bitmap = d.take(bitmap_len)?.to_vec();
+        let stride = per_page
+            .checked_mul(self.entry_size as u64)
+            .and_then(|n| n.checked_add(4))
+            .ok_or_else(too_large)?;
+        let first_page = self
+            .dblock_addr
+            .checked_add(prefix as u64 + 4)
+            .ok_or_else(too_large)?;
+        let mut read = 0;
+        for page in 0..npages {
+            if !page_initialized(&bitmap, page) {
+                continue;
+            }
+            if read == pages {
+                break;
+            }
+            read += 1;
+            let first = page * per_page;
+            let count = per_page.min(self.num_entries - first);
+            let at = page
+                .checked_mul(stride)
+                .and_then(|off| first_page.checked_add(off))
+                .ok_or_else(too_large)?;
+            seek_forward(&mut d, at)?;
+            let bytes = usize::try_from(count * self.entry_size as u64).map_err(|_| too_large())?;
+            checked_block(&mut d, bytes, "Fixed Array data block page")?;
+            for i in first..first + count {
+                entry(i, &mut d)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether bit `bit` of a Fixed or Extensible Array page-init bitmap is set:
+/// bit 0 is the high bit of the first byte (libhdf5 `H5VM_bit_get`). A bit
+/// past the bitmap is clear.
+fn page_initialized(bitmap: &[u8], bit: u64) -> bool {
+    usize::try_from(bit / 8)
+        .ok()
+        .and_then(|i| bitmap.get(i))
+        .is_some_and(|byte| byte & (0x80 >> (bit % 8)) != 0)
+}
+
+/// Move `cur` forward to `at`, inside the block it is reading, without
+/// reading what lies between. The pages of a block are read in order, so
+/// `at` is never behind the cursor; it would be a bug if it were.
+fn seek_forward<S: ByteSource + ?Sized>(
+    cur: &mut FileCursor<'_, S>,
+    at: u64,
+) -> Result<(), FieldglassError> {
+    let ahead = at
+        .checked_sub(cur.position())
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| FieldglassError::Parse("a data block page lies behind the last".into()))?;
+    cur.skip(ahead)
 }
 
 /// Collect chunk records from a version-4 Fixed Array index, used for
@@ -1798,25 +2057,17 @@ fn collect_fixed_array_chunks<S: ByteSource + ?Sized>(
     }
     let num_entries = grid_within_limit(stated, "chunks in one HDF5 Fixed Array chunk index")?;
 
-    // The data block is paged when the entry count exceeds one page; that layout
-    // (a page bitmap plus per-page checksums) is a follow-up.
-    if header.paged() {
-        return Err(FieldglassError::UnsupportedSection(
-            "HDF5 Fixed Array data block is paged, which is not decoded yet".into(),
-        ));
-    }
-
     // Element layout (shared with the Extensible Array): unfiltered (client 0) =
     // address only; filtered (client 1) = address + on-disk chunk size + 4-byte
-    // filter mask, as `size_width` above says. Its checksum is checked
-    // before an entry is read (#2518).
-    let mut d = header.data_block(source, o)?;
-
+    // filter mask, as `size_width` above says. Each checksum is checked
+    // before an entry it covers is read (#2518), and the entries of a page
+    // never written are not read: their chunks stay fill (#2531).
     let mut out = Vec::with_capacity(num_entries);
-    for i in 0..num_entries {
-        let elem = read_chunk_element(&mut d, o, filtered, size_width, chunk_bytes)?;
-        push_chunk_record(&mut out, &elem, i, &grid, chunk_dims, osize)?;
-    }
+    header.read_entries(source, o, usize::MAX, |i, d| {
+        let elem = read_chunk_element(d, o, filtered, size_width, chunk_bytes)?;
+        // `i` is under the entry count, which the cap holds to a `usize`.
+        push_chunk_record(&mut out, &elem, i as usize, &grid, chunk_dims, osize)
+    })?;
     Ok(out)
 }
 
@@ -1981,8 +2232,12 @@ impl ExtensibleArrayHeader {
 /// elements assigned to consecutive chunks.
 ///
 /// Both unfiltered (client id 0, address-only elements) and filtered (client id
-/// 1, address + on-disk size + filter mask elements) arrays decode. Paged data
-/// blocks (only reached by very large datasets) return a clear error.
+/// 1, address + on-disk size + filter mask elements) arrays decode, and so do
+/// paged data blocks (#2531): a data block a secondary block names that holds
+/// more elements than one page is stored as pages, and the secondary block
+/// says which were written (HDF5 file format specification 4.0, VII.D,
+/// "Extensible Array Secondary Block" and "Extensible Array Data Block
+/// Page"; libhdf5 `H5EA__lookup_elmt`).
 fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
     source: &S,
     header_addr: u64,
@@ -2086,15 +2341,31 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
                 "extensible array data-block element count overflowed".into(),
             ));
         }
-        if dblk_nelmts_s > dblk_page_nelmts {
-            return Err(FieldglassError::UnsupportedSection(
-                "HDF5 extensible array uses paged data blocks, which are not decoded yet".into(),
-            ));
+        // A data block of more elements than a page is paged, and its pages
+        // that were written are marked in its secondary block's bitmap. The
+        // index block keeps no bitmap, so one of its data blocks cannot be
+        // paged: libhdf5's debug build refuses such a header at creation
+        // (`H5EA__hdr_create`, under `#ifndef NDEBUG`), and its lookup
+        // cannot read a paged index-block data block (`H5EA__lookup_elmt`
+        // hands back the block's elements, which a paged block does not
+        // hold).
+        let paged = dblk_nelmts_s > dblk_page_nelmts;
+        if paged && s < nsblks_direct {
+            return Err(FieldglassError::Parse(format!(
+                "extensible array data blocks in the index block hold {dblk_nelmts_s} elements, \
+                 more than a page of {dblk_page_nelmts}, but the index block has no page bitmap"
+            )));
         }
+        // Both are powers of two, so the pages divide the block.
+        let npages = if paged {
+            dblk_nelmts_s / dblk_page_nelmts
+        } else {
+            0
+        };
 
         // This super block's data-block addresses: directly from the index block
         // for the first `nsblks_direct` super blocks, else via a secondary block.
-        let dblk_addrs: Vec<u64> = if s < nsblks_direct {
+        let (dblk_addrs, page_init): (Vec<u64>, Vec<u8>) = if s < nsblks_direct {
             let end = direct_ord + ndblks_s;
             let slice = direct_dblk_addrs
                 .get(direct_ord..end)
@@ -2105,7 +2376,7 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
                 })?
                 .to_vec();
             direct_ord = end;
-            slice
+            (slice, Vec::new())
         } else {
             let slot = s - nsblks_direct;
             let sblk_addr = *sblk_addrs.get(slot).ok_or_else(|| {
@@ -2126,15 +2397,42 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
                 o,
                 arr_off_size,
                 header.client_id,
+                npages.div_ceil(8),
             )?
         };
 
-        for &dblk_addr in &dblk_addrs {
+        for (k, &dblk_addr) in dblk_addrs.iter().enumerate() {
             if chunk >= grid_count {
                 break;
             }
             if object_header::is_undefined_address(dblk_addr, osize) {
-                chunk += dblk_nelmts_s; // unwritten data block: its chunks stay fill
+                // Unwritten data block: its chunks stay fill.
+                chunk = chunk.saturating_add(dblk_nelmts_s);
+                continue;
+            }
+            if paged {
+                chunk = read_ea_paged_data_block(
+                    source,
+                    &EaPagedBlock {
+                        addr: dblk_addr,
+                        o,
+                        arr_off_size,
+                        client_id: header.client_id,
+                        element_size,
+                        page_nelmts: dblk_page_nelmts,
+                        npages,
+                        page_init: &page_init,
+                        first_bit: k.checked_mul(npages).ok_or_else(|| {
+                            FieldglassError::Parse("extensible array is too large".into())
+                        })?,
+                    },
+                    chunk,
+                    grid_count,
+                    |chunk, db| {
+                        let elem = read_chunk_element(db, o, filtered, size_width, chunk_bytes)?;
+                        push_chunk_record(&mut out, &elem, chunk, &grid, chunk_dims, osize)
+                    },
+                )?;
                 continue;
             }
             // Data Block: prefix, header back-pointer, block offset, then the
@@ -2387,7 +2685,9 @@ fn push_chunk_record(
 }
 
 /// Read the `ndblks` data-block addresses from an Extensible Array secondary
-/// block (unpaged: no per-data-block page bitmap precedes the addresses).
+/// block, and the page-init bitmap that precedes them when its data blocks
+/// are paged: `page_init_len` bytes per data block, 0 when they are not
+/// (libhdf5 `H5EA_SBLOCK_SIZE`).
 fn read_ea_secondary_dblk_addrs<S: ByteSource + ?Sized>(
     source: &S,
     addr: u64,
@@ -2395,23 +2695,120 @@ fn read_ea_secondary_dblk_addrs<S: ByteSource + ?Sized>(
     o: usize,
     arr_off_size: usize,
     client_id: u8,
-) -> Result<Vec<u64>, FieldglassError> {
+    page_init_len: usize,
+) -> Result<(Vec<u64>, Vec<u8>), FieldglassError> {
+    let too_large =
+        || FieldglassError::Parse("Extensible Array secondary block is too large".into());
+    let bitmap_len = ndblks.checked_mul(page_init_len).ok_or_else(too_large)?;
+    let len = ndblks
+        .checked_mul(o)
+        .and_then(|n| n.checked_add(bitmap_len))
+        .and_then(|n| n.checked_add(6 + o + arr_off_size))
+        .ok_or_else(too_large)?;
     let mut c = FileCursor::at(source, addr)?;
-    let checksum = checked_block(
-        &mut c,
-        6 + o + arr_off_size + ndblks * o,
-        "Extensible Array secondary block",
-    );
+    let checksum = checked_block(&mut c, len, "Extensible Array secondary block");
     c.tag(SIG_EXT_ARRAY_SECONDARY)?;
     c.version("Extensible Array secondary block", 0, 0)?;
     checksum?;
     check_client_id(&mut c, client_id, "Extensible Array secondary block")?;
     c.skip(o + arr_off_size)?; // header addr + block offset
+    let bitmap = c.take(bitmap_len)?.to_vec();
     let mut out = Vec::with_capacity(ndblks);
     for _ in 0..ndblks {
         out.push(c.uint(o)?);
     }
-    Ok(out)
+    Ok((out, bitmap))
+}
+
+/// A paged Extensible Array data block, as [`read_ea_paged_data_block`]
+/// reads it.
+struct EaPagedBlock<'b> {
+    /// The data block's address.
+    addr: u64,
+    /// Bytes of a file address.
+    o: usize,
+    /// Bytes of a block's offset field.
+    arr_off_size: usize,
+    /// The header's client id, which the block must state.
+    client_id: u8,
+    /// Bytes in one element.
+    element_size: usize,
+    /// Elements in one page.
+    page_nelmts: usize,
+    /// Pages in the block.
+    npages: usize,
+    /// The secondary block's page-init bitmap, for all its data blocks.
+    page_init: &'b [u8],
+    /// The bit of this block's first page: its place among the secondary
+    /// block's data blocks times `npages`.
+    first_bit: usize,
+}
+
+/// Read a paged Extensible Array data block whose first element is chunk
+/// `chunk`, handing each element of a written page to `element` with its
+/// chunk index, until `grid_count`; returns the chunk index after the
+/// block (#2531).
+///
+/// The block (HDF5 file format specification 4.0, VII.D, "Extensible Array
+/// Data Block" and "Extensible Array Data Block Page") is the prefix, the
+/// header address and block offset, and a checksum of those, with no
+/// elements; its pages follow in order, each of `page_nelmts` elements and a
+/// checksum of its own. Whether a page was written is bit `first_bit + p` of
+/// the secondary block's bitmap, the bits of its data blocks packed one after
+/// another (libhdf5 `H5EA__lookup_elmt`). A page never written is not read,
+/// and its chunks stay fill, as libhdf5 reads them.
+fn read_ea_paged_data_block<'s, S, F>(
+    source: &'s S,
+    block: &EaPagedBlock<'_>,
+    mut chunk: usize,
+    grid_count: usize,
+    mut element: F,
+) -> Result<usize, FieldglassError>
+where
+    S: ByteSource + ?Sized,
+    F: FnMut(usize, &mut FileCursor<'s, S>) -> Result<(), FieldglassError>,
+{
+    let too_large = || FieldglassError::Parse("extensible array data block is too large".into());
+    let prefix = 6 + block.o + block.arr_off_size;
+    let mut db = FileCursor::at(source, block.addr)?;
+    let checksum = checked_block(&mut db, prefix, "Extensible Array data block");
+    db.tag(SIG_EXT_ARRAY_DATA)?;
+    db.version("Extensible Array data block", 0, 0)?;
+    checksum?;
+    check_client_id(&mut db, block.client_id, "Extensible Array data block")?;
+    let page_bytes = block
+        .page_nelmts
+        .checked_mul(block.element_size)
+        .ok_or_else(too_large)?;
+    let stride = page_bytes.checked_add(4).ok_or_else(too_large)? as u64;
+    let first_page = block
+        .addr
+        .checked_add(prefix as u64 + 4)
+        .ok_or_else(too_large)?;
+    for p in 0..block.npages {
+        if chunk >= grid_count {
+            break;
+        }
+        let bit = block.first_bit.checked_add(p).ok_or_else(too_large)?;
+        if !page_initialized(block.page_init, bit as u64) {
+            chunk = chunk.saturating_add(block.page_nelmts);
+            continue;
+        }
+        let at = (p as u64)
+            .checked_mul(stride)
+            .and_then(|off| first_page.checked_add(off))
+            .ok_or_else(too_large)?;
+        seek_forward(&mut db, at)?;
+        checked_block(&mut db, page_bytes, "Extensible Array data block page")?;
+        for _ in 0..block.page_nelmts {
+            if chunk >= grid_count {
+                break;
+            }
+            element(chunk, &mut db)?;
+            chunk += 1;
+        }
+    }
+    Ok(chunk)
 }
 
 /// Read a Fixed or Extensible Array block's client id and refuse, as
@@ -2649,7 +3046,7 @@ mod tests {
     /// The kind of error `result` is: `"decode"` for damage, `"unsupported"`
     /// for a valid structure this build does not read.
     fn kind<T: std::fmt::Debug>(result: Result<T, FieldglassError>) -> &'static str {
-        match result.unwrap_err() {
+        match result.unwrap_err().kind() {
             FieldglassError::Parse(_) => "decode",
             FieldglassError::UnsupportedSection(_) => "unsupported",
             other => panic!("{other:?}"),
@@ -3074,6 +3471,102 @@ mod tests {
         );
     }
 
+    /// Each kind of chunk index names the field that holds a chunk's
+    /// address. A version-2 B-tree cut before its chunks end loses its nodes
+    /// first in the files the tests have, so it is pinned here (#2458).
+    #[test]
+    fn each_chunk_index_names_the_field_holding_the_address() {
+        let past_end = PastEnd {
+            name: "v",
+            base: 0,
+            size: 64,
+        };
+        for (index, field) in [
+            (ChunkIndex::BTreeV1(None), "its v1 B-tree child pointer"),
+            (ChunkIndex::FixedArray(None), "its Fixed Array element"),
+            (
+                ChunkIndex::ExtensibleArray(None),
+                "its Extensible Array element",
+            ),
+            (ChunkIndex::V2Btree(None), "its v2 B-tree record"),
+        ] {
+            assert_eq!(
+                past_end.chunk(&index, 100, 16).to_string(),
+                format!(
+                    "parse error: variable \"v\": the 16 bytes of its chunk at offset 100 \
+                     ({field}) run past the end of the 64-byte file (at variable \"v\")"
+                )
+            );
+        }
+    }
+
+    /// The implicit index's faults that no file in the tests reaches: a grid
+    /// past the cap, an address whose chunks end past `u64`, and chunks of
+    /// more bytes than `u64` counts (#2458).
+    #[test]
+    fn an_implicit_index_past_the_file_is_worded_as_a_variable_is() {
+        let past_end = PastEnd {
+            name: "v",
+            base: 0,
+            size: 64,
+        };
+        let small = [0u8; 64];
+        let said = |r: Result<Vec<ChunkRecord>, FieldglassError>| {
+            r.map(|c| c.len()).expect_err("past the file").to_string()
+        };
+        let words =
+            |detail: &str| format!("parse error: variable \"v\": {detail} (at variable \"v\")");
+        let data = |bytes: &str, at: u64| {
+            words(&format!(
+                "the {bytes} of its chunks at offset {at} (its data layout's address) run past the \
+                 end of the 64-byte file"
+            ))
+        };
+        let big = MAX_BTREE_NODES as u64 + 1;
+        assert_eq!(
+            said(collect_implicit_chunks(
+                &small[..],
+                0,
+                &[big],
+                &[1],
+                1,
+                past_end
+            )),
+            data(&format!("{big} bytes"), 0)
+        );
+        let near = u64::MAX - 1;
+        assert_eq!(
+            said(collect_implicit_chunks(
+                &small[..],
+                near,
+                &[8],
+                &[1],
+                4,
+                past_end
+            )),
+            data("32 bytes", near)
+        );
+        let shape = words("its shape gives more bytes than any file can hold");
+        // The last has a chunk count past `u64`, at one byte a chunk.
+        for (dims, bytes) in [
+            ([1u64 << 62, 1], 8),
+            ([1 << 40, 1 << 40], 8),
+            ([1 << 40, 1 << 40], 1),
+        ] {
+            assert_eq!(
+                said(collect_implicit_chunks(
+                    &small[..],
+                    0,
+                    &dims,
+                    &[1, 1],
+                    bytes,
+                    past_end
+                )),
+                shape
+            );
+        }
+    }
+
     /// An implicit index allocates every chunk, so a grid whose chunks run
     /// past the end of the file is damage; one that fits, over a source that
     /// declares the room, is the limit (#2508).
@@ -3081,10 +3574,15 @@ mod tests {
     fn an_implicit_index_past_the_file_is_damage_before_the_cap() {
         let big = MAX_BTREE_NODES as u64 + 1;
         let small = [0u8; 64];
-        let r = collect_implicit_chunks(&small[..], 0, &[big], &[1], 1);
+        let past_end = PastEnd {
+            name: "v",
+            base: 0,
+            size: 64,
+        };
+        let r = collect_implicit_chunks(&small[..], 0, &[big], &[1], 1, past_end);
         assert_eq!(kind(r), "decode");
         let declared = Declared::new(&small[..], 1 << 40);
-        let r = collect_implicit_chunks(&declared, 0, &[big], &[1], 1);
+        let r = collect_implicit_chunks(&declared, 0, &[big], &[1], 1, past_end);
         assert_eq!(
             grid_limit(r),
             Some(("chunks in one HDF5 implicit chunk index", Some(big)))
@@ -3166,6 +3664,337 @@ mod tests {
                 "{n}: {err}"
             );
         }
+    }
+
+    /// An Extensible Array, unfiltered, of `page_bits` pages, whose index
+    /// block at 128 holds no chunk: every element and address undefined,
+    /// and its checksum right.
+    fn extensible_array_paged_at(page_bits: u8) -> Vec<u8> {
+        let mut ea = b"EAHD".to_vec();
+        ea.extend_from_slice(&[0, 0, 8, 32, 4, 16, 4, page_bits]);
+        ea.extend_from_slice(&[0; 6 * 8]); // statistics
+        ea.extend_from_slice(&128u64.to_le_bytes()); // index block address
+        let sum = object_header::checksum_lookup3(&ea);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(128, 0);
+        let header = ExtensibleArrayHeader::read(&ea[..], 0, 8, 8).unwrap();
+        let geometry = header.geometry().unwrap();
+        ea.extend_from_slice(b"EAIB");
+        ea.extend_from_slice(&[0, 0]); // version, client id
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        let slots = header.idx_blk_elmts + geometry.ndblk_addrs + geometry.nsblk_addrs;
+        for _ in 0..slots {
+            ea.extend_from_slice(&u64::MAX.to_le_bytes());
+        }
+        let sum = object_header::checksum_lookup3(&ea[128..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea
+    }
+
+    /// The index block keeps no page bitmap, so a header whose pages are
+    /// smaller than the data blocks the index block names is damage
+    /// (#2531). With pages of 16 elements, super block 1's data blocks of
+    /// 32 are paged; with pages of 32 none of the index block's are, and an
+    /// array of no written chunk reads as fill.
+    #[test]
+    fn an_index_block_data_block_cannot_be_paged() {
+        let ea = extensible_array_paged_at(4);
+        let err = collect_extensible_array_chunks(&ea[..], 0, &[40], &[1], 4, 8, 8)
+            .expect_err("pages of 16");
+        assert!(
+            matches!(&err, FieldglassError::Parse(m) if m.contains("no page bitmap")),
+            "{err}"
+        );
+        // Super block 0's data blocks hold 16, a page's worth: not paged.
+        let records = collect_extensible_array_chunks(&ea[..], 0, &[20], &[1], 4, 8, 8)
+            .expect("only super block 0");
+        assert!(records.is_empty());
+        let ea = extensible_array_paged_at(5);
+        let records =
+            collect_extensible_array_chunks(&ea[..], 0, &[40], &[1], 4, 8, 8).expect("pages of 32");
+        assert!(records.is_empty());
+    }
+
+    /// A filtered Fixed Array of six 16-byte entries in pages of two (page
+    /// bits 1), its data block at 64: pages whose bit `bitmap` sets hold
+    /// entries at address 4096 + i; entry `i` of page `p` has filter mask
+    /// `1 << p`, the second of a page also bit 4. The others are left zero,
+    /// as libhdf5 leaves a page it never wrote.
+    fn fixed_array_paged(bitmap: u8) -> Vec<u8> {
+        let mut fa = b"FAHD".to_vec();
+        fa.extend_from_slice(&[0, 1, 16, 1]); // version, client, entry size, page bits
+        fa.extend_from_slice(&6u64.to_le_bytes());
+        fa.extend_from_slice(&64u64.to_le_bytes());
+        let sum = object_header::checksum_lookup3(&fa);
+        fa.extend_from_slice(&sum.to_le_bytes());
+        fa.resize(64, 0);
+        fa.extend_from_slice(b"FADB");
+        fa.extend_from_slice(&[0, 1]);
+        fa.extend_from_slice(&0u64.to_le_bytes()); // header address
+        fa.push(bitmap);
+        let sum = object_header::checksum_lookup3(&fa[64..]);
+        fa.extend_from_slice(&sum.to_le_bytes());
+        for page in 0..3u8 {
+            let start = fa.len();
+            for i in 0..2u64 {
+                let entry = u64::from(page) * 2 + i;
+                if bitmap & (0x80 >> page) != 0 {
+                    fa.extend_from_slice(&(4096 + entry).to_le_bytes());
+                    fa.extend_from_slice(&8u32.to_le_bytes()); // stored size
+                    let mask = (1u32 << page) | ((i as u32) << 4);
+                    fa.extend_from_slice(&mask.to_le_bytes());
+                } else {
+                    fa.extend_from_slice(&[0; 16]);
+                }
+            }
+            let sum = object_header::checksum_lookup3(&fa[start..]);
+            let sum = if bitmap & (0x80 >> page) != 0 { sum } else { 0 };
+            fa.extend_from_slice(&sum.to_le_bytes());
+        }
+        fa
+    }
+
+    /// The listing's filter probe reads a paged Fixed Array's first written
+    /// page, and only that page (#2531): the AND of its two chunks' masks,
+    /// which a second page would clear. A Fixed Array with no page written
+    /// holds no chunk to read.
+    #[test]
+    fn the_filter_probe_reads_a_paged_fixed_arrays_first_written_page() {
+        let chunked = ChunkedLayout {
+            chunk_dims: vec![1],
+            element_size: 4,
+            index: ChunkIndex::FixedArray(Some(0)),
+        };
+        let probe = Hdf5Probe::new(0, 8, 8);
+        // Pages 1 and 2 written: page 1's masks are 0b10 and 0b1_0010.
+        let fa = fixed_array_paged(0b0110_0000);
+        assert_eq!(
+            first_block_mask(&fa[..], &chunked, &probe).unwrap(),
+            Some(0b10)
+        );
+        // Pages 0 and 2.
+        let fa = fixed_array_paged(0b1010_0000);
+        assert_eq!(
+            first_block_mask(&fa[..], &chunked, &probe).unwrap(),
+            Some(0b1)
+        );
+        // Page 2 alone.
+        let fa = fixed_array_paged(0b0010_0000);
+        assert_eq!(
+            first_block_mask(&fa[..], &chunked, &probe).unwrap(),
+            Some(0b100)
+        );
+        let fa = fixed_array_paged(0);
+        assert_eq!(first_block_mask(&fa[..], &chunked, &probe).unwrap(), None);
+        // The read takes the same pages: 2 and 3, then 4 and 5.
+        let fa = fixed_array_paged(0b0110_0000);
+        let records = collect_fixed_array_chunks(&fa[..], 0, &[6], &[1], 4, 8, 8).unwrap();
+        let read: Vec<(u64, u32, Vec<u64>)> = records
+            .iter()
+            .map(|r| (r.address, r.filter_mask, r.offset.clone()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (4098, 0b10, vec![2]),
+                (4099, 0b1_0010, vec![3]),
+                (4100, 0b100, vec![4]),
+                (4101, 0b1_0100, vec![5]),
+            ]
+        );
+    }
+
+    /// A Fixed Array of exactly one page of entries is not paged: its data
+    /// block holds the entries itself (libhdf5 pages only past a page).
+    #[test]
+    fn a_fixed_array_of_one_pages_worth_is_not_paged() {
+        let mut fa = b"FAHD".to_vec();
+        fa.extend_from_slice(&[0, 0, 8, 1]); // version, client, entry size, page bits
+        fa.extend_from_slice(&2u64.to_le_bytes());
+        fa.extend_from_slice(&64u64.to_le_bytes());
+        let sum = object_header::checksum_lookup3(&fa);
+        fa.extend_from_slice(&sum.to_le_bytes());
+        fa.resize(64, 0);
+        fa.extend_from_slice(b"FADB");
+        fa.extend_from_slice(&[0, 0]);
+        fa.extend_from_slice(&0u64.to_le_bytes()); // header address
+        fa.extend_from_slice(&5000u64.to_le_bytes());
+        fa.extend_from_slice(&5004u64.to_le_bytes());
+        let sum = object_header::checksum_lookup3(&fa[64..]);
+        fa.extend_from_slice(&sum.to_le_bytes());
+        let records = collect_fixed_array_chunks(&fa[..], 0, &[2], &[1], 4, 8, 8).unwrap();
+        let addresses: Vec<u64> = records.iter().map(|r| r.address).collect();
+        assert_eq!(addresses, [5000, 5004]);
+    }
+
+    /// An Extensible Array whose super block 0 is reached through a
+    /// secondary block (one data-block pointer per super block, so the index
+    /// block names no data block) with data blocks of 16 elements in pages
+    /// of 8. Its secondary block at 512 names one data block at 1024, whose
+    /// pages `bitmap` marks; page `p` holds elements at 8192 + 8p + i.
+    fn extensible_array_paged_secondary(bitmap: u8) -> Vec<u8> {
+        let mut ea = b"EAHD".to_vec();
+        // version, client, element size, max-nelmts bits, index block
+        // elements, data block minimum, super block minimum, page bits
+        ea.extend_from_slice(&[0, 0, 8, 32, 4, 16, 1, 3]);
+        ea.extend_from_slice(&[0; 6 * 8]); // statistics
+        ea.extend_from_slice(&128u64.to_le_bytes()); // index block address
+        let sum = object_header::checksum_lookup3(&ea);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(128, 0);
+        let header = ExtensibleArrayHeader::read(&ea[..], 0, 8, 8).unwrap();
+        let geometry = header.geometry().unwrap();
+        assert_eq!((geometry.nsblks_direct, geometry.ndblk_addrs), (0, 0));
+        ea.extend_from_slice(b"EAIB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        for _ in 0..header.idx_blk_elmts {
+            ea.extend_from_slice(&u64::MAX.to_le_bytes());
+        }
+        ea.extend_from_slice(&512u64.to_le_bytes()); // super block 0
+        for _ in 1..geometry.nsblk_addrs {
+            ea.extend_from_slice(&u64::MAX.to_le_bytes());
+        }
+        let sum = object_header::checksum_lookup3(&ea[128..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(512, 0);
+        ea.extend_from_slice(b"EASB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        ea.extend_from_slice(&[0; 4]); // block offset
+        ea.push(bitmap); // one data block of two pages: one byte
+        ea.extend_from_slice(&1024u64.to_le_bytes());
+        let sum = object_header::checksum_lookup3(&ea[512..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(1024, 0);
+        ea.extend_from_slice(b"EADB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        ea.extend_from_slice(&[0; 4]); // block offset
+        let sum = object_header::checksum_lookup3(&ea[1024..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        for page in 0..2u64 {
+            let start = ea.len();
+            for i in 0..8u64 {
+                if bitmap & (0x80 >> page) != 0 {
+                    ea.extend_from_slice(&(8192 + 8 * page + i).to_le_bytes());
+                } else {
+                    ea.extend_from_slice(&[0; 8]);
+                }
+            }
+            let sum = object_header::checksum_lookup3(&ea[start..]);
+            ea.extend_from_slice(&sum.to_le_bytes());
+        }
+        ea
+    }
+
+    /// A paged data block in the first super block a secondary block names
+    /// reads its written pages, each at its place in the block, and leaves
+    /// the rest as fill (#2531).
+    #[test]
+    fn a_paged_data_block_in_the_first_secondary_super_block_reads() {
+        let first = |records: Vec<ChunkRecord>| -> Vec<(u64, u64)> {
+            records.iter().map(|r| (r.offset[0], r.address)).collect()
+        };
+        let ea = extensible_array_paged_secondary(0b0100_0000);
+        let records = collect_extensible_array_chunks(&ea[..], 0, &[20], &[1], 4, 8, 8).unwrap();
+        let want: Vec<(u64, u64)> = (0..8).map(|i| (12 + i, 8200 + i)).collect();
+        assert_eq!(first(records), want, "page 1 alone");
+        // The array ends inside page 0: element 4 + 2 is the last.
+        let ea = extensible_array_paged_secondary(0b1100_0000);
+        let records = collect_extensible_array_chunks(&ea[..], 0, &[7], &[1], 4, 8, 8).unwrap();
+        assert_eq!(first(records), [(4, 8192), (5, 8193), (6, 8194)]);
+    }
+
+    /// An Extensible Array with one data-block pointer per super block, data
+    /// blocks from 16 elements and pages of 16, so super block 4 holds four
+    /// data blocks of 64 elements in four pages each. Only that super block
+    /// is allocated: its secondary block at 512 names data block 3 alone, at
+    /// 1024, and its bitmap (four bytes, one per data block) sets bits 13 and
+    /// 15, data block 3's pages 1 and 3. Page `p` of that block holds
+    /// elements at 9000 + 16p + i.
+    fn extensible_array_fourth_block_paged() -> Vec<u8> {
+        let mut ea = b"EAHD".to_vec();
+        ea.extend_from_slice(&[0, 0, 8, 32, 4, 16, 1, 4]);
+        ea.extend_from_slice(&[0; 6 * 8]); // statistics
+        ea.extend_from_slice(&128u64.to_le_bytes()); // index block address
+        let sum = object_header::checksum_lookup3(&ea);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(128, 0);
+        let header = ExtensibleArrayHeader::read(&ea[..], 0, 8, 8).unwrap();
+        let geometry = header.geometry().unwrap();
+        ea.extend_from_slice(b"EAIB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        for _ in 0..header.idx_blk_elmts {
+            ea.extend_from_slice(&u64::MAX.to_le_bytes());
+        }
+        for slot in 0..geometry.nsblk_addrs {
+            let addr = if slot == 4 { 512 } else { u64::MAX };
+            ea.extend_from_slice(&addr.to_le_bytes());
+        }
+        let sum = object_header::checksum_lookup3(&ea[128..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(512, 0);
+        ea.extend_from_slice(b"EASB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        ea.extend_from_slice(&240u32.to_le_bytes()); // block offset
+        // Bits 12 to 15 are data block 3's pages, packed into byte 1.
+        ea.extend_from_slice(&[0, 0b0000_0101, 0, 0]);
+        for k in 0..4u64 {
+            let addr = if k == 3 { 1024 } else { u64::MAX };
+            ea.extend_from_slice(&addr.to_le_bytes());
+        }
+        let sum = object_header::checksum_lookup3(&ea[512..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(1024, 0);
+        ea.extend_from_slice(b"EADB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        ea.extend_from_slice(&432u32.to_le_bytes()); // block offset
+        let sum = object_header::checksum_lookup3(&ea[1024..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        for page in 0..4u64 {
+            let start = ea.len();
+            for i in 0..16u64 {
+                if page % 2 == 1 {
+                    ea.extend_from_slice(&(9000 + 16 * page + i).to_le_bytes());
+                } else {
+                    ea.extend_from_slice(&[0; 8]);
+                }
+            }
+            let sum = object_header::checksum_lookup3(&ea[start..]);
+            let sum = if page % 2 == 1 { sum } else { 0 };
+            ea.extend_from_slice(&sum.to_le_bytes());
+        }
+        ea
+    }
+
+    /// The fourth data block of a super block, in four pages: its page-init
+    /// bits follow the other blocks' in one run, not a byte per block, and
+    /// its pages 1 and 3 hold chunks 436 + 16 to 436 + 31 and 436 + 48 to
+    /// 436 + 63 (#2531).
+    #[test]
+    fn a_fourth_data_block_of_four_pages_reads_its_written_pages() {
+        let ea = extensible_array_fourth_block_paged();
+        let records = collect_extensible_array_chunks(&ea[..], 0, &[500], &[1], 4, 8, 8).unwrap();
+        let got: Vec<(u64, u64)> = records.iter().map(|r| (r.offset[0], r.address)).collect();
+        let want: Vec<(u64, u64)> = [1u64, 3]
+            .iter()
+            .flat_map(|&p| (0..16).map(move |i| (436 + 16 * p + i, 9000 + 16 * p + i)))
+            .collect();
+        assert_eq!(got, want);
+    }
+
+    /// Bit 0 of a page-init bitmap is the high bit of its first byte, and a
+    /// bit past the bitmap is clear (libhdf5 `H5VM_bit_get`).
+    #[test]
+    fn page_init_bits_run_from_the_high_bit() {
+        let bitmap = [0b1000_0001, 0b0100_0000];
+        let set: Vec<u64> = (0..24).filter(|&b| page_initialized(&bitmap, b)).collect();
+        assert_eq!(set, [0, 7, 9]);
+        assert!(!page_initialized(&bitmap, u64::MAX));
     }
 
     /// [`fixed_array`] of `entries` whose data block is sound: unwritten

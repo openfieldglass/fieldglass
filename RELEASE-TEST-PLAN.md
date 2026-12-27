@@ -4003,6 +4003,13 @@ findings. What no test judges is how the editor shows the values.
   and `crates/fieldglass-netcdf/tests/classic_data_past_the_end.rs`, through
   the whole decode and the fetch plans, assert each location and message.
 
+- **#2458, a NetCDF-4 variable past the end of the file is worded as a
+  classic one is.** No manual check: no committed file has data past its
+  end, and only the refusal's words change.
+  `crates/fieldglass/tests/hdf5_data_past_the_end.rs` cuts or patches h5py
+  files and asserts each message through `Session`, the whole and region
+  decodes and the fetch plans.
+
 - **#2447, a classic NetCDF variable whose `begin` lies inside the header is
   refused at that field.** No committed file has such a `begin`, and the
   files that show it are built in the tests.
@@ -4139,6 +4146,20 @@ findings. What no test judges is how the editor shows the values.
   listing's filter probe leaves a damaged block to the read
   (`an_index_block_that_fails_its_checksum_is_left_to_the_read`,
   `crates/fieldglass-netcdf/tests/hdf5_unsupported_filter.rs`).
+
+- **#2531, a paged Fixed or Extensible Array chunk index reads.** Open
+  `crates/fieldglass-netcdf/tests/fixtures/hdf5_paged_fixed_array.h5` and
+  draw `v`: rows 0 to 14 (to column 43) show a ramp from 0, the rows after
+  show the fill value -1 up to row 29 column 17, and the rest of row 29
+  shows 2048 to 2099. Before #2531 the draw failed with "is paged, which is
+  not decoded yet". `hdf5_paged_chunk_arrays.rs`
+  (`crates/fieldglass-netcdf/tests/`) reads all four datasets of the two
+  fixtures `tools/build_hdf5_paged_chunk_array_fixtures.py` writes as h5py
+  reads them (`a_paged_fixed_array_reads_as_h5py_reads_it`,
+  `a_paged_extensible_array_reads_as_h5py_reads_it`), reads no page never
+  written (`a_page_never_written_is_not_read`), and refuses a read when a
+  page it reads, or the block that holds the page bitmap, fails its
+  checksum (`every_page_read_is_checked_against_its_checksum`).
 
 - **#2545, a B-tree v2 record count is the leaf's width at every level.**
   No manual check: no sample has a B-tree whose leaf holds 256 or more
