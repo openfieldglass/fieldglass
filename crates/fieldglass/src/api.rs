@@ -500,6 +500,32 @@ api_type! {
         /// does not say which chunks were never written. The reader's prose,
         /// for showing; it may be reworded.
         pub coordinates_not_written: Option<String>,
+        /// Which coordinates the notes above are read from could not be
+        /// read, and why, or `None` when every one read (#2575).
+        ///
+        /// [`Self::placed_by_name`], [`Self::not_placed`] and
+        /// [`Self::coordinates_not_written`] read the variable's
+        /// coordinates. When the source fails such a read, with an I/O
+        /// error, a short read or a key it was never given, the note that
+        /// read was for may be missing, and this says so beside
+        /// the variable: `"lat" was not read, so a note about it may be
+        /// missing: 1 key is not fetched: "lat/c/0"`, one clause per
+        /// coordinate, joined by `; `. A read that fails while the slice is
+        /// placed, which names no one coordinate, is `the field's placement
+        /// was not worked out, so a note about it may be missing: …`.
+        ///
+        /// The listing itself does not fail for these. A Zarr host lists a
+        /// store before it fetches the coordinate chunks, so its first
+        /// listing names the coordinates here, with the keys not fetched.
+        /// Once the host has fetched the chunks of every coordinate named and
+        /// lists again, they read. `Session::coordinate_chunks`
+        /// (`coordinateChunks`) names each axis's 1-D coordinate only: a 2-D
+        /// pair the variable's `coordinates` attribute names, or WRF's
+        /// `XLAT` and `XLONG`, which placing the slice can read, are not
+        /// among them. A coordinate whose bytes were read but do not decode
+        /// is not named here. The reader's prose, for showing; it may be
+        /// reworded.
+        pub notes_not_read: Option<String>,
         /// Why a read of this variable fails in this build, or `None` when
         /// its storage is one this build decodes (#1136).
         ///

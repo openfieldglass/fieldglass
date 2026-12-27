@@ -6004,6 +6004,7 @@ const NO_VARIABLE: VariableInfo = {
   placedByName: null,
   notPlaced: null,
   coordinatesNotWritten: null,
+  notesNotRead: null,
   unreadable: null,
 };
 
