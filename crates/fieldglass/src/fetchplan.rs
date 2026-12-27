@@ -516,10 +516,7 @@ pub fn verify_message(expect: &Expectation, info: &MessageInfo) -> Result<(), Mi
     {
         return Err(Mismatch::Field {
             field: "level",
-            expected: expect
-                .level
-                .clone()
-                .unwrap_or_else(|| format!("{promised:?}")),
+            expected: expect.level.clone().unwrap_or_else(|| promised.words()),
             actual: message_level_prose(info),
         });
     }

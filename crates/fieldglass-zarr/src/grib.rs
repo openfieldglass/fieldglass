@@ -24,7 +24,7 @@
 //! readers. A store given none lists such an array as undecodable, naming the
 //! codec.
 
-use fieldglass_core::error::counted;
+use fieldglass_core::error::{counted, shape_words};
 use std::fmt;
 
 use fieldglass_core::FieldglassError;
@@ -153,9 +153,10 @@ impl GribCodec {
         };
         if dtype.kind != ScalarKind::Float {
             return Err(FieldglassError::UnsupportedSection(format!(
-                "kerchunk's `grib` codec states `dtype` of {}-byte {:?} elements; a GRIB \
+                "kerchunk's `grib` codec states `dtype` of {}-byte {} elements; a GRIB \
                  message decodes to floats, and only `float32` and `float64` are read",
-                dtype.size, dtype.kind
+                dtype.size,
+                kind_words(dtype.kind)
             )));
         }
         Ok(Self { var, output, dtype })
@@ -173,12 +174,12 @@ impl GribCodec {
         if array.kind != ScalarKind::Float || array.size != self.dtype.size {
             return Err(FieldglassError::Parse(format!(
                 "kerchunk's `grib` codec (`var` {}) decodes to {}-byte floats, but the \
-                 array holds {}-byte {:?} elements, which kerchunk's own read cannot \
+                 array holds {}-byte {} elements, which kerchunk's own read cannot \
                  reinterpret it as",
                 quoted(&self.var),
                 self.dtype.size,
                 array.size,
-                array.kind
+                kind_words(array.kind)
             )));
         }
         Ok(())
@@ -445,6 +446,16 @@ pub trait GribDecode: fmt::Debug + Send + Sync + std::panic::RefUnwindSafe {
     fn decode(&self, request: GribRequest<'_>) -> Result<GribDecoded, FieldglassError>;
 }
 
+/// An element kind in words, for a refusal.
+fn kind_words(kind: ScalarKind) -> &'static str {
+    match kind {
+        ScalarKind::Bool => "boolean",
+        ScalarKind::Int => "signed integer",
+        ScalarKind::Uint => "unsigned integer",
+        ScalarKind::Float => "float",
+    }
+}
+
 /// The `(rows, columns)` of the grid one `grib` chunk holds: the chunk's last
 /// two axes, or one row of a one-axis chunk. Every other axis must be one
 /// long, since a chunk is one message and so one grid.
@@ -457,7 +468,8 @@ pub(crate) fn grib_plane(chunk_shape: &[usize]) -> Result<(usize, usize), Fieldg
     plane.ok_or_else(|| {
         FieldglassError::Parse(format!(
             "a chunk of kerchunk's `grib` codec is one message's grid, and a chunk of shape \
-             {chunk_shape:?} is not one grid"
+             {} is not one grid",
+            shape_words(chunk_shape)
         ))
     })
 }

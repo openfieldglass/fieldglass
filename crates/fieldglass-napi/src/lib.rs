@@ -1517,10 +1517,10 @@ fn decoded_grid_of(
         ),
         // `Values` is `#[non_exhaustive]`; a width added later must be decided
         // here rather than read as nothing.
-        other => {
-            return Err(Error::unsupported(format!(
-                "a values width this host does not hand over: {other:?}"
-            ))
+        _ => {
+            return Err(Error::unsupported(
+                "a values width this host does not hand over".to_string(),
+            )
             .into());
         }
     };

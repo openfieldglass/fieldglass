@@ -78,6 +78,22 @@ fn v2(filter: &str) -> MemoryObjects {
 
 const T2M: &str = r#"{"id": "grib", "var": "t2m", "dtype": "float64"}"#;
 
+/// A `dtype` that is no float is refused in words, not as the enum that
+/// holds it.
+#[test]
+fn an_integer_dtype_is_refused_in_words() {
+    let store =
+        ZarrStore::open(v2(r#"{"id": "grib", "var": "t2m", "dtype": "int32"}"#)).expect("opens");
+    let left = store.undecodable();
+    assert_eq!(left.len(), 1, "{left:?}");
+    let reason = &left[0].reason;
+    assert!(
+        reason.contains("4-byte signed integer elements"),
+        "{reason}"
+    );
+    assert!(!reason.contains(" Int "), "{reason}");
+}
+
 #[test]
 fn a_store_without_a_decoder_names_the_codec() {
     let store = ZarrStore::open(v2(T2M)).expect("opens");
@@ -189,7 +205,7 @@ fn a_refusal_of_what_the_decoder_gave_names_the_chunk() {
                 count: 6,
             },
             "parse error: the GRIB message is a grid of 3 rows by 2 columns, and the chunk's \
-             shape [2, 3] is 2 by 3",
+             shape 2 × 3 is 2 by 3",
         ),
         (
             Fixed {
@@ -269,7 +285,7 @@ fn a_chunk_is_one_grid_after_leading_axes_of_one() {
     assert!(
         left[0]
             .reason
-            .contains("a chunk of shape [2, 1, 3] is not one grid"),
+            .contains("a chunk of shape 2 × 1 × 3 is not one grid"),
         "{left:?}"
     );
 }

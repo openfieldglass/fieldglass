@@ -423,10 +423,12 @@ mod tests {
         );
 
         spec.cycle_hours = vec![12, 6];
-        assert!(matches!(
-            spec.validate(),
-            Err(FetchPlanError::UnsortedCycleHours { .. })
-        ));
+        let err = spec.validate().unwrap_err();
+        assert!(matches!(err, FetchPlanError::UnsortedCycleHours { .. }));
+        assert_eq!(
+            err.to_string(),
+            "cycle hours must be strictly ascending, got 12, 6"
+        );
     }
 
     /// The latency is what keeps a cycle out of the list until it has had time

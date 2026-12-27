@@ -360,10 +360,10 @@ impl Window<'_> {
                     fieldglass_zarr::IndexLocation::End => IndexLocation::End,
                     // The store's metadata parser refuses any other location
                     // first; a newer reader's would be refused here.
-                    other => {
-                        return Err(FieldglassError::UnsupportedSection(format!(
-                            "a shard index at {other:?}, which this build does not read"
-                        ))
+                    _ => {
+                        return Err(FieldglassError::UnsupportedSection(
+                            "a shard index location this build does not read".to_string(),
+                        )
                         .into());
                     }
                 };
@@ -539,8 +539,8 @@ impl Session {
         let window = self.window(request, "decode_window")?;
         if window.is_empty() {
             return Err(Error::invalid_option(format!(
-                "the box {:?} holds no cell center of {}, so there is no window to decode",
-                request.bounds,
+                "the box {} holds no cell center of {}, so there is no window to decode",
+                box_words(request.bounds),
                 fieldglass_core::quoted(&window.var.name)
             )));
         }
@@ -672,8 +672,8 @@ impl Session {
             return Err(Error::invalid_option(format!(
                 "`bounds` is [latMin, latMax, lonMin, lonMax] with each edge finite and no \
                      smaller than its opposite (a box over the antimeridian runs past 180); \
-                     {:?} is not one",
-                request.bounds
+                     {} is not one",
+                box_words(request.bounds)
             )));
         }
 
@@ -1126,6 +1126,11 @@ fn ticked(keys: &[String]) -> String {
         .map(|k| fieldglass_core::quoted(k))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// A request's `[latMin, latMax, lonMin, lonMax]` box in words.
+fn box_words([lat_min, lat_max, lon_min, lon_max]: [f64; 4]) -> String {
+    format!("(latitude {lat_min} to {lat_max}, longitude {lon_min} to {lon_max})")
 }
 
 /// The refusal for a window larger than this target can address.

@@ -809,6 +809,11 @@ fn a_box_that_holds_no_cell_is_an_empty_plan_and_no_window() {
         .decode_window(&off, &DecodeOptions::default())
         .expect_err("nothing to decode");
     assert_eq!(err.code(), "invalid_option", "{err}");
+    assert!(
+        err.message()
+            .starts_with("the box (latitude 75 to 89, longitude 0 to 90) holds no cell center"),
+        "{err}"
+    );
     // Between two columns (0 and 30).
     let between = request(t2m, [0.0, 70.0, 5.0, 25.0], 0);
     assert_eq!(session.plan_window(&between).expect("plans").ni, 0);
@@ -867,6 +872,14 @@ fn a_request_that_does_not_describe_a_window_is_refused() {
         request(t2m, [0.0, f64::NAN, 0.0, 90.0], 0),
         "invalid_option",
         "a NaN edge",
+    );
+    let err = session
+        .plan_window(&request(t2m, [40.0, 0.0, 0.0, 90.0], 0))
+        .expect_err("latitudes upside down");
+    assert!(
+        err.message()
+            .ends_with("(latitude 40 to 0, longitude 0 to 90) is not one"),
+        "{err}"
     );
     refused(
         request(99, good, 0),

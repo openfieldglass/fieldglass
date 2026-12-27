@@ -1463,8 +1463,9 @@ fn variable_layout(
     let shape = variable_shape(header, var_index)?;
     let total_u64 = layout::element_count(&shape).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "variable {} shape {shape:?} overflows the element count",
-            quoted(&var.name)
+            "variable {} shape {} overflows the element count",
+            quoted(&var.name),
+            fieldglass_core::error::shape_words(&shape)
         ))
     })?;
     // The output and the stored bytes both count: a classic file holds every
@@ -1753,8 +1754,9 @@ fn region_layout<'h>(
     // it to be one; the region's runs are computed inside that.
     layout::element_count(&shape).ok_or_else(|| {
         FieldglassError::Parse(format!(
-            "variable {} shape {shape:?} overflows the element count",
-            quoted(&var.name)
+            "variable {} shape {} overflows the element count",
+            quoted(&var.name),
+            fieldglass_core::error::shape_words(&shape)
         ))
     })?;
     begin_in_place(header, var, file_size)?;
@@ -3620,6 +3622,31 @@ mod tests {
         };
         let err = variable_plan(&header, 0).unwrap_err();
         assert!(format!("{err}").contains("overflows u64"), "{err}");
+    }
+
+    /// A shape a refusal quotes reads `a × b`, not as a Rust list.
+    #[test]
+    fn a_shape_that_overflows_reads_in_words() {
+        let mut dims = record_dims(1 << 40)[1..].to_vec();
+        dims.push(ClassicDimension {
+            name: "y".to_string(),
+            length: 1 << 40,
+            is_record: false,
+        });
+        let header = ClassicHeader {
+            version: ClassicVersion::Cdf5,
+            numrecs: Some(0),
+            dimensions: dims,
+            global_attributes: Vec::new(),
+            variables: vec![var("z", vec![0, 1], NcType::Double, 8, 0)],
+            layout: HeaderLayout::default(),
+        };
+        let err = variable_plan(&header, 0).unwrap_err().to_string();
+        assert!(
+            err.contains("shape 1099511627776 × 1099511627776 overflows"),
+            "{err}"
+        );
+        assert!(!err.contains('['), "{err}");
     }
 
     #[test]

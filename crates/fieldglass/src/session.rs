@@ -1268,6 +1268,20 @@ impl PlacedSlice {
     }
 }
 
+/// A container as a refusal names it, after "these bytes are".
+pub(crate) fn format_words(format: CoreFormat) -> &'static str {
+    match format {
+        CoreFormat::Grib1 => "a GRIB1 file",
+        CoreFormat::Grib2 => "a GRIB2 file",
+        CoreFormat::NetCdf => "a NetCDF file",
+        CoreFormat::GeoTiff => "a TIFF file",
+        CoreFormat::Bufr => "a BUFR file",
+        CoreFormat::Zip => "a ZIP archive",
+        // `Format` is `#[non_exhaustive]`.
+        _ => "a file of another format",
+    }
+}
+
 /// The refusal [`Session::open_message_at`] gives a container that is not a
 /// message stream, naming the call to make instead.
 ///
@@ -1300,7 +1314,10 @@ fn not_a_message_stream(format: CoreFormat, called: &str) -> Error {
         ),
         // A GRIB edition this build was compiled without, or a format core
         // learns to detect later.
-        other => format!("`{called}` found {other:?}; this build has no reader for it"),
+        other => format!(
+            "`{called}` found {}; this build has no reader for it",
+            format_words(other)
+        ),
     };
     Error::UnsupportedFormat { detail }
 }
@@ -1353,7 +1370,7 @@ fn dtype_name(element_type: &ElementType) -> String {
         ElementType::Float(bits) => format!("float{bits}"),
         ElementType::Text => "char".to_string(),
         ElementType::Other(name) => name.clone(),
-        other => format!("{other:?}").to_lowercase(),
+        _ => "unknown".to_string(),
     }
 }
 
@@ -3912,7 +3929,7 @@ impl Session {
             // before this crate opens it is still named in the refusal.
             other => {
                 return Err(Error::UnsupportedFormat {
-                    detail: format!("{other:?}; this build has no reader for it"),
+                    detail: format!("{}; this build has no reader for it", format_words(other)),
                 });
             }
         };
@@ -6999,7 +7016,8 @@ fn warp_cells(field: &Cells<'_>, options: &WarpOptions) -> Result<Warped, Error>
         || lon_max <= lon_min
     {
         return Err(Error::invalid_option(format!(
-            "the warp window {window:?} encloses no area"
+            "the warp window (latitude {lat_min} to {lat_max}, longitude {lon_min} to {lon_max}) \
+             encloses no area"
         )));
     }
 

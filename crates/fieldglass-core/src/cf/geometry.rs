@@ -887,7 +887,7 @@ fn undrawable_left_out(entry: &Entry<'_>, rule: Undrawable, planes: &CoordinateP
         Undrawable::OtherType => {
             let dtype = match &entry.array.element_type {
                 ElementType::Other(dtype) => dtype.clone(),
-                other => format!("{other:?}"),
+                _ => "an unnamed element type".to_string(),
             };
             let why = format!(
                 "its element type {dtype} is not one a decode turns into numbers",
