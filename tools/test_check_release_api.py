@@ -1178,6 +1178,37 @@ class ExportsAreRead(unittest.TestCase):
         self.assertEqual(crate.exports["innerThing"].cfg, {'feature="zarr"'})
         self.assertEqual(crate.exports["innerThing"].returns, "void")
 
+    def test_a_slice_argument_also_takes_a_plain_array(self):
+        # wasm-bindgen 0.2.130 `adapter2ts`: `| number[]` in argument position,
+        # `bigint[]` for 64-bit elements, none for `&mut` or a return.
+        lib = edited(
+            "pub fn count(&self) -> Result<u32, JsValue>",
+            "pub fn count(&self, a: &[f64], b: Vec<u8>, c: &mut [f32], d: &[u64], e: Option<Vec<f64>>) -> Vec<f64>",
+        )
+        self.assertEqual(
+            self.signature_of(lib, "Handle.count"),
+            "(a: Float64Array | number[], b: Uint8Array | number[], c: Float32Array, d: BigUint64Array | bigint[], "
+            "e?: Float64Array | number[] | null) -> Float64Array",
+        )
+
+    def signature_of(self, lib: str, key: str, bindgen: tuple[int, ...] = (0, 2, 130)) -> str:
+        self.crate = chk.Crate(crate_sources(lib), bindgen)
+        return self.signature(key)
+
+    def test_wasm_bindgen_0_2_129_writes_the_typed_array_alone(self):
+        lib = edited("pub fn count(&self) -> Result<u32, JsValue>", "pub fn count(&self, a: &[f64]) -> u32")
+        self.assertEqual(self.signature_of(lib, "Handle.count", (0, 2, 129)), "(a: Float64Array) -> number")
+        self.assertEqual(self.signature_of(lib, "Handle.count", (0, 2, 130)), "(a: Float64Array | number[]) -> number")
+
+    def test_the_wasm_bindgen_version_is_read_from_the_lockfile(self):
+        lock = '[[package]]\nname = "wasm-bindgen"\nversion = "0.2.129"\n\n[[package]]\nname = "x"\nversion = "1.0.0"\n'
+        self.assertEqual(chk.bindgen_version(lock, "Cargo.lock"), (0, 2, 129))
+        for bad in ("", lock + '\n[[package]]\nname = "wasm-bindgen"\nversion = "0.2.130"\n', "not = [toml"):
+            with self.subTest(bad=bad), self.assertRaises(chk.CheckError):
+                chk.bindgen_version(bad, "Cargo.lock")
+        real = (chk.REPO / chk.LOCKFILE).read_text(encoding="utf-8")
+        self.assertGreaterEqual(chk.bindgen_version(real, chk.LOCKFILE), (0, 2, 129))
+
     def test_an_option_before_a_required_argument_is_not_optional(self):
         lib = edited("limit: Option<u32>)", "limit: Option<u32>, depth: u32)")
         crate = chk.Crate(crate_sources(lib))
@@ -1207,6 +1238,10 @@ class ExportsAreRead(unittest.TestCase):
         self.assertEqual(crate.exports["Handle.coordinateChunks"].cfg, {'feature="zarr"'})
         self.assertNotIn("Handle.share", crate.exports)
         self.assertEqual(sorted(chk.hand_written(sources)), sorted(chk.HAND_WRITTEN))
+        # Every written-out interface parses, so a new one this script cannot
+        # read fails now rather than once it is at a tag.
+        for name, body in chk.hand_written(sources).items():
+            chk.ts_parse(body, name)
         # Every signature parses as TypeScript.
         for export in crate.exports.values():
             for text in [p.ts for p in export.params] + ([export.returns] if export.kind != "class" else []):
@@ -1325,6 +1360,35 @@ class ExportBreaks(unittest.TestCase):
                 lib = edited("pub fn count(&self) -> Result<u32, JsValue>", f"pub fn count(&self) -> Result<{ret}, JsValue>")
                 problems = export_problems(new_lib=lib)
                 self.assertTrue(any("may now be empty" in p for p in problems), problems)
+
+    def test_a_return_of_another_type_beside_null_fails(self):
+        # `null` is not a kept member: `Probe | null` to `Foo | null` is another type.
+        old = edited('unchecked_return_type = "MessageInfo")', 'unchecked_return_type = "Probe | null")')
+        new = edited('unchecked_return_type = "MessageInfo")', 'unchecked_return_type = "Foo | null")')
+        self.assertEqual(
+            export_problems(old, new), ["method `Handle.message` return: changed type, was `Probe | null`, now `Foo | null`"]
+        )
+        lib = edited("-> Result<Option<u32>, JsValue>", "-> Result<Option<String>, JsValue>")
+        self.assertEqual(
+            export_problems(new_lib=lib),
+            ["method `Handle.find` return: changed type, was `number | undefined`, now `string | undefined`"],
+        )
+
+    def test_a_void_return_that_gives_a_value_passes(self):
+        # #2305 turned `attachGrid` from `void` to `GridAttachment`.
+        old = edited("pub fn count(&self) -> Result<u32, JsValue>", "pub fn count(&self) -> Result<(), JsValue>")
+        self.assertEqual(export_problems(old, BASE_LIB), [])
+        old = edited('unchecked_return_type = "MessageInfo")', 'unchecked_return_type = "Promise<void>")')
+        new = edited('unchecked_return_type = "MessageInfo")', 'unchecked_return_type = "Promise<MessageInfo>")')
+        self.assertEqual(export_problems(old, new), [])
+
+    def test_a_slice_argument_that_no_longer_takes_a_plain_array_fails(self):
+        old = edited('#[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: JsValue', "levels: &[f64]")
+        self.assertEqual(
+            export_problems(old, BASE_LIB),
+            ["method `Handle.contours` argument 2 (`levels`): narrowed, no longer accepts `number[]` "
+             "(was `Float64Array | number[]`, now `Float64Array`)"],
+        )
 
     def test_a_return_of_another_type_fails(self):
         lib = edited('unchecked_return_type = "Isoline[]"', 'unchecked_return_type = "LonLatIsoline[]"')
@@ -1647,13 +1711,14 @@ class EndToEnd(unittest.TestCase):
     def write(self, schema: dict, package: dict, sent: list[str], release: str = "patch", version: str = "0.6.1",
               wasm: str = 'unchecked_param_type = "Opts"',
               interfaces: str = "export interface RenderedRaster {} export interface ObjectRanges {} export interface AsyncOptions {}",
-              exports: str = E2E_EXPORTS, renames: str = RENAMES_SOURCE) -> None:
+              exports: str = E2E_EXPORTS, renames: str = RENAMES_SOURCE, bindgen: str = "0.2.130") -> None:
         for rel, text in (
             (chk.RELEASE_TYPE, f"# the next release\n{release}\n"),
             (chk.WORKSPACE_MANIFEST, f'[workspace.package]\nversion = "{version}"\n'),
             ("crates/fieldglass-core/Cargo.toml", "[package]\nversion.workspace = true\n"),
             (f"{chk.WASM_SRC}/lib.rs", f"// {wasm}\nconst A: &str = \"{interfaces}\";\n{exports}"),
             (chk.GENERATOR, renames),
+            (chk.LOCKFILE, f'[[package]]\nname = "wasm-bindgen"\nversion = "{bindgen}"\n'),
             (chk.SCHEMA, json.dumps(schema, indent=2)),
             (chk.PACKAGE, json.dumps(package, indent=2)),
             (chk.API_RULES, "const SENT: &[&str] = &[" + "".join(f'"{n}",' for n in sent) + "];\n"),
@@ -1780,6 +1845,22 @@ class EndToEnd(unittest.TestCase):
         self.write(base_schema(), base_package(), SENT, exports=exports)
         self.assertEqual(chk.run(self.root, "v1.0.0")[0], [])
         self.assertEqual(self.main(), 0)
+
+    def test_each_side_reads_its_own_wasm_bindgen(self):
+        # The tag built with 0.2.129, so `levels: &[f64]` was `Float64Array`
+        # there; the same source under 0.2.130 widens and passes, and an
+        # override of `Float64Array` under 0.2.130 is what the tag declared.
+        exports = E2E_EXPORTS.replace("levels: &[f64]", '#[wasm_bindgen(unchecked_param_type = "Float64Array")] levels: JsValue')
+        self.write(base_schema(), base_package(), SENT, bindgen="0.2.129")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "129")
+        git(self.root, "tag", "v1.1.0")
+        self.write(base_schema(), base_package(), SENT, exports=exports)
+        self.assertEqual(chk.run(self.root, "v1.1.0")[0], [])
+        self.assertEqual(chk.run(self.root, "v1.0.0")[0], [
+            f"{chk.WASM_SRC}: method `Handle.contours` argument 1 (`levels`): narrowed, no longer accepts `number[]` "
+            "(was `Float64Array | number[]`, now `Float64Array`)"
+        ])
 
     def test_a_removed_rename_fails_the_run(self):
         self.write(base_schema(), base_package(), SENT, renames="RENAMES: dict[str, str] = {}\n")

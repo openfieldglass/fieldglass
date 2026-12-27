@@ -93,7 +93,8 @@ removed, a new required argument, or an optional one made required; an
 argument's type narrowed, which is a member of its TypeScript union the new
 type does not accept (`T | null` to `T`, `boolean` to `Orientation`); and a
 return type that may become empty (a new `null`, `undefined`, `void`, `any`
-or `unknown` member, the #1871 rule) or is another type (no member kept).
+or `unknown` member, the #1871 rule) or is another type (no member that is a
+value kept; an old `void` or `undefined` return may become a value).
 A new export passes, as does a new optional argument after the last one, a
 new member of a return union (a variant), and a new optional field on an
 object type an argument takes. An argument's type is its
@@ -963,8 +964,14 @@ EXPORT_KEYS = {
 }
 
 # How wasm-bindgen writes a Rust type that has no `unchecked_*_type` in the
-# `.d.ts` (`adapter2ts`). A type not listed, and not an exported struct, is
-# an error.
+# `.d.ts` (`adapter2ts`, wasm-bindgen-cli-support's js/binding.rs, read at
+# 0.2.129 and 0.2.130). A slice or `Vec` of numbers is its typed array. From
+# 0.2.130 an argument also takes a plain array of the element type
+# (`Float64Array | number[]`, `bigint[]` for 64-bit elements,
+# `plain_array_element_ty`), except a `&mut` slice, which is written back to;
+# 0.2.129 wrote the typed array alone. Each side is read with the wasm-bindgen
+# its `Cargo.lock` pins, as the package's build uses it. A type not listed, and
+# not an exported struct, is an error.
 RUST_NUMBERS = {"u8", "u16", "u32", "i8", "i16", "i32", "f32", "f64", "usize", "isize"}
 RUST_BIGINTS = {"u64", "i64", "u128", "i128"}
 RUST_SLICES = {
@@ -972,6 +979,25 @@ RUST_SLICES = {
     "u32": "Uint32Array", "i32": "Int32Array", "f32": "Float32Array", "f64": "Float64Array",
     "u64": "BigUint64Array", "i64": "BigInt64Array",
 }
+RUST_BIGINT_ELEMENTS = {"u64", "i64"}
+# The first wasm-bindgen that writes `| number[]` on a numeric slice argument.
+PLAIN_ARRAY_ARGUMENTS = (0, 2, 130)
+LOCKFILE = "Cargo.lock"
+
+
+def bindgen_version(lockfile: str, where: str) -> tuple[int, ...]:
+    """The wasm-bindgen version a `Cargo.lock` pins; one, or it is an error."""
+    try:
+        packages = tomllib.loads(lockfile).get("package", [])
+    except tomllib.TOMLDecodeError as err:
+        raise CheckError(f"{where}: not TOML: {err}") from err
+    found = sorted({p.get("version") for p in packages if p.get("name") == "wasm-bindgen"})
+    if len(found) != 1:
+        raise CheckError(f"{where}: expected one wasm-bindgen version, found {found}")
+    try:
+        return tuple(int(part) for part in found[0].split("."))
+    except ValueError as err:
+        raise CheckError(f"{where}: wasm-bindgen version {found[0]!r} is not numeric") from err
 RUST_JS_TYPES = {
     "JsValue": "any", "String": "string", "str": "string", "char": "string", "bool": "boolean",
     "Promise": "Promise<any>", "Object": "object", "Array": "any[]", "Function": "Function",
@@ -1174,8 +1200,9 @@ class Export:
 class Crate:
     """The wasm crate's exports, read from its `lib.rs` and the modules it declares."""
 
-    def __init__(self, sources: dict[str, str]) -> None:
+    def __init__(self, sources: dict[str, str], bindgen: tuple[int, ...] = PLAIN_ARRAY_ARGUMENTS) -> None:
         self.sources = sources
+        self.plain_arrays = bindgen >= PLAIN_ARRAY_ARGUMENTS
         self.exports: dict[str, Export] = {}
         # Rust struct name to JavaScript class name, for the types of arguments.
         self.classes: dict[str, str] = {}
@@ -1374,11 +1401,11 @@ class Crate:
                 continue
             inner = re.fullmatch(r"Option<(.*)>", rust_type)
             if inner:
-                ts = f"{self.rust_ts(inner.group(1), where)} | null"
+                ts = f"{self.rust_ts(inner.group(1), where, argument=True)} | null"
                 out.append(Param(arg_name, omittable, ts if omittable else f"{ts} | undefined"))
                 continue
             omittable = False
-            out.append(Param(arg_name, False, self.rust_ts(rust_type, where)))
+            out.append(Param(arg_name, False, self.rust_ts(rust_type, where, argument=True)))
         out.reverse()
         if "unchecked_return_type" in keys:
             returns = keys["unchecked_return_type"]
@@ -1403,8 +1430,9 @@ class Crate:
             return f"{self.rust_ts(option.group(1), where)} | undefined"
         return self.rust_ts(rust, where)
 
-    def rust_ts(self, rust: str, where: str) -> str:
+    def rust_ts(self, rust: str, where: str, argument: bool = False) -> str:
         """The TypeScript wasm-bindgen writes for a Rust argument or return type."""
+        mutable = re.match(r"^&(?:'[A-Za-z_]+ ?)?mut\b", rust) is not None
         rust = re.sub(r"^&(?:'[A-Za-z_]+ ?)?(?:mut\b ?)?", "", rust)
         bare = re.sub(r"^(?:::)?(?:js_sys|wasm_bindgen|std::string|alloc::string)::", "", rust)
         if bare in RUST_NUMBERS:
@@ -1419,6 +1447,9 @@ class Crate:
         if seq:
             elem = next(g for g in seq.groups() if g)
             if elem in RUST_SLICES:
+                if argument and not mutable and self.plain_arrays:
+                    plain = "bigint" if elem in RUST_BIGINT_ELEMENTS else "number"
+                    return f"{RUST_SLICES[elem]} | {plain}[]"
                 return RUST_SLICES[elem]
             if elem in ("String", "JsValue") or elem in self.classes:
                 return f"{self.rust_ts(elem, where)}[]"
@@ -1544,7 +1575,10 @@ class TsParser:
         while pos < len(text):
             m = TS_TOKEN.match(text, pos)
             if not m:
-                raise CheckError(f"{where}: cannot read the TypeScript type {text!r}")
+                raise CheckError(
+                    f"{where}: cannot read the TypeScript type {text!r}; rewrite the type in a form "
+                    "tools/check_release_api.py reads, or add a rule there"
+                )
             self.tokens.append(m.group(1))
             pos = m.end()
             while pos < len(text) and text[pos].isspace():
@@ -1558,7 +1592,10 @@ class TsParser:
     def take(self, expected: str | None = None) -> str:
         tok = self.peek()
         if not tok or (expected is not None and tok != expected):
-            raise CheckError(f"{self.where}: cannot read the TypeScript type {self.text!r} (at {tok!r})")
+            raise CheckError(
+                f"{self.where}: cannot read the TypeScript type {self.text!r} (at {tok!r}); rewrite the type "
+                "in a form tools/check_release_api.py reads, or add a rule there"
+            )
         self.i += 1
         return tok
 
@@ -1639,7 +1676,10 @@ class TsParser:
         while self.peek() != "}":
             name = self.take()
             if not re.fullmatch(r"[A-Za-z_$][\w$]*", name) or name == "readonly":
-                raise CheckError(f"{self.where}: a member this script has no rule for in {self.text!r} ({name!r})")
+                raise CheckError(
+                    f"{self.where}: a member this script has no rule for in {self.text!r} ({name!r}); rewrite "
+                    "the type or add a rule to tools/check_release_api.py"
+                )
             optional = self.peek() == "?"
             if optional:
                 self.take()
@@ -1663,8 +1703,9 @@ def compare_ts(old: list[TsType], new: list[TsType], direction: Direction, where
     Input (what a caller passes): each member the old type accepted is still
     accepted, so nothing is narrowed. Output (what a caller is given): no
     `null`, `undefined`, `void`, `any` or `unknown` member the old type lacked,
-    so it may not become empty, and at least one old member kept, so it is
-    not another type. A new member of an output type is a new variant, which
+    so it may not become empty, and at least one old member that is a value
+    kept, so it is not another type (an old `void` or `undefined` has none to
+    keep). A new member of an output type is a new variant, which
     passes. Members kept on both sides are compared inside, the same way.
     """
     problems: list[str] = []
@@ -1682,11 +1723,16 @@ def compare_ts(old: list[TsType], new: list[TsType], direction: Direction, where
         for key, nm in new_keys.items():
             if key not in old_keys and nm.kind == "name" and nm.text in TS_EMPTY | TS_ANY:
                 problems.append(f"{where}: may now be empty, gained `{nm.text}` (was `{show(old)}`, now `{show(new)}`)")
-        kept = [k for k in old_keys if k in new_keys] + [
-            k for k, om in old_keys.items()
+        # Only a member that is a value counts as kept: `Probe | null` to
+        # `Foo | null` is another type. An old type with no such member
+        # (`void`, `undefined`) has nothing to keep, so giving a value back
+        # where it gave none passes.
+        values = {k: om for k, om in old_keys.items() if not (om.kind == "name" and om.text in TS_EMPTY)}
+        kept = [k for k in values if k in new_keys] + [
+            k for k, om in values.items()
             if om.kind == "literal" and om.text.startswith('"') and ("name", "string") in new_keys
         ]
-        if not kept and not any(m.kind == "name" and m.text in TS_ANY for m in old):
+        if values and not kept and not any(m.kind == "name" and m.text in TS_ANY for m in old):
             problems.append(f"{where}: changed type, was `{show(old)}`, now `{show(new)}`")
     for key, om in old_keys.items():
         nm = new_keys.get(key)
@@ -1906,7 +1952,12 @@ def run(root: Path, baseline: str) -> tuple[list[str], str]:
     old_pkg = load_json(git_show(root, baseline, PACKAGE), f"{baseline}:{PACKAGE}")
     new_pkg = load_json(read(root, PACKAGE), PACKAGE)
     problems = [f"{SCHEMA}: {p}" for p in check_schema(old_schema, new_schema, old_roots, new_roots)]
-    problems += [f"{WASM_SRC}: {p}" for p in check_exports(Crate(old_sources), Crate(new_sources))]
+    old_bindgen = bindgen_version(git_show(root, baseline, LOCKFILE), f"{baseline}:{LOCKFILE}")
+    new_bindgen = bindgen_version(read(root, LOCKFILE), LOCKFILE)
+    problems += [
+        f"{WASM_SRC}: {p}"
+        for p in check_exports(Crate(old_sources, old_bindgen), Crate(new_sources, new_bindgen))
+    ]
     both = old_roots | new_roots
     problems += [
         f"{WASM_SRC}: {p}"
