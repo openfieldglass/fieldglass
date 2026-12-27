@@ -272,15 +272,20 @@ fn first_block_mask<S: ByteSource + ?Sized>(
     let defined = |addr: u64| !object_header::is_undefined_address(addr, probe.offset_size);
     // The AND of the masks of the allocated elements `next` yields, `None`
     // when none is allocated.
+    // `mask` with `elem`'s ANDed in when `elem` is allocated.
+    let with = |mask: Option<u32>, elem: &ChunkElement| -> Option<u32> {
+        if defined(elem.addr) {
+            Some(mask.map_or(elem.filter_mask, |m| m & elem.filter_mask))
+        } else {
+            mask
+        }
+    };
     let and_of = |count: u64,
                   next: &mut dyn FnMut() -> Result<ChunkElement, FieldglassError>|
      -> Result<Option<u32>, FieldglassError> {
         let mut mask: Option<u32> = None;
         for _ in 0..count.min(MAX_BTREE_NODES as u64) {
-            let elem = next()?;
-            if defined(elem.addr) {
-                mask = Some(mask.map_or(elem.filter_mask, |m| m & elem.filter_mask));
-            }
+            mask = with(mask, &next()?);
         }
         Ok(mask)
     };
@@ -350,10 +355,7 @@ fn first_block_mask<S: ByteSource + ?Sized>(
             // (#2531).
             let mut mask: Option<u32> = None;
             header.read_entries(source, o, 1, |_, d| {
-                let elem = read_chunk_element(d, o, true, width, 0)?;
-                if defined(elem.addr) {
-                    mask = Some(mask.map_or(elem.filter_mask, |m| m & elem.filter_mask));
-                }
+                mask = with(mask, &read_chunk_element(d, o, true, width, 0)?);
                 Ok(())
             })?;
             Ok(mask)
@@ -2202,9 +2204,11 @@ fn collect_extensible_array_chunks<S: ByteSource + ?Sized>(
         // A data block of more elements than a page is paged, and its pages
         // that were written are marked in its secondary block's bitmap. The
         // index block keeps no bitmap, so one of its data blocks cannot be
-        // paged: libhdf5 refuses a header whose page is smaller than the
-        // data blocks of the first secondary block (`H5EA__hdr_create`), and
-        // the index block's are no larger.
+        // paged: libhdf5's debug build refuses such a header at creation
+        // (`H5EA__hdr_create`, under `#ifndef NDEBUG`), and its lookup
+        // cannot read a paged index-block data block (`H5EA__lookup_elmt`
+        // hands back the block's elements, which a paged block does not
+        // hold).
         let paged = dblk_nelmts_s > dblk_page_nelmts;
         if paged && s < nsblks_direct {
             return Err(FieldglassError::Parse(format!(
@@ -3659,6 +3663,87 @@ mod tests {
         let ea = extensible_array_paged_secondary(0b1100_0000);
         let records = collect_extensible_array_chunks(&ea[..], 0, &[7], &[1], 4, 8, 8).unwrap();
         assert_eq!(first(records), [(4, 8192), (5, 8193), (6, 8194)]);
+    }
+
+    /// An Extensible Array with one data-block pointer per super block, data
+    /// blocks from 16 elements and pages of 16, so super block 4 holds four
+    /// data blocks of 64 elements in four pages each. Only that super block
+    /// is allocated: its secondary block at 512 names data block 3 alone, at
+    /// 1024, and its bitmap (four bytes, one per data block) sets bits 13 and
+    /// 15, data block 3's pages 1 and 3. Page `p` of that block holds
+    /// elements at 9000 + 16p + i.
+    fn extensible_array_fourth_block_paged() -> Vec<u8> {
+        let mut ea = b"EAHD".to_vec();
+        ea.extend_from_slice(&[0, 0, 8, 32, 4, 16, 1, 4]);
+        ea.extend_from_slice(&[0; 6 * 8]); // statistics
+        ea.extend_from_slice(&128u64.to_le_bytes()); // index block address
+        let sum = object_header::checksum_lookup3(&ea);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(128, 0);
+        let header = ExtensibleArrayHeader::read(&ea[..], 0, 8, 8).unwrap();
+        let geometry = header.geometry().unwrap();
+        ea.extend_from_slice(b"EAIB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        for _ in 0..header.idx_blk_elmts {
+            ea.extend_from_slice(&u64::MAX.to_le_bytes());
+        }
+        for slot in 0..geometry.nsblk_addrs {
+            let addr = if slot == 4 { 512 } else { u64::MAX };
+            ea.extend_from_slice(&addr.to_le_bytes());
+        }
+        let sum = object_header::checksum_lookup3(&ea[128..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(512, 0);
+        ea.extend_from_slice(b"EASB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        ea.extend_from_slice(&240u32.to_le_bytes()); // block offset
+        // Bits 12 to 15 are data block 3's pages, packed into byte 1.
+        ea.extend_from_slice(&[0, 0b0000_0101, 0, 0]);
+        for k in 0..4u64 {
+            let addr = if k == 3 { 1024 } else { u64::MAX };
+            ea.extend_from_slice(&addr.to_le_bytes());
+        }
+        let sum = object_header::checksum_lookup3(&ea[512..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        ea.resize(1024, 0);
+        ea.extend_from_slice(b"EADB");
+        ea.extend_from_slice(&[0, 0]);
+        ea.extend_from_slice(&0u64.to_le_bytes()); // header address
+        ea.extend_from_slice(&432u32.to_le_bytes()); // block offset
+        let sum = object_header::checksum_lookup3(&ea[1024..]);
+        ea.extend_from_slice(&sum.to_le_bytes());
+        for page in 0..4u64 {
+            let start = ea.len();
+            for i in 0..16u64 {
+                if page % 2 == 1 {
+                    ea.extend_from_slice(&(9000 + 16 * page + i).to_le_bytes());
+                } else {
+                    ea.extend_from_slice(&[0; 8]);
+                }
+            }
+            let sum = object_header::checksum_lookup3(&ea[start..]);
+            let sum = if page % 2 == 1 { sum } else { 0 };
+            ea.extend_from_slice(&sum.to_le_bytes());
+        }
+        ea
+    }
+
+    /// The fourth data block of a super block, in four pages: its page-init
+    /// bits follow the other blocks' in one run, not a byte per block, and
+    /// its pages 1 and 3 hold chunks 436 + 16 to 436 + 31 and 436 + 48 to
+    /// 436 + 63 (#2531).
+    #[test]
+    fn a_fourth_data_block_of_four_pages_reads_its_written_pages() {
+        let ea = extensible_array_fourth_block_paged();
+        let records = collect_extensible_array_chunks(&ea[..], 0, &[500], &[1], 4, 8, 8).unwrap();
+        let got: Vec<(u64, u64)> = records.iter().map(|r| (r.offset[0], r.address)).collect();
+        let want: Vec<(u64, u64)> = [1u64, 3]
+            .iter()
+            .flat_map(|&p| (0..16).map(move |i| (436 + 16 * p + i, 9000 + 16 * p + i)))
+            .collect();
+        assert_eq!(got, want);
     }
 
     /// Bit 0 of a page-init bitmap is the high bit of its first byte, and a
