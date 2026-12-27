@@ -153,3 +153,40 @@ fn a_chunk_index_block_that_fails_its_checksum_refuses_the_read() {
     assert_eq!(read(&reader, "fa_control"), Ok(values(600..608)));
     assert_eq!(read(&reader, "ea_control"), Ok(values(700..1100)));
 }
+
+/// A direct block of the shared message heap is checked when a message is
+/// first read from it, so a damaged one refuses only the messages it holds
+/// (#2546). `hdf5_damaged_shared_heap_block.h5` shares every attribute
+/// through the heap, in four direct blocks; one value of `s05`'s `note` is
+/// changed under its block's checksum, and that block also holds the notes
+/// of `s03`, `s04` and `s06`. libhdf5 2.0.0, through h5py 3.16.0, loads a
+/// direct block on demand and verifies it then (`H5HF__man_dblock_protect`),
+/// so it refuses those four notes and reads the other eight. Before #2546
+/// Fieldglass read and checked every block when it parsed the heap, so the
+/// one damaged block refused all twelve notes.
+#[test]
+fn a_damaged_shared_heap_block_refuses_only_the_messages_in_it() {
+    const SHARED: &[u8] =
+        include_bytes!("../../fieldglass-netcdf/tests/fixtures/hdf5_damaged_shared_heap_block.h5");
+    let damaged = ["s03", "s04", "s05", "s06"];
+    let reader = NetcdfReader::from_bytes(SHARED.to_vec()).expect("opens");
+    let (meta, unread) = reader
+        .hdf5_metadata_with_unread()
+        .expect("the metadata resolves");
+    assert!(meta.unsupported.is_empty(), "{:?}", meta.unsupported);
+    let not_read: Vec<&str> = unread.variables().map(|(name, _)| name).collect();
+    assert_eq!(not_read, damaged);
+    for (name, reason) in unread.variables() {
+        assert!(reason.contains("is damaged"), "{name}: {reason}");
+    }
+    for i in 0..12 {
+        let name = format!("s{i:02}");
+        let got = attributes(SHARED, &name);
+        if damaged.contains(&name.as_str()) {
+            assert_eq!(got, Vec::<String>::new(), "{name}");
+        } else {
+            let note: Vec<f64> = (0..40).map(|k| f64::from(1000 * i + k)).collect();
+            assert_eq!(got, [format!("note = {note:?}")], "{name}");
+        }
+    }
+}

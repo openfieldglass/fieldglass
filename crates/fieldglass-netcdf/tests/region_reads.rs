@@ -151,6 +151,10 @@ const FIXTURES: &[(&str, &[u8])] = &[
         include_bytes!("fixtures/hdf5_damaged_heap_blocks.h5"),
     ),
     (
+        "hdf5_damaged_shared_heap_block.h5",
+        include_bytes!("fixtures/hdf5_damaged_shared_heap_block.h5"),
+    ),
+    (
         "hdf5_deep_group_chain.h5",
         include_bytes!("fixtures/hdf5_deep_group_chain.h5"),
     ),

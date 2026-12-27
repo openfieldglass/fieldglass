@@ -28,6 +28,16 @@ fractal heap, whose direct blocks are checksummed (flags bit 1):
     block's address.
   * `control`, 11 attributes `c00`..`c10` = 3000 + i, undamaged.
 
+`hdf5_damaged_shared_heap_block.h5` (#2546), twelve datasets `s00`..`s11`
+of four int32 values, each with one attribute `note`, 40 int32 values
+1000 * i + k. The file's creation property list has one shared message
+index, for attribute messages at a minimum size of 1 byte, set through
+ctypes as for `hdf5_sohm.h5`, so every `note` is in the shared message
+heap, whose direct blocks are checksummed. One value of `s05`'s `note` is
+changed. libhdf5 checks a direct block when it first loads it for an
+object, so h5py refuses the `note` of every dataset whose message is in
+that block and reads the rest.
+
 `hdf5_damaged_chunk_arrays.h5`, int32 datasets with one value per chunk:
 
   * `fa_header`, (2, 4) with chunks (1, 4), values 100..107, indexed by a
@@ -57,17 +67,22 @@ Run from the repo root, under a memory cap as every HDF5 fixture builder is:
 """
 from __future__ import annotations
 
+import ctypes
 import struct
 import sys
 from pathlib import Path
 
 import h5py
 import numpy as np
+from h5py import h5f, h5p
 
 FIXTURES = Path("crates/fieldglass-netcdf/tests/fixtures")
 BTREE = FIXTURES / "hdf5_damaged_btree_v2_nodes.h5"
 HEAP = FIXTURES / "hdf5_damaged_heap_blocks.h5"
 ARRAYS = FIXTURES / "hdf5_damaged_chunk_arrays.h5"
+SHARED = FIXTURES / "hdf5_damaged_shared_heap_block.h5"
+# H5O_SHMESG_ATTR_FLAG: the attribute message, type 0x000C.
+SHMESG_ATTR = 1 << 0x0C
 MASK = 0xFFFFFFFF
 UNDEFINED = 0xFFFFFFFFFFFFFFFF
 
@@ -222,6 +237,85 @@ def build_heap() -> None:
         print(f"{HEAP.name}: h5py reads control's 11 attributes")
 
 
+def hdf5_library() -> ctypes.CDLL:
+    """The libhdf5 h5py itself loaded, so a property list it made is one this
+    library knows."""
+    with open("/proc/self/maps", encoding="utf-8") as maps:
+        paths = {line.split()[-1] for line in maps if "/libhdf5" in line}
+    paths = {p for p in paths if "libhdf5_hl" not in p and ".so" in p}
+    assert len(paths) == 1, paths
+    return ctypes.CDLL(paths.pop())
+
+
+def note(i: int) -> np.ndarray:
+    return np.arange(40, dtype="<i4") + 1000 * i
+
+
+def build_shared() -> None:
+    lib = hdf5_library()
+    fcpl = h5p.create(h5p.FILE_CREATE)
+    # The root group's times; the superblock extension's are still written.
+    fcpl.set_obj_track_times(False)
+    hid = ctypes.c_int64(fcpl.id)
+    assert lib.H5Pset_shared_mesg_nindexes(hid, ctypes.c_uint(1)) >= 0
+    assert lib.H5Pset_shared_mesg_index(
+        hid, ctypes.c_uint(0), ctypes.c_uint(SHMESG_ATTR), ctypes.c_uint(1)
+    ) >= 0
+    fapl = h5p.create(h5p.FILE_ACCESS)
+    fapl.set_libver_bounds(h5f.LIBVER_LATEST, h5f.LIBVER_LATEST)
+    fid = h5f.create(str(SHARED).encode(), h5f.ACC_TRUNC, fcpl=fcpl, fapl=fapl)
+    with h5py.File(fid) as f:
+        for i in range(12):
+            d = f.create_dataset(f"s{i:02}", data=np.arange(4, dtype="i4"),
+                                 track_times=False)
+            d.attrs["note"] = note(i)
+    raw = bytearray(SHARED.read_bytes())
+    # Two heaps: the shared message heap and the root group's links. The
+    # shared one is the heap of the last direct block before s05's note.
+    (at,) = find_all(raw, note(5).tobytes())
+    first = max(b for b in find_all(raw, b"FHDB") if b < at)
+    heap = u(raw, first + 5, 8)
+    assert heap in heap_headers(raw) and raw[heap + 9] & 0x02, heap
+    blocks = sorted(at for at in find_all(raw, b"FHDB") if u(raw, at + 5, 8) == heap)
+    assert len(blocks) > 2, blocks
+    # Each block's size, from its place in the doubling table.
+    width, start = u(raw, heap + 110, 2), u(raw, heap + 112, 8)
+    offset_bytes = (u(raw, heap + 128, 2) + 7) // 8
+    def size_of(block: int) -> int:
+        offset, row = u(raw, block + 13, offset_bytes), 0
+        logical = 0
+        while True:
+            row_size = start if row <= 1 else start << (row - 1)
+            if offset < logical + width * row_size:
+                return row_size
+            logical += width * row_size
+            row += 1
+    def block_of(at: int) -> int:
+        (block,) = [b for b in blocks if b <= at < b + size_of(b)]
+        return block
+    where = {}
+    for i in range(12):
+        (at,) = find_all(raw, note(i).tobytes())
+        where[f"s{i:02}"] = (at, block_of(at))
+    at, block = where["s05"]
+    in_block = sorted(n for n, (_, b) in where.items() if b == block)
+    assert 0 < len(in_block) < 12, in_block
+    old = struct.pack("<i", 5000)
+    change(raw, at, old, struct.pack("<i", 7777))
+    print(f"{SHARED.name}: {len(blocks)} direct blocks; s05's note at {at}, in the "
+          f"block at {block}, changed from 5000 to 7777")
+    print(f"{SHARED.name}: that block holds the notes of {', '.join(in_block)}")
+    SHARED.write_bytes(bytes(raw))
+    with h5py.File(SHARED, "r") as f:
+        for name in in_block:
+            refused(f, name, lambda o: o.attrs["note"])
+        for i in range(12):
+            name = f"s{i:02}"
+            if name not in in_block:
+                assert (f[name].attrs["note"] == note(i)).all(), name
+        print(f"{SHARED.name}: h5py reads the note of every other dataset")
+
+
 def chunk_address(f: h5py.File, name: str, index: int) -> int:
     return f[name].id.get_chunk_info(index).byte_offset
 
@@ -351,7 +445,8 @@ def main() -> int:
     build_btree()
     build_heap()
     build_arrays()
-    for path in (BTREE, HEAP, ARRAYS):
+    build_shared()
+    for path in (BTREE, HEAP, ARRAYS, SHARED):
         print(f"{path}: {path.stat().st_size} bytes")
     print(f"h5py {h5py.__version__}, libhdf5 {h5py.version.hdf5_version}")
     return 0
