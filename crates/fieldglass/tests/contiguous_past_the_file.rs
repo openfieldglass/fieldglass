@@ -233,7 +233,11 @@ fn the_reader_refuses_it_before_building_the_buffer() {
     let (peak, outcome) = peak_while(|| reader.decode_variable_raw(index).map(drop));
     let err = outcome.expect_err("the data is not in the file");
     assert!(peak < BUDGET, "the refusal held {peak} bytes at once");
-    assert!(err.to_string().contains("past the file size"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("(its data layout's address) run past the end of the"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -252,5 +256,9 @@ fn a_session_refuses_it_before_building_the_buffer() {
     });
     let err = outcome.expect_err("the data is not in the file");
     assert!(peak < BUDGET, "the refusal held {peak} bytes at once");
-    assert!(err.message().contains("past the file size"), "{err:?}");
+    assert!(
+        err.message()
+            .contains("(its data layout's address) run past the end of the"),
+        "{err:?}"
+    );
 }
