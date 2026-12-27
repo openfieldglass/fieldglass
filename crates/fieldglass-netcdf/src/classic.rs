@@ -644,12 +644,10 @@ impl Masked {
     ) -> Self {
         let named = |name: &str| attributes.clone().find(|a| a.name == name);
         let (fill, missing) = (named("_FillValue"), named("missing_value"));
-        // A numeric `_Unsigned` displays as a number, never `true`. A char
-        // bound has no numbers, as the view reads it.
+        // A numeric `_Unsigned` displays as a number, never `true`. A text
+        // bound has no values, as the view reads it.
         let read = UnsignedRead::of(nc_type, named("_Unsigned").map(|a| a.display), |name| {
-            named(name)
-                .filter(|a| a.nc_type != NcType::Char)
-                .map_or(&[][..], |a| a.values)
+            named(name).map_or(&[][..], |a| a.values)
         });
         let unsigned = read.map(UnsignedRead::width);
         let stored = |entry: (f64, Option<i128>)| as_stored(unsigned, entry);

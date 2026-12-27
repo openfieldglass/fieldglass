@@ -559,9 +559,19 @@ mod unsigned_tests {
                 ],
             ),
             var(
+                "flag_numeric",
+                ElementType::Int(8),
+                vec![
+                    Attribute::number("_Unsigned", 1.0),
+                    range(0.0, 255.0),
+                    missing(vec![200.0]),
+                ],
+            ),
+            // Only a byte: 200 is a short's own value.
+            var(
                 "short",
                 ElementType::Int(16),
-                vec![range(0.0, 255.0), missing(vec![40000.0])],
+                vec![range(0.0, 255.0), missing(vec![200.0])],
             ),
         ];
         let repairs = UnsignedSentinel::each(&vars);
@@ -593,6 +603,7 @@ mod unsigned_tests {
         assert_eq!(rule(1).value(-56.0), None);
         assert_eq!(rule(2).fill_values(), [200.0]);
         assert_eq!(rule(3).fill_values(), [200.0]);
-        assert_eq!(rule(4).fill_values(), [40000.0]);
+        assert_eq!(rule(4).fill_values(), [200.0]);
+        assert_eq!(rule(5).fill_values(), [200.0]);
     }
 }
