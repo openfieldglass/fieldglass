@@ -278,12 +278,16 @@ facts: the rule, the place, the reader's words. #2004 makes that exact:
   (`invalid_option`, `no_such_message`, …) are not findings. They say the
   build, the transport or the call fell short, not that the file broke a
   rule.
-- Two `unsupported` refusals are still findings of the validator: a GRIB2
+- Four `unsupported` refusals are still findings of the validator: a GRIB2
   grid past the 67,108,864 points this reader decodes in one field
-  (#2556), and a GRIB2 matrix of values past 67,108,864 cells (#2572). Each
-  was `decode` until then, though the file may be valid. They cite
-  `fieldglass.grib2.point-limit` and `fieldglass.grib2.matrix-cell-limit`,
-  reader limits, and the validator reports each as its rule's `refused`
+  (#2556), a GRIB2 matrix of values past 67,108,864 cells (#2572), and a
+  GRIB2 spherical-harmonic field past T8192 or a bi-Fourier field whose
+  truncation spans more than 67,133,442 coefficients (#2607). Each was
+  `decode` until then, though the file may be valid. They cite
+  `fieldglass.grib2.point-limit`, `fieldglass.grib2.matrix-cell-limit`,
+  `fieldglass.grib2.truncation-limit` and
+  `fieldglass.grib2.bifourier-limit`, reader limits, and the validator
+  reports each as its rule's `refused`
   finding, in the error's words, so a validation names the field it did
   not check. A session's `unsupported` error carries the same `rule` key as
   a `decode` one (#2573), so a host can tell the error and the finding are

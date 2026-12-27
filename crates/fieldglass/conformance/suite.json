@@ -74360,6 +74360,17 @@
           "title": "An array's _FillValue, missing_value, valid_min, valid_max and valid_range are values of its stored type"
         },
         {
+          "id": "fieldglass.grib2.bifourier-limit",
+          "references": [
+            {
+              "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+              "label": "FM 92 GRIB edition 2, Grid Definition Templates 3.61 to 3.63, octets 16-23: N and M, the bi-Fourier resolution parameters",
+              "url": "https://library.wmo.int/idurl/4/35625"
+            }
+          ],
+          "title": "Reader limit, not a GRIB2 rule: this reader decodes a bi-Fourier field whose truncation rectangle, four coefficients for each (i, j) with i up to N and j up to M, holds at most 67,133,442 coefficients, where GRIB2 states N and M in four octets each"
+        },
+        {
           "id": "fieldglass.grib2.matrix-cell-limit",
           "references": [
             {
@@ -74396,6 +74407,17 @@
             }
           ],
           "title": "Reader limit, not a GRIB2 rule: this reader decodes a grid of at most 67,108,864 points, where GRIB2 states a count in four octets"
+        },
+        {
+          "id": "fieldglass.grib2.truncation-limit",
+          "references": [
+            {
+              "edition": "WMO-No. 306, Manual on Codes, Volume I.2, 2025 edition",
+              "label": "FM 92 GRIB edition 2, Grid Definition Template 3.50, octets 15-26: J, K and M, the pentagonal resolution parameters of a spherical-harmonic field",
+              "url": "https://library.wmo.int/idurl/4/35625"
+            }
+          ],
+          "title": "Reader limit, not a GRIB2 rule: this reader decodes a spherical-harmonic field of truncation at most T8192, whose (T+1)(T+2) are 67,133,442 coefficient values, where GRIB2 states J, K and M in four octets each"
         },
         {
           "id": "fieldglass.grib2.validation-budget",

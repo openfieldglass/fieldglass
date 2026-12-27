@@ -71,6 +71,14 @@ const TEMPLATE_5_1_MATRIX: Reference = manual(
     "FM 92 GRIB edition 2, Data Representation Template 5.1, octets 27-30: NR and NC, the \
      dimensions of the matrix of values at each grid point",
 );
+const TEMPLATE_3_50_TRUNCATION: Reference = manual(
+    "FM 92 GRIB edition 2, Grid Definition Template 3.50, octets 15-26: J, K and M, the \
+     pentagonal resolution parameters of a spherical-harmonic field",
+);
+const TEMPLATE_3_61_TRUNCATION: Reference = manual(
+    "FM 92 GRIB edition 2, Grid Definition Templates 3.61 to 3.63, octets 16-23: N and M, the \
+     bi-Fourier resolution parameters",
+);
 const SECTION_6: Reference =
     manual("FM 92 GRIB edition 2, Section 6, octets 7 onward: the bit map, one bit per data point");
 
@@ -228,6 +236,25 @@ pub(crate) static MATRIX_CELL_LIMIT: Rule = Rule::new(
     &[SECTION_3_COUNT, TEMPLATE_5_1_MATRIX],
 );
 
+/// A spherical-harmonic truncation finer than the reader decodes (#2607).
+pub(crate) static TRUNCATION_LIMIT: Rule = Rule::new(
+    "fieldglass.grib2.truncation-limit",
+    "Reader limit, not a GRIB2 rule: this reader decodes a spherical-harmonic field of \
+     truncation at most T8192, whose (T+1)(T+2) are 67,133,442 coefficient values, where \
+     GRIB2 states J, K and M in four octets each",
+    &[TEMPLATE_3_50_TRUNCATION],
+);
+
+/// A bi-Fourier truncation of more coefficients than the reader decodes
+/// (#2607).
+pub(crate) static BIFOURIER_LIMIT: Rule = Rule::new(
+    "fieldglass.grib2.bifourier-limit",
+    "Reader limit, not a GRIB2 rule: this reader decodes a bi-Fourier field whose truncation \
+     rectangle, four coefficients for each (i, j) with i up to N and j up to M, holds at most \
+     67,133,442 coefficients, where GRIB2 states N and M in four octets each",
+    &[TEMPLATE_3_61_TRUNCATION],
+);
+
 /// More values than one validation decodes (#2267).
 pub(crate) static VALIDATION_BUDGET: Rule = Rule::new(
     "fieldglass.grib2.validation-budget",
@@ -280,9 +307,11 @@ pub(crate) static DATA_COUNT: Rule = Rule::new(
 
 /// Every rule this crate's reader can cite, in id order.
 pub static RULES: &[&Rule] = &[
+    &BIFOURIER_LIMIT,
     &MATRIX_CELL_LIMIT,
     &OUTSIDE_MESSAGE,
     &POINT_LIMIT,
+    &TRUNCATION_LIMIT,
     &VALIDATION_BUDGET,
     &BITMAP_LENGTH,
     &BITMAP_PREVIOUS,
@@ -396,9 +425,15 @@ fn first_octet(rule: &'static Rule, section: Option<u8>) -> u64 {
 
 /// The limits of this reader a field's size can meet, refused as unsupported,
 /// that a validation still reports as their rule's finding, so that the field
-/// it did not check is named: a grid past [`POINT_LIMIT`] (#2556) and a matrix
-/// of values past [`MATRIX_CELL_LIMIT`] (#2572).
-static SIZE_LIMITS: [&Rule; 2] = [&POINT_LIMIT, &MATRIX_CELL_LIMIT];
+/// it did not check is named: a grid past [`POINT_LIMIT`] (#2556), a matrix
+/// of values past [`MATRIX_CELL_LIMIT`] (#2572), and a spectral field past
+/// [`TRUNCATION_LIMIT`] or [`BIFOURIER_LIMIT`] (#2607).
+static SIZE_LIMITS: [&Rule; 4] = [
+    &POINT_LIMIT,
+    &MATRIX_CELL_LIMIT,
+    &TRUNCATION_LIMIT,
+    &BIFOURIER_LIMIT,
+];
 
 /// Whether `e` says the file broke a rule, as opposed to a section this build
 /// does not decode, a short transfer or a canceled call (ADR-0022 decision

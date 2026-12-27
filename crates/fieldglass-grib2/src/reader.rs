@@ -325,18 +325,22 @@ impl Grib2Message {
     /// A code-table value the decode refuses is in §5's template (Code
     /// Tables 5.4 to 5.7) or §3's (3.25), and the refusal names which: it is
     /// placed there, where the value is. A matrix past the cell cap is placed
-    /// at §5 too, whose `NR` and `NC` size it (#2572).
+    /// at §5 too, whose `NR` and `NC` size it (#2572), and a spectral field
+    /// past its truncation or bi-Fourier cap at §3, whose truncation sizes it
+    /// (#2607).
     fn data_refusal(&self, e: FieldglassError) -> FieldglassError {
-        if e.rule().is_some_and(|r| {
-            std::ptr::eq(r, &rules::CODE_TABLE) || std::ptr::eq(r, &rules::MATRIX_CELL_LIMIT)
-        }) {
-            let mut place = if e.location().and_then(|l| l.section) == Some(GDS_SECTION_NUMBER) {
-                FieldglassErrorLocation::section(GDS_SECTION_NUMBER, self.gds.section_offset)
-                    .with_template(GDS_SECTION_NUMBER, self.gds.template_number)
-            } else {
-                FieldglassErrorLocation::section(DRS_SECTION_NUMBER, self.drs_offset)
-                    .with_template(DRS_SECTION_NUMBER, self.drs.template_number)
-            };
+        let is =
+            |rule: &'static fieldglass_core::Rule| e.rule().is_some_and(|r| std::ptr::eq(r, rule));
+        let at_grid = is(&rules::TRUNCATION_LIMIT) || is(&rules::BIFOURIER_LIMIT);
+        if at_grid || is(&rules::CODE_TABLE) || is(&rules::MATRIX_CELL_LIMIT) {
+            let mut place =
+                if at_grid || e.location().and_then(|l| l.section) == Some(GDS_SECTION_NUMBER) {
+                    FieldglassErrorLocation::section(GDS_SECTION_NUMBER, self.gds.section_offset)
+                        .with_template(GDS_SECTION_NUMBER, self.gds.template_number)
+                } else {
+                    FieldglassErrorLocation::section(DRS_SECTION_NUMBER, self.drs_offset)
+                        .with_template(DRS_SECTION_NUMBER, self.drs.template_number)
+                };
             place.fill_from(&self.entry_location());
             return rules::located(e, place);
         }
@@ -1878,6 +1882,15 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// [`Grib2Reader::synthesize_spectral_global`]. Errors if the message is not
     /// spherical-harmonic, or its §5 packing is not one the spectral decoder
     /// supports (`spectral_simple` / 5.50 and `spectral_complex` / 5.51).
+    ///
+    /// A truncation past
+    /// [`MAX_TRUNCATION`](fieldglass_core::sht::MAX_TRUNCATION) is refused as
+    /// [`FieldglassError::UnsupportedSection`], a limit of this reader
+    /// ([`coefficient_count`](fieldglass_core::sht::coefficient_count))
+    /// citing `fieldglass.grib2.truncation-limit` at §3, unless §7 is too
+    /// short for the coefficients the truncation states, which is
+    /// [`FieldglassError::Parse`] at any truncation and is checked first
+    /// (#2607).
     pub fn decode_spectral_message(
         &self,
         message_index: usize,
@@ -2355,6 +2368,15 @@ impl<S: ByteSource> Grib2Reader<S> {
     /// implemented yet; what you get here is what eccodes' `grib_get_data`
     /// prints for the same message. Errors if the message is not bi-Fourier, or
     /// its §5 packing is not `bifourier_complex` (template 5.53).
+    ///
+    /// A truncation whose rectangle, `4(N+1)(M+1)` coefficients, is past
+    /// [`MAX_COEFFICIENTS`](fieldglass_core::sht::MAX_COEFFICIENTS) is refused
+    /// as [`FieldglassError::UnsupportedSection`], a limit of this reader
+    /// citing `fieldglass.grib2.bifourier-limit` at §3, unless its sections
+    /// show damage, which is [`FieldglassError::Parse`] at any size and is
+    /// checked first: a truncation type its code table reserves, a rectangle
+    /// whose coefficients are not §5's count, or a §7 too short for §5's
+    /// count at the narrower of its packed and unpacked widths (#2607).
     pub fn decode_bifourier_message(
         &self,
         message_index: usize,

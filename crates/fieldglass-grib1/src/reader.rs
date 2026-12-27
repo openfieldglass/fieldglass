@@ -945,7 +945,13 @@ impl<S: ByteSource> Grib1Reader<S> {
     /// coefficients back into a grid, run the inverse transform with
     /// [`Grib1Reader::synthesize_spectral_global`].
     ///
-    /// Errors if the message is not spherical-harmonic.
+    /// Errors if the message is not spherical-harmonic. A truncation past
+    /// [`MAX_TRUNCATION`](fieldglass_core::sht::MAX_TRUNCATION) is refused as
+    /// [`FieldglassError::UnsupportedSection`], a limit of this reader
+    /// ([`coefficient_count`](fieldglass_core::sht::coefficient_count)),
+    /// unless its BDS is too short for the coefficients the truncation
+    /// states, which is [`FieldglassError::Parse`] at any truncation and is
+    /// checked first (#2607).
     pub fn decode_spectral_message(
         &self,
         message_index: usize,

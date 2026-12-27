@@ -3,7 +3,9 @@
 //! saying the file may be fine or may be damaged, and the GRIB2 validator
 //! still reports it as the `fieldglass.grib2.point-limit` finding. A grid
 //! whose own sections are too short for the points it states is damage
-//! whatever its size, so that is checked first and is still `decode`.
+//! whatever its size, so that is checked first and is still `decode`. A
+//! matrix of values past its cell cap (#2572) and a spectral field past its
+//! truncation or bi-Fourier cap (#2607) are the same kind of limit.
 //!
 //! Every message is a committed fixture with its grid and packing octets
 //! changed here; none needs the data a grid that large would hold.
@@ -510,4 +512,139 @@ fn a_grib1_section_of_exactly_enough_bytes_past_the_cap_is_no_damage() {
         assert_eq!(err.code(), "decode", "{words}: {}", err.message());
         assert!(err.message().contains(words), "{}", err.message());
     }
+}
+
+/// The sections of the one GRIB2 message in `bytes`, each by its number.
+fn grib2_sections(bytes: &[u8]) -> std::collections::HashMap<u8, std::ops::Range<usize>> {
+    let mut sections = std::collections::HashMap::new();
+    let mut at = 16;
+    while &bytes[at..at + 4] != b"7777" {
+        let len = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("4")) as usize;
+        sections.insert(bytes[at + 4], at..at + len);
+        at += len;
+    }
+    sections
+}
+
+/// `spectral_simple_t63.grib2` with J, K and M set to `t`, `bits` bits a
+/// value and an empty §7.
+fn grib2_spectral(t: u32, bits: u8) -> Vec<u8> {
+    let base: &[u8] =
+        include_bytes!("../../fieldglass-grib2/tests/fixtures/spectral_simple_t63.grib2");
+    let sections = grib2_sections(base);
+    let (s3, s5, s7) = (&sections[&3], &sections[&5], &sections[&7]);
+    let mut bytes = base[..s7.start].to_vec();
+    for at in [14, 18, 22] {
+        bytes[s3.start + at..s3.start + at + 4].copy_from_slice(&t.to_be_bytes());
+    }
+    bytes[s5.start + 19] = bits;
+    bytes.extend_from_slice(&[0, 0, 0, 5, 7]); // an empty §7
+    bytes.extend_from_slice(&base[s7.end..]); // 7777
+    let total = bytes.len() as u64;
+    bytes[8..16].copy_from_slice(&total.to_be_bytes());
+    bytes
+}
+
+/// `spectral_simple_t63.grib1` with J, K and M set to `t`, `bits` bits a
+/// value and a BDS cut to its header and the one pad octet.
+fn grib1_spectral(t: u16, bits: u8) -> Vec<u8> {
+    let base: &[u8] =
+        include_bytes!("../../fieldglass-grib1/tests/fixtures/spectral_simple_t63.grib1");
+    let len_at = |at: usize| u32::from_be_bytes([0, base[at], base[at + 1], base[at + 2]]) as usize;
+    let gds = 8 + len_at(8);
+    let bds = gds + len_at(gds);
+    let mut bytes = base[..bds + 16].to_vec();
+    bytes[bds..bds + 3].copy_from_slice(&16u32.to_be_bytes()[1..]);
+    bytes[bds + 10] = bits;
+    for at in [gds + 6, gds + 8, gds + 10] {
+        bytes[at..at + 2].copy_from_slice(&t.to_be_bytes());
+    }
+    bytes.extend_from_slice(b"7777");
+    let total = bytes.len() as u32;
+    bytes[4..7].copy_from_slice(&total.to_be_bytes()[1..]);
+    bytes
+}
+
+/// A spectral field past T8192 is a limit of this reader too (#2607):
+/// GRIB1 states `J` in 16 bits and GRIB2 in 32. A session refuses it as
+/// `unsupported` in the hedged words, and a GRIB2 refusal names the
+/// validator's `fieldglass.grib2.truncation-limit` finding and its place,
+/// §3. A §7 too short for the values the truncation states is damage,
+/// found first.
+#[test]
+fn a_spectral_field_past_the_truncation_cap_is_a_limit_not_damage() {
+    let bytes = grib2_spectral(10_000, 0);
+    let err = refusal(bytes.clone());
+    assert_eq!(err.code(), "unsupported", "{}", err.message());
+    assert_eq!(err.rule(), Some("fieldglass.grib2.truncation-limit"));
+    assert!(
+        err.message()
+            .contains("The file may be fine, or it may be damaged."),
+        "{}",
+        err.message()
+    );
+    let wire = serde_json::to_value(err.clone().in_javascript()).expect("serialize");
+    assert_eq!(wire["rule"], "fieldglass.grib2.truncation-limit", "{wire}");
+    assert!(fieldglass::Finding::refused(&err).is_none());
+    let found = fieldglass::validate_grib2(bytes).expect("in memory");
+    let f = found
+        .iter()
+        .find(|f| f.rule() == "fieldglass.grib2.truncation-limit")
+        .unwrap_or_else(|| panic!("{found:#?}"));
+    assert_eq!(f.severity(), Severity::Fatal);
+    assert_eq!(err.location(), Some(f.location()), "{found:#?}");
+    assert_eq!(f.location().section, Some(3));
+
+    let damaged = refusal(grib2_spectral(10_000, 8));
+    assert_eq!(damaged.code(), "decode", "{}", damaged.message());
+    assert_eq!(damaged.rule(), Some("grib2.data.values"));
+
+    let grib1 = refusal(grib1_spectral(10_000, 0));
+    assert_eq!(grib1.code(), "unsupported", "{}", grib1.message());
+    assert_eq!(grib1.rule(), None);
+    assert!(
+        grib1.message().contains("spectral truncation T10000 has"),
+        "{}",
+        grib1.message()
+    );
+    let damaged = refusal(grib1_spectral(10_000, 8));
+    assert_eq!(damaged.code(), "decode", "{}", damaged.message());
+}
+
+/// A GRIB2 bi-Fourier field past the coefficient cap is the same kind of
+/// limit (#2607). No session decodes one, so the reader's error is
+/// converted as a session converts one: `unsupported`, naming the rule and
+/// the place of the finding `validate_grib2` gives for it. The message is
+/// `bifourier_rectangle_keepaxes.grib2` with N and M set to 4096, a
+/// rectangle of 67,141,636 coefficients, §3's and §5's counts to match and
+/// 0 bits a packed value.
+#[test]
+fn a_bifourier_field_past_the_coefficient_cap_names_the_validators_finding() {
+    let mut bytes =
+        include_bytes!("../../fieldglass-grib2/tests/fixtures/bifourier_rectangle_keepaxes.grib2")
+            .to_vec();
+    let sections = grib2_sections(&bytes);
+    let (s3, s5) = (sections[&3].clone(), sections[&5].clone());
+    let rect: u32 = 4 * 4097 * 4097;
+    bytes[s3.start + 6..s3.start + 10].copy_from_slice(&rect.to_be_bytes());
+    bytes[s3.start + 15..s3.start + 19].copy_from_slice(&4096u32.to_be_bytes());
+    bytes[s3.start + 19..s3.start + 23].copy_from_slice(&4096u32.to_be_bytes());
+    bytes[s5.start + 5..s5.start + 9].copy_from_slice(&rect.to_be_bytes());
+    bytes[s5.start + 19] = 0;
+
+    let reader = fieldglass_grib2::Grib2Reader::from_bytes(bytes.clone()).expect("opens");
+    let err = Error::from(
+        reader
+            .decode_bifourier_message(0)
+            .expect_err("past the cap"),
+    );
+    assert_eq!(err.code(), "unsupported", "{}", err.message());
+    assert_eq!(err.rule(), Some("fieldglass.grib2.bifourier-limit"));
+    let found = fieldglass::validate_grib2(bytes).expect("in memory");
+    let [f] = found.as_slice() else {
+        panic!("{found:#?}");
+    };
+    assert_eq!(Some(f.rule()), err.rule());
+    assert_eq!(err.location(), Some(f.location()), "{found:#?}");
+    assert_eq!(f.location().section, Some(3));
 }
