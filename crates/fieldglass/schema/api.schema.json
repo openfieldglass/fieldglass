@@ -6590,6 +6590,13 @@
             "null"
           ]
         },
+        "notesNotRead": {
+          "description": "Which coordinates the notes above are read from could not be\nread, and why, or `None` when every one read (#2575).\n\n[`Self::placed_by_name`], [`Self::not_placed`] and\n[`Self::coordinates_not_written`] read the variable's\ncoordinates. When the source fails such a read, with a short\nread, a key it was never given, a cancel or an I/O error, the\nnote that read was for may be missing, and this says so beside\nthe variable: `\"lat\" was not read, so a note about it may be\nmissing: 1 key is not fetched: \"lat/c/0\"`, one clause per\ncoordinate, joined by `; `. A read that fails while the slice is\nplaced, which names no one coordinate, is `the field's placement\nwas not worked out, so a note about it may be missing: …`.\n\nThe listing itself does not fail for these. A Zarr host lists a\nstore before it fetches the coordinate chunks, so its first\nlisting names them here; once it has fetched a plan's\n`coordinateChunks` and lists again, they read. A coordinate\nwhose bytes were read but do not decode is not named here. The\nreader's prose, for showing; it may be reworded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "placedByName": {
           "description": "Which of the coordinates this variable is placed by are read as\nlatitude or longitude from their names alone, because the reader\nlost the attributes that would say, or `None` (#1687).\n\nA coordinate named `lat`, `lon`, `y`, `x` and a few more is read as\nlatitude or longitude when its `units`, `standard_name` and `axis`\nsay nothing, as in 0.6.0. A projected `x` in meters whose `units`\nand `standard_name` were lost is then drawn as longitude degrees,\nand this says so beside the variable:\n`\"x\" is read as longitude from its name alone: its attributes\n\"standard_name\", \"units\" were not read`, one such clause per\ncoordinate, joined by `; `. The coordinates are each axis's 1-D\ncoordinate array and the 2-D pair the variable's `coordinates`\nattribute names. The reader's prose, for showing; it may be\nreworded.\n\nValues no latitude or longitude can hold, such as `x` running\nfrom -2000 to 2000, place nothing, and when they leave the slice\nthe variable opens on unplaced, a 1-D axis's clause says so\n(#1719): `…were not read, and its values run from -2000 to 2000,\nmore than twice around the globe, so the field is not placed on\nthe map by it`. A latitude has to lie in -90 to 90, and a 1-D\nlongitude axis may run at most twice around the globe and stay\ninside -720 to 720.",
           "type": [
@@ -6660,6 +6667,7 @@
         "placedByName",
         "notPlaced",
         "coordinatesNotWritten",
+        "notesNotRead",
         "unreadable"
       ],
       "type": "object"

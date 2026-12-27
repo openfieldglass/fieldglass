@@ -5256,6 +5256,29 @@ export interface VariableInfo {
    */
   coordinatesNotWritten: string | null;
   /**
+   * Which coordinates the notes above are read from could not be
+   * read, and why, or `None` when every one read (#2575).
+   *
+   * `placed_by_name`, `not_placed` and
+   * `coordinates_not_written` read the variable's
+   * coordinates. When the source fails such a read, with a short
+   * read, a key it was never given, a cancel or an I/O error, the
+   * note that read was for may be missing, and this says so beside
+   * the variable: `"lat" was not read, so a note about it may be
+   * missing: 1 key is not fetched: "lat/c/0"`, one clause per
+   * coordinate, joined by `; `. A read that fails while the slice is
+   * placed, which names no one coordinate, is `the field's placement
+   * was not worked out, so a note about it may be missing: …`.
+   *
+   * The listing itself does not fail for these. A Zarr host lists a
+   * store before it fetches the coordinate chunks, so its first
+   * listing names them here; once it has fetched a plan's
+   * `coordinateChunks` and lists again, they read. A coordinate
+   * whose bytes were read but do not decode is not named here. The
+   * reader's prose, for showing; it may be reworded.
+   */
+  notesNotRead: string | null;
+  /**
    * Why a read of this variable fails in this build, or `None` when
    * its storage is one this build decodes (#1136).
    *

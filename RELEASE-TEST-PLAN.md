@@ -2698,6 +2698,14 @@ findings. What no test judges is how the editor shows the values.
   session whose own file holds its coordinates, and opens a Zarr store whose
   coordinate chunk was never fetched.
 
+- **#2575, the variable list naming a coordinate it could not read.** No
+  sample in this plan fails a read on cue, and the extension opens a Zarr
+  store with every chunk in hand. `crates/fieldglass/tests/listing_names_a_failed_read.rs`
+  fails every read of listing a classic and a NetCDF-4 file and every get
+  of listing a Zarr store, in turn, and lists a store before and after its
+  coordinate chunks are fetched. `crates/fieldglass-wasm/tests/node/zarr.mjs`
+  checks the browser module hands `notesNotRead` on.
+
 - **#2493, an HDF5 attribute read failing as not fetched or canceled.** No
   sample in this plan fails a read on cue.
   `crates/fieldglass/tests/hdf5_failed_read_keeps_its_kind.rs` fails each

@@ -839,7 +839,9 @@ function buildSliceAxes() {
   // longitude can, so the field is not placed (#1727). Then which
   // chunks of its coordinates a Zarr store never wrote, which are
   // placed at their fill value, so a fill of 0 that is no real
-  // position is never a silent stripe at 0 degrees (#1305).
+  // position is never a silent stripe at 0 degrees (#1305). Last,
+  // which coordinates those notes could not be read from, so a note
+  // left out is never silent either (#2575).
   const variableNote = document.getElementById('slice-variable-note');
   if (variableNote) {
     variableNote.textContent = joinNotes([
@@ -847,6 +849,7 @@ function buildSliceAxes() {
       v.placedByName,
       v.notPlaced,
       v.coordinatesNotWritten,
+      v.notesNotRead,
     ]);
   }
   const dimOptions = v.dims
