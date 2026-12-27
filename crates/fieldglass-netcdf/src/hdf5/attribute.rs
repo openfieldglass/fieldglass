@@ -1421,7 +1421,7 @@ fn read_dense_attribute_bodies<S: ByteSource + ?Sized>(
     }
     let btree_addr = read_uint_le(body, pos + o, o)?;
 
-    let heap = FractalHeap::parse(
+    let mut heap = FractalHeap::parse(
         source,
         heap_addr,
         probe.offset_size,
