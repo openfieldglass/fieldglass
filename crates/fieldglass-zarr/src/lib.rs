@@ -91,7 +91,7 @@
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "codecs")]
-use fieldglass_core::error::counted;
+use fieldglass_core::error::{counted, shape_words};
 // Two modules other workspace crates reach, so `pub`, but hidden from the
 // docs and not part of this crate's API: a release may change or remove them
 // (#2085). `fieldglass-fetchplan`'s kerchunk reader decodes inline `base64:`
@@ -406,8 +406,9 @@ impl ChunkDecoder {
             .try_fold(self.dtype.size, |acc, &n| acc.checked_mul(n))
             .ok_or_else(|| {
                 FieldglassError::Parse(format!(
-                    "a chunk of {:?} {}-byte elements overflows an address",
-                    self.chunk_shape, self.dtype.size
+                    "a chunk of {} {}-byte elements overflows an address",
+                    shape_words(&self.chunk_shape),
+                    self.dtype.size
                 ))
             })
     }
@@ -501,10 +502,10 @@ impl ChunkDecoder {
             let (r, c) = decoded.shape();
             let said = FieldglassError::Parse(format!(
                 "the GRIB message is a grid of {} by {}, and the chunk's shape \
-                 {:?} is {rows} by {columns}",
+                 {} is {rows} by {columns}",
                 counted(r, "row"),
                 counted(c, "column"),
-                self.chunk_shape
+                shape_words(&self.chunk_shape)
             ));
             return Err(crate::grib::in_chunk(said, key, origin()));
         }

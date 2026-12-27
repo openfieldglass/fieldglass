@@ -2143,8 +2143,7 @@ fn no_coordinate_format(detection: &fieldglass_core::Detection) -> Error {
             .to_string(),
         // The refusal `Session::open` gives, with detection's reason.
         CoreFormat::Unknown => super::no_container(detection),
-        CoreFormat::Grib1 => "these bytes are a GRIB1 file".to_string(),
-        other => format!("these bytes are a {other:?} file"),
+        other => format!("these bytes are {}", super::format_words(other)),
     };
     Error::UnsupportedFormat {
         detail: format!(
@@ -2253,7 +2252,11 @@ fn attribute_text(value: &fieldglass_core::array::AttributeValue) -> String {
     use fieldglass_core::array::AttributeValue;
     match value {
         AttributeValue::Text(t) => format!("\"{t}\""),
-        AttributeValue::Numbers(n) => format!("{n:?}"),
+        AttributeValue::Numbers(n) if n.is_empty() => "an empty list".to_string(),
+        AttributeValue::Numbers(n) => {
+            let numbers: Vec<String> = n.iter().map(ToString::to_string).collect();
+            numbers.join(", ")
+        }
         AttributeValue::Opaque(o) => o.clone(),
         // `AttributeValue` is `#[non_exhaustive]`.
         #[allow(unreachable_patterns)]

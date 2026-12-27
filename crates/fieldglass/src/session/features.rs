@@ -593,9 +593,9 @@ fn value_of(entry: &ElementEntry) -> Result<ReportValue, Error> {
             bits: entry.width(),
         },
         // A value kind a later reader adds, which this build can't show.
-        other => {
+        _ => {
             return Err(Error::unsupported(format!(
-                "element {} holds a value this build can't show: {other:?}",
+                "element {} holds a kind of value this build can't show",
                 entry.descriptor()
             )));
         }

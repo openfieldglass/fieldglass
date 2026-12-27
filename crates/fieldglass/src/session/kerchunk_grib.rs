@@ -189,9 +189,9 @@ fn decoded(
         // `GribOutput` is this workspace's own and grows only with a decode
         // here to match.
         _ => {
-            return Err(FieldglassError::UnsupportedSection(format!(
-                "kerchunk's `grib` codec asks for {output:?}, which is not decoded"
-            )));
+            return Err(FieldglassError::UnsupportedSection(
+                "kerchunk's `grib` codec asks for an output this build does not decode".to_string(),
+            ));
         }
     };
     Ok(GribDecoded::new(values, nj as usize, ni as usize))

@@ -668,7 +668,11 @@ fn a_bad_option_value_is_refused() {
         ),
         // An integer array of the codec's width: the floats would be read as
         // integers' bits.
-        ("an <i8 array", |z| z["dtype"] = "<i8".into(), "8-byte Int"),
+        (
+            "an <i8 array",
+            |z| z["dtype"] = "<i8".into(),
+            "8-byte signed integer",
+        ),
     ];
     for (what, edit, expect) in cases {
         let doc = edited(&REGULAR, "t2m", edit);

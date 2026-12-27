@@ -698,6 +698,18 @@ pub fn counted<N: std::fmt::Display + PartialEq + From<u8>>(count: N, noun: &str
     format!("{count} {noun}{s}")
 }
 
+/// A shape for a message, `3 × 4`, or `scalar` for one with no dimensions.
+/// The readers' wording, not an API to build on.
+#[doc(hidden)]
+#[must_use]
+pub fn shape_words<N: std::fmt::Display>(shape: &[N]) -> String {
+    if shape.is_empty() {
+        return "scalar".to_string();
+    }
+    let sizes: Vec<String> = shape.iter().map(ToString::to_string).collect();
+    sizes.join(" × ")
+}
+
 /// Quote a name from a file or a request for an error message: wrapped in
 /// `"`, with only what would break the quoting or hide in it escaped.
 ///
@@ -1266,6 +1278,13 @@ pub fn capped(findings: Vec<Finding>) -> Vec<Finding> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_shape_reads_in_words() {
+        assert_eq!(super::shape_words(&[3usize, 4]), "3 × 4");
+        assert_eq!(super::shape_words(&[7u64]), "7");
+        assert_eq!(super::shape_words::<usize>(&[]), "scalar");
+    }
+
     #[test]
     fn counted_is_singular_at_one_only() {
         assert_eq!(super::counted(0usize, "byte"), "0 bytes");

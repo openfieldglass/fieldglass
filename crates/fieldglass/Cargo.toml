@@ -326,6 +326,10 @@ name = "out_of_type_attributes"
 required-features = ["netcdf"]
 
 [[test]]
+name = "nug_byte_sentinel"
+required-features = ["netcdf"]
+
+[[test]]
 name = "declared_grid_family"
 required-features = ["grib1", "grib2"]
 
