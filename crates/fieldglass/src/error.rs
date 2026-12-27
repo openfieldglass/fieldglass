@@ -79,26 +79,33 @@ pub enum Error {
     },
     /// The operation is defined but this message's family does not support it —
     /// a grid with no geometry asked to warp, a spectral field asked to probe —
-    /// or the read is too large to make at once, at a size the file states
-    /// (#2508): a whole NetCDF variable past the reader's memory budget, a
-    /// slice, a region or a Zarr chunk of more values than one field may
-    /// hold, or a compressed NetCDF-4 chunk that holds more values than one
-    /// field may, or is stored as or decodes to more than one chunk may; or a
-    /// zstd chunk whose frame states a larger window than a chunk of its size
-    /// may keep. It is also an HDF5 file that
-    /// lists more than one listing holds: more objects, more links in one
-    /// group, or more bytes of path-qualified names; or a classic NetCDF
-    /// header, an HDF5 structure, a TIFF block list or a ZIP entry past a size
-    /// this reader holds, which a damaged file can state too; or an HDF5 file
-    /// whose objects share a dense attribute or link store or a local heap,
-    /// which libhdf5 reads and this reader refuses; or a slice across, or a
-    /// line holding, an axis of length 0, or a field with no cells, which has
-    /// nothing to draw (#1425).
+    /// or there is nothing to draw: a slice across, or a line holding, an axis
+    /// of length 0, or a field with no cells (#1425).
     ///
-    /// It is also a section the file stores validly in a way this build does
-    /// not read: a packing template, a compression filter, a datatype or a
-    /// layout version it does not decode (#1061). Those were `decode` before
-    /// 0.7.0. A section that is damaged is still `decode`.
+    /// It is also a read too large to make at once, at a size the file
+    /// states. A damaged file can state such a size too, so this code does not
+    /// say the file is valid (#2508). The sizes include a whole NetCDF
+    /// variable past the reader's memory budget; a slice, a region or a Zarr
+    /// chunk of more values than one field may hold; a compressed NetCDF-4
+    /// chunk that holds more values than one field may, or is stored as or
+    /// decodes to more than one chunk may; a zstd chunk whose frame states a
+    /// larger window than a chunk of its size may keep; a classic NetCDF
+    /// header, an HDF5 structure, a TIFF block list, a ZIP entry or a Zarr
+    /// shard index past a size this reader holds; and a GRIB grid of more
+    /// points than this reader decodes in one field (#2556).
+    ///
+    /// It is also an HDF5 file that lists more than one listing holds: more
+    /// objects, more links in one group, or more bytes of path-qualified
+    /// names; or one whose objects share a dense attribute or link store or a
+    /// local heap, which libhdf5 reads and this reader refuses.
+    ///
+    /// It is also a section stored in a way this build does not read, such as
+    /// a packing template, a compression filter or codec, a datatype or a
+    /// layout version it does not decode (#1061); or a code value this
+    /// build's tables do not define and the file's may, one in a range left
+    /// to local use or one the edition of the tables this build knows
+    /// reserves. Those were `decode` before 0.7.0. A section that is damaged
+    /// is still `decode`.
     #[non_exhaustive]
     Unsupported {
         /// Which operation, and what about this message refuses it.
@@ -106,7 +113,21 @@ pub enum Error {
         /// Where in the file, for a read a reader refused; empty for an
         /// operation the session refused itself.
         #[serde(default)]
-        location: ErrorLocation,
+        // Boxed, unlike `Decode`'s, so `Error` stays within clippy's 128-byte
+        // `result_large_err` limit: with `rule` this variant would be as
+        // large as `Decode`, and two variants of the largest size leave the
+        // code no spare bits, which costs 8 bytes. The wire form is the same.
+        location: Box<ErrorLocation>,
+        /// The [`id`](crate::Rule::id) of the rule this refusal cites, to
+        /// look up in [`rules`](crate::rules), or `null` when it cites none,
+        /// as most do. The ones that cite a rule are reader limits a
+        /// validator reports under that rule when it reaches the field, such
+        /// as a GRIB2 grid past its point cap, so a host can match the error
+        /// to that finding (#2573). A validation its budget stopped before
+        /// the field has no such finding.
+        #[serde(default)]
+        #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+        rule: Option<RuleId>,
         /// The reader's error, for a read a reader refused. Not on the wire,
         /// as [`Error::Decode`]'s.
         #[serde(skip)]
@@ -552,7 +573,8 @@ impl Error {
     pub fn unsupported(detail: impl Into<String>) -> Self {
         Self::Unsupported {
             detail: detail.into(),
-            location: ErrorLocation::default(),
+            location: Box::default(),
+            rule: None,
             cause: Cause::default(),
         }
     }
@@ -710,10 +732,18 @@ impl Error {
     /// The [`id`](crate::Rule::id) of the rule a `decode` error's check
     /// enforces, when the check names one (ADR-0022): the rule the `fatal`
     /// [`Finding::refused`](crate::Finding::refused) builds from it cites.
+    ///
+    /// An `unsupported` error names one only for a reader limit that a
+    /// validator reports under that rule when it reaches the field, today
+    /// the GRIB2 point limit ([`Error::Unsupported`]'s `rule`), and
+    /// `Finding::refused` builds no finding from it. Every other code names
+    /// none.
     #[must_use]
     pub fn rule(&self) -> Option<&str> {
         match self {
-            Self::Decode { rule, .. } => rule.as_ref().map(RuleId::as_str),
+            Self::Decode { rule, .. } | Self::Unsupported { rule, .. } => {
+                rule.as_ref().map(RuleId::as_str)
+            }
             _ => None,
         }
     }
@@ -724,9 +754,9 @@ impl Error {
     pub fn location(&self) -> Option<&ErrorLocation> {
         match self {
             Self::Decode { location, .. }
-            | Self::Unsupported { location, .. }
             | Self::ShortRead { location, .. }
             | Self::NotFetched { location, .. } => Some(location),
+            Self::Unsupported { location, .. } => Some(location),
             _ => None,
         }
     }
@@ -745,13 +775,13 @@ impl Error {
                 cause: Cause(Some(_)),
                 ..
             }
-            | Self::Unsupported {
+            | Self::ShortRead { location, .. }
+            | Self::NotFetched { location, .. } => location.fill_from(outer),
+            Self::Unsupported {
                 location,
                 cause: Cause(Some(_)),
                 ..
-            }
-            | Self::ShortRead { location, .. }
-            | Self::NotFetched { location, .. } => location.fill_from(outer),
+            } => location.fill_from(outer),
             _ => {}
         }
         self
@@ -826,8 +856,8 @@ impl Error {
         match self {
             Self::Decode {
                 detail, location, ..
-            }
-            | Self::Unsupported {
+            } => with_place(detail.clone(), location),
+            Self::Unsupported {
                 detail, location, ..
             } => with_place(detail.clone(), location),
             _ => self.to_string(),
@@ -928,8 +958,8 @@ impl std::fmt::Display for Error {
             } => decode_failed("refused to read", location),
             Self::Decode {
                 detail, location, ..
-            }
-            | Self::Unsupported {
+            } => with_place(detail.clone(), location),
+            Self::Unsupported {
                 detail, location, ..
             } => with_place(detail.clone(), location),
             Self::ShortRead {
@@ -1041,8 +1071,11 @@ impl From<FieldglassError> for Error {
         // (#2472), or sharing a dense store or a local heap that libhdf5 reads
         // (#987). A section the reader does not read is `Unsupported` too:
         // the file is valid and this build does not decode it, which `Decode`
-        // (a damaged file) would misreport (#1061). Everything else is still
-        // the long tail.
+        // (a damaged file) would misreport (#1061). So is a GRIB grid past
+        // the points one field may hold (#2556). Either code keeps the rule
+        // the reader's check cites, which for `Unsupported` is a limit a
+        // validator also reports, such as GRIB2's point limit (#2573).
+        // Everything else is still the long tail.
         match kind {
             FieldglassError::ShortRead { at, got, wanted } => Self::ShortRead {
                 at,
@@ -1064,7 +1097,8 @@ impl From<FieldglassError> for Error {
             )
             | refused @ FieldglassError::UnsupportedSection(_) => Self::Unsupported {
                 detail: refused.to_string(),
-                location,
+                location: Box::new(location),
+                rule,
                 cause: Cause(Some(Arc::new(refused))),
             },
             other => Self::Decode {
@@ -1464,6 +1498,46 @@ mod tests {
         let back: Error = serde_json::from_value(json).expect("deserialize");
         assert_eq!(back, e);
         assert!(e.help().is_some());
+    }
+
+    /// An `unsupported` refusal keeps the rule its reader's check cites
+    /// (#2573): `rule()` returns it and the wire carries it as `rule`, as a
+    /// `decode` one's. One that cites none, or that the session raised
+    /// itself, carries `null`, and one written before the key existed reads
+    /// back as citing none. `Finding::refused` builds no finding from either.
+    #[test]
+    fn an_unsupported_refusal_keeps_the_rule_it_cites() {
+        static LIMIT: fieldglass_core::Rule =
+            fieldglass_core::Rule::new("test.limit", "Reader limit", &[]);
+        let cited = Error::from(
+            FieldglassError::UnsupportedSection("too many points".into())
+                .at(fieldglass_core::FieldglassErrorLocation::section(3, 16).in_message(0))
+                .citing(&LIMIT),
+        );
+        assert_eq!(cited.code(), "unsupported");
+        assert_eq!(cited.rule(), Some("test.limit"));
+        let json = serde_json::to_value(&cited).expect("serialize");
+        assert_eq!(json["rule"], "test.limit");
+        assert_eq!(json["location"]["section"], 3);
+        let back: Error = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(back.rule(), Some("test.limit"));
+        assert!(crate::Finding::refused(&cited).is_none());
+        assert!(crate::Finding::refused(&back).is_none());
+
+        for bare in [
+            Error::from(FieldglassError::UnsupportedSection(
+                "DRS template 5.99".into(),
+            )),
+            Error::unsupported("a spectral field has no points to probe"),
+        ] {
+            assert_eq!(bare.rule(), None, "{bare:?}");
+            let json = serde_json::to_value(&bare).expect("serialize");
+            assert_eq!(json["rule"], serde_json::Value::Null, "{json}");
+        }
+        let old: Error =
+            serde_json::from_value(serde_json::json!({"code": "unsupported", "detail": "x"}))
+                .expect("an error written before 0.7.0");
+        assert_eq!(old.rule(), None);
     }
 
     /// A rule id prints as its string, crosses as one, and hashes as a key.

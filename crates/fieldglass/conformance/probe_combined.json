@@ -940,7 +940,8 @@
             "template": null,
             "variable": null
           },
-          "rangeRefusal": null
+          "rangeRefusal": null,
+          "rule": null
         }
       }
     },
