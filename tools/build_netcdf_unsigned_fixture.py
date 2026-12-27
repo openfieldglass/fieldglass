@@ -26,6 +26,11 @@ otherwise:
   * `sfalse`, `sTRUE`: a short holding -32767 with `_Unsigned` "false" and
     "TRUE", which netCDF4-python reads as signed, so the default fill is
     masked;
+  * `bfalse`, `bTRUE`: the same for a byte holding -127, the byte default
+    fill, with no `_FillValue` (#2562). netCDF4-python reads them as signed
+    and masks -127, as it does any byte in fill mode. `ncdump` and the
+    netCDF attribute conventions assume no default fill for a byte, so
+    Fieldglass reads -127 as data;
   * `mvu`: a short with an int `missing_value` of 65534, which is no short.
     netCDF4-python ignores it ("cannot be safely cast"); Fieldglass takes
     it as the unsigned value it states, so cell 0, -2, is masked, and says
@@ -106,6 +111,8 @@ def variables(f: netCDF4.Dataset, netcdf4: bool) -> None:
     )
     var("sfalse", "i2", [-32767, 1, 2, 3], unsigned="false")
     var("sTRUE", "i2", [-32767, 1, 2, 3], unsigned="TRUE")
+    var("bfalse", "i1", [-127, 1, 2, 3], unsigned="false")
+    var("bTRUE", "i1", [-127, 1, 2, 3], unsigned="TRUE")
     var("mvu", "i2", [-2, 1, 2, 3], attrs={"missing_value": np.int32(65534)})
     # A grid placed by `_Unsigned` coordinates: unsigned, `lat` is 35 and
     # 35.001 degrees and `lon` 40 to 40.002; signed, they would be -30.536

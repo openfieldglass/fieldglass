@@ -19,10 +19,16 @@
 //! the stated sentinels masked. Its signed default-fill mask is not
 //! applied, so the raw and physical reads agree.
 //!
-//! Two known divergences: `mvu`'s `missing_value` is an `int` 65534 (both
-//! files) and `hf`'s `_FillValue` an `int` 65535 (the NetCDF-4 file),
-//! neither a value of the variable's `short`. netCDF4-python ignores both
-//! ("cannot be safely cast") and reads 65534 and 65535 as data. Fieldglass
+//! Three known divergences. netCDF4-python 1.7.4 masks -127 in `bfalse`
+//! and `bTRUE`, bytes it reads as signed with no `_FillValue`, as it does
+//! any byte in fill mode (#2562); 1.7.6 masks none
+//! (Unidata/netcdf4-python#1545). The netCDF attribute conventions say a
+//! byte with no `_FillValue` has every value valid, and `ncdump` assumes
+//! no default fill for a byte, so Fieldglass keeps -127 as data. And `mvu`'s
+//! `missing_value` is an `int` 65534 (both files) and `hf`'s `_FillValue`
+//! an `int` 65535 (the NetCDF-4 file), neither a value of the variable's
+//! `short`. netCDF4-python ignores both ("cannot be safely cast") and
+//! reads 65534 and 65535 as data. Fieldglass
 //! takes each as the unsigned value it states, masks it, and reports the
 //! repair as a `netcdf.attribute.unsigned-sentinel` finding.
 
@@ -142,6 +148,20 @@ fn check_common(name: &str, file: &[u8]) {
             "sTRUE",
             vec![None, Some(1.0), Some(2.0), Some(3.0)],
             vec![None, Some(1.0), Some(2.0), Some(3.0)],
+        ),
+        // Signed too, but a byte with no `_FillValue` has no default fill
+        // (#2562): the netCDF attribute conventions take every byte value
+        // as valid, and `ncdump` assumes none. netCDF4-python 1.7.4 masks
+        // the -127, a known divergence fixed in 1.7.6.
+        (
+            "bfalse",
+            cells([-127.0, 1.0, 2.0, 3.0]),
+            cells([-127.0, 1.0, 2.0, 3.0]),
+        ),
+        (
+            "bTRUE",
+            cells([-127.0, 1.0, 2.0, 3.0]),
+            cells([-127.0, 1.0, 2.0, 3.0]),
         ),
     ];
     for (array, stored, unsigned) in want {
